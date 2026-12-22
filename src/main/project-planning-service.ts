@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { planningProfile, rememberPlanningProfile } from './project-planning-profile';
-import { checkedChoices, heldIdeas, rememberHeld } from './project-planning-held';
+import { checkedChoices, finishTransfer, forgetTransfer, heldIdeas, pendingTransfer, rememberTransfer, transferOutcome,
+  type PendingTransfer } from './project-planning-held';
 import { effectiveKind, needsManualReview, transferPriority } from '../shared/planning-triage';
-import type { PlanningChange, PlanningProfile, PlanningScope } from '../shared/project-planning';
+import type { PlanningChange, PlanningChoice, PlanningProfile, PlanningScope } from '../shared/project-planning';
 import type { PlanningEdit, PlanningInventory, PlanningSuggestion, ProjectPlanningRequest, ProjectPlanningState } from '../shared/project-planning';
 import type { AgentPreset, CardPriority } from '../shared/types';
 import type { StudioStore } from './store';
-import type { TeamRemoteClient } from './team-remote-client';
+import { TeamRemoteAccessDeniedError, type TeamRemoteClient } from './team-remote-client';
 import type { DeviceManagerService } from './device-manager';
 import { boardReviewProfiles } from './board-review-service';
 import { projectPlanningData } from './project-planning-store';
@@ -14,6 +15,7 @@ import { isVisualReviewer } from './visual-review-cli';
 import { runIsolatedTextReview } from './device-manager-cli';
 import { projectPauseRequested } from './project-pause';
 import { assertSafeModelContext } from './sensitive-content';
+import { TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { designProjectPlan, planningBatches, planningCallCount, planningRows, type PlannerRunner } from './project-planning-model';
 
 type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'> & Partial<Pick<TeamRemoteClient, 'checkoutSession'>>;
@@ -55,6 +57,11 @@ function selectedEdits(job:Job,edits:PlanningEdit[]) {
     return {id:row.id,priority:edit.priority,after:[...edit.after]};
   });
 }
+
+/** The coordinator answered and changed nothing. Any other failure can also happen after the cards were saved. */
+const rejected=(reason:unknown)=>reason instanceof Error && [stale,TEAM_ORDER_LOCKED,TEAM_ORDER_CYCLE].includes(reason.message);
+const denied=(reason:unknown)=>reason instanceof TeamRemoteAccessDeniedError ||
+  reason instanceof Error && reason.message.includes('not permitted');
 
 /** One bounded local model job. Only confirmed apply or manual transfer requests can change the board. */
 export class ProjectPlanningService {
@@ -155,6 +162,54 @@ export class ProjectPlanningService {
     }
   }
 
+  /** Send one confirmed set. After a lost answer, the current inventory decides instead of an error message. */
+  private async promote(scope:PlanningScope,change:Extract<PlanningChange,{action:'apply'}>,before:PlanningInventory,
+    job?:Job,choices?:PlanningChoice[]):Promise<ProjectPlanningState> {
+    const {projectId,team}=scope;
+    const open=pendingTransfer(this.store,scope);
+    if (open) {
+      // Settle an earlier transfer without an answer first. It stays on record until a read has reported its result.
+      const current=await this.inventory(scope);
+      if (current.digest!==before.digest || transferOutcome(open,current)==='saved') throw Error(stale);
+    }
+    const pending:PendingTransfer={digest:before.digest,completed:before.excluded.completed,
+      ids:change.edits.map(edit=>edit.id),...(choices && {choices})};
+    rememberTransfer(this.store,scope,pending);
+    let result:PlanningInventory;
+    try {
+      result=team ? await this.remote.projectPlanning({projectId,...team},change) :
+        projectPlanningData(this.store,projectId,change);
+    } catch (reason) {
+      if (!team || rejected(reason)) {
+        forgetTransfer(this.store,scope);
+        throw reason;
+      }
+      let current:PlanningInventory;
+      try { current=await this.inventory(scope); }
+      catch (failure) {
+        if (denied(failure)) throw reason;
+        return {...this.state(before,job),interrupted:'unknown'};
+      }
+      if (transferOutcome(pending,current)==='saved') return this.promoted(scope,current,pending,true);
+      forgetTransfer(this.store,scope);
+      throw reason;
+    }
+    return this.promoted(scope,result,pending);
+  }
+
+  private promoted(scope:PlanningScope,result:PlanningInventory,pending:PendingTransfer,recovered=false):ProjectPlanningState {
+    // The proposal belongs to the inventory before this transfer.
+    if (this.job?.digest===pending.digest && sameScope(this.job.scope,scope)) this.job=undefined;
+    const state:ProjectPlanningState={...this.state(result),status:'applied',applied:pending.ids.length,
+      ...(recovered && {interrupted:'saved' as const})};
+    try { finishTransfer(this.store,scope,result,pending,recovered); }
+    catch {
+      forgetTransfer(this.store,scope);
+      state.heldUnavailable=true;
+    }
+    return state;
+  }
+
   async handle(request:ProjectPlanningRequest):Promise<ProjectPlanningState> {
     if (this.closed || !request) throw Error(unavailable);
     const scope=scopeOf(request);
@@ -185,15 +240,8 @@ export class ProjectPlanningService {
           return {id,priority:transferPriority(card,held,deferred.get(id)),after:[]};
         });
         if (reviewed.size) throw Error(invalid);
-        const change:PlanningChange={action:'apply',source:'ideas',digest:before.digest,
-          columnId:request.columnId,reorder:true,edits,confirmed:true};
-        const result=team ? await this.remote.projectPlanning({projectId,...team},change) :
-          projectPlanningData(this.store,projectId,change);
-        if (held && !held.changed) {
-          try { rememberHeld(this.store,scope,result,held.rows); }
-          catch { return {...this.state(result),status:'applied',applied:edits.length,heldUnavailable:true}; }
-        }
-        return {...this.state(result),status:'applied',applied:edits.length};
+        return await this.promote(scope,{action:'apply',source:'ideas',digest:before.digest,
+          columnId:request.columnId,reorder:true,edits,confirmed:true},before);
       } finally { this.applying=false; }
     }
     if ('jobId' in request && (!job || job.id!==request.jobId)) throw Error(stale);
@@ -207,22 +255,14 @@ export class ProjectPlanningService {
       const base = {action:'apply' as const,digest:job.digest,edits,reorder:request.reorder,confirmed:true as const};
       if (scope.source && (!request.reorder || !job.data.ideaColumns?.some(col=>col.id===request.columnId))) throw Error(invalid);
       if (!scope.source && request.columnId !== undefined) throw Error(invalid);
-      const change:PlanningChange=scope.source ? {...base,source:scope.source,columnId:request.columnId!} : base;
       this.applying=true;
       try {
+        if (scope.source)
+          return await this.promote(scope,{...base,source:scope.source,columnId:request.columnId!},job.data,job,choices);
         const {projectId,team}=scope;
-        const result=team ? await this.remote.projectPlanning({projectId,...team},change) :
-          projectPlanningData(this.store,projectId,change);
+        const result=team ? await this.remote.projectPlanning({projectId,...team},base) :
+          projectPlanningData(this.store,projectId,base);
         this.job=undefined;
-        if (scope.source) {
-          try {
-            const reviewed=new Set(choices.map(row=>row.id));
-            const existing=heldIdeas(this.store,scope,{...result,digest:job.digest});
-            const previous=existing?.rows.filter(row=>!reviewed.has(row.id))
-              .map(row=>existing.changed && row.kind==='task' ? {...row,kind:'unclear' as const} : row) ?? [];
-            rememberHeld(this.store,scope,result,[...choices,...previous]);
-          } catch { return {...this.state(result),status:'applied',applied:edits.length,heldUnavailable:true}; }
-        }
         return {...this.state(result),status:'applied',applied:edits.length};
       } finally { this.applying=false; }
     }
@@ -279,6 +319,10 @@ export class ProjectPlanningService {
       return this.state(data,next);
     }
     if (!['read','status','stop','discard'].includes(request.action)) throw Error(invalid);
+    const pending=request.action==='read' && !this.applying ? pendingTransfer(this.store,scope) : undefined;
+    const interrupted=pending && transferOutcome(pending,data);
+    if (interrupted==='saved') return this.promoted(scope,data,pending!,true);
+    if (pending) forgetTransfer(this.store,scope);
     const active=this.job;
     const current=active && sameScope(active.scope,scope) ? active : undefined;
     if (current && (data.digest!==current.digest || !data.canPlan || Date.now()-current.created>60*60_000))
@@ -288,7 +332,7 @@ export class ProjectPlanningService {
     if (this.closed) throw Error(unavailable);
     // Never add ideas to an in-progress or ready preview when the user selected only a subset.
     if (current && current.digest===data.digest && scope.source && data.canPlan) data=current.data;
-    return {...this.state(data,current,preferred),
+    return {...this.state(data,current,preferred),...(interrupted && {interrupted}),
       ...(!current && scope.source && {held:heldIdeas(this.store,scope,data)})};
   }
 

@@ -462,6 +462,64 @@ it('allows authorized manual transfer without start permission and blocks retrie
   expect(api).toHaveBeenCalledTimes(2);
 });
 
+async function transfer(...rows: number[]) {
+  for (const row of rows) await click(`.pp-scroll > :nth-child(${row}) .pp-row input`);
+  await click('.pp-transfer-open');
+  await click('.pp-destinations button');
+  await click('.pp-dialog > footer .primary-button');
+  await click('.pp-dialog > footer .primary-button');
+}
+
+it('asks for a check after a lost answer, then reports what the current inventory confirms', async () => {
+  const scope = { ...team, source: 'ideas' } as const;
+  state = { ...initial, ideaColumns, cards: cards.slice(0, 3).map(card => ({ ...card, after: [] })) };
+  await open(scope);
+  api.mockImplementationOnce(async () => ({ ...state, interrupted: 'unknown' }));
+  await transfer(1, 2);
+  const alert = get('.pp-message[role="alert"]');
+  expect(alert.textContent).toContain('noch offen');
+  expect(get<HTMLButtonElement>('.pp-transfer-open').disabled).toBe(true);
+  expect(get<HTMLButtonElement>('.pp-dialog > footer .primary-button').disabled).toBe(true);
+  expect(document.querySelectorAll('.pp-row input:checked')).toHaveLength(2);
+  expect(applied).not.toHaveBeenCalled();
+  api.mockImplementationOnce(async () => ({ ...state, interrupted: 'unsaved' }));
+  await click('.pp-message button');
+  expect(api).toHaveBeenLastCalledWith({ ...scope, action: 'read' });
+  expect(get('.pp-message[role="status"]').textContent).toContain('keine Karten angelegt');
+  expect(document.querySelectorAll('.pp-row input:checked')).toHaveLength(2);
+  expect(get<HTMLButtonElement>('.pp-transfer-open').disabled).toBe(false);
+});
+
+it('opens with the confirmed result of an earlier transfer and refreshes the board once', async () => {
+  state = { ...initial, ideaColumns, status: 'applied', applied: 8, interrupted: 'saved' };
+  await open({ ...team, source: 'ideas' } as typeof team);
+  expect(get('.pp-center').textContent).toContain('Karten angelegt');
+  expect(get('.pp-center').textContent).toContain('8');
+  expect(get('.pp-center').textContent).toContain('Laut aktuellem Stand');
+  expect(applied).toHaveBeenCalledOnce();
+  state = { ...initial, ideaColumns };
+  await click('.pp-dialog > footer .secondary-button');
+  expect(document.querySelectorAll('.pp-row')).toHaveLength(4);
+  expect(document.querySelector('.pp-message')).toBeNull();
+  expect(applied).toHaveBeenCalledOnce();
+});
+
+it('keeps the remaining selection and counts ideas that another device used first', async () => {
+  state = { ...initial, ideaColumns, cards: cards.map(card => ({ ...card, after: [] })) };
+  await open(ideaScope as typeof local);
+  api.mockRejectedValueOnce(Error('Team data changed. Reload before retrying.'));
+  await transfer(1, 2, 3);
+  expect(get('.pp-message[role="alert"]').textContent).toContain('Übernahme fehlgeschlagen');
+  const added = { ...cards[0]!, id: 'added', title: 'Added later' };
+  state = { ...state, digest: 'second', cards: [added, ...state.cards.slice(2)] };
+  await click('.pp-message button');
+  expect(get('.pp-message[role="status"]').textContent).toContain('nicht mehr offen · 2');
+  expect(get('.pp-transfer-open').textContent).toBe('Ins Board (1)');
+  expect(get('.pp-row:has(input:checked)').textContent).toContain('Colour options');
+  await click('.pp-row input');
+  expect(document.querySelector('.pp-message')).toBeNull();
+});
+
 it('budgets and sends only deliberately selected idea sources including entire imported lists', async () => {
   const sources = Array.from({ length: 83 }, (_, index) =>
     ({ ...cards[0]!, id: 'note' + index, title: 'Source ' + index, columnId: 'ideas', column: index < 81 ? 'Inbox' : 'Other' }));

@@ -80,6 +80,7 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
   const [dirty, setDirty] = useState(false);
   const [sources, setSources] = useState(new Set<string>());
   const [manual, setManual] = useState(false);
+  const [taken, setTaken] = useState(0);
   const transferButton = useRef<HTMLButtonElement>(null);
   const busy = !!pending && pending !== 'status';
   const saving = pending === 'apply' || pending === 'transfer';
@@ -99,7 +100,7 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
   const callback = useRef(onApplied);
   callback.current = onApplied;
 
-  const request = useCallback(async (action: Action, revise?: ProjectPlanningState, preserveDigest?: string) => {
+  const request = useCallback(async (action: Action, revise?: ProjectPlanningState, preserveDigest?: string, recheck?: Set<string>) => {
     // A slow status read must never prevent stopping, or replace a newer stop response.
     if (lock.current && !(lock.current === 'status' && action.action === 'stop')) return;
     const token = ++generation.current;
@@ -130,11 +131,17 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
           setDirty(false);
           return;
         }
-        if (result.digest !== preserveDigest) setSources(new Set());
+        if (result.digest !== preserveDigest) {
+          // After a rejected or interrupted transfer, keep only chosen ideas that are still open. Never add new ones.
+          const open = new Set(result.cards.map(card => card.id));
+          const kept = [...recheck ?? []].filter(id => open.has(id));
+          setSources(new Set(kept));
+          setTaken((recheck?.size ?? 0) - kept.length);
+        }
         selectAgent(result.agents.find(a => a.id === result.preferredAgentId)?.id ?? '');
       }
       if (action.action === 'discard' || result.status === 'applied') setDirty(false);
-      if ((action.action === 'apply' || action.action === 'transfer') && result.status === 'applied') {
+      if (result.status === 'applied') {
         try { await callback.current?.(); }
         catch { if (token === generation.current) setError('refreshFailed'); }
       }
@@ -176,6 +183,11 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
     setManual(false);
     requestAnimationFrame(() => transferButton.current?.focus());
   };
+  const uncertain = state?.interrupted === 'unknown';
+  const reload = () => void request({ action: 'read' }, undefined, state?.digest,
+    ideas && state?.status === 'idle' ? sources : undefined);
+  const choose = (next: Set<string>) => { setTaken(0); setSources(next); };
+  const notice = state?.interrupted === 'unsaved' ? t('transferUnsaved') : state?.interrupted === 'changed' ? t('transferChanged') : '';
   const reset = () => void request(jobId ? { action: 'discard', jobId } : { action: 'read' });
   const choosing = ideas && state?.status === 'idle';
   const onlyTransfer = choosing && (manualOnly || !state.canPlan);
@@ -227,8 +239,13 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
     </header>
     {error && <div className="pp-message" role="alert">{t(error)}
       {error !== 'refreshFailed' && <button className="text-button" type="button" disabled={busy}
-        onClick={() => void request({ action: 'read' })}>{b('reload')}</button>}
+        onClick={reload}>{b('reload')}</button>}
     </div>}
+    {!error && uncertain && <div className="pp-message" role="alert">{t('transferUnknown')}
+      <button className="text-button" type="button" disabled={busy} onClick={reload}>{t('checkResult')}</button>
+    </div>}
+    {!error && notice && <p className="pp-message" role="status">{notice}</p>}
+    {!error && choosing && taken > 0 && <p className="pp-message" role="status">{t('taken')} · {taken}. {t('takenHint')}</p>}
     {limitation && <>
       <div className="pp-center"><h3>{t('access')}</h3><p>{t(limitation)}</p></div>
       <footer><button type="button" className="primary-button" onClick={dismiss}>{closeLabel}</button></footer>
@@ -240,7 +257,7 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
         onClick={() => { if (window.confirm(t('discardConfirm'))) reset(); }}>{t('discard')}</button>
       <button type="button" className="primary-button" disabled={busy} onClick={() => setEarlierJob(undefined)}>{t('viewPlan')}</button>
     </footer>}
-    {!earlier && state && state.status === 'ready' && jobId && <ProjectPlanningDraft key={jobId} language={language} state={state} busy={busy}
+    {!earlier && state && state.status === 'ready' && jobId && <ProjectPlanningDraft key={jobId} language={language} state={state} busy={busy || uncertain}
       onApply={(edits, reorder, columnId, choices) => void request({ action: 'apply', jobId, digest: state.digest,
         edits, reorder, confirmed: true, ...(columnId ? { columnId } : {}), ...(choices && {choices}) })}
       discard={reset} onEdit={() => setDirty(true)}
@@ -250,11 +267,12 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
         {state.status === 'applied' && <Check size={26} aria-hidden />}
         <h3>{message}</h3>
         {state.status === 'applied' && applied !== undefined && <p>{boardCount(language, 'cards', applied)}</p>}
+        {state.interrupted === 'saved' && <p>{t('transferSaved')}</p>}
         {state.heldUnavailable && <p role="alert">{t('heldFailed')}</p>}
         {state.status !== 'applied' && <span>{t('calls')} · {state.completed} / {state.total}</span>}
       </div>
       <footer>
-        {state.status !== 'applied' && <button type="button" className="secondary-button" disabled={busy}
+        {(state.status !== 'applied' || state.interrupted === 'saved') && <button type="button" className="secondary-button" disabled={busy}
           onClick={reset}>{b('reload')}</button>}
         <button type="button" className="primary-button" disabled={busy} onClick={dismiss}>{r('close')}</button>
       </footer>
@@ -262,10 +280,10 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
     {state && (state.status === 'idle' || running) && <>
       {manual && choosing && <ManualIdeaTransfer state={state} language={language} sources={sources} busy={busy}
         onOrder={setSources} onBack={leaveManual} onConfirm={(columnId, reviewed) => void request({ action: 'transfer',
-          digest: state.digest, columnId, ideaIds: [...sources], confirmed: true, ...(reviewed.length && {reviewed}) })} />}
+          digest: state.digest, columnId, ideaIds: [...sources], confirmed: true, ...(reviewed.length && {reviewed}) }, undefined, state.digest)} />}
       <div className="pp-body" hidden={manual}>
         {state.cards.length ? <PlanningInventoryList key={jobId} cards={state.cards} language={language} ideas={ideas} held={state.held}
-          selection={choosing ? { sources, change: setSources, disabled: busy } : undefined} /> :
+          selection={choosing ? { sources, change: choose, disabled: busy } : undefined} /> :
           <p className="pp-center" role="status">{t('empty')}</p>}
         <aside className="pp-inspector">
           {running ? <>
@@ -337,7 +355,7 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
           {!onlyTransfer && !running && batches > 1 && <small>{t('batches')} · {batches}{synthesis > 0 && ' / ' + t('synthesis') + ' · ' + synthesis}</small>}
         </div>
         {choosing && sources.size > 0 && state.canApply && <button className="secondary-button pp-transfer-open" ref={transferButton} type="button"
-          disabled={busy || !!error || !state.ideaColumns?.length} onClick={() => setManual(true)}>
+          disabled={busy || uncertain || !!error || !state.ideaColumns?.length} onClick={() => setManual(true)}>
           {t('toBoard')} ({sources.size})
         </button>}
         {running && jobId ? <>
@@ -346,7 +364,7 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
           <button type="button" className="primary-button" onClick={dismiss}>{t('continue')}</button>
         </> : !onlyTransfer && (!choosing || sources.size > 0) &&
           <button type="button" className="primary-button"
-            disabled={busy || !!error || tooLong || readOnly || !agent || !state.cards.length || total < 1 || state.ideaColumns?.length === 0} onClick={start}>
+            disabled={busy || uncertain || !!error || tooLong || readOnly || !agent || !state.cards.length || total < 1 || state.ideaColumns?.length === 0} onClick={start}>
             {pending === 'start' ? t('running') : t('send')}
           </button>}
       </footer>}

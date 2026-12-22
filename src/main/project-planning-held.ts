@@ -2,8 +2,9 @@ import { planningKinds, type HeldIdeas, type PlanningChoice, type PlanningEdit, 
   type PlanningScope, type PlanningSuggestion } from '../shared/project-planning';
 import type { StudioStore } from './store';
 
-const key = ({projectId, team}: PlanningScope) =>
-  'held-ideas/' + JSON.stringify([projectId, team?.workspaceId, team?.expectedMemberId]);
+const owner = ({projectId, team}: PlanningScope) => JSON.stringify([projectId, team?.workspaceId, team?.expectedMemberId]);
+const key = (scope: PlanningScope) => 'held-ideas/' + owner(scope);
+const pendingKey = (scope: PlanningScope) => 'pending-ideas/' + owner(scope);
 const invalid = 'Invalid planning choice.';
 
 function choices(rows: PlanningChoice[]) {
@@ -51,4 +52,48 @@ export function rememberHeld(store: StudioStore, scope: PlanningScope, data: Pla
   }
   store.db.prepare('INSERT INTO settings(key,value_json) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json')
     .run(key(scope), JSON.stringify({digest:data.digest,rows:remaining}));
+}
+
+/** One confirmed set whose answer has not arrived yet. Identifiers and local classifications only. */
+export type PendingTransfer = { digest: string; completed: number; ids: string[]; choices?: PlanningChoice[] };
+
+/** Written before the request leaves this device, so a lost answer can still be checked after a restart. */
+export function rememberTransfer(store: StudioStore, scope: PlanningScope, pending: PendingTransfer) {
+  store.db.prepare('INSERT INTO settings(key,value_json) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json')
+    .run(pendingKey(scope), JSON.stringify(pending));
+}
+
+export function forgetTransfer(store: StudioStore, scope: PlanningScope) {
+  store.db.prepare('DELETE FROM settings WHERE key=?').run(pendingKey(scope));
+}
+
+export function pendingTransfer(store: StudioStore, scope: PlanningScope): PendingTransfer | undefined {
+  if (scope.source !== 'ideas') return;
+  const raw = store.db.prepare('SELECT value_json FROM settings WHERE key=?').pluck().get(pendingKey(scope));
+  return typeof raw === 'string' ? JSON.parse(raw) as PendingTransfer : undefined;
+}
+
+/** Each confirmed set is saved completely or not at all. An idea that is still open therefore rules out success.
+ * A removed idea is gone as well, so the number of promoted sources has to match before claiming a result. */
+export function transferOutcome({digest, completed, ids}: PendingTransfer, data: PlanningInventory): 'saved' | 'unsaved' | 'changed' {
+  if (data.digest === digest) return 'unsaved';
+  const open = new Set(data.cards.map(card => card.id));
+  return !ids.some(id => open.has(id)) && data.excluded.completed >= completed + ids.length ? 'saved' : 'changed';
+}
+
+/** Carry the classifications of the remaining ideas over to the confirmed inventory. After a lost answer, others may
+ * have edited these ideas in the meantime. The earlier digest then marks them for another look. */
+export function finishTransfer(store: StudioStore, scope: PlanningScope, result: PlanningInventory,
+  {digest, choices: reviewed}: PendingTransfer, recovered: boolean) {
+  store.db.transaction(() => {
+    const held = heldIdeas(store, scope, {...result, digest});
+    const data = recovered ? {...result, digest} : result;
+    if (reviewed) {
+      const known = new Set(reviewed.map(row => row.id));
+      const previous = held?.rows.filter(row => !known.has(row.id))
+        .map(row => held.changed && row.kind === 'task' ? {...row, kind: 'unclear' as const} : row) ?? [];
+      rememberHeld(store, scope, data, [...reviewed, ...previous]);
+    } else if (held && !held.changed) rememberHeld(store, scope, data, held.rows);
+    forgetTransfer(store, scope);
+  })();
 }

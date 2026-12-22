@@ -105,4 +105,6 @@ export type ProjectPlanningState = PlanningInventory & {
   unclassified:string[];
   error?:'agent'|'changed'|'unsafe'|'unavailable';
   applied?:number;
+  /** The answer to the last confirmed transfer was lost. Only a later read of the inventory settles what was saved. */
+  interrupted?:'saved'|'unsaved'|'changed'|'unknown';
 };
