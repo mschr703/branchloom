@@ -167,14 +167,14 @@ function parse(source: string) {
 }
 
 function receive<T>(child: CodexPipeProcess, signal: AbortSignal, validate: (value: unknown) => T,
-  onUsage?: (usage: CodexTokenUsage) => void, onStarted?: () => void): Promise<T> {
+  onUsage?: (usage: CodexTokenUsage) => void, onStarted?: () => void, limit = 90_000): Promise<T> {
   return new Promise((resolve, reject) => {
     let phase: 'thread' | 'turn' | 'items' | 'end' = 'thread';
     let answer: T | undefined;
     let tokens: CodexTokenUsage | null = null;
     let pending = '', stopped = '', bytes = 0, finished = false;
     let grace: NodeJS.Timeout | undefined;
-    const timeout = setTimeout(() => stop('DEVICE_MANAGER_TIMEOUT'), 90_000);
+    const timeout = setTimeout(() => stop('DEVICE_MANAGER_TIMEOUT'), limit);
     const abort = () => stop(cancelled);
     function finish(exitCode: number) {
       if (finished) return;
@@ -290,7 +290,7 @@ export async function runDeviceManager({ agent, signal, question, cards, advice,
 /** Callers supply a fixed schema and revalidate the answer against their own confirmed projection. */
 export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'], signal: AbortSignal, schema: object,
   prompt: string, validate: (value: unknown) => T, onUsage?: (usage: CodexTokenUsage) => void,
-  onStarted?: () => void, effort?: DeviceManagerInput['effort'] | null): Promise<T> {
+  onStarted?: () => void, effort?: DeviceManagerInput['effort'] | null, limit?: number): Promise<T> {
   if (signal.aborted) throw new Error(cancelled);
   let cwd: string | undefined;
   let child: CodexPipeProcess;
@@ -300,7 +300,7 @@ export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'
       writeFileSync(join(cwd, 'schema.json'), JSON.stringify(schema), { mode: 0o600, flag: 'wx' });
       child = effort ? launchIsolatedCodexReview(agent, cwd, prompt, 'text', effort) : launchIsolatedCodexReview(agent, cwd, prompt, 'text');
     } catch { throw new Error(failure); }
-    return await receive(child, signal, validate, onUsage, onStarted);
+    return await receive(child, signal, validate, onUsage, onStarted, limit);
   } finally {
     try { if (cwd) rmSync(cwd, { force: true, recursive: true, maxRetries: 3 }); }
     catch { throw new Error('DEVICE_MANAGER_CLEANUP'); }

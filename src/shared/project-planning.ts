@@ -15,6 +15,9 @@ export function planningCallCount(count: number) {
   return calls;
 }
 
+/** One broken or late answer may be asked for again. The person confirms this maximum. */
+export const planningCallLimit = (count: number) => count ? planningCallCount(count) + 1 : 0;
+
 export type PlanningScope = RoleScope & { source?: 'ideas' };
 export type PlanningCard = {
   id: string;

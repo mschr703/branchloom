@@ -4,15 +4,16 @@ import { planningKinds } from '../shared/project-planning';
 import { titleNeedsReview } from '../shared/planning-triage';
 import { specialistSignals } from '../shared/specialist-signals';
 import { runIsolatedTextReview } from './device-manager-cli';
-import { assertSafeModelContext, sharedTeamTitle } from './sensitive-content';
+import { assertSafeModelContext, scanModelContext, sharedTeamTitle } from './sensitive-content';
 
 import { planningBatchSize as batchSize, planningFanIn as fanIn } from '../shared/project-planning';
-export { planningBatches, planningCallCount } from '../shared/project-planning';
+export { planningBatches, planningCallCount, planningCallLimit } from '../shared/project-planning';
 const priorities: CardPriority[] = ['none','low','medium','high','urgent'];
 const roles: PlanningRole[] = ['planning','design','code','test','general'];
 const reviewers: PlanningReview[] = ['design','ux','qa','security'];
 
-type Row = { n: number; title: string; description?: string; column: string; priority: CardPriority; after: number[] };
+type Row = { n: number; title: string; description?: string; column: string; priority: CardPriority; after: number[];
+  /** The title must not leave this device. The card stays in the plan without a proposal. */ withheld?: true };
 type Group = { name: string; reason: string; priority: CardPriority; role: PlanningRole;
   reviewer: PlanningReview | 'none'; items: number[] };
 type Link = { item:number; after:number };
@@ -39,7 +40,11 @@ const sourceSchema = object({ ...schema.properties,
   triage: object(Object.fromEntries([...planningKinds, 'now'].map(key => [key, list(index, batchSize)]))),
 });
 
-function invalid(): never { throw Error('Invalid project plan'); }
+/** `problem` tells the agent what to repair. It never contains card text. */
+class InvalidPlan extends Error { constructor(readonly problem = 'nicht dem Schema entspricht') { super('Invalid project plan'); } }
+function invalid(problem?: string): never { throw new InvalidPlan(problem); }
+/** A thorough profile needs longer for 80 descriptions than for one chat answer. */
+const callTimeout = 5 * 60_000;
 function safeText(value: unknown, limit: number) {
   if (typeof value !== 'string' || value.length > limit || !value.trim() || /[\x00-\x1f\x7f]/.test(value)) invalid();
   assertSafeModelContext([{field:'Plan',text:value}]);
@@ -49,10 +54,12 @@ function safeText(value: unknown, limit: number) {
 function answer(raw: unknown, source: Set<number>): Answer {
   const result = raw as Answer;
   if (!result || !Array.isArray(result.groups) || result.groups.length < 1 || result.groups.length > 8) invalid();
+  const known = (n: number) => { if (!source.has(n)) invalid(`eine Nummer nennt, die es in diesem Abschnitt nicht gibt (${Number(n)})`); };
   const links = (values: Link[]) => {
     if (!Array.isArray(values) || values.length > batchSize) invalid();
     return values.map(({item,after}) => {
-      if (!source.has(item) || !source.has(after) || item === after) invalid();
+      known(item); known(after);
+      if (item === after) invalid('eine Karte mit sich selbst verbindet');
       return { item,after };
     });
   };
@@ -62,7 +69,7 @@ function answer(raw: unknown, source: Set<number>): Answer {
         !priorities.includes(row.priority) || !roles.includes(row.role) ||
         !(row.reviewer === 'none' || reviewers.includes(row.reviewer))) invalid();
     const items = row.items.filter(n => {
-      if (!source.has(n)) invalid();
+      known(n);
       if (seen.has(n)) return false;
       seen.add(n);
       return true;
@@ -74,7 +81,8 @@ function answer(raw: unknown, source: Set<number>): Answer {
   if (result.triage) {
     for (const key of [...planningKinds, 'now'] as const) {
       const entries = result.triage[key];
-      if (!Array.isArray(entries) || entries.length > batchSize || entries.some(n => !source.has(n))) invalid();
+      if (!Array.isArray(entries) || entries.length > batchSize) invalid();
+      entries.forEach(known);
     }
   }
   return {groups,links:links(result.links),duplicates:links(result.duplicates),triage:result.triage};
@@ -84,17 +92,20 @@ const fold = (s:string) => s.normalize('NFKC').toLowerCase().replace(/\s+/gu,' '
 const short = (s:string, size:number) => s.slice(0,size).replace(/[\uD800-\uDBFF]$/,'');
 export function planningRows(cards: PlanningCard[]): Row[] {
   const ids = new Map(cards.map((card,i) => [card.id,i+1]));
-  return cards.map((card,i) => {
-    // Reject sensitive titles before truncation, even if they fall in the very last batch.
-    assertSafeModelContext([{field:'Card',text:card.title},{field:'Column',text:card.column}]);
-    const title = sharedTeamTitle(card.title);
-    const column = short(sharedTeamTitle(card.column),80);
-    if (!title || !column || title.includes('[Sensitive title hidden]') || column.includes('[Sensitive title hidden]')) invalid();
+  // Check whole texts before truncation, even if they fall in the very last batch.
+  const safe = (text: string) => {
+    const shared = scanModelContext([{field:'Card',text}]).length ? '' : sharedTeamTitle(text);
+    return shared.includes('[Sensitive title hidden]') ? '' : shared;
+  };
+  const rows = cards.map((card,i): Row => {
+    const title = safe(card.title);
     if (card.description) assertSafeModelContext([{field:'Description',text:card.description}]);
-    return {n:i+1,title,column,priority:card.priority,
+    return {n:i+1,title,column:short(safe(card.column),80) || '—',priority:card.priority,...(!title && {withheld:true as const}),
       ...(card.description && {description:card.description, ...(card.descriptionTruncated && {excerpt:true})}),
       after:card.after.flatMap(id=>ids.has(id) ? [ids.get(id)!] : [])};
   });
+  if (rows.length && rows.every(row=>row.withheld)) invalid();
+  return rows;
 }
 
 function chunks<T>(rows: T[], size: number) {
@@ -118,7 +129,8 @@ const instructions = [
 export async function designProjectPlan(input: {
   agent: AgentPreset; goal: string; cards: PlanningCard[]; rows:Row[]; signal: AbortSignal;
   effort?: Parameters<PlannerRunner>[7];
-  run:PlannerRunner; before:()=>Promise<void>; progress:(covered:number)=>void;
+  run:PlannerRunner; before:()=>Promise<void>;
+  /** After every finished call, also a failed one. */ progress:(covered:number)=>void;
 }) {
   const {agent,goal,cards,rows,signal,run} = input;
   const byNo = new Map(rows.map(row=>[row.n,row]));
@@ -130,22 +142,39 @@ export async function designProjectPlan(input: {
   const links: Link[] = [];
   const first = new Map<string,number>();
   for (const [i,card] of cards.entries()) {
-    if (card.descriptionTruncated) continue;
+    if (card.descriptionTruncated || rows[i]!.withheld) continue;
     const key=JSON.stringify([fold(card.title),fold(card.description??'')]), other=first.get(key);
     if (other) duplicates.set(i+1,other);
     else first.set(key,i+1);
   }
-  async function ask(data:{n:number}[], synthesis:boolean) {
+  let covered=0, repeats=1;
+  let failure:unknown;
+  /** Undefined after a call that could not be repaired. A changed board or a stop still ends the whole plan. */
+  async function ask(data:{n:number}[], synthesis:boolean, problem=''): Promise<Group[]|undefined> {
     await input.before();
     signal.throwIfAborted();
     const prompt = instructions + '\n' + (synthesis ?
       'Dies sind Arbeitspakete mit je einer Beispielkarte n. Ordne die Pakete gemeinsam, auch über Abschnittsgrenzen. Links oder Duplikate nur zwischen den konkreten Beispielkarten.\n' :
       'Ordne jede Quelle genau einem Typ in triage zu. Nutze Titel, Liste und Beschreibung. task nur für konkrete Arbeit, concept für Erklärungen und Regeln, reference für Übersichten und Nachschlagematerial, mixed für beides mit Aufgabe, unclear bei Zweifel oder Widerspruch. Erklärungen sind keine Aufträge.\n' +
       'Nenne in now zusätzlich die höchstens acht wichtigsten task-Nummern für eine erste funktionierende Fassung passend zum Ziel. Leere Listen sind erlaubt. after nennt vorhandene Voraussetzungen. Füge nur notwendige neue Verbindungen hinzu.\n') +
-      JSON.stringify({goal,items:data});
+      JSON.stringify({goal,items:data}) +
+      (problem && `\nDeine vorige Antwort war nicht verwendbar, weil sie ${problem}. Bearbeite diesen Abschnitt noch einmal vollständig.`);
     const numbers=new Set(data.map(row=>row.n));
-    const reply=await run(agent,signal,synthesis ? schema : sourceSchema,prompt,value=>answer(value,numbers),undefined,undefined,
-      input.effort === undefined ? 'low' : input.effort);
+    let broken='';
+    let reply:Answer;
+    try {
+      reply=await run(agent,signal,synthesis ? schema : sourceSchema,prompt,value=>{
+        try { return answer(value,numbers); }
+        catch (reason) { broken=reason instanceof InvalidPlan ? reason.problem : 'geschützten Text enthält'; throw reason; }
+      },undefined,undefined,input.effort === undefined ? 'low' : input.effort,callTimeout);
+    } catch (reason) {
+      signal.throwIfAborted();
+      input.progress(covered);
+      failure=reason;
+      if (!repeats) return;
+      repeats--;
+      return ask(data,synthesis,broken);
+    }
     signal.throwIfAborted();
     links.push(...reply.links);
     if (!synthesis && reply.triage) {
@@ -156,23 +185,36 @@ export async function designProjectPlan(input: {
     return reply.groups;
   }
   // Bring exact matches and related prefixes together even across distant Trello lists.
-  const sorted=[...rows].sort((a,b)=>fold(a.title).localeCompare(fold(b.title)) || a.n-b.n);
+  const sorted=rows.filter(row=>!row.withheld).sort((a,b)=>fold(a.title).localeCompare(fold(b.title)) || a.n-b.n);
   let layer: Topic[][]=[];
-  let covered=0;
-  for (const batch of chunks(sorted,batchSize)) {
-    const groups = await ask(batch,false);
+  const batches=chunks(sorted,batchSize);
+  let failed=0;
+  for (const batch of batches) {
+    const inside=new Set(batch.map(row=>row.n));
+    // Only offer numbers that the answer may use.
+    const groups = await ask(batch.map(row=>({...row,after:row.after.filter(n=>inside.has(n))})),false);
+    if (!groups) {
+      // The other portions are paid for and still useful. Give up only if this is not a single incident.
+      if (!layer.length || ++failed>Math.max(1,batches.length/8)) throw failure;
+      continue;
+    }
     for (const g of groups) for (const n of g.items) labels.set(n,g);
     layer.push(groups.map(({name,items})=>({name,items})));
     covered+=batch.length;
     input.progress(covered);
   }
   // Bound both input and output for the full import limit. Every topic reaches the next level.
-  while (layer.length > 1) {
+  synthesis: while (layer.length > 1) {
     const next:Topic[][]=[];
     for (const portion of chunks(layer,fanIn)) {
       const topics=portion.flat();
       const anchors=topics.map(t=>({n:t.items[0]!,topic:t.name,count:t.items.length,title:byNo.get(t.items[0]!)!.title}));
       const groups=await ask(anchors,true);
+      if (!groups) {
+        // Types and topics of each portion remain. Nobody compared them, so there is no common first selection.
+        now.clear();
+        break synthesis;
+      }
       const remaining=new Map(topics.map(t=>[t.items[0]!,t]));
       const merged=groups.map(g=>({name:g.name,items:g.items.flatMap(n=>{
         const topic=remaining.get(n)!;

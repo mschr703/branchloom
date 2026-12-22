@@ -102,8 +102,9 @@ it('exposes uncovered cards and fails closed on foreign references, never author
   expect(one.unclassified).toEqual([f.b]);
   expect(one.suggestions).toHaveLength(3);
   expect((await f.service.handle({action:'discard',projectId:f.projectId,jobId:one.jobId!})).status).toBe('idle');
-  expect((await f.wait(await f.start())).status).toBe('failed');
-  expect(calls).toBe(2);
+  // The same foreign number twice. One repeat is part of the confirmed maximum.
+  expect(await f.wait(await f.start())).toMatchObject({status:'failed',completed:2,total:2,suggestions:[]});
+  expect(calls).toBe(3);
 });
 
 it('checks all 5,000 inputs, synthesizes bounded groups, catches distant duplicates and respects existing cross-batch order',async()=>{

@@ -20,7 +20,7 @@ const make = (n: number): PlanningSuggestion => ({
   role: 'test', reviewer: null, duplicateOf: null,
 });
 const initial: ProjectPlanningState = {
-  status: 'idle', digest: 'first', cards, completed: 0, covered: 0, batches: 2, total: 3, excluded: { archived: 3, completed: 2, locked: 1 },
+  status: 'idle', digest: 'first', cards, completed: 0, covered: 0, batches: 2, total: 4, excluded: { archived: 3, completed: 2, locked: 1 },
   canApply: true, canPlan: true, agents: [{ id: 'A', name: 'Planner', model: 'example-model' },
     { id: 'B', name: 'Second', model: null }], preferredAgentId: 'A', suggestions: [], unclassified: [],
 };
@@ -185,8 +185,8 @@ it('protects an earlier plan and never silently truncates a long chat goal', asy
 it('previews the complete source, profile, exclusions and call limit before authorizing a team request', async () => {
   await open(team);
   expect(api).toHaveBeenCalledExactlyOnceWith({ ...team, action: 'read' });
-  expect(get('.pp-dialog').textContent).toContain('Maximale Aufrufe · 3');
-  expect(get('.pp-budget').textContent).toContain('Kartenabschnitte · 2 / Abgleiche · 1');
+  expect(get('.pp-dialog').textContent).toContain('Maximale Aufrufe · 4');
+  expect(get('.pp-budget').textContent).toContain('Kartenabschnitte · 2 / Abgleiche · 1 / Wiederholung, falls ein Aufruf misslingt · 1');
   expect(get('.pp-inspector').textContent).toContain('Archiviert · 3');
   expect(get('.pp-scroll').textContent).toContain('Bestehende Vorgänger · #2');
   expect(get('.pp-scroll').textContent).not.toContain('card1');
@@ -722,16 +722,16 @@ it('budgets and sends only deliberately selected idea sources including entire i
   await input('.pp-tools select', 'Inbox');
   await click('.pp-actions input');
   expect(get('.pp-dialog > footer .primary-button').textContent).toBe('Mit Manager planen');
-  expect(get('.pp-budget').textContent).toContain('Ausgewählt · 81 / Maximale Aufrufe · 3');
+  expect(get('.pp-budget').textContent).toContain('Ausgewählt · 81 / Maximale Aufrufe · 4');
   await click('.pp-row input');
-  expect(get('.pp-budget').textContent).toContain('Ausgewählt · 80 / Maximale Aufrufe · 1');
+  expect(get('.pp-budget').textContent).toContain('Ausgewählt · 80 / Maximale Aufrufe · 2');
   await input('.pp-tools select', 'Other');
   expect(get('.pp-pages').textContent).toContain('Quellen · 2');
   await click('.pp-actions button');
   expect(get('.pp-pages').textContent).toContain('Quellen · 80');
   expect(get('.pp-row .pp-title').textContent).toBe('Source 1');
   expect(api).toHaveBeenCalledTimes(1);
-  api.mockResolvedValueOnce({ ...running, cards: sources.slice(1, 81), ideaColumns, total: 1, batches: 1 });
+  api.mockResolvedValueOnce({ ...running, cards: sources.slice(1, 81), ideaColumns, total: 2, batches: 1 });
   await click('.pp-dialog footer .primary-button');
   expect(api).toHaveBeenLastCalledWith({ ...ideaScope, action: 'start', agentId: 'A', goal: '', digest: 'first',
     confirmed: true, includeDescriptions: true, ideaIds: sources.slice(1, 81).map(row => row.id) });

@@ -17,7 +17,7 @@ import { runIsolatedTextReview } from './device-manager-cli';
 import { projectPauseRequested } from './project-pause';
 import { assertSafeModelContext } from './sensitive-content';
 import { TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
-import { designProjectPlan, planningBatches, planningCallCount, planningRows, type PlannerRunner } from './project-planning-model';
+import { designProjectPlan, planningBatches, planningCallLimit, planningRows, type PlannerRunner } from './project-planning-model';
 
 type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'> & Partial<Pick<TeamRemoteClient, 'checkoutSession'>>;
 type Manager = Pick<DeviceManagerService,'settings'>;
@@ -108,7 +108,7 @@ export class ProjectPlanningService {
     return {...data,cards,descriptions:job?.descriptions,agents,profile,profileUnavailable:preferred?.profileUnavailable,
       preferredAgentId:profile?.agentId ?? job?.agent.id,
       status:job?.status??'idle', jobId:job?.id, jobAgentId:job?.agent.id, jobGoal:job?.goal,
-      batches:planningBatches(data.cards.length),completed:job?.completed??0,total:planningCallCount(data.cards.length),covered:job?.covered??0,
+      batches:planningBatches(data.cards.length),completed:job?.completed??0,total:planningCallLimit(data.cards.length),covered:job?.covered??0,
       suggestions:job?.suggestions??[],unclassified:job?.unclassified??[],error:job?.error};
   }
 

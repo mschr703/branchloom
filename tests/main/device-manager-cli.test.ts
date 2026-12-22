@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceManagerCard, DeviceManagerInput, DeviceManagerResult } from '../../src/shared/device-manager-cli';
-import { checkedDeviceManagerResult, deviceManagerPromptSize, runDeviceManager } from '../../src/main/device-manager-cli';
+import { checkedDeviceManagerResult, deviceManagerPromptSize, runDeviceManager, runIsolatedTextReview } from '../../src/main/device-manager-cli';
 import { resolveAgentLauncher } from '../../src/main/cli';
 import { runTeamSpecialist } from '../../src/main/team-manager-specialist-cli';
 
@@ -329,11 +329,17 @@ describe('device manager response boundary', () => {
     const expired = runDeviceManager(input);
     vi.advanceTimersByTime(90_000);
     await expect(expired).rejects.toThrow(/^DEVICE_MANAGER_TIMEOUT$/);
+    // A plan over many cards may take longer. The limit is still bounded.
+    const thorough = runIsolatedTextReview(input.agent, input.signal, {}, 'fixture', value => value, undefined, undefined, undefined, 300_000);
+    vi.advanceTimersByTime(299_999);
+    expect(fake.stop).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1);
+    await expect(thorough).rejects.toThrow(/^DEVICE_MANAGER_TIMEOUT$/);
     fake.stop.mockReturnValueOnce(false);
     const hung = runDeviceManager(input);
     vi.advanceTimersByTime(93_000);
     await expect(hung).rejects.toThrow(/^DEVICE_MANAGER_STOP$/);
-    expect(fake.stop).toHaveBeenCalledTimes(3);
+    expect(fake.stop).toHaveBeenCalledTimes(4);
     expect(vi.getTimerCount()).toBe(0);
   });
 

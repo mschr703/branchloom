@@ -176,6 +176,7 @@ const labels = {
     'Each call may incur charges. The board stays unchanged until you confirm.',
     'Chaque appel peut être facturé. Le tableau reste inchangé avant votre confirmation.',
     '每次调用都可能产生费用。确认前不会修改看板。', 'Каждый вызов может быть платным. До подтверждения доска не изменится.'),
+  repeat: line('Wiederholung, falls ein Aufruf misslingt', 'Repeat if a call fails', 'Nouvel essai si un appel échoue', '调用失败时重试', 'Повтор, если вызов не удался'),
   max: line('Maximale Aufrufe', 'Maximum calls', 'Nombre maximal d’appels', '最多调用次数', 'Максимум вызовов'),
   send: line('An Codex senden', 'Send to Codex', 'Envoyer à Codex', '发送至 Codex', 'Отправить в Codex'),
   running: line('Codex plant das Projekt', 'Codex is planning the project', 'Codex planifie le projet', 'Codex 正在规划项目', 'Codex составляет план'),

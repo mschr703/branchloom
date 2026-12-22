@@ -90,7 +90,7 @@ it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')(
       }
       // Five real batches of 80 titles, followed by one cross-batch synthesis.
       expect(plan, 'Last completed call ' + plan.completed + ', error ' + plan.error).toMatchObject({
-        status: 'ready', covered: 400, completed: 6, total: 6, digest: before.digest,
+        status: 'ready', covered: 400, completed: 6, total: 7, digest: before.digest,
       });
       const rows = plan.suggestions;
       expect(rows).toHaveLength(400);
