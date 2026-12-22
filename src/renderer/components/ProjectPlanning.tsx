@@ -241,8 +241,8 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
       <button type="button" className="primary-button" disabled={busy} onClick={() => setEarlierJob(undefined)}>{t('viewPlan')}</button>
     </footer>}
     {!earlier && state && state.status === 'ready' && jobId && <ProjectPlanningDraft key={jobId} language={language} state={state} busy={busy}
-      onApply={(edits, reorder, columnId) => void request({ action: 'apply', jobId, digest: state.digest,
-        edits, reorder, confirmed: true, ...(columnId ? { columnId } : {}) })}
+      onApply={(edits, reorder, columnId, choices) => void request({ action: 'apply', jobId, digest: state.digest,
+        edits, reorder, confirmed: true, ...(columnId ? { columnId } : {}), ...(choices && {choices}) })}
       discard={reset} onEdit={() => setDirty(true)}
       revise={ideas && state.canPlan ? () => void request({ action: 'discard', jobId }, state) : undefined} />}
     {state && finished && <>
@@ -250,6 +250,7 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
         {state.status === 'applied' && <Check size={26} aria-hidden />}
         <h3>{message}</h3>
         {state.status === 'applied' && applied !== undefined && <p>{boardCount(language, 'cards', applied)}</p>}
+        {state.heldUnavailable && <p role="alert">{t('heldFailed')}</p>}
         {state.status !== 'applied' && <span>{t('calls')} · {state.completed} / {state.total}</span>}
       </div>
       <footer>
@@ -260,10 +261,10 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
     </>}
     {state && (state.status === 'idle' || running) && <>
       {manual && choosing && <ManualIdeaTransfer state={state} language={language} sources={sources} busy={busy}
-        onOrder={setSources} onBack={leaveManual} onConfirm={columnId => void request({ action: 'transfer',
-          digest: state.digest, columnId, ideaIds: [...sources], confirmed: true })} />}
+        onOrder={setSources} onBack={leaveManual} onConfirm={(columnId, reviewed) => void request({ action: 'transfer',
+          digest: state.digest, columnId, ideaIds: [...sources], confirmed: true, ...(reviewed.length && {reviewed}) })} />}
       <div className="pp-body" hidden={manual}>
-        {state.cards.length ? <PlanningInventoryList key={jobId} cards={state.cards} language={language} ideas={ideas}
+        {state.cards.length ? <PlanningInventoryList key={jobId} cards={state.cards} language={language} ideas={ideas} held={state.held}
           selection={choosing ? { sources, change: setSources, disabled: busy } : undefined} /> :
           <p className="pp-center" role="status">{t('empty')}</p>}
         <aside className="pp-inspector">

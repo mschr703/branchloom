@@ -1,5 +1,7 @@
 import type { AgentPreset, CardPriority } from '../shared/types';
-import type { PlanningCard, PlanningReview, PlanningRole, PlanningSuggestion } from '../shared/project-planning';
+import type { PlanningCard, PlanningKind, PlanningReview, PlanningRole, PlanningSuggestion } from '../shared/project-planning';
+import { planningKinds } from '../shared/project-planning';
+import { titleNeedsReview } from '../shared/planning-triage';
 import { specialistSignals } from '../shared/specialist-signals';
 import { runIsolatedTextReview } from './device-manager-cli';
 import { assertSafeModelContext, sharedTeamTitle } from './sensitive-content';
@@ -14,7 +16,8 @@ type Row = { n: number; title: string; description?: string; column: string; pri
 type Group = { name: string; reason: string; priority: CardPriority; role: PlanningRole;
   reviewer: PlanningReview | 'none'; items: number[] };
 type Link = { item:number; after:number };
-type Answer = { groups: Group[]; links: Link[]; duplicates: Link[] };
+type Answer = { groups: Group[]; links: Link[]; duplicates: Link[];
+  triage?: Record<PlanningKind | 'now', number[]> };
 type Topic = { name: string; items: number[] };
 export type PlannerRunner = typeof runIsolatedTextReview;
 
@@ -31,6 +34,9 @@ const schema = object({
     reviewer:{type:'string',enum:[...reviewers,'none']}, items:list(index,batchSize),
   }), 8),
   links:list(pair,batchSize), duplicates:list(pair,batchSize),
+});
+const sourceSchema = object({ ...schema.properties,
+  triage: object(Object.fromEntries([...planningKinds, 'now'].map(key => [key, list(index, batchSize)]))),
 });
 
 function invalid(): never { throw Error('Invalid project plan'); }
@@ -65,7 +71,13 @@ function answer(raw: unknown, source: Set<number>): Answer {
       role:row.role,reviewer:row.reviewer,items };
   }).filter(g=>g.items.length);
   if (!groups.length) invalid();
-  return {groups,links:links(result.links),duplicates:links(result.duplicates)};
+  if (result.triage) {
+    for (const key of [...planningKinds, 'now'] as const) {
+      const entries = result.triage[key];
+      if (!Array.isArray(entries) || entries.length > batchSize || entries.some(n => !source.has(n))) invalid();
+    }
+  }
+  return {groups,links:links(result.links),duplicates:links(result.duplicates),triage:result.triage};
 }
 
 const fold = (s:string) => s.normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
@@ -111,6 +123,9 @@ export async function designProjectPlan(input: {
   const {agent,goal,cards,rows,signal,run} = input;
   const byNo = new Map(rows.map(row=>[row.n,row]));
   const labels = new Map<number,Group>();
+  const kinds = new Map<number,PlanningKind>();
+  const now = new Set<number>();
+  const unresolvedTopics = new Set<number>();
   const duplicates = new Map<number,number>();
   const links: Link[] = [];
   const first = new Map<string,number>();
@@ -125,13 +140,18 @@ export async function designProjectPlan(input: {
     signal.throwIfAborted();
     const prompt = instructions + '\n' + (synthesis ?
       'Dies sind Arbeitspakete mit je einer Beispielkarte n. Ordne die Pakete gemeinsam, auch über Abschnittsgrenzen. Links oder Duplikate nur zwischen den konkreten Beispielkarten.\n' :
-      'Ordne die Karten. after in der Eingabe nennt schon vorhandene Voraussetzungen. Nenne nur ausdrücklich zusätzlich nötige Verbindungen.\n') +
+      'Ordne jede Quelle genau einem Typ in triage zu. Nutze Titel, Liste und Beschreibung. task nur für konkrete Arbeit, concept für Erklärungen und Regeln, reference für Übersichten und Nachschlagematerial, mixed für beides mit Aufgabe, unclear bei Zweifel oder Widerspruch. Erklärungen sind keine Aufträge.\n' +
+      'Nenne in now zusätzlich die höchstens acht wichtigsten task-Nummern für eine erste funktionierende Fassung passend zum Ziel. Leere Listen sind erlaubt. after nennt vorhandene Voraussetzungen. Füge nur notwendige neue Verbindungen hinzu.\n') +
       JSON.stringify({goal,items:data});
     const numbers=new Set(data.map(row=>row.n));
-    const reply=await run(agent,signal,schema,prompt,value=>answer(value,numbers),undefined,undefined,
+    const reply=await run(agent,signal,synthesis ? schema : sourceSchema,prompt,value=>answer(value,numbers),undefined,undefined,
       input.effort === undefined ? 'low' : input.effort);
     signal.throwIfAborted();
     links.push(...reply.links);
+    if (!synthesis && reply.triage) {
+      for (const kind of planningKinds) for (const n of reply.triage[kind]) kinds.set(n,kinds.has(n) ? 'unclear' : kind);
+      for (const n of reply.triage.now) now.add(n);
+    }
     for(const {item,after} of reply.duplicates) if (!duplicates.has(item)) duplicates.set(item,after);
     return reply.groups;
   }
@@ -160,12 +180,17 @@ export async function designProjectPlan(input: {
         return topic.items;
       })}));
       // Missing anchor classifications must never lose a previously classified card.
-      for (const t of remaining.values()) merged[merged.length-1]!.items.push(...t.items);
+      for (const t of remaining.values()) {
+        t.items.forEach(n=>unresolvedTopics.add(n));
+        merged[merged.length-1]!.items.push(...t.items);
+      }
       next.push(merged);
       input.progress(covered);
     }
     layer=next;
   }
+  const topics = new Map<number,string>();
+  for (const group of layer.flat()) for (const n of group.items) if (!unresolvedTopics.has(n)) topics.set(n,group.name);
   const proposed=layer.flat(2).flatMap(g=>g.items);
   const missing=rows.filter(row=>!labels.has(row.n)).map(row=>row.n);
   const order=[...proposed,...missing];
@@ -191,12 +216,19 @@ export async function designProjectPlan(input: {
   }
   const ordered=topologicalOrder(order,edges);
   const id=(n:number)=>cards[n-1]!.id;
+  const firstTasks = new Set<number>();
   const suggestions:PlanningSuggestion[] = ordered.map(n=>{
     const row=byNo.get(n)!, g=labels.get(n);
     const flags=specialistSignals(row.title);
     const reviewer=g?.reviewer;
     const duplicate=duplicates.get(n);
-    return { id:id(n), phase:g?.name??'', reason:g?.reason??'',
+    const incomplete=cards[n-1]!.descriptionTruncated === true;
+    const suggested=g && kinds.get(n);
+    const kind = !suggested || suggested==='task' && (incomplete || unresolvedTopics.has(n) || titleNeedsReview(row.title)) ? 'unclear' : suggested;
+    if (kind==='task' && now.has(n) && !duplicate && firstTasks.size<8 &&
+        (additions.get(n)??[]).every(parent=>firstTasks.has(parent))) firstTasks.add(n);
+    return { id:id(n), phase:topics.get(n)??g?.name??'', reason:g?.reason??'',
+      kind,timing:firstTasks.has(n)?'now':'later',...(incomplete && {incomplete:true}),
       priority: g && priorities.indexOf(g.priority)>priorities.indexOf(row.priority) ? g.priority : row.priority,
       after:(additions.get(n)??[]).map(id), role:g?.role??'general',
       reviewer:!reviewer || reviewer==='none' || reviewer==='security' && !flags.disclosure ? null : reviewer,

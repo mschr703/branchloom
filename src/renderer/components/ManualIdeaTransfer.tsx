@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowUp, GripVertical } from 'lucide-react';
 import type { ProjectPlanningState } from '../../shared/project-planning';
+import { effectiveKind, needsManualReview, transferPriority } from '../../shared/planning-triage';
 import type { LanguagePreference } from '../language';
 import { planningText } from './project-planning-language';
 import { planningPreview } from './project-planning-preview';
@@ -15,7 +16,7 @@ type Props = {
   busy: boolean;
   onOrder(ids: Set<string>): void;
   onBack(): void;
-  onConfirm(columnId: string): void;
+  onConfirm(columnId: string, reviewed: string[]): void;
 };
 
 /** Reorder the pending selection only. Both drag and keyboard end at the same confirmation screen. */
@@ -23,6 +24,13 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
   const t = planningText(language, true);
   const cards = useMemo(() => new Map(state.cards.map(card => [card.id, card])), [state.cards]);
   const ids = [...sources];
+  const saved = new Map(state.held?.rows.map(row => [row.id,row]));
+  const [reviewed, setReviewed] = useState(new Set<string>());
+  const needsReview = (id: string) => {
+    const card = cards.get(id);
+    return card && needsManualReview(effectiveKind(card, state.held, saved.get(id)));
+  };
+  const unresolved = ids.filter(id => needsReview(id) && !reviewed.has(id));
   const [destination, setDestination] = useState('');
   const [checking, setChecking] = useState(false);
   const target = state.ideaColumns?.find(column => column.id === destination);
@@ -53,8 +61,8 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
     onOrder(new Set(next));
   }
 
-  if (checking && target && complete) {
-    const edits = ids.map(id => ({ id, priority: cards.get(id)!.priority, after: [] }));
+  if (checking && target && complete && !unresolved.length) {
+    const edits = ids.map(id => ({ id, priority: transferPriority(cards.get(id)!,state.held,saved.get(id)), after: [] }));
     const preview = planningPreview(state.cards, edits, sources, true, true);
     return <>
       <PlanningConfirmation language={language} rows={preview.rows} preview={preview}
@@ -63,7 +71,7 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
         <button type="button" ref={edit} className="secondary-button" disabled={busy} onClick={() => setChecking(false)}>
           <ArrowLeft size={16} aria-hidden />{t('edit')}
         </button>
-        <button type="button" className="primary-button" disabled={locked} onClick={() => onConfirm(target.id)}>
+        <button type="button" className="primary-button" disabled={locked} onClick={() => onConfirm(target.id, [...reviewed])}>
           {busy ? t('saving') : t('apply') + ' (' + ids.length + ')'}
         </button>
       </footer>
@@ -96,7 +104,15 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
               }}>
               <GripVertical size={16} aria-hidden />
               <span className="pp-number">#{index + 1}</span>
-              <div className="pp-title"><bdi>{card.title}</bdi><small>{card.column}</small></div>
+              <div className="pp-title"><bdi>{card.title}</bdi><small>{card.column}</small>
+                {needsReview(id) && <label className="pp-choice">
+                  <input type="checkbox" checked={reviewed.has(id)} disabled={locked} onChange={event => {
+                    const next = new Set(reviewed);
+                    if (event.target.checked) next.add(id); else next.delete(id);
+                    setReviewed(next);
+                  }} />{t(effectiveKind(card,state.held,saved.get(id))!)} · {t('asTask')}
+                </label>}
+              </div>
               <button type="button" className="icon-button" disabled={locked || index === 0}
                 aria-label={t('up') + ' · ' + card.title} onClick={() => move(id, index - 1)}><ArrowUp size={16} aria-hidden /></button>
               <button type="button" className="icon-button" disabled={locked || index === ids.length - 1}
@@ -109,6 +125,7 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
       <aside className="pp-inspector">
         <h3>{t('target')} · {ids.length}</h3>
         <p>{t('manualTarget')}</p>
+        {!!unresolved.length && <p role="status">{t('toReview')} · {unresolved.length}. {t('taskOnly')}</p>}
         <div className="pp-destinations">
           {state.ideaColumns?.map(column => <button type="button" className="secondary-button" key={column.id}
             aria-pressed={destination === column.id} disabled={locked} onClick={() => setDestination(column.id)}
@@ -125,7 +142,7 @@ export function ManualIdeaTransfer({ state, language, sources, busy, onOrder, on
       <button type="button" className="secondary-button" disabled={busy} onClick={onBack}>
         <ArrowLeft size={16} aria-hidden />{t('changeSelection')}
       </button>
-      <button type="button" className="primary-button" disabled={locked || !target} onClick={() => setChecking(true)}>
+      <button type="button" className="primary-button" disabled={locked || !target || !!unresolved.length} onClick={() => setChecking(true)}>
         {t('preview')} ({ids.length})
       </button>
     </footer>

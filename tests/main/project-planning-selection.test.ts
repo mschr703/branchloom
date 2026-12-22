@@ -47,6 +47,7 @@ for (const shared of [false,true]) it('sends only reviewed ideas and promotes th
     expect(rows.map((r:{title:string})=>r.title)).toEqual(titles.slice(0,3));
     const items=rows.map((r:{n:number})=>r.n);
     return parse({groups:[{items,name:'Instruments',reason:'Define first',priority:'medium',role:'code',reviewer:'none'}],
+      triage:{task:items,now:items,reference:[],mixed:[],concept:[],unclear:[]},
       links:[{item:items[1],after:items[0]}],duplicates:[]});
   });
   onTestFinished(()=>planner.dispose());
@@ -82,6 +83,16 @@ for (const shared of [false,true]) it('sends only reviewed ideas and promotes th
   const board=await planner.handle({projectId,team,action:'read'});
   expect(board.cards.map(c=>c.title)).toEqual(titles.slice(0,2));
   expect(board.cards[1]!.after).toEqual([board.cards[0]!.id]);
+  expect(host.snapshot(projectId).sessions).toHaveLength(0);
+  const left=await read();
+  const unused=left.cards.find(c=>c.title==='Unused')!;
+  expect(left.held).toMatchObject({changed:false,rows:[{id:unused.id,kind:'task',priority:'medium'}]});
+  if (shared) expect(host.db.prepare("SELECT count(*) FROM settings WHERE key LIKE 'held-ideas/%'").pluck().get()).toBe(0);
+  const moved=await planner.handle({...scope,action:'transfer',digest:left.digest,columnId,ideaIds:[unused.id],confirmed:true});
+  expect(moved.created).toBe(1);
+  expect(host.snapshot(projectId).cards.at(-1)).toMatchObject({title:'Unused',priority:'medium'});
+  expect((await read()).held).toBeUndefined();
+  expect(calls).toBe(1);
   expect(host.snapshot(projectId).sessions).toHaveLength(0);
 },15000);
 

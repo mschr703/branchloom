@@ -347,6 +347,55 @@ it('keeps focus on the same proposal when a manual move crosses a page boundary'
   expect(get('.pp-inspector h3').textContent).toBe('Source 39');
 });
 
+it('selects only the first tasks and requires reclassification and an explicit choice for a concept', async () => {
+  const suggestions: PlanningSuggestion[] = [
+    { ...make(0), kind: 'task', timing: 'now' },
+    { ...make(1), kind: 'concept', timing: 'later' },
+    { ...make(2), kind: 'task', timing: 'later' },
+    { ...make(3), kind: 'task', timing: 'now', duplicateOf: cards[0]!.id },
+  ];
+  state = { ...ready, suggestions, ideaColumns, unclassified: [] };
+  await open(ideaScope);
+  expect(get('.pp-actions').textContent).toContain('Erste Aufgaben auswählen (1)');
+  await click('.pp-actions input');
+  expect(document.querySelectorAll('.pp-select input:checked')).toHaveLength(1);
+  await input('.pp-tools select', 'concept');
+  expect(get<HTMLButtonElement>('.pp-select input').disabled).toBe(true);
+  expect(get('.pp-inspector').textContent).toContain('Nur Aufgaben');
+  await input('.pp-kind', 'task');
+  await input('.pp-tools select', '');
+  expect(document.querySelectorAll('.pp-select input:checked')).toHaveLength(1);
+  await click('.pp-scroll > :nth-child(2) .pp-select input');
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-summary').textContent).toContain('nur im Entwurf');
+  expect(document.querySelectorAll('.pp-confirm .pp-row')).toHaveLength(2);
+  expect(api).toHaveBeenCalledTimes(1);
+  await click('.pp-dialog > footer .primary-button');
+  expect(api.mock.calls[1]![0]).toMatchObject({ action:'apply', confirmed:true, edits:[{id:'card0'}, {id:'card1'}],
+    choices:[{id:'card0',kind:'task'}, {id:'card1',kind:'task'}, {id:'card2',timing:'later'}, {id:'card3',timing:'now'}] });
+});
+
+it('shows held sources in order on a fresh read and blocks manual conversion of a mixed note without review', async () => {
+  state = { ...initial, ideaColumns, held: { changed:false, rows:[
+    {id:'card2',kind:'mixed',timing:'later',priority:'medium'}, {id:'card0',kind:'task',timing:'later',priority:'high'},
+  ] } };
+  await open(ideaScope);
+  expect(get('.pp-message').textContent).toContain('Auf diesem Gerät zurückgestellt · 2');
+  expect(get('.pp-row .pp-title').textContent).toContain('Colour options');
+  expect(get('.pp-row .pp-title').textContent).toContain('Gemischt');
+  await click('.pp-row input');
+  await click('.pp-transfer-open');
+  await click('.pp-destinations button');
+  expect(get<HTMLButtonElement>('.pp-dialog > footer .primary-button').disabled).toBe(true);
+  await click('.pp-transfer .pp-choice input');
+  await click('.pp-dialog > footer .primary-button');
+  expect(api).toHaveBeenCalledTimes(1);
+  api.mockResolvedValueOnce({ ...state, status:'applied', applied:1, created:1 });
+  await click('.pp-dialog > footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...ideaScope,action:'transfer',digest:'first',columnId:'todo',
+    confirmed:true,ideaIds:['card2'],reviewed:['card2'] });
+});
+
 it('takes eight of 300 ideas to a chosen column in reviewed order, without sending anything to a planner', async () => {
   const sources = Array.from({ length: 300 }, (_, i) =>
     ({ ...cards[0]!, id: 'item' + i, title: 'Source ' + i, columnId: 'ideas', column: i < 292 ? 'Later' : 'Pilot' }));

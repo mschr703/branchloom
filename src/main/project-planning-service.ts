@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { planningProfile, rememberPlanningProfile } from './project-planning-profile';
+import { checkedChoices, heldIdeas, rememberHeld } from './project-planning-held';
+import { effectiveKind, needsManualReview, transferPriority } from '../shared/planning-triage';
 import type { PlanningChange, PlanningProfile, PlanningScope } from '../shared/project-planning';
 import type { PlanningEdit, PlanningInventory, PlanningSuggestion, ProjectPlanningRequest, ProjectPlanningState } from '../shared/project-planning';
 import type { AgentPreset, CardPriority } from '../shared/types';
@@ -54,7 +56,7 @@ function selectedEdits(job:Job,edits:PlanningEdit[]) {
   });
 }
 
-/** One bounded local model job. The only write path is the distinct, user-confirmed apply request. */
+/** One bounded local model job. Only confirmed apply or manual transfer requests can change the board. */
 export class ProjectPlanningService {
   private job?:Job;
   private running?:Job;
@@ -171,15 +173,26 @@ export class ProjectPlanningService {
         if (!before.canApply || request.digest!==before.digest ||
             !before.ideaColumns?.some(column=>column.id===request.columnId)) throw Error(stale);
         const available=new Map(before.cards.map(card=>[card.id,card]));
+        const held=heldIdeas(this.store,scope,before);
+        const deferred=new Map(held?.rows.map(row=>[row.id,row]));
+        if (request.reviewed!==undefined && (!Array.isArray(request.reviewed) || request.reviewed.length>request.ideaIds.length))
+          throw Error(invalid);
+        const reviewed=new Set(request.reviewed);
         const edits=request.ideaIds.map(id=>{
           const card=available.get(id);
           if (!card) throw Error(stale);
-          return {id,priority:card.priority,after:[]};
+          if (needsManualReview(effectiveKind(card,held,deferred.get(id))) && !reviewed.delete(id)) throw Error(invalid);
+          return {id,priority:transferPriority(card,held,deferred.get(id)),after:[]};
         });
+        if (reviewed.size) throw Error(invalid);
         const change:PlanningChange={action:'apply',source:'ideas',digest:before.digest,
           columnId:request.columnId,reorder:true,edits,confirmed:true};
         const result=team ? await this.remote.projectPlanning({projectId,...team},change) :
           projectPlanningData(this.store,projectId,change);
+        if (held && !held.changed) {
+          try { rememberHeld(this.store,scope,result,held.rows); }
+          catch { return {...this.state(result),status:'applied',applied:edits.length,heldUnavailable:true}; }
+        }
         return {...this.state(result),status:'applied',applied:edits.length};
       } finally { this.applying=false; }
     }
@@ -190,6 +203,7 @@ export class ProjectPlanningService {
           request.confirmed!==true || typeof request.reorder!=='boolean' || request.digest!==job.digest ||
           Date.now()-job.created>60*60_000 || projectPauseRequested(this.store,scope.projectId)) throw Error(stale);
       const edits=selectedEdits(job,request.edits);
+      const choices=scope.source || request.choices ? checkedChoices(job.suggestions,edits,request.choices) : [];
       const base = {action:'apply' as const,digest:job.digest,edits,reorder:request.reorder,confirmed:true as const};
       if (scope.source && (!request.reorder || !job.data.ideaColumns?.some(col=>col.id===request.columnId))) throw Error(invalid);
       if (!scope.source && request.columnId !== undefined) throw Error(invalid);
@@ -200,6 +214,15 @@ export class ProjectPlanningService {
         const result=team ? await this.remote.projectPlanning({projectId,...team},change) :
           projectPlanningData(this.store,projectId,change);
         this.job=undefined;
+        if (scope.source) {
+          try {
+            const reviewed=new Set(choices.map(row=>row.id));
+            const existing=heldIdeas(this.store,scope,{...result,digest:job.digest});
+            const previous=existing?.rows.filter(row=>!reviewed.has(row.id))
+              .map(row=>existing.changed && row.kind==='task' ? {...row,kind:'unclear' as const} : row) ?? [];
+            rememberHeld(this.store,scope,result,[...choices,...previous]);
+          } catch { return {...this.state(result),status:'applied',applied:edits.length,heldUnavailable:true}; }
+        }
         return {...this.state(result),status:'applied',applied:edits.length};
       } finally { this.applying=false; }
     }
@@ -265,7 +288,8 @@ export class ProjectPlanningService {
     if (this.closed) throw Error(unavailable);
     // Never add ideas to an in-progress or ready preview when the user selected only a subset.
     if (current && current.digest===data.digest && scope.source && data.canPlan) data=current.data;
-    return this.state(data,current,preferred);
+    return {...this.state(data,current,preferred),
+      ...(!current && scope.source && {held:heldIdeas(this.store,scope,data)})};
   }
 
   cancelProject(projectId:string) {

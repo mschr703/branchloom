@@ -48,7 +48,14 @@ export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptio
 } & ({ source?:undefined; columnId?:never } | { source:'ideas'; columnId:string }));
 export type PlanningRole = 'design' | 'code' | 'test' | 'planning' | 'general';
 export type PlanningReview = 'design' | 'ux' | 'qa' | 'security';
+export const planningKinds = ['task', 'concept', 'reference', 'mixed', 'unclear'] as const;
+export type PlanningKind = typeof planningKinds[number];
+export type PlanningChoice = { id: string; kind: PlanningKind; timing: 'now' | 'later'; priority: CardPriority };
+export type HeldIdeas = { changed: boolean; rows: PlanningChoice[] };
 export type PlanningSuggestion = PlanningEdit & {
+  kind?: PlanningKind;
+  timing?: PlanningChoice['timing'];
+  incomplete?: boolean;
   phase: string;
   reason: string;
   role: PlanningRole;
@@ -60,11 +67,12 @@ export type PlanningSuggestion = PlanningEdit & {
 };
 export type ProjectPlanningRequest = PlanningScope & (
   {action:'read'} |
-  {action:'transfer'; source:'ideas'; digest:string; columnId:string; ideaIds:string[]; confirmed:true} |
+  {action:'transfer'; source:'ideas'; digest:string; columnId:string; ideaIds:string[]; confirmed:true; reviewed?:string[]} |
   {action:'start'; digest:string; agentId:string; goal:string; confirmed:true; ideaIds?:string[]; includeDescriptions?:boolean;
     profileKey?:string; rememberProfile?:true} |
   {action:'status' | 'stop' | 'discard'; jobId:string} |
-  {action:'apply'; jobId:string; digest:string; edits:PlanningEdit[]; reorder:boolean; confirmed:true; columnId?:string}
+  {action:'apply'; jobId:string; digest:string; edits:PlanningEdit[]; reorder:boolean; confirmed:true; columnId?:string;
+    choices?:PlanningChoice[]}
 );
 export type PlanningProfile = {
   origin: 'workflow' | 'team' | 'device' | 'ideas' | 'saved';
@@ -75,6 +83,9 @@ export type PlanningProfile = {
   key: string;
 };
 export type ProjectPlanningState = PlanningInventory & {
+  /** Private, device-local suggestions for the unpromoted sources only. */
+  held?: HeldIdeas;
+  heldUnavailable?: boolean;
   agents: {id:string; name:string; model:string|null}[];
   preferredAgentId?:string;
   profile?:PlanningProfile;

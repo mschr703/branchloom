@@ -3,7 +3,8 @@ import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { boardLabels, boardCount } from '../board-language';
 import { planningText } from './project-planning-language';
-import type { PlanningCard } from '../../shared/project-planning';
+import type { HeldIdeas, PlanningCard } from '../../shared/project-planning';
+import { effectiveKind } from '../../shared/planning-triage';
 
 const PAGE_SIZE = 40;
 
@@ -47,9 +48,13 @@ export function PlanningSearch({ language, query, onChange, children, ideas = fa
 
 type IdeaSelection = { sources: Set<string>; change: (ids: Set<string>) => void; disabled: boolean };
 
-export function PlanningInventoryList({ language, cards, ideas, selection }: {
-  language: LanguagePreference; cards: PlanningCard[]; ideas: boolean; selection?: IdeaSelection;
+export function PlanningInventoryList({ language, cards: inventory, ideas, selection, held }: {
+  language: LanguagePreference; cards: PlanningCard[]; ideas: boolean; selection?: IdeaSelection; held?: HeldIdeas;
 }) {
+  const saved = new Map(held?.rows.map(row => [row.id, row]));
+  const byId = new Map(inventory.map(card => [card.id,card]));
+  const cards = held ? [...held.rows.flatMap(row => byId.get(row.id) ?? []),
+    ...inventory.filter(card => !saved.has(card.id))] : inventory;
   const [query, search] = useState('');
   const [column, filter] = useState('');
   const [selectedOnly, review] = useState(false);
@@ -58,9 +63,17 @@ export function PlanningInventoryList({ language, cards, ideas, selection }: {
   const source = (card: PlanningCard) => ideas ? card.column : card.columnId;
   const columns = new Map(cards.map(c => [source(c), c.column]));
   const numbers = new Map(cards.map((c, i) => [c.id, i + 1]));
+  const classification = (card: PlanningCard) => {
+    const previous = saved.get(card.id);
+    const kind = effectiveKind(card,held,previous);
+    if (!kind) return;
+    return previous && !held?.changed && kind === 'task' ?
+      [t(kind),t(previous.timing),b(previous.priority)].join(' · ') : t(kind);
+  };
   const term = query.trim().toLocaleLowerCase();
   const rows = cards.filter(c => (!selectedOnly || selection?.sources.has(c.id)) && (!column || column === source(c))
-    && (!term || [c.title, c.column, b(c.priority)].some(v => v.toLocaleLowerCase().includes(term))));
+    && (!term || [c.title, c.column, b(c.priority), saved.has(c.id) ? t('held') : '', ideas && classification(c)]
+      .some(v => v && v.toLocaleLowerCase().includes(term))));
   const all = !!selection && rows.length > 0 && rows.every(row => selection.sources.has(row.id));
   const select = (items: PlanningCard[], checked: boolean) => {
     if (!selection || selection.disabled) return;
@@ -86,6 +99,7 @@ export function PlanningInventoryList({ language, cards, ideas, selection }: {
         {selectedOnly ? t('allSources') : t('reviewSources') + ' (' + selection.sources.size + ')'}
       </button>}
     </div>}
+    {held && <p className="pp-message" role="status">{t('held')} · {held.rows.length} {held.changed && t('heldChanged')}</p>}
     <div className="pp-scroll" ref={pages.scroll}>
       {pages.slice(rows).map((card, index, page) => <div key={card.id}>
         {(!index || source(card) !== source(page[index - 1]!)) && <h3>{card.column}</h3>}
@@ -96,6 +110,7 @@ export function PlanningInventoryList({ language, cards, ideas, selection }: {
           </label>}
           <span className="pp-number">#{numbers.get(card.id)}</span>
           <div className="pp-title">{card.title}
+            {ideas && classification(card) && <small>{classification(card)}</small>}
             {!!card.after.length && <small>{t('existing')} · {card.after.map(id =>
               numbers.has(id) ? '#' + numbers.get(id) : '—').join(', ')}</small>}
           </div>
