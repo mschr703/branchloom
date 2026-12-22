@@ -115,6 +115,25 @@ it('offers only a separate connection when redeeming an invitation from a linked
   expect(hostedTeamProject).not.toHaveBeenCalled();
 });
 
+it('explains how to restore local cards before linking a project without affecting invitation redemption', async () => {
+  const count = vi.fn().mockResolvedValue(1);
+  const create = vi.fn();
+  studio({ localCardTrashCount: count, createLocalTeamWorkspace: create,
+    ownedTeamWorkspaces: vi.fn().mockResolvedValue([ownedTeam]) });
+  await render({ projectId: 'project', projectName: 'Synthetic project' });
+  expect(count).not.toHaveBeenCalled();
+  await click('Team erstellen');
+  expect(count).toHaveBeenCalledExactlyOnceWith('project');
+  expect(host.textContent).toContain('Papierkorb im Board-Menü');
+  const inputs = host.querySelectorAll<HTMLInputElement>('.team-workspace-create input');
+  await fill(inputs[0]!, 'Sample team');
+  await fill(inputs[1]!, 'Owner');
+  expect(host.querySelector<HTMLButtonElement>('.team-workspace-create button[type="submit"]')?.disabled).toBe(true);
+  expect(host.querySelector<HTMLButtonElement>('.team-workspace-attach button')?.disabled).toBe(true);
+  await act(async () => host.querySelector<HTMLFormElement>('.team-workspace-create')!.requestSubmit());
+  expect(create).not.toHaveBeenCalled();
+});
+
 it('starts on join and hands the newly created local team and project to the parent', async () => {
   const create = vi.fn().mockResolvedValue(workspace);
   const changed = vi.fn();

@@ -1,0 +1,42 @@
+export const cardTrashText = {
+  de: {
+    label: 'Papierkorb', close: 'Schließen', moved: 'Karte in den Papierkorb verschoben.', empty: 'Der Papierkorb ist leer.',
+    hint: 'Die Karten bleiben hier, bis du sie wiederherstellst. Projekt- und Planexporte lassen sie aus.',
+    dirty: 'Speichere oder verwirf zuerst deine Eingaben.',
+    column: 'Stelle zuerst die Karten dieser Spalte im Papierkorb wieder her.',
+    sharing: 'Stelle vor der Teamfreigabe alle Karten dieses Projekts wieder her. Du findest den Papierkorb im Board-Menü.',
+    checking: 'Papierkorb wird geprüft …', failed: 'Der Papierkorb konnte nicht geladen werden.',
+  },
+  en: {
+    label: 'Trash', close: 'Close', moved: 'Card moved to trash.', empty: 'Trash is empty.',
+    hint: 'Cards stay here until you restore them. Project and plan exports skip these cards.',
+    dirty: 'Save or discard your changes first.',
+    column: 'Restore the cards from this column in Trash first.',
+    sharing: 'Restore all cards in this project’s trash before sharing with a team. Find Trash in the board menu.',
+    checking: 'Checking trash …', failed: 'Could not load trash.',
+  },
+  fr: {
+    label: 'Corbeille', close: 'Fermer', moved: 'Carte mise à la corbeille.', empty: 'La corbeille est vide.',
+    hint: 'Les cartes restent ici jusqu’à leur restauration. Les exports de projets et de plans les excluent.',
+    dirty: 'Enregistrez ou annulez d’abord vos modifications.',
+    column: 'Restaurez d’abord les cartes de cette colonne depuis la corbeille.',
+    sharing: 'Avant de partager ce projet avec une équipe, restaurez toutes les cartes de la corbeille depuis le menu du tableau.',
+    checking: 'Vérification de la corbeille…', failed: 'Impossible de charger la corbeille.',
+  },
+  'zh-CN': {
+    label: '回收站', close: '关闭', moved: '卡片已移入回收站。', empty: '回收站为空。',
+    hint: '卡片会一直保留在这里，直到你将其恢复。导出项目和计划时会跳过这些卡片。',
+    dirty: '请先保存或放弃更改。',
+    column: '请先从回收站中恢复此列的卡片。',
+    sharing: '与团队共享前，请通过看板菜单打开回收站并恢复此项目的所有卡片。',
+    checking: '正在检查回收站…', failed: '无法加载回收站。',
+  },
+  ru: {
+    label: 'Корзина', close: 'Закрыть', moved: 'Карточка перемещена в корзину.', empty: 'Корзина пуста.',
+    hint: 'Карточки остаются здесь до восстановления. Они не попадают в экспорт проектов и планов.',
+    dirty: 'Сначала сохраните или отмените изменения.',
+    column: 'Сначала восстановите карточки этого столбца из корзины.',
+    sharing: 'Перед передачей проекта команде восстановите все карточки из корзины в меню доски.',
+    checking: 'Проверяем корзину…', failed: 'Не удалось загрузить корзину.',
+  },
+};

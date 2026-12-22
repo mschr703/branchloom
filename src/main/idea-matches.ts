@@ -58,7 +58,8 @@ function sources(store: StudioStore, projectId: string): { ideas: SourceRow[]; c
       SELECT project_id, card_id, MIN(source_id) AS source_id FROM trello_imports
       WHERE project_id = ? GROUP BY project_id, card_id
     ) t ON t.project_id = c.project_id AND t.card_id = c.id
-    WHERE c.project_id = ? ORDER BY c.updated_at DESC, c.id LIMIT 2001`).all(projectId, projectId) as SourceRow[];
+    WHERE c.project_id = ? AND c.id NOT IN (SELECT card_id FROM local_card_trash)
+    ORDER BY c.updated_at DESC, c.id LIMIT 2001`).all(projectId, projectId) as SourceRow[];
   return { ideas: ideas.slice(0, 2000), cards: cards.slice(0, 2000), limited: ideas.length > 2000 || cards.length > 2000 };
 }
 

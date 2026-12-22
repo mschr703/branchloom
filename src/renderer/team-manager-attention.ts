@@ -144,15 +144,15 @@ export function managerSignals(board: CollaborativeTeamBoard, overview: TeamMana
   }
   for (const child of active) {
     const gate = child.runGate;
-    if (!gate || occupied(child) || covered.has(child.id)) continue;
+    if (!gate || occupied(child)) continue;
+    // Routine suggestions and sibling cards can share a prerequisite. Neither resolves this child's blocker.
     const blocked = gate.dependencies.find(d => d.status === 'blocked' && d.detail !== TEAM_RUN_WAITING.active
-      && d.detail !== TEAM_RUN_WAITING.missing);
+      && d.detail !== TEAM_RUN_WAITING.missing && cards.has(d.prerequisiteCardId));
     if (blocked) {
-      const source = cards.get(blocked.prerequisiteCardId);
-      if (!source || covered.has(source.id)) continue;
+      const source = cards.get(blocked.prerequisiteCardId)!;
       add({ id: 'blocked/' + child.id, kind: 'blocked', title: 'Voraussetzung offen', reason: blocked.detail,
         next: 'Prüfe zuerst die Vorgängerkarte.', target: source.id, cards: [source, child] });
-    } else if (gate.canStart && child.coordination && gate.dependencies.length === 1) {
+    } else if (!covered.has(child.id) && gate.canStart && child.coordination && gate.dependencies.length === 1) {
       const previous = gate.dependencies[0]!;
       const source = cards.get(previous.prerequisiteCardId);
       const group = overview?.groups.find(g => g.groupId === child.coordination?.id);

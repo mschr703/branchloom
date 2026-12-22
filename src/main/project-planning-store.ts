@@ -107,7 +107,8 @@ function snapshot(store: StudioStore, projectId: string, actor: ReturnType<typeo
   const rows = db.prepare(`SELECT c.id, c.column_id AS columnId, col.name AS "column", col.position AS columnPosition,
       col.auto_start, c.title, c.priority, c.position, c.content_revision AS revision, c.updated_at, c.archived_at AS archived,
       c.completed_at AS completed FROM cards c JOIN columns col ON col.id=c.column_id AND col.project_id=c.project_id
-      WHERE c.project_id=? ORDER BY col.position, col.id, c.position, c.created_at, c.id`).all(projectId) as Row[];
+      WHERE c.project_id=? AND c.id NOT IN (SELECT card_id FROM local_card_trash)
+      ORDER BY col.position, col.id, c.position, c.created_at, c.id`).all(projectId) as Row[];
   const runs = activity(store, projectId);
   const locked = new Set(runs.filter(r => r.busy).map(r => r.card));
   const excluded = { archived: 0, completed: 0, locked: 0 };

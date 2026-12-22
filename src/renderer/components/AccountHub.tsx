@@ -18,6 +18,7 @@ import { teamAccountText } from './team-account-language';
 import { PersonalEditor, PersonalInvite, PersonalLogin, ProfileFace } from './AccountProfile';
 import { DevicePairing } from './DevicePairing';
 import { SharePlan } from './SharePlan';
+import { useTrashShareIssue } from './useTrashShareIssue';
 import './account-hub.css';
 
 type Page = AccountPage | 'manage' | 'edit' | 'publish' | 'logout' | 'confirmLocal' | 'host' | 'transfer' | 'security' | 'redeemBeta';
@@ -63,6 +64,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const person = personal?.account;
   const previousPerson = useRef(person?.id);
   const project = projects.find(p => p.id === projectId);
+  const trashIssue = useTrashShareIssue(page === 'confirmLocal' ? project?.id : undefined, language);
   const available = projects.filter(p => !local.some(team => team.projects.some(localProject => localProject.id === p.id)));
   const [attempt, setAttempt] = useState(0);
   const [accountOffline, setAccountOffline] = useState(false);
@@ -357,7 +359,8 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     if (page === 'confirmLocal' && selected && project) return <div className="account-form">
       <strong>{project.name} → {selected.label ?? selected.workspaceName}</strong>
       <small className="account-path"><bdi>{project.path}</bdi></small><p>{a.attachHelp}</p><p>{t('awake')}</p>
-      <button className="primary-button" type="button" onClick={() => void run(async () => {
+      {trashIssue && <p role="status">{trashIssue}</p>}
+      <button className="primary-button" type="button" disabled={!!trashIssue} onClick={() => void run(async () => {
         await window.studio.addProjectToTeamWorkspace({ projectId: project.id, workspaceId: selected.workspaceId });
         linked(selected.workspaceId);
       })}>{a.confirmAdd}</button>

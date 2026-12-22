@@ -201,7 +201,8 @@ function readPlan(store: StudioStore, projectId: string, selection?: DraftSelect
     c.archived_at AS archivedAt, c.completed_at AS completedAt, c.planning_area AS planningArea, c.next_step AS nextStep,
     c.created_at AS createdAt, c.updated_at AS updatedAt
     FROM cards c LEFT JOIN columns col ON col.id = c.column_id AND col.project_id = c.project_id
-    WHERE c.project_id = @projectId ORDER BY col.position, c.column_id, c.position, c.created_at, c.id`, 10_000)
+    WHERE c.project_id = @projectId AND c.id NOT IN (SELECT card_id FROM local_card_trash)
+    ORDER BY col.position, c.column_id, c.position, c.created_at, c.id`, 10_000)
     .map(({ labelsJson, wireframeRequired, ...card }, index): PlanCard => {
       id(card.id);
       valid(columnIds.has(card.columnId) && integer(card.position) && (wireframeRequired === 0 || wireframeRequired === 1));

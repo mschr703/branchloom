@@ -666,6 +666,53 @@ async function attention() {
   return { render, read, save, analyze, open, find, click, advance };
 }
 
+it('shares repeated guidance but keeps each pair, its own reason and its exact review action', async () => {
+  const ui = await attention();
+  const design = '40000000-0000-4000-8000-000000000004';
+  const data = { ...board, cards: [...board.cards, card(design, 'Gestaltung')] };
+  const second = { ...proposal, cardIds: [docs, design], expectedCards: { [docs]: 1, [design]: 1 },
+    agreement: 'Verwende die gemeinsame Vorlage.' };
+  const report = { ...overview, proposals: [proposal, second] };
+  await ui.render('owner', report, data);
+  await ui.click('.manager-signal-summary');
+  const group = ui.find('.manager-signal-group')!;
+  expect(group.querySelector('strong')?.textContent).toBe('Absprache vorgeschlagen · 2');
+  expect(group.querySelectorAll('p')).toHaveLength(2);
+  expect(group.textContent?.split(proposal.reason)).toHaveLength(2);
+  expect(group.querySelectorAll('.manager-signal-cards button')).toHaveLength(4);
+  expect(group.querySelectorAll('.manager-signal-review')).toHaveLength(2);
+  const distinct = { ...report, proposals: [proposal, { ...second, reason: 'Gleiche Dokumentvorlage' }] };
+  await ui.render('owner', distinct, data);
+  expect(group.querySelectorAll('p')).toHaveLength(3);
+  expect(group.querySelector(':scope > ul > li:first-child > p')?.textContent).toBe(proposal.reason);
+  expect(group.querySelector(':scope > ul > li:last-child > p')?.textContent).toBe('Gleiche Dokumentvorlage');
+  ui.read.mockResolvedValue(distinct);
+  await ui.click('.manager-signal-group li:last-child .manager-signal-review');
+  expect(ui.find('.manager-agreement textarea')?.value).toBe(second.agreement);
+  expect(ui.save).not.toHaveBeenCalled();
+  expect(ui.analyze).not.toHaveBeenCalled();
+});
+
+it('keeps blocked cards individually visible when a proposal shares their prerequisite', async () => {
+  const ui = await attention();
+  const data: CollaborativeTeamBoard = { ...board, cards: board.cards.map(c => c.id === shop ? c : { ...c, runGate: {
+    cardId: c.id, canStart: false, dependencies: [{ source: 'manual', prerequisiteCardId: shop, status: 'blocked',
+      detail: TEAM_RUN_WAITING.failed, runId: null }],
+  } }) };
+  await ui.render('owner', overview, data);
+  expect(ui.find('.manager-signal-reason')?.textContent).toBe('Voraussetzung offen');
+  await ui.click('.manager-signal-summary');
+  const rows = [...document.querySelectorAll('.manager-signal-dialog > ul > li')];
+  expect(rows.map(row => row.querySelector('strong')?.textContent)).toEqual([
+    'Voraussetzung offen', 'Voraussetzung offen', 'Absprache vorgeschlagen',
+  ]);
+  expect(rows[0]?.textContent).toContain('Inventar');
+  expect(rows[1]?.textContent).toContain('Handbuch');
+  expect(ui.find('.manager-signal-review')).not.toBeNull();
+  await ui.click('.manager-signal-dialog > ul > li:nth-child(2) .manager-signal-cards button:last-child');
+  expect(ui.open).toHaveBeenCalledExactlyOnceWith(docs);
+});
+
 it('reviews the exact evidence suggestion through the existing editor without an implicit save or model call', async () => {
   const ui = await attention();
   await ui.render();

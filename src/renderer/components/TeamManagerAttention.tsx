@@ -84,17 +84,17 @@ function signalGroups(signals: ManagerSignal[]) {
   return [...groups.values()];
 }
 
-function SignalRow({ signal, open, onReview, onResults, grouped }: {
-  grouped: boolean;
+function SignalRow({ signal, open, onReview, onResults, shared }: {
+  shared?: { reason: boolean; next: boolean };
   onResults: (groupId: string) => void;
   signal: ManagerSignal; open: (id: string) => void; onReview: (proposal: TeamManagerProposal) => void;
 }) {
   const { proposal, group } = signal;
   const language = useUiLanguage();
   return <li>
-    {!grouped && <strong>{signal.title}</strong>}
-    <p>{signal.reason}</p>
-    <p>{signal.next}</p>
+    {!shared && <strong>{signal.title}</strong>}
+    {!shared?.reason && <p>{signal.reason}</p>}
+    {!shared?.next && <p>{signal.next}</p>}
     <div className="manager-signal-cards">{signal.cards.map(card => {
       const row = group?.runs.find(r => r.cardId === card.id);
       return <button key={card.id} type="button" className="text-button" onClick={() => open(card.id)}>
@@ -183,10 +183,17 @@ function SignalDialog({ scope, signals, limited, close, refresh, onResults }: {
         {limited && <p role="status">Nur ein Teil des Projekts konnte ausgewertet werden.</p>}
         {signals.length ? <ul>{signalGroups(signals).map(group => {
           const first = group[0]!;
-          const rows = group.map(s => <SignalRow key={s.id} signal={s} grouped={group.length > 1} open={open} onResults={onResults}
+          const shared = group.length > 1 ? {
+            reason: group.every(signal => signal.reason === first.reason),
+            next: group.every(signal => signal.next === first.next),
+          } : undefined;
+          const rows = group.map(s => <SignalRow key={s.id} signal={s} shared={shared} open={open} onResults={onResults}
             onReview={proposal => { returnTo.current = s.id; setDraft(proposal); }} />);
-          return group.length === 1 ? rows[0] : <li key={first.id} className="manager-signal-group">
-            <strong>{first.title} · {group.length}</strong><ul>{rows}</ul>
+          return !shared ? rows[0] : <li key={first.id} className="manager-signal-group">
+            <strong>{first.title} · {group.length}</strong>
+            {shared.reason && <p>{first.reason}</p>}
+            {shared.next && <p>{first.next}</p>}
+            <ul>{rows}</ul>
           </li>;
         })}</ul>
           : <p role="status">Für den aktuellen Stand liegen keine bestätigten Hinweise vor.</p>}

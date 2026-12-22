@@ -21,6 +21,7 @@ import { parseTrelloBoard } from './trello-import';
 import { installSessionSearch, searchSessionTranscripts } from './session-search';
 import { installProjectMemoryIndex } from './project-memory-index';
 import { installProjectChatHistory } from './project-chat-history';
+import { installCardTrash, linkedInProjectChat, trashSummary } from './card-trash';
 import { installSessionRecovery } from './session-recovery';
 import { installLaunchObservations } from './local-launch-observations';
 import { installSessionFinalization } from './session-finalization';
@@ -344,6 +345,7 @@ export class StudioStore {
     installSessionSearch(this.db);
     installProjectMemoryIndex(this.db);
     installProjectChatHistory(this.db);
+    installCardTrash(this.db);
     installSessionRecovery(this.db);
     installSessionFinalization(this.db);
     installLaunchObservations(this.db);
@@ -558,12 +560,15 @@ export class StudioStore {
       AND interruption_reviewed_at IS NULL ORDER BY interrupted_at DESC, id DESC LIMIT 100`).all(projectId) as SessionRow[];
     const visibleSessions = [...new Map([...recentSessions, ...interruptedRows].map((row) => [row.id, row])).values()]
       .sort((a, b) => b.started_at.localeCompare(a.started_at));
-    const rows = this.db.prepare('SELECT * FROM cards WHERE project_id = ? ORDER BY position, created_at, id')
+    const rows = this.db.prepare(`SELECT * FROM cards WHERE project_id = ?
+      AND id NOT IN (SELECT card_id FROM local_card_trash) ORDER BY position, created_at, id`)
       .all(projectId) as Array<CardRow & { content_revision: number }>;
     const team = this.db.prepare('SELECT workspace_id AS workspaceId FROM team_projects WHERE project_id = ?')
       .get(projectId) as { workspaceId: string } | undefined;
+    const trash = team ? undefined : trashSummary(this.db, projectId);
     return {
       project: this.project(projectId),
+      ...(trash ? { trash } : {}),
       columns: (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position').all(projectId) as ColumnRow[]).map(column),
       cards: rows.map(card),
       ...(team ? { team: { workspaceId: team.workspaceId,
@@ -888,6 +893,7 @@ export class StudioStore {
       const target = this.column(id);
       const columns = (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(target.projectId) as ColumnRow[]).map(column);
       if (columns.length <= 1) throw new Error('Die letzte Board-Spalte kann nicht gelöscht werden.');
+      if (trashSummary(this.db, target.projectId)?.columnIds.includes(id)) throw new Error('Stelle zuerst die Karten dieser Spalte im Papierkorb wieder her.');
       if (this.db.prepare('SELECT 1 FROM cards WHERE column_id = ? LIMIT 1').get(id)) throw new Error('Spalte enthält noch aktive oder archivierte Karten.');
       const workflows = this.db.prepare('SELECT steps_json FROM workflows WHERE project_id = ?').all(target.projectId) as Array<{ steps_json: string }>;
       if (workflows.some((row) => parseArray<WorkflowStep>(row.steps_json).some((step) => step.columnId === id))) throw new Error('Spalte wird noch von einem Workflow verwendet.');
@@ -897,7 +903,10 @@ export class StudioStore {
       columns.filter((item) => item.id !== id).forEach((item, index) => update.run(index, item.id));
     })();
   }
-  card(id: string): Card { return card(required(this.db.prepare('SELECT * FROM cards WHERE id = ?').get(id) as CardRow | undefined, 'Card not found')); }
+  card(id: string): Card {
+    return card(required(this.db.prepare('SELECT * FROM cards WHERE id = ? AND id NOT IN (SELECT card_id FROM local_card_trash)')
+      .get(id) as CardRow | undefined, 'Card not found'));
+  }
   createCard(input: { projectId: string; columnId: string; title: string; description?: string; priority?: CardPriority; labels?: string[] }): Card {
     const destination = this.column(input.columnId);
     if (destination.projectId !== input.projectId) throw new Error('Column belongs to another project');
@@ -1070,7 +1079,13 @@ export class StudioStore {
 
   previewCardDeletion(id: string): { canDelete: boolean; reason: string | null } {
     const target = this.card(id);
+    if (this.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(target.projectId))
+      return { canDelete: false, reason: 'Teamkarten können archiviert werden.' };
     if (this.projectQueue(target.projectId).state === 'running') return { canDelete: false, reason: 'Warteschlange vor dem Löschen pausieren.' };
+    if (linkedInProjectChat(this.db, target.projectId, id))
+      return { canDelete: false, reason: 'Diese Karte ist im Projektchat verknüpft. Archiviere sie, damit die Quelle erhalten bleibt.' };
+    if (this.db.prepare("SELECT 1 FROM idea_match_links WHERE project_id=? AND source_kind='card' AND source_id=?").get(target.projectId, id))
+      return { canDelete: false, reason: 'Diese Karte hat bereits Verlauf oder verknüpfte Daten. Archiviere sie, damit die Arbeit erhalten bleibt.' };
     const workflows = this.db.prepare('SELECT card_ids_json FROM workflows WHERE project_id = ?').all(target.projectId) as Array<{ card_ids_json: string }>;
     if (workflows.some((row) => parseArray<string>(row.card_ids_json).includes(id))) return { canDelete: false, reason: 'Diese Karte gehört zu einem Workflow. Archiviere sie, damit die Planung erhalten bleibt.' };
     const notes = this.db.prepare('SELECT links_json FROM notes WHERE project_id = ?').all(target.projectId) as Array<{ links_json: string }>;
@@ -1095,7 +1110,8 @@ export class StudioStore {
     this.db.transaction(() => {
       const preview = this.previewCardDeletion(id);
       if (!preview.canDelete) throw new Error(preview.reason ?? 'Diese Karte kann nicht gelöscht werden.');
-      this.db.prepare('DELETE FROM cards WHERE id = ?').run(id);
+      // Old clients provided only an ID. Do not silently reinterpret permanent deletion as a new, confirmed operation.
+      throw new Error('Direktes Löschen ist nicht verfügbar. Verwende den Papierkorb.');
     }).immediate();
   }
 

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, Copy, FolderOpen, MoreHorizontal, RotateCcw, Terminal } from 'lucide-react';
+import { Archive, Copy, FolderOpen, MoreHorizontal, RotateCcw, Terminal, Trash2 } from 'lucide-react';
+import { trashRequest } from '../../shared/card-trash';
 import type { HostedTeamMemberActivity } from '../../main/team-local-service';
 import type { Card, ProjectSnapshot } from '../../shared/types';
 import { boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
-import { cardPanelCopy } from './card-panel-language';
+import { cardDiagnostic, cardPanelCopy } from './card-panel-language';
+import { cardTrashText } from './card-trash-language';
 import { localArchiveText } from './local-archive-language';
 import type { Mutate } from './shared';
 
@@ -99,6 +101,23 @@ export function LocalCardMenu({ card, commands, disabled, children }: {
         workflow.cardIds.includes(card.id))) return a.busy;
   }
   const locked = archiveLock();
+  async function moveToTrash() {
+    if (!menu || busy || disabled || commands.bulk || locked || snapshot.team) return;
+    setBusy(true); setError(''); commands.onNotice('');
+    try {
+      const preview = await window.studio.previewCardDeletion(card.id);
+      if (!preview.canDelete) { setError(cardDiagnostic(language, preview.reason || panel.deleteData)); return; }
+      if (!anchor.current || !window.confirm(panel.deleteQuestion.replace('{title}', () => card.title))) return;
+      const result = await commands.mutate(() => window.studio.localCardTrash(trashRequest(card)));
+      if (result?.projectId !== snapshot.project.id || !result.items.some(item => item.id === card.id)) {
+        setError(a.failed);
+        return;
+      }
+      commands.onNotice(cardTrashText[language].moved);
+      close();
+    } catch { setError(a.failed); }
+    finally { setBusy(false); }
+  }
   async function changeArchive() {
     if (!menu || busy || disabled || commands.bulk || locked) return;
     const archived = !card.archivedAt;
@@ -136,6 +155,8 @@ export function LocalCardMenu({ card, commands, disabled, children }: {
       {!commands.bulk && <button type="button" disabled={busy || !!locked} aria-describedby={locked ? id + '-lock' : undefined}
         onClick={() => void changeArchive()}>{card.archivedAt ? <RotateCcw size={15} aria-hidden /> : <Archive size={15} aria-hidden />}
         {card.archivedAt ? panel.restore : panel.archive}</button>}
+      {!snapshot.team && !commands.bulk && <button type="button" disabled={busy || !!locked} aria-describedby={locked ? id + '-lock' : undefined}
+        onClick={() => void moveToTrash()}><Trash2 size={15} aria-hidden />{panel.deleteCard}</button>}
       {locked && !commands.bulk && <p className="local-archive-lock" role="status" id={id + '-lock'}>{locked}</p>}
       {error && <p className="card-quick-error" role="alert">{error}</p>}
     </div>, document.body)}

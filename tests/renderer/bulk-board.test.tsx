@@ -26,12 +26,17 @@ async function localMenu(layout: 'kanban' | 'table', initial = base, owner = fal
   document.body.append(host);
   const root = createRoot(host);
   const confirm = vi.fn(() => true);
+  const preview = vi.fn(async (): Promise<{ canDelete: boolean; reason: string | null }> => ({ canDelete: true, reason: null }));
+  const item = { id: 'active', title: 'Active', columnName: 'To Do', stamp: 'entry', archived: true, deletedAt: stamp };
+  const trash = vi.fn(async ({ action }: { action: string }) => ({ projectId: 'p', items: action === 'restore' ? [] : [item] }));
   const archive = vi.fn(async ({ id, archived }: { id: string; archived: boolean }) =>
     ({ ...base.cards.find(card => card.id === id)!, archivedAt: archived ? stamp : null }));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('confirm', confirm);
   vi.stubGlobal('studio', {
     setCardArchived: archive,
+    previewCardDeletion: preview,
+    localCardTrash: trash,
     cardRunGate: async (cardId: string) => ({ projectId: 'p', cardId, dependencies: [] }),
     hostedTeamMemberActivity: async () => owner ? { ownerMemberId: 'owner', observedAt: stamp, runs: [], recent: [] } : null,
   });
@@ -46,8 +51,56 @@ async function localMenu(layout: 'kanban' | 'table', initial = base, owner = fal
     .find(button => button.textContent?.trim() === label)!;
   const open = () => click(host.querySelector<HTMLButtonElement>('.card-quick-trigger')!);
   await render(initial);
-  return { host, confirm, archive, render, click, open, command };
+  return { host, confirm, archive, preview, trash, render, click, open, command };
 }
+
+describe('local trash', () => {
+  it.each(['kanban', 'table'] as const)('checks eligibility and requires confirmation in %s', async layout => {
+    const { host, command, open, click, preview, trash, archive, confirm } = await localMenu(layout);
+    await open();
+    preview.mockResolvedValueOnce({ canDelete: false, reason: 'Used in project chat' });
+    await click(command('In den Papierkorb'));
+    expect(document.querySelector('.card-quick-error')?.textContent).toContain('Used in project chat');
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockReturnValueOnce(false);
+    await click(command('In den Papierkorb'));
+    expect(trash).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Active'));
+    await click(command('In den Papierkorb'));
+    expect(trash).toHaveBeenCalledExactlyOnceWith({ action: 'move', projectId: 'p', cardId: 'active', confirmed: true,
+      expected: { title: 'Active', columnId: 'todo', updatedAt: stamp, archivedAt: null } });
+    expect(archive).not.toHaveBeenCalled();
+    expect(host.querySelector('.board-bulk-result')?.textContent).toContain('Papierkorb');
+  });
+
+  it('restores a single archived card using the listed stamp, with no purge action', async () => {
+    const { host, click, render, trash, confirm } = await localMenu('table', { ...base, trash: { count: 1, columnIds: ['todo'] } });
+    const show = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    onTestFinished(() => { HTMLDialogElement.prototype.showModal = show; });
+    const entry = [...host.querySelectorAll<HTMLButtonElement>('.board-more-tools button')].find(button => button.textContent?.includes('Papierkorb (1)'))!;
+    await click(entry);
+    expect(trash).toHaveBeenCalledExactlyOnceWith({ action: 'list', projectId: 'p' });
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.card-trash[open]')!;
+    expect(dialog.textContent).toContain('Archiv · To Do');
+    expect(dialog.textContent).not.toMatch(/leeren|endgültig/i);
+    const restore = dialog.querySelector<HTMLButtonElement>('li button')!;
+    await render({ ...base, queue: { ...base.queue, state: 'running' } });
+    expect(restore.disabled).toBe(true);
+    await render(base);
+    confirm.mockReturnValueOnce(false);
+    await click(restore);
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Archiv · To Do'));
+    expect(trash).toHaveBeenCalledTimes(1);
+    trash.mockRejectedValueOnce(Error('stale'));
+    await click(restore);
+    expect(restore.disabled).toBe(true);
+    await click(dialog.querySelector<HTMLButtonElement>('[role="alert"] button')!);
+    await click(dialog.querySelector<HTMLButtonElement>('li button')!);
+    expect(trash).toHaveBeenLastCalledWith({ action: 'restore', projectId: 'p', cardId: 'active', stamp: 'entry', confirmed: true });
+    expect(dialog.textContent).toContain('Papierkorb ist leer');
+  });
+});
 
 describe('local archive menu', () => {
   it.each(['kanban', 'table'] as const)('confirms archive and restore in the %s menu', async layout => {
@@ -84,11 +137,14 @@ describe('local archive menu', () => {
       startedAt: stamp, endedAt: null, exitCode: null, output: '' }] });
     expect(command('Karte archivieren').disabled).toBe(true);
     expect(document.querySelector('.local-archive-lock')?.textContent).toContain('aktiven Lauf');
+    expect(command('In den Papierkorb').disabled).toBe(true);
     await open();
     await render({ ...base, team: { workspaceId: 'w', revisions: { active: 3 } } });
     await open();
     expect(command('Karte archivieren').disabled).toBe(true);
     expect(document.querySelector('.local-archive-lock')?.textContent).toContain('Teamzugriff');
+    expect(command('In den Papierkorb')).toBeUndefined();
+    expect(document.querySelector('.board-more-tools')?.textContent).not.toContain('Papierkorb');
     expect(confirm).not.toHaveBeenCalled();
     expect(archive).not.toHaveBeenCalled();
   });
@@ -98,6 +154,7 @@ describe('local archive menu', () => {
       ...base, team: { workspaceId: 'local', revisions: { active: 4, archived: 7 } },
     }, true);
     await open();
+    expect(command('In den Papierkorb')).toBeUndefined();
     await click(command('Karte archivieren'));
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('alle im Team'));
     expect(archive).toHaveBeenCalledWith(expect.objectContaining({ expected: expect.objectContaining({

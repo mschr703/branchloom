@@ -19,6 +19,7 @@ import { CopyInvite, InvitationCapacity, InviteRoleHint, useInvitationCapacity }
 import { TeamAccountButton } from './TeamAccountDialog';
 import { useRepositoryAccess } from './RepositoryAccess';
 import { TeamProjectRights, type GrantReview, type ProjectGrant } from './TeamProjectRights';
+import { useTrashShareIssue } from './useTrashShareIssue';
 import './team-workspace-settings.css';
 
 type InviteRole = 'admin' | 'editor' | 'developer' | 'viewer';
@@ -72,6 +73,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
   const [remoteMemberId, setRemoteMemberId] = useState<string | null>(null);
   const remote = remoteMemberId !== null;
   const [hosted, setHosted] = useState<HostedTeamWorkspace | null>(null);
+  const trashIssue = useTrashShareIssue(start && entry === 'create' && !hosted ? projectId : undefined, language);
   const [owned, setOwned] = useState<OwnedTeamWorkspace[]>([]);
   const [workspaceChoice, setWorkspaceChoice] = useState('');
   const [attachCandidate, setAttachCandidate] = useState<string | null>(null);
@@ -301,7 +303,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !projectId) return;
+    if (busy || !projectId || trashIssue) return;
     setBusy(true); setError(''); setNotice('');
     try {
       const next = await window.studio.createLocalTeamWorkspace({ projectId,
@@ -313,7 +315,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
   }
 
   async function addToWorkspace() {
-    if (busy || !projectId || !owned.some((item) => item.workspaceId === workspaceChoice)) return;
+    if (busy || !projectId || trashIssue || !owned.some((item) => item.workspaceId === workspaceChoice)) return;
     if (attachCandidate !== workspaceChoice) { setAttachCandidate(workspaceChoice); return; }
     setBusy(true); setError(''); setNotice('');
     try {
@@ -707,6 +709,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
         </details>}</>}
       </div> : null}
       {entry === 'create' && !loading && !entryError.create ? <>
+      {trashIssue && <p className="team-entry-note" role="status">{trashIssue}</p>}
       {!projectId ? <div className="team-entry-note"><p>{t.openProject}</p>
         {onCreateProject ? <button type="button" className="secondary-button" onClick={onCreateProject}>{t.addProject}</button> : null}</div>
         : hosted ? <p className="team-entry-note">{t.alreadyHosted}{hosted.name}{t.anotherProject}</p>
@@ -714,7 +717,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
       <p className="team-workspace-muted">{projectName ? `„${projectName}“` : t.thisProject} {t.localHost}</p>
       <label>{t.teamName}<input value={workspaceName} onChange={(event) => setWorkspaceName(event.currentTarget.value)} maxLength={80} required placeholder={t.exampleTeam} /></label>
       <label>{t.yourName}<input value={ownerName} onChange={(event) => setOwnerName(event.currentTarget.value)} maxLength={80} required placeholder="Max" /></label>
-      <button type="submit" className="primary-button" disabled={busy || !ownerName.trim() || !workspaceName.trim()}>{t.createHere} <ArrowRight size={16} /></button>
+      <button type="submit" className="primary-button" disabled={busy || !!trashIssue || !ownerName.trim() || !workspaceName.trim()}>{t.createHere} <ArrowRight size={16} /></button>
     </form>}
     {!createOnly && !hosted && projectId && owned.length ? <details className="team-attach-disclosure">
       <summary>{t.attach}</summary>
@@ -725,9 +728,9 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
       }}>{owned.map((item) => <option key={item.workspaceId} value={item.workspaceId}>
         {item.name} · {item.projectCount} {t.projects} {item.memberCount} {t.members}</option>)}</select></label>
       {attachCandidate === workspaceChoice ? <span className="team-workspace-confirm">
-        <button type="button" disabled={busy} onClick={() => void addToWorkspace()}>{t.confirmAdd}</button>
+        <button type="button" disabled={busy || !!trashIssue} onClick={() => void addToWorkspace()}>{t.confirmAdd}</button>
         <button type="button" disabled={busy} onClick={() => setAttachCandidate(null)}>{t.cancel}</button>
-      </span> : <button type="button" className="secondary-button" disabled={busy} onClick={() => void addToWorkspace()}>{t.addProject}</button>}
+      </span> : <button type="button" className="secondary-button" disabled={busy || !!trashIssue} onClick={() => void addToWorkspace()}>{t.addProject}</button>}
     </div></details> : null}
     </> : null}
     {!createOnly && !cloud && <details className="team-workspace-join team-workspace-owner-connect"><summary>{t.ownServer}</summary>

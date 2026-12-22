@@ -19,14 +19,14 @@ function fixture() {
 }
 
 describe('guarded card deletion', () => {
-  it('removes an unused card and keeps that deletion after restart', () => {
+  it('blocks the old permanent delete endpoint even for an unused card', () => {
     const { store, dbPath, project, card } = fixture();
     expect(store.previewCardDeletion(card.id)).toEqual({ canDelete: true, reason: null });
-    store.deleteCard(card.id);
-    expect(store.snapshot(project.id).cards).toEqual([]);
+    expect(() => store.deleteCard(card.id)).toThrow('Papierkorb');
+    expect(store.snapshot(project.id).cards).toEqual([card]);
     store.close();
     const reopened = new StudioStore(dbPath);
-    expect(reopened.snapshot(project.id).cards).toEqual([]);
+    expect(reopened.snapshot(project.id).cards).toEqual([card]);
     reopened.close();
   });
 

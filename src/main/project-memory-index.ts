@@ -104,10 +104,12 @@ function putSource(db: Database.Database, projectId: string, item: IndexedSource
     WHERE project_memory_sources.fingerprint != excluded.fingerprint`).run(projectId, item.kind, item.sourceId, item.title, item.body, item.updatedAt, gitRef, item.path, digest);
 }
 
-function syncTasks(store: StudioStore, projectId: string): void {
+export function syncTasks(store: StudioStore, projectId: string, restoreCardId?: string): void {
   store.db.transaction(() => {
-    store.db.prepare("DELETE FROM project_memory_sources WHERE project_id = ? AND kind = 'task' AND source_id NOT IN (SELECT id FROM cards WHERE project_id = ?)").run(projectId, projectId);
-    const rows = store.db.prepare('SELECT id, title, description, priority, labels_json, updated_at FROM cards WHERE project_id = ?').all(projectId) as Array<{ id: string; title: string; description: string; priority: string; labels_json: string; updated_at: string }>;
+    if (!restoreCardId) store.db.prepare(`DELETE FROM project_memory_sources WHERE project_id = ? AND kind = 'task' AND source_id NOT IN (
+      SELECT id FROM cards WHERE project_id = ? AND id NOT IN (SELECT card_id FROM local_card_trash))`).run(projectId, projectId);
+    const rows = store.db.prepare(`SELECT id, title, description, priority, labels_json, updated_at FROM cards WHERE project_id = @projectId
+      AND (@id IS NULL OR id=@id) AND id NOT IN (SELECT card_id FROM local_card_trash)`).all({ projectId, id: restoreCardId ?? null }) as Array<{ id: string; title: string; description: string; priority: string; labels_json: string; updated_at: string }>;
     for (const row of rows) {
       let labels: string[] = [];
       try {

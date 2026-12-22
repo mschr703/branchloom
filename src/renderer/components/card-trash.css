@@ -1,0 +1,15 @@
+.card-trash {
+  width: min(568px, calc(100vw - 32px)); max-height: min(680px, calc(100dvh - 40px));
+  padding: 18px 22px; box-sizing: border-box; margin: auto;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  font: inherit; font-size: 14px; border-radius: 12px; overflow-wrap: anywhere;
+}
+.card-trash[open] { display: flex; flex-direction: column; gap: 12px; }
+.card-trash::backdrop { background: rgb(24 23 25 / 38%); }
+.card-trash :is(header, li, [role="alert"]) { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.card-trash h2 { font-size: 18px; margin: 0; }
+.card-trash p, .card-trash small { display: block; color: var(--muted); line-height: 1.5; margin: 0; }
+.card-trash ul { overflow: auto; margin: 0; padding: 0; }
+.card-trash li { flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--border); }
+.card-trash li > div { flex: 1 1 180px; }
+.card-trash small { margin-top: 3px; font-size: 12px; }

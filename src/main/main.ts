@@ -18,6 +18,7 @@ import { communityPageUrl } from '../shared/community-page';
 import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
 import { createDiagnosticCard } from './error-catcher';
+import { localCardTrash, localTrashCount } from './card-trash';
 import { cardProofReview } from './card-proof-review';
 import { CardSpecialistService } from './card-specialist-service';
 import { recordLocalTeamUsage, readLocalTeamUsage } from './local-team-usage';
@@ -1394,10 +1395,12 @@ function installIpc(): void {
     return card;
   });
   bind('previewCardDeletion', (id: string) => db.previewCardDeletion(id));
-  bind('deleteCard', (id: string) => {
-    const projectId = db.card(id).projectId;
-    db.deleteCard(id);
-    queueEngine.onBoardChanged(projectId);
+  bind('deleteCard', (id: string) => db.deleteCard(id));
+  bind('localCardTrashCount', (projectId: string) => localTrashCount(db.db, db.project(projectId).id));
+  bind('localCardTrash', (input: Parameters<StudioAPI['localCardTrash']>[0]) => {
+    const result = localCardTrash(db, input);
+    if (input.action !== 'list') queueEngine.onBoardChanged(result.projectId);
+    return result;
   });
   bind('copyCardId', async (input: { projectId: string; cardId: string }) => {
     const card = db.card(input.cardId);

@@ -6,6 +6,8 @@ import { languageLocale } from '../language';
 import { workCopy } from './work-chat-copy';
 import { useUiLanguage } from '../ui-language';
 import { cardAgentLabel, cardDiagnostic, cardPanelCopy } from './card-panel-language';
+import { trashRequest } from '../../shared/card-trash';
+import { cardTrashText } from './card-trash-language';
 import { SessionTerminal } from './LazySessionTerminal';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useChatBesideCard } from './useChatPlacement';
@@ -216,6 +218,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   }, [card]);
   useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setLabelDraft(''); setMetadataError(''); setAgentId(''); setPrompt(''); setIncludeDescription(true); setCodexStartMode('one-shot'); setMessage(''); setUseWorktree(false); setDeleteError(''); setDeletionPreview(null); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
   useEffect(() => {
+    if (snapshot.team) return;
     let current = true;
     void window.studio.previewCardDeletion(card.id).then((preview) => {
       if (current) setDeletionPreview(preview);
@@ -223,7 +226,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
       if (current) setDeleteError(reason instanceof Error ? reason.message : String(reason));
     });
     return () => { current = false; };
-  }, [card.id]);
+  }, [card.id, card.updatedAt, snapshot.team?.workspaceId]);
   // Wait for the native dialog to unmount. An inert drawer cannot accept focus.
   useEffect(() => {
     if (!checkFocus) return;
@@ -442,18 +445,20 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     if (changed) onClose();
   }
 
-  async function deleteUnusedCard() {
+  const unsavedTrash = unsavedCard || !!prompt.trim() || !!message.trim();
+  async function moveUnusedCard() {
+    if (snapshot.team || unsavedTrash || deleteBusy) return;
     setDeleteBusy(true); setDeleteError('');
     try {
       const current = await window.studio.previewCardDeletion(card.id);
       setDeletionPreview(current);
       if (!current.canDelete) return;
       if (!window.confirm(t.deleteQuestion.replace('{title}', () => card.title))) return;
-      const deleted = await mutate(async () => {
-        try { await window.studio.deleteCard(card.id); return true; }
+      const moved = await mutate(async () => {
+        try { return await window.studio.localCardTrash(trashRequest(card)); }
         catch (reason) { setDeleteError(reason instanceof Error ? reason.message : String(reason)); throw reason; }
       });
-      if (deleted) onClose();
+      if (moved?.projectId === card.projectId && moved.items.some(item => item.id === card.id)) onClose();
     } catch (reason) {
       setDeleteError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -587,7 +592,14 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           </details>
           <div className="form-row"><button className="secondary-button" type="submit">{t.save}</button></div>
         </fieldset></form>
-        <div className="archive-controls">{card.archivedAt ? <><p>{t.archiveDate.replace('{date}', new Date(card.archivedAt).toLocaleString(locale))}</p><button className="secondary-button" type="button" disabled={archiveBusy} onClick={() => void changeArchive(false)}><RotateCcw size={15} /> {t.restore}</button></> : <button className="text-button archive-action" type="button" disabled={archiveBusy} onClick={() => void changeArchive(true)}><Archive size={15} /> {t.archive}</button>}<button className="text-button card-delete-action" type="button" disabled={deleteBusy || deletionPreview?.canDelete === false} onClick={() => void deleteUnusedCard()}><Trash2 size={15} /> {t.deleteCard}</button>{deletionPreview && !deletionPreview.canDelete ? <p className="card-delete-reason" role="status">{deletionPreview.reason && diagnostic(deletionPreview.reason)}</p> : null}</div>
+        <div className="archive-controls">
+          {card.archivedAt ? <><p>{t.archiveDate.replace('{date}', new Date(card.archivedAt).toLocaleString(locale))}</p><button className="secondary-button" type="button" disabled={archiveBusy} onClick={() => void changeArchive(false)}><RotateCcw size={15} /> {t.restore}</button></> : <button className="text-button archive-action" type="button" disabled={archiveBusy} onClick={() => void changeArchive(true)}><Archive size={15} /> {t.archive}</button>}
+          {!snapshot.team && <>
+            <button className="text-button card-delete-action" type="button" disabled={deleteBusy || unsavedTrash || !deletionPreview?.canDelete} onClick={() => void moveUnusedCard()}><Trash2 size={15} /> {t.deleteCard}</button>
+            {deletionPreview && !deletionPreview.canDelete ? <p className="card-delete-reason" role="status">{deletionPreview.reason && diagnostic(deletionPreview.reason)}</p>
+              : unsavedTrash && <p className="card-delete-reason" role="status">{cardTrashText[language].dirty}</p>}
+          </>}
+        </div>
         {archiveError ? <p className="inline-error" role="alert">{archiveError}</p> : null}
         {deleteError ? <p className="inline-error" role="alert">{deleteError}</p> : null}
         <details className="card-detail-group"><summary>{t.planning}</summary><div className="card-detail-group-content">

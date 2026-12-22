@@ -1,4 +1,6 @@
 import { ProjectPlanningButton } from './ProjectPlanning';
+import { CardTrashButton } from './CardTrash';
+import { cardTrashText } from './card-trash-language';
 import { BoardTools, ResetBoardFilters } from './BoardTools';
 import { BoardReviews, ReviewFilter, ReviewMarks, ReviewRail, ReviewToggle, useReviewTargets } from './BoardReviews';
 import { useBoardReviewData } from './useBoardReviewData';
@@ -428,6 +430,8 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
             event.currentTarget.closest('details')!.open = false;
             setVisibility(visibility === 'archived' ? 'active' : 'archived');
           }}><Archive size={16} aria-hidden />{visibility === 'archived' ? t('activeCards') : t('archive') + ' (' + archivedCount + ')'}</button>
+        {!snapshot.team && <CardTrashButton key={'trash-' + snapshot.project.id} projectId={snapshot.project.id} language={language}
+          mutate={mutate} count={snapshot.trash?.count} disabled={bulkMode || bulkBusy} queueRunning={snapshot.queue?.state === 'running'} />}
         {!snapshot.team && <ProjectPlanningButton boardMenu scope={{ projectId: snapshot.project.id }} language={language} className="secondary-button"
           disabled={bulkMode || bulkBusy} onApplied={onTeamCardChanged} />}
         <button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; setShowTaskDraft(true); }} title={t('prepareHint')}><MessageCircle size={16} /> {t('prepare')}</button><button className="secondary-button" type="button" onClick={(event) => { event.currentTarget.closest('details')!.open = false; importedIdeas.current = false; setShowImport(true); }}><FileJson2 size={16} /> {t('trello')}</button><QaCoveragePanel key={snapshot.project.id} snapshot={snapshot} onOpenQaReport={onOpenQaReport ?? ((cardId) => openBoardCard(cardId))} />
@@ -573,7 +577,9 @@ function BoardColumn({ reportedRuns, coordinationByCard, language, column, colum
   const renameLocked = column.name.trim().toLocaleLowerCase('de-DE') === 'to do' && (snapshot.queue?.state ?? 'off') !== 'off';
   const hasCards = snapshot.cards.some((item) => item.columnId === column.id);
   const inWorkflow = snapshot.workflows.some((item) => item.steps.some((step) => step.columnId === column.id));
-  const deleteReason = columns.length <= 1 ? t('lastColumn') : hasCards ? t('hasCards') : inWorkflow ? t('inWorkflow') : renameLocked ? t('queueLock') : '';
+  const deleteReason = columns.length <= 1 ? t('lastColumn') : hasCards ? t('hasCards') :
+    snapshot.trash?.columnIds.includes(column.id) ? cardTrashText[language].column :
+    inWorkflow ? t('inWorkflow') : renameLocked ? t('queueLock') : '';
   function closeSettings() {
     setSettingsOpen(false);
     requestAnimationFrame(() => settingsTrigger.current?.focus());
