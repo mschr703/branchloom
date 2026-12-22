@@ -13,6 +13,21 @@
   !macroend
 
   !macro customInstall
+    ; Check the merged view first. Never take over another application's protocol.
+    ClearErrors
+    ReadRegStr $R0 HKCR "branchloom\shell\open\command" ""
+    ${if} ${Errors}
+      ClearErrors
+      ReadRegStr $R0 HKCR "branchloom" "URL Protocol"
+      ${if} ${Errors}
+        ClearErrors
+        WriteRegStr HKCU "Software\Classes\branchloom" "" "URL:Branchloom team invitation"
+        WriteRegStr HKCU "Software\Classes\branchloom\shell\open\command" "" '"$appExe" -- "%1"'
+        WriteRegStr HKCU "Software\Classes\branchloom" "URL Protocol" ""
+        System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+      ${endIf}
+    ${endIf}
+
     ${ifNot} ${Silent}
       ${if} ${isUpdated}
         StrCpy $R0 "--updated"
@@ -52,6 +67,12 @@
 ; The check for team reminders belongs to this Windows user. Updates keep it, because Branchloom registers it again.
 !macro customUnInstall
   ${ifNot} ${isUpdated}
+    ; An update keeps the handler. A later registration by another app also stays.
+    ReadRegStr $R0 HKCU "Software\Classes\branchloom\shell\open\command" ""
+    ${if} $R0 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" -- "%1"'
+      DeleteRegKey HKCU "Software\Classes\branchloom"
+    ${endIf}
+
     ReadEnvStr $R0 USERNAME
     nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Branchloom Reminders - $R0" /F'
     Pop $R0
