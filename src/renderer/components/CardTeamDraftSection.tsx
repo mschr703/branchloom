@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { TeamCardDraftEditor } from './TeamCardDraftEditor';
 import { TeamCardPlanningRequests } from './TeamCardPlanningRequests';
+import { failureText } from '../failure-text';
+import { useUiLanguage } from '../ui-language';
+import { cardProposalLabels } from './team-card-proposal-language';
 import './card-team-draft.css';
 
 export interface TeamReviewFocus { cardId: string; requestId: string; token: number }
@@ -22,14 +25,13 @@ interface TeamCardAccess {
   canPropose: boolean;
 }
 
-const message = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
-
 /** Never mount the previous card's live editor under a new project or card. */
 export function CardTeamDraftSection(props: Props) {
   return <HostedCard key={`${props.projectId}:${props.cardId}`} {...props} />;
 }
 
 function HostedCard(props: Props) {
+  const t = cardProposalLabels(useUiLanguage());
   const { projectId, cardId } = props;
   const focus = props.teamReviewFocus?.cardId === cardId ? props.teamReviewFocus : null;
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
@@ -48,8 +50,8 @@ function HostedCard(props: Props) {
       setWorkspaceId(id);
       // Only a successful lookup can establish that local-only controls are safe to use.
       props.onWorkspace?.(id);
-      if (!id && focus) setError('Für dieses Projekt ist kein Team verbunden.');
-    }).catch((reason) => { if (active) setError(message(reason)); });
+      if (!id && focus) setError(t('noTeam'));
+    }).catch((reason) => { if (active) setError(failureText(reason)); });
     return () => { active = false; };
   }, [projectId, retry]);
 
@@ -60,17 +62,18 @@ function HostedCard(props: Props) {
     summary.current?.scrollIntoView?.({ block: 'nearest' });
   }, [focus?.requestId, focus?.token, workspaceId]);
 
-  if (error) return <p className="inline-error" role="alert">Teamzugang konnte nicht geprüft werden. {error}{' '}
-    <button className="text-button" type="button" onClick={() => setRetry((value) => value + 1)}>Erneut versuchen</button>
+  if (error) return <p className="inline-error" role="alert">{t('accessFailed', error)}{' '}
+    <button className="text-button" type="button" onClick={() => setRetry((value) => value + 1)}>{t('retry')}</button>
   </p>;
   if (!workspaceId) return null;
   return <details className="card-detail-group card-team-draft" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary ref={summary}>Gemeinsamer Entwurf</summary>
+    <summary ref={summary}>{t('draft')}</summary>
     {open ? <TeamCardContent {...props} workspaceId={workspaceId} teamReviewFocus={focus} /> : null}
   </details>;
 }
 
 function TeamCardContent({ workspaceId, projectId, cardId, cardTitle, updatedAt, teamReviewFocus, onTeamCardChanged }: Props & { workspaceId: string }) {
+  const t = cardProposalLabels(useUiLanguage());
   const [access, setAccess] = useState<TeamCardAccess | null>(null);
   const [error, setError] = useState('');
   const [refreshError, setRefreshError] = useState('');
@@ -89,8 +92,8 @@ function TeamCardContent({ workspaceId, projectId, cardId, cardTitle, updatedAt,
         const project = workspace.projects.find((item) => item.id === projectId);
         const card = board.cards.find((item) => item.id === cardId);
         if (!project || workspace.member.workspaceId !== workspaceId || workspace.member.revokedAt)
-          throw new Error('Der Teamzugang für dieses Projekt ist nicht mehr verfügbar.');
-        if (!card) throw new Error('Die Karte ist im gemeinsamen Board nicht verfügbar.');
+          throw new Error(t('accessGone'));
+        if (!card) throw new Error(t('cardGone'));
         setAccess({
           card, canEdit: project.canEditDraft === true, canPropose: project.canProposePlan === true,
           canDecide: project.canAcceptPlan === true && project.canManageTask === true &&
@@ -99,7 +102,7 @@ function TeamCardContent({ workspaceId, projectId, cardId, cardTitle, updatedAt,
         setError('');
       } catch (reason) {
         if (!active) return;
-        const detail = message(reason);
+        const detail = failureText(reason);
         // Keep the protected offline draft on transport failure only. A denied read clears the displayed data.
         if (!/(?:^|: )Coordinator is unavailable\.$/.test(detail)) setAccess(null);
         setError(detail);
@@ -115,15 +118,15 @@ function TeamCardContent({ workspaceId, projectId, cardId, cardTitle, updatedAt,
   async function reload() {
     setRevisionCheck((value) => value + 1);
     try { await onTeamCardChanged?.(); setRefreshError(''); }
-    catch { setRefreshError('Der aktuelle Kartenstand konnte nicht geladen werden.'); }
+    catch { setRefreshError(t('cardNotLoaded')); }
   }
 
   return <div className="card-detail-group-content">
     {error || refreshError ? <p className="inline-error" role="alert">{error || refreshError}{' '}
-      <button type="button" className="text-button" onClick={() => void reload()}>Erneut versuchen</button></p> : null}
-    {!access && !error ? <p role="status">Teamzugang und Kartenstand werden geprüft…</p> : null}
+      <button type="button" className="text-button" onClick={() => void reload()}>{t('retry')}</button></p> : null}
+    {!access && !error ? <p role="status">{t('accessChecking')}</p> : null}
     {access ? <>
-      <p className="card-team-draft-hint">Teamnotizen werden automatisch gespeichert. Die Kartenbeschreibung ändert sich dadurch nicht.</p>
+      <p className="card-team-draft-hint">{t('draftHint')}</p>
       <TeamCardDraftEditor workspaceId={workspaceId} projectId={projectId} cardId={cardId} cardTitle={cardTitle}
         canEdit={access.canEdit} onCardChanged={() => void reload()} />
       <TeamCardPlanningRequests workspaceId={workspaceId} projectId={projectId} card={access.card}

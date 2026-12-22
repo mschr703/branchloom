@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useUiLanguage } from '../ui-language';
+import { failureText } from '../failure-text';
+import { cardFieldLabels } from './team-card-fields-language';
 import type { HostedCardAssigneeOptions } from '../../main/team-local-service';
 
 /** Reads host team data without starting a coordinator or granting a new capability. */
@@ -7,6 +10,7 @@ export function HostedCardAssigneeControl({ projectId, cardId, assigneeMemberId,
   updatedAt?: string;
   onRevision?: (revision: number | null) => void;
 }) {
+  const t = cardFieldLabels(useUiLanguage());
   const [options, setOptions] = useState<HostedCardAssigneeOptions | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [choice, setChoice] = useState('');
@@ -36,7 +40,7 @@ export function HostedCardAssigneeControl({ projectId, cardId, assigneeMemberId,
       // A failed or revoked roster read must not leave the old member name or edit rights visible.
       currentOptions.current = null;
       setOptions(null); setLoaded(true);
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureText(reason));
     } finally {
       if (id === request.current) inFlight.current = false;
     }
@@ -60,10 +64,9 @@ export function HostedCardAssigneeControl({ projectId, cardId, assigneeMemberId,
   useEffect(() => { if (loaded) onRevision?.(options?.revision ?? null); }, [loaded, options?.revision, onRevision]);
   const currentId = options ? options.assigneeMemberId : null;
   const currentMember = options?.members.find((member) => member.id === currentId);
-  const label = !loaded ? (assigneeMemberId ? 'Zugewiesenes Mitglied wird geprüft…' : 'Keine Person zugewiesen')
-    : !options ? (error || assigneeMemberId ? 'Zuständigkeit derzeit nicht auflösbar' : 'Keine Person zugewiesen')
-      : !currentId ? 'Keine Person zugewiesen'
-        : currentMember ? currentMember.displayName : 'Zugewiesenes Mitglied nicht mehr verfügbar';
+  const label = !loaded ? t(assigneeMemberId ? 'assigneeChecking' : 'nobodyAssigned')
+    : !options ? t(error || assigneeMemberId ? 'assignmentUnknown' : 'nobodyAssigned')
+      : !currentId ? t('nobodyAssigned') : currentMember ? currentMember.displayName : t('assigneeGone');
   const apply = async () => {
     if (!options || busy) return;
     const assigneeMemberId = choice || null;
@@ -77,24 +80,24 @@ export function HostedCardAssigneeControl({ projectId, cardId, assigneeMemberId,
       pending.current = null;
       await refresh();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureText(reason));
     } finally { busyRef.current = false; setBusy(false); }
   };
   return <div className="hosted-card-assignee">
     <span>{label}</span>
     {options ? <div className="team-card-assignee-edit">
-      <select aria-label="Zuständige Person" value={choice} disabled={busy} onChange={(event) => {
+      <select aria-label={t('assigneeField')} value={choice} disabled={busy} onChange={(event) => {
         currentChoice.current = event.currentTarget.value;
         setChoice(currentChoice.current); pending.current = null; setError('');
-      }}><option value="">Niemand</option>
-        {currentId && !currentMember ? <option value={currentId} disabled>Mitglied nicht mehr verfügbar</option> : null}
+      }}><option value="">{t('nobody')}</option>
+        {currentId && !currentMember ? <option value={currentId} disabled>{t('memberGone')}</option> : null}
         {choice && choice !== currentId && !options.members.some((member) => member.id === choice)
-          ? <option value={choice} disabled>Auswahl nicht mehr verfügbar</option> : null}
+          ? <option value={choice} disabled>{t('choiceGone')}</option> : null}
         {options.members.map((member) => <option key={member.id} value={member.id}>{member.displayName}</option>)}
       </select>
       <button type="button" className="text-button" disabled={busy || (choice || null) === options.assigneeMemberId || Boolean(choice && !options.members.some((member) => member.id === choice))}
-        onClick={() => void apply()}>{busy ? 'Speichert…' : 'Zuweisen'}</button>
+        onClick={() => void apply()}>{t(busy ? 'saving' : 'assign')}</button>
     </div> : null}
-    {error ? <p className="inline-error" role="alert">{error} <button type="button" className="text-button" onClick={() => void refresh()}>Aktuellen Stand laden</button></p> : null}
+    {error ? <p className="inline-error" role="alert">{error} <button type="button" className="text-button" onClick={() => void refresh()}>{t('reload')}</button></p> : null}
   </div>;
 }

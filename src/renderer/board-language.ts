@@ -785,11 +785,18 @@ const labels = {
     ru: 'Отменить несохранённые изменения этой карточки?',
   },
   denied: {
-    de: 'Kein Zugriff auf dieses Projekt.',
-    en: 'You do not have access to this project.',
-    fr: 'Vous n’avez pas accès à ce projet.',
-    'zh-CN': '你无权访问此项目。',
-    ru: 'Нет доступа к этому проекту.',
+    de: 'Du hast gerade keinen Zugriff auf dieses Projekt. Frag den Team-Owner oder einen Projekt-Admin.',
+    en: 'You do not have access to this project right now. Ask the team owner or a project admin.',
+    fr: 'Vous n’avez pas accès à ce projet pour le moment. Demandez au propriétaire de l’équipe ou à un admin du projet.',
+    'zh-CN': '你目前无权访问此项目。请联系团队所有者或项目管理员。',
+    ru: 'Сейчас у вас нет доступа к этому проекту. Обратитесь к владельцу команды или администратору проекта.',
+  },
+  accessEnded: {
+    de: 'Dein Teamzugang ist nicht mehr gültig. Frag den Team-Owner nach einer neuen Einladung.',
+    en: 'Your team access is no longer valid. Ask the team owner for a new invitation.',
+    fr: 'Votre accès à l’équipe n’est plus valable. Demandez une nouvelle invitation au propriétaire de l’équipe.',
+    'zh-CN': '你的团队访问权限已失效。请向团队所有者索取新的邀请。',
+    ru: 'Ваш доступ к команде больше не действует. Попросите у владельца команды новое приглашение.',
   },
   gone: {
     de: 'Die angeforderte Karte ist nicht mehr verfügbar.',

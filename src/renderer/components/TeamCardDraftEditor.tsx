@@ -3,6 +3,7 @@ import * as Y from 'yjs';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import { projectMemberColor } from '../../shared/team-member-color';
 import type { LanguagePreference } from '../language';
+import { useUiLanguage } from '../ui-language';
 import { detailCopy } from './TeamCardBrief';
 import { draftLabels, type DraftText } from './team-draft-language';
 import './team-workspace-view.css';
@@ -54,6 +55,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
   onCardChanged?: () => void;
   projectMembers?: TeamProjectMember[] | null;
 }) {
+  const uiLanguage = useUiLanguage();
   const documentRef = useRef<Y.Doc | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const selectionRestoreRef = useRef<SelectionAnchor | null>(null);
@@ -498,7 +500,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     setText(merged);
   };
 
-  const label = draftLabels(language ?? 'de');
+  const label = draftLabels(language ?? uiLanguage);
   const t = language && detailCopy(language);
   const others = ownMemberId ? members.filter(member => member.memberId !== ownMemberId) : members;
   const editors = others.filter((member) => member.editing);
@@ -517,7 +519,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
   return <section className="team-card-draft" aria-label={label('region', cardTitle)}>
     <div className="team-card-draft-heading" hidden={quiet && !error}>{!embedded && <div>
       {t ? <><h4>{t('draft')}</h4><p>{t('draftHint')}</p></> :
-        <><h3>{cardTitle}</h3><p>Gemeinsamer Entwurf · noch nicht als Kartenbeschreibung übernommen</p></>}
+        <><h3>{cardTitle}</h3><p>{detailCopy(uiLanguage)('draftHint')}</p></>}
     </div>}
       <span className="team-card-save-state" data-state={error ? 'error' : status === 'saved' ? 'saved' : 'pending'} role="status">{label(status)}{revision && !embedded ? ` · ${label('version', revision)}` : ''}</span></div>
     {!accessLost && !(quiet && collapsed) && <div className="team-card-presence" aria-live="polite">

@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { Archive, ArchiveRestore, X } from 'lucide-react';
 import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_REASON, type ArchivePreview, type ArchiveScope,
   type TeamArchiveCommand, type TeamArchivePage } from '../../shared/team-card-archive';
 import { plannedDayLabel } from '../planned-day';
 import { boardLabels } from '../board-language';
+import { menuButton, useModalDialog } from '../use-modal-dialog';
 import { languageLocale, type LanguagePreference } from '../language';
 import { archiveLabels } from './team-archive-language';
 import './team-card-archive.css';
@@ -66,7 +68,7 @@ export function QuickTeamArchive({ scope, card, language, disabled, propose, clo
   card: Target; propose?: boolean; close: () => void;
 }) {
   const t = boardLabels(language), label = archiveLabels(language);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useModalDialog();
   const [reason, setReason] = useState('');
   const [preview] = useState(() => ({
     command: { ...scope, action: 'archive', cardId: card.id, expectedRevision: card.revision,
@@ -76,11 +78,6 @@ export function QuickTeamArchive({ scope, card, language, disabled, propose, clo
   const { busy, problem, retry, reset, submit } = useArchiveCommand(language, onSaved, close);
   const changed = card.id !== preview.card.id || card.revision !== preview.card.revision ||
     card.archiveStamp !== preview.card.archiveStamp || scope.expectedMemberId !== preview.command.expectedMemberId;
-  useLayoutEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
   const action = label(propose ? 'propose' : 'archive');
   const save = () => {
     const { expectedArchivedAt: _, ...command } = preview.command;
@@ -145,28 +142,31 @@ export function TeamCardArchiveAction({ scope, language, disabled, card, onSaved
 /** `reviewOnly` is for a board that opens its archive itself. Then only waiting suggestions need this entry. */
 export function TeamCardArchive({ reviewOnly, ...props }: Props & { pending?: boolean; reviewOnly?: boolean }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   return <>
-    {(!reviewOnly || props.pending) && <button className="text-button team-archive-open" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    {(!reviewOnly || props.pending) && <button ref={trigger} className="text-button team-archive-open" type="button" aria-haspopup="dialog"
+      onClick={event => {
+        const menu = event.currentTarget.closest('details');
+        if (menu) menu.open = false;
+        setOpen(true);
+      }}>
       <Archive size={15} aria-hidden /> {boardLabels(props.language)('archive')}
       {props.pending && <> · {boardLabels(props.language)('reviewNeeded')}</>}
     </button>}
-    {open && <ArchiveDialog {...props} close={() => setOpen(false)} />}
+    {open && createPortal(<ArchiveDialog {...props} trigger={trigger} close={() => setOpen(false)} />, document.body)}
   </>;
 }
 
-function ArchiveDialog({ scope, language, disabled, onSaved, close }: Props & { close: () => void }) {
+function ArchiveDialog({ scope, language, disabled, onSaved, trigger, close }: Props & {
+  trigger: RefObject<HTMLButtonElement | null>; close: () => void;
+}) {
   const t = boardLabels(language), label = archiveLabels(language);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useModalDialog(() => menuButton(trigger.current));
   const [page, setPage] = useState<TeamArchivePage>();
   const [query, setQuery] = useState<{ before?: string }>({});
   const [error, setError] = useState(false);
   const [notice, setNotice] = useState('');
   const { workspaceId, projectId, expectedMemberId } = scope;
-  useLayoutEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
   useLayoutEffect(() => {
     let active = true;
     setPage(undefined); setError(false);

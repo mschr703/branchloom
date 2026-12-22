@@ -5,18 +5,10 @@ import type { PendingTeamCardCreate } from '../../main/team-card-create-outbox';
 import { boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
 import { useUiLanguage } from '../ui-language';
-
-const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
+import { failureText } from '../failure-text';
+import { cardCreateLabels } from './team-card-create-language';
 
 export type TeamCardCreateHandle = { openInColumn(columnId: string): void };
-
-const columnUnavailable = {
-  de: 'Diese Spalte ist nicht mehr verfügbar. Wähle eine andere.',
-  en: 'This column is no longer available. Choose another.',
-  fr: 'Cette colonne n’est plus disponible. Choisissez-en une autre.',
-  'zh-CN': '此列已不可用。请选择其他列。',
-  ru: 'Этот столбец больше недоступен. Выберите другой.',
-};
 
 type TeamCardCreateProps = {
   workspaceId: string; projectId: string; expectedMemberId: string; board: CollaborativeTeamBoard; canCreate: boolean; canPropose: boolean;
@@ -33,7 +25,7 @@ export function TeamCardCreateControl(props: TeamCardCreateProps) {
 function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCreate, canPropose, onOpenWhiteboard, onCreated,
   ref, onAvailabilityChange, language, offline = false }: TeamCardCreateProps) {
   const uiLanguage = useUiLanguage();
-  const t = boardLabels(language ?? uiLanguage);
+  const t = boardLabels(language ?? uiLanguage), c = cardCreateLabels(language ?? uiLanguage);
   const titleField = useRef<HTMLInputElement>(null);
   const headerButton = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -92,7 +84,7 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
     if (!canCreate || !loading || offline) return;
     void readPending()
       .then((item) => { if (active) { setPending(item); setLoading(false); } })
-      .catch((reason: unknown) => { if (active) { setError(messageOf(reason)); setLoading(false); } });
+      .catch((reason: unknown) => { if (active) { setError(failureText(reason)); setLoading(false); } });
     return () => { active = false; };
   }, [readPending, canCreate, loading, offline]);
 
@@ -123,11 +115,11 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
         if (!saved) {
           if (command.before) { setPending(null); setOrderRejected(true); setOpen(false); return; }
           setPending(null); setOpen(true); setTitle(command.title); setColumnId(command.columnId);
-          setFormError(messageOf(reason)); return;
+          setFormError(failureText(reason)); return;
         }
         setPending(saved);
       } catch { /* Keep the uncertain command visible until storage and access can be checked. */ }
-      setError(messageOf(reason));
+      setError(failureText(reason));
     }
     finally { sending.current = false; setBusy(false); }
   };
@@ -143,21 +135,20 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
   };
 
   if (offline && !open && !pending) return null;
-  if (!canCreate) return canPropose ? <p className="team-card-create-proposal">Neue Aufgabe vorschlagen: <button type="button" className="text-button" onClick={onOpenWhiteboard}>Im Whiteboard entwerfen</button></p> : null;
+  if (!canCreate) return canPropose ? <p className="team-card-create-proposal">{c('propose')} <button type="button" className="text-button" onClick={onOpenWhiteboard}>{c('proposeAction')}</button></p> : null;
   return <div className="team-card-create-area">
-    {orderRejected && <p role="alert">Die Anlage mit Vorgänger wurde abgelehnt. Prüfe den aktuellen Ablauf vor einer neuen Freigabe.</p>}
-    {loading ? <p className="team-card-create-hint" role="status">Offene Anlage wird geprüft…</p> :
+    {orderRejected && <p role="alert">{c('orderRejected')}</p>}
+    {loading ? <p className="team-card-create-hint" role="status">{c('checkingOpen')}</p> :
       pending ? <div className="team-card-create-pending" role="status">
-        <div><strong>{pending.cardId ? 'Aufgabe angelegt' : 'Anlage noch nicht bestätigt'}</strong>
-          <p>{pending.title} · {board.columns.find((column) => column.id === pending.columnId)?.name ?? 'Spalte nicht mehr verfügbar'}</p>
-          {pending.before && <p>Als Voraussetzung für „{board.cards.find(item => item.id === pending.before?.childCardId)?.title
-            ?? '#' + pending.before.childCardId.slice(0, 8)}“ · Stand {pending.before.expectedChildRevision}</p>}
-          <p>{pending.cardId ? 'Die Karte ist bestätigt. Prüfe, ob sie im gemeinsamen Board angezeigt wird.' :
-            'Die Antwort kann verloren gegangen sein. Prüfe dieselbe Anlage mit ihrer gespeicherten Kennung.'}</p></div>
+        <div><strong>{c(pending.cardId ? 'created' : 'unconfirmed')}</strong>
+          <p>{pending.title} · {board.columns.find((column) => column.id === pending.columnId)?.name ?? c('columnMissing')}</p>
+          {pending.before && <p>{c('before', board.cards.find(item => item.id === pending.before?.childCardId)?.title
+            ?? '#' + pending.before.childCardId.slice(0, 8), pending.before.expectedChildRevision)}</p>}
+          <p>{c(pending.cardId ? 'createdHint' : 'unconfirmedHint')}</p></div>
         <button type="button" className="secondary-button" disabled={busy || offline}
-          onClick={() => void resume(pending)}>{busy ? 'Wird geprüft…' : 'Anlage prüfen'}</button>
+          onClick={() => void resume(pending)}>{c(busy ? 'checking' : 'check')}</button>
       </div> : error ? <div className="team-card-create-pending" role="alert">
-        <p>Offene Anlagen konnten nicht geprüft werden. Bis dahin ist keine neue Anlage möglich. {error}</p>
+        <p>{c('openFailed', error)}</p>
         <button type="button" className="secondary-button" onClick={() => {
           setLoading(true); setError('');
         }}>{t('recheck')}</button>
@@ -175,12 +166,12 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
       </select></label>
       <div className="team-card-create-actions"><button type="submit" className="primary-button" disabled={!ready || !title.trim() || !selectedColumnId}>{busy ? t('saving') : t('createTask')}</button>
         <button type="button" className="text-button" aria-keyshortcuts="Escape" disabled={busy} onClick={() => setOpen(false)}>{t('cancel')}</button></div>
-      {!selectedColumnId && <p className="inline-error" role="alert">{columnUnavailable[language ?? uiLanguage]}</p>}
-      {board.queueState === 'running' ? <p>Projektlauf zuerst anhalten.</p> : null}
-      {formError ? <p className="inline-error" role="alert">{formError} Angaben prüfen und erneut anlegen.</p> : null}
+      {!selectedColumnId && <p className="inline-error" role="alert">{c('columnGone')}</p>}
+      {board.queueState === 'running' ? <p>{c('pauseFirst')}</p> : null}
+      {formError ? <p className="inline-error" role="alert">{c('retryForm', formError)}</p> : null}
     </form> : <><button type="button" ref={headerButton} className="primary-button team-card-create-trigger" disabled={!ready}
       onClick={() => openForm()}><Plus size={16} aria-hidden="true" />{t('newCard')}</button>
-      {board.queueState === 'running' ? <p className="team-card-create-hint">Projektlauf zuerst anhalten.</p> : null}</>}
+      {board.queueState === 'running' ? <p className="team-card-create-hint">{c('pauseFirst')}</p> : null}</>}
     {pending && error ? <p className="inline-error team-card-create-error" role="alert">{error}</p> : null}
   </div>;
 }

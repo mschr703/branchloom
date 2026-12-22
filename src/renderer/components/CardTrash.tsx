@@ -1,10 +1,11 @@
 import { RotateCcw, Trash2, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { TrashEffects } from '../../shared/card-trash';
 import { ARCHIVE_REASON } from '../../shared/team-card-archive';
 import { protectedLinks } from '../../shared/team-card-trash';
 import { boardLabels } from '../board-language';
+import { menuButton, useModalDialog } from '../use-modal-dialog';
 import { TrashProblem, type TrashChange, type TrashIntent, type TrashItem, type TrashPage, type TrashProblemKind, type TrashSource } from '../card-trash-source';
 import { languageLocale, type LanguagePreference } from '../language';
 import { cardPanelCopy } from './card-panel-language';
@@ -15,16 +16,6 @@ import './card-trash.css';
 
 const kindOf = (reason: unknown): TrashProblemKind => reason instanceof TrashProblem ? reason.kind : 'failed';
 const kinds = ['discussions', 'drafts', 'dependencies', 'proofs'] as const;
-
-function useModal(): RefObject<HTMLDialogElement | null> {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
-  return dialog;
-}
 
 export function trashActionLabel(intent: TrashIntent, language: LanguagePreference): string {
   const t = cardTrashText[language];
@@ -60,7 +51,7 @@ export function TrashChangeDialog({ change, language, team, disabled, done, clos
 }) {
   const { intent, title, place, archived } = change;
   const t = cardTrashText[language], label = boardLabels(language), archive = archiveLabels(language);
-  const dialog = useModal();
+  const dialog = useModalDialog();
   const [effects, setEffects] = useState<TrashEffects>();
   const [attempt, setAttempt] = useState(0);
   const [problem, setProblem] = useState<TrashProblemKind>();
@@ -143,15 +134,14 @@ export function CardTrashButton({ count, pending, disabled, ...props }: TrashPro
         setOpen(true);
       }}><Trash2 size={16} aria-hidden />{cardTrashText[props.language].label}{count !== undefined && ' (' + count + ')'}
       {pending && ' · ' + boardLabels(props.language)('reviewNeeded')}</button>
-    {open && createPortal(<TrashDialog {...props} dismiss={() => {
-      setOpen(false);
-      trigger.current?.closest('details')?.querySelector('summary')?.focus();
-    }} />, document.body)}
+    {open && createPortal(<TrashDialog {...props} trigger={trigger} dismiss={() => setOpen(false)} />, document.body)}
   </>;
 }
 
-function TrashDialog({ language, source, team, waiting, onChanged, dismiss }: TrashProps & { dismiss: () => void }) {
-  const dialog = useModal();
+function TrashDialog({ language, source, team, waiting, onChanged, trigger, dismiss }: TrashProps & {
+  trigger: RefObject<HTMLButtonElement | null>; dismiss: () => void;
+}) {
+  const dialog = useModalDialog(() => menuButton(trigger.current));
   const [read] = useState(() => source);
   const [query, setQuery] = useState<{ before?: string }>({});
   const [page, setPage] = useState<TrashPage>();

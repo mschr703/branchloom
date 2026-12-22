@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { useUiLanguage } from '../ui-language';
+import { failureText } from '../failure-text';
+import { cardFieldLabels, lostConnection } from './team-card-fields-language';
 
 const hidden = '[Sensitive planning text hidden]';
 type Plan = { planningArea: string | null; nextStep: string | null; revision: number };
@@ -17,6 +20,7 @@ export function TeamCardPlanningControl(props: Props) {
 }
 
 function PlanningFields({ workspaceId, projectId, expectedMemberId, card, canApply, offline, onReload, onSaved, onEditing, protectedText }: Props & { protectedText: boolean }) {
+  const t = cardFieldLabels(useUiLanguage());
   const [draft, setDraft] = useState<{ area: string; step: string; base: Plan } | null>(null);
   const [saved, setSaved] = useState<Plan | null>(null);
   const [operation, setOperation] = useState<'saving' | 'loading' | null>(null);
@@ -62,39 +66,40 @@ function PlanningFields({ workspaceId, projectId, expectedMemberId, card, canApp
       setOperation('loading');
       onSaved?.();
       try { await onReload(); }
-      catch { setError('Planung gespeichert. Der aktuelle Teamstand konnte noch nicht neu geladen werden.'); }
+      catch { setError(t('planSavedNotLoaded')); }
     } catch (reason) {
-      const message = reason instanceof Error ? reason.message : String(reason);
-      const uncertain = message.includes('Coordinator is unavailable');
+      const message = failureText(reason);
+      const uncertain = lostConnection(message);
       setRetry({ mutationId, uncertain });
-      setError(uncertain ? 'Verbindung unterbrochen. Die Änderung kann bereits gespeichert sein.' :
-        message.includes('changed') ? 'Die Karte wurde geändert. Lade den aktuellen Stand und prüfe deine Eingaben erneut.' : message);
+      setError(uncertain ? t('planUncertain') : message.includes('changed') ? t('planConflict') : message);
     } finally { setOperation(null); }
   }
-  return <form className="team-card-planning" aria-label="Gemeinsame Kartenplanung" onSubmit={(event) => void save(event)}>
-    <div className="team-card-planning-heading"><strong>Planung</strong><span>{editable ? 'Verbindlich für das Team' : 'Bestätigter Stand'}</span></div>
+  // The card shows its confirmed next step above. Members who cannot change the plan only need the remaining fact.
+  if (!editable) return protectedText || card.planningArea ? <section className="team-card-planning" aria-label={t('planningForm')}>
+    {protectedText ? <small>{t('planProtected')}</small> : <dl className="team-card-fact">
+      <dt>{t('area')}</dt><dd><bdi>{card.planningArea}</bdi></dd></dl>}
+  </section> : null;
+  return <form className="team-card-planning" aria-label={t('planningForm')} onSubmit={(event) => void save(event)}>
+    <div className="team-card-planning-heading"><strong>{t('planning')}</strong><span>{t('binding')}</span></div>
     <div className="team-card-planning-fields">
-      <label>Planungsbereich<input aria-label="Gemeinsamer Planungsbereich" value={editable ? area : card.planningArea ?? ''} maxLength={80}
-        readOnly={!editable} disabled={locked}
-        onChange={(event) => edit({ area: event.currentTarget.value })} placeholder="Noch nicht festgelegt" /></label>
-      <label>Nächster Schritt<input aria-label="Gemeinsamer nächster Schritt" value={editable ? step : card.nextStep ?? ''} maxLength={240}
-        readOnly={!editable} disabled={locked}
-        onChange={(event) => edit({ step: event.currentTarget.value })} placeholder="Noch nicht festgelegt" /></label>
+      <label>{t('area')}<input aria-label={t('areaField')} value={area} maxLength={80} disabled={locked}
+        onChange={(event) => edit({ area: event.currentTarget.value })} placeholder={t('unset')} /></label>
+      <label>{t('step')}<input aria-label={t('stepField')} value={step} maxLength={240} disabled={locked}
+        onChange={(event) => edit({ step: event.currentTarget.value })} placeholder={t('unset')} /></label>
     </div>
-    {editable && stale && !retry?.uncertain && <div className="inline-note" role="status">
-      Die Karte hat sich geändert. Prüfe deine Eingaben vor dem Speichern.
-      <div>Planungsbereich im Team · <bdi>{current.planningArea || 'Noch nicht festgelegt'}</bdi></div>
-      <div>Nächster Schritt im Team · <bdi>{current.nextStep || 'Noch nicht festgelegt'}</bdi></div>
+    {stale && !retry?.uncertain && <div className="inline-note" role="status">
+      {t('planChanged')}
+      <div>{t('areaTeam')} · <bdi>{current.planningArea || t('unset')}</bdi></div>
+      <div>{t('stepTeam')} · <bdi>{current.nextStep || t('unset')}</bdi></div>
       <button type="button" className="text-button" disabled={locked} onClick={() => edit({
         area: areaChanged ? area : current.planningArea ?? '', step: stepChanged ? step : current.nextStep ?? '',
-      }, current)}>Meine Änderungen behalten</button>
+      }, current)}>{t('keepMine')}</button>
       <button type="button" className="text-button" disabled={locked}
-        onClick={() => edit({ area: current.planningArea ?? '', step: current.nextStep ?? '' }, current)}>Meine Eingaben verwerfen</button>
+        onClick={() => edit({ area: current.planningArea ?? '', step: current.nextStep ?? '' }, current)}>{t('dropMine')}</button>
     </div>}
-    {editable ? <div className="team-card-planning-actions"><button type="submit" className="secondary-button small"
-      disabled={!canSave}>{retry?.uncertain ? 'Dieselbe Änderung prüfen' : 'Planung speichern'}</button></div> : null}
-    {protectedText ? <small>Diese Planung enthält vertraulichen Text. Bearbeite sie auf dem Host.</small> : null}
-    {editable && error ? <p role="alert" className="inline-error">{error} <button type="button" className="text-button" disabled={locked}
-      onClick={() => void onReload().then(() => setError('')).catch(() => setError('Der Teamstand ist noch nicht erreichbar.'))}>Aktuellen Stand laden</button></p> : null}
+    <div className="team-card-planning-actions"><button type="submit" className="secondary-button small"
+      disabled={!canSave}>{t(retry?.uncertain ? 'verify' : 'savePlan')}</button></div>
+    {error ? <p role="alert" className="inline-error">{error} <button type="button" className="text-button" disabled={locked}
+      onClick={() => void onReload().then(() => setError('')).catch(() => setError(t('reloadFailed')))}>{t('reload')}</button></p> : null}
   </form>;
 }
