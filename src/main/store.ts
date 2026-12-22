@@ -349,7 +349,6 @@ export class StudioStore {
     installProjectMemoryIndex(this.db);
     installProjectChatHistory(this.db);
     installCardTrash(this.db);
-    installCardReferences(this.db);
     installSessionRecovery(this.db);
     installSessionFinalization(this.db);
     installLaunchObservations(this.db);
@@ -375,6 +374,7 @@ export class StudioStore {
     installProjectRunPause(this.db);
     installTeamRepairs(this.db);
     installTeamFollowStarts(this.db);
+    installCardReferences(this.db);
     installVisualChecks(this.db);
     installDesignInvitations(this.db);
     installDesignGuide(this.db);
@@ -570,7 +570,7 @@ export class StudioStore {
     const team = this.db.prepare('SELECT workspace_id AS workspaceId FROM team_projects WHERE project_id = ?')
       .get(projectId) as { workspaceId: string } | undefined;
     const trash = team ? undefined : trashSummary(this.db, projectId);
-    const references = team ? [] : referenceIds(this.db, projectId);
+    const references = referenceIds(this.db, projectId);
     return {
       project: this.project(projectId),
       ...(trash ? { trash } : {}),

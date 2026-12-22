@@ -3,6 +3,7 @@ import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { TEAM_MOVE_LIMIT } from '../../shared/team-board-change';
 import { boardCount, boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
+import { TeamReferenceButton } from './TeamCardReferences';
 import './team-board-selection.css';
 
 type Cards = CollaborativeTeamBoard['cards'];
@@ -167,6 +168,7 @@ export function useTeamBoardSelection({ scopeKey, visibleCards, columns, enabled
         <button type="button" className="text-button" disabled={locked} onClick={() => select([])}>{t('clear')}</button>
         <button type="button" className="secondary-button" disabled={locked} aria-haspopup="dialog"
           onClick={() => setState({ scopeKey, step: 'review', cards })}>{t('bulkMove')}</button>
+        <TeamReferenceButton cardIds={cards.map(card => card.id)} className="secondary-button" disabled={locked} done={() => setState(null)} />
       </>}
       {selection.step === 'review' && <MovePreview cards={cards} columns={manual} language={language} busy={locked}
         target={target} choose={column => setState({ ...selection, target: column })}

@@ -25,6 +25,9 @@ import { codeAccess } from './team-code-access';
 import { applyTeamBoardChange } from './team-board-change';
 import { changeTeamColumn, columnOrderRevision, reorderTeamColumn, teamBoardColumns } from './team-board-column';
 import { TEAM_COLUMN_BYTES, TEAM_COLUMN_CONFLICT } from '../shared/team-board-column';
+import { teamCardReferences } from './team-card-references';
+import { REFERENCE_LOCKED } from './card-reference-lock';
+import { checkedReferenceRequest, REFERENCE_INVALID } from '../shared/card-reference';
 import { changeTeamCardArchive, readTeamCardArchive, reviewTeamCardArchive } from './team-card-archive';
 import { hasArchiveRequests } from './team-archive-requests';
 import { changeTeamCardTrash, readTeamCardTrash, readTeamTrashEffects } from './team-card-trash';
@@ -424,6 +427,17 @@ export class TeamCoordinatorHttp {
         }
         return;
       }
+      const cardReferences = /^\/v1\/projects\/([0-9a-f-]{36})\/card-references$/.exec(path);
+      if (cardReferences && request.method === 'POST') {
+        const id = cardReferences[1]!;
+        if (!UUID.test(id) || request.url !== path) throw Error('Invalid request body');
+        const change = checkedReferenceRequest(await body(request, 64 * 1024));
+        if (change.projectId !== id) throw Error('Invalid request body');
+        reply(response, 200, teamCardReferences(this.store, actorCredential, change));
+        if ('cards' in change) for (const card of change.cards)
+          this.broadcastCard(id, card.id, this.store.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(card.id) as number);
+        return;
+      }
       const planSnapshot = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-snapshot$/.exec(path);
       if (planSnapshot && request.method === 'GET') {
         if (!UUID.test(planSnapshot[1]!) || request.url !== path || request.headers['transfer-encoding'] ||
@@ -677,7 +691,7 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, { member: { ...actor, ...(access === 'planning' ? { planningOnly: true } : {}),
             ...(access === 'paused' ? { codePaused: true } : {}) }, workspaceName: workspace.name,
           ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
-          protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1 },
+          protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1 },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;
@@ -1536,7 +1550,7 @@ export class TeamCoordinatorHttp {
         message === TEAM_ORDER_CHANGED || message === TEAM_ORDER_LOCKED) {
         reply(response, message === TEAM_ORDER_DENIED ? 403 : message === TEAM_ORDER_CYCLE ? 422
           : message === TEAM_ORDER_CHANGED ? 409 : message === TEAM_ORDER_LOCKED ? 423 : 400, { error: message });
-      } else if (message === AREA_CHANGED || message === TEAM_RUN_BLOCKED || message === 'Team coordination changed. Reload before retrying.' ||
+      } else if (message === AREA_CHANGED || message === TEAM_RUN_BLOCKED || message === REFERENCE_LOCKED || message === 'Team coordination changed. Reload before retrying.' ||
         message === 'Team coordination is locked by an active run.' ||
         message === 'Team coordination message limit reached.') {
         reply(response, 409, { error: message });
@@ -1668,7 +1682,7 @@ export class TeamCoordinatorHttp {
         reply(response, 401, { error: 'Team credential is unavailable' });
       } else if (message.includes('not permitted') || message.includes('cannot invite') || message.includes('cannot be removed')) {
         reply(response, 403, { error: 'Team action is not permitted' });
-      } else if (message === 'Invalid request body' || error instanceof SyntaxError ||
+      } else if (message === 'Invalid request body' || message === REFERENCE_INVALID || error instanceof SyntaxError ||
         message.startsWith('Invalid team card') || message.startsWith('Invalid planning') ||
         message.startsWith('Invalid team draft') ||
         message.startsWith('Invalid team role') || message.startsWith('Invalid team member color') || message.startsWith('Invalid team Whiteboard') ||

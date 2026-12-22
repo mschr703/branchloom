@@ -25,6 +25,7 @@ import { installTeamMemberReviewRoute } from './team-member-review-route';
 import type { TeamMemberReviewMove } from '../shared/team-member-review-route';
 import { captureRunHandoff } from './team-run-handoff';
 import { teamRunGate, TEAM_RUN_BLOCKED } from './team-run-gate';
+import { isCardReference, REFERENCE_LOCKED } from './card-reference-lock';
 import { teamRepositories } from './project-repository-store';
 import { checkedRunRepository, readRunRepository, repositoryChanged, repositoryRequired,
   requireRunRepository, saveRunRepository, type RunRepository } from './project-repository-run';
@@ -714,6 +715,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       throw new Error('Team card is active. Pause the queue and finish its run before starting another agent.');
     if (store.db.prepare("SELECT 1 FROM team_member_runs WHERE card_id = ? AND state IN ('reserved','dispatching','running')").get(card.id))
       throw new Error('Another team member has reserved this card.');
+    if (isCardReference(store.db, card.id)) throw new Error(REFERENCE_LOCKED);
     const gate = teamRunGate(store, input.projectId, card.id, hosted);
     if (!gate.canStart || (repository && gate.dependencies.length)) throw new Error(TEAM_RUN_BLOCKED);
     const confirmedBinding = binding();
@@ -1328,7 +1330,9 @@ export function moveTeamCard(store: StudioStore, input: {
     if (input.expectedAutoStart !== undefined && input.expectedAutoStart !== column.autoStart)
       throw new Error('Card changed. Reload before applying this team action.');
     assertNoTeamMemberRun(store.db, card.id);
-    if (column.autoStart) {
+    // A reference only changes its place. An automatic column cannot start it.
+    const starting = column.autoStart && !isCardReference(store.db, card.id);
+    if (starting) {
       requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
       if (!column.agentId || !input.agentStarterAvailable) throw new Error('Team agent worker is unavailable.');
     }
@@ -1337,7 +1341,7 @@ export function moveTeamCard(store: StudioStore, input: {
       command, payload_json, base_revision, committed_revision, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(actor.workspaceId, input.mutationId, actor.id, input.projectId, card.id, 'move_card', payload,
         input.expectedRevision, after, new Date().toISOString());
-    if (column.autoStart && column.agentId) store.db.prepare(`INSERT INTO team_agent_launches
+    if (starting && column.agentId) store.db.prepare(`INSERT INTO team_agent_launches
       (workspace_id, mutation_id, project_id, card_id, agent_id, state, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)`)
       .run(actor.workspaceId, input.mutationId, input.projectId, card.id, column.agentId, new Date().toISOString());
     return { cardId: card.id, columnId: column.id, revision: after,

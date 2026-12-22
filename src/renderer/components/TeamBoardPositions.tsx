@@ -7,6 +7,7 @@ import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamBoardChange } from '../../shared/team-board-change';
 import type { LanguagePreference } from '../language';
 import { boardLabels } from '../board-language';
+import { TeamReferenceButton, useTeamReferences } from './TeamCardReferences';
 
 type Card = CollaborativeTeamBoard['cards'][number];
 type Direction = 'up' | 'down';
@@ -92,7 +93,8 @@ export function TeamCardActions({ card, previous, next, move, archive, trash, pr
       document.removeEventListener('scroll', outside, true);
     };
   }, [position]);
-  if (!move && !archive && !trash && !previous && !next) return null;
+  const references = useTeamReferences();
+  if (!move && !archive && !trash && !previous && !next && !references?.canChange) return null;
   return <>
     <button ref={anchor} type="button" className="card-quick-trigger" aria-label={t('quick', card.title)}
       aria-controls={position ? id : undefined} aria-expanded={!!position}
@@ -102,7 +104,7 @@ export function TeamCardActions({ card, previous, next, move, archive, trash, pr
         const rect = event.currentTarget.getBoundingClientRect();
         setHost(event.currentTarget.closest('dialog') ?? document.body);
         setPosition({ left: Math.max(8, Math.min(rect.right - 220, window.innerWidth - 228)),
-          top: rect.bottom + 225 <= window.innerHeight ? rect.bottom + 5 : Math.max(8, rect.top - 225) });
+          top: rect.bottom + 245 <= window.innerHeight ? rect.bottom + 5 : Math.max(8, rect.top - 245) });
       }}><MoreHorizontal aria-hidden size={18} /></button>
     {position && host && createPortal(<div ref={panel} id={id} role="group" aria-label={t('quick', card.title)}
       style={position} className="card-quick-actions card-quick-popover"
@@ -112,6 +114,7 @@ export function TeamCardActions({ card, previous, next, move, archive, trash, pr
         <ArrowUp size={15} aria-hidden />{t('before', previous.title)}</button>}
       {next && reorder && <button type="button" onClick={() => { close(); reorder(next, 'down'); }}>
         <ArrowDown size={15} aria-hidden />{t('after', next.title)}</button>}
+      <TeamReferenceButton cardIds={[card.id]} before={close} />
       {archive && <button type="button" aria-haspopup="dialog" disabled={!!locked} aria-describedby={locked ? id + '-lock' : undefined} onClick={() => { close(); archive(); }}>
         <Archive size={15} aria-hidden />{archiveLabels(language)(propose ? 'propose' : 'archive')}</button>}
       {trash && <button type="button" aria-haspopup="dialog" disabled={!!locked} aria-describedby={locked ? id + '-lock' : undefined} onClick={() => { close(); trash(); }}>

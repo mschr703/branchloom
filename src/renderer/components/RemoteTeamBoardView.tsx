@@ -71,6 +71,7 @@ import type { TeamWorkAreas } from '../../shared/team-work-areas';
 import { TeamRunOrderEditor } from './TeamRunOrderEditor';
 import { TeamRepairControl } from './TeamRepairControl';
 import { TeamRunDependencies, TeamRunBlocker } from './TeamRunDependencies';
+import { teamReferenceId, TeamReferenceNotice, TeamReferences, useTeamCardReferences } from './TeamCardReferences';
 import { TeamJointResults } from './TeamJointResults';
 import { TeamMemberActivityDock } from './TeamMemberActivityDock';
 import { TeamPlannerTableView } from './TeamPlannerTableView';
@@ -650,6 +651,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     canApplyPlanning && !rights.archived && !offline && typeof window.studio.changeTeamCardArchive === 'function' &&
     typeof window.studio.teamCardArchive === 'function'
     ? { workspaceId, projectId, expectedMemberId: ownMemberId } : null;
+  const references = useTeamCardReferences({ workspaceId, projectId, memberId: ownMemberId, language, queueRunning: board?.queueState === 'running',
+    canDecide: editable && !offline && canApplyPlanning && !!rights?.canManageTask && rights.canAcceptPlan, onSaved: setFocusNotice });
   const canArrange = canManage && !!board?.supportsBoardChanges && typeof window.studio.changeTeamBoard === 'function';
   const positions = useTeamBoardPositions({ workspaceId, projectId, memberId: ownMemberId, language, reload,
     enabled: canArrange });
@@ -721,7 +724,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     const timer = setInterval(() => { if (!document.hidden) void load(); }, 8_000);
     return () => { active = false; clearInterval(timer); };
   }, [workspaceId, projectId, rights?.canAcceptPlan, canApplyPlanning, offline, reloadToken]);
-  return <BoardReviews model={reviews} cards={board?.cards ?? []} visible={matching} columns={board?.columns ?? []}
+  return <TeamReferences value={references}><BoardReviews model={reviews} cards={board?.cards ?? []} visible={matching} columns={board?.columns ?? []}
     preferenceId={viewPreferenceId} blocked={selection.selecting || positions.busy || moving || tableSaving}>
     <div className="board-page remote-team-board" aria-label={t('sharedBoard')}>
     <div className="board-project-masthead"><div className="board-project-identity"><h2>{board?.projectName ?? projectName}</h2>
@@ -854,6 +857,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           const report = reportedCardState(card, board.observedAt, offline);
           const people = presence.get(card.id);
           const describedBy = [card.labels?.length ? 'team-labels-' + card.id : null,
+            references.ids.has(card.id) ? teamReferenceId(card.id) : null,
             card.runGate?.canStart === false ? 'team-dependency-' + card.id : null,
             card.assigneeMemberId ? `team-card-assignee-${card.id}` : null,
             card.coordination?.openQuestions ? `team-question-${card.id}` : null,
@@ -916,6 +920,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         {!moving && !positions.busy && !selection.selecting && <TeamCardActions key={'actions:' + selected.id} card={selected} language={language}
           {...cardChanges(selected)} />}
         <button className="icon-button" type="button" onClick={closeDetails} aria-label={t('closeCard')}>×</button></span></header>
+      <TeamReferenceNotice cardId={selected.id} />
       <div className="remote-card-actions">
         <ReviewCardLink id={selected.id} />
         {onOpenChat && !rights.archived && <button className="text-button" type="button" disabled={offline} onClick={() => { if (!hasDraft || window.confirm(t('discard'))) onOpenChat(selected.id); }}>
@@ -1049,7 +1054,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         <TeamStepStart workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId} cardId={selected.id}
           revision={selected.revision} language={language} step={selected.workflowStep} profileId={selectedAgentId ?? ''}
           model={modelOverride} disabled={offline || workerBusy || board.projectPauseState !== 'active'}>
-        {workflowStep => <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={workflowStep === null || offline || selected.runGate?.canStart === false || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || programBlocked || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
+        {workflowStep => <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={references.ids.has(selected.id) || workflowStep === null || offline || selected.runGate?.canStart === false || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || programBlocked || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
           if (!ownMemberId || !selectedAgentId || programBlocked || workflowStep === null) return;
           const actorIdAtStart = ownMemberId;
           const allowSupplements = supplementOptIn.current?.checked;
@@ -1095,5 +1100,5 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         {selectedWorkerActivity?.output ? <pre className="remote-member-worker-output" aria-label={t('localOutput')}>{selectedWorkerActivity.output}</pre> : null}
       </section> : null}
     </aside></dialog> : null}
-  </div></BoardReviews>;
+  </div></BoardReviews></TeamReferences>;
 }

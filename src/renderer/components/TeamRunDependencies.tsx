@@ -4,6 +4,7 @@ import { boardLabels, boardCount } from '../board-language';
 import { useState } from 'react';
 import { ArrowDown, ArrowUpRight, Check, Clock3 } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import { TeamReferenceMark } from './TeamCardReferences';
 import './team-run-dependencies.css';
 
 type Card = CollaborativeTeamBoard['cards'][number];
@@ -12,12 +13,12 @@ const name = (list: Card[], id: string) => list.find(c => c.id === id)?.title ||
 
 export function TeamRunBlocker({ card, cards, english, language = english ? 'en' : 'de' }: Props & { english?: boolean }) {
   const waiting = card.runGate?.dependencies.filter(dep => dep.status === 'blocked');
-  if (!waiting?.length) return null;
+  if (!waiting?.length) return <TeamReferenceMark cardId={card.id} />;
   const t = boardLabels(language);
-  return <span className="team-run-blocker" id={'team-dependency-' + card.id}>
+  return <><TeamReferenceMark cardId={card.id} /><span className="team-run-blocker" id={'team-dependency-' + card.id}>
     <Clock3 size={13} aria-hidden="true" />
     <span>{t('wait')}{name(cards, waiting[0]!.prerequisiteCardId)}{waiting.length > 1 && ' +' + (waiting.length - 1)}</span>
-  </span>;
+  </span></>;
 }
 
 export function TeamRunDependencies({ card, cards, offline, onOpenCard, language = 'de' }: Props) {

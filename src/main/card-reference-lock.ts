@@ -1,7 +1,8 @@
 import type Database from 'better-sqlite3';
 
 export const REFERENCE_LOCKED = 'Diese Karte ist eine Referenz. Mach sie zuerst wieder zu einer Aufgabe.';
-const sharing = 'Das Team kann Referenzen noch nicht sperren. Mach sie vor der Teamfreigabe wieder zu Aufgaben.';
+/** Reservations, automatic columns, follow-ups, shared workflows and agreements of a team. */
+const teamStarts = ['team_member_runs', 'team_agent_launches', 'team_follow_starts', 'team_workflow_bindings', 'team_coordination_cards'];
 
 /**
  * The marker is enforced in SQLite, so every start path and an older desktop on the same file meet the same lock.
@@ -20,9 +21,8 @@ export function installCardReferences(db: Database.Database) {
     CREATE TRIGGER IF NOT EXISTS reference_before_queue BEFORE INSERT ON queue_runs WHEN ${locked('NEW.card_id')}
     CREATE TRIGGER IF NOT EXISTS reference_before_route BEFORE INSERT ON workflows WHEN ${route}
     CREATE TRIGGER IF NOT EXISTS reference_before_route_change BEFORE UPDATE OF card_ids_json ON workflows WHEN ${route}
-    CREATE TRIGGER IF NOT EXISTS reference_before_team_share BEFORE INSERT ON team_projects
-      WHEN EXISTS (SELECT 1 FROM card_references r JOIN cards c ON c.id=r.id WHERE c.project_id=NEW.project_id)
-      BEGIN SELECT RAISE(ABORT, '${sharing}'); END;
+    ${teamStarts.map(table => `CREATE TRIGGER IF NOT EXISTS reference_before_${table} BEFORE INSERT ON ${table} WHEN ${locked('NEW.card_id')}`).join('\n')}
+    DROP TRIGGER IF EXISTS reference_before_team_share;
   `);
 }
 

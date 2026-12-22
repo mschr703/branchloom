@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { useTeamReferences } from './TeamCardReferences';
 
 /** A move into an auto-start column may launch its configured agent on the host. */
 export function TeamCardColumnControl({ workspaceId, projectId, card, columns, canStartAgent, disabled = false, onReload, onSaved }: {
@@ -13,6 +14,7 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const sending = useRef(false);
+  const reference = useTeamReferences()?.ids.has(card.id);
   const options = columns.filter(column => column.id === card.columnId || !column.startsAgent || canStartAgent === true);
   const target = !disabled && choice && options.find(column => column.id === choice.columnId &&
     column.id !== card.columnId && (column.startsAgent === true) === choice.expectedAutoStart);
@@ -56,7 +58,7 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
       }}>
       {options.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
     </select></label>
-    {target && target.startsAgent ?
+    {target && target.startsAgent && !reference ?
       <p className="team-card-start-warning" role="status">Diese Spalte startet ihren Agenten auf dem Host in einem eigenen Git-Worktree. Dafür brauchst du Aufgabensteuerung und Agentenstartrecht.</p> : null}
     <button type="button" className="secondary-button" disabled={locked || !target}
       onClick={() => void apply()}>Verschieben</button>

@@ -473,6 +473,7 @@ const studio: StudioAPI = {
   localCardTrash: (input) => invoke('localCardTrash', input),
   localCardTrashCount: (projectId) => invoke('localCardTrashCount', projectId),
   localCardTrashEffects: (input) => invoke('localCardTrashEffects', input),
+  teamCardReferences: (input) => invoke('teamCardReferences', input),
   localCardReferences: (input) => invoke('localCardReferences', input),
   deleteCard: (id) => invoke('deleteCard', id),
   copyCardId: (input) => invoke('copyCardId', input),

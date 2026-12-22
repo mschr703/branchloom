@@ -134,19 +134,18 @@ it('explains how to restore local cards before linking a project without affecti
   expect(create).not.toHaveBeenCalled();
 });
 
-it('asks for a decision about reference cards before a team could receive them as ordinary tasks', async () => {
-  const references = vi.fn().mockResolvedValue({ projectId: 'project', items: [{ id: 'coin', title: 'Currency', columnName: 'To Do', stamp: 'a' }] });
-  const create = vi.fn();
+it('opens a project with reference cards for a team on this device, where they stay locked', async () => {
+  const references = vi.fn();
+  const create = vi.fn().mockResolvedValue(workspace);
   studio({ localCardTrashCount: vi.fn().mockResolvedValue(0), localCardReferences: references, createLocalTeamWorkspace: create });
   await render({ projectId: 'project', projectName: 'Synthetic project' });
   await click('Team erstellen');
-  expect(references).toHaveBeenCalledExactlyOnceWith({ action: 'list', projectId: 'project' });
-  expect(host.textContent).toContain('Status „Referenzen“');
   const inputs = host.querySelectorAll<HTMLInputElement>('.team-workspace-create input');
   await fill(inputs[0]!, 'Sample team');
   await fill(inputs[1]!, 'Owner');
-  expect(host.querySelector<HTMLButtonElement>('.team-workspace-create button[type="submit"]')?.disabled).toBe(true);
-  expect(create).not.toHaveBeenCalled();
+  expect(references).not.toHaveBeenCalled();
+  await click('Auf diesem Gerät erstellen');
+  expect(create).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', workspaceName: 'Sample team', ownerName: 'Owner' });
 });
 
 it('starts on join and hands the newly created local team and project to the parent', async () => {

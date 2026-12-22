@@ -4,6 +4,8 @@ import type { TeamTrelloChange, TeamTrelloResult } from '../shared/team-trello';
 import { checkedBoardReviewData, type BoardReviewChange } from '../shared/board-reviews';
 import { checkedPlanningChange, planningDigest, PLANNING_CHANGED, PLANNING_LIMIT } from './project-planning-store';
 import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
+import { checkedCardReferences, checkedReferenceRequest, type CardReferences, type ReferenceRequest } from '../shared/card-reference';
+import { REFERENCE_LOCKED } from './card-reference-lock';
 import { checkedData, type Change as RepoChange } from './project-repository-data';
 import { checkedRunRepository, repositoryChanged, requireRunRepository, type RunRepository } from './project-repository-run';
 import type { RepoScope } from '../shared/project-repositories';
@@ -2289,12 +2291,27 @@ export class TeamRemoteClient {
     const capabilities = command.source === 'ideas' ?
       record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities) : undefined;
     const areas = capabilities?.ideaAreas === 1, placement = capabilities?.ideaPlacement === 1;
+    const cardReferences = capabilities?.cardReferences === 1;
+    if (command.action === 'apply' && !cardReferences && command.edits.some(edit => edit.reference)) throw Error(PLANNING_CHANGED);
     if (named && !areas || command.source === 'ideas' && command.action === 'apply' && command.place && !placement) throw Error(PLANNING_CHANGED);
     // Independent of the paged team board. Bound the full inventory, including multilingual labels.
     const data = await this.projectRead(input, projectPlanningPath(input),
       command.action === 'read' && !command.source && !command.includeDescriptions ? undefined : command, 30_000, 32 * 1024 * 1024);
     const inventory = checkedPlanningInventory(data, command);
-    return { ...inventory, ...(areas && { areas }), ...(placement && { placement }) };
+    return { ...inventory, ...(areas && { areas }), ...(placement && { placement }), ...(cardReferences && { cardReferences }) };
+  }
+
+  /** No answer to a list means that this team server cannot keep references yet. */
+  async cardReferences(input: PlanningScope, request: ReferenceRequest): Promise<CardReferences | undefined> {
+    const command = checkedReferenceRequest(request);
+    if (![input.workspaceId, input.expectedMemberId].every(coordinationId) || command.projectId !== input.projectId) throw Error(TEAM_ORDER_INVALID);
+    const workspace = record(await this.projectRead(input, '/v1/workspace'));
+    if (record(workspace?.protocolCapabilities)?.cardReferences !== 1) {
+      if (command.action === 'list') return undefined;
+      throw Error('Dieser Teamserver unterstützt noch keine Referenzen. Bitte den Teamserver aktualisieren.');
+    }
+    return checkedCardReferences(await this.projectRead(input, '/v1/projects/' + input.projectId + '/card-references',
+      { ...command }, 30_000, 8 * 1024 * 1024), command);
   }
 
   async checkProjectPlanning(input: PlanningScope, digest: string, source?: 'ideas'): Promise<void> {
@@ -3405,7 +3422,7 @@ export class TeamRemoteClient {
       if (response.status === 423) throw Error(TEAM_ORDER_LOCKED);
       if (response.status === 400) throw Error(TEAM_ORDER_INVALID);
     }
-    if (!response.ok && (path.includes('/workflow-plans') || path.endsWith('/manager/predecessor') ||
+    if (!response.ok && (path.includes('/workflow-plans') || path.endsWith('/card-references') || path.endsWith('/manager/predecessor') ||
       path.endsWith('/manager/review-task'))) {
       if (response.status === 409) throw Error(TEAM_ORDER_CHANGED);
       if (response.status === 422) throw Error(TEAM_ORDER_CYCLE);
@@ -3475,6 +3492,7 @@ export class TeamRemoteClient {
         const detail = record(await limitedJson(response, 2_048));
         if (detail?.error === 'Team coordination is locked by an active run.')
           throw new Error('Ein Agent arbeitet noch an einer der Karten. Warte vor dem Ändern der Absprache auf das Laufende.');
+        if (detail?.error === REFERENCE_LOCKED) throw new Error(REFERENCE_LOCKED);
         if (detail?.error === 'Team coordination message limit reached.')
           throw new Error('Für diese Absprache sind bereits 20 Nachrichten gespeichert.');
         if (detail?.error === 'Team coordination contains sensitive content.')
@@ -3495,6 +3513,7 @@ export class TeamRemoteClient {
       if (detail?.error === repositoryChanged)
         throw new Error('Prüfe das ausgewählte Repository, den freigegebenen Stand und deinen Zugriff.');
       if (detail?.error === STEP_CHANGED) throw Error(STEP_CHANGED);
+      if (detail?.error === REFERENCE_LOCKED) throw Error(REFERENCE_LOCKED);
       if (detail?.error === 'Team coordination needs review.')
         throw new Error('Bitte die Absprache im Team-Memory prüfen und Branchloom bei Bedarf aktualisieren.');
     }

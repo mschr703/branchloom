@@ -4,6 +4,7 @@ import { Fragment } from 'react';
 import { useTeamTableEditing, type TableAccess } from './TeamTableEditing';
 import { BoardCardLabels } from './BoardCardLabels';
 import { TeamRunBlocker } from './TeamRunDependencies';
+import { teamReferenceId, useTeamReferences } from './TeamCardReferences';
 import { TeamQuestionHint } from './TeamQuestionHint';
 import { CardPresenceLines } from './RemoteTeamCardActivity';
 import type { TeamPresenceMember } from '../../shared/team-presence';
@@ -93,6 +94,7 @@ export function TeamPlannerTableView({ checkbox, actions, board, allCards = boar
   onOpenProposal, onReviewRequest, edit, registerLeaveGuard }: Props) {
   const t = boardLabels(language);
   const reviewTarget = useReviewTargets();
+  const references = useTeamReferences();
   const groups = groupTeamPlannerCards(board, groupBy, sortBy);
   const edits = useTeamTableEditing(board.supportsTableEdits ? edit : undefined, allCards, language, registerLeaveGuard);
   return <section className="team-planner-table" aria-label={t('teamTasksTable')}>
@@ -121,6 +123,7 @@ export function TeamPlannerTableView({ checkbox, actions, board, allCards = boar
               return <Fragment key={card.id}><tr {...review.target} data-card-id={card.id}>
                 <td className="team-planner-table-task">{checkbox?.(card)}<button type="button" aria-describedby={[
                   card.labels?.length ? 'team-labels-' + card.id : null,
+                  references?.ids.has(card.id) ? teamReferenceId(card.id) : null,
                   card.runGate?.canStart === false ? 'team-dependency-' + card.id : null,
                   card.coordination?.openQuestions ? 'team-question-' + card.id : null,
                   people?.length ? 'team-card-presence-' + card.id : null,

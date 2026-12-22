@@ -119,16 +119,17 @@ function snapshot(store: StudioStore, projectId: string, actor: ReturnType<typeo
       ORDER BY col.position, col.id, c.position, c.created_at, c.id`).all(projectId) as Row[];
   const runs = activity(store, projectId);
   const locked = new Set(runs.filter(r => r.busy).map(r => r.card));
-  const references = new Set(actor ? [] : referenceIds(db, projectId));
+  const references = new Set(referenceIds(db, projectId));
   const excluded: PlanningInventory['excluded'] = { archived: 0, completed: 0, locked: 0,
-    ...(references.size && { references: 0 }) };
+    ...(!actor && references.size && { references: 0 }) };
   const active = new Map<string, Row>();
   const graph = new Map<string, Set<string>>();
   for (const row of rows) {
     graph.set(row.id, new Set());
     if (row.archived !== null) excluded.archived++;
     else if (row.completed !== null || obviousTerminalColumnName(row.column)) excluded.completed++;
-    else if (locked.has(row.id)) excluded.locked++;
+    // An older app accepts no further count in the answer of a team server.
+    else if (locked.has(row.id) || actor && references.has(row.id)) excluded.locked++;
     else if (references.has(row.id)) excluded.references!++;
     else active.set(row.id, row);
   }
@@ -217,7 +218,6 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
         teamIdeaPlanning(store, projectId, input, credential);
       if (result.cards.length > PLANNING_LIMIT || !result.ideaColumns) throw Error(TEAM_ORDER_INVALID);
       if (input.action === 'apply') {
-        if (!result.cardReferences && input.edits.some(edit => edit.reference)) throw Error(TEAM_ORDER_INVALID);
         if (result.created !== input.edits.length || result.cardIds?.length !== result.created) throw Error(PLANNING_CHANGED);
         // Only a client that names a place knows the list of new cards in the answer.
         if (!input.place) delete result.cardIds;

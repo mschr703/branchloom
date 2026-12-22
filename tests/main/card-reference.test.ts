@@ -184,18 +184,16 @@ describe('turning an existing card into a reference', () => {
     expect(f.restore(coin).items).toEqual([]);
   });
 
-  it('stays local until a team can keep the lock', () => {
+  it('keeps the lock when the project is opened to a team on this device, but not in a plan for another server', () => {
     const f = fixture();
     const coin = f.add('Currency');
     f.convert(coin);
-    const share = () => createTeamWorkspace(f.store.db, { workspaceName: 'Local', projectId: f.projectId, ownerName: 'Owner' });
-    expect(share).toThrow('Referenz');
     expect(() => snapshotTeamPlan(f.store, f.projectId)).toThrow('PLAN_REFERENCES');
-    f.restore(coin);
-    expect(snapshotTeamPlan(f.store, f.projectId).plan.cards).toHaveLength(1);
-    share();
-    expect(() => f.list()).toThrow('lokale Projekte');
-    expect(() => f.preview(coin)).toThrow('lokale Projekte');
+    createTeamWorkspace(f.store.db, { workspaceName: 'Local', projectId: f.projectId, ownerName: 'Owner' });
+    expect(f.store.snapshot(f.projectId).references).toEqual([coin.id]);
+    expect(cardRunGate(f.store, coin.id).canStart).toBe(false);
+    expect(() => f.list()).toThrow('Teamansicht');
+    expect(() => f.preview(coin)).toThrow('Teamansicht');
   });
 
   it('is left out of planning and can go to the trash and back without losing the lock', () => {

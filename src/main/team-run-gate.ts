@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { isCardReference } from './card-reference-lock';
 import { supersededInputs } from './team-run-handoff';
 import { needsSupplementReview } from './team-run-supplement-store';
 import { currentRunBase } from './team-review-base';
@@ -221,7 +222,8 @@ export function teamRunGate(store: StudioStore, projectId: string, cardId: strin
     try { checkPlanCardInputs(store, cardId, !hosted); }
     catch { throw new Error(TEAM_RUN_BLOCKED); }
   }
-  return gate;
+  // The shared board gate stays about prerequisites only. Every start path asks for a single card here.
+  return isCardReference(store.db, cardId) ? { ...gate, canStart: false } : gate;
 }
 
 export function assertTeamRunReady(store: StudioStore, projectId: string, cardId: string, hosted = false): void {

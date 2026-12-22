@@ -3,6 +3,7 @@ import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
 import { useBoardCardDrag } from '../use-board-card-drag';
+import { useTeamReferences } from './TeamCardReferences';
 
 type Item = CollaborativeTeamBoard['cards'][number];
 type Lane = CollaborativeTeamBoard['columns'][number];
@@ -19,6 +20,7 @@ function MoveChoice({ card, target, columns, cancel, confirm, language }: {
   const ref = useRef<HTMLDialogElement>(null);
   const [id, setId] = useState(target);
   const selected = columns.find(c => c.id === id);
+  const reference = useTeamReferences()?.ids.has(card.id);
   useEffect(() => {
     const el = ref.current!;
     el.showModal();
@@ -34,7 +36,7 @@ function MoveChoice({ card, target, columns, cancel, confirm, language }: {
           {columns.map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
         </select>
       </label>
-      {selected?.startsAgent && <p className="team-card-start-warning" role="status">{t('teamMoveStarts')}</p>}
+      {selected?.startsAgent && !reference && <p className="team-card-start-warning" role="status">{t('teamMoveStarts')}</p>}
       <div><button type="button" className="text-button" onClick={cancel}>{t('cancel')}</button>
         <button type="submit" className="primary-button" disabled={!selected}>{t('move')}</button></div>
     </form>

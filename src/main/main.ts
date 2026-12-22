@@ -1437,6 +1437,8 @@ function installIpc(): void {
     if (input.action !== 'list') queueEngine.onBoardChanged(result.projectId);
     return result;
   });
+  bind('teamCardReferences', ({ request, ...scope }: Parameters<StudioAPI['teamCardReferences']>[0]) =>
+    teamRemoteClient.cardReferences({ ...scope, projectId: request?.projectId }, request));
   bind('localCardReferences', (input: Parameters<StudioAPI['localCardReferences']>[0]) => {
     const result = localCardReferences(db, input);
     if (input.action === 'convert' || input.action === 'restore') queueEngine.onBoardChanged(result.projectId);
