@@ -126,6 +126,8 @@ const studio: StudioAPI = {
   insertTeamCardBefore: (input) => invoke('insertTeamCardBefore', input),
   pendingTeamCardCreate: (input) => invoke('pendingTeamCardCreate', input),
   acknowledgeTeamCardCreate: (input) => invoke('acknowledgeTeamCardCreate', input),
+  googleCalendarAvailable: () => invoke('googleCalendarAvailable'),
+  googleCalendar: (input) => invoke('googleCalendar', input),
   teamCalendarEvents: (input) => invoke('teamCalendarEvents', input),
   saveTeamCalendarEvent: (input) => invoke('saveTeamCalendarEvent', input),
   supportsDeviceManager: () => process.platform === 'win32',

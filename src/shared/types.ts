@@ -311,6 +311,8 @@ export interface StudioAPI {
     Promise<import('../main/team-card-create-outbox').PendingTeamCardCreate | null>;
   acknowledgeTeamCardCreate(input: { workspaceId: string; projectId: string; expectedMemberId: string;
     mutationId: string; cardId: string }): Promise<void>;
+  googleCalendarAvailable(): Promise<boolean>;
+  googleCalendar(input: import('./google-calendar').GoogleCalendarRequest): Promise<import('./google-calendar').GoogleCalendarResult>;
   teamCalendarEvents(input: import('./team-calendar').TeamCalendarScope): Promise<import('./team-calendar').TeamCalendarSnapshot>;
   saveTeamCalendarEvent(input: import('./team-calendar').TeamCalendarScope &
     import('./team-calendar').TeamCalendarMutationInput): Promise<import('./team-calendar').TeamCalendarMutationResult>;

@@ -13,6 +13,7 @@ import { PersonalAccountClient } from './personal-account';
 import { CloudAccountClient, cloudCode } from './cloud-account-client';
 import { profileForDistribution, resolveCloudAccountOrigin } from './cloud-account-origin';
 import { isTeamJoinLaunch, teamServiceOrigin } from './team-entry';
+import { desktopCalendar } from './google-calendar-desktop';
 import { isReminderCheck, type ReminderDesktop } from './background-reminder-desktop';
 import { checkRemindersWithoutWindow, claimReminderProfile, createReminderDesktop, reminderTest, reminderTestProfile } from './background-reminder-app';
 import { readTeamInviteCode } from '../shared/team-invite-code';
@@ -381,15 +382,16 @@ function installIpc(): void {
   disclosureTimer.unref();
   app.once('before-quit', () => clearInterval(disclosureTimer));
   const gitSessions = new Map<string,{ fingerprint: string; abort: AbortController; api: ProjectRepositories }>();
-  const clearGitSessions = () => {
+  const clearTeamSessions = () => {
+    googleCalendar.close();
     for (const entry of gitSessions.values()) entry.abort.abort();
     gitSessions.clear();
   };
-  app.once('before-quit', () => { specialists.dispose(); visualChecks.dispose(); disclosures.dispose(); deviceManager.dispose(); clearGitSessions(); });
+  app.once('before-quit', () => { specialists.dispose(); visualChecks.dispose(); disclosures.dispose(); deviceManager.dispose(); clearTeamSessions(); });
   app.on('browser-window-created', (_event, candidate) => {
     const cancelReview = () => {
       if (candidate === window) {
-        clearGitSessions();
+        clearTeamSessions();
         cardFiles.clear();
         previewControls.revoke();
         suggestions.stop();
@@ -402,7 +404,7 @@ function installIpc(): void {
     candidate.webContents.on('render-process-gone', cancelReview);
     candidate.on('close', cancelReview);
     // destroy() may bypass the cancelable close event.
-    candidate.once('closed', () => { if (candidate === window) teamTerminal.cancel(); });
+    candidate.once('closed', () => { if (candidate === window) { googleCalendar.close(); teamTerminal.cancel(); } });
   });
   const userDataDirectory = app.getPath('userData');
   const cardFiles = new CardFiles(db, join(userDataDirectory, 'card-images'));
@@ -426,6 +428,8 @@ function installIpc(): void {
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-project-message-outbox')),
     new TeamCardCreateOutboxStore(userDataDirectory,
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-card-create-outbox')));
+  const googleCalendar = desktopCalendar(app, userDataDirectory, safeStorage, teamConnections, teamRemoteClient,
+    url => shell.openExternal(url));
   const reminders = reminderDesktop = createReminderDesktop(teamConnections, teamRemoteClient, db.db, sharedProfileInstance && !distributionOrigin, (target) => {
     if (!window || window.isDestroyed()) return false;
     if (window.isMinimized()) window.restore();
@@ -615,11 +619,14 @@ function installIpc(): void {
   bind('openGithubVerification', () => shell.openExternal(githubVerification));
   bind('changePersonalPassword', (input: Parameters<StudioAPI['changePersonalPassword']>[0]) => identity.password(input));
   bind('personalAccount', (input: Parameters<StudioAPI['personalAccount']>[0]) => {
-    if (input?.action === 'logout') { deviceManager.cancel(); teamTerminal.cancel(); clearGitSessions(); }
+    if (input?.action === 'logout') { deviceManager.cancel(); teamTerminal.cancel(); clearTeamSessions(); }
     return identity.account(input);
   });
   bind('inspectAccountInvitation', (accountId: string, code: string) => identity.inspect(accountId, code));
-  bind('openMembership', (input: Parameters<StudioAPI['openMembership']>[0]) => identity.open(input));
+  bind('openMembership', (input: Parameters<StudioAPI['openMembership']>[0]) => {
+    googleCalendar.close();
+    return identity.open(input);
+  });
   bind('previewCloudInvitation', (code: string) => cloudAccounts.previewInvitation(code));
   bind('cloudCoreInfo', (scope: Parameters<StudioAPI['cloudCoreInfo']>[0]) => cloudAccounts.updates.info(scope));
   bind('cancelCloudDesktop', (requestId: string) => cloudAccounts.updates.cancel(requestId));
@@ -656,20 +663,21 @@ function installIpc(): void {
   bind('revokeCloudSession', (input: Parameters<StudioAPI['revokeCloudSession']>[0]) => cloudAccounts.revoke(input));
   bind('issueCloudRecovery', (input: Parameters<StudioAPI['issueCloudRecovery']>[0]) => cloudAccounts.issueRecovery(input));
   bind('recoverCloudPassword', async (input: Parameters<StudioAPI['recoverCloudPassword']>[0]) => {
+    googleCalendar.close();
     await cloudAccounts.recover(input);
-    clearGitSessions();
+    clearTeamSessions();
     deviceManager.cancel();
     teamTerminal.cancel();
   });
   bind('changeCloudPassword', (input: Parameters<StudioAPI['changeCloudPassword']>[0]) => cloudAccounts.password(input));
   bind('connectCloudAccount', (input: Parameters<StudioAPI['connectCloudAccount']>[0]) => {
-    clearGitSessions();
+    clearTeamSessions();
     deviceManager.cancel();
     teamTerminal.cancel();
     return cloudAccounts.connect(input);
   });
   bind('disconnectCloudAccount', (workspaceId: string) => {
-    clearGitSessions();
+    clearTeamSessions();
     deviceManager.cancel(workspaceId);
     teamTerminal.cancel(workspaceId);
     return cloudAccounts.disconnect(workspaceId);
@@ -710,6 +718,9 @@ function installIpc(): void {
   bind('insertTeamCardBefore', (input: Parameters<StudioAPI['insertTeamCardBefore']>[0]) => teamRemoteClient.insertCardBefore(input));
   bind('pendingTeamCardCreate', (input: Parameters<StudioAPI['pendingTeamCardCreate']>[0]) => teamRemoteClient.pendingCardCreate(input));
   bind('acknowledgeTeamCardCreate', (input: Parameters<StudioAPI['acknowledgeTeamCardCreate']>[0]) => teamRemoteClient.acknowledgeCardCreate(input));
+  bind('googleCalendarAvailable', () => googleCalendar.available);
+  bind('googleCalendar', (input: Parameters<StudioAPI['googleCalendar']>[0]) =>
+    cloudAccounts.changingSession && input?.action !== 'close' ? { ok: false, issue: 'busy' } : googleCalendar.run(input));
   bind('teamCalendarEvents', (input: Parameters<StudioAPI['teamCalendarEvents']>[0]) =>
     teamRemoteClient.calendarEvents(input));
   bind('saveTeamCalendarEvent', async (input: Parameters<StudioAPI['saveTeamCalendarEvent']>[0]) => {
@@ -1805,7 +1816,7 @@ function installIpc(): void {
   bind('projectPlanning', (input: Parameters<StudioAPI['projectPlanning']>[0]) => projectPlanningService.handle(input));
   const boardReviewService = new BoardReviewService(db, teamRemoteClient);
   configureReleaseUpdater(() => updateActivity.idle(memberWorkerControllers, projectPlanningService,
-    boardReviewService, deviceManager, disclosures, teamTerminal));
+    boardReviewService, deviceManager, disclosures, teamTerminal, googleCalendar));
   app.once('before-quit', () => { projectPlanningService.dispose(); boardReviewService.dispose(); });
   const roles = new CustomRoles(db, teamRemoteClient);
   bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
