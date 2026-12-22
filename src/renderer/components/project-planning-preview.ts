@@ -1,15 +1,15 @@
-import type { PlanningCard, PlanningEdit, PlanningSuggestion } from '../../shared/project-planning';
+import type { PlanningCard, PlanningEdit } from '../../shared/project-planning';
 
 export type PlannedRow = {
   card: PlanningCard;
-  suggestion: PlanningSuggestion;
+  suggestion: PlanningEdit;
   from: number;
   to: number;
   changed: boolean;
   omitted: string[];
 };
 
-export function planningPreview(cards: PlanningCard[], draft: PlanningSuggestion[], selected: Set<string>, reorder: boolean, ideas = false) {
+export function planningPreview(cards: PlanningCard[], draft: PlanningEdit[], selected: Set<string>, reorder: boolean, ideas = false) {
   const sources = new Map<string, { card: PlanningCard; position: number }>();
   const columns = new Map<string, { count: number; slots: number[]; next: number }>();
   for (const card of cards) {

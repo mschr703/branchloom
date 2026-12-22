@@ -158,6 +158,31 @@ export class ProjectPlanningService {
     const scope=scopeOf(request);
     const tracked=this.job;
     const job=tracked && sameScope(tracked.scope,scope) ? tracked : undefined;
+    if (request.action==='transfer') {
+      // Manual transfer never grants a model run, accepts arbitrary edits, or replaces an existing proposal.
+      if (scope.source!=='ideas' || request.confirmed!==true || !validId(request.columnId) ||
+          !Array.isArray(request.ideaIds) || !request.ideaIds.length || request.ideaIds.length>5000 ||
+          request.ideaIds.some(id=>!validId(id)) || new Set(request.ideaIds).size!==request.ideaIds.length) throw Error(invalid);
+      if (job || this.applying || this.running || projectPauseRequested(this.store,scope.projectId)) throw Error(stale);
+      this.applying=true;
+      try {
+        const {projectId,team}=scope;
+        const before=await this.inventory(scope);
+        if (!before.canApply || request.digest!==before.digest ||
+            !before.ideaColumns?.some(column=>column.id===request.columnId)) throw Error(stale);
+        const available=new Map(before.cards.map(card=>[card.id,card]));
+        const edits=request.ideaIds.map(id=>{
+          const card=available.get(id);
+          if (!card) throw Error(stale);
+          return {id,priority:card.priority,after:[]};
+        });
+        const change:PlanningChange={action:'apply',source:'ideas',digest:before.digest,
+          columnId:request.columnId,reorder:true,edits,confirmed:true};
+        const result=team ? await this.remote.projectPlanning({projectId,...team},change) :
+          projectPlanningData(this.store,projectId,change);
+        return {...this.state(result),status:'applied',applied:edits.length};
+      } finally { this.applying=false; }
+    }
     if ('jobId' in request && (!job || job.id!==request.jobId)) throw Error(stale);
     if (request.action==='stop' && job?.status==='running') this.stop(job,'stopped');
     if (request.action==='apply') {

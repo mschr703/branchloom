@@ -1,9 +1,10 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it, onTestFinished } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { listIdeas, previewIdeaCardConversion, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis } from '../../src/main/ideas';
 import { setProjectRunPause } from '../../src/main/project-pause';
+import { ProjectPlanningService } from '../../src/main/project-planning-service';
 import { PLANNING_CHANGED, projectPlanningData } from '../../src/main/project-planning-store';
 import { StudioStore } from '../../src/main/store';
 import { acceptTrelloIdeas, previewTrelloIdeas } from '../../src/main/trello-ideas';
@@ -48,6 +49,47 @@ function importIdeas(store: StudioStore, projectId: string, count: number) {
   expect(created).toHaveLength(count);
   return { created, input };
 }
+
+it('transfers eight of 200 imported ideas manually only after confirmation, without running a model', async () => {
+  const { store, projectId, todo, done, read, restart } = fixture();
+  const { created, input } = importIdeas(store, projectId, 200);
+  const run = vi.fn(async () => { throw Error('Unexpected agent'); });
+  const service = new ProjectPlanningService(store, {} as never, undefined, run);
+  onTestFinished(() => service.dispose());
+  const items = created.slice(117, 125).reverse();
+  const ideaIds = items.map(i => i.id);
+  const request = { projectId, action: 'transfer', source: 'ideas', digest: read().digest,
+    confirmed: true, ideaIds, columnId: todo } as const;
+  await expect(service.handle({ ...request, confirmed: false as never })).rejects.toThrow();
+  await expect(service.handle({ ...request, source: undefined as never })).rejects.toThrow();
+  await expect(service.handle({ ...request, ideaIds: [] })).rejects.toThrow();
+  await expect(service.handle({ ...request, ideaIds: [...ideaIds, ideaIds[0]!] })).rejects.toThrow();
+  await expect(service.handle({ ...request, ideaIds: [...ideaIds, projectId] })).rejects.toThrow();
+  await expect(service.handle({ ...request, columnId: done })).rejects.toThrow();
+  store.db.prepare('UPDATE columns SET name=? WHERE id=?').run('Open', todo);
+  await expect(service.handle(request)).rejects.toThrow();
+  expect(store.snapshot(projectId).cards).toEqual([]);
+  expect(service.busy).toBe(false);
+  const current = { ...request, digest: read().digest };
+  const pending = service.handle(current);
+  expect(service.busy).toBe(true);
+  await expect(service.handle(current)).rejects.toThrow();
+  const result = await pending;
+  expect(result).toMatchObject({ status: 'applied', created: 8, applied: 8, excluded: { completed: 8 } });
+  expect(result.cards).toHaveLength(192);
+  await expect(service.handle(current)).rejects.toThrow();
+  expect(service.busy).toBe(false);
+  expect(run).not.toHaveBeenCalled();
+  service.dispose();
+  const reopened = restart();
+  const board = reopened.snapshot(projectId);
+  expect(board.cards.map(c => c.title)).toEqual(items.map(i => i.title));
+  expect(board.cards.map(c => c.description)).toEqual(items.map(i => i.body));
+  expect(board.cards.every(c => c.columnId === todo && c.priority === 'none')).toBe(true);
+  expect(board.sessions).toEqual([]);
+  expect(read().cards).toHaveLength(192);
+  expect(acceptTrelloIdeas(reopened, input).created).toHaveLength(0);
+});
 
 it('plans 400 Trello ideas before Kanban and persists the exact order, prerequisites, origins and draft references', () => {
   const { store, projectId, todo, read, apply, place, restart } = fixture();

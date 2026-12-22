@@ -217,7 +217,7 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
   </>;
 }
 
-function PlanningConfirmation({ language, rows, preview, names, target }: {
+export function PlanningConfirmation({ language, rows, preview, names, target }: {
   language: LanguagePreference; target?: string; rows: PlannedRow[]; preview: ReturnType<typeof planningPreview>; names: (id: string) => string;
 }) {
   const ideas = target !== undefined;

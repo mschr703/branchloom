@@ -289,7 +289,7 @@ it('reads a file, excludes archived and blocked cards from bulk selection and co
     sourceIds: cards.slice(0, 41).map(c => c.sourceId) });
   expect(document.querySelector('.tt-dialog')).toBeNull();
   expect(get('.tt-result').textContent).toContain('Geteilte Ideen · 41');
-  expect(get('.tt-result .pp-open').textContent).toContain('Ideen durchplanen');
+  expect(get('.tt-result .pp-open').textContent).toContain('Sammlung öffnen');
   expect(plan).not.toHaveBeenCalled();
 });
 

@@ -99,10 +99,10 @@ const labels = {
   sharing: line('Ideen werden geteilt …', 'Sharing ideas…', 'Partage des idées…', '正在共享创意…', 'Отправка идей…'),
   created: line('Geteilte Ideen', 'Ideas shared', 'Idées partagées', '已共享创意', 'Добавлено идей'),
   skipped: line('Übersprungen', 'Skipped', 'Ignorées', '已跳过', 'Пропущено'),
-  next: line('Wähle die Trello-Quellen unter „Ideen durchplanen“. Sie erscheinen nicht auf dem Whiteboard.',
-    'Select the Trello sources in “Plan from ideas”. They won’t appear on the whiteboard.',
-    'Choisissez les sources Trello dans « Planifier à partir des idées ». Elles n’apparaissent pas sur le tableau blanc.',
-    '在“根据创意规划”中选择 Trello 来源。这些内容不会出现在白板上。', 'Выберите источники Trello в разделе «Составить план по идеям». Они не появятся на доске идей.'),
+  next: line('Wähle in der Sammlung aus, was jetzt ins Board soll. Alle übrigen Ideen bleiben in der Sammlung.',
+    'Choose which ideas to add to the board now. The rest stay in the collection.',
+    'Choisissez les idées à ajouter au tableau maintenant. Les autres restent dans la collection.',
+    '在创意集中选择现在要添加到看板的创意。其他创意将保留在创意集中。', 'Выберите идеи для добавления на доску. Остальные останутся в коллекции.'),
 };
 
 export const teamTrelloText = (language: LanguagePreference) => (key: keyof typeof labels) => labels[key][language];

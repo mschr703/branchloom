@@ -60,6 +60,7 @@ export type PlanningSuggestion = PlanningEdit & {
 };
 export type ProjectPlanningRequest = PlanningScope & (
   {action:'read'} |
+  {action:'transfer'; source:'ideas'; digest:string; columnId:string; ideaIds:string[]; confirmed:true} |
   {action:'start'; digest:string; agentId:string; goal:string; confirmed:true; ideaIds?:string[]; includeDescriptions?:boolean;
     profileKey?:string; rememberProfile?:true} |
   {action:'status' | 'stop' | 'discard'; jobId:string} |

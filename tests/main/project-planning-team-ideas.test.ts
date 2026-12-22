@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { saveIdea } from '../../src/main/ideas';
 import { setProjectRunPause } from '../../src/main/project-pause';
+import { ProjectPlanningService } from '../../src/main/project-planning-service';
 import { projectPlanningData, PLANNING_CHANGED } from '../../src/main/project-planning-store';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
@@ -14,7 +15,7 @@ import { applyTeamWhiteboardMutation, previewTeamPlanBundle, previewTeamPlanRequ
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
   setTeamProjectAccess } from '../../src/main/team-workspace';
 import { createWhiteboardNode } from '../../src/main/whiteboard';
-import type { PlanningChange, PlanningEdit } from '../../src/shared/project-planning';
+import type { PlanningChange, PlanningEdit, ProjectPlanningRequest } from '../../src/shared/project-planning';
 import { TEAM_ORDER_CYCLE, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../../src/shared/team-run-order';
 import { MAX_WHITEBOARD_NODES } from '../../src/shared/whiteboard-board-map';
 
@@ -45,6 +46,40 @@ function fixture() {
   const data = (change: PlanningChange = read, token = owner.credential) => projectPlanningData(store, projectId, change, token);
   return { store, db, projectId, todo, review, done, owner, invite, editor, mutate, draft, data, board };
 }
+
+it('rechecks the team member on manual transfer and sends only identifiers and confirmed edits to the coordinator', async () => {
+  const { store, db, projectId, owner, invite, draft, todo, data } = fixture();
+  const first = draft('Pilot A'), second = draft('Pilot B');
+  const admin = invite('admin');
+  const team = { workspaceId: owner.workspaceId, expectedMemberId: admin.member.id };
+  const calls: PlanningChange[] = [];
+  let revoke = true;
+  const service = new ProjectPlanningService(store, {
+    async projectPlanning(scope, change) {
+      expect(scope).toEqual({ projectId, ...team });
+      calls.push(change);
+      if (revoke && change.action === 'apply') {
+        setTeamProjectAccess(db, owner.credential, projectId, admin.member.id, 'read');
+      }
+      return data(change, admin.credential);
+    },
+    async checkProjectPlanning() { throw Error('Manual transfer has no model job'); },
+  });
+  onTestFinished(() => service.dispose());
+  const request: ProjectPlanningRequest = { projectId, team, action: 'transfer', source: 'ideas', confirmed: true, columnId: todo,
+    ideaIds: [second, first], digest: data(read, admin.credential).digest };
+  await expect(service.handle(request)).rejects.toThrow('not permitted');
+  expect(store.snapshot(projectId).cards).toEqual([]);
+  expect(service.busy).toBe(false);
+  revoke = false;
+  setTeamProjectAccess(db, owner.credential, projectId, admin.member.id, 'edit');
+  const digest = data(read, admin.credential).digest;
+  await expect(service.handle({ ...request, digest })).resolves.toMatchObject({ status: 'applied', applied: 2, created: 2 });
+  expect(calls.slice(-2)).toEqual([read, apply(digest, todo,
+    [second, first].map(id => ({ id, priority: 'none', after: [] })))]);
+  expect(store.snapshot(projectId).cards.map(c => c.title)).toEqual(['Pilot B', 'Pilot A']);
+  expect(store.snapshot(projectId).sessions).toEqual([]);
+});
 
 it('only offers shared unbound text task drafts, without reading local ideas or superseding pending decisions', () => {
   const { store, db, projectId, owner, editor, draft, mutate, data, todo } = fixture();

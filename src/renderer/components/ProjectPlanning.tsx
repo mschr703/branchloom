@@ -10,6 +10,7 @@ import { planningText } from './project-planning-language';
 import { teamManagerText } from './team-manager-language';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { ProjectPlanningDraft } from './ProjectPlanningDraft';
+import { ManualIdeaTransfer } from './ManualIdeaTransfer';
 import { PlanningInventoryList } from './ProjectPlanningList';
 import './project-planning.css';
 
@@ -45,7 +46,7 @@ export function ProjectPlanningButton({ scope, language, disabled, limitation, c
   const key = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId, scope.source, limitation]);
   if (typeof window === 'undefined' || typeof window.studio?.projectPlanning !== 'function') return null;
   const locale = language ?? uiLanguage;
-  const title = planningText(locale, scope.source === 'ideas')(chatGoal ? 'fromChat' : 'title');
+  const title = planningText(locale, scope.source === 'ideas')(chatGoal ? 'fromChat' : scope.source === 'ideas' ? 'collection' : 'title');
   return <>
     <button className={className + ' pp-open'} type="button" disabled={disabled} aria-haspopup="dialog" title={boardMenu ? title : undefined}
       onClick={event => {
@@ -58,8 +59,10 @@ export function ProjectPlanningButton({ scope, language, disabled, limitation, c
   </>;
 }
 
-function PlanningDialog({ scope, language, onApplied, limitation, chatGoal, close }: Props & { language: LanguagePreference; close: () => void }) {
+function PlanningDialog({ scope, language, onApplied, limitation: access, chatGoal, close }: Props & { language: LanguagePreference; close: () => void }) {
   const ideas = scope.source === 'ideas';
+  const manualOnly = ideas && access === 'noStart';
+  const limitation = manualOnly ? undefined : access;
   const b = boardLabels(language), t = planningText(language, ideas), r = reviewCopy(language);
   const dialog = useRef<HTMLDialogElement>(null);
   const generation = useRef(0);
@@ -76,7 +79,10 @@ function PlanningDialog({ scope, language, onApplied, limitation, chatGoal, clos
   const [includeDescriptions, setDescriptions] = useState(true);
   const [dirty, setDirty] = useState(false);
   const [sources, setSources] = useState(new Set<string>());
+  const [manual, setManual] = useState(false);
+  const transferButton = useRef<HTMLButtonElement>(null);
   const busy = !!pending && pending !== 'status';
+  const saving = pending === 'apply' || pending === 'transfer';
   const running = state?.status === 'running';
   const jobId = state?.jobId;
   const readOnly = state && !state.canPlan;
@@ -100,7 +106,8 @@ function PlanningDialog({ scope, language, onApplied, limitation, chatGoal, clos
     lock.current = action.action;
     setPending(action.action);
     try {
-      const result = await window.studio.projectPlanning({ ...currentScope.current, ...action });
+      const result = await window.studio.projectPlanning(action.action === 'transfer'
+        ? { ...currentScope.current, ...action, source: 'ideas' } : { ...currentScope.current, ...action });
       if (token !== generation.current) return;
       if ((result.status === 'ready' || result.status === 'idle') &&
           (currentScope.current.source === 'ideas') !== !!result.ideaColumns) throw Error();
@@ -108,6 +115,7 @@ function PlanningDialog({ scope, language, onApplied, limitation, chatGoal, clos
       setState(result);
       if (action.action === 'read' && chatGoal && result.jobGoal !== chatGoal) setEarlierJob(result.jobId);
       if (result.status === 'idle') {
+        setManual(false);
         setChoosingProfile(false);
         setRemember(false);
         if (revise && action.action === 'discard' && revise.jobId === action.jobId && result.canPlan) {
@@ -126,12 +134,15 @@ function PlanningDialog({ scope, language, onApplied, limitation, chatGoal, clos
         selectAgent(result.agents.find(a => a.id === result.preferredAgentId)?.id ?? '');
       }
       if (action.action === 'discard' || result.status === 'applied') setDirty(false);
-      if (action.action === 'apply' && result.status === 'applied') {
+      if ((action.action === 'apply' || action.action === 'transfer') && result.status === 'applied') {
         try { await callback.current?.(); }
         catch { if (token === generation.current) setError('refreshFailed'); }
       }
     } catch {
-      if (token === generation.current) setError(action.action === 'apply' ? 'applyFailed' : 'unavailable');
+      if (token === generation.current) {
+        if (action.action === 'transfer') setManual(false);
+        setError(action.action === 'apply' || action.action === 'transfer' ? 'applyFailed' : 'unavailable');
+      }
     } finally {
       if (token === generation.current) { lock.current = null; setPending(undefined); }
     }
@@ -158,13 +169,19 @@ function PlanningDialog({ scope, language, onApplied, limitation, chatGoal, clos
   }, [running, jobId, pending, state, error, request]);
 
   const dismiss = () => {
-    if (pending !== 'apply' && (!dirty || window.confirm(t('leave')))) close();
+    if (!saving && (!dirty || window.confirm(t('leave')))) close();
+  };
+  const leaveManual = () => {
+    if (saving) return;
+    setManual(false);
+    requestAnimationFrame(() => transferButton.current?.focus());
   };
   const reset = () => void request(jobId ? { action: 'discard', jobId } : { action: 'read' });
   const choosing = ideas && state?.status === 'idle';
+  const onlyTransfer = choosing && (manualOnly || !state.canPlan);
   const total = choosing ? planningCallCount(sources.size) : state?.total ?? 0;
   const start = () => {
-    if (agent && state && state.canPlan && state.status === 'idle' && state.cards.length && total > 0 && !tooLong) {
+    if (!manual && !manualOnly && agent && state && state.canPlan && state.status === 'idle' && state.cards.length && total > 0 && !tooLong) {
       void request({ action: 'start', agentId: agent.id, goal: goal.trim(), digest: state.digest, confirmed: true, includeDescriptions,
         ...(profile ? { profileKey: profile.key } : allowRemember && remember ? { rememberProfile: true as const } : {}),
         ...(ideas ? { ideaIds: [...sources] } : {}) });
@@ -182,11 +199,13 @@ function PlanningDialog({ scope, language, onApplied, limitation, chatGoal, clos
     onKeyDown={event => event.stopPropagation()}
     onCancel={event => {
       if (event.target !== event.currentTarget) return;
-      event.preventDefault(); event.stopPropagation(); dismiss();
+      event.preventDefault(); event.stopPropagation();
+      if (manual && choosing) leaveManual();
+      else dismiss();
     }}>
     <header>
       <div>
-        <h2 id="pp-title">{t('title')}</h2>
+        <h2 id="pp-title">{t(choosing ? 'backlog' : 'title')}</h2>
         <div className="pp-caption">
           <span>{scope.team ? t('team') : t('local')}</span>
           {state && <>
@@ -203,7 +222,7 @@ function PlanningDialog({ scope, language, onApplied, limitation, chatGoal, clos
           </>}
         </div>
       </div>
-      <button type="button" className="icon-button" disabled={pending === 'apply'} title={closeLabel} aria-label={closeLabel}
+      <button type="button" className="icon-button" disabled={saving} title={closeLabel} aria-label={closeLabel}
         onClick={dismiss}><X size={19} aria-hidden /></button>
     </header>
     {error && <div className="pp-message" role="alert">{t(error)}
@@ -240,7 +259,10 @@ function PlanningDialog({ scope, language, onApplied, limitation, chatGoal, clos
       </footer>
     </>}
     {state && (state.status === 'idle' || running) && <>
-      <div className="pp-body">
+      {manual && choosing && <ManualIdeaTransfer state={state} language={language} sources={sources} busy={busy}
+        onOrder={setSources} onBack={leaveManual} onConfirm={columnId => void request({ action: 'transfer',
+          digest: state.digest, columnId, ideaIds: [...sources], confirmed: true })} />}
+      <div className="pp-body" hidden={manual}>
         {state.cards.length ? <PlanningInventoryList key={jobId} cards={state.cards} language={language} ideas={ideas}
           selection={choosing ? { sources, change: setSources, disabled: busy } : undefined} /> :
           <p className="pp-center" role="status">{t('empty')}</p>}
@@ -257,6 +279,8 @@ function PlanningDialog({ scope, language, onApplied, limitation, chatGoal, clos
               {synthesis > 0 && <span>{t('synthesis')} · {Math.max(0, state.completed - batches)} / {synthesis}</span>}
             </div>
             <p>{t('runningHint')}</p>
+          </> : onlyTransfer ? <>
+            <p role="status">{t(!state.ideaColumns?.length ? 'noTarget' : state.canApply ? 'manualOnly' : 'unavailable')}</p>
           </> : <>
             {state.profileUnavailable && <p role="status">{t('profileUnavailable')}</p>}
             {profile && agent && !choosingProfile ? <div>
@@ -306,21 +330,25 @@ function PlanningDialog({ scope, language, onApplied, limitation, chatGoal, clos
           </div>
         </aside>
       </div>
-      <footer>
+      {!manual && <footer>
         <div className="pp-budget" aria-live="polite">
-          <b>{choosing && t('selected') + ' · ' + sources.size + ' / '}{t('max')} · {total}</b>
-          {!running && batches > 1 && <small>{t('batches')} · {batches}{synthesis > 0 && ' / ' + t('synthesis') + ' · ' + synthesis}</small>}
+          <b>{choosing && t('selected') + ' · ' + sources.size}{!onlyTransfer && <>{choosing && ' / '}{t('max')} · {total}</>}</b>
+          {!onlyTransfer && !running && batches > 1 && <small>{t('batches')} · {batches}{synthesis > 0 && ' / ' + t('synthesis') + ' · ' + synthesis}</small>}
         </div>
+        {choosing && sources.size > 0 && state.canApply && <button className="secondary-button pp-transfer-open" ref={transferButton} type="button"
+          disabled={busy || !!error || !state.ideaColumns?.length} onClick={() => setManual(true)}>
+          {t('toBoard')} ({sources.size})
+        </button>}
         {running && jobId ? <>
           <button className="secondary-button" type="button" disabled={busy}
             onClick={() => void request({ action: 'stop', jobId })}><Square size={15} aria-hidden />{b('stop')}</button>
           <button type="button" className="primary-button" onClick={dismiss}>{t('continue')}</button>
-        </> :
+        </> : !onlyTransfer && (!choosing || sources.size > 0) &&
           <button type="button" className="primary-button"
             disabled={busy || !!error || tooLong || readOnly || !agent || !state.cards.length || total < 1 || state.ideaColumns?.length === 0} onClick={start}>
             {pending === 'start' ? t('running') : t('send')}
           </button>}
-      </footer>
+      </footer>}
     </>}
   </dialog>;
 }

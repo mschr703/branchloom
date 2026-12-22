@@ -347,17 +347,84 @@ it('keeps focus on the same proposal when a manual move crosses a page boundary'
   expect(get('.pp-inspector h3').textContent).toBe('Source 39');
 });
 
+it('takes eight of 300 ideas to a chosen column in reviewed order, without sending anything to a planner', async () => {
+  const sources = Array.from({ length: 300 }, (_, i) =>
+    ({ ...cards[0]!, id: 'item' + i, title: 'Source ' + i, columnId: 'ideas', column: i < 292 ? 'Later' : 'Pilot' }));
+  state = { ...initial, agents: [], preferredAgentId: undefined, ideaColumns, cards: sources };
+  await open(ideaScope);
+  expect(document.querySelector('.pp-transfer-open')).toBeNull();
+  await input('.pp-tools select', 'Pilot');
+  await click('.pp-actions input');
+  await click('.pp-transfer-open');
+  expect(document.querySelectorAll('.pp-transfer .pp-row')).toHaveLength(8);
+  expect(get<HTMLButtonElement>('.pp-dialog > footer .primary-button').disabled).toBe(true);
+  await click('.pp-transfer .pp-row:first-child button:last-child');
+  expect(get('.pp-transfer .pp-row bdi').textContent).toBe('Source 293');
+  await click('.pp-dialog > footer .secondary-button');
+  expect(get<HTMLSelectElement>('.pp-tools select').value).toBe('Pilot');
+  expect(get('.pp-transfer-open').textContent).toBe('Ins Board (8)');
+  await click('.pp-transfer-open');
+  await act(async () => {
+    const drag = new Event('dragstart', { bubbles: true });
+    Object.defineProperty(drag, 'dataTransfer', { value: { setData: vi.fn() } });
+    get('.pp-transfer .pp-row:last-child').dispatchEvent(drag);
+    get('.pp-transfer .pp-row:first-child').dispatchEvent(new Event('drop', { bubbles: true }));
+  });
+  expect(get('.pp-transfer .pp-row bdi').textContent).toBe('Source 299');
+  await click('.pp-destinations button:last-child');
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-confirm .pp-summary').textContent).toContain('Triage');
+  expect(document.querySelectorAll('.pp-confirm .pp-row')).toHaveLength(8);
+  expect(get('.pp-confirm .pp-row').textContent).toContain('#1 · Source 299');
+  expect(api).toHaveBeenCalledExactlyOnceWith({ ...ideaScope, action: 'read' });
+  api.mockResolvedValueOnce({ ...state, status: 'applied', applied: 8, created: 8, cards: sources.slice(0, 292) });
+  await click('.pp-dialog > footer .primary-button');
+  expect(api).toHaveBeenCalledTimes(2);
+  expect(api).toHaveBeenLastCalledWith({ ...ideaScope, action: 'transfer', columnId: 'triage', digest: 'first',
+    confirmed: true, ideaIds: [299, 293, 292, 294, 295, 296, 297, 298].map(i => 'item' + i) });
+  expect(applied).toHaveBeenCalledOnce();
+  expect(get('.pp-caption').textContent).toContain('Offene Ideen · 292');
+});
+
+it('allows authorized manual transfer without start permission and blocks retries after a stale preview', async () => {
+  const scope = { ...team, source: 'ideas' } as const;
+  state = { ...initial, ideaColumns, cards: cards.slice(0, 1), canPlan: false };
+  await act(async () => root.render(<ProjectPlanningButton scope={scope} language="de" limitation="noStart" onApplied={applied} />));
+  await click('.pp-open');
+  expect(get('.pp-inspector').textContent).toContain('ohne Agenten');
+  expect(document.querySelector('.pp-field')).toBeNull();
+  await click('.pp-row input');
+  await click('.pp-transfer-open');
+  await act(async () => {
+    const drag = new Event('dragstart', { bubbles: true });
+    Object.defineProperty(drag, 'dataTransfer', { value: { setData: vi.fn() } });
+    get('.pp-transfer .pp-row').dispatchEvent(drag);
+    get('.pp-destinations button').dispatchEvent(new Event('drop', { bubbles: true }));
+  });
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-confirm .pp-summary').textContent).toContain('To do');
+  api.mockRejectedValueOnce(Error('Rejected'));
+  await click('.pp-dialog > footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith({ ...scope, action: 'transfer', columnId: 'todo', digest: 'first',
+    confirmed: true, ideaIds: ['card0'] });
+  expect(get('.pp-message').getAttribute('role')).toBe('alert');
+  expect(get<HTMLButtonElement>('.pp-transfer-open').disabled).toBe(true);
+  expect(applied).not.toHaveBeenCalled();
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
 it('budgets and sends only deliberately selected idea sources including entire imported lists', async () => {
   const sources = Array.from({ length: 83 }, (_, index) =>
     ({ ...cards[0]!, id: 'note' + index, title: 'Source ' + index, columnId: 'ideas', column: index < 81 ? 'Inbox' : 'Other' }));
   state = { ...initial, ideaColumns, cards: sources };
   await open(ideaScope);
   expect(api).toHaveBeenCalledExactlyOnceWith({ ...ideaScope, action: 'read' });
-  expect(get('.pp-dialog').textContent).toContain('Ideen durchplanen');
+  expect(get('.pp-dialog').textContent).toContain('Backlog im Ideenraum');
   expect(get('.pp-budget').textContent).toContain('Maximale Aufrufe · 0');
-  expect(get<HTMLButtonElement>('.pp-dialog footer .primary-button').disabled).toBe(true);
+  expect(document.querySelector('.pp-dialog > footer button')).toBeNull();
   await input('.pp-tools select', 'Inbox');
   await click('.pp-actions input');
+  expect(get('.pp-dialog > footer .primary-button').textContent).toBe('Mit Manager planen');
   expect(get('.pp-budget').textContent).toContain('Ausgewählt · 81 / Maximale Aufrufe · 3');
   await click('.pp-row input');
   expect(get('.pp-budget').textContent).toContain('Ausgewählt · 80 / Maximale Aufrufe · 1');
@@ -389,7 +456,8 @@ it.each([true, false])('lets the manager plan again without adding new sources o
   expect(get<HTMLTextAreaElement>('.pp-field textarea').value).toBe('Release');
   expect(get<HTMLSelectElement>('.pp-field select').value).toBe('B');
   expect(get('.pp-budget').textContent).toContain('Ausgewählt · ' + (unchanged ? 2 : 0));
-  expect(get<HTMLButtonElement>('.pp-dialog footer .primary-button').disabled).toBe(!unchanged);
+  if (unchanged) expect(get<HTMLButtonElement>('.pp-dialog footer .primary-button').disabled).toBe(false);
+  else expect(document.querySelector('.pp-dialog > footer button')).toBeNull();
   expect(api).toHaveBeenCalledTimes(2);
   if (!unchanged) return;
   await input('.pp-field textarea', 'First playable round');
@@ -466,7 +534,7 @@ it('rejects missing idea mode and blocks planning without an eligible destinatio
   await click('.pp-message button');
   await click('.pp-row input');
   expect(get('.pp-inspector').textContent).toContain('Spalte ohne automatischen Start');
-  expect(get<HTMLButtonElement>('.pp-dialog footer .primary-button').disabled).toBe(true);
+  expect(document.querySelector('.pp-dialog > footer button')).toBeNull();
   expect(api).toHaveBeenCalledTimes(2);
 });
 
