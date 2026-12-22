@@ -2,6 +2,7 @@ import { AgentIdentity } from './AgentIdentity';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { boardCount, boardLabels } from '../board-language';
 import { viewName } from '../project-views';
+import { dictationLanguage } from '../dictation-language';
 import { languageLocale } from '../language';
 import { workCopy } from './work-chat-copy';
 import { useUiLanguage } from '../ui-language';
@@ -497,7 +498,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         setTranscribing(true);
         try {
           const audio = new Uint8Array(await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer());
-          const text = await window.studio.transcribe(audio);
+          const text = await window.studio.transcribe(audio, dictationLanguage());
           setPrompt((old) => [old.trim(), text.trim()].filter(Boolean).join(' '));
         } catch (reason) {
           setVoiceError(reason instanceof Error ? reason.message : String(reason));

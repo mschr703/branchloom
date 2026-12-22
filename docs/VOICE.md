@@ -27,6 +27,10 @@ Entpacke das ZIP in einen Ordner, in den du schreiben kannst. Öffne PowerShell 
 
 Im Fenster Mikrofonzugriff erlauben, Aufnahme starten, sprechen und Aufnahme beenden. Der erkannte Text erscheint zur Prüfung im Eingabefeld. Ein leerer oder unverständlicher Clip führt zu einem sichtbaren Fehler. Clips über 8 MiB oder 60 Sekunden werden abgelehnt; der Python-Prozess hat ein Zeitlimit von zwei Minuten.
 
+## Diktatsprache
+
+Unter **Einstellungen > App > Diktatsprache** wählst du Deutsch, English, Français, 简体中文 oder Русский. Die Wahl gilt für alle Projekte auf diesem Gerät und ab der nächsten Aufnahme. Sie ist unabhängig von der Sprache der Oberfläche. Ohne eigene Wahl bleibt es bei Deutsch. Branchloom gibt die Sprache fest an das lokale Modell weiter und übersetzt nichts. Das eingerichtete Whisper-base-Modell ist mehrsprachig, ein weiterer Download ist nicht nötig. Wie gut es eine Sprache erkennt, hängt von Aufnahme und Sprache ab, deshalb erscheint der Text immer zuerst zur Prüfung.
+
 Unter **Design** kannst du nach der Auswahl eines gespeicherten lokalen Elements **Wunsch als Karte vorbereiten** öffnen. Die Aufnahme startet erst mit **Wunsch aufnehmen**. Nach **Aufnahme beenden** erscheint die lokale Transkription in einem bearbeitbaren Feld; alternativ kannst du den Wunsch direkt eintippen. Erst der Klick auf **Karte mit Beleg speichern** speichert eine Board-Karte und den zuvor geprüften Design-Beleg. Mikrofonablehnung, leere Aufnahme und fehlendes Modell zeigen einen Fehler; ein ungespeicherter Entwurf kann verworfen werden. Das Aufnehmen allein startet keinen Agenten.
 
 ## Grenzen

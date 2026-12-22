@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { DEFAULT_DICTATION_LANGUAGE, isDictationLanguage, speechModelCode, type DictationLanguage } from '../../shared/dictation-language';
 
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 16 * 1024;
@@ -9,6 +10,8 @@ const TRANSCRIBE_TIMEOUT_MS = 120_000;
 
 // The clip stays in memory. Python decodes the browser's WebM/Opus or WAV
 // bytes through PyAV and is explicitly forbidden from downloading a model.
+// Its JSON stays ASCII: a piped Python on Windows would otherwise write the
+// system code page and lose umlauts, Cyrillic and Chinese.
 const PYTHON_TRANSCRIBER = String.raw`
 import io
 import json
@@ -27,18 +30,19 @@ try:
     if seconds < 0.2 or seconds > 60:
         raise ValueError("Die Aufnahme muss zwischen 0,2 und 60 Sekunden dauern.")
     model = WhisperModel("base", device="cpu", compute_type="int8", download_root=str(model_root), local_files_only=True)
-    segments, _ = model.transcribe(samples, language="de", beam_size=3, vad_filter=True, condition_on_previous_text=False)
+    segments, _ = model.transcribe(samples, language=sys.argv[2], beam_size=3, vad_filter=True, condition_on_previous_text=False)
     text = " ".join(segment.text.strip() for segment in segments).strip()
     if not text:
         raise ValueError("Keine verständliche Sprache erkannt.")
-    print(json.dumps({"text": text}, ensure_ascii=False), flush=True)
+    print(json.dumps({"text": text}), flush=True)
 except ModuleNotFoundError as exc:
-    print(json.dumps({"error": "Python-Paket faster-whisper fehlt: " + str(exc)}, ensure_ascii=False), flush=True)
+    print(json.dumps({"error": "Python-Paket faster-whisper fehlt: " + str(exc)}), flush=True)
 except Exception as exc:
-    print(json.dumps({"error": str(exc)[:300]}, ensure_ascii=False), flush=True)
+    print(json.dumps({"error": str(exc)[:300]}), flush=True)
 `;
 
 export interface VoiceRuntimeOptions {
+  language?: DictationLanguage;
   python?: string;
   modelDirectory?: string;
   timeoutMs?: number;
@@ -62,11 +66,13 @@ export function defaultVoicePython(): string {
   return candidates.find((candidate) => existsSync(candidate)) ?? 'python';
 }
 
-/** Offline German speech-to-text. No recording or transcript file is written. */
+/** Offline speech-to-text in the chosen dictation language. No recording or transcript file is written. */
 export async function transcribeAudio(audio: Uint8Array, options: VoiceRuntimeOptions = {}): Promise<string> {
   if (!(audio instanceof Uint8Array) || audio.byteLength < 100 || audio.byteLength > MAX_AUDIO_BYTES) {
     throw new Error('Die Aufnahme muss zwischen 100 Byte und 8 MiB groß sein.');
   }
+  const language = options.language ?? DEFAULT_DICTATION_LANGUAGE;
+  if (!isDictationLanguage(language)) throw new Error('Diese Diktatsprache wird nicht unterstützt.');
   const modelDirectory = options.modelDirectory ?? process.env.JARVIS_STUDIO_WHISPER_MODEL_DIR ?? defaultModelDirectory();
   if (!isAbsolute(modelDirectory)) throw new Error('JARVIS_STUDIO_WHISPER_MODEL_DIR muss ein absoluter Pfad sein.');
   const python = options.python ?? process.env.JARVIS_STUDIO_PYTHON ?? defaultVoicePython();
@@ -76,7 +82,7 @@ export async function transcribeAudio(audio: Uint8Array, options: VoiceRuntimeOp
   return new Promise<string>((resolve, reject) => {
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawnProcess(python, ['-c', PYTHON_TRANSCRIBER, modelDirectory], {
+      child = spawnProcess(python, ['-c', PYTHON_TRANSCRIBER, modelDirectory, speechModelCode(language)], {
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
         shell: false,

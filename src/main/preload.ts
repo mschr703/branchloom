@@ -689,7 +689,7 @@ const studio: StudioAPI = {
   exportMemoryVault: (projectId) => invoke('exportMemoryVault', projectId),
   previewMemoryVaultImport: (projectId) => invoke('previewMemoryVaultImport', projectId),
   acceptMemoryVaultImport: (input) => invoke('acceptMemoryVaultImport', input),
-  transcribe: (audio) => invoke('transcribe', audio),
+  transcribe: (audio, language) => invoke('transcribe', audio, language),
   onSessionEvent: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: SessionEvent): void => callback(payload);
     ipcRenderer.on('studio:session-event', listener);

@@ -1954,9 +1954,9 @@ function installIpc(): void {
     previewedVault = null;
     return { count };
   });
-  bind('transcribe', (audio: Uint8Array) => {
+  bind('transcribe', (...[audio, language]: Parameters<StudioAPI['transcribe']>) => {
     if (!(audio instanceof Uint8Array) || audio.byteLength === 0 || audio.byteLength > 8 * 1024 * 1024) throw new Error('Die Audioaufnahme muss zwischen 1 Byte und 8 MiB groß sein.');
-    return transcribeAudio(audio);
+    return transcribeAudio(audio, { language });
   });
   bind('browserState', () => browser?.state());
   bind('browserNavigate', (address: string) => browser?.navigate(address));

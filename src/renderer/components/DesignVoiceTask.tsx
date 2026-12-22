@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DesignSelection } from '../../shared/design-inspection';
 import type { CardDesignContextCandidate, Column, QueueState } from '../../shared/types';
+import { dictationLanguage } from '../dictation-language';
+import { LANGUAGE_OPTIONS } from '../language';
 
 const errorText = (reason: unknown): string => {
   if (reason && typeof reason === 'object' && 'name' in reason && (reason.name === 'NotAllowedError' || reason.name === 'PermissionDeniedError')) return 'Mikrofonzugriff wurde abgelehnt. Du kannst den Wunsch eintippen.';
@@ -77,7 +79,7 @@ export function DesignVoiceTask({ projectId, selection, prefillDescription = '',
           const bytes = new Uint8Array(await new Blob(chunks, { type: current.mimeType }).arrayBuffer());
           if (bytes.byteLength > 8 * 1024 * 1024) throw new Error('Aufnahme ist zu groß (maximal 8 MiB).');
           if (!active.current || generation.current !== token) return;
-          const transcript = (await window.studio.transcribe(bytes)).trim();
+          const transcript = (await window.studio.transcribe(bytes, dictationLanguage())).trim();
           if (active.current && generation.current === token) setDescription((old) => [old.trim(), transcript].filter(Boolean).join('\n'));
         } catch (reason) { if (active.current && generation.current === token) setError(errorText(reason)); }
         finally { if (active.current && generation.current === token) setTranscribing(false); }
@@ -122,7 +124,7 @@ export function DesignVoiceTask({ projectId, selection, prefillDescription = '',
       <label>Titel<input required maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
       <label>Ziel und gewünschte Änderung<textarea required minLength={3} maxLength={5000} rows={4} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Was soll sich an diesem Element ändern?" /></label>
       {description.length > 5000 ? <p className="inline-error" role="alert">Der Entwurf ist länger als 5000 Zeichen. Kürze den Text vor dem Speichern.</p> : null}
-      <div className="design-voice-actions"><button type="button" className="secondary-button" disabled={transcribing || saving} onClick={() => recording ? recorder.current?.stop() : void startRecording()}>{transcribing ? 'Transkribiere…' : recording ? 'Aufnahme beenden' : 'Wunsch aufnehmen'}</button><span role="status">{recording ? 'Aufnahme läuft · maximal 60 Sekunden' : transcribing ? 'Lokale Transkription läuft' : 'Text vor dem Speichern prüfen und bearbeiten.'}</span></div>
+      <div className="design-voice-actions"><button type="button" className="secondary-button" disabled={transcribing || saving} onClick={() => recording ? recorder.current?.stop() : void startRecording()}>{transcribing ? 'Transkribiere…' : recording ? 'Aufnahme beenden' : 'Wunsch aufnehmen'}</button><span role="status">{recording ? 'Aufnahme läuft · maximal 60 Sekunden' : transcribing ? 'Lokale Transkription läuft' : `Diktatsprache: ${LANGUAGE_OPTIONS.find(({ value }) => value === dictationLanguage())!.label}. Text vor dem Speichern prüfen und bearbeiten.`}</span></div>
       <label>Board-Spalte<select value={columnId} onChange={(event) => setColumnId(event.target.value)}>{columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
       {queueState === 'running' ? <p className="inline-error" role="alert">Warteschlange läuft. Pausiere sie vor dem Anlegen dieser Karte.</p> : null}
       <div className="design-voice-actions"><button type="submit" className="primary-button" disabled={!candidate || !columnId || !title.trim() || description.trim().length < 3 || description.length > 5000 || recording || transcribing || saving || queueState === 'running'}>{saving ? 'Speichere…' : 'Karte mit Beleg speichern'}</button><button type="button" className="secondary-button" disabled={saving} onClick={cancel}>Verwerfen</button></div>

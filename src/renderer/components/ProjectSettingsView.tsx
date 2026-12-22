@@ -8,6 +8,7 @@ import type { ThemePreference } from '../theme';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { AccountActions } from './AccountEntry';
 import { AgentBrowserSettings } from './AgentBrowserSettings';
+import { DictationLanguageSettings } from './DictationLanguageSettings';
 import { ProjectAgentRights } from './ProjectAgentRights';
 import { ProjectDirectReviewRoute } from './ProjectDirectReviewRoute';
 import { SharedProjectSettings, sharedSettingsSections } from './SharedProjectSettings';
@@ -95,6 +96,7 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
               </label>)}
             </fieldset>
           </div>
+          <DictationLanguageSettings language={language} />
         </section>
         {sharedProject ? sharedSettingsSections.map(section =>
           <section key={section} id={`settings-panel-${section}`} className="app-settings-panel" role="tabpanel"

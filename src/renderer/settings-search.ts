@@ -37,6 +37,7 @@ function entries(source: SettingsSource): Entry[] {
   return [
     add('theme', general('theme'), w.theme, 'device', { section: 'app', target: '[aria-labelledby="app-theme-heading"]' }),
     add('language', language => languageText(language, 'language'), w.language, 'device', { section: 'app', target: '[aria-labelledby="app-language-heading"]' }),
+    add('dictation', general('dictation'), w.dictation, 'device', { section: 'app', target: '[aria-labelledby="app-dictation-heading"]' }),
     ...local ? [
       add('codexRights', project('codexRights'), w.codexRights, 'project', { section: 'project', target: '.project-agent-rights' }),
       add('reviewRoute', project('reviewLabel'), w.reviewRoute, 'project', { section: 'project', target: '.project-direct-review-route' }),

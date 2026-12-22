@@ -872,7 +872,7 @@ export interface StudioAPI {
   exportMemoryVault(projectId: string): Promise<MemoryVaultExportResult | null>;
   previewMemoryVaultImport(projectId: string): Promise<MemoryVaultImportPreview | null>;
   acceptMemoryVaultImport(input: { projectId: string; token: string; keys: string[] }): Promise<MemoryVaultImportResult>;
-  transcribe(audio: Uint8Array): Promise<string>;
+  transcribe(audio: Uint8Array, language?: import('./dictation-language').DictationLanguage): Promise<string>;
   onSessionEvent(callback: (event: SessionEvent) => void): () => void;
   browserState(): Promise<BrowserState>;
   browserNavigate(address: string): Promise<BrowserState>;
