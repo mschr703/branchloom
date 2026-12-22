@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { attestIntegrationReview, runIntegrationTest, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { approveIntegration, enqueueIntegration, prepareIntegration } from '../../src/main/integration-queue';
 import { integrationResultFolder } from '../../src/main/integration-results';
@@ -44,7 +44,7 @@ function fixture() {
     enqueueIntegration(store, card.id);
     return { card, tree, head };
   };
-  return { store, project, repo, dbPath, base, finish };
+  return { root, store, project, repo, dbPath, base, finish };
 }
 
 describe('integration result folder', () => {
@@ -189,6 +189,29 @@ describe('integration result folder', () => {
         .run('{bad-json', 'qa-route');
       expect(integrationResultFolder(f.store, f.project.id).entries[0]!.qa?.checkoutRelation).toBe('unverified');
     } finally { f.store.close(); }
+  });
+
+  it('never lets Git delete through a link that the test script made', async () => {
+    const f = fixture(), elsewhere = join(f.root, 'elsewhere'), walked = join(f.root, 'walked');
+    mkdirSync(elsewhere); writeFileSync(join(elsewhere, 'kept.txt'), 'kept');
+    commit(f.repo, 'link.cjs', `require('node:fs').symlinkSync(${JSON.stringify(elsewhere)}, 'linked', 'junction');`);
+    commit(f.repo, 'package.json', JSON.stringify({ name: 'synthetic-results', version: '1.0.0', scripts: { verify: 'node link.cjs' } }));
+    const before = process.env.PATH;
+    if (process.platform !== 'win32') {
+      // Only Git for Windows walks through such a link. Elsewhere it is enough to see that Git finds no folder any more.
+      mkdirSync(join(f.root, 'bin'));
+      writeFileSync(join(f.root, 'bin/git'), `#!/bin/sh\ncase " $* " in *" worktree remove "*) for last; do :; done; if [ -e "$last" ]; then echo folder; else echo entry; fi >> '${walked}';; esac\nPATH='${before}' exec git "$@"\n`, { mode: 0o755 });
+    }
+    try {
+      const { card } = f.finish('Linked', 'linked.txt');
+      prepareIntegration(f.store, card.id);
+      setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
+      if (process.platform !== 'win32') process.env.PATH = join(f.root, 'bin') + delimiter + before;
+      expect(await runIntegrationTest(f.store, card.id)).toMatchObject({ exitCode: 0 });
+      if (process.platform !== 'win32') expect(readFileSync(walked, 'utf8')).toBe('entry\n');
+      expect(readFileSync(join(elsewhere, 'kept.txt'), 'utf8')).toBe('kept');
+      expect(git(f.repo, ['worktree', 'list', '--porcelain'])).not.toContain('branchloom-integration-test-');
+    } finally { process.env.PATH = before; f.store.close(); }
   });
 
   it('shows real merged and blocked outcomes, saved evidence, restart, and a later target rewind', async () => {
