@@ -7,7 +7,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes } from 'node:crypto';
 import { profileBodyLimit, profileChanged, profileTaken } from '../shared/team-profile';
 import { teamProfile, saveTeamProfile } from './team-profile';
-import { teamProjectProfile } from './team-project-profile';
+import { sharedProjectTitle, teamProjectProfile } from './team-project-profile';
 import { projectProfileTaken, projectProfileConflict } from '../shared/team-project-profile';
 import type { AddressInfo } from 'node:net';
 import { dirname } from 'node:path';
@@ -747,7 +747,8 @@ export class TeamCoordinatorHttp {
           catch { canProposePlan = false; }
           try { requireTeamProjectCapability(this.store.db, actorCredential, project.id, 'accept_plan'); }
           catch { canAcceptPlan = false; }
-          return { ...project, canEditDraft, canManageTask, canStartAgent, canShareResult, canReadCode, canProposePlan, canAcceptPlan };
+          return { id: project.id, name: sharedProjectTitle(project.name),
+            canEditDraft, canManageTask, canStartAgent, canShareResult, canReadCode, canProposePlan, canAcceptPlan };
         }) });
       }
       const projectProfile = /^\/v1\/projects\/([0-9a-f-]{36})\/project-profile$/.exec(path);

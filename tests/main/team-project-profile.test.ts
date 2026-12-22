@@ -148,6 +148,41 @@ it('rejects local paths, private content, unknown fields and malformed images wi
   expect((await remote.projectProfile(scope)).revision).toBe(0);
 });
 
+const privateProjectNames = [
+  '../sample/notes', './draft', 'docs/sample/notes', '..\\sample\\notes', '.\\draft', 'docs\\notes',
+  'C:/sample/notes', 'BLB1.' + randomUUID(),
+];
+
+it('rejects paths and access codes as project names on write and on receipt', async () => {
+  const { call, scope, remote } = await fixture();
+  for (const name of privateProjectNames) {
+    const input = { ...scope, change: { expectedRevision: 0, name, picture: null } };
+    expect(() => checkedProjectProfileInput(input, true)).toThrow();
+    expect((await call(input)).status).toBe(400);
+    await expect(remote.projectProfile(input)).rejects.toThrow();
+    const receipt = { projectId: scope.projectId, name, picture: null, revision: 1 };
+    expect(() => checkedProjectProfile(receipt, scope)).toThrow();
+    expect(() => checkedProjectProfile(receipt, input)).toThrow();
+  }
+  expect(await remote.projectProfile(scope)).toMatchObject({ name: 'Board', revision: 0 });
+});
+
+it('hides private project names in the profile and directory until the owner explicitly renames the project', async () => {
+  const { store, scope, remote } = await fixture();
+  const { projectId, workspaceId } = scope;
+  const setLegacyName = store.db.prepare('UPDATE projects SET name = ? WHERE id = ?');
+  for (const name of privateProjectNames) {
+    setLegacyName.run(name, projectId);
+    expect(await remote.projectProfile(scope)).toEqual({ projectId, name: '', picture: null, revision: 0 });
+    expect((await remote.workspace(workspaceId)).projects).toMatchObject([{ id: projectId, name: '[Sensitive title hidden]' }]);
+    expect(store.project(projectId).name).toBe(name);
+  }
+  const change = { expectedRevision: 0, name: 'UI/UX', picture: null };
+  expect(await remote.projectProfile({ ...scope, change })).toEqual({ projectId, name: 'UI/UX', picture: null, revision: 1 });
+  expect((await remote.workspace(workspaceId)).projects).toMatchObject([{ id: projectId, name: 'UI/UX' }]);
+  expect(store.project(projectId).name).toBe('UI/UX');
+});
+
 it('rejects unsafe or malformed descriptions on write and on receipt', async () => {
   const { call, scope, remote } = await fixture();
   const change = { expectedRevision: 0, name: 'Board', picture: null };
