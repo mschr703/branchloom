@@ -91,6 +91,49 @@ describe('project conversation', () => {
     } finally { store.close(); }
   });
 
+  it('finds short topic words in a task description even when long question words dominate', async () => {
+    const { store, project } = fixture(false);
+    try {
+      const columnId = store.snapshot(project.id).columns[0]!.id;
+      const task = store.createCard({ projectId: project.id, columnId, title: 'Brücke zum Marktplatz',
+        description: 'Ein Steg aus sechs Bohlen verbindet den Bahnhof mit der Stadt.' });
+      for (let n = 0; n < 16; n++) store.createCard({ projectId: project.id, columnId,
+        title: 'Aufgabe ' + n, description: 'Diese Beschreibung betrifft eine andere Antwort.' });
+      const question = 'Welche neue Aufgabe betrifft einen Steg? Nenne die Anzahl der Bohlen aus ihrer Beschreibung und belege deine Antwort mit der Aufgabe.';
+      const { sources } = await projectChatSources(store, project.id, question);
+      expect(sources.length).toBeLessThanOrEqual(8);
+      expect(sources[0]).toMatchObject({ kind: 'task', cardId: task.id, snippet: expect.stringContaining('sechs Bohlen') });
+      const follow = await projectChatSources(store, project.id, 'Wie breit ist das?', [question]);
+      expect(follow.sources.some(source => source.cardId === task.id)).toBe(true);
+      const direct = await projectChatSources(store, project.id, 'Und beim Steg? #00000000');
+      expect(direct.sources).toEqual([]);
+    } finally { store.close(); }
+  });
+
+  it('keeps the most specific word even when it falls in the middle of a long question', async () => {
+    const { store, project } = fixture(false);
+    try {
+      const columnId = store.snapshot(project.id).columns[0]!.id;
+      const task = store.createCard({ projectId: project.id, columnId, title: 'Getränkeautomat', description: 'Preis 50 Euro' });
+      const terms = Array.from({ length: 25 }, (_, n) => n === 12 ? 'Getränkeautomat' : 'Wort' + n);
+      const { sources } = await projectChatSources(store, project.id, terms.join(' '));
+      expect(sources.map(source => source.cardId)).toEqual([task.id]);
+    } finally { store.close(); }
+  });
+
+  it('keeps the precise task excerpt when many common words match the introduction', async () => {
+    const { store, project } = fixture(false);
+    try {
+      const columnId = store.snapshot(project.id).columns[0]!.id;
+      store.createCard({ projectId: project.id, columnId, title: 'Kiosk',
+        description: 'Diese Aufgabe betrifft unsere neue Planung. ' + 'Einzelheit '.repeat(40) + 'Getränkeautomat kostet 50 Euro.' });
+      const { sources } = await projectChatSources(store, project.id,
+        'Welchen Preis nennt unsere neue Planung für den Getränkeautomat in der Aufgabe?');
+      expect(sources).toHaveLength(1);
+      expect(sources[0]!.snippet).toContain('50 Euro');
+    } finally { store.close(); }
+  });
+
   it('reports the inventory cap and retains named cards even at the end of a large board', async () => {
     const { store, project } = fixture(false);
     try {

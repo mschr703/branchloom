@@ -64,7 +64,9 @@ export function useSketchEditor(flow: RefObject<ReactFlowInstance | null>, draft
       const bounds = box.getBoundingClientRect();
       if (!area.width || !bounds.width) return;
       const view = flow.current.getViewport();
-      const ratio = Math.min(Math.max(1, .9 / view.zoom), (area.width - 32) / bounds.width, (area.height - 32) / bounds.height);
+      // Refocusing after autosave must never undo a deliberate zoom-out. Pan
+      // an offscreen field into view and shrink only if it cannot otherwise fit.
+      const ratio = Math.min(1, (area.width - 32) / bounds.width, (area.height - 32) / bounds.height);
       if (ratio <= 0) return;
       const dx = Math.max(16, Math.min(bounds.left - area.left + (1 - ratio) * bounds.width / 2, area.width - 16 - bounds.width * ratio)) - (bounds.left - area.left);
       const dy = Math.max(16, Math.min(bounds.top - area.top + (1 - ratio) * bounds.height / 2, area.height - 16 - bounds.height * ratio)) - (bounds.top - area.top);

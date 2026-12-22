@@ -7,7 +7,7 @@ import { localProject } from './worktree-basis';
 import type { ProjectChatRun, ProjectChatInput, ProjectChatReply, ProjectChatSuggestion } from '../shared/project-chat';
 import type { ProjectMemoryHit } from '../shared/project-memory-index';
 import { resolveAgentLauncher } from './cli';
-import { projectMemoryIndexStatus, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
+import { projectMemoryIndexStatus, refreshProjectMemoryIndex, relevantProjectTasks, searchProjectMemoryIndex } from './project-memory-index';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { validateDraftTurns } from './task-draft';
@@ -77,16 +77,32 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
       ].filter(Boolean).join(' · ').slice(0, 500),
       ...(card.archived && { archived: true as const }), updatedAt: card.updatedAt, gitRef: null, path: null, cardId: card.id, sessionId: null })) };
   }
-  const termsFor = (text: string) => [...new Set((text.match(/[\p{L}\p{N}]{2,}/gu) ?? [])
-    .filter(term => term.length <= 160 && (term.length >= 4 || /^(ui|ux|qa|api|cli|git|pdf|sql)$/iu.test(term) || /\p{Script=Han}/u.test(term)))
-    .filter((term) => !/^(?:welche|welcher|welches|bitte|kannst|können|wurde|haben|diese|dieser|what|which|where|about|please|project|projekt|heute|status)$/i.test(term)))]
-    .sort((a, b) => b.length - a.length).slice(0, 4);
+  const termsFor = (text: string) => {
+    const terms = [...new Set((text.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])
+      .filter(term => term.length <= 160 && (term.length >= 4 || /^(ui|ux|qa|api|cli|git|pdf|sql)$/iu.test(term) || /\p{Script=Han}/u.test(term)))
+      .filter(term => !/^(?:welche|welcher|welches|bitte|kannst|können|wurde|haben|diese|dieser|what|which|where|about|please|project|projekt|heute|status)$/i.test(term)))];
+    return terms;
+  };
   const terms = termsFor(question);
   const found = new Map<string, ProjectMemoryHit>();
   const addTerms = (searchTerms: readonly string[]) => {
-    for (const term of searchTerms) {
+    if (found.size >= 8) return;
+    const byTerm = [...searchTerms].sort((a, b) => b.length - a.length).slice(0, 4)
+      .map(term => searchProjectMemoryIndex(store, { projectId, query: term }).hits);
+    // Keep the four individual searches independent of the wider query's limit.
+    // Rank short topics too, but prefer a precise excerpt over a dense introduction.
+    if (searchTerms.length > 4) {
+      const topics = searchTerms.length <= 24 ? searchTerms : searchTerms.slice(0, 12).concat(searchTerms.slice(-12));
+      const precise = byTerm.flat();
+      for (const task of relevantProjectTasks(store, projectId, topics).slice(0, 2)) {
+        const key = sourceKey(task);
+        if (!found.has(key)) found.set(key, precise.find(hit => sourceKey(hit) === key) ?? task);
+        if (found.size >= 8) return;
+      }
+    }
+    for (const hits of byTerm) {
       let added = 0;
-      for (const hit of searchProjectMemoryIndex(store, { projectId, query: term }).hits) {
+      for (const hit of hits) {
         const key = sourceKey(hit);
         if (found.has(key)) continue;
         found.set(key, hit);

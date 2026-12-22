@@ -320,11 +320,23 @@ function cleanSnippet(value: string): string {
     .replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
 }
 
+/** Chat questions contain filler words. Rank the matching task titles and descriptions
+ * in one bounded FTS query, without changing the user-facing search's AND semantics. */
+export function relevantProjectTasks(store: StudioStore, projectId: string, terms: readonly string[]): ProjectMemoryHit[] {
+  const tokens = terms.slice(0, 24).filter(term => term.length <= 160)
+    .map(matchExpression).filter((value): value is string => !!value);
+  if (!tokens.length) return [];
+  return indexedMatches(store, { projectId, kind: 'task', query: '' }, tokens.join(' OR ')).hits;
+}
+
 export function searchProjectMemoryIndex(store: StudioStore, input: ProjectMemorySearchInput): ProjectMemorySearch {
+  return indexedMatches(store, input, matchExpression(input.query));
+}
+
+function indexedMatches(store: StudioStore, input: ProjectMemorySearchInput, expression: string | null): ProjectMemorySearch {
   store.project(input.projectId);
   const kind = input.kind ?? 'all';
   if (!['all', 'task', 'conversation', 'commit', 'code'].includes(kind)) throw new Error('Ungültige Quelle.');
-  const expression = matchExpression(input.query);
   const sourceRef = currentIndex(store, input.projectId)?.git_ref ?? null;
   const rows = expression
     ? store.db.prepare(`SELECT s.kind, s.source_id, s.title, s.updated_at, s.git_ref, s.source_path,

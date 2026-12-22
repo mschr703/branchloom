@@ -3581,8 +3581,12 @@ function createWindow(): void {
               await window.studio.updateCard({ id: bulkCard.id, title: 'Smoke-Karte', description: bulkCard.description });
               [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.trim() === 'Board')?.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.task-card'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              const discussion = [...document.querySelectorAll('.board-header-actions button')].find((item) => item.textContent?.includes('Aufgabe vorbereiten'));
-              if (!discussion) throw new Error('Aufgabenklärung fehlt im Board.');
+              const boardTools = document.querySelector('details.board-more-tools:not(.board-team-tools)');
+              const more = boardTools?.querySelector(':scope > summary');
+              if (!more?.checkVisibility()) throw new Error('Weitere Aktionen im Board fehlen.');
+              if (!boardTools.open) more.click();
+              const discussion = [...boardTools.querySelectorAll('.board-more-tools-content button')].find((item) => item.textContent?.includes('Aufgabe vorbereiten'));
+              if (!boardTools.open || !discussion?.checkVisibility() || discussion.disabled) throw new Error('Aufgabenklärung fehlt im Board.');
               discussion.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('[role="dialog"][aria-label="Aufgabe besprechen"]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (!document.querySelector('[role="dialog"][aria-label="Aufgabe besprechen"]')) throw new Error('Aufgabenklärung öffnete sich nicht.');
@@ -4476,7 +4480,7 @@ function createWindow(): void {
               if (!diffInboxButton) throw new Error('Diff-Kommentar fehlt in der Review-Inbox.');
               diffInboxButton.click();
               for (let attempt = 0; attempt < 100 && !(document.activeElement?.classList.contains('review-diff-comment') && document.activeElement?.textContent?.includes('BRANCHLOOM_DIFF_REVIEW_SMOKE')); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (document.querySelector('.board-view-tabs [aria-current="page"]')?.textContent !== 'Board' || !document.activeElement?.classList.contains('review-diff-comment') || !document.activeElement?.textContent?.includes('BRANCHLOOM_DIFF_REVIEW_SMOKE')) throw new Error('Diff-Kommentar wurde ohne Worktree nicht geöffnet und fokussiert: ' + JSON.stringify({ view: document.querySelector('.board-view-tabs [aria-current="page"]')?.textContent, active: document.activeElement?.outerHTML?.slice(0, 250), drawer: document.querySelector('.card-drawer')?.textContent?.slice(-350), review: document.querySelector('.review-diff')?.textContent?.slice(-350) }));
+              if (document.querySelector('nav[aria-label="Hauptnavigation"] button[aria-current="page"] .nav-label')?.textContent?.trim() !== 'Board' || !document.activeElement?.classList.contains('review-diff-comment') || !document.activeElement?.textContent?.includes('BRANCHLOOM_DIFF_REVIEW_SMOKE')) throw new Error('Diff-Kommentar wurde ohne Worktree nicht geöffnet und fokussiert: ' + JSON.stringify({ view: document.querySelector('nav[aria-label="Hauptnavigation"] button[aria-current="page"] .nav-label')?.textContent?.trim(), active: document.activeElement?.outerHTML?.slice(0, 250), drawer: document.querySelector('.card-drawer')?.textContent?.slice(-350), review: document.querySelector('.review-diff')?.textContent?.slice(-350) }));
               const decisionsNavAfterDiff = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.includes('Entscheidungen'));
               if (!decisionsNavAfterDiff) throw new Error('Rückweg zur QA-Inbox fehlt.');
               decisionsNavAfterDiff.click();
@@ -4489,7 +4493,7 @@ function createWindow(): void {
               if (!qaInboxItem?.textContent?.includes('BRANCHLOOM_QA_SMOKE_ERROR') || !qaInboxItem.textContent.includes('Route: http://127.0.0.1:')) throw new Error('Echter fehlgeschlagener Browser-QA-Bericht fehlt mit Route und Diagnose in der Inbox.');
               qaInboxItem.querySelector('button.secondary-button')?.click();
               for (let attempt = 0; attempt < 100 && document.activeElement?.id !== 'card-qa-report-' + qaReport.id; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (document.querySelector('.board-view-tabs [aria-current="page"]')?.textContent !== 'Board' || document.activeElement?.id !== 'card-qa-report-' + qaReport.id || !document.activeElement?.textContent?.includes('BRANCHLOOM_QA_SMOKE_ERROR')) throw new Error('QA-Inbox öffnete und fokussierte den konkreten Kartenbericht nicht.');
+              if (document.querySelector('nav[aria-label="Hauptnavigation"] button[aria-current="page"] .nav-label')?.textContent?.trim() !== 'Board' || document.activeElement?.id !== 'card-qa-report-' + qaReport.id || !document.activeElement?.textContent?.includes('BRANCHLOOM_QA_SMOKE_ERROR')) throw new Error('QA-Inbox öffnete und fokussierte den konkreten Kartenbericht nicht.');
               const decisionsNavAfterQa = [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.textContent?.includes('Entscheidungen'));
               if (!decisionsNavAfterQa) throw new Error('Rückweg zur QA-Quittierung fehlt.');
               decisionsNavAfterQa.click();
