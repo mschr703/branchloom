@@ -7,6 +7,7 @@ import { notificationCopy } from './components/notification-language';
 import { projectSettingsCopy } from './components/project-settings-language';
 import type { SettingsSection } from './components/ProjectSettingsView';
 import { settingsCopy } from './components/settings-language';
+import { gitDefaultsText } from './components/git-defaults-language';
 import { missingNotes, settingsSearchText, settingTitles, settingWords } from './settings-search-language';
 
 /** No project, a local folder, a local folder that serves a team, or a team project opened from its server. */
@@ -44,6 +45,7 @@ function entries(source: SettingsSource): Entry[] {
     ...local ? [
       add('codexRights', project('codexRights'), w.codexRights, 'project', { section: 'project', target: '.project-agent-rights' }),
       add('reviewRoute', project('reviewLabel'), w.reviewRoute, 'project', { section: 'project', target: '.project-direct-review-route' }),
+      add('git', language => gitDefaultsText(language)('title'), w.git, 'project', { section: 'project', target: '.project-git-defaults' }),
       add('agents', own('agents'), w.agents, 'device', { view: 'agents' }),
       add('metadata', language => agentLabels(language)('metadataRights'), w.metadata, 'project', { view: 'agents' }),
       add('workflows', own('workflows'), w.workflows, 'project', { section: 'workflows' }),

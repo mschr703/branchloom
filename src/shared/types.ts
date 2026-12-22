@@ -818,6 +818,10 @@ export interface StudioAPI {
   advanceCardBasis(input: import('./worktree-basis').CardBasisApproval): Promise<import('./worktree-basis').BasisOutcome>;
   openCardWorktree(input: { projectId: string; cardId: string }): Promise<void>;
   previewCardWorktreeCleanup(cardId: string): Promise<import('./worktree-cleanup').WorktreeCleanupPreview | null>;
+  gitDefaults(projectId: string): Promise<import('./git-defaults').GitDefaultsView>;
+  saveGitDefaults(input: import('./git-defaults').SaveGitDefaults): Promise<import('./git-defaults').GitDefaultsView>;
+  cardStartsInOwnFolder(cardId: string): Promise<boolean>;
+  fetchGitRemote(projectId: string): Promise<import('./git-defaults').GitDefaultsView>;
   previewPrDraft(cardId: string): Promise<PrDraftPreview | null>;
   previewCardDiff(cardId: string, view?: CardDiffView): Promise<CardDiffPreview | null>;
   expandCardDiff(input: ExpandCardDiff): Promise<ExpandedCardDiff>;

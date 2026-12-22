@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { BasisBlock, BasisOutcome, CardBasisApproval, CardBasisPreview, CardBasisTarget } from '../shared/worktree-basis';
+import { cardBase } from './git-defaults';
 import type { StudioStore } from './store';
 import { inspectBasis, localProject } from './worktree-basis';
 import { activity, checkoutBlock, checkoutStamp, cleanStatus } from './worktree-basis-guards';
@@ -29,11 +30,13 @@ async function inspect(store: StudioStore, input: CardBasisTarget) {
   const targetRoot = (await git(project.path, ['rev-parse', '--show-toplevel'], deadline)).trim();
   const common = (await git(targetRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir'], deadline)).trim();
   await verifiedCardWorktree(store, record, targetRoot, common, deadline);
-  const [projectHead, prefix, branch] = await Promise.all([
+  // With a chosen base branch the card follows that one. The project folder only has to stand still.
+  const base = cardBase(store, input.projectId);
+  const [folderHead, prefix, branch] = await Promise.all([
     head(targetRoot, deadline), git(project.path, ['rev-parse', '--show-prefix'], deadline),
     git(targetRoot, ['rev-parse', '--symbolic-full-name', 'HEAD'], deadline),
   ]);
-  const projectBranch = branch.trim();
+  const projectBranch = branch.trim(), projectHead = base?.commit ?? folderHead;
   const active = store.latestSession(input.cardId);
   const { basis } = await inspectBasis(store, record, projectHead, prefix.trimEnd(), deadline,
     active?.state === 'running' && active.worktreePath === record.path ? active.id : undefined);
@@ -52,11 +55,11 @@ async function inspect(store: StudioStore, input: CardBasisTarget) {
   }
   const [newSource, newTarget] = await Promise.all([head(record.path, deadline), head(targetRoot, deadline)]);
   const current = resolveCard(store, input);
-  if (!current || newSource !== basis.sourceHead || newTarget !== projectHead) throw new Error('Git-Stand geändert.');
+  if (!current || newSource !== basis.sourceHead || newTarget !== folderHead) throw new Error('Git-Stand geändert.');
   const after = activity(store, current);
   if (after.blockedBy || before.stamp !== after.stamp) blockedBy = after.blockedBy ?? 'changed';
-  const snapshot = JSON.stringify([basis, before.stamp, targetRoot, common, projectBranch, identity]);
-  return { basis, record, targetRoot, projectBranch, blockedBy, snapshot, identity, stamp: before.stamp };
+  const snapshot = JSON.stringify([basis, before.stamp, targetRoot, common, projectBranch, identity, folderHead, base?.ref ?? null]);
+  return { basis, base, folderHead, record, targetRoot, projectBranch, blockedBy, snapshot, identity, stamp: before.stamp };
 }
 
 export async function reviewCardBasis(store: StudioStore, input: CardBasisTarget): Promise<CardBasisPreview | null> {
@@ -94,7 +97,7 @@ export async function advanceCardBasis(store: StudioStore, input: CardBasisAppro
     if (Date.now() >= offer.expires) return 'changed';
     const current = await inspect(store, input);
     if (!current || current.blockedBy || current.basis.relation !== 'behind' || current.snapshot !== offer.snapshot) return 'changed';
-    const { basis, record, targetRoot, projectBranch } = current;
+    const { basis, base, folderHead, record, targetRoot, projectBranch } = current;
     const attempt = randomUUID();
     reserveBasisAdvance(store.db, record, basis.sourceHead, basis.projectHead, attempt);
     reserved = attempt;
@@ -104,11 +107,12 @@ export async function advanceCardBasis(store: StudioStore, input: CardBasisAppro
       const stable = (side: 'card' | 'project', path: string, branch: string, oid: string) =>
         checkedGit(path, ['symbolic-ref', '--no-recurse', 'HEAD']) === branch
         && !checkedGit(path, cleanStatus(side)) && checkedGit(path, ['rev-parse', '--verify', 'HEAD']) === oid;
+      const baseStands = !base || checkedGit(targetRoot, ['rev-parse', '--verify', `${base.ref}^{commit}`]) === base.commit;
       const binding = resolveCard(store, input);
       const guard = binding && activity(store, binding);
       if (Date.now() >= offer.expires || !guard || guard.blockedBy || guard.stamp !== current.stamp
         || !current.identity || current.identity !== checkoutStamp(record, targetRoot)
-        || !stable('project', targetRoot, projectBranch, basis.projectHead)
+        || !baseStands || !stable('project', targetRoot, projectBranch, folderHead)
         || !stable('card', record.path, 'refs/heads/' + record.branch, basis.sourceHead)
         || current.identity !== checkoutStamp(record, targetRoot)) {
         settleBasisAdvance(store.db, attempt, false);
@@ -119,7 +123,7 @@ export async function advanceCardBasis(store: StudioStore, input: CardBasisAppro
       // The committed reservation remains unresolved on *any* failed post-check.
       if (current.identity !== checkoutStamp(record, targetRoot)
         || !stable('card', record.path, 'refs/heads/' + record.branch, basis.projectHead)
-        || !stable('project', targetRoot, projectBranch, basis.projectHead)
+        || !stable('project', targetRoot, projectBranch, folderHead)
         || current.identity !== checkoutStamp(record, targetRoot)) return 'inspect';
       settleBasisAdvance(store.db, attempt, true);
       return 'advanced';

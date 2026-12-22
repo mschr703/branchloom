@@ -1,0 +1,21 @@
+.project-git-defaults { margin: 26px 0; padding: 18px 0 0; border-top: 1px solid var(--border); }
+.project-git-defaults > header { display: flex; align-items: start; justify-content: space-between; gap: 18px; margin-bottom: 14px; }
+.project-git-defaults h3 { margin: 0 0 4px; color: var(--text); font-size: 17px; font-weight: 620; }
+.project-git-defaults p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.project-git-defaults > header > span { flex: none; color: var(--muted); font-size: 12px; }
+.project-git-defaults .inline-error { margin: 0 0 12px; color: var(--danger); }
+.project-git-defaults-field { display: grid; gap: 6px; margin-bottom: 12px; }
+.project-git-defaults-field > label, .project-git-defaults-interval { color: var(--text); font-size: 14px; font-weight: 600; }
+.project-git-defaults select { width: 100%; max-width: 440px; min-height: 36px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-family: inherit; font-size: 14px; font-weight: 400; }
+.project-git-defaults-field > p { max-width: 68ch; }
+.project-git-defaults-check { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; cursor: pointer; }
+.project-git-defaults-check input { flex: none; width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--accent); }
+.project-git-defaults-check > span { display: grid; gap: 2px; max-width: 68ch; }
+.project-git-defaults-check strong { color: var(--text); font-size: 14px; font-weight: 600; }
+.project-git-defaults-check small { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.project-git-defaults-interval { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 10px 26px; }
+.project-git-defaults-interval select { width: auto; }
+.project-git-defaults-fetch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; padding-top: 12px; border-top: 1px solid var(--border); }
+.project-git-defaults-fetch > div { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.project-git-defaults p.project-git-defaults-problem { margin-top: 4px; color: var(--text); }
+.project-git-defaults input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

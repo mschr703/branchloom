@@ -1,0 +1,55 @@
+import type { LanguagePreference } from '../language';
+
+type Copy = [de: string, en: string, fr: string, zh: string, ru: string];
+const order: LanguagePreference[] = ['de', 'en', 'fr', 'zh-CN', 'ru'];
+
+const copy = {
+  title: ['Git-Vorgaben', 'Git defaults', 'Réglages Git', 'Git 默认设置', 'Настройки Git'],
+  hint: ['Gelten für dieses Repository auf diesem Gerät. Andere im Team sehen und ändern sie nicht.', 'Apply to this repository on this device. Others on the team neither see nor change them.',
+    'S’appliquent à ce dépôt sur cet appareil. Le reste de l’équipe ne les voit pas et ne les modifie pas.', '适用于此设备上的这个仓库。团队其他成员看不到也不会更改。', 'Действуют для этого репозитория на этом устройстве. Остальные участники их не видят и не меняют.'],
+  loading: ['Lese Git-Stand…', 'Reading Git state…', 'Lecture de l’état Git…', '正在读取 Git 状态…', 'Чтение состояния Git…'],
+  base: ['Basisbranch', 'Base branch', 'Branche de base', '基础分支', 'Базовая ветка'],
+  baseHint: ['Neue Arbeitsordner von Karten starten dort, und der Vergleich in einer Karte bezieht sich darauf. Vorhandene Arbeitsordner bleiben unverändert. Übernommen wird weiterhin in den Branch, der im Projektordner offen ist.',
+    'New card folders start there, and the comparison in a card refers to it. Existing folders stay as they are. Work is still integrated into the branch that is open in the project folder.',
+    'Les nouveaux dossiers de cartes partent de là, et la comparaison d’une carte s’y réfère. Les dossiers existants restent inchangés. L’intégration se fait toujours dans la branche ouverte dans le dossier du projet.',
+    '新的卡片文件夹从这里开始，卡片中的对比也以它为准。已有文件夹保持不变。更改仍会合入项目文件夹中当前打开的分支。',
+    'Новые папки карточек начинаются с неё, и сравнение в карточке ведётся с ней. Существующие папки не меняются. Работа по-прежнему переносится в ветку, открытую в папке проекта.'],
+  follow: ['Branch im Projektordner, zurzeit {0}', 'Branch in the project folder, currently {0}', 'Branche du dossier du projet, actuellement {0}', '项目文件夹中的分支，当前为 {0}', 'Ветка в папке проекта, сейчас {0}'],
+  followNone: ['Stand im Projektordner, zurzeit kein Branch', 'State of the project folder, currently no branch', 'État du dossier du projet, actuellement sans branche', '项目文件夹的状态，当前没有分支', 'Состояние папки проекта, сейчас без ветки'],
+  local: ['Auf diesem Gerät', 'On this device', 'Sur cet appareil', '在此设备上', 'На этом устройстве'],
+  remote: ['Vom Server abgerufen', 'Fetched from the server', 'Récupérées du serveur', '从服务器获取', 'Полученные с сервера'],
+  missingOption: ['{0} (nicht mehr vorhanden)', '{0} (no longer exists)', '{0} (n’existe plus)', '{0}（已不存在）', '{0} (больше не существует)'],
+  missing: ['Den Branch {0} gibt es nicht mehr. Wähle einen anderen, sonst startet kein neuer Arbeitsordner.', 'The branch {0} no longer exists. Choose another one, otherwise no new card folder starts.',
+    'La branche {0} n’existe plus. Choisis-en une autre, sinon aucun nouveau dossier ne démarre.', '分支 {0} 已不存在。请选择其他分支，否则无法创建新的卡片文件夹。', 'Ветки {0} больше нет. Выберите другую, иначе новые папки карточек не создаются.'],
+  own: ['Neue Karten im eigenen Arbeitsordner starten', 'Start new cards in their own work folder', 'Démarrer les nouvelles cartes dans leur propre dossier', '新卡片在各自的工作文件夹中启动', 'Запускать новые карточки в отдельной рабочей папке'],
+  ownHint: ['Gilt für Karten, die noch nie gelaufen sind. Alle anderen behalten ihre bisherige Wahl. Du kannst es bei jedem Start ändern.', 'Applies to cards that have never run. All others keep their previous choice. You can change it at every start.',
+    'S’applique aux cartes jamais lancées. Les autres gardent leur choix précédent. Tu peux le changer à chaque démarrage.', '适用于从未运行过的卡片。其他卡片保留之前的选择。每次启动时都可以更改。', 'Действует для карточек, которые ещё не запускались. Остальные сохраняют прежний выбор. Его можно менять при каждом запуске.'],
+  auto: ['Neue Commits automatisch abrufen', 'Fetch new commits automatically', 'Récupérer automatiquement les nouveaux commits', '自动获取新提交', 'Автоматически получать новые коммиты'],
+  autoHint: ['Nur solange Branchloom offen ist. Abrufen ändert keine Datei und keinen eigenen Branch und führt nichts zusammen. Branchloom fragt dabei nicht nach Zugangsdaten.',
+    'Only while Branchloom is open. Fetching changes no file and none of your own branches, and merges nothing. Branchloom does not ask for credentials.',
+    'Seulement tant que Branchloom est ouvert. La récupération ne modifie aucun fichier ni aucune de tes branches et ne fusionne rien. Branchloom ne demande pas d’identifiants.',
+    '仅在 Branchloom 打开时进行。获取不会更改任何文件或你自己的分支，也不会合并。Branchloom 不会要求输入凭据。',
+    'Только пока открыт Branchloom. Получение не меняет файлы и ваши ветки и ничего не сливает. Branchloom не запрашивает учётные данные.'],
+  every: ['Abstand', 'Interval', 'Intervalle', '间隔', 'Интервал'],
+  minutes: ['Alle {0} Minuten', 'Every {0} minutes', 'Toutes les {0} minutes', '每 {0} 分钟', 'Каждые {0} минут'],
+  hour: ['Jede Stunde', 'Every hour', 'Toutes les heures', '每小时', 'Каждый час'],
+  last: ['Zuletzt erfolgreich abgerufen: {0}', 'Last successful fetch: {0}', 'Dernière récupération réussie : {0}', '上次成功获取：{0}', 'Последнее успешное получение: {0}'],
+  lastNever: ['Branchloom hat hier noch nichts erfolgreich abgerufen.', 'Branchloom has not fetched anything here successfully yet.', 'Branchloom n’a encore rien récupéré ici avec succès.', 'Branchloom 尚未在此成功获取过内容。', 'Branchloom здесь ещё ничего успешно не получал.'],
+  failed: ['Letzter Versuch {0}: {1}', 'Last attempt {0}: {1}', 'Dernière tentative {0} : {1}', '上次尝试 {0}：{1}', 'Последняя попытка {0}: {1}'],
+  next: ['Nächster Versuch: {0}', 'Next attempt: {0}', 'Prochaine tentative : {0}', '下次尝试：{0}', 'Следующая попытка: {0}'],
+  now: ['Jetzt abrufen', 'Fetch now', 'Récupérer maintenant', '立即获取', 'Получить сейчас'],
+  fetching: ['Rufe ab…', 'Fetching…', 'Récupération…', '正在获取…', 'Получение…'],
+  saved: ['Gespeichert', 'Saved', 'Enregistré', '已保存', 'Сохранено'],
+  'no-remote': ['Es gibt keinen eindeutigen Server. Wähle einen Basisbranch vom gewünschten Server.', 'There is no unambiguous server. Choose a base branch of the server you want.', 'Aucun serveur ne s’impose. Choisis une branche de base du serveur voulu.', '没有明确的服务器。请选择目标服务器上的基础分支。', 'Сервер определить нельзя. Выберите базовую ветку нужного сервера.'],
+  'sign-in': ['Der Server verlangt eine Anmeldung. Rufe einmal im Terminal mit git fetch ab und melde dich dort an.', 'The server asks for a sign-in. Run git fetch once in a terminal and sign in there.', 'Le serveur demande une connexion. Lance une fois git fetch dans un terminal et connecte-toi.', '服务器要求登录。请在终端中运行一次 git fetch 并登录。', 'Сервер требует вход. Один раз выполните git fetch в терминале и войдите там.'],
+  offline: ['Der Server ist nicht erreichbar.', 'The server cannot be reached.', 'Le serveur est injoignable.', '无法连接服务器。', 'Сервер недоступен.'],
+  'missing-remote': ['Das Repository wurde dort nicht gefunden, oder dein Konto hat keinen Zugriff.', 'The repository was not found there, or your account has no access.', 'Le dépôt est introuvable, ou ton compte n’y a pas accès.', '未找到该仓库，或你的账户没有访问权限。', 'Репозиторий там не найден, или у вашей учётной записи нет доступа.'],
+  unknown: ['Git konnte nicht abrufen. Prüfe es im Terminal mit git fetch.', 'Git could not fetch. Check it in a terminal with git fetch.', 'Git n’a pas pu récupérer. Vérifie dans un terminal avec git fetch.', 'Git 无法获取。请在终端中用 git fetch 检查。', 'Git не смог получить данные. Проверьте в терминале командой git fetch.'],
+} satisfies Record<string, Copy>;
+
+export type GitDefaultsCopy = (key: keyof typeof copy, ...values: string[]) => string;
+
+export function gitDefaultsText(language: LanguagePreference): GitDefaultsCopy {
+  const index = order.indexOf(language);
+  return (key, ...values) => copy[key][index]!.replace(/\{(\d)\}/g, (_, position: string) => values[Number(position)] ?? '');
+}

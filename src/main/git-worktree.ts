@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { WorktreeReview } from '../shared/types';
 import type { WorktreeCleanupPreview } from '../shared/worktree-cleanup';
+import { cardBase } from './git-defaults';
 import type { CardWorktree, StudioStore } from './store';
 
 function git(cwd: string, args: string[], timeout = 30_000): string {
@@ -87,9 +88,12 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
     verifyExisting({ cardId, projectId: project.id, sourceRoot, path, branch, createdAt: '' }, sourceRoot, path);
     store.saveCardWorktree({ cardId, projectId: project.id, sourceRoot, path, branch });
   } else {
+    // Checked again right before use. A commit instead of a name gives the card branch no upstream,
+    // so a plain push cannot reach the base branch.
+    const start = cardBase(store, project.id)?.commit ?? 'HEAD';
     // Generated UUID path and branch, argument array, no shell and no -B/--force.
     // A failed checkout is left untouched so valuable partial files are not lost.
-    git(sourceRoot, ['worktree', 'add', '-b', branch, path, 'HEAD'], 120_000);
+    git(sourceRoot, ['worktree', 'add', '-b', branch, path, start], 120_000);
     verifyExisting({ cardId, projectId: project.id, sourceRoot, path, branch, createdAt: '' }, sourceRoot, path);
     store.saveCardWorktree({ cardId, projectId: project.id, sourceRoot, path, branch });
   }

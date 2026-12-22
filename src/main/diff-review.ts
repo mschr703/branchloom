@@ -4,6 +4,7 @@ import type Database from 'better-sqlite3';
 import { FULL_CARD_DIFF, type CardDiffFile, type CardDiffPreview, type CardDiffView, type CreateReviewComment, type DiffFile, type DiffLine,
   type ExpandCardDiff, type ExpandedCardDiff, type ReviewComment } from '../shared/diff-review';
 import type { StudioStore } from './store';
+import { cardBase } from './git-defaults';
 import { reviewCardWorktree } from './git-worktree';
 
 const MAX_DIFF_BYTES = 256 * 1024;
@@ -137,7 +138,9 @@ function readCardDiff(store: StudioStore, cardId: string, input: CardDiffView): 
   const view = checkedView(input);
   const review = reviewCardWorktree(store, cardId);
   if (!review) return null;
-  const { path, sourceHead, targetHead, targetBranch } = review;
+  const { path, sourceHead } = review;
+  const base = cardBase(store, store.card(cardId).projectId);
+  const targetBranch = base?.name ?? review.targetBranch, targetHead = base?.commit ?? review.targetHead;
   const baseHead = git(path, ['merge-base', targetHead, sourceHead]).trim();
   if (!/^[a-f0-9]{40,64}$/.test(baseHead)) throw new Error('Gemeinsamer Git-Ausgangspunkt nicht gefunden. Bitte direkt in Git prüfen.');
   const [at = '', subject = '', parents = ''] = git(path, ['show', '--no-patch', '--no-show-signature', '--format=%cI%n%s%n%P', sourceHead]).split('\n');
@@ -151,7 +154,8 @@ function readCardDiff(store: StudioStore, cardId: string, input: CardDiffView): 
   // A commit cannot contain them. Everywhere else the reader could miss a new file.
   const untracked = view.scope === 'commit' ? [] : git(path, ['ls-files', '--others', '--exclude-standard', '-z'], MAX_DIFF_BYTES * 8).split('\0').filter(Boolean);
   // White space only changes the display, so both displays share their comments.
-  const fingerprint = createHash('sha256').update(JSON.stringify([cardId, sourceHead, targetHead, baseHead, raw,
+  // A chosen base branch moves with every fetch. Only the common base decides about the comparison then.
+  const fingerprint = createHash('sha256').update(JSON.stringify([cardId, sourceHead, base ? baseHead : targetHead, baseHead, raw,
     ...(view.scope === 'base' ? [] : [view.scope])])).digest('hex');
   return { path, range, preview: { ...view, cardId, sourceHead, targetHead, targetBranch, baseHead, from, head: { commit: sourceHead, subject: subject.slice(0, 200), at },
     fingerprint, files, untracked: { count: untracked.length, paths: untracked.slice(0, MAX_UNTRACKED_NAMES) } } };
