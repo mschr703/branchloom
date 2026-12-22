@@ -1,6 +1,7 @@
 import type { AgentPreset, CardPriority } from '../shared/types';
-import type { PlanningCard, PlanningKind, PlanningReview, PlanningRole, PlanningSuggestion } from '../shared/project-planning';
+import type { PlanningCard, PlanningInventory, PlanningKind, PlanningReview, PlanningRole, PlanningSuggestion } from '../shared/project-planning';
 import { planningKinds } from '../shared/project-planning';
+import { reportsProgress } from '../shared/planning-columns';
 import { titleNeedsReview } from '../shared/planning-triage';
 import { specialistSignals } from '../shared/specialist-signals';
 import { runIsolatedTextReview } from './device-manager-cli';
@@ -11,14 +12,17 @@ export { planningBatches, planningCallCount, planningCallLimit } from '../shared
 const priorities: CardPriority[] = ['none','low','medium','high','urgent'];
 const roles: PlanningRole[] = ['planning','design','code','test','general'];
 const reviewers: PlanningReview[] = ['design','ux','qa','security'];
+/** Few names per portion, so that an area stays a topic and does not become a second title. */
+const areaLimit = 12;
 
-type Row = { n: number; title: string; description?: string; column: string; priority: CardPriority; after: number[];
+type Row = { n: number; title: string; description?: string; column: string; priority: CardPriority; after: number[]; area?: string;
   /** The title must not leave this device. The card stays in the plan without a proposal. */ withheld?: true };
 type Group = { name: string; reason: string; priority: CardPriority; role: PlanningRole;
   reviewer: PlanningReview | 'none'; items: number[] };
 type Link = { item:number; after:number };
 type Answer = { groups: Group[]; links: Link[]; duplicates: Link[];
-  triage?: Record<PlanningKind | 'now', number[]> };
+  triage?: Record<PlanningKind | 'now', number[]>;
+  /** Board only. `column` counts the offered columns from 1. */ areas?: Topic[]; moves?: { column: number; items: number[] }[] };
 type Topic = { name: string; items: number[] };
 export type PlannerRunner = typeof runIsolatedTextReview;
 
@@ -39,6 +43,9 @@ const schema = object({
 const sourceSchema = object({ ...schema.properties,
   triage: object(Object.fromEntries([...planningKinds, 'now'].map(key => [key, list(index, batchSize)]))),
 });
+const items = list(index, batchSize);
+const areaSchema = { areas: list(object({ name: {type:'string',maxLength:40}, items }), areaLimit) };
+const moveSchema = (count: number) => ({ moves: list(object({ column: index, items }), count) });
 
 /** `problem` tells the agent what to repair. It never contains card text. */
 class InvalidPlan extends Error { constructor(readonly problem = 'nicht dem Schema entspricht') { super('Invalid project plan'); } }
@@ -51,7 +58,7 @@ function safeText(value: unknown, limit: number) {
   return value.trim();
 }
 
-function answer(raw: unknown, source: Set<number>): Answer {
+function answer(raw: unknown, source: Set<number>, board?: { columns: number }): Answer {
   const result = raw as Answer;
   if (!result || !Array.isArray(result.groups) || result.groups.length < 1 || result.groups.length > 8) invalid();
   const known = (n: number) => { if (!source.has(n)) invalid(`eine Nummer nennt, die es in diesem Abschnitt nicht gibt (${Number(n)})`); };
@@ -85,22 +92,38 @@ function answer(raw: unknown, source: Set<number>): Answer {
       entries.forEach(known);
     }
   }
-  return {groups,links:links(result.links),duplicates:links(result.duplicates),triage:result.triage};
+  // Areas and columns are an extra. An answer without them is still a useful plan.
+  const sorted = <T extends { items: number[] }>(values: T[] = [], limit: number) => {
+    if (!Array.isArray(values) || values.length > limit) invalid();
+    return values.map(value => {
+      if (!value || !Array.isArray(value.items) || value.items.length > batchSize) invalid();
+      value.items.forEach(known);
+      return value;
+    });
+  };
+  return {groups,links:links(result.links),duplicates:links(result.duplicates),triage:result.triage,
+    ...(board && {areas:sorted(result.areas,areaLimit).map(({name,items})=>({name:safeText(name,40),items}))}),
+    ...(board?.columns && {moves:sorted(result.moves,board.columns).map(({column,items})=>{
+      if (!Number.isInteger(column) || column<1 || column>board.columns) invalid(`eine Spalte nennt, die es nicht gibt (${Number(column)})`);
+      return {column,items};
+    })})};
 }
 
 const fold = (s:string) => s.normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
 const short = (s:string, size:number) => s.slice(0,size).replace(/[\uD800-\uDBFF]$/,'');
+/** Check the whole text before truncation, even if it falls in the very last batch. */
+function shownText(text: string) {
+  const shared = scanModelContext([{field:'Card',text}]).length ? '' : sharedTeamTitle(text);
+  return shared.includes('[Sensitive title hidden]') ? '' : shared;
+}
+const shownName = (name: string) => short(shownText(name),80);
 export function planningRows(cards: PlanningCard[]): Row[] {
   const ids = new Map(cards.map((card,i) => [card.id,i+1]));
-  // Check whole texts before truncation, even if they fall in the very last batch.
-  const safe = (text: string) => {
-    const shared = scanModelContext([{field:'Card',text}]).length ? '' : sharedTeamTitle(text);
-    return shared.includes('[Sensitive title hidden]') ? '' : shared;
-  };
   const rows = cards.map((card,i): Row => {
-    const title = safe(card.title);
+    const title = shownText(card.title);
     if (card.description) assertSafeModelContext([{field:'Description',text:card.description}]);
-    return {n:i+1,title,column:short(safe(card.column),80) || '—',priority:card.priority,...(!title && {withheld:true as const}),
+    return {n:i+1,title,column:shownName(card.column) || '—',priority:card.priority,...(!title && {withheld:true as const}),
+      ...(card.area && shownName(card.area) && {area:shownName(card.area)}),
       ...(card.description && {description:card.description, ...(card.descriptionTruncated && {excerpt:true})}),
       after:card.after.flatMap(id=>ids.has(id) ? [ids.get(id)!] : [])};
   });
@@ -125,10 +148,17 @@ const instructions = [
   'links und duplicates dürfen leer sein. Verwende nur n aus diesem Abschnitt. Nie Karten oder Erfolge erfinden.',
 ].join('\n');
 
+const areaRule = 'areas: fachliche Bereiche des Projekts, zum Beispiel ein Spielsystem, ein Ort oder die Technik. Nie Arbeitsstand, Reihenfolge oder Kartentyp. ' +
+  'Höchstens ' + areaLimit + ' kurze Namen. Übernimm passende Namen aus der Liste areas in den Daten wörtlich. Karten ohne klaren Bereich weglassen.\n';
+const columnRule = 'moves: nur Karten, die inhaltlich eindeutig in eine andere der Spalten unter columns gehören, zum Beispiel ein Fehler in eine Spalte für Fehler. ' +
+  'column ist deren c. Sonst bleibt die Karte, wo sie ist. Leere Liste ist erlaubt.\n';
+
 /** Each model invocation is isolated. Only ordinals in its own input can be mapped back to a card. */
 export async function designProjectPlan(input: {
   agent: AgentPreset; goal: string; cards: PlanningCard[]; rows:Row[]; signal: AbortSignal;
   effort?: Parameters<PlannerRunner>[7];
+  /** Open columns of an existing board. Without them, the plan proposes neither areas nor columns. */
+  columns?: PlanningInventory['boardColumns'];
   run:PlannerRunner; before:()=>Promise<void>;
   /** After every finished call, also a failed one. */ progress:(covered:number)=>void;
 }) {
@@ -147,24 +177,36 @@ export async function designProjectPlan(input: {
     if (other) duplicates.set(i+1,other);
     else first.set(key,i+1);
   }
+  // Only offer columns for topics. A column such as “In progress” needs real work, not a proposal.
+  const topical=(input.columns ?? []).filter(column=>!reportsProgress(column.name) && shownName(column.name));
+  const columns=topical.length>1 ? topical : [];
+  const areas=new Map<number,string>(), targets=new Map<number,string | null>();
+  // One spelling per area. The first one wins, and names that the board already uses come first.
+  const areaNames=new Map<string,string>();
+  if (input.columns) for (const {area} of rows) if (area && !areaNames.has(fold(area))) areaNames.set(fold(area),area);
   let covered=0, repeats=1;
   let failure:unknown;
   /** Undefined after a call that could not be repaired. A changed board or a stop still ends the whole plan. */
   async function ask(data:{n:number}[], synthesis:boolean, problem=''): Promise<Group[]|undefined> {
     await input.before();
     signal.throwIfAborted();
+    const sorting=!synthesis && !!input.columns;
     const prompt = instructions + '\n' + (synthesis ?
       'Dies sind Arbeitspakete mit je einer Beispielkarte n. Ordne die Pakete gemeinsam, auch über Abschnittsgrenzen. Links oder Duplikate nur zwischen den konkreten Beispielkarten.\n' :
       'Ordne jede Quelle genau einem Typ in triage zu. Nutze Titel, Liste und Beschreibung. task nur für konkrete Arbeit, concept für Erklärungen und Regeln, reference für Übersichten und Nachschlagematerial, mixed für beides mit Aufgabe, unclear bei Zweifel oder Widerspruch. Erklärungen sind keine Aufträge.\n' +
       'Nenne in now zusätzlich die höchstens acht wichtigsten task-Nummern für eine erste funktionierende Fassung passend zum Ziel. Leere Listen sind erlaubt. after nennt vorhandene Voraussetzungen. Füge nur notwendige neue Verbindungen hinzu.\n') +
-      JSON.stringify({goal,items:data}) +
+      (sorting ? areaRule + (columns.length ? columnRule : '') : '') +
+      JSON.stringify({goal,...(sorting && {areas:[...areaNames.values()].slice(0,60),
+        ...(columns.length && {columns:columns.map((column,i)=>({c:i+1,name:shownName(column.name)}))})}),items:data}) +
       (problem && `\nDeine vorige Antwort war nicht verwendbar, weil sie ${problem}. Bearbeite diesen Abschnitt noch einmal vollständig.`);
     const numbers=new Set(data.map(row=>row.n));
+    const format=!sorting ? synthesis ? schema : sourceSchema :
+      object({...sourceSchema.properties,...areaSchema,...(columns.length && moveSchema(columns.length))});
     let broken='';
     let reply:Answer;
     try {
-      reply=await run(agent,signal,synthesis ? schema : sourceSchema,prompt,value=>{
-        try { return answer(value,numbers); }
+      reply=await run(agent,signal,format,prompt,value=>{
+        try { return answer(value,numbers,sorting ? {columns:columns.length} : undefined); }
         catch (reason) { broken=reason instanceof InvalidPlan ? reason.problem : 'geschützten Text enthält'; throw reason; }
       },undefined,undefined,input.effort === undefined ? 'low' : input.effort,callTimeout);
     } catch (reason) {
@@ -181,6 +223,12 @@ export async function designProjectPlan(input: {
       for (const kind of planningKinds) for (const n of reply.triage[kind]) kinds.set(n,kinds.has(n) ? 'unclear' : kind);
       for (const n of reply.triage.now) now.add(n);
     }
+    for (const {name,items} of reply.areas ?? []) for (const n of items) if (!byNo.get(n)!.area && !areas.has(n)) {
+      if (!areaNames.has(fold(name))) areaNames.set(fold(name),name);
+      areas.set(n,areaNames.get(fold(name))!);
+    }
+    // A card that the answer puts into two columns stays where it is.
+    for (const {column,items} of reply.moves ?? []) for (const n of new Set(items)) targets.set(n,targets.has(n) ? null : columns[column-1]!.id);
     for(const {item,after} of reply.duplicates) if (!duplicates.has(item)) duplicates.set(item,after);
     return reply.groups;
   }
@@ -271,7 +319,9 @@ export async function designProjectPlan(input: {
     const kind = !suggested || suggested==='task' && (incomplete || unresolvedTopics.has(n) || titleNeedsReview(row.title)) ? 'unclear' : suggested;
     if (kind==='task' && now.has(n) && !duplicate && firstTasks.size<8 &&
         (additions.get(n)??[]).every(parent=>firstTasks.has(parent))) firstTasks.add(n);
-    return { id:id(n), phase:topics.get(n)??g?.name??'', reason:g?.reason??'',
+    const area=areas.get(n), target=targets.get(n), from=cards[n-1]!.columnId;
+    const move=target && target!==from && columns.some(column=>column.id===from) && (kind==='task' || explains(n)) && target;
+    return { id:id(n), ...(area && {area}), ...(move && {columnId:move}), phase:topics.get(n)??g?.name??'', reason:g?.reason??'',
       kind,timing:firstTasks.has(n)?'now':'later',...(incomplete && {incomplete:true}),
       priority: g && priorities.indexOf(g.priority)>priorities.indexOf(row.priority) ? g.priority : row.priority,
       after:(additions.get(n)??[]).map(id), role:g?.role??'general',

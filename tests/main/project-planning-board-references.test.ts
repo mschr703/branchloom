@@ -93,8 +93,8 @@ it('saves nothing at all if one chosen card is protected by open or reviewed wor
 it('rejects a reference that waits, a task that would wait for one, and an unknown value', () => {
   const f = fixture(['Regel Münzen', 'Tür klemmt']);
   const [rule, door] = f.ids as [string, string], { digest } = f.data();
-  for (const edits of [[info(rule, { after: [door] })], [info(rule), task(door, { after: [rule] })], [info(rule, { reference: false })], [info(rule, { reference: 'yes' })],
-    [task(door, { area: 'Kai' })]]) expect(() => f.data(apply(digest, edits as never))).toThrow(TEAM_ORDER_INVALID);
+  for (const edits of [[info(rule, { after: [door] })], [info(rule), task(door, { after: [rule] })], [info(rule, { reference: false })], [info(rule, { reference: 'yes' })]])
+    expect(() => f.data(apply(digest, edits as never))).toThrow(TEAM_ORDER_INVALID);
   expect(f.marked()).toEqual([]);
 });
 

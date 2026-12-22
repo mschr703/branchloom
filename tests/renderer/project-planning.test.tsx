@@ -473,7 +473,7 @@ it('corrects a single card from task to information and back, and keeps its plac
   await input('.pp-kind', 'reference');
   // The person has just decided this card, so it belongs to the confirmation.
   expect(chosen()).toEqual(['Colour options']);
-  expect(get('.pp-inspector').textContent).toContain('Karte, Text und Platz bleiben gleich');
+  expect(get('.pp-inspector').textContent).toContain('Karte und Text bleiben gleich');
   expect(document.querySelector('.pp-order')).toBeNull();
   await input('.pp-kind', 'mixed');
   expect(chosen()).toEqual([]);
@@ -510,6 +510,101 @@ it('moves only tasks between the chosen places of a column', () => {
   expect(view).toMatchObject({ moved: 2, priorities: 1, links: 0, skipped: 1, references: 1 });
   expect(view.edits).toEqual([{ id: 'card2', priority: 'high', after: [] }, { id: 'card1', priority: 'none', after: [], reference: true },
     { id: 'card0', priority: 'none', after: [] }]);
+});
+
+const boardColumns = [{ id: 'todo', name: 'To do' }, { id: 'bugs', name: 'Bugs' }, { id: 'review', name: 'Review' }];
+/** Two moves, one new area, one area that the card already has, and a card in a column that stays closed. */
+const sortedPlan = (): ProjectPlanningState => ({ ...ready, cardReferences: true, areas: true, boardColumns, unclassified: [],
+  cards: [...cards.map((card, i) => i === 1 ? { ...card, area: 'Input' } : card), { ...cards[0]!, id: 'auto', title: 'Automatic', column: 'Agent', columnId: 'agent' }],
+  suggestions: [{ ...make(0), kind: 'task', timing: 'now', columnId: 'bugs', area: 'Input' }, { ...make(1), kind: 'task', timing: 'later', area: 'Input' },
+    { ...make(2), kind: 'concept', timing: 'later', columnId: 'bugs', area: 'Look' }, { ...make(3), kind: 'task', timing: 'later' },
+    { ...make(0), id: 'auto', kind: 'task', timing: 'later' }] });
+
+it('shows a proposed column and area before confirming, and sends only what changes', async () => {
+  state = sortedPlan();
+  await open();
+  // The order of work stays the heading. The area is a property of the card.
+  expect([...document.querySelectorAll('.pp-scroll h3')].map(row => row.textContent)).toEqual(['Accessibility', 'Ohne KI-Zuordnung', 'Accessibility']);
+  expect(get('.pp-scroll .pp-title small').textContent).toContain('To do → Bugs');
+  expect(get<HTMLSelectElement>('.pp-column').value).toBe('bugs');
+  expect([...get('.pp-column').children].map(option => option.textContent)).toEqual(['To do · Bisher', 'Bugs', 'Review']);
+  expect(get('.pp-inspector').textContent).toContain('Verschobene Karten kommen ans Ende der neuen Spalte');
+  expect(document.querySelector('.pp-order')).toBeNull();
+  expect(get<HTMLInputElement>('.pp-area').value).toBe('Input');
+  await click('.pp-dialog > footer .primary-button');
+  const summary = get('.pp-summary').textContent;
+  expect(summary).toContain('Spaltenwechsel · 2');
+  expect(summary).toContain('Planungsbereich · 2');
+  expect(summary).toContain('Spalte und Planungsbereich werden auf der Karte gespeichert');
+  const diffs = [...document.querySelectorAll('.pp-confirm .pp-diff')].map(row => row.textContent);
+  expect(diffs.slice(0, 3)).toEqual(['Spalte · To do → BugsPlanungsbereich · Input', 'Bleibt unverändert', 'Als ReferenzSpalte · To do → BugsPlanungsbereich · Look']);
+  await click('.pp-dialog > footer .primary-button');
+  const request = api.mock.calls.at(-1)![0];
+  expect(request).toMatchObject({ action: 'apply', edits: [{ id: 'card0', priority: 'none', after: [], area: 'Input', columnId: 'bugs' },
+    { id: 'card2', priority: 'none', after: [], area: 'Look', columnId: 'bugs', reference: true }] });
+  expect(JSON.stringify((request as { choices: unknown }).choices)).not.toContain('area');
+});
+
+it('lets people correct the column and area of one card or leave out all of them', async () => {
+  state = sortedPlan();
+  await open();
+  await input('.pp-column', 'todo');
+  expect(get('.pp-scroll .pp-title small').textContent).not.toContain('→');
+  expect(get('.pp-order')).toBeTruthy();
+  await input('.pp-column', 'review');
+  await click('.pp-scroll > :nth-child(2) .pp-card');
+  await input('.pp-area', 'Keys');
+  await act(async () => get('.pp-area').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-confirm').textContent).toContain('Spalte · To do → Review');
+  expect(get('.pp-confirm').textContent).toContain('Planungsbereich · Input → Keys');
+  await click('.pp-dialog > footer .secondary-button');
+  // One click keeps every card in its column or every area as it is.
+  expect(get('.pp-actions').textContent).toContain('Spaltenwechsel (2)');
+  expect(get('.pp-actions').textContent).toContain('Planungsbereich (3)');
+  await click('.pp-take-columns');
+  await click('.pp-take-areas');
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-summary').textContent).not.toMatch(/Spaltenwechsel|Planungsbereich ·/);
+  await click('.pp-dialog > footer .primary-button');
+  expect(JSON.stringify((api.mock.calls.at(-1)![0] as { edits: unknown }).edits)).not.toMatch(/columnId|area/);
+});
+
+it('brings all proposed areas back, finds cards by area and never empties a saved one', async () => {
+  state = sortedPlan();
+  await open();
+  await click('.pp-take-areas');
+  expect(get('.pp-actions').textContent).toContain('Planungsbereich (0)');
+  expect(get<HTMLInputElement>('.pp-area').value).toBe('');
+  await click('.pp-take-areas');
+  expect(get<HTMLInputElement>('.pp-area').value).toBe('Input');
+  await input('.pp-search input', 'look');
+  expect([...document.querySelectorAll('.pp-scroll .pp-card')].map(row => row.textContent)).toEqual([expect.stringContaining('Colour options')]);
+  await input('.pp-search input', 'tab order');
+  await input('.pp-area', ' ');
+  await act(async () => get('.pp-area').dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+  expect(get<HTMLInputElement>('.pp-area').value).toBe('Input');
+  expect(get('.pp-actions').textContent).toContain('Planungsbereich (2)');
+});
+
+it('keeps a card in a column that starts agents, and offers neither columns nor areas on an older team server', async () => {
+  state = sortedPlan();
+  await open();
+  await click('.pp-scroll > :nth-child(5) .pp-card');
+  expect(document.querySelector('.pp-column')).toBeNull();
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  const plan = sortedPlan();
+  state = { ...plan, areas: undefined, boardColumns: undefined, suggestions: plan.suggestions.map(({ columnId: _c, area: _a, ...rest }) => rest) };
+  await open(team);
+  expect(document.querySelector('.pp-column, .pp-area, .pp-take-columns, .pp-take-areas')).toBeNull();
+});
+
+it('counts places without the cards that leave a column', () => {
+  const draft = [{ ...make(0), columnId: 'review' }, { ...make(2), priority: 'high' as const }, make(1)];
+  const view = planningPreview(cards, draft, new Set(['card0', 'card1', 'card2']), true);
+  expect(view.rows.map(row => [row.card.id, row.from, row.to, row.target])).toEqual([['card0', 1, 1, 'review'], ['card2', 2, 1, undefined], ['card1', 1, 2, undefined]]);
+  expect(view).toMatchObject({ moved: 2, columns: 1, areas: 0 });
 });
 
 it('lets people decide without a model which ideas become references', async () => {

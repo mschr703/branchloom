@@ -47,8 +47,8 @@ function sameScope(a:PlanningScope,b:PlanningScope) {
     a.team?.expectedMemberId===b.team?.expectedMemberId;
 }
 
-/** Never forward a model answer, device profile, private goal or card title to the coordinator. The confirmed area of a
- * new card is the only name that leaves the proposal. */
+/** Never forward a model answer, device profile, private goal or card title to the coordinator. A confirmed area is
+ * the only name that leaves the proposal. */
 function selectedEdits(job:Job,edits:PlanningEdit[]):PlanningEdit[] {
   const available=new Map(job.suggestions.map(row=>[row.id,row]));
   const known:CardPriority[]=['none','low','medium','high','urgent'];
@@ -58,11 +58,18 @@ function selectedEdits(job:Job,edits:PlanningEdit[]):PlanningEdit[] {
     if (!row || !known.includes(edit.priority) || !Array.isArray(edit.after) || edit.after.length>8 ||
         new Set(edit.after).size!==edit.after.length || [...edit.after].some(id=>!row.after.includes(id)) ||
         edit.area!==undefined && (!job.data.areas || !validPlanningArea(edit.area)) ||
+        edit.columnId!==undefined && !movable(job.data,row.id,edit.columnId) ||
         edit.reference!==undefined && (!job.data.cardReferences || edit.reference!==true)) throw Error(invalid);
     available.delete(row.id);
-    return {id:row.id,priority:edit.priority,after:[...edit.after],...(edit.area && {area:edit.area}),
+    return {id:row.id,priority:edit.priority,after:[...edit.after],...(edit.area && {area:edit.area}),...(edit.columnId && {columnId:edit.columnId}),
       ...(edit.reference && {reference:edit.reference})};
   });
+}
+
+/** The board checks both ends again when it saves. */
+function movable(data:PlanningInventory,id:string,columnId:string) {
+  const from=data.cards.find(card=>card.id===id)?.columnId;
+  return [from,columnId].every(end=>data.boardColumns?.some(column=>column.id===end));
 }
 
 /** Refuse a place that this inventory cannot store, instead of quietly appending the cards. */
@@ -165,20 +172,25 @@ export class ProjectPlanningService {
     const deadline=setTimeout(()=>this.stop(job,'stopped'),45*60_000);
     try {
       const answer=await designProjectPlan({cards:data.cards,rows,goal:job.goal,
-        agent:job.profile ? {...job.agent,model:job.profile.model} : job.agent,effort:job.profile?.effort,
+        agent:job.profile ? {...job.agent,model:job.profile.model} : job.agent,effort:job.profile?.effort,columns:data.boardColumns,
         signal:job.controller.signal,run:this.run,before:()=>this.current(job),
         progress:covered=>{ job.completed++; job.covered=covered; }});
       const protections=await this.protections(job);
       await this.current(job);
       job.controller.signal.throwIfAborted();
+      const cards=new Map(data.cards.map(card=>[card.id,card]));
       const agents=this.store.agents().filter(agent=>agent.enabled);
       const mappings=boardReviewProfiles(this.store,job.scope);
       const names={code:'coding',planning:'planning',test:'testing',design:'design',general:null};
       job.suggestions=answer.suggestions.map(row=>{
         const matches=agents.filter(a=>a.role && a.role===names[row.role]);
         const reviewer=mappings.find(m=>m.role===row.reviewer);
-        const area=data.areas && row.phase && !(job.scope.team && suspiciousTeamPlanText(row.phase)) && row.phase;
-        return {...row, ...protections.get(row.id), ...(area && {area}), agentName:matches.length===1 ? matches[0]!.name : undefined,
+        const {columnId,area:topic,...rest}=row, found=protections.get(row.id);
+        // An existing area stays. Reviewed or planned work keeps its place and version.
+        const kept=data.boardColumns && cards.get(row.id)!.area;
+        const name=job.scope.source ? row.phase : found?.protected ? undefined : topic;
+        const area=kept || data.areas && name && !(job.scope.team && suspiciousTeamPlanText(name)) && name;
+        return {...rest, ...found, ...(area && {area}), ...(columnId && !found?.protected && {columnId}), agentName:matches.length===1 ? matches[0]!.name : undefined,
           reviewerName:reviewer ? agents.find(a=>a.id===reviewer.agent_id && isVisualReviewer(a))?.name : undefined };
       });
       job.unclassified=answer.unclassified;

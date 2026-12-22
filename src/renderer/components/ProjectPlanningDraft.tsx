@@ -58,9 +58,14 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
   const rows = new Map(preview.rows.map(row => [row.card.id, row]));
   const unknown = (id: string) => unclassified.has(id);
   const names = (id: string) => cards.get(id)?.title ?? '—';
-  const topic = (item: PlanningSuggestion) => item.area ?? item.phase;
+  // New cards are grouped by area. An existing board keeps the order of work, its area is a property of the card.
+  const topic = (item: PlanningSuggestion) => (ideas ? item.area : undefined) ?? item.phase;
+  /** The other column that an existing card would go to. */
+  const newColumn = (item: PlanningSuggestion) => ideas || item.columnId === cards.get(item.id)?.columnId ? undefined : item.columnId;
+  const newArea = (item: PlanningSuggestion) => ideas || item.area === cards.get(item.id)?.area ? undefined : item.area;
+  const columnName = (id: string) => state.boardColumns?.find(column => column.id === id)?.name ?? '—';
   const heading = (item: PlanningSuggestion) => topic(item) || (item.area === '' ? b('noArea') : t('fallback'));
-  const scope = t(state.areas ? 'areaKept' : 'draftOnly');
+  const scope = t(!state.areas ? 'draftOnly' : ideas ? 'areaKept' : 'sortingKept');
   const term = query.trim().toLocaleLowerCase();
   const shown = draft.filter(item => {
     const card = cards.get(item.id);
@@ -70,7 +75,7 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
       (filter === 'selected' && !selected.has(item.id)) || (filter === 'changes' && !rows.get(item.id)?.changed)
       || (filter === 'similarOnly' && !item.duplicateOf) || (filter === 'links' && !offered.get(item.id)?.after.length)
       || (filter === 'reviewer' && !item.reviewer) || (filter === 'fallback' && !unknown(item.id))) return false;
-    return !term || [card.title, card.column, topic(item), item.reason, b(item.priority), !unknown(card.id) && t(item.role),
+    return !term || [card.title, card.column, topic(item), item.area, item.reason, b(item.priority), !unknown(card.id) && t(item.role),
       item.reviewer && r(item.reviewer)].some(value => value && value.toLocaleLowerCase().includes(term));
   });
   const pages = usePlanPages(language, shown.length, JSON.stringify([query, filter]), ideas);
@@ -82,6 +87,10 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
     shown.filter(s => !review(s));
   const all = bulk.length > 0 && bulk.every(s => selected.has(s.id));
 
+  const proposals = ([['columnId', t('columnMoves'), newColumn, 'pp-take-columns'], ['area', b('area'), newArea, 'pp-take-areas']] as const)
+    .map(([key, name, changed, className]) => ({ key, name, className, count: draft.filter(changed).length, any: state.suggestions.some(changed) }))
+    .filter(row => row.any || row.count > 0);
+
   function mark(ids: string[], checked: boolean) {
     const next = new Set(selected);
     for (const id of ids) { if (checked) next.add(id); else next.delete(id); }
@@ -91,6 +100,11 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
   function change(updated: PlanningSuggestion, check = !triaged || selected.has(updated.id)) {
     setDraft(draft.map(s => s.id === updated.id ? updated : s));
     mark([updated.id], canTake(updated) && check);
+  }
+  /** Leaves out one kind of proposal for every card, or brings all of them back. */
+  function takeAll(key: 'columnId' | 'area', take: boolean) {
+    setDraft(draft.map(item => ({ ...item, [key]: take ? offered.get(item.id)![key] : cards.get(item.id)![key] })));
+    onEdit();
   }
   function move(id: string, otherId: string) {
     const result = [...draft];
@@ -120,7 +134,7 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
       <button ref={back} className="text-button pp-back" type="button" onClick={() => {
         setDetail(false); requestAnimationFrame(() => activeButton.current?.focus());
       }}><ArrowLeft size={16} aria-hidden />{t('list')}</button>
-      <small>{card.column} · {heading(suggestion)}</small>
+      <small>{card.column}{newColumn(suggestion) && ' → ' + columnName(newColumn(suggestion)!)} · {heading(suggestion)}</small>
       <h3>{card.title}</h3>
       {suggestion.reason && <p>{suggestion.reason}</p>}
       {triaged && <>
@@ -148,17 +162,27 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
           {priorities.map(value => <option value={value} key={value}>{b(value)}</option>)}
         </select>
       </label>}
+      {canTake(suggestion) && state.boardColumns?.some(column => column.id === card.columnId) && <label className="pp-field">{t('column')}
+        <select className="pp-column" value={suggestion.columnId ?? card.columnId} disabled={!state.canApply}
+          onChange={event => change({ ...suggestion, columnId: event.target.value })}>
+          {state.boardColumns.map(column => <option key={column.id} value={column.id}>
+            {column.name}{column.id === card.columnId && ' · ' + t('before')}</option>)}
+        </select>
+        {newColumn(suggestion) && <small>{t('moveHint')}</small>}
+      </label>}
       {state.areas && canTake(suggestion) && <label className="pp-field">{b('area')}
         <input key={suggestion.area} className="pp-area" list="pp-known-areas" autoComplete="off" maxLength={planningAreaLimit}
           defaultValue={suggestion.area ?? ''} placeholder={b('noArea')} disabled={!state.canApply}
           onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }}
           onBlur={event => {
-            const area = event.target.value.trim();
+            // An area that a card already has can be renamed here, not removed.
+            const area = event.target.value.trim() || !ideas && card.area || '';
+            event.target.value = area;
             if (area !== (suggestion.area ?? '')) change({ ...suggestion, area }, selected.has(id));
           }} />
-        <datalist id="pp-known-areas">{[...new Set(draft.map(topic))].filter(Boolean).map(name => <option key={name} value={name} />)}</datalist>
+        <datalist id="pp-known-areas">{[...new Set(draft.map(row => ideas ? topic(row) : row.area))].filter(Boolean).map(name => <option key={name} value={name} />)}</datalist>
       </label>}
-      {reorder && state.canApply && (ideas ? canTake(suggestion) : isTask(suggestion)) && <div className="pp-order">
+      {reorder && state.canApply && !newColumn(suggestion) && (ideas ? canTake(suggestion) : isTask(suggestion)) && <div className="pp-order">
         <b>{t('order')}{row && ' · ' + (ideas ? row.to : row.from + (row.from === row.to ? '' : ' → ' + row.to))}</b>
         <div>
           <button type="button" className="icon-button" disabled={!prev} aria-label={t('up')} title={t('up')}
@@ -187,7 +211,7 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
   }
 
   if (checking) return <>
-    <PlanningConfirmation language={language} rows={preview.rows} names={names} preview={preview} target={target?.name}
+    <PlanningConfirmation language={language} rows={preview.rows} names={names} preview={preview} target={target?.name} columnName={columnName}
       warning={id => blocks(draft.find(row => row.id === id)!)} explanation={triaged ? scope : undefined} place={place} onPlace={state.placement && !busy ? setPlace : undefined} />
     <footer>
       <button type="button" className="secondary-button" disabled={busy} onClick={() => setChecking(false)}>
@@ -195,7 +219,7 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
       <button type="button" className="primary-button" disabled={!canApply || !preview.edits.length}
         onClick={() => onApply(preview.edits, ideas || preview.moved > 0, target?.id,
           triaged ? draft.map(({id, kind, timing, priority, area}) =>
-            ({id,kind:kind ?? 'unclear',timing:timing ?? 'later',priority,...(area && {area})})) : undefined, state.placement && place)}>
+            ({id,kind:kind ?? 'unclear',timing:timing ?? 'later',priority,...(ideas && area && {area})})) : undefined, state.placement && place)}>
         {busy ? t('saving') : t('apply') + ' (' + preview.edits.length + ')'}
       </button>
     </footer>
@@ -228,6 +252,9 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
             </select>
           </label> : <label className="pp-choice" title={t('orderHint')}><input type="checkbox" checked={reorder}
             onChange={event => { setReorder(event.target.checked); onEdit(); }} />{t('reorder')}</label>}
+          {proposals.map(({ key, name, count, className }) => <label key={key} className="pp-choice">
+            <input type="checkbox" className={className} checked={count > 0}
+              onChange={event => takeAll(key, event.target.checked)} />{name} ({count})</label>)}
         </div>}
         <div ref={pages.scroll} className="pp-scroll">
           {page.map((s, i) => {
@@ -243,7 +270,8 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
                 <button type="button" aria-pressed={item?.id === s.id} ref={item?.id === s.id ? activeButton : undefined}
                   className="pp-card" onClick={() => open(s.id)}>
                   <span className="pp-title">{source.title}
-                    <small>{source.column}
+                    <small>{source.column}{newColumn(s) && ' → ' + columnName(newColumn(s)!)}
+                      {newArea(s) && <span>{b('area')} · <bdi>{newArea(s)}</bdi></span>}
                       {s.kind && <span>{t(s.kind)}{s.kind === 'task' && s.timing && ' · ' + t(s.timing)}</span>}
                       {isReference(s) && s.protected && <span>{info('kept')}</span>}
                       {blocks(s).length > 0 && <span className="pp-skipped">{t('blocks')}</span>}
@@ -284,7 +312,8 @@ export function ProjectPlanningDraft({ state, language, onApply, discard, revise
   </>;
 }
 
-export function PlanningConfirmation({ language, rows, preview, names, target, explanation, warning, place = 'end', onPlace }: {
+export function PlanningConfirmation({ language, rows, preview, names, target, columnName, explanation, warning, place = 'end', onPlace }: {
+  /** Names the new column of an existing card. */ columnName?: (id: string) => string;
   place?: PlanningPlace; onPlace?: (place: PlanningPlace) => void;
   explanation?: string;
   /** Titles of tasks that would stay blocked. */ warning?: (id: string) => string[];
@@ -297,7 +326,9 @@ export function PlanningConfirmation({ language, rows, preview, names, target, e
     <div className="pp-summary">
       <h3>{t('preview')} · {boardCount(language, 'cards', preview.edits.length)}</h3>
       <p>{ideas ? <span>{t('target')} · <bdi>{target}</bdi></span> :
-        <><span>{t('priorities')} · {preview.priorities}</span><span>{t('positions')} · {preview.moved}</span></>}
+        <><span>{t('priorities')} · {preview.priorities}</span><span>{t('positions')} · {preview.moved}</span>
+          {preview.columns > 0 && <span>{t('columnMoves')} · {preview.columns}</span>}
+          {preview.areas > 0 && <span>{b('area')} · {preview.areas}</span>}</>}
         {ideas && (onPlace ? <label className="pp-target">{t('place')}
           <select className="pp-place" value={place} onChange={event => onPlace(event.target.value as PlanningPlace)}>
             <option value="end">{t('end')}</option><option value="start">{t('start')}</option>
@@ -307,10 +338,10 @@ export function PlanningConfirmation({ language, rows, preview, names, target, e
         {preview.references > 0 && <span>{t('reference')} · {preview.references}</span>}
         {preview.skipped > 0 && <span className="pp-skipped">{t('omitted')} · {preview.skipped}</span>}
       </p>
-      <small>{t('orderHint')} {ideas && place === 'start' && t('startHint')} {t('safe')} {explanation}</small>
+      <small>{t('orderHint')} {ideas && place === 'start' && t('startHint')} {preview.columns > 0 && t('moveHint')} {t('safe')} {explanation}</small>
     </div>
     <div ref={pages.scroll} className="pp-scroll">
-      {pages.slice(rows).map(({ card, suggestion, from, to, changed, omitted }) =>
+      {pages.slice(rows).map(({ card, suggestion, from, to, target: column, changed, omitted }) =>
         <div className="pp-row" key={card.id} data-unchanged={!changed || undefined}>
           <div className="pp-title">{ideas && '#' + to + ' · '}{card.title}<small>{card.column}</small></div>
           <div className="pp-diff">
@@ -318,7 +349,8 @@ export function PlanningConfirmation({ language, rows, preview, names, target, e
             {suggestion.reference ? <><span>{t('asReference')}</span>
               {!!warning?.(card.id).length && <span className="pp-skipped">{info('waiting', { cards: warning(card.id).join(', ') })}</span>}</> : ideas ? <span>{b('priority')} · {b(suggestion.priority)}</span> : card.priority !== suggestion.priority &&
               <span>{b('priority')} · {b(card.priority)} → {b(suggestion.priority)}</span>}
-            {suggestion.area && <span>{b('area')} · <bdi>{suggestion.area}</bdi></span>}
+            {column && <span>{t('column')} · {card.column} → {columnName?.(column)}</span>}
+            {suggestion.area && <span>{b('area')} · {card.area && <><bdi>{card.area}</bdi> → </>}<bdi>{suggestion.area}</bdi></span>}
             {!ideas && from !== to && <span>{t('order')} · {from} → {to}</span>}
             {!!suggestion.after.length && <span>{t('links')} · {suggestion.after.map(names).join(' · ')}</span>}
             {!!omitted.length && <span className="pp-skipped">{t('omittedHint')} {omitted.map(names).join(' · ')}</span>}

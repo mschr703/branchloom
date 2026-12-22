@@ -433,7 +433,7 @@ export class TeamCoordinatorHttp {
         const input = await body(request, 2 * 1024 * 1024);
         const ideas = input.source === 'ideas';
         const read: PlanningChange = ideas ? { action: 'read', source: 'ideas' } : { action: 'read' };
-        if (input.action === 'read' && (ideas || input.includeDescriptions === true)) {
+        if (input.action === 'read' && (ideas || input.includeDescriptions === true || input.sorting === true)) {
           const inventory = projectPlanningData(this.store, id, input as PlanningChange, actorCredential);
           return reply(response, 200, inventory);
         }
@@ -723,7 +723,7 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, { member: { ...actor, ...(access === 'planning' ? { planningOnly: true } : {}),
             ...(access === 'paused' ? { codePaused: true } : {}) }, workspaceName: workspace.name,
           ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
-          protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1 },
+          protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1, boardSorting: 1 },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;

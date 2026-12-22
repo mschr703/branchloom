@@ -30,6 +30,8 @@ export type PlanningCard = {
   priority: CardPriority;
   /** Existing prerequisites. Always retained. */
   after: string[];
+  /** Board only: the area that this card already has. */
+  area?: string;
 };
 export type PlanningInventory = {
   digest: string;
@@ -40,8 +42,10 @@ export type PlanningInventory = {
   canApply: boolean;
   /** Present only for drafts. The user must choose a safe destination before creating cards. */
   ideaColumns?: { id: string; name: string }[];
-  /** Ideas only: a confirmed area is stored with the new card. Missing with an older coordinator. */
+  /** A confirmed area is stored with the card. Missing with an older coordinator. */
   areas?: true;
+  /** Board only: open columns that never start an agent. Cards may move between them. Missing with an older coordinator. */
+  boardColumns?: { id: string; name: string }[];
   /** Ideas only: the new cards can go to the start of the column, and the answer names them. */
   placement?: true;
   /** A new or existing card can be kept as a reference that no agent can start. Missing with an older coordinator. */
@@ -57,12 +61,15 @@ export type PlanningEdit = {
   priority: CardPriority;
   /** Only new links. Existing links cannot be removed here. */
   after: string[];
-  /** Topic of a new card. Existing cards keep their own area. */
+  /** Topic of the card. Without it, an existing card keeps its own area. */
   area?: string;
+  /** Board only: move the card to the end of this column. */
+  columnId?: string;
   /** Keep the card for context only. It gets no new link in either direction. An existing card keeps its priority and place. */
   reference?: true;
 };
-export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptions?:true } | ({
+export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptions?:true;
+  /** Board only: a team server adds areas and open columns. An older app does not expect them in the answer. */ sorting?:true } | ({
   action:'apply'; digest:string; confirmed:true;
   /** Proposed relative order. Only selected slots move, within their own column. */
   edits: PlanningEdit[]; reorder:boolean;

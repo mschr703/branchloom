@@ -314,18 +314,20 @@ function checkedPlanningInventory(value: unknown, command: PlanningChange): Plan
   const ideas = command.source === 'ideas';
   const creating = ideas && command.action === 'apply';
   const placed = creating && !!command.place;
-  if (!data || Object.keys(data).length !== 5 + Number(ideas) + Number(creating) + Number(placed) || !planningDigest(data.digest) ||
+  const sorting = command.action === 'read' && !!command.sorting;
+  if (!data || Object.keys(data).length !== 5 + Number(ideas) + Number(creating) + Number(placed) + Number(sorting) || !planningDigest(data.digest) ||
       typeof data.canPlan !== 'boolean' || typeof data.canApply !== 'boolean' || (data.canPlan && !data.canApply) ||
       !excluded || Object.keys(excluded).length !== 3 ||
       ![excluded.archived, excluded.completed, excluded.locked].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) ||
       !Array.isArray(data.cards) || data.cards.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
-  if (ideas) {
-    if (!Array.isArray(data.ideaColumns) || data.ideaColumns.length > PLANNING_LIMIT ||
+  if (ideas || sorting) {
+    const columns = ideas ? data.ideaColumns : data.boardColumns;
+    if (!Array.isArray(columns) || columns.length > PLANNING_LIMIT ||
         (creating && data.created !== command.edits.length) ||
         (placed && (!Array.isArray(data.cardIds) || data.cardIds.length !== data.created || !data.cardIds.every(coordinationId) ||
           new Set(data.cardIds).size !== data.created))) throw Error(TEAM_ORDER_INVALID);
     const targets = new Set<string>();
-    for (const raw of data.ideaColumns) {
+    for (const raw of columns) {
       const col = record(raw);
       if (!col || Object.keys(col).length !== 2 || !coordinationId(col.id) || targets.has(col.id) ||
           !validPlanningText(col.name, 200, true)) throw Error(TEAM_ORDER_INVALID);
@@ -338,7 +340,9 @@ function checkedPlanningInventory(value: unknown, command: PlanningChange): Plan
     const details = command.action === 'read' && command.includeDescriptions;
     const excerpt = !!(details && card && 'description' in card);
     const limited = !!(details && card && 'descriptionTruncated' in card);
-    if (!card || Object.keys(card).length !== 6 + Number(excerpt) + Number(limited) ||
+    const area = !!(sorting && card && 'area' in card);
+    if (!card || Object.keys(card).length !== 6 + Number(excerpt) + Number(limited) + Number(area) ||
+        (area && !validPlanningText(card.area, 200, true)) ||
         (excerpt && (typeof card.description !== 'string' || card.description.length > 1600 ||
           /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(card.description))) ||
         (limited && card.descriptionTruncated !== true) || !coordinationId(card.id) || ids.has(card.id) ||
@@ -2346,14 +2350,17 @@ export class TeamRemoteClient {
     // An older coordinator rejects an unknown field. Ask before the first write and never drop a confirmed choice silently.
     const ideas = command.source === 'ideas';
     const capabilities = record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities);
-    const areas = ideas && capabilities?.ideaAreas === 1, placement = ideas && capabilities?.ideaPlacement === 1;
+    const sorting = !ideas && capabilities?.boardSorting === 1;
+    const areas = ideas ? capabilities?.ideaAreas === 1 : sorting, placement = ideas && capabilities?.ideaPlacement === 1;
     const cardReferences = capabilities?.[ideas ? 'cardReferences' : 'boardReferences'] === 1;
     if (command.action === 'apply' && !cardReferences && command.edits.some(edit => edit.reference)) throw Error(PLANNING_CHANGED);
+    if (command.action === 'apply' && !sorting && command.edits.some(edit => edit.columnId)) throw Error(PLANNING_CHANGED);
     if (named && !areas || command.source === 'ideas' && command.action === 'apply' && command.place && !placement) throw Error(PLANNING_CHANGED);
     // Independent of the paged team board. Bound the full inventory, including multilingual labels.
+    const request: PlanningChange = command.action === 'read' && sorting ? { ...command, sorting } : command;
     const data = await this.projectRead(input, projectPlanningPath(input),
-      command.action === 'read' && !command.source && !command.includeDescriptions ? undefined : command, 30_000, 32 * 1024 * 1024);
-    const inventory = checkedPlanningInventory(data, command);
+      request.action === 'read' && !request.source && !request.includeDescriptions && !request.sorting ? undefined : request, 30_000, 32 * 1024 * 1024);
+    const inventory = checkedPlanningInventory(data, request);
     return { ...inventory, ...(areas && { areas }), ...(placement && { placement }), ...(cardReferences && { cardReferences }) };
   }
 

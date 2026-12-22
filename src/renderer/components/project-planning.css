@@ -88,6 +88,7 @@
 .pp-search svg { flex: none; }
 .pp-dialog .pp-search input { margin: 0; width: 100%; padding: 8px 8px 8px 0; border: 0; background: transparent; }
 .pp-dialog .pp-actions { padding: 0 20px 8px; gap: 2px 12px; font-size: 13px; }
+.pp-dialog .pp-actions:not(:has(.pp-target)) { justify-content: flex-start; column-gap: 24px; }
 .pp-scroll { flex: 1; padding-inline: 20px; }
 .pp-scroll h3 {
   position: sticky; top: 0; z-index: 1; padding: 12px 0 8px;
