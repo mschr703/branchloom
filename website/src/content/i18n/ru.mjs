@@ -14,7 +14,7 @@ const FOOTER_SIGNING =
       ? 'подписан'
       : 'подпись не проверена';
 
-const SOURCE_AHEAD = `текущий исходный код, новее ${SITE_FACTS.sourceAheadBaselineTag}`;
+const SOURCE_AHEAD = `код версии ${SITE_FACTS.sourceAheadBaselineTag}`;
 
 export const LOCALE_RU = {
   code: 'ru',
@@ -158,11 +158,11 @@ export const LOCALE_RU = {
   pages: {
     home: {
       route: '/ru/',
-      title: 'Branchloom — Оркестрация ИИ-агентов и планирование для Windows',
+      title: 'Branchloom | Управление ИИ-агентами для разработки в Windows 11',
       description: 'Планируйте задачи в Windows 11, запускайте Codex CLI и Claude Code параллельно в отдельных рабочих деревьях Git и проверяйте изменения перед слиянием.',
       hero: {
         heading: 'Планируйте вместе. Создавайте со своими агентами.',
-        lead: 'Настольная среда для Windows, объединяющая оркестрацию ИИ-агентов программирования и визуальное планирование. Запускайте Codex CLI, Claude Code, Gemini CLI, Antigravity CLI или свои команды в изолированных Git worktree — или планируйте без аккаунта ИИ.',
+        lead: 'В Branchloom можно планировать разработку на канбан-доске, в таблице или на белой доске без аккаунта ИИ. В Windows 11 запускайте Codex CLI и Claude Code в отдельных рабочих деревьях Git и проверяйте изменения перед слиянием.',
         primaryCta: { href: '/download/', label: `Скачать для Windows (${SITE_FACTS.releaseTag})`, track: 'download_page_click' },
         secondaryCta: { href: SITE_FACTS.repoUrl, label: 'Открыть на GitHub', external: true, track: 'github_repository_click' },
         demoLink: { href: '/demo/', label: 'Попробовать интерактивное демо' },
@@ -192,11 +192,11 @@ export const LOCALE_RU = {
     },
     orchestration: {
       route: '/ru/multi-agent-orchestration/',
-      title: 'Оркестрация нескольких агентов в Windows — Branchloom',
+      title: 'Параллельный запуск Codex и Claude Code в Windows | Branchloom',
       description: 'Запускайте агентов параллельно в Windows 11. Выделите каждой задаче рабочее дерево Git, найдите конфликты и проверьте изменения перед слиянием.',
       breadcrumb: 'Оркестрация агентов',
       heading: 'Оркестрация нескольких агентов на Windows',
-      lead: 'Запускайте Codex CLI, Claude Code, Gemini CLI, Antigravity CLI или свои команды параллельно без хаоса вкладок терминала. Каждая карточка связывает задачу, worktree, терминал и ревью.',
+      lead: 'Создайте по карточке для каждого агента и включите для каждой отдельное рабочее дерево Git. Branchloom покажет, какие файлы изменили оба агента. Вы решаете, что принять. Настройте каждый CLI и войдите в соответствующий аккаунт.',
       sections: [
         { id: 'parallel-worktrees', heading: 'Параллельные запуски с изолированными Git worktree', body: 'По умолчанию один агент работает в папке проекта; для одновременных независимых задач включите отдельный Git worktree для карточки.', bullets: ['Настраиваемая параллельность от 1 до 4 агентов на проект (по умолчанию 2) с транзакционной блокировкой слотов в SQLite.', 'До 8 явных зависимостей-предшественников на карточку.', 'Честная граница: Git worktree разделяет каталоги и ветки, но не является песочницей ОС; CLI работает с вашими локальными правами.'] },
         { id: 'conflict-radar', heading: 'Проверка конфликтов по активным и сохранённым worktree', body: 'При работе двух и более агентов Branchloom периодически сверяет реальные пути файлов в Git и предупреждает о пересечениях.', bullets: ['Проверка только для чтения до 20 сеансов или worktree.', 'Повторная проверка непосредственно перед подтверждённым git merge --ff-only.', 'Раннее предупреждение, а не автоматическое разрешение конфликтов слияния.'] },
@@ -213,7 +213,7 @@ export const LOCALE_RU = {
     },
     collaboration: {
       route: '/ru/team-collaboration/',
-      title: 'Визуальное планирование и командная работа — Branchloom',
+      title: 'Планирование разработки в команде с ИИ-агентами | Branchloom',
       description: 'Планируйте задачи в Канбане, Таблице, на Доске и в Памяти проекта — автономно без аккаунта ИИ или в командной предверсии со своими агентами.',
       breadcrumb: 'Планирование и команда',
       heading: 'Визуальное планирование и совместная работа',
@@ -234,7 +234,7 @@ export const LOCALE_RU = {
     },
     download: {
       route: '/ru/download/',
-      title: `Скачать Branchloom ${SITE_FACTS.releaseTag} для Windows — Branchloom`,
+      title: `Скачать Branchloom ${SITE_FACTS.releaseTag} для Windows | Branchloom`,
       description: `Скачайте проверенный установщик Windows 11 Branchloom ${SITE_FACTS.releaseTag}, сверьте SHA-256 и примечания о подписи или соберите из исходников.`,
       breadcrumb: 'Скачать',
       heading: 'Скачать Branchloom для Windows',
@@ -251,7 +251,7 @@ export const LOCALE_RU = {
     },
     docs: {
       route: '/ru/docs/',
-      title: 'Документация, Факты о продукте и FAQ — Branchloom',
+      title: 'Документация, Факты о продукте и FAQ | Branchloom',
       description: 'Центр документации Branchloom с локальным поиском: старт в Windows 11, поддерживаемые CLI, проверенное устранение неполадок, факты и FAQ.',
       breadcrumb: 'Документация и факты',
       heading: 'Документация и проверенные факты о продукте',
@@ -259,7 +259,7 @@ export const LOCALE_RU = {
       productFacts: [
         { label: 'Дата проверки', value: SITE_FACTS.verifiedDate },
         { label: 'Проверенный установщик Windows', value: `${SITE_FACTS.releaseTag} (${SITE_FACTS.releaseDate}, ${FOOTER_SIGNING}) — проверьте GitHub Releases на наличие обновлений` },
-        { label: 'Проверенные исходники', value: `main @ ${SITE_FACTS.sourceCommitShort} (записи экрана, 5 языков интерфейса и обновления команды; ${SOURCE_AHEAD})` },
+        { label: 'Проверенные исходники', value: `${SITE_FACTS.sourceCommitShort} (записи экрана, 5 языков интерфейса и обновления команды; ${SOURCE_AHEAD})` },
         { label: 'Операционная система', value: 'Windows 11 (Electron, TypeScript, React, SQLite). Нативных сборок для macOS и Linux нет.' },
         { label: 'Поддерживаемые агенты', value: 'Codex CLI, Claude Code, Gemini CLI, Antigravity CLI (предв.) и пользовательские CLI-команды.' },
         { label: 'Нужен ли аккаунт ИИ?', value: 'Необязательно. Канбан, Таблица, Доска, Идеи, Календарь и Память работают без аккаунта ИИ.' },
@@ -287,8 +287,8 @@ export const LOCALE_RU = {
       description: 'Объективное сравнение Branchloom, Kangentic, Vibe Kanban и Conductor по ОС, агентам, Git worktree, визуальному планированию, командной работе и лицензии.',
       breadcrumb: 'Сравнение',
       heading: 'Сравнение Branchloom с другими средами для ИИ-агентов',
-      lead: 'Каждая среда делает свой выбор между платформами, лицензией, числом адаптеров и глубиной планирования. Публичные данные проверены в декабре 2026 года.',
-      criteriaNote: `Источники: репозиторий Branchloom (${SITE_FACTS.sourceAheadBaselineTag} / main @ ${SITE_FACTS.sourceCommitShort}) и публичная документация Kangentic, Vibe Kanban и Conductor (декабрь 2026).`,
+      lead: 'Для команды важно, на каком компьютере запускаются агенты и кто может принять изменения. Если вы работаете один, начните с операционной системы, списка поддерживаемых CLI и лицензии.',
+      criteriaNote: `Источники: репозиторий Branchloom (${SITE_FACTS.sourceAheadBaselineTag} / ${SITE_FACTS.sourceCommitShort}) и публичная документация Kangentic, Vibe Kanban и Conductor (декабрь 2026).`,
       rows: [
         { criterion: 'Настольная платформа', branchloom: 'Windows 11 (Electron). Нативных сборок для macOS и Linux пока нет.', kangentic: 'macOS, Windows и Linux (Electron).', vibeKanban: 'Кроссплатформенный локальный веб-интерфейс через npx vibe-kanban (Rust + React).', conductor: 'Нативное приложение для macOS.' },
         { criterion: 'Лицензия и стоимость', branchloom: 'PolyForm Noncommercial 1.0.0 (бесплатно для некоммерческого использования; коммерческая лицензия письменно). Свои аккаунты.', kangentic: 'AGPL-3.0 Open Source. Свои аккаунты.', vibeKanban: 'Apache-2.0 Open Source ($0 локально; облако закрыто в апр. 2026). Свои аккаунты.', conductor: 'Проприетарное (бесплатный локальный Mac-план; платные Pro/Teams/Enterprise). Свои аккаунты.' },
@@ -306,7 +306,7 @@ export const LOCALE_RU = {
     },
     codexIntegration: {
       route: '/ru/integrations/codex/',
-      title: 'Codex CLI в Windows с Канбаном и Git Worktrees — Branchloom',
+      title: 'Codex CLI в Windows с Канбаном и Git Worktrees | Branchloom',
       description: 'Работайте с OpenAI Codex CLI на Windows в Branchloom: изолированные Git worktree, effort по колонке, проверенное возобновление и ревью диффов.',
       breadcrumb: 'Интеграция Codex CLI',
       heading: 'Codex CLI на Windows с Канбаном и изолированными Git worktree',
@@ -325,7 +325,7 @@ export const LOCALE_RU = {
     },
     claudeCodeIntegration: {
       route: '/ru/integrations/claude-code/',
-      title: 'Claude Code в Windows с Канбаном и Git Worktrees — Branchloom',
+      title: 'Claude Code в Windows с Канбаном и Git Worktrees | Branchloom',
       description: 'Используйте Anthropic Claude Code на Windows в Branchloom: Канбан, изолированные Git worktree, модель по колонке, ревью диффов и честные ограничения.',
       breadcrumb: 'Интеграция Claude Code',
       heading: 'Claude Code на Windows с Канбаном и изолированными Git worktree',
@@ -344,7 +344,7 @@ export const LOCALE_RU = {
     },
     changelog: {
       route: '/ru/changelog/',
-      title: 'История выпусков Windows и Changelog — Branchloom',
+      title: 'История выпусков Windows и Changelog | Branchloom',
       description: `Проверенная история установщиков Windows для Branchloom из GitHub Releases (последний снимок: ${SITE_FACTS.releaseTag}): даты, размеры и SHA-256.`,
       breadcrumb: 'Выпуски',
       heading: 'История опубликованных выпусков для Windows',
@@ -356,7 +356,7 @@ export const LOCALE_RU = {
   demo: {
     ...DEMO_CONTENT_EN,
     route: '/ru/demo/',
-    title: 'Интерактивное демо рабочей среды (Atlas) — Branchloom',
+    title: 'Попробуйте Branchloom онлайн | Интерактивная канбан-доска',
     description: 'Попробуйте Branchloom в браузере на примере Atlas. Разделите задачи, смоделируйте параллельную работу Codex и Claude Code и проверьте изменения.',
     breadcrumb: 'Интерактивное демо',
     heading: 'Интерактивная симуляция рабочей среды',

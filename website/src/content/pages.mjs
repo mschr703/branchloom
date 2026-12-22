@@ -3,13 +3,13 @@ import { SITE_FACTS } from './site-config.mjs';
 export const PAGES = {
   home: {
     route: '/',
-    title: 'Branchloom — Plan and Run AI Coding Agents on Windows 11',
+    title: 'Branchloom | Plan and run AI coding agents on Windows 11',
     description:
       'Plan software on a shared board in Windows 11. Run Codex CLI and Claude Code in separate Git worktrees, spot overlap and review diffs before merging.',
     hero: {
       heading: 'Plan together. Build with your agents.',
       lead:
-        'A Windows desktop workspace that unites AI coding agent orchestration and visual project planning. Run Codex CLI, Claude Code, Gemini CLI, Antigravity CLI, or custom commands in isolated Git worktrees — or plan visually without an AI account.',
+        'Plan software in Branchloom on a Kanban board, in a table or on a whiteboard without an AI account. On Windows 11, run Codex CLI and Claude Code in separate Git worktrees and review each diff before merging.',
       primaryCta: {
         href: '/download/',
         label: `Download for Windows (${SITE_FACTS.releaseTag})`,
@@ -48,7 +48,7 @@ export const PAGES = {
         points: [
           'Run up to 4 concurrent agents per project in isolated card Git worktrees.',
           'Add repeatable workflow steps, time-boxed queues, and a Decision Inbox for paused runs.',
-          'Review diffs and run project checks before local fast-forward merges — never an automatic GitHub push.',
+          'Review diffs and run project checks before a local fast-forward merge. You control when to push to GitHub.',
         ],
         link: {
           href: '/multi-agent-orchestration/',
@@ -58,7 +58,7 @@ export const PAGES = {
       {
         heading: 'Collaborative visual project planning',
         summary:
-          'Plan ideas, flows, and milestones alongside your code — solo in a local folder or together on a shared team board (team collaboration is currently in preview).',
+          'Plan ideas, flows and milestones in your local project folder or with a teammate on a shared board (preview).',
         points: [
           'Switch between Kanban and Table views on the exact same task card ID.',
           'Sketch flows on the Whiteboard and promote chosen drafts onto the Board only when ready.',
@@ -118,7 +118,7 @@ export const PAGES = {
         id: 'demo-table',
         heading: 'One task record across Kanban, Table and review',
         body:
-          'Move cards visually in Kanban, then switch to Table view to scan priorities, next steps, and due dates across a release — always pointing to the same card, sessions, and Git review state.',
+          'Move a card in Kanban, then switch to Table view to check its priority and due date. Both views keep the same sessions and Git review history.',
         links: [
           { href: '/multi-agent-orchestration/#review-queue', label: 'Diff review & integration queue' },
           { href: '/download/', label: 'Install on Windows' },
@@ -168,13 +168,13 @@ export const PAGES = {
 
   orchestration: {
     route: '/multi-agent-orchestration/',
-    title: 'Multi-Agent Orchestration on Windows — Branchloom',
+    title: 'Run Codex and Claude Code in parallel on Windows | Branchloom',
     description:
       'Run coding agents in parallel on Windows 11. Give each task a Git worktree, check for overlapping changes and review the diff before merging.',
     breadcrumb: 'Multi-Agent Orchestration',
     heading: 'Multi-agent orchestration on Windows',
     lead:
-      'Run Codex CLI, Claude Code, Gemini CLI, Antigravity CLI, or custom commands side by side without juggling blind terminal tabs. Every card connects its task brief, isolated Git worktree, live terminal session, and pre-merge review.',
+      'Give each agent its own task card and enable a separate Git worktree for each card. Branchloom shows which files both agents touched. You decide what to merge. Each CLI needs its own setup and authentication.',
     sections: [
       {
         id: 'parallel-worktrees',
@@ -250,7 +250,7 @@ export const PAGES = {
 
   collaboration: {
     route: '/team-collaboration/',
-    title: 'Visual Project Planning & Team Collaboration — Branchloom',
+    title: 'Plan software together with AI coding agents | Branchloom',
     description:
       'See how two developers split tasks on a Kanban board and review changes together in the team preview. You can also plan locally without an AI account.',
     breadcrumb: 'Planning & Team Workflows',
@@ -273,7 +273,7 @@ export const PAGES = {
         id: 'whiteboard',
         heading: 'Visual architecture Whiteboard with explicit draft boundaries',
         body:
-          'Use the freeform Whiteboard canvas to arrange notes, checklists, shapes, regions, local PNG reference images, web links, and connectors — or load a read-only Git structure preview of your repository.',
+          'Use the freeform Whiteboard canvas to arrange notes, checklists, shapes, regions, local PNG reference images, web links, and connectors. You can also load a read-only Git structure preview of your repository.',
         bullets: [
           'Visual edits remain drafts until you explicitly accept them into the plan or promote an eligible task box onto a Board column.',
           'Select up to 12 saved boxes to ask Codex CLI for source-backed explanations or editable draft suggestions; the model cannot directly save changes or create cards.',
@@ -288,7 +288,7 @@ export const PAGES = {
         bullets: [
           'Explicit roles (Owner, Admin, Member, Developer, Viewer) and separate per-project capabilities: planning proposals require owner or admin acceptance; AI replies are labeled as proposals and never mutate cards.',
           'Separate execution and sharing rights (Preview): with start_agent, a member runs their own local CLI (Codex, Claude Code, etc.) on their own Git checkout at a confirmed commit. Provider tokens and raw CLI logs never leave the executing device.',
-          'Quarantined bundle handoff (Preview — automated local/CI tests pass; physical two-device network acceptance pending): with share_result, the member inspects and commits local changes, runs secret/binary screening, and sends a bounded Git bundle to owner quarantine for isolated diff review, isolated npm testing, and manual fast-forward integration.',
+          'Quarantined bundle handoff (Preview, automated local/CI tests pass; physical two-device network acceptance pending): with share_result, the member inspects and commits local changes, runs secret/binary screening, and sends a bounded Git bundle to owner quarantine for isolated diff review, isolated npm testing, and manual fast-forward integration.',
           'Team Memory (Preview) links 2 to 8 related cards with shared data-format agreements so agents on separate cards can coordinate through bounded messages without sharing private notes.',
         ],
       },
@@ -308,7 +308,7 @@ export const PAGES = {
     tutorialSteps: [
       {
         step: '1. Agree on scope and cards',
-        text: 'Create the shared project, sketch the feature on the Whiteboard, and promote two independent cards — for example, a data layer task and a UI task — onto the Board with a shared Team Memory agreement describing the expected JSON shape.',
+        text: 'Create the shared project, sketch the feature on the Whiteboard, and promote two independent cards (data layer and UI) onto the Board with a shared Team Memory agreement describing the expected JSON shape.',
       },
       {
         step: '2. Grant explicit project rights',
@@ -391,7 +391,7 @@ export const PAGES = {
 
   docs: {
     route: '/docs/',
-    title: 'Documentation, Product Facts & FAQ — Branchloom',
+    title: 'Documentation, Product Facts & FAQ | Branchloom',
     description:
       'Find Windows 11 setup steps, supported coding agents, Git worktree guides and troubleshooting. See what stays local and what team members can share.',
     breadcrumb: 'Documentation & Product Facts',
@@ -400,8 +400,8 @@ export const PAGES = {
       'Every statement below is verified directly against the Branchloom repository, latest Windows release, and licensing documents. Use this page as a stable reference for evaluation or onboarding.',
     productFacts: [
       { label: 'Verification date', value: SITE_FACTS.verifiedDate },
-      { label: 'Verified Windows installer snapshot', value: `${SITE_FACTS.releaseTag} (${SITE_FACTS.releaseDate}, ${SITE_FACTS.signingStatus}) — check GitHub Releases for newer builds` },
-      { label: 'Audited source checkout', value: `main @ ${SITE_FACTS.sourceCommitShort} (source includes desktop recordings, 5-language UI, and unified team access refinements; ${SITE_FACTS.sourceAheadNote})` },
+      { label: 'Verified Windows installer snapshot', value: `${SITE_FACTS.releaseTag} (${SITE_FACTS.releaseDate}, ${SITE_FACTS.signingStatus}) · Check GitHub Releases for newer builds` },
+      { label: 'Audited source checkout', value: `${SITE_FACTS.sourceCommitShort} (source includes desktop recordings, 5-language UI, and unified team access refinements; ${SITE_FACTS.sourceAheadNote})` },
       { label: 'Operating system', value: 'Windows 11 desktop (Electron, TypeScript, React, SQLite). No native macOS or Linux desktop release.' },
       { label: 'Supported coding agents', value: 'Codex CLI, Claude Code, Gemini CLI, Antigravity CLI (preview: visible UI model run pending after PTY fix), plus custom CLI commands (installed and signed in separately).' },
       { label: 'AI account requirement', value: 'Optional. Board, Table, Whiteboard, Ideas, Calendar, and Memory work completely without an AI account.' },
@@ -483,9 +483,9 @@ export const PAGES = {
     breadcrumb: 'Compare Alternatives',
     heading: 'How Branchloom compares to other coding-agent workspaces',
     lead:
-      'Every multi-agent workspace makes different trade-offs across operating systems, licensing, adapter breadth, and planning depth. This comparison uses the same criteria across current public sources (verified December 2026) and states clearly where other tools are stronger today.',
+      'If you plan on a shared board, check where each agent runs and who can accept its changes. If you work alone, start with the operating system, supported CLIs and license.',
     criteriaNote:
-      `Sources: Branchloom repository (${SITE_FACTS.sourceAheadBaselineTag} / main @ ${SITE_FACTS.sourceCommitShort}, Dec 2026) and public documentation/repositories for Kangentic, Vibe Kanban (BloopAI/vibe-kanban), and Conductor (Melty Labs) checked in December 2026. External tools evolve rapidly; confirm current terms on each project’s site.`,
+      `Sources: Branchloom repository (${SITE_FACTS.sourceAheadBaselineTag} / ${SITE_FACTS.sourceCommitShort}, Dec 2026) and public documentation/repositories for Kangentic, Vibe Kanban (BloopAI/vibe-kanban), and Conductor (Melty Labs) checked in December 2026. External tools evolve rapidly; confirm current terms on each project’s site.`,
     rows: [
       {
         criterion: 'Desktop platform',
@@ -545,14 +545,14 @@ export const PAGES = {
       },
       {
         heading: 'When Branchloom fits best',
-        text: 'Choose Branchloom if you build on Windows 11 and want one calm workspace that treats visual planning (Kanban, Table, Whiteboard, Ideas, Memory) and coding-agent orchestration (worktrees, conflict radar, time-boxed queues, diff/test gates, and structured team handoffs) as equal halves — including planning without an AI account.',
+        text: 'Choose Branchloom if you work on Windows 11 and want to plan on a board before assigning tasks to local coding agents. You can plan without an AI account. For team work, check the preview limits and the owner PC requirement for local coordination.',
       },
     ],
   },
 
   codexIntegration: {
     route: '/integrations/codex/',
-    title: 'Codex CLI on Windows with Kanban & Git Worktrees — Branchloom',
+    title: 'Codex CLI on Windows with Kanban & Git Worktrees | Branchloom',
     description:
       'Set up Codex CLI on Windows 11. Start from a Kanban card, choose reasoning effort, resume a session and check the diff in an isolated Git worktree.',
     breadcrumb: 'Codex CLI Integration',
@@ -617,7 +617,7 @@ export const PAGES = {
 
   claudeCodeIntegration: {
     route: '/integrations/claude-code/',
-    title: 'Claude Code on Windows with Kanban & Git Worktrees — Branchloom',
+    title: 'Claude Code on Windows with Kanban & Git Worktrees | Branchloom',
     description:
       'Use Claude Code from a Kanban board on Windows 11. Choose a model, run tasks in separate Git worktrees and review changes before merging.',
     breadcrumb: 'Claude Code Integration',
@@ -644,7 +644,7 @@ export const PAGES = {
         bullets: [
           'Supports interactive PTY terminal sessions (live output, keyboard input, explicit stop) and one-shot workflow runs (-p) with per-column model overrides (--model).',
           'Supports isolated per-card Git worktrees, 1 to 4 concurrent project runs, read-only Conflict Radar warnings, bounded in-app diff comments, isolated npm test checks, and checked git merge --ff-only integration.',
-          `In team workspaces (Preview — local coordinator requires owner PC online, physical two-device acceptance pending, recent team-access updates in source, ${SITE_FACTS.sourceAheadNote}), a developer running Claude Code on their own machine can execute permitted shared cards in a local checkout and send a screened Git bundle for quarantined owner review — keeping credentials and raw logs local.`,
+          `In team workspaces (Preview, local coordinator requires owner PC online, physical two-device acceptance pending, recent team-access updates in source, ${SITE_FACTS.sourceAheadNote}), a developer running Claude Code on their own machine can execute permitted shared cards in a local checkout and send a screened Git bundle for quarantined owner review. Credentials and raw logs stay local.`,
         ],
       },
       {
@@ -681,20 +681,20 @@ export const PAGES = {
 
   changelog: {
     route: '/changelog/',
-    title: 'Windows Release History & Changelog — Branchloom',
+    title: 'Windows Release History & Changelog | Branchloom',
     description:
       `See what changed in Branchloom ${SITE_FACTS.releaseTag} and earlier Windows releases. Check release dates, installer sizes and SHA-256 checksums.`,
     breadcrumb: 'Changelog',
     heading: 'Published Windows release history',
     lead:
-      'Verified snapshot of published GitHub Releases for Branchloom on Windows 11. Only published installer releases are listed here — unreleased commits on main are never shown as shipped.',
+      'Verified snapshot of published GitHub Releases for Branchloom on Windows 11. Each entry links to a published installer. Unreleased commits on main are excluded.',
     notesLanguageDisclaimer:
       'Release notes below are pulled verbatim from official GitHub Releases (some recent GitHub release notes were published in German, others in English). Releases containing only a GitHub commit comparison link directly to GitHub without invented bullet points.',
   },
 
   notFound: {
     route: '/404.html',
-    title: 'Page not found — Branchloom',
+    title: 'Page not found | Branchloom',
     description: 'The requested Branchloom page could not be found.',
     heading: 'Page not found',
     lead: 'This URL does not match a published Branchloom page. Use one of the verified destinations below.',

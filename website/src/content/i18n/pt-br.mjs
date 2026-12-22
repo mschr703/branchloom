@@ -14,7 +14,7 @@ const FOOTER_SIGNING =
       ? 'assinado'
       : 'assinatura não verificada';
 
-const SOURCE_AHEAD = `código-fonte atual, à frente de ${SITE_FACTS.sourceAheadBaselineTag}`;
+const SOURCE_AHEAD = `código da versão ${SITE_FACTS.sourceAheadBaselineTag}`;
 
 export const LOCALE_PT_BR = {
   code: 'pt-br',
@@ -158,11 +158,11 @@ export const LOCALE_PT_BR = {
   pages: {
     home: {
       route: '/pt-br/',
-      title: 'Branchloom — Orquestração de agentes IA e planejamento para Windows',
+      title: 'Branchloom | Planeje e coordene agentes de IA no Windows 11',
       description: 'Planeje tarefas em equipe no Windows 11. Execute Codex CLI e Claude Code em worktrees separados do Git e revise as alterações antes da integração.',
       hero: {
         heading: 'Planeje em conjunto. Desenvolva com seus agentes.',
-        lead: 'Um espaço de trabalho desktop para Windows que reúne orquestração de agentes de programação com IA e planejamento visual. Execute Codex CLI, Claude Code, Gemini CLI, Antigravity CLI ou comandos próprios em árvores de trabalho Git isoladas — ou planeje sem conta de IA.',
+        lead: 'No Branchloom, planeje o projeto em um quadro Kanban, numa tabela ou em um quadro branco sem precisar de uma conta de IA. No Windows 11, use o Codex CLI e o Claude Code em worktrees separados do Git e revise as alterações antes do merge.',
         primaryCta: { href: '/download/', label: `Baixar para Windows (${SITE_FACTS.releaseTag})`, track: 'download_page_click' },
         secondaryCta: { href: SITE_FACTS.repoUrl, label: 'Ver no GitHub', external: true, track: 'github_repository_click' },
         demoLink: { href: '/demo/', label: 'Testar demo interativa' },
@@ -192,11 +192,11 @@ export const LOCALE_PT_BR = {
     },
     orchestration: {
       route: '/pt-br/multi-agent-orchestration/',
-      title: 'Orquestração multiagente no Windows — Branchloom',
+      title: 'Use Codex e Claude Code em paralelo no Windows | Branchloom',
       description: 'Execute agentes em paralelo no Windows 11. Isole tarefas com worktrees do Git, identifique conflitos e revise as alterações antes de integrar.',
       breadcrumb: 'Orquestração multiagente',
       heading: 'Orquestração multiagente no Windows',
-      lead: 'Rode Codex CLI, Claude Code, Gemini CLI, Antigravity CLI ou comandos próprios lado a lado sem se perder em abas de terminal. Cada cartão conecta escopo, worktree isolado, terminal e revisão.',
+      lead: 'Crie um cartão por agente e ative um worktree do Git para cada cartão. O Branchloom mostra quais arquivos os dois editaram. Você decide o que integrar. Configure e autentique cada CLI separadamente.',
       sections: [
         { id: 'parallel-worktrees', heading: 'Execuções em paralelo com Git worktrees isolados', body: 'Por padrão um agente usa a pasta do projeto; para tarefas independentes simultâneas ative um worktree Git isolado por cartão ou etapa.', bullets: ['Concorrência configurável de 1 a 4 agentes por projeto (padrão 2) com bloqueio transacional em SQLite.', 'Até 8 dependências predecessoras por cartão antes de liberar a execução.', 'Limite honesto: Git worktrees separam diretórios e branches, mas não são uma sandbox do sistema operacional; cada CLI usa suas permissões locais.'] },
         { id: 'conflict-radar', heading: 'Verificação de conflitos em worktrees ativos e salvos', body: 'Com dois ou mais agentes rodando no projeto, o Branchloom inspeciona caminhos reais do Git e alerta sobre arquivos tocados em comum.', bullets: ['Leitura somente consulta em até 20 sessões ou worktrees pares.', 'Revalidado antes de cada git merge --ff-only confirmado.', 'Projetado como alerta antecipado, não como resolvedor automático de conflitos.'] },
@@ -213,7 +213,7 @@ export const LOCALE_PT_BR = {
     },
     collaboration: {
       route: '/pt-br/team-collaboration/',
-      title: 'Planejamento visual e colaboração em equipe — Branchloom',
+      title: 'Planeje software em equipe com agentes de IA | Branchloom',
       description: 'Planeje com Kanban, Tabela, Quadro branco e Memória — sozinho sem conta de IA ou em equipe (prévia) com seus próprios agentes.',
       breadcrumb: 'Planejamento e Equipes',
       heading: 'Planejamento visual e colaboração em equipe',
@@ -234,7 +234,7 @@ export const LOCALE_PT_BR = {
     },
     download: {
       route: '/pt-br/download/',
-      title: `Baixar Branchloom ${SITE_FACTS.releaseTag} para Windows — Branchloom`,
+      title: `Baixar Branchloom ${SITE_FACTS.releaseTag} para Windows | Branchloom`,
       description: `Baixe o instalador verificado Branchloom ${SITE_FACTS.releaseTag} para Windows 11, confira o SHA-256 e notas de assinatura ou compile do código-fonte.`,
       breadcrumb: 'Baixar',
       heading: 'Baixar Branchloom para Windows',
@@ -251,7 +251,7 @@ export const LOCALE_PT_BR = {
     },
     docs: {
       route: '/pt-br/docs/',
-      title: 'Documentação, Fatos do produto e FAQ — Branchloom',
+      title: 'Documentação, Fatos do produto e FAQ | Branchloom',
       description: 'Central de ajuda pesquisável do Branchloom: início no Windows 11, CLIs suportadas, solução de problemas verificada, fatos do produto e FAQ.',
       breadcrumb: 'Documentação e fatos',
       heading: 'Documentação e fatos verificados do produto',
@@ -259,7 +259,7 @@ export const LOCALE_PT_BR = {
       productFacts: [
         { label: 'Data da verificação', value: SITE_FACTS.verifiedDate },
         { label: 'Instalador Windows verificado', value: `${SITE_FACTS.releaseTag} (${SITE_FACTS.releaseDate}, ${FOOTER_SIGNING}) — confira o GitHub Releases para builds mais recentes` },
-        { label: 'Código-fonte auditado', value: `main @ ${SITE_FACTS.sourceCommitShort} (gravações, UI em 5 idiomas e acesso de equipe; ${SOURCE_AHEAD})` },
+        { label: 'Código-fonte auditado', value: `${SITE_FACTS.sourceCommitShort} (gravações, UI em 5 idiomas e acesso de equipe; ${SOURCE_AHEAD})` },
         { label: 'Sistema operacional', value: 'Windows 11 desktop (Electron, TypeScript, React, SQLite). Sem versão nativa para macOS ou Linux.' },
         { label: 'Agentes suportados', value: 'Codex CLI, Claude Code, Gemini CLI, Antigravity CLI (prévia) e comandos CLI personalizados.' },
         { label: 'Precisa de conta IA?', value: 'Opcional. Kanban, Tabela, Quadro branco, Ideias, Calendário e Memória funcionam sem conta IA.' },
@@ -287,8 +287,8 @@ export const LOCALE_PT_BR = {
       description: 'Comparação justa por critérios entre Branchloom, Kangentic, Vibe Kanban e Conductor: sistema, agentes, worktrees Git, planejamento visual, equipe e licença.',
       breadcrumb: 'Comparar',
       heading: 'Como o Branchloom se compara a outros espaços multiagente',
-      lead: 'Cada ferramenta faz escolhas diferentes em sistema operacional, licença, adaptadores e profundidade de planejamento. Dados públicos verificados em dezembro de 2026.',
-      criteriaNote: `Fontes: repositório Branchloom (${SITE_FACTS.sourceAheadBaselineTag} / main @ ${SITE_FACTS.sourceCommitShort}) e documentação pública de Kangentic, Vibe Kanban e Conductor em dezembro de 2026.`,
+      lead: 'Se você trabalha em equipe, confira em qual computador os agentes rodam e quem pode integrar as alterações. Se trabalha por conta própria, comece pelo sistema operacional, pelas CLIs compatíveis e pela licença.',
+      criteriaNote: `Fontes: repositório Branchloom (${SITE_FACTS.sourceAheadBaselineTag} / ${SITE_FACTS.sourceCommitShort}) e documentação pública de Kangentic, Vibe Kanban e Conductor em dezembro de 2026.`,
       rows: [
         { criterion: 'Plataforma desktop', branchloom: 'Windows 11 (Electron). Ainda sem versão nativa para macOS ou Linux.', kangentic: 'macOS, Windows e Linux (Electron).', vibeKanban: 'Interface web local multiplataforma via npx vibe-kanban (Rust + React).', conductor: 'Aplicativo nativo para macOS.' },
         { criterion: 'Licença e preço', branchloom: 'PolyForm Noncommercial 1.0.0 (grátis não comercial; licença escrita para uso comercial). Contas próprias.', kangentic: 'AGPL-3.0 open source. Contas próprias.', vibeKanban: 'Apache-2.0 open source (US$ 0 local; nuvem encerrada em abr. 2026). Contas próprias.', conductor: 'Proprietário (plano Mac local grátis; Pro/Teams/Enterprise pagos). Contas próprias.' },
@@ -306,7 +306,7 @@ export const LOCALE_PT_BR = {
     },
     codexIntegration: {
       route: '/pt-br/integrations/codex/',
-      title: 'Codex CLI no Windows com Kanban e Git Worktrees — Branchloom',
+      title: 'Codex CLI no Windows com Kanban e Git Worktrees | Branchloom',
       description: 'Execute o OpenAI Codex CLI no Windows com Branchloom: Git worktrees isolados, esforço por coluna, retomada verificada e revisão de diff.',
       breadcrumb: 'Integração Codex CLI',
       heading: 'Codex CLI no Windows com Kanban e Git worktrees isolados',
@@ -325,7 +325,7 @@ export const LOCALE_PT_BR = {
     },
     claudeCodeIntegration: {
       route: '/pt-br/integrations/claude-code/',
-      title: 'Claude Code no Windows com Kanban e Git Worktrees — Branchloom',
+      title: 'Claude Code no Windows com Kanban e Git Worktrees | Branchloom',
       description: 'Use o Anthropic Claude Code no Windows no Branchloom com Kanban, Git worktrees isolados, modelo por coluna, revisão de diff e limites verificados.',
       breadcrumb: 'Integração Claude Code',
       heading: 'Claude Code no Windows com Kanban e Git worktrees isolados',
@@ -344,7 +344,7 @@ export const LOCALE_PT_BR = {
     },
     changelog: {
       route: '/pt-br/changelog/',
-      title: 'Histórico de versões Windows e Changelog — Branchloom',
+      title: 'Histórico de versões Windows e Changelog | Branchloom',
       description: `Histórico verificado de instaladores Windows do Branchloom no GitHub Releases (último snapshot: ${SITE_FACTS.releaseTag}), com datas, tamanhos e SHA-256.`,
       breadcrumb: 'Versões',
       heading: 'Histórico de versões Windows publicadas',
@@ -356,7 +356,7 @@ export const LOCALE_PT_BR = {
   demo: {
     ...DEMO_CONTENT_EN,
     route: '/pt-br/demo/',
-    title: 'Demo interativa do espaço de trabalho (Atlas) — Branchloom',
+    title: 'Teste o Branchloom online | Demonstração interativa do Kanban',
     description: 'Experimente o Branchloom no navegador com dados de exemplo. Planeje uma tarefa, simule o trabalho paralelo do Codex e do Claude Code e revise as alterações.',
     breadcrumb: 'Demo interativa',
     heading: 'Simulação interativa do espaço de trabalho',

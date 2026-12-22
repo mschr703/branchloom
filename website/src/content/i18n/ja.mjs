@@ -14,7 +14,7 @@ const FOOTER_SIGNING =
       ? '署名済み'
       : '署名未確認';
 
-const SOURCE_AHEAD = `現在のソース版、最新インストーラー ${SITE_FACTS.sourceAheadBaselineTag} より先行`;
+const SOURCE_AHEAD = `ソース版 ${SITE_FACTS.sourceAheadBaselineTag}`;
 
 export const LOCALE_JA = {
   code: 'ja',
@@ -158,11 +158,11 @@ export const LOCALE_JA = {
   pages: {
     home: {
       route: '/ja/',
-      title: 'Branchloom — Windows 向け AI エージェント連携・計画ワークスペース',
+      title: 'Branchloom | Windows 11 で AI コーディングエージェントを管理',
       description: 'Windows 11 で開発タスクを分担し、Codex CLI と Claude Code を別々の Git worktree で並行実行。競合を確認し、マージ前に差分をレビューできます。',
       hero: {
         heading: '一緒に計画し、自分のエージェントでつくる。',
-        lead: 'AI コーディングエージェント連携とビジュアルプロジェクト計画を 1 つにまとめた Windows デスクトップワークスペース。Codex CLI、Claude Code、Gemini CLI、Antigravity CLI や独自コマンドを分離 Git worktree で実行でき、計画だけなら AI アカウントも不要です。',
+        lead: 'Branchloom では AI アカウントがなくても、カンバン、表、ホワイトボードで開発計画を立てられます。Windows 11 で Codex CLI と Claude Code を別々の Git ワークツリーで実行し、マージ前にそれぞれの差分を確認できます。',
         primaryCta: { href: '/download/', label: `Windows 版をダウンロード（${SITE_FACTS.releaseTag}）`, track: 'download_page_click' },
         secondaryCta: { href: SITE_FACTS.repoUrl, label: 'GitHub で見る', external: true, track: 'github_repository_click' },
         demoLink: { href: '/demo/', label: 'インタラクティブデモを試す' },
@@ -192,11 +192,11 @@ export const LOCALE_JA = {
     },
     orchestration: {
       route: '/ja/multi-agent-orchestration/',
-      title: 'Windows マルチエージェント連携 — Branchloom',
+      title: 'Windows で Codex と Claude Code を並列実行する方法 | Branchloom',
       description: 'Windows で分離 Git worktree・競合チェック・時間制限キュー・Codex 再開・差分レビューを使って複数 AI エージェントを並列実行。',
       breadcrumb: 'マルチエージェント連携',
       heading: 'Windows でのマルチエージェント連携',
-      lead: 'Codex CLI、Claude Code、Gemini CLI、Antigravity CLI や独自コマンドを並列に管理。各カードが計画・分離 worktree・ライブ端末・マージ前レビューを結び付けます。',
+      lead: 'エージェントごとにカードを作成し、それぞれ専用の Git ワークツリーを有効にします。両方が編集したファイルを Branchloom で確認し、どの変更を取り込むか決めます。各 CLI の設定と認証は個別に行ってください。',
       sections: [
         { id: 'parallel-worktrees', heading: '分離 Git worktree による並列実行', body: '既定ではプロジェクトフォルダーで単一実行しますが、カード単位で分離 Git worktree を有効にすると複数タスクを安全に同時進行できます。', bullets: ['1〜4 並列（既定 2）を SQLite トランザクションスロットで管理。', 'カードごとに最大 8 件の先行依存を設定可能。', '明確な境界：Git worktree は作業領域の分離であり OS サンドボックスではありません。各 CLI はローカルユーザー権限で動作します。'] },
         { id: 'conflict-radar', heading: 'アクティブ／保存済み worktree 横断の競合チェック', body: '複数エージェント稼働時、モデルの文章ではなく実際の Git パスを読み取り専用で監視し、重複ファイルを警告します。', bullets: ['最大 20 セッション／worktree を対象に定期確認。', 'git merge --ff-only 実行直前にも再確認し、重複時は追加確認を要求。', '自動マージ解消ではなく早期警戒として設計。'] },
@@ -213,7 +213,7 @@ export const LOCALE_JA = {
     },
     collaboration: {
       route: '/ja/team-collaboration/',
-      title: 'ビジュアル計画とチーム連携 — Branchloom',
+      title: 'チームで開発を計画し AI を活用する | Branchloom',
       description: 'カンバン・表・ホワイトボード・プロジェクトメモリで計画。AI アカウント不要の個人利用から、各自の CLI を使うチームプレビューまで対応。',
       breadcrumb: '計画とチーム',
       heading: 'ビジュアルプロジェクト計画とチーム連携',
@@ -234,7 +234,7 @@ export const LOCALE_JA = {
     },
     download: {
       route: '/ja/download/',
-      title: `Windows 版 Branchloom ${SITE_FACTS.releaseTag} をダウンロード — Branchloom`,
+      title: `Windows 版 Branchloom ${SITE_FACTS.releaseTag} をダウンロード | Branchloom`,
       description: `検証済み Windows 11 インストーラー Branchloom ${SITE_FACTS.releaseTag} のダウンロード、SHA-256 確認、署名メモ、Node.js 24 でのソースビルド手順。`,
       breadcrumb: 'ダウンロード',
       heading: 'Windows 版 Branchloom をダウンロード',
@@ -251,7 +251,7 @@ export const LOCALE_JA = {
     },
     docs: {
       route: '/ja/docs/',
-      title: 'ドキュメント・製品仕様・FAQ — Branchloom',
+      title: 'ドキュメント・製品仕様・FAQ | Branchloom',
       description: 'ローカル全文検索対応の Branchloom ドキュメント：Windows 11 入門、対応 CLI、検証済みトラブルシューティング、製品仕様、FAQ。',
       breadcrumb: 'ドキュメントと仕様',
       heading: 'ドキュメントと検証済み製品仕様',
@@ -259,7 +259,7 @@ export const LOCALE_JA = {
       productFacts: [
         { label: '検証日', value: SITE_FACTS.verifiedDate },
         { label: '検証済み Windows インストーラー', value: `${SITE_FACTS.releaseTag}（${SITE_FACTS.releaseDate}、${FOOTER_SIGNING}）— 最新版は GitHub Releases を確認` },
-        { label: '監査済みソース版', value: `main @ ${SITE_FACTS.sourceCommitShort}（録画・5 言語 UI・チーム改善を含む；${SOURCE_AHEAD}）` },
+        { label: '監査済みソース版', value: `${SITE_FACTS.sourceCommitShort}（録画・5 言語 UI・チーム改善を含む；${SOURCE_AHEAD}）` },
         { label: '対応 OS', value: 'Windows 11 デスクトップ（Electron / TypeScript / React / SQLite）。macOS / Linux ネイティブ版なし。' },
         { label: '対応エージェント CLI', value: 'Codex CLI、Claude Code、Gemini CLI、Antigravity CLI（プレビュー）、カスタム CLI。' },
         { label: 'AI アカウント必須か', value: '任意。カンバン・表・ホワイトボード・アイデア・カレンダー・メモリは不要で利用可能。' },
@@ -287,8 +287,8 @@ export const LOCALE_JA = {
       description: '対応 OS、ライセンス、対応 CLI、Git worktree、ビジュアル計画、チーム機能の観点で Branchloom と主要ツールを公平に比較。',
       breadcrumb: '比較',
       heading: '他のコーディングエージェントワークスペースとの比較',
-      lead: '各ツールには OS・ライセンス・アダプター数・計画機能のトレードオフがあります。2026 年 12 月時点の公開情報に基づく同一基準の比較です。',
-      criteriaNote: `出典：Branchloom リポジトリ（${SITE_FACTS.sourceAheadBaselineTag} / main @ ${SITE_FACTS.sourceCommitShort}）および Kangentic、Vibe Kanban、Conductor の公開資料（2026 年 12 月確認）。`,
+      lead: 'チームで使う場合は、どの PC でエージェントが動き、誰が変更を取り込めるかを確認しましょう。個人で使う場合は、対応 OS、CLI、ライセンスから絞り込めます。',
+      criteriaNote: `出典：Branchloom リポジトリ（${SITE_FACTS.sourceAheadBaselineTag} / ${SITE_FACTS.sourceCommitShort}）および Kangentic、Vibe Kanban、Conductor の公開資料（2026 年 12 月確認）。`,
       rows: [
         { criterion: 'デスクトップ対応', branchloom: 'Windows 11（Electron）。macOS / Linux ネイティブ版なし。', kangentic: 'macOS / Windows / Linux（Electron）。', vibeKanban: 'npx vibe-kanban で起動するクロスプラットフォーム Web UI（Rust + React）。', conductor: 'ネイティブ macOS デスクトップ。' },
         { criterion: 'ライセンスと料金', branchloom: 'PolyForm Noncommercial 1.0.0（非商用無料・商用は書面ライセンス）。CLI 契約は各自。', kangentic: 'AGPL-3.0 オープンソース。CLI 契約は各自。', vibeKanban: 'Apache-2.0 オープンソース（ローカル無料、クラウドは 2026 年 4 月終了）。CLI 契約は各自。', conductor: 'プロプライエタリ（無料 Mac ローカル枠あり、Pro/Teams/Enterprise は有料）。CLI 契約は各自。' },
@@ -306,7 +306,7 @@ export const LOCALE_JA = {
     },
     codexIntegration: {
       route: '/ja/integrations/codex/',
-      title: 'Windows で Codex CLI をカンバン＆Git worktree と連携 — Branchloom',
+      title: 'Windows で Codex CLI をカンバン＆Git worktree と連携 | Branchloom',
       description: 'OpenAI Codex CLI を Windows の Branchloom で運用：分離 Git worktree、列ごとの推論強度、検証済みセッション再開、差分レビュー。',
       breadcrumb: 'Codex CLI 連携',
       heading: 'Windows でカンバン＆分離 worktree と使う Codex CLI',
@@ -325,7 +325,7 @@ export const LOCALE_JA = {
     },
     claudeCodeIntegration: {
       route: '/ja/integrations/claude-code/',
-      title: 'Windows で Claude Code をカンバン＆Git worktree と連携 — Branchloom',
+      title: 'Windows で Claude Code をカンバン＆Git worktree と連携 | Branchloom',
       description: 'Anthropic Claude Code を Windows の Branchloom で運用：カンバン、分離 Git worktree、列単位モデル指定、差分レビューと制限事項。',
       breadcrumb: 'Claude Code 連携',
       heading: 'Windows でカンバン＆分離 worktree と使う Claude Code',
@@ -344,7 +344,7 @@ export const LOCALE_JA = {
     },
     changelog: {
       route: '/ja/changelog/',
-      title: 'Windows リリース履歴と変更ログ — Branchloom',
+      title: 'Windows リリース履歴と変更ログ | Branchloom',
       description: `GitHub Releases で公開された Windows インストーラー履歴（最新検証版：${SITE_FACTS.releaseTag}）。公開日・サイズ・SHA-256 を掲載。`,
       breadcrumb: 'リリース履歴',
       heading: '公開済み Windows リリース履歴',
@@ -356,7 +356,7 @@ export const LOCALE_JA = {
   demo: {
     ...DEMO_CONTENT_EN,
     route: '/ja/demo/',
-    title: 'インタラクティブデモ（Atlas サンプル）— Branchloom',
+    title: 'ブラウザーで Branchloom を試す | カンバンの操作デモ',
     description: 'ブラウザーで Branchloom を体験。Atlas のサンプルデータでタスクを計画し、Codex と Claude Code の並行実行をシミュレートして、差分を確認できます。',
     breadcrumb: 'インタラクティブデモ',
     heading: 'インタラクティブワークスペース体験',

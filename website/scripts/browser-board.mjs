@@ -41,6 +41,13 @@ export async function browserBoard(root) {
       name: 'branchloom-browser-boundary',
       setup(api) {
         api.onResolve({ filter: /^\.\.\/board-language$/ }, () => ({ path: join(scripts, 'sample-language.js') }));
+        // The desktop review rail reads its open state before a team session exists.
+        // The browser demo has no saved review rail or persistent preferences.
+        api.onResolve({ filter: /^\.\.\/board-view-preference$/ }, args => {
+          if (args.importer === join(renderer, 'components', 'BoardReviews.tsx')) {
+            return { path: join(scripts, 'sample-review-preference.js') };
+          }
+        });
         api.onResolve({ filter: /^(\.\/(CardPanel|TrelloImportPanel|TaskDraftAssistant|QaCoveragePanel|ColumnSettingsSheet|BoardDependencyTrace|BoardSessionDock)|\.\.\/(team-presence-location|board-view-preference))$/ }, args => {
           if (args.importer === join(renderer, 'components', 'BoardView.tsx')) {
             return { path: join(scripts, 'sample-panels.jsx') };

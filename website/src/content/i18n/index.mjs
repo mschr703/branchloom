@@ -1,6 +1,7 @@
 import { DEMO_CONTENT_EN } from '../demo-content.mjs';
 import { DOCS_HUB_EN } from '../docs-hub.mjs';
 import { PAGES } from '../pages.mjs';
+import { WORKFLOW_GUIDES } from '../workflow-guides.mjs';
 import { FOOTER_COLUMNS, NAV_LINKS, SUPPORTED_AGENTS } from '../site-config.mjs';
 import { LOCALE_DE } from './de.mjs';
 import { LOCALE_ES } from './es.mjs';
@@ -46,5 +47,18 @@ export function getLocaleBundle(code) {
   if (!bundle) {
     throw new Error(`Missing i18n locale bundle for language "${code}".`);
   }
-  return applyLocaleSupplement(code, bundle);
+  const localized = applyLocaleSupplement(code, bundle);
+  const guide = WORKFLOW_GUIDES[code];
+  const { docs } = localized.pages;
+  return {
+    ...localized,
+    guide,
+    pages: {
+      ...localized.pages,
+      docs: {
+        ...docs,
+        faq: [...docs.faq, { question: guide.importQuestion, answer: guide.importAnswer }],
+      },
+    },
+  };
 }

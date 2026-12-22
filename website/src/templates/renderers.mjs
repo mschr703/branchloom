@@ -43,7 +43,7 @@ const DEFAULT_UI = {
     'Install Branchloom on Windows 11, open any Git repository with an initial commit, and test isolated card worktrees with your own CLI.',
   orchSecondaryCta: 'Read Git Worktrees guide',
   collabWalkthroughSub: `How responsibilities, local agent execution, and quarantined owner review fit together in practice. Local coordination requires the owner PC online, recent unified team access updates are in the current source checkout (${SITE_FACTS.sourceAheadNote}), and physical two-device acceptance remains pending.`,
-  collabCtaHeading: 'Start planning locally — no AI account required',
+  collabCtaHeading: 'Plan locally without an AI account',
   collabCtaBody:
     'Open a folder on Windows to try Kanban, Table, Whiteboard, Ideas, and Project Memory right away, or review the local team preview documentation.',
   collabSecondaryCta: 'Read Team Preview guide',
@@ -375,6 +375,7 @@ ${renderCtaBand({
 
 export function renderOrchestrationBody({
   page = PAGES.orchestration,
+  guide,
   agents = SUPPORTED_AGENTS,
   basePrefix = '',
   ui: rawUi = {},
@@ -411,6 +412,20 @@ export function renderOrchestrationBody({
 
 <section class="section">
   <div class="container content-stack">
+    <article class="content-block" id="codex-claude-worktrees">
+      <h2>${escapeHtml(guide.question)}</h2>
+      <p>${escapeHtml(guide.scenario)}</p>
+      <ul class="clean-list">
+        <li><a href="${escapeHtml(prefixPath(basePrefix, '/integrations/codex/'))}">Codex CLI</a> · ${escapeHtml(guide.cache)}</li>
+        <li><a href="${escapeHtml(prefixPath(basePrefix, '/integrations/claude-code/'))}">Claude Code</a> · ${escapeHtml(guide.toggle)}</li>
+      </ul>
+      <p>${escapeHtml(guide.test)}</p>
+      <div class="demo-links">
+        <a class="text-link" href="${escapeHtml(prefixPath(basePrefix, '/demo/'))}">${escapeHtml(guide.demo)}</a>
+        <a class="text-link" href="${escapeHtml(prefixPath(basePrefix, '/team-collaboration/'))}#two-developer-walkthrough">${escapeHtml(guide.team)}</a>
+        <a class="text-link" href="${escapeHtml(SITE_FACTS.docsBaseUrl)}/WORKTREES.md">GitHub · Git worktrees</a>
+      </div>
+    </article>
     ${sectionsHtml}
   </div>
 </section>
@@ -517,7 +532,7 @@ ${renderCtaBand({
 })}`;
 }
 
-export function renderDownloadBody({ page = PAGES.download, ui: rawUi = {} } = {}) {
+export function renderDownloadBody({ page = PAGES.download, ui: rawUi = {}, guide } = {}) {
   const ui = mergeUi(rawUi);
   const r = page.releaseCard;
 
@@ -539,7 +554,7 @@ export function renderDownloadBody({ page = PAGES.download, ui: rawUi = {} } = {
 </section>
 
 <section class="section">
-  <div class="container">
+  <div class="container content-stack">
     <div class="release-panel">
       <div class="content-block">
         <h2>${escapeHtml(ui.dlSnapshotHeading)}</h2>
@@ -568,6 +583,15 @@ export function renderDownloadBody({ page = PAGES.download, ui: rawUi = {} } = {
         <dd>${escapeHtml(r.signingStatus)}</dd>
       </dl>
     </div>
+    <article id="verify-installer" class="content-block">
+      <h2>${escapeHtml(guide.verify)}</h2>
+      <p>${escapeHtml(guide.prompt)}</p>
+      <pre tabindex="0"><code>Get-FileHash -LiteralPath '.\\${escapeHtml(r.fileName)}' -Algorithm SHA256</code></pre>
+      <p>${escapeHtml(guide.digest)}</p>
+      <div class="demo-links">
+        <a class="text-link" href="${escapeHtml(r.releaseNotesUrl)}">${escapeHtml(guide.github)} · ${escapeHtml(r.version)}</a>
+      </div>
+    </article>
   </div>
 </section>
 
@@ -838,6 +862,7 @@ export function renderDocsBody({
 
 export function renderCompareBody({
   page = PAGES.compare,
+  guide,
   basePrefix = '',
   ui: rawUi = {},
 } = {}) {
@@ -906,6 +931,11 @@ export function renderCompareBody({
     <div class="fairness-grid">
       ${fairnessHtml}
     </div>
+    <nav class="demo-links" aria-label="${escapeHtml(guide.compare)}">
+      <a class="text-link" href="${escapeHtml(prefixPath(basePrefix, '/multi-agent-orchestration/'))}#codex-claude-worktrees">${escapeHtml(guide.question)}</a>
+      <a class="text-link" href="${escapeHtml(prefixPath(basePrefix, '/team-collaboration/'))}#two-developer-walkthrough">${escapeHtml(guide.team)}</a>
+      <a class="text-link" href="${escapeHtml(prefixPath(basePrefix, '/demo/'))}">${escapeHtml(guide.demo)}</a>
+    </nav>
   </div>
 </section>
 
@@ -984,7 +1014,7 @@ ${renderCtaBand({
 })}`;
 }
 
-export function renderDemoBody(demoContent, { langCode = 'en', links = { download: '/download/', docs: '/docs/' } } = {}) {
+export function renderDemoBody(demoContent, { guide, basePrefix = '', langCode = 'en', links = { download: '/download/', docs: '/docs/' } } = {}) {
   const heading = {
     en: 'Try Branchloom', de: 'Branchloom ausprobieren', fr: 'Essayer Branchloom', 'zh-cn': '试用 Branchloom',
     es: 'Prueba Branchloom', ja: 'Branchloom を試す', 'pt-br': 'Experimente o Branchloom', ru: 'Попробуйте Branchloom',
@@ -1033,6 +1063,7 @@ export function renderDemoBody(demoContent, { langCode = 'en', links = { downloa
     <div class="demo-fine-print">
       <p>${escapeHtml(demoContent.lead)}</p>
       <p>${escapeHtml(demoContent.simDisclaimer)}</p>
+      <a class="text-link" href="${escapeHtml(prefixPath(basePrefix, '/multi-agent-orchestration/'))}#codex-claude-worktrees">${escapeHtml(guide.question)}</a>
     </div>
     <script type="application/json" id="demo-config">${safeConfigJson}</script>
 
