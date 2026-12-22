@@ -2,8 +2,11 @@ import type { DraftTurn } from './task-draft';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus } from './project-memory-index';
 
 export interface ProjectChatRun { cardId: string; sessionId: string }
+export interface ProjectChatRecipient { key: string; name: string; model: string | null; effort: string | null }
+export const recipientChanged = 'PROJECT_CHAT_RECIPIENT_CHANGED';
 export interface ProjectChatInput {
   projectId: string; turns: DraftTurn[]; run?: ProjectChatRun;
+  recipientKey?: string;
   language?: 'de' | 'en' | 'fr' | 'zh-CN' | 'ru';
 }
 export interface ProjectChatSuggestion {
@@ -23,6 +26,7 @@ export interface ProjectChatReply {
 
 /** Local-only conversation history. Source excerpts are snapshots, never live citations. */
 export interface ProjectChatTurn extends DraftTurn {
+  recipientKey?: string;
   sources?: ProjectMemoryHit[];
   indexedAt?: string | null;
 }

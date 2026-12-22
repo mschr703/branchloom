@@ -1,0 +1,140 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import type { ProjectSnapshot } from '../../src/shared/types';
+import type { KnowledgeAnswer, KnowledgeRequest } from '../../src/shared/local-knowledge';
+import { ProjectKnowledgeIndex } from '../../src/renderer/components/ProjectKnowledgeIndex';
+
+vi.mock('../../src/renderer/components/ProjectKnowledgeMap', () => ({
+  ProjectKnowledgeMap: ({ reveal }: { reveal?: { sourceId: string } }) => <div data-revealed={reveal?.sourceId} />,
+}));
+const task = { kind: 'task', sourceId: 't', title: 'Demo task', snippet: 'Marker in task',
+  updatedAt: '2026-01-01T00:00:00Z' };
+const run = { kind: 'conversation', sourceId: 's', title: 'Demo task', snippet: 'Marker in run',
+  updatedAt: '2026-01-02T00:00:00Z' };
+const model = { name: 'synthetic', digest: 'c'.repeat(64) };
+const click = async (target: HTMLElement) => { await act(async () => { target.click(); }); };
+async function setValue(element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value')!.set!.call(element, value);
+    element.dispatchEvent(new Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(160); });
+}
+async function fixture() {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const status = { projectId: 'p', indexedAt: '2026-01-02T01:00:00Z', counts: {} };
+  const api = {
+    refreshProjectMemoryIndex: vi.fn().mockResolvedValue(status),
+    searchProjectMemoryIndex: vi.fn(async ({ kind }: { kind: string }) => ({
+      status, hits: kind === 'task' ? [{ ...task, cardId: 't' }] : [{ ...run, cardId: 't', sessionId: 's' }],
+    })),
+    localKnowledgeModels: vi.fn().mockResolvedValue([model]),
+    askLocalKnowledge: vi.fn<(input: KnowledgeRequest) => Promise<KnowledgeAnswer>>()
+      .mockResolvedValue({ answer: 'Sample reply', citations: [1] }),
+    stopLocalKnowledge: vi.fn().mockResolvedValue(undefined),
+  };
+  vi.stubGlobal('studio', api);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  onTestFinished(async () => {
+    await act(async () => { root.unmount(); });
+    host.remove(); vi.useRealTimers(); vi.unstubAllGlobals();
+  });
+  const card = vi.fn(), session = vi.fn();
+  const render = async (id: string) => {
+    const snapshot = { project: { id }, sessions: [], cards: [] } as unknown as ProjectSnapshot;
+    await act(async () => { root.render(<ProjectKnowledgeIndex snapshot={snapshot} onOpenCard={card} onOpenSession={session} />); });
+  };
+  await render('p');
+  const button = (text: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim().startsWith(text))!;
+  const search = host.querySelector<HTMLInputElement>('input[type=search]')!;
+  const filter = host.querySelector<HTMLSelectElement>('[aria-label="Quellen filtern"]')!;
+  const prepare = async () => {
+    await setValue(search, 'Marker');
+    await click(button('Lokal fragen'));
+    expect(api.localKnowledgeModels).not.toHaveBeenCalled();
+    await click(button('Ollama-Modelle prüfen'));
+    const picker = host.querySelector<HTMLSelectElement>('[aria-label="Lokales Modell wählen"]')!;
+    expect(picker.value).toBe('');
+    await setValue(host.querySelector('textarea')!, 'What marker?');
+    await click(host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[1]!);
+    expect(button('An Ollama senden').disabled).toBe(true);
+    await setValue(picker, model.name);
+    expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+    await click(button('An Ollama senden'));
+  };
+  return { host, api, render, search, button, filter, card, session, prepare };
+}
+
+it('searches tasks and agent runs above the graph, filters and navigates to either source without a model', async () => {
+  const { host, api, search, filter, card, session, button } = await fixture();
+  await setValue(search, 'x');
+  expect(api.searchProjectMemoryIndex).not.toHaveBeenCalled();
+  await setValue(search, 'Marker');
+  expect(api.searchProjectMemoryIndex.mock.calls.map(([input]) => input.kind)).toEqual(['task', 'conversation']);
+  expect(host.textContent).toContain('Agentenläufe');
+  expect(host.textContent).toContain(run.snippet);
+  await click(button('Quelle öffnen'));
+  expect(card).toHaveBeenCalledWith('t');
+  await setValue(filter, 'conversation');
+  expect(host.textContent).not.toContain(task.snippet);
+  await click(button('Quelle öffnen'));
+  expect(session).toHaveBeenCalledWith('s');
+  await click(button('Im Graphen zeigen'));
+  expect(host.querySelector('[data-revealed=s]')).not.toBeNull();
+  expect(api.localKnowledgeModels).not.toHaveBeenCalled();
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+});
+
+it('keeps search and navigation available when no local model is installed or Ollama is offline', async () => {
+  const { host, api, button, search, card } = await fixture();
+  api.localKnowledgeModels.mockResolvedValueOnce([]).mockRejectedValueOnce(Error());
+  await click(button('Lokal fragen'));
+  await click(button('Ollama-Modelle prüfen'));
+  expect(host.textContent).toContain('Kein lokales Modell');
+  await click(button('Ollama-Modelle prüfen'));
+  expect(host.textContent).toContain('Die Suche bleibt verfügbar');
+  await setValue(search, 'Marker');
+  await click(button('Quelle öffnen'));
+  expect(card).toHaveBeenCalledWith('t');
+  expect(button('An Ollama senden').disabled).toBe(true);
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+});
+
+it('requires explicit model and evidence choices and opens the cited run from the reply', async () => {
+  const { host, api, button, prepare, session, search } = await fixture();
+  await prepare();
+  expect(api.askLocalKnowledge).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', requestId: expect.any(String),
+    question: 'What marker?', query: 'Marker', sources: [run], model, confirmed: true });
+  expect(host.textContent).toContain('Sample reply');
+  await click(button('[1] Agentenlauf'));
+  expect(session).toHaveBeenCalledWith('s');
+  await setValue(search, 'Other');
+  expect(host.textContent).not.toContain('Sample reply');
+  expect(button('An Ollama senden').disabled).toBe(true);
+});
+
+it('clears an invalid model instead of silently retrying the question', async () => {
+  const { host, api, button, prepare } = await fixture();
+  api.askLocalKnowledge.mockRejectedValueOnce(Error('KNOWLEDGE_MODEL'));
+  await prepare();
+  expect(host.textContent).toContain('Lokales Modell nicht bestätigt');
+  expect(button('An Ollama senden').disabled).toBe(true);
+  expect(host.querySelector('[aria-label="Lokales Modell wählen"]')).toBeNull();
+  expect(api.askLocalKnowledge).toHaveBeenCalledTimes(1);
+});
+
+it.each(['stop', 'leave'])('stops only the pending question on %s and ignores a late answer', async mode => {
+  const { host, api, button, prepare, render } = await fixture();
+  let finish!: (value: KnowledgeAnswer) => void;
+  api.askLocalKnowledge.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  await prepare();
+  if (mode === 'stop') await click(button('Stoppen')); else await render('q');
+  expect(api.stopLocalKnowledge).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', requestId: api.askLocalKnowledge.mock.calls[0]![0].requestId });
+  await act(async () => { finish({ answer: 'Obsolete', citations: [1] }); });
+  expect(host.textContent).not.toContain('Obsolete');
+});

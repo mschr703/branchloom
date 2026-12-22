@@ -47,8 +47,11 @@ function validatedTurns(value: unknown): ProjectChatTurn[] {
     const text = string(turn.text, role === 'user' ? 4_000 : 5_000, 'project chat message');
     if (!text.trim()) throw new Error('Project chat message must not be empty');
     if (role === 'user') return { role, text };
+    if (turn.recipientKey !== undefined && (typeof turn.recipientKey !== 'string' || !/^[a-f0-9]{64}$/.test(turn.recipientKey)))
+      throw new Error('Invalid project chat recipient');
     if (turn.sources !== undefined && (!Array.isArray(turn.sources) || turn.sources.length > 8)) throw new Error('Invalid project chat sources');
     return { role, text, sources: (turn.sources as unknown[] | undefined)?.map(source) ?? [],
+      ...(typeof turn.recipientKey === 'string' && { recipientKey: turn.recipientKey }),
       indexedAt: optionalString(turn.indexedAt ?? null, 60, 'project chat index date') };
   });
 }

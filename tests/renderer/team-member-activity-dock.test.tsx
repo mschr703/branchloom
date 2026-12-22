@@ -31,6 +31,75 @@ async function openDock(host: HTMLElement) {
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
 }
 
+it('counts fresh running reports and host runs only, keeping pending, stop and stale statuses distinct', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const open = vi.fn();
+  const runningSince = '2026-11-29T10:29:00.000Z';
+  const hostCard = { ...cards[0]!, id: 'host', title: 'Host task', runningSince, memberRun: null };
+  const stopping = { ...cards[0]!, id: 'stopping', title: 'Waiting for stop', memberRun: {
+    ...cards[0]!.memberRun!, runId: 'stopping', stopRequestedAt: '2026-11-29T10:30:01.000Z',
+  } };
+  const old = { ...cards[0]!, id: 'old', title: 'Old run', memberRun: { ...cards[0]!.memberRun!, runId: 'old', updatedAt: runningSince } };
+  const render = (offline: boolean) => act(async () => {
+    root.render(<TeamMemberActivityDock ownMemberId={own} onOpenCard={open} observedAt="2026-11-29T10:30:30.000Z" offline={offline}
+      cards={[...cards, hostCard, stopping, old]} localActivity={{ host: { actorId: own, runId: 'earlier', output: 'Private text', state: 'old' } }} />);
+  });
+  try {
+    await render(false);
+    const toggle = host.querySelector<HTMLButtonElement>('.board-session-toggle')!;
+    expect(toggle.querySelector('.team-member-active-count')?.textContent).toBe('2 Agenten aktiv');
+    expect(toggle.getAttribute('aria-label')).toContain('Zustand ungewiss');
+    expect(toggle.getAttribute('aria-label')).toContain('Stopp angefordert');
+    expect(toggle.getAttribute('aria-label')).toContain('Start reserviert');
+    expect(toggle.getAttribute('aria-label')).not.toContain('Start wird gemeldet');
+    await openDock(host);
+    expect(host.textContent).not.toContain('Private text');
+    const row = [...host.querySelectorAll<HTMLButtonElement>('.team-member-activity-row')].find(item => item.textContent?.includes('Host task'))!;
+    expect(row.textContent).toContain('Hostlauf gemeldet');
+    await act(async () => row.click());
+    expect(open).toHaveBeenCalledExactlyOnceWith('host');
+    await render(true);
+    expect(toggle.querySelector('.team-member-active-count')?.textContent).toBe('Letzter Stand');
+    expect(toggle.textContent).not.toContain('Agenten aktiv');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
+it('enlarges the selected local log in place and restores keyboard focus without stopping a run', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const open = vi.fn();
+  try {
+    await act(async () => root.render(<TeamMemberActivityDock cards={cards} ownMemberId={own} onOpenCard={open}
+      observedAt="2026-11-29T10:30:20.000Z" localActivity={{ [cards[0]!.id]: { actorId: own, runId: cards[0]!.memberRun!.runId,
+        output: 'Local log', state: 'running' } }} />));
+    const toggle = host.querySelector<HTMLButtonElement>('.board-session-toggle')!;
+    expect(toggle.querySelector('.team-member-active-count')?.textContent).toBe('1 Agent aktiv');
+    await openDock(host);
+    const mine = host.querySelectorAll<HTMLButtonElement>('.board-session-scope button')[1]!;
+    await act(async () => mine.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('.team-member-activity-open-log')!.click());
+    const log = host.querySelector('[role="log"]')!;
+    expect(log.textContent).toContain('Local log');
+    const size = host.querySelector<HTMLButtonElement>('[aria-label="Laufansicht vergrößern"]')!;
+    size.focus();
+    await act(async () => size.click());
+    expect(host.querySelector('[data-large=true] [role="log"]')).toBe(log);
+    expect(mine.getAttribute('aria-pressed')).toBe('true');
+    const escape = () => act(async () => { size.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    await escape();
+    expect(host.querySelector('[data-large]')).toBeNull();
+    expect(host.querySelector('[role="log"]')).toBe(log);
+    await escape();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(toggle);
+    expect(host.textContent).not.toContain('Local log');
+    expect(open).not.toHaveBeenCalled();
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
 it('keeps eight events compact and preserves the manual choice across changing run and event counts', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.append(host);

@@ -28,6 +28,7 @@ import { deputyLabels } from './team-manager-deputy-language';
 import { DirectRunSupplement } from './DirectRunSupplement';
 import { TeamRunSupplement } from './TeamRunSupplement';
 import { ManagerMoments } from './ManagerMoments';
+import { ManagerPrompts } from './ManagerPrompts';
 import { ManagerFollowups } from './ManagerFollowups';
 import { managerEntry, ManagerNavigation, type ManagerNavigate } from './ManagerNavigation';
 import type { AgentQuestionAdvice, AgentQuestionSelection } from '../../shared/manager-agent-question';
@@ -196,6 +197,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
   const defaultQuestion = agentQuestion ? clarify('prompt') : initialQuestion ?? (topicCardId ? t.cardHelp
     : board.cards.length ? label('defaultQuestion') : '');
   const [question, setQuestion] = useState(defaultQuestion);
+  const [questionEdited, setQuestionEdited] = useState(false);
   const [projection, setProjection] = useState<DeviceManagerPreview | null>(null);
   const [answer, setAnswer] = useState<DeviceManagerAnswer | null>(null);
   // One view, one verified board version. History has no persistence, draft or model handoff.
@@ -550,10 +552,16 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
             <TeamRunSupplement workspaceId={workspaceId} projectId={projectId} expectedMemberId={memberId}
               cardId={topic.id} link={topic.supplement} offline={offline} />
           </>}
+          {!agentQuestion && !runId && !selectedTopic && !offline && !projection && !answer &&
+            <ManagerPrompts scope={{projectId,team:{workspaceId,expectedMemberId:memberId}}}
+              project={board.projectName} hasCards={board.cards.some(card => !card.completedAt)} partial={board.truncated}
+              disabled={blocked || !!quota} text={question} pristine={!questionEdited && !initialQuestion && question === defaultQuestion}
+              onDraft={text => { clear(); setQuestionEdited(true); setQuestion(text); questionBox.current?.focus(); }}
+              onPlanApplied={onPlanApplied} />}
           {projection ? <div tabIndex={-1} ref={previewPanel}><Projection preview={projection} /></div> : <label>{t.projectQuestion}
             <textarea rows={2} ref={questionBox} maxLength={600} disabled={blocked}
               placeholder={board.cards.length ? t.cardQuestion : t.help}
-              value={question} onChange={event => { clear(); setQuestion(event.currentTarget.value); }} />
+              value={question} onChange={event => { clear(); setQuestionEdited(true); setQuestion(event.currentTarget.value); }} />
           </label>}
           {!agentQuestion && !runId && !offline && (!projection || answer) &&
             <ManagerMeeting scope={scope} question={question} cardId={selectedTopic} disabled={blocked}

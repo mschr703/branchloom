@@ -1,0 +1,113 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { LocalKnowledge } from '../../src/main/local-knowledge';
+import { searchProjectMemoryIndex, syncTasks } from '../../src/main/project-memory-index';
+import { StudioStore } from '../../src/main/store';
+import type { KnowledgeRequest, KnowledgeSource } from '../../src/shared/local-knowledge';
+
+const model = { name: 'synthetic:1', digest: 'a'.repeat(64) };
+const installed = { ...model, size: 1024, details: { format: 'gguf' } };
+const local = { details: installed.details, capabilities: ['completion'], modelfile: 'FROM /test/blobs/sha256-' + 'b'.repeat(64) };
+const reply = (citations: number[] = [1]) => ({ done: true, message: { role: 'assistant',
+  content: JSON.stringify({ answer: 'See the marker.', citations }) } });
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'knowledge-synthetic-'));
+  const store = new StudioStore(join(root, 'test.sqlite'));
+  onTestFinished(() => { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3 }); });
+  const projectId = store.createProject({ name: 'Never share name', path: root }).id;
+  const columnId = store.snapshot(projectId).columns[0]!.id;
+  const card = store.createCard({ projectId, columnId, title: 'Sample', description: 'Marker in task' });
+  store.createCard({ projectId, columnId, title: 'Other', description: 'Excluded data' });
+  const session = store.createSession({ cardId: card.id, agentId: store.agents()[0]!.id });
+  store.appendOutput(session.id, 'Marker in run');
+  store.finishSession(session.id, 'exited', 0);
+  syncTasks(store, projectId);
+  const query = 'Marker';
+  const sources: KnowledgeSource[] = (['task', 'conversation'] as const).map(kind => {
+    const hit = searchProjectMemoryIndex(store, { projectId, query, kind }).hits[0]!;
+    return { kind, sourceId: hit.sourceId, title: hit.title, snippet: hit.snippet, updatedAt: hit.updatedAt };
+  });
+  const input: KnowledgeRequest = { projectId, requestId: randomUUID(), confirmed: true, model, query,
+    question: 'Where is the marker?', sources };
+  const transport = vi.fn<typeof fetch>(async url => {
+    if (url === 'http://127.0.0.1:11434/api/tags') return Response.json({ models: [installed] });
+    if (url === 'http://127.0.0.1:11434/api/show') return Response.json(local);
+    if (url === 'http://127.0.0.1:11434/api/chat') return Response.json(reply([2, 1]));
+    throw Error('unexpected endpoint');
+  });
+  return { store, input, card, transport, service: new LocalKnowledge(store, transport) };
+}
+
+it('sends only the confirmed text to a checked local completion model and returns bounded source numbers', async () => {
+  const { service, input, transport } = fixture();
+  expect(transport).not.toHaveBeenCalled();
+  expect(await service.ask(input)).toEqual({ answer: 'See the marker.', citations: [2, 1] });
+  expect(transport).toHaveBeenCalledTimes(3);
+  for (const [, init] of transport.mock.calls) expect(init).toMatchObject({ redirect: 'error', credentials: 'omit' });
+  const data = String(transport.mock.calls[2]![1]!.body);
+  expect(data).toContain('Marker in task');
+  expect(data).toContain('Marker in run');
+  for (const privateText of ['Excluded data', input.projectId, 'Never share name', ...input.sources.map(s => s.sourceId)])
+    expect(data).not.toContain(privateText);
+  expect(JSON.parse(data)).not.toHaveProperty('tools');
+});
+
+it('omits remote and unverified models and refuses a changed digest, a remote alias and a non-chat model', async () => {
+  const { service, input, transport } = fixture();
+  transport.mockResolvedValueOnce(Response.json({ models: [installed, { ...installed, name: 'example:cloud' },
+    { ...installed, remote_host: 'other' }, { ...installed, size: 0 }, { ...installed, digest: '' }] }));
+  expect(await service.models()).toEqual([model]);
+  await expect(service.ask({ ...input, model: { ...model, digest: 'c'.repeat(64) } })).rejects.toThrow('MODEL');
+  for (const data of [{ ...local, remote_model: 'remote' }, { ...local, capabilities: ['embedding'] }, { ...local, modelfile: 'FROM remote' }]) {
+    transport.mockResolvedValueOnce(Response.json({ models: [installed] })).mockResolvedValueOnce(Response.json(data));
+    await expect(service.ask(input)).rejects.toThrow('MODEL');
+  }
+  expect(transport.mock.calls.some(([url]) => String(url).endsWith('/chat'))).toBe(false);
+});
+
+it('rejects unconfirmed, sensitive, unrelated or stale excerpts before any model request', async () => {
+  const { service, input, card, transport, store } = fixture();
+  const first = input.sources[0]!;
+  for (const patch of [{ confirmed: false }, { sources: [] }, { sources: [first, first] },
+    { sources: [{ ...first, kind: 'code' }] }, { sources: [{ ...first, snippet: 'altered' }] }, { projectId: randomUUID() }]) {
+    await expect(service.ask({ ...input, ...patch } as KnowledgeRequest)).rejects.toThrow();
+  }
+  await expect(service.ask({ ...input, question: 'sk-' + 'x'.repeat(32) })).rejects.toThrow('BLOCKED');
+  store.updateCard({ id: card.id, description: 'New text before the next refresh' });
+  await expect(service.ask(input)).rejects.toThrow('STALE');
+  expect(transport).not.toHaveBeenCalled();
+});
+
+it('rechecks the actual task before sending the prompt and validates the reply against the chosen sources', async () => {
+  const { service, input, card, transport, store } = fixture();
+  for (const data of [reply([0]), reply([3]), reply([]), reply([1, 1]), { ...reply(), done: false },
+    { ...reply(), message: { role: 'assistant', content: JSON.stringify({ answer: 'See [3].', citations: [1] }) } },
+    { ...reply(), message: { ...reply().message, tool_calls: [{}] } }, { output: 'x'.repeat(25_000) }]) {
+    transport.mockResolvedValueOnce(Response.json({ models: [installed] })).mockResolvedValueOnce(Response.json(local))
+      .mockResolvedValueOnce(Response.json(data));
+    await expect(service.ask(input)).rejects.toThrow('ANSWER');
+  }
+  transport.mockClear().mockResolvedValueOnce(Response.json({ models: [installed] })).mockImplementationOnce(async () => {
+    store.updateCard({ id: card.id, description: 'Changed during model check' });
+    return Response.json(local);
+  });
+  await expect(service.ask(input)).rejects.toThrow('STALE');
+  expect(transport).toHaveBeenCalledTimes(2);
+});
+
+it('cancels only the named request and permits another explicit attempt', async () => {
+  const { service, input, transport } = fixture();
+  transport.mockImplementationOnce(async (_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(Error('cancelled')));
+  }));
+  const pending = service.ask(input);
+  service.stop({ ...input, requestId: randomUUID() });
+  await expect(service.ask({ ...input, requestId: randomUUID() })).rejects.toThrow('BUSY');
+  service.stop(input);
+  await expect(pending).rejects.toThrow('STOPPED');
+  await expect(service.ask({ ...input, requestId: randomUUID() })).resolves.toMatchObject({ citations: [2, 1] });
+});

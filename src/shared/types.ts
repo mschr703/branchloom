@@ -564,7 +564,7 @@ export interface StudioAPI {
   linkIdeaMatch(input: { projectId: string; ideaId: string; kind: IdeaMatchKind; sourceId: string; expectedSignature: string }): Promise<IdeaMatchPreview>;
   unlinkIdeaMatch(input: { projectId: string; ideaId: string; kind: IdeaMatchKind; sourceId: string }): Promise<IdeaMatchPreview>;
   saveIdea(input: { projectId: string; id?: string; createToken?: string; title: string; body: string; category: import('./ideas').IdeaCategory; turns: DraftTurn[]; placementDraft?: import('./ideas').IdeaPlacementDraft | null }): Promise<import('./ideas').Idea>;
-  discussIdea(input: { projectId: string; turns: DraftTurn[]; title: string; body: string; category: import('./ideas').IdeaCategory }): Promise<import('./ideas').IdeaReply>;
+  discussIdea(input: { projectId: string; turns: DraftTurn[]; title: string; body: string; category: import('./ideas').IdeaCategory; recipientKey?: string }): Promise<import('./ideas').IdeaReply>;
   previewIdeaSelection(input: { projectId: string; ideaIds: string[] }): Promise<import('./ideas').IdeaSelectionPreview>;
   discussIdeaSelection(input: { projectId: string; ideaIds: string[]; previewToken: string; turns: DraftTurn[] }): Promise<import('./ideas').IdeaReply>;
   previewIdeaSynthesis(input: { projectId: string; ideaIds: string[]; selectionPreviewToken: string; title: string; body: string; category: import('./ideas').IdeaCategory }): Promise<import('./ideas').IdeaSynthesisPreview>;
@@ -707,6 +707,9 @@ export interface StudioAPI {
   searchSessionTranscripts(input: { projectId: string; query: string }): Promise<SessionSearchHit[]>;
   refreshProjectMemoryIndex(projectId: string, force?: boolean): Promise<ProjectMemoryIndexStatus>;
   searchProjectMemoryIndex(input: ProjectMemorySearchInput): Promise<ProjectMemorySearch>;
+  localKnowledgeModels(): Promise<import('./local-knowledge').KnowledgeModel[]>;
+  askLocalKnowledge(input: import('./local-knowledge').KnowledgeRequest): Promise<import('./local-knowledge').KnowledgeAnswer>;
+  stopLocalKnowledge(input: import('./local-knowledge').KnowledgeTarget): Promise<void>;
   projectMemoryMapSources(projectId: string): Promise<import('./project-memory-index').ProjectMemoryMapSources>;
   readProjectMemorySource(input: ProjectMemorySourceInput): Promise<ProjectMemorySourceDetail | null>;
   sessionForProject(input: { projectId: string; sessionId: string }): Promise<Session>;
@@ -747,7 +750,7 @@ export interface StudioAPI {
   queueCandidates(projectId: string): Promise<Card[]>;
   queueResults(projectId: string): Promise<import('./queue-results').QueueResults>;
   skipQueuedCard(input: { projectId: string; workflowId: string; reason: string }): Promise<ProjectQueue>;
-  workflowAgentSettings(check?: 'codex'): Promise<WorkflowAgentSettings & Pick<import('./conversation-agent').ConversationProfile, 'codexStatus'>>;
+  workflowAgentSettings(check?: 'codex' | 'private'): Promise<WorkflowAgentSettings & Pick<import('./conversation-agent').ConversationProfile, 'codexStatus'> & { recipient?: import('./project-chat').ProjectChatRecipient | null }>;
   reviewSkills(request: import('./review-skills').SkillRequest): Promise<import('./review-skills').SkillResponse>;
   conversationAgent(scope: import('./conversation-agent').ConversationScope): Promise<import('./conversation-agent').ConversationProfile>;
   saveConversationAgent(input: import('./conversation-agent').ConversationChoice): Promise<import('./conversation-agent').ConversationProfile>;
@@ -762,6 +765,7 @@ export interface StudioAPI {
   createPlanComment(input: { planId: string; fingerprint: string; line: number; body: string }): Promise<import('./plan-review').PlanComment>;
   acceptReviewedPlan(input: { planId: string; fingerprint: string }): Promise<Workflow>;
   discussTaskDraft(input: { projectId: string; turns: DraftTurn[] }): Promise<TaskDraftReply>;
+  personalPrompts(input: import('./personal-prompts').PersonalPromptRequest): Promise<import('./personal-prompts').PersonalPromptResult>;
   discussProject(input: ProjectChatInput): Promise<ProjectChatReply>;
   listProjectChatThreads(projectId: string): Promise<import('./project-chat').ProjectChatThreadSummary[]>;
   getProjectChatThread(input: import('./project-chat').ProjectChatThreadInput): Promise<import('./project-chat').ProjectChatThread>;

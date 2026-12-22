@@ -2,6 +2,7 @@ import { changedPlan, plannedDateDraft, PlannerEditButton, PlannerForm, PlannerP
   planningDraft, type PlanningDraft } from './PlannerRowControls';
 export { plannedDateDraft } from './PlannerRowControls';
 import { ReviewMarks, useReviewTargets } from './BoardReviews';
+import { BoardCardLabels } from './BoardCardLabels';
 import { LocalCardMenu, type LocalCardCommands } from './LocalCardMenu';
 import { boardLabels, boardCount } from '../board-language';
 import { TeamQuestionHint } from './TeamQuestionHint';
@@ -139,7 +140,12 @@ export function PlannerTableView({ commands, reportedRuns, coordinationByCard, c
             const changed = isEditing && changedPlan(editing, card);
             const review = reviewTarget(card);
             return <Fragment key={card.id}><tr {...review.target} data-card-id={card.id} data-area={cardPlanningArea(card) ?? ''}>
-              <td className="planner-table-task"><button type="button" aria-describedby={[coordinationByCard?.[card.id]?.openQuestions ? `team-question-${card.id}` : null, report ? `team-run-${card.id}` : null].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${t('openDetails')}`} {...review.button}><span className="planner-table-id">{review.check}#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
+              <td className="planner-table-task"><button type="button" aria-describedby={[
+                card.labels.length ? `planner-labels-${card.id}` : null,
+                coordinationByCard?.[card.id]?.openQuestions ? `team-question-${card.id}` : null,
+                report ? `team-run-${card.id}` : null,
+              ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${t('openDetails')}`} {...review.button}><span className="planner-table-id">{review.check}#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
+                <BoardCardLabels labels={card.labels} id={`planner-labels-${card.id}`} />
                 <TeamQuestionHint cardId={card.id} link={coordinationByCard?.[card.id]} language={language} />
                 {report && <span className="planner-table-report" id={`team-run-${card.id}`}>{report}</span>}
                 <span className="planner-table-description">{card.description || (t('noDescription'))}</span></button><ReviewMarks id={card.id} table />

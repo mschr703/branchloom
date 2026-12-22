@@ -1,12 +1,16 @@
 :root[data-theme] .team-member-activity-dock {
   container: member-runs / inline-size;
-  flex: none;
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: min(155px, 34dvh);
   margin: 8px 0 0;
   border-bottom: 1px solid var(--border);
 }
 :root[data-theme] .team-member-activity-dock .board-session-toggle {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 12px;
   min-height: 40px;
@@ -14,6 +18,37 @@
   white-space: nowrap;
   font-size: 13px;
 }
+:root[data-theme] .board-session-dock.team-member-activity-dock:has(> .board-session-toggle[aria-expanded='false']) {
+  min-height: 32px;
+  border: 0;
+  margin-top: 3px;
+  background: transparent;
+}
+:root[data-theme] .board-session-dock.team-member-activity-dock > button.board-session-toggle[aria-expanded='false'] {
+  width: fit-content;
+  align-self: center;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 3px 10px;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px 7px 0 0;
+}
+:root[data-theme] .board-session-dock.team-member-activity-dock > .board-session-toggle[aria-expanded='false']:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+:root[data-theme] .team-member-activity-dock .board-session-toggle[aria-expanded='false']
+  :is(.team-member-latest, .team-member-dock-heading, time, strong) { display: none; }
+:root[data-theme] .team-member-active-count {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-variant-numeric: tabular-nums; min-width: 0;
+}
+:root[data-theme] .team-member-active-count[data-running='true'] { color: var(--text); }
+:root[data-theme] .team-member-active-count svg { color: var(--muted); flex: none; }
 :root[data-theme] .team-member-activity-dock .board-session-toggle > svg { flex: none; }
 :root[data-theme] .team-member-activity-dock .board-session-toggle > strong,
 :root[data-theme] .team-member-activity-dock .board-session-toggle > time {
@@ -38,12 +73,24 @@
 :root[data-theme] .team-member-activity-content {
   display: flex;
   flex-direction: column;
+  min-height: 0;
   max-height: min(276px, 30dvh);
   padding-inline: 10px;
   font-size: 13px;
   line-height: 1.4;
 }
-:root[data-theme] .team-member-activity-content .board-session-scope {
+:root[data-theme] .team-member-activity-dock[data-large] .team-member-activity-content {
+  height: min(670px, 62dvh);
+  max-height: none;
+}
+:root[data-theme] .team-member-activity-dock[data-large] .team-member-activity-log pre {
+  max-height: min(380px, 35dvh);
+}
+:root[data-theme] .team-member-activity-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   flex: none;
   min-height: 40px;
   border-block: 1px solid var(--border);
@@ -196,11 +243,11 @@
 }
 @container member-runs (max-width: 700px) {
   :root[data-theme] .team-member-activity-dock .board-session-toggle { gap: 8px; }
+  :root[data-theme] .team-member-dock-heading { display: none; }
   :root[data-theme] .team-member-activity-dock .board-session-toggle > time,
   :root[data-theme] .team-member-activity-dock .team-member-latest ~ strong { display: none; }
 }
 @container member-runs (max-width: 500px) {
-  :root[data-theme] .team-member-dock-heading:has(+ .team-member-latest) { display: none; }
   :root[data-theme] .team-member-activity-row,
   :root[data-theme] .team-member-event { grid-template-columns: 6px minmax(0, 1fr); row-gap: 2px; }
   :root[data-theme] .team-member-activity-report,

@@ -1,15 +1,25 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, Terminal } from 'lucide-react';
+import { ChevronUp, CircleHelp, Clock3, GripHorizontal, Maximize2, Minimize2, OctagonPause } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamMemberRunEvent } from '../../main/team-workspace';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
 import { observedSessionActivity, readableSessionOutput } from '../activity-transcript';
+import { boardCount, boardLabels } from '../board-language';
+import { useUiLanguage } from '../ui-language';
+import { reportedCardState } from './RemoteTeamCardActivity';
 import './board-session-dock.css';
 import './team-member-activity-dock.css';
 
 type MemberCard = CollaborativeTeamBoard['cards'][number];
 type MemberRun = NonNullable<MemberCard['memberRun']> | CollaborativeTeamBoard['recentMemberRuns'][number];
 type Scope = 'all' | 'mine' | 'team';
+const dockLabels = {
+  de: ['Agentenläufe im Team', 'Laufansicht vergrößern', 'Laufansicht verkleinern', 'Meine'],
+  en: ['Team agent runs', 'Enlarge run view', 'Reduce run view', 'Mine'],
+  fr: ['Exécutions des agents de l’équipe', 'Agrandir les exécutions', 'Réduire les exécutions', 'Les miennes'],
+  'zh-CN': ['团队智能体运行', '放大运行视图', '缩小运行视图', '我的'],
+  ru: ['Запуски агентов команды', 'Увеличить область запусков', 'Уменьшить область запусков', 'Мои'],
+} as const;
 type LocalActivity = Record<string, { actorId: string; runId: string; output: string; raw?: string; state: string }>;
 const eventLabels: Record<TeamMemberRunEvent['kind'], string> = {
   reserved: 'Start reserviert', dispatching: 'Agentenstart beansprucht', running: 'Laufend gemeldet',
@@ -52,14 +62,31 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
   eventsError?: boolean; localActivity?: LocalActivity; offline?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [large, setLarge] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const language = useUiLanguage();
+  const t = boardLabels(language);
+  const [heading, enlarge, reduce, mine] = dockLabels[language];
   const [scope, setScope] = useState<Scope>('all');
   const [selectedLog, setSelectedLog] = useState<string | null>(null);
   const panelId = useId();
   const logId = useId();
-  useEffect(() => { setScope('all'); setSelectedLog(null); }, [ownMemberId]);
+  useEffect(() => { setScope('all'); setSelectedLog(null); setLarge(false); }, [ownMemberId]);
+  const collapse = () => { setExpanded(false); setLarge(false); setSelectedLog(null); toggle.current?.focus(); };
+
+  // Use the same evidence as the card and the top strip. The grip counts the visible board, never history.
+  const states = cards.map(card => reportedCardState(card, observedAt, offline));
+  const running = states.filter(state => state === 'running').length;
+  const uncertain = states.includes('uncertain');
+  const stopping = states.includes('stopping');
+  const reserved = cards.some((card, i) => states[i] === 'pending' && card.memberRun?.state === 'reserved');
+  const dispatching = cards.some((card, i) => states[i] === 'pending' && card.memberRun?.state === 'dispatching');
+  const live = offline ? t('last') : boardCount(language, 'agents', running);
+  const activityLabel = [heading, live, uncertain && t('reportUncertain'), stopping && t('reportStopping'),
+    reserved && t('reportReserved'), dispatching && t('reportStarting')].filter(Boolean).join(' · ');
 
   // Keep the executing device's local transcript reachable after the active row disappears.
-  const active = cards.filter(card => card.memberRun ||
+  const active = cards.filter(card => card.memberRun || card.runningSince ||
     (ownMemberId && localActivity[card.id]?.actorId === ownMemberId &&
       !recentMemberRuns.some(run => run.cardId === card.id)))
     .map(card => ({ card, run: card.memberRun as MemberRun | null }));
@@ -70,7 +97,7 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
     });
   const runs = [...active, ...recent];
   const matches = (actorId: string) => scope === 'all' || (scope === 'mine' ? actorId === ownMemberId : actorId !== ownMemberId);
-  const filtered = runs.filter(({ run }) => run ? matches(run.actorId) : scope !== 'team');
+  const filtered = runs.filter(({ run, card }) => run ? matches(run.actorId) : card.runningSince ? scope !== 'mine' : scope !== 'team');
   const history = events.filter(event => matches(event.actorId))
     .sort((a, b) => Date.parse(eventTime(b)) - Date.parse(eventTime(a)) || b.sequence - a.sequence);
   const scopeLabel = scope === 'mine' ? 'Meine: ' : scope === 'team' ? 'Team: ' : '';
@@ -90,7 +117,8 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
     actor: latest.actorName, title: latest.cardTitle, at: eventTime(latest), stale: offline || eventsError,
   } : null;
   const headline = summary ? `${summary.stale ? 'Letzter Stand: ' : ''}${summary.label} · ${summary.actor} · ${summary.title}`
-    : filtered[0] ? 'Lokaler Lauf · ' + filtered[0].card.title : eventsError ? 'Verlauf nicht erreichbar' : '';
+    : filtered[0] ? (filtered[0].card.runningSince ? t('hostReport') : 'Lokaler Lauf') + ' · ' + filtered[0].card.title
+    : eventsError ? 'Verlauf nicht erreichbar' : '';
   const renderEvent = (event: TeamMemberRunEvent) => {
     const visible = cards.some(card => card.id === event.cardId);
     const review = moved(event);
@@ -109,41 +137,61 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
         <small>Quelle #{event.sequence}</small></span>
     </button>;
   };
-  return <section className="board-session-dock team-member-activity-dock" aria-label="Team-Agentenläufe">
-    <button type="button" className="board-session-toggle" aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
-      aria-label={['Agentenläufe im Team', count, headline, summary && formatTime(summary.at), expanded ? 'Einklappen' : 'Ausklappen'].filter(Boolean).join(' · ')}
-      onClick={() => { setExpanded(value => !value); setSelectedLog(null); }}>
-      <Terminal size={15} aria-hidden="true" /><span className="team-member-dock-heading">Agentenläufe im Team</span>
+  return <section className="board-session-dock team-member-activity-dock"
+    aria-label={language === 'de' ? 'Team-Agentenläufe' : heading} data-large={large || undefined}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || !expanded) return;
+      event.preventDefault(); event.stopPropagation();
+      if (large) setLarge(false);
+      else collapse();
+    }}>
+    <button ref={toggle} type="button" className="board-session-toggle" aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
+      title={[activityLabel, headline].filter(Boolean).join(' · ')}
+      aria-label={[activityLabel, count, headline, summary && formatTime(summary.at), t(expanded ? 'collapse' : 'expand')].filter(Boolean).join(' · ')}
+      onClick={() => expanded ? collapse() : setExpanded(true)}>
+      <GripHorizontal size={16} aria-hidden />
+      <span className="team-member-active-count" data-running={running > 0}>{live}
+        {uncertain && <CircleHelp size={14} aria-hidden />}
+        {stopping && <OctagonPause size={14} aria-hidden />}
+        {(reserved || dispatching) && <Clock3 size={14} aria-hidden />}
+      </span>
+      <span className="team-member-dock-heading">{heading}</span>
       {headline && <span className="team-member-latest" title={headline}>{headline}</span>}
       {summary && <time dateTime={summary.at}>{formatTime(summary.at)}</time>}
       <strong>{count}</strong>
-      <ChevronDown size={15} aria-hidden="true" />
+      <ChevronUp size={15} aria-hidden="true" />
     </button>
     {expanded && <div id={panelId} className="team-member-activity-content">
-      <div className="board-session-scope" role="group" aria-label="Laufquelle">
+      <div className="team-member-activity-tools">
+      <div className="board-session-scope" role="group" aria-label={t('source')}>
         {(['all', 'mine', 'team'] as const).map(value => <button key={value} type="button" aria-pressed={scope === value}
           disabled={value !== 'all' && !ownMemberId} onClick={() => { setScope(value); setSelectedLog(null); }}>
-          {value === 'all' ? 'Alle' : value === 'mine' ? 'Meine' : 'Team'}</button>)}
+          {value === 'all' ? t('all') : value === 'mine' ? mine : t('team')}</button>)}
       </div>
+      <button type="button" className="icon-button" aria-label={large ? reduce : enlarge} title={large ? reduce : enlarge}
+        aria-controls={panelId} onClick={() => setLarge(value => !value)}>
+        {large ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
+      </button></div>
       <div className="team-member-activity-scroll" tabIndex={0} role="region" aria-label="Läufe und Verlauf">
         <div className="team-member-activity-list" aria-live="polite">
           {filtered.map(({ card, run }) => {
             const reportedAt = run ? formatTime(runTime(run)) : '';
-            const report = status(run, observedAt);
-            const label = offline && run ? 'Letzter Stand: ' + report : report;
-            const freshness = offline ? 'stale' : !run ? 'local' : run.state === 'succeeded' || run.state === 'failed'
+            const host = !run && !!card.runningSince;
+            const report = host ? t('hostReport') : status(run, observedAt);
+            const label = offline && (run || host) ? t('last') + ': ' + report : report;
+            const freshness = offline ? 'stale' : !run ? host ? 'fresh' : 'local' : run.state === 'succeeded' || run.state === 'failed'
               ? 'fresh' : memberRunFreshness(run.state, run.updatedAt, observedAt);
             const local = localActivity[card.id];
-            const activity = ownMemberId && local?.actorId === ownMemberId && (!run ||
+            const activity = !host && ownMemberId && local?.actorId === ownMemberId && (!run ||
               (run.actorId === ownMemberId && local.runId === run.runId)) ? local : null;
             const observed = activity?.output ? observedSessionActivity(activity.output) : null;
             const showLog = activity?.runId === selectedLog;
             return <div key={run?.runId ?? card.id} className="team-member-activity-entry">
               <button type="button" className="team-member-activity-row" onClick={() => onOpenCard(card.id)}
-                aria-label={`${card.title} öffnen, ${run?.actorName ?? 'lokaler Agent'}, ${label}${run ? ', zuletzt gemeldet ' + reportedAt : ''}`}>
+                aria-label={`${card.title} öffnen, ${run?.actorName ?? (host ? t('host') : 'lokaler Agent')}, ${label}${run ? ', zuletzt gemeldet ' + reportedAt : ''}`}>
                 <span className="team-member-activity-marker" data-freshness={freshness} aria-hidden="true" />
                 <span className="team-member-activity-work"><strong>{card.title}</strong>
-                  <small>{run?.actorName ?? 'Lokaler Agent'}{activity?.state ? ' · ' + activity.state : ''}</small>
+                  <small>{run?.actorName ?? (host ? t('host') : 'Lokaler Agent')}{activity?.state ? ' · ' + activity.state : ''}</small>
                   {observed && <small className="team-member-activity-observed">{observed}</small>}</span>
                 <span className="team-member-activity-report"><span>{label}</span>
                   {run && <time dateTime={runTime(run)}>Zuletzt {reportedAt}</time>}</span>

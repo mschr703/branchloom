@@ -95,6 +95,24 @@ it('uses the dedicated area and manual next step while retaining actual run stat
   expect(failed).toContain('Lauf fehlgeschlagen');
 });
 
+it('shows compact local labels under the title and keeps the existing run description accessible', () => {
+  const task = { ...cards[0]!, labels: ['UI', 'Search', 'Docs', 'QA', 'API'], planningArea: 'Onboarding' };
+  const host = document.createElement('div');
+  host.innerHTML = renderToStaticMarkup(<PlannerTableView cards={[task, cards[2]!]} columns={columns} sessions={sessions}
+    reportedRuns={new Map([[task.id, 'Saved run']])} projectMembers={null} groupBy="area" language="de" onOpenCard={() => undefined} />);
+  const row = host.querySelector('[data-card-id="first"]')!;
+  expect(row.getAttribute('data-area')).toBe('Onboarding');
+  const button = row.querySelector('.planner-table-task > button')!;
+  expect(button.getAttribute('aria-describedby')).toBe('planner-labels-first team-run-first');
+  const labels = button.querySelectorAll('strong + #planner-labels-first .card-label');
+  expect(Array.from(labels, label => label.textContent)).toEqual(['UI', 'Search', 'Docs', '+2']);
+  expect(labels[3]?.getAttribute('aria-label')).toBe('QA, API');
+  expect(button.querySelector('#team-run-first')?.textContent).toBe('Saved run');
+  const empty = host.querySelector('[data-card-id="third"] .planner-table-task > button')!;
+  expect(empty.querySelector('.task-card-metadata')).toBeNull();
+  expect(empty.hasAttribute('aria-describedby')).toBe(false);
+});
+
 it('opens the selected real card from the table', async () => {
   const host = document.createElement('div'); document.body.append(host);
   const root = createRoot(host);
@@ -103,7 +121,10 @@ it('opens the selected real card from the table', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   try {
     await act(async () => { root.render(<PlannerTableView cards={cards} columns={columns} sessions={sessions} projectMembers={null} groupBy="stage" language="de" onOpenCard={onOpenCard} />); });
-    await act(async () => { host.querySelector<HTMLButtonElement>('.planner-table-task button')!.click(); });
+    const button = host.querySelector<HTMLButtonElement>('.planner-table-task button')!;
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    await act(async () => { button.click(); });
     expect(onOpenCard).toHaveBeenCalledWith('first');
   } finally {
     await act(async () => { root.unmount(); });

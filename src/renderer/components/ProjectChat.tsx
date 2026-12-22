@@ -7,7 +7,7 @@ import { ArrowUpLeft, ArrowUpRight, ArrowUp, ChevronDown, History, Lightbulb, Li
 import type { ProjectSnapshot } from '../../shared/types';
 import type { DraftTurn } from '../../shared/task-draft';
 import { currentIdeaPlacement, type IdeaCategory, type IdeaReply } from '../../shared/ideas';
-import type { ProjectChatRun, ProjectChatReply, ProjectChatSuggestion, ProjectChatThreadSummary } from '../../shared/project-chat';
+import { recipientChanged, type ProjectChatRecipient, type ProjectChatRun, type ProjectChatReply, type ProjectChatSuggestion, type ProjectChatThreadSummary } from '../../shared/project-chat';
 import type { ProjectMemoryHit } from '../../shared/project-memory-index';
 import { prepareChatCanvasNode } from '../project-chat-canvas';
 import { deadlineError } from './workflow-language';
@@ -21,6 +21,7 @@ import { mentionsBoard } from './chat-board-context';
 import { ProjectChatInfo } from './ProjectChatInfo';
 import { CardCaptureCompare } from './ProjectResultCaptures';
 import { ProjectPlanningButton } from './ProjectPlanning';
+import { ManagerPrompts } from './ManagerPrompts';
 import { ConversationPlanButton } from './ConversationPlan';
 
 interface Props {
@@ -43,7 +44,7 @@ interface Props {
   focusCard?: { cardId: string; token: number } | null;
 }
 
-interface ConversationTurn extends DraftTurn { sources?: ProjectMemoryHit[]; indexedAt?: string | null; restored?: boolean }
+interface ConversationTurn extends DraftTurn { sources?: ProjectMemoryHit[]; indexedAt?: string | null; restored?: boolean; recipientKey?: string }
 interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
   category: IdeaCategory; turns: DraftTurn[]; createToken: string; saveAttempted: boolean }
 const chatError = (reason: unknown): string => {
@@ -61,9 +62,14 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const projectId = snapshot.project.id;
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
   const [message, updateMessage] = useState('');
+  const [recipient, setRecipient] = useState<ProjectChatRecipient | null>();
+  const [recipientEpoch, reloadRecipient] = useState(0);
+  const [draftKey, bindDraft] = useState<string>();
+  const [historyKey, approveHistory] = useState<string>();
   const [runScope, setRunScope] = useState<ProjectChatRun>();
   function setMessage(text: string) {
-    if (!text.trim()) setRunScope(undefined);
+    if (!text.trim()) { setRunScope(undefined); bindDraft(undefined); }
+    else if (!message.trim()) bindDraft(recipient?.key);
     updateMessage(text);
   }
   const [agentReady, setAgentReady] = useState(false);
@@ -100,6 +106,17 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const scopedCard = runScope && snapshot.cards.find(row => row.id === runScope.cardId && row.projectId === projectId);
   const separateDraft = !!message.trim() && !!(followRun || runScope);
   const latest = turns.at(-1);
+  // Legacy histories carry no recipient. Require consent before continuing them, too.
+  const checkRecipient = !!recipient && ((!!message.trim() && draftKey !== recipient.key)
+    || (!!latest && (historyKey ?? latest.recipientKey) !== recipient.key));
+  const canDiscuss = agentReady && recipient !== null && !checkRecipient;
+  useLayoutEffect(() => { approveHistory(undefined); }, [projectId, threadId, turns.length, recipient?.key]);
+
+  function reportChatError(reason: unknown) {
+    if (chatError(reason) !== recipientChanged) { setError(chatError(reason)); return; }
+    setError(t.changedRecipient);
+    setAgentReady(false); setRecipient(null); reloadRecipient(value => value + 1);
+  }
   let canvasProblem = '';
   if (draft?.kind === 'canvas') {
     try { prepareChatCanvasNode(projectId, draftReply, draft); }
@@ -201,7 +218,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       } catch (reason) { setError(deadlineError(reason, language)); }
       return;
     }
-    if (!agentReady) return;
+    if (!canDiscuss) return;
     if (turns.length >= 200) { setError(t.full); return; }
     if (mentionsBoard(message)) onBoardDiscussion?.();
     const next: ConversationTurn[] = [...(runScope ? [] : turns.slice(-10)), { role: 'user', text: message.trim() }];
@@ -210,10 +227,12 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     setBusy(true); setError('');
     try {
       const answer = await window.studio.discussProject({ projectId, language, ...(runScope && { run: runScope }),
+        ...(recipient && { recipientKey: recipient.key }),
         turns: next.map(({ role, text }) => ({ role, text })) });
       if (epoch !== projectEpoch.current) return;
       const completed: ConversationTurn[] = [...turns, { role: 'user', text: message.trim() },
-        { role: 'assistant', text: answer.answer, sources: answer.sources, indexedAt: answer.index.indexedAt }];
+        { role: 'assistant', text: answer.answer, sources: answer.sources, indexedAt: answer.index.indexedAt,
+          ...(recipient && { recipientKey: recipient.key }) }];
       setTurns(completed);
       setReply(answer);
       if (answer.suggestion) {
@@ -237,7 +256,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
           }
         }
       }
-    } catch (reason) { if (epoch === projectEpoch.current) setError(chatError(reason)); }
+    } catch (reason) { if (epoch === projectEpoch.current) reportChatError(reason); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
 
@@ -254,7 +273,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   }
 
   async function discussCurrentIdea() {
-    if (busy || !agentReady || !message.trim()) return;
+    if (busy || !canDiscuss || !message.trim()) return;
     if (ideaDraft && !savedIdeaId) { setError(t.reviewFirst); return; }
     const input = message.trim();
     if (mentionsBoard(input)) onBoardDiscussion?.();
@@ -262,7 +281,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     const epoch = projectEpoch.current;
     setBusy(true); setError('');
     try {
-      const answer = await window.studio.discussIdea({ projectId, turns, title: '', body: '', category: 'idea' });
+      const answer = await window.studio.discussIdea({ projectId, turns, title: '', body: '', category: 'idea',
+        ...(recipient && { recipientKey: recipient.key }) });
       if (epoch !== projectEpoch.current) return;
       const title = answer.suggestedTitle.trim() || input.split(/\r?\n/).map((line) => line.trim()).find(Boolean)?.slice(0, 100) || '';
       setIdeaDraft({ answer, title, body: answer.suggestedBody.trim() || input,
@@ -271,7 +291,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       setPlacementSaveNotice('');
       setConfirmDelete(false);
       setSavedIdeaId(null); setMessage('');
-    } catch (reason) { if (epoch === projectEpoch.current) setError(chatError(reason)); }
+    } catch (reason) { if (epoch === projectEpoch.current) reportChatError(reason); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
 
@@ -470,6 +490,10 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         </div>
         {error && <p className="inline-error" role="alert">{error}</p>}
         <form className={locked ? 'project-chat-compose is-locked' : 'project-chat-compose'} onSubmit={event => void ask(event)}>
+          {active && agentReady && !runScope && !followRun && !queueRequest && !snapshot.team &&
+            <ManagerPrompts key={projectId + ':' + (threadId ?? '')} scope={{projectId}} project={snapshot.project.name}
+              hasCards={snapshot.cards.some(row => !row.archivedAt && !row.completedAt)} partial={snapshot.cards.length > 300}
+              disabled={busy} text={message} onDraft={suggestQuestion} onPlanApplied={onPlanApplied} />}
           {runScope && <button className="project-chat-card-reference" type="button" disabled={busy}
             onClick={() => setRunScope(undefined)} title={scopedCard?.title}>{feedCopy(language)('runContext')} · #{runScope.sessionId.slice(0, 8)} ×</button>}
           {followUp && <button className="project-chat-card-reference" type="button"
@@ -481,6 +505,14 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
               suggestQuestion(cardIntro + message); setUsedFocus(focusCard.token);
             }}>{t.reference} {card.title}</button>}
           {active && (scopedCard || (!runScope && card)) && !snapshot.team && <CardCaptureCompare projectId={projectId} card={scopedCard || card!} language={language} />}
+          {recipient && !queueRequest && <div className="project-chat-destination">
+            <small className="project-chat-muted">{t.recipient} · {[recipient.name, recipient.model ?? 'Codex', recipient.effort].filter(Boolean).join(' · ')}</small>
+            {checkRecipient && <div role="alert">{t.checkRecipient}{' '}
+              <button type="button" className="text-button" disabled={busy} onClick={() => {
+                bindDraft(recipient.key); approveHistory(recipient.key); setError(''); messageField.current?.focus();
+              }}>{t.confirmRecipient}</button>
+            </div>}
+          </div>}
           <div className="project-chat-input">
             <label htmlFor="project-chat-message" className="chat-sr-only">{t.question}</label>
             <textarea ref={messageField} id="project-chat-message" rows={1} maxLength={4_000}
@@ -492,7 +524,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
                 }
               }} placeholder={!agentReady && queueOnly ? t.queue : t.privatePlaceholder} />
             <div className="project-chat-tools">
-              <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents}
+              <IdeaAgentSetup key={recipientEpoch} agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents} onRecipient={setRecipient}
                 onConfigured={() => { setQueueOnly(false); messageField.current?.focus(); }}
                 disabled={busy} context="project" active={active} />
               {!runScope && onQueueCommand && !agentReady && <button type="button" className="project-chat-queue" title={t.queue}
@@ -501,11 +533,11 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
                 <Clock3 size={16} aria-hidden="true" />
               </button>}
               <div className="project-chat-compose-actions" hidden={locked}>
-                {agentReady && !runScope && !queueRequest && <button type="button" className="chat-discuss" disabled={busy || !message.trim()}
+                {agentReady && !runScope && !queueRequest && <button type="button" className="chat-discuss" disabled={busy || !canDiscuss || !message.trim()}
                   onClick={() => void discussCurrentIdea()}><Lightbulb size={15} aria-hidden="true" />{t.discuss}</button>}
                 <button type="submit" className="chat-send" title={queueRequest ? t.queue : t.shortcut}
                   aria-label={busy ? t.checking : queueRequest ? t.queue : t.ask} aria-keyshortcuts="Control+Enter Meta+Enter"
-                  disabled={busy || !message.trim() || (!agentReady && !queueRequest)}>
+                  disabled={busy || !message.trim() || (!canDiscuss && !queueRequest)}>
                   <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
                 </button>
               </div>

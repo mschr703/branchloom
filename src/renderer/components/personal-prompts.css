@@ -1,0 +1,65 @@
+.manager-prompts .personal-prompt-open { margin-inline-start: 10px; }
+.personal-prompts {
+  margin: auto;
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 20px;
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.personal-prompts::backdrop { background: rgb(0 0 0 / 32%); }
+.personal-prompts > header { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.personal-prompts h2 { font-size: 19px; line-height: 1.3; font-weight: 600; margin-bottom: 4px; }
+.personal-prompts h3 { font-size: 16px; font-weight: 600; }
+.personal-prompts small { font-size: 13px; color: var(--muted); line-height: 1.4; }
+.personal-prompts small svg { vertical-align: text-bottom; }
+.personal-prompts-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin: 18px 0 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+.personal-prompts-content > label { display: grid; gap: 6px; min-width: 0; font-weight: 550; }
+.personal-prompts-content > label :is(input,textarea) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 9px;
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: 6px;
+  resize: vertical;
+}
+.personal-prompt-list { display: grid; }
+.personal-prompt-list button {
+  justify-content: start;
+  min-height: 44px;
+  text-align: left;
+  white-space: normal;
+  border-top: 1px solid var(--border);
+}
+.personal-prompt-list svg { flex: none; }
+.personal-prompt-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.personal-prompt-actions .primary-button, .personal-prompt-actions label { margin-left: auto; }
+.personal-prompt-actions button[aria-pressed=true] { color: var(--accent); background: var(--surface-2); outline: 1px solid currentColor; }
+.personal-prompt-preview p { max-height: 22dvh; overflow-y: auto; white-space: pre-wrap; margin: 6px 0; }
+.personal-prompts .personal-prompt-delete, .personal-prompts [role=alert] { color: var(--danger); }
+.personal-prompts > [role=alert] { margin-top: 14px; }
+.personal-prompts :is(input,textarea,button):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 700px), (pointer: coarse) {
+  .personal-prompts button, .manager-prompts .personal-prompt-open { min-height: 44px; }
+  .personal-prompts .icon-button { min-width: 44px; }
+}

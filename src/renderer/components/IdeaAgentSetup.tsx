@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { Bot, Settings, X } from 'lucide-react';
 import type { ProjectSnapshot, WorkflowAgentSettings } from '../../shared/types';
 import type { ConversationProfile } from '../../shared/conversation-agent';
+import type { ProjectChatRecipient } from '../../shared/project-chat';
 import './idea-agent-setup.css';
 
 type Agent = ProjectSnapshot['agents'][number];
@@ -87,14 +88,15 @@ function ProjectAgentPicker({ id, anchor, loading, dismiss, children }: {
   </div>, anchor.closest('dialog') ?? document.body);
 }
 
-export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigured, disabled = false, context = 'ideas', active = true }: {
+export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigured, onRecipient, disabled = false, context = 'ideas', active = true }: {
   agents: Agent[]; onReadyChange: (ready: boolean) => void; onOpenAgents?: () => void; disabled?: boolean;
+  onRecipient?: (recipient: ProjectChatRecipient | null | undefined) => void;
   context?: 'ideas' | 'project' | 'task'; active?: boolean; onConfigured?: () => void;
 }) {
   const language = useUiLanguage();
   const t = chatAgentText[language];
   const label = agentLabels(language);
-  const [settings, setSettings] = useState<WorkflowAgentSettings | null>(null);
+  const [settings, setSettings] = useState<(WorkflowAgentSettings & { recipient?: ProjectChatRecipient | null }) | null>(null);
   const [codexStatus, setCodexStatus] = useState<ConversationProfile['codexStatus']>();
   const [retry, setRetry] = useState(0);
   const [choice, setChoice] = useState('');
@@ -111,10 +113,11 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigur
   const checks = standardCodexChecks(enabled, codexStatus);
   const available = enabled.filter(agent => !choiceProblem(agent, checks));
   const missing = available.length < enabled.length;
-  const ready = active && ideaAgentReady(settings, available);
-  const agentKey = JSON.stringify(enabled.map(agent => [agent.id, agent.command]));
+  const ready = active && ideaAgentReady(settings, available) && (!project || settings?.recipient !== null);
+  const agentKey = JSON.stringify(enabled.map(agent => [agent.id, agent.command, agent.args, agent.model, agent.name]));
 
-  const canSend = ready && !(project && saving);
+  const canSend = ready && !(project && (loading || saving));
+  useLayoutEffect(() => { onRecipient?.(canSend ? settings?.recipient : null); }, [canSend, settings, onRecipient]);
   useEffect(() => { onReadyChange(canSend); }, [canSend, onReadyChange]);
   useEffect(() => {
     if (!returnAfterSave.current || !canSend || disabled) return;
@@ -138,7 +141,8 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigur
       return;
     }
     // Saved notes share the workflow agent. Do not load or overwrite the free brainstorming choice.
-    const read = context === 'ideas' ? window.studio.workflowAgentSettings('codex') : window.studio.workflowAgentSettings();
+    const read = context === 'ideas' ? window.studio.workflowAgentSettings('codex')
+      : project ? window.studio.workflowAgentSettings('private') : window.studio.workflowAgentSettings();
     void read.then(({ codexStatus, ...saved }) => {
       if (!live) return;
       setSettings(saved);
@@ -166,10 +170,16 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigur
       });
       if (request !== generation.current) return;
       if (project && saved.agentId !== selected.id) throw new Error(t.workflowError);
-      setSettings(saved);
+      if (project && 'recipient' in settings) {
+        const current = await window.studio.workflowAgentSettings('private');
+        if (request !== generation.current) return;
+        if (current.agentId !== selected.id || !current.recipient) throw new Error(t.workflowError);
+        setSettings(current);
+      } else setSettings(saved);
     } catch {
       if (request !== generation.current) return;
       returnAfterSave.current = null;
+      if (project && 'recipient' in settings) setSettings(null);
       setError(t.workflowError);
     }
     finally { if (request === generation.current) setSaving(false); }

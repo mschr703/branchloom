@@ -1,6 +1,24 @@
 import type { LanguagePreference } from '../language';
 
 const labels = {
+  recipient: { de: 'Empfänger', en: 'Recipient', fr: 'Destinataire', 'zh-CN': '接收方', ru: 'Получатель' },
+  checkRecipient: {
+    de: 'Der bisherige Empfänger ist ein anderer oder unbekannt. Prüfe, ob dieses Profil deinen Entwurf und den Gesprächsverlauf erhalten darf.',
+    en: 'The previous recipient was different or unknown. Check whether this profile may receive your draft and conversation history.',
+    fr: 'Le destinataire précédent était différent ou inconnu. Vérifie que ce profil peut recevoir ton brouillon et l’historique de la conversation.',
+    'zh-CN': '之前的接收方不同或未知。请确认此配置可以接收你的草稿和聊天记录。',
+    ru: 'Предыдущий получатель другой или неизвестен. Проверьте, можно ли передать этому профилю черновик и историю беседы.',
+  },
+  confirmRecipient: {
+    de: 'Empfänger bestätigen', en: 'Confirm recipient', fr: 'Confirmer le destinataire', 'zh-CN': '确认接收方', ru: 'Подтвердить получателя',
+  },
+  changedRecipient: {
+    de: 'Das Profil hat sich geändert. Es wurde nichts gesendet.',
+    en: 'The profile changed. Nothing was sent.',
+    fr: 'Le profil a changé. Rien n’a été envoyé.',
+    'zh-CN': '配置已更改，未发送任何内容。',
+    ru: 'Профиль изменился. Сообщение не отправлено.',
+  },
   unsent: { de: 'Deine Nachricht ist noch nicht gesendet.', en: 'You have an unsent message.', fr: 'Ton message n’a pas encore été envoyé.', 'zh-CN': '你还有未发送的消息。', ru: 'У вас есть неотправленное сообщение.' },
   chatInfo: { de: 'Gespräch und Quellen', en: 'Chat and sources', fr: 'Conversation et sources', 'zh-CN': '对话与来源', ru: 'Чат и источники' },
   closeInfo: { de: 'Informationen schließen', en: 'Close information', fr: 'Fermer les informations', 'zh-CN': '关闭详情', ru: 'Закрыть сведения' },

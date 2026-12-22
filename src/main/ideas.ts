@@ -7,6 +7,7 @@ import type { Card, IdeaCardConversionPreview } from '../shared/types';
 import type { DraftTurn } from '../shared/task-draft';
 import type { Idea, IdeaCategory, IdeaPlacementBoardRow, IdeaPlacementDraft, IdeaReply, IdeaSelectionPreview, IdeaSynthesisPreview } from '../shared/ideas';
 import { resolveAgentLauncher } from './agent-launcher';
+import { requireProjectRecipient } from './project-chat-recipient';
 import type { StudioStore } from './store';
 import { taskDraftProjectContext, validateDraftTurns } from './task-draft';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
@@ -494,7 +495,7 @@ export function validateIdeaReply(value: unknown): IdeaReply {
 /** Explicit, read-only conversation. Sends only the disclosed fields, never an entire repository. */
 export async function discussIdea(
   store: StudioStore,
-  input: { projectId: string; turns: DraftTurn[]; title: string; body: string; category: IdeaCategory },
+  input: { projectId: string; turns: DraftTurn[]; title: string; body: string; category: IdeaCategory; recipientKey?: string },
   execute: PlannerExecutor = executePlanner,
   selectionMode = false,
 ): Promise<IdeaReply> {
@@ -504,9 +505,10 @@ export async function discussIdea(
   const title = checkedText(input.title, 'Idea title', 160, false);
   const body = checkedText(input.body, 'Idea notes', 8_000, false);
   const category = checkedCategory(input.category);
-  const settings = store.workflowAgentSettings();
+  const verified = input.recipientKey === undefined ? null : requireProjectRecipient(store, input.recipientKey);
+  const settings = verified?.settings ?? store.workflowAgentSettings();
   if (!settings.agentId) throw new Error('Bitte unter Workflows zuerst einen Workflow-Agenten wählen.');
-  const agent = store.agent(settings.agentId);
+  const agent = verified?.agent ?? store.agent(settings.agentId);
   if (!agent.enabled) throw new Error('Der gewählte Workflow-Agent ist deaktiviert.');
   if (agent.kind !== 'codex') throw new Error('Der Ideenraum unterstützt derzeit nur Codex CLI.');
   const launcher = resolveAgentLauncher(agent.command);

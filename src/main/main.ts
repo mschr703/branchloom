@@ -17,6 +17,7 @@ import { readTeamInviteCode } from '../shared/team-invite-code';
 import { communityPageUrl } from '../shared/community-page';
 import { StudioBrowser } from './browser';
 import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from './project-memory-index';
+import { LocalKnowledge } from './local-knowledge';
 import { createDiagnosticCard } from './error-catcher';
 import { localCardTrash, localTrashCount } from './card-trash';
 import { cardProofReview } from './card-proof-review';
@@ -64,6 +65,8 @@ import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
 import { DeviceManagerService } from './device-manager';
 import { ProjectPlanningService } from './project-planning-service';
+import { PersonalPrompts } from './personal-prompts';
+import { projectChatSettings, requireProjectRecipient } from './project-chat-recipient';
 import { acceptTeamTrelloIdeas, previewTeamTrelloIdeas } from './team-trello-import';
 import { BoardReviewService } from './board-review-service';
 import { CustomRoles, cardRoleContext } from './custom-roles';
@@ -1529,6 +1532,10 @@ function installIpc(): void {
   bind('searchSessionTranscripts', (input: { projectId: string; query: string }) => db.searchSessionTranscripts(input.projectId, input.query));
   bind('refreshProjectMemoryIndex', (projectId: string, force?: boolean) => refreshProjectMemoryIndex(db, projectId, force));
   bind('searchProjectMemoryIndex', (input: Parameters<StudioAPI['searchProjectMemoryIndex']>[0]) => searchProjectMemoryIndex(db, input));
+  const localKnowledge = new LocalKnowledge(db);
+  bind('localKnowledgeModels', () => localKnowledge.models());
+  bind('askLocalKnowledge', (input: Parameters<StudioAPI['askLocalKnowledge']>[0]) => localKnowledge.ask(input));
+  bind('stopLocalKnowledge', (input: Parameters<StudioAPI['stopLocalKnowledge']>[0]) => localKnowledge.stop(input));
   bind('projectMemoryMapSources', (projectId: string) => projectMemoryMapSources(db, projectId));
   bind('readProjectMemorySource', (input: Parameters<StudioAPI['readProjectMemorySource']>[0]) => readProjectMemorySource(db, input));
   bind('sessionForProject', (input: { projectId: string; sessionId: string }) => db.sessionForProject(input.projectId, input.sessionId));
@@ -1602,7 +1609,7 @@ function installIpc(): void {
     ? db.runnableQueueCandidates(projectId, 5) : db.queueCandidates(projectId, 5));
   bind('queueResults', (projectId: string) => queueResults(db, projectId));
   bind('skipQueuedCard', (input: Parameters<StudioAPI['skipQueuedCard']>[0]) => db.skipQueuedCard(input));
-  bind('workflowAgentSettings', (check?: 'codex') => check === 'codex'
+  bind('workflowAgentSettings', (check?: 'codex' | 'private') => check === 'private' ? projectChatSettings(db) : check === 'codex'
     ? { ...db.workflowAgentSettings(), codexStatus: standardCodexStatus() } : db.workflowAgentSettings());
   const skills = new ReviewSkillsService(db, teamRemoteClient, scope => {
     if (scope.team) deviceManager.cancelProject(scope.projectId);
@@ -1623,6 +1630,12 @@ function installIpc(): void {
   bind('createPlanComment', (input: Parameters<StudioAPI['createPlanComment']>[0]) => createPlanComment(db, input));
   bind('acceptReviewedPlan', (input: Parameters<StudioAPI['acceptReviewedPlan']>[0]) => acceptReviewedPlan(db, input));
   bind('discussTaskDraft', (input: Parameters<StudioAPI['discussTaskDraft']>[0]) => discussTaskDraft(db, input));
+  const personalPrompts = new PersonalPrompts(db, teamRemoteClient, new TeamSecretStorage(userDataDirectory, safeStorage, 'personal-prompts'));
+  bind('personalPrompts', (input: Parameters<StudioAPI['personalPrompts']>[0]) => {
+    if (process.platform === 'linux' && ['basic_text','unknown'].includes(safeStorage.getSelectedStorageBackend()))
+      return { error: 'unavailable' as const };
+    return personalPrompts.handle(input);
+  });
   bind('discussProject', async (input: Parameters<StudioAPI['discussProject']>[0]) => {
     // Only the isolated focused smoke answers its exact synthetic prompt without a model.
     if (smokeChatCanvas && input.turns.length === 1 && input.turns[0]?.role === 'user'
@@ -1633,6 +1646,7 @@ function installIpc(): void {
       return { answer: `The saved source is task:${source.sourceId}.`, sources: [source], index,
         suggestion: { kind: 'canvas' as const, title: 'Draft from chat', body: 'Review the saved source.', steps: ['Inspect source'] } };
     }
+    requireProjectRecipient(db, input.recipientKey);
     return discussProject(db, input);
   });
   bind('listProjectChatThreads', (projectId: string) => listProjectChatThreads(db, projectId));

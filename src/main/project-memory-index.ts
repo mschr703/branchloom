@@ -104,6 +104,10 @@ function putSource(db: Database.Database, projectId: string, item: IndexedSource
     WHERE project_memory_sources.fingerprint != excluded.fingerprint`).run(projectId, item.kind, item.sourceId, item.title, item.body, item.updatedAt, gitRef, item.path, digest);
 }
 
+export function taskSearchBody(description: string, priority: string, labels: string[]): string {
+  return [description.trim(), priority !== 'none' ? `Priorität: ${priority}` : '', labels.length ? `Labels: ${labels.join(', ')}` : ''].filter(Boolean).join('\n');
+}
+
 export function syncTasks(store: StudioStore, projectId: string, restoreCardId?: string): void {
   store.db.transaction(() => {
     if (!restoreCardId) store.db.prepare(`DELETE FROM project_memory_sources WHERE project_id = ? AND kind = 'task' AND source_id NOT IN (
@@ -116,7 +120,7 @@ export function syncTasks(store: StudioStore, projectId: string, restoreCardId?:
         const parsed: unknown = JSON.parse(row.labels_json);
         if (Array.isArray(parsed)) labels = parsed.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()));
       } catch { /* Ignore malformed legacy label metadata in the search excerpt. */ }
-      const body = [row.description.trim(), row.priority !== 'none' ? `Priorität: ${row.priority}` : '', labels.length ? `Labels: ${labels.join(', ')}` : ''].filter(Boolean).join('\n');
+      const body = taskSearchBody(row.description, row.priority, labels);
       putSource(store.db, projectId, { kind: 'task', sourceId: row.id, title: row.title, body, updatedAt: row.updated_at, path: null }, null);
     }
   })();

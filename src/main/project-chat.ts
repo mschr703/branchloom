@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { localRunEvidence } from './local-session-report';
+import { requireProjectRecipient } from './project-chat-recipient';
 import { localProject } from './worktree-basis';
 import type { ProjectChatRun, ProjectChatInput, ProjectChatReply, ProjectChatSuggestion } from '../shared/project-chat';
 import type { ProjectMemoryHit } from '../shared/project-memory-index';
@@ -188,10 +189,12 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   const { index, sources } = input.run !== undefined ? projectRunSources(store, input.projectId, input.run)
     : general ? { index: projectMemoryIndexStatus(store, input.projectId), sources: [] }
     : await projectChatSources(store, input.projectId, turns.at(-1)!.text, previousUserQuestions);
+  // Source refresh can yield while another view changes the workflow profile.
+  const verified = input.recipientKey === undefined ? null : requireProjectRecipient(store, input.recipientKey);
   if (!general && !sources.length) return { answer: labels.missing, sources, index, suggestion: null };
-  const settings = store.workflowAgentSettings();
+  const settings = verified?.settings ?? store.workflowAgentSettings();
   if (!settings.agentId) throw new Error('Choose a workflow agent in Settings before starting a project conversation.');
-  const agent = store.agent(settings.agentId);
+  const agent = verified?.agent ?? store.agent(settings.agentId);
   if (!agent.enabled || agent.kind !== 'codex') throw new Error('Project conversation currently requires an enabled Codex CLI agent.');
   const launcher = resolveAgentLauncher(agent.command);
   if (!launcher) throw new Error('The selected Codex CLI is unavailable.');

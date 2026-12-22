@@ -1,0 +1,127 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { RoleScope } from '../shared/custom-roles';
+import { personalPromptLimit, promptIcons, promptNameLimit, promptPreview, promptTextLimit, validPromptText,
+  type PersonalPrompt, type PersonalPromptLibrary, type PersonalPromptRequest, type PersonalPromptResult } from '../shared/personal-prompts';
+import { scanModelContext } from './sensitive-content';
+import { containsKnownCredential } from './team-member-content-scan';
+import type { StudioStore } from './store';
+import type { TeamRemoteClient } from './team-remote-client';
+import type { TeamSecretStorage } from './team-secret-storage';
+
+type Protection = Pick<TeamSecretStorage,'isAsyncEncryptionAvailable'|'encryptStringAsync'|'decryptStringAsync'>;
+type Remote = Pick<TeamRemoteClient,'workspace'|'checkoutSession'>;
+const uuid = (id:unknown) => typeof id==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
+const unavailable = {error:'unavailable'} as const;
+const changed = {error:'changed'} as const;
+const invalid = {error:'invalid'} as const;
+const unsafe = {error:'unsafe'} as const;
+
+function sensitive(text:string) {
+  return containsKnownCredential(text) || !!scanModelContext([{field:'Prompt',text}]).length ||
+    /(?:[a-z]:[\\/]|\\\\[^\\\s]+\\|file:\/\/|(?:^|[\s("'=])(?:~?\/|\.\.[\\/])[\w.-]+[\\/])/iu.test(text);
+}
+
+function checkedPrompt(value:PersonalPrompt):PersonalPrompt | undefined {
+  if (!uuid(value.id) || typeof value.name!=='string' || !value.name.trim() || value.name.length>promptNameLimit ||
+      /[\x00-\x1f\x7f{}]/.test(value.name) || !validPromptText(value.message) ||
+      typeof value.favorite!=='boolean' || !promptIcons.includes(value.icon)) return;
+  return {id:value.id,name:value.name.trim(),icon:value.icon,message:value.message.trim(),favorite:value.favorite};
+}
+
+/** Template bodies, names and favorites stay encrypted in the local app database. No resolved values are stored. */
+export class PersonalPrompts {
+  constructor(private store:StudioStore, private remote:Remote, private protection:Protection) {}
+
+  private async context({projectId,team}:RoleScope) {
+    if (!uuid(projectId)) return;
+    if (team===undefined) {
+      if (this.store.db.prepare('SELECT 1 FROM team_projects WHERE project_id=?').get(projectId)) return;
+      return {project:this.store.project(projectId).name, verify:async () => this.store.project(projectId).name};
+    }
+    if (!team || !uuid(team.workspaceId) || !uuid(team.expectedMemberId)) return;
+    const {workspaceId,expectedMemberId} = team;
+    const session = await this.remote.checkoutSession(workspaceId);
+    if (session.memberId!==expectedMemberId) return;
+    // Send only the team identity. Neither prompt definitions nor substitution values reach the coordinator.
+    const workspace = await this.remote.workspace(workspaceId,session);
+    const project = workspace.projects.find(p=>p.id===projectId);
+    if (workspace.member.workspaceId!==workspaceId || workspace.member.id!==expectedMemberId ||
+        workspace.member.revokedAt!==null || !project || project.archived || !project.canStartAgent ||
+        !project.canManageTask || !project.canAcceptPlan) return;
+    return {project:project.name,verify:async () => {
+      const current = await this.remote.checkoutSession(workspaceId,session);
+      return current.memberId===expectedMemberId && current.fingerprint===session.fingerprint ? project.name : undefined;
+    }};
+  }
+
+  private async read(key:string, raw:string | undefined):Promise<PersonalPromptLibrary | undefined> {
+    if (raw===undefined) return {revision:null,prompts:[]};
+    if (typeof raw!=='string' || raw.length>1_000_000) return;
+    const encrypted = Buffer.from(JSON.parse(raw),'base64');
+    const {result} = await this.protection.decryptStringAsync(encrypted);
+    const parsed = JSON.parse(result);
+    if (parsed?.key!==key || !uuid(parsed.revision) || !Array.isArray(parsed.prompts) || parsed.prompts.length>personalPromptLimit) return;
+    const prompts:PersonalPrompt[] = [];
+    for (const item of parsed.prompts) {
+      const prompt = checkedPrompt(item);
+      if (!prompt || sensitive(prompt.name) || sensitive(prompt.message) || prompts.some(p=>p.id===prompt.id)) return;
+      prompts.push(prompt);
+    }
+    return {revision:parsed.revision,prompts};
+  }
+
+  async handle(request:PersonalPromptRequest):Promise<PersonalPromptResult> {
+    try {
+      const target = await this.context(request);
+      if (!target || !await this.protection.isAsyncEncryptionAvailable()) return unavailable;
+      const key = 'personal-prompts/v1/' + createHash('sha256').update(JSON.stringify([
+        request.projectId,request.team?.workspaceId,request.team?.expectedMemberId,
+      ])).digest('hex');
+      const get = () => this.store.db.prepare('SELECT value_json FROM settings WHERE key=?').pluck().get(key) as string|undefined;
+      const raw = get();
+      const library = await this.read(key,raw);
+      if (!library || await target.verify()!==target.project) return unavailable;
+      if (raw!==get()) return changed;
+      if (request.action==='read') return {library};
+      if (request.revision!==library.revision) return changed;
+      const prompts = library.prompts;
+      if (request.action==='prepare') {
+        const prompt = prompts.find(p=>p.id===request.id);
+        if (!prompt) return changed;
+        if (!request.values || typeof request.values!=='object' || Array.isArray(request.values) ||
+            Object.entries(request.values).some(([field,value])=>!['card','selection'].includes(field) ||
+              typeof value!=='string' || value.length>promptTextLimit || /[\x00-\x08\x0b-\x1f\x7f]/.test(value))) return invalid;
+        const preview = promptPreview(prompt.message,target.project,request.values);
+        if (!preview.valid) return invalid;
+        return sensitive(preview.text) ? unsafe : {text:preview.text};
+      }
+      if (request.action==='save') {
+        const id = request.prompt?.id;
+        const prompt = checkedPrompt({...request.prompt,id:id===undefined ? randomUUID() : id});
+        if (!prompt) return invalid;
+        if (sensitive(prompt.name) || sensitive(prompt.message)) return unsafe;
+        if (id!==undefined) {
+          const index = prompts.findIndex(p=>p.id===id);
+          if (index<0) return changed;
+          prompts[index] = prompt;
+        } else {
+          if (prompts.length>=personalPromptLimit) return {error:'full'};
+          prompts.push(prompt);
+        }
+      } else if (request.action==='delete' && request.confirmed===true) {
+        const index = prompts.findIndex(p=>p.id===request.id);
+        if (index<0) return changed;
+        prompts.splice(index,1);
+      } else return invalid;
+      const next = {revision:randomUUID(),prompts};
+      const sealed = await this.protection.encryptStringAsync(JSON.stringify({key,...next}));
+      if (await target.verify()!==target.project) return unavailable;
+      const encoded = JSON.stringify(sealed.toString('base64'));
+      // Recheck the exact encrypted record after asynchronous storage operations.
+      const saved = raw===undefined
+        ? this.store.db.prepare('INSERT INTO settings(key,value_json) VALUES (?,?) ON CONFLICT(key) DO NOTHING').run(key,encoded)
+        : this.store.db.prepare('UPDATE settings SET value_json=? WHERE key=? AND value_json=?').run(encoded,key,raw);
+      return saved.changes===1 ? {library:next} : changed;
+    } catch { return unavailable; }
+  }
+}

@@ -75,6 +75,29 @@ const plan = {
 } as const;
 const reply = { ...plan, observation: 'Die Abnahme ist noch offen.', question: 'Ist die Ansicht mit Tastatur bedienbar?' };
 
+it('offers private prompts only for a project and never previews or sends a template automatically', async () => {
+  const { host, api, click, render, change } = await setup();
+  await click('Prompts');
+  const models = () => host.querySelector<HTMLButtonElement>('[data-question=models]')!;
+  expect(models().textContent).toContain('Denkstufen pro Spalte fehlen');
+  await act(async () => models().click());
+  const field = host.querySelector('textarea')!;
+  expect(field.value).toContain('Modell und Denkstufe');
+  expect(document.activeElement).toBe(field);
+  await change('textarea',question);
+  await click('Prompts');
+  expect(models().disabled).toBe(true);
+  expect(field.value).toBe(question);
+  await change('textarea','');
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-question=board]')!.click());
+  expect(field.value).toContain('Welche Karten');
+  expect(api.previewDeviceManager).not.toHaveBeenCalled();
+  expect(api.startDeviceManager).not.toHaveBeenCalled();
+  expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
+  await render(board,scope,'Shop');
+  expect(host.querySelector('.manager-prompts')).toBeNull();
+});
+
 it('opens a scoped preview from an observed failure, rechecks muted topics, and sends nothing before approval', async () => {
   const { api, click, host, render } = await setup();
   const snapshot = structuredClone(board);
