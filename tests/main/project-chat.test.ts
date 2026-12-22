@@ -161,10 +161,13 @@ describe('project conversation', () => {
     const result = await discussProject(store, { projectId: project.id, turns: [{ role: 'user', text: 'What is the review preview status?' }] }, async (call) => {
       invocation = call;
       const id = JSON.parse(call.stdin!.split('Sources: ')[1]!.split('\n\n')[0]!) as Array<{ id: string }>;
-      writeFileSync(call.outputPath, JSON.stringify({ answer: 'The draft exists; mobile QA remains open.', citedSourceIds: [id[0]!.id], suggestionKind: 'task', suggestionTitle: 'Check mobile QA', suggestionBody: 'Verify the review preview on mobile.', suggestionSteps: ['Open the preview', 'Check narrow viewport'] }));
+      writeFileSync(call.outputPath, JSON.stringify({ answer: `The draft exists. Mobile QA remains open. See ${id[0]!.id}.`, citedSourceIds: [id[0]!.id], suggestionKind: 'task', suggestionTitle: 'Check mobile QA', suggestionBody: 'Verify the review preview on mobile.', suggestionSteps: ['Open the preview', 'Check narrow viewport'] }));
     });
     expect(result.sources).toHaveLength(1);
     expect(result.sources[0]?.kind).toBe('task');
+    expect(result.sources[0]?.cardId).toBe(before[0]!.id);
+    expect(result.answer).toBe('The draft exists. Mobile QA remains open. See Review preview.');
+    expect(invocation.stdin).toContain('source IDs only in citedSourceIds');
     expect(result.suggestion?.steps).toHaveLength(2);
     expect(result.index.state).toBe('git-unavailable');
     expect(invocation.cwd).not.toBe(root);

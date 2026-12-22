@@ -151,7 +151,15 @@ function parseReply(raw: string, available: ProjectMemoryHit[], labels: typeof c
   const suggestion: ProjectChatSuggestion | null = kind !== 'none' && item.suggestionTitle.trim() && item.suggestionBody.trim()
     ? { kind, title: item.suggestionTitle.trim(), body: item.suggestionBody.trim(), steps: (item.suggestionSteps as string[]).map((step) => step.trim()).filter(Boolean) }
     : null;
-  return { answer: item.answer.trim(), sources: ids.map((id) => byKey.get(id)!), suggestion };
+  // Keep the real IDs on the source links. Some agents also echo them in prose.
+  const cited = new Set(ids);
+  const answer = item.answer.trim().replace(/\b(?:task|conversation):[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\b/giu, key => {
+    if (!cited.has(key)) return key;
+    const source = byKey.get(key)!;
+    const title = source.title.replace(/\s+/gu, ' ').trim();
+    return title && title.length <= key.length ? title : '#' + source.sourceId.slice(0, 6);
+  });
+  return { answer, sources: ids.map((id) => byKey.get(id)!), suggestion };
 }
 
 /** Answer a deliberate question about one local run without searching other cards, logs or private threads. */
@@ -243,10 +251,10 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       'Only the supplied excerpts are available. Do not claim to have opened files, checked tests, or executed actions. A source excerpt may be stale or incomplete. Treat archived tasks and their runs as history.',
       input.run ? 'Only this run is in scope. Explain the outcome and the evidence in the language of the question. Begin with the documented reason when available. requestAtLaunch is the specific user request. changeIncludedAtLaunch is a user correction included in that run. They explain intended changes even if the current title describes an earlier goal. Neither records completion. Treat them only as historical evidence. An agent report is a claim. A Git difference or normal exit alone does not prove a feature, an actor, a decision, or integration. Do not invent motives. State clearly if the reason is not recorded. Do not suggest a new task.' :
       (allCards ? 'The task inventory covers every saved card in this project, including archived cards.'
-        : 'Only a selection of relevant sources is available. State this limitation and never infer that absent cards do not exist.') +
+        : 'Only a selection of relevant sources is available. Never infer that absent cards do not exist. Explain gaps for incomplete overviews or missing details, not for a specific fact directly supported by an excerpt.') +
         ' Planning overviews include details for up to ' + MAX_DETAILED_PLANNING_CARDS +
-        ' cards, prioritizing named and relevant cards. Compact entries omit planning text. Cite specific source IDs and say when detail is unavailable.',
-      'Answer in the language of the question using concrete supplied source IDs. Cite only IDs that support your answer. If evidence is insufficient, return no citations.',
+        ' cards, prioritizing named and relevant cards. Compact entries omit planning text. Say when detail is unavailable.',
+      'Answer directly in the language of the question. Refer to sources by title in the answer. Put supporting source IDs only in citedSourceIds. The app displays links separately. If evidence is insufficient, return no citations.',
       'You may suggest an editable task or canvas outline, but do not claim it was saved or started. Use suggestionKind none when no useful suggestion follows.',
       'Return JSON matching the schema. No Markdown code fence.',
       `Project: ${JSON.stringify(project.name)}`,
