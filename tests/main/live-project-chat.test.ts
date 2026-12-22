@@ -30,3 +30,39 @@ liveIt('answers from a synthetic card with a real read-only CLI call', async () 
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }, 120_000);
+
+liveIt('talks naturally without sources and still proves every project fact with a real CLI', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-live-project-chat-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    execFileSync('git', ['init', root], { stdio: 'ignore' });
+    const project = store.createProject({ name: 'Synthetic vending game', path: root });
+    const executable = resolveExecutable('codex');
+    if (!executable) throw new Error('Codex CLI unavailable');
+    const agent = store.saveAgent({ name: 'Codex', kind: 'codex', command: executable, args: [], model: null, enabled: true });
+    store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: 'low' });
+    const turns: { role: 'user' | 'assistant'; text: string }[] = [];
+    const ask = async (text: string) => {
+      turns.push({ role: 'user', text });
+      const reply = await discussProject(store, { projectId: project.id, turns });
+      turns.push({ role: 'assistant', text: reply.answer });
+      return reply;
+    };
+    expect((await ask('Was macht ein gutes Inventar in einem Spiel aus?')).answer).toMatch(/^Allgemein · /);
+    expect((await ask('Wer arbeitet am Automaten?')).answer).toContain('noch keinen Beleg');
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    const card = store.createCard({ projectId: project.id, columnId, title: 'Getränkeautomat', description: 'Der Preis leuchtet neben dem Münzeinwurf.' });
+    store.createCard({ projectId: project.id, columnId, title: 'Bahnhof', description: 'Zwei Gleise und eine Uhr.' });
+    const proven = await ask('Wo steht der Preis beim Getränkeautomat?');
+    expect(proven.sources.map(source => source.cardId)).toEqual([card.id]);
+    expect(proven.answer).toMatch(/Münzeinwurf/);
+    expect((await ask('Super, danke!')).answer).toMatch(/^Allgemein · /);
+    const unproven = await ask('Wie viel kostet die Cola auf der Karte Getränkeautomat?');
+    expect(unproven.answer).not.toMatch(/\d+(?:[.,]\d+)?\s*(?:€|Euro|Cent)/i);
+    expect((await ask('Welcher lustige Name passt zu einem Getränkeautomat?')).answer).not.toContain('noch keinen Beleg');
+    expect(store.snapshot(project.id).cards).toHaveLength(2);
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}, 360_000);
