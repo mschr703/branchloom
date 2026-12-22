@@ -2,6 +2,7 @@ import { useContext, useLayoutEffect, useRef, useState, type KeyboardEvent } fro
 import type { Project } from '../../shared/types';
 import { LANGUAGE_OPTIONS, languageText, type LanguagePreference } from '../language';
 import { settingsCopy } from './settings-language';
+import { OPEN_NOTIFICATION_SETTINGS } from '../notification-preferences';
 import type { View } from '../project-views';
 import type { SettingPlace } from '../settings-search';
 import type { ThemePreference } from '../theme';
@@ -56,7 +57,8 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
   function openSetting(place: SettingPlace) {
     if ('section' in place) { setSelected(place.section); setJump({ ...place }); }
     else if ('view' in place) onNavigate?.(place.view);
-    else account?.open({ page: 'teams' });
+    else if ('account' in place) account?.open({ page: 'teams' });
+    else window.dispatchEvent(new Event(OPEN_NOTIFICATION_SETTINGS));
   }
 
   function moveSection(event: KeyboardEvent<HTMLElement>) {
@@ -77,7 +79,7 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
     </div></div>
     <SettingsSearch key={sharedProject ? JSON.stringify([sharedProject.workspaceId, sharedProject.projectId]) : project?.id ?? ''}
       source={sharedProject ? 'shared' : !project ? 'none' : teamLinked ? 'linked' : 'local'} language={language} onOpen={openSetting}
-      canOpen={place => 'section' in place || ('view' in place ? Boolean(onNavigate) : Boolean(account))} />
+      canOpen={place => 'view' in place ? Boolean(onNavigate) : !('account' in place) || Boolean(account)} />
     <div className="app-settings-layout">
       <div className="app-settings-navigation" role="tablist" aria-label={t.sections} onKeyDown={moveSection}>
         {sections.map((section) => <button key={section} id={`settings-tab-${section}`} role="tab" type="button" aria-selected={active === section} aria-controls={`settings-panel-${section}`} tabIndex={active === section ? 0 : -1} onClick={() => setSelected(section)}>{t[section]}</button>)}

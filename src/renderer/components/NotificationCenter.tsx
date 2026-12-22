@@ -1,5 +1,6 @@
 import { AgentIdentity } from './AgentIdentity';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { currentReview, sameReview } from '../team-review-followup';
 import { PublishReviewFollowups, type ReviewFeed } from './ReviewFollowups';
 import { reviewText } from './review-followup-language';
@@ -20,7 +21,7 @@ import { dismissTeamCardDueNotice, dueAssignedTeamCards, loadTeamCardDueNotices,
 import { clearTeamReminderState, dismissTeamReminder, dueTeamReminders, loadTeamReminderState,
   readTeamReminderPreferences, saveTeamReminderPreferences, snoozeTeamReminder,
   type TeamReminderAccount, type TeamReminderPreferences } from '../team-calendar-reminders';
-import { readNotificationPreferences, saveNotificationPreferences, setAgentMuted, showInboxNotification,
+import { OPEN_NOTIFICATION_SETTINGS, readNotificationPreferences, saveNotificationPreferences, setAgentMuted, showInboxNotification,
   type NotificationPreferences } from '../notification-preferences';
 import { useBackgroundReminders, useClickedReminder } from '../background-reminders';
 import { BackgroundReminderSettings } from './BackgroundReminderSettings';
@@ -470,6 +471,15 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape); };
   }, [open]);
+
+  useEffect(() => {
+    const show = () => {
+      flushSync(() => { setOpen(true); setSettingsOpen(true); });
+      root.current?.querySelector<HTMLInputElement>('.notification-preferences input')?.focus();
+    };
+    window.addEventListener(OPEN_NOTIFICATION_SETTINGS, show);
+    return () => window.removeEventListener(OPEN_NOTIFICATION_SETTINGS, show);
+  }, []);
 
   function markSeen(items: GlobalInboxItem[]) {
     setSeen((current) => recordSeenNotifications(availableStorage(), current, items));

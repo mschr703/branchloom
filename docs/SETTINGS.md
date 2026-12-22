@@ -3,7 +3,7 @@
 Über den Rubriken der Einstellungen steht ein Suchfeld. Es findet Namen und Alltagswörter, etwa „Nachtmodus“ für das Design oder „Gastlink“ für das Teilen des Projektboards. Gesucht wird in der Sprache der Oberfläche und zusätzlich mit englischen Begriffen. Die Sprachauswahl lässt sich in jeder der fünf Sprachen mit dem Wort für „Sprache“ finden.
 
 - Pfeiltasten wählen einen Treffer, Enter öffnet ihn, Escape leert die Suche.
-- Ein Treffer in den Einstellungen öffnet die Rubrik und setzt den Fokus auf den Schalter. Ein Treffer mit Pfeil führt ins Board, zu den Agenten, zum Team oder zum Konto.
+- Ein Treffer in den Einstellungen öffnet die Rubrik und setzt den Fokus auf den Schalter. Ein Treffer mit Pfeil führt ins Board, zu den Agenten, zum Team, zum Konto oder in die Einstellungen der Mitteilungen.
 - Es erscheinen nur Einstellungen, die es im geöffneten Projekt gibt. Für häufig gesuchte, noch fehlende Einstellungen sagt die Suche das ausdrücklich.
 
 ## Für wen gilt eine Änderung?

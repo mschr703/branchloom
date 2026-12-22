@@ -2,6 +2,7 @@ import { languageText, type LanguagePreference } from './language';
 import { viewName, type View } from './project-views';
 import { accountText } from './components/account-language';
 import { agentLabels } from './components/agent-language';
+import { notificationCopy } from './components/notification-language';
 import { projectSettingsCopy } from './components/project-settings-language';
 import type { SettingsSection } from './components/ProjectSettingsView';
 import { settingsCopy } from './components/settings-language';
@@ -11,7 +12,7 @@ import { missingNotes, settingsSearchText, settingTitles, settingWords } from '.
 export type SettingsSource = 'none' | 'local' | 'linked' | 'shared';
 /** Who notices a change: every project here, one project here, the whole team, or the signed-in person. */
 export type SettingScope = 'device' | 'project' | 'team' | 'account';
-export type SettingPlace = { section: SettingsSection; target?: string } | { view: View } | { account: true };
+export type SettingPlace = { section: SettingsSection; target?: string } | { view: View } | { account: true } | { notifications: true };
 export interface SettingHit {
   id: string;
   title: string;
@@ -56,6 +57,7 @@ function entries(source: SettingsSource): Entry[] {
       add('teamWorkflows', general('workflowsTitle'), w.teamWorkflows, 'team', { section: 'workflows' }),
       add('columns', own('columns'), w.columns, 'team', { view: 'board' }),
     ] : [],
+    add('notifications', own('notifications'), w.notifications, 'device', { notifications: true }),
     add('version', own('version'), w.version, 'device', { section: 'updates' }),
     add('account', own('account'), w.account, 'account', { account: true }),
   ];
@@ -91,7 +93,8 @@ export function findSettings(query: string, source: SettingsSource, language: La
   };
   for (const { id, title, words, scope, go } of entries(source)) {
     const place = 'section' in go ? settingsCopy[language][go.section]
-      : 'view' in go ? viewName(go.view, language) : accountText(language)('profileTeams');
+      : 'view' in go ? viewName(go.view, language)
+        : 'account' in go ? accountText(language)('profileTeams') : notificationCopy[language].notifications;
     consider({ id, title: title(language), scope, go, place }, title('en'), words);
   }
   for (const id of gaps) consider({ id, title: settingTitles[id][language], scope: null, go: null, place: '',
