@@ -77,6 +77,8 @@ const labels = {
     '单击一列或将创意拖到该列，为所有选定创意选择目标列。', 'Нажмите на колонку или перетащите на неё идею, чтобы выбрать колонку для всей подборки.'),
   fromChat: line('Projekt aus Nachricht planen', 'Plan project from message', 'Planifier le projet à partir du message',
     '根据此消息规划项目', 'План проекта по сообщению'),
+  organize: line('Vorschlag zum Ordnen öffnen', 'Open organizing proposal', 'Ouvrir la proposition d’organisation',
+    '打开整理建议', 'Открыть предложение по упорядочению'),
   shortenGoal: line('Kürze das Ziel auf höchstens 1.000 Zeichen.', 'Shorten the goal to 1,000 characters or fewer.',
     'Limitez l’objectif à 1 000 caractères.', '请将目标缩短至 1,000 个字符以内。', 'Сократите цель до 1000 символов.'),
   previousPlan: line('Hier ist noch ein anderer Plan offen. Deine Nachricht wurde nicht gesendet.',

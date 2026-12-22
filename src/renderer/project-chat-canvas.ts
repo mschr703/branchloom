@@ -3,23 +3,22 @@ import type { StudioAPI, WhiteboardNode } from '../shared/types';
 
 /** Prepare a bounded, explicitly saved whiteboard note from an edited chat outline. */
 export function prepareChatCanvasNode(projectId: string, reply: ProjectChatReply | null, draft: ProjectChatSuggestion | null) {
-  if (!reply || !draft || draft.kind !== 'canvas' || reply.index.projectId !== projectId || !reply.sources.length) {
-    throw new Error('Der Canvas-Entwurf hat keine gültigen Projektbelege. Stelle die Frage erneut.');
+  if (!reply || !draft || draft.kind !== 'canvas' || reply.index.projectId !== projectId) {
+    throw new Error('Der Canvas-Entwurf gehört nicht zu diesem Projekt. Stelle die Frage erneut.');
   }
   const title = draft.title.trim();
   const body = draft.body.trim();
   if (!title || title.length > 120) throw new Error('Der Whiteboard-Titel muss 1 bis 120 Zeichen enthalten.');
   if (!body) throw new Error('Der Whiteboard-Text darf nicht leer sein.');
-  if (!reply.index.indexedAt || !Number.isFinite(Date.parse(reply.index.indexedAt))) {
-    throw new Error('Der Indexstand dieser Antwort ist nicht belegt. Stelle die Frage erneut.');
-  }
+  const { indexedAt } = reply.index;
+  const dated = indexedAt && Number.isFinite(Date.parse(indexedAt)) ? ` (Stand ${indexedAt})` : '';
   const steps = draft.steps.map((step) => step.trim()).filter(Boolean);
   const citations = reply.sources.map((source) => JSON.stringify(`${source.kind}:${source.sourceId}`));
   const description = [
     body,
     steps.length ? `Schritte:\n${steps.map((step) => `- ${step}`).join('\n')}` : '',
-    `Im Gespräch angezeigte Belege (Index ${reply.index.indexedAt}):\n${citations.map((id) => `- ${id}`).join('\n')}`,
-    'Diese Quellen belegen den später bearbeiteten Entwurf nicht automatisch.',
+    ...(citations.length ? [`Im Gespräch angezeigte Belege${dated}:\n${citations.map((id) => `- ${id}`).join('\n')}`,
+      'Diese Quellen belegen den später bearbeiteten Entwurf nicht automatisch.'] : ['Im Gespräch ohne Projektquelle entstanden.']),
   ].filter(Boolean).join('\n\n');
   if (description.length > 2000) throw new Error(`Der Whiteboard-Text ist zu lang (${description.length}/2000 Zeichen). Kürze Beschreibung oder Schritte.`);
   return { title, description };

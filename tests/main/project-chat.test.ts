@@ -54,7 +54,7 @@ describe('project conversation', () => {
         expect(call.stdin).toContain('conversation:' + sessionId);
         expect(call.args).toContain('read-only');
         writeFileSync(call.outputPath, JSON.stringify({ answer: 'The run ended. The reason is not recorded.',
-          citedSourceIds: ['conversation:' + sessionId], suggestionKind: 'task', suggestionTitle: 'Misleading suggestion',
+          basis: 'project', organizeGoal: '', citedSourceIds: ['conversation:' + sessionId], suggestionKind: 'task', suggestionTitle: 'Misleading suggestion',
           suggestionBody: 'Do not start this', suggestionSteps: [] }));
       };
       const answer = await discussProject(store, input, ask);
@@ -143,9 +143,10 @@ describe('project conversation', () => {
       const target = cards[0]!;
       const result = await discussProject(store, { projectId: project.id,
         turns: [{ role: 'user', text: 'Project plan including Feature 0?' }] }, async call => {
-        expect(call.stdin).toContain('Only a selection');
-        expect(call.stdin).not.toContain('covers every saved card');
-        writeFileSync(call.outputPath, JSON.stringify({ answer: 'First task.', citedSourceIds: ['task:' + target.id],
+        expect(call.stdin).toContain('the most relevant active cards');
+        expect(call.stdin).toContain('"notSupplied":4');
+        expect(call.stdin).not.toContain('No other active card exists');
+        writeFileSync(call.outputPath, JSON.stringify({ answer: 'First task.', basis: 'project', organizeGoal: '', citedSourceIds: ['task:' + target.id],
           suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
       });
       expect(result.supplied?.items).toHaveLength(300);
@@ -161,13 +162,13 @@ describe('project conversation', () => {
     const result = await discussProject(store, { projectId: project.id, turns: [{ role: 'user', text: 'What is the review preview status?' }] }, async (call) => {
       invocation = call;
       const id = JSON.parse(call.stdin!.split('Sources: ')[1]!.split('\n\n')[0]!) as Array<{ id: string }>;
-      writeFileSync(call.outputPath, JSON.stringify({ answer: `The draft exists. Mobile QA remains open. See ${id[0]!.id}.`, citedSourceIds: [id[0]!.id], suggestionKind: 'task', suggestionTitle: 'Check mobile QA', suggestionBody: 'Verify the review preview on mobile.', suggestionSteps: ['Open the preview', 'Check narrow viewport'] }));
+      writeFileSync(call.outputPath, JSON.stringify({ answer: `The draft exists. Mobile QA remains open. See ${id[0]!.id}.`, basis: 'project', organizeGoal: '', citedSourceIds: [id[0]!.id], suggestionKind: 'task', suggestionTitle: 'Check mobile QA', suggestionBody: 'Verify the review preview on mobile.', suggestionSteps: ['Open the preview', 'Check narrow viewport'] }));
     });
     expect(result.sources).toHaveLength(1);
     expect(result.sources[0]?.kind).toBe('task');
     expect(result.sources[0]?.cardId).toBe(before[0]!.id);
     expect(result.answer).toBe('The draft exists. Mobile QA remains open. See Review preview.');
-    expect(invocation.stdin).toContain('source IDs only in citedSourceIds');
+    expect(invocation.stdin).toContain('never write IDs there');
     expect(result.suggestion?.steps).toHaveLength(2);
     expect(result.index.state).toBe('git-unavailable');
     expect(invocation.cwd).not.toBe(root);
@@ -186,14 +187,14 @@ describe('project conversation', () => {
       const answer = async (call: PlannerInvocation) => {
         calls++;
         expect(call.stdin).toContain(question.text);
-        expect(call.stdin).not.toMatch(/Synthetic project|Sources:|Index state:|SECRET|SENSOR/);
+        expect(call.stdin).not.toMatch(/Synthetic project|Sources:|Board:|Index state:|SECRET|SENSOR/);
         expect(call.args).toEqual(expect.arrayContaining(['read-only', '--ephemeral', '--model', 'test-model']));
         writeFileSync(call.outputPath, JSON.stringify({ answer: 'Ein Inventar speichert Gegenstände und Mengen.',
-          citedSourceIds: [], suggestionKind: 'task', suggestionTitle: 'Erstellen', suggestionBody: 'Sofort', suggestionSteps: [] }));
+          basis: 'general', organizeGoal: '', citedSourceIds: [], suggestionKind: 'task', suggestionTitle: 'Erstellen', suggestionBody: 'Sofort', suggestionSteps: [] }));
       };
       const first = await discussProject(store, { projectId: project.id, turns: [question] }, answer);
-      expect(first.answer).toContain('Allgemein');
-      expect(first.answer).toContain('Ein Inventar speichert');
+      expect(first).toMatchObject({ answer: 'Ein Inventar speichert Gegenstände und Mengen.', basis: 'general' });
+      expect(first.unproven).toBeUndefined();
       expect(first.sources).toEqual([]);
       expect(first.suggestion).toBeNull();
       expect(first.supplied).toEqual({ messages: 1, items: [] });
@@ -203,7 +204,7 @@ describe('project conversation', () => {
       for (const text of ['Und warum?', 'Ein Beispiel bitte']) {
         const next = await discussProject(store, { projectId: project.id, turns: [
           { role: 'user', text: 'Was ist im Projekt geplant?' }, { role: 'assistant', text: 'SECRET' },
-          question, { role: 'assistant', text: first.answer }, { role: 'user', text },
+          question, { role: 'assistant', text: first.answer, basis: first.basis }, { role: 'user', text },
         ] }, answer);
         expect(next.supplied).toEqual({ messages: 3, items: [] });
       }
@@ -211,54 +212,49 @@ describe('project conversation', () => {
     } finally { store.close(); }
   });
 
-  it('discusses "Hey, wie geht eigentlich XY?" generally but checks project and explicit card references', async () => {
+  it('discusses "Hey, wie geht eigentlich XY?" and marks a claim about a named card that nothing supports', async () => {
     const { store, project } = fixture(false);
     try {
-      const ask = (text: string, run: (call: PlannerInvocation) => Promise<void>) =>
-        discussProject(store, { projectId: project.id, turns: [{ role: 'user', text }] }, run);
-      const general = await ask('Hey, wie geht eigentlich XY?', async call => {
-        expect(call.stdin).toContain('Hey, wie geht eigentlich XY?');
-        expect(call.stdin).not.toContain('Sources:');
-        writeFileSync(call.outputPath, JSON.stringify({ answer: 'Was meinst du mit XY?',
-          citedSourceIds: [], suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
-      });
-      expect(general.answer).toBe('Allgemein · Was meinst du mit XY?');
-      const missing = await ask('Hey, wie geht eigentlich XY in unserem Projekt?', async () => { throw Error('unexpected model call'); });
-      expect(missing.answer).toContain('keinen Beleg');
       const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id,
         title: 'XY', description: 'Erst festlegen' });
-      const scoped = await ask('Hey, wie geht eigentlich XY auf Karte #' + card.id.slice(0, 8) + '?', async call => {
-        expect(call.stdin).toContain('task:' + card.id);
-        writeFileSync(call.outputPath, JSON.stringify({ answer: 'XY ist fertig.',
-          citedSourceIds: [], suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
+      const ask = (text: string, reply: object) => discussProject(store, { projectId: project.id, turns: [{ role: 'user', text }] }, async call => {
+        expect(call.stdin).toContain('Erst festlegen');
+        writeFileSync(call.outputPath, JSON.stringify({ basis: 'general', organizeGoal: '', citedSourceIds: [],
+          suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [], ...reply }));
       });
-      expect(scoped.answer).toContain('keinen Beleg');
-      expect(scoped.answer).not.toContain('fertig');
+      const open = await ask('Hey, wie geht eigentlich XY?', { answer: 'Allgemein geht das so.' });
+      expect(open).toMatchObject({ answer: 'Allgemein geht das so.', basis: 'general' });
+      expect(open.unproven).toBeUndefined();
+      const named = 'Hey, wie geht eigentlich XY auf Karte #' + card.id.slice(0, 8) + '?';
+      expect(await ask(named, { answer: 'XY dauert meist lange.' })).toMatchObject({ unproven: true });
+      const claimed = await ask(named, { answer: 'XY ist fertig.', basis: 'project' });
+      expect(claimed.answer).not.toContain('fertig');
+      expect(claimed.unproven).toBe(true);
     } finally { store.close(); }
   });
 
-  it('keeps project claims evidence-bound even after a general question and asks for a card without an extra model call', async () => {
+  it('keeps project claims evidence-bound even after a general question', async () => {
     const { store, project } = fixture(false);
     try {
       const turns = [{ role: 'user' as const, text: 'Wie funktioniert ein Inventar?' },
-        { role: 'assistant' as const, text: 'Allgemein · Gegenstände und Mengen' },
+        { role: 'assistant' as const, text: 'Gegenstände und Mengen', basis: 'general' as const },
         { role: 'user' as const, text: 'Wie funktioniert unser Inventar?' }];
+      const claim = { answer: 'Es hat zehn Plätze.', basis: 'project', organizeGoal: '', citedSourceIds: [] as string[],
+        suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] };
       for (const messages of [turns, [...turns, { role: 'user' as const, text: 'Und warum?' }]]) {
-        const reply = await discussProject(store, { projectId: project.id, turns: messages }, async () => { throw Error('unexpected model call'); });
-        expect(reply.answer).toContain('Wie heißt die passende Karte');
-        expect(reply.sources).toEqual([]);
-        expect(reply.suggestion).toBeNull();
-        expect(reply.supplied).toBeUndefined();
+        const reply = await discussProject(store, { projectId: project.id, turns: messages }, async call =>
+          writeFileSync(call.outputPath, JSON.stringify(claim)));
+        expect(reply).toMatchObject({ basis: 'missing', unproven: true, sources: [], suggestion: null });
+        expect(reply.answer).not.toContain('zehn');
       }
       const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id,
         title: 'Inventar', description: 'Es gibt zehn Plätze.' });
       const grounded = await discussProject(store, { projectId: project.id, turns }, async call => {
         expect(call.stdin).toContain('Es gibt zehn Plätze.');
-        writeFileSync(call.outputPath, JSON.stringify({ answer: 'Es sind zehn Plätze beschrieben.',
-          citedSourceIds: ['task:' + card.id], suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
+        writeFileSync(call.outputPath, JSON.stringify({ ...claim, citedSourceIds: ['task:' + card.id] }));
       });
       expect(grounded.sources[0]?.cardId).toBe(card.id);
-      expect(grounded.answer).not.toContain('Allgemein');
+      expect(grounded.answer).toBe('Es hat zehn Plätze.');
     } finally { store.close(); }
   });
 
@@ -271,32 +267,28 @@ describe('project conversation', () => {
       await expect(ask('Erklär mir bitte -----BEGIN ' + 'PRIVATE KEY-----', async () => { ran = true; })).rejects.toThrow();
       expect(ran).toBe(false);
       await expect(ask('Hallo', async call => {
-        writeFileSync(call.outputPath, JSON.stringify({ answer: 'Fertig', citedSourceIds: ['task:invented'],
+        writeFileSync(call.outputPath, JSON.stringify({ answer: 'Fertig', basis: 'project', organizeGoal: '', citedSourceIds: ['task:invented'],
           suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
-      })).rejects.toThrow('not supplied');
+      })).resolves.toMatchObject({ sources: [], basis: 'missing', unproven: true });
     } finally { store.close(); }
   });
 
-  it('does not run a model or invent status without sources', async () => {
-    const { store, project } = fixture(false);
-    const result = await discussProject(store, { projectId: project.id, language: 'en', turns: [{ role: 'user', text: 'What is finished?' }] }, async () => { throw new Error('must not run'); });
-    expect(result.sources).toEqual([]);
-    expect(result.answer).toContain('Which card title or number');
-    store.close();
-  });
-
-  it('rejects invented citations and hides unsupported model output', async () => {
+  it('never shows a status that nothing supports, even when the agent insists on it', async () => {
     const { store, project } = fixture();
-    const input = { projectId: project.id, language: 'en' as const, turns: [{ role: 'user' as const, text: 'Review status?' }] };
-    await expect(discussProject(store, input, async (call) => {
-      writeFileSync(call.outputPath, JSON.stringify({ answer: 'Done.', citedSourceIds: ['task:invented'], suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
-    })).rejects.toThrow('not supplied');
-    const answer = await discussProject(store, input, async (call) => {
-      writeFileSync(call.outputPath, JSON.stringify({ answer: 'Everything is complete.', citedSourceIds: [], suggestionKind: 'task', suggestionTitle: 'Ship', suggestionBody: 'Ship now', suggestionSteps: [] }));
-    });
-    expect(answer.answer).toContain('could not verify');
-    expect(answer.suggestion).toBeNull();
-    store.close();
+    try {
+      const input = { projectId: project.id, language: 'en' as const, turns: [{ role: 'user' as const, text: 'Review status?' }] };
+      for (const citedSourceIds of [['task:invented'], []]) {
+        let calls = 0;
+        const reply = await discussProject(store, input, async call => {
+          calls++;
+          writeFileSync(call.outputPath, JSON.stringify({ answer: 'Everything is complete.', basis: 'project', organizeGoal: '', citedSourceIds,
+            suggestionKind: 'task', suggestionTitle: 'Ship', suggestionBody: 'Ship now', suggestionSteps: [] }));
+        });
+        expect(calls).toBe(2);
+        expect(reply.answer).toContain('could not back that up');
+        expect(reply.suggestion).toBeNull();
+      }
+    } finally { store.close(); }
   });
 
   it('does not hand indexed secrets to the model', async () => {
@@ -313,9 +305,13 @@ describe('project conversation', () => {
     mkdirSync(otherPath);
     const other = store.createProject({ name: 'Other project', path: otherPath });
     store.createCard({ projectId: other.id, columnId: store.snapshot(other.id).columns[0]!.id, title: 'Secret roadmap', description: 'Only another project has this.' });
-    const answer = await discussProject(store, { projectId: project.id, language: 'en', turns: [{ role: 'user', text: 'Secret roadmap?' }] }, async () => { throw new Error('must not run'); });
-    expect(answer.sources).toEqual([]);
-    expect(answer.answer).toContain('Which card title or number');
+    const answer = await discussProject(store, { projectId: project.id, language: 'en', turns: [{ role: 'user', text: 'Secret roadmap?' }] }, async call => {
+      expect(call.stdin).not.toMatch(/Other project|Only another project/);
+      expect(call.stdin).toContain('Board: {"cards":[]}');
+      writeFileSync(call.outputPath, JSON.stringify({ answer: 'I see no roadmap here.', basis: 'missing', organizeGoal: '', citedSourceIds: [],
+        suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
+    });
+    expect(answer).toMatchObject({ answer: 'I see no roadmap here.', sources: [] });
     store.close();
   });
 
@@ -340,7 +336,7 @@ describe('project conversation', () => {
       const supplied = JSON.parse(call.stdin!.split('Sources: ')[1]!.split('\n\n')[0]!) as Array<{ id: string }>;
       expect(supplied.map((source) => source.id)).toContain(`task:${preview.id}`);
       expect(supplied.map((source) => source.id)).not.toContain(`task:${billing.id}`);
-      writeFileSync(call.outputPath, JSON.stringify({ answer: 'The preview needs keyboard focus testing before release.', citedSourceIds: [`task:${preview.id}`], suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
+      writeFileSync(call.outputPath, JSON.stringify({ answer: 'The preview needs keyboard focus testing before release.', basis: 'project', organizeGoal: '', citedSourceIds: [`task:${preview.id}`], suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
     });
     expect(reply.sources.map((source) => source.sourceId)).toContain(preview.id);
 
@@ -360,23 +356,22 @@ describe('project conversation', () => {
       columnId, title: `Planned item ${index}`, description: `Description ${index}` }));
     const result = await discussProject(store, { projectId: project.id,
       turns: [{ role: 'user', text: question }] }, async (call) => {
-      const supplied = JSON.parse(call.stdin!.split('Sources: ')[1]!.split('\n\n')[0]!) as Array<{ id: string }>;
-      expect(supplied).toHaveLength(cards.length);
-      expect(supplied.map((source) => source.id)).toEqual(cards.map((card) => `task:${card.id}`));
-      const excerpts = supplied.map((source) => (source as { excerpt: string }).excerpt);
-      expect(excerpts.filter((excerpt) => excerpt.includes('Plantext im kompakten Überblick ausgelassen'))).toHaveLength(7);
-      expect(excerpts.filter((excerpt) => excerpt.includes('Description '))).toHaveLength(20);
-      if (question.includes('Planned item 0')) expect(excerpts[0]).toContain('Description 0');
-      expect(excerpts.slice(1).some((excerpt) => excerpt.includes('Plantext im kompakten Überblick ausgelassen'))).toBe(true);
+      const supplied = JSON.parse(call.stdin!.split('Sources: ')[1]!.split('\n\n')[0]!) as Array<{ excerpt: string }>;
+      const board = JSON.parse(/^Board: (.*)$/mu.exec(call.stdin!)![1]!) as { cards: Array<{ title: string; text: string }> };
+      expect(board.cards.map(({ title, text }) => [title, text])).toEqual(cards.map(card => [card.title, card.description]));
+      expect(call.stdin).toContain('No other active card exists');
+      expect(supplied).toHaveLength(20);
+      expect(supplied.every(source => source.excerpt.includes('Description '))).toBe(true);
+      if (question.includes('Planned item 0')) expect(supplied[0]!.excerpt).toContain('Description 0');
       writeFileSync(call.outputPath, JSON.stringify({ answer: 'The first card is planned.',
-        citedSourceIds: [`task:${cards[0]!.id}`], suggestionKind: 'none', suggestionTitle: '',
+        basis: 'project', organizeGoal: '', citedSourceIds: [`task:${cards[0]!.id}`], suggestionKind: 'none', suggestionTitle: '',
         suggestionBody: '', suggestionSteps: [] }));
     });
     expect(result.sources.map((source) => source.sourceId)).toEqual([cards[0]!.id]);
     expect(result.supplied?.messages).toBe(1);
     expect(result.supplied?.items).toHaveLength(27);
-    expect(result.supplied?.items[0]).toMatchObject({ sourceId: cards[0]!.id, column: store.snapshot(project.id).columns[0]!.name });
-    expect(result.supplied?.items.filter(item => item.snippet.includes('Plantext im kompakten Überblick ausgelassen'))).toHaveLength(7);
+    expect(new Set(result.supplied?.items.map(item => item.sourceId))).toEqual(new Set(cards.map(card => card.id)));
+    expect(result.supplied?.items.every(item => item.column === store.snapshot(project.id).columns[0]!.name && item.snippet.includes('Description '))).toBe(true);
     store.close();
   });
 

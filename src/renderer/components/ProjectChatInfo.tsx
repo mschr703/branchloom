@@ -75,13 +75,13 @@ export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSes
       </details>
       {open && (reply || previous) && <>
         <p className="project-chat-muted">
-          {indexedAt ? t.index + ' ' + new Date(indexedAt).toLocaleString(locale) : t.noIndex}
-          {previous?.restored && !reply ? ' · ' + t.restored : ''}
+          {!sources.length ? t.noSources : [indexedAt && t.sourcesFrom + ' ' + new Date(indexedAt).toLocaleString(locale),
+            previous?.restored && !reply && t.restored].filter(Boolean).join(' · ')}
         </p>
         {reply?.supplied && <ProjectChatContext language={language} supplied={reply.supplied}
           cited={reply.sources} kinds={kinds} />}
         {reply?.index.warning && <p className="project-chat-warning">{reply.index.warning}</p>}
-        {sources.length ? <ol>{sources.map(hit => {
+        {sources.length > 0 && <ol>{sources.map(hit => {
           const jump = hit.kind === 'task' && hit.cardId && onOpenCard ? () => onOpenCard(hit.cardId!)
             : hit.kind === 'conversation' && hit.sessionId && onOpenSession ? () => onOpenSession(hit.sessionId!) : null;
           return <li key={hit.kind + ':' + hit.sourceId}>
@@ -92,7 +92,7 @@ export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSes
               {t.openSource} <ArrowUpRight size={14} aria-hidden="true" />
             </button>}
           </li>;
-        })}</ol> : <p className="project-chat-muted">{t.emptySources}</p>}
+        })}</ol>}
       </>}
     </aside>
   </>;

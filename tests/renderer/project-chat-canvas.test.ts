@@ -29,7 +29,7 @@ describe('explicit project-chat canvas handoff', () => {
     try {
       const project = store.createProject({ name: 'Synthetic', path: repo });
       const prepared = prepareChatCanvasNode(project.id, reply(project.id), suggestion);
-      expect(prepared.description).toContain('Index 2026-11-25T07:01:00.000Z');
+      expect(prepared.description).toContain('Belege (Stand 2026-11-25T07:01:00.000Z)');
       expect(prepared.description).toContain('task:card\\n1');
       expect(whiteboardSnapshot(store, project.id).nodes).toEqual([]);
       const node = createWhiteboardNode(store, { projectId: project.id, ...prepared,
@@ -45,11 +45,18 @@ describe('explicit project-chat canvas handoff', () => {
     }
   });
 
-  it('rejects missing or foreign project evidence before a save can be offered', () => {
-    expect(() => prepareChatCanvasNode('another-project', reply('project'), suggestion)).toThrow('keine gültigen Projektbelege');
-    expect(() => prepareChatCanvasNode('project', { ...reply('project'), sources: [] }, suggestion)).toThrow('keine gültigen Projektbelege');
-    expect(() => prepareChatCanvasNode('project', { ...reply('project'), index: { ...reply('project').index, indexedAt: null } }, suggestion)).toThrow('Indexstand');
-    expect(() => prepareChatCanvasNode('project', reply('project'), { ...suggestion, kind: 'task' })).toThrow('keine gültigen Projektbelege');
+  it('rejects a sketch of another project before a save can be offered', () => {
+    expect(() => prepareChatCanvasNode('another-project', reply('project'), suggestion)).toThrow('gehört nicht zu diesem Projekt');
+    expect(() => prepareChatCanvasNode('project', null, suggestion)).toThrow('gehört nicht zu diesem Projekt');
+    expect(() => prepareChatCanvasNode('project', reply('project'), { ...suggestion, kind: 'task' })).toThrow('gehört nicht zu diesem Projekt');
+  });
+
+  it('keeps a sketch without sources and says so in the saved note', () => {
+    const { description } = prepareChatCanvasNode('project', { ...reply('project'), sources: [] }, suggestion);
+    expect(description).toContain('Im Gespräch ohne Projektquelle entstanden.');
+    expect(description).not.toContain('Belege');
+    const undated = prepareChatCanvasNode('project', { ...reply('project'), index: { ...reply('project').index, indexedAt: null } }, suggestion);
+    expect(undated.description).toContain('Im Gespräch angezeigte Belege:\n- "task:card\\n1"');
   });
 
   it('rejects invalid title and excessive whiteboard content without truncating it', () => {

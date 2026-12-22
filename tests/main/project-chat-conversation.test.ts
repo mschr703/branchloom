@@ -2,12 +2,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import type { DraftTurn } from '../../src/shared/task-draft';
+import type { ProjectChatInput } from '../../src/shared/project-chat';
 import { discussProject } from '../../src/main/project-chat';
 import { StudioStore } from '../../src/main/store';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
 
-const MISSING = 'Dazu finde ich im Projekt noch keinen Beleg. Wie heißt die passende Karte oder welche Nummer hat sie?';
+const UNPROVEN = 'Das konnte ich nicht an deinen Karten belegen. Frag gern noch einmal oder nenne mir die Karte.';
 
 function fixture(cards: Record<string, string> = {}) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-chat-conversation-'));
@@ -23,10 +23,10 @@ function fixture(cards: Record<string, string> = {}) {
   /** Earlier messages alternate between the person and the assistant. The last one is the question. */
   async function ask(messages: string | string[], answer: { text?: string; basis?: string; cite?: string }) {
     const calls: PlannerInvocation[] = [];
-    const turns = [messages].flat().map((text, index): DraftTurn => ({ role: index % 2 ? 'assistant' : 'user', text }));
+    const turns = [messages].flat().map((text, index): ProjectChatInput['turns'][number] => ({ role: index % 2 ? 'assistant' : 'user', text }));
     const reply = await discussProject(store, { projectId: project.id, turns }, async call => {
       calls.push({ ...call, stdin: call.stdin! });
-      writeFileSync(call.outputPath, JSON.stringify({ answer: answer.text ?? 'Gern.', ...(answer.basis && { basis: answer.basis }),
+      writeFileSync(call.outputPath, JSON.stringify({ answer: answer.text ?? 'Gern.', basis: answer.basis ?? 'talk', organizeGoal: '',
         citedSourceIds: answer.cite ? ['task:' + ids[answer.cite]] : [], suggestionKind: 'none', suggestionTitle: '',
         suggestionBody: '', suggestionSteps: [] }));
     });
@@ -34,6 +34,8 @@ function fixture(cards: Record<string, string> = {}) {
   }
   return { ask, ids };
 }
+
+const detailed = (prompt: string | null) => (JSON.parse(/^Sources: (.*)$/mu.exec(prompt!)![1]!) as { id: string }[]).map(source => source.id);
 
 describe('natural private conversation', () => {
   it.each([
@@ -52,14 +54,21 @@ describe('natural private conversation', () => {
     'Quel moteur choisir pour un jeu 2D ?',
     'Какой движок лучше для 2D-игры?',
     '推荐一个适合小游戏的引擎',
-  ])('answers "%s" in an empty project without asking for a card', async message => {
+  ])('answers "%s" in an empty project in its own words and without a warning', async message => {
     const { ask } = fixture();
-    const { answer, sources, supplied, prompt } = await ask(message, { basis: 'general' });
-    expect(answer).toBe('Allgemein · Gern.');
+    const { answer, basis, unproven, sources, supplied, prompt } = await ask(message, { basis: 'general' });
+    expect({ answer, basis, unproven }).toEqual({ answer: 'Gern.', basis: 'general', unproven: undefined });
     expect(sources).toEqual([]);
     expect(supplied).toEqual({ messages: 1, items: [] });
     expect(prompt).toContain(message);
-    expect(prompt).not.toMatch(/Synthetic vending game|Sources:/);
+  });
+
+  it.each(['Hey', 'Danke!', 'Wie funktioniert ein Inventar?', 'Erklär mir allgemein, was ein Projektplan ist.', 'What is an inventory?'])
+  ('hands over nothing about the project for "%s"', async message => {
+    const { ask } = fixture({ Limo: 'SENSOR' });
+    const { answer, prompt } = await ask(message, { basis: 'general' });
+    expect(answer).toBe('Gern.');
+    expect(prompt).not.toMatch(/Synthetic vending game|SENSOR|Limo|Board:|Sources:/);
   });
 
   it('offers matching cards for an open question and accepts either a general or a proven answer', async () => {
@@ -67,34 +76,32 @@ describe('natural private conversation', () => {
     const question = 'Welcher Name passt zu einem Getränkeautomat?';
     const general = await ask(question, { text: 'Vielleicht Sprudelbox.', basis: 'general' });
     expect(general.prompt).toContain('Der Preis leuchtet neben dem Münzeinwurf.');
-    expect(general.answer).toBe('Allgemein · Vielleicht Sprudelbox.');
+    expect(general).toMatchObject({ answer: 'Vielleicht Sprudelbox.', basis: 'general' });
     expect(general.sources).toEqual([]);
     const proven = await ask(question, { text: 'Er heißt schon Getränkeautomat.', basis: 'project', cite: 'Getränkeautomat' });
     expect(proven.answer).toBe('Er heißt schon Getränkeautomat.');
     expect(proven.sources.map(source => source.cardId)).toEqual([ids.Getränkeautomat]);
   });
 
-  it.each(['general', 'project', 'missing', undefined])
-  ('hides an unproven answer to a clear project question even if the agent calls it "%s"', async basis => {
+  it('hides an unproven claim about the project and marks every other answer to a clear project question', async () => {
     const { ask } = fixture({ Getränkeautomat: 'Der Preis leuchtet neben dem Münzeinwurf.' });
-    const reply = await ask('Ist unser Getränkeautomat fertig', { text: 'Alles ist veröffentlicht.', basis });
-    expect(reply.prompt).toContain('Der Preis leuchtet neben dem Münzeinwurf.');
-    expect(reply.answer).toBe(MISSING);
-    expect(reply.sources).toEqual([]);
-  });
-
-  it('asks for the card when an open question turns out to need a project fact', async () => {
-    const { ask } = fixture();
-    const reply = await ask('Wer arbeitet am Automaten?', { text: 'Paul arbeitet daran.', basis: 'missing' });
-    expect(reply.prompt).not.toBeNull();
-    expect(reply.answer).toBe(MISSING);
+    const question = 'Ist unser Getränkeautomat fertig';
+    const claim = await ask(question, { text: 'Alles ist veröffentlicht.', basis: 'project' });
+    expect(claim.prompt).toContain('Der Preis leuchtet neben dem Münzeinwurf.');
+    expect(claim).toMatchObject({ answer: UNPROVEN, unproven: true, sources: [] });
+    for (const basis of ['general', 'talk'])
+      expect(await ask(question, { text: 'Automaten brauchen oft lange.', basis })).toMatchObject({ answer: 'Automaten brauchen oft lange.', unproven: true });
+    const missing = await ask(question, { text: 'Auf der Karte steht nichts über einen Abschluss.', basis: 'missing' });
+    expect(missing).toMatchObject({ answer: 'Auf der Karte steht nichts über einen Abschluss.', basis: 'missing' });
+    expect(missing.unproven).toBeUndefined();
   });
 
   it('continues a general conversation without handing over an earlier project answer', async () => {
     const { ask } = fixture({ Limo: 'SENSOR' });
+    // This label comes from a conversation that an earlier version saved.
     const reply = await ask(['Was ist im Projekt geplant?', 'SECRET', 'Welche Farbe wirkt frisch?', 'Allgemein · Hellgrün.', 'Und warum'],
       { text: 'Es erinnert an Minze.', basis: 'general' });
-    expect(reply.answer).toBe('Allgemein · Es erinnert an Minze.');
+    expect(reply.answer).toBe('Es erinnert an Minze.');
     expect(reply.prompt).toContain('Welche Farbe wirkt frisch?');
     expect(reply.prompt).not.toMatch(/SECRET|SENSOR/);
     expect(reply.supplied).toEqual({ messages: 3, items: [] });
@@ -103,12 +110,12 @@ describe('natural private conversation', () => {
   it('answers a thank-you after a project answer and still knows the card for the next question', async () => {
     const { ask, ids } = fixture({ Getränkeautomat: 'Der Preis leuchtet neben dem Münzeinwurf.', Bahnhof: 'Ein Danke ziert das Schild.' });
     const start = ['Was steht auf der Karte Getränkeautomat?', 'Der Preis leuchtet neben dem Münzeinwurf.'];
-    const thanks = await ask([...start, 'Super, danke!'], { text: 'Gern geschehen.', basis: 'general' });
-    expect(thanks.answer).toBe('Allgemein · Gern geschehen.');
+    const thanks = await ask([...start, 'Super, danke!'], { text: 'Gern geschehen.', basis: 'talk' });
+    expect(thanks.answer).toBe('Gern geschehen.');
     const next = await ask([...start, 'Super, danke!', thanks.answer, 'Und warum?'],
       { text: 'Die Karte nennt keinen Grund.', basis: 'project', cite: 'Getränkeautomat' });
     expect(next.answer).toBe('Die Karte nennt keinen Grund.');
-    expect(next.supplied?.items.map(item => item.cardId)).toEqual([ids.Getränkeautomat]);
+    expect(detailed(next.prompt)).toEqual(['task:' + ids.Getränkeautomat]);
   });
 
   it.each(['Wie funktioniert das?', 'ja, gerne', 'Ein Beispiel bitte'])
@@ -116,8 +123,8 @@ describe('natural private conversation', () => {
     const { ask, ids } = fixture({ Getränkeautomat: 'Der Preis leuchtet neben dem Münzeinwurf.', Bahnhof: 'Zwei Gleise.' });
     const reply = await ask(['Was steht auf der Karte Getränkeautomat?', 'Der Preis leuchtet. Soll ich das erklären?', message],
       { text: 'Eine Lampe hinter dem Schild genügt.', basis: 'general' });
-    expect(reply.supplied?.items.map(item => item.cardId)).toEqual([ids.Getränkeautomat]);
-    expect(reply.answer).toBe('Allgemein · Eine Lampe hinter dem Schild genügt.');
+    expect(detailed(reply.prompt)).toEqual(['task:' + ids.Getränkeautomat]);
+    expect(reply).toMatchObject({ answer: 'Eine Lampe hinter dem Schild genügt.', basis: 'general' });
   });
 
   it.each(['was ist die spielwährung', 'Hey, wer baut eigentlich Spielwährung?', 'Nein, die Spielwährung soll anders heißen'])
@@ -128,11 +135,11 @@ describe('natural private conversation', () => {
     expect(reply.answer).toBe('Eine Münze.');
   });
 
-  it('labels an answer itself, even if the agent copies the label or invents a basis', async () => {
+  it('drops a copied label and refuses an answer without a known basis', async () => {
     const { ask } = fixture({ Limo: 'Zitrone' });
-    expect((await ask('Hallo', { text: 'Allgemein · Hallo!', basis: 'general' })).answer).toBe('Allgemein · Hallo!');
+    expect((await ask('Hallo', { text: 'Allgemein · Hallo!', basis: 'talk' })).answer).toBe('Hallo!');
     expect((await ask('Limo?', { text: 'Allgemein · Zitrone.', basis: 'project', cite: 'Limo' })).answer).toBe('Zitrone.');
-    await expect(ask('Hallo', { text: 'Allgemein · ', basis: 'general' })).rejects.toThrow('invalid answer');
+    await expect(ask('Hallo', { text: 'Allgemein · ', basis: 'talk' })).rejects.toThrow('invalid answer');
     await expect(ask('Hallo', { basis: 'verified' })).rejects.toThrow('invalid answer');
   });
 });
@@ -147,9 +154,9 @@ it('requires the basis in the answer format', async () => {
   let format: { required: string[]; properties: { basis: unknown } } | undefined;
   await discussProject(store, { projectId: project.id, turns: [{ role: 'user', text: 'Hallo' }] }, async call => {
     format = JSON.parse(readFileSync(call.args[call.args.indexOf('--output-schema') + 1]!, 'utf8'));
-    writeFileSync(call.outputPath, JSON.stringify({ answer: 'Hallo!', basis: 'general', citedSourceIds: [], suggestionKind: 'none',
+    writeFileSync(call.outputPath, JSON.stringify({ answer: 'Hallo!', basis: 'talk', organizeGoal: '', citedSourceIds: [], suggestionKind: 'none',
       suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
   });
-  expect(format!.required).toContain('basis');
-  expect(format!.properties.basis).toEqual({ type: 'string', enum: ['project', 'general', 'missing'] });
+  expect(format!.required).toEqual(expect.arrayContaining(['basis', 'organizeGoal']));
+  expect(format!.properties.basis).toEqual({ type: 'string', enum: ['project', 'general', 'talk', 'missing'] });
 });

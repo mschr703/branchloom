@@ -8,8 +8,11 @@ export interface ProjectChatRecipient {
   modelFrom?: 'profile';
 }
 export const recipientChanged = 'PROJECT_CHAT_RECIPIENT_CHANGED';
+/** What an answer rests on. `talk` is ordinary conversation, `missing` says in the agent's own words what the project does not tell. */
+export const projectChatBases = ['project', 'general', 'talk', 'missing'] as const;
+export type ProjectChatBasis = typeof projectChatBases[number];
 export interface ProjectChatInput {
-  projectId: string; turns: DraftTurn[]; run?: ProjectChatRun;
+  projectId: string; turns: (DraftTurn & { basis?: ProjectChatBasis })[]; run?: ProjectChatRun;
   recipientKey?: string;
   language?: 'de' | 'en' | 'fr' | 'zh-CN' | 'ru';
 }
@@ -19,7 +22,18 @@ export interface ProjectChatSuggestion {
   body: string;
   steps: string[];
 }
-export interface ProjectChatReply {
+/** Kept with an answer, so a reopened conversation shows the same. */
+export interface ProjectChatFinding {
+  basis?: ProjectChatBasis;
+  /** The question was about the project, but no source supports this answer. */
+  unproven?: true;
+  /** The person asked to order existing cards. Goal for a proposal that they still start and approve. */
+  organize?: string;
+}
+export const ORGANIZE_GOAL_LIMIT = 600;
+/** Links under one answer. An answer about many cards may name more than a few. */
+export const MAX_CHAT_SOURCES = 20;
+export interface ProjectChatReply extends ProjectChatFinding {
   answer: string;
   sources: ProjectMemoryHit[];
   /** This turn only. History persists cited references without the excerpts. */
@@ -29,7 +43,7 @@ export interface ProjectChatReply {
 }
 
 /** Local-only conversation history. Source excerpts are snapshots, never live citations. */
-export interface ProjectChatTurn extends DraftTurn {
+export interface ProjectChatTurn extends DraftTurn, ProjectChatFinding {
   recipientKey?: string;
   sources?: ProjectMemoryHit[];
   indexedAt?: string | null;

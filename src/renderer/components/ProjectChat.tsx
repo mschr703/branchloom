@@ -7,8 +7,9 @@ import { ArrowUpLeft, ArrowUpRight, ArrowUp, ChevronDown, History, Lightbulb, Li
 import type { ProjectSnapshot } from '../../shared/types';
 import type { DraftTurn } from '../../shared/task-draft';
 import { currentIdeaPlacement, type IdeaCategory, type IdeaReply } from '../../shared/ideas';
-import { recipientChanged, type ProjectChatRecipient, type ProjectChatRun, type ProjectChatReply, type ProjectChatSuggestion, type ProjectChatThreadSummary } from '../../shared/project-chat';
+import { recipientChanged, type ProjectChatFinding, type ProjectChatRecipient, type ProjectChatRun, type ProjectChatReply, type ProjectChatSuggestion, type ProjectChatThreadSummary } from '../../shared/project-chat';
 import type { ProjectMemoryHit } from '../../shared/project-memory-index';
+import type { PlanningScope } from '../../shared/project-planning';
 import { prepareChatCanvasNode } from '../project-chat-canvas';
 import { deadlineError } from './workflow-language';
 import { isQueueTimeCommand, parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadline';
@@ -45,7 +46,7 @@ interface Props {
   focusCard?: { cardId: string; token: number } | null;
 }
 
-interface ConversationTurn extends DraftTurn { sources?: ProjectMemoryHit[]; indexedAt?: string | null; restored?: boolean; recipientKey?: string }
+interface ConversationTurn extends DraftTurn, ProjectChatFinding { sources?: ProjectMemoryHit[]; indexedAt?: string | null; restored?: boolean; recipientKey?: string }
 interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
   category: IdeaCategory; turns: DraftTurn[]; createToken: string; saveAttempted: boolean }
 const chatError = (reason: unknown): string => {
@@ -53,6 +54,28 @@ const chatError = (reason: unknown): string => {
   return detail.startsWith('Error invoking remote method') && detail.includes('Error: ')
     ? detail.slice(detail.lastIndexOf('Error: ') + 7) : detail;
 };
+
+/** A shared project is only ordered with the rights of its owner on this device. `null` means that they are out of reach. */
+function useChatPlanningScope(projectId: string, workspaceId: string | undefined, wanted: boolean): PlanningScope | null | undefined {
+  const [team, setTeam] = useState<{ key: string; memberId: string | null }>();
+  const key = projectId + ':' + workspaceId;
+  useEffect(() => {
+    if (!wanted || !workspaceId) return;
+    let valid = true;
+    const show = (memberId: string | null) => { if (valid) setTeam({ key, memberId }); };
+    void Promise.resolve(window.studio.hostedTeamMemberActivity?.(projectId)).then(row => show(row?.ownerMemberId ?? null), () => show(null));
+    return () => { valid = false; };
+  }, [key, wanted]);
+  if (!workspaceId) return { projectId };
+  if (team?.key !== key) return undefined;
+  return team.memberId ? { projectId, team: { workspaceId, expectedMemberId: team.memberId } } : null;
+}
+
+/** Only what the person cannot see from the answer itself. The honest "not found" says it in words. */
+function basisNote(turn: ConversationTurn, t: typeof projectChatText[keyof typeof projectChatText]) {
+  if (turn.sources?.length) return '';
+  return turn.basis === 'general' ? t.generalBasis : turn.unproven && turn.basis !== 'missing' ? t.unprovenBasis : '';
+}
 
 export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, onBoardDiscussion, followUp, followRun, onFollowUpUsed, active = true }: Props) {
   const language = useUiLanguage();
@@ -113,6 +136,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const scopedCard = runScope && snapshot.cards.find(row => row.id === runScope.cardId && row.projectId === projectId);
   const separateDraft = !!message.trim() && !!(followRun || runScope);
   const latest = turns.at(-1);
+  const planningScope = useChatPlanningScope(projectId, snapshot.team?.workspaceId, !!latest?.organize);
   // Legacy histories carry no recipient. Require consent before continuing them, too.
   const checkRecipient = !!recipient && ((!!message.trim() && draftKey !== recipient.key)
     || (!!latest && (historyKey ?? latest.recipientKey) !== recipient.key));
@@ -235,10 +259,11 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     try {
       const answer = await window.studio.discussProject({ projectId, language, ...(runScope && { run: runScope }),
         ...(recipient && { recipientKey: recipient.key }),
-        turns: next.map(({ role, text }) => ({ role, text })) });
+        turns: next.map(({ role, text, basis }) => ({ role, text, ...(basis && { basis }) })) });
       if (epoch !== projectEpoch.current) return;
       const completed: ConversationTurn[] = [...turns, { role: 'user', text: message.trim() },
         { role: 'assistant', text: answer.answer, sources: answer.sources, indexedAt: answer.index.indexedAt,
+          ...(answer.basis && { basis: answer.basis }), ...(answer.unproven && { unproven: true }), ...(answer.organize && { organize: answer.organize }),
           ...(recipient && { recipientKey: recipient.key }) }];
       setTurns(completed);
       setReply(answer);
@@ -418,12 +443,18 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
               <BranchloomMark />
             </span>}
             <p>{turn.role === 'assistant' ? <ModelAnswerText text={turn.text} /> : turn.text}</p>
+            {turn.role === 'assistant' && basisNote(turn, t) && <small className="project-chat-basis">{basisNote(turn, t)}</small>}
             {turn.role === 'assistant' && turn.sources?.length ? <details className="project-chat-turn-sources"><summary>{turn.sources.length} {turn.sources.length === 1 ? t.source : t.sources} <span className="chat-sr-only">{t.forAnswer}</span></summary><ul>{turn.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}>
               {(hit.kind === 'task' && hit.cardId && onOpenCard) || (hit.kind === 'conversation' && hit.sessionId && onOpenSession)
                 ? <button type="button" onClick={() => openSource(hit)}>{kindName[hit.kind]} · {hit.title}<ArrowUpRight size={13} aria-hidden="true" /></button>
                 : <span>{kindName[hit.kind]} · {hit.title}</span>}
               <code title={t.sourceId}>{hit.sourceId}</code>
-            </li>)}</ul>{turn.indexedAt || turn.restored ? <small>{turn.indexedAt ? `${t.index} ${new Date(turn.indexedAt).toLocaleString(locale)} · ` : ''}{turn.restored ? t.restored : t.atReply}</small> : null}</details> : null}
+            </li>)}</ul>{turn.indexedAt || turn.restored ? <small>{turn.indexedAt ? `${t.sourcesFrom} ${new Date(turn.indexedAt).toLocaleString(locale)} · ` : ''}{turn.restored ? t.restored : t.atReply}</small> : null}</details> : null}
+            {turn === latest && turn.role === 'assistant' && turn.organize && planningScope !== undefined && <div className="project-chat-organize">
+              {planningScope ? <ProjectPlanningButton organize scope={planningScope} chatGoal={turn.organize}
+                className="secondary-button small" disabled={busy} onApplied={onPlanApplied} />
+                : <small role="status">{t.organizeOffline}</small>}
+            </div>}
           </article>) : !ideaDraft && !draft ? <div className="project-chat-empty">
             <h3>{t.empty}</h3>
             <p><LockKeyhole size={13} aria-hidden="true" />{t.privateHint}</p>
@@ -440,7 +471,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         </div>
         {!runScope && !queueRequest && <ConversationPlanButton scope={{ projectId }} disabled={busy}
           goal={ideaDraft ? [ideaDraft.title, ideaDraft.body].join('\n\n') : message.trim() ||
-            (latest?.role === 'assistant' && !latest.restored && !latest.sources?.some(row => row.sessionId)
+            (latest?.role === 'assistant' && !latest.restored && !latest.organize && latest.basis !== 'talk' && !latest.sources?.some(row => row.sessionId)
               ? [turns.at(-2)?.text, latest.text].join('\n\n') : '')} />}
         {(draft || ideaDraft) && <aside className="project-chat-preview" aria-label={t.evidence}>
         {ideaDraft ? <div className="project-chat-idea-draft" aria-label={t.ideaPreview}>

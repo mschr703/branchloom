@@ -73,6 +73,32 @@ describe('local project conversation history', () => {
     } finally { store.close(); }
   });
 
+  it('keeps what an answer rests on and the wish for an ordering proposal, but no unknown value', () => {
+    const { store, project } = fixture();
+    const save = (answer: Record<string, unknown>) => saveProjectChatThread(store, { projectId: project.id, id: null,
+      turns: [{ role: 'user', text: 'Sort the cards', basis: 'talk' }, { role: 'assistant', text: 'A proposal is ready to start.', ...answer }] as ProjectChatTurn[] });
+    try {
+      const saved = save({ basis: 'project', unproven: true, organize: ' Group the cards by area. ' });
+      const [asked, answered] = getProjectChatThread(store, { projectId: project.id, id: saved.id }).turns;
+      expect(answered).toMatchObject({ basis: 'project', unproven: true, organize: 'Group the cards by area.' });
+      expect(asked).toEqual({ role: 'user', text: 'Sort the cards' });
+      expect(save({ organize: '  ' }).turns[1]).not.toHaveProperty('organize');
+      expect(() => save({ basis: 'proven' })).toThrow('basis');
+      expect(() => save({ organize: 'x'.repeat(601) })).toThrow('goal');
+      expect(() => save({ organize: `Use sk-${'a'.repeat(24)}` })).toThrow('not saved');
+    } finally { store.close(); }
+  });
+
+  it('accepts the links of an answer about many cards, but not an unlimited list', () => {
+    const { store, project } = fixture();
+    const save = (count: number) => saveProjectChatThread(store, { projectId: project.id, id: null, turns: [turns[0]!,
+      { ...turns[1]!, sources: Array.from({ length: count }, (_, index) => ({ ...turns[1]!.sources![0]!, sourceId: `card-${index}` })) }] });
+    try {
+      expect(save(20).turns[1]?.sources).toHaveLength(20);
+      expect(() => save(21)).toThrow('sources');
+    } finally { store.close(); }
+  });
+
   it('lists only the latest fifty threads without deleting older saved conversations', () => {
     const { store, project } = fixture();
     try {

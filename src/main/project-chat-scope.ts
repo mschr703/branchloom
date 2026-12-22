@@ -1,21 +1,27 @@
 import type { ProjectChatInput } from '../shared/project-chat';
 import { asksForProjectPlan, withoutAnyProject } from './project-card-context';
 
-export const chatText = {
-  de: { general: 'Allgemein', missing: 'Dazu finde ich im Projekt noch keinen Beleg. Wie heißt die passende Karte oder welche Nummer hat sie?' },
-  en: { general: 'General answer', missing: 'I could not verify that in this project. Which card title or number should I check?' },
-  fr: { general: 'Réponse générale', missing: 'Je ne trouve pas de réponse vérifiable dans ce projet. Quel est le titre ou le numéro de la carte concernée ?' },
-  'zh-CN': { general: '一般性回答', missing: '我还没有在项目中找到依据。可以告诉我相关卡片的标题或编号吗？' },
-  ru: { general: 'Общий ответ', missing: 'В проекте я пока не нашёл подтверждения. Подскажите название или номер нужной карточки.' },
+/** Only after two attempts. Every other answer keeps the agent's own words. */
+export const unprovenText = {
+  de: 'Das konnte ich nicht an deinen Karten belegen. Frag gern noch einmal oder nenne mir die Karte.',
+  en: 'I could not back that up with your cards. Feel free to ask again or name the card.',
+  fr: 'Je n’ai pas pu le confirmer avec tes cartes. Tu peux reposer la question ou nommer la carte.',
+  'zh-CN': '我无法用你的卡片证实这一点。你可以再问一次，或告诉我是哪张卡片。',
+  ru: 'Я не смог подтвердить это твоими карточками. Спроси ещё раз или назови карточку.',
 };
 
-const generalLabels = Object.values(chatText).map(text => text.general + ' ·');
-const missingAnswers = Object.values(chatText).map(text => text.missing);
-/** Only the app marks an answer as general. An agent may copy the label from the conversation. */
+// Saved conversations from earlier versions still carry these texts instead of a basis.
+const generalLabels = ['Allgemein ·', 'General answer ·', 'Réponse générale ·', '一般性回答 ·', 'Общий ответ ·'];
+const missingAnswers = ['Dazu finde ich im Projekt noch keinen Beleg. Wie heißt die passende Karte oder welche Nummer hat sie?',
+  'I could not verify that in this project. Which card title or number should I check?',
+  'Je ne trouve pas de réponse vérifiable dans ce projet. Quel est le titre ou le numéro de la carte concernée ?',
+  '我还没有在项目中找到依据。可以告诉我相关卡片的标题或编号吗？',
+  'В проекте я пока не нашёл подтверждения. Подскажите название или номер нужной карточки.'];
+/** An agent may copy the old label from the conversation. */
 export const withoutGeneralLabel = (answer: string) =>
   answer.slice(generalLabels.find(label => answer.startsWith(label))?.length ?? 0).trim();
 
-/** `project`: only sources may answer. `general`: no project data leaves the store. `open`: matching cards help, general knowledge may answer. */
+/** `project`: a statement needs evidence. `general`: no project data leaves the store. `open`: the board helps, general knowledge may answer. */
 export type ChatScope = 'project' | 'general' | 'open';
 
 const words = (...patterns: string[]) => new RegExp(`(?<!\\p{L})(?:${patterns.join('|')})(?!\\p{L})`, 'u');
@@ -32,6 +38,9 @@ const greeting = /^(?:hi|hey|hallo|guten (?:tag|morgen|abend)|hello|bonjour|salu
 const generalQuestion = words('grundsätzlich', 'allgemein',
   'wie (?:geht|funktionier\\p{L}*|kann ich|macht man|würde man)', 'was (?:ist|sind|bedeutet)', 'erklär\\p{L}*', 'ich möchte', 'ich hätte gern', 'explain',
   'what (?:is|are)', 'how (?:do|does|can i|would)', 'comment fonctionne', 'qu[\'’]est-ce que', 'explique', 'как работает', 'что такое', 'объясни');
+/** "What is an inventory" asks for knowledge. "What is next" asks for this project. */
+const anyThing = words('ein(?:e[mnrs]?)?', 'an?', 'une?', 'man', 'allgemein\\p{L}*', 'grundsätzlich', 'generally', 'in general', 'en général', 'bedeutet', 'что такое', 'обычно');
+const here = words('hier', 'jetzt', 'nächst\\p{L}*', 'weiter', 'heute', 'morgen', 'here', 'now', 'next', 'today', 'ici', 'maintenant', 'ensuite', 'здесь', 'сейчас', 'дальше');
 const followUpQuestion = /^(?:und|dann|warum|wieso|weshalb|and|then|why|et|pourquoi|и|почему)(?!\p{L})|^(?:那|为什么)/u;
 const shortReply = /^(?:ja|nein|ok|okay|gerne?|bitte|(?:vielen )?dank|danke|super|prima|toll|cool|perfekt|genau|stimmt|richtig|(?:alles )?klar|verstanden|(?:zum|ein) beispiel|mehr|kürzer|yes|no|fine|great|perfect|exactly|right|sure|thanks|thank you|got it|please|an example|more|shorter|oui|non|d['’]accord|merci|parfait|très bien|exactement|un exemple|да|нет|хорошо|спасибо|отлично|точно|понятно|например)(?!\p{L})|^(?:好|谢谢|是的|不是|明白|举例|继续)/u;
 /** "The inventory" can be a card, "an inventory" is general. "Das hilft" names nothing. */
@@ -47,7 +56,8 @@ function messageScope(text: string, context: ChatScope | null): ChatScope {
     if (shortReply.test(text) || pointsBack.test(text)) return 'open';
   }
   const general = followUpQuestion.test(text) ? context === 'general'
-    : shortReply.test(text) || greeting.test(text) || generalQuestion.test(text) || /如何|怎么|什么是|解释/u.test(text);
+    : shortReply.test(text) || greeting.test(text) ||
+      (generalQuestion.test(text) && anyThing.test(text) && !here.test(text)) || /什么是|一般|通常/u.test(text);
   return general && !namedThing.test(text) ? 'general' : 'open';
 }
 
@@ -60,9 +70,9 @@ export function conversationScope(turns: ProjectChatInput['turns']) {
   const questions: string[] = [];
   for (const [index, turn] of turns.entries()) {
     if (turn.role === 'assistant') {
-      if (generalLabels.some(label => turn.text.startsWith(label))) continue;
+      if (turn.basis ? turn.basis === 'general' || turn.basis === 'talk' : generalLabels.some(label => turn.text.startsWith(label))) continue;
       context = 'project';
-      if (!missingAnswers.includes(turn.text)) from = index + 1;
+      if (turn.basis !== 'missing' && !missingAnswers.includes(turn.text)) from = index + 1;
       continue;
     }
     const text = turn.text.trim().toLowerCase().replace(/\s+/gu, ' ');

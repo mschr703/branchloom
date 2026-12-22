@@ -1,0 +1,66 @@
+import type { Card, Column } from '../shared/types';
+import type { ProjectMemoryHit } from '../shared/project-memory-index';
+import { MAX_PLANNING_CONTEXT_CARDS, relevantTitles } from './project-card-context';
+import { visibleText } from './project-memory-index';
+import { redactSensitiveText, scanModelContext, sharedTeamTitle } from './sensitive-content';
+
+/** All openings together. A small board shows more of each card than a large one. */
+const BOARD_TEXT = 24_000;
+const MAX_OPENING = 500;
+const MAX_NAME = 60;
+/** Cited for a statement about the whole board, such as a count. */
+export const BOARD_SOURCE = 'board';
+
+export interface BoardRow {
+  id: string; title: string; column: string; text?: string; note?: 'withheld' | 'archived';
+  /** The person marked this card as information. It is never work. */
+  info?: true; priority?: string; area?: string; due?: string;
+}
+export interface BoardContext { rows: BoardRow[]; hits: Map<string, ProjectMemoryHit>; total: number }
+
+/** A user path is common in notes and only loses the name. Everything else that looks like a secret keeps the text here. */
+function modelText(value: string): string | null {
+  const findings = scanModelContext([{ field: 'card', text: value }]);
+  if (!findings.length) return visibleText(value);
+  return findings.every(finding => finding.category === 'privater Benutzerpfad') ? visibleText(redactSensitiveText(value).text) : null;
+}
+
+const cut = (text: string, limit: number) => text.length <= limit ? text
+  : text.slice(0, limit - 2).replace(/[\ud800-\udbff]$/u, '').trimEnd() + ' …';
+
+/** Every card in one bounded list with short numbers, in board order. Archived cards only join when asked for the whole history. */
+export function boardContext(cards: readonly Card[], columns: readonly Column[], question: string,
+  { references = [], archived = false, keep = [] }: { references?: readonly string[]; archived?: boolean;
+    /** Cards that the caller describes in detail. */ keep?: readonly string[] } = {}): BoardContext {
+  const listed = cards.filter(card => archived || !card.archivedAt);
+  const first = new Set(keep);
+  const kept = new Set((listed.length <= MAX_PLANNING_CONTEXT_CARDS ? listed
+    : relevantTitles([...listed].sort((a, b) => Number(!!a.archivedAt) - Number(!!b.archivedAt)), question)
+      .sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)))
+      .slice(0, MAX_PLANNING_CONTEXT_CARDS)).map(card => card.id));
+  const names = new Map(columns.map(column => [column.id, cut(sharedTeamTitle(column.name), MAX_NAME)]));
+  const info = new Set(references);
+  const chosen = listed.filter(card => kept.has(card.id)).map(card => ({ card, text: card.archivedAt ? '' : modelText(card.description) }));
+  // Short texts stay whole. The rest of the budget goes to the long ones.
+  const openings = new Map<string, string>();
+  let budget = BOARD_TEXT;
+  [...chosen].sort((a, b) => (a.text?.length ?? 0) - (b.text?.length ?? 0)).forEach(({ card, text }, index) => {
+    const opening = text ? cut(text, Math.min(MAX_OPENING, Math.floor(budget / (chosen.length - index)))) : '';
+    budget -= opening.length;
+    openings.set(card.id, opening);
+  });
+  const hits = new Map<string, ProjectMemoryHit>();
+  const rows = chosen.map(({ card, text }, index): BoardRow => {
+    const id = 'C' + (index + 1);
+    const title = sharedTeamTitle(card.title);
+    const opening = openings.get(card.id)!;
+    const area = card.planningArea && modelText(card.planningArea);
+    hits.set(id, { kind: 'task', sourceId: card.id, title, snippet: opening, ...(card.archivedAt && { archived: true as const }),
+      updatedAt: card.updatedAt, gitRef: null, path: null, cardId: card.id, sessionId: null });
+    return { id, title, column: names.get(card.columnId) ?? '', ...(opening && { text: opening }),
+      ...(text === null ? { note: 'withheld' as const } : card.archivedAt && { note: 'archived' as const }),
+      ...(info.has(card.id) && { info: true as const }), ...(card.priority !== 'none' && { priority: card.priority }),
+      ...(area && { area: cut(area, MAX_NAME) }), ...(card.plannedDueDate && { due: card.plannedDueDate }) };
+  });
+  return { rows, hits, total: listed.length };
+}

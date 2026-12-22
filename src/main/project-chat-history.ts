@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { ProjectChatThread, ProjectChatThreadInput, ProjectChatThreadSummary, ProjectChatTurn, SaveProjectChatThreadInput } from '../shared/project-chat';
+import { MAX_CHAT_SOURCES, ORGANIZE_GOAL_LIMIT, projectChatBases } from '../shared/project-chat';
+import type { ProjectChatBasis, ProjectChatThread, ProjectChatThreadInput, ProjectChatThreadSummary, ProjectChatTurn, SaveProjectChatThreadInput } from '../shared/project-chat';
 import type { ProjectMemoryHit } from '../shared/project-memory-index';
 import { scanModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -49,9 +50,13 @@ function validatedTurns(value: unknown): ProjectChatTurn[] {
     if (role === 'user') return { role, text };
     if (turn.recipientKey !== undefined && (typeof turn.recipientKey !== 'string' || !/^[a-f0-9]{64}$/.test(turn.recipientKey)))
       throw new Error('Invalid project chat recipient');
-    if (turn.sources !== undefined && (!Array.isArray(turn.sources) || turn.sources.length > 8)) throw new Error('Invalid project chat sources');
+    if (turn.sources !== undefined && (!Array.isArray(turn.sources) || turn.sources.length > MAX_CHAT_SOURCES)) throw new Error('Invalid project chat sources');
+    if (turn.basis !== undefined && !projectChatBases.includes(turn.basis as ProjectChatBasis)) throw new Error('Invalid project chat basis');
+    const organize = turn.organize === undefined ? '' : string(turn.organize, ORGANIZE_GOAL_LIMIT, 'project chat goal').trim();
     return { role, text, sources: (turn.sources as unknown[] | undefined)?.map(source) ?? [],
       ...(typeof turn.recipientKey === 'string' && { recipientKey: turn.recipientKey }),
+      ...(turn.basis !== undefined && { basis: turn.basis as ProjectChatBasis }), ...(turn.unproven === true && { unproven: true as const }),
+      ...(organize && { organize }),
       indexedAt: optionalString(turn.indexedAt ?? null, 60, 'project chat index date') };
   });
 }
@@ -81,6 +86,7 @@ export function saveProjectChatThread(store: StudioStore, input: SaveProjectChat
   const turns = validatedTurns(input.turns);
   const storageFields = turns.flatMap((turn, index) => [
     { field: `Conversation turn ${index + 1}`, text: turn.text },
+    ...(turn.organize ? [{ field: `Proposal goal ${index + 1}`, text: turn.organize }] : []),
     ...(turn.sources ?? []).flatMap((hit, sourceIndex) => [
       { field: `Source title ${index + 1}.${sourceIndex + 1}`, text: hit.title },
       { field: `Source ID ${index + 1}.${sourceIndex + 1}`, text: hit.sourceId },

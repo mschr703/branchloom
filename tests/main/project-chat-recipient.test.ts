@@ -58,7 +58,7 @@ it('keeps the recipient out of the model prompt and stores only an opaque key on
   const result = await discussProject(store, input, async invocation => {
     expect(invocation.stdin).not.toContain(recipientKey);
     expect(invocation.args).toContain('test-model');
-    writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Was meinst du mit XY?', citedSourceIds: [],
+    writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'Was meinst du mit XY?', basis: 'general', organizeGoal: '', citedSourceIds: [],
       suggestionKind: 'none', suggestionTitle: '', suggestionBody: '', suggestionSteps: [] }));
   });
   const turns = [...input.turns, { role: 'assistant' as const, text: result.answer, recipientKey }];
