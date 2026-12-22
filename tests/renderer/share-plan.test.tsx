@@ -368,6 +368,14 @@ it.each([
   expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
 });
 
+it('names reference cards as the reason and where to find them', async () => {
+  const { api, render, alert, button } = setup();
+  api.previewTeamTransfer.mockRejectedValueOnce(new Error('PLAN_REFERENCES'));
+  await render();
+  expect(alert()).toContain('Status „Referenzen“');
+  expect(button()).toBeNull();
+});
+
 it('requires a new review after the local plan changes during confirmation', async () => {
   const { api, render, alert, host, click, button, busy, onOpen } = setup();
   api.confirmTeamTransfer.mockRejectedValueOnce(new Error('PLAN_CHANGED'));

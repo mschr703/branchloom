@@ -1,0 +1,104 @@
+import { BookOpen, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { ReferencePreview } from '../../shared/card-reference';
+import type { Card, ProjectSnapshot } from '../../shared/types';
+import { boardLabels } from '../board-language';
+import type { LanguagePreference } from '../language';
+import { referenceText } from './card-reference-language';
+import type { Mutate } from './shared';
+import './card-reference.css';
+
+export type ReferenceAction = 'convert' | 'restore';
+
+export function ReferenceMark({ language }: { language: LanguagePreference }) {
+  return <span className="card-reference-mark"><BookOpen size={13} aria-hidden />{referenceText(language)('reference')}</span>;
+}
+
+/** One preview for a single card and for a selection. Only the exact state shown here can be confirmed. */
+export function CardReferenceDialog({ snapshot, cardIds, action, language, mutate, onDone, dismiss }: {
+  snapshot: ProjectSnapshot; cardIds: string[]; action: ReferenceAction; language: LanguagePreference; mutate: Mutate;
+  onDone: (notice: string) => void; dismiss: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [rows, setRows] = useState<ReferencePreview[]>();
+  const [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [ids] = useState(cardIds);
+  const t = referenceText(language);
+  const projectId = snapshot.project.id;
+  const paused = action === 'convert' || snapshot.queue?.state !== 'running';
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  useEffect(() => {
+    let active = true;
+    setRows(undefined); setFailed(false);
+    void window.studio.localCardReferences({ action: 'preview', projectId, cardIds: ids }).then(result => {
+      if (!active) return;
+      if (result.projectId === projectId && result.preview?.length === ids.length) setRows(result.preview);
+      else setFailed(true);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [projectId, ids, attempt]);
+
+  const changing = rows?.filter(row => action === 'restore' ? row.reference : !row.reference && !row.protection) ?? [];
+  const kept = action === 'convert' ? rows?.filter(row => !row.reference && row.protection) ?? [] : [];
+  const already = action === 'convert' ? rows?.filter(row => row.reference).length ?? 0 : 0;
+
+  async function save() {
+    if (saving || !changing.length || !paused) return;
+    setSaving(true);
+    try {
+      const result = await mutate(() => window.studio.localCardReferences({ action, projectId, confirmed: true,
+        cards: changing.map(({ id, stamp }) => ({ id, stamp })) }));
+      if (result?.projectId !== projectId) { setFailed(true); return; }
+      onDone(t(action === 'convert' ? 'converted' : 'restored', { n: changing.length }));
+      dialog.current?.close();
+    } catch { setFailed(true); }
+    finally { setSaving(false); }
+  }
+
+  return createPortal(<dialog ref={dialog} className="card-reference" aria-labelledby="card-reference-title"
+    onCancel={event => { if (saving) event.preventDefault(); }} onClose={dismiss}>
+    <header>
+      <h2 id="card-reference-title">{t(action)}</h2>
+      <button className="icon-button" type="button" disabled={saving} aria-label={boardLabels(language)('cancel')}
+        onClick={() => dialog.current?.close()}><X size={18} aria-hidden /></button>
+    </header>
+    <p>{t(action === 'convert' ? 'convertHint' : 'restoreHint')}</p>
+    {!failed && !!(kept.length || already) && <p className="card-reference-summary">{[t('changing') + ': ' + changing.length,
+      kept.length && t('kept') + ': ' + kept.length, already && t('already') + ': ' + already].filter(Boolean).join(' · ')}</p>}
+    {failed ? <p role="alert">{t('failed')}</p> : !rows ? <p role="status">{t('checking')}</p> : <div className="card-reference-lists">
+      {!!changing.length && <section><h3>{t('changing')} · {changing.length}</h3>
+        <ul>{changing.map(row => <li key={row.id}><bdi>{row.title}</bdi><small>{row.columnName}</small>
+          {action === 'convert' && !!row.waiting.length && <small className="card-reference-consequence">
+            {t('waiting', { cards: row.waiting.map(card => card.title).join(', ') })}</small>}
+          {action === 'convert' && !!row.runs && <small>{t('runs', { n: row.runs })}</small>}
+        </li>)}</ul></section>}
+      {!!kept.length && <section data-kept><h3>{t('kept')} · {kept.length}</h3>
+        <ul>{kept.map(row => <li key={row.id}><bdi>{row.title}</bdi><small>{t(row.protection!)}</small></li>)}</ul></section>}
+    </div>}
+    {!paused && <p role="status">{t('queue')}</p>}
+    <footer>
+      <button className="secondary-button" type="button" disabled={saving} onClick={() => dialog.current?.close()}>{boardLabels(language)('cancel')}</button>
+      {failed ? <button className="primary-button" type="button" onClick={() => setAttempt(value => value + 1)}>{t('again')}</button>
+        : <button className="primary-button" type="button" disabled={saving || !changing.length || !paused} onClick={() => void save()}>
+          {t(action)} ({changing.length})</button>}
+    </footer>
+  </dialog>, document.body);
+}
+
+/** Shown on the opened card, where the start button stays disabled. */
+export function CardReferenceNotice({ card, snapshot, language, mutate }: {
+  card: Card; snapshot: ProjectSnapshot; language: LanguagePreference; mutate: Mutate;
+}) {
+  const [open, setOpen] = useState(false);
+  const t = referenceText(language);
+  if (!snapshot.references?.includes(card.id)) return null;
+  return <div className="card-reference-notice" role="note">
+    <ReferenceMark language={language} /><span>{t('locked')}</span>
+    <button className="secondary-button small" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>{t('restore')} …</button>
+    {open && <CardReferenceDialog snapshot={snapshot} cardIds={[card.id]} action="restore" language={language} mutate={mutate}
+      onDone={() => undefined} dismiss={() => setOpen(false)} />}
+  </div>;
+}

@@ -41,6 +41,15 @@ describe('card dialog accessibility', () => {
     expect(html).not.toContain('Fast-Forward bestätigt übernehmen');
   });
 
+  it('says on the opened card that a reference cannot be started and offers the way back', () => {
+    const html = (references?: string[]) => renderToStaticMarkup(createElement(CardPanel, { card, snapshot: { ...snapshot, references },
+      mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined }));
+    expect(html(['synthetic-card'])).toContain('Kein Agent kann diese Karte starten.');
+    expect(html(['synthetic-card'])).toContain('Wieder zur Aufgabe machen');
+    expect(html(['another-card'])).not.toContain('Kein Agent kann diese Karte starten.');
+    expect(html()).not.toContain('Kein Agent kann diese Karte starten.');
+  });
+
   it('opens the chosen conversation for the displayed card without sharing a private request', async () => {
     const onOpenPrivateChat = vi.fn(), onOpenTeamChat = vi.fn();
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

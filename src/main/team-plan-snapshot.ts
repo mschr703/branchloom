@@ -2,6 +2,7 @@ import type { StudioStore } from './store';
 import type { TeamPlan, TransferChoice, TransferPreview } from '../shared/team-plan-transfer';
 import { checkDependencyGraph, openWorkflowDependencies } from './workflow-plan-dependencies';
 import { chooseTeamPlan, type DraftSelection } from './team-plan-selection';
+import { referenceIds } from './card-reference-lock';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { validCalendarDate } from '../shared/card-schedule';
 import { IDEA_NOTES_LIMIT } from '../shared/ideas';
@@ -150,6 +151,8 @@ function readPlan(store: StudioStore, projectId: string, selection?: DraftSelect
   const { db } = store;
   valid(typeof projectId === 'string' && uuid.test(projectId));
   if (hasPendingWork(store, projectId)) throw new Error('PLAN_ACTIVE');
+  // A team would receive an ordinary task that anyone could start.
+  if (referenceIds(db, projectId).length) throw new Error('PLAN_REFERENCES');
   const ids = new Set<string>();
   let blockedAt: TeamPlanSnapshot['blockedAt'];
   const selected = selection && new Set(selection.includeIds);
@@ -401,6 +404,6 @@ export function snapshotTeamPlan(store: StudioStore, projectId: string, selectio
     return store.db.transaction(() => readPlan(store, projectId, selection)).deferred();
   } catch (reason) {
     // Parsing and storage errors can quote local data. Only stable, public error codes cross this boundary.
-    throw new Error(reason instanceof Error && reason.message === 'PLAN_ACTIVE' ? 'PLAN_ACTIVE' : 'PLAN_INVALID');
+    throw new Error(reason instanceof Error && ['PLAN_ACTIVE', 'PLAN_REFERENCES'].includes(reason.message) ? reason.message : 'PLAN_INVALID');
   }
 }

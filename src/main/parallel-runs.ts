@@ -4,6 +4,7 @@ import type Database from 'better-sqlite3';
 import type { CardRunGate, ReserveCardSessionInput, RunDependency } from '../shared/parallel-runs';
 import type { Session } from '../shared/types';
 import type { StudioStore } from './store';
+import { isCardReference, REFERENCE_LOCKED } from './card-reference-lock';
 import { projectPauseRequested } from './project-pause';
 import { planInputBlocker } from './workflow-manual-review';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
@@ -229,7 +230,7 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   }>;
   const capacity = projectRunCapacity(store, card.projectId);
   const { items: depends, coordination } = cardRunDependencies(store, cardId);
-  const blockers: string[] = [];
+  const blockers: string[] = isCardReference(store.db, cardId) ? [REFERENCE_LOCKED] : [];
   for (const edge of workflowPrerequisites(store.db, [cardId])) {
     const dependency = depends.find(item => item.prerequisiteCardId === edge.parent);
     if (!edge.confirmation || !dependency) {
@@ -258,7 +259,8 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   if (proposedWorktreePath && running.some((row) => row.worktree_path?.toLocaleLowerCase() === proposedWorktreePath.toLocaleLowerCase())) blockers.push('Ein anderer Agent benutzt denselben Worktree.');
   for (const item of depends) if (item.status === 'blocked') {
     const reason = coordination.get(item.prerequisiteCardId);
-    blockers.push(reason ? `Vorgänger „${item.prerequisiteTitle}“ – ${reason}`
+    if (isCardReference(store.db, item.prerequisiteCardId)) blockers.push(`Vorgänger „${item.prerequisiteTitle}“ ist eine Referenz und liefert kein Ergebnis. Entferne die Abhängigkeit oder mach daraus wieder eine Aufgabe.`);
+    else blockers.push(reason ? `Vorgänger „${item.prerequisiteTitle}“ – ${reason}`
       : `Vorgänger „${item.prerequisiteTitle}“ braucht ein belegtes Ergebnis oder eine bewusste QA-Freigabe.`);
   }
   return { cardId, projectId: card.projectId, capacity, runningCount: running.length,

@@ -20,6 +20,8 @@ import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryI
 import { LocalKnowledge } from './local-knowledge';
 import { createDiagnosticCard } from './error-catcher';
 import { localCardTrash, localTrashCount } from './card-trash';
+import { localCardReferences } from './card-reference';
+import { isCardReference } from './card-reference-lock';
 import { cardProofReview } from './card-proof-review';
 import { CardSpecialistService } from './card-specialist-service';
 import { recordLocalTeamUsage, readLocalTeamUsage } from './local-team-usage';
@@ -1410,6 +1412,11 @@ function installIpc(): void {
     if (input.action !== 'list') queueEngine.onBoardChanged(result.projectId);
     return result;
   });
+  bind('localCardReferences', (input: Parameters<StudioAPI['localCardReferences']>[0]) => {
+    const result = localCardReferences(db, input);
+    if (input.action === 'convert' || input.action === 'restore') queueEngine.onBoardChanged(result.projectId);
+    return result;
+  });
   bind('copyCardId', async (input: { projectId: string; cardId: string }) => {
     const card = db.card(input.cardId);
     if (card.projectId !== input.projectId) throw new Error('Die Karte gehört nicht zum gewählten Projekt.');
@@ -1441,7 +1448,7 @@ function installIpc(): void {
   bind('moveCard', (input: { id: string; columnId: string }) => {
     const before = db.card(input.id);
     const column = db.column(input.columnId);
-    const autoAgentId = before.columnId !== column.id && column.autoStart ? column.agentId : null;
+    const autoAgentId = before.columnId !== column.id && column.autoStart && !isCardReference(db.db, before.id) ? column.agentId : null;
     if (autoAgentId) checkPlanCardInputs(db, before.id, false);
     const moved = db.moveCard(input);
     if (autoAgentId) {

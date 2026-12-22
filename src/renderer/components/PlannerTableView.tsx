@@ -3,6 +3,7 @@ import { changedPlan, plannedDateDraft, PlannerEditButton, PlannerForm, PlannerP
 export { plannedDateDraft } from './PlannerRowControls';
 import { ReviewMarks, useReviewTargets } from './BoardReviews';
 import { BoardCardLabels } from './BoardCardLabels';
+import { ReferenceMark } from './CardReference';
 import { LocalCardMenu, type LocalCardCommands } from './LocalCardMenu';
 import { boardLabels, boardCount } from '../board-language';
 import { TeamQuestionHint } from './TeamQuestionHint';
@@ -147,6 +148,7 @@ export function PlannerTableView({ commands, reportedRuns, coordinationByCard, c
               ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${t('openDetails')}`} {...review.button}><span className="planner-table-id">{review.check}#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
                 <BoardCardLabels labels={card.labels} id={`planner-labels-${card.id}`} />
                 <TeamQuestionHint cardId={card.id} link={coordinationByCard?.[card.id]} language={language} />
+                {commands?.snapshot.references?.includes(card.id) && <ReferenceMark language={language} />}
                 {report && <span className="planner-table-report" id={`team-run-${card.id}`}>{report}</span>}
                 <span className="planner-table-description">{card.description || (t('noDescription'))}</span></button><ReviewMarks id={card.id} table />
                 {commands && !review.check && <LocalCardMenu card={card} commands={commands}

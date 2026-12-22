@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, Copy, FolderOpen, MoreHorizontal, RotateCcw, Terminal, Trash2 } from 'lucide-react';
+import { Archive, BookOpen, Copy, FolderOpen, MoreHorizontal, RotateCcw, Terminal, Trash2 } from 'lucide-react';
 import { trashRequest } from '../../shared/card-trash';
 import type { HostedTeamMemberActivity } from '../../main/team-local-service';
 import type { Card, ProjectSnapshot } from '../../shared/types';
 import { boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
 import { cardDiagnostic, cardPanelCopy } from './card-panel-language';
+import { CardReferenceDialog, type ReferenceAction } from './CardReference';
+import { referenceText } from './card-reference-language';
 import { cardTrashText } from './card-trash-language';
 import { localArchiveText } from './local-archive-language';
 import type { Mutate } from './shared';
@@ -41,6 +43,8 @@ export function LocalCardMenu({ card, commands, disabled, children }: {
   const [menu, setMenu] = useState<{ position: CSSProperties; expected: ReturnType<typeof archiveTarget> }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [reference, setReference] = useState<ReferenceAction>();
+  const referenceAction = snapshot.references?.includes(card.id) ? 'restore' : 'convert';
   const anchor = useRef<HTMLButtonElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   const close = () => { setMenu(undefined); requestAnimationFrame(() => anchor.current?.focus()); };
@@ -67,11 +71,11 @@ export function LocalCardMenu({ card, commands, disabled, children }: {
     if (menu) { close(); return; }
     const rect = anchor.current!.getBoundingClientRect();
     const below = window.innerHeight - rect.bottom;
-    const down = below >= 273 || below >= rect.top;
+    const down = below >= 313 || below >= rect.top;
     setError('');
     setMenu({ expected: archiveTarget(card, snapshot), position: {
       ...(down ? { top: rect.bottom + 5 } : { bottom: window.innerHeight - rect.top + 5 }),
-      maxHeight: Math.min(260, (down ? below : rect.top) - 13),
+      maxHeight: Math.min(300, (down ? below : rect.top) - 13),
       left: Math.max(8, Math.min(rect.right - 220, window.innerWidth - 228)),
     } });
   }
@@ -155,10 +159,15 @@ export function LocalCardMenu({ card, commands, disabled, children }: {
       {!commands.bulk && <button type="button" disabled={busy || !!locked} aria-describedby={locked ? id + '-lock' : undefined}
         onClick={() => void changeArchive()}>{card.archivedAt ? <RotateCcw size={15} aria-hidden /> : <Archive size={15} aria-hidden />}
         {card.archivedAt ? panel.restore : panel.archive}</button>}
+      {!snapshot.team && !commands.bulk && !card.archivedAt && <button type="button" disabled={busy} aria-haspopup="dialog"
+        onClick={() => { setMenu(undefined); commands.onNotice(''); setReference(referenceAction); }}>
+        <BookOpen size={15} aria-hidden />{referenceText(language)(referenceAction)} …</button>}
       {!snapshot.team && !commands.bulk && <button type="button" disabled={busy || !!locked} aria-describedby={locked ? id + '-lock' : undefined}
         onClick={() => void moveToTrash()}><Trash2 size={15} aria-hidden />{panel.deleteCard}</button>}
       {locked && !commands.bulk && <p className="local-archive-lock" role="status" id={id + '-lock'}>{locked}</p>}
       {error && <p className="card-quick-error" role="alert">{error}</p>}
     </div>, document.body)}
+    {reference && <CardReferenceDialog snapshot={snapshot} cardIds={[card.id]} action={reference} language={language}
+      mutate={commands.mutate} onDone={commands.onNotice} dismiss={() => { setReference(undefined); anchor.current?.focus(); }} />}
   </>;
 }

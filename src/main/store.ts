@@ -22,6 +22,7 @@ import { installSessionSearch, searchSessionTranscripts } from './session-search
 import { installProjectMemoryIndex } from './project-memory-index';
 import { installProjectChatHistory } from './project-chat-history';
 import { installCardTrash, linkedInProjectChat, trashSummary } from './card-trash';
+import { installCardReferences, referenceIds } from './card-reference-lock';
 import { installSessionRecovery } from './session-recovery';
 import { installLaunchObservations } from './local-launch-observations';
 import { installSessionFinalization } from './session-finalization';
@@ -348,6 +349,7 @@ export class StudioStore {
     installProjectMemoryIndex(this.db);
     installProjectChatHistory(this.db);
     installCardTrash(this.db);
+    installCardReferences(this.db);
     installSessionRecovery(this.db);
     installSessionFinalization(this.db);
     installLaunchObservations(this.db);
@@ -568,9 +570,11 @@ export class StudioStore {
     const team = this.db.prepare('SELECT workspace_id AS workspaceId FROM team_projects WHERE project_id = ?')
       .get(projectId) as { workspaceId: string } | undefined;
     const trash = team ? undefined : trashSummary(this.db, projectId);
+    const references = team ? [] : referenceIds(this.db, projectId);
     return {
       project: this.project(projectId),
       ...(trash ? { trash } : {}),
+      ...(references.length ? { references } : {}),
       columnOrderRevision: columnOrderRevision(this.db, projectId),
       columns: (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(projectId) as ColumnRow[]).map(column),
       cards: rows.map(card),
@@ -750,6 +754,7 @@ export class StudioStore {
     const shared = this.db.prepare(`SELECT b.card_id FROM team_workflow_bindings b
       JOIN team_workflow_plans p ON p.id = b.plan_id WHERE p.project_id = ?`).all(projectId) as { card_id: string }[];
     for (const item of shared) linked.add(item.card_id);
+    for (const id of snapshot.references ?? []) linked.add(id);
     const claimed = new Set((this.db.prepare('SELECT card_id FROM queue_runs WHERE project_id = ?').all(projectId) as Array<{ card_id: string }>).map((item) => item.card_id));
     return snapshot.cards.filter((item) => item.columnId === todo.id && !item.archivedAt && !linked.has(item.id) && !claimed.has(item.id)).sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }

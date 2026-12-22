@@ -17,7 +17,7 @@ Version 3 speichert Vorlagen mit ihren Spalten, Rollen, Aufträgen, Verzweigunge
 
 Offene Vorgängerbedingungen sowie direkte Kartenverbindungen werden im neuen Projekt als normale Kartenverbindungen angelegt. Das gilt auch für Startbedingungen aus einer Kartenteilung oder vom Whiteboard. Die Teilungshistorie und die Zeichnung bleiben im ursprünglichen Projekt. Für die abhängigen Karten brauchst du einen neuen Nachweis. Alte Freigaben, laufende Aufträge und Ergebnisse werden nicht übertragen.
 
-Alle importierten Objekte erhalten neue IDs. Archivierte Karten bleiben archiviert. Abnahmekriterien behalten ihre Reihenfolge und beginnen ohne Prüfverweise. Spalten erhalten keine Agenten- oder Modellzuordnung. Autostart und Warteschlange bleiben aus.
+Alle importierten Objekte erhalten neue IDs. Archivierte Karten bleiben archiviert. Referenzkarten kommen als normale Karten an und müssen dort bei Bedarf neu umgestellt werden. Abnahmekriterien behalten ihre Reihenfolge und beginnen ohne Prüfverweise. Spalten erhalten keine Agenten- oder Modellzuordnung. Autostart und Warteschlange bleiben aus.
 
 ## Vom lokalen Projekt ins Team
 

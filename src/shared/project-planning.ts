@@ -28,7 +28,7 @@ export type PlanningInventory = {
   digest: string;
   cards: PlanningCard[];
   /** Counts on the server, including items we will never write. */
-  excluded: { archived: number; completed: number; locked: number };
+  excluded: { archived: number; completed: number; locked: number; /** Local cards kept for context only. */ references?: number };
   canPlan: boolean;
   canApply: boolean;
   /** Present only for drafts. The user must choose a safe destination before creating cards. */

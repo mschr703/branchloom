@@ -345,7 +345,7 @@ function PlanningDialog({ scope, language, onApplied, limitation: access, chatGo
               <p role="status">{t('noTarget')}</p> : readOnly && <p role="status">{t('unavailable')}</p>)}
           </>}
           <div className="pp-note"><b>{t('excluded')}</b>
-            <small>{!ideas && <>{t('archived')} · {state.excluded.archived} / </>}{t('done')} · {state.excluded.completed} / {t('locked')} · {state.excluded.locked}</small>
+            <small>{!ideas && <>{t('archived')} · {state.excluded.archived} / </>}{t('done')} · {state.excluded.completed} / {t('locked')} · {state.excluded.locked}{state.excluded.references ? <> / {t('reference')} · {state.excluded.references}</> : null}</small>
           </div>
         </aside>
       </div>

@@ -6,6 +6,7 @@ import { CARD_PRIORITIES } from '../shared/card-metadata';
 import type { PlanningCard, PlanningChange, PlanningEdit, PlanningInventory } from '../shared/project-planning';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
+import { referenceIds } from './card-reference-lock';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { insertManualRunDependency, runDependencyRows } from './parallel-runs';
 import { projectPauseRequested } from './project-pause';
@@ -111,7 +112,9 @@ function snapshot(store: StudioStore, projectId: string, actor: ReturnType<typeo
       ORDER BY col.position, col.id, c.position, c.created_at, c.id`).all(projectId) as Row[];
   const runs = activity(store, projectId);
   const locked = new Set(runs.filter(r => r.busy).map(r => r.card));
-  const excluded = { archived: 0, completed: 0, locked: 0 };
+  const references = new Set(actor ? [] : referenceIds(db, projectId));
+  const excluded: PlanningInventory['excluded'] = { archived: 0, completed: 0, locked: 0,
+    ...(references.size && { references: 0 }) };
   const active = new Map<string, Row>();
   const graph = new Map<string, Set<string>>();
   for (const row of rows) {
@@ -119,6 +122,7 @@ function snapshot(store: StudioStore, projectId: string, actor: ReturnType<typeo
     if (row.archived !== null) excluded.archived++;
     else if (row.completed !== null || obviousTerminalColumnName(row.column)) excluded.completed++;
     else if (locked.has(row.id)) excluded.locked++;
+    else if (references.has(row.id)) excluded.references!++;
     else active.set(row.id, row);
   }
   if (active.size > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
@@ -141,7 +145,7 @@ function snapshot(store: StudioStore, projectId: string, actor: ReturnType<typeo
   const canApply = !projectPauseRequested(store, projectId) && queue.state !== 'running';
   const canPlan = canApply && (!actor || actor.start);
   const digest = createHash('sha256').update(JSON.stringify([projectId, actor, rows, edges, routes, runs,
-    queue.state, queue.updatedAt, canApply])).digest('hex');
+    queue.state, queue.updatedAt, canApply, ...references])).digest('hex');
   const cards = Array.from(active.values(), ({ id, title, columnId, column, priority }) => ({
     id, title: actor ? teamLabel(title) : title, columnId, column: actor ? teamLabel(column) : column,
     priority, after: [...graph.get(id)!],

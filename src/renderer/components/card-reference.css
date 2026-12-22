@@ -1,0 +1,24 @@
+.card-reference {
+  width: min(600px, calc(100vw - 32px)); max-height: min(680px, calc(100dvh - 40px));
+  padding: 18px 22px; box-sizing: border-box; margin: auto;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  font: inherit; font-size: 14px; border-radius: 12px; overflow-wrap: anywhere;
+}
+.card-reference[open] { display: flex; flex-direction: column; gap: 14px; }
+.card-reference::backdrop { background: rgb(24 23 25 / 38%); }
+.card-reference header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.card-reference footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.card-reference h2 { font-size: 18px; margin: 0; }
+.card-reference h3 { font-size: 14px; margin: 0 0 4px; }
+.card-reference p { line-height: 1.5; margin: 0; }
+.card-reference-summary { font-weight: 600; }
+.card-reference-lists { display: flex; flex-direction: column; gap: 16px; overflow: auto; min-height: 0; }
+.card-reference ul { list-style: none; margin: 0; padding: 0; }
+.card-reference li { padding: 9px 0; border-top: 1px solid var(--border); }
+.card-reference small { display: block; margin-top: 3px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.card-reference .card-reference-consequence { color: var(--text); }
+.card-reference-mark { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.planner-table-task .card-reference-mark { grid-column: 2; font-size: 12px; }
+.card-reference-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 8px; font-size: 14px; }
+.card-reference-notice button { margin-inline-start: auto; }
