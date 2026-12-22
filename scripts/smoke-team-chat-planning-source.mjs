@@ -199,6 +199,13 @@ try {
   for (const [column, description] of [[0, 'Der Preis leuchtet neben dem Münzeinwurf. Er kostet 2,50 €.'], [1, 'Der Automat bekommt einen Aufkleber.']])
     twins.push(await owner.page.evaluate(`window.studio.createCard({ projectId: ${JSON.stringify(project.id)},
       columnId: ${JSON.stringify(board.columns[column].id)}, title: 'Getränkeautomat', description: ${JSON.stringify(description)} })`));
+  // Fill the board to the 200 cards it shows at once. Only cards with a real message belong in the conversation list.
+  const quietCardIds = await owner.page.evaluate(`(async () => {
+    const ids = [];
+    for (let i = 0; i < 197; i++) ids.push((await window.studio.createCard({ projectId: ${JSON.stringify(project.id)},
+      columnId: ${JSON.stringify(board.columns[1].id)}, title: 'Quiet card ' + i })).id);
+    return ids;
+  })()`);
   const hosted = await owner.page.evaluate(`window.studio.createLocalTeamWorkspace({ projectId: ${JSON.stringify(project.id)},
     workspaceName: 'Synthetic planning team', ownerName: 'Owner' })`);
   const managerAgent = await owner.page.evaluate(`window.studio.saveAgent({
@@ -325,6 +332,16 @@ try {
     projectId: ${JSON.stringify(project.id)}, topicCardId: ${JSON.stringify(card.id)} }).then((items) =>
       items.find((item) => item.body === ${JSON.stringify(sourceBody)}))`);
   if (!source || source.authorId !== joined.memberId) throw new Error('Member source was not saved under its identity.');
+  const conversations = `JSON.stringify([...document.querySelectorAll('.team-discussion-topic select option')]
+    .map(option => option.value).filter(value => value && value !== 'pick'))`;
+  if (await member.page.evaluate(conversations) !== JSON.stringify([card.id]))
+    throw new Error('A full board listed conversations without messages: ' + await member.page.evaluate(conversations));
+  const secondTopic = quietCardIds[150];
+  await member.page.evaluate(`window.studio.postTeamProjectMessage({ workspaceId: ${JSON.stringify(hosted.workspaceId)},
+    projectId: ${JSON.stringify(project.id)}, expectedMemberId: ${JSON.stringify(joined.memberId)}, mutationId: crypto.randomUUID(),
+    topicCardId: ${JSON.stringify(secondTopic)}, body: 'A second synthetic conversation.' })`);
+  await waitFor(() => member.page.evaluate(`${conversations} === ${JSON.stringify(JSON.stringify([secondTopic, card.id]))}`),
+    'exactly two conversations with the latest first');
   // The owner must explicitly select the saved human message in the UI.
   await owner.page.command('Page.bringToFront');
   await owner.page.evaluate('window.focus()');

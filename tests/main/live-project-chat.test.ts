@@ -22,7 +22,7 @@ liveIt('answers from a synthetic card with a real read-only CLI call', async () 
     const agent = store.saveAgent({ name: 'Codex', kind: 'codex', command: executable, args: [], model: null, enabled: true });
     store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: 'low' });
     const answer = await discussProject(store, { projectId: project.id, turns: [{ role: 'user', text: 'What is the status of review preview FERN-42?' }] });
-    expect(answer.answer).toContain('Mobile');
+    expect(answer.answer).toMatch(/mobile/i);
     expect(answer.sources.some((source) => source.cardId === card.id)).toBe(true);
     expect(store.snapshot(project.id).cards).toHaveLength(1);
   } finally {

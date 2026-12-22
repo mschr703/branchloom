@@ -60,7 +60,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, expectedMemberId
     let active = true;
     setCards([]); setLoading(true); setError(''); setFreshCard(null);
     void window.studio.teamBoard({ workspaceId, projectId, expectedMemberId,
-      ...(focused && { focusCardId: source.topicCardId! }) }).then((board) => {
+      ...(source.topicCardId && { focusCardId: source.topicCardId }) }).then((board) => {
       if (!active) return;
       const available = source.topicCardId ? board.cards.filter((card) => card.id === source.topicCardId) : board.cards;
       setCards(available);
@@ -75,7 +75,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, expectedMemberId
       setLoading(false);
     }).catch(() => { if (active) { setLoading(false); setError(t('stale')); } });
     return () => { active = false; };
-  }, [workspaceId, projectId, expectedMemberId, source.messageId, source.managerReplyId, source.topicCardId, focused, run]);
+  }, [workspaceId, projectId, expectedMemberId, source.messageId, source.managerReplyId, source.topicCardId, run]);
 
   const chooseCard = (id: string) => {
     const card = cards.find((item) => item.id === id);
@@ -93,7 +93,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, expectedMemberId
       // retarget a proposal to a newer plan or another card.
       const target = { workspaceId, projectId, expectedMemberId };
       const [board, messages] = await Promise.all([
-        window.studio.teamBoard({ ...target, ...(focused && { focusCardId: cardId }) }),
+        window.studio.teamBoard({ ...target, focusCardId: cardId }),
         humanTopic ? window.studio.listTeamProjectMessages({ ...target, topicCardId: cardId }) : undefined,
       ]);
       if (ticket !== generation.current) return;

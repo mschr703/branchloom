@@ -376,6 +376,35 @@ it('makes a sourced, editable proposal for a current card and leaves acceptance 
   } finally { await view.unmount(); }
 });
 
+it('opens and submits a proposal from a manager answer about a card beyond the first page of a large board', async () => {
+  const topicCardId = 'card-250';
+  const make = (id: string) => ({ id, title: id, planningArea: null, nextStep: 'Existing task', revision: 3 });
+  const source = sample({ topicCardId });
+  const reply = { id: 'manager-reply', projectId, mutationId: 'reply-mutation', sourceMessageId: source.id,
+    sourceCreatedAt: source.createdAt, topicCardId, question: 'What next?', body: 'Review the handoff first.',
+    citedMessageIds: [source.id], agentId: 'codex', agentName: 'Codex', createdAt: '2026-11-29T05:01:00.000Z' };
+  // Like the host: 200 cards at most. A requested card takes the last place.
+  const teamBoard = vi.fn(async ({ focusCardId }: { focusCardId?: string }) => ({ truncated: true, cards: [
+    ...Array.from({ length: 199 }, (_, i) => make('card-' + i)), make(focusCardId ?? 'card-199')] }));
+  const proposeTeamCardPlanning = vi.fn(async (input: Record<string, unknown>) => ({
+    request: { id: 'request-1', cardId: input.cardId, sourceMessageId: input.sourceMessageId,
+      sourceManagerReplyId: input.sourceManagerReplyId }, repeated: false }));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([source]),
+    listTeamManagerReplies: vi.fn().mockResolvedValue([reply]), teamBoard, proposeTeamCardPlanning },
+  true, [make(topicCardId)], false, true);
+  try {
+    await act(async () => { view.root.render(view.view(true, memberId, { cardId: topicCardId, token: 1 })); });
+    const button = (text: string) => [...view.host.querySelectorAll('button')].find(item => item.textContent === text)!;
+    await act(async () => { button('Planung aus Antwort vorschlagen').click(); });
+    expect(view.host.querySelector<HTMLSelectElement>('[aria-label="Karte für Planungsvorschlag"]')?.value).toBe(topicCardId);
+    await act(async () => { button('Antwort als nächsten Schritt in Entwurf setzen').click(); });
+    await typeInto(view.host.querySelector<HTMLTextAreaElement>('[aria-label="Begründung aus Gespräch"]')!, 'The answer fits.');
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-chat-planning-draft button[type="submit"]')!.click(); });
+    expect(proposeTeamCardPlanning).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: topicCardId,
+      nextStep: reply.body, sourceManagerReplyId: reply.id }));
+  } finally { await view.unmount(); }
+});
+
 it('copies a confirmed card-topic message into an editable step and still requires explicit submission', async () => {
   const topicCardId = 'card-1';
   const source = sample({ topicCardId, body: 'Check the mobile navigation with a screen reader.' });
