@@ -175,6 +175,48 @@ it('shows only authenticated typing in the exact discussion and drops expired or
   } finally { await host.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
 });
 
+it('clears typing only for the demoted editor even if the role is restored before the next poll', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-discussion-role-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const clock = Date.now();
+  const host = new TeamCoordinatorHttp(store, undefined, () => clock);
+  try {
+    const project = store.createProject({ name: 'Synthetic project', path: root });
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id, ownerName: 'Owner' });
+    const editor = acceptTeamMemberInvite(store.db,
+      createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Editor');
+    const viewer = acceptTeamMemberInvite(store.db,
+      createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'viewer').secret, 'Viewer');
+    const coordinatorUrl = await host.start();
+    const client = (credential: string, memberId: string) => new TeamRemoteClient({
+      get: async () => ({ coordinatorUrl, credential, memberId }),
+    } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, fetch);
+    const admin = client(owner.credential, owner.owner.id);
+    const author = client(editor.credential, editor.member.id);
+    const observer = client(viewer.credential, viewer.member.id);
+    const scope = { projectId: project.id, workspaceId: owner.workspaceId, topicCardId: null };
+    const typingIds = async () => (await observer.discussionPage({ ...scope, expectedMemberId: viewer.member.id }))
+      .activity?.people.map(person => person.id).sort();
+    const pulse = { ...scope, expectedMemberId: editor.member.id, clientId: randomUUID(), typing: true };
+    await author.setDiscussionTyping(pulse);
+    await admin.setDiscussionTyping({ ...pulse, expectedMemberId: owner.owner.id, clientId: randomUUID() });
+    const both = [editor.member.id, owner.owner.id].sort();
+    expect(await typingIds()).toEqual(both);
+
+    const demotion = { workspaceId: owner.workspaceId, memberId: editor.member.id, role: 'viewer' as const,
+      expectedRevision: 0, mutationId: randomUUID() };
+    const changed = await admin.changeMemberRole(demotion);
+    expect(changed.repeated).toBe(false);
+    await admin.changeMemberRole({ ...demotion, role: 'editor', expectedRevision: changed.revision, mutationId: randomUUID() });
+    expect(await typingIds()).toEqual([owner.owner.id]);
+
+    await author.setDiscussionTyping(pulse);
+    expect(await typingIds()).toEqual(both);
+    expect(await admin.changeMemberRole(demotion)).toEqual({ ...changed, repeated: true });
+    expect(await typingIds()).toEqual(both);
+  } finally { await host.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
 it('shares one persistent project discussion with idempotent posts and current project rights', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-discussion-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));

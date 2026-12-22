@@ -696,6 +696,7 @@ export class TeamCoordinatorHttp {
           credential: actorCredential, memberId: memberRole[1]!, role: value.role as AssignableTeamRole,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
         });
+        if (!changed.repeated) this.liveState.typing.recheckMember(this.store, changed.memberId);
         reply(response, 200, changed);
         if (!changed.repeated) this.refreshPresence();
         return;
