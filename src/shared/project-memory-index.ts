@@ -2,6 +2,7 @@ export type ProjectMemorySourceKind = 'task' | 'conversation' | 'commit' | 'code
 
 export interface ProjectMemoryIndexStatus {
   projectId: string;
+  localTaskComparison?: boolean;
   state: 'idle' | 'ready' | 'partial' | 'git-unavailable';
   indexedAt: string | null;
   gitRef: string | null;
@@ -41,6 +42,8 @@ export interface ProjectMemorySearchInput {
   projectId: string;
   query: string;
   kind?: ProjectMemorySourceKind | 'all';
+  /** Only for an empty task query in an unshared local project. */
+  activeTasksOnly?: true;
 }
 
 export interface ProjectMemorySourceDetail {

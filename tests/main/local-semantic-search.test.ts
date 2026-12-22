@@ -27,6 +27,11 @@ function excerpts(store: StudioStore, projectId: string, kind: KnowledgeSource['
     .map(({ sourceId, title, snippet, updatedAt, archived }) => ({ kind, sourceId, title, snippet, updatedAt, archived }));
 }
 
+function activeTasks(store: StudioStore, projectId: string): KnowledgeSource[] {
+  return searchProjectMemoryIndex(store, { projectId, kind: 'task', query: '', activeTasksOnly: true }).hits
+    .map(({ sourceId, title, snippet, updatedAt, archived }) => ({ kind: 'task', sourceId, title, snippet, updatedAt, archived }));
+}
+
 function question({ projectId, query }: SemanticSearchRequest, chosen: KnowledgeSource[]): KnowledgeRequest {
   return { projectId, requestId: randomUUID(), confirmed: true, model: writer, query, question: 'How do I regain access?',
     sources: chosen.map(source => ({ ...source, semantic: true })) };
@@ -52,7 +57,7 @@ function fixture() {
   store.appendOutput(session.id, 'Private transcript');
   store.finishSession(session.id, 'exited', 0);
   syncTasks(store, projectId);
-  const candidates = excerpts(store, projectId);
+  const candidates = activeTasks(store, projectId);
   const input: SemanticSearchRequest = { projectId, requestId: randomUUID(), confirmed: true, model, device: 'cpu',
     query: 'Passwort vergessen', sources: cards.map(card => candidates.find(source => source.sourceId === card.id)!) };
 
@@ -91,6 +96,24 @@ it('lists only verified local embedding models and exposes bounded metadata', as
     expect(init).toMatchObject({ redirect: 'error', credentials: 'omit' });
     if (url === endpoint + 'show') expect(JSON.parse(String(init?.body))).toEqual({ model: expect.any(String), verbose: false });
   }
+});
+
+it('finds an embedding model after 99 chat models and checks at most 100 tags, four at a time', async () => {
+  const { store, input, tags, show, transport } = fixture();
+  const chat = Array.from({ length: 99 }, (_, i) => ({ ...installed, name: 'chat-' + i }));
+  tags.mockImplementation(() => Response.json({ models: [...chat, installed, { ...installed, name: 'beyond-limit' }] }));
+  show.mockImplementation(name => Response.json(name.startsWith('chat-') ? { ...local, capabilities: ['completion'] } : local));
+  let active = 0, peak = 0;
+  const service = new LocalKnowledge(store, async (url, init) => {
+    active++;
+    peak = Math.max(peak, active);
+    try { return await transport(url, init); } finally { active--; }
+  });
+  expect(await service.searchModels()).toEqual([{ ...model, size: installed.size, license: 'MIT' }]);
+  expect(show).toHaveBeenCalledTimes(100);
+  expect(show).not.toHaveBeenCalledWith('beyond-limit');
+  expect(peak).toBeLessThanOrEqual(4);
+  expect((await service.search(input)).ids).toHaveLength(5);
 });
 
 it('ranks five task IDs by cosine, keeping ties stable, even without a German, English or mixed word match', async () => {
@@ -190,6 +213,25 @@ it('excludes genuine conversations, foreign tasks, archived tasks and trash even
   expect(transport).not.toHaveBeenCalled();
 });
 
+it('can rank and cite older active tasks when the 24 most recent tasks are archived', async () => {
+  const { store, input, service, add, transport } = fixture();
+  for (let i = 0; i < MAX_SEMANTIC_TASKS; i++) {
+    store.setCardArchived({ id: add('Archived draft ' + i).id, archived: true });
+  }
+  // Avoid relying on sub-millisecond creation order in this synthetic board.
+  store.db.prepare('UPDATE cards SET updated_at=? WHERE project_id=? AND archived_at IS NOT NULL')
+    .run('2099-01-01T00:00:00.000Z', input.projectId);
+  syncTasks(store, input.projectId);
+  const recent = excerpts(store, input.projectId);
+  expect(recent).toHaveLength(MAX_SEMANTIC_TASKS);
+  expect(recent.every(source => source.archived)).toBe(true);
+
+  const sources = input.sources.slice(0, 2);
+  expect(await service.search({ ...input, sources })).toEqual({ ids: [sources[1]!.sourceId, sources[0]!.sourceId] });
+  expect(await service.ask(question(input, sources))).toEqual(answer);
+  expect(transport.mock.calls.map(([, init]) => init?.body).join('\n')).not.toContain('Archived draft');
+});
+
 it('checks project sharing again before embedding and blocks subsequent semantic requests for a team board', async () => {
   const { store, input, service, embed, transport, show } = fixture();
   show.mockImplementationOnce(() => {
@@ -229,7 +271,7 @@ it('accepts a full batch of 24 tasks and refuses a larger approval without silen
   const { service, input, add, store, transport, embed } = fixture();
   for (let i = 0; i < MAX_SEMANTIC_TASKS; i++) add('Extra ' + i, 'Short task');
   syncTasks(store, input.projectId);
-  const sources = excerpts(store, input.projectId);
+  const sources = activeTasks(store, input.projectId);
   expect(sources).toHaveLength(MAX_SEMANTIC_TASKS);
   const extra = [...input.sources, ...excerpts(store, input.projectId, 'task', 'Extra')]
     .find(item => !sources.some(source => source.sourceId === item.sourceId))!;

@@ -70,7 +70,9 @@ function excerpts(store: StudioStore, input: LocalRequest, embedding: boolean) {
       typeof source.sourceId !== 'string' || seen.has(source.kind + ':' + source.sourceId)) throw Error('KNOWLEDGE_STALE');
     seen.add(source.kind + ':' + source.sourceId);
     const key = semantic ? 'semantic' : source.kind;
-    if (!hits.has(key)) hits.set(key, searchProjectMemoryIndex(store, { projectId, query: semantic ? '' : query, kind: source.kind }).hits);
+    if (!hits.has(key)) hits.set(key, searchProjectMemoryIndex(store, semantic
+      ? { projectId, kind: 'task', query: '', activeTasksOnly: true }
+      : { projectId, kind: source.kind, query }).hits);
     const hit = hits.get(key)!.find(item => item.sourceId === source.sourceId && item.kind === source.kind);
     if (!hit?.cardId || hit.title !== source.title || hit.snippet !== source.snippet ||
       hit.updatedAt !== source.updatedAt || hit.archived !== source.archived) throw Error('KNOWLEDGE_STALE');
@@ -144,7 +146,7 @@ export class LocalKnowledge {
 
   async searchModels(): Promise<SearchModel[]> {
     const deadline = AbortSignal.timeout(15_000);
-    const candidates = (await this.installed(deadline)).slice(0, 24);
+    const candidates = await this.installed(deadline);
     const available: SearchModel[] = [];
     for (let i = 0; i < candidates.length; i += 4) {
       const batch = await Promise.all(candidates.slice(i, i + 4).map(async model => {

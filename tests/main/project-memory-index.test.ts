@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex } from '../../src/main/project-memory-index';
+import { createTeamWorkspace } from '../../src/main/team-workspace';
+import { projectMemoryIndexStatus, projectMemoryMapSources, readProjectMemorySource, refreshProjectMemoryIndex, searchProjectMemoryIndex, syncTasks } from '../../src/main/project-memory-index';
 
 const roots: string[] = [];
 const stores: StudioStore[] = [];
@@ -53,6 +54,7 @@ describe('automatic project memory index', () => {
     const { file, store, project, card, session } = fixture();
     const status = await refreshProjectMemoryIndex(store, project.id);
     expect(status.state).toBe('ready');
+    expect(status.localTaskComparison).toBe(true);
     expect(status.counts).toMatchObject({ task: 1, conversation: 1, commit: 1 });
     expect(status.counts.code).toBeGreaterThan(0);
     expect(status.codeFilesSeen).toBe(1);
@@ -109,6 +111,7 @@ describe('automatic project memory index', () => {
     const { store, project, session } = fixture(false);
     const status = await refreshProjectMemoryIndex(store, project.id);
     expect(status.state).toBe('git-unavailable');
+    expect(status.localTaskComparison).toBe(true);
     expect(status.counts).toMatchObject({ task: 1, conversation: 1, commit: 0, code: 0 });
     expect(projectMemoryMapSources(store, project.id)).toEqual({ gitRef: null, headCommit: null, codeFiles: [], totalCodeFiles: 0 });
     expect(searchProjectMemoryIndex(store, { projectId: project.id, query: 'handshake' }).hits[0]?.sessionId).toBe(session.id);
@@ -231,6 +234,7 @@ it('discards an old project prefix at the same commit, including cached metadata
   const old = projectMemoryMapSources(store, id).codeFiles[0]!;
   expect(old.sourceId).toContain('app-a/');
   store.db.prepare('UPDATE projects SET path=? WHERE id=?').run(join(projectPath, 'app-b'), id);
+  expect(projectMemoryIndexStatus(store, id)).toMatchObject({ state: 'idle', localTaskComparison: true });
   expect(projectMemoryMapSources(store, id).codeFiles).toEqual([]);
   expect(searchProjectMemoryIndex(store, { projectId: id, query: 'value' }).hits).toEqual([]);
   expect(readProjectMemorySource(store, { projectId: id, kind: 'code', sourceId: old.sourceId })).toBeNull();
@@ -238,6 +242,8 @@ it('discards an old project prefix at the same commit, including cached metadata
   expect(changed.gitRef).toBe(first.gitRef);
   expect(projectMemoryMapSources(store, id).codeFiles[0]!.sourceId).toContain('app-b/');
   store.db.prepare('UPDATE project_memory_index_state SET scope_verified=0 WHERE project_id=?').run(id);
+  createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: id, ownerName: 'Owner' });
+  expect(projectMemoryIndexStatus(store, id)).toMatchObject({ state: 'idle', localTaskComparison: false });
   expect(searchProjectMemoryIndex(store, { projectId: id, query: '' }).hits).toEqual([]);
   expect((await refreshProjectMemoryIndex(store, id)).counts.code).toBe(1);
 }, 30_000);
@@ -265,4 +271,78 @@ it('marks a newly archived card and its previous sessions even before a reindex'
   const hits = searchProjectMemoryIndex(store, { projectId: project.id, query: '' }).hits;
   expect(hits.map(item => item.kind).sort()).toEqual(['conversation', 'task']);
   expect(hits.every(hit => hit.archived === true)).toBe(true);
+});
+
+describe('local active task comparison', () => {
+  const options = { kind: 'task', query: '', activeTasksOnly: true } as const;
+
+  it('filters 24 newer archived cards before limiting results and breaks ties by source ID', () => {
+    const { store, project, card } = fixture(false);
+    const projectId = project.id;
+    const add = (title: string) => store.createCard({ projectId, columnId: card.columnId, title }).id;
+    const tied = Array.from({ length: 24 }, (_, i) => add(`Active ${i}`));
+    for (let i = 0; i < 24; i++) add(`Archived ${i}`);
+    store.db.prepare(`UPDATE cards SET updated_at = CASE
+      WHEN title LIKE 'Archived %' THEN '2025-01-03T00:00:00Z'
+      WHEN id = ? THEN '2025-01-02T00:00:00Z'
+      ELSE '2025-01-01T00:00:00Z' END WHERE project_id = ?`).run(card.id, projectId);
+    syncTasks(store, projectId);
+    store.db.prepare("UPDATE cards SET archived_at = updated_at WHERE project_id = ? AND title LIKE 'Archived %'").run(projectId);
+
+    const comparison = searchProjectMemoryIndex(store, { projectId, ...options });
+    expect(comparison.hits.map(hit => hit.cardId)).toEqual([card.id, ...tied.sort().slice(0, 23)]);
+    expect(comparison.hits.every(hit => hit.kind === 'task' && !hit.archived)).toBe(true);
+    for (const query of ['', 'Archived']) {
+      const { hits } = searchProjectMemoryIndex(store, { projectId, kind: 'task', query });
+      expect(hits).toHaveLength(24);
+      expect(hits.every(hit => hit.archived)).toBe(true);
+    }
+  });
+
+  it('checks current card ownership, deletion and trash markers even with stale index rows', () => {
+    const { root, store, project, card } = fixture(false);
+    const projectId = project.id;
+    const add = (title: string) => store.createCard({ projectId, columnId: card.columnId, title }).id;
+    const removed = add('Removed');
+    const trashed = add('Trashed');
+    const foreign = add('Other project');
+    syncTasks(store, projectId);
+    const path = join(root, 'other');
+    mkdirSync(path);
+    const other = store.createProject({ name: 'Other', path });
+    const column = store.snapshot(other.id).columns[0]!;
+    store.db.prepare('UPDATE cards SET project_id = ?, column_id = ? WHERE id = ?').run(other.id, column.id, foreign);
+    syncTasks(store, other.id);
+    store.db.prepare('DELETE FROM cards WHERE id = ?').run(removed);
+    store.db.prepare('INSERT INTO local_card_trash (card_id, deleted_at, stamp, indexed) VALUES (?, ?, ?, 1)')
+      .run(trashed, '2025-01-01T00:00:00Z', 'synthetic');
+
+    const compare = (id: string) => searchProjectMemoryIndex(store, { projectId: id, ...options }).hits.map(hit => hit.cardId);
+    expect(compare(projectId)).toEqual([card.id]);
+    expect(compare(other.id)).toEqual([foreign]);
+    expect(compare(projectId)).toEqual([card.id]);
+  });
+
+  it('rechecks the team link without reindexing and preserves ordinary searches', () => {
+    const { store, project, card } = fixture(false);
+    const projectId = project.id;
+    syncTasks(store, projectId);
+    const compare = () => searchProjectMemoryIndex(store, { projectId, ...options });
+    expect(compare()).toMatchObject({ status: { localTaskComparison: true }, hits: [{ cardId: card.id }] });
+    createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId, ownerName: 'Owner' });
+    expect(compare()).toMatchObject({ status: { localTaskComparison: false }, hits: [] });
+    expect(searchProjectMemoryIndex(store, { projectId, kind: 'task', query: 'relay' })).toMatchObject({
+      status: { localTaskComparison: false }, hits: [{ cardId: card.id }],
+    });
+  });
+
+  it('requires an explicitly empty task search', () => {
+    const { store, project } = fixture(false);
+    const projectId = project.id;
+    for (const query of ['relay', ' ', 'x']) {
+      expect(() => searchProjectMemoryIndex(store, { projectId, ...options, query })).toThrow('Kartenvergleich');
+    }
+    expect(() => searchProjectMemoryIndex(store, { projectId, query: '', activeTasksOnly: true })).toThrow('Kartenvergleich');
+    expect(() => searchProjectMemoryIndex(store, { projectId, ...options, kind: 'all' })).toThrow('Kartenvergleich');
+  });
 });

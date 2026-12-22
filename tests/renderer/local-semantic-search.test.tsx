@@ -2,10 +2,17 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import type { SemanticSearchRequest, SemanticSearchResult } from '../../src/shared/local-knowledge';
-import type { ProjectMemorySearchInput } from '../../src/shared/project-memory-index';
+import type { KnowledgeAnswer, SemanticSearchRequest, SemanticSearchResult } from '../../src/shared/local-knowledge';
+import type { ProjectMemoryIndexStatus, ProjectMemorySearchInput } from '../../src/shared/project-memory-index';
+import type { ProjectSnapshot } from '../../src/shared/types';
 import { LocalKnowledgeSearch } from '../../src/renderer/components/LocalKnowledgeSearch';
+import { ProjectKnowledgeIndex } from '../../src/renderer/components/ProjectKnowledgeIndex';
 
+vi.mock('../../src/renderer/components/ProjectKnowledgeMap', () => ({ ProjectKnowledgeMap: () => null }));
+
+type Status = Pick<ProjectMemoryIndexStatus, 'projectId' | 'localTaskComparison'>;
+const denied: Status[] = [{ projectId: 'p' }, { projectId: 'p', localTaskComparison: false },
+  { projectId: 'other', localTaskComparison: true }];
 const model = { name: 'example-search', digest: 'c'.repeat(64) };
 const answerModel = { name: 'example-answer', digest: 'a'.repeat(64) };
 const task = (sourceId: string) => ({ kind: 'task', sourceId, title: 'Card ' + sourceId,
@@ -31,8 +38,9 @@ async function fixture() {
   const recent = [run, { ...card('archived'), archived: true }, card('1'),
     ...Array.from({ length: 30 }, (_, i) => card(String(i + 1)))];
   const api = {
+    refreshProjectMemoryIndex: vi.fn().mockResolvedValue({ projectId: 'p', localTaskComparison: true, counts: {} }),
     searchProjectMemoryIndex: vi.fn(async ({ query, kind, projectId }: ProjectMemorySearchInput) => ({
-      status: { projectId }, hits: kind === 'conversation' ? [run] : query ? [word] : recent,
+      status: { projectId, localTaskComparison: true } as Status, hits: kind === 'conversation' ? [run] : query ? [word] : recent,
     })),
     localKnowledgeSearchModels: vi.fn().mockResolvedValue([{ ...model, license: 'MIT', size: 123_000_000 }]),
     localKnowledgeModels: vi.fn().mockResolvedValue([answerModel]),
@@ -50,10 +58,15 @@ async function fixture() {
     host.remove(); vi.useRealTimers(); vi.unstubAllGlobals();
   });
   const open = vi.fn(), reveal = vi.fn();
-  const render = async (projectId: string, revision = 'v1') => {
+  const render = async (projectId: string, revision = 'v1', localTaskComparison = true) => {
     await act(async () => {
-      root.render(<LocalKnowledgeSearch projectId={projectId} revision={revision} onOpenCard={open} onReveal={reveal} />);
+      root.render(<LocalKnowledgeSearch projectId={projectId} revision={revision} localTaskComparison={localTaskComparison}
+        onOpenCard={open} onReveal={reveal} />);
     });
+  };
+  const renderIndex = async (updatedAt = 'v1') => {
+    const snapshot = { project: { id: 'p' }, cards: [{ updatedAt }], sessions: [] } as unknown as ProjectSnapshot;
+    await act(async () => { root.render(<ProjectKnowledgeIndex snapshot={snapshot} onOpenCard={open} />); });
   };
   await render('p');
   const button = (text: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim().startsWith(text))!;
@@ -67,14 +80,14 @@ async function fixture() {
     await click(button('Alle auswählen'));
   };
   await edit(search, 'Marker');
-  return { api, host, search, render, open, reveal, button, select, checkboxes, prepare };
+  return { api, host, search, render, renderIndex, open, reveal, button, select, checkboxes, prepare };
 }
 
 it('previews at most 24 distinct active tasks and only compares explicitly selected excerpts', async () => {
   const { host, api, search, button, select, checkboxes, reveal } = await fixture();
   expect(api.searchProjectMemoryIndex).toHaveBeenCalledTimes(2);
   await click(button('Ähnliche Karten'));
-  expect(api.searchProjectMemoryIndex).toHaveBeenLastCalledWith({ projectId: 'p', kind: 'task', query: '' });
+  expect(api.searchProjectMemoryIndex).toHaveBeenLastCalledWith({ projectId: 'p', kind: 'task', query: '', activeTasksOnly: true });
   const preview = host.querySelector('ul[aria-label="Letzte aktive Karten"]')!;
   expect(preview.textContent).toContain('Excerpt 24');
   expect(preview.textContent).not.toMatch(/archived|Run text|Card 25/);
@@ -156,22 +169,107 @@ it('keeps keyword navigation available with missing, offline or unverified searc
   expect(host.textContent).toContain(run.snippet);
 });
 
-it('discards stale selections without retrying and never previews another project', async () => {
+it('discards stale selections without retrying', async () => {
   const { host, api, button, checkboxes, prepare } = await fixture();
   await prepare();
   api.searchLocalKnowledge.mockRejectedValueOnce(Error('KNOWLEDGE_STALE'));
   await click(button('Mit Ollama vergleichen'));
   expect(host.textContent).toContain('Die Fundstellen haben sich geändert');
   expect(checkboxes()).toHaveLength(0);
-  await click(button('Ähnliche Karten'));
-  api.searchProjectMemoryIndex.mockResolvedValueOnce({ status: { projectId: 'other' }, hits: [card('other')] });
-  await click(button('Ähnliche Karten'));
-  expect(host.textContent).not.toContain('Card other');
-  expect(checkboxes()).toHaveLength(0);
   expect(api.searchLocalKnowledge).toHaveBeenCalledTimes(1);
 });
 
-it.each(['stop', 'escape', 'query', 'filter', 'project', 'revision'])('ignores a late result after %s', async mode => {
+it.each(denied)('keeps only keyword search and navigation for index status %j', async status => {
+  const { api, host, button, renderIndex, open } = await fixture();
+  api.refreshProjectMemoryIndex.mockResolvedValueOnce(status);
+  await renderIndex();
+  expect(button('Ähnliche Karten')).toBeUndefined();
+  await edit(host.querySelector<HTMLInputElement>('input[type=search]')!, 'Marker');
+  expect(button('Ähnliche Karten')).toBeUndefined();
+  await click(button('Quelle öffnen'));
+  expect(open).toHaveBeenCalledWith('1');
+  expect(api.localKnowledgeSearchModels).not.toHaveBeenCalled();
+  expect(api.searchProjectMemoryIndex.mock.calls.some(([input]) => input.activeTasksOnly)).toBe(false);
+});
+
+it('suspends comparison during refresh and ignores an older grant after a team link', async () => {
+  const { api, button, renderIndex } = await fixture();
+  await renderIndex();
+  expect(button('Ähnliche Karten')).toBeDefined();
+  let finish!: (value: Status) => void;
+  api.refreshProjectMemoryIndex.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ projectId: 'p', localTaskComparison: false });
+  await click(button('Index aktualisieren'));
+  expect(button('Ähnliche Karten')).toBeUndefined();
+  await renderIndex('v2');
+  await act(async () => { finish({ projectId: 'p', localTaskComparison: true }); });
+  expect(button('Ähnliche Karten')).toBeUndefined();
+});
+
+it('keeps a revoked preview closed across tab changes until a new grant arrives', async () => {
+  const { api, button, renderIndex } = await fixture();
+  await renderIndex();
+  api.searchProjectMemoryIndex.mockResolvedValueOnce({ status: { projectId: 'p', localTaskComparison: false }, hits: [] });
+  await click(button('Ähnliche Karten'));
+  await click(button('Quellen durchsuchen'));
+  await click(button('Beziehungen'));
+  expect(button('Ähnliche Karten')).toBeUndefined();
+  await click(button('Index aktualisieren'));
+  expect(button('Ähnliche Karten')).toBeDefined();
+});
+
+it.each(denied)('revokes an earlier grant before previewing cards for status %j', async status => {
+  const { api, host, button, checkboxes } = await fixture();
+  api.searchProjectMemoryIndex.mockResolvedValueOnce({ status, hits: [card('hidden')] });
+  await click(button('Ähnliche Karten'));
+  expect(host.textContent).not.toContain('Card hidden');
+  expect(checkboxes()).toHaveLength(0);
+  expect(button('Ähnliche Karten')).toBeUndefined();
+  expect(button('Suchmodelle prüfen')).toBeUndefined();
+  expect(host.textContent).toContain(word.snippet);
+  expect(api.localKnowledgeSearchModels).not.toHaveBeenCalled();
+});
+
+it('closes the preview if a keyword page reports a team link', async () => {
+  const { api, host, button, search, prepare } = await fixture();
+  await prepare();
+  api.searchProjectMemoryIndex.mockResolvedValueOnce({ status: { projectId: 'p', localTaskComparison: false }, hits: [word] });
+  await edit(search, 'Other');
+  expect(button('Ähnliche Karten')).toBeUndefined();
+  expect(host.textContent).not.toContain('Excerpt 2');
+  expect(host.textContent).toContain(word.snippet);
+  expect(api.searchLocalKnowledge).not.toHaveBeenCalled();
+});
+
+it.each(['completed', 'pending'])('drops %s answers, citations and source choices when comparison is revoked', async state => {
+  const { api, host, prepare, button, select, checkboxes, render } = await fixture();
+  let finish!: (value: KnowledgeAnswer) => void;
+  if (state === 'pending') api.askLocalKnowledge.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await prepare();
+  await click(button('Mit Ollama vergleichen'));
+  await click(button('Lokal fragen'));
+  await click(button('Ollama-Modelle prüfen'));
+  await edit(select('Lokales Modell wählen'), answerModel.name);
+  await edit(host.querySelector('textarea')!, 'Sample question');
+  await click(checkboxes()[1]!); // The same task also exists as a keyword match with a different excerpt.
+  await click(button('An Ollama senden'));
+  if (state === 'completed') expect(host.textContent).toContain('Sample reply');
+  await render('p', 'v1', false);
+  expect(button('Ähnliche Karten')).toBeUndefined();
+  expect(host.textContent).toContain(word.snippet);
+  await render('p');
+  await click(button('Lokal fragen'));
+  if (state === 'pending') {
+    expect(api.stopLocalKnowledge).toHaveBeenCalledExactlyOnceWith({ projectId: 'p',
+      requestId: api.askLocalKnowledge.mock.calls[0]![0].requestId });
+    await act(async () => { finish({ answer: 'Sample reply', citations: [1] }); });
+  }
+  expect(host.textContent).not.toMatch(/Sample reply|Ähnlichkeit|Card 2/);
+  expect(checkboxes().every(item => !item.checked)).toBe(true);
+  expect(button('An Ollama senden').disabled).toBe(true);
+});
+
+it.each(['stop', 'escape', 'query', 'filter', 'project', 'revision', 'revocation'])('ignores a late result after %s', async mode => {
   const { api, host, prepare, button, search, select, render } = await fixture();
   let finish!: (value: SemanticSearchResult) => void;
   api.searchLocalKnowledge.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
@@ -183,8 +281,14 @@ it.each(['stop', 'escape', 'query', 'filter', 'project', 'revision'])('ignores a
   if (mode === 'filter') await edit(select('Quellen filtern'), 'task');
   if (mode === 'project') await render('q');
   if (mode === 'revision') await render('p', 'v2');
+  if (mode === 'revocation') await render('p', 'v1', false);
   expect(api.stopLocalKnowledge).toHaveBeenCalledExactlyOnceWith({ projectId: 'p',
     requestId: api.searchLocalKnowledge.mock.calls[0]![0].requestId });
+  if (mode === 'revocation') {
+    expect(button('Ähnliche Karten')).toBeUndefined();
+    expect(button('Suchmodelle prüfen')).toBeUndefined();
+    await render('p');
+  }
   await act(async () => { finish({ ids: ['2'] }); });
   expect(host.textContent).not.toContain('Ähnlichkeit · Aufgabe');
   expect(api.searchLocalKnowledge).toHaveBeenCalledTimes(1);

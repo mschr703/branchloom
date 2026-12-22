@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { MAX_KNOWLEDGE_SOURCES, MAX_SEMANTIC_TASKS, type KnowledgeTarget, type SearchModel,
   type SemanticSearchRequest } from '../../shared/local-knowledge';
 import type { ProjectMemoryHit } from '../../shared/project-memory-index';
@@ -12,6 +12,7 @@ interface Props {
   projectId: string;
   query: string;
   short: boolean;
+  onRevoked: () => void;
   onResults: (hits: Array<Card & { semantic: true }>) => void;
 }
 
@@ -22,7 +23,7 @@ function modelLabel(model: SearchModel, locale: string) {
   return [model.name, size, model.license].filter(Boolean).join(' · ');
 }
 
-export function LocalSemanticSearch({ projectId, query, short, onResults }: Props) {
+export function LocalSemanticSearch({ projectId, query, short, onRevoked, onResults }: Props) {
   const language = useUiLanguage();
   const t = knowledgeText(language);
   const s = semanticText(language);
@@ -40,11 +41,11 @@ export function LocalSemanticSearch({ projectId, query, short, onResults }: Prop
   const selected = cards.filter(card => checked.includes(card.sourceId));
   const canSearch = !!model && !!query.trim() && !short && !!selected.length;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     let active = true;
-    void window.studio.searchProjectMemoryIndex({ projectId, query: '', kind: 'task' }).then(page => {
+    void window.studio.searchProjectMemoryIndex({ projectId, query: '', kind: 'task', activeTasksOnly: true }).then(page => {
       if (!active) return;
-      if (page.status.projectId !== projectId) throw Error();
+      if (page.status?.projectId !== projectId || page.status.localTaskComparison !== true) { onRevoked(); return; }
       const recent = new Map<string, Card>();
       for (const hit of page.hits) {
         if (hit.kind !== 'task' || hit.archived || !hit.cardId || recent.has(hit.sourceId)) continue;
@@ -54,14 +55,14 @@ export function LocalSemanticSearch({ projectId, query, short, onResults }: Prop
       setPreview([...recent.values()]);
     }).catch(() => { if (active) setPreview('failed'); });
     return () => { active = false; };
-  }, [projectId]);
+  }, [projectId, onRevoked]);
 
   function stop() {
     const target = request.current;
     request.current = null;
     if (target) void window.studio.stopLocalKnowledge(target).catch(() => undefined);
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     setRunning(false);
     return stop;
   }, [query]);
@@ -110,7 +111,7 @@ export function LocalSemanticSearch({ projectId, query, short, onResults }: Prop
 
   return <section className="local-semantic-search" aria-label={s('similar')}>
     <div>
-      <button type="button" className="secondary-button small" disabled={running || loadingModels}
+      <button type="button" className="secondary-button small" disabled={!cards.length || running || loadingModels}
         onClick={() => void checkModels()}>{loadingModels ? t('loading') : s('check')}</button>
       <label>{s('device')} <select aria-label={s('device')} value={device} disabled={running}
         onChange={event => setDevice(event.target.value as SemanticSearchRequest['device'])}>

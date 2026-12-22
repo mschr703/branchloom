@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronUp, Search } from 'lucide-react';
 import type { ProjectMemoryHit } from '../../shared/project-memory-index';
 import { MAX_KNOWLEDGE_QUESTION, MAX_KNOWLEDGE_SOURCES, type KnowledgeAnswer, type KnowledgeModel,
@@ -16,6 +16,8 @@ type Filter = 'all' | Source['kind'];
 interface Props {
   projectId: string;
   revision: string;
+  localTaskComparison?: boolean;
+  onComparisonRevoked?: () => void;
   onOpenCard?: (id: string) => void;
   onOpenSession?: (id: string) => void;
   onReveal: (hit: ProjectMemoryHit) => void;
@@ -25,7 +27,8 @@ function stop(target: KnowledgeTarget | null) {
   if (target) void window.studio.stopLocalKnowledge(target).catch(() => undefined);
 }
 
-export function LocalKnowledgeSearch({ projectId, revision, onOpenCard, onOpenSession, onReveal }: Props) {
+export function LocalKnowledgeSearch({ projectId, revision, localTaskComparison, onComparisonRevoked,
+  onOpenCard, onOpenSession, onReveal }: Props) {
   const language = useUiLanguage();
   const t = knowledgeText(language);
   const s = semanticText(language);
@@ -35,6 +38,10 @@ export function LocalKnowledgeSearch({ projectId, revision, onOpenCard, onOpenSe
   const [expanded, setExpanded] = useState(false);
   const [result, setResult] = useState<{ key: string; hits: Source[]; failed?: boolean }>();
   const [mode, setMode] = useState<'words' | 'similar' | 'ask'>('words');
+  const [revoked, setRevoked] = useState(false);
+  const revoke = useCallback(() => { setRevoked(true); onComparisonRevoked?.(); }, [onComparisonRevoked]);
+  const mayCompare = localTaskComparison === true && !revoked;
+  const comparing = mayCompare && mode === 'similar';
   const asking = mode === 'ask';
   const [similar, setSimilar] = useState<{ key: string; hits: Source[] }>();
   const [checked, setChecked] = useState<string[]>([]);
@@ -50,7 +57,7 @@ export function LocalKnowledgeSearch({ projectId, revision, onOpenCard, onOpenSe
   const short = !!query.trim() && !/[\p{L}\p{N}]{2}/u.test(query.normalize('NFKD').replace(/\p{M}/gu, ''));
   const key = JSON.stringify([projectId, revision, query, filter]);
   const words = result?.key === key ? result.hits : [];
-  const ranked = similar?.key === key ? similar.hits : [];
+  const ranked = mayCompare && similar?.key === key ? similar.hits : [];
   const hits = [...ranked, ...words.filter(hit => !ranked.some(card => hit.kind === 'task' && hit.sourceId === card.sourceId))];
   const selected = hits.filter(hit => checked.includes(hit.kind + ':' + hit.sourceId));
   const model = models.find(entry => entry.name === modelName);
@@ -71,7 +78,12 @@ export function LocalKnowledgeSearch({ projectId, revision, onOpenCard, onOpenSe
     setExpanded(true); setMode(next); clearReply(); setChecked([]);
     if (next === 'similar') setSimilar(undefined);
   }
-  useEffect(() => () => { const active = request.current; request.current = null; stop(active); }, []);
+  useLayoutEffect(() => () => { const active = request.current; request.current = null; stop(active); }, []);
+  useLayoutEffect(() => { setRevoked(false); }, [projectId, revision, localTaskComparison]);
+  useLayoutEffect(() => {
+    if (mayCompare || (!similar && mode !== 'similar')) return;
+    cancel(); setSimilar(undefined); setMode('words'); setChecked([]); clearReply();
+  }, [mayCompare, mode, similar]);
   useEffect(() => {
     setResult(undefined); setSimilar(undefined); setChecked([]); clearReply();
     if (request.current) cancel();
@@ -82,14 +94,15 @@ export function LocalKnowledgeSearch({ projectId, revision, onOpenCard, onOpenSe
       void Promise.all(kinds.map(kind => window.studio.searchProjectMemoryIndex({ projectId, query, kind })))
         .then(pages => {
           if (!active) return;
-          if (pages.some(page => page.status.projectId !== projectId)) throw Error();
+          if (pages.some(page => page.status?.projectId !== projectId || page.status.localTaskComparison !== true)) revoke();
+          if (pages.some(page => page.status?.projectId !== projectId)) throw Error();
           const hits = pages.flatMap((page, i) => page.hits.filter((hit): hit is Source => hit.kind === kinds[i]));
           if (!query.trim()) hits.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
           setResult({ key, hits });
         }).catch(() => { if (active) setResult({ key, hits: [], failed: true }); });
     }, query ? 140 : 0);
     return () => { active = false; clearTimeout(timer); };
-  }, [expanded, key, short]);
+  }, [expanded, key, short, revoke]);
 
   async function checkModels() {
     if (loadingModels || running) return;
@@ -148,16 +161,16 @@ export function LocalKnowledgeSearch({ projectId, revision, onOpenCard, onOpenSe
         <option value="all">{labels('all')}</option><option value="task">{t('tasks')}</option>
         <option value="conversation">{t('runs')}</option>
       </select>
-      <button type="button" className="secondary-button small" aria-pressed={mode === 'similar'} disabled={running || filter === 'conversation'}
-        onClick={() => show(mode === 'similar' ? 'words' : 'similar')}>{s('similar')}</button>
+      {mayCompare && <button type="button" className="secondary-button small" aria-pressed={comparing} disabled={running || filter === 'conversation'}
+        onClick={() => show(comparing ? 'words' : 'similar')}>{s('similar')}</button>}
       <button type="button" className="secondary-button small" aria-pressed={asking} disabled={running}
         onClick={() => show(asking ? 'words' : 'ask')}>{t('ask')}</button>
       {expanded && <button type="button" className="icon-button" disabled={running} aria-label={t('close')} title={t('close')}
         onClick={close}><ChevronUp size={16} aria-hidden /></button>}
     </div>
-    {expanded && <div className="local-knowledge-panel" data-split={mode !== 'words'}>
-      {mode === 'similar' && <LocalSemanticSearch key={JSON.stringify([projectId, revision, filter])}
-        projectId={projectId} query={query} short={short} onResults={hits => {
+    {expanded && <div className="local-knowledge-panel" data-split={comparing || asking}>
+      {comparing && <LocalSemanticSearch key={JSON.stringify([projectId, revision, filter])}
+        projectId={projectId} query={query} short={short} onRevoked={revoke} onResults={hits => {
           setSimilar({ key, hits }); show('words'); input.current?.focus();
         }} />}
       <div>

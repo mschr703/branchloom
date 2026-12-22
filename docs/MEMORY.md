@@ -60,9 +60,26 @@ Pro Version passen bis zu 1.200 Zeichen in die Absprache und bis zu 20 Meldungen
 
 Beim Öffnen von **Memory** aktualisiert Branchloom einen projektbezogenen Wortindex in der lokalen App-Datenbank. Dafür ist keine manuelle Notiz und kein `[[...]]`-Verweis nötig. Der Index liest gespeicherte Board-Aufgaben einschließlich Priorität und Labels, abgeschlossene Agentenläufe mit gespeichertem Terminaltext, bis zu 120 Commits und begrenzte, getrackte Quelldateien vom verfügbaren Standard-Branch. Ein vorhandener lokaler `main`- oder `master`-Stand hat Vorrang vor einem Remote-Tracking-Stand, sodass lokale Commits ohne Push erfasst werden. **Index aktualisieren** liest Git erneut, auch wenn sich der Commit-Hash nicht geändert hat; ein unvollständiger Scan wird beim nächsten Öffnen ebenfalls wiederholt. Die Oberfläche nennt die wirklichen Quellenzahlen, den Stand und unvollständige oder fehlende Git-Quellen. Aufgaben und Agentenverläufe bleiben auch ohne Git suchbar.
 
-Die Suche filtert nach Aufgaben, Agentenverläufen, Commits und Code. Ein Treffer nennt die Quelle, ihren Zeitpunkt und bei Code den Dateipfad sowie den gelesenen Commitstand. Aufgaben und Agentenverläufe öffnen ihre gespeicherte Originalansicht. Bei Code zeigt Branchloom den indizierten Ausschnitt; die Arbeitsdatei kann seit dem Commit anders aussehen. Alles bleibt lokal. Die Suche startet keinen Agenten und sendet weder Code noch Verlauf an ein Modell.
+Die Wortsuche filtert nach Aufgaben, Agentenverläufen, Commits und Code. Ein Treffer nennt die Quelle, ihren Zeitpunkt und bei Code den Dateipfad sowie den gelesenen Commitstand. Aufgaben und Agentenverläufe öffnen ihre gespeicherte Originalansicht. Bei Code zeigt Branchloom den indizierten Ausschnitt; die Arbeitsdatei kann seit dem Commit anders aussehen. Alles bleibt lokal. Die Suche startet keinen Agenten und sendet weder Code noch Verlauf an ein Modell.
 
-Der Codeindex beschränkt sich auf höchstens 180 geeignete getrackte Dateien bis 64 KB, vier Textpassagen je Datei und insgesamt 1,5 Millionen Zeichen. Tests, Fixtures, Build-Ausgaben, Lockfiles und `.env`-Dateien werden ausgelassen. Nicht erfasste Inhalte liefern keine Treffer und werden nicht als vollständig indexiert ausgegeben. Die Suche basiert auf Wörtern und FTS5; ein lokales Embedding-Modell, automatische Task-Zusammenfassungen, semantische Ähnlichkeit und Antworten mit Agentenbelegen sind weiterhin offen.
+Der Codeindex beschränkt sich auf höchstens 180 geeignete getrackte Dateien bis 64 KB, vier Textpassagen je Datei und insgesamt 1,5 Millionen Zeichen. Tests, Fixtures, Build-Ausgaben, Lockfiles und `.env`-Dateien werden ausgelassen. Nicht erfasste Inhalte liefern keine Treffer und werden nicht als vollständig indexiert ausgegeben. Die Standardsuche verwendet FTS5. Sie funktioniert auch dann, wenn kein Sprachmodell eingerichtet ist.
+
+### Ähnliche Karten finden
+
+In **Memory → Projektquellen → Beziehungen** kannst du für ein lokales Projekt ohne Teamverknüpfung die Suche erweitern. Ein Vergleich hilft etwa dann, wenn du nach „Kauf doppelt“ suchst und eine Karte „Doppelklick beim Bezahlen“ heißt.
+
+1. Gib den Suchtext ein und öffne **Ähnliche Karten**. Die Vorschau zeigt bis zu 24 zuletzt aktualisierte aktive Karten. Archiv und Papierkorb bleiben außen vor.
+2. **Suchmodelle prüfen** fragt die auf diesem Gerät laufende Ollama-Instanz nach bereits installierten Modellen. Branchloom prüft bis zu 100 Einträge und bietet lokale GGUF-Modelle mit Embedding-Funktion an. Die Größe stammt aus der lokalen Modellliste. Eine Lizenz erscheint nur bei erkanntem Kürzel. Wähle ein Modell, das die Sprache der Karten unterstützt. **Auto** überlässt die Gerätewahl Ollama. **CPU** fordert die Verarbeitung ohne GPU an.
+3. Prüfe Titel und Auszüge und markiere die Karten, die du vergleichen möchtest. Erst **Mit Ollama vergleichen** übermittelt den Suchtext sowie diese Titel und Auszüge an den lokalen Dienst auf `127.0.0.1:11434`. Die App lädt kein Modell herunter. Bei fehlendem Modell oder Verbindungsfehler bleibt die Wortsuche verfügbar.
+4. Bis zu fünf der gewählten Karten erscheinen nach Ähnlichkeit sortiert. **Quelle öffnen** zeigt die Karte. **Im Graphen zeigen** führt zur Fundstelle. Die Reihenfolge belegt keine Abhängigkeit und erzeugt keine Verbindung im Graphen. **Nur Wortsuche** verwirft die Rangfolge.
+
+Branchloom prüft die freigegebenen Auszüge beim Vergleichen erneut. Änderungen können einen neuen Vergleich erfordern. Die Vektoren werden nur für den laufenden Vergleich berechnet. Es gibt keinen dauerhaften Vektorindex. Die Vorschau enthält keine Agentenverläufe, privaten Chats, Notizen oder Git-Dateien. Prüfe auch den Inhalt der Karten, bevor du ihn freigibst.
+
+### Eine Antwort zu Fundstellen anfordern
+
+Wähle **Lokal fragen** und markiere bis zu fünf Fundstellen. Hier können auch ausdrücklich ausgewählte Ausschnitte abgeschlossener Agentenläufe aus der Wortsuche einfließen. Prüfe mit **Ollama-Modelle prüfen** die lokal installierten Modelle und wähle für die Antwort ein Sprachmodell. Das Suchmodell und das Antwortmodell werden getrennt ausgewählt.
+
+**An Ollama senden** übergibt die Frage und die ausgewählten Auszüge an die lokale Instanz. Die nummerierten Quellen unter der Antwort führen zu den gewählten Fundstellen. Prüfe dort Aussagen über Entscheidungen oder Abhängigkeiten. **Stoppen** bricht die Anfrage ab. Eine verspätete Antwort wird verworfen.
 
 ### Belegte Arbeitsbeziehungen
 
@@ -118,4 +135,4 @@ Für einen Commit in der aktuellen Historie vergleicht die App höchstens 200 da
 
 Wähle für persönliche Notizen einen privaten Ordner außerhalb öffentlich geteilter Git-Repositories. Import und Export erfolgen nur nach Klick und Ordnerwahl; Branchloom greift nicht automatisch auf andere Vaults zu. Ein Live-Abgleich findet nicht statt.
 
-Die automatisch indizierten Quellen sind von den manuell geschriebenen Notizen getrennt. Die semantische Suche und ein thematisch aus Agentengesprächen aufgebauter Knowledge Graph stehen auf der [Paritätsliste](PARITY.md).
+Die automatisch indizierten Quellen sind von den manuell geschriebenen Notizen getrennt. Die [Paritätsliste](PARITY.md) beschreibt weitere Ziele wie einen thematisch aus Agentengesprächen aufgebauten Graphen.

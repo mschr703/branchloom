@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, RefreshCw, Search } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus, ProjectMemorySourceDetail, ProjectMemorySourceKind } from '../../shared/project-memory-index';
@@ -26,12 +26,17 @@ export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onO
   const [view, setView] = useState<'map' | 'sources'>('map');
   const [reveal, setReveal] = useState<(ProjectMemoryHit & { token: number }) | null>(null);
   const [status, setStatus] = useState<ProjectMemoryIndexStatus | null>(null);
+  const revokeComparison = useCallback(() => {
+    setStatus(current => current?.projectId === projectId && current.localTaskComparison
+      ? { ...current, localTaskComparison: false } : current);
+  }, [projectId]);
   const [hits, setHits] = useState<ProjectMemoryHit[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [detail, setDetail] = useState<ProjectMemorySourceDetail | null>(null);
   const [detailError, setDetailError] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const refreshId = useRef(0);
   const [error, setError] = useState('');
   const revision = useMemo(() => `${snapshot.cards.length}:${snapshot.cards.reduce((latest, card) => card.updatedAt > latest ? card.updatedAt : latest, '')}:${snapshot.sessions.filter((session) => session.state !== 'running').length}`, [snapshot.cards, snapshot.sessions]);
   const selected = hits.find((hit) => `${hit.kind}:${hit.sourceId}` === selectedId) ?? null;
@@ -49,13 +54,8 @@ export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onO
   }, [projectId, selected?.kind, selected?.sourceId]);
 
   useEffect(() => {
-    let active = true;
-    setRefreshing(true); setError('');
-    void window.studio.refreshProjectMemoryIndex(projectId)
-      .then((value) => { if (active) setStatus(value); })
-      .catch((reason: unknown) => { if (active) setError(messageOf(reason)); })
-      .finally(() => { if (active) setRefreshing(false); });
-    return () => { active = false; };
+    void refresh(false);
+    return () => { refreshId.current++; };
   }, [projectId, revision]);
 
   useEffect(() => {
@@ -69,12 +69,17 @@ export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onO
     return () => { active = false; window.clearTimeout(timer); };
   }, [projectId, query, kind, refreshing, view]);
 
-  async function refresh() {
-    if (refreshing) return;
+  async function refresh(force = true) {
+    if (force && refreshing) return;
+    const id = ++refreshId.current;
     setRefreshing(true); setError('');
-    try { setStatus(await window.studio.refreshProjectMemoryIndex(projectId, true)); }
-    catch (reason) { setError(messageOf(reason)); }
-    finally { setRefreshing(false); }
+    try {
+      const next = await (force ? window.studio.refreshProjectMemoryIndex(projectId, true)
+        : window.studio.refreshProjectMemoryIndex(projectId));
+      if (id === refreshId.current) setStatus(next.projectId === projectId ? next : null);
+    } catch (reason) {
+      if (id === refreshId.current) { setStatus(null); setError(messageOf(reason)); }
+    } finally { if (id === refreshId.current) setRefreshing(false); }
   }
 
   function sourceAction(hit: ProjectMemoryHit) {
@@ -90,6 +95,8 @@ export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onO
     {error ? <p className="knowledge-index-warning error" role="alert">{error}</p> : null}
     {view === 'map' ? <>
       <LocalKnowledgeSearch key={projectId} projectId={projectId} revision={JSON.stringify([revision, status?.indexedAt])}
+        localTaskComparison={!refreshing && status?.projectId === projectId && status.localTaskComparison === true}
+        onComparisonRevoked={revokeComparison}
         onOpenCard={onOpenCard} onOpenSession={onOpenSession} onReveal={hit => setReveal({ ...hit, token: Date.now() })} />
       <ProjectKnowledgeMap snapshot={snapshot} indexRevision={status?.indexedAt} reveal={reveal}
         onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenNote={onOpenNote} />

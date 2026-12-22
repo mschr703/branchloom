@@ -259,17 +259,18 @@ function saveState(store: StudioStore, projectId: string, input: Omit<StateRow, 
 }
 
 export function projectMemoryIndexStatus(store: StudioStore, projectId: string): ProjectMemoryIndexStatus {
-  store.project(projectId);
+  const project = store.project(projectId);
+  const localTaskComparison = !store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId);
   const row = store.db.prepare('SELECT * FROM project_memory_index_state WHERE project_id = ?').get(projectId) as StateRow | undefined;
   const counts: ProjectMemoryIndexStatus['counts'] = { task: 0, conversation: 0, commit: 0, code: 0 };
   for (const item of store.db.prepare('SELECT kind, COUNT(*) AS count FROM project_memory_sources WHERE project_id = ? GROUP BY kind').all(projectId) as Array<{ kind: 'task' | 'commit' | 'code'; count: number }>) counts[item.kind] = item.count;
   counts.conversation = (store.db.prepare("SELECT COUNT(*) AS count FROM sessions WHERE project_id = ? AND state != 'running' AND output != ''").get(projectId) as { count: number }).count;
-  if (row?.git_ref && !scopeMatches(store.project(projectId).path, row)) {
+  if (row?.git_ref && !scopeMatches(project.path, row)) {
     counts.code = counts.commit = 0;
-    return { projectId, state: 'idle', indexedAt: null, gitRef: null, counts, codeFilesSeen: 0, codeFilesIndexed: 0,
+    return { projectId, localTaskComparison, state: 'idle', indexedAt: null, gitRef: null, counts, codeFilesSeen: 0, codeFilesIndexed: 0,
       warning: 'Der gespeicherte Git-Stand muss für diesen Projektordner neu eingelesen werden.' };
   }
-  return { projectId, state: row?.state ?? 'idle', indexedAt: row?.indexed_at ?? null, gitRef: row?.git_ref ?? null, counts, codeFilesSeen: row?.code_files_seen ?? 0, codeFilesIndexed: row?.code_files_indexed ?? 0, warning: row?.warning ?? null };
+  return { projectId, localTaskComparison, state: row?.state ?? 'idle', indexedAt: row?.indexed_at ?? null, gitRef: row?.git_ref ?? null, counts, codeFilesSeen: row?.code_files_seen ?? 0, codeFilesIndexed: row?.code_files_indexed ?? 0, warning: row?.warning ?? null };
 }
 
 async function doRefresh(store: StudioStore, projectId: string, force: boolean): Promise<ProjectMemoryIndexStatus> {
@@ -323,7 +324,35 @@ export function visibleText(value: string): string {
 }
 const cleanSnippet = (value: string) => visibleText(value).slice(0, 240);
 
+function sourceHit(row: SourceRow): ProjectMemoryHit {
+  return {
+    kind: row.kind, sourceId: row.source_id, title: row.title, snippet: cleanSnippet(row.snippet),
+    updatedAt: row.updated_at, gitRef: row.git_ref, path: row.source_path,
+    cardId: row.kind === 'task' ? row.source_id : null, sessionId: null,
+  };
+}
+
+function activeTaskSearch(store: StudioStore, projectId: string): ProjectMemorySearch {
+  // Read the team link and the current card state in the same snapshot.
+  return store.db.transaction(() => {
+    const status = projectMemoryIndexStatus(store, projectId);
+    if (!status.localTaskComparison) return { status, hits: [] };
+    const rows = store.db.prepare(`SELECT s.kind, s.source_id, s.title, s.updated_at, s.git_ref, s.source_path,
+        substr(s.body, 1, 220) AS snippet
+      FROM project_memory_sources s JOIN cards c ON c.project_id = s.project_id AND c.id = s.source_id
+      WHERE s.project_id = ? AND s.kind = 'task' AND c.archived_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM local_card_trash WHERE card_id = c.id)
+      ORDER BY s.updated_at DESC, s.source_id ASC LIMIT 24`).all(projectId) as SourceRow[];
+    return { status, hits: rows.map(sourceHit) };
+  })();
+}
+
 export function searchProjectMemoryIndex(store: StudioStore, input: ProjectMemorySearchInput): ProjectMemorySearch {
+  if (input.activeTasksOnly !== undefined) {
+    if (input.activeTasksOnly !== true || input.kind !== 'task' || input.query !== '')
+      throw new Error('Wähle für den Kartenvergleich die Quelle „Aufgabe“ und lasse das Suchfeld leer.');
+    return activeTaskSearch(store, input.projectId);
+  }
   const expression = matchExpression(input.query);
   store.project(input.projectId);
   const kind = input.kind ?? 'all';
@@ -338,7 +367,7 @@ export function searchProjectMemoryIndex(store: StudioStore, input: ProjectMemor
     : store.db.prepare(`SELECT kind, source_id, title, updated_at, git_ref, source_path, substr(body, 1, 220) AS snippet
         FROM project_memory_sources WHERE project_id = ? AND (? = 'all' OR kind = ?) AND (kind='task' OR git_ref=?)
         ORDER BY updated_at DESC LIMIT 24`).all(input.projectId, kind, kind, sourceRef) as SourceRow[];
-  const hits: ProjectMemoryHit[] = rows.map((row) => ({ kind: row.kind, sourceId: row.source_id, title: row.title, snippet: cleanSnippet(row.snippet), updatedAt: row.updated_at, gitRef: row.git_ref, path: row.source_path, cardId: row.kind === 'task' ? row.source_id : null, sessionId: null }));
+  const hits = rows.map(sourceHit);
   if (kind === 'all' || kind === 'conversation') {
     const sessions = expression ? searchSessionTranscripts(store.db, input.projectId, input.query).map((hit) => ({ sessionId: hit.sessionId, cardId: hit.cardId, title: hit.cardTitle, snippet: hit.snippet, updatedAt: hit.startedAt }))
       : store.db.prepare(`SELECT s.id AS sessionId, s.card_id AS cardId, c.title AS title, substr(s.output, 1, 220) AS snippet,
