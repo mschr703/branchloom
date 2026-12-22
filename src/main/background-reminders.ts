@@ -1,0 +1,362 @@
+import { randomUUID } from 'node:crypto';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { DEFAULT_TEAM_REMINDER_PREFERENCES, canonicalInstant, checkedTeamReminderScope, cleanTeamReminderMarks,
+  cleanTeamReminderPreferences, dueTeamReminders, teamReminderDeliveryAt, teamReminderKey, validTeamReminderKey,
+  type TeamReminderPreferences, type TeamReminderScope } from '../shared/team-reminder-rules';
+import type { BackgroundReminderChoices, BackgroundReminderStatus, ReminderLanguage, TeamReminderTarget }
+  from '../shared/background-reminders';
+import type { TeamCalendarEvent } from '../shared/team-calendar';
+import { reminderText } from './background-reminder-text';
+
+const MAX_ACCOUNTS = 12;
+const MAX_TOASTS = 5;
+const MAX_TIMES = 20;
+const MAX_LAUNCHES = 20;
+const RETRIES = 3;
+const RETRY_MS = 10_000;
+const KEEP_MS = 2 * 24 * 60 * 60 * 1000;
+const LANGUAGES: readonly ReminderLanguage[] = ['de', 'en', 'fr', 'zh-CN', 'ru'];
+
+export type ReminderAccount = Pick<TeamReminderScope, 'workspaceId' | 'memberId'>;
+/** 'denied' is an answer of the coordinator. 'offline' covers every read without a trustworthy answer. */
+export type ReminderRead = { state: 'denied' } | { state: 'offline' } |
+  { state: 'confirmed'; projects: Array<{ projectId: string; events: TeamCalendarEvent[] | 'denied' | 'offline' }> };
+export interface ReminderToast { /** The event ID. A newer notification for the same event replaces it. */ id: string; title: string; body: string }
+export interface ReminderSchedule {
+  /** Start a check at these moments and regularly in between, but never before `notBefore`.
+   * Returns a mark for this plan. Nothing is registered again while `current` still matches. */
+  apply(times: Date[], current: string | null, notBefore?: Date): Promise<string>;
+  remove(): Promise<void>;
+}
+
+export interface BackgroundReminderDevice {
+  file: string;
+  accounts(): Promise<ReminderAccount[]>;
+  read(account: ReminderAccount): Promise<ReminderRead>;
+  deliver(toast: ReminderToast): Promise<'shown' | 'failed' | 'unknown'>;
+  locked(): boolean;
+  /** Null when this installation cannot start its own check. */
+  schedule: ReminderSchedule | null;
+  now?(): Date;
+  wait?(ms: number): Promise<void>;
+}
+
+type PlannedEvent = Pick<TeamCalendarEvent, 'id' | 'startsAt' | 'endsAt'>;
+interface PlannedScope extends TeamReminderScope { confirmedAt: string; events: PlannedEvent[] }
+interface SavedReminders {
+  version: 1;
+  enabled: boolean;
+  enabledAt: string | null;
+  preferences: TeamReminderPreferences;
+  language: ReminderLanguage;
+  dismissed: string[];
+  snoozed: Record<string, string>;
+  delivered: string[];
+  scopes: PlannedScope[];
+  launches: TeamReminderTarget[];
+  /** The mark of the plan that Windows accepted. */
+  schedule: string | null;
+  startedByWindowsAt: string | null;
+  lastCheck: BackgroundReminderStatus['lastCheck'];
+  problem: BackgroundReminderStatus['problem'];
+}
+
+const empty = (): SavedReminders => ({ version: 1, enabled: false, enabledAt: null,
+  preferences: { ...DEFAULT_TEAM_REMINDER_PREFERENCES }, language: 'de', dismissed: [], snoozed: {}, delivered: [],
+  scopes: [], launches: [], schedule: null, startedByWindowsAt: null, lastCheck: null, problem: null });
+
+const instant = (value: unknown): string | null => canonicalInstant(value) ? value : null;
+const list = (value: unknown): Record<string, unknown>[] => Array.isArray(value)
+  ? value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object') : [];
+
+/** A damaged entry is dropped. The next confirmed read rebuilds the plan. */
+function clean(value: unknown): SavedReminders {
+  const saved = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  const enabledAt = instant(saved.enabledAt);
+  if (saved.version !== 1 || saved.enabled !== true || !enabledAt)
+    return { ...empty(), delivered: deliveredKeys(saved.delivered) };
+  const scoped = <T>(row: Record<string, unknown>, build: (scope: TeamReminderScope) => T | null): T[] => {
+    try {
+      const item = build(checkedTeamReminderScope({ workspaceId: String(row.workspaceId),
+        projectId: String(row.projectId), memberId: String(row.memberId) }));
+      return item ? [item] : [];
+    } catch { return []; }
+  };
+  const lastCheck = saved.lastCheck && typeof saved.lastCheck === 'object' ? saved.lastCheck as Record<string, unknown> : {};
+  const checkedAt = instant(lastCheck.at);
+  return { version: 1, enabled: true, enabledAt, preferences: cleanTeamReminderPreferences(saved.preferences),
+    language: LANGUAGES.includes(saved.language as ReminderLanguage) ? saved.language as ReminderLanguage : 'de',
+    ...cleanTeamReminderMarks(saved), delivered: deliveredKeys(saved.delivered),
+    scopes: list(saved.scopes).flatMap((row) => scoped(row, ({ workspaceId, projectId, memberId }) => {
+      const confirmedAt = instant(row.confirmedAt);
+      return confirmedAt === null ? null : { workspaceId, projectId, memberId, confirmedAt, events: list(row.events)
+        .map(({ id, startsAt, endsAt }) => ({ id, startsAt, endsAt }) as PlannedEvent)
+        .filter((event) => validTeamReminderKey(teamReminderKey(event)) && canonicalInstant(event.endsAt)) };
+    })),
+    launches: list(saved.launches).flatMap((row) => scoped(row, ({ workspaceId, projectId, memberId }) =>
+      validTeamReminderKey(`${row.eventId}@${row.startsAt}`) ? { workspaceId, projectId, memberId,
+        eventId: String(row.eventId), startsAt: String(row.startsAt) } : null)),
+    schedule: typeof saved.schedule === 'string' ? saved.schedule : null, startedByWindowsAt: instant(saved.startedByWindowsAt),
+    lastCheck: checkedAt ? { at: checkedAt, complete: lastCheck.complete === true } : null,
+    problem: saved.problem === 'schedule' || saved.problem === 'notification' || saved.problem === 'connections'
+      ? saved.problem : null };
+}
+
+/** `event@start`, or `event@start#snoozed until` after the person asked for another reminder. */
+function deliveredKeys(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => {
+    if (typeof item !== 'string') return false;
+    const [key, until] = item.split('#');
+    return validTeamReminderKey(key) && (until === undefined || canonicalInstant(until));
+  }) : [];
+}
+
+const sameAccount = (left: ReminderAccount, right: ReminderAccount) =>
+  left.workspaceId === right.workspaceId && left.memberId === right.memberId;
+
+/**
+ * Reminders of this device through the operating system. A planned time is only a reason to look:
+ * every notification follows a new read of the current event. The file keeps IDs and times, never event text.
+ */
+export class BackgroundReminders {
+  private state: SavedReminders | null = null;
+  private writes: Promise<void> = Promise.resolve();
+  private running: Promise<void> | null = null;
+  private again = false;
+
+  constructor(private readonly device: BackgroundReminderDevice) {}
+
+  private now(): Date { return this.device.now?.() ?? new Date(); }
+
+  private async load(): Promise<SavedReminders> {
+    if (!this.state) {
+      let saved: unknown = null;
+      try { saved = JSON.parse(await readFile(this.device.file, 'utf8')); } catch { /* Missing or damaged means switched off. */ }
+      this.state ??= clean(saved);
+    }
+    return this.state;
+  }
+
+  private write(state: SavedReminders): Promise<void> {
+    const content = JSON.stringify(state);
+    this.writes = this.writes.catch(() => undefined).then(async () => {
+      const temporary = `${this.device.file}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(temporary, content, { mode: 0o600, flag: 'wx' });
+        await rename(temporary, this.device.file);
+      } finally { await rm(temporary, { force: true }); }
+    });
+    return this.writes;
+  }
+
+  private active(state: SavedReminders): boolean {
+    return Boolean(this.device.schedule) && state.enabled && state.preferences.enabled;
+  }
+
+  async status(): Promise<BackgroundReminderStatus> {
+    const { enabled, schedule, startedByWindowsAt, lastCheck, problem } = await this.load();
+    const supported = Boolean(this.device.schedule);
+    return { supported, enabled: supported && enabled, scheduled: supported && schedule !== null,
+      startedByWindowsAt, lastCheck, problem };
+  }
+
+  /** The window owns these choices. The switch changes only when the person used it. */
+  async save(input: BackgroundReminderChoices): Promise<BackgroundReminderStatus> {
+    const state = await this.load();
+    state.preferences = cleanTeamReminderPreferences(input?.preferences);
+    if (LANGUAGES.includes(input?.language)) state.language = input.language;
+    Object.assign(state, cleanTeamReminderMarks(input));
+    if (this.device.schedule && typeof input?.enabled === 'boolean' && input.enabled !== state.enabled) {
+      Object.assign(state, { enabled: input.enabled, enabledAt: input.enabled ? this.now().toISOString() : null,
+        scopes: [], launches: [], startedByWindowsAt: null, lastCheck: null, problem: null });
+    }
+    await this.reschedule(state);
+    await this.write(state);
+    return this.status();
+  }
+
+  /** Proof that the operating system really starts the check on this device. */
+  async startedByWindows(): Promise<void> {
+    const state = await this.load();
+    if (!this.active(state)) return;
+    state.startedByWindowsAt = this.now().toISOString();
+    await this.write(state);
+  }
+
+  /** The event behind a clicked notification. Access is checked again before it opens. */
+  async target(activation: string): Promise<TeamReminderTarget | null> {
+    const { launches } = await this.load();
+    return launches.find((item) => activation.includes(item.eventId)) ?? (launches.length === 1 ? launches[0]! : null);
+  }
+
+  async next(): Promise<Date | null> {
+    const state = await this.load();
+    return this.active(state) ? this.times(state, this.now())[0] ?? null : null;
+  }
+
+  async flush(): Promise<void> { await this.writes.catch(() => undefined); }
+
+  /** An update replaces the program file. A check started in between would block it. */
+  async pause(until: Date): Promise<void> {
+    const state = await this.load();
+    if (!this.active(state)) return;
+    await this.reschedule(state, until);
+    await this.write(state);
+  }
+
+  /** With `register`, the schedule is written again even if this device believes it is current. */
+  check(signal?: AbortSignal, register = false): Promise<void> {
+    if (this.running) { this.again = true; return this.running; }
+    this.running = (async () => {
+      if (register) (await this.load()).schedule = null;
+      do { this.again = false; await this.run(signal); } while (this.again && !signal?.aborted);
+    })().finally(() => { this.running = null; });
+    return this.running;
+  }
+
+  private async run(signal?: AbortSignal): Promise<void> {
+    const state = await this.load();
+    const stopped = () => signal?.aborted === true || !this.active(state);
+    if (!this.active(state)) {
+      // Windows can still know a schedule that this file has lost.
+      await this.device.schedule?.remove();
+      return;
+    }
+    let accounts: ReminderAccount[];
+    try { accounts = (await this.device.accounts()).slice(0, MAX_ACCOUNTS); }
+    catch {
+      // Without the saved accounts nobody knows whether this device still has access.
+      state.problem = 'connections';
+      state.lastCheck = { at: this.now().toISOString(), complete: false };
+      await this.write(state);
+      return;
+    }
+    if (stopped()) return;
+    if (state.problem === 'connections') state.problem = null;
+    this.forget(state, (scope) => !accounts.some((account) => sameAccount(account, scope)));
+
+    const fresh = new Map<PlannedScope, TeamCalendarEvent[]>();
+    const attempted = new Set<string>();
+    const unanswered = new Set<ReminderAccount>();
+    let pending = accounts;
+    for (let attempt = 0; ; attempt++) {
+      const reads = await Promise.all(pending.map((account) => this.device.read(account)
+        .catch((): ReminderRead => ({ state: 'offline' })).then((read) => ({ account, read }))));
+      if (stopped()) return;
+      for (const { account, read } of reads) {
+        if (this.accept(state, account, read, fresh)) unanswered.delete(account); else unanswered.add(account);
+      }
+      await this.write(state);
+      await this.deliver(state, fresh, attempted, stopped);
+      if (stopped()) return;
+      // After waking up, the network may need a moment. Only a due reminder is worth waiting for.
+      const waiting = this.due(state, null).filter(({ scope }) => !fresh.has(scope));
+      pending = [...unanswered].filter((account) => waiting.some(({ scope }) => sameAccount(account, scope)));
+      if (!pending.length || attempt === RETRIES) break;
+      await (this.device.wait ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms))))(RETRY_MS);
+      if (stopped()) return;
+    }
+    await this.deliver(state, null, attempted, stopped, fresh);
+    if (stopped()) return;
+    state.lastCheck = { at: this.now().toISOString(), complete: !unanswered.size };
+    await this.reschedule(state);
+    await this.write(state);
+  }
+
+  /** Returns false when some part of this team gave no trustworthy answer. */
+  private accept(state: SavedReminders, account: ReminderAccount, read: ReminderRead,
+    fresh: Map<PlannedScope, TeamCalendarEvent[]>): boolean {
+    if (read.state === 'offline') return false;
+    const projects = read.state === 'denied' ? [] : read.projects;
+    this.forget(state, (scope) => sameAccount(scope, account) &&
+      !projects.some((project) => project.projectId === scope.projectId && project.events !== 'denied'));
+    const now = this.now();
+    for (const { projectId, events } of projects) {
+      if (!Array.isArray(events)) continue;
+      const previous = state.scopes.find((scope) => sameAccount(scope, account) && scope.projectId === projectId);
+      const scope: PlannedScope = { ...account, projectId, confirmedAt: now.toISOString(),
+        events: events.filter((event) => event.projectId === projectId && !event.cancelledAt &&
+          event.participantIds.includes(account.memberId) && Date.parse(event.endsAt) > now.getTime())
+          .map(({ id, startsAt, endsAt }) => ({ id, startsAt, endsAt })) };
+      if (previous) fresh.delete(previous);
+      state.scopes = [...state.scopes.filter((item) => item !== previous), scope];
+      fresh.set(scope, events);
+    }
+    return !projects.some((project) => project.events === 'offline');
+  }
+
+  private forget(state: SavedReminders, matches: (scope: TeamReminderScope) => boolean): void {
+    state.scopes = state.scopes.filter((scope) => !matches(scope));
+    state.launches = state.launches.filter((launch) => !matches(launch));
+  }
+
+  /** `delivery` identifies one promised notification. Postponing asks for exactly one more. */
+  private due(state: SavedReminders, attempted: Set<string> | null) {
+    const now = this.now();
+    return state.scopes.flatMap((scope) => dueTeamReminders(scope.events.map((event) => ({ ...event,
+      projectId: scope.projectId, cancelledAt: null, participantIds: [scope.memberId] })), scope, state.preferences,
+    { activatedAt: state.enabledAt!, dismissed: state.dismissed, snoozed: state.snoozed }, now)
+      .map((item) => ({ ...item, scope, delivery: this.delivery(state, item.key) })))
+      .filter((item) => Date.parse(item.event.endsAt) > now.getTime() && !state.delivered.includes(item.delivery) &&
+        !attempted?.has(item.delivery))
+      .sort((left, right) => left.dueAt.localeCompare(right.dueAt) || left.key.localeCompare(right.key));
+  }
+
+  private delivery(state: SavedReminders, key: string): string {
+    return state.snoozed[key] ? `${key}#${state.snoozed[key]}` : key;
+  }
+
+  /** With `fresh`, only confirmed events. Without it, the remaining last known times. */
+  private async deliver(state: SavedReminders, fresh: Map<PlannedScope, TeamCalendarEvent[]> | null,
+    attempted: Set<string>, stopped: () => boolean, answered?: Map<PlannedScope, TeamCalendarEvent[]>): Promise<void> {
+    while (attempted.size < MAX_TOASTS && !stopped()) {
+      // Choices can change while a notification is shown. Evaluate the rest again each time.
+      const next = this.due(state, attempted).find(({ scope }) => fresh ? fresh.has(scope) : !answered?.has(scope));
+      if (!next) return;
+      const source = fresh?.get(next.scope)?.find((event) => event.id === next.event.id);
+      attempted.add(next.delivery);
+      const now = this.now();
+      state.delivered = [...state.delivered, next.delivery];
+      state.launches = [{ workspaceId: next.scope.workspaceId, projectId: next.scope.projectId, memberId: next.scope.memberId,
+        eventId: next.event.id, startsAt: next.event.startsAt },
+      ...state.launches.filter((item) => item.eventId !== next.event.id)].slice(0, MAX_LAUNCHES);
+      // Saved first: a crash may lose one notification, but it can never repeat one.
+      await this.write(state);
+      const result = await this.device.deliver({ id: next.event.id, ...reminderText(state.language, {
+        startsAt: next.event.startsAt, now, confirmedAt: next.scope.confirmedAt, locked: this.device.locked(),
+        ...(source ? { confirmed: { kind: source.kind, title: source.title } } : {}) }) })
+        .catch(() => 'failed' as const);
+      if (result === 'failed') state.delivered = state.delivered.filter((item) => item !== next.delivery);
+      if (result !== 'shown') state.problem = 'notification';
+      else if (state.problem === 'notification') state.problem = null;
+      await this.write(state);
+    }
+  }
+
+  private async reschedule(state: SavedReminders, notBefore?: Date): Promise<void> {
+    const { schedule } = this.device;
+    if (!schedule) return;
+    const now = this.now();
+    const recent = (key: string) => Date.parse(key.slice(key.indexOf('@') + 1).split('#')[0]!) > now.getTime() - KEEP_MS;
+    state.delivered = state.delivered.filter(recent);
+    state.launches = state.launches.filter(({ eventId, startsAt }) => recent(teamReminderKey({ id: eventId, startsAt })));
+    try {
+      if (this.active(state)) state.schedule = await schedule.apply(this.times(state, now, notBefore), state.schedule, notBefore);
+      else if (state.schedule !== null) { await schedule.remove(); state.schedule = null; }
+      if (state.problem === 'schedule') state.problem = null;
+    } catch {
+      if (this.active(state)) state.schedule = null;
+      state.problem = 'schedule';
+    }
+  }
+
+  private times(state: SavedReminders, now: Date, notBefore?: Date): Date[] {
+    const times = state.scopes.flatMap((scope) => scope.events.flatMap((event) => {
+      const key = teamReminderKey(event);
+      if (state.dismissed.includes(key) || state.delivered.includes(this.delivery(state, key))) return [];
+      const at = teamReminderDeliveryAt(event.startsAt, state.preferences, state.snoozed[key]).getTime();
+      return at > now.getTime() && at < Date.parse(event.endsAt) ? [Math.max(at, notBefore?.getTime() ?? 0)] : [];
+    }));
+    return [...new Set(times)].sort((left, right) => left - right).slice(0, MAX_TIMES).map((time) => new Date(time));
+  }
+}

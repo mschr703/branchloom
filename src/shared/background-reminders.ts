@@ -1,0 +1,42 @@
+import type { TeamReminderPreferences } from './team-reminder-rules';
+
+/** Every language Branchloom offers. The renderer list stays the source for labels. */
+export type ReminderLanguage = 'de' | 'en' | 'fr' | 'zh-CN' | 'ru';
+
+export interface BackgroundReminderStatus {
+  /** Only an installed Windows app can start its own check after the user quits it. */
+  supported: boolean;
+  enabled: boolean;
+  /** Windows accepted the scheduled check. This alone does not prove that it runs. */
+  scheduled: boolean;
+  /** The last check that Windows itself started. Null until that really happened. */
+  startedByWindowsAt: string | null;
+  lastCheck: { at: string; /** Every saved team answered. */ complete: boolean } | null;
+  problem: 'schedule' | 'notification' | 'connections' | null;
+}
+
+/** Choices made in this window. The main process validates and stores a copy without event text. */
+export interface BackgroundReminderChoices {
+  /** Present only after the person used the switch. */
+  enabled?: boolean;
+  preferences: TeamReminderPreferences;
+  language: ReminderLanguage;
+  dismissed: string[];
+  snoozed: Record<string, string>;
+}
+
+export interface TeamReminderTarget {
+  workspaceId: string;
+  projectId: string;
+  memberId: string;
+  eventId: string;
+  startsAt: string;
+}
+
+declare module './types' {
+  interface StudioAPI {
+    backgroundReminders(): Promise<BackgroundReminderStatus>;
+    saveBackgroundReminders(input: BackgroundReminderChoices): Promise<BackgroundReminderStatus>;
+    onOpenTeamReminder(callback: (target: TeamReminderTarget) => void): () => void;
+  }
+}

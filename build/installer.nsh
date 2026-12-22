@@ -48,3 +48,13 @@
   branchloom_install_page_done:
   FunctionEnd
 !endif
+
+; The check for team reminders belongs to this Windows user. Updates keep it, because Branchloom registers it again.
+!macro customUnInstall
+  ${ifNot} ${isUpdated}
+    ReadEnvStr $R0 USERNAME
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Branchloom Reminders - $R0" /F'
+    Pop $R0
+    DeleteRegKey HKCU "Software\Classes\CLSID\{4285B09E-AE4D-4DDF-8903-86B17938E130}"
+  ${endIf}
+!macroend

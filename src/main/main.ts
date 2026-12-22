@@ -13,6 +13,8 @@ import { PersonalAccountClient } from './personal-account';
 import { CloudAccountClient, cloudCode } from './cloud-account-client';
 import { profileForDistribution, resolveCloudAccountOrigin } from './cloud-account-origin';
 import { isTeamJoinLaunch, teamServiceOrigin } from './team-entry';
+import { isReminderCheck, type ReminderDesktop } from './background-reminder-desktop';
+import { checkRemindersWithoutWindow, claimReminderProfile, createReminderDesktop, reminderTest, reminderTestProfile } from './background-reminder-app';
 import { readTeamInviteCode } from '../shared/team-invite-code';
 import { communityPageUrl } from '../shared/community-page';
 import { StudioBrowser } from './browser';
@@ -290,7 +292,7 @@ const smokeDataDirectory = (smoke && !smokeTeamExternal) || boardDesignPreview ?
 // The ordinary desktop keeps its local projects, sessions and updater when it gains hosted team access.
 const distributionOrigin = resolveCloudAccountOrigin(app);
 const cloudOrigin = teamServiceOrigin(distributionOrigin, smoke);
-const devDataDirectory = smokeTeamExternal || !app.isPackaged ? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
+const devDataDirectory = smokeTeamExternal || !app.isPackaged ? reminderTestProfile() ?? process.env.BRANCHLOOM_DEV_USER_DATA : undefined;
 if (smokeTeamExternal && (!devDataDirectory || !isAbsolute(devDataDirectory) ||
   !resolve(devDataDirectory).startsWith(resolve(tmpdir()) + sep)))
   throw new Error('The external team smoke requires a profile under the temporary directory.');
@@ -326,11 +328,14 @@ if (smokeDataDirectory) {
 // A second normal app process must not reopen the live SQLite profile and
 // mistake its running PTYs for sessions interrupted by a restart. Isolated
 // developer/smoke profiles are kept independent for tests.
-const sharedProfileInstance = !smokeDataDirectory && !devDataDirectory;
-const ownsSharedProfile = !sharedProfileInstance || app.requestSingleInstanceLock();
+const sharedProfileInstance = !smokeDataDirectory && (!devDataDirectory || reminderTest());
+const reminderCheck = sharedProfileInstance && isReminderCheck(process.argv);
+const ownsSharedProfile = !sharedProfileInstance || claimReminderProfile();
+let reminderDesktop: ReminderDesktop | null = null;
 let pendingJoinLink = !smoke && isTeamJoinLaunch(process.argv);
-if (sharedProfileInstance && ownsSharedProfile) {
+if (sharedProfileInstance && ownsSharedProfile && !reminderCheck) {
   app.on('second-instance', (_event, argv) => {
+    if (isReminderCheck(argv)) { void reminderDesktop?.startedByWindows().catch(() => undefined); return; }
     if (isTeamJoinLaunch(argv)) {
       if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame()) pendingJoinLink = true;
       else window.webContents.send('studio:open-team-invitation');
@@ -404,6 +409,16 @@ function installIpc(): void {
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-project-message-outbox')),
     new TeamCardCreateOutboxStore(userDataDirectory,
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-card-create-outbox')));
+  const reminders = reminderDesktop = createReminderDesktop(teamConnections, teamRemoteClient, db.db, sharedProfileInstance && !distributionOrigin, (target) => {
+    if (!window || window.isDestroyed()) return false;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    if (window.webContents.isLoadingMainFrame()) return false;
+    window.webContents.send('studio:open-team-reminder', target);
+    return true;
+  });
+  app.once('before-quit', () => reminders.dispose());
   const suggestions = new WorkflowPlanSuggestions(db, teamRemoteClient);
   app.once('before-quit', () => suggestions.stop());
   const deviceManager = new DeviceManagerService(db, teamConnections, teamRemoteClient, cloudOrigin);
@@ -678,8 +693,13 @@ function installIpc(): void {
   bind('acknowledgeTeamCardCreate', (input: Parameters<StudioAPI['acknowledgeTeamCardCreate']>[0]) => teamRemoteClient.acknowledgeCardCreate(input));
   bind('teamCalendarEvents', (input: Parameters<StudioAPI['teamCalendarEvents']>[0]) =>
     teamRemoteClient.calendarEvents(input));
-  bind('saveTeamCalendarEvent', (input: Parameters<StudioAPI['saveTeamCalendarEvent']>[0]) =>
-    teamRemoteClient.saveCalendarEvent(input));
+  bind('saveTeamCalendarEvent', async (input: Parameters<StudioAPI['saveTeamCalendarEvent']>[0]) => {
+    const result = await teamRemoteClient.saveCalendarEvent(input);
+    reminders.changed();
+    return result;
+  });
+  bind('backgroundReminders', () => reminders.status());
+  bind('saveBackgroundReminders', (input: Parameters<StudioAPI['saveBackgroundReminders']>[0]) => reminders.save(input));
   bind('teamManagerSettings', (workspaceId: string, expectedMemberId?: string) => teamRemoteClient.teamManagerSettings(workspaceId, expectedMemberId));
   bind('saveTeamManagerSettings', (input: Parameters<StudioAPI['saveTeamManagerSettings']>[0]) =>
     teamRemoteClient.saveTeamManagerSettings(input));
@@ -2839,6 +2859,7 @@ function createWindow(): void {
   });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('did-finish-load', () => {
+    reminderDesktop?.windowReady();
     if (!pendingJoinLink || !window || window.isDestroyed()) return;
     pendingJoinLink = false;
     window.webContents.send('studio:open-team-invitation');
@@ -6714,7 +6735,11 @@ function configureReleaseUpdater(deviceIdle: () => boolean): void {
     download: async () => { await autoUpdater.downloadUpdate(); },
     // The user explicitly chose Update in Branchloom. Keep NSIS silent here so
     // the branded in-app progress surface hands off directly to the new app.
-    install: () => autoUpdater.quitAndInstall(true, true),
+    install: () => {
+      // Windows must not start a reminder check from files that the installer is replacing.
+      void Promise.resolve(reminderDesktop?.pause(new Date(Date.now() + 10 * 60_000))).catch(() => undefined)
+        .then(() => autoUpdater.quitAndInstall(true, true));
+    },
     onAvailable: (callback) => { autoUpdater.on('update-available', (info) => callback(info.version)); },
     onCurrent: (callback) => { autoUpdater.on('update-not-available', callback); },
     onProgress: (callback) => { autoUpdater.on('download-progress', (info) => callback(info.percent)); },
@@ -6737,7 +6762,8 @@ function configureReleaseUpdater(deviceIdle: () => boolean): void {
   }
 }
 
-if (ownsSharedProfile) app.whenReady().then(async () => {
+if (ownsSharedProfile && reminderCheck) void app.whenReady().then(checkRemindersWithoutWindow);
+else if (ownsSharedProfile) app.whenReady().then(async () => {
   const directory = app.getPath('userData');
   mkdirSync(directory, { recursive: true });
   store = new StudioStore(join(directory, 'studio.sqlite'));

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { StudioAPI, SessionEvent, CommandTerminalEvent, BrowserState, TeamDraftWindowEvent } from '../shared/types';
 import type { ReleaseUpdateState } from '../shared/release-update';
+import type { TeamReminderTarget } from '../shared/background-reminders';
 
 const invoke = <T>(name: keyof StudioAPI, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(`studio:${String(name)}`, ...args) as Promise<T>;
 
@@ -11,8 +12,23 @@ ipcRenderer.on('studio:open-team-invitation', () => {
   if (openJoin) openJoin();
   else joinPending = true;
 });
+let openReminder: ((target: TeamReminderTarget) => void) | undefined;
+let reminderPending: TeamReminderTarget | undefined;
+ipcRenderer.on('studio:open-team-reminder', (_event, target: TeamReminderTarget) => {
+  if (openReminder) openReminder(target);
+  else reminderPending = target;
+});
 
 const studio: StudioAPI = {
+  backgroundReminders: () => invoke('backgroundReminders'),
+  saveBackgroundReminders: (input) => invoke('saveBackgroundReminders', input),
+  onOpenTeamReminder: (callback) => {
+    openReminder = callback;
+    const target = reminderPending;
+    reminderPending = undefined;
+    if (target) callback(target);
+    return () => { if (openReminder === callback) openReminder = undefined; };
+  },
   projectRepositories: (input) => invoke('projectRepositories', input),
   onOpenTeamInvitation: (callback) => {
     openJoin = callback;
