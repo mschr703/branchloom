@@ -2,9 +2,11 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { projectAgentAssignments } from '../../src/renderer/components/AgentAssignments';
 import { CardAgentSettings, FixedCardAgents, FixedAgentMoved } from '../../src/renderer/components/CardAgentChoice';
 import { cardAgentCopy } from '../../src/renderer/components/card-agent-language';
 import { LANGUAGE_OPTIONS } from '../../src/renderer/language';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { AgentPreset, Card, Column, ProjectSnapshot, Workflow } from '../../src/shared/types';
 
 const agent = (id: string, name: string, more: Partial<AgentPreset> = {}): AgentPreset => ({ id, name, kind: 'codex', command: 'codex', args: [], model: null, enabled: true, ...more });
@@ -17,17 +19,21 @@ const board = (more: Partial<ProjectSnapshot> = {}) => ({ project: { id: 'p1' },
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 const setCardAgentChoice = vi.fn();
+const codexModels = vi.fn();
 const mutate = async <T,>(action: () => Promise<T>) => action();
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   setCardAgentChoice.mockReset().mockImplementation(async ({ choice }) => choice);
-  vi.stubGlobal('studio', { setCardAgentChoice });
+  codexModels.mockReset().mockResolvedValue([{ id: 'model-a', efforts: ['low', 'high', 'xhigh'] }]);
+  vi.stubGlobal('studio', { setCardAgentChoice, codexModels });
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 const show = (snapshot: ProjectSnapshot, running = false) => act(async () => root.render(<CardAgentSettings language="de" snapshot={snapshot} card={card} running={running} mutate={mutate} />));
-const field = <T extends HTMLElement>(label: string) => host.querySelector<T>(`[aria-label="${label}"]`)!;
+const field = <T extends HTMLElement>(label: string) => (host.querySelector<T>(`[aria-label="${label}"]`)
+  ?? [...host.querySelectorAll('label')].find(item => item.firstChild?.textContent === label)?.querySelector<T>('input, select') ?? null)!;
+const levels = () => [...field<HTMLSelectElement>('Denkstufe').options].filter(item => item.value && !item.disabled).map(item => item.text);
 const radio = (label: string) => [...host.querySelectorAll('label')].find(item => item.textContent === label)!.querySelector('input')!;
 const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent === label);
 const change = (label: string, value: string) => act(async () => {
@@ -50,13 +56,82 @@ it('fixes an agent only after saving, with the fields that this agent supports',
   expect([...field<HTMLSelectElement>('Agent').options].map(item => item.value)).toEqual(['', 'codex', 'claude', 'reviewer']);
   expect(button('Festlegen')!.disabled).toBe(true);
   await change('Agent', 'claude');
-  expect(field<HTMLSelectElement>('Denkstufe').disabled).toBe(true);
-  expect(field<HTMLInputElement>('Modell').placeholder).toBe('opus');
+  expect(field<HTMLInputElement>('Modell').placeholder).toBe('opus (Profil)');
   await change('Agent', 'reviewer');
   await change('Modell', ' gpt-6 ');
   await change('Denkstufe', 'low');
   await act(async () => button('Festlegen')!.click());
   expect(setCardAgentChoice).toHaveBeenCalledWith({ projectId: 'p1', cardId: 'c1', choice: { agentId: 'reviewer', model: 'gpt-6', effort: 'low' } });
+});
+
+it('offers the levels of the chosen program and says what an unconfirmed one means', async () => {
+  await show(board());
+  await act(async () => radio('Agent festlegen').click());
+  expect(codexModels).not.toHaveBeenCalled();
+  await change('Agent', 'claude');
+  expect(codexModels).not.toHaveBeenCalled();
+  expect(levels()).toEqual(['Low', 'Medium', 'High', 'Extra High', 'Max']);
+  await change('Denkstufe', 'xhigh');
+  expect(host.querySelector('.agent-setup-hint')!.textContent).toContain('Claude Code meldet nicht, welche Stufen ein Modell kann.');
+  await act(async () => button('Festlegen')!.click());
+  expect(setCardAgentChoice).toHaveBeenCalledWith({ projectId: 'p1', cardId: 'c1', choice: { agentId: 'claude', model: null, effort: 'xhigh' } });
+});
+
+it('saves no new level that Codex does not report for the model', async () => {
+  await show(board());
+  await act(async () => radio('Agent festlegen').click());
+  await change('Agent', 'codex');
+  expect(codexModels).toHaveBeenCalledTimes(1);
+  await change('Denkstufe', 'max');
+  await change('Modell', 'model-a');
+  expect(levels()).toEqual(['Low', 'High', 'Extra High']);
+  expect(host.querySelector('.agent-setup-hint')!.textContent).toContain('nicht bestätigt');
+  expect(button('Festlegen')!.disabled).toBe(true);
+  await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(setCardAgentChoice).not.toHaveBeenCalled();
+  await change('Denkstufe', 'xhigh');
+  await act(async () => button('Festlegen')!.click());
+  expect(setCardAgentChoice).toHaveBeenCalledWith({ projectId: 'p1', cardId: 'c1', choice: { agentId: 'codex', model: 'model-a', effort: 'xhigh' } });
+});
+
+it('keeps a saved combination that the catalog no longer lists', async () => {
+  await show(board({ cardAgents: { c1: { agentId: 'codex', model: 'model-a', effort: 'max' } } }));
+  expect(host.querySelector('.card-agent-now')!.textContent).toBe('Fest an dieser Karte · Codex · model-a · Max');
+  expect(field<HTMLSelectElement>('Denkstufe').value).toBe('max');
+  expect(host.querySelector('.agent-setup-hint')!.textContent).toContain('nicht bestätigt');
+  expect(setCardAgentChoice).not.toHaveBeenCalled();
+});
+
+it('clears with the next save what the changed program of a profile cannot take', async () => {
+  await show(board({ agents: [...agents, agent('own', 'Eigenes', { kind: 'custom' })], cardAgents: { c1: { agentId: 'own', model: 'opus', effort: 'high' } } }));
+  expect(field<HTMLInputElement>('Modell')).toMatchObject({ value: '', disabled: true });
+  expect(field<HTMLSelectElement>('Denkstufe')).toMatchObject({ value: '', disabled: true });
+  await act(async () => button('Änderung speichern')!.click());
+  expect(setCardAgentChoice).toHaveBeenCalledWith({ projectId: 'p1', cardId: 'c1', choice: { agentId: 'own', model: null, effort: null } });
+});
+
+it('saves nothing for an agent that is switched off', async () => {
+  await show(board({ cardAgents: { c1: { agentId: 'off', model: null, effort: null } } }));
+  await change('Modell', 'model-b');
+  expect(button('Änderung speichern')!.disabled).toBe(true);
+});
+
+it('locks every field while it saves', async () => {
+  let done!: () => void;
+  setCardAgentChoice.mockReturnValueOnce(new Promise<void>(resolve => { done = resolve; }));
+  await show(board());
+  await act(async () => radio('Agent festlegen').click());
+  await change('Agent', 'claude');
+  await act(async () => button('Festlegen')!.click());
+  for (const label of ['Agent', 'Modell', 'Denkstufe']) expect(field<HTMLInputElement>(label).disabled).toBe(true);
+  await act(async () => done());
+  for (const label of ['Agent', 'Modell', 'Denkstufe']) expect(field<HTMLInputElement>(label).disabled).toBe(false);
+});
+
+it('names a level in the language of the app', async () => {
+  await act(async () => root.render(<UiLanguageContext.Provider value="fr"><CardAgentSettings language="fr" snapshot={board({ cardAgents: { c1: { agentId: 'codex', model: 'model-a', effort: 'xhigh' } } })} card={card} running={false} mutate={mutate} /></UiLanguageContext.Provider>));
+  expect(host.querySelector('.card-agent-now')!.textContent).toContain('Codex · model-a · Très élevé');
+  expect([...host.querySelectorAll('.agent-setup-level option')].map(item => item.textContent)).toContain('Très élevé');
 });
 
 it('keeps the focus in the choice after saving, so that the keyboard still reaches the card', async () => {
@@ -111,6 +186,11 @@ it('offers the way back right after a move', async () => {
   await act(async () => button('Nach Spalte')!.click());
   expect(setCardAgentChoice).toHaveBeenCalledWith({ projectId: 'p1', cardId: 'c1', choice: null });
   expect(onClose).toHaveBeenCalled();
+});
+
+it('names the level of a fixed card in the agent view as everywhere else', () => {
+  const shown = projectAgentAssignments(board({ cardAgents: { c1: { agentId: 'claude', model: null, effort: 'xhigh' } } })).get('claude')!;
+  expect(shown.map(item => item.detail)).toEqual(['Getränkemaschine · Extra High']);
 });
 
 it('has every text in every language', () => {

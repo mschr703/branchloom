@@ -84,11 +84,14 @@ describe('agent of one card', () => {
 
   it('refuses a choice that could not start', () => {
     const { store, project, card, agent, fixed, choose } = fixture();
-    const off = agent('Off', 'codex', false), claude = agent('Claude', 'claude'), own = agent('Own', 'custom');
+    const off = agent('Off', 'codex', false), claude = agent('Claude', 'claude'), own = agent('Own', 'custom'), gemini = agent('Gemini', 'gemini');
     const other = store.createProject({ name: 'Other', path: tmpdir() });
     expect(() => choose({ agentId: off.id, model: null, effort: null })).toThrow('abgeschaltet');
     expect(() => choose({ agentId: 'gone', model: null, effort: null })).toThrow();
-    expect(() => choose({ agentId: claude.id, model: null, effort: 'high' })).toThrow('Denkstufe');
+    expect(() => choose({ agentId: claude.id, model: null, effort: 'ultra' })).toThrow('Denkstufe');
+    expect(() => choose({ agentId: fixed.id, model: null, effort: 'huge' as 'high' })).toThrow('Denkstufe');
+    expect(() => choose({ agentId: gemini.id, model: null, effort: 'low' })).toThrow('Denkstufe');
+    expect(() => choose({ agentId: own.id, model: null, effort: 'low' })).toThrow('Denkstufe');
     expect(() => choose({ agentId: own.id, model: 'x', effort: null })).toThrow('Modell');
     expect(() => choose({ agentId: fixed.id, model: '--yolo', effort: null })).toThrow('Modell');
     expect(() => setCardAgentChoice(store, { projectId: other.id, cardId: card.id, choice: { agentId: fixed.id, model: null, effort: null } })).toThrow('Projekt');
@@ -100,18 +103,21 @@ describe('agent of one card', () => {
 });
 
 describe('a real start', () => {
-  it('hands model and effort of the card to its agent', async () => {
+  it.each([
+    ['codex', '["-m","card-model","-c","model_reasoning_effort=\\"high\\""]'],
+    ['claude', '["--model","card-model","--effort","high"]'],
+  ] as const)('hands model and effort of the card to its agent: %s', async (kind, args) => {
     const { path, store, columns, card, fixed, choose } = fixture();
     const script = join(path, '..', 'arguments.cjs');
     writeFileSync(script, "console.log('ARGS ' + JSON.stringify(process.argv.slice(2, 6)))");
-    store.saveAgent({ ...fixed, args: [script], model: 'profile-model' });
+    store.saveAgent({ ...fixed, kind, args: [script], model: 'profile-model' });
     store.updateColumn({ id: columns[2]!.id, agentId: fixed.id, model: 'column-model', effort: 'low' });
     choose({ agentId: fixed.id, model: 'card-model', effort: 'high' });
     store.moveCard({ id: card.id, columnId: columns[2]!.id });
     const runner = new SessionRunner(store, () => undefined, () => undefined);
     const session = runner.start({ cardId: card.id, agentId: fixed.id });
     await expect.poll(() => store.session(session.id).output.replace(/\s+/g, ' '), { timeout: 8_000 })
-      .toContain('ARGS ["-m","card-model","-c","model_reasoning_effort=\\"high\\""]');
+      .toContain(`ARGS ${args}`);
     await expect.poll(() => store.session(session.id).state, { timeout: 5_000 }).toBe('exited');
     runner.dispose();
     await new Promise(resolve => setTimeout(resolve, 300));

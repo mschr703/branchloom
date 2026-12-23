@@ -4,6 +4,8 @@ Jede Karte folgt zunächst dem Agenten ihrer Spalte. Unter **Agent** in der Kart
 
 **Agent festlegen** speichert für diese eine Karte einen Agenten, auf Wunsch mit Modell und Denkstufe. Er begleitet die Karte über alle Spalten und bleibt nach einem Neustart erhalten. Die Karte nennt dann, welche Zuweisung er ersetzt. **Nach Spalte** nimmt die Wahl zurück. Darunter lässt sich weiterhin ein anderer Agent nur für den nächsten Lauf wählen.
 
+Modell und Denkstufe wählst du mit denselben Feldern wie in einer Spalte. Ein leeres Modell nimmt das aus dem Agentenprofil. Codex, Claude Code und Antigravity CLI nehmen eine Denkstufe an, Ultra gibt es nur bei Codex. Kennt die lokale Codex-Liste das Modell, stehen nur seine Stufen zur Wahl, und eine andere lässt sich nicht neu speichern. Sonst bleibt die Wahl offen und ein Hinweis sagt, dass sie nicht bestätigt ist. Eine schon gespeicherte Kombination bleibt.
+
 ## Was die Wahl auslöst
 
 Nichts von selbst. Festlegen, Umbenennen, Sortieren und Importieren starten keinen Agenten. Nur eine Spalte mit **Start beim Verschieben** startet einen, und dann höchstens einmal je Eintritt. Ein laufender Agent bleibt, die Wahl gilt ab dem nächsten Lauf.

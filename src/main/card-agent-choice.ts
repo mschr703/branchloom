@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { stepFollowsColumn, type CardAgentChoice } from '../shared/card-agent-choice';
-import { COLUMN_EFFORTS, columnSettings } from '../shared/column-settings';
+import { agentLevels, columnSettings } from '../shared/column-settings';
 import type { AgentPreset, Column, ColumnEffort, Workflow } from '../shared/types';
 import { isCardReference } from './card-reference-lock';
 import type { StudioStore } from './store';
@@ -39,7 +39,7 @@ function checkedChoice(agent: AgentPreset, input: { model: unknown; effort: unkn
   if ((input.model != null && typeof input.model !== 'string') || (model && (agent.kind === 'custom' || model.length > 200 || !/^[^\s\x00-\x1f\x7f-][^\s\x00-\x1f\x7f]*$/.test(model))))
     throw new Error(`Dieses Modell geht mit „${agent.name}“ nicht.`);
   const effort = (input.effort || null) as ColumnEffort | null;
-  if (effort && (!COLUMN_EFFORTS.some(item => item.value === effort) || !['codex', 'antigravity'].includes(agent.kind) || (agent.kind === 'antigravity' && effort === 'ultra')))
+  if (effort && !agentLevels(agent.kind).includes(effort))
     throw new Error(`Diese Denkstufe geht mit „${agent.name}“ nicht.`);
   return { agentId: agent.id, model, effort };
 }

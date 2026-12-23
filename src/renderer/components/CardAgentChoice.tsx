@@ -1,17 +1,17 @@
 import { Pin, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { COLUMN_EFFORTS } from '../../shared/column-settings';
+import { agentLevels } from '../../shared/column-settings';
 import { agentOfCard, replacedAgent, stepFollowsColumn, type CardAgent } from '../../shared/card-agent-choice';
 import type { Card, ColumnEffort, ProjectSnapshot, Workflow } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { agentOptionLabel } from './AgentIdentity';
+import { AgentModelFields, levelName, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { cardAgentCopy } from './card-agent-language';
 import type { Mutate } from './shared';
 import './card-agent-choice.css';
 
-const effortName = (effort: string | null | undefined) => COLUMN_EFFORTS.find(item => item.value === effort)?.label;
 export function cardAgentName(language: LanguagePreference, value: Pick<CardAgent, 'agent' | 'model' | 'effort'>): string {
-  return [value.agent?.name ?? cardAgentCopy(language)('unknown'), value.model, effortName(value.effort)].filter(Boolean).join(' · ');
+  return [value.agent?.name ?? cardAgentCopy(language)('unknown'), value.model, value.effort && levelName(value.effort, language)].filter(Boolean).join(' · ');
 }
 
 function problemText(language: LanguagePreference, value: CardAgent): string | null {
@@ -46,9 +46,12 @@ export function CardAgentSettings({ language, snapshot, card, running, mutate }:
   }, [busy]);
 
   const agent = snapshot.agents.find(item => item.id === agentId);
-  const takesModel = Boolean(agent && agent.kind !== 'custom');
-  const takesEffort = agent?.kind === 'codex' || agent?.kind === 'antigravity';
-  const changed = agentId !== (saved?.agentId ?? '') || (takesModel ? model.trim() : '') !== (saved?.model ?? '') || (takesEffort ? effort : '') !== (saved?.effort ?? '');
+  const codex = useCodexModels(choosing && agent?.kind === 'codex');
+  // A profile can change its program later. What that program cannot take is cleared with the next save.
+  const ownModel = agent && agent.kind !== 'custom' ? model : '';
+  const ownEffort = effort && agentLevels(agent?.kind).includes(effort) ? effort : '';
+  const changed = agentId !== (saved?.agentId ?? '') || ownModel.trim() !== (saved?.model ?? '') || ownEffort !== (saved?.effort ?? '');
+  const ready = Boolean(agent?.enabled) && changed && !levelNeedsProof(agent, { model: ownModel, effort: ownEffort }, null, codex.models, 'card-run');
   const locked = busy || Boolean(card.archivedAt);
 
   async function save(choice: { agentId: string; model: string | null; effort: ColumnEffort | null } | null) {
@@ -58,7 +61,7 @@ export function CardAgentSettings({ language, snapshot, card, running, mutate }:
   }
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (agent?.enabled && changed) void save({ agentId, model: takesModel ? model.trim() || null : null, effort: takesEffort && effort ? effort : null });
+    if (ready) void save({ agentId, model: ownModel.trim() || null, effort: ownEffort || null });
   }
 
   const ownSteps = snapshot.workflows.filter(flow => flow.cardIds.includes(card.id) && ['draft', 'paused', 'running'].includes(flow.state)).flatMap(flow =>
@@ -81,12 +84,8 @@ export function CardAgentSettings({ language, snapshot, card, running, mutate }:
           <option value="">{t('choose')}</option>
           {snapshot.agents.filter(item => item.enabled || item.id === saved?.agentId).map(item => <option key={item.id} value={item.id} disabled={!item.enabled}>{agentOptionLabel(item, item.role, language)}</option>)}
         </select></label>
-        <label className="field-label">{t('model')}<input aria-label={t('model')} value={takesModel ? model : ''} maxLength={200} disabled={locked || !takesModel} placeholder={agent?.model || t('profileModel')} onChange={event => setModel(event.target.value)} /></label>
-        <label className="field-label">{t('effort')}<select aria-label={t('effort')} value={takesEffort ? effort : ''} disabled={locked || !takesEffort} onChange={event => setEffort(event.target.value as ColumnEffort | '')}>
-          <option value="">{t('modelEffort')}</option>
-          {COLUMN_EFFORTS.filter(item => agent?.kind !== 'antigravity' || item.value !== 'ultra').map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
-        </select></label>
-        <button className="secondary-button small" type="submit" disabled={locked || !agent?.enabled || !changed}>{t(saved ? 'saveChange' : 'save')}</button>
+        <AgentModelFields profile={agent} model={ownModel} effort={ownEffort} codex={codex} place="card-run" disabled={locked} onModel={setModel} onEffort={setEffort} />
+        <button className="secondary-button small" type="submit" disabled={locked || !ready}>{t(saved ? 'saveChange' : 'save')}</button>
         <p className="field-help">{t(running ? 'nextRun' : 'hint')}</p>
       </form>}
     </>}

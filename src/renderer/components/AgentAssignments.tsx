@@ -34,7 +34,7 @@ export function projectAgentAssignments(snapshot: ProjectSnapshot, language: Lan
   }
   for (const [cardId, choice] of Object.entries(snapshot.cardAgents ?? {})) {
     const title = cards.get(cardId);
-    if (title) add(choice.agentId, cardAgentCopy(language)('fixedPlace'), [title, choice.model, choice.effort].filter(Boolean).join(' · '));
+    if (title) add(choice.agentId, cardAgentCopy(language)('fixedPlace'), [title, choice.model, choice.effort && levelName(choice.effort, language)].filter(Boolean).join(' · '));
   }
   for (const workflow of snapshot.workflows) {
     if (workflow.projectId !== id) continue;

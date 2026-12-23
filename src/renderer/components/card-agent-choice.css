@@ -6,8 +6,8 @@
 .card-agent-modes label { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--text); font-size: 13px; cursor: pointer; }
 .card-agent-modes input { width: auto; margin: 0; }
 .card-agent-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
-.card-agent-form .field-label { margin: 0; }
-.card-agent-form > .field-label:first-child, .card-agent-form > p { grid-column: 1 / -1; }
+.card-agent-form > label { display: flex; flex-direction: column; gap: 6px; margin: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+.card-agent-form > label:first-child, .card-agent-form > p { grid-column: 1 / -1; }
 .card-agent-form > button { justify-self: start; }
 .card-agent-move-hint { margin: 0; color: var(--text); font-size: 12px; line-height: 1.45; }
 .card-agent-flow { margin: 12px 0; }
