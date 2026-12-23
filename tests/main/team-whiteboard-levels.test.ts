@@ -303,9 +303,10 @@ describe('taking back a move or a removal in a team', () => {
     expect(at(plan.id)).toMatchObject({ planState: 'accepted' });
     expect(at(plan.id).boardId).toBeUndefined();
     // Nothing is kept for an edit that the app can take back by itself, and nothing for a command that never ran.
-    const other = randomUUID();
+    const other = randomUUID(), drawn = randomUUID();
     send({ kind: 'create-node', title: 'Neu', x: 0, y: 0 }, editor.credential, other);
-    for (const wrong of [other, randomUUID()]) expect(() => send({ kind: 'take-back', id: wrong })).toThrow(changed);
+    send({ kind: 'change-set', changes: [{ kind: 'create-node', id: randomUUID(), title: 'Neu', x: 0, y: 200 }] }, editor.credential, drawn);
+    for (const wrong of [other, drawn, randomUUID()]) expect(() => send({ kind: 'take-back', id: wrong })).toThrow(changed);
     for (const wrong of [{ kind: 'take-back' }, { kind: 'take-back', id: 'x' }, { kind: 'take-back', id: other, contents: 1 }])
       expect(() => send(wrong as never)).toThrow('Invalid');
   });
@@ -321,6 +322,9 @@ describe('taking back a move or a removal in a team', () => {
     store.db.transaction(() => { for (let used = empty + 2 * each; used < 2 * 1024 * 1024; used += each) long('Text'); })();
     const full = read().nodes.length;
     expect(() => send({ kind: 'take-back', id })).toThrow('too large');
+    const columns = Array.from({ length: 60 }, (_, i) => ({ kind: 'create-section' as const, id: randomUUID(), title: '€'.repeat(100), x: i * 400, y: 0, layout: 'column' as const }));
+    expect(() => send({ kind: 'change-set', changes: columns })).toThrow('too large');
+    expect(read().sections).toEqual([]);
     expect(read().nodes).toHaveLength(full);
     // With room for it, the same step still works.
     store.db.prepare("UPDATE whiteboard_nodes SET description = '' WHERE id = ?").run(first.id);

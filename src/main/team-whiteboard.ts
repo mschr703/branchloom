@@ -345,7 +345,7 @@ function projectWhiteboardSnapshot(store: StudioStore, input: { projectId: strin
   if (store.db.prepare('SELECT 1 FROM whiteboard_free_lines WHERE project_id = ? LIMIT 1 OFFSET ?')
     .get(input.projectId, MAX_WHITEBOARD_FREE_LINES)) throw new Error('Whiteboard snapshot is too large for team preview.');
   const result = checkedTeamWhiteboardProjection({ projectId: input.projectId, revision: revision(store, input.projectId),
-    columnsEnabled: true, boardMapEnabled: true, changeSetsEnabled: true, cardBoxesEnabled: true, levelsEnabled: true, boardAutoFill: teamBoardAutoFill(store.db, input.projectId),
+    columnsEnabled: true, boardMapEnabled: true, changeSetsEnabled: true, cardBoxesEnabled: true, columnSetsEnabled: true, levelsEnabled: true, boardAutoFill: teamBoardAutoFill(store.db, input.projectId),
     cardInbox: teamCardInbox(store, input.projectId, sharedBoard, board.nodes),
     sections: board.sections ?? [], lines: whiteboardFreeLines(store, input.projectId),
     nodes: board.nodes.map((node) => {
@@ -408,11 +408,14 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
       hideTeamCards(store, projectId, operation, allBoardCards(store, projectId), CHANGED);
       result = { changed: operation.cardIds.length };
     } else if (operation.kind === 'change-set') {
+      const apply = () => applyWhiteboardChanges(store, { projectId, changes: operation.changes }, { write,
+        node: id => objectRevision(store, 'whiteboard_nodes', projectId, id, 0, true, true),
+        edge: id => objectRevision(store, 'whiteboard_edges', projectId, id, 0, true),
+        section: id => requireColumn(store, projectId, id) });
       try {
-        applyWhiteboardChanges(store, { projectId, changes: operation.changes }, { write,
-          node: id => objectRevision(store, 'whiteboard_nodes', projectId, id, 0, true, true),
-          edge: id => objectRevision(store, 'whiteboard_edges', projectId, id, 0, true),
-          section: id => requireColumn(store, projectId, id) });
+        // The app of a member cannot remove a column together with its boxes, or bring it back under the same ID.
+        if (operation.changes.some(change => change.kind === 'create-section')) ({ keep } = observeTeamCommand(store, scope, apply));
+        else apply();
       } catch (error) {
         const { message } = error as Error;
         // Work accepted since the proposal is a newer state too.
@@ -420,7 +423,7 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
         throw message === WHITEBOARD_CHANGES_UNSUPPORTED ? new Error('Invalid team Whiteboard operation.') : error;
       }
       result = { changed: operation.changes.length };
-      if (operation.changes.some(change => change.kind === 'create-node')) readTeamWhiteboard(store, { credential: input.credential, projectId });
+      if (operation.changes.some(change => change.kind === 'create-node' || change.kind === 'create-section')) readTeamWhiteboard(store, { credential: input.credential, projectId });
     } else if (operation.kind === 'create-column') {
       requireLevel(store, projectId, operation.boardId);
       result = { section: createWhiteboardSection(store, { projectId, ...operation, layout: 'column' }, 'team') };

@@ -18,7 +18,7 @@ import { executePlanner, type PlannerExecutor } from './workflow-planner';
 const EXAMPLES = 12, MAX_REASON = 300, MAX_ANSWER = 48_000;
 const unreadable = () => new Error('Der Vorschlag war nicht lesbar. Es wurde nichts verändert. Versuche es noch einmal.');
 
-const schema = { type: 'object', additionalProperties: false, required: ['groups'], properties: { groups: { type: 'array', items: {
+export const placesSchema = { type: 'object', additionalProperties: false, required: ['groups'], properties: { groups: { type: 'array', items: {
   type: 'object', additionalProperties: false, required: ['place', 'title', 'reason', 'cards'],
   properties: { place: { type: 'string' }, title: { type: ['string', 'null'] }, reason: { type: 'string' }, cards: { type: 'array', items: { type: 'string' } } } } } } };
 
@@ -36,7 +36,15 @@ const guide = [
 const same = (title: string) => title.trim().toLocaleLowerCase();
 const clean = (text: string) => !scanModelContext([{ field: '', text }]).length;
 
-function waitingCards(store: StudioStore, projectId: string, board: WhiteboardSnapshot) {
+type AskedCard = { id: string; title: string; column: string; labels: readonly string[]; area?: string };
+export interface PlacesQuestion {
+  /** Those the person sees, in that order. */ waiting: readonly AskedCard[];
+  /** With the areas and columns that can take a card. */ board: WhiteboardSnapshot;
+  /** What the cards on it are called. */ titles: ReadonlyMap<string, string>;
+  wish: string; projectName?: string;
+}
+
+function waitingCards(store: StudioStore, projectId: string, board: WhiteboardSnapshot): AskedCard[] {
   const { columns, cards, references } = store.snapshot(projectId);
   const { waiting } = whiteboardInbox(projectId, columns, cards, board.nodes, hiddenWhiteboardCards(store, projectId), references);
   const full = new Map(cards.map(card => [card.id, card]));
@@ -61,9 +69,7 @@ function places(board: WhiteboardSnapshot, titles: ReadonlyMap<string, string>) 
 }
 
 /** The agent only sorts. Unknown and repeated cards are left out, so they keep waiting. */
-function readGroups(raw: string, cards: ReadonlyMap<string, string>, known: ReturnType<typeof places>): CardPlaceGroup[] {
-  let value: unknown;
-  try { value = raw.length > MAX_ANSWER ? null : JSON.parse(raw); } catch { throw unreadable(); }
+function readGroups(value: unknown, cards: ReadonlyMap<string, string>, known: ReturnType<typeof places>): CardPlaceGroup[] {
   const list = (value as { groups?: unknown } | null)?.groups;
   if (!Array.isArray(list)) throw unreadable();
   const groups = new Map<string, CardPlaceGroup>(), left = new Map(cards);
@@ -91,53 +97,66 @@ function readGroups(raw: string, cards: ReadonlyMap<string, string>, known: Retu
   return [...groups.values()];
 }
 
-/** Asks the chosen agent which waiting cards belong together and where. It gets titles, columns and labels, no descriptions, and saves nothing. */
-export async function suggestCardPlaces(store: StudioStore, input: CardPlacesInput, execute: PlannerExecutor = executePlanner): Promise<CardPlacesReply> {
-  const { projectId, cardIds, wish, recipientKey } = input ?? {};
+export function checkedPlacesInput({ cardIds, wish }: { cardIds: unknown; wish: unknown }): void {
   if (typeof wish !== 'string' || wish.length > MAX_PLACE_WISH || wish.includes('\0') || !Array.isArray(cardIds) || !cardIds.every(id => typeof id === 'string'))
     throw new Error('Ungültige Kartenauswahl für das Whiteboard.');
+}
+
+/** Asks which waiting cards belong together and where. The agent gets titles, columns and labels, no descriptions and no IDs. */
+export async function askForPlaces({ waiting, board, titles, wish, projectName }: PlacesQuestion, ask: (prompt: string) => Promise<unknown>): Promise<CardPlacesReply> {
+  const room = MAX_WHITEBOARD_NODES - board.nodes.length;
+  if (!waiting.length) throw new Error('Keine der Karten wartet noch auf einen Platz.');
+  if (room <= 0) throw new Error(`Maximal ${MAX_WHITEBOARD_NODES} Whiteboard-Boxen pro Projekt.`);
+  const text = ({ title, column, labels, area }: AskedCard) => ({ title, column, ...(labels.length && { labels }), ...(area && { area }) });
+  const safe = waiting.filter(card => clean(JSON.stringify(text(card))));
+  if (!safe.length) assertSafeModelContext(waiting.map((card, i) => ({ field: `Karte ${i + 1}`, text: JSON.stringify(text(card)) })));
+  const asked = safe.slice(0, Math.min(MAX_SUGGESTED_CARDS, room));
+  assertSafeModelContext([...projectName === undefined ? [] : [{ field: 'Projektname', text: projectName }], { field: 'Wunsch', text: wish }]);
+  const known = places(board, titles);
+  const answer = await ask([guide, ...projectName === undefined ? [] : [`Project: ${JSON.stringify(projectName)}`],
+    `Places: ${JSON.stringify(known.map(({ kind, path, examples }, i) => ({ id: 'P' + (i + 1), kind: kind === 'board' ? 'sub-board' : 'area', path, boxes: examples })))}`,
+    `Waiting cards: ${JSON.stringify(asked.map((card, i) => ({ id: 'C' + (i + 1), ...text(card) })))}`,
+    `Wish of the person: ${JSON.stringify(wish.trim() || null)}`].join('\n\n'));
+  return { asked: asked.length, withheld: waiting.length - safe.length, groups: readGroups(answer, new Map(asked.map((card, i) => ['C' + (i + 1), card.id])), known) };
+}
+
+/** Minutes may have passed. Only what still waits and still exists is offered. */
+export function stillFitting(reply: CardPlacesReply, waiting: Iterable<string>, { nodes, sections = [] }: WhiteboardSnapshot): CardPlacesReply {
+  const still = new Set(waiting), targets = new Set([...sections, ...nodes.filter(node => node.subBoard)].map(item => item.id));
+  return { ...reply, groups: reply.groups.map(group => ({ ...group, cardIds: group.cardIds.filter(id => still.has(id)) }))
+    .filter(({ place, cardIds }) => cardIds.length && (place.kind === 'new' || targets.has(place.id))) };
+}
+
+/** Asks the chosen agent and saves nothing. */
+export async function suggestCardPlaces(store: StudioStore, input: CardPlacesInput, execute: PlannerExecutor = executePlanner): Promise<CardPlacesReply> {
+  const { projectId, cardIds, wish, recipientKey } = input ?? {};
+  checkedPlacesInput({ cardIds, wish });
   if (store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId))
     throw new Error('Board-Karten lassen sich nur in lokalen Projekten ergänzen.');
   // Keep this exact profile for the whole answer, without looking up the current choice again.
   const { settings, agent } = requireProjectRecipient(store, recipientKey);
-  const project = store.project(projectId), board = whiteboardSnapshot(store, projectId);
-  const room = MAX_WHITEBOARD_NODES - board.nodes.length;
+  const board = whiteboardSnapshot(store, projectId);
   const open = new Map(waitingCards(store, projectId, board).map(card => [card.id, card]));
-  // In the order the person sees them.
-  const waiting = [...new Set(cardIds)].flatMap(id => open.get(id) ?? []);
-  if (!waiting.length) throw new Error('Keine der Karten wartet noch auf einen Platz.');
-  if (room <= 0) throw new Error(`Maximal ${MAX_WHITEBOARD_NODES} Whiteboard-Boxen pro Projekt.`);
-  const text = ({ title, column, labels, area }: typeof waiting[number]) => ({ title, column, ...(labels.length && { labels }), ...(area && { area }) });
-  const safe = waiting.filter(card => clean(JSON.stringify(text(card))));
-  if (!safe.length) assertSafeModelContext(waiting.map((card, i) => ({ field: `Karte ${i + 1}`, text: JSON.stringify(text(card)) })));
-  const asked = safe.slice(0, Math.min(MAX_SUGGESTED_CARDS, room));
-  assertSafeModelContext([{ field: 'Projektname', text: project.name }, { field: 'Wunsch', text: wish }]);
-  const launcher = resolveAgentLauncher(agent.command);
-  if (!launcher) throw new Error('Die gewählte Codex CLI ist nicht verfügbar.');
-  const known = places(board, new Map(store.snapshot(projectId).cards.map(card => [card.id, card.title])));
-  const prompt = [guide, `Project: ${JSON.stringify(project.name)}`,
-    `Places: ${JSON.stringify(known.map(({ kind, path, examples }, i) => ({ id: 'P' + (i + 1), kind: kind === 'board' ? 'sub-board' : 'area', path, boxes: examples })))}`,
-    `Waiting cards: ${JSON.stringify(asked.map((card, i) => ({ id: 'C' + (i + 1), ...text(card) })))}`,
-    `Wish of the person: ${JSON.stringify(wish.trim() || null)}`].join('\n\n');
-
-  const directory = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-places-'));
-  try {
-    const schemaPath = join(directory, 'schema.json'), outputPath = join(directory, 'reply.json');
-    writeFileSync(schemaPath, JSON.stringify(schema));
-    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
-      '--output-schema', schemaPath, '--output-last-message', outputPath];
-    const model = settings.model ?? agent.model;
-    if (model) args.push('--model', model);
-    if (settings.effort) args.push('--config', `model_reasoning_effort="${settings.effort}"`);
-    await execute({ executable: launcher.executable, args: [...args, '-'], cwd: directory, outputPath, stdin: prompt });
-    const groups = readGroups(readFileSync(outputPath, 'utf8'), new Map(asked.map((card, i) => ['C' + (i + 1), card.id])), known);
-    // Minutes may have passed. Only what still waits and still exists is offered.
-    const now = whiteboardSnapshot(store, projectId), still = new Set(waitingCards(store, projectId, now).map(card => card.id));
-    const targets = new Set([...now.sections ?? [], ...now.nodes.filter(node => node.subBoard)].map(item => item.id));
-    return { asked: asked.length, withheld: waiting.length - safe.length,
-      groups: groups.map(group => ({ ...group, cardIds: group.cardIds.filter(id => still.has(id)) }))
-        .filter(({ place, cardIds: ids }) => ids.length && (place.kind === 'new' || targets.has(place.id))) };
-  } finally {
-    removeFolder(directory);
-  }
+  const reply = await askForPlaces({ waiting: [...new Set(cardIds)].flatMap(id => open.get(id) ?? []), board, wish, projectName: store.project(projectId).name,
+    titles: new Map(store.snapshot(projectId).cards.map(card => [card.id, card.title])) }, async prompt => {
+    const launcher = resolveAgentLauncher(agent.command);
+    if (!launcher) throw new Error('Die gewählte Codex CLI ist nicht verfügbar.');
+    const directory = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-places-'));
+    try {
+      const schemaPath = join(directory, 'schema.json'), outputPath = join(directory, 'reply.json');
+      writeFileSync(schemaPath, JSON.stringify(placesSchema));
+      const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
+        '--output-schema', schemaPath, '--output-last-message', outputPath];
+      const model = settings.model ?? agent.model;
+      if (model) args.push('--model', model);
+      if (settings.effort) args.push('--config', `model_reasoning_effort="${settings.effort}"`);
+      await execute({ executable: launcher.executable, args: [...args, '-'], cwd: directory, outputPath, stdin: prompt });
+      const raw = readFileSync(outputPath, 'utf8');
+      try { return raw.length > MAX_ANSWER ? null : JSON.parse(raw) as unknown; } catch { return null; }
+    } finally {
+      removeFolder(directory);
+    }
+  });
+  const now = whiteboardSnapshot(store, projectId);
+  return stillFitting(reply, waitingCards(store, projectId, now).map(card => card.id), now);
 }

@@ -13,7 +13,7 @@ type Part<T> = { id: string; before: T | null; after: T | null };
 /** One own edit of a shared Whiteboard with the values on both sides of it. */
 export interface TeamWhiteboardStep {
   nodes: Part<NodeState>[]; edges: Part<EdgeState>[]; column?: Part<ColumnState>; typed?: string;
-  /** A move between levels or a removed sub-board. Only the host can restore it, by the mutation ID. `items` are what it was about. */
+  /** A move between levels, a removed sub-board or a set with new columns. Only the host can restore it, by the mutation ID. `items` are what it was about. */
   command?: { id: string; items: string[] };
 }
 export type TeamStepDirection = 'undo' | 'redo';
@@ -113,6 +113,10 @@ export function teamWhiteboardStep(operation: TeamWhiteboardOperation, board: Te
       if (!removeEdge(operation.id)) return null;
       break;
     case 'change-set':
+      if (operation.changes.some(change => change.kind === 'create-section')) {
+        step.command = { id: mutationId, items: operation.changes.map(change => change.id) };
+        break;
+      }
       for (const change of operation.changes) {
         if (change.kind === 'delete-node' ? !removeNode(change.id) : change.kind === 'delete-edge' && !removeEdge(change.id)) return null;
         if (change.kind === 'create-node') step.nodes.push({ id: change.id, before: null,

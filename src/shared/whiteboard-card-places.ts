@@ -13,6 +13,8 @@ export type CardPlace = { kind: 'section' | 'board'; id: string } | { kind: 'new
 /** Cards that belong together, and where they could lie. */
 export interface CardPlaceGroup { place: CardPlace; reason: string; cardIds: string[] }
 export interface CardPlacesInput { projectId: string; cardIds: string[]; wish: string; recipientKey: string }
+/** The member asks an agent on the own device, either the manager of the project or the own workflow agent. */
+export interface TeamCardPlacesInput { workspaceId: string; projectId: string; expectedMemberId: string; cardIds: string[]; wish: string; managerKey?: string; recipientKey?: string }
 export interface CardPlacesReply { groups: CardPlaceGroup[]; /** How many cards the agent has seen. */ asked: number;
   /** Cards that stayed here because their title looks like a password or a key. */ withheld: number }
 

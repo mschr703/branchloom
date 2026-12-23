@@ -30,7 +30,7 @@ type Remote = Pick<TeamRemoteClient, 'workspace' | 'whiteboard' | 'postProjectMe
 type Dependencies = { fetchImpl?: typeof fetch; store?: StudioStore;
   whiteboardProfiles?: WhiteboardManagerSource };
 
-function codexProfile(store: Dependencies['store'], recipientKey: unknown) {
+export function codexProfile(store: Dependencies['store'], recipientKey: unknown) {
   const settings = store?.workflowAgentSettings();
   if (!store || !settings?.agentId) throw new Error('Wähle in den Einstellungen einen Codex-Workflow-Agenten.');
   const profile = store.agent(settings.agentId);
@@ -40,11 +40,11 @@ function codexProfile(store: Dependencies['store'], recipientKey: unknown) {
   return { agent, effort: settings.effort, model: 'Codex · ' + (agent.model ?? 'Standard') };
 }
 
-async function askCodex(profile: ReturnType<typeof codexProfile> | Awaited<ReturnType<typeof requireWhiteboardManager>>, prompt: string, edits: boolean) {
+export async function askCodex(profile: ReturnType<typeof codexProfile> | Awaited<ReturnType<typeof requireWhiteboardManager>>, prompt: string, answerSchema: object) {
   try {
     // The isolated launcher reads stdin in a temporary directory with only the fixed schema.
     // It rejects tool events, extra answers, timeouts and unclean exits.
-    return await runIsolatedTextReview(profile.agent, AbortSignal.timeout(answerTime(profile.effort)), edits ? editSchema : schema, prompt,
+    return await runIsolatedTextReview(profile.agent, AbortSignal.timeout(answerTime(profile.effort)), answerSchema, prompt,
       value => value, undefined, undefined, profile.effort);
   } catch {
     throw new Error('Codex konnte die Auswahl nicht beantworten. Prüfe CLI, Anmeldung und Workflow-Modell.');
@@ -245,7 +245,7 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
       `Previous local turns: ${JSON.stringify(history.map(turn => ({ ...turn, citedNodeIds: turn.citedNodeIds.map(alias) })))}`,
       `Question: ${JSON.stringify(input.question.trim())}`,
     ].join('\n\n');
-  const parsed = codex ? await askCodex(codex, prompt, edits) : await askOllama(model, input.thinkingMode, prompt, deps);
+  const parsed = codex ? await askCodex(codex, prompt, edits ? editSchema : schema) : await askOllama(model, input.thinkingMode, prompt, deps);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('The plan agent returned invalid JSON.');
   const reply = parsed as Record<string, unknown>;
   if (codex && Object.keys(reply).some(key => key !== 'answer' && key !== 'citedNodeIds' && !(edits && key === 'changes')))

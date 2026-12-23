@@ -103,7 +103,7 @@ describe('a set of team Whiteboard edits', () => {
       [{ kind: 'update-node', id: linked.id, base: { title: linked.title }, title: 'Anders' }, 'Invalid'],
       [{ kind: 'create-node', id: randomUUID(), title: 'Neu', x: 0, y: 0, sectionId: randomUUID() }, 'changed'],
       [{ kind: 'create-node', id: randomUUID(), title: 'Neu', x: 0, y: 0, planState: 'accepted' }, 'Invalid'],
-      [{ kind: 'create-section', id: randomUUID(), title: 'Neu', x: 0, y: 0, layout: 'column' }, 'Invalid'],
+      [{ kind: 'create-section', id: randomUUID(), title: 'Neu', x: 0, y: 0 }, 'Invalid'],
       [{ kind: 'approve', id: randomUUID() }, 'Invalid'], [move({ id: randomUUID(), x: 0, y: 0 }, 1, 1), 'changed']];
     for (const [change, reason] of refused)
       expect(() => send({ kind: 'change-set', changes: [first, change] }), JSON.stringify(change)).toThrow(reason);
@@ -177,5 +177,49 @@ describe('a set of team Whiteboard edits', () => {
     expect(() => send(set(box({ id: randomUUID(), description: 'Text' })))).toThrow('Invalid');
     expect(() => send({ kind: 'create-node', title: 'Einzeln', x: 0, y: 0, cardId: card.id })).toThrow('Invalid');
     expect(board().nodes).toHaveLength(2);
+  });
+
+  it('brings new columns for its cards, for everybody and only as a whole', async () => {
+    const { store, projectId, board, send, editor, invite, server, client, scope } = fixture();
+    const columnId = store.snapshot(projectId).columns[0]!.id, cards = ['Rechnung', 'Mahnung', 'Anmeldung'].map(title => store.createCard({ projectId, columnId, title }));
+    const [pay, account] = [randomUUID(), randomUUID()], shop = send({ kind: 'create-node', title: 'Shop', x: 900, y: 0, subBoard: true }).node!;
+    const column = (id: string, title: string, extra: object = {}): WhiteboardChange => ({ kind: 'create-section', id, title, x: 40, y: 200, layout: 'column', ...extra });
+    const box = (card: { id: string; title: string }, extra: object): WhiteboardChange => ({ kind: 'create-node', id: randomUUID(), title: card.title, x: 0, y: 0, cardId: card.id, ...extra });
+    expect(board().columnSetsEnabled).toBe(true);
+    expect(checkedTeamWhiteboardProjection(board()).columnSetsEnabled).toBe(true);
+    expect(checkedTeamWhiteboardProjection({ ...board(), columnSetsEnabled: undefined })).not.toHaveProperty('columnSetsEnabled');
+    expect(() => checkedTeamWhiteboardProjection({ ...board(), columnSetsEnabled: 'yes' as unknown as true })).toThrow();
+    const url = await server.start(), viewer = invite('viewer'), before = board();
+    const as = ({ member, credential }: typeof viewer) => client(url, { memberId: member.id, credential });
+    const operation = set(column(pay, 'Bezahlen'), column(account, 'Konto', { boardId: shop.id }),
+      box(cards[0]!, { sectionId: pay }), box(cards[1]!, { sectionId: pay, y: 400 }), box(cards[2]!, { sectionId: account, boardId: shop.id }));
+    const { revision, ...receipt } = await as(editor).mutateWhiteboard({ ...scope, mutationId: randomUUID(), operation });
+    expect({ revision, ...receipt }).toEqual({ projectId, revision: before.revision + 1, repeated: false, changed: 5 });
+    const seen = await as(viewer).whiteboard({ ...scope, levels: true });
+    const made = new Map(seen.sections!.map(section => [section.id, section]));
+    expect(made.get(pay)).toMatchObject({ title: 'Bezahlen', layout: 'column' });
+    expect(made.get(account)).toMatchObject({ title: 'Konto', layout: 'column', boardId: shop.id });
+    expect(seen.nodes.filter(node => node.sectionId === pay).map(node => node.title)).toEqual(['Rechnung', 'Mahnung']);
+    expect(seen.nodes.find(node => node.sectionId === account)).toMatchObject({ title: 'Anmeldung', boardId: shop.id });
+    // They are columns of the team, so everyone can go on with them.
+    const { updatedAt } = made.get(pay)!;
+    expect(send({ kind: 'update-column', id: pay, expectedUpdatedAt: updatedAt, title: 'Kasse' }).section).toMatchObject({ title: 'Kasse' });
+
+    const saved = readTeamWhiteboard(store, { projectId, credential: editor.credential, levels: true }), late = randomUUID();
+    // The card has a place by now, the sub-board is gone, the column exists already.
+    expect(() => send(set(column(late, 'Spät'), box(cards[0]!, { sectionId: late })))).toThrow('changed');
+    expect(() => send(set(column(late, 'Spät', { boardId: randomUUID() })))).toThrow('changed');
+    expect(() => send(set(column(pay, 'Noch einmal')))).toThrow('changed');
+    expect(() => send(set(column(late, 'Bereich', { layout: undefined })))).toThrow('Invalid');
+    expect(() => send(set(column(late, 'Spät')), viewer.credential)).toThrow('not permitted');
+    expect(readTeamWhiteboard(store, { projectId, credential: editor.credential, levels: true })).toEqual(saved);
+  });
+
+  it('keeps new columns within what one answer may carry', () => {
+    const { store, send, board } = fixture();
+    store.db.transaction(() => { for (let i = 0; i < 100; i++) send({ kind: 'create-column', title: 'Spalte ' + i, x: i * 400, y: 0 }); })();
+    const before = board();
+    expect(() => send(set({ kind: 'create-section', id: randomUUID(), title: 'Zu viel', x: 0, y: 900, layout: 'column' }))).toThrow('At most 100');
+    expect(board()).toEqual(before);
   });
 });

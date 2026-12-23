@@ -200,6 +200,7 @@ import { applyWhiteboardChanges } from './whiteboard-changes';
 import { createWhiteboardFreeLine, deleteWhiteboardFreeLine, updateWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 import { discussWhiteboardSelection } from './whiteboard-discussion';
 import { discussTeamWhiteboardSelection, localOllamaModels, shareTeamWhiteboardAiDraft } from './team-whiteboard-ai';
+import { suggestTeamCardPlaces } from './team-whiteboard-card-suggestion';
 import { whiteboardManager } from './team-whiteboard-manager';
 import { analyzeWhiteboardImpact, createCardFromWhiteboardImpact } from './whiteboard-impact';
 import { acceptRepoMap, previewRepoMap } from './repo-map-import';
@@ -1100,6 +1101,7 @@ function installIpc(): void {
   bind('teamWhiteboard', (input: Parameters<StudioAPI['teamWhiteboard']>[0]) => teamRemoteClient.whiteboard(input));
   const whiteboardProfiles = { store: db, remote: teamRemoteClient, manager: deviceManager };
   bind('whiteboardManager', (input: Parameters<StudioAPI['whiteboardManager']>[0]) => whiteboardManager(whiteboardProfiles, input));
+  bind('suggestTeamCardPlaces', (input: Parameters<StudioAPI['suggestTeamCardPlaces']>[0]) => suggestTeamCardPlaces(teamRemoteClient, input, { store: db, whiteboardProfiles }));
   bind('localOllamaModels', () => localOllamaModels());
   bind('discussTeamWhiteboardSelection', (input: Parameters<StudioAPI['discussTeamWhiteboardSelection']>[0]) =>
     discussTeamWhiteboardSelection(teamRemoteClient, input, { store: db, whiteboardProfiles }));

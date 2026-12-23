@@ -148,9 +148,9 @@ function ProposedContent({ title, description }: { title: string; description: s
   return <div className="wb-node-content"><strong>{title}</strong>{description && <span className="wb-node-description">{description}</span>}</div>;
 }
 
-export type ProposedLook = (values: Pick<WhiteboardNodeValues, 'title' | 'description' | 'shape'> & { cardId?: string }) => Pick<Node, 'type' | 'className' | 'data'>;
+export type ProposedLook = (values: Pick<WhiteboardNodeValues, 'title' | 'description' | 'shape'> & { cardId?: string; inColumn?: boolean }) => Pick<Node, 'type' | 'className' | 'data'>;
 export type DrawAreas = (sections: WhiteboardSection[], nodes: WhiteboardNode[]) => Node[];
-const ownLook: ProposedLook = ({ title, description, shape }) => ({ className: 'wb-node wb-node-note wb-shape-' + shape,
+const ownLook: ProposedLook = ({ title, description, shape, inColumn }) => ({ className: 'wb-node wb-node-note wb-shape-' + shape + (inColumn ? ' wb-column-member' : ''),
   data: { label: <ProposedContent title={title} description={description} /> } });
 
 /** New boxes and the areas around them on the open level. A column closes up around the cards that are left. */
@@ -196,7 +196,7 @@ export function previewProposal<N extends Node>(flow: { nodes: N[]; edges: Edge[
   });
   const nodes = flow.nodes.map(node => {
     const area = drawn.get(node.id);
-    if (area) return { ...node, style: area.style, data: area.data, draggable: false };
+    if (area) return { ...node, style: area.style, data: area.data, ...(area.measured && { width: area.width, height: area.height, measured: area.measured }), draggable: false };
     const change = by.get(node.id);
     const source = saved.get(node.id);
     const plain = { ...node, ...ports.get(node.id), draggable: false };
@@ -224,11 +224,11 @@ export function previewProposal<N extends Node>(flow: { nodes: N[]; edges: Edge[
   const first = nodes.filter(node => node.type === 'whiteboardSection').length;
   return {
     nodes: [...outlines, ...nodes.slice(0, first), ...frames, ...nodes.slice(first), ...added.map((change): Node => {
-      const box = look({ title: change.title, description: (change.cardId === undefined ? change.description : marks.card) ?? '', shape: change.shape ?? 'card', cardId: change.cardId });
       const inColumn = columns.has(change.sectionId ?? ''), fresh = columns.get(change.sectionId ?? '');
+      const box = look({ title: change.title, description: (change.cardId === undefined ? change.description : marks.card) ?? '', shape: change.shape ?? 'card', cardId: change.cardId, inColumn });
       return { id: change.id, ...still, ...ports.get(change.id), position: { x: change.x, y: change.y }, measured: sizes.get(change.id), ...box,
         // A new column is marked once, not again on every box in it.
-        className: inColumn && fresh ? box.className + ' wb-column-member' : mark(inColumn ? box.className + ' wb-column-member' : box.className, 'add'),
+        className: inColumn && fresh ? box.className : mark(box.className, 'add'),
         style: { ...(inColumn ? whiteboardColumnNodeSize(change) : board.whole && change.width ? { width: change.width } : {}), ...(!(inColumn && fresh) && tag('add')) } as Node['style'] };
     })],
     edges: [...edges, ...connected.map((change): Edge => ({ id: change.id, source: change.sourceId, target: change.targetId, label: change.label || undefined,

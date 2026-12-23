@@ -445,6 +445,7 @@ const studio: StudioAPI = {
   syncWhiteboardCards: (input) => invoke('syncWhiteboardCards', input),
   hideWhiteboardCards: (input) => invoke('hideWhiteboardCards', input),
   suggestCardPlaces: (input) => invoke('suggestCardPlaces', input),
+  suggestTeamCardPlaces: (input) => invoke('suggestTeamCardPlaces', input),
   createWhiteboardNode: (input) => invoke('createWhiteboardNode', input),
   chooseWhiteboardImage: (input) => invoke('chooseWhiteboardImage', input),
   whiteboardImage: (input) => invoke('whiteboardImage', input),

@@ -2135,7 +2135,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
         </WhiteboardTools> : null}
         {hasInbox ? <WhiteboardInbox inbox={inbox} blocked={inboxBlocked || connector.picking ? tx('Zuerst die aktuelle Bearbeitung abschließen.') : ''} busy={busy || autoSaving} placed={placedCard} onOpenCard={onOpenCard}
           onPlace={cardId => void placeCard(cardId)} onHide={(cardIds, hidden) => { setPlacedCard(null); void run(() => window.studio.hideWhiteboardCards({ projectId, cardIds, hidden })); }}>
-          {found => <><WhiteboardPlaces places={places} cards={found} agents={snapshot.agents ?? []} blocked={!readyForCanvasAction || inboxBlocked || connector.picking} onOpenAgents={onOpenAgents} />
+          {found => <><WhiteboardPlaces places={places} cards={found} blocked={!readyForCanvasAction || inboxBlocked || connector.picking}>
+            <WhiteboardRecipient state={places.recipient} agents={snapshot.agents ?? []} disabled={places.busy} onOpenAgents={onOpenAgents} /></WhiteboardPlaces>
             {!boardId && <WhiteboardBoardMap key={projectId} snapshot={snapshot} board={whole} label={inboxText.byColumn}
             disabled={!readyForCanvasAction || unsavedWhiteboardWork || !!areaReply || connector.picking}
             onBusyChange={setBusy} onReload={async (focus) => { if (focus) fittedCanvas.current = null; await reload(); }} />}</>}

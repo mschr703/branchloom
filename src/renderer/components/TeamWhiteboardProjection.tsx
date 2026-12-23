@@ -1,6 +1,6 @@
 import type { Node, NodeProps } from '@xyflow/react';
 import type { TeamWhiteboardNode, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
-import type { WhiteboardChecklistItem } from '../../shared/types';
+import type { WhiteboardChecklistItem, WhiteboardNode } from '../../shared/types';
 import { useUiLanguage } from '../ui-language';
 import { whiteboardColumnNodeSize } from '../../shared/whiteboard-geometry';
 import { WhiteboardSectionNode, WhiteboardSectionSurface, type WhiteboardSectionData } from './WhiteboardSectionLayer';
@@ -44,7 +44,7 @@ type ColumnControls = Pick<WhiteboardSectionData, 'onRename' | 'onNote' | 'disab
 
 /** Coordinates on the host are absolute. Columns have a separate selection so
  * their synthetic React Flow IDs never become presence, plan or AI sources. */
-export function sharedGeometry(snapshot: TeamWhiteboardSnapshot, columns?: ColumnControls): Node[] {
+export function sharedGeometry(snapshot: Pick<TeamWhiteboardSnapshot, 'sections' | 'lines' | 'columnsEnabled'> & { nodes: readonly Pick<WhiteboardNode, 'sectionId'>[] }, columns?: ColumnControls): Node[] {
   const counts = new Map<string, number>();
   for (const node of snapshot.nodes) if (node.sectionId) counts.set(node.sectionId, (counts.get(node.sectionId) ?? 0) + 1);
   const geometry: Node[] = (snapshot.sections ?? []).map(section => {

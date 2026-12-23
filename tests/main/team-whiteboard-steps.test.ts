@@ -366,4 +366,45 @@ describe('steps on a sub-board', () => {
     expect(take('redo')).toBe(false);
     expect(board().nodes).toHaveLength(1);
   });
+
+  it('takes cards and the new columns made for them back as a whole, and repeats it', () => {
+    const { store, projectId, act, take, board, picture, add, steps } = fixture();
+    const columnId = store.snapshot(projectId).columns[0]!.id, cards = ['Rechnung', 'Mahnung'].map(title => store.createCard({ projectId, columnId, title }));
+    const slot = add('Einwurf'), id = randomUUID(), before = picture();
+    act({ kind: 'change-set', changes: [{ kind: 'create-section', id, title: 'Bezahlen', x: 400, y: 0, layout: 'column' },
+      ...cards.map((card, i) => ({ kind: 'create-node' as const, id: randomUUID(), title: card.title, x: 0, y: i * 200, cardId: card.id, sectionId: id }))] });
+    const after = picture();
+    expect(after.columns).toMatchObject([{ id, title: 'Bezahlen' }]);
+    // The app looks for this place afterwards.
+    expect(steps().undo.at(-1)!.command!.items).toContain(id);
+    expect(take('undo')).toBe(true);
+    expect(picture()).toEqual(before);
+    expect(board().cardInbox!.waiting.toSorted()).toEqual(cards.map(card => card.id).toSorted());
+    expect(take('redo')).toBe(true);
+    expect(picture()).toEqual(after);
+    expect(take('undo')).toBe(true);
+    expect(board().nodes.map(node => node.id)).toEqual([slot.id]);
+  });
+
+  it('keeps a new column that someone else uses by now', () => {
+    const { act, take, board, send } = fixture(), id = randomUUID();
+    act({ kind: 'change-set', changes: [{ kind: 'create-section', id, title: 'Bezahlen', x: 0, y: 0, layout: 'column' }, { kind: 'create-node', id: randomUUID(), title: 'Rechnung', x: 0, y: 0, sectionId: id }] });
+    const note = send({ kind: 'create-node', title: 'Notiz von Ben', x: 0, y: 0, sectionId: id }).node!, later = board();
+    expect(() => take('undo')).toThrow('changed');
+    expect(board()).toEqual(later);
+    send({ kind: 'delete-node', id: note.id, expectedRevision: note.revision });
+  });
+
+  it('takes many cards in one existing column back in one step', () => {
+    const { store, projectId, act, take, board, send, picture } = fixture();
+    const columnId = store.snapshot(projectId).columns[0]!.id, column = send({ kind: 'create-column', title: 'Bezahlen', x: 0, y: 0 }).section!;
+    send({ kind: 'create-node', title: 'Kasse', x: 0, y: 0, sectionId: column.id });
+    const before = picture(), cards = Array.from({ length: 8 }, (_, i) => store.createCard({ projectId, columnId, title: 'Karte ' + i }));
+    act({ kind: 'change-set', changes: cards.map((card, i) => ({ kind: 'create-node' as const, id: randomUUID(), title: card.title, x: 20, y: 300 + i * 160, cardId: card.id, sectionId: column.id })) });
+    expect(board().nodes).toHaveLength(9);
+    expect(take('undo')).toBe(true);
+    expect(picture()).toEqual(before);
+    expect(take('redo')).toBe(true);
+    expect(board().nodes.toSorted((a, b) => a.y - b.y).map(node => node.title)).toEqual(['Kasse', ...cards.map(card => card.title)]);
+  });
 });

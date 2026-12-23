@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Bot, LayoutList } from 'lucide-react';
 import { cardPlaceChanges, MAX_PLACE_WISH, MAX_SUGGESTED_CARDS, type CardPlacesReply } from '../../shared/whiteboard-card-places';
 import type { WaitingCard } from '../../shared/whiteboard-inbox';
-import type { ProjectSnapshot, WhiteboardFreeLine, WhiteboardNode, WhiteboardSnapshot } from '../../shared/types';
+import type { WhiteboardFreeLine, WhiteboardNode, WhiteboardSnapshot } from '../../shared/types';
 import { failureText } from '../failure-text';
 import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import type { DrawAreas, ProposedLook } from '../whiteboard-proposal-parts';
 import { useWorkspaceText } from '../workspace-language';
 import { useWhiteboardProposal } from './WhiteboardProposal';
-import { useWhiteboardRecipient, WhiteboardRecipient } from './WhiteboardRecipient';
+import { useWhiteboardRecipient } from './WhiteboardRecipient';
 import { createWhiteboardSectionNodes } from './WhiteboardSectionLayer';
 import { useWhiteboardPlacesText } from './whiteboard-places-language';
 import { useWhiteboardPhrases } from './whiteboard-phrases-language';
@@ -17,13 +17,23 @@ import './whiteboard-places.css';
 
 const nobody: ReadonlyMap<string, string> = new Map();
 
-/** A suggestion for the waiting cards. It lives beside the tray, because the tray closes while the canvas shows the suggestion. */
-export function useWhiteboardPlaces({ projectId, boardId, whole, board, waiting, titleOf }: {
-  projectId: string; boardId: string | null; whole: WhiteboardSnapshot & { lines?: readonly WhiteboardFreeLine[] }; board: WhiteboardSnapshot;
+export interface PlacesBoard {
+  boardId: string | null; whole: WhiteboardSnapshot & { lines?: readonly WhiteboardFreeLine[] }; board: WhiteboardSnapshot;
   waiting: readonly WaitingCard[]; titleOf: (node: WhiteboardNode) => string;
+}
+
+/** A suggestion for the waiting cards. It lives beside the tray, because the tray closes while the canvas shows the suggestion. */
+export function useSuggestedPlaces({ scope, boardId, whole, board, waiting, titleOf, request: send, refused, look: draw, drawAreas }: PlacesBoard & {
+  /** The project and whoever asks. A question ends with it. */
+  scope: string;
+  /** Missing while nobody can answer. */
+  request?: (cardIds: string[], wish: string) => Promise<CardPlacesReply>;
+  /** The sentence for a question that was refused because somebody else would answer now. */
+  refused: (message: string) => string | undefined;
+  /** A card looks as it will look afterwards. Its column says where it stands on the Kanban board. */
+  look: (values: Parameters<ProposedLook>[0], column?: string) => ReturnType<ProposedLook>; drawAreas: DrawAreas;
 }) {
-  const text = useWhiteboardPlacesText(), tx = useWorkspaceText(), t = useWhiteboardPhrases();
-  const recipient = useWhiteboardRecipient(false);
+  const text = useWhiteboardPlacesText();
   const [open, setOpen] = useState(false);
   const [wish, setWish] = useState('');
   const [busy, setBusy] = useState(false);
@@ -36,30 +46,25 @@ export function useWhiteboardPlaces({ projectId, boardId, whole, board, waiting,
   useEffect(() => {
     request.current++;
     setOpen(false); setWish(''); setBusy(false); setError(''); setNote(''); setAnswer(null);
-  }, [projectId]);
+  }, [scope]);
 
   const cards = useMemo(() => new Map(waiting.map(card => [card.id, card])), [waiting]);
-  // A card looks as it will look afterwards. Its column says where it stands on the Kanban board.
-  const look = useCallback<ProposedLook>(({ title, cardId }) => ({ className: 'wb-node wb-node-card wb-shape-card wb-node-linked',
-    data: { label: <div className="wb-node-content"><span className="wb-node-kind"><LayoutList size={13} aria-hidden="true" />{tx('Entwurf')}</span><strong>{title}</strong>
-      <small>{t('Board')} · {cards.get(cardId ?? '')?.columnName}</small></div> } }), [cards, t, tx]);
-  const drawAreas = useCallback<DrawAreas>((sections, nodes) => createWhiteboardSectionNodes({ sections, nodes, selectedSectionId: null, disabled: true,
-    columnLabel: tx('Spalte'), t, onResize: () => undefined }), [t, tx]);
-  const review = useWhiteboardProposal(projectId + '|' + (boardId ?? ''), useMemo(() => ({ nodes: board.nodes, edges: board.edges, whole, boardId, cards }), [board, whole, boardId, cards]),
+  const look = useCallback<ProposedLook>(values => draw(values, cards.get(values.cardId ?? '')?.columnName), [draw, cards]);
+  const review = useWhiteboardProposal(scope + '|' + (boardId ?? ''), useMemo(() => ({ nodes: board.nodes, edges: board.edges, whole, boardId, cards }), [board, whole, boardId, cards]),
     titleOf, look, drawAreas);
 
   async function ask(chosen: readonly WaitingCard[]) {
-    if (busy || !recipient.key || !chosen.length) return;
+    if (busy || !send || !chosen.length) return;
     const at = ++request.current;
     setBusy(true); setError(''); setNote(''); setAnswer(null);
     try {
-      const reply = await window.studio.suggestCardPlaces({ projectId, cardIds: chosen.slice(0, MAX_SUGGESTED_CARDS).map(card => card.id), wish: wish.trim(), recipientKey: recipient.key });
+      const reply = await send(chosen.slice(0, MAX_SUGGESTED_CARDS).map(card => card.id), wish.trim());
       if (request.current !== at) return;
       if (reply.groups.length) setAnswer(reply);
       else setNote([text.nothing, ...reply.withheld ? [`${text.withheld}: ${reply.withheld}`] : []].join(' '));
     } catch (reason) {
       const message = failureText(reason);
-      if (request.current === at) setError(recipient.refused(message) ?? message);
+      if (request.current === at) setError(refused(message) ?? message);
     } finally { if (request.current === at) setBusy(false); }
   }
 
@@ -79,30 +84,44 @@ export function useWhiteboardPlaces({ projectId, boardId, whole, board, waiting,
   function saved() { close(); setOpen(false); setWish(''); }
 
   const notes = answer && [...left > 0 ? [`${text.open}: ${left}`] : [], ...answer.withheld ? [`${text.withheld}: ${answer.withheld}`] : []].join('. ');
-  return { recipient, open, setOpen, wish, setWish, busy, error, note, answer, review, reasons, notes: notes || undefined, ask, show, close, saved };
+  return { ready: !!send, open, setOpen, wish, setWish, busy, error, note, answer, review, reasons, notes: notes || undefined, ask, show, close, saved };
 }
-type Places = ReturnType<typeof useWhiteboardPlaces>;
+type Places = ReturnType<typeof useSuggestedPlaces>;
+
+/** The person's own Whiteboard asks the workflow agent on this device. */
+export function useWhiteboardPlaces({ projectId, ...board }: PlacesBoard & { projectId: string }) {
+  const tx = useWorkspaceText(), t = useWhiteboardPhrases();
+  const recipient = useWhiteboardRecipient(false), recipientKey = recipient.key;
+  const places = useSuggestedPlaces({ ...board, scope: projectId, refused: recipient.refused,
+    request: recipientKey ? (cardIds, wish) => window.studio.suggestCardPlaces({ projectId, cardIds, wish, recipientKey }) : undefined,
+    look: useCallback(({ title, inColumn }, column) => ({ className: 'wb-node wb-node-card wb-shape-card wb-node-linked' + (inColumn ? ' wb-column-member' : ''),
+      data: { label: <div className="wb-node-content"><span className="wb-node-kind"><LayoutList size={13} aria-hidden="true" />{tx('Entwurf')}</span><strong>{title}</strong>
+        <small>{t('Board')} · {column}</small></div> } }), [t, tx]),
+    drawAreas: useCallback((sections, nodes) => createWhiteboardSectionNodes({ sections, nodes, selectedSectionId: null, disabled: true,
+      columnLabel: tx('Spalte'), t, onResize: () => undefined }), [t, tx]) });
+  return { ...places, recipient };
+}
 
 /** A new answer opens by itself while the canvas is free. Otherwise it waits in the tray and interrupts nothing. */
-export function useArrivingPlaces({ answer, show }: Places, free: boolean) {
+export function useArrivingPlaces({ answer, show }: Pick<Places, 'answer' | 'show'>, free: boolean) {
   useEffect(() => { if (answer && free) show(); }, [answer]);
 }
 
-export function WhiteboardPlaces({ places, cards, agents, blocked, onOpenAgents }: {
+export function WhiteboardPlaces({ places, cards, team, blocked, children }: {
   places: Places; /** Those the tray lists right now, the newest first. */ cards: readonly WaitingCard[];
-  agents: ProjectSnapshot['agents']; blocked: boolean; onOpenAgents?: () => void;
+  team?: boolean; blocked: boolean; /** Who answers. */ children: ReactNode;
 }) {
   const t = useWhiteboardPlacesText(), language = useUiLanguage();
-  const { open, busy, answer, error, note, wish, recipient } = places;
+  const { open, busy, answer, error, note, wish } = places;
   const count = Math.min(cards.length, MAX_SUGGESTED_CARDS);
   if (!count && !busy && !answer && !error && !note) return null;
   return <div className="wb-places">
     <button type="button" className="secondary-button" aria-expanded={open} onClick={() => places.setOpen(!open)}><Bot size={16} aria-hidden="true" />{busy && !open ? t.busy : t.title}</button>
     {open && <div className="wb-places-form">
       <label>{t.wish}<textarea rows={2} maxLength={MAX_PLACE_WISH} value={wish} placeholder={t.example} disabled={busy} onChange={event => places.setWish(event.target.value)} /></label>
-      <WhiteboardRecipient state={recipient} agents={agents} disabled={busy} onOpenAgents={onOpenAgents} />
-      <small>{t.sent}{cards.length > count ? ' ' + t.most : ''}</small>
-      <button type="button" className="primary-button" disabled={busy || !recipient.key || !count} onClick={() => void places.ask(cards)}>{busy ? t.busy : t.ask + ' · ' + count}</button>
+      {children}
+      <small>{team ? t.sentTeam : t.sent}{cards.length > count ? ' ' + t.most : ''}</small>
+      <button type="button" className="primary-button" disabled={busy || !places.ready || !count} onClick={() => void places.ask(cards)}>{busy ? t.busy : t.ask + ' · ' + count}</button>
     </div>}
     {error ? <p role="alert">{shownFailure(language, error)}</p> : null}
     {answer ? <p role="status">{t.ready} <button type="button" className="text-button" disabled={blocked} onClick={places.show}>{t.view}</button></p>

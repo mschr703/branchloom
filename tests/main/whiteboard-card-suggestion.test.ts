@@ -128,6 +128,8 @@ describe('a suggestion for where waiting cards belong', () => {
     expect(prompts[0]).not.toContain(key);
     await expect(ask([open], answer([]), { wish: key })).rejects.toThrow('gesperrt');
     await expect(ask([secret], answer([]))).rejects.toThrow('gesperrt');
+    store.db.prepare('UPDATE projects SET name = ? WHERE id = ?').run(key, projectId);
+    await expect(ask([open], answer([]))).rejects.toThrow('gesperrt');
   });
 
   it('refuses an unreadable answer, another recipient and a team project', async () => {

@@ -66,11 +66,9 @@ export function applyWhiteboardChanges(store: StudioStore, input: { projectId: s
     };
     for (const change of changes) {
       if (change.kind === 'create-section') {
-        // Everyone sees the columns of a team. They have an operation of their own.
-        if (rules.write) throw unsupported();
         if (store.db.prepare('SELECT 1 FROM whiteboard_sections WHERE id = ?').get(change.id) || (change.boardId && !nodes.get(change.boardId)?.subBoard)) throw conflict();
         const { kind: _, id, ...values } = change;
-        sections.add(createWhiteboardSection(store, { projectId, ...values }, 'local', id).id);
+        sections.add(createWhiteboardSection(store, { projectId, ...values }, rules.write ? 'team' : 'local', id).id);
       } else if (change.kind === 'create-node') {
         if (store.db.prepare('SELECT 1 FROM whiteboard_nodes WHERE id = ?').get(change.id)) throw conflict();
         // The sub-board the box was meant for is gone.
