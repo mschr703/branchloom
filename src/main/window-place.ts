@@ -30,6 +30,7 @@ function reachable({ x, y, width, height }: Bounds, screen: Displays): Bounds {
 /** Remembers size and position of one kind of window on this device and keeps it on a visible screen. */
 export class WindowPlace {
   private readonly file: string;
+  private asked?: { width: number; height: number };
 
   constructor(directory: string, private readonly name: string, private readonly screen: Displays) {
     this.file = join(directory, 'window-places.json');
@@ -51,15 +52,21 @@ export class WindowPlace {
   /** Spread into the options of a new window. Without a known place the usual size applies as it is. */
   options(usual: { width: number; height: number }): { width: number; height: number; x?: number; y?: number } {
     const saved = this.saved();
-    return saved ? reachable({ x: saved.x, y: saved.y, width: saved.width, height: saved.height }, this.screen) : usual;
+    return this.asked = saved ? reachable({ x: saved.x, y: saved.y, width: saved.width, height: saved.height }, this.screen) : usual;
   }
 
   follow(window: PlacedWindow): void {
+    const { asked } = this, opened = { ...window.getNormalBounds() };
     if (this.saved()?.maximized) window.maximize();
     let wait: NodeJS.Timeout | undefined;
     const store = () => {
       clearTimeout(wait);
-      if (!window.isDestroyed()) this.store({ ...window.getNormalBounds(), maximized: window.isMaximized() });
+      if (window.isDestroyed()) return;
+      const now = { ...window.getNormalBounds() };
+      // On a scaled display a window opens a few pixels larger than asked and reports that size, and moving it can round
+      // by one more. Saving this would let the window grow with every start, so an unchanged size stays as asked.
+      if (asked) for (const side of ['width', 'height'] as const) if (Math.abs(now[side] - opened[side]) <= 1) now[side] = asked[side];
+      this.store({ ...now, maximized: window.isMaximized() });
     };
     const later = () => { clearTimeout(wait); wait = setTimeout(store, 500); };
     const rescue = () => {

@@ -51,6 +51,24 @@ describe('place of a window on this device', () => {
     expect(saved().main).toMatchObject({ width: 900, height: 700 });
   });
 
+  it('does not grow with every start on a scaled display', () => {
+    const chosen = { x: 27, y: 20, width: 867, height: 651 };
+    save({ ...chosen, maximized: false });
+    // Electron opens a window a little larger than asked there and reports the larger size.
+    const start = () => {
+      const target = place(), asked = target.options(usual);
+      window = new Window(); window.bounds = { ...chosen, ...asked, width: asked.width + 3, height: asked.height + 1 };
+      follow(target);
+      return asked;
+    };
+    for (let count = 0; count < 3; count++) { expect(start()).toEqual(chosen); window.emit('close'); }
+    // Moving can round the unchanged size the other way.
+    start(); window.bounds = { x: 60, y: 41, width: 869, height: 653 }; window.emit('move'); window.emit('close');
+    expect(start()).toEqual({ x: 60, y: 41, width: 867, height: 651 });
+    window.bounds = { x: 60, y: 41, width: 940, height: 652 }; window.emit('resize'); window.emit('close');
+    expect(start()).toEqual({ x: 60, y: 41, width: 940, height: 651 });
+  });
+
   it('remembers a maximized window together with its normal size', () => {
     follow();
     window.maximized = true; window.emit('resize'); window.emit('close');
