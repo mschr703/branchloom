@@ -1,3 +1,4 @@
+import type { CardChange } from './card-change';
 import type { ChatSketch } from './chat-sketch';
 import type { DraftTurn } from './task-draft';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus } from './project-memory-index';
@@ -18,12 +19,16 @@ export interface ProjectChatInput {
   language?: 'de' | 'en' | 'fr' | 'zh-CN' | 'ru';
   /** The drawing that is still a draft in this conversation. */
   sketch?: ChatSketch & { title: string };
+  /** The change to a card that the person has not saved yet. */
+  change?: CardChange & { body: string };
 }
 export interface ProjectChatSuggestion {
-  kind: 'task' | 'canvas';
+  kind: 'task' | 'canvas' | 'change';
   title: string;
   body: string;
   steps: string[];
+  /** For kind `change`. `title` names the card that was most likely meant and `body` is the new text. */
+  change?: CardChange;
   /** Several connected boxes. `steps` names them again for a place that takes only one note. */
   sketch?: ChatSketch;
 }

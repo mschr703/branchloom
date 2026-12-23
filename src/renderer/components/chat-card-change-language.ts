@@ -1,0 +1,35 @@
+import { phraseBook } from '../phrase-book';
+
+/** A change to an existing card that the manager proposes in the private chat. */
+export const cardChangeText = phraseBook({
+  'Änderung an einer Karte': ['Change to a card', 'Modification d’une carte', '卡片更改', 'Изменение карточки'],
+  'Welche Karte meinst du?': ['Which card do you mean?', 'De quelle carte parles-tu ?', '你指的是哪张卡片？', 'Какую карточку ты имеешь в виду?'],
+  'Bisher': ['Before', 'Jusqu’ici', '原文', 'Было'],
+  'Neu': ['New', 'Nouveau', '新内容', 'Станет'],
+  'Wird ergänzt': ['Will be added', 'Sera ajouté', '将添加', 'Будет добавлено'],
+  'Leer lassen entfernt die Stelle.': ['Leave empty to remove the passage.', 'Laisse vide pour supprimer le passage.', '留空则删除这段文字。', 'Оставь пустым, чтобы удалить это место.'],
+  'Der übrige Text der Karte bleibt, wie er ist.': ['The rest of the card stays as it is.', 'Le reste de la carte ne change pas.', '卡片的其余内容保持不变。', 'Остальной текст карточки не изменится.'],
+  'Die alte Stelle war auf der Karte nicht eindeutig zu finden. Der neue Text kommt ans Ende.': ['The old passage could not be found clearly on the card. The new text goes to the end.',
+    'L’ancien passage n’a pas pu être retrouvé avec certitude sur la carte. Le nouveau texte ira à la fin.', '无法在卡片上明确找到原来的文字。新内容将添加到末尾。', 'Прежнее место не удалось однозначно найти в карточке. Новый текст будет добавлен в конец.'],
+  'Die Karte wurde inzwischen geändert. Frag den Manager noch einmal.': ['The card has been changed in the meantime. Ask the manager again.', 'La carte a été modifiée entre-temps. Redemande au manager.', '卡片在此期间已被更改。请再问一次项目经理。', 'Карточка тем временем изменилась. Спроси менеджера ещё раз.'],
+  'Diese Karte ist nicht mehr auf dem Board.': ['This card is no longer on the board.', 'Cette carte n’est plus sur le tableau.', '此卡片已不在看板上。', 'Этой карточки больше нет на доске.'],
+  'Damit wird die Beschreibung länger als 6.000 Zeichen. Ändere sie direkt auf der Karte.': ['This would make the description longer than 6,000 characters. Change it on the card itself.',
+    'La description dépasserait 6 000 caractères. Modifie-la directement sur la carte.', '这样描述会超过 6,000 个字符。请直接在卡片上修改。', 'Описание станет длиннее 6000 знаков. Измени его прямо в карточке.'],
+  'Ein Agent arbeitet gerade an dieser Karte. Er erfährt von der Änderung erst, wenn du sie ihm danach schickst. Weitere Schritte im Ablauf pausieren so lange.': [
+    'An agent is working on this card right now. It only learns about the change when you send it afterwards. Further workflow steps pause until then.',
+    'Un agent travaille sur cette carte en ce moment. Il n’apprendra la modification que si tu la lui envoies ensuite. Les étapes suivantes du workflow sont en pause d’ici là.',
+    '有智能体正在处理此卡片。只有在你之后发送更改时，它才会知道。在此之前，工作流的后续步骤会暂停。',
+    'Над этой карточкой сейчас работает агент. Об изменении он узнает, только когда ты потом его отправишь. До этого дальнейшие шаги маршрута приостановлены.'],
+  'Änderung übernehmen': ['Apply change', 'Appliquer la modification', '应用更改', 'Применить изменение'],
+  'Die Karte ist geändert. Der nächste Agent, der daran arbeitet, bekommt die Änderung mit.': ['The card has been changed. The next agent that works on it receives the change.',
+    'La carte est modifiée. Le prochain agent qui y travaillera recevra la modification.', '卡片已更改。下一个处理它的智能体会收到此更改。', 'Карточка изменена. Следующий агент, который будет над ней работать, получит это изменение.'],
+  'Die Karte ist geändert. Der laufende Agent weiß noch nichts davon.': ['The card has been changed. The running agent does not know about it yet.', 'La carte est modifiée. L’agent en cours ne le sait pas encore.', '卡片已更改。正在运行的智能体还不知道。', 'Карточка изменена. Работающий агент об этом ещё не знает.'],
+  'Die Karte ist geändert. Dieser Lauf nimmt keine Nachricht an. Der nächste Start bekommt die Änderung mit.': ['The card has been changed. This run does not accept messages. The next start receives the change.',
+    'La carte est modifiée. Cette exécution n’accepte pas de message. Le prochain démarrage recevra la modification.', '卡片已更改。此次运行不接收消息。下次启动时会带上此更改。', 'Карточка изменена. Этот запуск не принимает сообщений. Изменение попадёт в следующий запуск.'],
+  'Zugestellt. Ob der Agent die Änderung umsetzt, zeigt erst sein Ergebnis.': ['Delivered. Only the agent’s result shows whether it makes the change.', 'Transmis. Seul le résultat de l’agent montrera s’il applique la modification.', '已送达。智能体是否执行此更改，要看它的结果。', 'Доставлено. Выполнит ли агент изменение, покажет только его результат.'],
+  'Es ist unklar, ob der Agent die Änderung bekommen hat. Sieh in seinem Terminal nach, statt sie noch einmal zu senden.': ['It is unclear whether the agent received the change. Check its terminal instead of sending it again.',
+    'On ne sait pas si l’agent a reçu la modification. Vérifie dans son terminal au lieu de la renvoyer.', '不确定智能体是否已收到更改。请查看它的终端，不要再次发送。', 'Неясно, получил ли агент изменение. Проверь его терминал и не отправляй ещё раз.'],
+  'Die Änderung wurde nicht gespeichert. Sieh dir die Karte an und versuch es dann noch einmal.': ['The change was not saved. Look at the card and then try again.', 'La modification n’a pas été enregistrée. Regarde la carte, puis réessaie.', '更改未保存。请先查看卡片，然后重试。', 'Изменение не сохранено. Посмотри карточку и попробуй ещё раз.'],
+  'Rückgängig': ['Undo', 'Annuler', '撤销', 'Отменить'],
+  'Zurückgenommen': ['Taken back', 'Annulé', '已撤回', 'Отменено'],
+});

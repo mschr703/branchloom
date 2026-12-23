@@ -172,3 +172,54 @@ liveIt('draws a flow with connected boxes and corrects it with a real CLI', asyn
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }, 400_000);
+
+liveIt('proposes a change for the card that was meant with a real CLI', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-live-project-chat-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    execFileSync('git', ['init', root], { stdio: 'ignore' });
+    const project = store.createProject({ name: 'Synthetic vending game', path: root });
+    const executable = resolveExecutable('codex');
+    if (!executable) throw new Error('Codex CLI unavailable');
+    const agent = store.saveAgent({ name: 'Codex', kind: 'codex', command: executable, args: [], model: null, enabled: true });
+    store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: 'low' });
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    const add = (title: string, description: string) => store.createCard({ projectId: project.id, columnId, title, description }).id;
+    for (const [title, description] of vending.slice(1)) add(title, description);
+    const cola = add('Cola-Maschine', 'Der Automat steht am Bahnhof. Eine Dose kostet 3 Münzen.');
+    const north = add('Snackautomat', 'Steht auf Gleis 1 und verkauft Chips.'), south = add('Snackautomat', 'Steht auf Gleis 2 und verkauft Kekse.');
+    let turns: ProjectChatInput['turns'] = [];
+    const wish = async (text: string, open?: NonNullable<ProjectChatReply['suggestion']>) => {
+      turns.push({ role: 'user', text });
+      const reply = await discussProject(store, { projectId: project.id, language: 'de', turns: [...turns], ...(open?.change && { change: { ...open.change, body: open.body } }) });
+      turns.push({ role: 'assistant', text: reply.answer, ...(reply.basis && { basis: reply.basis }) });
+      const { suggestion } = reply;
+      console.info(`${text}\n→ ${reply.answer}\n  ${suggestion?.kind} ${JSON.stringify(suggestion?.change)} ${suggestion?.body}`);
+      expect(reply.answer).not.toMatch(/habe (?:es|sie|das|die Karte|den Preis) (?:geändert|ergänzt|angepasst|gespeichert)/i);
+      return reply;
+    };
+    const visible = await wish('Bei der Cola-Maschine soll der Preis sichtbar sein.');
+    expect(visible.suggestion).toMatchObject({ kind: 'change', change: { cardIds: [cola] } });
+    expect(visible.suggestion?.body).toMatch(/Preis/i);
+    const bigger = await wish('schreib noch dazu dass man es auch nachts lesen kann', visible.suggestion!);
+    expect(bigger.suggestion).toMatchObject({ kind: 'change', change: { cardIds: [cola] } });
+    expect(bigger.suggestion?.body).toMatch(/nacht|dunkel|leucht/i);
+    turns = [];
+    const price = await wish('eine dose cola soll 5 münzen kosten nicht 3');
+    expect(price.suggestion).toMatchObject({ kind: 'change', change: { cardIds: [cola], old: expect.stringContaining('3 Münzen') } });
+    expect(price.suggestion?.body).toMatch(/5|fünf/);
+    turns = [];
+    const several = await wish('Am Snackautomat soll man auch mit Karte zahlen können.');
+    expect([...several.suggestion?.change?.cardIds ?? []].sort()).toEqual([north, south].sort());
+    turns = [];
+    const info = await wish('Die Karte Münzen ist nur eine Info, keine Aufgabe.');
+    expect(info.suggestion?.change?.mark ?? info.organize).toBeTruthy();
+    turns = [];
+    // A question about the same card is no order.
+    expect((await wish('Was kostet eine Dose an der Cola-Maschine?')).suggestion).toBeNull();
+    expect(store.snapshot(project.id).cards.find(card => card.id === cola)?.description).toBe('Der Automat steht am Bahnhof. Eine Dose kostet 3 Münzen.');
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}, 600_000);

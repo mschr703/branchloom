@@ -137,6 +137,7 @@
 .project-chat-preview :is(h3,p) { overflow-wrap: anywhere; }
 .project-chat-preview h3 { font-size: 15px; margin: 0; }
 .project-chat-draft label { display: grid; gap: 6px; font-size: 13px; font-weight: 550; }
+.project-chat-draft label > :is(input, textarea) { font-weight: 400; }
 .project-chat-evidence {
   position: absolute; z-index: 4; inset: 48px 16px auto auto; width: min(410px, calc(100% - 32px));
   max-height: calc(100% - 64px); overflow: auto; scrollbar-width: thin; overscroll-behavior: contain;

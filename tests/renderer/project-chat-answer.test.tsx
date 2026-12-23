@@ -18,7 +18,7 @@ type Answer = Record<string, unknown>;
 
 async function setup(answers: Answer[] = [], saved: Partial<ProjectChatTurn>[] = [], team?: { ownerMemberId: string } | null) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const snapshot = { project: { id: 'local', name: 'Radverleih' }, columns: [], cards: [{ id: 'c1', title: 'Räder' }, { id: 'c2', title: 'Anhänger' }],
+  const snapshot = { project: { id: 'local', name: 'Radverleih' }, columns: [], cards: [{ id: 'c1', title: 'Räder', description: 'Zwei Räder.' }, { id: 'c2', title: 'Anhänger' }],
     sessions: [], workflows: [], notes: [], queue: { state: 'off' },
     ...(team !== undefined && { team: { workspaceId: 'w1', revisions: {} } }),
     agents: [{ id: 'Fritz', name: 'Fritz', model: 'model-a', kind: 'codex', enabled: true, command: 'codex', args: [] }],
@@ -119,6 +119,15 @@ describe('an order to sort the cards', () => {
     expect([plan(), host.querySelectorAll('.project-chat-organize button').length]).toEqual([0, 1]);
     await send('Was kommt zuerst?');
     expect([plan(), host.querySelectorAll('.project-chat-organize button').length]).toEqual([1, 0]);
+  });
+
+  it('offers the change of a card without a plan beside it', async () => {
+    const { host, send } = await setup([{ answer: 'Ich würde die Kette ergänzen.', basis: 'project', sources: [card],
+      suggestion: { kind: 'change', title: 'Räder', body: 'Die Kette glänzt.', steps: [], change: { cardIds: ['c1'] } } }]);
+    await send('Bei den Rädern soll die Kette glänzen.');
+    const named = () => [...host.querySelectorAll('button')].map(button => button.textContent);
+    expect(host.querySelector('.project-chat-draft h3')?.textContent).toBe('Änderung an einer Karte');
+    expect(named()).not.toContain('Gespräch als Plan entwerfen');
   });
 
   it('opens the proposal of the shared board with the rights of the owner', async () => {

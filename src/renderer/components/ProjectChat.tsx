@@ -17,6 +17,8 @@ import { isQueueTimeCommand, parseQueueDeadline, queueDurationHours } from '../.
 import { HostedDraftPreview } from './HostedDraftPreview';
 import { BranchloomMark } from './BranchloomMark';
 import { agentSetup } from './AgentSetup';
+import { ChatCardChange } from './ChatCardChange';
+import { cardChangeText } from './chat-card-change-language';
 import { IdeaAgentSetup } from './IdeaAgentSetup';
 import { ModelAnswerText } from './ModelAnswerText';
 import './project-chat.css';
@@ -54,6 +56,7 @@ interface Props {
 interface ConversationTurn extends DraftTurn, ProjectChatFinding { sources?: ProjectMemoryHit[]; indexedAt?: string | null; restored?: boolean; recipientKey?: string }
 interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
   category: IdeaCategory; turns: DraftTurn[]; createToken: string; saveAttempted: boolean }
+interface Proposal { draft: ProjectChatSuggestion; reply: ProjectChatReply; request: string }
 const chatError = (reason: unknown): string => {
   const detail = reason instanceof Error ? reason.message : String(reason);
   return detail.startsWith('Error invoking remote method') && detail.includes('Error: ')
@@ -113,7 +116,13 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const [draft, setDraft] = useState<ProjectChatSuggestion | null>(null);
   const [draftReply, setDraftReply] = useState<ProjectChatReply | null>(null);
   const [draftEdited, setDraftEdited] = useState(false);
-  const [pendingSuggestion, setPendingSuggestion] = useState<{ draft: ProjectChatSuggestion; reply: ProjectChatReply } | null>(null);
+  const [pendingSuggestion, setPendingSuggestion] = useState<Proposal | null>(null);
+  /** The message behind the open draft. The number tells one proposal from the next. */
+  const [origin, setOrigin] = useState({ number: 0, request: '' });
+  function openProposal({ draft, reply, request }: Proposal) {
+    setDraft(draft); setDraftReply(reply); setDraftEdited(false); setPendingSuggestion(null); setSaved(false);
+    setOrigin(({ number }) => ({ number: number + 1, request }));
+  }
   const [ideaDraft, setIdeaDraft] = useState<ChatIdeaDraft | null>(null);
   const [savedIdeaId, setSavedIdeaId] = useState<string | null>(null);
   const [placementSaveNotice, setPlacementSaveNotice] = useState('');
@@ -267,6 +276,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       const answer = await window.studio.discussProject({ projectId, language, ...(runScope && { run: runScope }),
         ...(recipient && { recipientKey: recipient.key }),
         ...(sketch && draft && !saved && { sketch: { title: draft.title, ...sketch } }),
+        ...(draft?.change && !saved && { change: { ...draft.change, body: draft.body } }),
         turns: next.map(({ role, text, basis }) => ({ role, text, ...(basis && { basis }) })) });
       if (epoch !== projectEpoch.current) return;
       const completed: ConversationTurn[] = [...turns, { role: 'user', text: message.trim() },
@@ -276,8 +286,9 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       setTurns(completed);
       setReply(answer);
       if (answer.suggestion) {
-        if (draft && draftEdited && !saved) setPendingSuggestion({ draft: answer.suggestion, reply: answer });
-        else { setDraft(answer.suggestion); setDraftReply(answer); setDraftEdited(false); setPendingSuggestion(null); setSaved(false); }
+        const proposal = { draft: answer.suggestion, reply: answer, request: message.trim() };
+        if (draft && draftEdited && !saved) setPendingSuggestion(proposal);
+        else openProposal(proposal);
       }
       setMessage('');
       if (historyAvailable) {
@@ -488,7 +499,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         </div>
         {!runScope && !queueRequest && <ConversationPlanButton scope={{ projectId }} disabled={busy}
           goal={ideaDraft ? [ideaDraft.title, ideaDraft.body].join('\n\n') : message.trim() ||
-            (latest?.role === 'assistant' && !latest.restored && !latest.organize && latest.basis !== 'talk' && !latest.sources?.some(row => row.sessionId)
+            (latest?.role === 'assistant' && !latest.restored && !latest.organize && !draft?.change && latest.basis !== 'talk' && !latest.sources?.some(row => row.sessionId)
               ? [turns.at(-2)?.text, latest.text].join('\n\n') : '')} />}
         {(draft || ideaDraft) && <aside className="project-chat-preview" aria-label={t.evidence}>
         {ideaDraft ? <div className="project-chat-idea-draft" aria-label={t.ideaPreview}>
@@ -513,10 +524,11 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
               <button type="button" className="text-button" disabled={busy || ideaDraft.saveAttempted} onClick={() => { setIdeaDraft(null); setError(''); }}>{t.discardDraft}</button></div>}
         </div> : null}
         {draft ? <div className="project-chat-draft">
-          <div className="project-chat-draft-head"><h3>{draft.kind === 'task' ? t.cardProposal : t.canvas}</h3><span>{t.draft}</span></div>
-          {pendingSuggestion ? <div className="project-chat-new-proposal" role="status"><p>{t.proposal} <strong>{pendingSuggestion.draft.title}</strong>{t.retained}</p><div><button type="button" className="text-button" onClick={() => {
-            setDraft(pendingSuggestion.draft); setDraftReply(pendingSuggestion.reply); setDraftEdited(false); setPendingSuggestion(null); setSaved(false);
-          }}>{t.accept}</button><button type="button" className="text-button" onClick={() => setPendingSuggestion(null)}>{t.discard}</button></div></div> : null}
+          <div className="project-chat-draft-head"><h3>{draft.kind === 'task' ? t.cardProposal : draft.kind === 'change' ? cardChangeText.text(language, 'Änderung an einer Karte') : t.canvas}</h3><span>{draft.change && saved ? t.saved : t.draft}</span></div>
+          {pendingSuggestion ? <div className="project-chat-new-proposal" role="status"><p>{t.proposal} <strong>{pendingSuggestion.draft.title}</strong>{t.retained}</p><div><button type="button" className="text-button" onClick={() => openProposal(pendingSuggestion)}>{t.accept}</button><button type="button" className="text-button" onClick={() => setPendingSuggestion(null)}>{t.discard}</button></div></div> : null}
+          {draft.change ? <ChatCardChange key={origin.number} draft={draft} change={draft.change} request={origin.request} snapshot={snapshot} disabled={busy}
+            onEdit={next => { setDraft(next); setDraftEdited(true); }} onSaved={setSaved} onDiscard={() => { setDraft(null); setDraftEdited(false); }}
+            onChanged={onPlanApplied} onOpenCard={onOpenCard} /> : <>
           {sketch ? <>
             <p className="project-chat-canvas-note">{t.sketchHint}</p>
             <div className="project-chat-idea-actions"><button type="button" className="secondary-button" disabled={busy || saved || !draft.title.trim()} onClick={() => void showSketch()}>{saved ? t.savedBoard : t.showSketch}</button>
@@ -547,6 +559,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             {canvasProblem ? <p className="project-chat-canvas-problem" role="status">{canvasProblem}</p> : null}
             <button type="button" className="secondary-button" disabled={busy || saved || Boolean(canvasProblem)} onClick={() => void saveCanvas()}>{saved ? t.savedBoard : t.saveBoard}</button>
           </> : null}
+          </>}
         </div> : null}
         </aside>}
         </div>
