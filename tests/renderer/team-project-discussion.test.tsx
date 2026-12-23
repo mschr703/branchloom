@@ -598,6 +598,66 @@ it.each([{ agentEnabled: false }, { repliesSupported: false }, { repliesSupporte
   } finally { await view.unmount(); }
 });
 
+it.each([
+  [{ agentEnabled: false }, {}, 'Der Team-Manager Mira ist ausgeschaltet. Der Team-Owner kann ihn auf seinem Gerät einschalten'],
+  [{ agentKind: 'claude' }, {}, 'Mira (Claude Code) kann das hier noch nicht übernehmen.'],
+  [{ agentId: null, agentName: null }, {}, 'Noch kein Team-Manager gewählt.'],
+  [{ memberQuestionsEnabled: false }, {}, 'Der Team-Owner hat Fragen von Mitgliedern nicht freigegeben.'],
+  [{}, { canPropose: false }, 'Den Team-Manager fragen nur Mitglieder mit Planungsrecht.'],
+] as [object, { canPropose?: boolean }, string][])('says why the team manager does not answer instead of only calling it unavailable (%o %o)', async (state, rights, reason) => {
+  const view = mount({ teamManagerSettings: vi.fn().mockResolvedValue({ ...fixedManager, memberQuestionsEnabled: true, ...state }),
+    listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]) }, true, [], false, rights.canPropose ?? true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.querySelector('.team-discussion-manager .team-manager-reason')?.textContent).toContain(reason);
+    expect(view.host.querySelector('.team-discussion-ask-button')).toBeNull();
+  } finally { await view.unmount(); }
+});
+
+it('lets the owner on the host switch the manager on beside the conversation and keeps the draft', async () => {
+  const profile = { id: fixedManager.agentId, name: 'Mira', kind: 'codex', command: 'codex', args: [], model: null, enabled: false };
+  let on = false;
+  const saveAgent = vi.fn(async input => { on = input.enabled; return input; });
+  const view = mount({ teamManagerSettings: vi.fn(async () => ({ ...fixedManager, agentEnabled: on })),
+    agents: vi.fn(async () => [{ ...profile, enabled: on }]), saveAgent, locateAgents: vi.fn().mockResolvedValue([]),
+    listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]) }, true, [], true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    await typeInto(view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!, 'Was ist als Nächstes dran?');
+    const reason = view.host.querySelector('.team-manager-reason')!;
+    expect(reason.textContent).toContain('Mira ist unter „Agenten“ ausgeschaltet.');
+    expect(view.host.querySelector('.team-discussion-ask-button')).toBeNull();
+    await act(async () => { reason.querySelector('button')!.click(); });
+    expect(saveAgent).toHaveBeenCalledExactlyOnceWith({ ...profile, enabled: true });
+    expect(view.host.querySelector('.team-manager-reason')).toBeNull();
+    expect(view.host.querySelector<HTMLButtonElement>('.team-discussion-ask-button')?.disabled).toBe(false);
+    expect(view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body')?.value).toBe('Was ist als Nächstes dran?');
+  } finally { await view.unmount(); }
+});
+
+it('offers an owner on the host only the choice while no manager is set', async () => {
+  const view = mount({ teamManagerSettings: vi.fn().mockResolvedValue({ ...fixedManager, agentId: null, agentName: null }),
+    listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]) }, true, [], true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.querySelector('.team-manager-configure')?.textContent).toBe('Agent wählen');
+    expect(view.host.querySelector('.team-manager-reason')).toBeNull();
+  } finally { await view.unmount(); }
+});
+
+it('explains a manager that did not answer in the language of the reader', async () => {
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]),
+    requestTeamManagerReply: vi.fn().mockRejectedValue(new Error('Selected team manager CLI is unavailable or failed.')) }, true, [], true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-manager-ask-link')!.click(); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-manager-ask-actions button:last-child')!.click(); });
+    const alert = view.host.querySelector('.team-manager-ask [role="alert"]')?.textContent;
+    expect(alert).toContain('Der Agent des Team-Managers hat nicht geantwortet.');
+    expect(alert).not.toContain('Selected team manager');
+  } finally { await view.unmount(); }
+});
+
 it('shows members the provider, model and level that will answer, with the origin of an inherited model', async () => {
   for (const [settings, text] of [
     [{ model: null, profileModel: 'model-a', effort: 'xhigh' }, 'Codex · model-a (Profil) · Extra High'],

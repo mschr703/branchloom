@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AgentDetection, AgentPreset, ColumnEffort } from '../../shared/types';
-import { languageLocale } from '../language';
+import { languageLocale, type LanguagePreference } from '../language';
 import { managerGap } from '../manager-gap';
 import { useUiLanguage } from '../ui-language';
 import { agentKindName } from './AgentIdentity';
@@ -26,6 +26,12 @@ interface Props {
   onChanged: (agent: AgentPreset) => void;
   /** What the place says when this device cannot tell more. */
   children?: ReactNode;
+}
+
+/** The program belongs to the name, because the program is what keeps this agent from answering. */
+export function programLabel(name: string, kind: AgentPreset['kind'], language: LanguagePreference) {
+  const program = agentKindName(kind, language);
+  return name === program ? name : `${name} (${program})`;
 }
 
 /** An agent that was just switched on here counts at once, until the next read of the project replaces the list. */
@@ -105,8 +111,7 @@ export function ManagerGap({ agentId, usable, level, agents: given, checked = fa
     if (gap.cause === 'off') return t('{0} ist unter „Agenten“ ausgeschaltet.', name);
     if (gap.cause === 'setup') return t('{0} hat eigene Startoptionen oder ein eigenes Programm. Hier geht nur ein Codex-Standardprofil.', name);
     if (gap.cause === 'level') return t('{0} ist auf die Denkstufe {1} eingestellt. Die steht hier nicht zur Wahl.', name, levelName(level!, language));
-    const program = agentKindName(kind, language);
-    return t('{0} kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI.', name === program ? name : `${name} (${program})`);
+    return t('{0} kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI.', programLabel(name, kind, language));
   }
   const lines = [
     sentence(),

@@ -1,0 +1,5 @@
+/* The setup and its settings share the first line, the reason gets the next one. */
+.team-manager-reason { order: 1; flex: 1 0 100%; min-width: 0; margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.team-discussion-main > .team-discussion-manager .team-manager-reason button {
+  margin-left: 0; padding: 4px 10px; border: 1px solid var(--border); border-radius: 6px;
+}

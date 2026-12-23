@@ -30,6 +30,26 @@ it('does not present profiles from this computer as manager choices for a remote
   } finally { await act(async () => { root.unmount(); }); }
 });
 
+it.each([
+  [{ agentEnabled: false }, 'Der Team-Manager Nora ist ausgeschaltet.'],
+  [{ agentKind: 'claude' }, 'Nora (Claude Code) kann das hier noch nicht übernehmen.'],
+  [{ agentId: null, agentName: null }, 'Noch kein Team-Manager gewählt. Der Team-Owner legt ihn auf seinem Gerät fest.'],
+  [{}, 'Mitglieder mit Planungsrecht dürfen den Manager befragen.'],
+])('does not promise members a manager that cannot answer (%o)', async (state, expected) => {
+  Object.defineProperty(window, 'studio', { configurable: true, value: { agents: vi.fn(),
+    teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId: 'team', agentId: 'nora', agentName: 'Nora', agentKind: 'codex',
+      agentEnabled: true, memberQuestionsEnabled: true, repliesSupported: true, model: null, effort: null,
+      initiative: 'attentive', revision: 1, updatedAt: null, ...state }) } });
+  Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerSettingsPanel workspaceId="team" isOwner={false} />); });
+    expect(host.textContent).toContain(expected);
+    expect(host.textContent!.includes('dürfen den Manager befragen')).toBe(!Object.keys(state).length);
+  } finally { await act(async () => { root.unmount(); }); }
+});
+
 it('marks a saved non-Codex manager as unavailable and only allows an executable replacement', async () => {
   const saved = { workspaceId: 'workspace', agentId: 'claude', agentName: 'Claude', model: null,
     effort: null, initiative: 'balanced', revision: 1, updatedAt: null };

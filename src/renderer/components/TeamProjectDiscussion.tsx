@@ -21,6 +21,8 @@ import type { TeamManagerReply } from '../../main/team-manager-replies';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-ai';
 import { TeamCardRunUpdates } from './TeamCardRunUpdates';
 import { TeamManagerReplyItem } from './TeamManagerReplyItem';
+import { TeamManagerReason } from './TeamManagerReason';
+import { shownFailure } from '../phrase-book';
 import { managerReplyLabel } from './manager-reply-language';
 import type { DeputyAssignment } from '../../shared/team-manager-deputy';
 import { DeputyIdentity } from './TeamManagerDeputy';
@@ -310,9 +312,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         {marked ? t.unflag : t.flag}</button>
       : managerHostDisabled && !canAskManager && !canPost ? <span>{t.readOnly}</span>
       : managerHostDisabled ? <span>{t.noReplies}</span>
-      : managerDisabled ? <span>{t.noProfile}</span>
-      : !manager.agentId && !canConfigure ? <span>{t.unset}</span>
-      : manager.agentId && !mayAskManager ? <span>{t.disabled}</span> : null}
+      : (manager.agentId || !canConfigure) && <TeamManagerReason settings={manager} owner={canAskManager}
+        local={canConfigure} canPropose={canPropose} disabled={managerBusy || busy} />}
     {canConfigure && manager && <button className="team-manager-configure" type="button" aria-haspopup="dialog"
       aria-label={t.chooseManager} title={t.chooseManager} disabled={managerBusy || busy} onClick={() => setSettingsOpen(true)}>
       <Settings2 size={16} aria-hidden="true" />{!manager.agentId && t.chooseAgent}</button>}
@@ -679,7 +680,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         } else if (detail.includes('member manager request already started')) {
           managerAttempt.current = null;
           setManagerError(t.managerAttemptStarted);
-        } else setManagerError(`${detail} ${t.managerCheckHistory}`);
+        } else setManagerError(`${shownFailure(language, detail)} ${t.managerCheckHistory}`);
       }
     } finally { if (scope === generation.current) setManagerBusy(false); }
   };

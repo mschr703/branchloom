@@ -3,6 +3,7 @@ import { shownFailure } from '../phrase-book';
 import { teamManagerText } from './team-manager-language';
 import { managerEntry } from './ManagerNavigation';
 import { ManagerGap, useSwitchedOn } from './ManagerGap';
+import { TeamManagerReason, teamManagerStop } from './TeamManagerReason';
 import { AgentModelFields, AgentSetupLine, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { agentOptionLabel } from './AgentIdentity';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -151,7 +152,8 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
             <small>{t.attempts}</small></span></label>
         <p>{t.hostWarning}</p>
         <button type="button" className="primary-button" disabled={busy || !executableAgent || levelBlocked || (!hasCodex && !currentSaved.agentId)} onClick={() => void save()}>{busy ? t.saving : t.save}</button>
-      </> : currentSaved && !unavailable && !isOwner ? <p>{currentSaved.agentId && currentSaved.memberQuestionsEnabled ? t.allowed : t.notAllowed} {t.ownerOnly}</p> : null}
+      </> : currentSaved && !unavailable && !isOwner ? teamManagerStop(currentSaved)
+        ? <TeamManagerReason settings={currentSaved} owner={false} local={false} canPropose /> : <p>{currentSaved.memberQuestionsEnabled ? t.allowed : t.notAllowed} {t.ownerOnly}</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
       {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     </div>;
