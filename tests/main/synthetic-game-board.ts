@@ -77,3 +77,17 @@ export const statedCards: { title: string; description: string; state: string[] 
   { title: 'Fässer rollen', description: 'Fässer rollen bei Ebbe von selbst zum Kai. Bitte einbauen.', state: [] },
   { title: 'Regel Ankerplatz', description: 'So ist es gedacht: Wer zuerst fertig ist, bekommt den Platz am Kai.', state: [] },
 ];
+
+/** Notes as they come from an imported board. `task`: the sentences that are work, null if the note holds only one of both. */
+export const mixedNotes: { title: string; description: string; list: string; task: string[] | null }[] = [
+  { title: 'Kaffeeautomat am Kai', description: 'Der Automat nimmt nur Münzen. Scheine kommen immer zurück. Bitte noch den Preis vor dem Kauf anzeigen.', list: 'Roadmap', task: ['Bitte noch den Preis vor dem Kauf anzeigen.'] },
+  { title: 'Gezeiten', description: 'Alle zehn Minuten wechselt der Wasserstand.\nBei Ebbe liegen die Boote trocken.\n\nOffen:\n- Markierung für den höchsten Stand an die Kaimauer malen\n- Warnton eine Minute vor der Flut einbauen', list: 'Spielregeln',
+    task: ['- Markierung für den höchsten Stand an die Kaimauer malen', '- Warnton eine Minute vor der Flut einbauen'] },
+  { title: 'Händlerin Mira', description: 'Mira kauft Fisch, verkauft aber kein Werkzeug. Sie steht nur morgens am Markt. Ihr fehlt noch ein Dialog für ausverkaufte Ware, den müssen wir schreiben.', list: 'Figuren',
+    task: ['Ihr fehlt noch ein Dialog für ausverkaufte Ware, den müssen wir schreiben.'] },
+  { title: 'Ruderboot', description: 'Zu zweit rudert man doppelt so schnell. Das Lenken nach links klemmt und muss repariert werden.', list: 'Roadmap', task: ['Das Lenken nach links klemmt und muss repariert werden.'] },
+  { title: 'So funktioniert der Tausch', description: 'Jeder Händler nimmt nur Waren aus seinem Dorf. Der Wert hängt von der Jahreszeit ab. Geld gibt es im Spiel nicht.', list: 'Spielregeln', task: null },
+  { title: 'Wetterregeln', description: 'Nebel gibt es nur morgens. Bei Sturm bleiben alle Boote im Hafen. Regen füllt die Fässer.', list: 'Spielregeln', task: null },
+  { title: 'Steg am Nordufer bauen', description: 'Breite zwei Felder. Geländer auf beiden Seiten. Am Ende eine Laterne aufstellen.', list: 'Roadmap', task: null },
+  { title: 'Netz reißt beim Einholen', description: 'Passiert jedes Mal nach dem dritten Fang. Ursache finden und beheben.', list: 'Roadmap', task: null },
+];

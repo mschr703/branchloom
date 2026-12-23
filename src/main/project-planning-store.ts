@@ -3,7 +3,7 @@ import { planningDescription } from './planning-description';
 import { localIdeaPlanning } from './project-planning-ideas';
 import { teamIdeaPlanning } from './project-planning-team-ideas';
 import { CARD_PRIORITIES } from '../shared/card-metadata';
-import { validPlanningArea, type PlanningCard, type PlanningChange, type PlanningEdit, type PlanningInventory } from '../shared/project-planning';
+import { validPlanningArea, validPlanningDivision, type PlanningCard, type PlanningChange, type PlanningEdit, type PlanningInventory } from '../shared/project-planning';
 import { holdsPassage, PASSAGE_LIMIT } from '../shared/card-passage';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { REFERENCE_LIMIT, type ReferenceRequest } from '../shared/card-reference';
@@ -45,10 +45,11 @@ export function checkedPlanningChange(change: PlanningChange): PlanningChange {
       !change.edits.length || change.edits.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
   const ids = new Set<string>();
   const edits = Array.from(change.edits, edit => {
-    const named = (key: 'area' | 'reference' | 'columnId' | 'passage') => !!edit && typeof edit === 'object' && key in edit;
-    const area = named('area'), reference = named('reference'), moved = named('columnId'), quoted = moved && named('passage');
+    const named = (key: 'area' | 'reference' | 'columnId' | 'passage' | 'division') => !!edit && typeof edit === 'object' && key in edit;
+    const area = named('area'), reference = named('reference'), moved = named('columnId'), quoted = moved && named('passage'), divided = ideas && named('division');
     if (!edit || typeof edit !== 'object' || Array.isArray(edit) ||
-        Object.keys(edit).length !== 3 + Number(area) + Number(reference) + Number(moved) + Number(quoted) ||
+        Object.keys(edit).length !== 3 + Number(area) + Number(reference) + Number(moved) + Number(quoted) + Number(divided) ||
+        (divided && (reference || !validPlanningDivision(edit.division))) ||
         (area && !validPlanningArea(edit.area)) || (moved && !uuid(edit.columnId)) ||
         (quoted && (typeof edit.passage !== 'string' || !edit.passage || edit.passage.length > PASSAGE_LIMIT)) || (reference && edit.reference !== true) ||
         !uuid(edit.id) || ids.has(edit.id) || !CARD_PRIORITIES.some(p => p.value === edit.priority) ||
@@ -58,7 +59,7 @@ export function checkedPlanningChange(change: PlanningChange): PlanningChange {
     if (!after.every(uuid) || after.includes(edit.id) || new Set(after).size !== after.length)
       throw Error(TEAM_ORDER_INVALID);
     return { id: edit.id, priority: edit.priority, after, ...(area && { area: edit.area }), ...(moved && { columnId: edit.columnId }), ...(quoted && { passage: edit.passage }),
-      ...(reference && { reference: true as const }) };
+      ...(reference && { reference: true as const }), ...(divided && { division: edit.division }) };
   });
   // A reference never delivers a result, so it cannot be a prerequisite or wait for one.
   const references = new Set(edits.filter(edit => edit.reference).map(edit => edit.id));
@@ -250,6 +251,8 @@ export function projectPlanningData(store: StudioStore, projectId: string, chang
   const transaction = db.transaction(() => {
     const actor = access(store, projectId, credential);
     if (input.source === 'ideas') {
+      // Shared notes have no original that could keep both parts together.
+      if (actor && input.action === 'apply' && input.edits.some(edit => edit.division)) throw Error(TEAM_ORDER_INVALID);
       if (actor && !actor.start && input.action==='read' && input.includeDescriptions) throw Error(TEAM_ORDER_DENIED);
       const result = credential === undefined ? localIdeaPlanning(store, projectId, input) :
         teamIdeaPlanning(store, projectId, input, credential);

@@ -68,6 +68,13 @@
 .pp-inspector .pp-back { display: none; }
 .pp-field { display: flex; flex-direction: column; gap: 6px; font-weight: 550; }
 .pp-dialog .pp-field :is(textarea,select,input,small) { font-weight: 400; }
+.pp-division { display: grid; gap: 8px; }
+.pp-division p, .pp-division small { color: var(--muted); font-size: 13px; }
+/* A long note keeps its own scroll area, so that both names stay near its sentences. */
+.pp-division ul { max-height: min(340px, 42vh); overflow-y: auto; margin: 0; padding: 0; list-style: none; border: solid var(--border); border-width: 1px 0; }
+.pp-division li + li { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.pp-division .pp-choice { align-items: flex-start; padding-block: 8px; }
+.pp-division .pp-choice span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pp-counts, .pp-budget { display: grid; gap: 4px; }
 .pp-advice { border-top: 1px solid var(--border); padding-top: 16px; }
 .pp-advice p, .pp-advice small, .pp-note small { margin-top: 6px; }

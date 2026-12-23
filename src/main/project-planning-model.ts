@@ -1,7 +1,7 @@
 import type { AgentPreset, CardPriority } from '../shared/types';
-import type { PlanningCard, PlanningInventory, PlanningKind, PlanningReview, PlanningRole, PlanningSuggestion } from '../shared/project-planning';
+import type { PlanningCard, PlanningDivision, PlanningInventory, PlanningKind, PlanningReview, PlanningRole, PlanningSuggestion } from '../shared/project-planning';
 import { planningKinds } from '../shared/project-planning';
-import { findPassage } from '../shared/card-passage';
+import { findPassage, quotedPassages } from '../shared/card-passage';
 import { finishesWork, reportsProgress } from '../shared/planning-columns';
 import { titleNeedsReview } from '../shared/planning-triage';
 import { specialistSignals } from '../shared/specialist-signals';
@@ -25,7 +25,8 @@ type Link = { item:number; after:number };
 type Answer = { groups: Group[]; links: Link[]; duplicates: Link[];
   triage?: Record<PlanningKind | 'now', number[]>;
   /** Board only. `column` counts the offered columns from 1. */ areas?: Topic[]; moves?: { column: number; items: number[] }[];
-  /** `state` counts the offered states from 1. */ states?: { item: number; state: number; quote: string }[] };
+  /** `state` counts the offered states from 1. */ states?: { item: number; state: number; quote: string }[];
+  /** Ideas only: the task inside of a mixed note. */ splits?: { item: number; title: string; quotes: string[] }[] };
 type Topic = { name: string; items: number[] };
 export type PlannerRunner = typeof runIsolatedTextReview;
 
@@ -50,6 +51,7 @@ const items = list(index, batchSize);
 const areaSchema = { areas: list(object({ name: {type:'string',maxLength:40}, items }), areaLimit) };
 const moveSchema = (count: number) => ({ moves: list(object({ column: index, items }), count) });
 const stateSchema = { states: list(object({ item: index, state: index, quote: {type:'string',maxLength:160} }), batchSize) };
+const splitSchema = { splits: list(object({ item: index, title: {type:'string',maxLength:100}, quotes: list({type:'string',maxLength:300}, 20) }), batchSize) };
 
 /** `problem` tells the agent what to repair. It never contains card text. */
 class InvalidPlan extends Error { constructor(readonly problem = 'nicht dem Schema entspricht') { super('Invalid project plan'); } }
@@ -62,7 +64,7 @@ function safeText(value: unknown, limit: number) {
   return value.trim();
 }
 
-function answer(raw: unknown, source: Set<number>, board?: { columns: number; states: number }): Answer {
+function answer(raw: unknown, source: Set<number>, board?: { columns: number; states: number }, splits = false): Answer {
   const result = raw as Answer;
   if (!result || !Array.isArray(result.groups) || result.groups.length < 1 || result.groups.length > 8) invalid();
   const known = (n: number) => { if (!source.has(n)) invalid(`eine Nummer nennt, die es in diesem Abschnitt nicht gibt (${Number(n)})`); };
@@ -118,6 +120,11 @@ function answer(raw: unknown, source: Set<number>, board?: { columns: number; st
       if (!row || typeof row.quote !== 'string') invalid();
       known(row.item); within(row.state,board.states);
       return {item:row.item,state:row.state,quote:row.quote};
+    })}),
+    ...(splits && {splits:(Array.isArray(result.splits ??= []) && result.splits.length<=batchSize ? result.splits : invalid()).map(row=>{
+      if (!row || !Array.isArray(row.quotes) || row.quotes.length>20 || row.quotes.some(quote=>typeof quote !== 'string')) invalid();
+      known(row.item);
+      return {item:row.item,title:safeText(row.title,100),quotes:row.quotes};
     })})};
 }
 
@@ -172,6 +179,9 @@ const stateRule = 'states: Die Spalten unter states sagen, wie weit die Arbeit i
   'zum Beispiel „ist fertig und geprüft“, „wird gerade gebaut“, „wartet auf Abnahme“, „Entscheidung offen“ oder eine passende Trello-Liste. state ist das s der passenden Spalte. ' +
   'quote ist diese Stelle wörtlich aus der Karte. Wünsche, Ziele, Bedingungen und Verneinungen wie „soll fertig werden“, „fertig ist es, wenn“ oder „noch nicht getestet“ belegen den Stand nicht. ' +
   'Im Zweifel weglassen. Leere Liste ist erlaubt.\n';
+const splitRule = 'splits: nur mixed-Einträge, deren description neben Erklärung oder Regel einen konkreten Auftrag enthält. title ist ein kurzer Name für diesen Auftrag. ' +
+  'quotes nennt jeden Satz und jede Zeile, die zum Auftrag gehören, einzeln und wörtlich aus der description. Alles andere bleibt als Regel stehen. ' +
+  'Lässt sich beides nicht trennen, den Eintrag weglassen. Leere Liste ist erlaubt.\n';
 
 /** Each model invocation is isolated. Only ordinals in its own input can be mapped back to a card. */
 export async function designProjectPlan(input: {
@@ -210,6 +220,7 @@ export async function designProjectPlan(input: {
   };
   const areas=new Map<number,string>(), targets=new Map<number,string | null>();
   const stated=new Map<number,{column:NonNullable<PlanningInventory['boardColumns']>[number]; passage:string} | null>();
+  const divisions=new Map<number,PlanningDivision>();
   // One spelling per area. The first one wins, and names that the board already uses come first.
   const areaNames=new Map<string,string>();
   if (input.columns) for (const {area} of rows) if (area && !areaNames.has(fold(area))) areaNames.set(fold(area),area);
@@ -219,24 +230,25 @@ export async function designProjectPlan(input: {
   async function ask(data:{n:number}[], synthesis:boolean, problem=''): Promise<Group[]|undefined> {
     await input.before();
     signal.throwIfAborted();
-    const sorting=!synthesis && !!input.columns;
+    const sorting=!synthesis && !!input.columns, dividing=!synthesis && data.some(({n})=>cards[n-1]!.passages);
     const prompt = instructions + '\n' + (synthesis ?
       'Dies sind Arbeitspakete mit je einer Beispielkarte n. Ordne die Pakete gemeinsam, auch über Abschnittsgrenzen. Links oder Duplikate nur zwischen den konkreten Beispielkarten.\n' :
       'Ordne jede Quelle genau einem Typ in triage zu. Nutze Titel, Liste und Beschreibung. task nur für konkrete Arbeit, concept für Erklärungen und Regeln, reference für Übersichten und Nachschlagematerial, mixed für beides mit Aufgabe, unclear bei Zweifel oder Widerspruch. Erklärungen sind keine Aufträge.\n' +
       'Nenne in now zusätzlich die höchstens acht wichtigsten task-Nummern für eine erste funktionierende Fassung passend zum Ziel. Leere Listen sind erlaubt. after nennt vorhandene Voraussetzungen. Füge nur notwendige neue Verbindungen hinzu.\n') +
-      (sorting ? (ideas ? '' : areaRule) + (columns.length ? ideas ? ideaColumnRule : columnRule : '') + (states.length ? stateRule + (ideas ? ideaListRule : '') : '') : '') +
+      (sorting ? (ideas ? '' : areaRule) + (columns.length ? ideas ? ideaColumnRule : columnRule : '') + (states.length ? stateRule + (ideas ? ideaListRule : '') : '') : '') + (dividing ? splitRule : '') +
       JSON.stringify({goal,...(sorting && {...(!ideas && {areas:[...areaNames.values()].slice(0,60)}),
         ...(columns.length && {columns:columns.map((column,i)=>({c:i+1,name:shownName(column.name)}))}),
         ...(states.length && {states:states.map((column,i)=>({s:i+1,name:shownName(column.name)}))})}),items:data}) +
       (problem && `\nDeine vorige Antwort war nicht verwendbar, weil sie ${problem}. Bearbeite diesen Abschnitt noch einmal vollständig.`);
     const numbers=new Set(data.map(row=>row.n));
-    const format=!sorting ? synthesis ? schema : sourceSchema :
-      object({...sourceSchema.properties,...(!ideas && areaSchema),...(columns.length && moveSchema(columns.length)),...(states.length && stateSchema)});
+    const format=!sorting && !dividing ? synthesis ? schema : sourceSchema :
+      object({...sourceSchema.properties,...(sorting && {...(!ideas && areaSchema),...(columns.length && moveSchema(columns.length)),...(states.length && stateSchema)}),
+        ...(dividing && splitSchema)});
     let broken='';
     let reply:Answer;
     try {
       reply=await run(agent,signal,format,prompt,value=>{
-        try { return answer(value,numbers,sorting ? {columns:columns.length,states:states.length} : undefined); }
+        try { return answer(value,numbers,sorting ? {columns:columns.length,states:states.length} : undefined,dividing); }
         catch (reason) { broken=reason instanceof InvalidPlan ? reason.problem : 'geschützten Text enthält'; throw reason; }
       },undefined,undefined,input.effort === undefined ? 'low' : input.effort,callTimeout);
     } catch (reason) {
@@ -262,6 +274,11 @@ export async function designProjectPlan(input: {
     for (const {item,state,quote} of reply.states ?? []) {
       const {title,description=''}=byNo.get(item)!, column=states[state-1]!, passage=findPassage(ideas ? ideaTexts(cards[item-1]!) : [title,description],quote);
       if (passage) stated.set(item,stated.has(item) && stated.get(item)?.column!==column ? null : {column,passage});
+    }
+    for (const {item,title,quotes} of reply.splits ?? []) {
+      const {passages=[],title:ruleTitle}=cards[item-1]!, task=quotedPassages(passages.map(({text})=>text),quotes);
+      // The rest is the rule. Without one, the note is not mixed.
+      if (task.length && task.length<passages.length) divisions.set(item,{title,ruleTitle,task});
     }
     for(const {item,after} of reply.duplicates) if (!duplicates.has(item)) duplicates.set(item,after);
     return reply.groups;
@@ -360,7 +377,8 @@ export async function designProjectPlan(input: {
     const topic=target ?? (list && !reports(list.column.name) && list.column.id);
     const move=state ? state.column.id : free && columns.length && topic && topic!==from && (kind==='task' || explains(n)) && topic;
     const finished=!!state && finishesWork(state.column.name);
-    return { id:id(n), ...(area && {area}), ...(move && {columnId:move}), ...(state && {passage:state.passage}), phase:topics.get(n)??g?.name??'', reason:g?.reason??'',
+    const {passages}=cards[n-1]!, division=kind==='mixed' && divisions.get(n);
+    return { id:id(n), ...(passages && {passages:passages.map(({text})=>text)}), ...(division && {division}), ...(area && {area}), ...(move && {columnId:move}), ...(state && {passage:state.passage}), phase:topics.get(n)??g?.name??'', reason:g?.reason??'',
       kind,timing:firstTasks.has(n) && !finished?'now':'later',...(incomplete && {incomplete:true}),
       priority: g && !finished && priorities.indexOf(g.priority)>priorities.indexOf(row.priority) ? g.priority : row.priority,
       after:(additions.get(n)??[]).map(id), role:g?.role??'general',

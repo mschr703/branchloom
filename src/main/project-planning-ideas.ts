@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { PlanningChange, PlanningChoice, PlanningEdit, PlanningInventory } from '../shared/project-planning';
+import type { PlanningCard, PlanningChange, PlanningChoice, PlanningEdit, PlanningInventory } from '../shared/project-planning';
 import { TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { markCardReferences } from './card-reference';
 import { planningDescription } from './planning-description';
 import { ideaDestinations, ideaPlaces, settleIdeaCards } from './idea-columns';
+import { divideIdea, divisiblePassages } from './idea-division';
 import { arrangedIdeas } from './idea-order';
 import { ideaSplitRoles } from './idea-split';
 import { linkSynthesisSourcesToCard } from './ideas';
@@ -16,7 +17,7 @@ const changed = 'Team data changed. Reload before retrying.';
 type Source = {
   id: string; title: string; body: string; updated_at: string; card_id: string | null;
   synthesis_sources_json: string; merged: string | null; reference_kind: string | null;
-  plan_state: string | null; placed_card: string | null;
+  plan_state: string | null; placed_card: string | null; placed: string | null;
 };
 type Import = { idea_id: string; source_body: string | null; card_id: string | null };
 
@@ -50,6 +51,8 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
     'LEFT JOIN whiteboard_nodes n ON n.project_id=i.project_id AND n.idea_id=i.id ' +
     'WHERE i.project_id=? ORDER BY i.created_at, i.id');
   const splits = ideaSplitRoles(db, projectId);
+  // Kept out of the digest, so choices that were saved before stay valid.
+  const collecting = new Set(db.prepare('SELECT idea_id FROM idea_match_links WHERE project_id=?').pluck().all(projectId));
   const excluded = { archived: 0, completed: 0, locked: 0 };
   const open = new Map<string, Source>();
   const cards: PlanningInventory['cards'] = [];
@@ -70,9 +73,11 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
     const origin = split && split.role !== 'source' ? imported.get(split.sourceId) : source;
     const list = origin?.source_body?.match(/(?:^|\n\n)Trello-Liste: ([^\r\n]+)(?:\nTrello-Labels: [^\r\n]*)?$/u)?.[1]?.trim();
     open.set(row.id, row);
-    cards.push({ id: row.id, title: row.title, columnId: 'ideas', column: list || 'Ideenraum', priority: 'none', after: [],
+    const card: PlanningCard = { id: row.id, title: row.title, columnId: 'ideas', column: list || 'Ideenraum', priority: 'none', after: [],
       ...(includeDescriptions && planningDescription(list && source?.source_body === row.body ?
-        row.body.replace(/(?:^|\n\n)Trello-Liste: [^\r\n]+(?:\nTrello-Labels: [^\r\n]*)?$/u,'') : row.body)) });
+        row.body.replace(/(?:^|\n\n)Trello-Liste: [^\r\n]+(?:\nTrello-Labels: [^\r\n]*)?$/u,'') : row.body)) };
+    const passages = row.placed || split || collecting.has(row.id) ? undefined : divisiblePassages(card);
+    cards.push({ ...card, ...(passages && { passages }) });
   }
   // The digest above ignores the place. Arranging the list must not void a reviewed proposal.
   const places = new Map(arrangedIdeas(db, projectId).map((row, index) => [row.id, index]));
@@ -85,9 +90,10 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
 export type TransferredIdea = { ideaId: string; cardId: string; updatedAt: string; reference: boolean; after: string[]; choice?: PlanningChoice };
 
 /** Only the last confirmed set can be taken back. The state of each card right now is what an undo compares with. */
-function rememberLast(store: StudioStore, projectId: string, edits: PlanningEdit[], cardIds: Map<string, string>, known: Map<string, PlanningChoice>) {
-  const rows = edits.map(({ id, reference, priority, area, after }): TransferredIdea => {
-    const cardId = cardIds.get(id)!, earlier = known.get(id);
+function rememberLast(store: StudioStore, projectId: string, edits: PlanningEdit[], cardIds: Map<string, string>, known: Map<string, PlanningChoice>,
+  noteOf: (id: string) => string) {
+  const rows = edits.map(({ id: chosen, reference, priority, area, after }): TransferredIdea => {
+    const cardId = cardIds.get(chosen)!, earlier = known.get(chosen), id = noteOf(chosen);
     const kind = !reference ? 'task' : earlier?.kind === 'concept' ? 'concept' : 'reference';
     return { ideaId: id, cardId, updatedAt: store.card(cardId).updatedAt, reference: !!reference, after: after.map(parent => cardIds.get(parent)!),
       ...((earlier || reference || area || priority !== 'none') && { choice: { id, kind, timing: 'now', priority, ...(area && { area }) } }) };
@@ -101,7 +107,7 @@ function rememberLast(store: StudioStore, projectId: string, edits: PlanningEdit
 export function localIdeaPlanning(store: StudioStore, projectId: string, change: PlanningChange): PlanningInventory {
   if (change.source !== 'ideas') throw Error(TEAM_ORDER_INVALID);
   const { open, result } = inventory(store, projectId,
-    change.action === 'read' ? change.includeDescriptions : change.edits.some(edit => edit.passage));
+    change.action === 'read' ? change.includeDescriptions : change.edits.some(edit => edit.passage || edit.division));
   if (change.action === 'read') return result;
   if (!result.canApply) throw Error(TEAM_ORDER_LOCKED);
   if (result.digest !== change.digest) throw Error(changed);
@@ -111,9 +117,14 @@ export function localIdeaPlanning(store: StudioStore, projectId: string, change:
   const placeOf = ideaPlaces(change, result.boardColumns, result.cards);
   const cardIds = new Map<string, string>();
   const known = new Map(knownChoices(store, { projectId, source: 'ideas' }).map(row => [row.id, row]));
+  /** The task of a divided note takes its place. Everything else in this change still names the original. */
+  const tasks = new Map<string, string>(), entries = new Map(result.cards.map(card => [card.id, card]));
+  const noteOf = (id: string) => tasks.get(id) ?? id;
+  const read = store.db.prepare('SELECT id, title, body, updated_at FROM ideas WHERE project_id=? AND id=?');
   const stamp = store.db.prepare('UPDATE ideas SET updated_at=? WHERE project_id=? AND id=? AND card_id=?');
   for (const edit of change.edits) {
-    const row = open.get(edit.id)!;
+    if (edit.division) tasks.set(edit.id, divideIdea(store, projectId, entries.get(edit.id)!, open.get(edit.id)!.updated_at, edit.division));
+    const row = edit.division ? read.get(projectId, noteOf(edit.id)) as Source : open.get(edit.id)!;
     const card = store.createCard({ projectId, columnId: placeOf(edit), title: row.title, description: row.body,
       priority: edit.priority });
     if (edit.area) store.updateCard({ id: card.id, planningArea: edit.area });
@@ -122,13 +133,13 @@ export function localIdeaPlanning(store: StudioStore, projectId: string, change:
       currentUpdatedAt: row.updated_at, currentDisposition: 'open' }], card.id);
     const updated = new Date(Math.max(Date.now(), Date.parse(row.updated_at) + 1)).toISOString();
     if (stamp.run(updated, projectId, row.id, card.id).changes !== 1) throw Error(changed);
-    cardIds.set(row.id, card.id);
+    cardIds.set(edit.id, card.id);
   }
   for (const edit of change.edits) for (const parent of edit.after)
     insertManualRunDependency(store, cardIds.get(edit.id)!, cardIds.get(parent)!);
   const created = [...cardIds.values()];
   markCardReferences(store, change.edits.flatMap(edit => edit.reference ? cardIds.get(edit.id)! : []));
   settleIdeaCards(store, change, placeOf, cardIds);
-  rememberLast(store, projectId, change.edits, cardIds, known);
+  rememberLast(store, projectId, change.edits, cardIds, known, noteOf);
   return { ...inventory(store, projectId).result, created: created.length, cardIds: created };
 }

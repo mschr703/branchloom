@@ -1206,3 +1206,99 @@ it('computes selected slots separately in each column, even when a plan mixes co
   expect(view.rows.map(row => [row.from, row.to])).toEqual([[2,1],[3,1],[1,2],[1,3]]);
   expect(planningPreview([...cards, extra], draft, chosen, false).edits).toEqual([]);
 });
+
+/** The second entry holds a rule and a task. The third one is mixed as well, but the plan did not say which sentence is the task. */
+const dividedPlan = (): ProjectPlanningState => ({ ...columnPlan(), suggestions: [{ ...make(0), kind: 'task', timing: 'now' },
+  { ...make(1), kind: 'mixed', timing: 'later', priority: 'high', after: ['card0'], passages: ['Nur Münzen.', 'Zeige den Preis.', 'Keine Scheine.'],
+    division: { title: 'Preis anzeigen', ruleTitle: cards[1]!.title, task: [1] } },
+  { ...make(2), kind: 'mixed', timing: 'later', passages: ['Der Steg ist lang.', 'Baue ein Geländer.'] }, { ...make(3), kind: 'mixed', timing: 'later' }] });
+const nthCard = (row: number) => click(`.pp-scroll > :nth-child(${row}) .pp-card`);
+const ticks = () => [...document.querySelectorAll<HTMLInputElement>('.pp-division li input')].map(box => box.checked);
+const sent = () => (api.mock.calls.at(-1)![0] as unknown as { edits: unknown[] }).edits;
+async function rename(field: string, value: string) {
+  await input(field, value);
+  await act(async () => get(field).dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+}
+
+it('shows the task inside of a mixed note as a draft and takes it only after a person chose it', async () => {
+  state = dividedPlan();
+  await open(ideaScope);
+  expect(get('.pp-scroll > :nth-child(2) .pp-title small').textContent).toContain('Aufgabe · Preis anzeigen');
+  expect(get('.pp-scroll > :nth-child(3) .pp-title small').textContent).not.toContain('Aufgabe');
+  // A proposal alone selects nothing, and the clear ones do not include it.
+  expect(chosen()).toEqual([]);
+  await input('.pp-tools select', 'later');
+  expect(document.querySelectorAll('.pp-scroll .pp-card')).toHaveLength(0);
+  // Whoever filters for mixed notes can take every division at once, but no note that is still undivided.
+  await input('.pp-tools select', 'mixed');
+  expect(get('.pp-actions').textContent).toContain('Alle Treffer (1)');
+  await input('.pp-tools select', '');
+  await nthCard(2);
+  expect(ticks()).toEqual([false, true, false]);
+  expect(get('.pp-division').textContent).toContain('Alles andere bleibt die Regel');
+  expect(get('.pp-division').textContent).toContain('Nur die Aufgabe wird eine Karte');
+  expect(get<HTMLInputElement>('.pp-task-title').value).toBe('Preis anzeigen');
+  await click('.pp-scroll > :nth-child(1) .pp-select input');
+  await click('.pp-scroll > :nth-child(2) .pp-select input');
+  await click('.pp-dialog > footer .primary-button');
+  const row = get('.pp-confirm .pp-row:nth-child(2)');
+  expect(row.textContent).toContain('Aufgabe · Preis anzeigen');
+  expect(row.querySelector('.pp-evidence')!.textContent).toBe('Zeige den Preis.');
+  expect(row.textContent).toContain('Regel bleibt im Ideenraum · ' + cards[1]!.title);
+  await click('.pp-dialog > footer .primary-button');
+  expect(sent()).toEqual([{ id: 'card0', priority: 'none', after: [] },
+    { id: 'card1', priority: 'high', after: ['card0'], division: { title: 'Preis anzeigen', ruleTitle: cards[1]!.title, task: [1] } }]);
+});
+
+it('lets a person correct the division and refuses one that leaves nothing for a part', async () => {
+  state = dividedPlan();
+  await open(ideaScope);
+  await nthCard(2);
+  await click('.pp-inspector > .pp-choice input');
+  expect(chosen()).toEqual([cards[1]!.title]);
+  await click('.pp-division li:nth-child(1) input');
+  expect(get<HTMLInputElement>('.pp-task-title').value).toBe('Preis anzeigen');
+  expect(chosen()).toEqual([cards[1]!.title]);
+  await click('.pp-division li:nth-child(3) input');
+  // Every sentence is the task now, so there is no rule left.
+  expect(get('.pp-division').textContent).toContain('Lass mindestens eine Stelle für die Regel übrig');
+  expect(chosen()).toEqual([]);
+  expect(get<HTMLInputElement>('.pp-inspector > .pp-choice input').disabled).toBe(true);
+  await click('.pp-division li:nth-child(3) input');
+  await rename('.pp-task-title', ' Preis und Münzen ');
+  await rename('.pp-rule-title', 'Scheine');
+  // An empty title is not saved.
+  await rename('.pp-task-title', '  ');
+  expect(get<HTMLInputElement>('.pp-task-title').value).toBe('Preis und Münzen');
+  await click('.pp-inspector > .pp-choice input');
+  await click('.pp-dialog > footer .primary-button');
+  await click('.pp-dialog > footer .primary-button');
+  expect(sent()).toEqual([{ id: 'card1', priority: 'high', after: [], division: { title: 'Preis und Münzen', ruleTitle: 'Scheine', task: [0, 1] } }]);
+});
+
+it('lets a person divide a note without a proposal and keeps the division out of every other type', async () => {
+  state = dividedPlan();
+  await open(ideaScope);
+  await nthCard(3);
+  expect(ticks()).toEqual([false, false]);
+  expect(get('.pp-division').textContent).toContain('Noch nichts angehakt');
+  expect(document.querySelector('.pp-task-title')).toBeNull();
+  expect(get<HTMLInputElement>('.pp-inspector > .pp-choice input').disabled).toBe(true);
+  await click('.pp-division li:nth-child(1) input');
+  expect(get<HTMLInputElement>('.pp-task-title').value).toBe('Der Steg ist lang');
+  // The name follows the first ticked sentence until somebody writes another one.
+  await click('.pp-division li:nth-child(1) input');
+  await click('.pp-division li:nth-child(2) input');
+  expect(get<HTMLInputElement>('.pp-task-title').value).toBe('Baue ein Geländer');
+  expect(get<HTMLInputElement>('.pp-rule-title').value).toBe(cards[2]!.title);
+  await input('.pp-kind', 'task');
+  expect(document.querySelector('.pp-division')).toBeNull();
+  await click('.pp-inspector > .pp-choice input');
+  // Without its sentences, a mixed note still needs another type.
+  await nthCard(4);
+  expect(document.querySelector('.pp-division')).toBeNull();
+  expect(get('.pp-inspector').textContent).toContain('Lege zuerst den Typ fest');
+  await click('.pp-dialog > footer .primary-button');
+  await click('.pp-dialog > footer .primary-button');
+  expect(sent()).toEqual([{ id: 'card2', priority: 'none', after: [] }]);
+});

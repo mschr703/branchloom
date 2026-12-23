@@ -3,6 +3,7 @@ import type { PlanningCard, PlanningEdit } from '../../shared/project-planning';
 export type PlannedRow = {
   card: PlanningCard;
   suggestion: PlanningEdit;
+  /** The sentences that a division assigns. */ passages?: string[];
   from: number;
   to: number;
   /** The other column of an existing card, or the own column of a new one. */ target?: string;
@@ -10,7 +11,7 @@ export type PlannedRow = {
   omitted: string[];
 };
 /** `still`: the type is open. Only the column and the area of the card may change. */
-type DraftRow = PlanningEdit & { still?: boolean };
+type DraftRow = PlanningEdit & { still?: boolean; passages?: string[] };
 
 export function planningPreview(cards: PlanningCard[], draft: DraftRow[], selected: Set<string>, reorder: boolean, ideas = false) {
   // A reference never delivers a result. It cannot wait for a task, and no task can wait for it.
@@ -50,11 +51,12 @@ export function planningPreview(cards: PlanningCard[], draft: DraftRow[], select
     const after = kept ? [] : suggestion.after.filter(peer => linked(peer) && (ideas || !card.after.includes(peer)));
     const area = suggestion.area && (ideas || suggestion.area !== card.area) ? suggestion.area : undefined;
     const changed = ideas || !!reference || !!target || !!area || from !== to || priority !== card.priority || !!after.length;
-    rows.push({ card, suggestion: { ...suggestion, priority, after, area }, from, to, ...(target && { target }), changed, omitted });
+    rows.push({ card, suggestion: { ...suggestion, priority, after, area }, passages: suggestion.passages, from, to, ...(target && { target }), changed, omitted });
     skipped += omitted.length;
     // Removing fixed points leaves the same permutation on the remaining selected slots.
     if (!changed) continue;
-    edits.push({ id, priority, after, ...(area && { area }), ...(target && { columnId: target, ...(suggestion.passage && { passage: suggestion.passage }) }), ...(reference && { reference }) });
+    edits.push({ id, priority, after, ...(area && { area }), ...(target && { columnId: target, ...(suggestion.passage && { passage: suggestion.passage }) }), ...(reference && { reference }),
+      ...(suggestion.division && { division: suggestion.division }) });
     if (target) {
       columnMoves++;
       own.set(target, (own.get(target) ?? 0) + 1);

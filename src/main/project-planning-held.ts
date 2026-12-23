@@ -31,7 +31,8 @@ export function checkedChoices(suggestions: PlanningSuggestion[], edits: Plannin
   if (rows.length !== suggestions.length || suggestions.some(row => !byId.has(row.id)) ||
       edits.some(edit => {
         const row = byId.get(edit.id);
-        const kinds: (PlanningKind | undefined)[] = edit.reference ? ['concept', 'reference'] : ['task'];
+        // Dividing is the decision that a mixed note still needs. Its task becomes the card.
+        const kinds: (PlanningKind | undefined)[] = edit.division ? ['mixed'] : edit.reference ? ['concept', 'reference'] : ['task'];
         return !kinds.includes(row?.kind) || input && (!edit.reference && row!.priority !== edit.priority ||
           !!row!.area && row!.area !== edit.area);
       })) throw Error(invalid);

@@ -3,7 +3,7 @@ import { planningProfile, rememberPlanningProfile } from './project-planning-pro
 import { checkedChoices, finishTransfer, forgetTransfer, heldIdeas, pendingTransfer, rememberTransfer, transferOutcome,
   type PendingTransfer } from './project-planning-held';
 import { effectiveKind, needsManualReview, transferPriority } from '../shared/planning-triage';
-import { validPlanningArea, type PlanningChange, type PlanningChoice, type PlanningPlace, type PlanningProfile, type PlanningScope } from '../shared/project-planning';
+import { validPlanningArea, validPlanningDivision, type PlanningChange, type PlanningChoice, type PlanningPlace, type PlanningProfile, type PlanningScope } from '../shared/project-planning';
 import type { PlanningEdit, PlanningInventory, PlanningSuggestion, ProjectPlanningRequest, ProjectPlanningState } from '../shared/project-planning';
 import type { AgentPreset, CardPriority } from '../shared/types';
 import type { StudioStore } from './store';
@@ -60,10 +60,12 @@ function selectedEdits(job:Job,edits:PlanningEdit[]):PlanningEdit[] {
         edit.area!==undefined && (!job.data.areas || !validPlanningArea(edit.area)) ||
         edit.columnId!==undefined && !movable(job.data,row.id,edit.columnId) ||
         edit.passage!==undefined && (edit.passage!==row.passage || edit.columnId!==row.columnId) ||
+        edit.division!==undefined && (!row.passages || edit.reference || !validPlanningDivision(edit.division,row.passages.length)) ||
         edit.reference!==undefined && (!job.data.cardReferences || edit.reference!==true)) throw Error(invalid);
     available.delete(row.id);
     return {id:row.id,priority:edit.priority,after:[...edit.after],...(edit.area && {area:edit.area}),...(edit.columnId && {columnId:edit.columnId}),
-      ...(edit.passage && {passage:edit.passage}),      ...(edit.reference && {reference:edit.reference})};
+      ...(edit.passage && {passage:edit.passage}),
+      ...(edit.reference && {reference:edit.reference}),...(edit.division && {division:edit.division})};
   });
 }
 
@@ -119,7 +121,7 @@ export class ProjectPlanningService {
     const agents=this.store.agents().filter(isVisualReviewer).map(({id,name,model})=>({id,name,model}));
     const profile=job?.profile ?? preferred?.profile;
     // Keep excerpts in the planning process. Renderer polling returns only the summary counts.
-    const cards = data.cards.map(({description,descriptionTruncated,...card})=>card);
+    const cards = data.cards.map(({description,descriptionTruncated,passages,...card})=>card);
     return {...data,cards,cardReferences:(job?.data ?? data).cardReferences,descriptions:job?.descriptions,agents,profile,profileUnavailable:preferred?.profileUnavailable,
       preferredAgentId:profile?.agentId ?? job?.agent.id,
       status:job?.status??'idle', jobId:job?.id, jobAgentId:job?.agent.id, jobGoal:job?.goal,

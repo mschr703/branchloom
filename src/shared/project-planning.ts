@@ -1,6 +1,7 @@
 import type { ReferenceProtection } from './card-reference';
 import type { RoleScope } from './custom-roles';
 import type { DeviceManagerEffort } from './device-manager';
+import type { IdeaPassage } from './idea-split';
 import type { CardPriority } from './types';
 
 export const planningBatchSize = 80;
@@ -32,6 +33,8 @@ export type PlanningCard = {
   after: string[];
   /** Board only: the area that this card already has. */
   area?: string;
+  /** Local notes that can be divided, only in a read with descriptions. Never sent to a renderer. */
+  passages?: IdeaPassage[];
 };
 export type PlanningInventory = {
   digest: string;
@@ -56,6 +59,15 @@ export type PlanningInventory = {
 };
 /** Where new cards go in the chosen column. Without it, an older app expects them at the end. */
 export type PlanningPlace = 'start' | 'end';
+/** One mixed local note becomes a task and a rule. `task` counts the sentences of the note from 0, and the rest is the rule. */
+export type PlanningDivision = { title: string; ruleTitle: string; task: number[] };
+/** Both parts need a title and at least one sentence. Without the note at hand, `count` stays open. */
+export function validPlanningDivision(value: unknown, count = Infinity): value is PlanningDivision {
+  const { title, ruleTitle, task } = (value ?? {}) as PlanningDivision;
+  return !!value && Object.keys(value).length === 3 && Array.isArray(task) && task.length > 0 && task.length < count &&
+    new Set(task).size === task.length && task.every(index => Number.isInteger(index) && index >= 0 && index < count) &&
+    [title, ruleTitle].every(text => typeof text === 'string' && !!text.trim() && text.length <= 160 && !text.includes('\0'));
+}
 export type PlanningEdit = {
   id: string;
   priority: CardPriority;
@@ -69,6 +81,8 @@ export type PlanningEdit = {
   passage?: string;
   /** Keep the card for context only. It gets no new link in either direction. An existing card keeps its priority and place. */
   reference?: true;
+  /** Local ideas only: just the task becomes a card. The rule and the original stay as notes. */
+  division?: PlanningDivision;
 };
 export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptions?:true;
   /** A team server adds open columns, on a board also areas. An older app does not expect them in the answer. */ sorting?:true } | ({
@@ -86,6 +100,8 @@ export type PlanningSuggestion = PlanningEdit & {
   kind?: PlanningKind;
   timing?: PlanningChoice['timing'];
   incomplete?: boolean;
+  /** The sentences of a mixed note that a division can assign. */
+  passages?: string[];
   /** Why an existing card has to stay a task. */
   protected?: ReferenceProtection;
   /** Open cards that would stay blocked if this card became a reference. */
