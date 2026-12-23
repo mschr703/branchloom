@@ -1,12 +1,14 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, CircleHelp, CodeXml, Lightbulb, ListChecks, LockKeyhole, Plus, Star, StickyNote, X } from 'lucide-react';
+import { ArrowLeft, CircleHelp, CodeXml, Lightbulb, ListChecks, LockKeyhole, Plus, Star, StickyNote, UsersRound, X } from 'lucide-react';
 import type { RoleScope } from '../../shared/custom-roles';
 import { personalPromptLimit, promptFields, promptIcons, promptNameLimit, promptPreview, promptTextLimit, validPromptText,
   type PersonalPrompt, type PersonalPromptLibrary, type PersonalPromptRequest, type PersonalPromptResult,
   type PromptValues } from '../../shared/personal-prompts';
 import { useUiLanguage } from '../ui-language';
 import { personalPromptText } from './personal-prompt-language';
+import { TeamPrompts } from './TeamPrompts';
+import { teamPromptText } from './team-prompt-language';
 import './personal-prompts.css';
 
 type Props = {
@@ -33,6 +35,10 @@ function PromptDialog(props:Props) {
   const {scope, project, blocked, close, insert} = props;
   const language = useUiLanguage();
   const t = personalPromptText(language);
+  const teamText = teamPromptText(language);
+  const team = scope.team && typeof window.studio.teamPrompts==='function' ? scope.team : undefined;
+  const [teamOpen,setTeamOpen] = useState(false);
+  const [teamCopy,setTeamCopy] = useState(false);
   const title = useId();
   const missing = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -63,7 +69,7 @@ function PromptDialog(props:Props) {
     if (!locked.current && (!editor || window.confirm(t('discard')))) close();
   }
   function show(id?:string) {
-    select(id); edit(undefined); setValues({}); setDeleting(false); setProblem(undefined);
+    select(id); edit(undefined); setTeamCopy(false); setValues({}); setDeleting(false); setProblem(undefined);
   }
   async function run(request:PersonalPromptRequest) {
     if (locked.current || (request.action==='prepare' && (!insert || blocked))) return;
@@ -97,15 +103,30 @@ function PromptDialog(props:Props) {
   return createPortal(<dialog ref={dialog} className="personal-prompts" aria-labelledby={title}
     onCancel={event=>{event.preventDefault();event.stopPropagation();leave();}} onKeyDown={event=>event.stopPropagation()}>
     <header>
-      <div><h2 id={title}>{t('library')}</h2>
-        <small><LockKeyhole size={13} aria-hidden /> {t('scope')} · <bdi>{project}</bdi></small></div>
+      <div><h2 id={title}>{teamOpen ? teamText('library') : t('library')}</h2>
+        <small>{teamOpen ? <UsersRound size={14} aria-hidden /> : <><LockKeyhole size={13} aria-hidden /> {t('scope')} ·</>} <bdi>{project}</bdi></small></div>
       <button type="button" className="icon-button" disabled={busy} onClick={leave} aria-label={t('close')}><X size={18} aria-hidden /></button>
     </header>
+    {teamOpen && scope.team ? <TeamPrompts target={{projectId:scope.projectId,workspaceId:scope.team.workspaceId,
+      expectedMemberId:scope.team.expectedMemberId}} icons={icons} full={full}
+      proposal={active && library?.revision ? {id:active.id,revision:library.revision,
+        prompt:{name:active.name,icon:active.icon,message:active.message}} : undefined}
+      writing={value=>{locked.current=value;setBusy(value);}}
+      back={destination=>{
+        setTeamOpen(false);
+        if (destination!=='cancel') show();
+        if (destination==='reload') void run({...scope,action:'read'});
+      }}
+      copy={({name,icon,message})=>{
+        show(); setTeamOpen(false); setTeamCopy(true);
+        edit({name,icon,message,favorite:false});
+      }} /> : <>
     {problem && <p role="alert">{t(problem)} {stale && <button type="button" className="text-button" autoFocus disabled={busy}
       onClick={()=>{ if (!editor || window.confirm(t('discard'))) void run({...scope,action:'read'}); }}>{t('reload')}</button>}</p>}
     {busy && !library && <progress aria-label={t('library')} />}
     {library && !stale && <fieldset className="personal-prompts-content" disabled={busy}>
       {editor ? <>
+        {teamCopy && <small role="status">{teamText('unsaved')}</small>}
         <label>{t('name')}<input autoFocus value={editor.name} maxLength={promptNameLimit} autoComplete="off"
           onChange={event=>edit({...editor,name:event.target.value})} /></label>
         <div className="personal-prompt-actions" role="group" aria-label={t('icon')}>
@@ -171,6 +192,8 @@ function PromptDialog(props:Props) {
               onClick={()=>edit({...active,id:undefined,favorite:false,name:active.name.slice(0,promptNameLimit-4)+' (2)'})}>{t('copy')}</button>
             <button type="button" className="text-button personal-prompt-delete" onClick={()=>setDeleting(true)}>{t('delete')}</button>
           </div>
+          {team && <button type="button" className="text-button team-prompt-open" onClick={()=>setTeamOpen(true)}>
+            <UsersRound size={16} aria-hidden />{teamText('suggest')}</button>}
         </>}
       </> : <>
         {prompts.length ? <div className="personal-prompt-filters">
@@ -182,8 +205,12 @@ function PromptDialog(props:Props) {
             <option value="name">{t('byName')}</option>
           </select>
         </div> : <p>{t('intro')}</p>}
-        <button type="button" className="secondary-button" autoFocus={!prompts.length} disabled={full}
-          onClick={()=>edit(empty)}><Plus size={16} aria-hidden />{t('new')}</button>
+        <div className="personal-prompt-actions">
+          <button type="button" className="secondary-button" autoFocus={!prompts.length} disabled={full}
+            onClick={()=>edit(empty)}><Plus size={16} aria-hidden />{t('new')}</button>
+          {team && <button type="button" className="text-button team-prompt-open" onClick={()=>setTeamOpen(true)}>
+            <UsersRound size={16} aria-hidden />{teamText('library')}</button>}
+        </div>
         {full && <small>{t('full')}</small>}
         {!!prompts.length && !items.length && <p role="status">{t('noMatches')}</p>}
         <div className="personal-prompt-list">
@@ -196,5 +223,6 @@ function PromptDialog(props:Props) {
         </div>
       </>}
     </fieldset>}
+    </>}
   </dialog>,document.body);
 }
