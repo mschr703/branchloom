@@ -8,6 +8,8 @@ import { randomBytes } from 'node:crypto';
 import { profileBodyLimit, profileChanged, profileTaken } from '../shared/team-profile';
 import { teamProfile, saveTeamProfile } from './team-profile';
 import { sharedProjectTitle, teamProjectProfile } from './team-project-profile';
+import { checkedTeamPromptRequest, teamPromptFull } from '../shared/team-prompts';
+import { teamPrompts } from './team-prompts';
 import { projectProfileTaken, projectProfileConflict } from '../shared/team-project-profile';
 import type { AddressInfo } from 'node:net';
 import { dirname } from 'node:path';
@@ -366,15 +368,16 @@ export class TeamCoordinatorHttp {
       const path = requestUrl.pathname;
       const live = /^\/v1\/projects\/([0-9a-f-]{36})\/live-preview(?:\/([0-9a-f-]{36}))?$/.exec(path);
       const projectPlanning = /^\/v1\/projects\/([0-9a-f-]{36})\/project-planning$/.exec(path);
+      const templates = /^\/v1\/projects\/([0-9a-f-]{36})\/prompt-templates$/.exec(path);
       // Check again after reading the body. Project access can change while a
       // client is still sending bytes, even if the request was valid on arrival.
       // Live reads also require a verified revision so an archived and restored project loses its old frames.
-      const target = request.method === 'GET' ? (live ?? projectPlanning)?.[1] : /^\/v1\/projects\/([^/]+)\//.exec(path)?.[1];
+      const target = request.method === 'GET' ? (live ?? projectPlanning ?? templates)?.[1] : /^\/v1\/projects\/([^/]+)\//.exec(path)?.[1];
       const assertWritable = () => {
         if (!target || !this.allowProjectWrite) return;
         const revision = request.headers['x-branchloom-project-revision'];
         try {
-          if (!Array.isArray(revision) && (!(live || projectPlanning) || revision?.trim()) &&
+          if (!Array.isArray(revision) && (!(live || projectPlanning || templates) || revision?.trim()) &&
             this.allowProjectWrite(target, revision) === true) return revision;
         } catch { /* An unavailable guard cannot authorize a write. */ }
         throw new ProjectWriteDenied();
@@ -774,6 +777,17 @@ export class TeamCoordinatorHttp {
           return { id: project.id, name: sharedProjectTitle(project.name),
             canEditDraft, canManageTask, canStartAgent, canShareResult, canReadCode, canProposePlan, canAcceptPlan };
         }) });
+      }
+      if (templates && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = templates[1]!;
+        if (!UUID.test(projectId) || request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        const read = request.method === 'GET';
+        const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        const input = checkedTeamPromptRequest(read ? { projectId, workspaceId: actor.workspaceId,
+          expectedMemberId: actor.id, operation: { action: 'read' } } : await body(request, 8 * 1024));
+        if (input.projectId !== projectId || (!read && input.operation.action === 'read')) throw Error('Invalid request body');
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        return reply(response, 200, teamPrompts(this.store.db, actorCredential, input));
       }
       const projectProfile = /^\/v1\/projects\/([0-9a-f-]{36})\/project-profile$/.exec(path);
       if (projectProfile && (request.method === 'GET' || request.method === 'POST')) {
@@ -1627,6 +1641,8 @@ export class TeamCoordinatorHttp {
         reply(response, 403, { error: 'Project write is not permitted.' });
       } else if (message === LIVE_LIMIT || message === LIVE_DENIED || message === LIVE_CHANGED) {
         reply(response, message === LIVE_LIMIT ? 429 : message === LIVE_DENIED ? 403 : 409, { error: message });
+      } else if (message === teamPromptFull) {
+        reply(response, 422, { error: message });
       } else if (message === BOARD_STREAM_LIMIT) {
         reply(response, 429, { error: message });
       } else if (message === profileChanged || message === profileTaken || message === PROOF_UNAVAILABLE ||
