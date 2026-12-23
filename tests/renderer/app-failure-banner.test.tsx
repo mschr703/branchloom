@@ -52,6 +52,12 @@ it('shows a failed start above the open card, without the technical wrapper', as
   expect(show).toHaveBeenCalledTimes(1);
 });
 
+it('says in the language of the reader why a project does not open', async () => {
+  Object.assign(window.studio, { snapshot: async () => { throw new Error("Error invoking remote method 'studio:snapshot': Error: Project not found"); } });
+  await act(async () => { root.render(<App />); });
+  expect(banner()!.querySelector('span')!.textContent).toBe('Dieses Projekt gibt es nicht mehr.');
+});
+
 it('takes the first Escape for itself and leaves the second one to the card', async () => {
   await begin();
   await escape();

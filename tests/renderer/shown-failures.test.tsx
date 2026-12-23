@@ -2,12 +2,17 @@
 import { act } from 'react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { TeamProjectMember } from '../../src/main/team-remote-client';
+import type { DesignGuide } from '../../src/shared/design-guide';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 import type { LanguagePreference } from '../../src/renderer/language';
 import type { Mutate } from '../../src/renderer/components/shared';
+import { AgentBrowserSettings } from '../../src/renderer/components/AgentBrowserSettings';
 import { AgentQuestions } from '../../src/renderer/components/AgentQuestions';
 import { AgentView } from '../../src/renderer/components/AgentView';
 import { BatchResults } from '../../src/renderer/components/BatchResults';
+import { BrainstormConversation, useBrainstorm } from '../../src/renderer/components/BrainstormConversation';
+import { BrowserView } from '../../src/renderer/components/BrowserView';
 import { PageMarkNote, usePageMarks } from '../../src/renderer/components/CardPageMark';
 import { useCardPreview } from '../../src/renderer/components/CardPreviewPane';
 import { CardPullRequest } from '../../src/renderer/components/CardPullRequest';
@@ -15,6 +20,8 @@ import { CardSchedulePanel } from '../../src/renderer/components/CardSchedulePan
 import { CardScriptRun } from '../../src/renderer/components/CardScriptRun';
 import { CommandTerminalView } from '../../src/renderer/components/CommandTerminalView';
 import { CrossProjectInbox } from '../../src/renderer/components/CrossProjectInbox';
+import { DesignConversation } from '../../src/renderer/components/DesignConversation';
+import { DesignGuidePanel } from '../../src/renderer/components/DesignGuidePanel';
 import { ProjectAgentRights } from '../../src/renderer/components/ProjectAgentRights';
 import { ProjectCardFolders } from '../../src/renderer/components/ProjectCardFolders';
 import { ProjectCardScripts } from '../../src/renderer/components/ProjectCardScripts';
@@ -23,6 +30,12 @@ import { ProjectFolderExtras } from '../../src/renderer/components/ProjectFolder
 import { ProjectFolderField } from '../../src/renderer/components/ProjectFolderField';
 import { ProjectGitDefaults } from '../../src/renderer/components/ProjectGitDefaults';
 import { QueueStartPreview } from '../../src/renderer/components/QueueStartPreview';
+import { TeamAgentSetupPanel, TeamAgentStartControl } from '../../src/renderer/components/TeamAgentSetupPanel';
+import { TeamBoardShare } from '../../src/renderer/components/TeamBoardShare';
+import { TeamCalendarView } from '../../src/renderer/components/TeamCalendarView';
+import { TeamCardColumnControl } from '../../src/renderer/components/TeamCardColumnControl';
+import { TeamCardPlanningControl } from '../../src/renderer/components/TeamCardPlanningControl';
+import { TeamCardTitleControl } from '../../src/renderer/components/TeamCardTitleControl';
 import { shownFailure } from '../../src/renderer/phrase-book';
 import { clearShown, press, show } from './shown-language';
 
@@ -38,6 +51,14 @@ const mutate: Mutate = action => action();
 /** This is how a refusal of the main process arrives in the window. */
 const refuses = (message: string) => vi.fn(async () => { throw new Error(`Error invoking remote method 'studio:call': Error: ${message}`); });
 
+async function enter(host: HTMLElement, selector: string, value: string) {
+  const field = host.querySelector<HTMLInputElement | HTMLSelectElement>(selector)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field) as object, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+  });
+}
+
 function Preview() {
   const { button, pane } = useCardPreview(card);
   return <>{pane}{button}</>;
@@ -47,14 +68,23 @@ function Mark() {
   return <><button type="button" className="mark" onClick={() => marks.start(false)} /><PageMarkNote marks={marks} target={{ running: null, next: null, draft: () => {} }} onDrafted={() => {}} /></>;
 }
 
+function Ideas() {
+  const chat = useBrainstorm({ projectId: 'project' }, () => {}, async () => '');
+  return <><button type="button" className="ask" onClick={() => void chat.ask('Beete')} /><BrainstormConversation chat={chat} busy={false} /></>;
+}
+const browser = { tabs: [], activeTabId: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, diagnostics: [], space: { key: '', showsEarlier: false, earlier: null } };
+const teamCard = { workspaceId: 'team', projectId: 'project', onReload: async () => {} };
+
 interface Case {
   name: string;
   message: string;
-  /** The language the main process says it in. */
-  own: LanguagePreference;
+  /** The language that shows it word for word. The team has kinder words for some of them in every language. */
+  own: LanguagePreference | null;
   call: string;
   view: (language: LanguagePreference) => ReactNode;
   studio?: object;
+  /** Typed or chosen before the press. */
+  enter?: readonly [selector: string, value: string];
   press?: string;
 }
 
@@ -98,12 +128,35 @@ const cases: Case[] = [
   { name: 'project terminal', message: 'Das Teamprojekt ist nicht mehr verfügbar.', own: 'de', call: 'commandTerminals',
     studio: { commandTerminalTargets: vi.fn(async () => []), onCommandTerminalEvent: () => () => {} },
     view: () => <CommandTerminalView projectId="project" columns={[]} onOpenCard={() => {}} /> },
+  { name: 'browser of the agents', message: 'Agent browser policy is invalid.', own: 'en', call: 'agentBrowserPolicy',
+    studio: { agentBrowserAvailable: vi.fn(async () => true) }, view: language => <AgentBrowserSettings projectId="project" language={language} /> },
+  { name: 'built-in browser', message: 'Diesem Projekt sind keine früheren Tabs zugeordnet.', own: 'de', call: 'browserUse',
+    studio: { onBrowserState: () => () => {}, discardBugCapture: vi.fn(async () => {}), browserSetVisible: vi.fn(async () => browser), browserSetBounds: vi.fn(async () => {}) },
+    view: () => <BrowserView active owner={{ kind: 'project', projectId: 'project' }} /> },
+  { name: 'guests on the board', message: 'Board listener is not running.', own: 'en', call: 'teamBoardInvites',
+    studio: { teamBoardComments: vi.fn(async () => []) }, view: language => <TeamBoardShare projectId="project" language={language} /> },
+  { name: 'idea discussion', message: 'Das Ideengespräch läuft bereits.', own: 'de', call: 'brainstormIdeas', press: '.ask', view: () => <Ideas /> },
+  { name: 'design rules', message: 'Ungültige Designregeln vom Teamserver.', own: 'de', call: 'designGuide', view: () => <DesignGuidePanel projectId="project" /> },
+  { name: 'dates of a team', message: 'This project calendar has reached its current 500-event limit.', own: null, call: 'teamCalendarEvents',
+    view: () => <TeamCalendarView workspaceId="team" projectId="project" currentMemberId="mia" canManage={false} members={[]} cards={[]} onOpenCard={() => {}} /> },
+  { name: 'column of a team card', message: 'Team action is not permitted.', own: null, call: 'moveTeamCard', enter: ['select', 'done'], press: 'button',
+    view: () => <TeamCardColumnControl {...teamCard} card={{ id: 'card', columnId: 'todo', revision: 1 }} columns={[{ id: 'todo', name: 'Offen' }, { id: 'done', name: 'Fertig' }]} canStartAgent={false} /> },
+  { name: 'title of a team card', message: 'Team action is not permitted.', own: null, call: 'setTeamCardTitle', enter: ['input', 'Tomaten gießen'], press: 'button',
+    view: () => <TeamCardTitleControl {...teamCard} card={{ id: 'card', title: 'Tomaten', revision: 1 }} /> },
+  { name: 'plan of a team card', message: 'Team action is not permitted.', own: null, call: 'setTeamCardPlanning', enter: ['input', 'Beete'], press: 'button',
+    view: () => <TeamCardPlanningControl {...teamCard} card={{ id: 'card', planningArea: null, nextStep: null, revision: 1 }} canApply /> },
+  { name: 'folder for team work', message: 'Der lokale Teamordner muss privat sein.', own: 'de', call: 'teamAgentSetup',
+    view: () => <TeamAgentSetupPanel workspaceId="team" projectId="project" /> },
+  { name: 'start rights of a member', message: 'Für dieses Projekt fehlt die Startberechtigung. Bitte den Owner um Freigabe.', own: 'de', call: 'setTeamAgentStart', press: 'button',
+    view: () => <TeamAgentStartControl workspaceId="team" projectId="project" onSaved={() => {}}
+      member={{ id: 'mia', displayName: 'Mia', role: 'member', roleRevision: 1, canStartAgent: false } as unknown as TeamProjectMember} /> },
 ];
 
-describe.each(cases)('$name', ({ message, own, call, view, studio, press: selector }) => {
+describe.each(cases)('$name', ({ message, own, call, view, studio, enter: entry, press: selector }) => {
   it.each(languages)('says in %s why it was refused', async language => {
     const refusal = refuses(message);
     const host = await show(language, { ...studio, [call]: refusal }, view(language));
+    if (entry) await enter(host, ...entry);
     if (selector) await press(host, selector);
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(refusal).toHaveBeenCalled();
@@ -113,6 +166,17 @@ describe.each(cases)('$name', ({ message, own, call, view, studio, press: select
     expect(shown.join('\n')).toContain(wanted);
     expect(host.textContent).not.toContain('Error invoking');
   });
+});
+
+it.each(languages)('says in %s why the design agent gave no answer', async language => {
+  const message = 'Der Designagent hat keine gültige Antwort geliefert.';
+  const guide = { projectId: 'project', workspaceId: null, revision: 1, draft: { text: '', requestScreenshot: false }, approved: null, history: [] } satisfies DesignGuide;
+  const host = await show(language, {}, <DesignConversation active guide={guide} remote={false} profile={null} busy={false} sending={false} ready canClear question="Farben?"
+    failure={`Error invoking remote method 'studio:discussDesign': Error: ${message}`} notice="" proposal={false} conflict={false}
+    onChange={() => {}} onAsk={() => {}} onClear={() => {}} onReview={() => {}} onReload={() => {}} />);
+  const wanted = shownFailure(language, message);
+  expect(wanted === message).toBe(language === 'de');
+  expect(host.querySelector('[role=alert] p')!.textContent).toBe(wanted);
 });
 
 it('keeps an unknown report in its own words', () => {

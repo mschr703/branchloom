@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { TeamBoardComment, TeamBoardInvite } from '../../shared/team-board';
 import { languageLocale, type LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { projectSettingsCopy } from './project-settings-language';
 import './team-board-share.css';
 
@@ -89,7 +90,7 @@ export function TeamBoardShare({ projectId, language = 'de' }: { projectId: stri
       {comments.length ? <ul>{comments.map((comment) => <li key={comment.id}><div><strong>{comment.cardTitle}</strong><small>{comment.displayName} · {new Date(comment.createdAt).toLocaleString(languageLocale(language))}</small></div><p>{comment.body}</p></li>)}</ul>
         : <p>{t.noComments}</p>}</div>
     <p className="team-board-share-footnote">{t.guestScope}</p>
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {notice ? <p className="inline-note" role="status">{t[notice]}
       {notice === 'createdComments' || notice === 'createdRead' ? ' ' + t.linkExpiry : ''}</p> : null}
   </section>;

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { BROWSER_STEP_RIGHTS, NO_BROWSER_RIGHTS, type AgentBrowserPolicy, type AgentBrowserRights } from '../../shared/agent-browser';
 import { failureText } from '../failure-text';
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { agentBrowserCopy } from './agent-browser-language';
 import './agent-browser-settings.css';
 
@@ -77,7 +78,7 @@ export function AgentBrowserSettings({ projectId, language = 'de' }: { projectId
       <div className="agent-browser-actions"><button type="submit" className="secondary-button" disabled={busy}>{t(saving ? 'saving' : 'save')}</button><small>{t('noScript')}</small></div>
     </form>
     {available === false ? <p className="agent-browser-unavailable" role="status">{t('unavailable')}</p> : null}
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {notice ? <p className="agent-browser-notice" role="status">{notice === 'moved' ? t('moved') : savedPolicy.enabled ? t('saved').replace('{origin}', () => savedPolicy.origin).replace('{rights}', () => granted) : t('denied')}</p> : null}
   </section>;
 }

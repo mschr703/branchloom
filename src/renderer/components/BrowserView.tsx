@@ -9,6 +9,7 @@ import { EarlierBrowserTabs } from './EarlierBrowserTabs';
 import { browserSpaceCopy } from './browser-space-language';
 import { cardPageCopy, pageProblem } from './card-page-language';
 import { failureText } from '../failure-text';
+import { shownFailure } from '../phrase-book';
 import { useBrowserViewport } from '../use-browser-viewport';
 import './browser-diagnostics.css';
 import './browser-space.css';
@@ -204,7 +205,7 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
     {canForget && forgetting ? <div className="browser-earlier shown" role="group" aria-label={s('forget')}><p>{s('forgetConfirm')} {s('forgetHint')}</p><div className="browser-earlier-actions">
       <button type="button" className="danger-button small" disabled={removing} onClick={() => void forget()}>{s('confirmRemove')}</button>
       <button type="button" className="secondary-button small" autoFocus disabled={removing} onClick={leaveForgetting}>{s('cancel')}</button></div></div> : null}
-    {error || state.error ? <div className="browser-error" role="alert">{error || pageProblem(language, { url: state.url, error: state.error! })}</div> : null}
+    {error || state.error ? <div className="browser-error" role="alert">{error ? shownFailure(language, error) : pageProblem(language, { url: state.url, error: state.error! })}</div> : null}
     {card ? <p className="browser-card-note">{s('card', card.title)}</p> : null}
     {notice ? <div className="browser-notice" role="status">{notice}</div> : null}
     {shared ? <small className="browser-device-note">{t('device')}</small> : <details className="browser-bug-recording">

@@ -4,6 +4,7 @@ import { ModelAnswerText } from './ModelAnswerText';
 import { managerReplyLabel } from './manager-reply-language';
 import { teamPeopleText } from './team-people-language';
 import { languageLocale } from '../language';
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { TeamManagerReply } from '../../main/team-manager-replies';
@@ -72,7 +73,7 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
             onClick={() => { void inspectOlderSource(id); }}
             aria-label={t('checkSource', id)}>{t('older', id.slice(0, 8))}</button>)}</div>
       {loadingSourceId ? <p role="status" className="team-manager-source-state">{t('loadingSource')}</p> : null}
-      {sourceError ? <p role="alert" className="team-manager-source-state">{t('sourceOffline')} {sourceError}</p> : null}
+      {sourceError ? <p role="alert" className="team-manager-source-state">{t('sourceOffline')} {shownFailure(language, sourceError)}</p> : null}
       {source ? <section className="team-manager-source-review" aria-label={t('olderSource')}>
         <div><strong>{source.message.authorName}</strong><time dateTime={source.message.createdAt}>{stamp(source.message.createdAt)}</time>
           <button type="button" onClick={() => { sourceRequest.current += 1; setSource(null); }}>{t('close')}</button></div>

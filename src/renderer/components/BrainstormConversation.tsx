@@ -1,3 +1,4 @@
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { ideasCopy } from './ideas-language';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -97,7 +98,8 @@ export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave 
   canPlan?: boolean;
   onPropose?: (draft: FeatureRequest & { savedId: string }) => void;
 }) {
-  const t = ideasCopy[useUiLanguage()];
+  const language = useUiLanguage();
+  const t = ideasCopy[language];
   const log = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState<string>();
   const latest = chat.rounds.at(-1);
@@ -147,7 +149,7 @@ export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave 
     <label className="brainstorm-context"><input type="checkbox" checked={chat.includeProject} disabled={busy}
       onChange={event => chat.include(event.currentTarget.checked)} />
       {chat.team ? t.teamContext : t.localContext}</label>
-    {chat.error && <p role="alert" className="inline-error">{chat.error}</p>}
+    {chat.error && <p role="alert" className="inline-error">{shownFailure(language, chat.error)}</p>}
   </div>;
 }
 

@@ -1,6 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { decisionCopy } from './decision-language';
 import { languageLocale } from '../language';
+import { shownFailure } from '../phrase-book';
 import { AgentIdentity } from './AgentIdentity';
 import { managerReplyLabel } from './manager-reply-language';
 import { focusTeamRequest } from './TeamRequestGroup';
@@ -190,7 +191,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       if (current()) {
         if (messageOf(reason) === RIGHTS_ERROR) {
           setItems([]); setLimited(false); setObservedAt(''); setError(messageOf(reason));
-        } else setNotice(`${t.sourceError}: ${messageOf(reason)}`);
+        } else setNotice(`${t.sourceError}: ${shownFailure(language, reason)}`);
       }
     }
   };
@@ -200,7 +201,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       {observedAt ? <time dateTime={observedAt}>{t.asOf} {new Date(observedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</time> : null}
     </header>
     {loading ? <p role="status">{t.loadingDecisions}</p> : error ?
-      <p className="inline-error" role="alert">{t.unavailable}: {error}</p> :
+      <p className="inline-error" role="alert">{t.unavailable}: {shownFailure(language, error)}</p> :
       items.length ? <><ol>{items.slice(0, expanded ? items.length : MAX_VISIBLE).map((item) => <li key={`${item.kind}:${item.id}`}>
         <div>
           <small>{item.kind === 'card' ? t.cardPlanning : item.kind === 'task' ? t.box : t.linkedTasks} · {item.requesterName}

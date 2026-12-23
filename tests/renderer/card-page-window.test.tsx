@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useCardPreview } from '../../src/renderer/components/CardPreviewPane';
 import { PageWindow } from '../../src/renderer/PageWindow';
 import { LANGUAGE_STORAGE_KEY } from '../../src/renderer/language';
+import { shownFailure } from '../../src/renderer/phrase-book';
 import { THEME_STORAGE_KEY } from '../../src/renderer/theme';
 import { CARD_PREVIEW_ENDED } from '../../src/shared/browser-space';
 import type { BrowserState, BrowserTabState } from '../../src/shared/types';
@@ -116,6 +117,14 @@ it('explains a failed page in the window in plain words and tries again', async 
   await click('Erneut versuchen'); expect(api.open).toHaveBeenLastCalledWith(own.url);
   await act(async () => tell(tab({ window: true, error: CARD_PREVIEW_ENDED }))); await settle();
   await click('Erneut versuchen'); expect(api.open).toHaveBeenLastCalledWith(null);
+});
+
+it('says in the language of the app why the window refused an address', async () => {
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, 'en');
+  api.open.mockRejectedValueOnce(new Error("Error invoking remote method 'page-window:open': Error: Bitte eine gültige Webadresse eingeben."));
+  await show(<PageWindow api={api} />); await submit('localhost:');
+  expect(mount.querySelector('[role="alert"]')!.textContent).toBe(shownFailure('en', 'Bitte eine gültige Webadresse eingeben.'));
+  expect(mount.textContent).not.toContain('Webadresse');
 });
 
 it('follows the language and the appearance of the app', async () => {

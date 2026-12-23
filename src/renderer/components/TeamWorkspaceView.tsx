@@ -6,6 +6,7 @@ import { AccountActions } from './AccountEntry';
 import { accountText } from './account-language';
 import { githubText } from './account-github-language';
 import { teamAccessText, teamRoleName } from './team-access-language';
+import { shownFailure } from '../phrase-book';
 import { teamFailure } from '../team-failure';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
@@ -139,7 +140,7 @@ export function TeamMemberColorControl({ member, workspaceId, projectId, onSaved
       {TEAM_MEMBER_COLORS.map((color) => <option key={color} value={color}>{colorNames[color]}</option>)}
     </select></label>
     <button type="button" className="secondary-button" disabled={busy || next === current} onClick={() => void save()}>{busy ? t.savingColor : t.saveColor}</button>
-    {error ? <p className="inline-error" role="alert">{error} {t.refreshError}</p> : null}
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)} {t.refreshError}</p> : null}
   </details>;
 }
 
@@ -369,7 +370,7 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
                 workspaceId={workspaceId} projectId={projectId} onSaved={onRoleChanged} />}
           </div>
         </li>;
-      })}</ul> : rosterError ? <p className="inline-error" role="alert">{t.membersError} {rosterError}</p>
+      })}</ul> : rosterError ? <p className="inline-error" role="alert">{t.membersError} {shownFailure(language, rosterError)}</p>
         : <p className="team-workspace-muted" role="status">{fallbackMember ? t.membersLoading : t.rosterLoading}</p>}
       {!hosted && (agentAccess === 'ask' || agentAccess === 'planning') &&
         <p className="team-agent-request">{agentAccess === 'ask' ? t.approval : teamAccessText[language].plannerHint}</p>}
@@ -428,7 +429,8 @@ export function TeamWorkspaceView(props: Props) {
 function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localOwner, area = 'team', onConnected, onSignedOut, onOpenDiscussion,
   onOpenCard, onOpenWhiteboard, onOpenCalendar, registerLeaveGuard, focusPlanRequest, focusDiscussion,
   focusCalendar, focusWhiteboard, focusManager, handoffFocus, onManagerNavigate, chatOverlayProjectId }: Props & { workspaceId: string; projectId: string }) {
-  const t = teamProjectText[useUiLanguage()];
+  const language = useUiLanguage();
+  const t = teamProjectText[language];
   const [access, setAccess] = useState<'start' | 'invite' | 'rights' | null>(null);
   const [workArea, setWorkArea] = useState<TeamArea>('members');
   const [managerDraft, setManagerEditing] = useState(false);
@@ -629,7 +631,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   const calendar = isHere(focusCalendar) ? focusCalendar : null;
   const requestId = isHere(focusPlanRequest) ? focusPlanRequest!.requestId : null;
   const scoped = { workspaceId, projectId };
-  const status = error ? <p className="inline-error" role="alert">{error}</p> : !workspace ?
+  const status = error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : !workspace ?
     <p className="team-workspace-muted" role="status">{t.connecting}</p> : !selectedProject ?
     <p className="team-workspace-muted">{t.noShared}</p> : null;
 

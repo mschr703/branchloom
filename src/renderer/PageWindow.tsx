@@ -7,6 +7,7 @@ import { cardPageCopy, pageProblem } from './components/card-page-language';
 import './components/card-preview-pane.css';
 import { failureText } from './failure-text';
 import { currentLanguage } from './language';
+import { shownFailure } from './phrase-book';
 import { themeColorScheme, useTheme } from './theme';
 import { useBrowserViewport } from './use-browser-viewport';
 
@@ -43,7 +44,7 @@ export function PageWindow({ api }: { api: PageWindowAPI }) {
         <input id="page-window-address" type="text" inputMode="url" autoComplete="off" spellCheck={false} value={address} onChange={event => setAddress(event.target.value)} />
         <button type="submit" className="secondary-button">{t('open')}</button></form>
     </div>
-    {error ? <p className="card-preview-error" role="alert">{error}</p> : null}
+    {error ? <p className="card-preview-error" role="alert">{shownFailure(language, error)}</p> : null}
     <div className="card-preview-viewport" ref={viewport}>
       {tab?.error ? <div><p role="alert">{pageProblem(language, { url: tab.url, error: tab.error })}</p>
         <button type="button" className="secondary-button" onClick={() => act(api.open(tab.error === CARD_PREVIEW_ENDED ? null : tab.url))}>{t('retry')}</button></div> : null}

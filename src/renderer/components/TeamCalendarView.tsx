@@ -6,6 +6,7 @@ import { teamCardCompletions, type TeamCalendarCard } from '../team-calendar-pro
 import type { MeetingProposal } from '../meeting-proposal';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import { memberColor } from '../../shared/team-member-color';
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { calendarCopy, calendarFormat } from './calendar-language';
 import { GoogleCalendarDialog } from './GoogleCalendarDialog';
@@ -399,7 +400,7 @@ function MemberCalendar({ workspaceId, projectId, currentMemberId, canManage, me
         <button type="button" className="icon-button" aria-label={t.refresh} title={t.refresh} onClick={() => void refresh('manual')}><RefreshCw size={16} /><span className="sr-only">{t.refresh}</span></button>
         {canManage && snapshot && <button type="button" className="primary-button" aria-label={t.newEvent} disabled={busy} onClick={startNew}><Plus size={16} />{t.newItem}</button>}
       </div></header>}
-    {error ? <p className="inline-error" role="alert">{typeof error === 'string' ? error : t[error.key]}</p> : null}
+    {error ? <p className="inline-error" role="alert">{typeof error === 'string' ? shownFailure(language, error) : t[error.key]}</p> : null}
     {conflict && !error && <p className="inline-error" role="alert">{t.eventChanged}</p>}
     {proposal && !snapshot && !error && <p role="status">{t.loadingCalendar}</p>}
     {stale && snapshot ? <p className="team-calendar-stale" role="status">{t.stale.replace('{time}', new Date(snapshot.observedAt).toLocaleTimeString(format.locale))}</p> : null}

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { ArrowRight, ArrowUp, LoaderCircle, LockKeyhole, PenTool, RefreshCw, RotateCcw } from 'lucide-react';
 import { DESIGN_HISTORY_LIMIT, DESIGN_QUESTION_LIMIT, type DesignGuide } from '../../shared/design-guide';
+import { shownFailure } from '../phrase-book';
 import { withShortcut } from '../shortcut-language';
 import { isShortcut } from '../shortcuts';
 import { useUiLanguage } from '../ui-language';
@@ -66,7 +67,7 @@ export function DesignConversation({ receipt, active, guide, remote, profile, pa
         {message('agent', sending
           ? <p className="design-reply-pending" role="status"><LoaderCircle size={16} aria-hidden />{t('thinking')}</p>
           : <div className="design-reply-error" role="alert">
-            <strong>{t('failed')}</strong><p>{failure}</p>
+            <strong>{t('failed')}</strong><p>{shownFailure(language, failure)}</p>
             <div className="design-guide-actions">
               <button type="button" className="secondary-button" disabled={!canSend} onClick={onAsk}>
                 <RotateCcw size={15} aria-hidden />{t('retry')}</button>

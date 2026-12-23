@@ -1,5 +1,6 @@
 import type { LanguagePreference } from './language';
 import { failureText } from './failure-text';
+import { teamReports } from './team-reports';
 
 const languages: LanguagePreference[] = ['de', 'en', 'fr', 'zh-CN', 'ru'];
 const reasons: [RegExp, string[]][] = [
@@ -97,17 +98,24 @@ const reasons: [RegExp, string[]][] = [
     'The selected project knowledge has changed. Nothing was started. Check the selection, then start again.',
     'Les connaissances du projet choisies ont changé. Rien n’a été lancé. Vérifiez la sélection, puis relancez.',
     '所选项目知识已更改，未启动任何内容。请检查选择后重新启动。', 'Выбранные знания о проекте изменились. Ничего не запущено. Проверьте выбор и запустите снова.']],
-  [/^Coordinator returned an invalid/, [
+  [/^Coordinator (?:returned|confirmed) (?:an? |duplicate |invalid |unexpected |unrelated |no )/, [
     'Der Teamserver hat unerwartet geantwortet. Prüfe, ob Branchloom hier und beim Team-Owner aktuell ist.',
     'The team server gave an unexpected answer. Check that Branchloom is up to date here and at the team owner.',
     'Le serveur d’équipe a donné une réponse inattendue. Vérifiez que Branchloom est à jour ici et chez le propriétaire.',
     '团队服务器返回了意外的响应。请检查此处和团队所有者的 Branchloom 是否为最新版本。',
     'Сервер команды дал неожиданный ответ. Проверьте, обновлён ли Branchloom здесь и у владельца команды.']],
+  [/^Invalid (?:(?:invited )?team|invitation|member|manager|planning|discussion|card event) /, [
+    'Diese Angaben passen nicht zum Teamprojekt. Lade neu und prüfe deine Eingabe.',
+    'These details do not fit the team project. Reload and check what you entered.',
+    'Ces informations ne correspondent pas au projet d’équipe. Rechargez et vérifiez votre saisie.',
+    '这些信息与团队项目不符。请重新加载并检查你的输入。',
+    'Эти данные не подходят к проекту команды. Обновите данные и проверьте ввод.']],
 ];
 
 /** Says what a refused or failed team request means. An unknown reason stays as it is, so nothing gets hidden. */
 export function teamFailure(reason: unknown, language: LanguagePreference): string {
   const message = failureText(reason);
+  if (Object.hasOwn(teamReports, message)) return teamReports[message]![languages.indexOf(language)]!;
   for (const [pattern, texts] of reasons) {
     const match = pattern.exec(message);
     if (match) return texts[languages.indexOf(language)]!.replace('{0}', match[1] ?? '');

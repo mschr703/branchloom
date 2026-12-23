@@ -1,4 +1,5 @@
 import { useUiLanguage } from '../ui-language';
+import { shownFailure } from '../phrase-book';
 import { teamManagerText } from './team-manager-language';
 import { managerEntry } from './ManagerNavigation';
 import { ManagerGap, useSwitchedOn } from './ManagerGap';
@@ -152,7 +153,7 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
         <button type="button" className="primary-button" disabled={busy || !executableAgent || levelBlocked || (!hasCodex && !currentSaved.agentId)} onClick={() => void save()}>{busy ? t.saving : t.save}</button>
       </> : currentSaved && !unavailable && !isOwner ? <p>{currentSaved.agentId && currentSaved.memberQuestionsEnabled ? t.allowed : t.notAllowed} {t.ownerOnly}</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
-      {error ? <p className="inline-error" role="alert">{error}</p> : null}
+      {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     </div>;
   if (onSaved) return content;
   return <details className="team-manager-settings">

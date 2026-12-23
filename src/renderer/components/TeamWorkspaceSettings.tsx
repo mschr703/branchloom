@@ -1,6 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { githubCondition, teamAccessText, teamRoleName } from './team-access-language';
 import { languageLocale } from '../language';
+import { shownFailure } from '../phrase-book';
 import { AccountActions } from './AccountEntry';
 import { accountText } from './account-language';
 import { DeviceConnection, deviceText, usableDeviceLink, useDeviceProbe } from './DeviceConnection';
@@ -658,7 +659,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
           setEntry('create'); resetJoin();
         }}><UsersRound size={17} />{t.create}</button>
       </nav>}
-      {!loading && entryError[entry] ? <p className="inline-error" role="alert">{entryError[entry]}</p> : null}
+      {!loading && entryError[entry] ? <p className="inline-error" role="alert">{shownFailure(language, entryError[entry])}</p> : null}
       {entry === 'join' && !loading && !entryError.join ? <div className="team-workspace-join">
       {savedCloud && !identity?.personal && !busy && <div className="team-saved-account">
         <span>{t.saved} <strong>{savedCloud.displayName}</strong></span>
@@ -841,7 +842,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
       </details> : null}
     </div> : null}
     {git.feedback}
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {notice ? <p className="inline-note" role="status">{notice}</p> : null}
   </section>;
 }

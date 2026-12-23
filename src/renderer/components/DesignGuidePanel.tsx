@@ -5,6 +5,7 @@ import { DesignConversation } from './DesignConversation';
 import { DesignRuleChange } from './DesignRuleChange';
 import { guideLabels } from './design-guide-language';
 import { previewLabels } from './design-preview-language';
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { RefreshCw } from 'lucide-react';
 import type { AgentPreset } from '../../shared/types';
@@ -51,7 +52,7 @@ export function DesignGuidePanel(props: GuideProps) {
     return () => { active = false; };
   }, [projectId, Boolean(team), Boolean(props.initial), attempt]);
   const initial = props.initial ?? (!team && local?.projectId === projectId ? local : undefined);
-  if (!initial) return error ? <div role="alert" className="inline-error">{error}
+  if (!initial) return error ? <div role="alert" className="inline-error">{shownFailure(language, error)}
     <button className="text-button" type="button" onClick={() => setAttempt(value => value + 1)}>{t('reload')}</button>
   </div> : <p role="status">{common('loadingRules')}</p>;
   const scope = team ? JSON.stringify(['team', team.workspaceId, projectId, team.expectedMemberId])
@@ -187,7 +188,7 @@ function GuideEditor({ projectId, actions, initial, onOpenAgents, team, onRefres
     value.allowOwnerReview ? t('sharingAllowed') : ''].filter(Boolean).join(' · ');
 
   return <section className="design-guide" aria-label={chat ? common('chat') : common('rules')}>
-    {error && <div role="alert" className="inline-error">{error}
+    {error && <div role="alert" className="inline-error">{shownFailure(language, error)}
       <button type="button" className="text-button" disabled={busy} onClick={reload}>
         <RefreshCw size={15} aria-hidden /> {t('reload')}
       </button>

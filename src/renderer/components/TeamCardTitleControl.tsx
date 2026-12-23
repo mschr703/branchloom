@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useUiLanguage } from '../ui-language';
 import { failureText } from '../failure-text';
+import { shownFailure } from '../phrase-book';
 import { cardFieldLabels, lostConnection } from './team-card-fields-language';
 
 type CardTitle = { id: string; title: string; revision: number };
@@ -11,7 +12,8 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
   workspaceId: string; projectId: string; expectedMemberId?: string; card: CardTitle; offline?: boolean;
   onReload: () => Promise<void>; onSaved?: () => void; onEditing?: (dirty: boolean) => void;
 }) {
-  const t = cardFieldLabels(useUiLanguage());
+  const language = useUiLanguage();
+  const t = cardFieldLabels(language);
   const [edit, setEdit] = useState<Edit>({ cardId: card.id, title: card.title,
     baseTitle: card.title, baseRevision: card.revision });
   const [operation, setOperation] = useState<'saving' | 'loading' | null>(null);
@@ -117,7 +119,7 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
       {(stale || error || conflict) ? <><button type="button" className="text-button" disabled={locked}
         onClick={() => void refresh()}>{t(confirmReplace ? 'titleDiscard' : 'reload')}</button>
         {confirmReplace ? <p className="team-card-title-stale" role="status">{t('titleDiscardHint')}</p> : null}</> : null}
-      {error || conflict ? <p className="inline-error" role="alert">{error || t('titleChanged')}</p> : null}
+      {error || conflict ? <p className="inline-error" role="alert">{error ? shownFailure(language, error) : t('titleChanged')}</p> : null}
     </>}
   </form>;
 }

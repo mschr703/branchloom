@@ -45,6 +45,7 @@ import './motion';
 import { UiLanguageContext } from './ui-language';
 import { currentLanguage, languageText, persistLanguage, shellText, type LanguageKey, type LanguagePreference } from './language';
 import { failureMessage } from './failure-message';
+import { shownFailure } from './phrase-book';
 import { failureText } from './failure-text';
 import { FailureBanner } from './components/FailureBanner';
 import type { BrowserOwner } from '../shared/browser-space';
@@ -1290,7 +1291,7 @@ export function App() {
         sessions={localSnapshot.sessions} running={localSnapshot.runPause.running}
         onOpenCard={id => navigateToEntity('card', id)} />}
       <RequestedPlanning language={language} onApplied={refresh} />
-      {error ? <FailureBanner key={error} text={error} dismissLabel={text.dismissError} onDismiss={() => setError('')} /> : null}
+      {error ? <FailureBanner key={error} text={shownFailure(language, error)} dismissLabel={text.dismissError} onDismiss={() => setError('')} /> : null}
       {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
       <div className={chatWindow.side || besideResults ? 'project-stage has-side-chat' : 'project-stage'} ref={chatWindow.stage}>
       <ConversationPlanProvider pageKey={accessLost ? null : pageKey} workflows={view === 'workflows'} open={() => {

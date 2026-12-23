@@ -1,4 +1,5 @@
 import { useUiLanguage } from '../ui-language';
+import { shownFailure } from '../phrase-book';
 import { projectChatText } from './project-chat-language';
 import { requireProjectMember } from '../project-member';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -35,7 +36,8 @@ interface Props {
 
 /** Never resolve a remote project through a potentially unrelated local project with the same ID. */
 export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWorkspaceId, expectedMemberId, active, focusTopic, onDeviceManager, onPrivateChange, onOpenCard, onPrivateWork, onManagerNavigate, onQuestionWork, onDraftWork, onBoardDiscussion }: Props) {
-  const t = projectChatText[useUiLanguage()];
+  const language = useUiLanguage();
+  const t = projectChatText[language];
   const [access, setAccess] = useState<Access | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -138,7 +140,7 @@ export function TeamProjectChatPane({ projectId, remoteWorkspaceId, expectedWork
       (!expectedMemberId || expectedMemberId === memberId) && active && !error && access.deputyEligible && window.studio.supportsDeviceManager?.()));
   return <section className="project-chat-team-pane" aria-label={t.teamProjectChat}>
     {loading && active ? <p role="status">{t.checkAccess}</p> : null}
-    {error ? <p className="inline-error" role="alert">{error} <button type="button" className="text-button"
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)} <button type="button" className="text-button"
       onClick={() => setRetry(value => value + 1)}>{t.retry}</button></p> : null}
     {!loading && !error && !access ? <p>{t.localHint}</p> : null}
     {access && access.projectId === projectId && (!remoteWorkspaceId || access.workspaceId === remoteWorkspaceId) &&

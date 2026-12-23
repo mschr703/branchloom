@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useUiLanguage } from '../ui-language';
 import { failureText } from '../failure-text';
+import { shownFailure } from '../phrase-book';
 import { cardFieldLabels, lostConnection } from './team-card-fields-language';
 
 const hidden = '[Sensitive planning text hidden]';
@@ -20,7 +21,8 @@ export function TeamCardPlanningControl(props: Props) {
 }
 
 function PlanningFields({ workspaceId, projectId, expectedMemberId, card, canApply, offline, onReload, onSaved, onEditing, protectedText }: Props & { protectedText: boolean }) {
-  const t = cardFieldLabels(useUiLanguage());
+  const language = useUiLanguage();
+  const t = cardFieldLabels(language);
   const [draft, setDraft] = useState<{ area: string; step: string; base: Plan } | null>(null);
   const [saved, setSaved] = useState<Plan | null>(null);
   const [operation, setOperation] = useState<'saving' | 'loading' | null>(null);
@@ -99,7 +101,7 @@ function PlanningFields({ workspaceId, projectId, expectedMemberId, card, canApp
     </div>}
     <div className="team-card-planning-actions"><button type="submit" className="secondary-button small"
       disabled={!canSave}>{t(retry?.uncertain ? 'verify' : 'savePlan')}</button></div>
-    {error ? <p role="alert" className="inline-error">{error} <button type="button" className="text-button" disabled={locked}
+    {error ? <p role="alert" className="inline-error">{shownFailure(language, error)} <button type="button" className="text-button" disabled={locked}
       onClick={() => void onReload().then(() => setError('')).catch(() => setError(t('reloadFailed')))}>{t('reload')}</button></p> : null}
   </form>;
 }

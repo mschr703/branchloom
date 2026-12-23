@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamAgentScope, TeamAgentSetup } from '../../shared/team-agent-setup';
 import { reviewBaseMessage } from '../review-base-message';
-import { teamFailure } from '../team-failure';
+import { shownFailure } from '../phrase-book';
 import { ChangelogRevision } from './ChangelogInspector';
 import './team-agent-setup.css';
 
@@ -230,7 +230,7 @@ function ProjectSetup({ workspaceId, projectId, memberId, compact = false, owner
     aria-label={compact ? t.localCopy : t.sharedVersion}>
     <div className="team-agent-summary">
       {!compact && <h3>{t.sharedVersion}</h3>}
-      {error ? <p className="inline-error" role="alert">{error}</p> :
+      {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> :
         <p role="status">{busy || (required ? repository('chooseSource')
           : setup ? checkoutStatus(setup, manage, step, compact, t) : t.checkingBase)}</p>}
       {!compact && !busy && step === 'overview' && (setup?.kind === 'commit' || setup?.kind === 'host') && setup.commit && <>
@@ -264,7 +264,7 @@ export function TeamAgentStartControl({ workspaceId, projectId, member, onSaved 
       await window.studio.setTeamAgentStart({ workspaceId, projectId, memberId: member.id,
         grant: !granted, expectedRoleRevision: member.roleRevision, expectedCanStartAgent: granted });
       onSaved();
-    } catch (reason) { setError(teamFailure(messageOf(reason, t), language)); }
+    } catch (reason) { setError(messageOf(reason, t)); }
     finally { setBusy(false); }
   }
   return <>
@@ -272,6 +272,6 @@ export function TeamAgentStartControl({ workspaceId, projectId, member, onSaved 
       aria-label={`${t.startFor} ${member.displayName}`} aria-busy={busy} disabled={busy}
       title={`${t.startAction} ${member.displayName} ${granted ? t.deny : t.allow}`}
       onClick={() => void toggle()}><span aria-hidden="true" />{busy ? t.saving : t.agentStart}</button>
-    {error && <span className="inline-error" role="alert">{error}</span>}
+    {error && <span className="inline-error" role="alert">{shownFailure(language, error)}</span>}
   </>;
 }
