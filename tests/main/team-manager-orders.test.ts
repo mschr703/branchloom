@@ -53,6 +53,7 @@ function fixture(cards: Array<{ title: string; description?: string; column?: nu
 
 type Row = { id: string; title: string; column: string; text?: string; note?: string; info?: true; description?: string | null };
 const boardOf = (prompt: string) => JSON.parse(/^Board: (.*)$/mu.exec(prompt)?.[1] ?? 'null') as { cards: Row[]; notSupplied?: number } | null;
+const columnsOf = (prompt: string) => JSON.parse(/^Columns: (.*)$/mu.exec(prompt)?.[1] ?? 'null') as Array<{ name: string; cards?: number; purpose?: string; startsAgent?: true }> | null;
 const detailsOf = (prompt: string) => JSON.parse(/^Project cards \([^\n]*?\): (\[.*\])$/mu.exec(prompt)![1]!) as Row[];
 const supplied = (prompt: string) => [...boardOf(prompt)?.cards ?? [], ...detailsOf(prompt)];
 
@@ -89,6 +90,18 @@ it('tells the manager which cards the team already keeps as information', async 
   markCardReferences(f.store, [f.cards[2]!.id]);
   const { prompts } = await f.ask('Welche sind nur Infos?', [{ answer: 'Die Spielerklärung.', basis: 'project', cite: ['Spielerklärung'] }]);
   expect(boardOf(prompts[0]!)!.cards.filter(card => card.info).map(card => card.title)).toEqual(['Spielerklärung']);
+});
+
+it('knows every column of the team, also an empty one, and what people wrote about it', async () => {
+  const f = fixture(), set = f.store.db.prepare('UPDATE columns SET purpose=? WHERE id=?'), columns = f.store.snapshot(f.project.id).columns;
+  set.run('Karten, die jemand prüfen soll', columns.at(-2)!.id);
+  set.run(`Schlüssel sk-${'S'.repeat(24)}`, columns.at(-1)!.id);
+  const { reply, prompts } = await f.ask('Wofür ist die vorletzte Spalte da?', [{ answer: 'Dort prüft jemand die Karten.', basis: 'project', cite: ['board'] }]);
+  const shown = columnsOf(prompts[0]!)!;
+  expect(shown.map(column => column.name)).toEqual(columns.map(column => column.name));
+  expect(shown.reduce((sum, column) => sum + column.cards!, 0)).toBe(shop.length);
+  expect(shown.map(column => column.purpose)).toEqual(columns.map((_, index) => index === columns.length - 2 ? 'Karten, die jemand prüfen soll' : undefined));
+  expect(reply.body).toBe('Dort prüft jemand die Karten.');
 });
 
 it('keeps a wish that was made from descriptions inside their smaller audience', async () => {

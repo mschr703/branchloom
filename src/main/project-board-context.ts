@@ -1,6 +1,7 @@
-import type { Card, Column } from '../shared/types';
+import type { Card } from '../shared/types';
 import type { EvaluatedCards } from '../shared/project-chat';
 import type { ProjectMemoryHit } from '../shared/project-memory-index';
+import { openPurpose } from './planning-board-columns';
 import { MAX_PLANNING_CONTEXT_CARDS, relevantTitles } from './project-card-context';
 import { visibleText } from './project-memory-index';
 import { redactSensitiveText, scanModelContext, sharedTeamTitle } from './sensitive-content';
@@ -17,7 +18,9 @@ export interface BoardRow {
   /** The person marked this card as information. It is never work. */
   info?: true; priority?: string; area?: string; due?: string;
 }
-export interface BoardContext { rows: BoardRow[]; hits: Map<string, ProjectMemoryHit>; total: number;
+/** `cards` counts all active cards, also those that are not supplied. It is absent if nobody knows it. */
+export interface BoardColumn { name: string; cards?: number; purpose?: string; startsAgent?: true }
+export interface BoardContext { columns: BoardColumn[]; rows: BoardRow[]; hits: Map<string, ProjectMemoryHit>; total: number;
   /** The team server has more cards than it handed over and does not say how many. */ uncounted?: true }
 /** What an answer rests on when it could not cover every card. `total` is absent if nobody knows it. */
 export const evaluatedCards = (board: BoardContext): EvaluatedCards | undefined => board.uncounted ? { cards: board.rows.length }
@@ -34,7 +37,7 @@ const cut = (text: string, limit: number) => text.length <= limit ? text
   : text.slice(0, limit - 2).replace(/[\ud800-\udbff]$/u, '').trimEnd() + ' …';
 
 /** Every card in one bounded list with short numbers, in board order. Archived cards only join when asked for the whole history. */
-export function boardContext(cards: readonly Card[], columns: readonly Column[], question: string,
+export function boardContext(cards: readonly Card[], columns: readonly { id: string; name: string; purpose?: string; autoStart?: boolean; startsAgent?: boolean }[], question: string,
   { references = [], archived = false, keep = [], missing = 0, describe = card => modelText(card.description) }: { references?: readonly string[]; archived?: boolean;
     /** Cards of the board that the caller could not load. */ missing?: number | 'unknown';
     /** Cards that the caller describes in detail. */ keep?: readonly string[];
@@ -71,5 +74,9 @@ export function boardContext(cards: readonly Card[], columns: readonly Column[],
       ...(info.has(card.id) && { info: true as const }), ...(card.priority !== 'none' && { priority: card.priority }),
       ...(area && { area: cut(area, MAX_NAME) }), ...(card.plannedDueDate && { due: card.plannedDueDate }) };
   });
-  return { rows, hits, total: listed.length + (missing === 'unknown' ? 0 : missing), ...(missing === 'unknown' && { uncounted: true as const }) };
+  const filled = new Map<string, number>();
+  for (const { archivedAt, columnId } of cards) if (!archivedAt) filled.set(columnId, (filled.get(columnId) ?? 0) + 1);
+  const shown = columns.map(({ id, purpose, autoStart, startsAgent }): BoardColumn => ({ name: names.get(id)!, ...(!missing && { cards: filled.get(id) ?? 0 }),
+    ...(openPurpose(purpose) && { purpose }), ...((autoStart || startsAgent) && { startsAgent: true as const }) }));
+  return { columns: shown, rows, hits, total: listed.length + (missing === 'unknown' ? 0 : missing), ...(missing === 'unknown' && { uncounted: true as const }) };
 }

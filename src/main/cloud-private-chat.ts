@@ -3,7 +3,7 @@ import type { PrivateChatFinding, PrivateChatRequest, PrivateChatView } from '..
 import { deviceManagerErrors as errors, deviceManagerFailure, type DeviceManagerScope } from '../shared/device-manager';
 import { MAX_CHAT_SOURCES, projectChatBases, type ProjectChatBasis, type ProjectChatInput } from '../shared/project-chat';
 import { validManagerId } from '../shared/team-manager-check-validation';
-import type { AgentPreset, Card, Column } from '../shared/types';
+import type { AgentPreset, Card } from '../shared/types';
 import { runIsolatedTextReview } from './device-manager-cli';
 import { boardPrompt, correctionFor, HOW_TO_TALK, INFO_OR_TASK, NO_ACTION, organizeGoal, organizeRule, replyLanguage, sourceKey, withTitles } from './manager-prompt';
 import { BOARD_SOURCE, boardContext, evaluatedCards, type BoardContext } from './project-board-context';
@@ -75,7 +75,7 @@ type Board = Awaited<ReturnType<Reader['board']>>;
 /** Titles and saved planning only. Members see the same on the board. */
 const privateBoard = (board: Board, question: string, keep: readonly string[]) => boardContext(board.cards.map((card): Card =>
   ({ id: card.id, columnId: card.columnId, title: card.title, priority: card.priority, planningArea: card.planningArea, plannedDueDate: card.plannedDueDate,
-    description: '', archivedAt: null, updatedAt: board.observedAt }) as Card), board.columns as Column[], question,
+    description: '', archivedAt: null, updatedAt: board.observedAt }) as Card), board.columns, question,
 { keep, describe: () => '', missing: !board.truncated ? 0 : board.totalCards === undefined ? 'unknown' : Math.max(0, board.totalCards - board.cards.length) });
 
 /** What an answer about this card rests on. */

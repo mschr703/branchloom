@@ -109,6 +109,14 @@ liveIt('understands everyday messages and orders with a real CLI', async () => {
     // The answer may cite another card as evidence, but the named card comes first.
     expect(titles(single)[0]).toBe('Münzen');
     turns = [];
+    const [ideas, , , last] = store.snapshot(project.id).columns, described = store.db.prepare('UPDATE columns SET purpose=? WHERE id=?');
+    described.run('Alles, was noch nicht entschieden ist', ideas!.id);
+    described.run('Wird vor jeder Veröffentlichung einmal durchgespielt', last!.id);
+    const place = await ask(`wofür ist eigentlich ${last!.name} da und liegt da schon was drin`);
+    expect(place.answer).toMatch(/durchgespielt|durchspielen|Veröffentlichung/i);
+    expect(place.answer).toMatch(/leer|kein|nichts|noch nicht/i);
+    expect(place.unproven).toBeFalsy();
+    turns = [];
     const tutorial = await ask('wie macht man eigentlich ein gutes tutorial für so ein spiel');
     expect(tutorial.answer).not.toMatch(/was für ein(?:e art)? spiel/i);
     turns = [];

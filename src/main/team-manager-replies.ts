@@ -552,7 +552,7 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
           { field: `Team message ${message.id} author`, text: message.author_name },
           { field: `Team message ${message.id} body`, text: message.body },
         ]), ...replies.map(reply => ({ field: 'Earlier manager reply', text: `${reply.question}\n${reply.answer}` })),
-        ...(catalog.board ? [{ field: 'Board', text: JSON.stringify(catalog.board.rows) }] : []),
+        ...(catalog.board ? [{ field: 'Board', text: JSON.stringify([catalog.board.columns, catalog.board.rows]) }] : []),
         ...catalog.cards.map((card) => ({ field: `Team card ${card.id}`, text: JSON.stringify(card) }))]);
       if (actor.role !== 'owner' && !attempt) reserveMemberAttempt(store, { workspaceId: actor.workspaceId,
         memberId: actor.id, projectId: input.projectId, sourceMessageId: source.id,

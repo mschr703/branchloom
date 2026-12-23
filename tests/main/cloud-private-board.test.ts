@@ -12,6 +12,7 @@ const reply = (answer: string, more: Partial<PrivateAnswer> = {}): PrivateAnswer
 /** The numbers of the board list as the agent sees them. */
 const listed = (prompt: string) => JSON.parse(/^Board: (.*)$/mu.exec(prompt)![1]!) as
   { cards: { id: string; title: string; column: string }[]; notSupplied?: number | 'unknown' };
+const columnsOf = (prompt: string) => JSON.parse(/^Columns: (.*)$/mu.exec(prompt)?.[1] ?? 'null') as Array<{ name: string; cards?: number; purpose?: string; startsAgent?: true }> | null;
 const number = (prompt: string, title: string, column?: string) =>
   listed(prompt).cards.find(card => card.title === title && (!column || card.column === column))!.id;
 
@@ -26,7 +27,7 @@ function fixture(titles: readonly string[] = ['Inventar', 'Münzen', 'Türen kle
   const workspace = { workspaceName: 'Other workspace', member: { workspaceId, id: memberId, role: secret.role, revokedAt: null as string | null,
     displayName: secret.displayName }, projects: [{ id: projectId, name: 'Synthetic work', archived: false, canEditDraft: false,
     canManageTask: admin, canStartAgent: admin, canShareResult: false, canAcceptPlan: admin, canProposePlan: admin }] };
-  const columns = ['Ideen', 'To Do', 'Fertig'].map(name => ({ id: randomUUID(), name }));
+  const columns: { id: string; name: string; purpose?: string; startsAgent?: boolean }[] = ['Ideen', 'To Do', 'Fertig'].map(name => ({ id: randomUUID(), name }));
   const board: { projectPauseState: string; truncated: boolean; totalCards?: number; columns: typeof columns; cards: Record<string, unknown>[] } = {
     projectPauseState: 'active', truncated: false, columns, cards: titles.map((title, index) => ({ id: randomUUID(), title, columnId: columns[index % 3]!.id,
       revision: 1, priority: index ? 'none' : 'high', planningArea: index ? null : 'Spielregeln', plannedDueDate: index ? null : '2027-01-04', nextStep: 'Confidential draft' })) };
@@ -82,7 +83,20 @@ it.each([['a server that counts', 320, 320], ['an older server', undefined, unde
   expect(listed(prompts[0]!)).toMatchObject({ notSupplied: totalCards ? totalCards - supplied : 'unknown' });
   expect(listed(prompts[0]!).cards).toHaveLength(supplied);
   expect(prompts[0]).not.toContain('No other active card exists');
+  // Nobody knows where the missing cards are.
+  expect(columnsOf(prompts[0]!)).toEqual(['Ideen', 'To Do', 'Fertig'].map(name => ({ name })));
   expect(view.finding!.evaluated).toEqual({ cards: supplied, ...(total && { total }) });
+});
+
+it('knows what the columns of a cloud project are for', async () => {
+  const f = fixture();
+  Object.assign(f.board.columns[0]!, { purpose: 'Noch nicht entschieden' });
+  Object.assign(f.board.columns[1]!, { startsAgent: true, purpose: 'Schlüssel sk-' + 'x'.repeat(28) });
+  // A team server sends this in place of a protected text.
+  f.board.columns.push({ id: randomUUID(), name: 'Archiv', startsAgent: false, purpose: '[Sensitive title hidden]' });
+  const { view, prompts } = await f.ask('Wofür sind die Spalten?', [reply('Links liegt Offenes.', { citedCards: ['board'] })]);
+  expect(columnsOf(prompts[0]!)).toEqual([{ name: 'Ideen', cards: 1, purpose: 'Noch nicht entschieden' }, { name: 'To Do', cards: 1, startsAgent: true }, { name: 'Fertig', cards: 1 }, { name: 'Archiv', cards: 0 }]);
+  expect(view.answer).toBe('Links liegt Offenes.');
 });
 
 it('keeps the cards that fit the question when a board has more than 300', async () => {
