@@ -11,7 +11,8 @@ import { recipientChanged, type ChatSource, type ProjectChatFinding, type Projec
 import type { PlanningScope } from '../../shared/project-planning';
 import type { SketchRequest } from '../chat-sketch-layout';
 import { prepareChatCanvasNode } from '../project-chat-canvas';
-import { deadlineError } from './workflow-language';
+import { shownFailure } from '../phrase-book';
+import { chatProblemText, type ChatProblem } from './chat-problem';
 import { isQueueTimeCommand, parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadline';
 import { HostedDraftPreview } from './HostedDraftPreview';
 import { BranchloomMark } from './BranchloomMark';
@@ -56,11 +57,6 @@ interface ConversationTurn extends DraftTurn, ProjectChatFinding { sources?: Cha
 interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
   category: IdeaCategory; turns: DraftTurn[]; createToken: string; saveAttempted: boolean }
 interface Proposal { draft: ProjectChatSuggestion; reply: ProjectChatReply; request: string }
-const chatError = (reason: unknown): string => {
-  const detail = reason instanceof Error ? reason.message : String(reason);
-  return detail.startsWith('Error invoking remote method') && detail.includes('Error: ')
-    ? detail.slice(detail.lastIndexOf('Error: ') + 7) : detail;
-};
 
 /** A shared project is only ordered with the rights of its owner on this device. `null` means that they are out of reach. */
 function useChatPlanningScope(projectId: string, workspaceId: string | undefined, wanted: boolean): PlanningScope | null | undefined {
@@ -129,7 +125,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const [savedIdeaId, setSavedIdeaId] = useState<string | null>(null);
   const [placementSaveNotice, setPlacementSaveNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [problem, setProblem] = useState<ChatProblem>();
   const [saved, setSaved] = useState(false);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [threads, setThreads] = useState<ProjectChatThreadSummary[]>([]);
@@ -161,8 +157,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   useLayoutEffect(() => { approveHistory(undefined); }, [projectId, threadId, turns.length, recipient?.key]);
 
   function reportChatError(reason: unknown) {
-    if (chatError(reason) !== recipientChanged) { setError(chatError(reason)); return; }
-    setError(t.changedRecipient);
+    if (!String(reason).includes(recipientChanged)) { setProblem({ reason, agent: recipient?.name ?? 'Codex' }); return; }
+    setProblem({ own: 'changedRecipient' });
     setAgentReady(false); setRecipient(null); reloadRecipient(value => value + 1);
   }
   // A cloud project takes one note, which everyone there checks first.
@@ -170,7 +166,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   let canvasProblem = '';
   if (draft?.kind === 'canvas') {
     try { prepareChatCanvasNode(projectId, draftReply, draft); }
-    catch (reason) { canvasProblem = reason instanceof Error ? reason.message : String(reason); }
+    catch (reason) { canvasProblem = shownFailure(language, reason); }
   }
 
   useLayoutEffect(() => {
@@ -180,7 +176,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     setReviewScope(null);
     savingIdea.current = null;
     setQueueOnly(false); setUsedFocus(null); setTurns([]); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
-    setDraftEdited(false); setPendingSuggestion(null); setError(''); setSaved(false); setBusy(false);
+    setDraftEdited(false); setPendingSuggestion(null); setProblem(undefined); setSaved(false); setBusy(false);
     setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
     setThreadId(null); setThreads([]); setConfirmDelete(false); setPendingNavigation(null); setHistoryNote('');
     if (historyAvailable) {
@@ -193,7 +189,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
           setThreads(available);
           if (latest) { setThreadId(latest.id); setTurns(latest.turns.map((turn) => ({ ...turn, restored: true }))); setHistoryNote(t.savedHistory); }
         } catch (reason) {
-          if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason));
+          if (epoch === projectEpoch.current) setProblem({ reason });
         } finally { if (epoch === projectEpoch.current) setBusy(false); }
       })();
     }
@@ -211,7 +207,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   function newConversation() {
     projectEpoch.current++;
     setThreadId(null); setTurns([]); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
-    setDraftEdited(false); setPendingSuggestion(null); setError(''); setSaved(false); setBusy(false);
+    setDraftEdited(false); setPendingSuggestion(null); setProblem(undefined); setSaved(false); setBusy(false);
     setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
     savingIdea.current = null;
     setConfirmDelete(false); setPendingNavigation(null); setHistoryNote(t.newHint);
@@ -228,21 +224,21 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   async function openConversation(id: string) {
     if (!historyAvailable || id === threadId) return;
     const epoch = ++projectEpoch.current;
-    setBusy(true); setError(''); setConfirmDelete(false);
+    setBusy(true); setProblem(undefined); setConfirmDelete(false);
     try {
       const loaded = await window.studio.getProjectChatThread({ projectId, id });
       if (epoch !== projectEpoch.current) return;
       setThreadId(loaded.id); setTurns(loaded.turns.map((turn) => ({ ...turn, restored: true }))); setMessage(''); setReply(null); setDraft(null); setDraftReply(null);
       setDraftEdited(false); setPendingSuggestion(null); setSaved(false); setPendingNavigation(null); setHistoryNote(t.savedHistory);
       setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
-    } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason }); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
 
   async function deleteConversation() {
     if (!historyAvailable || !threadId || !confirmDelete) return;
     const epoch = ++projectEpoch.current;
-    setBusy(true); setError('');
+    setBusy(true); setProblem(undefined);
     try {
       await window.studio.deleteProjectChatThread({ projectId, id: threadId });
       const available = await window.studio.listProjectChatThreads(projectId);
@@ -253,7 +249,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       setPendingSuggestion(null); setSaved(false); setConfirmDelete(false); setPendingNavigation(null);
       setIdeaDraft(null); setSavedIdeaId(null); setPlacementSaveNotice('');
       setHistoryNote(latest ? t.savedHistory : t.noHistory);
-    } catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason }); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
 
@@ -264,17 +260,17 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       try {
         if (queueDurationHours(message) === null) parseQueueDeadline(message);
         if (onQueueCommand(message.trim()) === false) return;
-        setQueueOnly(false); setMessage(''); setError('');
-      } catch (reason) { setError(deadlineError(reason, language)); }
+        setQueueOnly(false); setMessage(''); setProblem(undefined);
+      } catch (reason) { setProblem({ reason, during: 'queue' }); }
       return;
     }
     if (!canDiscuss) return;
-    if (turns.length >= 200) { setError(t.full); return; }
+    if (turns.length >= 200) { setProblem({ own: 'full' }); return; }
     if (mentionsBoard(message)) onBoardDiscussion?.();
     const next: ConversationTurn[] = [...(runScope ? [] : turns.slice(-10)), { role: 'user', text: message.trim() }];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.splice(0, 2);
     const epoch = projectEpoch.current;
-    setBusy(true); setError('');
+    setBusy(true); setProblem(undefined);
     try {
       const answer = await window.studio.discussProject({ projectId, language, ...(runScope && { run: runScope }),
         ...(recipient && { recipientKey: recipient.key }),
@@ -307,7 +303,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         } catch (reason) {
           if (epoch === projectEpoch.current) {
             setHistoryNote(t.temporary);
-            setError(`${t.saveError}: ${reason instanceof Error ? reason.message : String(reason)}`);
+            setProblem({ reason, during: 'history' });
           }
         }
       }
@@ -317,24 +313,24 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
 
   async function saveTask() {
     if (!onSaveTask || !draft || draft.kind !== 'task' || !draft.title.trim() || !draft.body.trim() || busy) return;
-    setBusy(true); setError('');
+    setBusy(true); setProblem(undefined);
     const steps = draft.steps.map((step) => step.trim()).filter(Boolean);
     const description = [draft.body.trim(), steps.length ? `Schritte:\n${steps.map((step) => `- ${step}`).join('\n')}` : '']
       .filter(Boolean).join('\n\n');
     const epoch = projectEpoch.current;
     try { await onSaveTask(draft.title.trim(), description); if (epoch === projectEpoch.current) setSaved(true); }
-    catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason }); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
 
   async function discussCurrentIdea() {
     if (busy || !canDiscuss || !message.trim()) return;
-    if (ideaDraft && !savedIdeaId) { setError(t.reviewFirst); return; }
+    if (ideaDraft && !savedIdeaId) { setProblem({ own: 'reviewFirst' }); return; }
     const input = message.trim();
     if (mentionsBoard(input)) onBoardDiscussion?.();
     const turns: DraftTurn[] = [{ role: 'user', text: input }];
     const epoch = projectEpoch.current;
-    setBusy(true); setError('');
+    setBusy(true); setProblem(undefined);
     try {
       const answer = await window.studio.discussIdea({ projectId, turns, title: '', body: '', category: 'idea',
         ...(recipient && { recipientKey: recipient.key }) });
@@ -355,7 +351,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     const epoch = projectEpoch.current;
     savingIdea.current = epoch;
     setIdeaDraft({ ...ideaDraft, saveAttempted: true });
-    setBusy(true); setError('');
+    setBusy(true); setProblem(undefined);
     try {
       const placement = ideaDraft.answer.suggestedPlacement;
       const placementDraft = placement && Array.isArray(placement.reviewedOrder) && placement.reviewedAnchorUpdatedAt
@@ -368,15 +364,13 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         body: ideaDraft.body.trim(), category: ideaDraft.category, turns: ideaDraft.turns,
         createToken: ideaDraft.createToken, placementDraft });
       if (epoch !== projectEpoch.current) return;
-      if (savedIdea.projectId !== projectId || savedIdea.cardId || !savedIdea.id)
-        throw new Error(t.missing);
+      if (savedIdea.projectId !== projectId || savedIdea.cardId || !savedIdea.id) { setProblem({ own: 'missing' }); return; }
       setIdeaDraft((current) => current && current.createToken === ideaDraft.createToken
         ? { ...current, answer: { ...current.answer, suggestedPlacement: savedIdea.placementDraft ?? null } } : current);
       setPlacementSaveNotice(placementDraft && !savedIdea.placementDraft
         ? t.stale : '');
       setSavedIdeaId(savedIdea.id);
-    } catch (reason) { if (epoch === projectEpoch.current) setError(
-      `${reason instanceof Error ? reason.message : String(reason)} ${t.uncertain}`); }
+    } catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason, during: 'idea' }); }
     finally { if (savingIdea.current === epoch) savingIdea.current = null;
       if (epoch === projectEpoch.current) setBusy(false); }
   }
@@ -384,23 +378,23 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   async function showSketch() {
     if (!onShowSketch || !draft || !sketch || busy || saved) return;
     const epoch = projectEpoch.current;
-    setBusy(true); setError('');
+    setBusy(true); setProblem(undefined);
     try { await onShowSketch({ title: draft.title, body: draft.body, sketch, onSaved: () => { if (epoch === projectEpoch.current) setSaved(true); } }); }
-    catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason }); }
     finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
 
   async function saveCanvas() {
     if (!onSaveCanvas || busy || saved || savingCanvas.current !== null) return;
-    setError('');
+    setProblem(undefined);
     let prepared;
     try { prepared = prepareChatCanvasNode(projectId, draftReply, draft); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); return; }
+    catch (reason) { setProblem({ reason }); return; }
     const epoch = projectEpoch.current;
     savingCanvas.current = epoch;
     setBusy(true);
     try { await onSaveCanvas(prepared.title, prepared.description); if (epoch === projectEpoch.current) setSaved(true); }
-    catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    catch (reason) { if (epoch === projectEpoch.current) setProblem({ reason }); }
     finally { if (savingCanvas.current === epoch) savingCanvas.current = null; if (epoch === projectEpoch.current) setBusy(false); }
   }
 
@@ -526,7 +520,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
               else onOpenIdea(savedIdeaId);
             }}>{t.openIdea} <ArrowUpRight size={14} aria-hidden="true" /></button><small>{t.reviewSimilar}</small></> : null}</>
             : <div className="project-chat-idea-actions"><button type="button" className="secondary-button" disabled={busy || !ideaDraft.title.trim()} onClick={() => void saveCurrentIdea()}>{ideaDraft.saveAttempted ? t.checkSave : t.saveInbox}</button>
-              <button type="button" className="text-button" disabled={busy || ideaDraft.saveAttempted} onClick={() => { setIdeaDraft(null); setError(''); }}>{t.discardDraft}</button></div>}
+              <button type="button" className="text-button" disabled={busy || ideaDraft.saveAttempted} onClick={() => { setIdeaDraft(null); setProblem(undefined); }}>{t.discardDraft}</button></div>}
         </div> : null}
         {draft ? <div className="project-chat-draft">
           <div className="project-chat-draft-head"><h3>{draft.kind === 'task' ? t.cardProposal : draft.kind === 'change' ? cardChangeText.text(language, 'Änderung an einer Karte') : t.canvas}</h3><span>{draft.change && saved ? t.saved : t.draft}</span></div>
@@ -568,7 +562,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         </div> : null}
         </aside>}
         </div>
-        {error && <p className="inline-error" role="alert">{error}</p>}
+        {problem && <p className="inline-error" role="alert">{chatProblemText(problem, language)}</p>}
         <form className={locked ? 'project-chat-compose is-locked' : 'project-chat-compose'} onSubmit={event => void ask(event)}>
           {active && agentReady && !runScope && !followRun && !queueRequest && !snapshot.team &&
             <ManagerPrompts key={projectId + ':' + (threadId ?? '')} scope={{projectId}} project={snapshot.project.name}
@@ -589,7 +583,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             <small className="project-chat-muted">{t.recipient} · {agentSetup({ ...recipient, kind: 'codex' }, language)}</small>
             {checkRecipient && <div role="alert">{t.checkRecipient}{' '}
               <button type="button" className="text-button" disabled={busy} onClick={() => {
-                bindDraft(recipient.key); approveHistory(recipient.key); setError(''); messageField.current?.focus();
+                bindDraft(recipient.key); approveHistory(recipient.key); setProblem(undefined); messageField.current?.focus();
               }}>{t.confirmRecipient}</button>
             </div>}
           </div>}

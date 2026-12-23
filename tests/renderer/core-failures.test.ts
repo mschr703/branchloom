@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 import { boardMessages } from '../../src/renderer/board-message-language';
 import { queueMessages } from '../../src/renderer/components/queue-message-language';
+import { conversationMessages } from '../../src/renderer/conversation-failures';
 import { coreFailures } from '../../src/renderer/core-failures';
 import { coreFailure, phraseBook } from '../../src/renderer/phrase-book';
 import { startMessages } from '../../src/renderer/start-message-language';
@@ -70,14 +71,16 @@ it('has the same values in every language and no wording left behind', () => {
 
 it('only knows failures the main process still reports', () => {
   const written = ['src/main', 'src/shared'].flatMap(folder => readdirSync(resolve(folder)).filter(name => name.endsWith('.ts'))
-    .map(name => readFileSync(resolve(folder, name), 'utf8'))).join('\n');
+    .map(name => readFileSync(resolve(folder, name), 'utf8'))).concat(readFileSync(resolve('src/renderer/project-chat-canvas.ts'), 'utf8')).join('\n');
   // `Bitte ${chosen ? 'an der Karte' : 'im Projekt'} neu wählen.` is two sentences.
   const source = written + ['$1', '$2'].map(choice => written.replace(/\$\{[^${}?]+ \? '([^']*)' : '([^']*)'\}/g, choice)).join('\n');
   // `${label} must be 1-${max} characters` is put together from the name of the field and the rule.
   const reported = (piece: string) => {
-    const [, field, rule] = /^([A-Z][a-z]+(?: [a-z]+)?)( (?:must be|exceeds) .*)$/.exec(piece) ?? [];
+    const [, field, rule] = /^([A-Z][a-z]+(?: [a-z]+)?)( (?:must be |exceeds |is required).*)$/.exec(piece) ?? [];
     // `„${path}“ ${problems[problem]}` names the file in front of the problem.
-    return source.includes(piece) || piece.startsWith('“ ') && ['\'', '`'].some(quote => source.includes(quote + piece.slice(2))) || !!field && source.includes(`'${field}'`) && source.includes(`}${rule}`);
+    // `Invalid ${label}` ends with the name of the field.
+    const label = /^Invalid (.+)$/.exec(piece)?.[1];
+    return source.includes(piece) || !!label && source.includes(`'${label}'`) && source.includes('`Invalid ${label}`') || piece.startsWith('“ ') && ['\'', '`'].some(quote => source.includes(quote + piece.slice(2))) || !!field && source.includes(`'${field}'`) && source.includes(`}${rule}`);
   };
   // Sentences with several endings, and one that starts with a constant.
   const assembled: Record<string, string> = {
@@ -87,6 +90,6 @@ it('only knows failures the main process still reports', () => {
     'Der Befehl „{0}“ ist fehlgeschlagen (Code {1}).\n{2}': '“ ist fehlgeschlagen${code === null ? \'\' : ` (Code ${code})`}.\\n',
     'Obergrenze dieses Geräts erreicht: {0} von {1} Plätzen belegt.': "DEVICE_FULL = 'Obergrenze dieses Geräts erreicht'",
   };
-  const gone = [...Object.keys(coreFailures), ...Object.keys(boardMessages), ...Object.keys(queueMessages), ...Object.keys(startMessages), ...Object.keys(toolMessages)].filter(wording => assembled[wording] ? !source.includes(assembled[wording]) : !wording.split(/\{\d\}/).every(reported));
+  const gone = [...Object.keys(coreFailures), ...Object.keys(boardMessages), ...Object.keys(queueMessages), ...Object.keys(startMessages), ...Object.keys(toolMessages), ...Object.keys(conversationMessages)].filter(wording => assembled[wording] ? !source.includes(assembled[wording]) : !wording.split(/\{\d\}/).every(reported));
   expect(gone).toEqual([]);
 });

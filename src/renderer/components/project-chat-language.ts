@@ -57,6 +57,20 @@ const labels = {
     'zh-CN': '回复可见，但历史记录未保存',
     ru: 'Ответ виден, история не сохранена',
   },
+  agentSilent: {
+    de: '{agent} hat nicht geantwortet. Prüfe die Anmeldung der CLI und das gewählte Modell.',
+    en: '{agent} did not answer. Check the sign-in of the CLI and the chosen model.',
+    fr: '{agent} n’a pas répondu. Vérifiez la connexion de la CLI et le modèle choisi.',
+    'zh-CN': '{agent} 没有回答。请检查 CLI 的登录和所选模型。',
+    ru: 'Нет ответа от агента «{agent}». Проверьте вход в CLI и выбранную модель.',
+  },
+  agentSlow: {
+    de: '{agent} hat zu lange gebraucht. Wähle eine niedrigere Denkstufe oder frag nach weniger auf einmal.',
+    en: '{agent} took too long. Choose a lower reasoning level or ask for less at once.',
+    fr: '{agent} a mis trop de temps. Choisissez un niveau de raisonnement plus bas ou demandez moins à la fois.',
+    'zh-CN': '{agent} 用时过长。请选择较低的推理强度，或一次少问一些。',
+    ru: 'Агент «{agent}» отвечал слишком долго. Выберите меньшую глубину рассуждений или спросите о меньшем.',
+  },
   reviewFirst: {
     de: 'Prüfe oder verwerfe zuerst die offene Ideenvorschau.',
     en: 'Review or discard the open idea preview first.',

@@ -3,6 +3,7 @@ import { boardFailure } from './board-failures';
 import { boardMessages } from './board-message-language';
 import { cardMessages } from './components/card-message-language';
 import { queueMessages } from './components/queue-message-language';
+import { conversationFailure, conversationMessages } from './conversation-failures';
 import { memberResult } from './member-result-failures';
 import { memberRun } from './member-run-failures';
 import type { Phrases } from './phrase-book';
@@ -278,7 +279,7 @@ const revision = {
 } as const satisfies Failures;
 
 /** Every failure by its English wording. */
-export const coreFailures: Failures = { ...preview, ...integration, ...revision, ...memberResult, ...memberRun, ...taskTool, ...boardFailure, ...accessFailure };
+export const coreFailures: Failures = { ...preview, ...integration, ...revision, ...memberResult, ...memberRun, ...taskTool, ...boardFailure, ...accessFailure, ...conversationFailure };
 
 /** Failures that come in German only and are not tied to one view, by their German wording. */
-export const coreMessages: Phrases = { ...cardMessages, ...queueMessages, ...boardMessages, ...startMessages, ...toolMessages };
+export const coreMessages: Phrases = { ...cardMessages, ...queueMessages, ...boardMessages, ...startMessages, ...toolMessages, ...conversationMessages };
