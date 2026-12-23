@@ -7,8 +7,9 @@ import { clearWorkCopies, withWorkCopy } from './card-test-copy';
 import { holdReview } from './device-runs';
 import { finishedWork, type FinishedWork } from './finished-work';
 import { assertAtRest, endsLook, missingWork } from './finished-work-guard';
-import { configuredScript, integrationScriptDefinition, runNpm } from './integration-evidence';
+import { configuredScript, integrationEvidence, integrationScriptDefinition, runNpm } from './integration-evidence';
 import type { StudioStore } from './store';
+import type { EndedTest } from './test-review-material';
 
 const KEPT = 10;
 const TIME = 10 * 60_000;
@@ -57,6 +58,15 @@ export function latestTest(db: Database.Database, cardId: string, now: string | 
   return { ...test, timeout: timeout === 1, current: now ? work === now : null };
 }
 
+/** The newest test that ran to its end on exactly this work, by itself, by hand or in the queue. */
+export function endedTest(store: StudioStore, cardId: string, work: string): EndedTest | null {
+  const own = latestTest(store.db, cardId, work), queue = integrationEvidence(store, cardId).test;
+  const found = [own?.current && own, queue?.current && { ...queue, script: queue.scriptName, output: queue.outputTail, timeout: false }]
+    .flatMap(test => test && (test.state === 'passed' || test.state === 'failed') ? [{ ...test, state: test.state }] : []);
+  const last = found.sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+  return last ? { script: last.script, state: last.state, exitCode: last.exitCode, timeout: last.timeout, output: last.output } : null;
+}
+
 interface Active { projectId: string; cardId: string; controller: AbortController; problem?: TestProblem }
 export interface CardTestStart {
   projectId: string; cardId: string;
@@ -90,7 +100,7 @@ export class CardTests {
     const { command } = testApproval(this.store, projectId, null);
     if (command?.fingerprint !== fingerprint) throw new Error(COMMAND_CHANGED);
     const id = randomUUID(), startedAt = new Date().toISOString(), controller = new AbortController(), active: Active = { projectId, cardId, controller };
-    const release = holdReview(this.store.db, { id, projectId, cardId, agentName: `npm run ${command.name}`, startedAt, test: true, stopping: () => controller.signal.aborted });
+    const release = holdReview(this.store.db, { id, projectId, cardId, agentName: `npm run ${command.name}`, startedAt, look: 'npm', stopping: () => controller.signal.aborted });
     this.active.set(cardId, active);
     let made = false;
     const end = () => {

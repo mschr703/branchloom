@@ -287,14 +287,29 @@ describe('steps and reviews', () => {
   it('hands over the points of a design review and leaves the next step of the card out', () => {
     const f = fixture();
     f.store.updateCard({ id: f.card.id, nextStep: 'Beet 4 prüfen' });
-    const { text, parts } = f.start({ rework: { reason: 'Schwer lesbar.', points: [{ place: 'src/beds.css', text: 'Die Textfarbe nehmen.' }, { place: null, text: 'Leeres Beet zeigen.' }] } });
+    const design = { about: 'design' as const, command: null, reason: 'Schwer lesbar.', points: [{ place: 'src/beds.css', text: 'Die Textfarbe nehmen.' }, { place: null, text: 'Leeres Beet zeigen.' }] };
+    const { text, parts } = f.start({ rework: [design] });
     expect(parts.map(part => part.id)).toEqual(['title', 'description', 'rework']);
-    expect(text).toContain('Work on them and on nothing else:\n1. src/beds.css: Die Textfarbe nehmen.\n2. Leeres Beet zeigen.\nWhat the reviewer said overall: Schwer lesbar.');
+    expect(text).toContain('Work on them and on nothing else:\nThe design:\n1. src/beds.css: Die Textfarbe nehmen.\n2. Leeres Beet zeigen.\nWhat the reviewer said overall: Schwer lesbar.');
     expect(text).toContain('If the earlier work on this card was committed, commit your corrections the same way.');
     expect(text).not.toContain('Beet 4 prüfen');
+    expect(text).not.toMatch(/npm run|a test/);
     expect(f.start().text).toContain('Beet 4 prüfen');
     // What another program wrote is checked like everything else that goes along.
-    expect(() => f.start({ rework: { reason: 'Zu blass.', points: [{ place: null, text: `Nimm ${secret}` }] } })).toThrow('Punkte der Designprüfung');
+    expect(() => f.start({ rework: [{ ...design, reason: 'Zu blass.', points: [{ place: null, text: `Nimm ${secret}` }] }] })).toThrow('Punkte der Prüfung');
+  });
+
+  it('says what a failed or a missing test is about and never lets a test be weakened', () => {
+    const f = fixture(), command = 'npm run test';
+    const failed = { about: 'failed' as const, command, reason: 'Die Summe ist falsch.', points: [{ place: 'src/beds.ts', text: 'Ein Beet nur einmal zählen.' }] };
+    const { text } = f.start({ rework: [failed] });
+    expect(text).toContain('The test "npm run test" failed on this work:\n1. src/beds.ts: Ein Beet nur einmal zählen.\nWhat the reviewer said overall: Die Summe ist falsch.');
+    expect(text).toContain('Never skip, delete or weaken a test only to make it pass.');
+    expect(text).toContain('Run "npm run test" before you finish.');
+    const both = f.start({ rework: [{ ...failed, about: 'missing', command: null }, { about: 'design', command: null, reason: 'Eng.', points: [{ place: null, text: 'Mehr Abstand.' }] }] });
+    expect(both.text).toContain('What the tests do not cover:\n1. src/beds.ts: Ein Beet nur einmal zählen.\nWhat the reviewer said overall: Die Summe ist falsch.\nThe design:\n1. Mehr Abstand.');
+    expect(both.text).not.toContain('Run "');
+    expect(both.parts.find(part => part.id === 'rework')).toMatchObject({ count: 2 });
   });
 
   it('lets an independent review know the criteria, rules and answers, but no plans or notes of others', () => {

@@ -50,7 +50,7 @@ export function DeviceRunsDialog({ language, onClose, onOpen }: {
     const own = run.kind === 'session';
     const review = run.kind === 'review' && run.cardId;
     return entry(run.id, title,
-      <>{[review ? run.test ? cardTestText.text(language, 'Test') : designCheckText.text(language, 'Designprüfung') : run.title && !own ? t.memberRun : null, run.projectName, run.agentName].filter(Boolean).join(' · ')}{own || run.projectName ? ' · ' : ''}{t.since} {time(run.startedAt)}</>,
+      <>{[review ? run.look === 'npm' ? cardTestText.text(language, 'Test') : run.look === 'test' ? cardTestText.text(language, 'Testprüfung') : designCheckText.text(language, 'Designprüfung') : run.title && !own ? t.memberRun : null, run.projectName, run.agentName].filter(Boolean).join(' · ')}{own || run.projectName ? ' · ' : ''}{t.since} {time(run.startedAt)}</>,
       <>{run.stopping ? <span>{t.stopping}</span>
         : run.question ? <span className="device-run-attention">{t.question}, {t.since} {time(run.question.askedAt)}</span>
           : !own && !review && !run.title ? <span>{t.memberHint}</span> : null}

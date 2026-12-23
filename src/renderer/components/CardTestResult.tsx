@@ -1,10 +1,13 @@
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import { CircleCheck, CircleSlash, CircleX, FlaskConical, LoaderCircle } from 'lucide-react';
-import type { CardTest, TestCommand } from '../../shared/card-test';
+import type { TestCommand } from '../../shared/card-test';
+import type { CardDesignCheck, CardRequest } from '../../shared/design-check';
 import { readableSessionOutput } from '../activity-transcript';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
+import { DesignReviewResult, handsOver, ReviewerPick } from './DesignReviewResult';
 import { testProblemText, testStateText, useCardTestText } from './card-test-language';
+import { useDesignReviewText } from './design-review-language';
 import './card-test.css';
 
 const icons = { passed: CircleCheck, failed: CircleX, none: CircleSlash } as const;
@@ -15,32 +18,49 @@ export function TestSteps({ command: { name, steps } }: { command: TestCommand }
   return <p className="card-test-steps">{t.rich('{0} führt aus: {1}', <code>{`npm run ${name}`}</code>, steps.map((step, index) => <Fragment key={index}>{index > 0 && ', '}<code>{step}</code></Fragment>))}</p>;
 }
 
-/** What the test of the project said about the work of this card. No model takes part. */
-export function CardTestResult({ test, command, due, blocks, busy, stopping, onStart, onStop }: {
-  test: CardTest | null;
-  /** What a click would run. */
-  command: TestCommand | null;
-  due: boolean;
-  /** A design review would have followed by itself. */
-  blocks: boolean;
-  busy: boolean; stopping: boolean;
-  onStart?: (command: TestCommand) => void;
-  onStop?: () => void;
+/** What the test of the project said about the work of this card, without any model, and what somebody said who read it. */
+export function CardTestResult({ check, assigned, writable, busy, stopped, ask, onStop, onStarted }: {
+  check: CardDesignCheck;
+  /** The reviewer for the function is on the card. */
+  assigned: boolean;
+  writable: boolean; busy: boolean;
+  /** What a click has already asked to stop. */
+  stopped: string;
+  ask: (request: CardRequest) => Promise<boolean>;
+  onStop: (id: string, action: 'stop' | 'stop-test') => void;
+  onStarted?: () => void;
 }) {
   const t = useCardTestText();
+  const r = useDesignReviewText();
   const language = useUiLanguage();
-  if (!test && !command) return null;
+  const [chosen, setChosen] = useState('');
+  const { projectId, cardId, test, testable: command, testReview: review, review: design, testReviewer, reviewers, correctable, next, decision } = check;
   const at = (value: string) => new Date(value).toLocaleString(languageLocale(language), new Date(value).toDateString() === new Date().toDateString()
     ? { timeStyle: 'short' } : { dateStyle: 'short', timeStyle: 'short' });
-  const running = test?.state === 'running';
+  const running = test?.state === 'running', looking = review?.state === 'running' || design?.state === 'running';
+  const follows = next !== null && next !== 'limit';
   const ended = test && test.state !== 'running' ? { ...test, state: test.state } : null;
+  const failed = ended?.state === 'failed' && ended.current !== false;
+  const free = writable && !check.missing && !running && !looking && !follows;
+  const possible = free && reviewers.length > 0 && (failed || assigned || review !== null);
+  const nobody = free && assigned && !reviewers.length;
+  const answered = review?.answer && review.current !== false && failed === (review.test?.cause === 'failed');
+  if (!test && !command && !review && !possible && !nobody && next !== 'test-review') return null;
+  const reviewer = testReviewer ?? reviewers.find(item => item.id === chosen) ?? (reviewers.length === 1 ? reviewers[0] : undefined);
+  const start = async () => {
+    if (await ask({ action: 'review', kind: 'test', projectId, cardId, language, ...(!testReviewer && reviewer && { agentId: reviewer.id }) })) onStarted?.();
+  };
   const Icon = ended && icons[ended.state];
   const output = ended && readableSessionOutput(ended.output).trim();
+  // A design review would have followed by itself.
+  const blocks = decision.action === 'review' && !follows && !looking && test?.current !== false && !(design && design.current !== false);
+  const correct = writable && !follows && correctable.includes('test') && !correctable.includes('design');
+  const again = writable && !running && next !== 'test' && command;
   return <section className="card-design-check card-test" data-test-state={test?.state} aria-label={t('Test')} aria-busy={busy || undefined}>
     <h3><FlaskConical size={16} aria-hidden="true" />{t('Test')}</h3>
     {running && <div role="status">
       <p className="design-review-running"><LoaderCircle size={16} aria-hidden="true" />{t('{0} läuft seit {1}', `npm run ${test.script}`, at(test.startedAt))}</p>
-      {onStop && <button type="button" className="secondary-button small" disabled={stopping} onClick={onStop}>{stopping ? t('Wird gestoppt …') : t('Test stoppen')}</button>}
+      {writable && <button type="button" className="secondary-button small" disabled={stopped === test.id} onClick={() => onStop(test.id, 'stop-test')}>{stopped === test.id ? t('Wird gestoppt …') : t('Test stoppen')}</button>}
     </div>}
     {ended && Icon && <div role="group" aria-label={t(testStateText[ended.state])}>
       <h4><Icon size={16} aria-hidden="true" />{t(testStateText[ended.state])}</h4>
@@ -51,10 +71,18 @@ export function CardTestResult({ test, command, due, blocks, busy, stopping, onS
       {output && <details key={ended.id} open={ended.state === 'failed'}><summary>{t('Ausgabe ansehen')}</summary><pre tabIndex={0} aria-label={t('Ausgabe des Tests')}>{output}</pre></details>}
       <p className="card-test-by">{`npm run ${ended.script} · ${at(ended.finishedAt ?? ended.startedAt)}${ended.origin === 'auto' ? ` · ${t('von selbst gestartet')}` : ''}`}</p>
     </div>}
-    {due ? <p>{t('Der Test startet von selbst, sobald ein Platz frei ist.')}</p>
-      : !running && command && onStart && <>
-        {!ended && <TestSteps command={command} />}
-        <div className="card-design-check-actions"><button type="button" className="secondary-button small" disabled={busy} onClick={() => onStart(command)}>{ended ? t('Test erneut starten') : t('Test starten')}</button></div>
-      </>}
+    {next === 'test' && <p>{t('Der Test startet von selbst, sobald ein Platz frei ist.')}</p>}
+    {again && !ended && <TestSteps command={command} />}
+    {review && <DesignReviewResult review={review} stopping={stopped === review.id} onStop={writable ? () => onStop(review.id, 'stop') : undefined} />}
+    {next === 'test-review' && <p>{r('Die Prüfung startet von selbst, sobald ein Platz frei ist.')}</p>}
+    {next === 'rework' && review && !handsOver(design) && handsOver(review) && <p>{r('Das Nachbessern startet von selbst, sobald ein Platz frei ist.')}</p>}
+    {possible && !testReviewer && reviewers.length > 1 && <ReviewerPick reviewers={reviewers} value={chosen} busy={busy} onPick={setChosen} />}
+    {possible && !review && <p>{r('{0} bekommt nur den Kartentext, die Änderung und die Ausgabe des Tests. Geändert wird nichts.', reviewer?.name ?? r('Der Prüfer'))}</p>}
+    {nobody && <p>{r('Prüfen können Codex und Claude Code. Aktiviere eines davon unter „Agenten“, ohne eigene Startoptionen.')}</p>}
+    {(correct || possible || again) && <div className="card-design-check-actions">
+      {correct && <button type="button" className="primary-button small" disabled={busy} onClick={() => void ask({ action: 'rework', projectId, cardId })}>{r('Nachbessern lassen')}</button>}
+      {possible && <button type="button" className="secondary-button small" disabled={busy || !reviewer} onClick={() => void start()}>{answered ? r('Erneut prüfen') : failed ? t('Ursache suchen lassen') : t('Tests prüfen lassen')}</button>}
+      {again && <button type="button" className="secondary-button small" disabled={busy} onClick={() => void ask({ action: 'test', projectId, cardId, fingerprint: command.fingerprint })}>{ended ? t('Test erneut starten') : t('Test starten')}</button>}
+    </div>}
   </section>;
 }

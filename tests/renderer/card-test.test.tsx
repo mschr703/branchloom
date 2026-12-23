@@ -11,7 +11,7 @@ const projectId = 'project', cardId = 'card', fingerprint = 'a'.repeat(64);
 const codex = { id: 'codex', name: 'Codex', kind: 'codex', model: null, effort: null };
 const command = { name: 'test', steps: ['node prepare.js', 'vitest run'], fingerprint };
 const test = (change: Partial<CardTest> = {}): CardTest => ({ id: 't', origin: 'auto', script: 'test', state: 'passed', problem: null, timeout: false, exitCode: 0, output: 'price ok', startedAt: '2026-12-23T10:00:00.000Z', finishedAt: '2026-12-23T10:01:00.000Z', current: true, ...change });
-const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'w', review: null, next: null, pages: null, images: [], canRework: false,
+const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'w', review: null, next: null, pages: null, images: [], testReview: null, testReviewer: null, correctable: [],
   test: null, testable: command, reviewer: codex, reviewers: [codex], decision: { action: 'none', reason: 'no-surface' }, surface: { size: 'none', files: 0, lines: 0, models: 0, paths: [] }, ...change });
 let root: Root, api: ReturnType<typeof vi.fn>, choose: ReturnType<typeof vi.fn>, answer: Check;
 const text = () => document.body.textContent!.replace(/\u00a0/g, ' ');
@@ -117,8 +117,8 @@ describe('the test at the card', () => {
 });
 
 describe('the test in the project settings', () => {
-  const view = (tests: Partial<TestApproval> = {}, change: Partial<DesignCheckSettingsView> = {}): DesignCheckSettingsView => ({ projectId, revision: 2, mode: 'suggest', reviewer: null, reviewers: [codex],
-    settings: { mode: null, rules: { also: [], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10, pages: null, tests: null },
+  const view = (tests: Partial<TestApproval> = {}, change: Partial<DesignCheckSettingsView> = {}): DesignCheckSettingsView => ({ projectId, revision: 2, mode: 'suggest', reviewer: null, testReviewer: null, ownTestReviewer: false, reviewers: [codex],
+    settings: { mode: null, rules: { also: [], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10, pages: null, tests: null, testReview: 'any' },
     pages: { state: 'none', preview: null }, tests: { state: 'off', script: 'test', command, scripts: ['test', 'lint'], ...tests }, ...change });
   const place = () => document.querySelector('.card-test-settings')!;
   const box = () => place().querySelector<HTMLInputElement>('input[name=tests]');
@@ -172,7 +172,7 @@ describe('the test in the project settings', () => {
 
   it('says what is missing instead of offering a switch that does nothing', async () => {
     await settings(view({ script: null, command: null, scripts: [] }));
-    expect(place().querySelector('select')).toBeNull();
+    expect(picker()).toBeNull();
     expect(box()).toBeNull();
     expect(place().textContent).toContain('Dafür braucht das Projekt einen Befehl in seiner package.json, zum Beispiel „test“.');
     await act(async () => root.unmount()); root = createRoot(document.getElementById('root')!);

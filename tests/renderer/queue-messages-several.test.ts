@@ -15,7 +15,7 @@ const saved = [
   'Die Karte ist angehalten. Setze sie fort, wenn sie weiterlaufen soll.',
   'Der automatische npm-Test fehlt, ist fehlgeschlagen oder passt nicht mehr zum freigegebenen Skript- und Git-Stand. Karte und Testbeleg prüfen.',
   'Ein neuerer Browser-QA-Bericht liegt nach dem automatischen Beleg vor. Bericht und Karte prüfen.',
-  'Das Nachbessern nach der Designprüfung ist gescheitert. Die Punkte stehen an der Karte.',
+  'Das Nachbessern nach der Prüfung ist gescheitert. Die Punkte stehen an der Karte.',
   'Der Test dieser Karte ist fehlgeschlagen. Was er geschrieben hat, steht an der Karte.',
   'Bereits laufende Agenten dürfen ihren Schritt beenden.',
   'Automatischer Kartentest nicht bestanden: ',

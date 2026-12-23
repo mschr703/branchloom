@@ -15,6 +15,7 @@ export function installDesignChecks(db: Database.Database): void {
   CREATE INDEX IF NOT EXISTS design_reviews_card ON design_reviews(card_id, started_at);`);
   const known = new Set((db.pragma('table_info(design_reviews)') as { name: string }[]).map(column => column.name));
   // `session_id` is the run that was reviewed, `rework_session` the one that got the points.
-  for (const [name, type] of [['origin', "TEXT NOT NULL DEFAULT 'person'"], ['follows', 'TEXT'], ['session_id', 'TEXT'], ['rework_session', 'TEXT'], ['page', 'TEXT']] as const)
+  for (const [name, type] of [['origin', "TEXT NOT NULL DEFAULT 'person'"], ['follows', 'TEXT'], ['session_id', 'TEXT'], ['rework_session', 'TEXT'], ['page', 'TEXT'],
+    ['kind', "TEXT NOT NULL DEFAULT 'design'"], ['test_json', 'TEXT']] as const)
     if (!known.has(name)) db.exec(`ALTER TABLE design_reviews ADD COLUMN ${name} ${type}`);
 }

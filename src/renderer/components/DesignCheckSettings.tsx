@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { MAX_REVIEWS_PER_DAY, MAX_SURFACE_FILES, MAX_SURFACE_LINES, type DesignCheckSettings as Settings, type DesignCheckRequest, type DesignCheckSettingsView } from '../../shared/design-check';
 import type { PreviewApproval } from '../../shared/design-review';
 import type { DesignMode } from '../../shared/design-surface';
@@ -10,17 +10,18 @@ import { useDesignCheckText } from './design-check-language';
 import { useDesignReviewText } from './design-review-language';
 import './design-check.css';
 
-type Draft = { also: string; except: string; files: string; lines: string; perDay: string };
-const draftOf = ({ rules, limits, perDay }: Settings): Draft => ({ perDay: String(perDay), also: rules.also.join('\n'), except: rules.except.join('\n'), files: String(limits.files), lines: String(limits.lines) });
+type Draft = { also: string; except: string; files: string; lines: string };
+const draftOf = ({ rules, limits }: Settings): Draft => ({ also: rules.also.join('\n'), except: rules.except.join('\n'), files: String(limits.files), lines: String(limits.lines) });
 const modes = { larger: 'Von selbst nach größerer Designarbeit', any: 'Von selbst nach jeder Änderung am Design', suggest: 'Nur vorschlagen', off: 'Aus' } as const satisfies Record<DesignMode, string>;
 const list = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean);
-type Part = 'test' | 'design';
+type Part = 'test' | 'design' | 'both';
+type Save = Extract<DesignCheckRequest, { action: 'save' }>;
 type Reviewer = { agentId: string; model: string; effort: ColumnEffort | '' };
 const reviewerOf = ({ reviewer }: DesignCheckSettingsView): Reviewer => ({ agentId: reviewer?.id ?? '', model: reviewer?.model ?? '', effort: reviewer?.effort ?? '' });
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 /** Who reviews is a choice of this device. The model and its level belong to exactly this agent. */
-function ReviewerForm({ view, busy, onEdit, save }: { view: DesignCheckSettingsView; busy: boolean; onEdit: () => void; save: (reviewer: Extract<DesignCheckRequest, { action: 'save' }>['reviewer'], done: () => void) => void }) {
+function ReviewerForm({ view, busy, onEdit, save }: { view: DesignCheckSettingsView; busy: boolean; onEdit: () => void; save: (reviewer: Save['reviewer'], done: () => void) => void }) {
   const t = useDesignCheckText();
   const r = useDesignReviewText();
   const [draft, setDraft] = useState<Reviewer>();
@@ -65,7 +66,29 @@ function PageCall({ pages: { state, preview }, busy, save }: { pages: PreviewApp
   </div>;
 }
 
-/** What happens after the work of every card: the test, then the design review. Both are facts about the project, so they are set once. */
+/** One round of corrections and one number a day, whoever looked. */
+function ReviewLimits({ settings: { rework, perDay }, busy, status, error, onEdit, save }: { settings: Settings; busy: boolean; status: ReactNode; error: ReactNode; onEdit: () => void; save: (settings: Partial<Settings>, done?: () => void) => void }) {
+  const t = useDesignCheckText();
+  const id = useId();
+  const [draft, setDraft] = useState<string>();
+  return <section className="design-check-settings review-both-settings" aria-labelledby={id} aria-busy={busy || undefined}>
+    <header><h3 id={id}>{t('Für beide Prüfungen')}</h3>{status}</header>
+    {error}
+    <label className="design-check-mode">{t('Wenn eine Prüfung etwas findet')}
+      <select name="rework" value={rework} disabled={busy} onChange={event => save({ rework: event.currentTarget.value as Settings['rework'] })}>
+        <option value="once">{t('Der Agent bessert einmal von selbst nach')}</option>
+        <option value="ask">{t('Erst fragen')}</option>
+      </select></label>
+    <form onSubmit={event => { event.preventDefault(); save({ perDay: Number(draft) }, () => setDraft(undefined)); }}>
+      <label className="design-check-day">{t('Höchstens am Tag')}
+        <input type="number" name="perDay" min={1} max={MAX_REVIEWS_PER_DAY} step={1} required value={draft ?? perDay} disabled={busy} onChange={event => { onEdit(); setDraft(event.currentTarget.value); }} /></label>
+      {draft !== undefined && draft !== String(perDay) && <div className="design-check-actions"><button type="submit" className="primary-button small" disabled={busy}>{t('Speichern')}</button>
+        <button type="button" className="text-button" disabled={busy} onClick={() => setDraft(undefined)}>{t('Verwerfen')}</button></div>}
+    </form>
+  </section>;
+}
+
+/** What happens after the work of every card: the test and whoever reads it, then the design review. Both are facts about the project, so they are set once. */
 export function DesignCheckSettings({ projectId }: { projectId: string }) {
   const t = useDesignCheckText();
   const r = useDesignReviewText();
@@ -99,13 +122,13 @@ export function DesignCheckSettings({ projectId }: { projectId: string }) {
       if (open.current && current) setView(current);
     } finally { if (open.current) setBusy(false); }
   }
-  const save = (part_: Partial<Settings>, done?: () => void, reviewer?: Extract<DesignCheckRequest, { action: 'save' }>['reviewer'], part: Part = 'design') =>
-    change(part, ({ revision, settings }) => window.studio.designCheck({ action: 'save', projectId, revision, settings: { ...settings, ...part_ }, ...(reviewer !== undefined && { reviewer }) }), done);
+  const save = (part: Part, settings: Partial<Settings>, done?: () => void, who?: Pick<Save, 'reviewer' | 'testReviewer'>) =>
+    void change(part, view => window.studio.designCheck({ action: 'save', projectId, revision: view.revision, settings: { ...view.settings, ...settings }, ...who }), done);
 
   const shown = view && (draft ?? draftOf(view.settings));
   const dirty = view && draft && JSON.stringify(draft) !== JSON.stringify(draftOf(view.settings));
   const edit = (part: Partial<Draft>) => { setSaved(null); setDraft({ ...shown!, ...part }); };
-  const number = (name: 'files' | 'lines' | 'perDay', label: string, most: number) => <label>{label}
+  const number = (name: 'files' | 'lines', label: string, most: number) => <label>{label}
     <input type="number" name={name} min={1} max={most} step={1} required value={shown![name]} disabled={busy} onChange={event => edit({ [name]: event.currentTarget.value })} /></label>;
   const rules = (name: 'also' | 'except', label: string, example: string) => <label>{label}
     <textarea name={name} rows={3} spellCheck={false} value={shown![name]} disabled={busy} aria-describedby={`${id}-${name}`} onChange={event => edit({ [name]: event.currentTarget.value })} />
@@ -114,7 +137,8 @@ export function DesignCheckSettings({ projectId }: { projectId: string }) {
   const status = (part: Part) => <span role="status">{saved === part ? t('Gespeichert') : ''}</span>;
   const refused = (part: Part) => error?.part === part && <p className="inline-error" role="alert">{r.message(error.reason)}</p>;
   return <>
-  {view && <CardTestSettings tests={view.tests} busy={busy} status={status('test')} error={refused('test')} save={tests => void save({ tests }, undefined, undefined, 'test')}
+  {view && <CardTestSettings view={view} busy={busy} status={status('test')} error={refused('test')} save={tests => save('test', { tests })}
+    look={testReview => save('test', { testReview })} assign={testReviewer => save('test', {}, undefined, { testReviewer })}
     choose={scriptName => void change('test', async () => { await window.studio.setIntegrationTestScript({ projectId, scriptName }); return read(); })} />}
   <section className="design-check-settings" aria-labelledby={`${id}-title`} aria-busy={busy || undefined}>
     <header><h3 id={`${id}-title`}>{t('Designprüfung')}</h3>{status('design')}</header>
@@ -122,23 +146,17 @@ export function DesignCheckSettings({ projectId }: { projectId: string }) {
     {refused('design')}
     {!view && !error && <p>{t('Einstellung wird geladen …')}</p>}
     {view && shown && <>
-      <ReviewerForm view={view} busy={busy} onEdit={() => setSaved(null)} save={(reviewer, done) => void save({}, done, reviewer)} />
+      <ReviewerForm view={view} busy={busy} onEdit={() => setSaved(null)} save={(reviewer, done) => save('design', {}, done, { reviewer })} />
       <label className="design-check-mode">{t('Wann geprüft wird')}
-        <select value={view.mode} disabled={busy} onChange={event => void save({ mode: event.currentTarget.value as DesignMode })}>
+        <select value={view.mode} disabled={busy} onChange={event => save('design', { mode: event.currentTarget.value as DesignMode })}>
           {(Object.keys(modes) as DesignMode[]).map(mode => <option key={mode} value={mode} disabled={!view.reviewer && (mode === 'larger' || mode === 'any')}>{t(modes[mode])}</option>)}
         </select></label>
       {view.mode !== 'off' && <p>{t(view.reviewer ? 'Karten mit dem Prüfer oder Label „Design“ werden immer geprüft. Jede Prüfung zählt als laufender Agent.' : 'Von selbst startet erst etwas, wenn du gewählt hast, wer prüft.')}</p>}
-      {view.mode !== 'off' && view.reviewer && <label className="design-check-mode">{t('Wenn die Prüfung etwas findet')}
-        <select name="rework" value={view.settings.rework} disabled={busy} onChange={event => void save({ rework: event.currentTarget.value as Settings['rework'] })}>
-          <option value="once">{t('Der Agent bessert einmal von selbst nach')}</option>
-          <option value="ask">{t('Erst fragen')}</option>
-        </select></label>}
-      {view.reviewer && <PageCall pages={view.pages} busy={busy} save={pages => void save({ pages })} />}
+      {view.reviewer && <PageCall pages={view.pages} busy={busy} save={pages => save('design', { pages })} />}
       {view.mode !== 'off' && <form onSubmit={event => {
         event.preventDefault();
-        void save({ rules: { also: list(shown.also), except: list(shown.except) }, limits: { files: Number(shown.files), lines: Number(shown.lines) }, perDay: Number(shown.perDay) }, () => setDraft(undefined));
+        save('design', { rules: { also: list(shown.also), except: list(shown.except) }, limits: { files: Number(shown.files), lines: Number(shown.lines) } }, () => setDraft(undefined));
       }}>
-        {view.reviewer && <div className="design-check-day">{number('perDay', t('Höchstens am Tag'), MAX_REVIEWS_PER_DAY)}</div>}
         {view.mode !== 'any' && <fieldset><legend>{t('Als größer zählt Arbeit ab')}</legend>
           {number('files', t('Designdateien'), MAX_SURFACE_FILES)}{number('lines', t('Geänderte Zeilen'), MAX_SURFACE_LINES)}
           <p>{t('Beides muss erreicht sein. Ein neues 3D-Modell zählt immer als größer.')}</p></fieldset>}
@@ -149,5 +167,8 @@ export function DesignCheckSettings({ projectId }: { projectId: string }) {
           <button type="button" className="text-button" disabled={busy} onClick={() => setDraft(undefined)}>{t('Verwerfen')}</button></div>}
       </form>}
     </>}
-  </section></>;
+  </section>
+  {view && ((view.reviewer && view.mode !== 'off') || (view.testReviewer && view.settings.testReview !== 'off')) && <ReviewLimits settings={view.settings} busy={busy} status={status('both')} error={refused('both')}
+    onEdit={() => setSaved(null)} save={(settings, done) => save('both', settings, done)} />}
+  </>;
 }

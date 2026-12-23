@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { BoardReview, BoardReviewRequest, BoardReviewState } from '../../shared/board-reviews';
+import type { BoardReview, BoardReviewRequest, BoardReviewState, ReviewDiscipline } from '../../shared/board-reviews';
 import type { RoleScope } from '../../shared/custom-roles';
-import type { DesignReviewMark } from '../../shared/design-review';
+import type { DesignReviewMark, ReviewKind } from '../../shared/design-review';
 import type { LanguagePreference } from '../language';
 import { reviewCopy } from './board-review-language';
 import { agentKindName } from './AgentIdentity';
@@ -20,7 +20,8 @@ export function reviewProfile(agent: BoardReviewState['agents'][number], languag
   return [agent.name, agent.name !== provider && provider].filter(Boolean).join(' · ');
 }
 
-/** What the reviewer said about finished local cards. A mark is an extra: when it cannot be read, the card itself says why. */
+const markKey = (cardId: string, kind: ReviewKind) => `${kind} ${cardId}`;
+/** What the reviewers said about finished local cards. A mark is an extra: when it cannot be read, the card itself says why. */
 function useDesignMarks(projectId: string | null, stamp: string) {
   const [found, setFound] = useState<{ projectId: string; marks: DesignReviewMark[] }>();
   const current = useRef<string | null>(null);
@@ -37,7 +38,10 @@ function useDesignMarks(projectId: string | null, stamp: string) {
     const timer = setInterval(() => { if (!document.hidden) void read(); }, running ? 3_000 : 12_000);
     return () => clearInterval(timer);
   }, [read, running]);
-  return { marks: new Map(marks?.map(mark => [mark.cardId, mark])), reloadMarks: read };
+  const byKey = new Map(marks?.map(mark => [markKey(mark.cardId, mark.kind), mark]));
+  /** The design stands at the reviewer for the design, the tests at the one for the function. */
+  const markOf = (cardId: string, role: ReviewDiscipline | undefined) => role === 'design' ? byKey.get(markKey(cardId, 'design')) : role === 'qa' ? byKey.get(markKey(cardId, 'test')) : undefined;
+  return { markOf, reloadMarks: read };
 }
 
 export type ReviewData = ReturnType<typeof useBoardReviewData>;
@@ -112,7 +116,7 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
   }, [identity, error, refresh]);
 
   const localProjectId = identity && !team ? identity.projectId : null;
-  const { marks, reloadMarks } = useDesignMarks(localProjectId, marker + (data?.revision ?? ''));
+  const { markOf, reloadMarks } = useDesignMarks(localProjectId, marker + (data?.revision ?? ''));
 
   const t = reviewCopy(language);
   const byCard = new Map<string, BoardReview[]>();
@@ -132,6 +136,6 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
     return [names.get(check.role), agent && reviewProfile(agent, language)].filter(Boolean).join(' ')
       .toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   });
-  return { data, paused, error, localProjectId, marks, reloadMarks, pending, request, refresh, ready: Boolean(identity), language, t, byCard, roles, agents, names,
+  return { data, paused, error, localProjectId, markOf, reloadMarks, pending, request, refresh, ready: Boolean(identity), language, t, byCard, roles, agents, names,
     filter: data ? filter : '', setFilter, matches, matchesQuery };
 }

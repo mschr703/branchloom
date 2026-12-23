@@ -246,9 +246,9 @@ describe('one round of corrections', () => {
     card.store.updateCard({ id: card.cardId, nextStep: 'Add the filter' });
     await checked(improve);
     const [first] = card.store.db.prepare('SELECT agent_id FROM sessions WHERE card_id = ? ORDER BY rowid').pluck().all(card.cardId);
-    expect(starts).toEqual([{ cardId: card.cardId, agentId: first, mode: 'one-shot', useWorktree: true, rework: { reason: improve.reason, points: improve.points } }]);
+    expect(starts).toEqual([{ cardId: card.cardId, agentId: first, mode: 'one-shot', useWorktree: true, rework: [{ about: 'design', command: null, reason: improve.reason, points: improve.points }] }]);
     expect(pending()).toBe('rework');
-    expect(await view()).toMatchObject({ next: 'rework', canRework: false, missing: 'running', review: { answer: improve, rework: 'running' } });
+    expect(await view()).toMatchObject({ next: 'rework', correctable: [], missing: 'running', review: { answer: improve, rework: 'running' } });
     await corrected(); await started(2);
     expect(pending()).toBe('review');
     const { prompt } = calls[1]!.input;
@@ -287,22 +287,22 @@ describe('one round of corrections', () => {
     expect(starts).toEqual([]);
     expect(pending()).toBeNull();
     // A person who knows the folder can still decide it.
-    expect((await view()).canRework).toBe(true);
+    expect((await view()).correctable).toEqual(['design']);
   });
 
   it('starts on a click, and the second look follows by itself', async () => {
     await settings({ rework: 'ask' });
     await checked(improve);
-    expect(await view()).toMatchObject({ next: null, canRework: true });
+    expect(await view()).toMatchObject({ next: null, correctable: ['design'] });
     const after = await checks.handle({ action: 'rework', projectId: card.projectId, cardId: card.cardId });
-    expect(after).toMatchObject({ next: 'rework', canRework: false, review: { rework: 'running' } });
+    expect(after).toMatchObject({ next: 'rework', correctable: [], review: { rework: 'running' } });
     await expect(checks.handle({ action: 'rework', projectId: card.projectId, cardId: card.cardId })).rejects.toThrow(POINTS_GONE);
     expect(starts).toHaveLength(1);
     await corrected(); await started(2);
     await answered(improve);
     // The person may ask for another round. Branchloom does not.
     expect(starts).toHaveLength(1);
-    expect((await view()).canRework).toBe(true);
+    expect((await view()).correctable).toEqual(['design']);
   });
 
   it('also takes the points of a review a person started, but never by itself', async () => {
@@ -319,7 +319,7 @@ describe('one round of corrections', () => {
     await checked(improve);
     await corrected(cwd => put(cwd, 'server.ts', lines(3)), 1);
     expect(pending()).toBeNull();
-    expect(await view()).toMatchObject({ canRework: true, review: { answer: improve, rework: 'failed' } });
+    expect(await view()).toMatchObject({ correctable: ['design'], review: { answer: improve, rework: 'failed' } });
     expect(calls).toHaveLength(1);
   });
 
@@ -328,34 +328,34 @@ describe('one round of corrections', () => {
     await corrected(cwd => put(cwd, 'server.ts', lines(3)));
     await quiet();
     expect(calls).toHaveLength(1);
-    expect(await view()).toMatchObject({ canRework: false, review: { rework: 'done', current: true } });
+    expect(await view()).toMatchObject({ correctable: [], review: { rework: 'done', current: true } });
   });
 
   it('keeps the points when the start is refused, and tells the reason after a click', async () => {
     refuses = 'Synthetic refusal';
     await checked(improve);
     expect(pending()).toBeNull();
-    expect(await view()).toMatchObject({ next: null, canRework: true, review: { rework: null } });
+    expect(await view()).toMatchObject({ next: null, correctable: ['design'], review: { rework: null } });
     await expect(checks.handle({ action: 'rework', projectId: card.projectId, cardId: card.cardId })).rejects.toThrow('Synthetic refusal');
     expect(pending()).toBeNull();
-    expect((await view()).canRework).toBe(true);
+    expect((await view()).correctable).toEqual(['design']);
   });
 
   it('gives points up that no longer fit the card', async () => {
     await settings({ rework: 'ask' });
     await checked(improve);
     await work(larger('someone went on'));
-    expect((await view()).canRework).toBe(false);
+    expect((await view()).correctable).toEqual([]);
     await expect(checks.handle({ action: 'rework', projectId: card.projectId, cardId: card.cardId })).rejects.toThrow(POINTS_GONE);
   });
 
   it('does not change work any more that was already taken over', async () => {
     await settings({ rework: 'ask' });
     await checked(improve);
-    expect((await view()).canRework).toBe(true);
+    expect((await view()).correctable).toEqual(['design']);
     card.store.db.prepare(`INSERT INTO integration_items (project_id, card_id, repository_key, target_branch, source_head, target_head, card_fingerprint, state, created_at, updated_at)
       VALUES (?, ?, 'r', 'main', 'a', 'b', 'c', 'integrated', '2026-12-23', '2026-12-23')`).run(card.projectId, card.cardId);
-    expect((await view()).canRework).toBe(false);
+    expect((await view()).correctable).toEqual([]);
   });
 
   it('waits for a place with the corrections too', async () => {

@@ -123,10 +123,10 @@ describe('the cards of the queue', () => {
     expect([...route.querySelectorAll('option')].map(option => option.value)).toEqual(['', 'template']);
   });
 
-  it('says when the agent works on the points of the design review', async () => {
+  it('says when the agent works on the points of a review', async () => {
     const board = snapshot({ activeWorkflowId: 'flow-c', activeWorkflowIds: ['flow-c'] }, [flow('c', { state: 'done', currentStep: 2 })]);
     const session = { id: 'run', cardId: 'c', state: 'running' } as ProjectSnapshot['sessions'][number];
-    expect(rows((await page({ ...board, sessions: [session] })).part('active'))[0]).toContain('Nach der Designprüfung wird nachgebessert.');
+    expect(rows((await page({ ...board, sessions: [session] })).part('active'))[0]).toContain('Nach der Prüfung wird nachgebessert.');
     expect(rows((await page({ ...board, sessions: [{ ...session, state: 'exited' }] })).part('active'))[0]).toContain('Das Ergebnis wird geprüft.');
   });
 

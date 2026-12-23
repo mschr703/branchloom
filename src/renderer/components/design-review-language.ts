@@ -1,10 +1,12 @@
-import type { PageProblem, ReviewProblem, ReviewVerdict } from '../../shared/design-review';
+import type { PageProblem, ReviewProblem, ReviewVerdict, TestCause } from '../../shared/design-review';
 import { phraseBook, type Phrases } from '../phrase-book';
 import { designCheckMessages } from './design-check-language';
 
 /** Refusals of the main process, by their German wording. */
 export const designReviewMessages = {
   'Wähle in den Projekteinstellungen, wer das Design prüft.': ['Choose in the project settings who reviews the design.', 'Choisissez dans les réglages du projet qui vérifie le design.', '请在项目设置中选择由谁检查设计。', 'Выберите в настройках проекта, кто проверяет дизайн.'],
+  'Wähle in den Projekteinstellungen, wer die Tests prüft.': ['Choose in the project settings who reviews the tests.', 'Choisissez dans les réglages du projet qui vérifie les tests.', '请在项目设置中选择由谁检查测试。', 'Выберите в настройках проекта, кто проверяет тесты.'],
+  'Für eine Testprüfung fehlt etwas: kein geänderter Code und kein fehlgeschlagener Test.': ['There is nothing to review: no changed code and no failed test.', 'Il n’y a rien à vérifier : aucun code modifié et aucun test échoué.', '没有可检查的内容：没有更改代码，也没有失败的测试。', 'Проверять нечего: код не менялся, проваленного теста нет.'],
   'Dieser Agent lässt sich nicht auf reines Lesen begrenzen.': ['This agent cannot be limited to reading.', 'Cet agent ne peut pas être limité à la lecture.', '无法将该智能体限制为只读。', 'Этого агента нельзя ограничить чтением.'],
   'Modell oder Denkstufe passt nicht zu diesem Prüfer.': ['The model or reasoning level does not fit this reviewer.', 'Le modèle ou le niveau de réflexion ne convient pas à ce vérificateur.', '模型或思考强度不适用于该审核员。', 'Модель или уровень рассуждений не подходит этому проверяющему.'],
   'Auf dieser Karte hat noch kein Agent gearbeitet.': ['No agent has worked on this card yet.', 'Aucun agent n’a encore travaillé sur cette carte.', '还没有智能体处理过此卡片。', 'Над этой карточкой агент ещё не работал.'],
@@ -19,6 +21,7 @@ export const designReviewText = phraseBook({
   'Prüfergebnis': ['Review result', 'Résultat de la vérification', '检查结果', 'Результат проверки'],
   'Jetzt prüfen': ['Review now', 'Vérifier maintenant', '立即检查', 'Проверить сейчас'],
   'Erneut prüfen': ['Review again', 'Vérifier à nouveau', '重新检查', 'Проверить снова'],
+  'Alle Punkte nachbessern lassen': ['Have all points corrected', 'Faire corriger tous les points', '让智能体修改所有要点', 'Отдать все замечания на доработку'],
   'Nachbessern lassen': ['Have it corrected', 'Faire corriger', '让智能体修改', 'Отдать на доработку'],
   'Die Prüfung startet von selbst, sobald ein Platz frei ist.': ['The review starts by itself as soon as a slot is free.', 'La vérification démarre automatiquement dès qu’une place est libre.', '一有空闲位置，检查就会自动开始。', 'Проверка начнётся сама, как только освободится место.'],
   'Das Nachbessern startet von selbst, sobald ein Platz frei ist.': ['The corrections start by themselves as soon as a slot is free.', 'Les corrections démarrent automatiquement dès qu’une place est libre.', '一有空闲位置，修改就会自动开始。', 'Доработка начнётся сама, как только освободится место.'],
@@ -28,10 +31,14 @@ export const designReviewText = phraseBook({
   'Der Agent hat danach nachgebessert.': ['The agent made corrections afterwards.', 'L’agent a ensuite fait des corrections.', '智能体随后进行了修改。', 'После этого агент внёс доработки.'],
   'Der Agent hat danach nachgebessert. Das Ergebnis ist noch nicht geprüft.': ['The agent made corrections afterwards. The result has not been reviewed yet.', 'L’agent a ensuite fait des corrections. Le résultat n’est pas encore vérifié.', '智能体随后进行了修改，结果尚未检查。', 'После этого агент внёс доработки. Результат ещё не проверен.'],
   'Der Agent hat danach gearbeitet, am Design aber nichts geändert.': ['The agent worked on it afterwards but changed nothing in the design.', 'L’agent y a ensuite travaillé, mais n’a rien changé au design.', '智能体随后进行了处理，但没有更改设计。', 'После этого агент работал, но в дизайне ничего не изменил.'],
+  'Der Agent hat danach gearbeitet, aber nichts geändert.': ['The agent worked on it afterwards but changed nothing.', 'L’agent y a ensuite travaillé, mais n’a rien changé.', '智能体随后进行了处理，但没有更改任何内容。', 'После этого агент работал, но ничего не изменил.'],
   'Nachgesehen wurden nur die Punkte der vorigen Prüfung.': ['Only the points of the previous review were checked.', 'Seuls les points de la vérification précédente ont été contrôlés.', '仅检查了上一次检查中的要点。', 'Проверены только замечания прошлой проверки.'],
+  'von selbst gestartet, weil {0} fehlschlug': ['started by itself because {0} failed', 'démarrée automatiquement car {0} a échoué', '因 {0} 失败而自动启动', 'запущена автоматически: {0} завершился с ошибкой'],
+  'von selbst gestartet, weil {0} neue Zeilen Code ohne Test dazukamen': ['started by itself because {0} new lines of code came without a test', 'démarrée automatiquement car {0} nouvelles lignes de code sont arrivées sans test', '因新增 {0} 行代码没有测试而自动启动', 'запущена автоматически: новый код без теста, строк: {0}'],
   'von selbst gestartet': ['started by itself', 'démarrée automatiquement', '自动启动', 'запущена автоматически'],
   'Wer prüft?': ['Who reviews?', 'Qui vérifie ?', '由谁检查？', 'Кто проверяет?'],
   'Bitte wählen': ['Please choose', 'Veuillez choisir', '请选择', 'Выберите'],
+  '{0} bekommt nur den Kartentext, die Änderung und die Ausgabe des Tests. Geändert wird nichts.': ['{0} only gets the card text, the change and the test output. Nothing is changed.', '{0} reçoit seulement le texte de la carte, la modification et la sortie du test. Rien n’est modifié.', '{0} 只会收到卡片文字、更改内容和测试输出，不会做任何更改。', '{0} получает только текст карточки, изменения и вывод теста. Ничего не меняется.'],
   '{0} bekommt nur den Kartentext, die Gestaltungsregeln, die geänderten Designdateien und Bilder der Seite. Geändert wird nichts.': ['{0} only gets the card text, the design rules, the changed design files and pictures of the page. Nothing is changed.', '{0} reçoit seulement le texte de la carte, les règles de design, les fichiers de design modifiés et des images de la page. Rien n’est modifié.', '{0} 只会收到卡片文字、设计规则、更改的设计文件和页面图片，不会做任何更改。', '{0} получает только текст карточки, правила дизайна, изменённые файлы дизайна и изображения страницы. Ничего не меняется.'],
   'Der Prüfer': ['The reviewer', 'Le vérificateur', '审核员', 'Проверяющий'],
   'Prüfen können Codex und Claude Code. Aktiviere eines davon unter „Agenten“, ohne eigene Startoptionen.': ['Codex and Claude Code can review. Enable one of them in “Agents”, without start options of its own.', 'Codex et Claude Code peuvent vérifier. Activez l’un d’eux dans « Agents », sans options de démarrage propres.', 'Codex 和 Claude Code 可以进行检查。请在“智能体”中启用其中一个，且不要设置自定义启动选项。', 'Проверять могут Codex и Claude Code. Включите один из них в разделе «Агенты» без собственных параметров запуска.'],
@@ -40,12 +47,19 @@ export const designReviewText = phraseBook({
   'Wird gestoppt …': ['Stopping …', 'Arrêt en cours …', '正在停止……', 'Останавливается …'],
   'Passt': ['Fits', 'Convient', '合适', 'Подходит'],
   'Nachbessern': ['Improve', 'À améliorer', '需要改进', 'Доработать'],
+  'Ursache gefunden': ['Cause found', 'Cause trouvée', '已找到原因', 'Причина найдена'],
+  'Ursache unklar': ['Cause unclear', 'Cause incertaine', '原因不明', 'Причина неясна'],
+  'Liegt nicht an dieser Karte': ['Not caused by this card', 'Ne vient pas de cette carte', '与此卡片无关', 'Причина не в этой карточке'],
+  'Tests reichen aus': ['Tests are sufficient', 'Tests suffisants', '测试已足够', 'Тестов достаточно'],
+  'Tests fehlen': ['Tests are missing', 'Tests manquants', '缺少测试', 'Не хватает тестов'],
   'Konnte ich nicht prüfen': ['Could not be judged', 'Impossible à évaluer', '无法判断', 'Не удалось оценить'],
   'Nicht geprüft': ['Not reviewed', 'Non vérifié', '未检查', 'Не проверено'],
   'Das ist eine Einschätzung. Freigeben kannst nur du.': ['This is an assessment. Only you can approve.', 'Ceci est un avis. Vous seul pouvez approuver.', '这只是一项评估。只有您可以批准。', 'Это оценка. Одобрить можете только вы.'],
+  'Seit dieser Prüfung hat sich die Karte geändert.': ['The card has changed since this review.', 'La carte a changé depuis cette vérification.', '此次检查之后，卡片已发生更改。', 'После этой проверки карточка изменилась.'],
   'Seit dieser Prüfung hat sich das Design geändert.': ['The design has changed since this review.', 'Le design a changé depuis cette vérification.', '此次检查之后，设计已发生更改。', 'После этой проверки дизайн изменился.'],
   'Ohne Bild der Seite geprüft, nur anhand der Dateien.': ['Reviewed without a picture of the page, from the files alone.', 'Vérifié sans image de la page, d’après les fichiers seulement.', '检查时没有页面图片，仅依据文件。', 'Проверено без изображения страницы, только по файлам.'],
   'Was der Prüfer bekommen hat': ['What the reviewer got', 'Ce que le vérificateur a reçu', '审核员收到的内容', 'Что получил проверяющий'],
+  'Ausgabe von {0}': ['Output of {0}', 'Sortie de {0}', '{0} 的输出', 'Вывод {0}'],
   'gekürzt': ['shortened', 'raccourci', '已截短', 'сокращён'],
   'nur der Name': ['only the name', 'nom seulement', '仅名称', 'только имя'],
   'zurückgehalten, enthält vermutlich Zugangsdaten oder einen privaten Pfad': ['held back, probably contains credentials or a private path', 'retenu, contient sans doute des identifiants ou un chemin privé', '已保留，可能包含凭据或私人路径', 'не передан: похоже, содержит данные доступа или личный путь'],
@@ -83,6 +97,10 @@ export const designReviewText = phraseBook({
 export const useDesignReviewText = designReviewText.useText;
 
 export const verdictText = { fits: 'Passt', improve: 'Nachbessern', unclear: 'Konnte ich nicht prüfen' } as const satisfies Record<ReviewVerdict, string>;
+const causeText = { fits: 'Liegt nicht an dieser Karte', improve: 'Ursache gefunden', unclear: 'Ursache unklar' } as const satisfies Record<ReviewVerdict, string>;
+const coverText = { fits: 'Tests reichen aus', improve: 'Tests fehlen', unclear: verdictText.unclear } as const satisfies Record<ReviewVerdict, string>;
+/** The same three verdicts answer another question each time. */
+export const reviewTitles = (cause: TestCause | undefined) => !cause ? verdictText : cause === 'failed' ? causeText : coverText;
 export const problemText = {
   failed: 'Der Prüfer hat nicht geantwortet. Prüfe unter „Agenten“ Anmeldung und Modell und ob das Programm aktuell ist.',
   timeout: 'Der Prüfer war nach fünf Minuten noch nicht fertig.',

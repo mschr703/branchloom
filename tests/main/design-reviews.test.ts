@@ -200,9 +200,9 @@ describe('a design review on a finished card', () => {
     await card.run(changed);
     expect(await list()).toEqual([]);
     await start();
-    expect(await list()).toEqual([{ cardId: card.cardId, state: 'running', verdict: null, points: 0 }]);
+    expect(await list()).toEqual([{ cardId: card.cardId, kind: 'design', state: 'running', verdict: null, points: 0 }]);
     calls[0]!.answer(improve); await settled();
-    expect(await list()).toEqual([{ cardId: card.cardId, state: 'done', verdict: 'improve', points: 1 }]);
+    expect(await list()).toEqual([{ cardId: card.cardId, kind: 'design', state: 'done', verdict: 'improve', points: 1 }]);
     // The next run makes the answer old. The card itself still shows it.
     await card.run(cwd => put(cwd, 'page.css', lines(12, 'newer')));
     expect(await list()).toEqual([]);

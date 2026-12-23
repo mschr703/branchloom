@@ -6,6 +6,13 @@ export const MAX_REVIEW_POINTS = 5;
 export interface ReviewPoint { place: string | null; text: string }
 export interface ReviewAnswer { verdict: ReviewVerdict; reason: string; points: ReviewPoint[] }
 
+/** 'design' looks at the surface. 'test' looks at the test of the project and at what it covers. */
+export type ReviewKind = 'design' | 'test';
+/** Why somebody looks at the tests: one failed, much new code came without any, or a person asked. */
+export type TestCause = 'failed' | 'missing' | 'asked';
+/** What the agent that built a card gets to correct. `command` runs the test. */
+export interface ReworkPoints extends Pick<ReviewAnswer, 'reason' | 'points'> { about: 'design' | TestCause; command: string | null }
+
 /** How much of a changed design file went to the reviewer. A withheld file looks like it holds a key or a private path. */
 export interface ReviewedFile { path: string; seen: 'whole' | 'part' | 'name' | 'withheld' }
 /** `report` is the saved page call the picture belongs to. */
@@ -23,8 +30,22 @@ export type ReviewProblem = 'failed' | 'timeout' | 'stopped' | 'answer' | 'linge
 export interface ReviewerLevel { model: string | null; effort: DeviceManagerEffort | null }
 export interface DesignReviewer extends ReviewerLevel { id: string; name: string; kind: string }
 
+/** What somebody who looked at the tests had in front of them. */
+export interface ReviewedTest {
+  cause: TestCause;
+  /** Null when no test had run on this work. */
+  script: string | null;
+  state: 'passed' | 'failed' | null;
+  /** New lines of code without any test. */
+  lines: number | null;
+  output: 'whole' | 'withheld' | null;
+}
+
 export interface DesignReview {
   id: string;
+  kind: ReviewKind;
+  /** Only when somebody looked at the tests. */
+  test: ReviewedTest | null;
   /** 'auto' followed finished work without a click. */
   origin: 'person' | 'auto';
   /** Only looked whether the points of an earlier review are settled. */
@@ -41,10 +62,12 @@ export interface DesignReview {
   page: PageProblem | null;
   answer: ReviewAnswer | null;
   problem: ReviewProblem | null;
-  /** False once a reviewed design file looks different. Null when that cannot be read. */
+  /** False once a reviewed design file looks different, or for the tests any file of the card. Null when that cannot be read. */
   current: boolean | null;
 }
 /** Enough for a mark on the board. Reviews of work that has gone on since are left out. */
-export interface DesignReviewMark { cardId: string; state: DesignReview['state']; verdict: ReviewVerdict | null; points: number;
+export interface DesignReviewMark { cardId: string; kind: ReviewKind; state: DesignReview['state']; verdict: ReviewVerdict | null; points: number;
+  /** Why somebody looked at the tests. */
+  cause?: TestCause;
   /** The page is being called, the reviewer has not begun yet. */
   pages?: true }

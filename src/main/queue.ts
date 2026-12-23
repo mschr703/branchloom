@@ -51,7 +51,7 @@ export async function testCompletedQueueCard(store: StudioStore, projectId: stri
     .get(projectId) as { hash: string | null } | undefined;
   if (!policy?.hash) throw new Error('Der freigegebene npm-Skriptstand fehlt. Automatische Tests neu aktivieren.');
   const existing = store.db.prepare('SELECT id FROM integration_items WHERE card_id = ?').get(cardId);
-  // Corrections after a design review belong to the same card, so its prepared state is renewed.
+  // Corrections after a review belong to the same card, so its prepared state is renewed.
   if (!existing) enqueueIntegration(store, cardId);
   else if (correctionsAfterReview(store.db, cardId) !== 'done') throw new Error('Für diese Karte existiert bereits ein Integrationsstand. Ihn zuerst manuell prüfen.');
   const prepared = prepareIntegration(store, cardId);
@@ -649,8 +649,8 @@ export class ProjectQueueEngine {
     if (reason) return same(reason, true);
     const queue = this.store.projectQueue(projectId), cardId = active.cardIds[0];
     if (cardId && this.design) {
-      if (this.design.next(cardId) === 'rework') return 'busy';
-      if (correctionsAfterReview(this.store.db, cardId) === 'failed') return same('Das Nachbessern nach der Designprüfung ist gescheitert. Die Punkte stehen an der Karte.', true);
+      if (this.design.repairs(cardId)) return 'busy';
+      if (correctionsAfterReview(this.store.db, cardId) === 'failed') return same('Das Nachbessern nach der Prüfung ist gescheitert. Die Punkte stehen an der Karte.', true);
       if (this.design.needsNewTest(cardId)) this.due.add(active.id);
     }
     if (queue.autoTest && !(cardId && this.testPassed(projectId, cardId))) {
@@ -700,7 +700,8 @@ export class ProjectQueueEngine {
       const queue = this.store.projectQueue(projectId);
       if (error !== null && queue.state === 'running' && queueWorkflowIds(queue).includes(flow.id) && this.activation(projectId) === activation) {
         const detail = errorText(error).slice(0, 300);
-        this.refuse(projectId, flow, kind === 'test'
+        // Somebody reads a failed test first, and what is wrong may still be corrected.
+        if (kind === 'qa' || !this.design?.helps(flow.cardIds[0]!)) this.refuse(projectId, flow, kind === 'test'
           ? { pause: `Automatischer Kartentest angehalten: ${detail}. Test- und Git-Stand prüfen; Queue bewusst fortsetzen.`, hold: `Automatischer Kartentest nicht bestanden: ${detail}` }
           : { pause: `Automatische Browser-QA angehalten: ${detail}. Bericht und Vorschau prüfen; Queue bewusst fortsetzen.`, hold: `Automatische Browser-QA nicht bestanden: ${detail}` },
         queueTakesSeveral(this.store, projectId));

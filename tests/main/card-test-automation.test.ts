@@ -30,7 +30,8 @@ const settings = async (change: Partial<DesignCheckSettings> = {}, agentId: stri
   return checks.handle({ action: 'save', projectId: card.projectId, revision, settings: { ...saved, ...change }, reviewer: agentId ? { agentId, model: null, effort: null } : null });
 };
 const command = async () => (await checks.handle({ action: 'settings', projectId: card.projectId })).tests.command!;
-const approve = async (agentId?: string | null) => settings({ tests: (await command()).fingerprint }, agentId);
+/** Nobody reads the results here. That is in test-review-automation.test.ts. */
+const approve = async (agentId?: string | null) => settings({ tests: (await command()).fingerprint, testReview: 'off' }, agentId);
 const pending = (cardId = card.cardId) => pendingReview(card.store.db, cardId);
 const ended = (id: string) => { const session = card.store.session(id); automation.ending(session); automation.ended(session); };
 const work = async (change: (cwd: string) => void, options: Parameters<typeof card.run>[1] = {}) => ended(await card.run(change, options));

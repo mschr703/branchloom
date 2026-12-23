@@ -8,10 +8,10 @@ import type { CardDesignCheck as Check, DesignCheckRequest, DesignCheckSettingsV
 
 const projectId = 'project', cardId = 'card';
 let root: Root, api: ReturnType<typeof vi.fn>;
-const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, next: null, pages: null, images: [], canRework: false, test: null, testable: null, reviewer: null, reviewers: [],
+const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, next: null, pages: null, images: [], testReview: null, testReviewer: null, correctable: [], test: null, testable: null, reviewer: null, reviewers: [],
   decision: { action: 'suggest', reason: 'larger' }, surface: { size: 'larger', files: 4, lines: 300, models: 0, paths: ['a.css', 'b.css', 'c.tsx', 'd.html'] }, ...change });
-const view = (change: Partial<DesignCheckSettingsView> = {}): DesignCheckSettingsView => ({ projectId, revision: 2, mode: 'suggest', reviewer: null, reviewers: [],
-  settings: { mode: null, rules: { also: ['src/gui/'], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10, pages: null, tests: null }, pages: { state: 'none', preview: null }, tests: { state: 'off', script: null, command: null, scripts: [] }, ...change });
+const view = (change: Partial<DesignCheckSettingsView> = {}): DesignCheckSettingsView => ({ projectId, revision: 2, mode: 'suggest', reviewer: null, testReviewer: null, ownTestReviewer: false, reviewers: [],
+  settings: { mode: null, rules: { also: ['src/gui/'], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10, pages: null, tests: null, testReview: 'any' }, pages: { state: 'none', preview: null }, tests: { state: 'off', script: null, command: null, scripts: [] }, ...change });
 const text = () => document.body.textContent!.replace(/\u00a0/g, ' ');
 const button = (name: string) => [...document.querySelectorAll('button')].find(item => item.textContent === name);
 const press = (name: string) => act(async () => button(name)!.click());
@@ -194,7 +194,7 @@ describe('what counts as design in this project', () => {
     api.mockResolvedValue(view({ revision: 3 }));
     await press('Speichern');
     expect(api).toHaveBeenLastCalledWith({ action: 'save', projectId, revision: 2,
-      settings: { mode: null, rules: { also: ['src/gui/', 'src/menus/'], except: ['*.stories.tsx'] }, limits: { files: 5, lines: 120 }, rework: 'once', perDay: 10, pages: null, tests: null } });
+      settings: { mode: null, rules: { also: ['src/gui/', 'src/menus/'], except: ['*.stories.tsx'] }, limits: { files: 5, lines: 120 }, rework: 'once', perDay: 10, pages: null, tests: null, testReview: 'any' } });
     expect(button('Speichern')).toBeUndefined();
     expect(document.querySelector('.design-check-settings:not(.card-test-settings) [role=status]')!.textContent).toBe('Gespeichert');
   });

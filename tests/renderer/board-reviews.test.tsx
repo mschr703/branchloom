@@ -333,8 +333,8 @@ it('keeps an unavailable team review service inside its own rail', async () => {
 });
 
 it('shows on the board what the reviewer said, without the look of an approval', async () => {
-  state = { ...state, reviews: [review('card-0', 'design'), { ...review('card-1', 'design'), status: 'approved', approvedAt: stamp }, review('card-2')] };
-  let marks: unknown[] = [{ cardId: 'card-0', state: 'done', verdict: 'improve', points: 3 }, { cardId: 'card-1', state: 'done', verdict: 'fits', points: 0 }];
+  state = { ...state, reviews: [review('card-0', 'design'), review('card-0', 'qa'), { ...review('card-1', 'design'), status: 'approved', approvedAt: stamp }, review('card-2')] };
+  let marks: unknown[] = [{ cardId: 'card-0', kind: 'test', cause: 'failed', state: 'done', verdict: 'fits', points: 0 }, { cardId: 'card-0', kind: 'design', state: 'done', verdict: 'improve', points: 3 }, { cardId: 'card-1', kind: 'design', state: 'done', verdict: 'fits', points: 0 }];
   const designCheck = vi.fn(async () => marks);
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   try {
@@ -346,9 +346,11 @@ it('shows on the board what the reviewer said, without the look of an approval',
     const mark = (index: number) => [...document.querySelectorAll<HTMLElement>('.board-card-wrap')][index]!.querySelector<HTMLElement>('.review-mark')!;
     expect(mark(0).title).toContain('Prüfer: Nachbessern, 3 Punkte');
     expect(mark(0).textContent).toBe('Design3');
+    // Whoever looked at the tests stands at the reviewer for the function.
+    expect(mark(0).parentElement!.querySelector<HTMLElement>('[data-review-kind=qa]')!.title).toContain('Prüfer: Liegt nicht an dieser Karte');
     // The person has decided already. The advice before does not matter any more.
     expect(mark(1).title).not.toContain('Prüfer:');
-    marks = [{ cardId: 'card-0', state: 'running', verdict: null, points: 0 }];
+    marks = [{ cardId: 'card-0', kind: 'design', state: 'running', verdict: null, points: 0 }];
     await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
     expect(mark(0).title).toContain('Prüfer: wird geprüft');
     marks = [];
@@ -360,14 +362,15 @@ it('shows on the board what the reviewer said, without the look of an approval',
 });
 
 it('offers Claude Code only where it can review, and one way to ask for a design review', async () => {
-  state = { ...state, agents: [...state.agents, { id: 'claude', name: 'Claude Code', model: null, kind: 'claude' }], reviews: [review('card-0', 'design'), review('card-0', 'qa')],
+  state = { ...state, agents: [...state.agents, { id: 'claude', name: 'Claude Code', model: null, kind: 'claude' }], reviews: [review('card-0', 'design'), review('card-0', 'qa'), review('card-0', 'ux')],
     reviewers: state.reviewers.map(role => ({ ...role, agentId: 'profile' })) };
   await mount();
   Object.assign(window.studio, { designCheck: vi.fn(async ({ action }: { action: string }) => { if (action === 'reviews') return []; throw new Error('unavailable'); }) });
   await click('.review-mark');
   const options = (kind: string) => [...document.querySelectorAll<HTMLOptionElement>(`.review-record[data-review-kind=${kind}] select option`)].map(option => option.textContent);
   expect(options('design')).toEqual(expect.arrayContaining(['Claude Code']));
-  expect(options('qa')).not.toEqual(expect.arrayContaining(['Claude Code']));
+  expect(options('qa')).toEqual(expect.arrayContaining(['Claude Code']));
+  expect(options('ux')).toEqual(expect.not.arrayContaining(['Claude Code']));
   const buttons = (kind: string) => [...document.querySelectorAll(`.review-record[data-review-kind=${kind}] button`)].map(item => item.textContent).join();
   expect(buttons('qa')).toContain('Prüfer fragen');
   expect(buttons('design')).not.toContain('Prüfer fragen');
@@ -380,7 +383,7 @@ it('reads what the reviewers below are waiting for as soon as a design review ha
   try {
     const seen = { id: 'r', origin: 'auto', follows: false, rework: null, state: 'running', startedAt: '2026-12-23T10:00:00.000Z', finishedAt: null, reviewer: { id: 'claude', name: 'Claude Code', kind: 'claude', model: null, effort: null },
       files: [], images: [], page: null, answer: null, problem: null, current: true };
-    let next: object = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: seen, next: null, pages: null, images: [], canRework: false, test: null, testable: null, reviewer: null, reviewers: [],
+    let next: object = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: seen, next: null, pages: null, images: [], testReview: null, testReviewer: null, correctable: [], test: null, testable: null, reviewer: null, reviewers: [],
       decision: { action: 'review', reason: 'larger' }, surface: { size: 'larger', files: 3, lines: 200, models: 0, paths: ['a.css'] } };
     Object.assign(window.studio, { designCheck: vi.fn(async ({ action }: { action: string }) => action === 'reviews' ? [] : next) });
     await click('.review-mark');
@@ -395,7 +398,7 @@ it('reads what the reviewers below are waiting for as soon as a design review ha
 
 it('replaces the guess from the title by what the finished work really changed', async () => {
   await mount();
-  const answer = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', pages: null, images: [], test: null, testable: null,
+  const answer = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, testReview: null, testReviewer: null, correctable: [], next: null, reviewer: null, reviewers: [], pages: null, images: [], test: null, testable: null,
     decision: { action: 'none', reason: 'no-surface' }, surface: { size: 'none', files: 0, lines: 0, models: 0, paths: [] as string[] } };
   let next = answer;
   const designCheck = vi.fn(async ({ action }: { action: string }) => action === 'reviews' ? [] : next);

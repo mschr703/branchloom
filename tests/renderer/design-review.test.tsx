@@ -10,9 +10,9 @@ import type { DesignReview, ReviewProblem } from '../../src/shared/design-review
 
 const projectId = 'project', cardId = 'card';
 const codex = { id: 'codex', name: 'Codex', kind: 'codex', model: 'gpt-test' }, claude = { id: 'claude', name: 'Claude Code', kind: 'claude', model: null };
-const review = (change: Partial<DesignReview> = {}): DesignReview => ({ id: 'r', origin: 'person', follows: false, rework: null, state: 'done', startedAt: '2026-12-23T10:00:00.000Z', finishedAt: '2026-12-23T10:01:00.000Z',
+const review = (change: Partial<DesignReview> = {}): DesignReview => ({ kind: 'design', test: null, id: 'r', origin: 'person', follows: false, rework: null, state: 'done', startedAt: '2026-12-23T10:00:00.000Z', finishedAt: '2026-12-23T10:01:00.000Z',
   reviewer: { ...codex, effort: null }, files: [{ path: 'page.css', seen: 'whole' }], images: [], page: null, answer: { verdict: 'fits', reason: 'Alles passt.', points: [] }, problem: null, current: true, ...change });
-const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, next: null, pages: null, images: [], canRework: false, test: null, testable: null, reviewer: { ...codex, effort: null }, reviewers: [codex, claude],
+const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, next: null, pages: null, images: [], testReview: null, testReviewer: null, correctable: [], test: null, testable: null, reviewer: { ...codex, effort: null }, reviewers: [codex, claude],
   decision: { action: 'suggest', reason: 'larger' }, surface: { size: 'larger', files: 4, lines: 300, models: 0, paths: ['page.css'] }, ...change });
 let root: Root, api: ReturnType<typeof vi.fn>, answer: Check, marks: unknown[], started: Mock<() => void>, plan: Mock<() => void>;
 const text = () => document.body.textContent!.replace(/\u00a0/g, ' ');
@@ -109,8 +109,8 @@ describe('starting a design review at the card', () => {
 });
 
 describe('the reviewer in the project settings', () => {
-  const view = (change: Partial<DesignCheckSettingsView> = {}): DesignCheckSettingsView => ({ projectId, revision: 2, mode: 'suggest', reviewer: null, reviewers: [codex, claude],
-    settings: { mode: null, rules: { also: [], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10, pages: null, tests: null }, pages: { state: 'none', preview: null }, tests: { state: 'off', script: null, command: null, scripts: [] }, ...change });
+  const view = (change: Partial<DesignCheckSettingsView> = {}): DesignCheckSettingsView => ({ projectId, revision: 2, mode: 'suggest', reviewer: null, testReviewer: null, ownTestReviewer: false, reviewers: [codex, claude],
+    settings: { mode: null, rules: { also: [], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10, pages: null, tests: null, testReview: 'any' }, pages: { state: 'none', preview: null }, tests: { state: 'off', script: null, command: null, scripts: [] }, ...change });
   const set = (selector: string, value: string) => act(async () => {
     const field = document.querySelector<HTMLInputElement>(selector)!;
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
@@ -260,7 +260,7 @@ describe('what follows by itself', () => {
     expect(text()).toContain('Das Nachbessern startet von selbst, sobald ein Platz frei ist.');
     expect(button('Erneut prüfen')).toBeUndefined();
     // Between two answers the card may still name both.
-    await again(check({ next: 'rework', canRework: true, review: review({ origin: 'auto', answer: improve }) }), { assigned: true });
+    await again(check({ next: 'rework', correctable: ['design'], review: review({ origin: 'auto', answer: improve }) }), { assigned: true });
     expect(button('Nachbessern lassen')).toBeUndefined();
   });
 
@@ -281,13 +281,13 @@ describe('what follows by itself', () => {
   });
 
   it('hands the points over with one click', async () => {
-    await show(check({ canRework: true, review: review({ answer: improve }) }), { assigned: true });
+    await show(check({ correctable: ['design'], review: review({ answer: improve }) }), { assigned: true });
     answer = check({ missing: 'running', surface: null, review: review({ answer: improve, rework: 'running' }) });
     await press('Nachbessern lassen');
     expect(sent('rework')).toEqual([{ action: 'rework', projectId, cardId }]);
     expect(text()).toContain('Der Agent arbeitet gerade an diesen Punkten.');
     expect(button('Nachbessern lassen')).toBeUndefined();
-    await again(check({ canRework: true, review: review({ answer: improve }) }), { writable: false });
+    await again(check({ correctable: ['design'], review: review({ answer: improve }) }), { writable: false });
     expect(button('Nachbessern lassen')).toBeUndefined();
   });
 
@@ -300,7 +300,7 @@ describe('what follows by itself', () => {
     expect(text()).toContain('Der Agent hat danach gearbeitet, am Design aber nichts geändert.');
     await again(check({ review: review({ ...done, current: null }) }), { assigned: true });
     expect(text()).toContain('Der Agent hat danach nachgebessert.');
-    await again(check({ canRework: true, review: review({ answer: improve, rework: 'failed' }) }), { assigned: true });
+    await again(check({ correctable: ['design'], review: review({ answer: improve, rework: 'failed' }) }), { assigned: true });
     expect(text()).toContain('Das Nachbessern ist gescheitert.');
     expect(button('Nachbessern lassen')).toBeDefined();
   });

@@ -11,10 +11,10 @@ const projectId = 'project', cardId = 'card', png = 'data:image/png;base64,c3lud
 const codex = { id: 'codex', name: 'Codex', kind: 'codex', model: null, effort: null };
 const image = (width: number, height: number, from: ReviewedImage['from'] = 'page'): ReviewedImage => ({ name: `${from}-${width}x${height}.png`, from, width, height, takenAt: '2026-12-23T10:00:00.000Z', ...(from === 'page' && { report: `shot-${width}` }) });
 const three = [image(390, 844), image(768, 1024), image(1280, 800)];
-const review = (change: Partial<DesignReview> = {}): DesignReview => ({ id: 'r', origin: 'person', follows: false, rework: null, state: 'done', startedAt: '2026-12-23T10:00:00.000Z', finishedAt: '2026-12-23T10:01:00.000Z',
+const review = (change: Partial<DesignReview> = {}): DesignReview => ({ kind: 'design', test: null, id: 'r', origin: 'person', follows: false, rework: null, state: 'done', startedAt: '2026-12-23T10:00:00.000Z', finishedAt: '2026-12-23T10:01:00.000Z',
   reviewer: codex, files: [{ path: 'page.css', seen: 'whole' }], images: [], page: null, answer: { verdict: 'fits', reason: 'Alles passt.', points: [] }, problem: null, current: true, ...change });
 const running = review({ state: 'running', answer: null, finishedAt: null });
-const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, next: null, pages: null, images: [], canRework: false, test: null, testable: null,
+const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, next: null, pages: null, images: [], testReview: null, testReviewer: null, correctable: [], test: null, testable: null,
   reviewer: codex, reviewers: [codex], decision: { action: 'image', reason: 'small' }, surface: { size: 'small', files: 1, lines: 3, models: 0, paths: ['page.css'] }, ...change });
 let root: Root, api: ReturnType<typeof vi.fn>, shot: ReturnType<typeof vi.fn>, answer: Check, marks: unknown[];
 const text = () => document.body.textContent!.replace(/\u00a0/g, ' ');
@@ -133,8 +133,8 @@ describe('why pictures are missing', () => {
 
 describe('the approval in the project settings', () => {
   const command = 'node server.js --host 127.0.0.1 --port {port}', fingerprint = 'a'.repeat(64);
-  const view = (state: PreviewApproval['state'], change: Partial<DesignCheckSettingsView> = {}): DesignCheckSettingsView => ({ projectId, revision: 2, mode: 'larger', reviewer: codex, reviewers: [codex],
-    settings: { mode: null, rules: { also: [], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10, pages: state === 'on' ? fingerprint : state === 'changed' ? 'b'.repeat(64) : null, tests: null },
+  const view = (state: PreviewApproval['state'], change: Partial<DesignCheckSettingsView> = {}): DesignCheckSettingsView => ({ projectId, revision: 2, mode: 'larger', reviewer: codex, testReviewer: codex, ownTestReviewer: false, reviewers: [codex],
+    settings: { mode: null, rules: { also: [], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10, pages: state === 'on' ? fingerprint : state === 'changed' ? 'b'.repeat(64) : null, tests: null, testReview: 'any' },
     pages: { state, preview: state === 'none' ? null : { command, fingerprint } }, tests: { state: 'off', script: null, command: null, scripts: [] }, ...change });
   const box = () => document.querySelector<HTMLInputElement>('input[name=pages]');
   const settings = async (next: DesignCheckSettingsView) => {

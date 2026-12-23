@@ -37,3 +37,22 @@ export function changesCode(files: { path: string }[]): boolean {
     return !stillNames.test(name) && !(name.includes('.') && still.has(name.slice(name.lastIndexOf('.') + 1).toLowerCase()));
   });
 }
+
+const logic = new Set(['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs', 'vue', 'svelte', 'astro', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'kts', 'scala', 'swift', 'm', 'mm', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'fs',
+  'vb', 'php', 'lua', 'luau', 'gd', 'dart', 'ex', 'exs', 'erl', 'clj', 'hs', 'ml', 'pl', 'r', 'jl', 'sh', 'ps1', 'sql']);
+const generated = /(?:^|\/)(?:node_modules|dist|build|out|vendor|coverage|target|bin|obj)\/|\.min\.[a-z]+$|\.(?:generated|g)\.[a-z]+$|\.d\.[mc]?ts$/i;
+const parts = (path: string) => { const all = path.replaceAll('\\', '/').split('/'); return { folders: all.slice(0, -1), name: all.at(-1)! }; };
+const hasLogic = (path: string) => logic.has(path.slice(path.lastIndexOf('.') + 1).toLowerCase());
+
+/** By the names that test tools look for. */
+export function isTestFile(path: string): boolean {
+  const { folders, name } = parts(path);
+  return hasLogic(name) && (folders.some(folder => /^(?:tests?|__tests__|specs?|e2e|cypress)$|\.tests?$/i.test(folder))
+    || /[._-](?:test|spec|cy)\.[a-z]+$|^test_/i.test(name) || /[a-z0-9]Tests?\.[a-z]+$/.test(name));
+}
+
+/** So much new code without any test is worth asking about. In the history of Branchloom itself no change above three lines came without one. */
+export const MISSING_TEST_LINES = 40;
+export function newCodeLines(files: { path: string; added: number }[]): number {
+  return files.filter(({ path }) => hasLogic(path) && !isTestFile(path) && !generated.test(path.replaceAll('\\', '/'))).reduce((sum, file) => sum + file.added, 0);
+}

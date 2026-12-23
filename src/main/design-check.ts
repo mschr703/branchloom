@@ -1,6 +1,6 @@
 import { DEFAULT_REVIEW_RULES, MAX_REVIEWS_PER_DAY, MAX_SURFACE_FILES, MAX_SURFACE_LINES, type CardDesignCheck, type DesignCheckAnswer, type DesignCheckRequest, type DesignCheckSettings, type DesignCheckSettingsView } from '../shared/design-check';
 import { checkedSurfaceRules, DEFAULT_SURFACE, DEFAULT_SURFACE_LIMITS, designDecision, surfaceSize, type DesignMode } from '../shared/design-surface';
-import type { DesignReviewMark, ReviewerLevel } from '../shared/design-review';
+import type { DesignReviewMark, ReviewerLevel, ReviewKind } from '../shared/design-review';
 import type { Card } from '../shared/types';
 import { deviceManagerEfforts } from '../shared/device-manager';
 import { boardReviewProfiles, chooseBoardReviewer } from './board-review-service';
@@ -9,25 +9,27 @@ import { previewApproval } from './page-pictures';
 import type { DesignAutomation } from './design-automation';
 import { canReviewDesign } from './design-review-cli';
 import { plainImages, reviewImages } from './design-review-material';
-import { DesignReviews, latestReview, reviewMarks } from './design-reviews';
+import { DesignReviews, latestReview, nobodyReviews, reviewMarks, reviewRoles } from './design-reviews';
 import { finishedWork, type FinishedWork } from './finished-work';
 import type { StudioStore } from './store';
 import { surfaceState } from './surface-state';
 
 const MAX_NAMED_FILES = 8;
 const modes: readonly DesignMode[] = ['off', 'suggest', 'larger', 'any'];
+const testReviews: readonly DesignCheckSettings['testReview'][] = ['any', 'failed', 'off'];
 const designLabel = /^(?:design|gestaltung|oberfläche|ui|ux|ui\/ux|interface|дизайн|设计|界面)$/iu;
 
 const PREVIEW_CHANGED = 'Die Vorschau wurde inzwischen geändert. Sieh sie dir noch einmal an.';
 function checkedSettings(value: DesignCheckSettings): DesignCheckSettings {
-  const { mode, limits, rework, perDay, pages, tests } = value ?? {};
+  const { mode, limits, rework, perDay, pages, tests, testReview } = value ?? {};
   const whole = (number: unknown, most: number) => Number.isInteger(number) && (number as number) >= 1 && (number as number) <= most;
   if ((mode !== null && !modes.includes(mode)) || !whole(limits?.files, MAX_SURFACE_FILES) || !whole(limits?.lines, MAX_SURFACE_LINES))
     throw new Error(`Designprüfung: Zwischen 1 und ${MAX_SURFACE_FILES} Dateien und zwischen 1 und ${MAX_SURFACE_LINES} Zeilen angeben.`);
   if (!['once', 'ask'].includes(rework) || !whole(perDay, MAX_REVIEWS_PER_DAY)) throw new Error(`Designprüfung: Zwischen 1 und ${MAX_REVIEWS_PER_DAY} Prüfungen am Tag angeben.`);
   if (pages !== null && !/^[0-9a-f]{64}$/.test(pages)) throw new Error(PREVIEW_CHANGED);
   if (tests !== null && tests !== 'off' && !/^[0-9a-f]{64}$/.test(tests)) throw new Error(COMMAND_CHANGED);
-  return { mode, rules: checkedSurfaceRules(value.rules), limits: { files: limits.files, lines: limits.lines }, rework, perDay, pages, tests };
+  if (!testReviews.includes(testReview)) throw new Error('Wähle, wann die Tests geprüft werden.');
+  return { mode, rules: checkedSurfaceRules(value.rules), limits: { files: limits.files, lines: limits.lines }, rework, perDay, pages, tests, testReview };
 }
 
 export function designCheckSettings(store: StudioStore, projectId: string): DesignCheckSettingsView {
@@ -36,13 +38,14 @@ export function designCheckSettings(store: StudioStore, projectId: string): Desi
     .get(projectId) as { revision: number; settings_json: string } | undefined;
   const settings: DesignCheckSettings = row ? checkedSettings({ ...DEFAULT_REVIEW_RULES, ...JSON.parse(row.settings_json) as DesignCheckSettings })
     : { mode: null, rules: DEFAULT_SURFACE, limits: DEFAULT_SURFACE_LIMITS, ...DEFAULT_REVIEW_RULES };
-  const chosen = boardReviewProfiles(store, { projectId }).find(profile => profile.role === 'design')?.agent_id;
-  const able = store.agents().filter(canReviewDesign);
-  const agent = able.find(item => item.id === chosen);
+  const chosen = boardReviewProfiles(store, { projectId }), able = store.agents().filter(canReviewDesign);
+  const by = (kind: ReviewKind) => able.find(item => item.id === chosen.find(profile => profile.role === reviewRoles[kind])?.agent_id);
+  const agent = by('design'), tester = by('test');
   // A choice made for somebody else says nothing about this one.
   const level = agent && store.db.prepare('SELECT model, effort FROM design_reviewer_levels WHERE project_id = ? AND agent_id = ?').get(projectId, agent.id) as ReviewerLevel | undefined;
+  const reviewer = agent ? { id: agent.id, name: agent.name, kind: agent.kind, model: null, effort: null, ...level } : null;
   return { projectId, revision: row?.revision ?? 0, settings, mode: settings.mode ?? (agent ? 'larger' : 'suggest'), pages: previewApproval(store, projectId, settings.pages), tests: testApproval(store, projectId, settings.tests),
-    reviewer: agent ? { id: agent.id, name: agent.name, kind: agent.kind, model: null, effort: null, ...level } : null,
+    reviewer, ownTestReviewer: Boolean(tester), testReviewer: tester && tester.id !== reviewer?.id ? { id: tester.id, name: tester.name, kind: tester.kind, model: null, effort: null } : reviewer,
     reviewers: able.map(({ id, name, kind, model }) => ({ id, name, kind, model })) };
 }
 
@@ -55,7 +58,12 @@ function saveReviewer(store: StudioStore, projectId: string, choice: { agentId: 
       throw new Error('Modell oder Denkstufe passt nicht zu diesem Prüfer.');
     store.db.prepare('INSERT OR REPLACE INTO design_reviewer_levels (project_id, agent_id, model, effort) VALUES (?, ?, ?, ?)').run(projectId, agentId, model, effort);
   }
-  chooseBoardReviewer(store, { projectId }, 'design', choice?.agentId ?? null);
+  chooseBoardReviewer(store, { projectId }, reviewRoles.design, choice?.agentId ?? null);
+}
+
+function saveTestReviewer(store: StudioStore, projectId: string, agentId: string | null): void {
+  if (agentId !== null && !store.agents().some(agent => agent.id === agentId && canReviewDesign(agent))) throw new Error('Dieser Agent lässt sich nicht auf reines Lesen begrenzen.');
+  chooseBoardReviewer(store, { projectId }, reviewRoles.test, agentId);
 }
 
 /** What a person already said about reviewing this card. */
@@ -93,15 +101,22 @@ export class DesignChecks {
     return this.card(request.cardId);
   }
 
-  private async review({ projectId, cardId, language, agentId }: Extract<DesignCheckRequest, { action: 'review' }>): Promise<void> {
+  private async review({ projectId, cardId, kind = 'design', language, agentId }: Extract<DesignCheckRequest, { action: 'review' }>): Promise<void> {
+    if (kind === 'test') {
+      if (agentId !== undefined && designCheckSettings(this.store, projectId).testReviewer?.id !== agentId) saveTestReviewer(this.store, projectId, agentId);
+      const { testReviewer: reviewer, settings } = designCheckSettings(this.store, projectId);
+      if (!reviewer) throw nobodyReviews(kind);
+      await this.reviews.start({ projectId, cardId, kind, reviewer, rules: settings.rules, language });
+      return;
+    }
     if (agentId !== undefined && designCheckSettings(this.store, projectId).reviewer?.id !== agentId)
       this.store.db.transaction(() => saveReviewer(this.store, projectId, { agentId, model: null, effort: null })).immediate();
     const { reviewer, settings } = designCheckSettings(this.store, projectId);
-    if (!reviewer) throw new Error('Wähle in den Projekteinstellungen, wer das Design prüft.');
+    if (!reviewer) throw nobodyReviews(kind);
     await this.reviews.start({ projectId, cardId, reviewer, rules: settings.rules, pages: settings.pages, language });
   }
 
-  private save({ projectId, revision, settings: input, reviewer }: Extract<DesignCheckRequest, { action: 'save' }>): DesignCheckSettingsView {
+  private save({ projectId, revision, settings: input, reviewer, testReviewer }: Extract<DesignCheckRequest, { action: 'save' }>): DesignCheckSettingsView {
     const checked = checkedSettings(input);
     return this.store.db.transaction(() => {
       const saved = designCheckSettings(this.store, projectId);
@@ -112,6 +127,7 @@ export class DesignChecks {
       this.store.db.prepare(`INSERT INTO project_design_checks (project_id, revision, settings_json) VALUES (?, ?, ?)
         ON CONFLICT(project_id) DO UPDATE SET revision = excluded.revision, settings_json = excluded.settings_json`).run(projectId, revision + 1, JSON.stringify(checked));
       if (reviewer !== undefined) saveReviewer(this.store, projectId, reviewer);
+      if (testReviewer !== undefined) saveTestReviewer(this.store, projectId, testReviewer);
       return designCheckSettings(this.store, projectId);
     }).immediate();
   }
@@ -119,17 +135,17 @@ export class DesignChecks {
   private async card(cardId: string): Promise<CardDesignCheck> {
     const found = await finishedWork(this.store, cardId), work = 'missing' in found ? null : found;
     const rules = designCheckSettings(this.store, this.store.card(cardId).projectId).settings.rules;
-    const state = !work || !latestReview(this.store.db, cardId) ? null : await surfaceState(work, rules);
+    const state = !work || !latestReview(this.store.db, cardId, 'design') ? null : await surfaceState(work, rules);
     // Read after the wait, so a choice made in the meantime counts.
     const card = this.store.card(cardId), { projectId } = card, { automation } = this;
-    const { reviewer, reviewers, tests } = designCheckSettings(this.store, projectId);
+    const { reviewer, testReviewer, reviewers, tests } = designCheckSettings(this.store, projectId);
     const { surface, declined, decision } = designDecisionFor(this.store, card, work);
-    const review = latestReview(this.store.db, cardId, state);
+    const review = latestReview(this.store.db, cardId, 'design', state), testReview = latestReview(this.store.db, cardId, 'test', work?.fingerprint);
     const usedUp = reviewer && work && !review && decision.action === 'review' && automation?.usedUp(projectId);
     return { cardId, projectId, missing: 'missing' in found ? found.missing : null, declined, decision,
       surface: surface && { ...surface, paths: surface.paths.slice(0, MAX_NAMED_FILES) },
-      mixed: work?.mixed ?? false, earlier: work?.earlier ?? false, fingerprint: work?.fingerprint ?? null, review, reviewer, reviewers,
+      mixed: work?.mixed ?? false, earlier: work?.earlier ?? false, fingerprint: work?.fingerprint ?? null, review, testReview, reviewer, testReviewer, reviewers,
       test: latestTest(this.store.db, cardId, work?.fingerprint), testable: work && tests.command,
-      pages: this.reviews.pageCall(cardId), images: work ? plainImages(reviewImages(this.store, cardId)) : [], next: automation?.next(cardId) ?? (usedUp ? 'limit' : null), canRework: automation?.canRework(cardId, review) ?? false };
+      pages: this.reviews.pageCall(cardId), images: work ? plainImages(reviewImages(this.store, cardId)) : [], next: automation?.next(cardId) ?? (usedUp ? 'limit' : null), correctable: automation?.correctable(cardId, [testReview, review]).map(item => item.kind) ?? [] };
   }
 }

@@ -4,8 +4,8 @@ import { boardLabels, boardCount } from '../board-language';
 import { boardPreferenceStorage } from '../board-view-preference';
 import { isShortcut } from '../shortcuts';
 import { LoaderCircle } from 'lucide-react';
-import { verdictIcons } from './DesignReviewResult';
-import { useDesignReviewText, verdictText } from './design-review-language';
+import { verdictIcon } from './DesignReviewResult';
+import { reviewTitles, useDesignReviewText } from './design-review-language';
 import { BoardReviewPanel, ReviewError, ReviewIcon, type ReviewPanel } from './BoardReviewPanel';
 import { ReviewPicker } from './ReviewPicker';
 import type { ReviewCard, ReviewData } from './useBoardReviewData';
@@ -57,13 +57,13 @@ export function ReviewMarks({ id, table }: { id: string; table?: boolean }) {
   const r = useDesignReviewText();
   const items = ui?.model.byCard.get(id);
   if (!ui || !items?.length) return null;
-  const { t, roles, names, agents, marks } = ui.model;
+  const { t, roles, names, agents, markOf } = ui.model;
   return <span className="review-marks">{items.map(item => {
     const role = roles.get(item.role);
     // Once a person has approved, the advice before does not matter any more.
-    const mark = role?.kind === 'design' && item.status !== 'approved' ? marks.get(id) : undefined;
-    const Icon = mark?.state === 'running' ? LoaderCircle : mark?.verdict ? verdictIcons[mark.verdict] : statusIcons[item.status];
-    const said = mark?.state === 'running' ? r('wird geprüft') : mark?.verdict && [r(verdictText[mark.verdict]), mark.points > 0 && r('{0} {0|Punkt|Punkte}', mark.points)].filter(Boolean).join(', ');
+    const mark = item.status !== 'approved' ? markOf(id, role?.kind) : undefined;
+    const Icon = mark?.state === 'running' ? LoaderCircle : mark?.verdict ? verdictIcon(mark.verdict, mark.cause) : statusIcons[item.status];
+    const said = mark?.state === 'running' ? r('wird geprüft') : mark?.verdict && [r(reviewTitles(mark.cause)[mark.verdict]), mark.points > 0 && r('{0} {0|Punkt|Punkte}', mark.points)].filter(Boolean).join(', ');
     const name = names.get(item.role) ?? item.role;
     const profile = role?.agentId && agents.get(role.agentId);
     const label = [name, profile && profile.name, t(item.status), said && r('Prüfer: {0}', said), t(item.required ? 'required' : 'optional')].filter(Boolean).join(' · ');

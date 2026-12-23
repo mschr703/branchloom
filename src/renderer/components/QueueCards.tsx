@@ -99,7 +99,7 @@ export function QueueTakenCards({ snapshot, language, pauseDescription, onOpenCa
 
   const state = (workflow: Workflow): string => {
     if (workflow.state === 'done') return t(snapshot.sessions.some(session => session.state === 'running' && workflow.cardIds.includes(session.cardId))
-      ? 'Nach der Designprüfung wird nachgebessert.' : 'Das Ergebnis wird geprüft.');
+      ? 'Nach der Prüfung wird nachgebessert.' : 'Das Ergebnis wird geprüft.');
     if (workflow.state !== 'running') return pauseDescription(workflow);
     const step = workflow.steps[workflow.currentStep];
     const place = t('Schritt {0} von {1} · {2}', Math.min(workflow.currentStep + 1, workflow.steps.length), workflow.steps.length,

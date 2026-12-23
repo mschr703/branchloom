@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewAnswer } from '../../src/shared/design-review';
 import { mergeCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
@@ -123,7 +125,7 @@ describe('a queue whose cards get a design review', () => {
     f.start();
     await f.succeed('Karte 1'); await started(f, 1); await answer(f, improve);
     await f.fail('Karte 1');
-    expect(f.flowOf('Karte 1')!.queueHold).toMatchObject({ reason: 'Das Nachbessern nach der Designprüfung ist gescheitert. Die Punkte stehen an der Karte.' });
+    expect(f.flowOf('Karte 1')!.queueHold).toMatchObject({ reason: 'Das Nachbessern nach der Prüfung ist gescheitert. Die Punkte stehen an der Karte.' });
     expect(f.running()).toEqual(names(2, 3));
     expect(f.now().state).toBe('running');
   }, TIME);
@@ -224,7 +226,7 @@ describe('cards that build on a reviewed one', () => {
     await started(f, 1);
     expect(gate()).toMatchObject({ canStart: false, runningCount: 1 });
     await answer(f, improve);
-    expect(gate().blockers).toEqual(['Vorgänger „Karte 1“ – Nach der Designprüfung wird noch nachgebessert.']);
+    expect(gate().blockers).toEqual(['Vorgänger „Karte 1“ – Nach der Prüfung wird noch nachgebessert.']);
     await f.succeed('Karte 1'); await started(f, 2); await answer(f, fits);
     expect(gate()).toMatchObject({ canStart: true, dependencies: [{ status: 'workflow' }] });
     expect(f.running()).toEqual([]);
@@ -278,6 +280,119 @@ describe('taking finished cards over by itself', () => {
     // Only now does it look further, and here an approval is still missing.
     advanceAutomaticIntegrations(f.store);
     expect(reason()).toEqual(expect.any(String));
+  }, TIME);
+});
+
+describe('a queue whose tests somebody reads', () => {
+  const HELD = 'SELECT reason FROM queue_run_holds';
+  /** The script of the project passes as soon as somebody has fixed the work. */
+  const fails = "const fs = require('fs'); if (!fs.existsSync('fixed.txt')) { console.error('expected 3, got 4'); process.exit(1); }";
+  const failing = async (options: BoardOptions = {}, change = {}, script = fails) => {
+    const f = board({ cards: 2, capacity: 2, check: testCompletedQueueCard, ...options });
+    f.commit(f.path, 'check.cjs', script);
+    f.commit(f.path, 'package.json', JSON.stringify({ name: 'synthetic', version: '1.0.0', scripts: { verify: 'node check.cjs' } }));
+    await f.reviewsDesign(change);
+    withTest(f); f.start();
+    return f;
+  };
+  const fix = (f: Board, title: string) => f.commit(f.store.cardWorktree(f.id(title))?.path ?? f.path, 'fixed.txt', 'fixed');
+
+  it('has the failed test read and corrected before it gives up on the card', async () => {
+    const f = await failing();
+    await f.succeed('Karte 1'); await started(f, 1);
+    expect(f.reviewed[0]!.prompt).toContain('npm run verify');
+    expect(f.reviewed[0]!.prompt).toContain('expected 3, got 4');
+    expect(f.active()).toEqual(names(1, 2));
+    expect(f.running()).toEqual(names(2));
+    await answer(f, improve);
+    expect(corrections(f)).toEqual(names(1));
+    fix(f, 'Karte 1');
+    await f.succeed('Karte 1'); await started(f, 2);
+    // Now the test has passed, and the design gets its first look.
+    expect(f.reviewed[1]!.prompt).not.toContain('expected 3, got 4');
+    await answer(f, fits);
+    await vi.waitFor(() => expect(f.active()).toEqual(names(2)));
+    expect(f.store.db.prepare(HELD).all()).toEqual([]);
+    expect(f.now()).toMatchObject({ state: 'running', completedCount: 1 });
+  }, TIME);
+
+  it('sets the card aside when the test still fails after that, and reads it only once', async () => {
+    const f = await failing();
+    await f.succeed('Karte 1'); await started(f, 1); await answer(f, improve);
+    await f.succeed('Karte 1');
+    await vi.waitFor(() => expect(f.active()).toEqual(names(2)), { timeout: 20_000 });
+    expect(f.store.db.prepare(HELD).pluck().all()).toEqual([expect.stringContaining('Automatischer Kartentest nicht bestanden')]);
+    expect(f.reviewed).toHaveLength(1);
+    expect(corrections(f)).toEqual(names(1));
+  }, TIME);
+
+  it('sets the card aside when the failure does not come from it', async () => {
+    const f = await failing();
+    await f.succeed('Karte 1'); await started(f, 1); await answer(f, fits);
+    await vi.waitFor(() => expect(f.active()).toEqual(names(2)));
+    expect(f.store.db.prepare(HELD).pluck().all()).toEqual([expect.stringContaining('Der automatische npm-Test')]);
+    expect(corrections(f)).toEqual([]);
+  }, TIME);
+
+  it('works the same with one card at a time', async () => {
+    const f = await failing({ capacity: 1, steps: [{ useWorktree: true }] });
+    await f.succeed('Karte 1'); await started(f, 1);
+    expect(f.now()).toMatchObject({ state: 'running' });
+    await answer(f, improve);
+    fix(f, 'Karte 1');
+    await f.succeed('Karte 1'); await started(f, 2); await answer(f, fits);
+    await vi.waitFor(() => expect(f.running()).toEqual(names(2)));
+  }, TIME);
+
+  it('sets the card aside at once when nobody is to read failed tests', async () => {
+    const f = await failing({}, { testReview: 'off' });
+    await f.succeed('Karte 1');
+    await vi.waitFor(() => expect(f.active()).toEqual(names(2)), { timeout: 20_000 });
+    expect(f.reviewed).toEqual([]);
+  }, TIME);
+
+  it('gives up on a card that changes while its test runs, instead of testing it for ever', async () => {
+    // The script writes into the folder of the card, which is the only one besides the project and its own.
+    const f = await failing({ capacity: 1, steps: [{ useWorktree: true }] }, {}, `const fs = require('fs'), path = require('path');
+      const folders = require('child_process').execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8' }).split(/\\r?\\n/).filter(line => line.startsWith('worktree ')).map(line => line.slice(9));
+      for (const folder of folders.slice(1)) if (fs.realpathSync(folder) !== fs.realpathSync('.')) fs.appendFileSync(path.join(folder, 'late.txt'), 'late'); process.exit(1);`);
+    await f.succeed('Karte 1');
+    // With one card at a time the queue waits for the person.
+    await vi.waitFor(() => expect(f.now()).toMatchObject({ state: 'paused', pauseReason: expect.stringContaining('Automatischer Kartentest angehalten') }), { timeout: 20_000 });
+    expect(readFileSync(join(f.store.cardWorktree(f.id('Karte 1'))!.path, 'late.txt'), 'utf8')).toBe('late');
+    expect(f.reviewed).toEqual([]);
+  }, TIME);
+
+  it('does not take an older failed test for the one that could not even begin', async () => {
+    const f = await failing();
+    await f.succeed('Karte 1'); await started(f, 1); await answer(f, fits);
+    await vi.waitFor(() => expect(f.active()).toEqual(names(2)));
+    fix(f, 'Karte 1');
+    expect(f.design.helps(f.id('Karte 1'))).toBe(false);
+    expect(f.reviewed).toHaveLength(1);
+  }, TIME);
+
+  it('keeps the card while the look at it waits for a free place', async () => {
+    const f = await failing({ cards: 4 });
+    await f.succeed('Karte 1');
+    await vi.waitFor(() => expect(f.design.repairs(f.id('Karte 1'))).toBe(true), { timeout: 20_000 });
+    // Another card began during the test.
+    expect(f.running()).toEqual(names(2, 3));
+    expect(f.active()).toEqual(names(1, 2, 3));
+    expect(f.reviewed).toEqual([]);
+    await f.fail('Karte 2'); await started(f, 1);
+    expect(f.reviewed[0]!.title).toBe('Karte 1');
+    expect(f.running()).toEqual(names(3));
+  }, TIME);
+
+  it('corrects nothing when the person stops the queue meanwhile', async () => {
+    const f = await failing();
+    await f.succeed('Karte 1'); await started(f, 1);
+    f.pause();
+    await vi.waitFor(() => expect(f.store.db.prepare("SELECT 1 FROM design_reviews WHERE state = 'running'").get()).toBeUndefined());
+    expect(f.store.db.prepare("SELECT state, problem FROM design_reviews WHERE kind = 'test'").all()).toEqual([{ state: 'failed', problem: 'stopped' }]);
+    expect(corrections(f)).toEqual([]);
+    expect(f.now().state).toBe('paused');
   }, TIME);
 });
 

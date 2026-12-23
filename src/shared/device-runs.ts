@@ -1,3 +1,4 @@
+import type { ReviewKind } from './design-review';
 import type { LimitWait } from './usage-limit';
 
 export const MAX_DEVICE_RUNS = 16;
@@ -22,8 +23,8 @@ export interface DeviceRunning {
   /** The local session, the check of a finished card, or the shared card for a team run of this device. */
   id: string;
   kind: 'session' | 'member' | 'review';
-  /** The check is the test of the project, not a design review. */
-  test?: true;
+  /** What a check of a finished card looks at: the npm test runs, somebody reads its result, or somebody reads the design. */
+  look?: 'npm' | ReviewKind;
   projectId: string;
   workspaceId?: string;
   projectName: string | null;

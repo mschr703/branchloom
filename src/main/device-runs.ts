@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { MAX_DEVICE_RUNS, type SlotWaitReason } from '../shared/device-runs';
+import { MAX_DEVICE_RUNS, type DeviceRunning, type SlotWaitReason } from '../shared/device-runs';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 
 export const DEVICE_FULL = 'Obergrenze dieses Geräts erreicht';
@@ -43,7 +43,7 @@ export function heldMemberRuns(db: Database.Database): HeldMemberRun[] {
 }
 
 /** A design review is an agent too, but no run of the card. As a session it would make an approval invalid. A test of the card takes the same place. */
-export interface HeldReview { id: string; projectId: string; cardId: string; agentName: string; startedAt: string; test?: true; stopping: () => boolean }
+export interface HeldReview { id: string; projectId: string; cardId: string; agentName: string; startedAt: string; look: NonNullable<DeviceRunning['look']>; stopping: () => boolean }
 const reviewRuns = new WeakMap<Database.Database, Set<HeldReview>>();
 
 export function heldReviews(db: Database.Database): HeldReview[] {

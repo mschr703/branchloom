@@ -1,6 +1,6 @@
-# Designprüfung einer fertigen Karte
+# Prüfungen einer fertigen Karte
 
-Hat ein Agent seine Karte fertig, liest Branchloom in Git, was sie wirklich geändert hat, und sagt, ob sich eine Designprüfung lohnt. Ein Wort im Titel oder in der Beschreibung entscheidet das nicht. Ist gewählt, wer prüft, sieht nach größerer Arbeit ein anderer Agent die Änderung von selbst an, sonst nach einem Klick auf **Jetzt prüfen**. Der Prüfer ändert am Repository nichts.
+Hat ein Agent seine Karte fertig, liest Branchloom in Git, was sie wirklich geändert hat, und sagt, ob sich eine Designprüfung lohnt. Ein Wort im Titel oder in der Beschreibung entscheidet das nicht. Ist gewählt, wer prüft, sieht nach größerer Arbeit ein anderer Agent die Änderung von selbst an, sonst nach einem Klick auf **Jetzt prüfen**. Der Prüfer ändert am Repository nichts. Genauso liest auf Wunsch jemand mit, wenn der Test des Projekts fehlschlägt oder neuer Code keinen hat. Das steht unter **Testprüfung**.
 
 Beides steht im Fenster der Prüfer an der Karte unter **Änderung am Design**. Dort lässt sich die Prüfung für diese Karte auch abwählen.
 
@@ -31,12 +31,13 @@ Arbeit gilt als größer, sobald sie beide Grenzen des Projekts erreicht, am Anf
 
 ## Von selbst
 
-1. Der Agent ist fertig, und in seinem Ablauf folgt kein weiterer Agent. Zuerst läuft der Test, in der Warteschlange auch die Browser-QA. Scheitern sie, gibt es keine Prüfung.
-2. Der Prüfer bekommt den nächsten freien Platz, noch vor neuen Karten. Er zählt wie jeder andere Agent.
-3. Findet er etwas, gehen die Punkte an den Agenten, der die Karte gebaut hat. Das ist ein neuer Lauf mit der ganzen Aufgabe. Danach läuft der Test noch einmal.
-4. Der Prüfer sieht nach, ob genau diese Punkte erledigt sind. Mehr als eine solche Runde startet nie von selbst.
+1. Der Agent ist fertig, und in seinem Ablauf folgt kein weiterer Agent. Zuerst läuft der Test, in der Warteschlange auch die Browser-QA. Scheitern sie, gibt es keine Designprüfung.
+2. Ist die Testprüfung dran, sucht sie die Ursache eines roten Tests oder nennt fehlende Tests.
+3. Die Designprüfung bekommt den nächsten freien Platz, noch vor neuen Karten. Jede Prüfung zählt wie jeder andere Agent.
+4. Was die Prüfungen gefunden haben, geht zusammen an den Agenten, der die Karte gebaut hat. Das ist ein neuer Lauf mit der ganzen Aufgabe. Danach läuft der Test noch einmal.
+5. Der Prüfer fürs Design sieht nach, ob genau seine Punkte erledigt sind. Mehr als eine solche Runde startet nie von selbst, egal welche Prüfung sie ausgelöst hat.
 
-Karten, die auf das Ergebnis warten, beginnen erst danach. Eine Karte wird nur einmal von selbst geprüft, außer bei „nach jeder Änderung“, und nie zweimal mit demselben Stand. Höchstens zehn Karten am Tag bekommen eine Prüfung von selbst, die Zahl lässt sich im Projekt ändern. Ein Klick geht immer.
+Karten, die auf das Ergebnis warten, beginnen erst danach. Das Design einer Karte wird nur einmal von selbst geprüft, außer bei „nach jeder Änderung“, und nie zweimal mit demselben Stand. Höchstens zehn Prüfungen am Tag starten von selbst, beide Arten zusammen. Die Zahl lässt sich im Projekt ändern. Ein Klick geht immer.
 
 Bei „Erst fragen“ bleiben die Punkte an der Karte stehen, bis jemand **Nachbessern lassen** wählt. So ist es auch, wenn die Warteschlange ohne Prüfung übernehmen darf, wenn eine Prüfung von Hand gestartet wurde oder wenn fremde Arbeit im selben Ordner liegt.
 
@@ -51,11 +52,28 @@ Der Test läuft in einer Kopie der Karte, mit allem, was noch nicht committet is
 | Ergebnis | Folge |
 | --- | --- |
 | Bestanden | Die Designprüfung folgt, wenn sie gewollt ist |
-| Fehlgeschlagen | Die Ausgabe steht an der Karte, und es startet nichts von selbst. In der Warteschlange wird die Karte mit diesem Grund zur Seite gelegt |
+| Fehlgeschlagen | Die Ausgabe steht an der Karte. Ist jemand für die Testprüfung gewählt, sucht er die Ursache. Sonst startet nichts von selbst, und in der Warteschlange wird die Karte mit diesem Grund zur Seite gelegt |
 | Von Hand gestoppt | Es startet nichts von selbst |
 | Ohne Ergebnis, weil die Karte den Testbefehl selbst geändert hat oder sich keine Kopie anlegen ließ | Der Grund steht an der Karte, die Designprüfung folgt trotzdem |
 
 Wurden nur Texte, Bilder, Töne, Schriften oder 3D-Modelle geändert, läuft kein Test. Testet die Warteschlange ihre Karten schon selbst, läuft er für diese Karten nicht ein zweites Mal. Von Hand startet ihn **Test starten** an der Karte. Je Karte bleiben die letzten zehn Ergebnisse gespeichert.
+
+## Testprüfung
+
+Ein Modell startet hier nur, wenn es etwas zu lesen gibt:
+
+| Fall | Ergebnis |
+| --- | --- |
+| Der Test ist fehlgeschlagen | Der Prüfer liest Ausgabe und Änderung und sucht die Ursache. Kommt der Fehler nicht aus dieser Karte, sagt er das, und es folgt nichts |
+| Mindestens 40 neue Codezeilen, keine Testdatei berührt, und das Projekt hat Tests | Er nennt Verhalten, das kein Test abdeckt |
+| Prüfer „Funktion“ auf der Karte | Er liest die Tests nach jeder Änderung am Code |
+| Alles andere | Nichts |
+
+Wann er von selbst startet, steht in den Projekteinstellungen unter **Test nach der Arbeit**: bei Fehlschlag oder viel neuem Code ohne Test, nur bei Fehlschlag oder gar nicht. „Aus“ gilt auch für Karten mit dem Prüfer „Funktion“, ein Klick geht dann weiterhin. Wer die Tests prüft, lässt sich eigens wählen. Ohne Wahl ist es der Prüfer fürs Design.
+
+Ein roter Test wird zuerst behoben. Die Designprüfung wartet, bis er besteht. Fehlende Tests warten dagegen auf die Designprüfung, damit ein einziger Lauf beides nachbessert. Schlägt der Test danach noch einmal fehl, bleibt die Karte mit der Ausgabe stehen.
+
+In der Warteschlange gilt dasselbe für ihren eigenen Test: Sie legt eine Karte erst zur Seite, wenn auch das Nachbessern nicht geholfen hat.
 
 ## Bilder der Seite
 
@@ -69,24 +87,25 @@ Karten ohne eigenen Arbeitsordner bekommen keine Bilder, weil im Projektordner a
 
 Prüfen können Codex und Claude Code, sofern ihr Profil unter **Agenten** keine eigenen Startoptionen hat. Wer prüft, mit welchem Modell und welcher Denkstufe, steht in den Projekteinstellungen unter **Designprüfung**. Ohne Wahl fragt die Karte beim ersten Start.
 
-Der Prüfer beginnt neu und bekommt nur:
+Jeder Prüfer beginnt neu und bekommt Titel, Beschreibung und Abnahmekriterien der Karte und den letzten Bericht des Agenten. Dazu kommt nur, was zu seiner Prüfung gehört:
 
-- Titel, Beschreibung und Abnahmekriterien der Karte und den letzten Bericht des Agenten,
-- die Gestaltungsregeln des Projekts,
-- die Änderung an den Designdateien, höchstens 100.000 Zeichen. Lange Dateien werden gekürzt, von anderen Dateien nur die Namen genannt,
-- bis zu drei Bilder der Seite, neue oder schon vorhandene.
+| Designprüfung | Testprüfung |
+| --- | --- |
+| Die Gestaltungsregeln des Projekts | Befehl, Ergebnis und bei einem roten Test das Ende der Ausgabe |
+| Die Änderung an den Designdateien, von anderen Dateien nur die Namen | Die Änderung am Code. Bei einem roten Test auch andere Dateien, wenn die Ausgabe sie nennt |
+| Bis zu drei Bilder der Seite, neue oder schon vorhandene | Die Namen der vorhandenen Testdateien, wenn Tests fehlen könnten |
 
-Gespräche, andere Karten und übriger Code gehen nicht mit. Dateien, in denen Zugangsdaten oder private Pfade stehen könnten, werden zurückgehalten. Unter **Was der Prüfer bekommen hat** steht das Ergebnis Datei für Datei.
+Eine Änderung geht mit höchstens 100.000 Zeichen mit, lange Dateien werden gekürzt. Gespräche, andere Karten und übriger Code gehen nicht mit. Dateien und Ausgaben, in denen Zugangsdaten stehen könnten, werden zurückgehalten, ebenso Dateien mit privaten Pfaden. In der Ausgabe werden Ordner dieses Geräts gekürzt. Unter **Was der Prüfer bekommen hat** steht das Ergebnis Datei für Datei.
 
 Er läuft in einem leeren Ordner ohne Werkzeuge, liest die Unterlagen über die Standardeingabe und kann weder Dateien öffnen noch etwas ändern. Versucht er doch ein Werkzeug, bricht Branchloom ab. Nach fünf Minuten ist Schluss.
 
-| Urteil | Bedeutung |
-| --- | --- |
-| Passt | Dem Prüfer ist nichts aufgefallen |
-| Nachbessern | Höchstens fünf Punkte, möglichst mit der Datei |
-| Konnte ich nicht prüfen | Mit Grund, zum Beispiel fehlendes Bild |
+| Designprüfung | Roter Test | Tests einer Änderung | Folge |
+| --- | --- | --- | --- |
+| Passt | Liegt nicht an dieser Karte | Tests reichen aus | Nichts |
+| Nachbessern | Ursache gefunden | Tests fehlen | Höchstens fünf Punkte, möglichst mit der Datei |
+| Konnte ich nicht prüfen | Ursache unklar | Konnte ich nicht prüfen | Der Grund steht dabei |
 
-Das Urteil ist ein Rat. Es gibt keine Karte frei, und auf dem Board trägt es keinen Haken. Ändert sich das Design danach, steht das am Ergebnis. Je Karte bleiben die letzten zehn Prüfungen gespeichert.
+Das Urteil ist ein Rat. Es gibt keine Karte frei, und auf dem Board trägt es keinen Haken. Ändert sich danach, was geprüft wurde, steht das am Ergebnis. Je Karte bleiben die letzten zehn Prüfungen gespeichert.
 
 Ein Prüflauf belegt einen Platz im Projekt und auf diesem Gerät und steht in der Liste der laufenden Agenten. Er ist kein Lauf der Karte, eine Freigabe bleibt also gültig. Beginnt neue Arbeit an der Karte, wird sie archiviert oder das Projekt angehalten, endet die Prüfung ohne Urteil. Das gilt auch, wenn Branchloom beendet wird.
 
@@ -94,6 +113,6 @@ Alles bleibt auf diesem Gerät. Teamkarten zeigen die Prüfung noch nicht.
 
 ## Im Code
 
-`src/shared/design-surface.ts` enthält die Regeln, `src/main/finished-work.ts` liest Git, und `src/main/design-check.ts` führt beides zusammen. `src/main/design-review-material.ts` stellt die Unterlagen zusammen, `src/main/design-review-cli.ts` ruft das Programm auf und prüft die Antwort, `src/main/design-reviews.ts` hält Platz, Stopp und Ergebnis. `src/main/page-pictures.ts` startet die Vorschau und nimmt die Bilder mit der Browserprüfung aus `src/main/card-qa.ts` auf. `src/main/design-automation.ts` entscheidet, was von selbst folgt. `src/main/pending-reviews.ts` sagt anderen Karten, dass sie noch warten. `src/main/card-tests.ts` führt den Test aus, `src/main/card-test-copy.ts` legt die Kopie dafür an und räumt sie weg.
+`src/shared/design-surface.ts` enthält die Regeln, `src/main/finished-work.ts` liest Git, und `src/main/design-check.ts` führt beides zusammen. `src/main/design-review-material.ts` und `src/main/test-review-material.ts` stellen die Unterlagen zusammen, `src/main/design-review-cli.ts` ruft das Programm auf und prüft die Antwort, `src/main/design-reviews.ts` hält Platz, Stopp und Ergebnis. `src/main/page-pictures.ts` startet die Vorschau und nimmt die Bilder mit der Browserprüfung aus `src/main/card-qa.ts` auf. `src/main/design-automation.ts` entscheidet, was von selbst folgt. `src/main/pending-reviews.ts` sagt anderen Karten, dass sie noch warten. `src/main/card-tests.ts` führt den Test aus, `src/main/card-test-copy.ts` legt die Kopie dafür an und räumt sie weg.
 
 Die Tests arbeiten mit nachgebauten Programmen. Claude Code braucht eine Version mit `--safe-mode`, ältere enden mit „Der Prüfer hat nicht geantwortet“.

@@ -17,8 +17,8 @@ export function ProfileSelect({ role, model }: { role: BoardReviewer; model: Rev
   const { t, language, pending, data, agents, names, request } = model;
   const agent = role.agentId ? agents.get(role.agentId) : undefined;
   const unassigned = boardLabels(language)('unassigned');
-  // Claude Code reviews finished design work. The short text opinions stay with Codex.
-  const choices = data?.agents.filter(item => role.kind === 'design' || item.kind !== 'claude') ?? [];
+  // Claude Code reviews finished work. The short text opinions stay with Codex.
+  const choices = data?.agents.filter(item => role.kind === 'design' || role.kind === 'qa' || item.kind !== 'claude') ?? [];
   if (role.kind === 'custom' || !data?.canEdit || !choices.length) {
     return <span>{agent ? reviewProfile(agent, language) : unassigned}</span>;
   }
@@ -165,10 +165,10 @@ export function BoardReviewPanel({ model, panel, show, cards, columns, suggestio
       {card && <>
         {card.description && <p>{card.description}</p>}
         {localDesign(model) && <CardDesignCheck projectId={localDesign(model)!} cardId={card.id}
-          stamp={[card.updatedAt, card.completedAt, roles.get('design')?.agentId].join()} assigned={checks.some(check => check.role === 'design')} writable={Boolean(writable && !pending)}
+          stamp={[card.updatedAt, card.completedAt, roles.get('design')?.agentId, roles.get('qa')?.agentId].join()} assigned={checks.some(check => check.role === 'design')} testerAssigned={checks.some(check => check.role === 'qa')} writable={Boolean(writable && !pending)}
           onPlan={() => assign('design', [card.id])} onCheck={check => {
             // An agent or a reviewer has begun or ended here, and that is what the entries below wait for.
-            if (check && design?.cardId === check.cardId && (design.missing !== check.missing || design.review?.state !== check.review?.state)) model.refresh();
+            if (check && design?.cardId === check.cardId && (design.missing !== check.missing || design.review?.state !== check.review?.state || design.testReview?.state !== check.testReview?.state)) model.refresh();
             setDesign(check); void model.reloadMarks();
           }} onStarted={() => void model.request({ action: 'list' })} />}
         <h3>{t('checks')}</h3>
