@@ -9,6 +9,7 @@ import { useUiLanguage } from '../ui-language';
 import { useCardText } from './card-phrases-language';
 import { ReferenceDialog } from './CardReference';
 import { referenceText } from './card-reference-language';
+import { ChatCardPlan } from './ChatCardPlan';
 import { cardChangeText } from './chat-card-change-language';
 import { projectChatText } from './project-chat-language';
 import './chat-card-change.css';
@@ -50,18 +51,19 @@ export function ChatCardChange({ draft, change, request, snapshot, disabled, onE
   const [failed, setFailed] = useState(false);
   const [marking, setMarking] = useState(false);
   const [marked, setMarked] = useState(false);
+  const [planned, setPlanned] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const shown = useRef(true);
   useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
 
   const cardId = card?.id, updatedAt = card?.updatedAt;
   useEffect(() => {
-    if (!cardId || !updatedAt || change.mark || done) return;
+    if (!cardId || !updatedAt || change.mark || change.plan || done) return;
     let current = true;
     void window.studio.taskRevisionHistory({ projectId, cardId })
       .then(({ contentRevision }) => { if (current) setRevision({ cardId, updatedAt, number: contentRevision }); }, () => { /* Saving asks again. */ });
     return () => { current = false; };
-  }, [projectId, cardId, updatedAt, change.mark, done, attempt]);
+  }, [projectId, cardId, updatedAt, change.mark, change.plan, done, attempt]);
 
   const session = snapshot.sessions.find(item => item.cardId === cardId && item.state === 'running') ?? null;
   const inputMode = useSessionInputMode(projectId, session, null);
@@ -114,7 +116,7 @@ export function ChatCardChange({ draft, change, request, snapshot, disabled, onE
   const discard = <button type="button" className="text-button" disabled={locked} onClick={onDiscard}>{projectChatText[language].discard}</button>;
   if (!cards.length || (chosen && !card)) return <><p role="status">{t('Diese Karte ist nicht mehr auf dem Board.')}</p>{discard}</>;
 
-  const choices = cards.length > 1 && !done && <fieldset className="chat-change-choices" disabled={locked}><legend>{t('Welche Karte meinst du?')}</legend>
+  const choices = cards.length > 1 && !done && !planned && <fieldset className="chat-change-choices" disabled={locked}><legend>{t('Welche Karte meinst du?')}</legend>
     {cards.map(item => <label key={item.id}><input type="radio" name={`chat-change-${change.cardIds.join()}`} checked={item.id === chosen} onChange={() => choose(item.id)} />
       <span>{item.title}</span><small>{place(item.columnId)}</small>
       {cards.some(other => other !== item && other.title === item.title) && !!item.description.trim() && <small className="chat-change-twin">{item.description.trim().slice(0, 120)}</small>}
@@ -125,11 +127,17 @@ export function ChatCardChange({ draft, change, request, snapshot, disabled, onE
     ? <button type="button" className="text-button" onClick={() => onOpenCard(card.id)}>{card.title}<ArrowUpRight size={13} aria-hidden="true" /></button>
     : <strong>{card.title}</strong>}<span>{place(card.columnId)}</span></p>;
 
+  if (change.plan) return <>{choices}{name}
+    <ChatCardPlan key={card.id} card={card} plan={change.plan} snapshot={snapshot} disabled={disabled} onEdit={plan => onEdit({ ...draft, change: { ...change, plan } })}
+      onSaved={saved => { setPlanned(saved); onSaved(saved); }} onChanged={onChanged} discard={discard} /></>;
+  const later = change.later && <p role="note">{t('Spalte, Termin und Priorität bleiben dabei, wie sie sind. Sag dem Manager danach noch einmal, was sich daran ändern soll.')}</p>;
+
   if (change.mark) {
     const informs = !!snapshot.references?.includes(card.id);
     const action = informs ? 'restore' as const : 'convert' as const;
     return <>{choices}{name}
       <p>{reference(informs ? 'locked' : 'convertHint')}</p>
+      {later}
       <div className="chat-change-actions"><button type="button" className="secondary-button" aria-haspopup="dialog" disabled={locked} onClick={() => setMarking(true)}>{reference(action)} …</button>{!marked && discard}</div>
       {marking && <ReferenceDialog projectId={projectId} cardIds={[card.id]} action={action} language={language} queueRunning={snapshot.queue?.state === 'running'}
         send={input => window.studio.localCardReferences(input)} onDone={() => { setMarked(true); onSaved(true); void onChanged?.(); }} dismiss={() => setMarking(false)} />}
@@ -160,6 +168,7 @@ export function ChatCardChange({ draft, change, request, snapshot, disabled, onE
     {writes && <label>{t(change.old ? 'Neu' : 'Wird ergänzt')}<textarea rows={4} value={text} disabled={locked}
       placeholder={change.old && t('Leer lassen entfernt die Stelle.')} onChange={event => onEdit({ ...draft, body: event.target.value })} /></label>}
     <p>{t('Der übrige Text der Karte bleibt, wie er ist.')}</p>
+    {later}
     <label>{onCard('Warum ändert sich der Auftrag?')}<textarea rows={2} value={reason} maxLength={MAX_REASON} disabled={locked} onChange={event => { setReason(event.target.value); onEdit(draft); }} /></label>
     {after === undefined ? <p role="status">{t('Die Karte wurde inzwischen geändert. Frag den Manager noch einmal.')}</p>
       : tooLong && <p role="status">{t('Damit wird die Beschreibung länger als 6.000 Zeichen. Ändere sie direkt auf der Karte.')}</p>}

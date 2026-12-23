@@ -21,7 +21,7 @@ const reply = (body: string, change: CardChange, title = 'Cola-Maschine'): Proje
   suggestion: { kind: 'change', title, body, steps: [], change } });
 
 let mount: HTMLDivElement, root: Root;
-const discuss = vi.fn(), history = vi.fn(), confirm = vi.fn(), submit = vi.fn(), references = vi.fn(), evidence = vi.fn(), refresh = vi.fn(), openCard = vi.fn();
+const discuss = vi.fn(), history = vi.fn(), confirm = vi.fn(), submit = vi.fn(), references = vi.fn(), evidence = vi.fn(), refresh = vi.fn(), openCard = vi.fn(), move = vi.fn(), update = vi.fn();
 const draft = () => mount.querySelector<HTMLElement>('.project-chat-draft');
 const button = (text: string, inside: ParentNode = draft()!) => [...inside.querySelectorAll('button')].find(item => item.textContent?.includes(text));
 const click = (text: string, inside?: ParentNode) => act(async () => button(text, inside)!.click());
@@ -30,7 +30,8 @@ async function type(target: HTMLTextAreaElement | HTMLInputElement, text: string
   await act(async () => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), 'value')!.set!.call(target, text); target.dispatchEvent(new Event('input', { bubbles: true })); });
 }
 const state = () => draft()!.querySelector('h3 + span')!.textContent;
-const view = (snapshot: ProjectSnapshot) => act(async () => root.render(<ProjectChat snapshot={snapshot} onOpenCard={openCard} onPlanApplied={refresh} />));
+const show = (snapshot: ProjectSnapshot) => root.render(<ProjectChat snapshot={snapshot} onOpenCard={openCard} onPlanApplied={refresh} />);
+const view = (snapshot: ProjectSnapshot) => act(async () => show(snapshot));
 async function ask(answer: ProjectChatReply, text = wish) {
   discuss.mockResolvedValueOnce(answer);
   await type(mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!, text);
@@ -41,7 +42,7 @@ const stored = (delivery = 'prepared', sourceSessionId: string | null = null) =>
   committedContentRevision: 8, baseContentRevision: 7, fromTitle: cola.title, fromDescription: cola.description, toTitle: '', toDescription: '', reason: '', createdAt: '', delivery, sourceSessionId, targetSessionId: null, deliveredAt: null }] });
 
 beforeEach(async () => {
-  for (const mock of [discuss, history, confirm, submit, references, evidence, refresh, openCard]) mock.mockReset();
+  for (const mock of [discuss, history, confirm, submit, references, evidence, refresh, openCard, move, update]) mock.mockReset();
   history.mockResolvedValue({ contentRevision: 7, total: 0, revisions: [] });
   confirm.mockResolvedValue(stored());
   evidence.mockResolvedValue({ launch: { mode: 'interactive', agentKind: 'codex' } });
@@ -49,7 +50,7 @@ beforeEach(async () => {
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); };
   Object.defineProperty(window, 'studio', { configurable: true, value: { discussProject: discuss, workflowAgentSettings: async () => ({ agentId: 'codex', model: null, effort: null }),
-    taskRevisionHistory: history, confirmTaskRevision: confirm, submitTaskRevision: submit, localCardReferences: references, sessionRunEvidence: evidence } });
+    taskRevisionHistory: history, confirmTaskRevision: confirm, submitTaskRevision: submit, localCardReferences: references, sessionRunEvidence: evidence, moveCard: move, updateCard: update } });
   mount = document.body.appendChild(document.createElement('div'));
   root = createRoot(mount);
   await view(base);
@@ -266,5 +267,198 @@ describe('a card that only informs', () => {
     expect(button('Verwerfen')).toBeUndefined();
     // The way back is the same check.
     expect(button('Wieder zur Aufgabe machen')).toBeDefined();
+  });
+});
+
+describe('a proposed place, day or priority', () => {
+  const columns = [{ id: 'todo', name: 'Offen', position: 0 }, { id: 'review', name: 'Prüfen', position: 1 }, { id: 'done', name: 'Fertig', position: 2 }];
+  const start = { ...base, columns } as unknown as ProjectSnapshot;
+  const later = (change: Partial<Card>, more: Partial<ProjectSnapshot> = {}): ProjectSnapshot => ({ ...start, cards: [{ ...cola, ...change }, snack], ...more });
+  const now = (...change: Parameters<typeof later>) => view(later(...change));
+  const plan = (value: NonNullable<CardChange['plan']>, cardIds = ['cola']) => ask(reply('', { cardIds, plan: value }), 'Schieb die Cola weiter.');
+  const control = (label: string) => [...draft()!.querySelectorAll('label')].find(item => item.textContent?.startsWith(label))?.querySelector<HTMLSelectElement | HTMLInputElement>('select,input');
+  const pick = (target: HTMLSelectElement | HTMLInputElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target), 'value')!.set!.call(target, value);
+    target.dispatchEvent(new Event(target instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+  });
+  /** The store does what it is asked, and the board shows it afterwards. */
+  beforeEach(async () => {
+    let saved = cola;
+    update.mockImplementation(async ({ id: _id, ...change }) => { saved = { ...saved, ...change, updatedAt: 'two' }; show(later(saved)); return saved; });
+    move.mockImplementation(async ({ columnId }) => { saved = { ...saved, columnId, updatedAt: 'three' }; show(later(saved)); return saved; });
+    await view(start);
+  });
+
+  it('shows where the card lies and moves it only after the click', async () => {
+    await plan({ columnId: 'review' });
+    expect(control('Spalte')!.value).toBe('review');
+    expect(draft()!.textContent).toContain('Bisher: Offen');
+    expect(control('Termin')).toBeUndefined();
+    expect(draft()!.querySelector('textarea')).toBeNull();
+    expect(move).not.toHaveBeenCalled();
+    // Only new wording needs the history of the text.
+    expect(history).not.toHaveBeenCalled();
+    await click('Änderung übernehmen');
+    expect(move).toHaveBeenCalledExactlyOnceWith({ id: 'cola', columnId: 'review' });
+    expect(update).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(state()).toBe('Gespeichert');
+    expect(draft()!.textContent).toContain('Die Karte liegt jetzt in „Prüfen“.');
+    expect(button('Änderung übernehmen')).toBeUndefined();
+  });
+
+  it('lets the person choose otherwise and hands that to the next message', async () => {
+    await plan({ columnId: 'review', due: '2026-12-25', priority: 'high' });
+    await pick(control('Spalte')!, 'done');
+    await pick(control('Termin')!, '');
+    await pick(control('Priorität')!, 'low');
+    await ask(reply('', { cardIds: ['cola'], plan: { columnId: 'done' } }), 'Und warum?');
+    expect(discuss.mock.lastCall![0].change).toEqual({ cardIds: ['cola'], body: '', plan: { columnId: 'done', due: null, priority: 'low' } });
+  });
+
+  it('sets day and priority before the card moves, because an agent can start there', async () => {
+    await plan({ columnId: 'review', due: '2026-12-25', priority: 'high' });
+    await click('Änderung übernehmen');
+    expect(update).toHaveBeenCalledExactlyOnceWith({ id: 'cola', plannedDueDate: '2026-12-25', priority: 'high' });
+    expect(update.mock.invocationCallOrder[0]!).toBeLessThan(move.mock.invocationCallOrder[0]!);
+  });
+
+  it('saves only what differs and nothing when nothing does', async () => {
+    await now({ plannedDueDate: '2026-12-25' });
+    await plan({ columnId: 'review', due: '2026-12-25' });
+    await pick(control('Spalte')!, 'todo');
+    expect(button('Änderung übernehmen')!.disabled).toBe(true);
+    await pick(control('Termin')!, '2026-12-28');
+    await click('Änderung übernehmen');
+    expect(update).toHaveBeenCalledExactlyOnceWith({ id: 'cola', plannedDueDate: '2026-12-28' });
+    expect(move).not.toHaveBeenCalled();
+    expect(draft()!.textContent).toContain('Die Karte ist geändert.');
+  });
+
+  it('cannot be saved twice while the first click still works', async () => {
+    await plan({ columnId: 'review' });
+    const saved = Promise.withResolvers<Card>();
+    move.mockReturnValueOnce(saved.promise);
+    await click('Änderung übernehmen');
+    expect(button('Änderung übernehmen')!.disabled).toBe(true);
+    expect(control('Spalte')!.disabled).toBe(true);
+    await click('Änderung übernehmen');
+    expect(move).toHaveBeenCalledOnce();
+    await act(async () => saved.resolve(cola));
+    expect(state()).toBe('Gespeichert');
+  });
+
+  it('can be taken back in one step', async () => {
+    await plan({ columnId: 'review', due: '2026-12-25' });
+    await click('Änderung übernehmen');
+    move.mockClear(); update.mockClear();
+    await click('Rückgängig');
+    expect(update).toHaveBeenCalledExactlyOnceWith({ id: 'cola', plannedDueDate: null });
+    expect(move).toHaveBeenCalledExactlyOnceWith({ id: 'cola', columnId: 'todo' });
+    expect(state()).toBe('Entwurf');
+    expect(button('Änderung übernehmen')!.disabled).toBe(false);
+  });
+
+  it('can finish a way back that stopped halfway', async () => {
+    await plan({ columnId: 'review', due: '2026-12-25' });
+    await click('Änderung übernehmen');
+    update.mockClear();
+    move.mockRejectedValueOnce(new Error('Der Agent arbeitet noch an dieser Karte.'));
+    await click('Rückgängig');
+    expect(draft()!.querySelector('[role=alert]')!.textContent).toContain('Nicht alles wurde gespeichert.');
+    await click('Rückgängig');
+    expect(update).toHaveBeenCalledExactlyOnceWith({ id: 'cola', plannedDueDate: null });
+    expect(move).toHaveBeenLastCalledWith({ id: 'cola', columnId: 'todo' });
+    expect(state()).toBe('Entwurf');
+  });
+
+  it('goes back to what the card said right before the last save', async () => {
+    await plan({ columnId: 'review', due: '2026-12-25' });
+    await click('Änderung übernehmen');
+    await click('Rückgängig');
+    await act(() => window.studio.updateCard({ id: 'cola', plannedDueDate: '2026-12-20' }));
+    await click('Änderung übernehmen');
+    await click('Rückgängig');
+    expect(update).toHaveBeenLastCalledWith({ id: 'cola', plannedDueDate: '2026-12-20' });
+  });
+
+  it('offers no way back once somebody changed the card, an agent works on it or the old column starts one', async () => {
+    await plan({ columnId: 'review' });
+    await click('Änderung übernehmen');
+    expect(button('Rückgängig')).toBeDefined();
+    await now({ columnId: 'done' });
+    expect(button('Rückgängig')).toBeUndefined();
+    await now({ columnId: 'review' }, { sessions: running.sessions });
+    expect(button('Rückgängig')).toBeUndefined();
+    expect(draft()!.textContent).toContain('Ein Agent arbeitet jetzt daran.');
+    await now({ columnId: 'review' }, { columns: columns.map(column => column.id === 'todo' ? { ...column, autoStart: true, agentId: 'codex' } : column) as never });
+    expect(button('Rückgängig')).toBeUndefined();
+  });
+
+  it('says before the click that an agent starts in the new column, but not for information', async () => {
+    const auto = { columns: columns.map(column => column.id === 'review' ? { ...column, autoStart: true, agentId: 'codex' } : column) as never };
+    await now({}, auto);
+    await plan({ columnId: 'review' });
+    expect(draft()!.textContent).toMatch(/Beim Verschieben versucht Branchloom, .*Codex.* automatisch zu starten\./u);
+    await now({}, { ...auto, references: ['cola'] });
+    expect(draft()!.textContent).not.toContain('automatisch zu starten');
+  });
+
+  it('repeats what the move dialog says about an agent and a folder of the card itself', async () => {
+    const agents = [...base.agents, { ...base.agents[0]!, id: 'mia', name: 'Mia' }];
+    const own = { agents, cardAgents: { cola: { agentId: 'mia', model: null, effort: null } }, cardWorkspaces: { cola: { folder: 'own', baseRef: null } },
+      columns: columns.map(column => column.id === 'review' ? { ...column, autoStart: true, agentId: 'codex' } : column) } as unknown as Partial<ProjectSnapshot>;
+    await now({}, own);
+    await plan({ columnId: 'review' });
+    expect(draft()!.querySelector('.card-agent-move-hint')!.textContent).toMatch(/Mia.*Codex/u);
+    expect(draft()!.textContent).toContain('im eigenen Ordner dieser Karte');
+    await pick(control('Spalte')!, 'done');
+    expect(draft()!.querySelector('.card-agent-move-hint')).toBeNull();
+    expect(draft()!.textContent).not.toContain('im eigenen Ordner dieser Karte');
+  });
+
+  it('asks for the approval of the column first and moves before anything else changes the card', async () => {
+    const rules = { phaseRules: { todo: { start: 'none', access: 'profile', next: 'approval', nextColumnId: 'review' } } } as unknown as Partial<ProjectSnapshot>;
+    await now({}, rules);
+    await plan({ columnId: 'review', priority: 'high' });
+    expect(draft()!.textContent).toContain('Von hier geht die Karte nur mit deiner Freigabe weiter.');
+    await click('Freigeben und verschieben');
+    expect(move).toHaveBeenCalledExactlyOnceWith({ id: 'cola', columnId: 'review', approval: { cardUpdatedAt: 'one', sessionId: null } });
+    expect(move.mock.invocationCallOrder[0]!).toBeLessThan(update.mock.invocationCallOrder[0]!);
+  });
+
+  it('keeps what is still open and says why when the card cannot move', async () => {
+    await plan({ columnId: 'done', due: '2026-12-25' });
+    move.mockRejectedValueOnce(new Error("Error invoking remote method 'moveCard': Error: Der Agent arbeitet noch an dieser Karte."));
+    await click('Änderung übernehmen');
+    expect(draft()!.querySelector('[role=alert]')!.textContent).toBe('Nicht alles wurde gespeichert. Der Agent arbeitet noch an dieser Karte.');
+    expect(state()).toBe('Entwurf');
+    expect(refresh).toHaveBeenCalledOnce();
+    await click('Änderung übernehmen');
+    expect(update).toHaveBeenCalledOnce();
+    expect(move).toHaveBeenLastCalledWith({ id: 'cola', columnId: 'done' });
+    expect(draft()!.querySelector('[role=alert]')).toBeNull();
+    expect(draft()!.textContent).toContain('Die Karte liegt jetzt in „Fertig“.');
+    // The way back covers what the first click already saved.
+    await click('Rückgängig');
+    expect(update).toHaveBeenLastCalledWith({ id: 'cola', plannedDueDate: null });
+    expect(move).toHaveBeenLastCalledWith({ id: 'cola', columnId: 'todo' });
+  });
+
+  it('lets the person choose between several cards first', async () => {
+    await plan({ columnId: 'done' }, ['snack', 'cola']);
+    expect(button('Änderung übernehmen')).toBeUndefined();
+    await act(async () => draft()!.querySelectorAll<HTMLInputElement>('input[type=radio]')[1]!.click());
+    await click('Änderung übernehmen');
+    expect(move).toHaveBeenCalledExactlyOnceWith({ id: 'cola', columnId: 'done' });
+    expect(draft()!.querySelectorAll('input[type=radio]')).toHaveLength(0);
+  });
+
+  it('says that place and day come later when a draft only holds the wording', async () => {
+    await ask(reply('Der Preis ist sichtbar.', { cardIds: ['cola'], later: true }));
+    expect(draft()!.textContent).toContain('Spalte, Termin und Priorität bleiben dabei, wie sie sind.');
+    await ask(reply('', { cardIds: ['cola'], mark: 'info', later: true }));
+    expect(draft()!.textContent).toContain('Spalte, Termin und Priorität bleiben dabei, wie sie sind.');
   });
 });

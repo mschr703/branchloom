@@ -10,7 +10,7 @@ import { askAll, report, type Chosen } from './manager-question-list';
 const { JARVIS_STUDIO_LIVE_CODEX: live, MANAGER_QUESTIONS_REPORT: path = 'out/manager-questions.md', MANAGER_QUESTIONS_ONLY: only,
   MANAGER_QUESTIONS_MODEL: model = null, MANAGER_QUESTIONS_EFFORT: effort = 'low' } = process.env;
 
-/** Up to 77 real calls. The report is written after every answer, so an interrupted run keeps what it has. */
+/** Up to 82 real calls. The report is written after every answer, so an interrupted run keeps what it has. */
 it.skipIf(live !== '1')('asks the whole list with a real CLI and writes a report for a person', async () => {
   const command = resolveExecutable('codex'), launcher = command && resolveAgentLauncher(command);
   if (!launcher) throw new Error('Codex CLI unavailable');

@@ -7,7 +7,7 @@ import { localProject } from './worktree-basis';
 import { MAX_CHAT_SOURCES, projectChatBases } from '../shared/project-chat';
 import type { ChatOverview, ChatSource, ProjectChatBasis, ProjectChatRun, ProjectChatInput, ProjectChatReply, ProjectChatSuggestion } from '../shared/project-chat';
 import type { ProjectMemoryHit } from '../shared/project-memory-index';
-import type { Card } from '../shared/types';
+import type { Card, Column } from '../shared/types';
 import { describeSketch, MAX_SKETCH_BOXES, readSketch, SKETCH_SHAPES, type ChatSketch } from '../shared/chat-sketch';
 import { codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { projectMemoryIndexStatus, refreshProjectMemoryIndex, searchProjectMemoryIndex, taskSearchBody, visibleText } from './project-memory-index';
@@ -132,7 +132,7 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
 
 type Answer = Pick<ProjectChatReply, 'answer' | 'basis' | 'unproven' | 'overview' | 'organize' | 'organizeFrom' | 'organizeIds' | 'sources' | 'suggestion'>;
 type Evidence = { sources: ProjectMemoryHit[]; board?: BoardContext; ideas?: IdeaContext; agents?: AgentContext; scope: ChatScope; run?: boolean;
-  /** Absent where a card is not the person's alone to change. */ changeable?: { cards: readonly Card[]; references: readonly string[] } };
+  /** Absent where a card is not the person's alone to change. */ changeable?: { cards: readonly Card[]; references: readonly string[]; columns: readonly Column[] } };
 
 /** `problem` tells the agent what to repair. The answer beside it is what remains if it cannot. */
 function parseReply(raw: string, { sources, board, ideas, agents, scope, run, changeable }: Evidence, unproven: string): { reply: Answer; problem?: string } {
@@ -163,7 +163,7 @@ function parseReply(raw: string, { sources, board, ideas, agents, scope, run, ch
   const change = fields && changeable && readCardChange(fields, id => {
     const hit = byKey.get(id);
     return hit?.kind === 'task' ? changeable.cards.find(card => card.id === hit.cardId && !card.archivedAt) : undefined;
-  }, changeable.references);
+  }, changeable.references, changeable.columns);
   // The card that would change supports the answer.
   for (const { id } of change?.cards ?? []) cited.set(`task:${id}`, byKey.get(`task:${id}`)!);
   const activeCards = board?.rows.filter(row => row.note !== 'archived').length ?? 0;
@@ -297,9 +297,9 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   const recent = [question.text, ...conversation.questions.slice(-2)];
   const ideas = own ? ideaContext(listIdeas(store, input.projectId), question.text, conversation.questions.slice(-2), mentionsIdeas(recent)) : undefined;
   const agents = snapshot && agentContext(store, snapshot, mentionsAgents(recent));
-  const changeable = own ? { cards: snapshot.cards, references: snapshot.references ?? [] } : undefined;
+  const changeable = own ? { cards: snapshot.cards, references: snapshot.references ?? [], columns: snapshot.columns } : undefined;
   const numbers = new Map([...board?.hits ?? []].map(([id, hit]) => [hit.sourceId, id]));
-  const change = changeable && openChange(input.change, numbers);
+  const change = changeable && openChange(input.change, numbers, changeable.columns);
   const context = detailed.map(hit => {
     const card = hit.kind === 'task' ? snapshot?.cards.find(item => item.id === hit.cardId) : null;
     return { id: sourceKey(hit), ...(numbers.has(hit.sourceId) && { boardId: numbers.get(hit.sourceId) }), kind: hit.kind, title: hit.title, excerpt: hit.snippet,

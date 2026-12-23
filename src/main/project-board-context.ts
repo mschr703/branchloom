@@ -51,6 +51,9 @@ export function openingTexts(texts: readonly { id: string; text?: string | null 
   return openings;
 }
 
+/** The name under which an agent sees a column. */
+export const columnLabel = (name: string) => cut(sharedTeamTitle(name), MAX_NAME);
+
 /** Every card in one bounded list with short numbers, in board order. Archived cards only join when asked for the whole history. */
 export function boardContext(cards: readonly Card[], columns: readonly { id: string; name: string; purpose?: string; autoStart?: boolean; startsAgent?: boolean }[], question: string,
   { references = [], archived = false, arrivals, keep = [], missing = 0, describe = card => modelText(card.description) }: { references?: readonly string[]; archived?: boolean;
@@ -66,7 +69,7 @@ export function boardContext(cards: readonly Card[], columns: readonly { id: str
     : relevantTitles([...listed].sort((a, b) => Number(!!a.archivedAt) - Number(!!b.archivedAt)), question)
       .sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)))
       .slice(0, MAX_PLANNING_CONTEXT_CARDS)).map(card => card.id));
-  const names = new Map(columns.map(column => [column.id, cut(sharedTeamTitle(column.name), MAX_NAME)]));
+  const names = new Map(columns.map(column => [column.id, columnLabel(column.name)]));
   const info = new Set(references);
   const chosen = listed.filter(card => kept.has(card.id)).map(card => ({ card, text: card.archivedAt ? '' : describe(card) }));
   const openings = openingTexts(chosen.map(({ card, text }) => ({ id: card.id, text })), BOARD_TEXT, MAX_OPENING);

@@ -30,6 +30,18 @@ export const cardChangeText = phraseBook({
   'Es ist unklar, ob der Agent die Änderung bekommen hat. Sieh in seinem Terminal nach, statt sie noch einmal zu senden.': ['It is unclear whether the agent received the change. Check its terminal instead of sending it again.',
     'On ne sait pas si l’agent a reçu la modification. Vérifie dans son terminal au lieu de la renvoyer.', '不确定智能体是否已收到更改。请查看它的终端，不要再次发送。', 'Неясно, получил ли агент изменение. Проверь его терминал и не отправляй ещё раз.'],
   'Die Änderung wurde nicht gespeichert. Sieh dir die Karte an und versuch es dann noch einmal.': ['The change was not saved. Look at the card and then try again.', 'La modification n’a pas été enregistrée. Regarde la carte, puis réessaie.', '更改未保存。请先查看卡片，然后重试。', 'Изменение не сохранено. Посмотри карточку и попробуй ещё раз.'],
+  'Termin': ['Planned date', 'Échéance', '计划日期', 'Срок'],
+  'kein Termin': ['no date', 'aucune date', '无日期', 'без срока'],
+  'Bisher: {0}': ['Before: {0}', 'Jusqu’ici : {0}', '原为：{0}', 'Было: {0}'],
+  'Die Karte liegt jetzt in „{0}“.': ['The card is now in “{0}”.', 'La carte est maintenant dans « {0} ».', '卡片现在位于“{0}”。', 'Теперь карточка в столбце «{0}».'],
+  'Die Karte ist geändert.': ['The card has been changed.', 'La carte est modifiée.', '卡片已更改。', 'Карточка изменена.'],
+  'Ein Agent arbeitet jetzt daran.': ['An agent is working on it now.', 'Un agent y travaille maintenant.', '智能体正在处理。', 'Над ней сейчас работает агент.'],
+  'Nicht alles wurde gespeichert.': ['Not everything was saved.', 'Tout n’a pas été enregistré.', '并非所有内容都已保存。', 'Сохранилось не всё.'],
+  'Spalte, Termin und Priorität bleiben dabei, wie sie sind. Sag dem Manager danach noch einmal, was sich daran ändern soll.': [
+    'Column, date and priority stay as they are here. Afterwards, tell the manager again what should change about them.',
+    'La colonne, l’échéance et la priorité ne changent pas ici. Redis ensuite au manager ce qui doit changer.',
+    '此处的列、日期和优先级保持不变。之后请再告诉经理需要更改什么。',
+    'Столбец, срок и приоритет здесь не меняются. Потом ещё раз скажи менеджеру, что в них изменить.'],
   'Rückgängig': ['Undo', 'Annuler', '撤销', 'Отменить'],
   'Zurückgenommen': ['Taken back', 'Annulé', '已撤回', 'Отменено'],
 });

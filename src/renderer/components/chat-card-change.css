@@ -17,3 +17,8 @@
 .chat-change-choices .chat-change-twin { grid-column: 2 / -1; line-height: 1.45; overflow-wrap: anywhere; }
 .chat-change-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .chat-change-actions > .text-button:first-child { padding-inline-start: 0; }
+.chat-change-field { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); align-items: end; gap: 6px 14px; }
+.chat-change-field label > select { font-weight: 400; }
+.chat-change-field small { padding-bottom: 10px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 600px) { .chat-change-field { grid-template-columns: minmax(0, 1fr); } .chat-change-field small { padding-bottom: 0; } }
+:root[data-theme='dark'] .chat-change-field input { color-scheme: dark; }

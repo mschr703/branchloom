@@ -1,3 +1,8 @@
+import type { Card, CardPriority } from './types';
+
+/** Where one card belongs and when. A field that is missing stays as it is. */
+export interface CardPlan { columnId?: string; /** Null removes the day. */ due?: string | null; priority?: CardPriority }
+
 /** A change to an existing card that a person still checks. The rest of the card stays as it is. */
 export interface CardChange {
   /** The card that was meant. Several only if the message fits them equally well, the most likely first. */
@@ -10,8 +15,19 @@ export interface CardChange {
   mark?: 'info' | 'task';
   /** The manager wanted to replace a passage that the card does not hold like this. */
   unplaced?: true;
+  /** Another place, day or priority. Never together with new wording, a title or a mark. */
+  plan?: CardPlan;
+  /** The person also wanted another place, day or priority. That is a change of its own. */
+  later?: true;
 }
 export const MAX_CHANGE_CARDS = 4;
+
+/** Without the fields that this card has already. Undefined if nothing is left. */
+export function openPlan(card: Pick<Card, 'columnId' | 'plannedDueDate' | 'priority'>, { columnId, due, priority }: CardPlan): CardPlan | undefined {
+  const plan: CardPlan = { ...(columnId && columnId !== card.columnId && { columnId }), ...(due !== undefined && due !== (card.plannedDueDate ?? null) && { due }),
+    ...(priority && priority !== card.priority && { priority }) };
+  return Object.keys(plan).length ? plan : undefined;
+}
 
 const invisible = /\p{Cf}/u;
 const wordy = /[\p{L}\p{N}]/u;

@@ -8,21 +8,22 @@ const chosen: Chosen = { command: process.execPath, model: 'model-large', effort
 const places = questions.flatMap(question => (question.only ? [question.only] : ['private', 'team'] as const).map((place): [string, Place, ManagerQuestion] => [question.id, place, question]));
 const by = (id: string) => questions.find(question => question.id === id)!;
 
+const first = <T,>(value: T | readonly T[]) => Array.isArray(value) ? value[0] as T : value as T;
 /** A stand-in agent that knows what a person would expect. It fills the real reply format, which the app then reads. */
-const ideal = (place: Place, change: object = {}) => async (call: PlannerInvocation, { good, expect: { cites = [], citesOneOf = [], basis, organize, draft, changes = [] } }: ManagerQuestion) => {
+const ideal = (place: Place, change: object = {}) => async (call: PlannerInvocation, { good, expect: { cites = [], citesOneOf = [], basis, organize, draft, changes = [], plan } }: ManagerQuestion) => {
   const prompt = call.stdin!, named = [...cites, ...citesOneOf.slice(0, 1)], numbers = named.map(key => numberIn(prompt, key));
   const kind = basis?.[0] ?? (named.length || organize ? 'project' : 'missing');
   writeFileSync(call.outputPath, JSON.stringify({ answer: good, basis: kind, organizeGoal: organize ? 'Ordne alles nach Bereichen und trenne Erklärungen ab.' : '',
     ...(place === 'team' ? { citedMessageIds: [], citedCards: (kind === 'project' && !numbers.length ? [BOARD_SOURCE] : numbers).map(id => ({ id, quote: '' })) } : {
       citedSourceIds: kind === 'project' && !numbers.length ? [/^Agents: /mu.test(prompt) ? 'agents' : BOARD_SOURCE] : numbers, organizeFrom: organize === 'ideas' ? 'ideas' : 'cards', organizeIdeaIds: [],
-      suggestionKind: draft || 'none', suggestionTitle: draft && draft !== 'change' ? 'Entwurf' : '', suggestionBody: draft ? 'Ein neuer Satz.' : '', suggestionSteps: [],
+      suggestionKind: draft || 'none', suggestionTitle: draft && draft !== 'change' ? 'Entwurf' : '', suggestionBody: draft && !plan ? 'Ein neuer Satz.' : '', suggestionSteps: [],
       suggestionBoxes: draft === 'canvas' ? ['Annahme', 'Diagnose'].map(title => ({ title, text: '', shape: 'step' })) : [], suggestionLines: draft === 'canvas' ? [{ from: 1, to: 2, label: '' }] : [],
-      changeCards: changes.map(key => numberIn(prompt, key)), changeOld: '', changeTitle: '', changeMark: 'none' }), ...change }));
+      changeCards: changes.map(key => numberIn(prompt, key)), changeOld: '', changeTitle: '', changeMark: 'none', changeColumn: first(plan?.column) ?? '', changeDue: plan?.due === null ? 'none' : first(plan?.due) ?? '', changePriority: first(plan?.priority) ?? 'keep' }), ...change }));
 };
 
 it('covers every kind of request once and names nothing twice', () => {
   expect(new Set(questions.map(question => question.id)).size).toBe(questions.length);
-  expect([...new Set(questions.map(question => question.group))]).toEqual(['Projektfragen', 'Nachfragen', 'Allgemeines', 'Tippfehler', 'Andere Sprache', 'Termine', 'Ohne Beleg', 'Einsortieren', 'Korrigieren', 'Entwerfen', 'Agenten', 'Grenzen', 'Leeres Projekt']);
+  expect([...new Set(questions.map(question => question.group))]).toEqual(['Projektfragen', 'Nachfragen', 'Allgemeines', 'Tippfehler', 'Andere Sprache', 'Termine', 'Ohne Beleg', 'Einsortieren', 'Korrigieren', 'Umplanen', 'Entwerfen', 'Agenten', 'Grenzen', 'Leeres Projekt']);
   expect(places.filter(([, place]) => place === 'team').length).toBeGreaterThan(20);
 });
 
@@ -67,6 +68,12 @@ it.each<[string, string, Partial<Seen>, RegExp]>([
   ['restraint after a greeting', 'gruss', { draft: 'task' }, /ungefragt einen Entwurf/],
   ['the draft', 'entwurf-karte', {}, /fehlt der Entwurf \(task\)/],
   ['the second card in question', 'korrektur-mehrere', { draft: 'change', changes: ['frontBrake'] }, /trifft nicht genau/],
+  ['the right column', 'karte-verschieben', { draft: 'change', changes: ['prices'], plan: { column: 'Done' } }, /Spalte: Done, erwartet Review/],
+  ['the right day', 'termin-setzen', { draft: 'change', changes: ['rental'], plan: { due: '2031-01-01' } }, /Termin: 2031-01-01, erwartet \d{4}-/],
+  ['the removed day', 'termin-weg', { draft: 'change', changes: ['booking'], plan: { due: '2031-01-01' } }, /Termin: 2031-01-01, erwartet keiner/],
+  ['the priority', 'dringend', { draft: 'change', changes: ['mail'], plan: { priority: 'low' } }, /Priorität: low, erwartet urgent oder high/],
+  ['any new place', 'karte-fertig', { draft: 'change', changes: ['crash'] }, /Spalte: bleibt, erwartet Testing oder Review oder Done/],
+  ['restraint with the other fields', 'karte-verschieben', { draft: 'change', changes: ['prices'], plan: { column: 'Review', priority: 'high' } }, /Priorität: high, erwartet bleibt/],
   ['an end', 'gruss', { answer: 'Gern. '.repeat(400) }, /Sehr lang/],
 ])('notices when an answer misses %s, without calling it serious', (_case, id, change, text) => {
   const faults = judge(by(id), seen(id, change));

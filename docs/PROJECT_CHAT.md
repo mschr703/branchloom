@@ -46,6 +46,8 @@ If several cards fit equally well, the draft lists up to four and asks which one
 
 An agent that is already working on the card does not learn about the change by itself. The draft says so before saving. Afterwards **An diesen laufenden Agenten senden** hands the change over in a separate step. The app then says that it was delivered, or that the delivery is unclear. It does not claim that the agent follows it. A run that accepts no messages is named as such, and the next start receives the change.
 
+“Move the cola machine to Review”, “the timetable is due tomorrow” or “this is urgent now” lead to a draft with the new column, planned day or priority of one card. Only the proposed fields appear, each beside its present value, and the person can change them before saving. The agent names a column of this board and a real day. Otherwise it is asked once more. The draft shows what a move by hand shows as well: the rule of the new column, a confirmation it asks for, and the agent that would start there. Day and priority are saved before the card moves, so an agent that starts right away works with them. If a step fails, the draft stays open with what is still missing. **Rückgängig** restores the earlier values as long as nobody has changed the card since, no agent is working on it and the old column starts none. New wording and a new column, day or priority are two drafts. The wording comes first, and the draft says that the rest is still open. To sort several cards at once, the conversation opens the planning proposal instead.
+
 “This card is only information” leads to the same check that turns a card into a **Referenz** on the board, and the way back works alike. A follow-up such as “make it 5 coins” corrects the open draft, because the unsaved draft goes along with the question. A draft that is not saved is gone after a restart. Descriptions longer than 6,000 characters have to be changed on the card. In a project shared with a team, the conversation proposes no change to a card yet.
 
 ### Drawing several boxes
@@ -72,7 +74,7 @@ The detailed sources come from a bounded word search, not from semantic retrieva
 
 ### Checking the answers with a fixed list
 
-`tests/main/manager-question-list.ts` holds 44 everyday requests to the manager in an invented project: questions about cards, follow-ups, general knowledge, typing errors, English questions, days and deadlines, questions nothing supports, orders to sort, corrections, drafts, limits and an empty project. Most are asked in the private and in the team conversation, 77 calls in all, each in a fresh project so that no answer leans on the one before. The same list makes two versions of the instructions, two models or two levels comparable.
+`tests/main/manager-question-list.ts` holds 49 everyday requests to the manager in an invented project: questions about cards, follow-ups, general knowledge, typing errors, English questions, days and deadlines, questions nothing supports, orders to sort, corrections, another column, day or priority for one card, drafts, limits and an empty project. Most are asked in the private and in the team conversation, 82 calls in all, each in a fresh project so that no answer leans on the one before. The same list makes two versions of the instructions, two models or two levels comparable.
 
 The normal test suite sends a prepared good answer through the real path of the app for each of them. That checks the app and the rules of the list, not a model. To ask a real Codex CLI, which uses the quota of its account:
 
