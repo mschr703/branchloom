@@ -76,7 +76,7 @@ export function TeamPhaseRulesSettings({ language, scope, columns, cards, column
       <p>{t('onlyAdmins')}</p>
     </>}
     <ExampleCard t={t} cards={open} card={card} choose={setChosen} />
-    <PhaseStepList t={t} rules={rules} preview={teamPhasePreview(language, columns, { ...column, rules: { ...column.rules, ...rules } }, card ?? null, Boolean(card && references?.has(card.id)))}
+    <PhaseStepList language={language} t={t} rules={rules} preview={teamPhasePreview(language, columns, { ...column, rules: { ...column.rules, ...rules } }, card ?? null, Boolean(card && references?.has(card.id)))}
       startsThere={id => startsThere(language, t, columns, card, id, Boolean(card && references?.has(card.id)))} />
   </section>;
 }

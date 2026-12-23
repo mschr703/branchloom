@@ -45,7 +45,13 @@ it('shows the saved rules and what they do with a card of the column before', as
   expect([...select('Beispielkarte').options].map(item => item.value)).toEqual(['c1', 'c2']);
   expect([...host.querySelectorAll('dt')].map(item => item.textContent)).toEqual(['Eintritt', 'Ende eines Agentenzugs', 'Austritt']);
   expect(host.querySelector('dd')!.textContent).toContain('Planer startet erst, wenn du es an der Karte freigibst');
-  expect(host.querySelector('dd')!.textContent).toContain('gpt-6 · High · Eigener Ordner · Nur lesen');
+  expect(host.querySelector('dd')!.textContent).toContain('gpt-6 · High · arbeitet im eigenen Ordner · Nur lesen');
+});
+
+it('says where the agent works and how hard it thinks in the language of the app', async () => {
+  preview.mockResolvedValue(seen({ outcome: 'starts', own: false }));
+  await act(async () => root.render(<PhaseRulesSettings language="fr" column={snapshot().columns.find(item => item.id === 'plan')!} snapshot={snapshot()} mutate={mutate} />));
+  expect(host.querySelector('dd small')!.textContent).toBe('gpt-6 · Élevé · travaille dans le dossier du projet');
 });
 
 it('saves a choice against the state on screen and starts nothing', async () => {

@@ -1,11 +1,11 @@
 import { ArrowRight, Eye, LockKeyhole } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { agentOfCard } from '../../shared/card-agent-choice';
-import { COLUMN_EFFORTS } from '../../shared/column-settings';
 import { canOnlyRead, columnRules, laterColumns, moveApproval, wantsApproval, type PhasePreview, type PhaseRules } from '../../shared/phase-rules';
 import type { TeamPhaseRules } from '../../shared/team-phase-rules';
 import type { Card, Column, ProjectSnapshot } from '../../shared/types';
 import type { LanguagePreference } from '../language';
+import { levelName } from './AgentSetup';
 import { phaseRulesCopy } from './phase-rules-language';
 import type { Mutate } from './shared';
 import './phase-rules.css';
@@ -116,13 +116,13 @@ function PhaseSteps({ language, column, card, rules, snapshot, changed }: { lang
     return () => { current = false; };
   }, [projectId, columnId, cardId, changed, round]);
   if (failed) return <p className="inline-error" role="alert">{t('unread')} <button className="text-button" type="button" onClick={() => setRound(value => value + 1)}>{t('again')}</button></p>;
-  return preview && <PhaseStepList t={t} preview={preview} rules={rules} startsThere={id => startsThere(t, snapshot, card, id)} />;
+  return preview && <PhaseStepList language={language} t={t} preview={preview} rules={rules} startsThere={id => startsThere(t, snapshot, card, id)} />;
 }
 
 /** Arrival, end of a run and leaving, in the order a card goes through them. */
-export function PhaseStepList({ t, preview, rules, startsThere }: { t: Text; preview: PhasePreview; rules: PhaseRules; startsThere: (columnId: string) => string | null }) {
+export function PhaseStepList({ language, t, preview, rules, startsThere }: { language: LanguagePreference; t: Text; preview: PhasePreview; rules: PhaseRules; startsThere: (columnId: string) => string | null }) {
   const { entry, turnEnd, leave } = preview, agent = entry.agent?.name ?? t('anyAgent'), run = entry.outcome === 'asks' || entry.outcome === 'starts';
-  const details = [entry.agent?.model, COLUMN_EFFORTS.find(item => item.value === entry.agent?.effort)?.label, entry.own === null ? null : t(entry.own ? 'own' : 'project'),
+  const details = [entry.agent?.model, entry.agent?.effort && levelName(entry.agent.effort, language), entry.own === null ? null : t(entry.own ? 'own' : 'project'),
     rules.access === 'read-only' && t('readOnly'), entry.fixed && t('fixed')].filter(Boolean).join(' · ');
   return <dl className="phase-rules-steps" aria-label={t('preview')}>
     <dt>{t('entry')}</dt>
