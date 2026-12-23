@@ -34,6 +34,7 @@ import { installAnswerPauses } from './answer-pause';
 import { installSessionProcesses } from './session-processes';
 import { cardAgentChoices, installCardAgentChoices } from './card-agent-choice';
 import { cardWorkspaces, installCardWorkspaces } from './card-workspace';
+import { installPhaseRules, phaseWaits, projectPhaseRules } from './phase-rules';
 import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
@@ -384,6 +385,7 @@ export class StudioStore {
     installSessionProcesses(this.db);
     installCardAgentChoices(this.db);
     installCardWorkspaces(this.db);
+    installPhaseRules(this.db);
     installWorkflowPlans(this.db);
     installWorkflowRounds(this.db);
     installTeamWorkflowPlans(this.db);
@@ -596,6 +598,8 @@ export class StudioStore {
     const references = referenceIds(this.db, projectId);
     const cardAgents = cardAgentChoices(this.db, projectId);
     const workspaces = cardWorkspaces(this.db, projectId);
+    const columns = (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(projectId) as ColumnRow[]).map(column);
+    const rules = projectPhaseRules(this.db, projectId, columns), waits = phaseWaits(this, projectId);
     const confirmed = stateSources(this.db, projectId);
     return {
       project: this.project(projectId),
@@ -603,9 +607,11 @@ export class StudioStore {
       ...(references.length ? { references } : {}),
       ...(Object.keys(cardAgents).length ? { cardAgents } : {}),
       ...(Object.keys(workspaces).length ? { cardWorkspaces: workspaces } : {}),
+      ...(Object.keys(rules).length ? { phaseRules: rules } : {}),
+      ...(Object.keys(waits).length ? { phaseWaits: waits } : {}),
       ...(Object.keys(confirmed).length ? { stateSources: confirmed } : {}),
       columnOrderRevision: columnOrderRevision(this.db, projectId),
-      columns: (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(projectId) as ColumnRow[]).map(column),
+      columns,
       cards: rows.map(card),
       projectLabels: projectLabelList(this.db, projectId),
       ...(team ? { team: { workspaceId: team.workspaceId,

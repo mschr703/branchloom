@@ -30,6 +30,8 @@ import { reserveDirectAutoReview, settleDirectAutoReview } from './direct-auto-r
 import { recordSessionProcess } from './session-processes';
 import { launchSettings } from './card-agent-choice';
 import { CodexPipeProcess, type AgentProcess } from './codex-pipe-process';
+import { codexReadOnlyArgs, readOnlyAgent, readOnlyNote } from './phase-access';
+import { phaseRules } from './phase-rules';
 import { approvedCardWireframeContext } from './card-wireframe';
 import { approvedDesignContext } from './design-guide';
 import type { DesignProofCollector } from './design-proofs';
@@ -258,6 +260,10 @@ export class SessionRunner {
     if (!agent.enabled) throw new Error(`${agent.name} is disabled`);
     if (input.readOnly && (agent.kind !== 'codex' || input.mode !== 'one-shot' || input.useWorktree !== true || !input.prompt?.trim()))
       throw new Error('Independent review requires an explicit one-shot Codex prompt in a card worktree.');
+    // The independent review has its own, equally narrow rights.
+    const onlyReads = !input.readOnly && phaseRules(this.store, column.id).access === 'read-only';
+    if (onlyReads) readOnlyAgent(agent);
+    const withoutHelpers = input.readOnly || onlyReads;
     // A workflow step with its own agent decides for itself. Any other start uses what this card or its column says.
     const launchOverrides = input.overrides ? stepLaunchOverrides(column, agent, input.overrides) : launchSettings(this.store, card.id, agent);
     if (this.store.latestSession(card.id)?.state === 'running') throw new Error('An agent is already running for this card');
@@ -287,14 +293,15 @@ export class SessionRunner {
       (input.mode !== 'one-shot' || !agent.args.some((arg) => arg.includes('{prompt}')))))) {
       throw new Error('Team-Memory braucht einen verfügbaren Teamzugang und einen Agenten mit Auftragsübergabe.');
     }
+    if (onlyReads && ((shared && agent.kind !== 'codex') || input.previewApproval !== undefined)) throw new Error('Diese Spalte erlaubt nur Lesen. Dieser Start braucht mehr Rechte.');
     const sharedLaunch = shared && teamAgentLaunch(shared, card.id, input.readOnly, agent.kind === 'codex');
     const directTask = input.directCardStart === true && !input.readOnly && Boolean(taskPrompt);
-    const metadataInstructions = input.readOnly ? '' : this.metadataBridge?.instructions(card.projectId, directTask ? agent : undefined) ?? '';
+    const metadataInstructions = withoutHelpers ? '' : this.metadataBridge?.instructions(card.projectId, directTask ? agent : undefined) ?? '';
     if (input.previewApproval !== undefined && (!directTask || shared || input.useWorktree !== true || !this.browserBridge))
       throw new Error('Offline preview requires a direct local card run.');
     const browserInstructions = input.previewApproval !== undefined
       ? this.browserBridge!.requirePreview(card.id, agent.id, input.previewApproval)
-      : input.readOnly ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
+      : withoutHelpers ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
     const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
     const roleContext = input.readOnly || input.previewApproval || !taskPrompt ? ''
@@ -302,7 +309,7 @@ export class SessionRunner {
     const basePrompt = taskPrompt ? taskPrompt + roleContext + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
       + (wireframeContext ? `\n\n${wireframeContext}` : '') + (whiteboardContext ? `\n\n${whiteboardContext}` : '') + (apiContractContext ? `\n\n${apiContractContext}` : '')
       + (designContext ? `\n\n${designContext}` : '') + (componentContext ? `\n\n${componentContext}` : '') + (memory ? `\n\n${memory.text}` : '')
-      + (sharedLaunch ? `\n\n${sharedLaunch.text}` : '') + metadataInstructions + browserInstructions + proofInstructions : '';
+      + (sharedLaunch ? `\n\n${sharedLaunch.text}` : '') + metadataInstructions + browserInstructions + proofInstructions + (onlyReads ? `\n\n${readOnlyNote}` : '') : '';
     const previewHint = input.readOnly || input.previewApproval ? '' : resultModelHint(taskPrompt);
     const prompt = basePrompt.length + previewHint.length <= 30_000 ? basePrompt + previewHint : basePrompt;
     if (prompt.length > 30_000 && memory) throw new Error('Auftrag und Kontext überschreiten 30.000 Zeichen. Bitte Auswahl oder Auftrag kürzen.');
@@ -362,13 +369,15 @@ export class SessionRunner {
           read: async () => readLocalCoordination(this.store, scope),
           post: async (message) => postLocalCoordination(this.store, { ...scope, ...message }) });
       }
-      metadataEnv = input.readOnly ? {} : this.metadataBridge?.environment(row.id, directTask) ?? {};
-      browserEnv = input.readOnly ? {} : this.browserBridge?.environment(row.id, input.previewApproval) ?? {};
+      metadataEnv = withoutHelpers ? {} : this.metadataBridge?.environment(row.id, directTask) ?? {};
+      browserEnv = withoutHelpers ? {} : this.browserBridge?.environment(row.id, input.previewApproval) ?? {};
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';
       args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent),
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
-        ...buildAgentArgs(agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, input.readOnly === true)];
+        ...(onlyReads && !finalFile
+          ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides)
+          : buildAgentArgs(agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers))];
     } catch (error) {
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);
@@ -380,7 +389,7 @@ export class SessionRunner {
     let child: AgentProcess;
     let attempted = false;
     let proofPath = '';
-    if (designContext && !input.readOnly) {
+    if (designContext && !withoutHelpers) {
       try { proofPath = this.proofs?.open(row) ?? ''; }
       catch { this.store.appendOutput(row.id, '\n[Screenshot-Ablage nicht verfügbar.]\n'); }
     }
@@ -476,6 +485,7 @@ export class SessionRunner {
     if (this.store.latestSession(card.id)?.state === 'running') throw new Error('Auf dieser Karte läuft bereits ein Agent.');
     if (this.store.projectQueue(project.id).state === 'running') throw new Error('Die Projektwarteschlange zuerst pausieren, bevor ein Codex-Gespräch manuell fortgesetzt wird.');
     if (previous.worktreePath && this.store.activeCommandTerminalForCard(card.id)) throw new Error('Im Karten-Worktree läuft noch ein Befehlsterminal. Zuerst stoppen.');
+    const onlyReads = phaseRules(this.store, card.columnId).access === 'read-only';
     const exactId = input.picker === true ? null : previous.codexThreadId ?? null;
     assertBasisResume(this.store, previous, !exactId);
     assertCardApiContractResume(this.store, card.id, previous.id);
@@ -502,13 +512,13 @@ export class SessionRunner {
     try {
       recordSessionApiContract(this.store, card.id, row.id);
       recordSessionComponentChoices(this.store, card.id, row.id);
-      const metadataEnv = this.metadataBridge?.environment(row.id) ?? {};
-      const browserEnv = this.browserBridge?.environment(row.id) ?? {};
+      const metadataEnv = onlyReads ? {} : this.metadataBridge?.environment(row.id) ?? {};
+      const browserEnv = onlyReads ? {} : this.browserBridge?.environment(row.id) ?? {};
       // An exact ID is linked only from Codex's structured thread.started
       // event. The picker remains available when no ID is proven or the user
       // chooses it. Neither path selects --last or sends an old prompt.
       attempted = true;
-      child = spawnPty(launcher.executable, [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'resume', ...(exactId ? [exactId] : ['--include-non-interactive'])], {
+      child = spawnPty(launcher.executable, [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'resume', ...(onlyReads ? codexReadOnlyArgs : []), ...(exactId ? [exactId] : ['--include-non-interactive'])], {
         cwd: worktree?.cwd ?? project.path,
         env: { ...process.env, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...NO_TEAM_AGENT_ACCESS, TERM: 'xterm-256color' } as Record<string, string>,
         cols: 100, rows: 30,

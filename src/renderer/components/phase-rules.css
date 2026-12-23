@@ -1,0 +1,16 @@
+.phase-rules { display: grid; gap: 14px; }
+.phase-rules h3, .phase-rules p { margin: 0; }
+.phase-rules-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.phase-rules .field-label { margin: 0; }
+.phase-rules .phase-rules-steps { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 20px; margin: 0; font-size: 14px; line-height: 1.5; }
+.phase-rules .phase-rules-steps dd { display: block; margin: 0; overflow-wrap: anywhere; }
+.phase-rules-steps dt, .phase-rules-steps small { color: var(--muted); }
+.phase-rules-steps small { display: block; font-size: 13px; }
+.phase-rules-steps ul { margin: 4px 0 0; padding-left: 18px; }
+.phase-start { display: grid; justify-items: start; gap: 10px; margin-bottom: 8px; font-size: 14px; }
+.phase-start p { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .phase-rules-choices { grid-template-columns: minmax(0, 1fr); }
+  .phase-rules .phase-rules-steps { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .phase-rules-steps dd + dt { margin-top: 8px; }
+}

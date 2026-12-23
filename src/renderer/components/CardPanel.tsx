@@ -1,4 +1,5 @@
 import { CardAgentSettings } from './CardAgentChoice';
+import { PhaseStartNotice } from './PhaseRules';
 import { agentOfCard } from '../../shared/card-agent-choice';
 import { AgentIdentity } from './AgentIdentity';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
@@ -597,6 +598,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <CardSplitPanel key={`split-${card.id}`} card={card} columns={snapshot.columns} queue={snapshot.queue} mutate={mutate} onOpenCard={onOpenCard} />
         </div></details>
         <div className="section-heading"><Bot size={19} /><h3>{board('agent')}</h3></div>
+        <PhaseStartNotice key={`phase-${card.id}`} language={language} snapshot={snapshot} card={card} blocked={starting || hasRunningSession || !workspace.ready} mutate={mutate} />
         {card.archivedAt ? <p className="section-copy">{t.archivedAgent}</p> : <CardAgentSettings key={`agent-${card.id}`} language={language} snapshot={snapshot} card={card} running={hasRunningSession} mutate={mutate} />}
         {defaultAgent ? <details className="card-agent-choice"><summary>{agentId ? <>{t.agentForRun}: {chosenAgent ? <AgentIdentity agent={chosenAgent} /> : t.changeAgent}</> : <>{t.currentAgent} <AgentIdentity agent={defaultAgent} /></>}</summary><label className="field-label">{t.oneTimeAgent}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label></details> : <label className="field-label">{t.agentForRun}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}><option value="">{t.chooseAgent}</option>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label>}
         <label className="field-label">{t.prompt}<textarea ref={promptField} rows={4} value={prompt} disabled={starting || Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder={t.promptHint} /></label>

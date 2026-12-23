@@ -32,7 +32,7 @@ describe('board column settings', () => {
     expect(html).not.toContain('column-agent-details');
     const settings = renderFlow(snapshot, snapshot.columns[1]!);
     expect(settings).toContain('aria-label="Agent für Zuerst"');
-    expect(settings).toContain('Agent beim Verschieben in diese Spalte automatisch starten');
+    expect(settings).toContain('aria-label="Wenn eine Karte hier ankommt"');
   });
 
   it('marks the saved board tint, symbol and purpose in the column', () => {
@@ -61,7 +61,8 @@ describe('board column settings', () => {
       { id: 'run', projectId: 'p', cardId: card.id, agentId: 'codex', state: 'running' as const, startedAt: stamp, endedAt: null, exitCode: null, output: '' },
       { id: 'other-run', projectId: 'p', cardId: elsewhere.id, agentId: 'codex', state: 'exited' as const, startedAt: stamp, endedAt: stamp, exitCode: 0, output: '' },
     ] };
-    const html = renderFlow(current, first, 'Spalte enthält aktive oder archivierte Karten');
+    const flow = renderFlow(current, first, 'Spalte enthält aktive oder archivierte Karten');
+    const html = flow.slice(flow.indexOf('aria-labelledby="column-sessions-title"'));
     expect(html).toContain('Sitzungen aktueller Karten');
     expect(html).toContain('Draft');
     expect(html).toContain('Läuft');

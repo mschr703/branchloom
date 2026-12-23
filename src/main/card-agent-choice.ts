@@ -75,7 +75,11 @@ function fixedAgent(store: StudioStore, choice: CardAgentChoice): AgentPreset {
 
 /** The agent that starts when this card enters the column. The choice alone never makes a column start one. */
 export function agentForEntry(store: StudioStore, cardId: string, column: Column): string | null {
-  if (!column.autoStart || store.card(cardId).columnId === column.id || isCardReference(store.db, cardId)) return null;
+  return column.autoStart && store.card(cardId).columnId !== column.id && !isCardReference(store.db, cardId) ? phaseAgent(store, cardId, column) : null;
+}
+
+/** The agent of this card in this column, whoever starts it. */
+export function phaseAgent(store: StudioStore, cardId: string, column: Column): string | null {
   const choice = cardAgentChoice(store.db, cardId);
   return choice ? fixedAgent(store, choice).id : column.agentId;
 }

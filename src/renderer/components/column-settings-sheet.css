@@ -43,9 +43,6 @@
 .column-settings-colors button[data-tint='sand'] { --swatch: #f3e6d0; }
 .column-settings-colors button[data-tint='coral'] { --swatch: #f2ded9; }
 .column-settings-danger button { display: inline-flex; align-items: center; gap: 5px; }
-.column-settings-switch { display: flex; align-items: flex-start; gap: 9px; font-size: 13px; line-height: 1.4; }
-.column-settings-switch input { flex: none; width: 16px; height: 16px; min-height: 16px; margin-top: 1px; accent-color: var(--accent); }
-.column-settings-switch + p { margin-top: 9px; }
 .column-settings-sessions { list-style: none; margin: 0; padding: 0; }
 .column-settings-sessions li + li { border-top: 1px solid var(--border); }
 .column-settings-sessions button { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; width: 100%; min-height: 42px; padding: 8px 0; border: 0; background: transparent; color: var(--text); text-align: left; font: inherit; font-size: 13px; cursor: pointer; }

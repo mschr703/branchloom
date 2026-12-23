@@ -183,7 +183,7 @@ it('opens at the column of the pencil, saves the board once and keeps the refusa
     runPause: { state: 'active' } as ProjectSnapshot['runPause'] };
   const applyColumnPlan = vi.fn().mockRejectedValueOnce(Error("Error invoking remote method 'applyColumnPlan': Error: COLUMN_PLAN_NAME"))
     .mockResolvedValue({ columnOrderRevision: 'b'.repeat(64) });
-  Object.defineProperty(window, 'studio', { configurable: true, value: { applyColumnPlan } });
+  Object.defineProperty(window, 'studio', { configurable: true, value: { applyColumnPlan, phasePreview: () => new Promise(() => undefined) } });
   const refresh = vi.fn();
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
   onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); Reflect.deleteProperty(window, 'studio'); });
@@ -191,7 +191,7 @@ it('opens at the column of the pencil, saves the board once and keeps the refusa
   const click = async (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
   await click('[data-column-id="c1"] .column-settings-trigger');
   expect(document.querySelector<HTMLInputElement>('.column-manager input')!.value).toBe('Doing');
-  expect(document.querySelector('.column-manager-flow')!.textContent).toContain('Agent beim Verschieben');
+  expect(document.querySelector('.column-manager-flow')!.textContent).toContain('Wenn eine Karte hier ankommt');
   await click('.column-manager [data-tint="sand"][aria-pressed]');
   await click('.column-manager-foot .primary-button');
   await click('.column-manager-foot .primary-button');

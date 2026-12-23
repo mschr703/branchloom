@@ -1116,21 +1116,6 @@ const labels = {
     'zh-CN': '尚未分配智能体。',
     ru: 'Агент пока не назначен.',
   },
-  automation: { de: 'Automatik', en: 'Automation', fr: 'Automatisation', 'zh-CN': '自动化', ru: 'Автоматизация' },
-  autoOnMove: {
-    de: 'Agent beim Verschieben in diese Spalte automatisch starten',
-    en: 'Start the agent automatically when a card moves into this column',
-    fr: 'Démarrer l’agent dès qu’une carte arrive dans cette colonne',
-    'zh-CN': '将卡片移至此列时自动启动智能体',
-    ru: 'Запускать агента при перемещении карточки в этот столбец',
-  },
-  autoInfo: {
-    de: 'Der Start folgt den Projektfreigaben und den vorhandenen Schutzregeln.',
-    en: 'Project permissions and safeguards still apply.',
-    fr: 'Les autorisations et protections du projet restent en vigueur.',
-    'zh-CN': '启动时仍遵循项目权限和保护规则。',
-    ru: 'При запуске учитываются разрешения и правила защиты проекта.',
-  },
   sessionCards: { de: 'Sitzungen aktueller Karten', en: 'Sessions for current cards', fr: 'Sessions des cartes actuelles', 'zh-CN': '当前卡片的会话', ru: 'Сеансы текущих карточек' },
   card: { de: 'Karte', en: 'Card', fr: 'Carte', 'zh-CN': '卡片', ru: 'Карточка' },
   emptySessions: {

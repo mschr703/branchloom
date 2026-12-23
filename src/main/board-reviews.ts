@@ -121,6 +121,13 @@ export function requireReviewedColumn(db: Database.Database, projectId:string, c
   for (const target of targets) requireBoardReviews(db,projectId,target.card_id);
 }
 
+/** Required reviews of this card that are not approved for its current state. */
+export function pendingBoardReviews(db: Database.Database, projectId: string, cardId: string): number {
+  const rows = db.prepare('SELECT * FROM board_reviews WHERE project_id=? AND card_id=? AND required=1').all(projectId, cardId) as Entry[];
+  const card = rows.length ? db.prepare(facts + ' AND c.id=?').get(projectId, cardId) as CardFact | undefined : undefined;
+  return rows.filter(row => !card || summarize(row, card).status !== 'approved').length;
+}
+
 /** A signed decision applies only to the same task and result, including after a restart. */
 export function requireBoardReviews(db: Database.Database, projectId: string, cardId: string, destination?: string, source?: string | null) {
   if (destination !== undefined && !closed.test(destination.trim())) return;
