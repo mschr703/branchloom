@@ -6492,6 +6492,8 @@ function createWindow(): void {
               }) as typeof dialog.showOpenDialog;
               await smokeWindow.webContents.executeJavaScript(`(() => {
                 document.querySelector('.project-actions summary')?.click();
+                const menu = document.querySelector('.project-actions-menu')?.getBoundingClientRect();
+                if (!menu || !document.elementFromPoint(menu.right - 4, menu.top + menu.height / 2)?.closest('.project-actions-menu')) throw new Error('The project menu is cut off at the edge of the sidebar.');
                 const action = [...document.querySelectorAll('.project-actions-menu button')].find((item) => item.textContent?.includes('Branchloom-Paket (.json) importieren'));
                 if (!(action instanceof HTMLButtonElement)) throw new Error('Direct JSON package action is missing.');
                 action.click();
