@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { deviceManagerEfforts, deviceManagerErrors as errors, deviceManagerFailure as safeFailure } from '../shared/device-manager';
+import { answerTime, deviceManagerEfforts, deviceManagerErrors as errors, deviceManagerFailure as safeFailure,
+  type DeviceManagerEffort } from '../shared/device-manager';
 import { codexManagerEfforts } from './codex-manager-efforts';
 import { checkedDeputy, validDeputyCommand, type DeputyCommand, type DeviceDeputy,
   type TeamManagerDeputy } from '../shared/team-manager-deputy';
@@ -672,7 +673,7 @@ export class DeviceManagerService {
     }).immediate();
   }
 
-  private async invoke<T>(active: Active, connection: string, request: () => Promise<T>) {
+  private async invoke<T>(active: Active, connection: string, request: () => Promise<T>, effort?: DeviceManagerEffort) {
     const { controller, scope } = active;
     const { signal } = controller;
     let finished = false;
@@ -713,10 +714,11 @@ export class DeviceManagerService {
         else if (++missed >= 2) controller.abort(errors.unavailable);
       } finally { probing = false; }
     }, 6_000);
-    // The CLI has its own 90 s deadline. Retain the lock until process cleanup or a reported unconfirmed stop.
-    const timeout = setTimeout(() => controller.abort(errors.timeout), 95_000);
+    // The CLI has its own deadline. Retain the lock until process cleanup or a reported unconfirmed stop.
+    const deadline = answerTime(effort) + 5_000;
+    const timeout = setTimeout(() => controller.abort(errors.timeout), deadline);
     const expiry = active.deputy?.assignment ? setTimeout(() => controller.abort(errors.denied),
-      Math.min(95_000, Math.max(0, active.deputy.assignment.expiresAt - Date.now()))) : undefined;
+      Math.min(deadline, Math.max(0, active.deputy.assignment.expiresAt - Date.now()))) : undefined;
     let grace: ReturnType<typeof setTimeout> | undefined;
     let rejectStop!: (reason: Error) => void;
     const stopped = new Promise<never>((_, reject) => { rejectStop = reject; });
@@ -802,7 +804,7 @@ export class DeviceManagerService {
         ...(before.preview.truncated && { partial: true as const }),
         ...(before.preview.runId ? { runOnly: true as const } : {}),
         ...(before.blocker ? { blocker: before.blocker } : {}),
-        ...(notes.length ? { advice: notes } : {}) }, usage => { managerTokens = usage; }));
+        ...(notes.length ? { advice: notes } : {}) }, usage => { managerTokens = usage; }), before.preview.effort);
       if (signal.aborted) fail(errors.cancelled);
       const after = await this.prepare(scope, question, input.focus, input.agentQuestion, input.runId);
       if (signal.aborted || after.digest !== pending.digest) fail(errors.changed);

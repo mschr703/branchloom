@@ -6,6 +6,7 @@ import { useUiLanguage } from '../ui-language';
 import { agentLabels } from './agent-language';
 import { chatAgentText } from './chat-agent-language';
 import { AgentIdentity, agentKindName, agentRoleName } from './AgentIdentity';
+import { levelName } from './AgentSetup';
 import { choiceProblem, ConversationAgentOptions, standardCodexChecks } from './ConversationAgentOptions';
 import { ConversationPrograms } from './ConversationPrograms';
 
@@ -121,7 +122,8 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
           <span><Icon size={16} aria-hidden />{name}{onOpen && <ArrowUpRight size={14} aria-hidden />}</span>
           <span className="assignment-identity">
             {agent ? <><AgentIdentity agent={agent} />
-              <small>{[agentKindName(agent.kind, language), agentRoleName(agent.role, language), profile?.settings.model ?? agent.model].filter(Boolean).join(' · ')}</small>
+              <small>{[agentKindName(agent.kind, language), agentRoleName(agent.role, language), profile?.settings.model ?? agent.model,
+                profile?.settings.effort && levelName(profile.settings.effort, language)].filter(Boolean).join(' · ')}</small>
             </> : !profile || id ? t('unavailable') : t('unassigned')}
           </span>
           <small>{source}{problem && ' · ' + t(problem)}</small>

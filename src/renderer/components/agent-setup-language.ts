@@ -14,6 +14,7 @@ export const levelNames = {
 
 const copy = {
   model: row('Modell', 'Model', 'Modèle', '模型', 'Модель'),
+  both: row('Modell und Denkstufe', 'Model and reasoning level', 'Modèle et niveau de raisonnement', '模型和推理强度', 'Модель и глубина рассуждений'),
   level: row('Denkstufe', 'Reasoning level', 'Niveau de raisonnement', '推理强度', 'Глубина рассуждений'),
   cliDefault: row('CLI-Standard', 'CLI default', 'Par défaut de la CLI', 'CLI 默认值', 'По умолчанию в CLI'),
   profile: row('Profil', 'profile', 'profil', '来自配置', 'из профиля'),

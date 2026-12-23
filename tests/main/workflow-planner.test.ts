@@ -109,6 +109,18 @@ describe('global workflow agent', () => {
     store.close();
   });
 
+  it('takes Extra High only with a model, because every level belongs to one', () => {
+    const { store, agent } = fixture();
+    const save = (model: string | null, effort: string | null) => store.saveWorkflowAgentSettings({ agentId: agent.id, model, effort } as never);
+    expect(save('model-a', 'xhigh')).toEqual({ agentId: agent.id, model: 'model-a', effort: 'xhigh' });
+    for (const [model, effort] of [[null, 'xhigh'], ['model-a', 'max'], ['model-a', 'ultra'], ['model-a', 'x']] as const) expect(() => save(model, effort)).toThrow('Invalid workflow effort');
+    // The profile can bring the model.
+    const own = store.saveAgent({ name: 'Own model', kind: 'codex', command: process.execPath, args: [], model: 'model-b', enabled: true });
+    expect(store.saveWorkflowAgentSettings({ agentId: own.id, model: null, effort: 'xhigh' }).effort).toBe('xhigh');
+    expect(store.workflowAgentSettings().agentId).toBe(own.id);
+    store.close();
+  });
+
   it('keeps global settings across restart', () => {
     const { store, root, agent } = fixture();
     store.close();

@@ -51,10 +51,15 @@
 .project-agent-picker .ideas-agent-controls { align-items: center; }
 .project-agent-picker .ideas-agent-controls label { flex-basis: 100%; }
 .project-agent-picker .ideas-agent-controls button { max-width: 100%; white-space: normal; }
+.project-agent-picker .ideas-agent-controls details { flex: 1 1 100%; min-width: 0; }
+.project-agent-picker summary { min-height: 32px; align-content: center; cursor: pointer; color: var(--text); font-weight: 510; }
+.project-agent-picker details > div { display: grid; gap: 10px; padding: 4px 0 6px; }
+.project-agent-picker .ideas-agent-controls input { min-width: 0; width: 100%; min-height: 36px; }
 .project-agent-picker small { font-size: 12px; }
 .project-agent-trigger:focus-visible,
-.project-agent-picker :is(select, button):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.project-agent-picker :is(select, button, input, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 650px) {
-  .project-agent-trigger, .project-agent-picker .ideas-agent-controls :is(select, button) { min-height: 44px; }
+  .project-agent-trigger, .project-agent-picker .ideas-agent-controls :is(select, button, input, summary) { min-height: 44px; }
+  .project-agent-picker .agent-setup-hint .text-button { min-height: 0; }
   .project-agent-trigger.project-chat-recipient, .project-agent-heading .icon-button { width: 44px; height: 44px; }
 }

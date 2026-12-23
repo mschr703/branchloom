@@ -5,6 +5,8 @@ import type { TeamManagerProposal, TeamManagerScope } from './team-manager-coord
 /** Subset accepted by the isolated Codex text launcher. A model may advertise fewer levels. */
 export const deviceManagerEfforts = ['low', 'medium', 'high', 'xhigh'] as const;
 export type DeviceManagerEffort = typeof deviceManagerEfforts[number];
+/** Somebody who chooses Extra High expects a longer wait, not an error after the usual time. */
+export const answerTime = (effort?: DeviceManagerEffort | null) => effort === 'xhigh' ? 240_000 : 90_000;
 
 /** Expected identity is a precondition. Main authenticates it independently for every request. */
 export interface DeviceManagerScope extends TeamManagerScope {

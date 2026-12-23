@@ -311,6 +311,8 @@ it('allows a separate program path only on explicit selection and keeps launcher
     await act(async () => root.render(<IdeaAgentSetup agents={[...snapshot.agents, alternate]} onReadyChange={onReadyChange} />));
     expect(host.querySelector<HTMLOptionElement>('option[value=codex-one]')?.disabled).toBe(true);
     expect(host.querySelector<HTMLSelectElement>('select')?.value).toBe('alternate');
+    // Model and level belong to the picker of the chat.
+    expect(host.querySelector('details, input')).toBeNull();
     expect(onReadyChange).toHaveBeenLastCalledWith(false);
     expect(saveWorkflowAgentSettings).not.toHaveBeenCalled();
     await act(async () => host.querySelector<HTMLButtonElement>('.secondary-button')!.click());
@@ -388,4 +390,76 @@ it('keeps an unsent question and blocks model work until a Codex profile is expl
     if (previousApi) Object.defineProperty(window, 'studio', previousApi);
     else Reflect.deleteProperty(window, 'studio');
   }
+});
+
+const catalog = [{ id: 'model-a', efforts: ['low', 'high', 'xhigh', 'max'] }, { id: 'model-b', efforts: ['low'] }];
+/** The same fields as everywhere else, inside the picker of the private chat. */
+async function levelSetup(saved: WorkflowAgentSettings, models: unknown = catalog) {
+  const ui = projectSetup();
+  Object.assign(window.studio, { codexModels: vi.fn(async () => models) });
+  ui.workflowAgentSettings.mockResolvedValue(saved);
+  await ui.render([...snapshot.agents, other]);
+  await ui.open();
+  const model = () => ui.panel().querySelector<HTMLInputElement>('.agent-setup-model input')!;
+  const level = () => ui.panel().querySelector<HTMLSelectElement>('.agent-setup-level select')!;
+  const type = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(model(), value);
+    model().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const pick = (value: string) => act(async () => { level().value = value; level().dispatchEvent(new Event('change', { bubbles: true })); });
+  const offered = () => [...level().options].filter(option => option.value && !option.disabled).map(option => option.textContent);
+  const button = () => ui.panel().querySelector<HTMLButtonElement>('.secondary-button')!;
+  return { ...ui, model, level, type, pick, offered, button, more: () => ui.panel().querySelector('details')! };
+}
+
+it('offers the levels that this model has and the chat can use, and saves model and Extra High together', async () => {
+  const ui = await levelSetup({ agentId: 'codex-one', model: null, effort: null });
+  expect(ui.more().open).toBe(true);
+  expect(ui.button().textContent).toBe('Auswahl speichern');
+  expect(ui.level().disabled).toBe(true);
+  expect(ui.panel().textContent).toContain('Wähle zuerst ein Modell');
+  await ui.type('model-a');
+  // The chat runs without tools in a launcher that ends at Extra High.
+  expect(ui.offered()).toEqual(['Low', 'High', 'Extra High']);
+  await ui.pick('xhigh');
+  await ui.save();
+  expect(ui.saveWorkflowAgentSettings).toHaveBeenCalledExactlyOnceWith({ agentId: 'codex-one', model: 'model-a', effort: 'xhigh' });
+});
+
+it('needs proof for a new level, but keeps a saved one that cannot be checked today', async () => {
+  const saved: WorkflowAgentSettings = { agentId: 'codex-one', model: 'model-a', effort: 'high' };
+  const ui = await levelSetup(saved, []);
+  expect(ui.level().value).toBe('high');
+  expect(ui.button().disabled).toBe(false);
+  await ui.type('model-b');
+  expect(ui.panel().textContent).toContain('nicht bestätigt');
+  expect(ui.button().disabled).toBe(true);
+  await ui.pick('');
+  expect(ui.button().disabled).toBe(false);
+  await ui.type('model-a');
+  await ui.pick('');
+  await ui.save();
+  expect(ui.saveWorkflowAgentSettings).toHaveBeenCalledExactlyOnceWith({ ...saved, effort: null });
+});
+
+it('does not carry model and level over to another agent and brings them back with the saved one', async () => {
+  const saved: WorkflowAgentSettings = { agentId: 'codex-one', model: 'model-a', effort: 'high' };
+  const ui = await levelSetup(saved);
+  await ui.choose(other.id);
+  expect([ui.model().value, ui.level().value]).toEqual(['', '']);
+  await ui.choose('codex-one');
+  expect([ui.model().value, ui.level().value]).toEqual(['model-a', 'high']);
+  await ui.type('model-b');
+  await ui.open();
+  await ui.open();
+  // Closing without saving drops the change.
+  expect(ui.model().value).toBe('model-a');
+  expect(ui.saveWorkflowAgentSettings).not.toHaveBeenCalled();
+});
+
+it('keeps model and level folded away for the first choice of an agent', async () => {
+  const ui = await levelSetup(empty);
+  expect(ui.more().open).toBe(false);
+  expect(ui.more().querySelector('summary')!.textContent).toBe('Modell und Denkstufe');
+  expect(ui.button().textContent).toBe('Für Gespräche wählen');
 });

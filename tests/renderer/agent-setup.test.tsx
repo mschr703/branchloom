@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { AgentModelFields, AgentSetupLine, agentSetup, levelChoices, useCodexModels } from '../../src/renderer/components/AgentSetup';
+import { AgentModelFields, AgentSetupLine, agentSetup, levelChoices, levelNeedsProof, useCodexModels } from '../../src/renderer/components/AgentSetup';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 const nora = { name: 'Nora', kind: 'codex' as const, model: 'model-a', effort: 'high' as const };
@@ -78,4 +78,17 @@ it('checks the Codex catalog again on request and ignores an older answer that a
   await act(async () => answers[1]!([{ id: 'model-a', efforts: ['low', 'medium'] }]));
   expect(levels()).toEqual(['High']);
   expect(recheck()).toBeUndefined();
+});
+
+it('asks for proof as soon as agent, model or level differ from what is saved', () => {
+  const profile = { ...nora, id: 'nora', command: 'codex', args: [], enabled: true };
+  const saved = { agentId: 'nora', model: 'model-old', effort: 'medium' as const };
+  const same = { model: 'model-old', effort: 'medium' as const };
+  const proof = (agent: typeof profile, values: Parameters<typeof levelNeedsProof>[1]) => levelNeedsProof(agent, values, saved, []);
+  expect(proof(profile, same)).toBe(false);
+  expect(proof({ ...profile, id: 'ida' }, same)).toBe(true);
+  expect(proof(profile, { ...same, model: 'model-new' })).toBe(true);
+  expect(proof(profile, { ...same, effort: 'high' })).toBe(true);
+  // Without a level the CLI decides, and that needs no proof.
+  expect(proof(profile, { model: 'model-new', effort: '' })).toBe(false);
 });

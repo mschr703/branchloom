@@ -34,7 +34,7 @@ describe('workflow planner', () => {
     expect(html).toContain('Route mit einem Agenten entwerfen');
     expect(html).toContain('Welche Projektdaten sieht der Agent?');
     expect(html).toContain('Agent auswählen');
-    expect(html).toContain('Effort');
+    expect(html).toContain('Denkstufe');
     expect(html).toContain('Projekt-README');
     expect(html).toContain('Andere Projektdateien werden nicht mitgegeben');
     expect(html).toContain('aktivierte Projektregeln aus Reviews');

@@ -1,7 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
 import { managerEntry } from './ManagerNavigation';
-import { AgentModelFields, AgentSetupLine, levelChoices, useCodexModels } from './AgentSetup';
+import { AgentModelFields, AgentSetupLine, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { agentOptionLabel } from './AgentIdentity';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Bot, ChevronDown, X } from 'lucide-react';
@@ -57,11 +57,7 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
   const hasCodex = choices.some((item) => item.kind === 'codex');
   const codex = useCodexModels(Boolean(canEdit && currentSaved));
   const selected = choices.find((item) => item.id === agentId);
-  const unverified = Boolean(agentId) && levelChoices({ kind: selected?.kind, model: model.trim() || selected?.model || null,
-    effort: effort || null, models: codex.models }).problem === 'unverified';
-  // A saved combination may outlive the local catalog. Only a new one needs proof.
-  const levelBlocked = unverified && (agentId !== currentSaved?.agentId || model.trim() !== (currentSaved.model ?? '') ||
-    effort !== (currentSaved.effort ?? ''));
+  const levelBlocked = levelNeedsProof(selected, { model, effort }, currentSaved, codex.models);
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {

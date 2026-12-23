@@ -52,15 +52,27 @@ export function AgentSetupLine(setup: AgentSetupValues & { role?: AgentPreset['r
 
 export type LevelProblem = 'provider' | 'model' | 'catalog' | 'unverified';
 
-/** Offer only what the Codex CLI on this device advertises for exactly this model. */
-export function levelChoices({ kind, model, effort, models }: {
+/** Offer only what the Codex CLI on this device advertises for exactly this model, and what the place can start. */
+export function levelChoices({ kind, model, effort, models, accepted }: {
   kind?: AgentKind | null; model: string | null; effort: ColumnEffort | null; models: CodexModel[] | undefined;
+  accepted?: readonly ColumnEffort[];
 }): { levels: ColumnEffort[]; problem: LevelProblem | null } {
   if (kind !== 'codex') return { levels: [], problem: 'provider' };
   if (!models) return { levels: [], problem: null };
-  const levels = model ? models.find(item => item.id === model)?.efforts ?? [] : [];
+  const advertised = model ? models.find(item => item.id === model)?.efforts ?? [] : [];
+  const levels = accepted ? advertised.filter(level => accepted.includes(level)) : advertised;
   if (effort && !levels.includes(effort)) return { levels, problem: 'unverified' };
   return { levels, problem: levels.length ? null : model ? 'catalog' : 'model' };
+}
+
+type SavedSetup = { agentId: string | null; model: string | null; effort: ColumnEffort | null };
+
+/** A saved combination may outlive the local catalog. Only a new one needs proof. */
+export function levelNeedsProof(profile: AgentPreset | undefined, { model, effort }: { model: string; effort: ColumnEffort | '' },
+  saved: SavedSetup | null | undefined, models: CodexModel[] | undefined, accepted?: readonly ColumnEffort[]): boolean {
+  const own = model.trim();
+  return Boolean(profile) && levelChoices({ kind: profile!.kind, model: own || profile!.model || null, effort: effort || null, models, accepted }).problem === 'unverified'
+    && (profile!.id !== saved?.agentId || own !== (saved.model ?? '') || effort !== (saved.effort ?? ''));
 }
 
 /** Undefined while reading. A failed read is an empty catalog and never verifies a level. */
@@ -79,12 +91,14 @@ export function useCodexModels(active: boolean) {
   return { models, reload };
 }
 
-export function AgentModelFields({ profile, model, effort, codex, disabled, onModel, onEffort }: {
+export function AgentModelFields({ profile, model, effort, codex, accepted, disabled, onModel, onEffort }: {
   profile: Pick<AgentPreset, 'kind' | 'model'> | undefined;
   /** Empty means that the profile or the CLI decides. */
   model: string;
   effort: ColumnEffort | '';
   codex: ReturnType<typeof useCodexModels>;
+  /** Leave it out when the place can start every level. */
+  accepted?: readonly ColumnEffort[];
   disabled?: boolean;
   onModel: (model: string) => void;
   onEffort: (effort: ColumnEffort | '') => void;
@@ -95,7 +109,7 @@ export function AgentModelFields({ profile, model, effort, codex, disabled, onMo
   const hint = useId();
   const own = model.trim();
   const { levels, problem } = levelChoices({ kind: profile?.kind, model: own || profile?.model || null,
-    effort: effort || null, models: codex.models });
+    effort: effort || null, models: codex.models, accepted });
   const text = !profile || problem === 'provider' ? null
     : problem === 'model' ? t('needModel') : problem === 'catalog' ? t('noCatalog')
       : problem === 'unverified' ? t('notVerified') : !codex.models ? t('checking') : null;

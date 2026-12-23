@@ -2,7 +2,7 @@
 
 Unter **Agenten → Deine Agenten für Gespräche** zeigt jede Zeile, welcher Agent antwortet. Mit **Agent wählen** und **Speichern** änderst du die Zuordnung direkt. Das startet keinen Auftrag. Für freie Ideen, Designgespräche und die Workflow-Planung unterstützt Branchloom derzeit aktive Codex-Agenten. Die Rolle im Profil beschreibt den Agenten. Sie weist ihm keine Aufgabe zu.
 
-Der **Workflow-Standard** gilt auf diesem Gerät projektübergreifend, auch für Projektfragen und Aufgabenklärung. Beim Agentenwechsel entfallen alte Modell- und Aufwandsvorgaben. Für Ideen oder Design kannst du in einem Projekt einen anderen Agenten wählen. **Standard nutzen** stellt die Vererbung wieder her. In einem geteilten Projekt bleibt die Auswahl an dein Teamkonto auf diesem Gerät gebunden. Der Team-Manager ist getrennt davon eingerichtet.
+Der **Workflow-Standard** gilt auf diesem Gerät projektübergreifend, auch für Projektfragen und Aufgabenklärung. Die Zeile nennt auch Modell und Denkstufe, wenn sie dort festgelegt sind. Beim Agentenwechsel entfallen alte Modell- und Aufwandsvorgaben. Für Ideen oder Design kannst du in einem Projekt einen anderen Agenten wählen. **Standard nutzen** stellt die Vererbung wieder her. In einem geteilten Projekt bleibt die Auswahl an dein Teamkonto auf diesem Gerät gebunden. Der Team-Manager ist getrennt davon eingerichtet.
 
 ## Programm installieren oder vorhandenen Pfad auswählen
 

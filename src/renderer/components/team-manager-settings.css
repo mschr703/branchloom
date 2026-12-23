@@ -70,7 +70,6 @@
 .team-manager-fields label { display: grid; min-width: 0; gap: 5px; font-size: 12px; font-weight: 540; }
 .team-manager-fields label:first-child { grid-column: 1/-1; }
 .team-manager-fields .agent-setup-model { grid-column: span 2; }
-.team-manager-fields .agent-setup-hint { margin: 0; }
 .team-manager-fields :is(input, select) {
   min-width: 0;
   width: 100%;

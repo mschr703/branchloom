@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX, type TeamWhiteboardAiInput, type TeamWhiteboardAiReply,
   type TeamWhiteboardAiSource, type ShareTeamWhiteboardAiInput } from '../shared/team-whiteboard-ai';
+import { answerTime } from '../shared/device-manager';
 import type { TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
 import type { WhiteboardChange } from '../shared/whiteboard-changes';
 import { selectionContext } from './whiteboard-selection-context';
@@ -42,7 +43,7 @@ async function askCodex(profile: ReturnType<typeof codexProfile> | Awaited<Retur
   try {
     // The isolated launcher reads stdin in a temporary directory with only the fixed schema.
     // It rejects tool events, extra answers, timeouts and unclean exits.
-    return await runIsolatedTextReview(profile.agent, AbortSignal.timeout(90_000), edits ? editSchema : schema, prompt,
+    return await runIsolatedTextReview(profile.agent, AbortSignal.timeout(answerTime(profile.effort)), edits ? editSchema : schema, prompt,
       value => value, undefined, undefined, profile.effort);
   } catch {
     throw new Error('Codex konnte die Auswahl nicht beantworten. Prüfe CLI, Anmeldung und Workflow-Modell.');

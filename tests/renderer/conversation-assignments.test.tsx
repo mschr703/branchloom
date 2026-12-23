@@ -18,7 +18,7 @@ it('reports separate project profiles and drops owner-only selections for anothe
     const overrideId = input.role === 'design' ? 'Design' : null;
     return { settings: { agentId: overrideId ?? 'Planner' }, overrideId, workflowId: 'Planner' };
   });
-  const workflowAgentSettings = vi.fn(async () => ({ agentId: 'Planner' }));
+  const workflowAgentSettings = vi.fn(async () => ({ agentId: 'Planner', model: 'model-a', effort: 'xhigh' }));
   vi.stubGlobal('studio', { agents: async () => agents, conversationAgent, workflowAgentSettings });
   try {
     await act(async () => root.render(<ConversationAssignments {...scope} onOpen={onOpen} />));
@@ -29,6 +29,7 @@ it('reports separate project profiles and drops owner-only selections for anothe
     expect(controls[1]?.textContent).toContain('Design helper');
     expect(controls[1]?.textContent).toContain('Projekt');
     expect(controls[2]?.textContent).toContain('Planner helper');
+    expect(controls[2]?.textContent).toContain('model-a · Extra High');
     controls[1]!.click();
     expect(onOpen).toHaveBeenCalledExactlyOnceWith('design');
     const team = { workspaceId: 'room', memberId: 'one', owner: true };

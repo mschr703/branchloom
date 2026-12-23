@@ -1049,6 +1049,33 @@ it.each(cancellations)('aborts on %s, holds the lock through cleanup and counts 
   expect(f.run).toHaveBeenCalledTimes(1);
 });
 
+it('lets Extra High think longer before the service stops it', async () => {
+  directory = mkdtempSync(join(tmpdir(), 'branchloom-manager-time-'));
+  vi.stubEnv('CODEX_HOME', directory);
+  writeFileSync(join(directory, 'models_cache.json'), JSON.stringify({ fetched_at: new Date().toISOString(),
+    models: [{ slug: 'test-managed', supported_reasoning_levels: [{ effort: 'xhigh' }] }] }));
+  const f = fixture();
+  const profile = store.saveAgent({ ...f.agent, model: 'test-managed' });
+  await f.enable();
+  await service.save({ ...f.scope, agentId: profile.id, expectedRevision: 1, effortModel: 'test-managed', effort: 'xhigh' });
+  const { approval } = await f.preview();
+  vi.useFakeTimers();
+  let ready!: () => void;
+  const entered = new Promise<void>(resolve => { ready = resolve; });
+  f.run.mockImplementationOnce(({ signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error(errors.cancelled)), { once: true });
+    ready();
+  }));
+  const outcome = expect(service.start({ ...f.scope, question, confirmed: true, approval })).rejects.toThrow(errors.timeout);
+  await entered;
+  const { signal } = f.run.mock.calls[0]![0];
+  await vi.advanceTimersByTimeAsync(240_000);
+  expect(signal.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(signal.aborted).toBe(true);
+  await outcome;
+});
+
 it('allows a single missed membership check, never reloading card data until the mandatory final check', async () => {
   const { enable, approval, run, remote, scope } = fixture();
   await enable();

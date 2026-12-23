@@ -58,4 +58,6 @@
   :root[data-theme] .workflow-workbench .planner-request-actions { flex-direction: column; align-items: stretch; }
   :root[data-theme] .workflow-workbench .planner-request-actions .primary-button { align-self: flex-start; }
 }
+/* The save button keeps its place in the row while a hint about the level comes and goes. */
+@media (min-width: 701px) { .planner-settings .agent-setup-hint { order: 1; } }
 @media (max-width: 460px) { :root[data-theme] .workflow-workbench .planner-settings { grid-template-columns: minmax(0, 1fr); } }

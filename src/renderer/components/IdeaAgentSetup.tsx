@@ -2,11 +2,14 @@ import { useUiLanguage } from '../ui-language';
 import { chatAgentText } from './chat-agent-language';
 import { agentLabels } from './agent-language';
 import { agentOptionLabel } from './AgentIdentity';
+import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
+import { agentSetupText } from './agent-setup-language';
 import { choiceProblem, standardCodexChecks } from './ConversationAgentOptions';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Bot, Settings, X } from 'lucide-react';
-import type { ProjectSnapshot, WorkflowAgentSettings } from '../../shared/types';
+import { deviceManagerEfforts } from '../../shared/device-manager';
+import type { ColumnEffort, ProjectSnapshot, WorkflowAgentSettings } from '../../shared/types';
 import type { ConversationProfile } from '../../shared/conversation-agent';
 import type { ProjectChatRecipient } from '../../shared/project-chat';
 import './idea-agent-setup.css';
@@ -100,6 +103,8 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigur
   const [codexStatus, setCodexStatus] = useState<ConversationProfile['codexStatus']>();
   const [retry, setRetry] = useState(0);
   const [choice, setChoice] = useState('');
+  const [model, setModel] = useState('');
+  const [effort, setEffort] = useState<ColumnEffort | ''>('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -109,12 +114,21 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigur
   const generation = useRef(0);
   const returnAfterSave = useRef<HTMLButtonElement | null>(null);
   const dismiss = useCallback(() => { returnAfterSave.current = null; setAnchor(null); }, []);
+  const codex = useCodexModels(project && Boolean(anchor));
   const enabled = agents.filter(usableIdeaAgent);
   const checks = standardCodexChecks(enabled, codexStatus);
   const available = enabled.filter(agent => !choiceProblem(agent, checks));
   const missing = available.length < enabled.length;
   const ready = active && ideaAgentReady(settings, available) && (!project || settings?.recipient !== null);
   const agentKey = JSON.stringify(enabled.map(agent => [agent.id, agent.command, agent.args, agent.model, agent.name]));
+
+  const chosen = available.find(agent => agent.id === choice);
+  const needsProof = project && levelNeedsProof(chosen, { model, effort }, settings, codex.models, deviceManagerEfforts);
+  /** Model and level belong to one agent. Another agent starts with its own profile. */
+  function choose(agentId: string, saved = settings) {
+    const own = saved?.agentId === agentId ? saved : null;
+    setChoice(agentId); setModel(own?.model ?? ''); setEffort(own?.effort ?? '');
+  }
 
   const canSend = ready && !(project && (loading || saving));
   useLayoutEffect(() => { onRecipient?.(canSend ? settings?.recipient : null); }, [canSend, settings, onRecipient]);
@@ -149,24 +163,25 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigur
       setCodexStatus(codexStatus);
       const hints = standardCodexChecks(enabled, codexStatus);
       const candidates = enabled.filter(agent => !choiceProblem(agent, hints));
-      setChoice(current => candidates.find(agent => agent.id === saved.agentId)?.id
-        ?? (project && candidates.length > 1 ? '' : candidates.find(agent => agent.id === current)?.id ?? candidates[0]?.id ?? ''));
+      choose(candidates.find(agent => agent.id === saved.agentId)?.id
+        ?? (project && candidates.length > 1 ? '' : candidates.find(agent => agent.id === choice)?.id ?? candidates[0]?.id ?? ''), saved);
     }).catch(() => { if (live) setError(t.loadError); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; generation.current++; };
   }, [active, agentKey, onReadyChange, context, retry]);
 
   async function save() {
-    const selected = available.find((agent) => agent.id === choice);
-    if (!selected || !settings || saving || disabled || !active) return;
+    if (!chosen || !settings || saving || disabled || !active || needsProof) return;
+    const selected = chosen;
     const request = generation.current;
     returnAfterSave.current = anchor;
     setSaving(true); setError('');
     try {
       const saved = await window.studio.saveWorkflowAgentSettings({
         agentId: selected.id,
-        model: settings?.agentId === selected.id ? settings.model : null,
-        effort: settings?.agentId === selected.id ? settings.effort : null,
+        // Only the picker of the chat shows both fields. Elsewhere they still hold what is saved for this agent.
+        model: model.trim() || null,
+        effort: (effort || null) as WorkflowAgentSettings['effort'],
       });
       if (request !== generation.current) return;
       if (project && saved.agentId !== selected.id) throw new Error(t.workflowError);
@@ -192,7 +207,7 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigur
     {available.length ? <div className="ideas-agent-controls"><label>{t.codexAgent}
       <select aria-label={project ? t.projectAgent : context === 'task' ? t.taskAgent : t.ideaAgent}
         value={choice} disabled={disabled || saving} onChange={event => {
-          setChoice(event.target.value);
+          choose(event.target.value);
           if (project) setError('');
         }}>
         {project && !choice && <option value="" disabled>{t.chooseAgent}</option>}
@@ -203,8 +218,11 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigur
           </option>;
         })}
       </select></label>
-      <button className="secondary-button" type="button" disabled={disabled || saving || !choice}
-        onClick={() => void save()}>{saving ? t.savingSelection : project ? t.selectChat : context === 'task' ? t.selectTask : t.selectIdea}</button>
+      {project && <details open={Boolean(settings?.agentId)}><summary>{agentSetupText(language)('both')}</summary>
+        <div><AgentModelFields profile={chosen} model={model} effort={effort} codex={codex} accepted={deviceManagerEfforts}
+          disabled={disabled || saving} onModel={setModel} onEffort={setEffort} /></div></details>}
+      <button className="secondary-button" type="button" disabled={disabled || saving || !choice || needsProof}
+        onClick={() => void save()}>{saving ? t.savingSelection : project ? choice && choice === settings?.agentId ? t.saveChoice : t.selectChat : context === 'task' ? t.selectTask : t.selectIdea}</button>
     </div>
       : !enabled.length && <p>{t.createHint}</p>}
   </>;
@@ -218,7 +236,7 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigur
         disabled={disabled || !active} aria-haspopup="dialog" aria-expanded={!!open} aria-controls={open ? pickerId : undefined}
         title={title} aria-label={agent ? title : undefined} onClick={event => {
           if (open) { dismiss(); return; }
-          if (agent && !saving) setChoice(agent.id);
+          if (agent && !saving) choose(agent.id);
           setAnchor(event.currentTarget);
         }}>
         {agent ? <Settings size={17} aria-hidden="true" /> : <><Bot size={17} aria-hidden="true" />{t.chooseAgent}</>}

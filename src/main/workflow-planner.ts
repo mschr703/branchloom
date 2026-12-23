@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WorkflowProposal } from '../shared/types';
+import { answerTime } from '../shared/device-manager';
 import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
 import { CodexJsonlOutput } from './codex-jsonl';
 import { beginModelCall } from './model-calls';
@@ -13,7 +14,6 @@ import { validateWorkflowProposal } from './workflow-proposal';
 import { assertSafeModelContext } from './sensitive-content';
 import { savedWhiteboardProjectContext } from './whiteboard-card-context';
 
-const PLANNER_TIMEOUT_MS = 90_000;
 const MAX_PLANNER_OUTPUT = 200_000;
 
 export interface PlannerInvocation { executable: string; args: string[]; cwd: string; outputPath: string; stdin?: string }
@@ -25,7 +25,7 @@ export const executePlanner: PlannerExecutor = (invocation) => new Promise<void>
   const events = new CodexJsonlOutput();
   const child = spawn(invocation.executable, invocation.args.flatMap(arg => arg === 'exec' ? [arg, '--json'] : [arg]), {
     cwd: invocation.cwd,
-    timeout: PLANNER_TIMEOUT_MS,
+    timeout: answerTime(invocation.args.includes('model_reasoning_effort="xhigh"') ? 'xhigh' : null),
     windowsHide: true,
     shell: false,
     stdio: ['pipe', 'pipe', 'ignore'],

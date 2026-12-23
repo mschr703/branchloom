@@ -329,17 +329,23 @@ describe('device manager response boundary', () => {
     const expired = runDeviceManager(input);
     vi.advanceTimersByTime(90_000);
     await expect(expired).rejects.toThrow(/^DEVICE_MANAGER_TIMEOUT$/);
+    // Extra High thinks longer. Nobody should pay for it with an error after the usual time.
+    const deep = runIsolatedTextReview({ ...input.agent, model: 'model-a' }, input.signal, {}, 'fixture', value => value, undefined, undefined, 'xhigh');
+    vi.advanceTimersByTime(239_999);
+    expect(fake.stop).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1);
+    await expect(deep).rejects.toThrow(/^DEVICE_MANAGER_TIMEOUT$/);
     // A plan over many cards may take longer. The limit is still bounded.
     const thorough = runIsolatedTextReview(input.agent, input.signal, {}, 'fixture', value => value, undefined, undefined, undefined, 300_000);
     vi.advanceTimersByTime(299_999);
-    expect(fake.stop).toHaveBeenCalledTimes(2);
+    expect(fake.stop).toHaveBeenCalledTimes(3);
     vi.advanceTimersByTime(1);
     await expect(thorough).rejects.toThrow(/^DEVICE_MANAGER_TIMEOUT$/);
     fake.stop.mockReturnValueOnce(false);
     const hung = runDeviceManager(input);
     vi.advanceTimersByTime(93_000);
     await expect(hung).rejects.toThrow(/^DEVICE_MANAGER_STOP$/);
-    expect(fake.stop).toHaveBeenCalledTimes(4);
+    expect(fake.stop).toHaveBeenCalledTimes(5);
     expect(vi.getTimerCount()).toBe(0);
   });
 

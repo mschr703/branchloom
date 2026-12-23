@@ -2,6 +2,8 @@ import { useUiLanguage } from '../ui-language';
 import { workflowLabels } from './workflow-language';
 import type { LanguagePreference } from '../language';
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
+import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
+import { deviceManagerEfforts } from '../../shared/device-manager';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, ListTree, LoaderCircle } from 'lucide-react';
 import type { AgentDetection, ProjectSnapshot, WorkflowAgentSettings, WorkflowProposal } from '../../shared/types';
@@ -51,7 +53,9 @@ export function WorkflowPlanner({ language: preference, snapshot, mutate, openPl
   const language = preference ?? currentLanguage;
   const t = workflowLabels(language);
   const [settings, setSettings] = useState<WorkflowAgentSettings>(emptySettings);
+  const [stored, setStored] = useState<WorkflowAgentSettings>(emptySettings);
   const [loaded, setLoaded] = useState(false);
+  const codex = useCodexModels(loaded);
   const [detections, setDetections] = useState<AgentDetection[]>([]);
   const [request, setRequest] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -74,7 +78,7 @@ export function WorkflowPlanner({ language: preference, snapshot, mutate, openPl
     Promise.all([window.studio.workflowAgentSettings(), window.studio.locateAgents?.({
       profileIds: snapshot.agents.filter(agent => agent.enabled && agent.kind === 'codex').map(agent => agent.id),
     }).catch(() => []) ?? []])
-      .then(([saved, available]) => { if (active) { setSettings(saved); setDetections(available); setLoaded(true); } })
+      .then(([saved, available]) => { if (active) { setSettings(saved); setStored(saved); setDetections(available); setLoaded(true); } })
       .catch((reason: unknown) => { if (active) { setError(errorMessage(reason)); setLoaded(true); } });
     return () => { active = false; };
   }, []);
@@ -112,6 +116,7 @@ export function WorkflowPlanner({ language: preference, snapshot, mutate, openPl
   const selected = snapshot.agents.find((agent) => agent.id === settings.agentId);
   const selectedDetection = selected && detections.find((item) => item.kind === selected.kind && item.command === selected.command);
   const missingCli = selected && selectedDetection?.available === false;
+  const needsProof = levelNeedsProof(selected, { model: settings.model ?? '', effort: settings.effort ?? '' }, stored, codex.models, deviceManagerEfforts);
   const unsupportedPlanner = selected && selected.kind !== 'codex';
 
   function changeSettings(next: WorkflowAgentSettings) {
@@ -122,7 +127,7 @@ export function WorkflowPlanner({ language: preference, snapshot, mutate, openPl
     setBusy('save'); setError(''); setNotice('');
     try {
       const saved = await window.studio.saveWorkflowAgentSettings(settings);
-      setSettings(saved); setNotice(t('agentSaved'));
+      setSettings(saved); setStored(saved); setNotice(t('agentSaved'));
     } catch (reason) { setError(errorMessage(reason)); }
     finally { setBusy(null); }
   }
@@ -189,10 +194,10 @@ export function WorkflowPlanner({ language: preference, snapshot, mutate, openPl
   return <section className="workflow-planner panel" aria-label={t('globalAgent')}>
     <div className="planner-head"><div><h3>{t('plan')}</h3><p>{t('planHint')}</p></div></div>
     <div className="planner-settings">
-      <label>{t('agent')}<select value={settings.agentId ?? ''} disabled={!loaded || busy !== null} onChange={(event) => changeSettings({ ...settings, agentId: event.target.value || null })}><option value="">{t('chooseAgent')}</option>{snapshot.agents.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent, 'planning', language)}{agent.enabled ? '' : t('disabledOption')}</option>)}</select></label>
-      <label>{t('model')}<input value={settings.model ?? ''} disabled={!loaded || busy !== null} onChange={(event) => changeSettings({ ...settings, model: event.target.value || null })} placeholder={selected?.model || t('agentDefault')} /></label>
-      <label>{t('effort')}<select value={settings.effort ?? ''} disabled={!loaded || busy !== null} onChange={(event) => changeSettings({ ...settings, effort: event.target.value ? event.target.value as WorkflowAgentSettings['effort'] : null })}><option value="">{t('cliDefault')}</option><option value="low">{t('low')}</option><option value="medium">{t('medium')}</option><option value="high">{t('high')}</option></select></label>
-      <button className="secondary-button" type="button" disabled={!loaded || busy !== null} onClick={() => void save()}>{busy === 'save' ? <LoaderCircle className="spin" size={14} /> : null} {t('saveSettings')}</button>
+      <label>{t('agent')}<select value={settings.agentId ?? ''} disabled={!loaded || busy !== null} onChange={(event) => { const agentId = event.target.value || null; changeSettings(agentId === stored.agentId ? stored : { agentId, model: null, effort: null }); }}><option value="">{t('chooseAgent')}</option>{snapshot.agents.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent, 'planning', language)}{agent.enabled ? '' : t('disabledOption')}</option>)}</select></label>
+      <AgentModelFields profile={selected} model={settings.model ?? ''} effort={settings.effort ?? ''} codex={codex} accepted={deviceManagerEfforts} disabled={!loaded || busy !== null}
+        onModel={(model) => changeSettings({ ...settings, model: model || null })} onEffort={(effort) => changeSettings({ ...settings, effort: (effort || null) as WorkflowAgentSettings['effort'] })} />
+      <button className="secondary-button" type="button" disabled={!loaded || busy !== null || needsProof} onClick={() => void save()}>{busy === 'save' ? <LoaderCircle className="spin" size={14} /> : null} {t('saveSettings')}</button>
     </div>
     {snapshot.agents.length === 0 ? <p className="planner-hint">{t('noCLI')}</p> : null}
     {selected && !selected.enabled ? <p className="inline-error" role="alert">{t('disabled')}</p> : null}

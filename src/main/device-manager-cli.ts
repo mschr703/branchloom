@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deviceManagerErrors as codes } from '../shared/device-manager';
+import { answerTime, deviceManagerErrors as codes } from '../shared/device-manager';
 import { codexManagerEfforts } from './codex-manager-efforts';
 import { managerFactLines } from '../shared/manager-memory';
 import { teamSpecialistAssignments, teamSpecialistSteps, type TeamSpecialistNote } from '../shared/team-manager-specialists';
@@ -168,7 +168,7 @@ function parse(source: string) {
 }
 
 function receive<T>(child: CodexPipeProcess, signal: AbortSignal, validate: (value: unknown) => T,
-  onUsage?: (usage: CodexTokenUsage) => void, onStarted?: () => void, limit = 90_000): Promise<T> {
+  onUsage?: (usage: CodexTokenUsage) => void, onStarted?: () => void, limit = answerTime()): Promise<T> {
   return new Promise((resolve, reject) => {
     let phase: 'thread' | 'turn' | 'items' | 'end' = 'thread';
     let answer: T | undefined;
@@ -291,7 +291,7 @@ export async function runDeviceManager({ agent, signal, question, cards, advice,
 /** Callers supply a fixed schema and revalidate the answer against their own confirmed projection. */
 export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'], signal: AbortSignal, schema: object,
   prompt: string, validate: (value: unknown) => T, onUsage?: (usage: CodexTokenUsage) => void,
-  onStarted?: () => void, effort?: DeviceManagerInput['effort'] | null, limit?: number): Promise<T> {
+  onStarted?: () => void, effort?: DeviceManagerInput['effort'] | null, limit = answerTime(effort)): Promise<T> {
   if (signal.aborted) throw new Error(cancelled);
   let cwd: string | undefined;
   let child: CodexPipeProcess;

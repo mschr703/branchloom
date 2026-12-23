@@ -73,6 +73,17 @@ it('resolves only the loopback host profile and uses its explicit model and effo
   expect(f.workflow).not.toHaveBeenCalled();
 });
 
+it('waits longer for Extra High than for the other levels', async () => {
+  const wait = vi.spyOn(AbortSignal, 'timeout');
+  onTestFinished(() => wait.mockRestore());
+  for (const hosted of [true, false]) {
+    const f = fixture(hosted);
+    await f.ask((await f.display())!.key);
+    // The host asks with Medium, this device with Extra High.
+    expect(wait).toHaveBeenLastCalledWith(hosted ? 90_000 : 240_000);
+  }
+});
+
 it('keeps device selection, follow-up turns and manager keys private even with two agents using the same model', async () => {
   const f = fixture();
   const shown = await f.display();

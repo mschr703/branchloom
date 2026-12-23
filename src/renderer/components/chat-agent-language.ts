@@ -171,6 +171,7 @@ const labels = {
   },
   savingSelection: { de: 'Speichere…', en: 'Saving…', fr: 'Enregistrement…', 'zh-CN': '正在保存…', ru: 'Сохранение…' },
   selectChat: { de: 'Für Gespräche wählen', en: 'Use for conversations', fr: 'Utiliser pour les discussions', 'zh-CN': '用于对话', ru: 'Выбрать для чатов' },
+  saveChoice: { de: 'Auswahl speichern', en: 'Save selection', fr: 'Enregistrer la sélection', 'zh-CN': '保存选择', ru: 'Сохранить выбор' },
   selectTask: { de: 'Für Aufgabenklärung wählen', en: 'Use for task preparation', fr: 'Utiliser pour les tâches', 'zh-CN': '用于任务准备', ru: 'Выбрать для подготовки задач' },
   selectIdea: { de: 'Für Ideengespräche wählen', en: 'Use for idea discussions', fr: 'Utiliser pour les idées', 'zh-CN': '用于创意讨论', ru: 'Выбрать для обсуждения идей' },
   createHint: {

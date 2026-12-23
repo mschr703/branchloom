@@ -628,7 +628,6 @@ const labels = {
   agent: { de: 'Agent', en: 'Agent', fr: 'Agent', 'zh-CN': '智能体', ru: 'Агент' },
   chooseAgent: { de: 'Agent auswählen', en: 'Choose agent', fr: 'Choisir un agent', 'zh-CN': '选择智能体', ru: 'Выберите агента' },
   model: { de: 'Modell', en: 'Model', fr: 'Modèle', 'zh-CN': '模型', ru: 'Модель' },
-  agentDefault: { de: 'Standard des Agenten', en: 'Agent default', fr: 'Par défaut de l’agent', 'zh-CN': '智能体默认值', ru: 'По умолчанию для агента' },
   effort: { de: 'Effort', en: 'Effort', fr: 'Effort', 'zh-CN': '推理强度', ru: 'Усилие' },
   cliDefault: { de: 'CLI-Standard', en: 'CLI default', fr: 'Par défaut de la CLI', 'zh-CN': 'CLI 默认值', ru: 'По умолчанию для CLI' },
   low: { de: 'Low', en: 'Low', fr: 'Faible', 'zh-CN': '低', ru: 'Низкое' },
