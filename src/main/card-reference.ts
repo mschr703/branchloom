@@ -75,7 +75,7 @@ function preview(store: StudioStore, projectId: string, ids: string[], { changed
 }
 
 /** The caller has confirmed these cards and holds the transaction. */
-export function markCardReferences({ db }: StudioStore, ids: string[]) {
+export function markCardReferences({ db }: Pick<StudioStore, 'db'>, ids: string[]) {
   const insert = db.prepare('INSERT INTO card_references(id,stamp,created_at) VALUES(?,?,?)');
   const now = new Date().toISOString();
   for (const id of ids) insert.run(id, randomUUID(), now);

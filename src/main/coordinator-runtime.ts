@@ -12,5 +12,6 @@ export { bootstrapHostedWorkspace, claimHostedTeamInvite } from './team-hosted-a
 export { addTeamProject, claimTeamMemberInvite, setTeamProjectAccess, teamMemberHasProjectCapability } from './team-workspace';
 export { setTeamMemberCodeAccess } from './team-code-access';
 export { assertHostedOwnerSecret } from './team-hosted-owner-secret';
+export { markCardReferences } from './card-reference';
 export { checkedSharedPlan, libraryLimit as teamTemplateLimit } from '../shared/team-workflow-plan';
 export { whiteboardLevelsFit } from '../shared/whiteboard-levels';
