@@ -7,6 +7,7 @@ export const startPhrases = phraseBook({
   'Vorschau wird gelesen…': ['Reading the preview…', 'Lecture de l’aperçu…', '正在读取预览…', 'Предпросмотр загружается…'],
   Auftrag: ['task', 'consignes', '任务', 'задание'],
   '{0} {0|Kriterium|Kriterien}': ['{0} {0|criterion|criteria}', '{0} {0|critère|critères}', '{0} 项标准', '{0} {0|критерий|критерия|критериев}'],
+  '{0} {0|Vorgängerkarte|Vorgängerkarten}': ['{0} {0|prerequisite card|prerequisite cards}', '{0} {0|carte prérequise|cartes prérequises}', '{0} 张前置卡片', '{0} {0|предшествующая карточка|предшествующие карточки|предшествующих карточек}'],
   '{0} {0|Datei oder Link|Dateien oder Links}': ['{0} {0|file or link|files or links}', '{0} {0|fichier ou lien|fichiers ou liens}', '{0} 个文件或链接', '{0} {0|файл или ссылка|файла или ссылки|файлов или ссылок}'],
   '{0} {0|offener Befund|offene Befunde}': ['{0} open {0|finding|findings}', '{0} {0|constat ouvert|constats ouverts}', '{0} 项未解决的发现', '{0} {0|открытое замечание|открытых замечания|открытых замечаний}'],
   '{0} {0|Antwort|Antworten} von dir': ['{0} of your answers', '{0} de vos réponses', '你的 {0} 条回答', '{0} {0|ваш ответ|ваших ответа|ваших ответов}'],
@@ -25,6 +26,8 @@ export const startPhrases = phraseBook({
   'Teil einer größeren Karte': ['Part of a larger card', 'Partie d’une carte plus grande', '属于一张更大的卡片', 'Часть большей карточки'],
   'Grund der Änderung': ['Reason for the change', 'Raison de la modification', '更改原因', 'Причина изменения'],
   'Übergabe vom letzten Agenten': ['Handoff from the last agent', 'Transmission du dernier agent', '上一个智能体的交接', 'Передача от прошлого агента'],
+  'Ergebnisse der Vorgängerkarten': ['Results of the prerequisite cards', 'Résultats des cartes prérequises', '前置卡片的结果', 'Результаты предшествующих карточек'],
+  'Fehlender Code': ['Missing code', 'Code manquant', '缺少的代码', 'Недостающий код'],
   'Früherer Lauf dieser Karte': ['Earlier run of this card', 'Exécution précédente de cette carte', '此卡片之前的运行', 'Прошлый запуск этой карточки'],
   'Offene Befunde': ['Open findings', 'Constats ouverts', '未解决的发现', 'Открытые замечания'],
   'Deine Antworten': ['Your answers', 'Vos réponses', '你的回答', 'Ваши ответы'],
@@ -51,19 +54,21 @@ export const startPhrases = phraseBook({
   'Der Startauftrag ist um {0} Zeichen zu lang. Kürze Beschreibung, eigenen Auftrag, Kriterien oder ausgewähltes Wissen.': ['The task is {0} characters too long. Shorten the description, your own text, the criteria or the selected knowledge.', 'Les consignes dépassent la limite de {0} caractères. Raccourcissez la description, votre texte, les critères ou les extraits choisis.', '任务超出 {0} 个字符。请缩短描述、你自己的内容、验收标准或所选知识。', 'Задание длиннее допустимого на {0} символов. Сократите описание, свой текст, критерии или выбранные знания.'],
   'Die Karte hat noch keine Abnahmekriterien. Damit weiß der Agent genauer, wann er fertig ist.': ['This card has no acceptance criteria yet. They tell the agent more precisely when it is done.', 'Cette carte n’a pas encore de critères d’acceptation. Ils indiquent plus précisément à l’agent quand il a terminé.', '这张卡片还没有验收标准。有了它们，智能体能更清楚何时算完成。', 'У карточки ещё нет критериев приёмки. По ним агент точнее поймёт, когда работа готова.'],
   '{0} {0|Anhang geht|Anhänge gehen} nicht mit. Lege Dateien, die der Agent lesen soll, im Projekt ab und verknüpfe sie hier.': ['{0} {0|attachment does|attachments do} not go along. Put files the agent should read into the project and link them here.', '{0} {0|pièce jointe n’est pas transmise|pièces jointes ne sont pas transmises}. Placez dans le projet les fichiers que l’agent doit lire et liez-les ici.', '{0} 个附件不会一起发送。请把智能体需要阅读的文件放入项目，并在此处关联。', '{0} {0|вложение не передаётся|вложения не передаются|вложений не передаются}. Поместите файлы, которые агент должен прочитать, в проект и привяжите их здесь.'],
+
   Mitgegeben: ['Passed along', 'Transmis', '已传递', 'Передано'],
   'Nicht dabei: {0}.': ['Not included: {0}.', 'Non transmis : {0}.', '未包含：{0}。', 'Не вошло: {0}.'],
 });
 
 type Key = keyof typeof startPhrases.book;
 const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschreibung', conversation: 'Frühere Nachrichten', 'own-task': 'Dein Text für diesen Start',
-  criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', 'next-step': 'Geplanter Schritt', split: 'Teil einer größeren Karte', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
+  criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', 'next-step': 'Geplanter Schritt', split: 'Teil einer größeren Karte',
+  predecessors: 'Ergebnisse der Vorgängerkarten', 'missing-code': 'Fehlender Code', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
   handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', references: 'Dateien, Ordner und Links', rules: 'Projektregeln',
   role: 'Rolle des Agenten', design: 'Designregeln', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',
   whiteboard: 'Notizen vom Whiteboard', memory: 'Auszüge aus Memory', team: 'Absprachen im Team', review: 'Änderungen zum Prüfen', tools: 'Hinweise zu Werkzeugen',
 } as const satisfies Record<StartPartId, Key>;
 /** These say how much there is. Title, description and text of the person count as the task. */
-const counted = { criteria: '{0} {0|Kriterium|Kriterien}', references: '{0} {0|Datei oder Link|Dateien oder Links}', findings: '{0} {0|offener Befund|offene Befunde}',
+const counted = { criteria: '{0} {0|Kriterium|Kriterien}', predecessors: '{0} {0|Vorgängerkarte|Vorgängerkarten}', references: '{0} {0|Datei oder Link|Dateien oder Links}', findings: '{0} {0|offener Befund|offene Befunde}',
   answers: '{0} {0|Antwort|Antworten} von dir', rules: '{0} {0|Projektregel|Projektregeln}', memory: '{0} {0|Auszug|Auszüge} aus Memory',
 } as const satisfies Partial<Record<StartPartId, Key>>;
 const task: readonly StartPartId[] = ['title', 'description', 'conversation', 'own-task'];

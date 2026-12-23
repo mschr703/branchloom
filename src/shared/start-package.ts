@@ -2,12 +2,12 @@ import type { CardMemorySelection } from './card-memory';
 
 /** Everything a card can hand to an agent at the start, in the order of the text. */
 export const startPartIds = ['title', 'area', 'description', 'conversation', 'own-task', 'criteria', 'stage', 'next-step', 'split',
-  'previous', 'change', 'handoff', 'findings', 'answers', 'references', 'rules', 'role', 'design', 'wireframe', 'api-contract', 'components',
+  'predecessors', 'missing-code', 'previous', 'change', 'handoff', 'findings', 'answers', 'references', 'rules', 'role', 'design', 'wireframe', 'api-contract', 'components',
   'whiteboard', 'memory', 'team', 'review', 'tools'] as const;
 export type StartPartId = typeof startPartIds[number];
 
 /** Parts a person may leave out for one start. Everything else belongs to the task itself. */
-export const optionalStartParts = ['area', 'split', 'previous', 'findings', 'answers', 'references', 'rules', 'whiteboard'] as const satisfies readonly StartPartId[];
+export const optionalStartParts = ['area', 'split', 'predecessors', 'previous', 'findings', 'answers', 'references', 'rules', 'whiteboard'] as const satisfies readonly StartPartId[];
 export type OptionalStartPart = typeof optionalStartParts[number];
 /** The saved description only steps back when the person wrote a task of their own. */
 export type StartPartChoice = OptionalStartPart | 'description';
@@ -37,8 +37,20 @@ export interface StartPackageReceipt {
   left: StartPartLeft[];
 }
 
+/** A card before this one whose code is not in the folder this start works in. */
+export interface MissingPredecessorCode {
+  cardId: string;
+  title: string;
+  /** Not merged yet, not committed in its own folder or in the project folder, merged after the folder of this card was made, or not readable. */
+  reason: 'apart' | 'uncommitted' | 'project' | 'behind' | 'unknown';
+  /** The person already chose to go on without it. */
+  accepted: boolean;
+}
+
 export interface StartPackagePreview extends StartPackageReceipt {
   text: string;
+  /** The person decides about these before a single start. */
+  missingCode: MissingPredecessorCode[];
   /** Characters above the limit, counted the same way. The start is refused until they are gone. */
   surplus: number;
   /** Files attached to the card. They lie outside the project and never go along. */

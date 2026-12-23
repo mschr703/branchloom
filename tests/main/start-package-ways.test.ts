@@ -13,6 +13,8 @@ import { SessionRunner, type CardStart } from '../../src/main/cli';
 import { localRunEvidence } from '../../src/main/local-session-report';
 import { phaseWaits, setPhaseRules } from '../../src/main/phase-rules';
 import { approvePhaseStart } from '../../src/main/phase-start';
+import { changeCardWait, releaseCardWaits } from '../../src/main/card-waits';
+import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { ProjectQueueEngine } from '../../src/main/queue';
 import { recordAgentHandoff, runHandoffs } from '../../src/main/run-handoff';
 import { sessionRunEvidence } from '../../src/main/session-evidence';
@@ -72,6 +74,25 @@ function complete(text: string) {
   for (const part of everything) expect([part, text.split(part).length - 1]).toEqual([part, 1]);
 }
 
+/** A simulated agent works on the card before in a folder of its own. The person then finishes that card and releases this one. */
+async function finishedBefore(f: ReturnType<typeof fixture>) {
+  const { store, project, columns, card } = f;
+  const before = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Beete planen' });
+  changeCardWait(store, { cardId: card.id, prerequisiteCardId: before.id, waits: true });
+  const tree = ensureCardWorktree(store, before.id);
+  writeFileSync(join(tree.path, 'beds.md'), 'Beet 1\n');
+  git(tree.path, 'add', '.');
+  f.runner.start({ cardId: before.id, agentId: f.codex.id, mode: 'one-shot', useWorktree: true, directCardStart: true });
+  git(tree.path, 'commit', '-qm', 'Plan beds');
+  await f.settled(1);
+  store.moveCard({ id: before.id, columnId: columns.at(-1)!.id });
+  releaseCardWaits(store, { prerequisiteCardId: before.id, cardIds: [card.id], released: true,
+    revision: store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(before.id) as number });
+  const commit = git(tree.path, 'rev-parse', 'HEAD');
+  return { before, commit, merge: () => git(f.repo, 'merge', '-q', '--ff-only', commit) };
+}
+const reported = (text: string) => text.split('  New: Beds know their day.\n  Use: harvestDay(bed)').length - 1;
+
 describe('one text for every way to start a card', () => {
   it('card window: whole package, and with a task of their own still the title', async () => {
     const f = fixture();
@@ -100,6 +121,53 @@ describe('one text for every way to start a card', () => {
     // Interactive Codex receives the same text as its first argument.
     complete((await f.settled(1))[0]!);
   }, 40_000);
+
+  it('card window after another card: its result, and what is missing until it was merged', async () => {
+    const f = fixture();
+    const { before, commit, merge } = await finishedBefore(f);
+    const window = { cardId: f.card.id, agentId: f.codex.id, mode: 'one-shot' as const, useWorktree: true, directCardStart: true };
+    expect(f.runner.previewStart(window).missingCode).toEqual([{ cardId: before.id, title: 'Beete planen', reason: 'apart', accepted: false }]);
+    f.runner.start({ ...window, useWorktree: false });
+    const without = (await f.settled(2))[1]!;
+    complete(without);
+    expect(reported(without)).toBe(1);
+    expect(without).toContain(`commit ${commit.slice(0, 10)}, not in this folder.`);
+    expect(without).toContain('- Beete planen: not merged into the project yet');
+    merge();
+    // Writing on does not read Git each time, a start always does.
+    f.runner.start(window);
+    await vi.waitFor(() => expect(f.delivered()).toHaveLength(3), { timeout: 15_000 });
+    const after = f.delivered()[2]!;
+    expect(after).toContain(`commit ${commit.slice(0, 10)}, included in this folder.`);
+    expect(after).not.toContain('Code that is missing');
+  }, 60_000);
+
+  it('the same preview again: looks at Git anew, because something else has changed', async () => {
+    const f = fixture();
+    const { merge } = await finishedBefore(f);
+    const window = { cardId: f.card.id, agentId: f.codex.id, mode: 'one-shot' as const, useWorktree: true, directCardStart: true };
+    expect(f.runner.previewStart({ ...window, prompt: 'Nur' }).missingCode).toHaveLength(1);
+    expect(f.runner.previewStart({ ...window, prompt: 'Nur Beet 1' }).missingCode).toHaveLength(1);
+    merge();
+    expect(f.runner.previewStart({ ...window, prompt: 'Nur Beet 1' }).missingCode).toEqual([]);
+  }, 60_000);
+
+  it('workflow step and conversation after another card: nobody is asked, the agent is told', async () => {
+    const f = fixture();
+    await finishedBefore(f);
+    const key = { projectId: f.project.id, cardId: f.card.id, agentId: f.codex.id };
+    const { token, route, checkout } = cardConversation(f.store, f.runner, key);
+    sendCardMessage(f.store, f.runner, { ...key, token, route, text: 'Beginne mit Beet 1.', useWorktree: checkout === 'worktree' });
+    await f.settled(2);
+    const engine = f.useEngine(new WorkflowEngine(f.store, f.runner));
+    const flow = f.store.createWorkflow({ projectId: f.project.id, name: 'Garden route', cardIds: [f.card.id],
+      steps: [{ id: 'write', columnId: f.columns[2]!.id, agentId: f.codex.id, requireApproval: false }] });
+    engine.setState({ id: flow.id, state: 'running' });
+    for (const text of (await f.settled(3)).slice(1)) {
+      expect(reported(text)).toBe(1);
+      expect(text).toContain('- Beete planen: not merged into the project yet');
+    }
+  }, 60_000);
 
   it('workflow step and independent review: stage for the worker, evidence without its report for the reviewer', async () => {
     const f = fixture();

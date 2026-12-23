@@ -66,7 +66,7 @@ it('previews and starts with the same request, allows opting out and never saves
   const root = createRoot(host);
   const startSession = vi.fn(async (_input: CardStartRequest) => null), updateCard = vi.fn();
   const previewCardStart = vi.fn(async ({ prompt = '' }: CardStartRequest): Promise<StartPackagePreview> => ({
-    text: `Task: ${card.title}\n\n${prompt}`, characters: prompt.length, surplus: Math.max(0, prompt.length - 30_000), attachments: 0, left: [],
+    text: `Task: ${card.title}\n\n${prompt}`, characters: prompt.length, surplus: Math.max(0, prompt.length - 30_000), attachments: 0, missingCode: [], left: [],
     parts: [{ id: 'title', characters: 20 }, { id: 'references', characters: 20, count: 1 }] }));
   const empty = async () => [];
   // The prompt must be usable while unrelated card inspectors are still loading.

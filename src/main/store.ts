@@ -60,6 +60,7 @@ import { installQueueAutoQa } from './queue-auto-qa';
 import { installProjectRunPause, projectRunPause } from './project-pause';
 import { clearAgentCapabilityEvidence, installAgentCapabilities, listAgentCapabilityEvidence, recordAgentCapability } from './agent-capabilities';
 import { installSessionEvidence } from './session-evidence';
+import { installPredecessorCode } from './predecessor-code';
 import { installRunHandoffs } from './run-handoff';
 import { installCodexObservedEvents } from './codex-observed-events';
 import { installQueueAgentReview } from './queue-agent-review';
@@ -381,6 +382,7 @@ export class StudioStore {
     installAgentCapabilities(this.db);
     installSessionEvidence(this.db);
     installRunHandoffs(this.db);
+    installPredecessorCode(this.db);
     installBasisReceipts(this.db);
     installCodexObservedEvents(this.db);
     installQueueAgentReview(this.db);

@@ -37,6 +37,7 @@ import { phaseRules } from './phase-rules';
 import { approvedCardWireframeContext } from './card-wireframe';
 import { approvedDesignContext } from './design-guide';
 import type { DesignProofCollector } from './design-proofs';
+import { predecessorCode } from './predecessor-code';
 import { cardStartParts, composeStart, openFindings, type StartPart, type StartRequest } from './start-package';
 import { assertCardComponentChoiceResume, cardComponentChoiceContext, recordSessionComponentChoices } from './card-component-choice';
 import { assertCardApiContractResume, cardApiContractContext, recordSessionApiContract } from './api-contract';
@@ -267,18 +268,30 @@ export class SessionRunner {
     const agentId = input.agentId ?? this.store.column(card.columnId).agentId;
     if (!agentId) throw new Error('Choose an agent for this card or column');
     const onlyReads = !input.readOnly && phaseRules(this.store, card.columnId).access === 'read-only';
-    const { text, characters, parts, left, surplus } = this.compose(input, card, this.store.agent(agentId), onlyReads, true);
-    return { text, characters, parts, left, surplus, attachments: this.store.cardAttachments(card.id).length };
+    // Asked for the same start again, something other than the text has changed.
+    const asked = JSON.stringify(input);
+    if (asked === this.lastPreview) this.recent.clear();
+    this.lastPreview = asked;
+    const { text, characters, parts, left, surplus, missingCode } = this.compose(input, card, this.store.agent(agentId), onlyReads, true);
+    return { text, characters, parts, left, surplus, missingCode, attachments: this.store.cardAttachments(card.id).length };
   }
 
-  /** While someone writes, the same comparison would run again and again. A start always reads it anew. */
-  private lastFindings: { key: string; at: number; entries: string[] } | null = null;
-  private readonly recentFindings: typeof openFindings = (store, request) => {
-    const key = JSON.stringify([request.cardId, request.checkout, store.db.prepare(`SELECT (SELECT count(*) || max(created_at) FROM review_comments WHERE card_id = @id)
-      || '/' || (SELECT max(rowid) FROM card_qa_reports WHERE card_id = @id) || '/' || (SELECT max(started_at) FROM sessions WHERE card_id = @id)`).pluck().get({ id: request.cardId })]);
-    if (this.lastFindings?.key !== key || Date.now() - this.lastFindings.at > 15_000)
-      this.lastFindings = { key, at: Date.now(), entries: openFindings(store, request) };
-    return this.lastFindings.entries;
+  /** While someone writes, the same comparisons would run again and again. A start always reads them anew. */
+  private readonly recent = new Map<string, { key: string; at: number; value: unknown }>();
+  private lastPreview = '';
+  private lately<T>(name: string, key: unknown[], seconds: number, read: () => T): T {
+    const last = this.recent.get(name), now = JSON.stringify(key);
+    if (last?.key === now && Date.now() - last.at <= seconds * 1_000) return last.value as T;
+    const value = read();
+    this.recent.set(name, { key: now, at: Date.now(), value });
+    return value;
+  }
+  private readonly recentReads = {
+    findings: ((store, request) => this.lately('findings', [request.cardId, request.checkout,
+      store.db.prepare(`SELECT (SELECT count(*) || max(created_at) FROM review_comments WHERE card_id = @id)
+        || '/' || (SELECT max(rowid) FROM card_qa_reports WHERE card_id = @id) || '/' || (SELECT max(started_at) FROM sessions WHERE card_id = @id)`).pluck().get({ id: request.cardId })],
+    15, () => openFindings(store, request))) as typeof openFindings,
+    code: ((store, cardId, ownFolder, cards) => this.lately('code', [cardId, ownFolder, cards], 5, () => predecessorCode(store, cardId, ownFolder, cards))) as typeof predecessorCode,
   };
 
   /** The one place that decides what an agent receives. Every start and its preview come through here. */
@@ -313,16 +326,17 @@ export class SessionRunner {
     if (!hasText) {
       // An empty task opens the program without a word. Its card still must not name credentials.
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
-      return { ...context, text: '', characters: 0, surplus: 0, parts: [], left: [] };
+      return { ...context, text: '', characters: 0, surplus: 0, parts: [], left: [], missingCode: [] };
     }
     const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
       ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
     const roleContext = input.readOnly || input.previewApproval ? ''
       : cardRoleContext(this.store, { projectId: card.projectId }, agent.id, card.id, directTask);
     const tree = input.useWorktree === true ? this.store.cardWorktree(card.id) : null;
-    const parts = cardStartParts(this.store, { cardId: card.id, checkout: { path: tree?.path ?? project.path, ownFolder: Boolean(tree) }, ownTask,
+    const parts = cardStartParts(this.store, { cardId: card.id, ownTask,
+      checkout: { path: tree?.path ?? project.path, ownFolder: Boolean(tree), ...(input.useWorktree === true && !tree && { creates: true }) },
       stage: input.stage, earlier: input.earlier, handoff: input.handoff, review: input.review, coordinated: Boolean(shared),
-      answered: input.memory?.sources.map((source) => source.id) }, preview ? this.recentFindings : openFindings);
+      answered: input.memory?.sources.map((source) => source.id) }, preview ? this.recentReads : {});
     const add = (id: StartPartId, text: string | undefined, field?: string, count?: number) => {
       if (text?.trim()) parts.push({ id, text: text.trim(), ...(field && { check: [{ field, text }] }), ...(count !== undefined && { count }) });
     };

@@ -7,7 +7,7 @@ import { startPreviewText } from '../../src/renderer/components/card-start-langu
 import { startPartIds, type CardStartRequest, type StartPackagePreview } from '../../src/shared/start-package';
 
 const full: StartPackagePreview = {
-  text: 'Work on this card.\n\nTask: Erntetag anzeigen', characters: 1_900, surplus: 0, attachments: 2, left: [{ id: 'rules', reason: 'size', count: 4 }],
+  text: 'Work on this card.\n\nTask: Erntetag anzeigen', characters: 1_900, surplus: 0, attachments: 2, missingCode: [], left: [{ id: 'rules', reason: 'size', count: 4 }],
   parts: [{ id: 'title', characters: 40 }, { id: 'description', characters: 700 }, { id: 'criteria', characters: 300, count: 3 },
     { id: 'references', characters: 60, count: 2 }, { id: 'rules', characters: 500, count: 1 }, { id: 'tools', characters: 300 }],
 };

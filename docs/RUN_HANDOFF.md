@@ -1,6 +1,6 @@
 # Übergabe am Ende eines Laufs
 
-Wenn ein Agent an einer Karte arbeitet, schreibt er am Ende eine kurze Übergabe für den nächsten: was jetzt anders ist, was beim Weiterbauen wichtig ist, was er geprüft hat und was noch offen ist. Branchloom ergänzt Commit, geänderte Dateien und Umfang selbst aus Git. Der nächste Lauf **derselben Karte** bekommt beides mit seinem [Startauftrag](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt).
+Wenn ein Agent an einer Karte arbeitet, schreibt er am Ende eine kurze Übergabe für den nächsten: was jetzt anders ist, was beim Weiterbauen wichtig ist, was er geprüft hat und was noch offen ist. Branchloom ergänzt Commit, geänderte Dateien und Umfang selbst aus Git. Der nächste Lauf **derselben Karte** bekommt beides mit seinem [Startauftrag](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt), ebenso eine [Karte, die darauf gewartet hat](#wenn-eine-andere-karte-darauf-aufbaut).
 
 ## Woher der Text kommt
 
@@ -20,6 +20,15 @@ Bricht ein Lauf ab, wird er gestoppt oder endet er mit einem Fehler, steht dort 
 ## Was der nächste Lauf bekommt
 
 Die neueste Übergabe geht mit höchstens 1.500 Zeichen mit. Sie ist als ungeprüfter Bericht gekennzeichnet, nicht als Anweisung, und der Agent soll sie am Code prüfen. Liegt der genannte Commit nicht im Arbeitsordner, steht das dabei. In der Vorschau vor dem Start heißt der Teil **Früherer Lauf dieser Karte** und lässt sich abwählen. Beim [Agentenwechsel](AGENT_HANDOFF.md) erscheint er stattdessen als eigene Passage, die du bearbeiten kannst. Eine unabhängige Prüfung bekommt ihn nicht.
+
+## Wenn eine andere Karte darauf aufbaut
+
+Wartet eine Karte auf andere (siehe [Wartet auf](PARALLEL_RUNS.md#wartet-auf)), bekommt ihr Agent das Ergebnis dieser Vorgängerkarten mit, sobald sie fertig sind. Es zählen nur die Karten direkt davor, nicht deren eigene Vorgänger. Eine Karte ohne Verbindung bekommt nichts.
+
+- Die drei zuletzt fertigen Vorgängerkarten stehen mit je höchstens 800 Zeichen darin: wann der Lauf fertig war, der Commit und ob er in diesem Arbeitsordner liegt, der Bericht und die geänderten Dateien. Weitere erscheinen nur mit ihrem Titel.
+- Der Bericht gilt auch hier als ungeprüfte Angabe, nicht als Anweisung. Hast du ihn geändert oder den Auftrag der Vorgängerkarte nach dem Lauf, steht das dabei.
+- Hat der Agent keinen Bericht hinterlassen, gehen nur die Angaben aus Git mit. Aus einem Lauf mit Fehler geht nichts mit. Einen gestoppten Lauf zählt Branchloom nur, wenn du die Vorgängerkarte selbst freigegeben hast.
+- In der Vorschau heißt der Teil **Ergebnisse der Vorgängerkarten** und lässt sich abwählen.
 
 ## Grenzen
 

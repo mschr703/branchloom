@@ -1,4 +1,4 @@
-import { optionalStartParts, startPartIds, START_TEXT_LIMIT, type OptionalStartPart, type StartPackagePreview, type StartPartChoice,
+import { optionalStartParts, startPartIds, START_TEXT_LIMIT, type MissingPredecessorCode, type OptionalStartPart, type StartPackagePreview, type StartPartChoice,
   type StartPartId, type StartPartLeft } from '../shared/start-package';
 import { diagnosticSource } from './browser-policy';
 import { cardCriteria } from './card-acceptance';
@@ -8,6 +8,8 @@ import { cardSplitLinks } from './card-split';
 import { listReviewComments, previewCardDiff } from './diff-review';
 import { clip, compact } from './memory-passage';
 import { listReviewRules } from './review-rules';
+import { missingPredecessorCode, predecessorCode, predecessors } from './predecessor-code';
+import { DETAILED, missingCodeText, predecessorFacts, resultsText } from './predecessor-results';
 import { previousRunText } from './run-handoff';
 import { DONE_MARKER, REVIEW_PASS_MARKER } from './run-markers';
 import { assertSafeModelContext, scanModelContext, type ModelContextField } from './sensitive-content';
@@ -25,14 +27,16 @@ export interface StartPart {
   missing?: number;
   /** What to check for credentials. Parts without it were checked by their own source. */
   check?: ModelContextField[];
-  /** The same part with at most this many entries, without text for none. */
+  /** Only of `missing-code`: what the person decides about before a single start. */
+  missingCode?: MissingPredecessorCode[];
+  /** The same part with at most this many entries, or as little as it can say. */
   shorter?: (entries: number) => StartPart;
 }
 
 export interface StartRequest {
   cardId: string;
   /** The folder the agent is going to work in. */
-  checkout: { path: string; ownFolder: boolean };
+  checkout: { path: string; ownFolder: boolean; /** The start makes a folder of its own first. `path` is the project until then. */ creates?: boolean };
   /** What the person wrote for this one run, next to the saved card. */
   ownTask?: string;
   stage?: { name: string; number: number; total: number; instruction?: string };
@@ -50,7 +54,7 @@ export interface StartRequest {
 
 const LIMITS = { area: 200, split: 600, previous: 1_500, change: 1_500, findings: 2_000, answers: 1_500, references: 2_000, rules: 2_000 } as const;
 const names: Record<OptionalStartPart, string> = { area: 'Area and labels', split: 'Parts of the larger card',
-  previous: 'Earlier run on this card', findings: 'Open findings',
+  predecessors: 'Results of earlier cards', previous: 'Earlier run on this card', findings: 'Open findings',
   answers: 'Earlier answers', references: 'Files and links', rules: 'Project rules', whiteboard: 'Whiteboard notes' };
 const isOptional = (id: string): id is OptionalStartPart => (optionalStartParts as readonly string[]).includes(id);
 const lines = (text: string) => text.replace(/\r\n?/g, '\n');
@@ -76,6 +80,19 @@ function listPart(id: StartPartId, head: string, entries: readonly string[], tot
       : [head, ...entries.slice(0, count), missing ? `(${missing} more are not listed here.)` : '', tail].filter(Boolean).join('\n') };
   };
   return shown(entries.length);
+}
+
+/** The agreement of a team already carries what its other cards left. */
+function predecessorParts(store: StudioStore, { cardId, checkout }: StartRequest, readCode: typeof predecessorCode): StartPart[] {
+  const cards = predecessors(store, cardId);
+  if (!cards.length) return [];
+  const ownFolder = checkout.ownFolder || checkout.creates === true, code = readCode(store, cardId, ownFolder, cards);
+  const results = predecessorFacts(store, cards, code), missing = missingPredecessorCode(store, cardId, ownFolder, cards, code);
+  const shown = (detailed: number): StartPart => ({ id: 'predecessors', count: cards.length, text: resultsText(results, detailed),
+    shorter: (fewer) => shown(Math.min(fewer, detailed)) });
+  // Whoever leaves the reports out still has to tell the agent what it will not find.
+  return [shown(DETAILED), ...(missing.length ? [{ id: 'missing-code' as const, count: missing.length, text: missingCodeText(missing), missingCode: missing,
+    check: [{ field: 'Titel der Vorgängerkarte', text: missing.map((item) => item.title).join('\n') }] }] : [])];
 }
 
 /** Comments and checks count only for the files the agent is going to see. */
@@ -144,7 +161,7 @@ const intros = {
 };
 
 /** Everything the saved card itself has to say, without empty parts. Each source is read once and appears once. */
-export function cardStartParts(store: StudioStore, request: StartRequest, findings = openFindings): StartPart[] {
+export function cardStartParts(store: StudioStore, request: StartRequest, { findings = openFindings, code = predecessorCode } = {}): StartPart[] {
   const card = store.card(request.cardId);
   const { stage, review, handoff } = request;
   const own = request.ownTask?.trim() ?? '';
@@ -200,6 +217,7 @@ export function cardStartParts(store: StudioStore, request: StartRequest, findin
       fitting(others, LIMITS.split - head.length), others.length));
     else add('split', head);
   }
+  if (!request.coordinated) parts.push(...predecessorParts(store, request, code));
   // Released passages about the earlier run already say what may go along.
   const previous = handoff || request.coordinated ? '' : previousRunText(store, card.id, request.checkout.path, LIMITS.previous);
   if (previous) add('previous', previous);
@@ -224,8 +242,8 @@ export function cardStartParts(store: StudioStore, request: StartRequest, findin
 }
 
 /** Whole parts give way in this order until the text fits. What the task itself says never does. */
-const shortening: ReadonlyArray<[StartPartId, number]> = [['tools', 0], ['whiteboard', 0], ['rules', 5], ['references', 10], ['findings', 5],
-  ['rules', 0], ['references', 0], ['findings', 0], ['answers', 0], ['split', 0], ['previous', 0], ['area', 0]];
+const shortening: ReadonlyArray<[StartPartId, number]> = [['tools', 0], ['whiteboard', 0], ['predecessors', 1], ['rules', 5], ['references', 10], ['findings', 5],
+  ['rules', 0], ['references', 0], ['findings', 0], ['answers', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0]];
 
 /** One text for the start and for its preview. */
 export function composeStart(drafts: readonly StartPart[], leaveOut: readonly StartPartChoice[] = []): Omit<StartPackagePreview, 'attachments'> {
@@ -263,5 +281,5 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
   for (const part of parts) if (part.missing) left.set(part.id, { id: part.id, reason: 'size', count: part.missing });
   return { text, characters: text.length, surplus: Math.max(0, quotedLength(text) - START_TEXT_LIMIT),
     parts: parts.map(({ id, count, text: { length } }) => ({ id, characters: length, ...(count !== undefined && { count }) })),
-    left: [...left.values()].sort((a, b) => order(a.id) - order(b.id)) };
+    left: [...left.values()].sort((a, b) => order(a.id) - order(b.id)), missingCode: parts.find((part) => part.missingCode)?.missingCode ?? [] };
 }

@@ -166,15 +166,27 @@ export function deleteRunHandoff(store: StudioStore, input: { projectId: string;
 }
 
 /** Null when Git cannot tell. */
-function includes(folder: string, commit: string): boolean | null {
-  const { status } = spawnSync('git', ['merge-base', '--is-ancestor', commit, 'HEAD'], { cwd: folder, timeout: 1200, windowsHide: true, stdio: 'ignore',
+export function includes(folder: string, commit: string, target = 'HEAD'): boolean | null {
+  const { status } = spawnSync('git', ['merge-base', '--is-ancestor', commit, target], { cwd: folder, timeout: 1200, windowsHide: true, stdio: 'ignore',
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } });
   return status === 0 ? true : status === 1 ? false : null;
 }
 
 const names = { new: 'New', use: 'Use', checked: 'Checked, according to the agent', open: 'Open' } as const;
 
-/** One report for the next agent. Every note stays on its own line, so none can pass for a part of the task. */
+/** The notes and the files of a run. Every note stays on its own line, so none can pass for a part of the task. */
+export function reportLines({ notes, git }: Pick<RunHandoff, 'notes' | 'git'>, room: number, mark: string): string {
+  const shown: string[] = [];
+  for (const file of git?.files ?? []) if ([...shown, file].join(', ').length <= 400) shown.push(compact(file)); else break;
+  const more = git ? git.fileCount - shown.length : 0;
+  const files = !git?.fileCount ? '' : `\n${mark}Files${git.preexisting ? ' (some had changed before)' : ''}: ${shown.join(', ')}${more ? `${shown.length ? ' and ' : ''}${more} more` : ''}`;
+  const single = Object.fromEntries(handoffFields.map((field) => [field, compact((notes?.[field] ?? '').replace(markers, ''))])) as HandoffNotes;
+  const labels = handoffFields.reduce((sum, field) => sum + (single[field] ? names[field].length + mark.length + 3 : 0), 0);
+  const short = fitted(single, Math.max(0, room - files.length - labels));
+  return handoffFields.map((field) => short[field] && `\n${mark}${names[field]}: ${short[field]}`).join('') + files;
+}
+
+/** One report for the next agent. */
 export function handoffText(run: RunHandoff, { path, room }: { path: string; room: number }): string {
   const { notes, git } = run;
   const day = (run.endedAt ?? run.startedAt).slice(0, 10);
@@ -183,18 +195,12 @@ export function handoffText(run: RunHandoff, { path, room }: { path: string; roo
     : `, commit ${git.head.slice(0, 10)}${found === null ? '' : found ? ', included in this folder' : ', not in this folder'}`;
   const facts = `${run.finished ? `Finished ${day}` : `Did not finish, ended ${day}`}${commit}.`
     + (git?.dirty ? ` It ${git.committed ? 'also ' : ''}left changes without a commit.` : '') + (notes ? '' : '\nNo report from the agent.');
-  const shown: string[] = [];
-  for (const file of git?.files ?? []) if ([...shown, file].join(', ').length <= 400) shown.push(compact(file)); else break;
-  const more = git ? git.fileCount - shown.length : 0;
-  const files = !git?.fileCount ? '' : `\n- Files${git.preexisting ? ' (some had changed before)' : ''}: ${shown.join(', ')}${more ? `${shown.length ? ' and ' : ''}${more} more` : ''}`;
-  const single = Object.fromEntries(handoffFields.map((field) => [field, compact((notes?.[field] ?? '').replace(markers, ''))])) as HandoffNotes;
-  const labels = handoffFields.reduce((sum, field) => sum + (single[field] ? names[field].length + 5 : 0), 0);
-  const short = fitted(single, Math.max(0, room - facts.length - files.length - labels));
-  return facts + handoffFields.map((field) => short[field] && `\n- ${names[field]}: ${short[field]}`).join('') + files;
+  return facts + reportLines(run, room - facts.length, '- ');
 }
 
-/** The last run on this card that left something. */
-export const previousRun = (store: StudioStore, cardId: string): RunHandoff | undefined => rows(store, "s.state <> 'running' AND s.card_id = ?", cardId, 1)[0];
+/** Runs of a card that ended and left something, newest first. */
+export const pastRuns = (store: StudioStore, cardId: string, limit: number): RunHandoff[] => rows(store, "s.state <> 'running' AND s.card_id = ?", cardId, limit);
+export const previousRun = (store: StudioStore, cardId: string): RunHandoff | undefined => pastRuns(store, cardId, 1)[0];
 
 export function previousRunText(store: StudioStore, cardId: string, path: string, room: number): string {
   const run = previousRun(store, cardId);
