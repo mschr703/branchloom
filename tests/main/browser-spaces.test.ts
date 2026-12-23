@@ -47,7 +47,7 @@ const none: BrowserOwner = { kind: 'none' };
 let path: string, window: ReturnType<typeof fakeWindow>, open: StudioBrowser[];
 function fakeWindow() {
   const attached: { partition: string }[] = [];
-  return Object.assign(new EventEmitter(), { attached, getContentSize: () => [900, 700], isDestroyed: () => false, isVisible: () => true,
+  return Object.assign(new EventEmitter(), { attached, getContentSize: () => [900, 700], isDestroyed: () => false, isVisible: () => true, focused: 0, focus() { this.focused++; },
     contentView: { addChildView: (view: { partition: string }) => { attached.push(view); }, removeChildView: (view: { partition: string }) => { attached.splice(attached.indexOf(view), 1); } } });
 }
 const ports = { live: new Map<string, { runId: string; port: number }>(), visited: vi.fn(),
@@ -149,6 +149,114 @@ describe('marking a spot for a card', () => {
     const browser = await shown(), marked = browser.mark('a', false);
     void end(browser);
     expect(await marked).toBeNull();
+  });
+});
+
+describe('a window of its own for the page of a card', () => {
+  const frame = () => { const own = { view: null as { partition: string } | null, states: [] as string[], focused: 0, closed: 0,
+    make: (view: unknown) => { own.view = view as { partition: string }; return own; }, update: (state: { url: string }) => { own.states.push(state.url); }, focus: () => { own.focused++; }, close: () => { own.closed++; } }; return own; };
+  const card = (url: string, cardId = 'a') => ({ cardId, runId: null, title: 'Suche', url });
+  const shown = async () => { const browser = start(); await browser.openCard(shop, card('https://shop.example/')); return browser; };
+  const loads = (index: number) => mocked.views[index]!.webContents.entries;
+
+  it('takes the page as it is and gives it back without loading it again', async () => {
+    const browser = await shown(), own = frame();
+    const state = browser.float('a', own.make as never);
+    expect(own.view).toBe(mocked.views[0]); expect(window.attached).toHaveLength(0);
+    expect(state.windows).toEqual([expect.objectContaining({ url: 'https://shop.example/', card: { id: 'a', title: 'Suche' }, window: true })]);
+    expect(state.tabs).toEqual([expect.objectContaining({ window: true })]);
+    // The app may be resized or show its preview again. The page stays where it is.
+    browser.setVisible(false); browser.setVisible(true); browser.selectTab(state.tabs[0]!.id); window.emit('resize'); expect(window.attached).toHaveLength(0);
+    const back = browser.dock('a');
+    expect(back.windows).toBeUndefined(); expect(back.tabs[0]).not.toHaveProperty('window');
+    expect(window.attached).toHaveLength(1); expect(own.closed).toBe(1);
+    expect(mocked.views).toHaveLength(1); expect(loads(0)).toEqual(['https://shop.example/']);
+  });
+
+  it('only exists once for a card, and only for a page that is open', async () => {
+    const browser = await shown(), own = frame(), second = frame();
+    expect(() => browser.float('b', own.make as never)).toThrow('Öffne zuerst'); expect(own.view).toBeNull();
+    browser.float('a', own.make as never); browser.float('a', second.make as never);
+    expect(second.view).toBeNull(); expect(own.focused).toBe(1);
+    browser.focusCard('a'); expect(own.focused).toBe(2);
+  });
+
+  it('stays with its card while the app shows another project, and never appears in it', async () => {
+    const browser = await shown(), own = frame();
+    browser.float('a', own.make as never);
+    const other = await browser.use(club); await browser.navigate('https://club.example/');
+    expect(other.tabs).toEqual([]); expect(other.windows).toEqual([expect.objectContaining({ card: { id: 'a', title: 'Suche' } })]);
+    expect(own.closed).toBe(0);
+    const state = browser.dock('a');
+    expect(state.space.key).toBe('project:club'); expect(state.url).toBe('https://club.example/'); expect(window.attached.map(view => view.partition)).toEqual([mocked.views[1]!.partition]);
+  });
+
+  it('moves on in its window and leaves the page in the app alone', async () => {
+    const browser = await shown(), own = frame();
+    browser.float('a', own.make as never);
+    await browser.use(club); await browser.navigate('https://club.example/');
+    const state = await browser.openCard(shop, card('https://shop.example/kasse'));
+    expect(loads(0)).toEqual(['https://shop.example/', 'https://shop.example/kasse']); expect(own.states.at(-1)).toBe('https://shop.example/kasse');
+    expect(state.space.key).toBe('project:club'); expect(state.url).toBe('https://club.example/');
+    browser.reload('a'); expect(loads(0).at(-1)).toBe('reload'); expect(loads(1)).toEqual(['https://club.example/']);
+    browser.reload(); expect(loads(1).at(-1)).toBe('reload');
+    expect(() => browser.reload('b')).toThrow('Öffne zuerst');
+  });
+
+  it('comes back to the front of its project when it closes', async () => {
+    const browser = await shown(), own = frame();
+    browser.float('a', own.make as never);
+    await browser.newTab(); await browser.navigate('https://shop.example/anders');
+    expect(browser.dock('a').url).toBe('https://shop.example/');
+  });
+
+  it('closes with its tab, with the data of its project and with the app', async () => {
+    const browser = await shown(), first = frame();
+    browser.float('a', first.make as never); browser.closeTab(browser.state().tabs[0]!.id);
+    expect(first.closed).toBe(1); expect(browser.state().windows).toBeUndefined(); expect(mocked.views[0]!.webContents.destroyed).toBe(true);
+    const second = frame(); await browser.openCard(shop, card('https://shop.example/')); browser.float('a', second.make as never);
+    await browser.forget({ owner: shop, confirmed: true }); expect(second.closed).toBe(1);
+    const third = frame(); await browser.openCard(shop, card('https://shop.example/')); browser.float('a', third.make as never);
+    browser.dispose(); expect(third.closed).toBe(1);
+  });
+
+  it('can be marked while the app shows something else, and a closed window ends the mark', async () => {
+    const browser = await shown(), own = frame(), page = mocked.views[0]!.webContents as unknown as EventEmitter;
+    Object.assign(page, { getZoomFactor: () => 1, executeJavaScriptInIsolatedWorld: async (_world: number, [{ code }]: Array<{ code: string }>) => code.includes('innerWidth') ? { element: null, width: 1, height: 2 } : undefined });
+    browser.float('a', own.make as never); browser.setVisible(false); await browser.use(club);
+    expect(await browser.mark('a', true)).toEqual({ spot: { element: null, width: 1, height: 2 }, url: 'https://shop.example/' });
+    const marked = browser.mark('a', false); expect(own.focused).toBe(1); expect(window.focused).toBe(0);
+    page.emit('before-mouse-event', { preventDefault: () => undefined }, { type: 'mouseUp', button: 'left', x: 1, y: 1 });
+    // The note is written in the app.
+    expect(await marked).toMatchObject({ url: 'https://shop.example/' }); expect(window.focused).toBe(1);
+    const second = browser.mark('a', false); browser.dock('a'); expect(await second).toBeNull(); expect(window.focused).toBe(1);
+  });
+
+  it('leaves the shortcuts of the app to the page in its window', async () => {
+    const search = vi.fn(), browser = new StudioBrowser(window as unknown as BrowserWindow, () => undefined, search, new BrowserSessionPersistence(path), ports); open.push(browser);
+    browser.setBounds({ x: 0, y: 0, width: 600, height: 500 }); browser.setVisible(true);
+    await browser.openCard(shop, card('https://shop.example/'));
+    const press = () => (mocked.views[0]!.webContents as unknown as EventEmitter).emit('before-input-event', { preventDefault: () => undefined }, { type: 'keyDown', control: true, key: 'k' });
+    press(); expect(search).toHaveBeenCalledTimes(1);
+    const menu = () => (mocked.views[0]!.webContents as unknown as EventEmitter).emit('context-menu', {}, { linkURL: 'https://shop.example/2' });
+    expect(menu).toThrow('buildFromTemplate');
+    browser.float('a', frame().make as never); press(); expect(search).toHaveBeenCalledTimes(1); expect(menu).not.toThrow();
+  });
+});
+
+describe('coming back to the page of a card', () => {
+  const card = (cardId: string, url: string, keep?: true) => ({ cardId, runId: null, title: cardId, url, ...(keep && { keep }) });
+
+  it('shows it as it was left, unless its server moved or the page failed', async () => {
+    const browser = start(), first = () => mocked.views[0]!.webContents;
+    await browser.openCard(shop, card('a', 'http://127.0.0.1:5173/')); await browser.openCard(shop, card('b', 'http://127.0.0.1:5174/'));
+    first().url = 'http://127.0.0.1:5173/liste?filter=offen';
+    expect((await browser.openCard(shop, card('a', 'http://127.0.0.1:5173/liste', true))).url).toBe('http://127.0.0.1:5173/liste?filter=offen');
+    expect(first().entries).toHaveLength(1);
+    await browser.openCard(shop, card('a', 'http://127.0.0.1:5175/liste', true)); expect(first().entries.at(-1)).toBe('http://127.0.0.1:5175/liste');
+    (first() as unknown as EventEmitter).emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://127.0.0.1:5175/liste', true);
+    await browser.openCard(shop, card('a', 'http://127.0.0.1:5175/liste', true)); expect(first().entries).toHaveLength(3);
+    await browser.openCard(shop, card('a', 'http://127.0.0.1:5175/liste')); expect(first().entries).toHaveLength(4);
   });
 });
 

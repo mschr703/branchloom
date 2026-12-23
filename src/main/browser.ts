@@ -9,6 +9,7 @@ import { PagePicker, type PickedSpot } from './page-mark';
 import { BrowserSessions, EARLIER_PARTITION, type CardPreviewPorts } from './browser-sessions';
 import { browserOwnerKey, CARD_PREVIEW_ENDED, type BrowserOwner, type CardPreviewTab, type EarlierBrowser, type EarlierBrowserInput, type ForgetBrowserInput } from '../shared/browser-space';
 
+const NOT_OPEN = 'Öffne zuerst die Vorschau dieser Karte.';
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
 const BUG_CAPTURE_WORLD = 1017;
 const BUG_CAPTURE_START = `(() => {
@@ -53,7 +54,9 @@ function diagnosticReference(item: BrowserDiagnostic): BugDiagnosticReference {
 type TimedAction = BugReplayAction & { at: number };
 type ActiveBugCapture = { projectId: string; tabId: string; url: string; width: number; height: number; startedAt: string; actions: TimedAction[]; ignoredResizes: number };
 
-interface Tab { id: string; view: WebContentsView; requestedUrl: string; restoredUrl: string | null; error: string | null; diagnostics: BrowserDiagnostic[]; card: { id: string; title: string } | null }
+interface Tab { id: string; view: WebContentsView; requestedUrl: string; restoredUrl: string | null; error: string | null; diagnostics: BrowserDiagnostic[]; card: { id: string; title: string } | null; frame: PageFrame | null }
+/** A window of its own that shows the page of one card. */
+export interface PageFrame { update(state: BrowserTabState): void; focus(): void; /** Gives the page back and goes. */ close(): void }
 /** The tabs of one owner. `saved` waits until the person opens them, so other projects load nothing. */
 interface Space { key: string; tabs: Tab[]; activeTabId: string | null; saved: SavedBrowserSession | null }
 
@@ -133,14 +136,49 @@ export class StudioBrowser {
 
   /** Waits for the person to click a spot on the visible page of this card. Null if they did something else instead. */
   async mark(cardId: string, whole: boolean): Promise<{ spot: PickedSpot; url: string } | null> {
-    const tab = this.tabs.find(item => item.id === this.activeTabId && item.card?.id === cardId);
-    if (!tab || !this.visible || tab.error || !tab.view.webContents.getURL()) throw new Error('Öffne zuerst die Vorschau dieser Karte.');
+    const tab = this.cardTab(cardId);
+    if (!tab || !tab.frame && (!this.visible || tab.id !== this.activeTabId) || tab.error || !tab.view.webContents.getURL()) throw new Error(NOT_OPEN);
     this.cancelBugCapture();
+    if (!whole) tab.frame?.focus();
     const { webContents } = tab.view, spot = await (whole ? this.picker.whole(webContents) : this.picker.pick(webContents));
+    // The note is written next to the card.
+    if (spot && !whole && tab.frame) this.window.focus();
     return spot && { spot, url: webContents.getURL() };
   }
 
   cancelMark(): void { this.picker.clear(); }
+
+  /** Hands the page of a card to a window of its own. It keeps its session, its history and what was typed into it. */
+  float(cardId: string, open: (view: WebContentsView) => PageFrame): BrowserState {
+    const tab = this.cardTab(cardId);
+    if (!tab?.view.webContents.getURL()) throw new Error(NOT_OPEN);
+    if (tab.frame) { tab.frame.focus(); return this.state(); }
+    this.cancelBugCapture();
+    if (this.attachedTabId === tab.id) this.detach(tab);
+    tab.frame = open(tab.view);
+    this.publish();
+    return this.state();
+  }
+
+  /** The page returns to its project. It comes to the front there, unless the app shows another project by now. */
+  dock(cardId: string): BrowserState {
+    const tab = this.cardTab(cardId);
+    if (!tab?.frame) return this.state();
+    this.cancelBugCapture();
+    this.closeFrame(tab);
+    if (this.tabs.includes(tab)) this.activeTabId = tab.id;
+    this.layout();
+    this.publish();
+    return this.state();
+  }
+
+  focusCard(cardId: string): BrowserState { this.cardTab(cardId)?.frame?.focus(); return this.state(); }
+
+  private closeFrame(tab: Tab): void { const { frame } = tab; tab.frame = null; frame?.close(); }
+
+  private cardTab(cardId: string): Tab | undefined { return this.everyTab().find(tab => tab.card?.id === cardId); }
+
+  private everyTab(): Tab[] { return [...this.spaces.values()].flatMap(space => space.tabs); }
 
   /** Removes the tabs, logins and stored data of one project for good, those of its card previews included. */
   async forget({ owner, confirmed }: ForgetBrowserInput): Promise<BrowserState> {
@@ -165,15 +203,21 @@ export class StudioBrowser {
     const url = normalizeBrowserAddress(preview.url);
     if (preview.runId && !isLocalDevUrl(url)) throw new Error('Eine Kartenvorschau läuft nur auf diesem Gerät.');
     this.cancelBugCapture();
-    const key = browserOwnerKey(owner);
-    if (key !== this.owner) { this.owner = key; this.ownLogins = false; }
-    this.show(this.openSpace(key));
+    const key = browserOwnerKey(owner), floating = this.openSpace(key).tabs.find(item => item.card?.id === preview.cardId && item.frame);
+    // A page in its own window moves on there. The app keeps showing what it shows.
+    if (!floating) {
+      if (key !== this.owner) { this.owner = key; this.ownLogins = false; }
+      this.show(this.openSpace(key));
+    }
     const partition = this.sessions.card(key, preview.cardId, preview.runId ? { runId: preview.runId, port: Number(new URL(url).port) } : null);
-    const tab = this.tabs.find(item => item.card?.id === preview.cardId) ?? this.newCardTab(partition);
+    const tab = floating ?? this.tabs.find(item => item.card?.id === preview.cardId) ?? this.newCardTab(partition);
     tab.card = { id: preview.cardId, title: preview.title };
-    this.activeTabId = tab.id;
-    void this.readLogins();
-    return this.navigate(url);
+    if (!floating) { this.activeTabId = tab.id; void this.readLogins(); }
+    const shown = tab.view.webContents.getURL();
+    if (!preview.keep || tab.error || !shown || new URL(shown).origin !== new URL(url).origin) return this.load(tab, url);
+    this.layout();
+    this.publish();
+    return this.state();
   }
 
   private newCardTab(partition: string): Tab { this.requireRoom(); return this.createTab(null, partition); }
@@ -188,7 +232,7 @@ export class StudioBrowser {
 
   private show(space: Space): void {
     this.cancelBugCapture();
-    const attached = [...this.spaces.values()].flatMap(item => item.tabs).find(tab => tab.id === this.attachedTabId);
+    const attached = this.everyTab().find(tab => tab.id === this.attachedTabId);
     if (attached && space !== this.space) this.detach(attached);
     this.space = space;
     this.restore();
@@ -219,6 +263,7 @@ export class StudioBrowser {
   private closeAll(space: Space): void {
     for (const tab of space.tabs) {
       if (tab.id === this.attachedTabId) this.detach(tab);
+      this.closeFrame(tab);
       if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
     }
     space.tabs = []; space.activeTabId = null; space.saved = null;
@@ -258,7 +303,7 @@ export class StudioBrowser {
 
   state(): BrowserState {
     const tabs = this.tabs.map((tab) => this.tabState(tab));
-    const active = tabs.find((tab) => tab.id === this.activeTabId);
+    const active = tabs.find((tab) => tab.id === this.activeTabId), windows = this.everyTab().filter(tab => tab.frame).map(tab => this.tabState(tab));
     return {
       tabs,
       activeTabId: active?.id ?? null,
@@ -270,6 +315,7 @@ export class StudioBrowser {
       error: active?.error ?? null,
       diagnostics: this.tabs.find((tab) => tab.id === this.activeTabId)?.diagnostics.slice().reverse() ?? [],
       space: { key: this.owner, showsEarlier: this.space.key !== this.owner, earlier: this.earlierState() },
+      ...(windows.length && { windows }),
     };
   }
 
@@ -301,6 +347,7 @@ export class StudioBrowser {
     if (index < 0) throw new Error('Browser-Tab nicht gefunden.');
     const tab = this.tabs[index]!;
     if (this.attachedTabId === id) this.detach(tab);
+    this.closeFrame(tab);
     this.tabs.splice(index, 1);
     if (this.activeTabId === id) this.activeTabId = this.tabs[Math.min(index, this.tabs.length - 1)]?.id ?? null;
     this.layout();
@@ -317,6 +364,10 @@ export class StudioBrowser {
     if (!this.activeTab()) this.requireRoom();
     const tab = this.activeTab() ?? this.createTab();
     this.activeTabId = tab.id;
+    return this.load(tab, url);
+  }
+
+  private async load(tab: Tab, url: string): Promise<BrowserState> {
     tab.requestedUrl = url;
     tab.restoredUrl = null;
     tab.error = null;
@@ -333,23 +384,31 @@ export class StudioBrowser {
     return this.state();
   }
 
-  back(): BrowserState {
+  /** Without a card the commands go to the page in front. */
+  private addressed(cardId: string | undefined): Tab | undefined {
+    if (cardId === undefined) return this.activeTab();
+    const tab = this.cardTab(cardId);
+    if (!tab) throw new Error(NOT_OPEN);
+    return tab;
+  }
+
+  back(cardId?: string): BrowserState {
     this.cancelBugCapture();
-    const history = this.activeTab()?.view.webContents.navigationHistory;
+    const history = this.addressed(cardId)?.view.webContents.navigationHistory;
     if (history?.canGoBack()) history.goBack();
     return this.state();
   }
 
-  forward(): BrowserState {
+  forward(cardId?: string): BrowserState {
     this.cancelBugCapture();
-    const history = this.activeTab()?.view.webContents.navigationHistory;
+    const history = this.addressed(cardId)?.view.webContents.navigationHistory;
     if (history?.canGoForward()) history.goForward();
     return this.state();
   }
 
-  reload(): BrowserState {
+  reload(cardId?: string): BrowserState {
     this.cancelBugCapture();
-    const tab = this.activeTab();
+    const tab = this.addressed(cardId);
     if (tab) { tab.diagnostics = []; tab.error = null; tab.view.webContents.reload(); this.publish(); }
     return this.state();
   }
@@ -512,6 +571,7 @@ export class StudioBrowser {
       canGoForward: contents.navigationHistory.canGoForward(),
       error: tab.error,
       ...(tab.card && { card: tab.card }),
+      ...(tab.frame && { window: true as const }),
     };
   }
 
@@ -528,10 +588,10 @@ export class StudioBrowser {
         partition,
       },
     });
-    const tab: Tab = { id: randomUUID(), view, requestedUrl: restoredUrl ?? '', restoredUrl, error: null, diagnostics: [], card: null };
+    const tab: Tab = { id: randomUUID(), view, requestedUrl: restoredUrl ?? '', restoredUrl, error: null, diagnostics: [], card: null, frame: null };
     const contents = view.webContents;
     contents.on('before-input-event', (event, input) => {
-      if (tab.id !== this.activeTabId || input.type !== 'keyDown' || input.isComposing) return;
+      if (tab.frame || tab.id !== this.activeTabId || input.type !== 'keyDown' || input.isComposing) return;
       const combo = comboOf({ key: input.key, code: input.code, ctrlKey: input.control, metaKey: input.meta, altKey: input.alt, shiftKey: input.shift });
       if (combo && this.searchShortcuts.includes(combo)) {
         event.preventDefault();
@@ -541,7 +601,7 @@ export class StudioBrowser {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('context-menu', (_event, params) => {
       const link = params.linkURL;
-      if (!this.visible || tab.id !== this.activeTabId || !isSafeBrowserUrl(link)) return;
+      if (tab.frame || !this.visible || tab.id !== this.activeTabId || !isSafeBrowserUrl(link)) return;
       Menu.buildFromTemplate([{
         label: 'Link in neuem Tab öffnen',
         enabled: this.tabs.length < MAX_BROWSER_TABS,
@@ -600,7 +660,7 @@ export class StudioBrowser {
     const bounds = clampBrowserBounds(this.bounds, this.window.getContentSize());
     const attached = this.tabs.find((tab) => tab.id === this.attachedTabId);
     if (attached && (!this.visible || !bounds || attached.id !== active?.id)) this.detach(attached);
-    if (this.visible && bounds && active) {
+    if (this.visible && bounds && active && !active.frame) {
       active.view.setBounds(bounds);
       if (this.attachedTabId !== active.id) {
         this.window.contentView.addChildView(active.view);
@@ -633,5 +693,8 @@ export class StudioBrowser {
     catch { console.error('[Branchloom] Browser-Sitzung konnte nicht gespeichert werden.'); }
   }
 
-  private publish(): void { this.emit(this.state()); }
+  private publish(): void {
+    for (const tab of this.everyTab()) tab.frame?.update(this.tabState(tab));
+    this.emit(this.state());
+  }
 }

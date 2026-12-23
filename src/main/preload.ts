@@ -485,6 +485,7 @@ const studio: StudioAPI = {
   verifyCardDevEnvironment: (input) => invoke('verifyCardDevEnvironment', input),
   openCardPreview: (input) => invoke('openCardPreview', input),
   cardPage: (cardId) => invoke('cardPage', cardId),
+  cardPageWindow: (input) => invoke('cardPageWindow', input),
   openCardPage: (input) => invoke('openCardPage', input),
   markCardPage: (input) => invoke('markCardPage', input),
   cancelPageMark: () => invoke('cancelPageMark'),

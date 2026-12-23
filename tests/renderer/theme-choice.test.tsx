@@ -57,6 +57,15 @@ it.each([['light', 'stone'], ['dark', 'ink']])('keeps a design that was chosen b
   }
 });
 
+it('takes over a design that another window of the app has stored', async () => {
+  const { shown, checked } = await open();
+  const stored = (key: string, value: string) => act(async () => { localStorage.setItem(key, value); window.dispatchEvent(new StorageEvent('storage', { key })); });
+  await stored(KEY, 'slate');
+  expect(shown()).toBe('slate'); expect(checked()).toEqual(['slate']);
+  await stored('branchloom:theme-choice', JSON.stringify({ light: 'mist', dark: 'slate', system: true }));
+  expect(shown()).toBe('mist');
+});
+
 it('offers light and dark designs in two named groups with the same card as preview', async () => {
   const { host } = await open('de');
   const groups = [...host.querySelectorAll('fieldset')].map(group => [group.querySelector('legend')!.textContent,

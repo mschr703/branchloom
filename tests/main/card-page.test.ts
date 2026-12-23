@@ -72,7 +72,7 @@ describe('opening a page next to the card', () => {
   it('uses the session of this card and names its running preview', async () => {
     runs.set(a, { id: 'run-1', port: 41001 });
     await pages.open({ cardId: a, address: null });
-    expect(open).toHaveBeenLastCalledWith({ kind: 'project', projectId }, { cardId: a, title: 'Suche', url: 'http://127.0.0.1:41001/', runId: 'run-1' });
+    expect(open).toHaveBeenLastCalledWith({ kind: 'project', projectId }, { cardId: a, title: 'Suche', url: 'http://127.0.0.1:41001/', runId: 'run-1', keep: true });
     await pages.open({ cardId: a, address: '/konto' });
     expect(open).toHaveBeenLastCalledWith({ kind: 'project', projectId }, { cardId: a, title: 'Suche', url: 'http://127.0.0.1:41001/konto', runId: 'run-1' });
     await pages.open({ cardId: a, address: 'https://other.example/x' });

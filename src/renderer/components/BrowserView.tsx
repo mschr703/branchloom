@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Camera, ExternalLink, Globe2, Plus, RotateCw, Trash2, X } from 'lucide-react';
 import type { BrowserDiagnostic, BrowserState, ProjectSnapshot } from '../../shared/types';
 import type { BugCaptureDraft, BugReplayTarget } from '../../shared/bug-replay';
-import { browserOwnerKey, CARD_PREVIEW_ENDED, type BrowserOwner } from '../../shared/browser-space';
+import { browserOwnerKey, type BrowserOwner } from '../../shared/browser-space';
 import { EarlierBrowserTabs } from './EarlierBrowserTabs';
 import { browserSpaceCopy } from './browser-space-language';
+import { cardPageCopy, pageProblem } from './card-page-language';
 import { failureText } from '../failure-text';
 import { useBrowserViewport } from '../use-browser-viewport';
 import './browser-diagnostics.css';
@@ -16,12 +17,12 @@ const EMPTY: BrowserState = { tabs: [], activeTabId: null, url: '', title: '', l
 const messageOf = failureText;
 
 export function BrowserView({ active: visible, owner = { kind: 'none' }, shared = false, snapshot = null, onOpenCard, onOpenSettings }: { active: boolean; /** Whose tabs and logins are open. Null until a team identity is known. */ owner?: BrowserOwner | null; shared?: boolean; snapshot?: ProjectSnapshot | null; onOpenCard?: (cardId: string) => Promise<void> | void; onOpenSettings?: () => void }) {
-  const language = useUiLanguage(), t = previewLabels(language), s = browserSpaceCopy(language);
+  const language = useUiLanguage(), t = previewLabels(language), s = browserSpaceCopy(language), p = cardPageCopy(language);
   const [latest, setState] = useState<BrowserState>(EMPTY);
   const ownerKey = owner && browserOwnerKey(owner), ready = ownerKey !== null && latest.space.key === ownerKey;
   // Until the main process has switched, the page of the previous project stays out of sight.
   const state = ready ? latest : EMPTY, active = visible && ready;
-  const card = state.tabs.find(tab => tab.id === state.activeTabId)?.card;
+  const front = state.tabs.find(tab => tab.id === state.activeTabId), card = front?.card, away = front?.window ? card : undefined;
   const canForget = ready && owner?.kind !== 'none' && !state.space.showsEarlier;
   const [forgetting, setForgetting] = useState(false), [removing, setRemoving] = useState(false), forgetButton = useRef<HTMLButtonElement>(null);
   const [address, setAddress] = useState('');
@@ -40,7 +41,7 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
   const [bugExpected, setBugExpected] = useState<'visible' | 'hidden'>('visible');
   const viewport = useRef<HTMLDivElement>(null);
   const editing = useRef(false);
-  useBrowserViewport(viewport, active, reason => setError(messageOf(reason)));
+  useBrowserViewport(viewport, active && !away, reason => setError(messageOf(reason)));
 
   useEffect(() => {
     if (!window.studio) return;
@@ -189,8 +190,8 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
         <button type="button" className="icon-button" aria-label={t('back')} title={t('back')} disabled={!state.canGoBack} onClick={() => void command(() => window.studio.browserBack())}><ArrowLeft size={17} /></button>
         <button type="button" className="icon-button" aria-label={t('forward')} title={t('forward')} disabled={!state.canGoForward} onClick={() => void command(() => window.studio.browserForward())}><ArrowRight size={17} /></button>
         <button type="button" className="icon-button" aria-label={t('reload')} title={t('reload')} disabled={!state.url} onClick={() => void command(() => window.studio.browserReload())}><RotateCw size={17} className={state.loading ? 'spin' : undefined} /></button>
-        <button type="button" className="icon-button" aria-label={t('copy')} title={t('copyTab')} disabled={!active || !state.url || state.loading} onClick={() => void capture()}><Camera size={17} /></button>
-        <button type="button" className="icon-button" aria-label={t('external')} title={t('externalPage')} disabled={!active || !state.url || state.loading} onClick={() => void openExternal()}><ExternalLink size={17} /></button>
+        <button type="button" className="icon-button" aria-label={t('copy')} title={t('copyTab')} disabled={!active || Boolean(away) || !state.url || state.loading} onClick={() => void capture()}><Camera size={17} /></button>
+        <button type="button" className="icon-button" aria-label={t('external')} title={t('externalPage')} disabled={!active || Boolean(away) || !state.url || state.loading} onClick={() => void openExternal()}><ExternalLink size={17} /></button>
       </div>
       <form className="browser-address" onSubmit={(event) => void navigate(event)}>
         <Globe2 size={17} aria-hidden="true" />
@@ -203,13 +204,13 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
     {canForget && forgetting ? <div className="browser-earlier shown" role="group" aria-label={s('forget')}><p>{s('forgetConfirm')} {s('forgetHint')}</p><div className="browser-earlier-actions">
       <button type="button" className="danger-button small" disabled={removing} onClick={() => void forget()}>{s('confirmRemove')}</button>
       <button type="button" className="secondary-button small" autoFocus disabled={removing} onClick={leaveForgetting}>{s('cancel')}</button></div></div> : null}
-    {error || state.error ? <div className="browser-error" role="alert">{error || (state.error === CARD_PREVIEW_ENDED ? s('ended') : state.error)}</div> : null}
+    {error || state.error ? <div className="browser-error" role="alert">{error || pageProblem(language, { url: state.url, error: state.error! })}</div> : null}
     {card ? <p className="browser-card-note">{s('card', card.title)}</p> : null}
     {notice ? <div className="browser-notice" role="status">{notice}</div> : null}
     {shared ? <small className="browser-device-note">{t('device')}</small> : <details className="browser-bug-recording">
       <summary>{t('recordBug')}</summary>
       {!bugRecording && !bugDraft ? <p>{t('localOnly')} <code>data-testid</code> {t('recordLimit')}</p> : null}
-      <button className="secondary-button small" type="button" disabled={!active || !snapshot || !state.url || bugBusy} onClick={() => void toggleBugRecording()}>{bugBusy ? t('busy') : bugRecording ? t('stop') : t('start')}</button>
+      <button className="secondary-button small" type="button" disabled={!active || Boolean(away) || !snapshot || !state.url || bugBusy} onClick={() => void toggleBugRecording()}>{bugBusy ? t('busy') : bugRecording ? t('stop') : t('start')}</button>
       {bugRecording ? <button className="text-button" type="button" disabled={bugBusy} onClick={() => void markBugResize()}>{t('mark')}</button> : null}
       {bugDraft ? <form onSubmit={(event) => void saveBugRecording(event)}>
         <p className="browser-bug-source">{bugDraft.url} {t('startSize')} {bugDraft.width} × {bugDraft.height} px</p>
@@ -223,6 +224,9 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
     </details>}
     {state.diagnostics.length ? <BrowserDiagnostics readOnly={shared} diagnostics={state.diagnostics} selectedId={selectedDiagnosticId} snapshot={snapshot} columnId={columnId} reproduction={reproduction} saving={savingDiagnostic} onSelect={setSelectedDiagnosticId} onColumn={setColumnId} onReproduction={setReproduction} onCreate={(event) => void createDiagnosticCard(event)} /> : null}
     <div className="browser-viewport" ref={viewport}>
+      {away ? <div className="browser-empty"><Globe2 size={30} /><h2>{p('away')}</h2><p>{p('awayHint')}</p>
+        <button type="button" className="secondary-button" onClick={() => void command(() => window.studio.cardPageWindow({ cardId: away.id, action: 'focus' }))}>{p('showWindow')}</button>
+        <button type="button" className="text-button" onClick={() => void command(() => window.studio.cardPageWindow({ cardId: away.id, action: 'dock' }))}>{p('dock')}</button></div> : null}
       {!state.url ? <div className="browser-empty"><Globe2 size={30} /><h2>{t('preview')}</h2><p>{owner ? <>{t('manualOpen')}{!shared && t('accessHint')}</> : s('waiting')}</p>{onOpenSettings ? <button className="text-button" type="button" onClick={onOpenSettings}>{t('settings')}</button> : null}</div> : null}
     </div>
   </section>;

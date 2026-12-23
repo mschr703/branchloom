@@ -108,6 +108,7 @@ import { BrowserSessionPersistence } from './browser-persistence';
 import { cardPreviewPorts, openCardPreview } from './card-preview-browser';
 import { CardPages } from './card-page';
 import { markCardPage } from './page-mark';
+import { PageWindows } from './page-window';
 import { qaGitPoint } from './qa-git-evidence';
 import { detectAgents, SessionRunner } from './cli';
 import { agentProgramActions, checkedProgramPath } from './agent-program';
@@ -1481,6 +1482,8 @@ function installIpc(): void {
     return markCardPage({ card: id => db.card(id), worktree: id => db.cardWorktree(id)?.path ?? null, run: id => devRunner.card(id), point: id => qaGitPoint(db, db.card(id)), browser }, input);
   });
   bind('cancelPageMark', () => browser?.cancelMark());
+  const pageWindows = new PageWindows({ browser: () => browser, pages });
+  bind('cardPageWindow', (input: Parameters<StudioAPI['cardPageWindow']>[0]) => pageWindows.run(input));
   bind('setProjectStartPage', (input: Parameters<StudioAPI['setProjectStartPage']>[0]) => pages.setHome(input));
   bind('openCardPreview', (input: Parameters<StudioAPI['openCardPreview']>[0]) => openCardPreview(db, devRunner, browser, input));
   bind('startCardDevEnvironment', async (input: Parameters<StudioAPI['startCardDevEnvironment']>[0]) => {

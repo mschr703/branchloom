@@ -1,4 +1,6 @@
+import { CARD_PREVIEW_ENDED } from '../../shared/browser-space';
 import type { LanguagePreference } from '../language';
+import { browserSpaceCopy } from './browser-space-language';
 
 type Copy = [de: string, en: string, fr: string, zh: string, ru: string];
 const order: LanguagePreference[] = ['de', 'en', 'fr', 'zh-CN', 'ru'];
@@ -30,7 +32,19 @@ const copy = {
   runs: ['Startet auf diesem Gerät:', 'Runs on this device:', 'Lance sur cet appareil :', '将在此设备上运行：', 'Запускает на этом устройстве:'],
   homeHint: ['Karten ohne eigene Vorschau öffnen diese Seite. Sie gilt nur auf diesem Gerät.', 'Cards without a preview of their own open this page. It applies to this device only.', 'Les cartes sans aperçu propre ouvrent cette page. Elle ne vaut que sur cet appareil.', '没有自己预览的卡片会打开此页面。仅适用于此设备。', 'Карточки без своего просмотра открывают эту страницу. Действует только на этом устройстве.'],
   homeSet: ['Diese Seite als Startseite merken', 'Use this page as the start page', 'Utiliser cette page comme page de départ', '将此页面设为起始页', 'Сделать эту страницу стартовой'],
+  detach: ['In eigenem Fenster öffnen', 'Open in its own window', 'Ouvrir dans une fenêtre séparée', '在单独的窗口中打开', 'Открыть в отдельном окне'],
+  away: ['Diese Seite ist in einem eigenen Fenster offen.', 'This page is open in its own window.', 'Cette page est ouverte dans une fenêtre séparée.', '此页面已在单独的窗口中打开。', 'Эта страница открыта в отдельном окне.'],
+  awayHint: ['Das Fenster bleibt offen, auch wenn du die Karte schließt oder das Projekt wechselst.', 'The window stays open even if you close the card or switch projects.', 'La fenêtre reste ouverte même si vous fermez la carte ou changez de projet.', '即使关闭卡片或切换项目，该窗口也会保持打开。', 'Окно останется открытым, даже если вы закроете карточку или смените проект.'],
+  showWindow: ['Fenster zeigen', 'Show window', 'Afficher la fenêtre', '显示窗口', 'Показать окно'],
+  dock: ['Hier zeigen', 'Show here', 'Afficher ici', '在此处显示', 'Показать здесь'],
   homeRemove: ['Startseite entfernen', 'Remove start page', 'Retirer la page de départ', '移除起始页', 'Убрать стартовую страницу'],
 } satisfies Record<string, Copy>;
 
 export const cardPageCopy = (language: LanguagePreference) => (key: keyof typeof copy, value = '') => copy[key][order.indexOf(language)]!.replace('{0}', () => value);
+
+const SILENT = /ERR_(?:CONNECTION|NAME_NOT_RESOLVED|ADDRESS|TIMED_OUT|EMPTY_RESPONSE|INTERNET_DISCONNECTED)/u;
+/** Why a page is missing, in words a person can act on. */
+export function pageProblem(language: LanguagePreference, { url, error }: { url: string; error: string }): string {
+  if (error === CARD_PREVIEW_ENDED) return browserSpaceCopy(language)('ended');
+  return SILENT.test(error) ? cardPageCopy(language)('silent', url) : cardPageCopy(language)('failed', error);
+}

@@ -45,7 +45,7 @@ export class CardPages {
     }
     const browser = this.browser();
     if (url && !browser) throw new Error('Die Webvorschau ist nicht verfügbar.');
-    if (url) await browser!.openCard({ kind: 'project', projectId: card.projectId }, { cardId, title: card.title, url, runId: own && new URL(url).origin === new URL(own.url).origin ? own.id : null });
+    if (url) await browser!.openCard({ kind: 'project', projectId: card.projectId }, { cardId, title: card.title, url, runId: own && new URL(url).origin === new URL(own.url).origin ? own.id : null, ...(address === null && { keep: true as const }) });
     return address === null ? state : this.state(cardId);
   }
 

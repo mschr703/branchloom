@@ -98,9 +98,12 @@ function toggleTheme() {
 
 function watch(notify: () => void) {
   const scheme = systemScheme();
+  // The page of a card can have a window of its own. A design is stored for all windows of the app.
+  const stored = ({ key }: StorageEvent) => { if (key === THEME_STORAGE_KEY || key === CHOICE_STORAGE_KEY) { choice = readChoice(); notify(); } };
   watchers.add(notify);
   scheme?.addEventListener?.('change', notify);
-  return () => { watchers.delete(notify); scheme?.removeEventListener?.('change', notify); };
+  window.addEventListener('storage', stored);
+  return () => { watchers.delete(notify); scheme?.removeEventListener?.('change', notify); window.removeEventListener('storage', stored); };
 }
 
 export const useThemeChoice = () => useSyncExternalStore(watch, current, () => initial);

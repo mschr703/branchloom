@@ -18,6 +18,6 @@ export type EarlierBrowserInput = { action: 'show' | 'leave' | 'assign' | 'relea
 /** Everything the web preview stored for one project. Nothing of it can be brought back. */
 export interface ForgetBrowserInput { owner: BrowserOwner; confirmed: true }
 /** `runId` names the running preview of the card, if the address is its own. */
-export interface CardPreviewTab { cardId: string; runId: string | null; title: string; url: string }
+export interface CardPreviewTab { cardId: string; runId: string | null; title: string; url: string; /** Shows the page as it was left, as long as its server is still the same. */ keep?: true }
 /** `error` of a card tab whose preview was stopped, or whose port belongs to another run by now. */
 export const CARD_PREVIEW_ENDED = 'card-preview-ended';

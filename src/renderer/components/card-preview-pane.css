@@ -10,11 +10,13 @@
   background: var(--surface); color: var(--text); font: inherit; font-size: 13px;
 }
 .card-preview-bar input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.card-preview-bar > p { flex: 1; min-width: 0; margin: 0 6px 0 0; overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .card-preview-viewport { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
 .card-preview-viewport > :is(div, p) { max-width: 60ch; margin: 0; padding: 26px 24px; font-size: 13px; line-height: 1.55; }
 .card-preview-viewport h3 { margin: 0 0 6px; font-size: 16px; }
 .card-preview-viewport p { margin: 0 0 12px; }
 .card-preview-viewport > div > p:last-child { margin: 20px 0 0; color: var(--muted); }
+.card-preview-away { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 18px 0 0; }
 .card-preview-start { margin: 18px 0 0; padding: 14px 0 0; border-top: 1px solid var(--border); }
 .card-preview-start code { overflow-wrap: anywhere; }
 .card-preview-error { margin: 0; color: var(--danger, #a33935); font-size: 13px; line-height: 1.45; }
@@ -51,3 +53,7 @@
   .card-preview-bar { flex-wrap: wrap; justify-content: flex-end; }
   .card-preview-bar form { order: 1; flex-basis: 100%; margin: 4px 0 0; }
 }
+
+/* In a window of its own, the page is all there is. */
+.card-preview-pane.page-window { height: 100vh; padding: 8px; border: 0; }
+.page-window .card-preview-viewport { border-radius: 4px; }

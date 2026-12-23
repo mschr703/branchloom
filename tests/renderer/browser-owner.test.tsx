@@ -12,7 +12,7 @@ const tab = (id: string, change: object = {}) => ({ id, url: `https://${id}.exam
 const state = (owner: BrowserOwner, space: Partial<BrowserSpaceState> = {}, change: Partial<BrowserState> = {}): BrowserState => ({ tabs: [], activeTabId: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false,
   error: null, diagnostics: [], space: { key: browserOwnerKey(owner), showsEarlier: false, earlier: null, ...space }, ...change });
 let mount: HTMLDivElement, root: ReturnType<typeof createRoot>, emit: (next: BrowserState) => void, current: BrowserState;
-const api = { browserUse: vi.fn(), browserEarlier: vi.fn(), browserForget: vi.fn(), browserSetVisible: vi.fn(async (_visible: boolean) => undefined), browserSetBounds: vi.fn(async () => undefined), browserNavigate: vi.fn() };
+const api = { browserUse: vi.fn(), browserEarlier: vi.fn(), browserForget: vi.fn(), browserSetVisible: vi.fn(async (_visible: boolean) => undefined), browserSetBounds: vi.fn(async () => undefined), browserNavigate: vi.fn(), cardPageWindow: vi.fn() };
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -135,4 +135,23 @@ it('offers no removal without a project or while the earlier tabs are shown, and
   await render(shop); await click('Browserdaten dieses Projekts löschen'); await render(club);
   expect(button('Endgültig löschen')).toBeUndefined();
   await push(state(club, { showsEarlier: true, earlier })); expect(button('Browserdaten dieses Projekts löschen')).toBeUndefined();
+});
+
+it('says when the page of a tab is in its own window and leaves the place empty', async () => {
+  await render(shop);
+  const card = { id: 'card-1', title: 'Suche' }, there = tab('suche', { card, window: true }), url = there.url;
+  const away = state(shop, {}, { tabs: [there, tab('mail')], activeTabId: 'suche', url, windows: [there] });
+  await push(away);
+  expect(text()).toContain('Diese Seite ist in einem eigenen Fenster offen.'); expect(api.browserSetVisible).toHaveBeenLastCalledWith(false);
+  for (const name of ['Screenshot in Zwischenablage kopieren', 'Im Standardbrowser öffnen']) expect(button(name)!.disabled, name).toBe(true);
+  api.cardPageWindow.mockResolvedValueOnce(away); await click('Fenster zeigen'); expect(api.cardPageWindow).toHaveBeenLastCalledWith({ cardId: 'card-1', action: 'focus' });
+  api.cardPageWindow.mockResolvedValueOnce(state(shop, {}, { tabs: [tab('suche', { card })], activeTabId: 'suche', url })); await click('Hier zeigen');
+  expect(api.cardPageWindow).toHaveBeenLastCalledWith({ cardId: 'card-1', action: 'dock' });
+  expect(text()).not.toContain('eigenen Fenster'); expect(api.browserSetVisible).toHaveBeenLastCalledWith(true);
+});
+
+it('explains a page that does not answer in plain words', async () => {
+  await render(shop);
+  await push(state(shop, {}, { tabs: [tab('a', { url: 'http://localhost:3000/' })], activeTabId: 'a', url: 'http://localhost:3000/', error: 'ERR_CONNECTION_REFUSED (-102) loading http://localhost:3000/' }));
+  expect(mount.querySelector('[role="alert"]')!.textContent).toBe('Unter http://localhost:3000/ antwortet gerade nichts. Prüfe, ob der Server läuft.');
 });

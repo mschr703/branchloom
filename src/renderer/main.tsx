@@ -2,6 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { BoardDesignPreview } from './BoardDesignPreview';
+import { PageWindow } from './PageWindow';
 import '@fontsource-variable/ibm-plex-sans/wght.css';
 import './styles.css';
 import './navigation.css';
@@ -11,6 +12,6 @@ const boardDesignPreview = new URLSearchParams(window.location.search).get('prev
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {boardDesignPreview ? <BoardDesignPreview /> : <App />}
+    {boardDesignPreview ? <BoardDesignPreview /> : window.pageWindow ? <PageWindow api={window.pageWindow} /> : <App />}
   </React.StrictMode>,
 );
