@@ -7,6 +7,7 @@ import { inspectBasis, localProject } from './worktree-basis';
 import { activity, checkoutBlock, checkoutStamp, cleanStatus, isClean } from './worktree-basis-guards';
 import { reserveBasisAdvance, settleBasisAdvance } from './worktree-basis-receipts';
 import { standingExtras } from './worktree-extras';
+import { removedFolder } from './worktree-removal';
 import { CHECK_BUDGET_MS, diffPaths, git, gitEnvironment, gitOptions, head, verifiedCardWorktree } from './worktree-inspection';
 
 interface Offer { token: string; expires: number; snapshot: string }
@@ -24,7 +25,7 @@ function resolveCard(store: StudioStore, input: CardBasisTarget) {
 
 async function inspect(store: StudioStore, input: CardBasisTarget) {
   const record = resolveCard(store, input);
-  if (!record) return null;
+  if (!record || removedFolder(store, record)) return null;
   const before = activity(store, record);
   const deadline = Date.now() + CHECK_BUDGET_MS;
   const project = store.project(input.projectId);

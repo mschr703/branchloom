@@ -283,8 +283,6 @@ describe('what the additional files mean for later checks', () => {
     put(path, 'app.txt', 'newer\n'); git(path, 'add', 'app.txt', 'notes.txt'); git(path, 'commit', '-qm', 'Newer');
     const target = { projectId: project.id, cardId: one.id };
     const preview = await reviewCardBasis(store, target);
-    // On Windows the lock of the card folder still leaves this step to the person.
-    if (process.platform === 'win32') return expect(preview).toMatchObject({ relation: 'behind', blockedBy: 'manual' });
     expect(preview).toMatchObject({ relation: 'behind', blockedBy: null });
     expect(await advanceCardBasis(store, { ...target, confirmation: preview!.confirmation!, confirmed: true })).toBe('advanced');
     expect(readFileSync(join(tree.path, 'app.txt'), 'utf8')).toBe('newer\n');

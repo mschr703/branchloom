@@ -834,6 +834,8 @@ export interface StudioAPI {
   gitDefaults(projectId: string): Promise<import('./git-defaults').GitDefaultsView>;
   saveGitDefaults(input: import('./git-defaults').SaveGitDefaults): Promise<import('./git-defaults').GitDefaultsView>;
   cardStartsInOwnFolder(cardId: string): Promise<boolean>;
+  cardFolders(projectId: string): Promise<import('./worktree-removal').CardFoldersView>;
+  removeCardFolder(input: import('./worktree-removal').RemoveCardFolder): Promise<import('./worktree-removal').RemovalOutcome>;
   folderExtras(projectId: string): Promise<import('./worktree-extras').FolderExtrasView>;
   previewFolderExtra(input: { projectId: string; path: string }): Promise<import('./worktree-extras').ExtraPreview>;
   saveFolderExtras(input: import('./worktree-extras').SaveFolderExtras): Promise<import('./worktree-extras').FolderExtrasView>;

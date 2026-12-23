@@ -19,7 +19,7 @@ export const gitOptions = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/
   '-c', 'submodule.recurse=false', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0',
   '-c', 'filter.lfs.clean=', '-c', 'filter.lfs.smudge=', '-c', 'filter.lfs.process=', '-c', 'filter.lfs.required=false'];
 
-export function git(cwd: string, args: string[], deadline: number): Promise<string> {
+export function git(cwd: string, args: string[], deadline: number, maxBuffer = MAX_OUTPUT): Promise<string> {
   const remaining = deadline - Date.now();
   if (remaining <= 0) return Promise.reject(new Error('Zeitlimit für die Konfliktprüfung erreicht.'));
   return new Promise<string>((resolveResult, reject) => {
@@ -27,7 +27,7 @@ export function git(cwd: string, args: string[], deadline: number): Promise<stri
       cwd,
       encoding: 'utf8',
       timeout: Math.min(4_000, remaining),
-      maxBuffer: MAX_OUTPUT,
+      maxBuffer,
       windowsHide: true,
       env: gitEnvironment(),
     }, (error, stdout, stderr) => {

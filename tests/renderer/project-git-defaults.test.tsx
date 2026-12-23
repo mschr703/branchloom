@@ -8,7 +8,7 @@ import type { GitDefaultsView, GitFetchState, SaveGitDefaults } from '../../src/
 
 const never: GitFetchState = { remote: null, lastSuccessAt: null, lastAttemptAt: null, problem: null, nextAt: null };
 const view = (change: Partial<GitDefaultsView> = {}): GitDefaultsView => ({ projectId: 'p1', repositoryId: 'r1', repositoryPath: '/synthetic/shop', checkedOut: 'main', baseMissing: false, fetch: never,
-  defaults: { baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false },
+  defaults: { baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false },
   branches: [{ ref: 'refs/heads/main', name: 'main', remote: false }, { ref: 'refs/remotes/origin/main', name: 'origin/main', remote: true }], ...change });
 
 const read = vi.fn<(projectId: string) => Promise<GitDefaultsView>>();
@@ -50,11 +50,11 @@ describe('Git defaults of a project', () => {
   it('saves a choice at once for exactly this repository', async () => {
     await render();
     await choose(base(), 'refs/remotes/origin/main');
-    expect(write).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: 'r1', defaults: { baseRef: 'refs/remotes/origin/main', autoFetch: false, fetchMinutes: 15, ownFolder: false } });
+    expect(write).toHaveBeenCalledWith({ projectId: 'p1', repositoryId: 'r1', defaults: { baseRef: 'refs/remotes/origin/main', autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false } });
     expect(base().value).toBe('refs/remotes/origin/main');
     expect(host.querySelector('[role=status]')!.textContent).toBe('Gespeichert');
     await click(auto());
-    expect(write.mock.lastCall![0].defaults).toEqual({ baseRef: 'refs/remotes/origin/main', autoFetch: true, fetchMinutes: 15, ownFolder: false });
+    expect(write.mock.lastCall![0].defaults).toEqual({ baseRef: 'refs/remotes/origin/main', autoFetch: true, fetchMinutes: 15, ownFolder: false, autoCleanup: false });
     await choose(host.querySelectorAll('select')[1]!, '60');
     expect(write.mock.lastCall![0].defaults.fetchMinutes).toBe(60);
     await click(box('Neue Karten im eigenen Arbeitsordner starten'));
@@ -72,7 +72,7 @@ describe('Git defaults of a project', () => {
   });
 
   it('warns about a base branch that no longer exists', async () => {
-    read.mockResolvedValue(view({ baseMissing: true, defaults: { baseRef: 'refs/heads/gone', autoFetch: false, fetchMinutes: 15, ownFolder: false } }));
+    read.mockResolvedValue(view({ baseMissing: true, defaults: { baseRef: 'refs/heads/gone', autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false } }));
     await render();
     expect(base().value).toBe('refs/heads/gone');
     expect(host.querySelector('[role=alert]')!.textContent).toContain('Den Branch gone gibt es nicht mehr');
@@ -90,7 +90,7 @@ describe('Git defaults of a project', () => {
   });
 
   it('shows a failed attempt next to the last successful one', async () => {
-    read.mockResolvedValue(view({ defaults: { baseRef: null, autoFetch: true, fetchMinutes: 5, ownFolder: false },
+    read.mockResolvedValue(view({ defaults: { baseRef: null, autoFetch: true, fetchMinutes: 5, ownFolder: false, autoCleanup: false },
       fetch: { remote: 'origin', lastSuccessAt: '2026-03-01T10:00:00.000Z', lastAttemptAt: '2026-03-02T10:00:00.000Z', problem: 'sign-in', nextAt: '2026-03-02T10:10:00.000Z' } }));
     await render();
     expect(text()).toMatch(/Zuletzt erfolgreich abgerufen: 1\. März 2026/);
@@ -104,7 +104,7 @@ describe('Git defaults of a project', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(read).toHaveBeenCalledTimes(1);
     await click(auto());
-    read.mockResolvedValue(view({ defaults: { baseRef: null, autoFetch: true, fetchMinutes: 15, ownFolder: false }, fetch: { ...never, remote: 'origin', lastSuccessAt: '2026-03-01T10:00:00.000Z' } }));
+    read.mockResolvedValue(view({ defaults: { baseRef: null, autoFetch: true, fetchMinutes: 15, ownFolder: false, autoCleanup: false }, fetch: { ...never, remote: 'origin', lastSuccessAt: '2026-03-01T10:00:00.000Z' } }));
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(text()).toContain('1. März 2026');
     await render('de', 'p2');
@@ -121,7 +121,7 @@ describe('Git defaults of a project', () => {
   });
 
   it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('is complete in %s', async language => {
-    read.mockResolvedValue(view({ baseMissing: true, defaults: { baseRef: 'refs/heads/gone', autoFetch: true, fetchMinutes: 60, ownFolder: false }, fetch: { ...never, lastAttemptAt: '2026-03-02T10:00:00.000Z', problem: 'missing' } }));
+    read.mockResolvedValue(view({ baseMissing: true, defaults: { baseRef: 'refs/heads/gone', autoFetch: true, fetchMinutes: 60, ownFolder: false, autoCleanup: false }, fetch: { ...never, lastAttemptAt: '2026-03-02T10:00:00.000Z', problem: 'missing' } }));
     await render(language);
     expect(text()).not.toMatch(/Branch im|Arbeitsordner|Abrufen|abrufen|Server verlangt|Versuch|Repository wurde|\{\d\}/);
   });

@@ -1,10 +1,10 @@
-import { lstatSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { BasisBlock } from '../shared/worktree-basis';
 import type { CardWorktree, StudioStore } from './store';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
-import { withoutLinks, type StandingExtras } from './worktree-extras';
+import { LINK_LOCK, withoutLinks, type StandingExtras } from './worktree-extras';
 import { checkDrivers, git, names, samePath } from './worktree-inspection';
 
 /** Include the latest IDs so a short start/exit between two clean observations
@@ -53,7 +53,15 @@ async function present(path: string): Promise<boolean> {
 }
 
 const operations = ['MERGE_HEAD', 'MERGE_AUTOSTASH', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD',
-  'rebase-apply', 'rebase-merge', 'sequencer', 'BISECT_LOG', 'index.lock', 'HEAD.lock', 'locked', 'config.worktree'];
+  'rebase-apply', 'rebase-merge', 'sequencer', 'BISECT_LOG', 'index.lock', 'HEAD.lock', 'config.worktree'];
+/** Branchloom locks a card folder with links itself, so that no one deletes through them. Any other lock is a person's. */
+export function holdsLinkLock(admin: string): boolean {
+  try { return readFileSync(join(admin, 'locked'), 'utf8').trim() === LINK_LOCK; } catch { return false; }
+}
+/** An unfinished Git step or a lock that someone else set. */
+export async function openOperation(admin: string): Promise<boolean> {
+  return (await Promise.all(operations.map(file => present(join(admin, file))))).some(Boolean) || (await present(join(admin, 'locked')) && !holdsLinkLock(admin));
+}
 
 // Only the card checkout can receive files. Ordinary untracked files still
 // block both sides. Ignored build output in the read-only project may stay.
@@ -88,7 +96,7 @@ async function checkout(path: string, deadline: number, side: 'card' | 'project'
   const local = names(await git(path, ['config', '--local', '--list', '--name-only', '-z'], deadline));
   if (local.some(key => /^(?:filter\.|core\.(?:hookspath|fsmonitor)|include|submodule\.)/.test(key))) return 'manual';
   const admin = (await git(path, ['rev-parse', '--absolute-git-dir'], deadline)).trim();
-  if ((await Promise.all(operations.map(file => present(join(admin, file))))).some(Boolean)) return 'manual';
+  if (await openOperation(admin)) return 'manual';
   const index = names(await git(path, ['ls-files', '-v', '--stage', '-z', '--sparse'], deadline));
   // Skip-worktree, assume-unchanged, files in conflict, symlinks, gitlinks and
   // attributes require a human checkout. Don't run external filters or helpers.

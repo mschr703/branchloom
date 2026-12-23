@@ -8,6 +8,7 @@ import type { WorktreeCleanupPreview } from '../shared/worktree-cleanup';
 import { cardBase } from './git-defaults';
 import type { CardWorktree, StudioStore } from './store';
 import { applyFolderExtras, standingExtras, withoutLinks } from './worktree-extras';
+import { finishRemoval, folderIsBack, removedFolder } from './worktree-removal';
 
 function git(cwd: string, args: string[], timeout = 30_000): string {
   const result = spawnSync('git', args, {
@@ -82,7 +83,15 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
   const path = join(parent, card.id);
   const branch = `jarvis/card-${card.id}`;
   const old = store.cardWorktree(card.id);
-  if (old) verifyExisting(old, sourceRoot, path);
+  if (old && removedFolder(store, old) && finishRemoval(store, old) === 'removed') {
+    if (!sameDirectory(old.sourceRoot, sourceRoot)) throw new Error('Der gespeicherte Worktree gehört nicht mehr zu diesem Projekt.');
+    // Branchloom removed this folder and kept its branch. A branch deleted since then starts anew.
+    const kept = spawnSync('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: sourceRoot, windowsHide: true }).status === 0;
+    git(sourceRoot, ['worktree', 'add', ...(kept ? [path, branch] : ['-b', branch, path, cardBase(store, project.id)?.commit ?? 'HEAD'])], 120_000);
+    verifyExisting(old, sourceRoot, path);
+    applyFolderExtras(store, { cardId, sourceRoot, path });
+    folderIsBack(store, cardId);
+  } else if (old) verifyExisting(old, sourceRoot, path);
   else if (existsSync(path)) {
     if (lstatSync(path).isSymbolicLink()) throw new Error('Der Worktree-Pfad ist ein symbolischer Link.');
     // Recovery if Git completed checkout but the app stopped before recording it.
@@ -114,7 +123,7 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
 /** Read only: missing worktrees are not silently created by opening a card. */
 export function reviewCardWorktree(store: StudioStore, cardId: string): WorktreeReview | null {
   const record = store.cardWorktree(cardId);
-  if (!record) { store.card(cardId); return null; }
+  if (!record || removedFolder(store, record)) { store.card(cardId); return null; }
   const project = store.project(record.projectId);
   const targetPath = gitRoot(project.path);
   verifyExisting(record, targetPath, join(store.worktreeBase, record.projectId, cardId));
@@ -175,7 +184,7 @@ export function verifiedCardWorktreePath(store: StudioStore, input: { projectId:
   const card = store.card(input.cardId);
   if (card.projectId !== input.projectId) throw new Error('Die Karte gehört nicht zum gewählten Projekt.');
   const record = store.cardWorktree(card.id);
-  if (!record) return null;
+  if (!record || removedFolder(store, record)) return null;
   if (record.projectId !== input.projectId) throw new Error('Der gespeicherte Worktree gehört zu einem anderen Projekt.');
   const project = store.project(input.projectId);
   const sourceRoot = gitRoot(project.path);
@@ -188,7 +197,7 @@ export function verifiedCardWorktreePath(store: StudioStore, input: { projectId:
 export function previewCardWorktreeCleanup(store: StudioStore, cardId: string): WorktreeCleanupPreview | null {
   const card = store.card(cardId);
   const record = store.cardWorktree(cardId);
-  if (!record) return null;
+  if (!record || removedFolder(store, record)) return null;
   if (record.projectId !== card.projectId) throw new Error('Der gespeicherte Worktree gehört zu einem anderen Projekt.');
   const review = reviewCardWorktree(store, cardId);
   if (!review) return null;

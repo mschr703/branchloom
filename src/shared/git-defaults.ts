@@ -8,6 +8,8 @@ export interface GitDefaults {
   fetchMinutes: typeof FETCH_MINUTES[number];
   /** Suggested for cards that never ran. Every start can still decide otherwise. */
   ownFolder: boolean;
+  /** Removes folders of finished cards that hold nothing of their own any more. */
+  autoCleanup: boolean;
 }
 
 export interface GitBranch { ref: string; name: string; remote: boolean }

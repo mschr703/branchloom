@@ -9,6 +9,7 @@ import { assertBasisResume } from '../../src/main/worktree-basis-receipts';
 import { recordSessionLaunch } from '../../src/main/session-evidence';
 import { reviewProjectConflicts } from '../../src/main/conflict-radar';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
+import { LINK_LOCK } from '../../src/main/worktree-extras';
 import { advanceCardBasis, reviewCardBasis } from '../../src/main/worktree-basis-update';
 import { recordGitCaptureSettled, recordProcessExited, recordStopRequested } from '../../src/main/session-finalization';
 
@@ -160,6 +161,17 @@ describe('local worktree basis', { timeout: 60_000 }, () => {
     git(path, 'switch', '-q', '-c', 'other');
     await expect(preview()).rejects.toThrow();
     expect(git(path, 'rev-parse', 'HEAD')).toBe(own);
+  });
+
+  it('updates a folder that Branchloom locked for its links, but none that a person locked', async () => {
+    const { store, path, end, approve, preview } = fixture();
+    git(path, 'worktree', 'lock', '--reason', 'Mine', path);
+    expect((await preview())?.blockedBy).toBe('manual');
+    git(path, 'worktree', 'unlock', path);
+    git(path, 'worktree', 'lock', '--reason', LINK_LOCK, path);
+    expect(await advanceCardBasis(store, await approve())).toBe('advanced');
+    expect(git(path, 'rev-parse', 'HEAD')).toBe(end);
+    expect(git(path, 'worktree', 'list', '--porcelain')).toContain('locked');
   });
 
   it('does not execute hooks or filters and refuses gitlinks or in-progress Git operations', async () => {

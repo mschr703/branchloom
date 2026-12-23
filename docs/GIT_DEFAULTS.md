@@ -26,13 +26,35 @@ Git bringt ignorierte Dateien nicht in einen neuen Arbeitsordner mit, zum Beispi
 | **Kopieren** | Eine eigene Kopie vom Stand beim ersten Start. Änderungen bleiben in der Karte. Bis 200 Dateien und 20 MB. |
 | **Verknüpfen** | Den Ordner des Projekts selbst. Ändert oder löscht ein Agent dort etwas, gilt das sofort im Projektordner und in allen verknüpften Karten. |
 
-**Verknüpfungen unter Windows:** Git folgt dort einer Verknüpfung wie einem normalen Ordner. `git worktree remove` würde deshalb auch die Dateien im Projektordner löschen. Branchloom sperrt den Arbeitsordner mit `git worktree lock`, bevor es den ersten Ordner verknüpft. Gelingt die Sperre nicht, verknüpft es nichts. Eine Sperre, die du selbst gesetzt hast, bleibt unverändert. Nach `git worktree unlock` und mit doppeltem `--force` schützt die Sperre nicht mehr. Entferne einen solchen Arbeitsordner erst, wenn die Verknüpfungen darin weg sind, zum Beispiel mit `cmd /c rmdir <Verknüpfung>`. Kopieren hat dieses Risiko nicht. Eine Karte mit gesperrtem Arbeitsordner kannst du nur selbst mit Git auf den neuen Stand des Basisbranches bringen.
+**Verknüpfungen unter Windows:** Git folgt dort einer Verknüpfung wie einem normalen Ordner. `git worktree remove` würde deshalb auch die Dateien im Projektordner löschen. Branchloom sperrt den Arbeitsordner mit `git worktree lock`, bevor es den ersten Ordner verknüpft. Gelingt die Sperre nicht, verknüpft es nichts. Eine Sperre, die du selbst gesetzt hast, bleibt unverändert. Nach `git worktree unlock` und mit doppeltem `--force` schützt die Sperre nicht mehr. Entferne einen solchen Arbeitsordner erst, wenn die Verknüpfungen darin weg sind, zum Beispiel mit `cmd /c rmdir <Verknüpfung>`. Kopieren hat dieses Risiko nicht. Den neuen Stand des Basisbranches kann eine Karte trotzdem übernehmen. Nur wenn du den Arbeitsordner selbst gesperrt hast, machst du das selbst mit Git.
 
 Vorhandene Arbeitsordner ändern sich nicht. Eine Datei, die im Arbeitsordner schon da ist, wird nicht überschrieben. Fehlt ein gewählter Eintrag im Projektordner, startet die Karte ohne ihn. Ist er unsicher geworden, zum Beispiel durch eine Verknüpfung nach außen, stoppt der Start mit einer Meldung. Branchloom folgt keinen Verknüpfungen und nimmt nichts außerhalb des Repositories, keine `.git`-Daten und nichts, was Git als neue Datei melden würde.
 
 Unveränderte Kopien und Verknüpfungen gelten nicht als Arbeit der Karte. Eine geänderte Kopie gilt als Arbeit und verhindert das Aufräumen.
 
 Unter Linux und macOS lässt sich ein Ordner nur verknüpfen, wenn die Regel in `.gitignore` nicht mit `/` endet. Git behandelt die Verknüpfung dort als Datei.
+
+## Arbeitsordner aufräumen
+
+**Ordner prüfen** sieht jeden Arbeitsordner des Projekts durch und nennt für jeden einen Grund, warum er bleiben muss, oder dass er weg kann. Weg kann ein Ordner nur, wenn
+
+- alle Commits im Branch des Projektordners oder im Basisbranch angekommen sind,
+- es keine offenen, neuen oder ignorierten eigenen Dateien gibt, auch keine, die Git nur übersehen soll (`assume-unchanged`, `skip-worktree`),
+- keine Verknüpfung darin liegt, die weder von Branchloom noch aus dem Repository stammt,
+- kein Lauf, Terminal, Testserver oder Ablauf ihn noch braucht und das Ende früherer Läufe belegt ist,
+- kein Git-Vorgang offen und der Ordner nicht von Hand gesperrt ist.
+
+Vor dem Entfernen nennt Branchloom Ordner und Branch und prüft alles noch einmal. Hat sich etwas geändert, bleibt der Ordner. Entfernt wird nur der Ordner. Der Branch, alle Läufe und Ergebnisse bleiben. Startet die Karte später wieder, legt Branchloom den Ordner mit demselben Branch neu an.
+
+Verknüpfte Ordner des Projekts werden nur gelöst, nie gelöscht. Git für Windows löscht mit `git worktree remove` auch durch eine Verknüpfung hindurch. Deshalb löst Branchloom zuerst jede Verknüpfung einzeln und prüft, dass sie weg ist. Erst dann hebt es seine Sperre auf, löscht die Dateien selbst und lässt Git den leeren Eintrag vergessen. Klappt ein Schritt vor dem Löschen nicht, kommt der Ordner samt Verknüpfungen und Sperre zurück.
+
+Auf Wunsch räumt Branchloom einmal pro Stunde selbst auf, solange die App offen ist. Dann gilt dieselbe Prüfung und zusätzlich:
+
+- Die Karte ist abgeschlossen, archiviert oder liegt in einer Spalte wie „Done“ oder „Erledigt“.
+- Der Ordner ruht seit einem Tag.
+- Alle Commits sind nach dem letzten Abrufen oder Hochladen auch auf einem Server. In einem Repository ohne Server entfernt Branchloom daher nichts von selbst.
+
+Entfernte Ordner stehen mit Datum in den Vorgaben. Voreingestellt ist das Aufräumen von Hand.
 
 ## Automatisch abrufen
 
@@ -44,4 +66,4 @@ Bei mehreren Servern gilt der Server des Basisbranches, sonst `origin`. Ist beid
 
 ## Prüfung
 
-`npx vitest run tests/main/git-defaults.test.ts tests/main/git-fetch.test.ts tests/renderer/project-git-defaults.test.tsx tests/renderer/use-own-folder.test.tsx tests/main/worktree-extras.test.ts tests/renderer/project-folder-extras.test.tsx` verwendet künstliche lokale Repositories ohne Netzwerk und ohne echtes Konto.
+`npx vitest run tests/main/git-defaults.test.ts tests/main/git-fetch.test.ts tests/renderer/project-git-defaults.test.tsx tests/renderer/use-own-folder.test.tsx tests/main/worktree-extras.test.ts tests/renderer/project-folder-extras.test.tsx tests/main/worktree-removal.test.ts tests/renderer/project-card-folders.test.tsx` verwendet künstliche lokale Repositories ohne Netzwerk und ohne echtes Konto.

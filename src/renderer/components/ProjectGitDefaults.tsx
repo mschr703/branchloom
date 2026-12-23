@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FETCH_MINUTES, type GitDefaults, type GitDefaultsView, type GitFetchProblem } from '../../shared/git-defaults';
 import { languageLocale, type LanguagePreference } from '../language';
 import { gitDefaultsText, messageOf } from './git-defaults-language';
+import { ProjectCardFolders } from './ProjectCardFolders';
 import { ProjectFolderExtras } from './ProjectFolderExtras';
 import './project-git-defaults.css';
 
@@ -47,7 +48,7 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
   const time = (value: string) => new Date(value).toLocaleString(languageLocale(language), { dateStyle: 'long', timeStyle: 'short' });
   const branches = (remote: boolean) => view!.branches.filter(item => item.remote === remote).map(item => <option key={item.ref} value={item.ref}>{item.name}</option>);
 
-  const check = (key: 'ownFolder' | 'autoFetch', label: 'own' | 'auto', hint: 'ownHint' | 'autoHint') => <label className="project-git-defaults-check">
+  const check = (key: 'ownFolder' | 'autoFetch' | 'autoCleanup', label: 'own' | 'auto' | 'cleanup', hint: 'ownHint' | 'autoHint' | 'cleanupHint') => <label className="project-git-defaults-check">
     <input type="checkbox" checked={view!.defaults[key]} disabled={busy === 'save'} onChange={event => change({ [key]: event.target.checked })} />
     <span><strong>{t(label)}</strong><small>{t(hint)}</small></span></label>;
 
@@ -79,6 +80,7 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
         <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void run('fetch', () => window.studio.fetchGitRemote(projectId))}>{t(busy === 'fetch' ? 'fetching' : 'now')}</button>
       </div>
       <ProjectFolderExtras key={view.repositoryId} projectId={projectId} language={language} />
+      <ProjectCardFolders projectId={projectId} language={language}>{check('autoCleanup', 'cleanup', 'cleanupHint')}</ProjectCardFolders>
     </> : null}
   </section>;
 }
