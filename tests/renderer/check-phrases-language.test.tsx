@@ -12,7 +12,7 @@ import { QaCoveragePanel } from '../../src/renderer/components/QaCoveragePanel';
 import { SessionEvidencePanel } from '../../src/renderer/components/SessionEvidencePanel';
 import { checkText } from '../../src/renderer/components/check-phrases-language';
 import type { AgentPreset, Card, CardQaReport, ProjectSnapshot, Session } from '../../src/shared/types';
-import { clearShown, leftInGerman, pieces, press, show } from './shown-language';
+import { clearShown, failuresInEnglish, leftInGerman, pieces, press, show } from './shown-language';
 
 const at = '2026-03-04T10:00:00.000Z';
 const hash = (letter: string) => letter.repeat(40);
@@ -36,11 +36,11 @@ const scenario = { id: 'flow', cardId: card.id, projectId: 'project', cardRevisi
 const outcome = { id: 'run', cardId: card.id, projectId: 'project', scenarioId: 'flow', status: 'error', observed: 'Schritt 2: Ein anderes Element verdeckt den Klickpunkt.', requestedUrl: scenario.url,
   environmentRunId: 'env', checkedAt: at, viewportWidth: 900, viewportHeight: 700, gitEvidence: git };
 const account = (id: string, subject: string) => ({ id, projectId: 'project', service: own.service, environment: 'dev', role: 'editor', subject, probePath: '/api/me', createdAt: at });
-const candidate = { id: 'vite', label: 'Vite', evidenceIds: ['e'], profile: { projectId: 'project', executable: 'node', args: ['a.js', '{port}'], healthPath: '/', readyText: 'Garden' } };
-const inspection = { projectId: 'project', cardId: card.id, fingerprint: 'f', head: hash('a'), evidence: [{ id: 'e', detail: 'package.json' }], candidates: [candidate, { ...candidate, id: 'other' }],
+const candidate = { id: 'vite', label: 'Vite on a card-local loopback port', evidenceIds: ['e'], profile: { projectId: 'project', executable: 'node', args: ['a.js', '{port}'], healthPath: '/', readyText: 'Garden' } };
+const inspection = { projectId: 'project', cardId: card.id, fingerprint: 'f', head: hash('a'), evidence: [{ id: 'e', detail: 'Git HEAD package.json declares Vite and a direct Vite dev script.' }], candidates: [candidate, { ...candidate, id: 'other' }],
   profileMismatch: ['executable', 'arguments', 'health-path', 'marker'], failureKind: 'port-in-use', warning: null };
 const revision = { id: 'rev', cardId: card.id, projectId: 'project', path: 'form.txt', baseHead: hash('c'), targetBranch: 'main', targetHead: hash('b'), targetHash: 'h', capturedAt: at, appliedAt: at, appliedHash: null };
-const merge = { revision, sourceHead: hash('a'), targetHead: hash('b'), base: 'a', manual: 'b', agent: 'c', combined: '', hasConflicts: true, resolvedCombined: null, resolutionToken: 'r', staleReason: null, previewToken: 'p',
+const merge = { revision, sourceHead: hash('a'), targetHead: hash('b'), base: 'a', manual: 'b', agent: 'c', combined: '', hasConflicts: true, resolvedCombined: null, resolutionToken: 'r', staleReason: 'This manual revision was already applied.', previewToken: 'p',
   conflicts: [{ id: '1', base: 'a', manual: 'b', agent: 'c', choice: null, customText: null, chosenAt: null }, { id: '2', base: 'a', manual: 'b', agent: 'c', choice: 'custom', customText: 'x', chosenAt: at }] };
 const item = { id: 1, projectId: 'project', cardId: card.id, targetBranch: 'main', sourceHead: hash('a'), targetHead: hash('b'), cardFingerprint: 'f', sourceKind: 'local-run', transferId: null,
   state: 'blocked', reason: 'Branches sind auseinander', createdAt: at, updatedAt: at, integratedHead: null, approvalMode: null };
@@ -48,7 +48,7 @@ const proof = { state: 'missing', observation: 'Für Kriterium 2 fehlt ein geeig
 const picture = { cardId: card.id, reportId: 'report-one', image: 'data:image/png;base64,QQ==', width: 390, height: 844, endedAt: at, stale: false, paused: false, attempts: 1, limit: 3, linkedAgentId: 'author',
   result: { reviewerId: 'r', reviewerName: 'Reviewer', model: 'm', finishedAt: at, observation: own.seen, question: own.question }, reviewers: [{ id: 'r', name: 'Reviewer', model: null, approval: 'a' }] };
 const launch = { sessionId: 'run', agentName: 'Local', agentKind: 'codex', mode: 'resume', configuredModel: null, configuredEffort: null, profileArgumentCount: 2, promptDelivery: 'pty-delayed', recordedAt: at,
-  git: { scope: 'project', head: hash('a'), dirty: true, checkedAt: at }, version: null, versionCheck: 'timed-out', versionCheckedAt: at,
+  git: { scope: 'project', head: hash('a'), dirty: false, checkedAt: at }, version: null, versionCheck: 'timed-out', versionCheckedAt: at,
   sources: ['card-text', 'saved-card-plan', 'manual-prompt', 'approved-wireframe', 'approved-design', 'api-contract', 'component-reference', 'card-memory', 'team-coordination', 'codex-resume-id'],
   memory: [{ id: 'm1', kind: 'note', fingerprint: 'f', characters: 41 }, { id: 'm2', kind: 'decision', fingerprint: 'g', characters: 5 }] };
 
@@ -63,7 +63,7 @@ const studio = {
   integrationResultFolder: async () => folder,
   teamReviewRooms: async () => [{ id: 'room-one', scenario: own.title, createdAt: at, closedAt: null, imageWidth: 390, imageHeight: 844, routeUrl: 'http://127.0.0.1:5173/one', viewportWidth: 390, viewportHeight: 844, qaReportId: 'report-one' }],
   teamReviewRevision: async () => ({ status: 'different-head', capturedHead: hash('a'), currentHead: null }),
-  teamReviewInvites: async () => [{ id: 'i', reviewerName: 'Anna', createdAt: at, revokedAt: null, transport: 'local' }],
+  teamReviewInvites: async () => [null, at].map((revokedAt, index) => ({ id: String(index), displayName: 'Anna', createdAt: at, revokedAt, transport: 'local' })),
   teamReviewComments: async () => [{ id: 'c', reviewerName: 'Anna', body: own.question, x: 0.5, y: 0.5, createdAt: at }],
   teamReviewImage: async () => 'data:image/png;base64,QQ==',
   cardProofReview: async () => proof,
@@ -77,6 +77,7 @@ const studio = {
   devEnvironmentAudit: async () => [['profile', 'guided', 'saved'], ['start', 'card-button', 'started'], ['start', 'manual', 'rejected'], ['start', 'manual', 'requested']]
     .map(([kind, source, result], index) => ({ id: String(index), kind, source, outcome: result, at, profileFingerprint: 'f', runId: null })),
   inspectDevEnvironment: async () => inspection,
+  adviseDevEnvironment: async () => ({ inspection, candidateId: 'vite', diagnosis: own.seen, nextStep: own.question, evidenceIds: ['e'] }),
   devAccountOverview: async () => ({ accounts: [account('one', 'anna'), account('two', 'ben')], assignment: { cardId: card.id, accountId: 'one', assignedAt: at }, cardRevision: 1 }),
   devAccountSavedLoginStatus: async () => ({ accountId: 'one', savedAt: null, state: 'unavailable' }),
   devAccountSeedConfig: async () => ({ projectId: 'project', service: own.service, environment: 'dev', path: '/api/seed', revision: '1' }),
@@ -90,9 +91,9 @@ const studio = {
   previewManualRevision: async () => merge,
   integrationQueue: async () => [item, { ...item, id: 2, cardId: 'gone', state: 'ready', reason: null }, { ...item, id: 3, cardId: 'gone', state: 'integrated', reason: null, approvalMode: 'automatic', reviewMode: 'queue-unattended' }],
   integrationEvidence: async () => ({ configuredScript: 'verify', test: { ...item, id: 9, scriptName: 'verify', scriptHash: 'h', state: 'interrupted', exitCode: null, outputTail: 'out', startedAt: at, endedAt: at, current: false, queueActivationId: null },
-    review: { ...item, reviewedAt: at, current: false } }),
+    review: { ...item, reviewedAt: at, current: true } }),
   integrationPolicy: async () => ({ projectId: 'project', mode: 'automatic', updatedAt: at }),
-  divergentIntegration: async () => ({ cardId: card.id, path: '/work/merge', branch: 'b', originalSourceHead: hash('a'), targetHead: hash('b'), resultHead: null, conflicts: ['a.ts'], state: 'merging', reason: null }),
+  divergentIntegration: async () => ({ cardId: card.id, path: '/work/merge', branch: 'b', originalSourceHead: hash('a'), targetHead: hash('b'), resultHead: null, conflicts: ['a.ts'], state: 'merging', reason: 'Resolve the listed conflicts, then stage and commit in this integration worktree.' }),
   sessionRunEvidence: async () => ({ projectId: 'project', sessionId: 'run', cardId: card.id, launch, linkedQa: [{ reportId: 'report-one', status: 'failed', endedAt: at, requestedUrl: 'http://127.0.0.1:5173/one', linkedAt: at }] }),
   qaCoverageRoutes: async () => [{ id: 'route', projectId: 'project', cardId: card.id, url: 'http://127.0.0.1:5173/one', viewports: ['desktop', 'tablet'], createdAt: at, cells: [
     { viewport: 'desktop', state: 'stale', report: { id: 'report-one', cardId: card.id, status: 'failed', endedAt: at, pageCheck: 'complete', observationCount: 2 } },
@@ -108,17 +109,17 @@ const parts: Record<string, { content: ReactNode; steps: string[]; german: strin
     german: ['Gespeicherte Einschätzung zu diesem Bild. Du entscheidest über die Freigabe.', own.seen, own.question] },
   qa: { content: <CardQaPanel card={card} onCheckDesign={nothing} onOpenDesignOverview={nothing} />, steps: [],
     german: ['Prüfgröße', 'Für diesen Bericht nicht geprüft.', 'Seitentitel, Bild-Alt-Attribute und Dokumentbreite am gewählten Viewport geprüft; bei mehr als 200 Bildern nur die ersten 200.', '2 von 9 geprüften Bildern ohne alt-Attribut.', 'Gemeinsamer Bild-Review'] },
-  preview: { content: <CardDevEnvironmentPanel cardId={card.id} projectId="project" archived={false} onOpenBrowser={nothing} />, steps: ['.text-button'],
-    german: ['2 belegte Startvorschläge aus Git HEAD.', 'Port belegt', 'Agentenvorschlag bestätigt'] },
+  preview: { content: <CardDevEnvironmentPanel cardId={card.id} projectId="project" archived={false} onOpenBrowser={nothing} />, steps: ['.text-button', '.card-dev-env-guide-actions button:last-child'],
+    german: ['2 belegte Startvorschläge aus Git HEAD.', 'Port belegt', 'Agentenvorschlag bestätigt', 'Vite auf einem lokalen Port nur für diese Karte'] },
   account: { content: <DevAccountPanel projectId="project" cardId={card.id} />, steps: ['.dev-account-heading button'],
     german: ['Letzter Versuch: bereits vorhanden', 'Die lokale App muss dort nach Login JSON mit subject und role liefern.'] },
   replay: { content: <CardBugReplayPanel cardId={card.id} archived={false} />, steps: [],
     german: ['2 Schritte', 'Erwartung: ID „filter“ verborgen.', '1 Fehlerhinweis während der Aufnahme: TypeError (Zeile 7).', 'Schritt 2: Ein anderes Element verdeckt den Klickpunkt.'] },
-  revision: { content: <ManualRevisionPanel cardId={card.id} />, steps: ['button'], german: ['Manuelle Zwischenänderungen'] },
+  revision: { content: <ManualRevisionPanel cardId={card.id} />, steps: ['button', '.manual-revision-row .text-button'], german: ['Manuelle Zwischenänderungen', 'Diese manuelle Revision wurde schon übernommen.'] },
   integration: { content: <IntegrationQueuePanel card={card} cards={[card]} queueState="paused" onIntegrated={nothing} onOpenDiff={nothing} />, steps: [],
-    german: ['Branches sind auseinander', 'Test: Unterbrochen · veraltet', 'Diff-Prüfung: veraltet', 'Ergebnismappe · 1 übernommen, 2 offen', '2 gespeicherte Testläufe'] },
+    german: ['Branches sind auseinander', 'Test: Unterbrochen · veraltet', 'Diff-Prüfung: aktuell', 'Ergebnismappe · 1 übernommen, 2 offen', '2 gespeicherte Testläufe', 'Löse die genannten Konflikte. Danach in diesem Integrations-Worktree stagen und committen.'] },
   record: { content: <SessionEvidencePanel sessions={[session]} archived={false} onOpenQa={nothing} />, steps: [],
-    german: ['1 zugeordnete Browser-QA', '2 Auszüge aus dem Projektwissen', 'Weitere CLI-Dateizugriffe wurden nicht erfasst.'] },
+    german: ['sauber', 'Tokenverbrauch unbekannt', '1 zugeordnete Browser-QA', '2 Auszüge aus dem Projektwissen', 'Weitere CLI-Dateizugriffe wurden nicht erfasst.'] },
   coverage: { content: <QaCoveragePanel snapshot={{ project: { id: 'project' }, cards: [card], columns: [], sessions: [] } as unknown as ProjectSnapshot} onOpenQaReport={nothing} />, steps: [],
     german: ['2 DOM-Hinweise', 'DOM-Prüfung teilweise', 'Nicht gewählt'] },
 };
@@ -132,6 +133,7 @@ for (const [name, part] of Object.entries(parts)) {
     const host = await show(language, studio, part.content);
     for (const step of part.steps) await press(host, step);
     expect(leftInGerman(host, language, checkText, members).join("\n")).toBe("");
+    if (language !== 'en') expect(failuresInEnglish(host)).toEqual([]);
     expect(pieces(host).length).toBeGreaterThan(5);
   });
 
@@ -139,6 +141,7 @@ for (const [name, part] of Object.entries(parts)) {
     const host = await show('de', studio, part.content);
     for (const step of part.steps) await press(host, step);
     for (const words of part.german) expect(host.textContent).toContain(words);
+    expect(failuresInEnglish(host)).toEqual([]);
   });
 }
 

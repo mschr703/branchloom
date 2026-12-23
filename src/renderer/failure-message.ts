@@ -1,5 +1,6 @@
 import { failureText } from './failure-text';
 import type { LanguagePreference } from './language';
+import { coreFailure } from './phrase-book';
 
 const texts = {
   de: {
@@ -44,7 +45,7 @@ const texts = {
   },
   ru: {
     start: 'Агент не запустился.', resume: 'Запуск не продолжился.', join: ' ',
-    choose: 'Сначала выберите агента для карточки или её колонки.',
+    choose: 'Сначала выберите агента для карточки или её столбца.',
     disabled: 'Профиль агента «{0}» выключен. Включите его в разделе «Агенты» или выберите другой.',
     running: 'Над этой карточкой уже работает агент. Дождитесь, пока он закончит, или сначала остановите его.',
     program: 'Программа «{0}» не найдена на этом устройстве. Установите её или укажите правильный путь в разделе «Агенты».',
@@ -68,15 +69,17 @@ const known: [RegExp, Known][] = [
 const titles: Record<string, 'start' | 'resume'> = { startSession: 'start', startAgentHandoff: 'start', resumeCodexSession: 'resume' };
 
 /** Says what did not work and what helps. Only the three calls that start an agent get a sentence in
- * front and known reasons replaced. Everything else keeps its own words without the technical wrapper. */
+ * front and known reasons replaced. Everything else keeps its own words without the technical wrapper,
+ * translated where the main process only knows them in English. */
 export function failureMessage(reason: unknown, language: LanguagePreference): string {
-  const own = failureText(reason);
+  const report = failureText(reason);
+  const own = coreFailure(language, report) ?? report;
   const action = /^Error invoking remote method 'studio:(\w+)'/u.exec(reason instanceof Error ? reason.message : '')?.[1];
   const title = action && Object.hasOwn(titles, action) ? titles[action] : undefined;
   if (!title) return own;
   const text = texts[language];
   for (const [pattern, key] of known) {
-    const match = pattern.exec(own);
+    const match = pattern.exec(report);
     if (match) return `${text[title]}${text.join}${text[key].replace('{0}', () => match[1] ?? '')}`;
   }
   return `${text[title]}${text.join}${own}`;

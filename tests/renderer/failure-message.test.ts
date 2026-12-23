@@ -32,6 +32,16 @@ describe('what a person reads after something did not work', () => {
     expect(failureMessage('nur Text', 'de')).toBe('nur Text');
   });
 
+  it('translates what the main process reports in English only, with and without an agent start', () => {
+    expect(failureMessage(failed('prepareIntegration', 'The card is archived.'), 'de')).toBe('Die Karte ist archiviert.');
+    expect(failureMessage(failed('prepareIntegration', 'The card is archived.'), 'en')).toBe('The card is archived.');
+    expect(failureMessage(failed('startSession', 'The card is archived.'), 'ru')).toBe('Агент не запустился. Карточка в архиве.');
+  });
+
+  it('calls a column what the board calls it in Russian', () => {
+    expect(failureMessage(failed('startSession', 'Choose an agent for this card or column'), 'ru')).toBe('Агент не запустился. Сначала выберите агента для карточки или её столбца.');
+  });
+
   it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('says it in %s', language => {
     for (const reason of ['Choose an agent for this card or column', 'X is disabled', 'An agent is already running for this card', 'Agent executable or supported Node shim not found: x', 'Agent prompt exceeds 30000 characters', 'spawn x ENOENT', 'spawn EPERM']) {
       const text = failureMessage(failed('startSession', reason), language);

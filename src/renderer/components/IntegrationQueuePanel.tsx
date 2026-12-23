@@ -155,7 +155,7 @@ export function IntegrationQueuePanel({ card, cards, queueState, onIntegrated, o
     </div>
     {loading ? <p className="inline-note" role="status">{t('Integrationsliste wird geladen…')}</p> : items.length ? <ol className="integration-queue-list">{items.map((entry, index) => <li key={entry.id} aria-current={entry.cardId === card.id ? 'true' : undefined}>
       <strong>{cards.find((candidate) => candidate.id === entry.cardId)?.title ?? t('Entfernte Karte')}</strong>
-      <span>{t('Platz {0}', index + 1)} · {entry.sourceKind === 'member-transfer' ? `${t('Team-Ergebnis')} · ` : ''}{entry.state === 'ready' && entry.sourceKind !== 'member-transfer' && policy?.mode === 'automatic' ? t('Automatik prüft') : t(names[entry.state])} · {entry.targetBranch} · <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 8)}</code>{entry.state === 'integrated' && entry.approvalMode ? ` · ${entry.approvalMode === 'automatic' ? 'automatisch' : 'manuell'}` : ''}{entry.reviewMode === 'queue-unattended' ? ` · ${t('ohne Einzelreview')}` : ''}</span>
+      <span>{t('Platz {0}', index + 1)} · {entry.sourceKind === 'member-transfer' ? `${t('Team-Ergebnis')} · ` : ''}{entry.state === 'ready' && entry.sourceKind !== 'member-transfer' && policy?.mode === 'automatic' ? t('Automatik prüft') : t(names[entry.state])} · {entry.targetBranch} · <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 8)}</code>{entry.state === 'integrated' && entry.approvalMode ? ` · ${t(entry.approvalMode === 'automatic' ? 'automatisch' : 'manuell')}` : ''}{entry.reviewMode === 'queue-unattended' ? ` · ${t('ohne Einzelreview')}` : ''}</span>
       {entry.reason ? <small>{t.message(entry.reason)}</small> : null}
       {entry.integratedHead ? <small>{t('Git-Ziel:')} <code title={entry.integratedHead}>{entry.integratedHead.slice(0, 12)}</code></small> : null}
     </li>)}</ol> : <p className="inline-note">{t('Noch keine Karten zur Integration vorgemerkt.')}</p>}
@@ -202,7 +202,7 @@ export function IntegrationQueuePanel({ card, cards, queueState, onIntegrated, o
       {current.state === 'ready' && evidence?.configuredScript ? <button type="button" className="secondary-button" disabled={busy} onClick={() => void act('test')}>{busy ? t('Prüfung läuft…') : t('npm run {0} prüfen', evidence.configuredScript)}</button> : null}
       {evidence?.test ? <p className="section-copy" role="status">{t('Test: {0}', t(testNames[evidence.test.state]))}{evidence.test.current ? '' : ` · ${t('veraltet')}`} · {t('Quelle')} <code title={evidence.test.sourceHead}>{evidence.test.sourceHead.slice(0, 8)}</code> · {t('Ziel')} <code title={evidence.test.targetHead}>{evidence.test.targetHead.slice(0, 8)}</code></p> : null}
       {evidence?.test?.outputTail ? <details><summary>{t('Testausgabe ansehen')}</summary><pre className="terminal-output">{evidence.test.outputTail}</pre></details> : null}
-      {evidence?.review ? <p className="section-copy">{t('Diff-Prüfung: {0}', evidence.review.current ? 'aktuell' : 'veraltet')} · {t.date(evidence.review.reviewedAt)}</p> : null}
+      {evidence?.review ? <p className="section-copy">{t('Diff-Prüfung: {0}', t(evidence.review.current ? 'aktuell' : 'veraltet'))} · {t.date(evidence.review.reviewedAt)}</p> : null}
     </div> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
   </section>;

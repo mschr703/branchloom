@@ -56,8 +56,8 @@ export async function runF03Acceptance(smokeWindow: BrowserWindow, smokeStore: S
     if (!result.textContent?.includes('Zusammenführbar') || !result.textContent?.includes('title=Manual') || !result.textContent?.includes('validation=required')) throw new Error('F03 non-overlapping preview lost one side.');
     result.querySelector('button')?.click();
     const applied = await wait(async () => (await window.studio.manualRevisions(${JSON.stringify(f03Simple.id)})).find((item) => item.appliedAt), 'applied revision receipt');
-    for (let attempt = 0; attempt < 600 && !panel.textContent?.includes('already applied') && !panel.querySelector('[role="alert"]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-    if (!panel.textContent?.includes('already applied')) throw new Error('F03 apply saved but UI did not show completion: ' + JSON.stringify({ appliedAt: applied.appliedAt, panel: panel.textContent?.slice(-500) }));
+    for (let attempt = 0; attempt < 600 && !panel.textContent?.includes('wurde schon übernommen') && !panel.querySelector('[role="alert"]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+    if (!panel.textContent?.includes('wurde schon übernommen')) throw new Error('F03 apply saved but UI did not show completion: ' + JSON.stringify({ appliedAt: applied.appliedAt, panel: panel.textContent?.slice(-500) }));
     document.querySelector('button[aria-label="Karte schließen"]')?.click();
     await wait(() => !document.querySelector('.manual-revision'), 'first card close');
     document.querySelector('#board-card-${f03Conflict.id}')?.click();
@@ -146,7 +146,7 @@ export async function runF03Acceptance(smokeWindow: BrowserWindow, smokeStore: S
     const apply = [...panel.querySelectorAll('button')].find((item) => item.textContent?.includes('Diese Datei zusammengeführt schreiben'));
     if (!(apply instanceof HTMLButtonElement)) throw new Error('F03 reviewed apply button missing before stale edit.');
     apply.click();
-    const staleVisible = () => [...panel.querySelectorAll('[role="alert"]')].some((item) => item.textContent?.toLowerCase().includes('stale'));
+    const staleVisible = () => [...panel.querySelectorAll('[role="alert"]')].some((item) => item.textContent?.toLowerCase().includes('veraltet'));
     const canWrite = () => [...panel.querySelectorAll('button')].some((item) => item.textContent?.includes('Diese Datei zusammengeführt schreiben'));
     for (let attempt = 0; attempt < 600 && (!staleVisible() || canWrite()); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
     if (!staleVisible() || canWrite()) throw new Error('F03 stale target was not visibly refused: ' + JSON.stringify({ alerts: [...panel.querySelectorAll('[role="alert"]')].map((item) => item.textContent), canWrite: canWrite() }));

@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { CardQaReport, Session } from '../../shared/types';
 import type { RunSource, SessionRunEvidence } from '../../shared/session-evidence';
 import { cardMemoryLabels } from '../../shared/card-memory';
-import { includeTokens, tokenDetails } from '../token-usage';
+import { includeTokens } from '../token-usage';
+import { displayTokens } from './activity-language';
 import { useUiLanguage } from '../ui-language';
 import { cardMemoryLanguage } from './card-memory-language';
 import { useCheckText, type CheckText } from './check-phrases-language';
@@ -79,7 +80,7 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
       <label className="session-evidence-select">{t('Agentenlauf')}<select value={session.id} onChange={(event) => setSelectedSessionId(event.target.value)}>{sessions.map((item) => <option key={item.id} value={item.id}>{t.date(item.startedAt)} · {item.state}</option>)}</select></label>
       {loading ? <p role="status">{t('Laufbeleg wird geladen…')}</p> : launch ? <><dl className="session-evidence-facts">
         <div><dt>{t('Agent beim Start')}</dt><dd><AgentIdentity sessionId={launch.sessionId} name={launch.agentName} kind={launch.agentKind} role={null} /> · {launch.agentKind}</dd></div>
-        <div><dt>{t('Verbrauch')}</dt><dd>{tokenDetails(includeTokens(undefined, evidence?.tokens), 1)}</dd></div>
+        <div><dt>{t('Verbrauch')}</dt><dd>{displayTokens(includeTokens(undefined, evidence?.tokens), 1, t.language)}</dd></div>
         <div><dt>{t('CLI-Version')}</dt><dd>{launch.versionCheck === 'ready' ? launch.version ?? t('Prüfung erfolgreich, keine Versionsangabe') : launch.versionCheck === 'timeout' ? t('Versionsprüfung: Zeitlimit') : launch.versionCheck === 'error' ? t('Versionsprüfung fehlgeschlagen') : t('Nicht geprüft')}</dd></div>
         <div><dt>{t('Startmodus')}</dt><dd>{launch.mode === 'one-shot' ? t('Einzelschritt') : launch.mode === 'resume' ? t('Codex fortsetzen') : t('Interaktiv')} · {launch.promptDelivery === 'argv' ? t('Starttext beim Prozessstart als CLI-Argument übergeben') : launch.promptDelivery === 'pty-written' ? t('Starttext ans lokale PTY geschrieben; CLI-Empfang ungeprüft') : launch.promptDelivery === 'pty-delayed' ? t('Verzögerte PTY-Eingabe vorgesehen; Zustellung ungeprüft') : launch.promptDelivery === 'resume' ? t('Alter Auftrag nicht erneut gesendet') : launch.promptDelivery === 'none' ? t('Kein Starttext übergeben') : t('Promptübergabe ungeprüft')}</dd></div>
         <div><dt>{t('Konfiguration')}</dt><dd>{t('Modell: {0}', launch.configuredModel ?? t('CLI-/Profilstandard, nicht ermittelt'))} · {t('Effort: {0}', launch.configuredEffort ?? t('Standard, nicht ermittelt'))} · {t('{0} Profilargumente (Inhalt hier nicht gespeichert)', launch.profileArgumentCount)}</dd></div>
@@ -91,7 +92,7 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
             {item.git && <> · Git <code title={item.git.commit}>{item.git.commit.slice(0, 10)}</code> · {memory.state(item.git.state)}</>}
           </div>)}</dd>
         </div> : null}
-        <div><dt>{t('Git vor Start')}</dt><dd>{launch.git.head ? <><code title={launch.git.head}>{launch.git.head.slice(0, 12)}</code> · {launch.git.dirty === null ? t('Arbeitsbaumstatus unbekannt') : launch.git.dirty ? t('Änderungen vorhanden') : 'sauber'}</> : t('Kein verifizierter Git-HEAD')} · {launch.git.scope === 'card-worktree' ? t('Karten-Worktree') : t('Projektordner')}</dd></div>
+        <div><dt>{t('Git vor Start')}</dt><dd>{launch.git.head ? <><code title={launch.git.head}>{launch.git.head.slice(0, 12)}</code> · {launch.git.dirty === null ? t('Arbeitsbaumstatus unbekannt') : launch.git.dirty ? t('Änderungen vorhanden') : t('sauber')}</> : t('Kein verifizierter Git-HEAD')} · {launch.git.scope === 'card-worktree' ? t('Karten-Worktree') : t('Projektordner')}</dd></div>
       </dl><p className="session-evidence-provenance">{t('Herkunft: lokaler Agentenprofil-/Startaufruf vom {0}; Git-Abfrage (`rev-parse`/`status`) vom {1}; CLI-Version {2}. Änderungen am Profil oder Repository nach dem Start ändern diesen Beleg nicht.', t.date(launch.recordedAt), t.date(launch.git.checkedAt), launch.versionCheckedAt ? t('lokal mit --version geprüft am {0}', t.date(launch.versionCheckedAt)) : t('nicht lokal geprüft'))}</p></> : <p>{t('Für diesen älteren Lauf wurde kein Startbeleg gespeichert.')}</p>}
       <div className="session-evidence-qa">
         <div className="session-evidence-qa-head"><strong>{t('Zugeordnete Browser-QA')}</strong><button type="button" className="text-button" disabled={busy} onClick={() => { setBusy(true); setError(''); void refresh().catch((reason) => setError(t.message(reason))).finally(() => setBusy(false)); }}>{t('Berichte neu laden')}</button></div>

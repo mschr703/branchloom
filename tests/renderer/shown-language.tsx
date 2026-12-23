@@ -1,6 +1,7 @@
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { vi } from 'vitest';
+import { coreFailures } from '../../src/renderer/core-failures';
 import type { LanguagePreference } from '../../src/renderer/language';
 import type { Phrases } from '../../src/renderer/phrase-book';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
@@ -50,5 +51,10 @@ export function pieces(host: HTMLElement): string[] {
 /** What is still German on the page although nobody but the interface wrote it. */
 export function leftInGerman(host: HTMLElement, language: LanguagePreference, text: { book: Phrases; message: (language: LanguagePreference, reason: unknown) => string }, members: readonly string[]): string[] {
   const phrases = new Set(Object.keys(text.book).filter(key => !key.includes('{') && text.message(language, key) !== key));
-  return pieces(host).filter(piece => !members.some(word => piece.includes(word)) && (phrases.has(piece) || /[äöüßÄÖÜ„]/.test(piece)));
+  // A German word can also hide inside a translated sentence, for example as its value.
+  const hidden = (piece: string) => piece.split(/[^\p{L}-]+/u).some(word => /^\p{Ll}{5}/u.test(word) && phrases.has(word));
+  return pieces(host).filter(piece => !members.some(word => piece.includes(word)) && (phrases.has(piece) || hidden(piece) || /[äöüßÄÖÜ„]/.test(piece)));
 }
+
+/** Reports of the main process that reached the page without being translated. */
+export const failuresInEnglish = (host: HTMLElement) => pieces(host).filter(piece => Object.hasOwn(coreFailures, piece));

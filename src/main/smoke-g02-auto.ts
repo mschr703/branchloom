@@ -85,7 +85,7 @@ export async function runG02AutoSmoke(window: BrowserWindow, store: StudioStore,
     await wait(async () => (await window.studio.integrationPolicy(${JSON.stringify(project.id)})).mode === 'automatic' && toggle.checked, 'automatic policy stored');
     await new Promise((resolve) => setTimeout(resolve, 11_000));
     if ((await window.studio.integrationQueue(${JSON.stringify(project.id)}))[0]?.state !== 'ready') throw new Error('Automatic integration merged before review and test.');
-    await wait(() => panel()?.textContent?.includes('Review this exact prepared Git diff'), 'missing evidence visible');
+    await wait(() => panel()?.textContent?.includes('Prüfe vor der Übernahme genau diesen vorbereiteten Diff'), 'missing evidence visible');
     toggle.click();
     await wait(async () => (await window.studio.integrationPolicy(${JSON.stringify(project.id)})).mode === 'manual' && !toggle.checked, 'automatic policy disabled');
     await click('Diff öffnen');

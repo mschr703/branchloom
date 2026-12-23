@@ -134,7 +134,7 @@ export function ManualRevisionPanel({ cardId }: { cardId: string }) {
     </select></label><button className="text-button" type="button" disabled={busy || Boolean(editingConflictId) || !revisionId} onClick={() => void compare()}>{t('Dreifachvergleich öffnen')}</button></div> : null}
     {preview ? <div className="manual-revision-result">
       <p><strong>{preview.hasConflicts ? t('Überschneidung') : t('Zusammenführbar')}</strong> · {t('Basis {0}', preview.revision.baseHead.slice(0, 8))} · {t('Agent {0}', preview.sourceHead.slice(0, 8))}</p>
-      {preview.staleReason ? <p className="inline-error" role="alert">{preview.staleReason}</p> : null}
+      {preview.staleReason ? <p className="inline-error" role="alert">{t.message(preview.staleReason)}</p> : null}
       {preview.hasConflicts ? <p>{t('Beide Seiten haben dieselbe Stelle geändert. Wähle für jede Überschneidung eine Fassung oder bearbeite genau diesen Block. Gespeicherte Entscheidungen bleiben für diese Vorschau erhalten.')}</p> : <p>{t('Die Vorschau enthält beide Änderungen. Prüfe sie vor dem ausdrücklichen Schreiben in die Zieldatei.')}</p>}
       <ManualConflictChoices preview={preview} busy={busy} editingConflictId={editingConflictId} editedText={editedText}
         onEdit={(id) => { if (editingConflictId) return; const conflict = preview.conflicts.find((entry) => entry.id === id); if (!conflict) return;
