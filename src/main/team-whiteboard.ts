@@ -13,6 +13,7 @@ import { placeWhiteboardCards } from './whiteboard-board-map';
 import { MAX_WHITEBOARD_FREE_LINES, whiteboardFreeLines } from './whiteboard-lines';
 import { checkedLevel, checkedLevelOperation, deleteTeamBoard, olderTeamWhiteboard } from './team-whiteboard-levels';
 import { checkedBoardId, acrossLevels } from './whiteboard-levels';
+import { observeTeamCommand, takeBackTeamCommand } from './team-whiteboard-undo';
 import { moveWhiteboardItems } from './whiteboard-move';
 import { checkedTeamWhiteboardProjection, localWhiteboardAttachment, projectTeamNode } from './team-whiteboard-projection';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
@@ -267,6 +268,9 @@ function checkedOperation(value: unknown): TeamWhiteboardOperation {
     const required = item.kind === 'delete-board' ? ['kind', 'id', 'expectedRevision', 'contents'] : ['kind', 'nodeIds', 'boardId', 'expected'];
     checkedKeys(item, item.kind === 'delete-board' ? required : [...required, 'sectionIds', 'lineIds', 'newBoard'], required);
     if (!checkedLevelOperation(item)) throw new Error('Invalid team Whiteboard operation.');
+  } else if (item.kind === 'take-back') {
+    checkedKeys(item, ['kind', 'id'], ['kind', 'id']);
+    if (typeof item.id !== 'string' || !UUID.test(item.id)) throw new Error('Invalid team Whiteboard operation.');
   } else if (item.kind === 'create-edge') checkedKeys(item,
     ['kind', 'sourceId', 'targetId', 'label', 'lineStyle', 'endMarker'], ['kind', 'sourceId', 'targetId']);
   else if (item.kind === 'update-edge') checkedKeys(item,
@@ -364,6 +368,7 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
   if (!UUID.test(input.projectId) || !UUID.test(input.mutationId)) throw new Error('Invalid team Whiteboard operation.');
   const operation = checkedOperation(input.operation);
   const operationHash = digest(operation);
+  let keep: (() => void) | undefined;
   const run = store.db.transaction((): TeamWhiteboardMutationResult => {
     const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'edit_draft');
     if (operation.kind === 'set-board-auto-fill') promotionActor(store, input.credential, input.projectId);
@@ -379,6 +384,7 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
     const { projectId } = input;
     const before = revision(store, projectId);
     const write = columnWrite(store, projectId, actor);
+    const scope = { memberId: actor.id, projectId, mutationId: input.mutationId };
     let result: Omit<TeamWhiteboardMutationResult, 'projectId' | 'revision' | 'repeated'> = {};
     if (operation.kind === 'set-board-auto-fill') {
       setTeamBoardAutoFill(store.db, projectId, operation.enabled, operation.expectedVersion);
@@ -468,11 +474,18 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
       result = { deletedId: operation.id };
     } else if (operation.kind === 'delete-board') {
       objectRevision(store, 'whiteboard_nodes', projectId, operation.id, operation.expectedRevision, false, true);
-      deleteTeamBoard(store, projectId, operation, { changed: CHANGED, accepted: ACCEPTED, attachment: LOCAL, linked: LINKED, reviewer: write.reviews, write });
+      ({ keep } = observeTeamCommand(store, scope, () =>
+        deleteTeamBoard(store, projectId, operation, { changed: CHANGED, accepted: ACCEPTED, attachment: LOCAL, linked: LINKED, reviewer: write.reviews, write })));
       result = { deletedId: operation.id };
     } else if (operation.kind === 'move-items') {
-      result = { changed: moveWhiteboardItems(store, { projectId, ...operation }, { changed: CHANGED, write,
-        edge: edge => { if (edge.planState !== 'draft' && !write.reviews()) throw new Error(ACCEPTED); } }) };
+      const moved = observeTeamCommand(store, scope, () => moveWhiteboardItems(store, { projectId, ...operation }, { changed: CHANGED, write,
+        edge: edge => { if (edge.planState !== 'draft' && !write.reviews()) throw new Error(ACCEPTED); } }));
+      result = { changed: moved.result };
+      keep = moved.keep;
+    } else if (operation.kind === 'take-back') {
+      ({ keep } = takeBackTeamCommand(store, scope, operation.id, { changed: CHANGED, accepted: ACCEPTED, write }));
+      // What returns may not fit beside the work that has been added since.
+      readTeamWhiteboard(store, { credential: input.credential, projectId, levels: true });
     } else if (operation.kind === 'create-edge') {
       const created = createWhiteboardEdge(store, { projectId: input.projectId, ...operation, planState: 'draft' });
       result = { edge: edgeResult(store, input.projectId, created.id) };
@@ -500,8 +513,11 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
         operationHash, JSON.stringify(saved), new Date().toISOString());
     return saved;
   });
-  try { return run.immediate(); }
-  catch (error) {
+  try {
+    const saved = run.immediate();
+    keep?.();
+    return saved;
+  } catch (error) {
     // Someone moved one of the boxes to another level in the meantime.
     throw (error as Error).message === ACROSS_LEVELS ? new Error(CHANGED) : error;
   }

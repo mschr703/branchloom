@@ -10,9 +10,10 @@ import type { TeamWhiteboardOperation, TeamWhiteboardSnapshot, TeamWhiteboardWin
 
 type Camera = { x: number; y: number; zoom: number };
 type FlowNode = { id: string; type?: string; className?: string; selected?: boolean; data: object };
+type Drag = (event: object, node: { id: string; position: { x: number; y: number } }, dragged: object[]) => void;
 type Fit = { nodes?: Array<{ id: string }> };
 const flow = vi.hoisted(() => ({ camera: { x: 0, y: 0, zoom: 1 } as Camera, fits: [] as Fit[],
-  drop: (() => undefined) as (event: object, node: { id: string; position: { x: number; y: number } }, dragged: object[]) => void }));
+  drop: (() => undefined) as Drag, over: (() => undefined) as Drag, choose: (() => undefined) as (ids: string[]) => void }));
 vi.mock('@xyflow/react', async importOriginal => {
   const React = await import('react');
   const { NodeChangeset, useNodesState } = await importOriginal<typeof import('@xyflow/react')>();
@@ -20,9 +21,14 @@ vi.mock('@xyflow/react', async importOriginal => {
     NodeChangeset, useNodesState, Handle: () => null, Background: () => null, Controls: ({ children }: { children?: ReactNode }) => children ?? null,
     Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' }, MarkerType: { ArrowClosed: 'arrow' }, SelectionMode: { Partial: 'partial' },
     useNodesStore: () => '', useViewportStore: () => '', NodeToolbar: ({ children }: { children: ReactNode }) => children,
-    ReactFlow: ({ nodes, nodeTypes, edges, children, onInit, onNodeClick, onPaneClick, onNodeDragStop }: { onNodeDragStop: typeof flow.drop; nodes: FlowNode[]; edges: Array<{ id: string }>; children: ReactNode; nodeTypes: Record<string, ComponentType<{ id: string; data: object }>>;
+    ReactFlow: ({ nodes, nodeTypes, edges, children, onInit, onNodeClick, onPaneClick, onNodeDrag, onNodeDragStop, onSelectionChange, onNodesChange }: { onNodeDrag: Drag; onNodeDragStop: Drag; onSelectionChange: (chosen: { nodes: FlowNode[] }) => void; onNodesChange: (changes: object) => void; nodes: FlowNode[]; edges: Array<{ id: string; className?: string }>; children: ReactNode; nodeTypes: Record<string, ComponentType<{ id: string; data: object }>>;
       onInit: (api: unknown) => void; onNodeClick: (event: unknown, node: FlowNode) => void; onPaneClick: (event: unknown) => void }) => {
-      flow.drop = onNodeDragStop;
+      flow.drop = onNodeDragStop; flow.over = onNodeDrag;
+      flow.choose = ids => onNodesChange(new NodeChangeset(nodes.filter(node => !!node.selected !== ids.includes(node.id)).map(({ id }) => ({ type: 'select' as const, id, selected: ids.includes(id) }))));
+      // Like the real canvas: it knows new boxes one turn later, and repeats its selection whenever the handler is a new one.
+      const [chosen, setChosen] = React.useState<FlowNode[]>([]);
+      React.useEffect(() => { onSelectionChange({ nodes: chosen }); }, [chosen.map(node => node.id).join(), onSelectionChange]);
+      React.useEffect(() => { setChosen(nodes.filter(node => node.selected)); }, [nodes.filter(node => node.selected).map(node => node.id).join()]);
       React.useEffect(() => { onInit({
         fitView: async (options: Fit) => { flow.fits.push(options); flow.camera = { x: -1, y: -1, zoom: .5 }; return true; },
         getViewport: () => flow.camera, setViewport: async (next: Camera) => { flow.camera = { x: next.x, y: next.y, zoom: next.zoom }; return true; },
@@ -30,8 +36,8 @@ vi.mock('@xyflow/react', async importOriginal => {
         screenToFlowPosition: (point: object) => point }); }, []);
       return <div className="react-flow"><div className="react-flow__renderer"><button type="button" data-testid="pane" onClick={onPaneClick} />
         {nodes.map(node => { const Type = nodeTypes[node.type!]!; return <div key={node.id} data-id={node.id} className={'react-flow__node ' + (node.className ?? '') + (node.selected ? ' selected' : '')}
-          onClick={event => onNodeClick(event, node)}><Type id={node.id} data={node.data} /></div>; })}
-        {edges.map(edge => <i key={edge.id} data-edge={edge.id} />)}</div>{children}</div>;
+          onClick={event => { flow.choose([node.id]); onNodeClick(event, node); }}><Type id={node.id} data={node.data} /></div>; })}
+        {edges.map(edge => <i key={edge.id} data-edge={edge.id} className={edge.className} />)}</div>{children}</div>;
     },
   };
 });
@@ -40,14 +46,16 @@ import { TeamSharedWhiteboard } from '../../src/renderer/components/TeamSharedWh
 import { StudioStore } from '../../src/main/store';
 import { applyTeamWhiteboardMutation, readTeamWhiteboard } from '../../src/main/team-whiteboard';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace } from '../../src/main/team-workspace';
+import { createWhiteboardNode } from '../../src/main/whiteboard';
 import { createWhiteboardFreeLine } from '../../src/main/whiteboard-lines';
+import { whiteboardMoveKey, whiteboardMovePlan, type WhiteboardMovePlan } from '../../src/shared/whiteboard-move';
 
 // The canvas is simulated. Everything it reads and saves goes through the real rules of the team host.
 let folder: string, store: StudioStore, projectId: string, me: string, other: string, older: boolean;
 let host: HTMLDivElement, root: Root;
 let waiting: Array<{ mutationId: string; operation: TeamWhiteboardOperation; state: string }>, sent: TeamWhiteboardOperation[];
 let emit: (payload: Omit<TeamWhiteboardWindowEvent, 'watchId'> | object) => Promise<void>;
-let hold: Promise<void> | null;
+let hold: Promise<void> | null, slowRead: Promise<void> | null;
 const reads = vi.fn();
 
 const wait = (ms = 60) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
@@ -76,10 +84,14 @@ const write = async (field: HTMLInputElement | HTMLTextAreaElement | null, value
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
-const drag = async (id: string, x: number, y: number) => {
-  await act(async () => flow.drop({ clientX: x, clientY: y }, { id, position: { x, y } }, [{ id }]));
+const drag = async (id: string, x: number, y: number, all = [id]) => {
+  await act(async () => flow.drop({ clientX: x, clientY: y }, { id, position: { x, y } }, all.map(item => ({ id: item }))));
   await wait();
 };
+const mark = async (...nodes: Array<{ id: string }>) => { await act(async () => flow.choose(nodes.map(node => node.id))); await wait(); };
+const panel = () => find<HTMLFormElement>('.team-wb-inspector .wb-move');
+const choice = (name: string) => [...panel()!.querySelectorAll('label')].find(label => label.querySelector('span')?.textContent === name)?.querySelector('input');
+const confirm = () => press(button('Verschieben', panel()!));
 const tool = async (name: string) => { await press(find('.team-wb-tool-add')); await press(button(name, find('.sketch-palette')!)); };
 async function open(extra: object = {}) {
   await act(async () => root.render(<TeamSharedWhiteboard workspaceId="w" projectId={projectId} memberId="me" board={null} canEdit projectMembers={null} {...extra} />));
@@ -96,12 +108,12 @@ beforeEach(() => {
   const owner = createTeamWorkspace(store.db, { workspaceName: 'Team', projectId, ownerName: 'Owner' });
   [me, other] = ['Ada', 'Ben'].map(name => acceptTeamMemberInvite(store.db,
     createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor', projectId).secret, name).credential) as [string, string];
-  waiting = []; sent = []; older = false; hold = null; reads.mockReset();
+  waiting = []; sent = []; older = false; hold = null; slowRead = null; reads.mockReset();
   let listener: (event: object) => void = () => undefined, watchId = '';
   emit = payload => act(async () => { listener({ watchId, ...payload }); });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', {
-    teamWhiteboard: async (input: { levels?: boolean }) => { reads(input); return readTeamWhiteboard(store, { projectId, credential: me, levels: !older && input.levels }); },
+    teamWhiteboard: async (input: { levels?: boolean }) => { reads(input); const state = readTeamWhiteboard(store, { projectId, credential: me, levels: !older && input.levels }); await slowRead; return state; },
     mutateTeamWhiteboard: async ({ mutationId, operation }: { mutationId: string; operation: TeamWhiteboardOperation }) => {
       sent.push(operation);
       const entry = { mutationId, operation, state: 'pending' };
@@ -228,7 +240,7 @@ describe('sub-boards in the team view', () => {
     const inspector = find('.team-wb-inspector')!;
     await press(button('Unterboard löschen', inspector));
     expect(inspector.textContent).toContain('Boxen 2 · Unterboards 1 · Verbindungen 1');
-    expect(inspector.textContent).toContain('nicht rückgängig');
+    expect(inspector.textContent).toContain('Das gilt für alle im Projekt. Rückgängig holt alles zurück.');
     await press(button('Abbrechen', inspector));
     expect(sent).toEqual([]);
 
@@ -424,5 +436,307 @@ describe('sub-boards in the team view', () => {
     await press(find('[data-testid="pane"]'));
     await press(find('.team-wb-tool-add'));
     expect(button('Unterboard', find('.sketch-palette')!)!.disabled).toBe(true);
+  });
+});
+
+describe('moving boxes between levels in the team view', () => {
+  it('puts marked boxes into a new sub-board after a preview, and takes it back as a whole', async () => {
+    const city = add('Stadt', undefined, -400), slot = add('Einwurf'), price = add('Preis', undefined, 300);
+    const outer = send({ kind: 'create-edge', sourceId: city.id, targetId: slot.id, label: 'führt zu' }).edge!;
+    const inner = send({ kind: 'create-edge', sourceId: slot.id, targetId: price.id }).edge!;
+    await open();
+    await mark(slot, price);
+    await press(button('Verschieben'));
+    expect(panel()!.textContent).toContain('Kommt mit: Boxen 2 · Verbindungen 1');
+    expect(panel()!.textContent).toContain('Stadt → Einwurf danach Stadt → Unterboard');
+    expect(find(`[data-edge="${outer.id}"]`)!.className).toContain('wb-edge-changing');
+    expect(find(`[data-edge="${inner.id}"]`)!.className).not.toContain('wb-edge-changing');
+    await write(panel()!.querySelector('.wb-move-name'), 'Automat');
+    expect(sent).toEqual([]);
+    await confirm();
+    expect(sent).toMatchObject([{ kind: 'move-items', nodeIds: [slot.id, price.id].sort(), newBoard: 'Automat' }]);
+    expect(panel()).toBeNull();
+    expect(titles()).toEqual(['Automat', 'Stadt']);
+    expect(box('Automat')!.classList).toContain('selected');
+    expect(find<HTMLInputElement>('.team-wb-inspector form input')!.value).toBe('Automat');
+    expect(saved('Einwurf')).toMatchObject({ boardId: saved('Automat')!.id });
+    expect(board().edges.find(edge => edge.id === outer.id)).toMatchObject({ targetId: saved('Automat')!.id });
+
+    await press(button('Rückgängig'));
+    expect(titles()).toEqual(['Einwurf', 'Preis', 'Stadt']);
+    expect(board().edges.find(edge => edge.id === outer.id)).toMatchObject({ sourceId: city.id, targetId: slot.id, label: 'führt zu' });
+    await press(button('Wiederholen'));
+    expect(titles()).toEqual(['Automat', 'Stadt']);
+    expect(waiting).toEqual([]);
+  });
+
+  it('moves a box one level up and shows the level again where a step changed something', async () => {
+    const automat = machine(), slot = add('Einwurf', automat.id);
+    machine('Kasse');
+    await open();
+    await press(button('Öffnen: Automat', box('Automat')));
+    await press(box('Einwurf'));
+    await press(button('Verschieben'));
+    await press(choice('Eine Ebene höher: Whiteboard'));
+    await confirm();
+    expect(titles()).toEqual([]);
+    expect(path()).toBe('Whiteboard/Automat');
+    expect(saved('Einwurf')!.boardId).toBeUndefined();
+    await press(button('Zurück zu Whiteboard'));
+    expect(titles()).toEqual(['Automat', 'Einwurf', 'Kasse']);
+    // It leaves this level again, so there is something to see here.
+    await press(button('Rückgängig'));
+    expect(saved('Einwurf')).toMatchObject({ id: slot.id, boardId: automat.id });
+    expect(path()).toBeNull();
+    expect(titles()).toEqual(['Automat', 'Kasse']);
+    await press(button('Öffnen: Kasse', box('Kasse')));
+    await press(button('Wiederholen'));
+    expect(path()).toBeNull();
+    expect(titles()).toEqual(['Automat', 'Einwurf', 'Kasse']);
+  });
+
+  it('does not go by a read that began before the step', async () => {
+    const automat = machine(), slot = add('Einwurf');
+    await open();
+    await press(box('Einwurf'));
+    await press(button('Verschieben'));
+    await press(choice('Automat'));
+    await confirm();
+    expect(titles()).toEqual(['Automat']);
+    let answer = () => {};
+    slowRead = new Promise(resolve => { answer = resolve; });
+    await emit({ event: { type: 'revision', revision: board().revision } });
+    await press(button('Rückgängig'));
+    expect(saved('Einwurf')).toMatchObject({ id: slot.id });
+    expect(saved('Einwurf')!.boardId).toBeUndefined();
+    slowRead = null;
+    answer();
+    await wait();
+    expect(path()).toBeNull();
+    expect(titles()).toEqual(['Automat', 'Einwurf']);
+
+    slowRead = new Promise(resolve => { answer = resolve; });
+    await emit({ event: { type: 'revision', revision: board().revision } });
+    await press(button('Wiederholen'));
+    slowRead = null;
+    answer();
+    await wait();
+    expect(saved('Einwurf')).toMatchObject({ boardId: automat.id });
+    expect(path()).toBeNull();
+    expect(titles()).toEqual(['Automat']);
+  });
+
+  it('puts a box into the sub-board it is dropped on, and asks first when a connection would change', async () => {
+    const automat = machine(), slot = add('Einwurf'), price = add('Preis', undefined, 300), city = add('Stadt', undefined, -400);
+    send({ kind: 'create-edge', sourceId: price.id, targetId: city.id });
+    await open();
+    await act(async () => flow.over({ clientX: 640, clientY: 20 }, { id: slot.id, position: { x: 620, y: 10 } }, [{ id: slot.id }]));
+    expect(box('Automat')!.classList).toContain('wb-board-drop');
+    await drag(slot.id, 640, 20);
+    expect(box('Automat')!.classList).not.toContain('wb-board-drop');
+    expect(sent).toMatchObject([{ kind: 'move-items', nodeIds: [slot.id], boardId: automat.id }]);
+    expect(saved('Einwurf')).toMatchObject({ boardId: automat.id });
+
+    await drag(price.id, 640, 20);
+    expect(sent).toHaveLength(1);
+    expect(choice('Automat')!.checked).toBe(true);
+    expect(panel()!.textContent).toContain('Preis → Stadt');
+    await press(button('Abbrechen', panel()!));
+    expect(panel()).toBeNull();
+    expect(saved('Preis')).toMatchObject({ x: 300, y: 0 });
+    // Somewhere else on the canvas it is an ordinary move.
+    await drag(price.id, 320, 500);
+    await wait(800);
+    expect(saved('Preis')).toMatchObject({ x: 320, y: 500 });
+  });
+
+  it('takes all dragged boxes along, and a box out of a column', async () => {
+    const automat = machine(), slot = add('Einwurf'), price = add('Preis', undefined, 300);
+    const column = send({ kind: 'create-column', title: 'Teile', x: 0, y: 400 }).section!;
+    const [spring, coil] = ['Feder', 'Spule'].map(title => send({ kind: 'create-node', title, x: 0, y: 0, sectionId: column.id }).node!);
+    await open();
+    await drag(slot.id, 640, 20, [slot.id, price.id]);
+    expect(['Einwurf', 'Preis'].map(title => saved(title)!.boardId)).toEqual([automat.id, automat.id]);
+    await drag(spring!.id, 640, 20);
+    expect(saved('Feder')).toMatchObject({ boardId: automat.id });
+    expect(saved('Feder')!.sectionId).toBeFalsy();
+    expect(saved('Spule')).toMatchObject({ id: coil!.id, sectionId: column.id, y: spring!.y });
+  });
+
+  it('moves a whole column with its boxes', async () => {
+    const automat = machine(), column = send({ kind: 'create-column', title: 'Teile', x: 0, y: 400 }).section!;
+    send({ kind: 'create-node', title: 'Feder', x: 0, y: 0, sectionId: column.id });
+    await open();
+    await press(find(`[data-id="whiteboard-section:${column.id}"]`));
+    await press(button('Verschieben', find('.team-wb-inspector')!));
+    await press(choice('Automat'));
+    expect(panel()!.textContent).toContain('Kommt mit: Boxen 1 · Bereiche 1');
+    await confirm();
+    expect(board().sections).toMatchObject([{ id: column.id, boardId: automat.id }]);
+    expect(saved('Feder')).toMatchObject({ sectionId: column.id, boardId: automat.id });
+  });
+
+  it('keeps the preview open with the new state when someone else was faster', async () => {
+    const slot = add('Einwurf'), price = add('Preis', undefined, 300), automat = machine();
+    await open();
+    await mark(slot);
+    await press(box('Einwurf'));
+    await press(button('Verschieben'));
+    await press(choice('Automat'));
+    send({ kind: 'create-edge', sourceId: slot.id, targetId: price.id, label: 'dann' });
+    await confirm();
+    expect(saved('Einwurf')!.boardId).toBeUndefined();
+    expect(waiting).toEqual([]);
+    expect(find('.team-wb-notice')?.textContent).toContain('inzwischen geändert');
+    expect(panel()!.textContent).toContain('Einwurf → Preis danach Automat → Preis');
+    await confirm();
+    expect(saved('Einwurf')).toMatchObject({ boardId: automat.id });
+    expect(host.textContent).not.toContain('inzwischen geändert');
+  });
+
+  it('shows the preview when the board changed under a dropped box', async () => {
+    const slot = add('Einwurf'), price = add('Preis', undefined, 300), automat = machine();
+    await open();
+    send({ kind: 'create-edge', sourceId: slot.id, targetId: price.id, label: 'dann' });
+    await drag(slot.id, 640, 20);
+    expect(saved('Einwurf')!.boardId).toBeUndefined();
+    expect(waiting).toEqual([]);
+    expect(panel()!.textContent).toContain('Einwurf → Preis danach Automat → Preis');
+    expect(choice('Automat')!.checked).toBe(true);
+    await confirm();
+    expect(saved('Einwurf')).toMatchObject({ boardId: automat.id });
+  });
+
+  it('keeps a move without an answer in the list of pending changes', async () => {
+    const slot = add('Einwurf'), automat = machine();
+    await open();
+    const real = window.studio.mutateTeamWhiteboard;
+    window.studio.mutateTeamWhiteboard = async ({ mutationId, operation }) => {
+      waiting.push({ mutationId, operation, state: 'uncertain' }); throw new Error('Coordinator is unavailable.');
+    };
+    await drag(slot.id, 640, 20);
+    expect(saved('Einwurf')!.boardId).toBeUndefined();
+    expect(find('.team-wb-outbox')!.textContent).toContain('Auf eine andere Ebene verschieben · 1');
+    window.studio.mutateTeamWhiteboard = real;
+    // The same decision is sent again. By now it no longer fits.
+    send({ kind: 'delete-board', id: automat.id, expectedRevision: 0, contents: 0 });
+    waiting = waiting.map(item => ({ ...item, state: 'conflict' }));
+    await wait(5_100);
+    expect(find('.team-wb-outbox')!.textContent).toContain('verschiebe dann noch einmal');
+  }, 12_000);
+
+  it('does not move what is approved or lies on the computer of the host', async () => {
+    const automat = machine(), slot = add('Einwurf');
+    const plan = createWhiteboardNode(store, { projectId, title: 'Bestätigt', x: 300, y: 0 });
+    await open();
+    await press(box('Bestätigt'));
+    expect(button('Verschieben')).toBeUndefined();
+    await mark(slot, plan);
+    await press(button('Verschieben'));
+    await press(choice('Automat'));
+    expect(panel()!.querySelector('[role=alert]')!.textContent).toContain('geschützt');
+    expect(button('Verschieben', panel()!)!.disabled).toBe(true);
+    await press(button('Abbrechen', panel()!));
+    await drag(plan.id, 640, 20);
+    expect(sent).toEqual([]);
+
+    await open({ canAcceptPlan: true });
+    await mark(slot, plan);
+    await press(button('Verschieben'));
+    await press(choice('Automat'));
+    expect(panel()!.querySelector('[role=alert]')).toBeNull();
+    expect(automat.id).toBeTruthy();
+  });
+
+  it('does not close a gap above an approved box', async () => {
+    machine();
+    const column = send({ kind: 'create-column', title: 'Teile', x: 0, y: 400 }).section!;
+    const [, coil] = ['Feder', 'Spule'].map(title => send({ kind: 'create-node', title, x: 0, y: 0, sectionId: column.id }).node!) as [{ id: string }, { id: string }];
+    store.db.prepare("UPDATE whiteboard_nodes SET plan_state = 'accepted' WHERE id = ?").run(coil.id);
+    await open();
+    await press(box('Feder'));
+    await press(button('Verschieben'));
+    await press(choice('Automat'));
+    expect(panel()!.querySelector('[role=alert]')!.textContent).toContain('geschützt');
+    expect(button('Verschieben', panel()!)!.disabled).toBe(true);
+  });
+
+  it('offers no move to a reader or to a host without levels', async () => {
+    add('Einwurf'); machine();
+    await open({ canEdit: false });
+    await press(box('Einwurf'));
+    expect(button('Verschieben')).toBeUndefined();
+    older = true;
+    await open();
+    await press(box('Einwurf'));
+    expect(button('Verschieben')).toBeUndefined();
+  });
+
+  it('lets a person go on writing when someone moves their box to another level', async () => {
+    const slot = add('Einwurf'), automat = machine();
+    const column = send({ kind: 'create-column', title: 'Teile', x: 0, y: 400 }).section!;
+    await open();
+    await press(box('Einwurf'));
+    const text = find<HTMLTextAreaElement>('.team-wb-inspector textarea')!;
+    // A typed place on this level means nothing on the next one.
+    await write(find<HTMLInputElement>('.team-wb-coordinates input'), '-777');
+    text.focus();
+    await write(text, 'Nur');
+    const items = { nodeIds: [slot.id], boardId: automat.id };
+    await others({ kind: 'move-items', ...items, expected: whiteboardMoveKey(whiteboardMovePlan(board(), items) as WhiteboardMovePlan) });
+    expect(titles()).toEqual(['Automat']);
+    const inspector = find('.team-wb-inspector')!;
+    expect(inspector.textContent).toContain('liegt jetzt in „Automat“');
+    expect(document.activeElement).toBe(text);
+    await write(text, 'Nur Münzen');
+    await wait(900);
+    expect(saved('Einwurf')).toMatchObject({ description: 'Nur Münzen', boardId: automat.id });
+    expect(saved('Einwurf')!.x).not.toBe(-777);
+    // The columns of this level are not a place for it.
+    expect(inspector.querySelector(`option[value="${column.id}"]`)).toBeNull();
+    await write(text, 'Nur Münzen, keine Scheine');
+    await press(button('Öffnen: Automat', inspector));
+    await wait();
+    expect(path()).toBe('Whiteboard/Automat');
+    expect(box('Einwurf')!.classList).toContain('selected');
+    expect(find<HTMLTextAreaElement>('.team-wb-inspector textarea')!.value).toBe('Nur Münzen, keine Scheine');
+    expect(find('.team-wb-inspector')!.textContent).not.toContain('liegt jetzt');
+    await wait(900);
+    expect(saved('Einwurf')).toMatchObject({ description: 'Nur Münzen, keine Scheine' });
+    expect(waiting).toEqual([]);
+  });
+
+  it('goes on in the details when someone moves the box that is being written in on the canvas', async () => {
+    const slot = add('Einwurf'), automat = machine();
+    await open();
+    await press(box('Einwurf'), 2);
+    const label = find<HTMLTextAreaElement>('.team-wb-node .sketch-text-editor')!;
+    label.focus();
+    await write(label, 'Einwurf und Rückgabe');
+    const items = { nodeIds: [slot.id], boardId: automat.id };
+    await others({ kind: 'move-items', ...items, expected: whiteboardMoveKey(whiteboardMovePlan(board(), items) as WhiteboardMovePlan) });
+    const title = find<HTMLInputElement>('.team-wb-inspector input')!;
+    expect(title.value).toBe('Einwurf und Rückgabe');
+    expect(document.activeElement).toBe(title);
+    await wait(900);
+    expect(saved('Einwurf und Rückgabe')).toMatchObject({ id: slot.id, boardId: automat.id });
+    // A click on the canvas closes it, like every other box.
+    await press(find('[data-testid="pane"]'));
+    expect(find('.team-wb-inspector')!.textContent).not.toContain('liegt jetzt');
+    expect(waiting).toEqual([]);
+  });
+
+  it('brings a removed sub-board back with its contents', async () => {
+    const automat = machine();
+    add('Einwurf', automat.id);
+    await open();
+    await press(box('Automat'));
+    await press(button('Unterboard löschen', find('.team-wb-inspector')!));
+    expect(find('.team-wb-inspector .team-wb-remove')!.textContent).toContain('Rückgängig holt alles zurück.');
+    await press(button('Für alle löschen', find('.team-wb-inspector')!));
+    expect(titles()).toEqual([]);
+    await press(button('Rückgängig'));
+    expect(titles()).toEqual(['Automat']);
+    expect(saved('Einwurf')).toMatchObject({ boardId: automat.id });
   });
 });

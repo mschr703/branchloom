@@ -8,6 +8,7 @@ export async function exerciseTeamSubBoard(window: BrowserWindow, guest: TeamRem
   const board = (await send({ kind: 'create-node', title: 'Checkout flow', x: 400, y: 420, subBoard: true })).node;
   if (!board?.subBoard) throw new Error('The coordinator did not store the sub-board.');
   await send({ kind: 'create-node', title: 'Pay by card', x: 40, y: 40, boardId: board.id });
+  await send({ kind: 'create-node', title: 'Receipt', x: 0, y: 760 });
   const added = await window.webContents.executeJavaScript(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 120; attempt += 1) {
@@ -30,6 +31,15 @@ export async function exerciseTeamSubBoard(window: BrowserWindow, guest: TeamRem
     await wait(() => box('Pay in cash'), 'saved box on the canvas');
     document.querySelector('.wb-path-back').click();
     await wait(() => box('Shared product direction') && !box('Pay by card') && !document.querySelector('.wb-path'), 'way back');
+    // A box of the main board moves inside after a preview, and undo brings it back.
+    const level = async () => (await window.studio.teamWhiteboard({ ...${JSON.stringify(scope)}, levels: true })).nodes.find((node) => node.title === 'Receipt')?.boardId ?? null;
+    (await wait(() => box('Receipt'), 'box to move')).click();
+    (await wait(() => document.querySelector('.wb-selection-bar [data-wb-move]:enabled'), 'move')).click();
+    (await wait(() => [...document.querySelectorAll('.wb-move label')].find((label) => label.textContent.includes('Checkout flow'))?.querySelector('input'), 'place to move to')).click();
+    (await wait(() => document.querySelector('.wb-move .primary-button:enabled'), 'confirmed move')).click();
+    await wait(async () => await level() === saved.boardId && !box('Receipt'), 'moved box');
+    (await wait(() => [...document.querySelectorAll('.wb-step')].slice(0, 1).find((step) => !step.disabled), 'undo')).click();
+    await wait(async () => await level() === null && box('Receipt'), 'move taken back');
     return saved.boardId;
   })().catch((error) => ({ smokeError: String(error?.stack ?? error) }))`) as unknown;
   if (added !== board.id) throw new Error(typeof added === 'object' && added ? String((added as { smokeError?: string }).smokeError) : 'The new box is not on the open sub-board.');

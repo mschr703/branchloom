@@ -260,6 +260,8 @@
   .wb-selection-bar { gap: 1px; padding: 3px; }
   .wb-selection-bar > button { min-width: 44px; padding-inline: 3px; }
   .wb-selection-bar > .wb-selection-clear { min-width: 32px; margin-left: 0; }
+  /* The first tool in the rail shows the same number. */
+  .wb-selection-bar > strong { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 }
 @media (pointer: coarse) {
   .sketch-tools .sketch-shortcuts button, .wb-selection-bar > button { min-height: 44px; }

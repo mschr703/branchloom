@@ -7,6 +7,7 @@ import { StudioStore } from '../../src/main/store';
 import { applyTeamWhiteboardMutation, readTeamWhiteboard } from '../../src/main/team-whiteboard';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace } from '../../src/main/team-workspace';
 import { createWhiteboardNode } from '../../src/main/whiteboard';
+import { whiteboardMoveKey, whiteboardMovePlan, type WhiteboardMovePlan } from '../../src/shared/whiteboard-move';
 import type { TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSnapshot } from '../../src/shared/team-whiteboard';
 import { NO_TEAM_STEPS, rememberTeamStep, teamStepOperation, teamWhiteboardStep, tookTeamStep, type TeamStepDirection } from '../../src/shared/team-whiteboard-steps';
 
@@ -20,21 +21,22 @@ function fixture() {
     createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor', projectId).secret, name).credential;
   const me = member('Ada'), other = member('Ben');
   const board = () => readTeamWhiteboard(store, { projectId, credential: me, levels: true });
-  const send = (operation: unknown, credential = other) =>
-    applyTeamWhiteboardMutation(store, { credential, projectId, operation, mutationId: randomUUID() });
+  const send = (operation: unknown, credential = other, mutationId = randomUUID()) =>
+    applyTeamWhiteboardMutation(store, { credential, projectId, operation, mutationId });
   let steps = NO_TEAM_STEPS, clock = 0;
   const act = (operation: TeamWhiteboardOperation): TeamWhiteboardMutationResult => {
-    const before = board(), result = send(operation, me);
+    const before = board(), id = randomUUID(), result = send(operation, me, id);
     clock += 60_000;
-    steps = rememberTeamStep(steps, teamWhiteboardStep(operation, before, result), clock);
+    steps = rememberTeamStep(steps, teamWhiteboardStep(operation, before, result, id), clock);
     return result;
   };
   const take = (direction: TeamStepDirection): boolean => {
     const step = steps[direction].at(-1);
     const operation = step && teamStepOperation(step, direction, board());
     if (!operation) return false;
-    send(operation, me);
-    steps = tookTeamStep(steps, direction);
+    const id = randomUUID();
+    send(operation, me, id);
+    steps = tookTeamStep(steps, direction, operation, id);
     return true;
   };
   const picture = ({ nodes, edges, sections }: TeamWhiteboardSnapshot = board()) => ({
@@ -160,7 +162,7 @@ describe('taking back own edits on the team Whiteboard', () => {
 
     const typed = (title: string, base: string, at: number, now = steps()) => {
       const before = board(), operation: TeamWhiteboardOperation = { kind: 'update-node', id: price.id, expectedRevision: node(price.id).revision, title, base: { title: base } };
-      return rememberTeamStep(now, teamWhiteboardStep(operation, before, send(operation)), at);
+      return rememberTeamStep(now, teamWhiteboardStep(operation, before, send(operation), randomUUID()), at);
     };
     let now = typed('Preis p', 'Preis', 0);
     now = typed('Preis prüfen', 'Preis p', 1_500, now);
@@ -177,10 +179,10 @@ describe('taking back own edits on the team Whiteboard', () => {
     expect(steps()).toEqual(NO_TEAM_STEPS);
     let now = steps();
     const step = teamWhiteboardStep({ kind: 'update-node', id: price.id, expectedRevision: 1, x: 5 }, board(),
-      { projectId: price.projectId, revision: 9, repeated: false, node: { ...price, x: 5 } });
+      { projectId: price.projectId, revision: 9, repeated: false, node: { ...price, x: 5 } }, randomUUID());
     for (let i = 0; i < 60; i++) now = rememberTeamStep(now, step, i * 60_000);
     expect(now.undo).toHaveLength(50);
-    expect(rememberTeamStep(tookTeamStep(now, 'undo'), step, 0).redo).toEqual([]);
+    expect(rememberTeamStep(tookTeamStep(now, 'undo', { kind: 'change-set', changes: [] }, randomUUID()), step, 0).redo).toEqual([]);
   });
 
   it('is not offered for a set that would no longer fit into one request', () => {
@@ -188,7 +190,7 @@ describe('taking back own edits on the team Whiteboard', () => {
     const boxes = Array.from({ length: 30 }, (_, i) => ({ ...add('Box ' + i), description: 'x'.repeat(2_000) }));
     const before = { ...board(), nodes: boxes };
     expect(teamWhiteboardStep({ kind: 'change-set', changes: boxes.map(item => ({ kind: 'delete-node', id: item.id, expectedUpdatedAt: item.updatedAt })) },
-      before, { projectId: before.projectId, revision: 9, repeated: false, changed: 30 })).toBeNull();
+      before, { projectId: before.projectId, revision: 9, repeated: false, changed: 30 }, randomUUID())).toBeNull();
   });
 });
 
@@ -237,8 +239,10 @@ describe('steps on a sub-board', () => {
     const first = act(inside('')).node!;
     expect(take('undo')).toBe(true);
     expect(node(first.id)).toBeUndefined();
-    // The host gives a sub-board its identity, so the same one cannot return.
-    expect(steps().redo).toEqual([]);
+    expect(take('redo')).toBe(true);
+    expect(node(first.id)).toMatchObject({ title: 'Automat', subBoard: true, x: 600 });
+    expect(take('undo')).toBe(true);
+    expect(steps().undo).toEqual([]);
 
     const second = act(inside('')).node!;
     const note = send({ kind: 'create-node', title: 'Einwurf', x: 40, y: 0, boardId: second.id }).node!;
@@ -263,12 +267,52 @@ describe('steps on a sub-board', () => {
     expect(node(slot.id)).toMatchObject({ boardId: machine.id });
   });
 
-  it('cannot take back the removal of a sub-board, and earlier steps do not skip past it', () => {
-    const { act, take, send, steps } = fixture();
-    const machine = send(inside('')).node!;
-    act({ kind: 'create-node', title: 'Stadt', x: 0, y: 0 });
-    act({ kind: 'delete-board', id: machine.id, expectedRevision: 0, contents: 0 });
-    expect(steps()).toEqual(NO_TEAM_STEPS);
-    expect(take('undo')).toBe(false);
+  it('brings a removed sub-board back with everything in it, for the steps before it too', () => {
+    const { act, take, send, node, picture } = fixture();
+    const machine = act(inside('')).node!;
+    const slot = act({ kind: 'create-node', title: 'Einwurf', x: 40, y: 0, boardId: machine.id }).node!;
+    const city = act({ kind: 'create-node', title: 'Stadt', x: 0, y: 0 }).node!;
+    act({ kind: 'create-edge', sourceId: city.id, targetId: machine.id, label: 'führt zu' });
+    const full = picture();
+    act({ kind: 'delete-board', id: machine.id, expectedRevision: 0, contents: 1 });
+    const gone = picture();
+    for (let turn = 0; turn < 2; turn++) {
+      expect(take('undo')).toBe(true);
+      expect(picture()).toEqual(full);
+      expect(node(slot.id)).toMatchObject({ boardId: machine.id });
+      expect(take('redo')).toBe(true);
+      expect(picture()).toEqual(gone);
+    }
+    for (let turn = 0; turn < 5; turn++) expect(take('undo')).toBe(true);
+    expect(picture()).toMatchObject({ nodes: [], edges: [] });
+    // Even an own new sub-board returns as the same one, so that everything after it fits again.
+    for (let turn = 0; turn < 4; turn++) expect(take('redo')).toBe(true);
+    expect(picture()).toEqual(full);
+    expect(take('redo')).toBe(true);
+    expect(picture()).toEqual(gone);
+    send({ kind: 'create-node', title: 'Notiz', x: 0, y: 900 });
+    expect(take('undo')).toBe(true);
+    expect(node(slot.id)).toMatchObject({ boardId: machine.id });
+  });
+
+  it('takes a move between levels back as a whole, connections included', () => {
+    const { act, take, send, node, add, board, picture } = fixture();
+    const machine = send(inside('')).node!, slot = add('Einwurf'), price = add('Preis', 300);
+    send({ kind: 'create-edge', sourceId: slot.id, targetId: price.id, label: 'dann' });
+    act({ kind: 'update-node', id: slot.id, expectedRevision: 0, x: 80, y: 20, base: { x: 0, y: 0 } });
+    const before = picture(), items = { nodeIds: [slot.id], boardId: machine.id };
+    act({ kind: 'move-items', ...items, expected: whiteboardMoveKey(whiteboardMovePlan(board(), items) as WhiteboardMovePlan) });
+    expect(node(slot.id).boardId).toBe(machine.id);
+    expect(take('undo')).toBe(true);
+    expect(picture()).toEqual(before);
+    expect(take('undo')).toBe(true);
+    expect(node(slot.id)).toMatchObject({ x: 0, y: 0 });
+    expect(take('redo')).toBe(true);
+    expect(take('redo')).toBe(true);
+    expect(node(slot.id).boardId).toBe(machine.id);
+    // Somebody renamed it there. The host refuses, and the app forgets the way back.
+    send({ kind: 'update-node', id: slot.id, expectedRevision: node(slot.id).revision, title: 'Münzeinwurf', base: { title: 'Einwurf' } });
+    expect(() => take('undo')).toThrow('changed');
+    expect(node(slot.id)).toMatchObject({ title: 'Münzeinwurf', boardId: machine.id });
   });
 });

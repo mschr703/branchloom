@@ -106,6 +106,7 @@ export function checkedTeamWhiteboardReceipt(value: TeamWhiteboardMutationResult
   const receipt = { projectId, revision, repeated };
   switch (operation.kind) {
     case 'set-board-auto-fill':
+    case 'take-back':
       if (Object.keys(value).some(key => !Object.hasOwn(receipt, key))) throw new Error(invalid);
       return receipt;
     case 'sync-board-cards':

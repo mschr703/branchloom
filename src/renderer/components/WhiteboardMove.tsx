@@ -5,11 +5,13 @@ import { useWhiteboardLevelText } from './whiteboard-level-language';
 import './whiteboard-move.css';
 
 /** Where the marked items go, and what becomes of their connections. Nothing moves before the person confirms it. */
-export function WhiteboardMove({ move, nodes, boards, above, busy, onMove, onCancel }: {
+export function WhiteboardMove({ move, nodes, boards, above, busy, refused, onMove, onCancel }: {
   move: ReturnType<typeof useWhiteboardMove>; nodes: readonly WhiteboardNode[];
   /** Sub-boards on the open level that are not marked themselves, with what they hold. */
   boards: ReadonlyArray<{ id: string; title: string; holds: string }>;
-  above?: { id: string | null; title: string }; busy: boolean; onMove: () => void; onCancel: () => void;
+  above?: { id: string | null; title: string }; busy: boolean;
+  /** Why this person may not move what is marked. */
+  refused?: string; onMove: () => void; onCancel: () => void;
 }) {
   const text = useWhiteboardLevelText();
   const id = useId();
@@ -28,7 +30,7 @@ export function WhiteboardMove({ move, nodes, boards, above, busy, onMove, onCan
   const option = (value: string | null, title: string, note?: string) => <label key={value ?? ''}>
     <input type="radio" name={id} checked={open.to === value} disabled={busy} onChange={() => move.choose(value)} /><span>{title}</span>{note && <small>{note}</small>}</label>;
   return <form ref={panel} className="wb-move" aria-labelledby={id + '-title'}
-    onSubmit={event => { event.preventDefault(); if (move.input && !busy) onMove(); }}
+    onSubmit={event => { event.preventDefault(); if (move.input && !busy && !refused) onMove(); }}
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onCancel(); } }}>
     <h3 id={id + '-title'}>{text.moveTitle}</h3>
     <fieldset><legend>{text.moveWhere}</legend>
@@ -44,8 +46,9 @@ export function WhiteboardMove({ move, nodes, boards, above, busy, onMove, onCan
       {shown.removed.map(edge => <li key={edge.id}>{line(edge)} <small>{text.moveGone}</small></li>)}
     </ul></div>}
     {shown && shown.blocked.length > 0 && <p role="alert">{text.moveBlocked(shown.blocked.map(line).join(', '))}</p>}
+    {refused && <p role="alert">{refused}</p>}
     {plan === 'depth' && <p role="alert">{text.moveDeep}</p>}
-    <div className="wb-actions"><button type="submit" className="primary-button" disabled={busy || !move.input}>{text.move}</button>
+    <div className="wb-actions"><button type="submit" className="primary-button" disabled={busy || !move.input || !!refused}>{text.move}</button>
       <button type="button" className="text-button" disabled={busy} onClick={onCancel}>{text.cancel}</button></div>
   </form>;
 }

@@ -22,16 +22,17 @@ type Change = { table: Table; id: string; before: Row | null; after: Row | null 
 type Picture = { node_id: string; project_id: string; png_data: Buffer; created_at: string; updated_at: string };
 type PictureChange = { id: string; before: Picture | null; after: Picture | null };
 type Links = { edgeCards: Array<{ edge_id: string; card_id: string; created_at: string }>; importCards: Array<{ card_id: string; node_id: string }> };
-type Step = { at: number; changes: Change[]; pictures: PictureChange[]; links: Links };
-type Stacks = { undo: Step[]; redo: Step[] };
+/** The rows of one change on both sides of it. */
+export type WhiteboardRowStep = { at: number; changes: Change[]; pictures: PictureChange[]; links: Links };
+type Stacks = { undo: WhiteboardRowStep[]; redo: WhiteboardRowStep[] };
 
-/** Versions always move forward, so they never decide whether two rows say the same. */
-const isVersion = (column: string) => column === 'updated_at' || column === 'content_revision';
+/** Versions always move forward, and a repeated edit writes its row at another time. Neither decides whether two rows say the same. */
+const isVersion = (column: string) => column === 'updated_at' || column === 'content_revision' || column === 'created_at';
 const same = (left: Row | null | undefined, right: Row | null | undefined) => left && right
   ? Object.keys(left).every(column => isVersion(column) || left[column] === right[column]) : !left && !right;
 
 /** The row whose wording this step changed, if it changed nothing else. */
-function typedIn(step: Step): string | null {
+function typedIn(step: WhiteboardRowStep): string | null {
   const [change, ...more] = step.changes;
   if (!change?.before || !change.after || more.length || step.pictures.length) return null;
   const { before, after } = change;
@@ -59,6 +60,14 @@ export class WhiteboardHistory {
   record<T>(projectId: string, action: () => T, pictureIds: string[] = []): T {
     // Shared boards keep versions per member on the host. A local step would bypass them.
     if (this.isShared(projectId)) return this.settle(projectId, action);
+    const { result, step } = this.observe(projectId, action, pictureIds);
+    if (step === 'lost') this.projects.delete(projectId);
+    else if (step) this.remember(projectId, step);
+    return result;
+  }
+
+  /** Runs one change and returns what it did to the rows. Null for nothing, 'lost' if that is more than rows can bring back. */
+  observe<T>(projectId: string, action: () => T, pictureIds: string[] = []): { result: T; step: WhiteboardRowStep | 'lost' | null } {
     const before = this.rows(projectId);
     const pictures = this.pictureVersions(projectId);
     const removed = new Map(this.withContents(projectId, pictureIds).map(id => [id, this.picture(projectId, id)] as const));
@@ -66,7 +75,7 @@ export class WhiteboardHistory {
     const dependencies = this.dependencies(projectId);
     const result = action();
     const after = this.rows(projectId);
-    const step: Step = { at: Date.now(), changes: [], pictures: [], links: { edgeCards: [], importCards: [] } };
+    const step: WhiteboardRowStep = { at: Date.now(), changes: [], pictures: [], links: { edgeCards: [], importCards: [] } };
     const add = (table: Table, id: string) => step.changes.push({ table, id, before: before[table].get(id) ?? null, after: after[table].get(id) ?? null });
     for (const table of TABLES)
       for (const id of new Set([...before[table].keys(), ...after[table].keys()]))
@@ -80,16 +89,15 @@ export class WhiteboardHistory {
       step.pictures.push({ id, before: old, after: this.picture(projectId, id) });
       if (!step.changes.some(change => change.table === 'whiteboard_nodes' && change.id === id)) add('whiteboard_nodes', id);
     }
-    if (!step.changes.length) return result;
+    if (!step.changes.length) return { result, step: null };
     // A start dependency also changed cards. It is confirmed and removed on its own terms.
-    if (lost || dependencies !== this.dependencies(projectId)) { this.projects.delete(projectId); return result; }
+    if (lost || dependencies !== this.dependencies(projectId)) return { result, step: 'lost' };
     const kept = this.links(projectId);
     step.links = {
       edgeCards: links.edgeCards.filter(link => !kept.edgeCards.some(item => item.edge_id === link.edge_id)),
       importCards: links.importCards.filter(link => !kept.importCards.some(item => item.card_id === link.card_id)),
     };
-    this.remember(projectId, step);
-    return result;
+    return { result, step };
   }
 
   /** For a change that also reaches cards or ideas. Earlier steps must not skip past it. */
@@ -117,7 +125,8 @@ export class WhiteboardHistory {
     else stacks.redo.push(step);
   }
 
-  private apply(projectId: string, step: Step, direction: 'undo' | 'redo'): void {
+  /** Needs a transaction around it. Throws when something in these rows, or on top of them, is newer than the step. */
+  apply(projectId: string, step: WhiteboardRowStep, direction: 'undo' | 'redo'): void {
     const { db } = this.store;
     const [from, to] = direction === 'undo' ? ['after', 'before'] as const : ['before', 'after'] as const;
     const expected = this.rows(projectId);
@@ -177,7 +186,7 @@ export class WhiteboardHistory {
       'UPDATE whiteboard_import_cards SET node_id = @node_id WHERE card_id = @card_id AND node_id IS NULL').run(link);
   }
 
-  private remember(projectId: string, step: Step): void {
+  private remember(projectId: string, step: WhiteboardRowStep): void {
     const stacks = this.projects.get(projectId) ?? { undo: [], redo: [] };
     // Keep the projects used last.
     this.projects.delete(projectId);

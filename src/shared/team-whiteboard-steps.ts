@@ -10,7 +10,11 @@ type ColumnState = { title?: string; x?: number; y?: number };
 type Part<T> = { id: string; before: T | null; after: T | null };
 
 /** One own edit of a shared Whiteboard with the values on both sides of it. */
-export interface TeamWhiteboardStep { nodes: Part<NodeState>[]; edges: Part<EdgeState>[]; column?: Part<ColumnState>; typed?: string }
+export interface TeamWhiteboardStep {
+  nodes: Part<NodeState>[]; edges: Part<EdgeState>[]; column?: Part<ColumnState>; typed?: string;
+  /** A move between levels or a removed sub-board. Only the host can restore it, by the mutation ID. `items` are what it was about. */
+  command?: { id: string; items: string[] };
+}
 export type TeamStepDirection = 'undo' | 'redo';
 /** Lives in the open window only. The host knows nothing about it and checks every step like any other edit. */
 export interface TeamSteps { undo: readonly (TeamWhiteboardStep & { at: number })[]; redo: readonly (TeamWhiteboardStep & { at: number })[] }
@@ -48,7 +52,7 @@ function edited<T extends object>(id: string, before: T, after: T): Part<T>[] {
 
 /** Null when the edit cannot be taken back. Earlier steps must not skip past it. */
 export function teamWhiteboardStep(operation: TeamWhiteboardOperation, board: TeamWhiteboardSnapshot,
-  result: TeamWhiteboardMutationResult): TeamWhiteboardStep | null {
+  result: TeamWhiteboardMutationResult, mutationId: string): TeamWhiteboardStep | null {
   const step: TeamWhiteboardStep = { nodes: [], edges: [] };
   const node = (id: string) => board.nodes.find(item => item.id === id);
   const edge = (id: string) => board.edges.find(item => item.id === id);
@@ -128,6 +132,12 @@ export function teamWhiteboardStep(operation: TeamWhiteboardOperation, board: Te
       [step.column] = edited<ColumnState>(operation.id, pick(old, ['title', 'x', 'y']), pick(result.section, ['title', 'x', 'y']));
       break;
     }
+    case 'delete-board':
+      step.command = { id: mutationId, items: [operation.id] };
+      break;
+    case 'move-items':
+      step.command = { id: mutationId, items: [...operation.nodeIds, ...operation.sectionIds ?? [], ...operation.lineIds ?? []] };
+      break;
     default: return null;
   }
   const parts = step.nodes.length + step.edges.length;
@@ -147,6 +157,7 @@ export function teamStepOperation(step: TeamWhiteboardStep, direction: TeamStepD
     const upper = state.above === null ? null : stack.find(item => item.id === state.above);
     return upper ? upper.y + 1 : upper === null && stack[0] ? stack[0].y : state.y ?? 0;
   };
+  if (step.command) return { kind: 'take-back', id: step.command.id };
   if (step.column) {
     const { id } = step.column, [from, to] = sides(step.column);
     const current = board.sections?.find(item => item.id === id && item.layout === 'column');
@@ -204,7 +215,7 @@ export function teamStepOperation(step: TeamWhiteboardStep, direction: TeamStepD
 
 export function rememberTeamStep(steps: TeamSteps, step: TeamWhiteboardStep | null, at: number): TeamSteps {
   if (!step) return NO_TEAM_STEPS;
-  if (!step.nodes.length && !step.edges.length && !step.column) return steps;
+  if (!step.nodes.length && !step.edges.length && !step.column && !step.command) return steps;
   const last = steps.undo.at(-1), typed = step.nodes[0];
   if (step.typed && typed && last?.nodes.length === 1 && !last.edges.length && at - last.at < TYPING_PAUSE_MS
     && last.nodes[0]!.id === step.typed && (last.typed || !last.nodes[0]!.before)) {
@@ -215,12 +226,15 @@ export function rememberTeamStep(steps: TeamSteps, step: TeamWhiteboardStep | nu
   return { undo: [...steps.undo, { ...step, at }].slice(-MAX_STEPS), redo: [] };
 }
 
-export function tookTeamStep(steps: TeamSteps, direction: TeamStepDirection): TeamSteps {
+/** `operation` is what the step was taken with, under this mutation ID. */
+export function tookTeamStep(steps: TeamSteps, direction: TeamStepDirection, operation: TeamWhiteboardOperation, mutationId: string): TeamSteps {
   const step = steps[direction].at(-1);
   if (!step) return steps;
   const rest = steps[direction].slice(0, -1);
-  // The host gives a new column or sub-board a new identity, so an undone one cannot return for the steps after it.
-  const once = (step.column && !step.column.before) || step.nodes.some(part => !part.before && part.after?.subBoard);
-  if (direction === 'undo') return { undo: rest, redo: once ? [] : [...steps.redo, step] };
-  return { undo: [...steps.undo, step], redo: rest };
+  // What the host restores as a whole, it also takes away again as a whole.
+  const next = operation.kind === 'take-back' || operation.kind === 'delete-board'
+    ? { at: step.at, nodes: [], edges: [], command: { id: mutationId, items: step.command?.items ?? step.nodes.map(part => part.id) } } : step;
+  // The host gives a new column a new identity, so an undone one cannot return for the steps after it.
+  if (direction === 'undo') return { undo: rest, redo: step.column && !step.column.before ? [] : [...steps.redo, next] };
+  return { undo: [...steps.undo, next], redo: rest };
 }

@@ -11,7 +11,7 @@ import { WhiteboardFreeLineLayer } from './WhiteboardFreeLineLayer';
 import { LocalAttachmentLabel, sharedBoxGeometry, sharedGeometry, sharedGeometryTypes, TeamWhiteboardChecklist } from './TeamWhiteboardProjection';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Background, Controls, Handle, MarkerType, NodeChangeset, Position, ReactFlow, SelectionMode, useNodesState, type Edge, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
-import { ArrowDown, ArrowRight, ArrowUp, Columns2, Focus, Layers2, LayoutList, Link2, RefreshCw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, Columns2, Focus, FolderInput, Layers2, LayoutList, Link2, RefreshCw, Trash2 } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import { projectMemberColor } from '../../shared/team-member-color';
 import type { WhiteboardNodeShape, WhiteboardSection } from '../../shared/types';
@@ -25,13 +25,16 @@ import { columnAppend, columnPosition, dragPoint, protectedMember, shiftsProtect
 import type { TeamPlanRequest, TeamWhiteboardMutationResult, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardPromotionPreview, TeamWhiteboardSelectionMember, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
 import { NO_TEAM_STEPS, rememberTeamStep, teamStepOperation, teamWhiteboardStep, tookTeamStep, type TeamStepDirection } from '../../shared/team-whiteboard-steps';
 import { MAX_WHITEBOARD_DEPTH, whiteboardInside, whiteboardLevel } from '../../shared/whiteboard-levels';
-import { teamBoardRemovable, usesTeamLevels } from '../team-whiteboard-levels';
+import { whiteboardMoveKey, whiteboardMovePlan } from '../../shared/whiteboard-move';
+import { teamBoardRemovable, teamMoveAllowed, usesTeamLevels } from '../team-whiteboard-levels';
 import { levelOf, useLevelArrival, useWhiteboardLevels } from '../whiteboard-levels';
+import { useWhiteboardMove, type MarkedItems } from '../whiteboard-move';
 import { TeamWhiteboardBatch } from './TeamWhiteboardBatch';
 import { TeamPlanBundleComposer } from './TeamPlanBundleComposer';
 import { useKeyHints } from './ShortcutKeys';
 import { whiteboardFit, whiteboardFocus, WhiteboardShortcuts, useWhiteboardKeys } from './WhiteboardShortcuts';
 import { whiteboardEdgeTypes } from './WhiteboardLine';
+import { WhiteboardMove } from './WhiteboardMove';
 import { SubBoardFoot, WhiteboardPath } from './WhiteboardPath';
 import { useWhiteboardLevelText } from './whiteboard-level-language';
 import { WhiteboardUndo } from './WhiteboardUndo';
@@ -52,7 +55,7 @@ const shapeDragType = 'application/x-branchloom-team-whiteboard-shape';
 const draftNodeId = 'team-whiteboard-new-draft';
 const selectionTimeoutMs = 15_000;
 type NodeFields = Pick<TeamWhiteboardNode, 'title' | 'description' | 'x' | 'y' | 'shape'>;
-type NodeDraft = NodeFields & { id: string; expectedRevision: number; base: NodeFields };
+type NodeDraft = NodeFields & { id: string; boardId: string | null; expectedRevision: number; base: NodeFields };
 type Pending = { mutationId: string; operation: TeamWhiteboardOperation };
 type OutboxItem = Awaited<ReturnType<typeof window.studio.pendingTeamWhiteboardMutations>>[number];
 type RequestNotice = { id: string; mutationId: string; preview: TeamWhiteboardPromotionPreview };
@@ -87,6 +90,7 @@ function outboxSummary(operation: TeamWhiteboardOperation): string {
     case 'delete-node': return `Box löschen: ${operation.id.slice(0, 8)}`;
     case 'delete-board': return `Unterboard löschen: ${operation.id.slice(0, 8)}`;
     case 'move-items': return `Auf eine andere Ebene verschieben · ${operation.nodeIds.length}`;
+    case 'take-back': return 'Schritt auf dem Whiteboard zurücknehmen';
     case 'create-column': return `Neue Spalte: ${operation.title}`;
     case 'update-column': return `Spalte ändern: ${operation.title ?? operation.id.slice(0, 8)}`;
     case 'delete-column': return `Spalte entfernen: ${operation.id.slice(0, 8)}`;
@@ -146,7 +150,7 @@ function nodeFields(node: TeamWhiteboardNode): NodeFields {
 }
 
 function nodeDraft(node: TeamWhiteboardNode): NodeDraft {
-  return { id: node.id, expectedRevision: node.revision, ...nodeFields(node), base: nodeFields(node) };
+  return { id: node.id, boardId: node.boardId ?? null, expectedRevision: node.revision, ...nodeFields(node), base: nodeFields(node) };
 }
 
 function rebaseNodeDraft(draft: NodeDraft, node: TeamWhiteboardNode): NodeDraft {
@@ -158,11 +162,14 @@ function rebaseNodeDraft(draft: NodeDraft, node: TeamWhiteboardNode): NodeDraft 
     return { value: locallyChanged ? draft[key] : latest[key], base: locallyChanged ? draft.base[key] : latest[key] };
   };
   const title = field('title'); const description = field('description');
-  const x = field('x'); const y = field('y'); const shape = field('shape');
+  // A place on one level means nothing on another.
+  const boardId = node.boardId ?? null;
+  const place = <K extends 'x' | 'y'>(key: K) => boardId === draft.boardId ? field(key) : { value: latest[key], base: latest[key] };
+  const x = place('x'); const y = place('y'); const shape = field('shape');
   const base = { title: title.base, description: description.base, x: x.base, y: y.base, shape: shape.base };
   const dirty = title.value !== base.title || description.value !== base.description || x.value !== base.x ||
     y.value !== base.y || shape.value !== base.shape;
-  return { ...draft, title: title.value, description: description.value, x: x.value, y: y.value, shape: shape.value,
+  return { ...draft, boardId, title: title.value, description: description.value, x: x.value, y: y.value, shape: shape.value,
     base, expectedRevision: dirty ? draft.expectedRevision : node.revision };
 }
 
@@ -233,6 +240,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const [selectedColumnId, setSelectedColumnId] = useState('');
   const [movingColumn, setMovingColumn] = useState<ColumnMove | null>(null);
   const [insertion, setInsertion] = useState<ColumnDrop | null>(null);
+  const [dropBoardId, setDropBoardId] = useState<string | null>(null);
   const dragStart = useRef<TeamWhiteboardSnapshot | null>(null);
   const inspectorRef = useRef<HTMLElement>(null);
   /** The last answer of the host, also between two renderings. */
@@ -299,7 +307,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const openedNode = useRef('');
   const generation = useRef(0);
   const inFlightGeneration = useRef<number | null>(null);
-  const queuedRefresh = useRef(false);
+  /** Everyone who asked while a read was under way. That read may have begun before their change. */
+  const queuedRefresh = useRef<Array<() => void>>([]);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const pendingRef = useRef(pending);
@@ -339,9 +348,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     }; })));
   }, [setNodes]);
 
-  const refresh = useCallback(async () => {
+  /** Settles once a read that began after this call has been shown. */
+  const refresh = useCallback(async (): Promise<void> => {
     const currentGeneration = generation.current;
-    if (inFlightGeneration.current === currentGeneration) { queuedRefresh.current = true; return; }
+    if (inFlightGeneration.current === currentGeneration) return new Promise(resolve => { queuedRefresh.current.push(resolve); });
     inFlightGeneration.current = currentGeneration;
     // A read already in flight at the time of a policy change cannot verify that write.
     const verification = policyWrite.current?.verifying ? policyWrite.current : null;
@@ -414,7 +424,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       }
       if (inFlightGeneration.current === currentGeneration) {
         inFlightGeneration.current = null;
-        if (queuedRefresh.current && generation.current === currentGeneration) { queuedRefresh.current = false; void refresh(); }
+        if (queuedRefresh.current.length && generation.current === currentGeneration) {
+          const waiting = queuedRefresh.current.splice(0);
+          void refresh().then(() => { for (const resolve of waiting) resolve(); });
+        }
       }
     }
   }, [workspaceId, projectId, memberId, openNodeId, openRequest, setNodes, draw, openLevel, nearestLevel]);
@@ -437,7 +450,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
 
   useEffect(() => {
     generation.current++;
-    queuedRefresh.current = false;
+    for (const resolve of queuedRefresh.current.splice(0)) resolve();
     policyWrite.current = null; setSavingPolicy(false); setPolicyError(false);
     openedNode.current = ''; returnedNode.current = '';
     selectedIdsRef.current = []; setSteps(NO_TEAM_STEPS);
@@ -543,7 +556,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     return nodes.map((node) => selected.has(node.id) ? { ...node, className: `${node.className} remote-selected` } : node);
   }, [nodes, peers]);
 
-  const selected = snapshot?.nodes.find((node) => node.id === selectedId);
+  const here = snapshot?.nodes.find((node) => node.id === selectedId);
+  /** The box that is open for editing. It stays open when someone puts it on another level. */
+  const selected = here ?? (draft?.id === selectedId ? whole?.nodes.find(node => node.id === selectedId) : undefined);
+  /** The name of the level where that box lies now. */
+  const movedTo = selected && !here ? (selected.boardId && whole?.nodes.find(node => node.id === selected.boardId)?.title) || 'Whiteboard' : '';
   const columns = useMemo(() => snapshot?.sections?.filter(section => section.layout === 'column') ?? [], [snapshot]);
   const lockedColumns = useMemo(() => new Set(snapshot?.nodes.flatMap(node =>
     node.sectionId && protectedMember(node, canAcceptPlan) ? [node.sectionId] : [])), [snapshot, canAcceptPlan]);
@@ -563,9 +580,13 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const colorMembers = projectMembers === undefined ? fallbackMembers : projectMembers;
   const writable = canEdit && !stale && !comparing;
   const selectedEditable = writable && !!selected && editable(selected);
-  const inside = useMemo(() => whole && selected?.subBoard ? whiteboardInside(whole, selected.id) : null, [whole, selected]);
+  const marked = selectedIds.length > 1 ? selectedIds : here && !here.localAttachment ? [here.id] : [];
+  const markedItems: MarkedItems = { nodeIds: marked, sectionIds: selectedColumn ? [selectedColumn.id] : [], lineIds: [] };
+  const levelMove = useWhiteboardMove({ whole: whole ?? noBoard, from: boardId, marked: markedItems });
+  const moveRefused = !!whole && !!levelMove.plan && typeof levelMove.plan !== 'string' && !teamMoveAllowed(whole, levelMove.plan, canAcceptPlan);
+  const inside = useMemo(() => whole && here?.subBoard ? whiteboardInside(whole, here.id) : null, [whole, here]);
   promotionContextRef.current = `${selectedId}:${selected?.revision ?? ''}:${selectedTargetColumnId}:${selectedExistingCardId ?? ''}`;
-  const canPromote = Boolean(canAcceptPlan && selected?.planState === 'draft' && !selected.reference && !selected.localAttachment &&
+  const canPromote = Boolean(canAcceptPlan && here && selected?.planState === 'draft' && !selected.reference && !selected.localAttachment &&
     (selected.shape === 'card' || selected.shape === 'step') && board?.columns.length && !stale);
   const ownRequests = canProposePlan && !canAcceptPlan && !stale && snapshot?.projectId === projectId ? planRequests : null;
   const existingRequest = ownRequests?.find(request =>
@@ -575,7 +596,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     request.nodeId === selected?.id && request.id === notice.id &&
     (existingRequest ? existingRequest.id === request.id : request.status !== 'pending') &&
     matchesSubmission(request, memberId, notice.mutationId, notice.preview));
-  const canRequestPlan = Boolean(ownRequests && !existingRequest && feedback?.status !== 'approved' &&
+  const canRequestPlan = Boolean(ownRequests && here && !existingRequest && feedback?.status !== 'approved' &&
     selected?.planState === 'draft' && !selected.reference && !selected.localAttachment && (selected.shape === 'card' || selected.shape === 'step') && board?.columns.length);
   const edgeAppearanceDirty = Boolean(edgeBase && edgeBase.id === selectedEdgeId && (edgeAppearance.label !== edgeBase.label ||
     edgeAppearance.lineStyle !== edgeBase.lineStyle || edgeAppearance.endMarker !== edgeBase.endMarker));
@@ -656,7 +677,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const flowEdges = useMemo<Edge[]>(() => {
     const edges: Edge[] = (snapshot?.edges ?? []).map(edge => ({
       id: edge.id, source: edge.sourceId, target: edge.targetId,
-      label: edge.label || undefined, type: 'boxLine', className: `team-wb-edge ${edge.lineStyle}`,
+      label: edge.label || undefined, type: 'boxLine', className: `team-wb-edge ${edge.lineStyle}${levelMove.changing.has(edge.id) ? ' wb-edge-changing' : ''}`,
       markerEnd: edge.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed } : undefined,
     }));
     if (edgeDraft && currentLink) edges.push({ id: 'team-whiteboard-unsaved-edge', type: 'boxLine',
@@ -664,7 +685,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       className: `team-wb-edge wb-unsaved-edge ${edgeAppearance.lineStyle}`, selectable: false,
       markerEnd: edgeAppearance.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, color: 'var(--accent)' } : undefined });
     return edges;
-  }, [snapshot, edgeDraft, edgeAppearance, currentLink]);
+  }, [snapshot, edgeDraft, edgeAppearance, currentLink, levelMove.changing]);
   const editableNodes = useMemo(() => {
     if (!selectedEditable || linkedCardId || !draft || draft.id !== selectedId || editing !== selectedId) return highlightedNodes;
     const multiline = draft.shape === 'note' || draft.shape === 'text';
@@ -702,10 +723,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const flowBoxes = useMemo(() => {
     const links = snapshot?.edges ?? [];
     const ports = whiteboardPorts(snapshot?.nodes ?? [], edgeDraft && currentLink ? [...links, edgeDraft] : links);
-    return boxes.map(box => ({ ...box, ...ports.get(box.id),
+    return boxes.map(box => ({ ...box, ...ports.get(box.id), ...(box.id === dropBoardId && { className: box.className + ' wb-board-drop' }),
       draggable: box.draggable && (box.id === draftNodeId || (!unsaved && !connector.picking && !busy && writable &&
         (!box.className?.includes('team-wb-column-member') || canChangeColumns))) }));
-  }, [snapshot, edgeDraft, currentLink, boxes, connector.picking, unsaved, busy, writable, canChangeColumns]);
+  }, [snapshot, edgeDraft, currentLink, boxes, dropBoardId, connector.picking, unsaved, busy, writable, canChangeColumns]);
   const canvasNodes = snapshot ? previewColumns([...geometry, ...flowBoxes], snapshot, movingColumn, insertion) : [];
   const savedSpots = useMemo(() => [...snapshot?.sections ?? [], ...snapshot?.nodes ?? []], [snapshot]);
   const shownFlow = comparing ? review.preview({ nodes: canvasNodes, edges: flowEdges }) : { nodes: canvasNodes, edges: flowEdges };
@@ -717,7 +738,14 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   // While edits are compared, the boxes also glide between before and after.
   const spots = comparing ? shownFlow.nodes.map(({ id, position }) => ({ id, ...position })) : savedSpots;
   useCanvasGlide(canvasRef, spots);
-  useSoftSwap(inspectorRef, [...selectedIds, selectedColumnId, selectedEdgeId].join('|'));
+  useSoftSwap(inspectorRef, [...(movedTo ? [selectedId] : selectedIds), selectedColumnId, selectedEdgeId].join('|'));
+  useLayoutEffect(() => {
+    if (!movedTo || editing !== selectedId) return;
+    // The box left the canvas while someone was writing in it. The details take over with the same text.
+    setEditing('');
+    const field = inspectorRef.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(selected?.shape === 'note' || selected?.shape === 'text' ? 'textarea' : 'input');
+    field?.focus(); field?.setSelectionRange(field.value.length, field.value.length);
+  }, [movedTo, editing, selectedId, selected?.shape, setEditing]);
 
   useEffect(() => {
     // The cards lie on the main board.
@@ -893,7 +921,21 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     setInsertion(current => current?.id === target?.id && current?.top === target?.top ? current : target);
   }
 
-  function previewDrag(event: MouseEvent | TouchEvent, node: Node) {
+  /** The sub-board under the pointer while saved boxes are dragged. */
+  function boardTarget(event: MouseEvent | TouchEvent, node: Node, dragged?: Node[]): string | null {
+    if (!snapshot?.levelsEnabled || !snapshot.nodes.some(item => item.id === node.id)) return null;
+    const { x, y } = dragPoint(flowApi.current, event, node);
+    return snapshot.nodes.find(item => {
+      if (!item.subBoard || item.id === node.id || dragged?.some(other => other.id === item.id)) return false;
+      const { width, height } = { ...whiteboardColumnNodeSize(item), ...nodes.find(drawn => drawn.id === item.id)?.measured };
+      return x >= item.x && x <= item.x + width && y >= item.y && y <= item.y + height;
+    })?.id ?? null;
+  }
+
+  function previewDrag(event: MouseEvent | TouchEvent, node: Node, dragged?: Node[]) {
+    const into = canMove ? boardTarget(event, node, dragged) : null;
+    setDropBoardId(into);
+    if (into) { showInsertion(null); return; }
     if (!snapshot?.columnsEnabled || !writable || busy) return;
     const column = columns.find(item => node.id === 'whiteboard-section:' + item.id);
     if (column) {
@@ -906,11 +948,23 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   }
 
   function finishDrag(event: MouseEvent | TouchEvent, node: Node, dragged: Node[]) {
-    setInsertion(null); setMovingColumn(null);
+    setInsertion(null); setMovingColumn(null); setDropBoardId(null);
     const start = dragStart.current ?? snapshot;
     dragStart.current = null;
     if (!snapshot || !start) return;
     const source = snapshot.nodes.find(item => item.id === node.id);
+    const ids = new Set(dragged?.map(item => item.id) ?? [node.id]);
+    const settle = () => setNodes(current => current.map(item => {
+      const saved = ids.has(item.id) && savedBoard.current?.nodes.find(box => box.id === item.id);
+      return saved ? { ...item, position: { x: saved.x, y: saved.y } } : item;
+    }));
+    const into = canMove ? boardTarget(event, node, dragged) : null;
+    if (into && source) {
+      // Until it is certain, everything stays where it was.
+      settle();
+      dropInto(into, source, snapshot.nodes.filter(item => ids.has(item.id)).map(item => item.id));
+      return;
+    }
     const column = start.sections?.find(item => item.layout === 'column' && node.id === 'whiteboard-section:' + item.id);
     const target = teamColumnDrop(snapshot, dragPoint(flowApi.current, event, node), source);
     if (node.id === draftNodeId) {
@@ -923,11 +977,6 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     if (column || target || inColumn || (wasMember && start.sections?.some(item => item.id === wasMember && item.layout === 'column'))) {
       // React Flow has already moved the dragged boxes. The host owns the final
       // stack positions, including any shifts of siblings, even after a retry.
-      const ids = new Set(dragged?.map(item => item.id) ?? [node.id]);
-      const settle = () => setNodes(current => current.map(item => {
-        const saved = ids.has(item.id) && savedBoard.current?.nodes.find(box => box.id === item.id);
-        return saved ? { ...item, position: { x: saved.x, y: saved.y } } : item;
-      }));
       const send = () => {
         if (!canChangeColumns || pendingRef.current) return;
         if (dragged?.length > 1) { setError('Ziehe jeweils eine Box oder verschiebe die ganze Spalte am Titel.'); return; }
@@ -952,6 +1001,68 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     setSelectedId(source.id); setSelectedEdgeId(''); setDraft(current => ({
       ...(current?.id === source.id ? current : nodeDraft(source)), x: node.position.x, y: node.position.y,
     }));
+  }
+
+  /** Opens the preview. Nothing moves before the person confirms it. */
+  function beginMove(items = markedItems, to?: string) {
+    if (!canMove) return;
+    const column = columns.find(item => item.id === items.sectionIds[0]);
+    setToolPaletteOpen(false); setEditing(''); setNotice(''); setError('');
+    levelMove.begin(items, column && !items.nodeIds.length ? column.title : levelText.board, to);
+  }
+
+  /** Boxes dropped on a sub-board go in at once, unless a connection changes with them. */
+  function dropInto(into: string, source: TeamWhiteboardNode, nodeIds: string[]) {
+    if (!whole || !mayLeave()) return;
+    chooseNode(source);
+    selectedIdsRef.current = nodeIds; setSelectedIds(nodeIds);
+    const items = { nodeIds, sectionIds: [], lineIds: [], boardId: into }, plan = whiteboardMovePlan(whole, items);
+    if (typeof plan === 'string' || plan.joined.length || plan.removed.length || plan.blocked.length || !teamMoveAllowed(whole, plan, canAcceptPlan)) beginMove(items, into);
+    else void moveMarked({ ...items, expected: whiteboardMoveKey(plan) });
+  }
+
+  async function moveMarked(input = levelMove.input) {
+    if (!input || !canMove || pendingRef.current) return;
+    const mutationId = crypto.randomUUID();
+    const operation: TeamWhiteboardOperation = { kind: 'move-items', ...input };
+    connector.stop(); setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId, mutationId, operation });
+      if (generation.current !== scope) return;
+      keepStep(operation, result, mutationId);
+      levelMove.close(); clearColumnSelection(); setSelectedId(''); setEditing(''); draftRef.current = null; setDraft(null);
+      selectedIdsRef.current = []; setSelectedIds([]);
+      await Promise.all([refreshOutbox(), refresh()]);
+      if (generation.current !== scope) return;
+      setNotice(SAVED);
+      // The sub-board that took the boxes is marked. Opening it or taking the step back is close by.
+      const door = savedBoard.current?.nodes.find(node => node.id === input.boardId && (node.boardId ?? null) === boardId);
+      if (door && levels.at() === boardId) markBox(door);
+    } catch (reason) {
+      if (generation.current !== scope) return;
+      const state = await unconfirmed(mutationId);
+      if (state === 'refused') {
+        if (!levelMove.open) beginMove({ nodeIds: input.nodeIds, sectionIds: [], lineIds: [] }, input.boardId ?? undefined);
+        setNotice(levelText.moveAgain);
+      }
+      else if (state === 'waiting') { levelMove.close(); setSteps(NO_TEAM_STEPS); setError(UNCONFIRMED); }
+      else if (state) setError(messageOf(reason));
+    } finally { if (generation.current === scope) setBusy(false); }
+  }
+
+  function markBox(node: TeamWhiteboardNode, kept = nodeDraft(node)) {
+    draftRef.current = kept; setDraft(kept);
+    setSelectedId(node.id); selectedIdsRef.current = [node.id]; setSelectedIds([node.id]);
+    setNodes(current => current.map(item => ({ ...item, selected: item.id === node.id })));
+  }
+
+  /** Text for a box that someone moved to another level goes on there. */
+  function followDraft() {
+    const node = whole?.nodes.find(item => item.id === draft?.id);
+    if (!draft || !node) return;
+    const kept = rebaseNodeDraft(draft, node);
+    showLevel(node.boardId ?? null, node.id);
+    markBox(node, kept);
   }
 
   async function submitPlanRequest() {
@@ -1160,7 +1271,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       const result = await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId,
         mutationId: next.mutationId, operation: next.operation });
       if (generation.current !== scope) return;
-      if (operation.kind !== 'sync-board-cards' || result.added) keepStep(operation, result);
+      if (operation.kind !== 'sync-board-cards' || result.added) keepStep(operation, result, next.mutationId);
       setPending(null); pendingRef.current = null; setNewShape(null); setEdgeDraft(null);
       if (operation.kind === 'update-edge' || operation.kind === 'delete-edge') setSelectedEdgeId('');
       if (operation.kind === 'delete-column') clearColumnSelection();
@@ -1232,9 +1343,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   function planned() { setSteps(NO_TEAM_STEPS); return refresh(); }
 
   /** Steps are only kept where the host can save the way back as a whole. */
-  function keepStep(operation: TeamWhiteboardOperation, result: TeamWhiteboardMutationResult) {
+  function keepStep(operation: TeamWhiteboardOperation, result: TeamWhiteboardMutationResult, mutationId: string) {
     if (!whole?.changeSetsEnabled) return false;
-    const step = teamWhiteboardStep(operation, whole, result);
+    const step = teamWhiteboardStep(operation, whole, result, mutationId);
     setSteps(current => rememberTeamStep(current, step, Date.now()));
     return !!step;
   }
@@ -1258,7 +1369,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     try {
       const result = await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId, mutationId, operation });
       if (generation.current !== scope) return;
-      const applied = proposalText.teamApplied + (keepStep(operation, result) && proposalText.teamUndo ? ' ' + proposalText.teamUndo : '');
+      const applied = proposalText.teamApplied + (keepStep(operation, result, mutationId) && proposalText.teamUndo ? ' ' + proposalText.teamUndo : '');
       const removed = new Set(changes.filter(change => change.kind === 'delete-node').map(change => change.id));
       const created = changes.filter(change => change.kind === 'create-node').map(change => change.id);
       const ids = [...selectedIdsRef.current.filter(id => !removed.has(id)), ...created].sort();
@@ -1289,7 +1400,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     try {
       await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId, mutationId, operation });
       if (generation.current !== scope) return;
-      setSteps(current => tookTeamStep(current, direction));
+      setSteps(current => tookTeamStep(current, direction, operation, mutationId));
       const changes = operation.kind === 'change-set' ? operation.changes : [];
       if (changes.some(change => change.kind === 'delete-node' && change.id === selectedId)) { setSelectedId(''); draftRef.current = null; setDraft(null); }
       const returned = changes.filter(change => change.kind === 'create-node');
@@ -1298,9 +1409,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       const next = savedBoard.current;
       if (generation.current !== scope || !next) return;
       // Show where something changed. What is gone now lay on its level before.
-      const touched = new Set([...step.nodes, ...step.edges, ...step.column ? [step.column] : []].map(part => part.id));
-      const level = levelOf(next, touched) ?? levelOf(whole, touched) ?? null;
-      if (level !== levels.at() && (!level || next.nodes.some(node => node.id === level)))
+      const touched = new Set([...step.nodes, ...step.edges, ...step.column ? [step.column] : []].map(part => part.id).concat(step.command?.items ?? []));
+      const here = levels.at(), after = levelOf(next, touched), before = levelOf(whole, touched);
+      const level = after === here || before === here ? here : after !== undefined ? after : before ?? null;
+      if (level !== here && (!level || next.nodes.some(node => node.id === level)))
         showLevel(level, next.nodes.find(node => touched.has(node.id) && (node.boardId ?? null) === level)?.id, next);
     } catch (reason) {
       if (generation.current !== scope) return;
@@ -1330,6 +1442,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   }
   const shortcutsEnabled = !comparing && !unsaved && !busy && !connector.picking && !newShape && !edgeDraft && !toolPaletteOpen && !!snapshot;
   const canStep = shortcutsEnabled && canCompare && writable && !stale && connection === 'live' && !batchOpen && !outboxBusyId && !outboxLoading;
+  const canMove = writable && !!snapshot?.levelsEnabled && shortcutsEnabled && connection === 'live' && !batchOpen && !outboxBusyId;
   const batchDisabled = !shortcutsEnabled || stale || connection !== 'live' || !!editing || !!outboxBusyId;
   const mapPaused = batchOpen || checkingBoard || savingPolicy || !writable || !shortcutsEnabled || !!outboxBusyId || !!editing || outboxLoading || !!outboxError ||
     outbox.some(item => item.operation.kind === 'sync-board-cards');
@@ -1363,7 +1476,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const keys = useWhiteboardKeys(shortcuts);
   const conflicts = outbox.filter(item => item.state === 'conflict').length;
   const canNest = !!snapshot?.levelsEnabled && levels.path.length < MAX_WHITEBOARD_DEPTH;
-  const removable = selected && selectedEditable && !selected.subBoard && !selected.reference && !snapshot?.edges.some(edge => edge.cardId && (edge.sourceId === selected.id || edge.targetId === selected.id));
+  const removable = here && selected && selectedEditable && !selected.subBoard && !selected.reference && !snapshot?.edges.some(edge => edge.cardId && (edge.sourceId === selected.id || edge.targetId === selected.id));
   const removeSelected = () => { if (selected) void submit({ kind: 'delete-node', id: selected.id, expectedRevision: selected.revision }); };
   const boardRemovable = whole && selected && inside && selectedEditable && teamBoardRemovable(whole, selected.id, inside, canAcceptPlan);
   const removeBoard = (short?: string) => selected && inside && <ConfirmRemoval key={[selected.id, selected.revision, inside.total].join('/')}
@@ -1374,20 +1487,23 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     clearColumnSelection(); setEditing('');
     setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setDraft(null); setToolPaletteOpen(false);
   }
-  const marked = selectedIds.length > 1 ? selectedIds : selected && !selected.localAttachment ? [selected.id] : [];
   const edgeRemovable = writable && selectedEdge?.planState === 'draft' && !selectedEdge.cardId;
+  const moveButton = <button type="button" data-wb-move="open" aria-pressed={!!levelMove.open} disabled={!canMove}
+    onClick={() => levelMove.open ? levelMove.close() : beginMove()}><FolderInput size={18} aria-hidden="true" /><span>{levelText.move}</span></button>;
+  const movable = writable && !!snapshot?.levelsEnabled && snapshot.nodes.some(node => marked.includes(node.id) && !protectedMember(node, canAcceptPlan));
   const selectionActions = !comparing && !connector.picking && !newShape && !edgeDraft && !batchOpen
     && (marked.length > 1 || (marked.length && (writable || linkedCardId || inside)) || edgeRemovable) ?
     <WhiteboardSelectionBar ids={marked.length ? marked : [selectedEdge!.sourceId, selectedEdge!.targetId]} count={marked.length} label={marked.length > 1 ? tx('Auswahl') : marked.length ? tx('Element') : tx('Verbindung')}
       onClear={() => { clearSelection(); setNodes(current => current.map(node => ({ ...node, selected: false }))); }}>
-      {marked.length > 1 ? (canAcceptPlan || canProposePlan) && <button type="button" disabled={batchDisabled} onClick={() => setBatchOpen(true)}>
-        <LayoutList size={18} aria-hidden="true" /><span>{tx('Sammelvorschau')}</span></button>
+      {marked.length > 1 ? <>{(canAcceptPlan || canProposePlan) && <button type="button" disabled={batchDisabled} onClick={() => setBatchOpen(true)}>
+        <LayoutList size={18} aria-hidden="true" /><span>{tx('Sammelvorschau')}</span></button>}{movable && moveButton}</>
         : marked.length ? <>
           {inside && <button type="button" onClick={() => goToLevel(marked[0]!)}><Layers2 size={18} aria-hidden="true" /><span>{levelText.open}</span></button>}
           {writable && linkNodes.length > 1 && <button type="button" disabled={!connector.available} onClick={toggleConnector} aria-keyshortcuts={aria('wb:connect')}
             title={tx('Verbinden') + hint('wb:connect') + ' · ' + hints.connect}><Link2 size={18} aria-hidden="true" /><span>{tx('Verbinden')}</span></button>}
           {linkedCardId && onOpenCard && <button type="button" onClick={() => onOpenCard(linkedCardId)}>
             <ArrowRight size={18} aria-hidden="true" /><span>{tx('Karte')}</span></button>}
+          {movable && moveButton}
           {removable && <ConfirmRemoval key={selected.id + '/' + selected.revision} label="Entwurf" short={tx('Entfernen')}
             disabled={busy || unsaved} onRemove={removeSelected} />}
           {boardRemovable && removeBoard(tx('Entfernen'))}
@@ -1431,6 +1547,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             : item.operation.kind === 'sync-board-cards' && item.state === 'conflict'
               ? 'Die Kartenauswahl ist nicht mehr aktuell. Prüfe das Board vor einer neuen Übernahme.'
             : item.operation.kind === 'delete-board' && item.state === 'conflict' ? levelText.teamChanged
+            : item.operation.kind === 'move-items' && item.state === 'conflict' ? levelText.moveAgain
+            : item.operation.kind === 'take-back' && item.state === 'conflict' ? hints.stepConflict
             : item.state === 'conflict' ? usesTeamColumns(item.operation)
               ? 'Die Spalte oder Reihenfolge hat sich geändert. Prüfe den Host-Stand und wiederhole die Änderung bei Bedarf auf der Fläche.'
               : 'Prüfe zuerst die aktuelle Box oder Verbindung. Derselbe Versuch kann erneut abgewiesen werden.'
@@ -1594,6 +1712,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         </div>}
       </div>
       <aside ref={inspectorRef} className="team-wb-inspector" aria-label="Whiteboard-Details">
+        {levelMove.open && snapshot && whole ? <WhiteboardMove key={levelMove.open.fresh} move={levelMove} nodes={whole.nodes} busy={!canMove}
+          refused={moveRefused ? levelText.moveProtected : undefined} onMove={() => void moveMarked()}
+          onCancel={() => { levelMove.close(); setNotice(''); requestAnimationFrame(() => document.querySelector<HTMLElement>('.team-shared-whiteboard [data-wb-move]')?.focus()); }}
+          boards={snapshot.nodes.filter(node => node.subBoard && !marked.includes(node.id)).map(({ id, title }) => ({ id, title, holds: levelText.count(whiteboardInside(whole, id)) }))}
+          above={boardId ? { id: levels.path.at(-2)?.id ?? null, title: levels.path.at(-2)?.title ?? 'Whiteboard' } : undefined} /> : <>
         {!comparing && snapshot && selectedIds.length > 1 && (canAcceptPlan || canProposePlan) &&
           <button type="button" className="secondary-button wb-batch-trigger" data-wb-batch="open"
             disabled={batchDisabled}
@@ -1656,6 +1779,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
                 : <p>Am Titel ziehen oder mit den Pfeiltasten verschieben.</p>}
               <p>{tx('Die Inhalte bleiben auf der Fläche.')}</p>
               <div className="team-wb-actions">
+                {snapshot.levelsEnabled && moveButton}
                 <ConfirmRemoval key={selectedColumn.id + '/' + selectedColumn.updatedAt} label={tx('Spalte')}
                   disabled={!canChangeColumns || lockedColumns.has(selectedColumn.id)}
                   onRemove={() => void submit({ kind: 'delete-column', id: selectedColumn.id, expectedUpdatedAt: selectedColumn.updatedAt })} />
@@ -1664,8 +1788,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           </div>
           : selected?.localAttachment ? <h4><LocalAttachmentLabel /></h4>
           : selected && draft ? <form onSubmit={(event) => { event.preventDefault(); if (!selectedEditable) return; void submit(nodeDraftOperation(draft)); }}>
-            {inside ? <h4>{levelText.board} <small>{levelText.count(inside)}</small></h4>
+            {selected.subBoard ? <h4>{levelText.board} {inside && <small>{levelText.count(inside)}</small>}</h4>
               : <h4>{selected.reference?.kind === 'card' ? 'Verknüpfte Aufgabe' : 'Box bearbeiten'} <small>{selected.planState === 'draft' ? 'Entwurf' : 'Freigegeben'}</small></h4>}
+            {movedTo && <><p role="status">{levelText.teamMoved(movedTo)}</p>
+              <button type="button" className="secondary-button team-wb-open-level" disabled={busy || !!pending} onClick={followDraft}><Layers2 size={15} aria-hidden="true" />{levelText.openNamed(movedTo)}</button></>}
             {inside && <button type="button" className="secondary-button team-wb-open-level" onClick={() => goToLevel(selected.id)}><Layers2 size={15} aria-hidden="true" />{levelText.open}</button>}
             {selected.contentKind === 'checklist' && <TeamWhiteboardChecklist items={selected.checklistItems} error={selected.checklistError} />}
             {remoteForSelected.length ? <p className="team-wb-editing">Auch ausgewählt von {remoteForSelected.map((member) => member.displayName).join(', ')}</p> : null}
@@ -1675,7 +1801,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             <label>{selected.reference?.kind === 'card' ? 'Whiteboard-Plantext' : 'Beschreibung'}<textarea value={draft.description} disabled={!selectedEditable || Boolean(pending) || selected.reference?.kind === 'card'} maxLength={2000}
               onChange={(event) => { const description = event.currentTarget.value;
                 setDraft((current) => current?.id === draft.id ? { ...current, description } : current); }} /></label>
-            {snapshot?.columnsEnabled && columns.length > 0 && selectedEditable && (!selected.sectionId || memberColumn) ?
+            {here && snapshot?.columnsEnabled && columns.length > 0 && selectedEditable && (!selected.sectionId || memberColumn) ?
               <div className="team-wb-placement">
                 <label>{tx('Spalte')}<select value={memberColumn?.id ?? ''} disabled={!canChangeColumns}
                   onChange={event => {
@@ -1693,7 +1819,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
                     <ArrowDown size={15} aria-hidden="true" />{tx('Nach unten')}</button>
                 </div>}
               </div> : null}
-            {!memberColumn && <div className="team-wb-coordinates"><label>X<input type="number" value={draft.x} disabled={!selectedEditable || Boolean(pending)} onChange={(event) => { const x = Number(event.currentTarget.value);
+            {here && !memberColumn && <div className="team-wb-coordinates"><label>X<input type="number" value={draft.x} disabled={!selectedEditable || Boolean(pending)} onChange={(event) => { const x = Number(event.currentTarget.value);
               setDraft((current) => current?.id === draft.id ? { ...current, x } : current); }} /></label>
               <label>Y<input type="number" value={draft.y} disabled={!selectedEditable || Boolean(pending)} onChange={(event) => { const y = Number(event.currentTarget.value);
                 setDraft((current) => current?.id === draft.id ? { ...current, y } : current); }} /></label></div>}
@@ -1746,6 +1872,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             </> : null}</div>
           : <div className="team-wb-empty"><h4>Gemeinsam skizzieren</h4><p>Wähle eine Box. Neue Boxen und Linien sind Entwürfe; Agenten nutzen sie erst nach einer separaten Freigabe. Freie Notizen erzeugen keine Aufgaben.</p>
             <p>{canEdit ? 'Jedes Mitglied mit Entwurfsrecht kann hier mitarbeiten.' : 'Für dieses Projekt hast du Leserechte.'}</p></div>}
+        </>}
         {snapshot && selectedIds.length >= 1 ? <TeamWhiteboardAiDiscussion
           key={`${workspaceId}:${projectId}:${memberId}:${talkKey}`}
           workspaceId={workspaceId} projectId={projectId} memberId={memberId} snapshot={snapshot} nodeIds={selectedIds}

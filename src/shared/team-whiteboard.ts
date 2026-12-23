@@ -46,6 +46,8 @@ export type TeamWhiteboardOperation =
   | { kind: 'delete-board'; id: string; expectedRevision: number; contents: number }
   /** `expected` is what the person saw, from whiteboardMoveKey. */
   | ({ kind: 'move-items'; expected: string } & WhiteboardMoveItems)
+  /** Undoes an own 'move-items', 'delete-board' or 'take-back' as a whole. `id` is its mutation ID. */
+  | { kind: 'take-back'; id: string }
   | { kind: 'create-edge'; sourceId: string; targetId: string; label?: string;
       lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker }
   | { kind: 'update-edge'; id: string; expectedRevision: number; label?: string;

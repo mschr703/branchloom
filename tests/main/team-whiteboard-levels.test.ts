@@ -219,6 +219,143 @@ describe('moving boxes between levels in a team', () => {
   });
 });
 
+describe('taking back a move or a removal in a team', () => {
+  /** Everything a person sees, without the versions that always move forward. */
+  const picture = ({ nodes, edges, sections, lines }: TeamWhiteboardSnapshot) => JSON.stringify([nodes, edges, sections!, lines!].map(list =>
+    [...list].map(item => ({ ...item, revision: 0, updatedAt: '' })).sort((a, b) => a.id.localeCompare(b.id))));
+
+  it('restores places, columns and connections exactly, and repeats the move', () => {
+    const { open, add, join, send, moving, read, store, projectId } = fixture();
+    const city = add('Stadt', null, -400), slot = add('Einwurf', null, 40, 300), machine = open('Automat', null, 900);
+    const column = send({ kind: 'create-column', title: 'Teile', x: 1200, y: 0 }).section!;
+    const [spring, coil] = ['Feder', 'Spule'].map(title => send({ kind: 'create-node', title, x: 0, y: 0, sectionId: column.id }).node!) as [{ id: string }, { id: string }];
+    createWhiteboardFreeLine(store, { projectId, x1: 60, y1: 320, x2: 90, y2: 320, label: '' });
+    join(city, slot, 'führt zu'); join(slot, spring, 'dann'); join(slot, machine, 'in'); join(coil, city);
+    const before = picture(read()), id = randomUUID();
+    send(moving({ nodeIds: [slot.id, spring.id], boardId: machine.id }), undefined, id);
+    const after = picture(read());
+    expect(after).not.toBe(before);
+    const back = randomUUID(), { revision } = read();
+    expect(send({ kind: 'take-back', id }, undefined, back)).toMatchObject({ revision: revision + 1, repeated: false });
+    expect(picture(read())).toBe(before);
+    expect(send({ kind: 'take-back', id }, undefined, back)).toMatchObject({ revision: revision + 1, repeated: true });
+    const again = randomUUID();
+    send({ kind: 'take-back', id: back }, undefined, again);
+    expect(picture(read())).toBe(after);
+    send({ kind: 'take-back', id: again });
+    expect(picture(read())).toBe(before);
+    // Everyone else sees a newer version of what moved, so an older edit cannot pass unnoticed.
+    expect(read().nodes.find(node => node.id === slot.id)!.revision).toBeGreaterThan(3);
+  });
+
+  it('brings a removed sub-board back with everything in it', () => {
+    const { open, add, join, send, closing, read } = fixture();
+    const city = add('Stadt'), machine = open('Automat'), slot = add('Einwurf', machine.id), coins = open('Münzfach', machine.id);
+    add('Prägung', coins.id); join(city, machine); join(slot, coins, 'fällt in');
+    send({ kind: 'create-column', title: 'Teile', x: 0, y: 400, boardId: machine.id });
+    const before = picture(read()), id = randomUUID();
+    send(closing(machine.id), undefined, id);
+    expect(titles(read())).toEqual(['Stadt']);
+    send({ kind: 'take-back', id });
+    expect(picture(read())).toBe(before);
+  });
+
+  it('keeps what others did in the meantime', () => {
+    const { open, add, send, moving, closing, read, at, owner, projectId, store } = fixture();
+    const slot = add('Einwurf'), price = add('Preis', null, 300), machine = open('Automat', null, 900), id = randomUUID();
+    const colleague = acceptTeamMemberInvite(store.db, createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor', projectId).secret, 'Ben').credential;
+    send(moving({ nodeIds: [slot.id], boardId: machine.id }), undefined, id);
+    send({ kind: 'update-node', id: slot.id, expectedRevision: at(slot.id).revision, title: 'Münzeinwurf', base: { title: 'Einwurf' } }, colleague);
+    const later = read();
+    expect(() => send({ kind: 'take-back', id })).toThrow(changed);
+    expect(read()).toEqual(later);
+    // A sub-board that was made for the move goes away again, but never with the work of somebody else.
+    const made = randomUUID(), second = randomUUID();
+    send(moving({ nodeIds: [price.id], boardId: made, newBoard: 'Kasse' }), undefined, second);
+    const note = send({ kind: 'create-node', title: 'Notiz von Ben', x: 0, y: 600, boardId: made }, colleague).node!;
+    expect(() => send({ kind: 'take-back', id: second })).toThrow(changed);
+    expect(at(note.id)).toMatchObject({ boardId: made });
+    send({ kind: 'delete-node', id: note.id, expectedRevision: 0 }, colleague);
+    send({ kind: 'take-back', id: second });
+    expect(at(made)).toBeUndefined();
+    expect(at(price.id).boardId).toBeUndefined();
+    // An edit elsewhere on the Whiteboard is no reason to refuse.
+    const third = randomUUID();
+    send(closing(machine.id), undefined, third);
+    add('Woanders');
+    send({ kind: 'take-back', id: third });
+    expect(at(slot.id)).toMatchObject({ title: 'Münzeinwurf', boardId: machine.id });
+  });
+
+  it('is only for the person who did it, with the rights they have now', () => {
+    const { open, send, moving, owner, viewer, editor, at, store, projectId } = fixture();
+    const machine = open('Automat', null, 900), plan = createWhiteboardNode(store, { projectId, title: 'Bestätigt', x: 0, y: 0 });
+    const admin = acceptTeamMemberInvite(store.db, createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'admin', projectId).secret, 'Eva');
+    const id = randomUUID();
+    send(moving({ nodeIds: [plan.id], boardId: machine.id }), admin.credential, id);
+    expect(() => send({ kind: 'take-back', id })).toThrow(changed);
+    expect(() => send({ kind: 'take-back', id }, owner.credential)).toThrow(changed);
+    expect(() => send({ kind: 'take-back', id }, viewer.credential)).toThrow('not permitted');
+    store.db.prepare("UPDATE team_members SET role = 'editor' WHERE id = ?").run(admin.member.id);
+    expect(() => send({ kind: 'take-back', id }, admin.credential)).toThrow('Accepted Whiteboard');
+    store.db.prepare("UPDATE team_members SET role = 'admin' WHERE id = ?").run(admin.member.id);
+    send({ kind: 'take-back', id }, admin.credential);
+    expect(at(plan.id)).toMatchObject({ planState: 'accepted' });
+    expect(at(plan.id).boardId).toBeUndefined();
+    // Nothing is kept for an edit that the app can take back by itself, and nothing for a command that never ran.
+    const other = randomUUID();
+    send({ kind: 'create-node', title: 'Neu', x: 0, y: 0 }, editor.credential, other);
+    for (const wrong of [other, randomUUID()]) expect(() => send({ kind: 'take-back', id: wrong })).toThrow(changed);
+    for (const wrong of [{ kind: 'take-back' }, { kind: 'take-back', id: 'x' }, { kind: 'take-back', id: other, contents: 1 }])
+      expect(() => send(wrong as never)).toThrow('Invalid');
+  });
+
+  it('does not return more than one read of the Whiteboard may carry', () => {
+    const { open, send, closing, store, projectId, read } = fixture();
+    const description = '€'.repeat(2000), machine = open('Automat'), id = randomUUID();
+    send({ kind: 'create-node', title: 'Einwurf', description, x: 0, y: 0, boardId: machine.id });
+    send(closing(machine.id), undefined, id);
+    const long = (title: string) => createWhiteboardNode(store, { projectId, title, description, x: 0, y: 0 });
+    const bytes = () => Buffer.byteLength(JSON.stringify(read()));
+    const empty = bytes(), first = long('Text'), each = bytes() - empty;
+    store.db.transaction(() => { for (let used = empty + 2 * each; used < 2 * 1024 * 1024; used += each) long('Text'); })();
+    const full = read().nodes.length;
+    expect(() => send({ kind: 'take-back', id })).toThrow('too large');
+    expect(read().nodes).toHaveLength(full);
+    // With room for it, the same step still works.
+    store.db.prepare("UPDATE whiteboard_nodes SET description = '' WHERE id = ?").run(first.id);
+    send({ kind: 'take-back', id });
+    expect(titles(read())).toEqual(expect.arrayContaining(['Automat', 'Einwurf']));
+  });
+
+  it('forgets a refused command and the oldest ones', () => {
+    const { open, add, send, moving, at } = fixture();
+    const machine = open('Automat', null, 900), slot = add('Einwurf'), first = randomUUID(), refused = randomUUID();
+    const wrong = { ...moving({ nodeIds: [slot.id], boardId: machine.id }), expected: 'x' } as TeamWhiteboardOperation;
+    expect(() => send(wrong, undefined, refused)).toThrow(changed);
+    expect(() => send({ kind: 'take-back', id: refused })).toThrow(changed);
+    send(moving({ nodeIds: [slot.id], boardId: machine.id }), undefined, first);
+    let last = first;
+    for (let turn = 0; turn < 50; turn++) { const id = randomUUID(); send({ kind: 'take-back', id: last }, undefined, id); last = id; }
+    expect(at(slot.id).boardId).toBe(machine.id);
+    const other = add('Preis', null, 300);
+    for (let turn = 0; turn < 50; turn++) send(moving({ nodeIds: [other.id], boardId: at(other.id).boardId ? null : machine.id }));
+    expect(() => send({ kind: 'take-back', id: last })).toThrow(changed);
+    expect(at(slot.id).boardId).toBe(machine.id);
+  });
+
+  it('answers over the connection with nothing but the receipt', async () => {
+    const { server, client, editor, owner, projectId, open, add, moving, at } = fixture();
+    const machine = open('Automat', null, 900), slot = add('Einwurf'), scope = { workspaceId: owner.workspaceId, projectId };
+    const remote = client(await server.start(), editor), id = randomUUID();
+    await remote.mutateWhiteboard({ ...scope, mutationId: id, operation: moving({ nodeIds: [slot.id], boardId: machine.id }) });
+    const { revision, ...rest } = await remote.mutateWhiteboard({ ...scope, mutationId: randomUUID(), operation: { kind: 'take-back', id } });
+    expect(rest).toEqual({ projectId, repeated: false });
+    expect(at(slot.id).boardId).toBeUndefined();
+    await expect(remote.mutateWhiteboard({ ...scope, mutationId: randomUUID(), operation: { kind: 'take-back', id } })).rejects.toThrow('changed');
+  });
+});
+
 describe('an app without levels in the same team', () => {
   it('reads the main board as before and learns what lies in a sub-board', async () => {
     const { open, add, join, server, readOlder, read, client, viewer, owner, projectId, send } = fixture();
