@@ -77,13 +77,21 @@ it('shows why the whiteboard could not open and keeps the draft', async () => {
   expect(button('Auf dem Whiteboard ansehen')!.disabled).toBe(false);
 });
 
-it('offers a cloud project the one note, which its members check first', async () => {
+it('compares the sketch of a shared project on the team whiteboard, or takes the one note that is checked first', async () => {
   await act(async () => root.unmount());
   root = createRoot(mount);
   discuss.mockReset().mockResolvedValue(answer('Ablauf'));
-  await act(async () => root.render(<ProjectChat snapshot={snapshot} workspaceId="cloud-1" onSharedDraft={vi.fn()} onOpenCard={() => undefined} onSaveCanvas={onSaveCanvas} onShowSketch={onShowSketch} />));
+  const chat = (props: object) => act(async () => root.render(<ProjectChat snapshot={snapshot} workspaceId="cloud-1" onSharedDraft={vi.fn()} onOpenCard={() => undefined} onSaveCanvas={onSaveCanvas} onShowSketch={onShowSketch} {...props} />));
+  await chat({});
   await say('Zeichne den Ablauf');
-  expect(draft().textContent).toContain('Beschreibung');
-  expect(button('Auf dem Whiteboard ansehen')).toBeUndefined();
+  expect(draft().textContent).toContain('Erst wenn du sie dort übernimmst, sehen alle im Projekt die Boxen.');
+  expect(draft().textContent).toContain('Die Boxen können Text aus Kartenbeschreibungen enthalten.');
+  expect(button('Fürs Team-Whiteboard prüfen')).toBeUndefined();
+  await click('Auf dem Team-Whiteboard ansehen');
+  expect(onShowSketch).toHaveBeenCalledExactlyOnceWith({ title: 'Ablauf', body: 'Vom Einwurf bis zur Dose.', sketch, describes: true, onSaved: expect.any(Function) });
+  expect(onSaveCanvas).not.toHaveBeenCalled();
+  await click('Als eine Notiz speichern');
   expect(draft().querySelector('.project-chat-sketch')).toBeNull();
+  expect(button('Auf dem Team-Whiteboard ansehen')).toBeUndefined();
+  expect(button('Fürs Team-Whiteboard prüfen')).toBeDefined();
 });

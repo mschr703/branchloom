@@ -3,7 +3,9 @@ import type { WhiteboardChange } from '../shared/whiteboard-changes';
 import { whiteboardColumnNodeSize } from '../shared/whiteboard-geometry';
 
 /** A drawing on its way from the chat to the whiteboard. */
-export interface SketchRequest { projectId: string; title: string; body: string; sketch: ChatSketch; onSaved?: () => void }
+export interface SketchRequest { projectId: string; title: string; body: string; sketch: ChatSketch; onSaved?: () => void;
+  /** The team answer it stands below. */ replyId?: string;
+  /** Whoever wrote it had read card descriptions. */ describes?: boolean }
 type Size = { x: number; y: number; width?: number | null; height?: number | null };
 type Place = { step: number; lane: number };
 
@@ -80,8 +82,14 @@ function placesOf(sketch: ChatSketch): Place[] {
   return places;
 }
 
+/** The drawing below one answer always has the same boxes, so that a second look finds them on the whiteboard. */
+const boxId = (replyId: string | undefined, box: number) => replyId === undefined ? crypto.randomUUID()
+  : replyId.slice(0, -12) + ((parseInt(replyId.slice(-12), 16) + box + 2) % 2 ** 48).toString(16).padStart(12, '0');
+export const sketchBoxIds = ({ replyId, sketch }: Pick<SketchRequest, 'replyId' | 'sketch'>) =>
+  replyId === undefined ? [] : [-1, ...sketch.boxes.keys()].map(box => boxId(replyId, box));
+
 /** New boxes below everything that is saved, with the title of the drawing above them. Nothing is saved here. */
-export function sketchChanges({ title, body, sketch }: Pick<SketchRequest, 'title' | 'body' | 'sketch'>, board: { nodes: readonly Size[]; sections?: readonly Size[] }): WhiteboardChange[] {
+export function sketchChanges({ title, body, sketch, replyId }: Pick<SketchRequest, 'title' | 'body' | 'sketch' | 'replyId'>, board: { nodes: readonly Size[]; sections?: readonly Size[] }): WhiteboardChange[] {
   const saved = [...board.nodes, ...board.sections ?? []];
   const left = saved.length ? Math.min(...saved.map(item => item.x)) : START;
   const top = saved.length ? Math.max(...saved.map(item => item.y + whiteboardColumnNodeSize(item).height)) + ROOM : START;
@@ -90,9 +98,9 @@ export function sketchChanges({ title, body, sketch }: Pick<SketchRequest, 'titl
   // Downwards or to the right, whatever fits a screen better.
   const extent = (across: number, down: number) => Math.max(across * ACROSS / 1.6, down * DOWN);
   const down = extent(far.lane, far.step) <= extent(far.step, far.lane);
-  const ids = sketch.boxes.map(() => crypto.randomUUID());
+  const ids = sketch.boxes.map((_, box) => boxId(replyId, box));
   return [
-    { kind: 'create-node', id: crypto.randomUUID(), title: title.trim().slice(0, 120), description: body.trim().slice(0, 2_000), x: left, y: top, shape: 'text' },
+    { kind: 'create-node', id: boxId(replyId, -1), title: title.trim().slice(0, 120), description: body.trim().slice(0, 2_000), x: left, y: top, shape: 'text' },
     ...sketch.boxes.map(({ title, text, shape }, box): WhiteboardChange => {
       const { step, lane } = places[box]!;
       return { kind: 'create-node', id: ids[box]!, title, description: text, shape,

@@ -11,7 +11,7 @@ import type { TeamManagerReply } from '../../main/team-manager-replies';
 import type { TeamManagerReplySource } from '../../main/team-manager-replies';
 
 /** A cited model suggestion remains visually distinct from human conversation. */
-export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, onLoadSource, onPropose, onOpenCard, organize, change }: {
+export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, onLoadSource, onPropose, onOpenCard, organize, change, sketch }: {
   reply: TeamManagerReply;
   visibleMessageIds: ReadonlySet<string>;
   onOpenSource: (messageId: string) => void;
@@ -22,6 +22,8 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
   organize?: ReactNode;
   /** The proposed change to an existing card with its decisions. */
   change?: ReactNode;
+  /** The drawing with its way to the whiteboard. */
+  sketch?: ReactNode;
 }) {
   const language = useUiLanguage();
   const t = managerReplyLabel(language);
@@ -84,7 +86,8 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
       </section> : null}
       {organize ? <div className="team-manager-organize">{organize}</div> : null}
       {change}
-      {onPropose && !reply.organize && !reply.change && reply.basis !== 'talk' ? <button type="button" className="team-manager-ask-link" onClick={onPropose}>{t('propose')}</button> : null}
+      {sketch}
+      {onPropose && !reply.organize && !reply.change && !reply.sketch && reply.basis !== 'talk' ? <button type="button" className="team-manager-ask-link" onClick={onPropose}>{t('propose')}</button> : null}
     </div>
   </li>;
 }

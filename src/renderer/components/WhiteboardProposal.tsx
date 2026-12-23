@@ -88,10 +88,12 @@ function PartDetail({ part }: { part: ProposalPart }) {
 }
 
 /** Compare, choose and apply. Nothing on the canvas is saved before the last step. */
-export function WhiteboardProposal({ review, team, busy, blocked, onApply, onShow, onReveal }: {
+export function WhiteboardProposal({ review, team, busy, blocked, onApply, onShow, onReveal, note }: {
   review: ProposalReview; team?: boolean; busy: boolean; blocked: boolean; onApply: () => void; onShow: (boxes: string[]) => void;
   /** Set while something covers the canvas. */
   onReveal?: () => void;
+  /** What a person should know before applying it. */
+  note?: string;
 }) {
   const t = useProposalText();
   if (!review.open) return null;
@@ -120,6 +122,7 @@ export function WhiteboardProposal({ review, team, busy, blocked, onApply, onSho
       </fieldset>;
     })}</div>
     {outdated.size > 0 && !busy && <p role="alert">{t.outdated}</p>}
+    {note && <p role="note">{note}</p>}
     <footer><button type="button" className="primary-button" disabled={busy || blocked || !count || outdated.size > 0} onClick={onApply}>{busy ? t.applying : t.apply + ' · ' + count}</button>
       <button type="button" className="text-button" disabled={busy} onClick={review.discard}>{t.discard}</button></footer>
     <small>{team ? t.teamDraft : t.draft}</small>

@@ -179,11 +179,6 @@
 .project-chat-draft .project-chat-canvas-problem { color: var(--danger); line-height: 1.5; }
 .project-chat-draft button { justify-self: start; }
 .project-chat-draft h4 { margin: 0; font-size: 13px; font-weight: 550; }
-.project-chat-sketch { display: grid; gap: 0; max-height: min(320px, 40vh); overflow-y: auto; margin: 0; padding: 0; list-style: none; border-block: 1px solid var(--border); font-size: 13px; scrollbar-width: thin; }
-.project-chat-sketch li { display: grid; gap: 2px; padding: 8px 2px; overflow-wrap: anywhere; }
-.project-chat-sketch li + li { border-top: 1px solid var(--border); }
-.project-chat-sketch strong { font-weight: 550; }
-.project-chat-sketch :is(span, small) { color: var(--muted); font-size: 12px; line-height: 1.45; }
 .project-chat-provided { margin-top: 10px; padding-block: 8px; border-bottom: 1px solid var(--border); }
 .project-chat-provided summary { color: var(--text); cursor: pointer; font-size: 13px; font-weight: 500; line-height: 1.6; }
 .project-chat-provided > small { display: block; color: var(--muted); margin-block: 6px; }

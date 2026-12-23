@@ -33,6 +33,8 @@ vi.mock('@xyflow/react', async importOriginal => {
 import { TeamSharedWhiteboard } from '../../src/renderer/components/TeamSharedWhiteboard';
 import { useWhiteboardChatHost, WhiteboardChat } from '../../src/renderer/components/WhiteboardChat';
 import { CardChatLayout } from '../../src/renderer/components/useChatPlacement';
+import { SketchHandoff } from '../../src/renderer/sketch-handoff';
+import type { SketchRequest } from '../../src/renderer/chat-sketch-layout';
 import { workflowAgentSettings } from './whiteboard-planner';
 
 const at = '2026-01-01';
@@ -264,5 +266,128 @@ describe('comparing proposed edits on the shared Whiteboard', () => {
     // Applying does not close the conversation that led to it.
     expect(find('.chat')?.textContent).toContain('Übernommen.');
     expect(release).not.toHaveBeenCalled();
+  });
+});
+
+describe('comparing a sketch from the conversation', () => {
+  const sketch: SketchRequest = { projectId: 'p', title: 'Ablauf', body: '', replyId: '11111111-2222-4333-8444-555555555555',
+    sketch: { boxes: [{ title: 'Münze', text: '', shape: 'step' }, { title: 'Dose', text: 'Mit Geräusch.', shape: 'step' }], lines: [{ from: 0, to: 1, label: 'reicht' }] } };
+  const ids = [6, 7, 8].map(end => sketch.replyId!.slice(0, -1) + end), close = vi.fn(), show = vi.fn();
+  const drawn = (request: SketchRequest | null = sketch, extra: object = {}) => <SketchHandoff.Provider value={{ sketch: request, show, close }}>{view(extra)}</SketchHandoff.Provider>;
+  const start = async (content = drawn()) => { await act(async () => root.render(content)); await emit({ type: 'connected' }); };
+  const note = () => find('.team-wb-notice')?.textContent;
+  beforeEach(() => { close.mockReset(); saved = { ...saved, nodes: saved.nodes.slice(0, 2) }; });
+
+  it('shows it below what is there and saves it as one change', async () => {
+    const onSaved = vi.fn();
+    await start(drawn({ ...sketch, onSaved }));
+    expect(canvas()).toEqual(['Einwurf', 'Preis', ...ids]);
+    expect(props().nodes.slice(2).every(item => item.position.y > 180)).toBe(true);
+    expect(props().nodesDraggable).toBe(false);
+    expect(mutate).not.toHaveBeenCalled();
+    expect(find('.wb-proposal')!.textContent).toContain('Nach dem Übernehmen sehen ihn alle im Projekt.');
+    expect(find('.wb-proposal')!.textContent).not.toContain('Kartenbeschreibungen');
+    mutate.mockImplementation(async () => {
+      saved = { ...saved, revision: 2, nodes: [...saved.nodes, ...ids.map((id, i) => node(id, 0, { y: 400 + i * 200 }))] };
+      return { projectId: 'p', revision: 2, repeated: false, changed: 4 };
+    });
+    await click(button('Übernehmen · 4'));
+    const { changes } = (mutate.mock.calls[0]![0] as { operation: { changes: WhiteboardChange[] } }).operation;
+    expect(changes.map(change => [change.kind, 'title' in change ? change.title : ''])).toEqual([['create-node', 'Ablauf'], ['create-node', 'Münze'], ['create-node', 'Dose'], ['create-edge', '']]);
+    expect(find('.wb-proposal')).toBeNull();
+    expect(close).toHaveBeenCalledOnce();
+    expect(onSaved).toHaveBeenCalledOnce();
+    // Many new boxes at once are no selection that someone made.
+    expect(props().nodes.some(item => item.selected)).toBe(false);
+    expect(note()).toContain('Übernommen. Alle im Projekt sehen die Änderung.');
+  });
+
+  it('says where the text may come from before everyone can read it', async () => {
+    await start(drawn({ ...sketch, describes: true }));
+    expect(find('.wb-proposal [role=note]')!.textContent).toBe('Die Boxen können Text aus Kartenbeschreibungen enthalten.');
+    expect(find('.wb-proposal [role=note] ~ footer')).not.toBeNull();
+  });
+
+  it('is gone after discarding, without a trace', async () => {
+    await start();
+    await click(button('Verwerfen'));
+    expect(close).toHaveBeenCalledOnce();
+    expect(canvas()).toEqual(['Einwurf', 'Preis']);
+    await board({});
+    expect(find('.wb-proposal')).toBeNull();
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it('takes the place of a selection and of another proposal', async () => {
+    await open(drawn(null));
+    offer(proposal);
+    await question('Sortier es um');
+    expect(canvas()).toContain('new');
+    await act(async () => root.render(drawn()));
+    expect(canvas()).toEqual(['Einwurf', 'Preis', ...ids]);
+    expect(find('.team-wb-ai-discussion')).toBeNull();
+  });
+
+  it('opens on the top level', async () => {
+    saved = { ...saved, levelsEnabled: true, nodes: [...saved.nodes, node('Tafel', 600, { subBoard: true }), node('Tief', 0, { boardId: 'Tafel' })] };
+    await start(drawn(null, { openNodeId: 'Tief' }));
+    expect(canvas()).toEqual(['Tief']);
+    // The canvas lets go of its boxes first and then reports the click.
+    await act(async () => { props().onNodesChange(new NodeChangeset([{ type: 'select', id: 'Tief', selected: false }])); props().onPaneClick(); });
+    expect(find('.wb-selection-bar')).toBeNull();
+    await act(async () => root.render(drawn(sketch, { openNodeId: 'Tief' })));
+    expect(canvas()).toEqual(['Einwurf', 'Preis', 'Tafel', ...ids]);
+  });
+
+  it('waits for a change that is still being saved, and for the connection before it saves itself', async () => {
+    await open(drawn(null));
+    offer(proposal);
+    await question('Sortier es um');
+    let finish = (_value: object) => {};
+    mutate.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await click(button('Übernehmen · 2'));
+    await act(async () => root.render(drawn()));
+    expect(canvas()).not.toContain(ids[0]);
+    await act(async () => finish({ projectId: 'p', revision: 1, repeated: false, changed: 2 }));
+    expect(canvas()).toEqual(expect.arrayContaining(ids));
+    load.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+    await emit({ event: { type: 'revision', revision: 1 } });
+    expect(button('Übernehmen')?.disabled).toBe(true);
+    await emit({ event: { type: 'revision', revision: 1 } });
+    expect(button('Übernehmen')?.disabled).toBe(false);
+  });
+
+  it('shows the saved boxes instead of offering the same drawing again', async () => {
+    saved = { ...saved, nodes: [...saved.nodes, node(ids[2]!, 900)] };
+    await start();
+    expect(find('.wb-proposal')).toBeNull();
+    expect(note()).toBe('Diese Skizze liegt schon auf dem Whiteboard.');
+    expect(props().nodes.find(item => item.selected)?.id).toBe(ids[2]);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['without the right to edit', { canEdit: false }, {}, 'Für dieses Projekt hast du Leserechte.'],
+    ['on an older team server', {}, { changeSetsEnabled: undefined }, 'Dieser Team-Server kann noch keine Skizze übernehmen. Er braucht zuerst eine neuere Version.'],
+  ])('says why it cannot be compared %s', async (_name, extra, state, reason) => {
+    saved = { ...saved, ...state };
+    await start(drawn(sketch, extra));
+    expect(find('.wb-proposal')).toBeNull();
+    expect(note()).toBe(reason);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('ignores the sketch of another project and waits for a board that is still loading', async () => {
+    await start(drawn({ ...sketch, projectId: 'other' }));
+    expect(find('.wb-proposal')).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    load.mockRejectedValue(new Error('Coordinator is unavailable.'));
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await start();
+    expect(close).not.toHaveBeenCalled();
+    load.mockImplementation(async () => saved);
+    await emit({ type: 'connected' });
+    expect(canvas()).toEqual(['Einwurf', 'Preis', ...ids]);
   });
 });

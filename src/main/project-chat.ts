@@ -8,7 +8,7 @@ import { MAX_CHAT_SOURCES, projectChatBases } from '../shared/project-chat';
 import type { ChatOverview, ChatSource, ProjectChatBasis, ProjectChatRun, ProjectChatInput, ProjectChatReply, ProjectChatSuggestion } from '../shared/project-chat';
 import type { ProjectMemoryHit } from '../shared/project-memory-index';
 import type { Card, Column } from '../shared/types';
-import { describeSketch, MAX_SKETCH_BOXES, readSketch, SKETCH_SHAPES, type ChatSketch } from '../shared/chat-sketch';
+import { describeSketch, openSketch, readSketch } from '../shared/chat-sketch';
 import { codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { projectMemoryIndexStatus, refreshProjectMemoryIndex, searchProjectMemoryIndex, taskSearchBody, visibleText } from './project-memory-index';
 import { columnArrivals } from './card-state-source';
@@ -26,11 +26,12 @@ import { AGENTS_SOURCE, agentContext, agentsPrompt, mentionsAgents, type AgentCo
 import { HISTORY_SOURCE, mentionsHistory, recentContext, recentPrompt, type RecentContext } from './project-recent-context';
 import { boardPrompt, correctionFor, HOW_TO_TALK, INFO_OR_TASK, NO_ACTION, organizeGoal, organizeRule, replyLanguage, sourceKey, today, withTitles } from './manager-prompt';
 import { changeFields, changeFrom, changeRule, NO_CHANGE, openChange, openChangeRule, readCardChange } from './chat-card-change';
+import { HOW_TO_DRAW, sketchFields } from './chat-sketch';
 import { conversationScope, unprovenText, withoutGeneralLabel, type ChatScope } from './project-chat-scope';
 
 const schema = {
   type: 'object', additionalProperties: false,
-  required: ['answer', 'basis', 'citedSourceIds', 'organizeGoal', 'suggestionKind', 'suggestionTitle', 'suggestionBody', 'suggestionSteps', 'suggestionBoxes', 'suggestionLines', ...Object.keys(changeFields), ...Object.keys(organizeFields)],
+  required: ['answer', 'basis', 'citedSourceIds', 'organizeGoal', 'suggestionKind', 'suggestionTitle', 'suggestionBody', 'suggestionSteps', ...Object.keys(sketchFields), ...Object.keys(changeFields), ...Object.keys(organizeFields)],
   properties: {
     answer: { type: 'string' },
     basis: { type: 'string', enum: [...projectChatBases] },
@@ -40,10 +41,7 @@ const schema = {
     suggestionTitle: { type: 'string' },
     suggestionBody: { type: 'string' },
     suggestionSteps: { type: 'array', items: { type: 'string' } },
-    suggestionBoxes: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['box', 'title', 'text', 'shape'],
-      properties: { box: { type: 'string' }, title: { type: 'string' }, text: { type: 'string' }, shape: { type: ['string', 'null'], enum: [...SKETCH_SHAPES, null] } } } },
-    suggestionLines: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['from', 'to', 'label'],
-      properties: { from: { type: 'string' }, to: { type: 'string' }, label: { type: 'string' } } } },
+    ...sketchFields,
     ...changeFields,
     ...organizeFields,
   },
@@ -237,14 +235,6 @@ function generalPrompt(turns: ProjectChatInput['turns'], language: ProjectChatIn
     NO_ACTION, `Conversation: ${JSON.stringify(turns.map(({ role, text }) => ({ role, text })))}`].join('\n\n');
 }
 
-/** The person's own draft comes back from the window, so it is read like an answer. */
-function openSketch(value: ProjectChatInput['sketch']): (ChatSketch & { title: string }) | undefined {
-  if (!value || typeof value.title !== 'string' || !Array.isArray(value.boxes) || !Array.isArray(value.lines)) return;
-  const { suggestionBoxes, suggestionLines } = describeSketch(value);
-  const sketch = readSketch(suggestionBoxes, suggestionLines);
-  return sketch && { title: value.title.trim().slice(0, 160), ...sketch };
-}
-
 /** Explicit read-only discussion. No card, workflow, canvas item or repository file is written. */
 export async function discussProject(store: StudioStore, input: ProjectChatInput, execute: PlannerExecutor = executePlanner): Promise<ProjectChatReply> {
   // A scoped question is independent of the private transcript, including older long replies.
@@ -338,8 +328,8 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       'When the person asks for a new card, note or plan, fill suggestionKind task or canvas with a finished draft they can edit. Do not claim that it was saved or started, and do not suggest a new card when an existing one already covers it. Use suggestionKind none when no useful suggestion follows.',
       ...(change ? [openChangeRule] : []),
       changeable ? changeRule : 'A single card of this shared project is changed on the card itself, not here. ' + NO_CHANGE,
-      'Draw with suggestionKind canvas when the person asks for a flow, a structure, a diagram or a sketch of several parts. Give one entry in suggestionBoxes for each step, part or decision: {box: N1, N2 and so on, title, text, shape} with a short title, at most 300 characters of text, and shape null for an ordinary box. A decision is a question with labelled lines to its answers. Give one entry in suggestionLines for each connection: {from, to, label}. ' +
-        `Use at most ${MAX_SKETCH_BOXES} boxes, keep suggestionBody to one or two sentences and suggestionSteps empty. The app places the boxes, and the person compares the sketch on the whiteboard before anything is saved. Leave both lists empty for a card or a single note.`,
+      'Draw with suggestionKind canvas when the person asks for a flow, a structure, a diagram or a sketch of several parts. ' + HOW_TO_DRAW +
+        ', keep suggestionBody to one or two sentences and suggestionSteps empty. The app places the boxes, and the person compares the sketch on the whiteboard before anything is saved. Leave both lists empty for a card or a single note.',
       ...(sketch ? ['Current sketch is the open draft of this conversation. When the person wants it changed, return the complete corrected sketch, keep what they did not mention and answer in one sentence what is different. Otherwise use suggestionKind none.'] : []),
     ] : ['Leave organizeGoal empty and use suggestionKind none.', NO_CHANGE, NO_IDEAS]),
     NO_ACTION,

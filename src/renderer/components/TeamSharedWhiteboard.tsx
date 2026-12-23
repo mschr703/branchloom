@@ -9,7 +9,7 @@ import { useTeamBoardAutoFill } from '../use-team-board-auto-fill';
 import { teamWhiteboardCardPreview } from '../../shared/whiteboard-board-map';
 import { WhiteboardFreeLineLayer } from './WhiteboardFreeLineLayer';
 import { LocalAttachmentLabel, sharedBoxGeometry, sharedGeometry, sharedGeometryTypes, TeamWhiteboardChecklist } from './TeamWhiteboardProjection';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Background, Controls, Handle, MarkerType, NodeChangeset, Position, ReactFlow, SelectionMode, useNodesState, type Edge, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
 import { ArrowDown, ArrowRight, ArrowUp, Columns2, Focus, FolderInput, Layers2, LayoutList, Link2, RefreshCw, Trash2 } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
@@ -39,7 +39,10 @@ import { SubBoardFoot, WhiteboardPath } from './WhiteboardPath';
 import { useWhiteboardLevelText } from './whiteboard-level-language';
 import { WhiteboardUndo } from './WhiteboardUndo';
 import { TeamWhiteboardAiDiscussion } from './TeamWhiteboardAiDiscussion';
-import { useProposalView, useWhiteboardProposal } from './WhiteboardProposal';
+import { useProposalView, useWhiteboardProposal, WhiteboardProposal } from './WhiteboardProposal';
+import { sketchBoxIds, sketchChanges, type SketchRequest } from '../chat-sketch-layout';
+import { SketchHandoff } from '../sketch-handoff';
+import { teamSketchText } from './team-sketch-language';
 import { useProposalText } from './whiteboard-proposal-language';
 import type { ProposedLook } from '../whiteboard-proposal-parts';
 import { failureText as message } from '../failure-text';
@@ -334,6 +337,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const review = useWhiteboardProposal(canCompare ? selectionKey : '', snapshot ?? noBoard,
     useCallback(node => (node.reference?.kind === 'card' && board?.cards.find(card => card.id === (node.reference as { cardId: string }).cardId)?.title) || node.title, [board]), proposedBox);
   const comparing = canCompare && review.open;
+  /** A drawing from the conversation is compared without a selection. */
+  const sketching = comparing && !selectionKey;
+  const handoff = useContext(SketchHandoff);
+  const shownSketch = useRef<SketchRequest | null>(null);
   const comparingRef = useRef(comparing);
   comparingRef.current = comparing;
 
@@ -1371,6 +1378,31 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     return generation.current === scope ? 'refused' : null;
   }
 
+  // The app asked about unsaved work here before it handed the drawing over.
+  useEffect(() => {
+    const sketch = handoff?.sketch;
+    if (sketch?.projectId !== projectId || shownSketch.current === sketch || !whole || loading || busy) return;
+    const saved = new Set(sketchBoxIds(sketch)), there = whole.nodes.find(node => saved.has(node.id));
+    const problem: TeamWhiteboardPhrase | null = there ? 'Diese Skizze liegt schon auf dem Whiteboard.' : !canEdit ? 'Für dieses Projekt hast du Leserechte.'
+      : !whole.changeSetsEnabled ? 'Dieser Team-Server kann noch keine Skizze übernehmen. Er braucht zuerst eine neuere Version.' : null;
+    if (problem) {
+      shownSketch.current = sketch;
+      if (there) { returnedNode.current = there.id; void refresh(); }
+      setNotice(problem); handoff!.close();
+      return;
+    }
+    if (boardId || selectedIds.length) {
+      if (boardId) showLevel(null);
+      setSelectedId(''); selectedIdsRef.current = []; setSelectedIds([]); draftRef.current = null; setDraft(null);
+      setNodes(current => current.map(node => ({ ...node, selected: false })));
+      return;
+    }
+    shownSketch.current = sketch;
+    connector.stop(); levelMove.close(); clearColumnSelection();
+    setToolPaletteOpen(false); setEditing(''); setNewShape(null); setEdgeDraft(null); setSelectedEdgeId(''); setNotice('');
+    review.offer(sketchChanges(sketch, whole));
+  }, [handoff?.sketch, projectId, whole, loading, busy, canEdit, boardId, selectedIds]);
+
   async function applyProposal() {
     const changes = review.chosen;
     if (!comparing || stale || connection !== 'live' || busy || pendingRef.current || review.outdated.size || !changes.length) return;
@@ -1383,7 +1415,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       const applied = proposalText.teamApplied + (keepStep(operation, result, mutationId) && proposalText.teamUndo ? ' ' + proposalText.teamUndo : '');
       const removed = new Set(changes.filter(change => change.kind === 'delete-node').map(change => change.id));
       const created = changes.filter(change => change.kind === 'create-node').map(change => change.id);
-      const ids = [...selectedIdsRef.current.filter(id => !removed.has(id)), ...created].sort();
+      const ids = sketching ? [] : [...selectedIdsRef.current.filter(id => !removed.has(id)), ...created].sort();
+      if (sketching) { handoff?.sketch?.onSaved?.(); handoff?.close(); }
       setFollowed({ selection: ids.join(':'), talk: talkKey, created });
       setProposalApplied(applied); review.discard();
       selectedIdsRef.current = ids; setSelectedIds(ids);
@@ -1498,6 +1531,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     clearColumnSelection(); setEditing('');
     setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setDraft(null); setToolPaletteOpen(false);
   }
+  const showBoxes = (boxes: string[]) => { void flowApi.current?.fitView({ nodes: boxes.map(id => ({ id })), ...whiteboardFocus, duration: motionTime(280) }); };
   const edgeRemovable = writable && selectedEdge?.planState === 'draft' && !selectedEdge.cardId;
   const moveButton = <button type="button" data-wb-move="open" aria-pressed={!!levelMove.open} disabled={!canMove}
     onClick={() => levelMove.open ? levelMove.close() : beginMove()}><FolderInput size={18} aria-hidden="true" /><span>{levelText.move}</span></button>;
@@ -1735,7 +1769,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           <TeamWhiteboardBatch workspaceId={workspaceId} projectId={projectId} memberId={memberId}
             snapshot={snapshot} ids={selectedIds} accept={canAcceptPlan} disabled={stale || connection !== 'live' || busy}
             onClose={() => setBatchOpen(false)} onBusyChange={setBatchBusy} refresh={planned} />}
-        {comparing && !dirtyDraft && !bundlePending ? null : edgeConflict ? <div role="alert">
+        {sketching ? <WhiteboardProposal review={{ ...review, discard: () => { review.discard(); handoff?.close(); } }} team busy={applying} blocked={stale || connection !== 'live' || busy}
+          onApply={() => void applyProposal()} onShow={showBoxes}
+          note={shownSketch.current?.describes ? teamSketchText.text(t.language, 'Die Boxen können Text aus Kartenbeschreibungen enthalten.') : undefined} />
+        : comparing && !dirtyDraft && !bundlePending ? null : edgeConflict ? <div role="alert">
           <h4>{t('Verbindung nicht mehr aktuell')}</h4>
           <p>{t('Die Verbindung oder deine Rechte haben sich geändert. Deine Beschriftung ist zum Kopieren verfügbar.')}</p>
           <label>{wbLabels.label}<input readOnly value={edgeAppearance.label} /></label>
@@ -1891,7 +1928,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           canShare={canEdit} unavailable={stale || Boolean(pending) || dirtyDraft || connection !== 'live'}
           proposal={canCompare ? { review, busy: applying, applied: followed?.selection === selectionKey ? proposalApplied : '', onAsk: () => setProposalApplied(''),
             onApply: () => void applyProposal(),
-            onShow: boxes => { void flowApi.current?.fitView({ nodes: boxes.map(id => ({ id })), ...whiteboardFocus, duration: motionTime(280) }); } } : undefined} /> : null}
+            onShow: showBoxes } : undefined} /> : null}
       </aside>
     </div>
   </section>;

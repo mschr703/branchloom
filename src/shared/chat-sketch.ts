@@ -10,6 +10,7 @@ export interface ChatSketch {
   /** `from` and `to` are positions in `boxes`. */
   lines: { from: number; to: number; label: string }[];
 }
+export type TitledSketch = ChatSketch & { title: string };
 /** As the agent writes and reads it. */
 export interface SketchAnswer {
   suggestionBoxes: { box: string; title: string; text: string; shape: string | null }[];
@@ -43,4 +44,13 @@ export function readSketch(boxes: unknown, lines: unknown): ChatSketch | undefin
 export function describeSketch({ boxes, lines }: ChatSketch): SketchAnswer {
   return { suggestionBoxes: boxes.map(({ title, text, shape }, i) => ({ box: `N${i + 1}`, title, text, shape })),
     suggestionLines: lines.map(({ from, to, label }) => ({ from: `N${from + 1}`, to: `N${to + 1}`, label })) };
+}
+
+/** A drawing that comes back from a window or a team server is read like an answer. */
+export function openSketch(value: unknown): TitledSketch | undefined {
+  const { title, boxes, lines } = record(value);
+  if (typeof title !== 'string' || !Array.isArray(boxes) || !Array.isArray(lines)) return;
+  const { suggestionBoxes, suggestionLines } = describeSketch({ boxes: boxes.map(record), lines: lines.map(record) } as unknown as ChatSketch);
+  const sketch = readSketch(suggestionBoxes, suggestionLines);
+  return sketch && { title: wording(title, 160), ...sketch };
 }

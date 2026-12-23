@@ -34,7 +34,8 @@
 .wb-proposal ul > li small { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; padding-bottom: 5px; color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .wb-proposal ins { color: var(--text); text-decoration: none; }
 .wb-proposal ul > li small.wb-proposal-outdated { color: var(--danger); }
-.wb-proposal > p[role] { margin: 0; color: var(--danger); line-height: 1.4; }
+.wb-proposal > p { margin: 0; line-height: 1.4; }
+.wb-proposal > p[role='alert'] { color: var(--danger); }
 .wb-proposal footer { justify-content: flex-start; }
 .wb-proposal footer .primary-button { min-height: 34px; }
 .wb-proposal > small { color: var(--muted); font-size: 12px; line-height: 1.4; }

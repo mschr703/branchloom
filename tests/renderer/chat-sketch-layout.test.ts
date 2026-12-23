@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sketchChanges } from '../../src/renderer/chat-sketch-layout';
+import { sketchBoxIds, sketchChanges } from '../../src/renderer/chat-sketch-layout';
 import type { ChatSketch } from '../../src/shared/chat-sketch';
 import { MAX_WHITEBOARD_CHANGES } from '../../src/shared/whiteboard-changes';
 import { whiteboardColumnNodeSize } from '../../src/shared/whiteboard-geometry';
@@ -92,5 +92,16 @@ describe('placing a sketch from the chat', () => {
     expect(heading.x).toBe(-300);
     expect(heading.y).toBeGreaterThanOrEqual(1_100 + 40);
     expect(Math.min(...boxes.map(box => box.y))).toBeGreaterThan(heading.y);
+  });
+
+  it('gives the drawing below one answer the same boxes each time, and every other one new boxes', () => {
+    const request = { title: 'Plan', body: '', sketch: sketch(3, [0, 1]) }, replyId = '11111111-2222-4333-8444-ffffffffffff';
+    const ids = (from?: string) => sketchChanges({ ...request, replyId: from }, empty).flatMap(change => change.kind === 'create-node' ? [change.id] : []);
+    expect(ids(replyId)).toEqual(['000000000000', '000000000001', '000000000002', '000000000003'].map(end => replyId.slice(0, -12) + end));
+    expect(ids(replyId)).toEqual(ids(replyId));
+    expect(sketchBoxIds({ ...request, replyId })).toEqual(ids(replyId));
+    expect(ids(replyId.replace('1', '2')).some(id => ids(replyId).includes(id))).toBe(false);
+    expect(ids().some(id => ids().includes(id))).toBe(false);
+    expect(sketchBoxIds(request)).toEqual([]);
   });
 });

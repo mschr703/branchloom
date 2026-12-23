@@ -1,0 +1,5 @@
+.project-chat-sketch { display: grid; gap: 0; max-height: min(320px, 40vh); overflow-y: auto; margin: 0; padding: 0; list-style: none; border-block: 1px solid var(--border); font-size: 13px; scrollbar-width: thin; }
+.project-chat-sketch li { display: grid; gap: 2px; padding: 8px 2px; overflow-wrap: anywhere; }
+.project-chat-sketch li + li { border-top: 1px solid var(--border); }
+.project-chat-sketch strong { font-weight: 550; }
+.project-chat-sketch :is(span, small) { color: var(--muted); font-size: 12px; line-height: 1.45; }

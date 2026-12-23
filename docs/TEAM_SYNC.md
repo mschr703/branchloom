@@ -94,6 +94,16 @@ Descriptions keep their circle of readers. A proposal made from an answer that u
 
 An open proposal follows the card about every ten seconds, so a decision or a move made elsewhere shows up without a reload. At most 30 proposals can wait per card. An older coordinator and the hosted device manager offer no such proposals yet.
 
+### Sketches from the team manager
+
+Asked for a flow or a structure in the project conversation, the team manager can draw up to 30 boxes with labeled arrows. The answer lists them. Members who may edit the shared whiteboard open them with **Auf dem Team-Whiteboard ansehen**. The whiteboard shows the sketch below everything that is already there, as a proposal that only this person sees. Single boxes and arrows can be left out. **Übernehmen** saves the rest in one step as drafts that everyone in the project sees, and one undo takes them back. **Verwerfen** saves nothing. A sketch that is already on the whiteboard is shown there instead of being added twice.
+
+A follow-up such as “add a box for too little money” leads to a complete corrected sketch below the new answer. It is placed as a new drawing and does not replace boxes that were saved before.
+
+An answer that used card descriptions stays limited to members who may start agents in the project, and so does its sketch. The boxes on the whiteboard are different, because everyone in the project reads them. The app therefore says before the comparison and next to **Übernehmen** that the boxes can contain text from descriptions. The manager is told to take from the cards only what the drawing needs.
+
+A coordinator that cannot save several whiteboard changes in one step still shows the sketch in the conversation, but it cannot be applied there. The device manager for hosted teams draws no sketches yet.
+
 ### Board updates
 
 An open team Board or table keeps one authenticated event stream to the coordinator (`GET /v1/projects/:id/board/events`). The coordinator sends a signal as soon as a card, a column, or the state of a member run changes, including changes the host makes in its own app. The signal is empty: `event: board` with `{}`. The app then reads the Board with its own current rights, so the signal cannot show more than a regular read. Quick changes are combined to at most two signals per second. Any other stored change is reported by a check every three seconds.

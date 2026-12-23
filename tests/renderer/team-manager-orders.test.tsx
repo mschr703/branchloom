@@ -70,6 +70,9 @@ it('marks general knowledge as such and leaves small talk alone', async () => {
   expect(item.textContent).toContain(general);
   expect(item.textContent).not.toContain(none);
   expect(button(item, 'Planung aus Antwort vorschlagen')).toBeTruthy();
+  // A drawing has its own way to the whiteboard.
+  item = await show({ basis: 'general', body: 'Der Ablauf als Skizze.', sketch: { title: 'Ablauf', boxes: [{ title: 'A', text: '', shape: 'step' }, { title: 'B', text: '', shape: 'step' }], lines: [] } });
+  expect(button(item, 'Planung aus Antwort vorschlagen')).toBeUndefined();
   item = await show({ basis: 'talk', body: 'Gern.' });
   expect(item.textContent).not.toContain(none);
   expect(item.textContent).not.toContain(general);

@@ -23,6 +23,7 @@ import type { TeamManagerReply } from '../../main/team-manager-replies';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-ai';
 import { TeamCardRunUpdates } from './TeamCardRunUpdates';
 import { TeamManagerReplyItem } from './TeamManagerReplyItem';
+import { TeamReplySketch } from './TeamReplySketch';
 import { TeamManagerReason } from './TeamManagerReason';
 import { TeamCardChange } from './TeamCardChange';
 import { useTeamCardChanges } from './use-team-card-changes';
@@ -843,6 +844,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             workspaceId, projectId, expectedMemberId: memberId, replyId, messageId, topicCardId: sourceTopicCardId })}
           onOpenCard={onOpenCard}
           change={<TeamCardChange reply={entry.reply} changes={cardChanges} newest={entry.id === newestReply} onOpenCard={onOpenCard} onChanged={onPlanApplied} />}
+          sketch={<TeamReplySketch reply={entry.reply} newest={entry.id === newestReply} mayEdit={canPost} />}
           organize={entry.reply.organize && entry.id === newestReply && (mayOrder
             ? <ProjectPlanningButton organize className="secondary-button small" chatGoal={entry.reply.organize} scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
               onApplied={onPlanApplied} disabled={busy || !!pending || !!planningSource || managerBusy || muteBusy} />

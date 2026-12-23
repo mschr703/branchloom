@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import type { TitledSketch } from '../shared/chat-sketch';
 import type { ProjectChatFinding } from '../shared/project-chat';
 import type { ManagerCardChange } from '../shared/team-card-change';
 import type { Card } from '../shared/types';
@@ -17,6 +18,7 @@ export interface TeamManagerCardSource { id: string; title: string; column: stri
   /** Exact passage of the approved description behind this link. */ quote?: string }
 export interface TeamManagerFinding extends ProjectChatFinding {
   /** A change to an existing card that members submit and an admin decides. */ change?: ManagerCardChange;
+  /** A drawing. It reaches the whiteboard only when a person saves it there. */ sketch?: TitledSketch;
 }
 export interface SuppliedDescription { description: string | null;
   descriptionState: 'complete' | 'excerpt' | 'empty' | 'withheld' | 'omitted' }
