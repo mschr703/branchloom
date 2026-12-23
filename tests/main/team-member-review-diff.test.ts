@@ -26,8 +26,11 @@ function fixture() {
   };
   const commit = (cwd: string, message: string) => {
     git(cwd, 'add', '-A');
+    // A command line under Windows ends at 32,767 characters, a file does not.
+    const file = join(root, 'message.txt');
+    writeFileSync(file, message);
     git(cwd, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
-      'commit', '-qm', message);
+      'commit', '-qF', file);
     return git(cwd, 'rev-parse', 'HEAD');
   };
   git(host, 'init', '-q');
