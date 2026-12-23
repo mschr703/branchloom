@@ -89,7 +89,7 @@ Liegt eine Karte im Papierkorb, erscheinen weder sie noch ihre Läufe in der Pro
 
 Im Bereich **Beziehungen** zeigt **Themenhinweise** bis zu drei andere aktive Karten mit demselben Planungsbereich oder Label. Unter dem Titel steht jeweils die Übereinstimmung. In einem Teamprojekt zählen nur freigegebene Labels. Die gestrichelte Abgrenzung trennt diese Hinweise von den gespeicherten Verbindungen. Das Öffnen eines Hinweises erzeugt keine Abhängigkeit.
 
-Nach einem Sprung aus der Suche oder aus einem Themenhinweis führt **Zum vorigen Ausschnitt** zur früheren Auswahl mit ihren Filtern zurück. Bei gleichem Aufbau bleiben Zoom und Position erhalten. Ist eine Aufgabe auf eine andere Seite gerückt, folgt die Ansicht ihrer ID. Für die Navigation entlang gespeicherter Verbindungen gibt es weiterhin **Zurück zur Quelle**. Der Verlauf gehört zur offenen Projektansicht und wird beim Projektwechsel gelöscht.
+Nach einem Sprung aus der Suche oder aus einem Themenhinweis führt **Zum vorigen Ausschnitt** zur früheren Auswahl mit ihren Filtern zurück. Bei gleichem Aufbau bleiben Zoom und Position erhalten. Ändert sich der Aufbau, richtet sich die Themenliste nach dem neuen Zoom. Eine ausgewählte Git-Datei bleibt im Ausschnitt, solange sie zum Filter passt und noch im selben Git-Stand enthalten ist. Ist eine Aufgabe auf eine andere Seite gerückt, folgt die Ansicht ihrer ID. Für die Navigation entlang gespeicherter Verbindungen gibt es weiterhin **Zurück zur Quelle**. Der Verlauf gehört zur offenen Projektansicht und wird beim Projektwechsel gelöscht.
 
 ### Arbeitsquellen filtern
 
