@@ -35,7 +35,8 @@ import type { TeamPresenceMember } from '../../shared/team-presence';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import type { WorkflowRunEvidence } from '../../shared/workflow-evidence';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
-import { COLUMN_EFFORTS } from '../../shared/column-settings';
+import { agentLevels } from '../../shared/column-settings';
+import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
 import type { Mutate } from './shared';
 import { CardPanel } from './CardPanel';
 import type { TeamReviewFocus } from './CardTeamDraftSection';
@@ -739,22 +740,24 @@ export function ColumnAgentSettings({ language = 'de', column, agents, mutate }:
   const [model, setModel] = useState(column.model ?? '');
   const [effort, setEffort] = useState<ColumnEffort | ''>(column.effort ?? '');
   useEffect(() => { setAgentId(column.agentId ?? ''); setModel(column.model ?? ''); setEffort(column.effort ?? ''); }, [column.id, column.agentId, column.model, column.effort]);
-  const selectedAgent = agents.find((item) => item.id === agentId);
-  const modelSupported = selectedAgent && selectedAgent.kind !== 'custom';
-  const effortSupported = selectedAgent?.kind === 'codex' || selectedAgent?.kind === 'antigravity';
-  const changed = agentId !== (column.agentId ?? '') || (modelSupported ? model : '') !== (column.model ?? '') || (effortSupported ? effort : '') !== (column.effort ?? '');
+  const profile = agents.find((item) => item.id === agentId);
+  const codex = useCodexModels(profile?.kind === 'codex');
+  // A profile can change its program later. What that program cannot take is cleared with the next save.
+  const ownModel = profile && profile.kind !== 'custom' ? model : '';
+  const ownEffort = effort && agentLevels(profile?.kind).includes(effort) ? effort : '';
+  const changed = agentId !== (column.agentId ?? '') || ownModel !== (column.model ?? '') || ownEffort !== (column.effort ?? '');
+  const unproven = levelNeedsProof(profile, { model: ownModel, effort: ownEffort }, null, codex.models, 'card-run');
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await mutate(() => window.studio.updateColumn({ id: column.id, agentId: agentId || null, autoStart: agentId ? column.autoStart : false, model: modelSupported ? model.trim() || null : null, effort: effortSupported && effort ? effort : null }));
+    await mutate(() => window.studio.updateColumn({ id: column.id, agentId: agentId || null, autoStart: agentId ? column.autoStart : false, model: ownModel.trim() || null, effort: ownEffort || null }));
   }
 
   return <form className="column-settings" onSubmit={(event) => void save(event)}>
     <label>{t('agent')}<select aria-label={t('agentFor', column.name)} value={agentId} onChange={(event) => { setAgentId(event.target.value); setModel(''); setEffort(''); }}><option value="">{t('manualStep')}</option>{agents.filter((item) => item.enabled || item.id === agentId).map((item) => <option key={item.id} value={item.id}>{agentOptionLabel(item, item.role, language)}</option>)}</select></label>
-    <label>{t('model')}<input aria-label={t('modelFor', column.name)} value={model} maxLength={200} disabled={!modelSupported} onChange={(event) => setModel(event.target.value)} placeholder={selectedAgent?.model || t('profileDefault')} /></label>
-    <label>{t('effort')}<select aria-label={t('effortFor', column.name)} value={effort} disabled={!effortSupported} onChange={(event) => setEffort(event.target.value as ColumnEffort | '')}><option value="">{t('modelDefault')}</option>{COLUMN_EFFORTS.filter((item) => selectedAgent?.kind !== 'antigravity' || item.value !== 'ultra').map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-    <small>{!selectedAgent ? t('chooseAgent') : selectedAgent.kind === 'custom' ? t('customModel') : !effortSupported ? t('noEffort') : t('effortHint', selectedAgent.kind === 'antigravity' ? 'Antigravity' : 'Codex')} {t('agentHint')}</small>
-    <button className="secondary-button small" type="submit" disabled={!changed}>{t('saveAgent')}</button>
+    <AgentModelFields profile={profile} model={ownModel} effort={ownEffort} codex={codex} place="card-run" name={column.name} onModel={setModel} onEffort={setEffort} />
+    <small>{!profile ? t('chooseAgent') : profile.kind === 'custom' ? t('customModel') : agentLevels(profile.kind).length ? null : t('noEffort')} {t('agentHint')}</small>
+    <button className="secondary-button small" type="submit" disabled={!changed || unproven}>{t('saveAgent')}</button>
   </form>;
 }
 

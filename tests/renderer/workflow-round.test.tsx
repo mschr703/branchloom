@@ -38,7 +38,7 @@ function setup() {
       { workflowId: 'logic', cardId: 'logic', title: 'Game logic', description: 'Validate jump', after: [],
         boundary: request.limits.approveSteps ? null : 'approval',
         steps: request.limits.approveSteps ? [{ stage: 'Build', instruction: 'Check the collision', useWorktree: true, requireApproval: true,
-          profile: { name: 'Dev', kind: 'codex', role: 'coding', argumentCount: 1, access: 'full', editMetadata: true } }] : [] },
+          profile: { name: 'Dev', kind: 'codex', role: 'coding', effort: 'xhigh', argumentCount: 1, access: 'full', editMetadata: true } }] : [] },
     ] } : null);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', { workflowPlans: vi.fn().mockResolvedValue([]), workflowRound });
@@ -67,6 +67,7 @@ it('keeps approval off, reviews rights explicitly, and invalidates confirmation 
   expect(f.button('Start this round')).toBeUndefined();
   await f.click('Review scope');
   expect(f.host.textContent).toContain('Full access');
+  expect(f.host.textContent).toContain('Extra high');
   expect(f.host.textContent).toContain('Check the collision');
   expect(f.host.textContent).not.toContain('private-arg');
   await act(async () => checkboxes[1]!.click());

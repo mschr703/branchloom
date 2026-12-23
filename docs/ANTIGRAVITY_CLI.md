@@ -7,10 +7,10 @@ Branchloom erkennt `agy` als eigenen CLI-Typ. Unter Windows wird zuerst `PATH` u
 1. [Antigravity CLI nach Googles Anleitung installieren](https://antigravity.google/docs/getting-started?tab=cli) und in einem normalen Terminal `agy --version` ausführen.
 2. `agy` einmal interaktiv öffnen und die Anmeldung sowie die Workspace-Vertrauensfrage selbst abschließen. Branchloom liest keine Anmeldedaten und startet für die Diagnose keinen Modellaufruf.
 3. In Branchloom unter **Agenten** auf **Erkennung erneut starten** klicken. Beim Eintrag **Antigravity CLI** **Einrichten** wählen. Falls der CLI-Pfad abweicht, im Profil den absoluten Pfad zu `agy.exe` eintragen.
-4. Im Board für die gewünschte Spalte dieses Profil, optional einen Modell-Slug und den Effort wählen. Die verfügbaren Modelle mit `agy models` und eventuelle benannte Agenten mit `agy agents` im Terminal nachsehen. Ein benannter Antigravity-Agent kann im Profil über zwei Argumentzeilen `--agent` und den Namen gewählt werden.
-5. Eine Karte bewusst starten oder eine ausdrücklich aktivierte Workflow-Route verwenden. Interaktive Läufe starten mit `agy -i <Prompt>` und bleiben im Terminal offen. Workflow-Schritte starten mit `agy -p <Prompt>` und enden nach einer Antwort. Modell und Effort werden als getrennte Argumente `--model <Slug>` und `--effort <Stufe>` an die CLI übergeben.
+4. Im Board für die gewünschte Spalte dieses Profil, optional einen Modell-Slug und die Denkstufe wählen. Die verfügbaren Modelle mit `agy models` und eventuelle benannte Agenten mit `agy agents` im Terminal nachsehen. Ein benannter Antigravity-Agent kann im Profil über zwei Argumentzeilen `--agent` und den Namen gewählt werden.
+5. Eine Karte bewusst starten oder eine ausdrücklich aktivierte Workflow-Route verwenden. Interaktive Läufe starten mit `agy -i <Prompt>` und bleiben im Terminal offen. Workflow-Schritte starten mit `agy -p <Prompt>` und enden nach einer Antwort. Modell und Denkstufe werden als getrennte Argumente `--model <Slug>` und `--effort <Stufe>` an die CLI übergeben.
 
-Die erlaubten Spalten-Efforts sind `low`, `medium`, `high`, `xhigh` und `max`. Das konkrete Modell kann weniger Stufen unterstützen; dann meldet `agy` einen Fehler. `ultra` ist kein Antigravity-Effort. Ein nicht erkanntes Modell fällt im Headless-Modus laut Google nicht still auf ein anderes Modell zurück.
+Die erlaubten Denkstufen sind `low`, `medium`, `high`, `xhigh` und `max`. Das konkrete Modell kann weniger Stufen unterstützen; dann meldet `agy` einen Fehler. Darauf weist die Auswahl hin, sobald eine Stufe gewählt ist. `ultra` gibt es bei Antigravity nicht. Ein nicht erkanntes Modell fällt im Headless-Modus laut Google nicht still auf ein anderes Modell zurück.
 
 ## Grenzen
 

@@ -3,6 +3,7 @@ import type { ProjectSnapshot, Workflow } from '../../shared/types';
 import { MAX_ROUND_STARTS, type WorkflowRoundPreview } from '../../shared/workflow-round';
 import { languageLocale, type LanguagePreference } from '../language';
 import { agentRoleName } from './AgentIdentity';
+import { levelName } from './AgentSetup';
 import type { Mutate } from './shared';
 import { workflowLabels } from './workflow-language';
 import { workflowPlanLabels } from './workflow-plan-language';
@@ -126,7 +127,7 @@ export function WorkflowRound({ snapshot, flows, language, profileLabels, mutate
               {!!task.steps.length && <ol>{task.steps.map(({ stage, instruction, profile, requireApproval, useWorktree }, i) =>
                 <li key={i}>
                   {stage} · <bdi>{profile.name}</bdi> · {profile.kind}{profile.role && <> · {agentRoleName(profile.role, language)}</>}
-                  {' · '}{profile.model ?? w('cliDefault')}{profile.effort && <> · {profile.effort}</>}
+                  {' · '}{profile.model ?? w('cliDefault')}{profile.effort && <> · {levelName(profile.effort, language)}</>}
                   {useWorktree && w('treeMark')}{requireApproval && <strong>{w('approveMark')}</strong>}
                   <p>{profile.access && <strong>{profileLabels[profile.access]} · </strong>}
                     {profileLabels.args} {profile.argumentCount}

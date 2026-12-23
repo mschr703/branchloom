@@ -5,6 +5,7 @@ import type { ApplyWorkflowPlan, SavedWorkflowPlan, WorkflowPlanTask, WorkflowPl
 import { languageLocale, type LanguagePreference } from '../language';
 import type { Mutate } from './shared';
 import { agentRoleName } from './AgentIdentity';
+import { levelName } from './AgentSetup';
 import { WorkflowPlanRoute } from './WorkflowPlanRoute';
 import { WorkflowLinkReview, matchingLinks } from './WorkflowLinkReview';
 import { WorkflowManualReview, hasManualIssue, reviewedStep } from './WorkflowManualReview';
@@ -196,7 +197,7 @@ function StepAction({ flow, language, disabled, mutate, label, action }: {
     <p role="status">{t.check}</p>
     {review ? <>
       <strong><bdi>{review.name}</bdi> · {review.kind}{review.role && <> · {agentRoleName(review.role, language)}</>}</strong>
-      <span>{w('model')} · {review.model ?? w('cliDefault')} · {w('effort')} · {review.effort ?? w('cliDefault')}</span>
+      <span>{w('model')} · {review.model ?? w('cliDefault')} · {w('effort')} · {review.effort ? levelName(review.effort, language) : w('cliDefault')}</span>
       <span>{t.args} · {review.argumentCount}{review.access && <> · <strong>{t[review.access]}</strong></>}</span>
       {review.editMetadata && <strong>{t.metadata}</strong>}
       {review.browserOrigin && <strong>{t.browser} · {review.browserOrigin}</strong>}

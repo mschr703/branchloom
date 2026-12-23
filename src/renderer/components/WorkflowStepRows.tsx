@@ -2,8 +2,8 @@ import { useUiLanguage } from '../ui-language';
 import { workflowLabels } from './workflow-language';
 import type { LanguagePreference } from '../language';
 import { agentOptionLabel } from './AgentIdentity';
-import type { AgentPreset, Column } from '../../shared/types';
-import { COLUMN_EFFORTS } from '../../shared/column-settings';
+import type { AgentPreset, Column, ColumnEffort } from '../../shared/types';
+import { AgentModelFields, type ColumnValues, type useCodexModels } from './AgentSetup';
 import './workflow-step-rows.css';
 
 interface Props {
@@ -17,7 +17,8 @@ interface Props {
   reviewIds?: string[];
   agentByColumn: Record<string, string>;
   modelByColumn: Record<string, string>;
-  effortByColumn: Record<string, string>;
+  effortByColumn: Record<string, ColumnEffort | ''>;
+  codex: ReturnType<typeof useCodexModels>;
   toggleStep: (id: string) => void;
   toggleApproval: (id: string) => void;
   toggleWorktree: (id: string) => void;
@@ -25,7 +26,12 @@ interface Props {
   toggleReview?: (id: string) => void;
   changeAgent: (id: string, agentId: string) => void;
   changeModel: (id: string, model: string) => void;
-  changeEffort: (id: string, effort: string) => void;
+  changeEffort: (id: string, effort: ColumnEffort | '') => void;
+}
+
+/** Only a step with the agent of its column takes over the column's model and level. */
+export function stepColumn(column: Column, agentId: string | null): ColumnValues {
+  return agentId && agentId === column.agentId ? { model: column.model, effort: column.effort } : null;
 }
 
 export function WorkflowStepRows(props: Props) {
@@ -37,9 +43,6 @@ export function WorkflowStepRows(props: Props) {
       const selected = props.selectedIds.includes(column.id);
       const agentId = props.agentByColumn[column.id] ?? column.agentId ?? '';
       const agent = props.agents.find((item) => item.id === agentId);
-      const canSetModel = selected && Boolean(agent) && agent?.kind !== 'custom';
-      const canSetEffort = selected && (agent?.kind === 'codex' || agent?.kind === 'antigravity');
-      const inheritedModel = agentId === column.agentId ? column.model || agent?.model : agent?.model;
       return <div className="workflow-step-row" key={column.id} aria-label={t('stepFor', column.name)}>
         <div className="workflow-step-row-head">
           <label className="step-main"><input type="checkbox" checked={selected} onChange={() => props.toggleStep(column.id)} /> <span>{column.name}</span></label>
@@ -50,8 +53,9 @@ export function WorkflowStepRows(props: Props) {
         </div>
         <div className="workflow-step-row-settings">
           <label>{t('agent')}<select aria-label={t('agentFor', column.name)} value={agentId} disabled={!selected} onChange={(event) => props.changeAgent(column.id, event.target.value)}><option value="">{t('manualMode')}</option>{props.agents.filter((item) => item.enabled || item.id === agentId).map((item) => <option key={item.id} value={item.id} disabled={!item.enabled}>{agentOptionLabel(item, item.role, language)}{item.enabled ? '' : t('disabledOption')}</option>)}</select></label>
-          <label>{t('model')}<input aria-label={t('modelFor', column.name)} value={props.modelByColumn[column.id] ?? ''} disabled={!canSetModel} maxLength={200} placeholder={inheritedModel || t('columnDefault')} onChange={(event) => props.changeModel(column.id, event.target.value)} /></label>
-          <label>{t('effort')}<select aria-label={t('effortFor', column.name)} value={props.effortByColumn[column.id] ?? ''} disabled={!canSetEffort} onChange={(event) => props.changeEffort(column.id, event.target.value)}><option value="">{t('columnCLI')}</option>{COLUMN_EFFORTS.filter((item) => agent?.kind !== 'antigravity' || item.value !== 'ultra').map((item) => <option key={item.value} value={item.value}>{t(item.value)}</option>)}</select></label>
+          <AgentModelFields profile={selected ? agent : undefined} model={props.modelByColumn[column.id] ?? ''} effort={props.effortByColumn[column.id] ?? ''}
+            codex={props.codex} place="card-run" column={stepColumn(column, agentId)} name={column.name}
+            onModel={(model) => props.changeModel(column.id, model)} onEffort={(effort) => props.changeEffort(column.id, effort)} />
         </div>
       </div>;
     })}

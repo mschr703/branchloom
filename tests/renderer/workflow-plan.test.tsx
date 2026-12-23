@@ -605,7 +605,7 @@ it('shows only a private profile check and requires a separate click for resumin
     plan: { runId: 'run', name: 'Build', task: 'Review', after: [], instructions: ['Check contract'] } };
   f.snapshot.workflows = [flow];
   const digest = 'bc'.repeat(32);
-  const preview = { digest, name: 'Alex', kind: 'codex', model: 'sample', effort: 'low', role: 'review',
+  const preview = { digest, name: 'Alex', kind: 'codex', model: 'sample', effort: 'xhigh', role: 'review',
     argumentCount: 2, access: 'full', editMetadata: true, browserOrigin: 'http://127.0.0.1:5000' };
   const confirm = vi.fn().mockResolvedValueOnce(preview).mockResolvedValue(null);
   Object.assign(f.api, { confirmWorkflowPlanProfile: confirm });
@@ -616,6 +616,7 @@ it('shows only a private profile check and requires a separate click for resumin
   expect(f.host.textContent).toContain('save the template again');
   expect(f.host.textContent).toContain('Full access');
   expect(f.host.textContent).toContain('Edit priority and labels');
+  expect(f.host.textContent).toContain('Reasoning level · Extra high');
   expect(f.host.textContent).toContain(preview.browserOrigin);
   expect(f.host.textContent).toContain(digest);
   expect(f.host.textContent).not.toContain('{prompt}');

@@ -72,6 +72,23 @@ describe('column agent settings', () => {
     store.close();
   });
 
+  it('hands the level of a column or step to Claude Code, up to Max', () => {
+    const { store, project, gemini } = fixture();
+    const claude = store.agents().find((item) => item.kind === 'claude')!;
+    const column = store.createColumn({ projectId: project.id, name: 'Claude', agentId: claude.id, model: 'opus', effort: 'xhigh' });
+    expect(buildAgentArgs(claude, 'Go', 'one-shot', undefined, columnLaunchOverrides(column, claude)).slice(-6)).toEqual(['--model', 'opus', '--effort', 'xhigh', '-p', 'Go']);
+    expect(buildAgentArgs(claude, 'Go', 'interactive', undefined, { model: null, effort: null })).not.toContain('--effort');
+    expect(() => store.updateColumn({ id: column.id, effort: 'ultra' })).toThrow('höchstens');
+    expect(() => buildAgentArgs(claude, 'Go', 'one-shot', undefined, { model: null, effort: 'ultra' })).toThrow('höchstens');
+    expect(() => buildAgentArgs(gemini, 'Go', 'one-shot', undefined, { model: null, effort: 'low' })).toThrow('nur für Codex');
+    const card = store.createCard({ projectId: project.id, columnId: column.id, title: 'Card' });
+    const step = { id: 'step', columnId: column.id, agentId: claude.id, requireApproval: false };
+    const route = (effort: 'max' | 'ultra') => store.createWorkflow({ projectId: project.id, name: 'Route', cardIds: [card.id], steps: [{ ...step, effort }] });
+    expect(route('max').steps[0]).toMatchObject({ effort: 'max' });
+    expect(() => route('ultra')).toThrow('höchstens');
+    store.close();
+  });
+
   it('keeps queue route column launch settings fixed until the queue is paused', () => {
     const { store, project, codex, gemini } = fixture();
     try {

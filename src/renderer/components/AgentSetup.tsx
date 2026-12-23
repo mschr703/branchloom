@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { CodexModel } from '../../shared/codex-models';
+import { agentLevels } from '../../shared/column-settings';
 import type { AgentPreset, ColumnEffort } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { useUiLanguage } from '../ui-language';
@@ -50,17 +51,23 @@ export function AgentSetupLine(setup: AgentSetupValues & { role?: AgentPreset['r
   </span>;
 }
 
-export type LevelProblem = 'provider' | 'model' | 'catalog' | 'unverified';
+export type LevelProblem = 'provider' | 'model' | 'catalog' | 'unverified' | 'unreported';
+/** The levels a place can start, or a card run: there the program itself decides about a level nobody could check. */
+export type LevelPlace = readonly ColumnEffort[] | 'card-run';
+/** What an empty field takes from the column. */
+export type ColumnValues = { model?: string | null; effort?: ColumnEffort | null } | null;
 
 /** Offer only what the Codex CLI on this device advertises for exactly this model, and what the place can start. */
-export function levelChoices({ kind, model, effort, models, accepted }: {
+export function levelChoices({ kind, model, effort, models, place }: {
   kind?: AgentKind | null; model: string | null; effort: ColumnEffort | null; models: CodexModel[] | undefined;
-  accepted?: readonly ColumnEffort[];
+  place?: LevelPlace;
 }): { levels: ColumnEffort[]; problem: LevelProblem | null } {
-  if (kind !== 'codex') return { levels: [], problem: 'provider' };
-  if (!models) return { levels: [], problem: null };
+  const open = place === 'card-run' ? agentLevels(kind) : [];
+  if (kind !== 'codex') return { levels: [...open], problem: !open.length ? 'provider' : effort ? 'unreported' : null };
+  if (!models) return { levels: [...open], problem: null };
   const advertised = model ? models.find(item => item.id === model)?.efforts ?? [] : [];
-  const levels = accepted ? advertised.filter(level => accepted.includes(level)) : advertised;
+  if (!advertised.length && open.length) return { levels: [...open], problem: effort ? 'unreported' : null };
+  const levels = place && place !== 'card-run' ? advertised.filter(level => place.includes(level)) : advertised;
   if (effort && !levels.includes(effort)) return { levels, problem: 'unverified' };
   return { levels, problem: levels.length ? null : model ? 'catalog' : 'model' };
 }
@@ -69,9 +76,10 @@ type SavedSetup = { agentId: string | null; model: string | null; effort: Column
 
 /** A saved combination may outlive the local catalog. Only a new one needs proof. */
 export function levelNeedsProof(profile: AgentPreset | undefined, { model, effort }: { model: string; effort: ColumnEffort | '' },
-  saved: SavedSetup | null | undefined, models: CodexModel[] | undefined, accepted?: readonly ColumnEffort[]): boolean {
+  saved: SavedSetup | null | undefined, models: CodexModel[] | undefined, place?: LevelPlace, column?: ColumnValues): boolean {
   const own = model.trim();
-  return Boolean(profile) && levelChoices({ kind: profile!.kind, model: own || profile!.model || null, effort: effort || null, models, accepted }).problem === 'unverified'
+  return Boolean(profile) && Boolean(own || effort)
+    && levelChoices({ kind: profile!.kind, model: own || column?.model || profile!.model || null, effort: effort || column?.effort || null, models, place }).problem === 'unverified'
     && (profile!.id !== saved?.agentId || own !== (saved.model ?? '') || effort !== (saved.effort ?? ''));
 }
 
@@ -91,14 +99,17 @@ export function useCodexModels(active: boolean) {
   return { models, reload };
 }
 
-export function AgentModelFields({ profile, model, effort, codex, accepted, disabled, onModel, onEffort }: {
+export function AgentModelFields({ profile, model, effort, codex, place, column, name, disabled, onModel, onEffort }: {
   profile: Pick<AgentPreset, 'kind' | 'model'> | undefined;
   /** Empty means that the profile or the CLI decides. */
   model: string;
   effort: ColumnEffort | '';
   codex: ReturnType<typeof useCodexModels>;
   /** Leave it out when the place can start every level. */
-  accepted?: readonly ColumnEffort[];
+  place?: LevelPlace;
+  column?: ColumnValues;
+  /** Tells several of these fields on one page apart. */
+  name?: string;
   disabled?: boolean;
   onModel: (model: string) => void;
   onEffort: (effort: ColumnEffort | '') => void;
@@ -108,26 +119,30 @@ export function AgentModelFields({ profile, model, effort, codex, accepted, disa
   const list = useId();
   const hint = useId();
   const own = model.trim();
-  const { levels, problem } = levelChoices({ kind: profile?.kind, model: own || profile?.model || null,
-    effort: effort || null, models: codex.models, accepted });
+  const { levels, problem } = levelChoices({ kind: profile?.kind, model: own || column?.model || profile?.model || null,
+    effort: effort || column?.effort || null, models: codex.models, place });
+  const noModel = !profile || disabled || profile.kind === 'custom';
   const text = !profile || problem === 'provider' ? null
     : problem === 'model' ? t('needModel') : problem === 'catalog' ? t('noCatalog')
-      : problem === 'unverified' ? t('notVerified') : !codex.models ? t('checking') : null;
+      : problem === 'unverified' ? t('notVerified')
+        : problem === 'unreported' ? effort ? t(profile.kind === 'claude' ? 'claudeLevel' : profile.kind === 'antigravity' ? 'antigravityLevel' : 'codexLevel') : null
+          : profile.kind === 'codex' && !codex.models && place !== 'card-run' ? t('checking') : null;
   return <>
-    <label className="agent-setup-model">{t('model')}<input value={model} maxLength={200} disabled={!profile || disabled} list={list}
-      placeholder={profile?.model ? `${profile.model} (${t('profile')})` : t('cliDefault')}
+    <label className="agent-setup-model">{t('model')}<input aria-label={name && t('modelFor').replace('{0}', () => name)}
+      value={model} maxLength={200} disabled={noModel} list={list}
+      placeholder={column?.model ? `${column.model} (${t('column')})` : profile?.model ? `${profile.model} (${t('profile')})` : t('cliDefault')}
       onChange={event => onModel(event.currentTarget.value)} /></label>
-    <datalist id={list}>{codex.models?.filter(item => !item.hidden).map(item => <option key={item.id} value={item.id} />)}</datalist>
-    <label className="agent-setup-level">{t('level')}<select value={effort} disabled={!profile || disabled || (!effort && !levels.length)}
-      aria-describedby={text ? hint : undefined} aria-invalid={problem === 'unverified' || undefined}
+    <datalist id={list}>{profile?.kind === 'codex' && codex.models?.filter(item => !item.hidden).map(item => <option key={item.id} value={item.id} />)}</datalist>
+    <label className="agent-setup-level">{t('level')}<select aria-label={name && t('levelFor').replace('{0}', () => name)}
+      value={effort} disabled={!profile || disabled || (!effort && !levels.length)} aria-describedby={text ? hint : undefined} aria-invalid={problem === 'unverified' || undefined}
       onChange={event => onEffort(event.currentTarget.value as ColumnEffort | '')}>
-      <option value="">{t('cliDefault')}</option>
+      <option value="">{column?.effort ? `${levelName(column.effort, language)} (${t('column')})` : t('cliDefault')}</option>
       {effort && !levels.includes(effort) && <option value={effort} disabled>
         {levelName(effort, language)}{problem === 'unverified' && ` · ${t('unverified')}`}</option>}
       {levels.map(level => <option key={level} value={level}>{levelName(level, language)}</option>)}
     </select></label>
     {text && <p className="agent-setup-hint" id={hint} role="status">{text}
-      {(problem === 'catalog' || problem === 'unverified') && <>{' '}
+      {(problem === 'catalog' || problem === 'unverified' || (problem === 'unreported' && profile?.kind === 'codex')) && <>{' '}
         <button type="button" className="text-button" disabled={disabled} onClick={codex.reload}>{t('recheck')}</button></>}</p>}
   </>;
 }

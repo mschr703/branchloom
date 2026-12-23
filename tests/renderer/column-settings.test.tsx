@@ -17,18 +17,18 @@ describe('column settings UI', () => {
     expect(html).toContain('Agent für Executing');
     expect(html).toContain('Modell für Executing');
     expect(html).toContain('value="column-model"');
-    expect(html).toContain('Effort für Executing');
+    expect(html).toContain('Denkstufe für Executing');
     expect(html).toContain('value="high" selected=""');
     expect(html).toContain('Agent-Einstellungen speichern');
   });
 
   it('disables effort for Gemini and both overrides for a manual column', () => {
     const gemini = renderToStaticMarkup(<ColumnAgentSettings column={{ ...column, agentId: 'gemini', model: 'gemini-3.8-flash', effort: null }} agents={agents} mutate={mutate} />);
-    expect(gemini).toContain('Effort ist für diesen CLI-Typ nicht verfügbar.');
-    expect(gemini).toMatch(/aria-label="Effort für Executing"[^>]*disabled=""/);
+    expect(gemini).toContain('Dieses Programm hat keine wählbare Denkstufe.');
+    expect(gemini).toMatch(/aria-label="Denkstufe für Executing"[^>]*disabled=""/);
     const manual = renderToStaticMarkup(<ColumnAgentSettings column={{ ...column, agentId: null, model: null, effort: null }} agents={agents} mutate={mutate} />);
     expect(manual).toMatch(/aria-label="Modell für Executing"[^>]*disabled=""/);
-    expect(manual).toMatch(/aria-label="Effort für Executing"[^>]*disabled=""/);
+    expect(manual).toMatch(/aria-label="Denkstufe für Executing"[^>]*disabled=""/);
   });
 
   it('offers Antigravity effort through max without Codex ultra', () => {

@@ -3,3 +3,4 @@
 .column-settings input, .column-settings select { width: 100%; min-width: 0; min-height: 30px; font-size: 11px; }
 .column-settings small { color: var(--muted); font-size: 12px; line-height: 1.4; }
 .column-settings button { align-self: flex-start; }
+.column-settings .agent-setup-hint { margin: 0; }

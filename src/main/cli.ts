@@ -13,7 +13,7 @@ import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type { CardMemorySelection } from '../shared/card-memory';
 import { resolveCardMemory } from './card-memory';
 import { assertMemoryCheckout, type MemoryGitInspection } from './card-memory-git';
-import { columnSettings } from '../shared/column-settings';
+import { checkAgentLevel, columnSettings } from '../shared/column-settings';
 import { StudioStore } from './store';
 import { ensureCardWorktree } from './git-worktree';
 import { assertBasisResume } from './worktree-basis-receipts';
@@ -133,8 +133,9 @@ export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'intera
     else if (agent.kind === 'claude') args.push('--model', model);
   }
   if (column?.effort) {
-    if (agent.kind !== 'codex') throw new Error('Spalten-Effort wird derzeit nur für Codex und Antigravity CLI unterstützt.');
-    args.push('-c', `model_reasoning_effort=${JSON.stringify(column.effort)}`);
+    checkAgentLevel(agent.kind, column.effort);
+    if (agent.kind === 'claude') args.push('--effort', column.effort);
+    else args.push('-c', `model_reasoning_effort=${JSON.stringify(column.effort)}`);
   }
   // These CLIs accept a positional or -p prompt in one-shot mode and exit when
   // the turn ends. A custom adapter can place {prompt} in one of its args.

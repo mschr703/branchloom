@@ -4,6 +4,7 @@ import type { Column, ProjectQueue, ProjectSnapshot } from '../../shared/types';
 import { boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
 import { AgentIdentity } from './AgentIdentity';
+import { levelName } from './AgentSetup';
 import { settingsCopy } from './settings-language';
 import { SettingsScope } from './SettingsSearch';
 import { workflowLabels } from './workflow-language';
@@ -38,7 +39,7 @@ export function LocalWorkflowSettings({ projectId, path, language, onOpenWorkflo
     const model = column.model ?? agent.model;
     return <>
       <AgentIdentity agent={agent} />{agent.enabled ? '' : t.disabled}
-      <small>{[column.autoStart ? board('automatic') : board('manualMode'), model, column.effort].filter(Boolean).join(' · ')}</small>
+      <small>{[column.autoStart ? board('automatic') : board('manualMode'), model, column.effort && levelName(column.effort, language)].filter(Boolean).join(' · ')}</small>
       {model && <small>{column.model ? t.modelFromColumn : t.modelFromProfile}</small>}
     </>;
   }

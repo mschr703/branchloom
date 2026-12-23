@@ -219,7 +219,7 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigur
         })}
       </select></label>
       {project && <details open={Boolean(settings?.agentId)}><summary>{agentSetupText(language)('both')}</summary>
-        <div><AgentModelFields profile={chosen} model={model} effort={effort} codex={codex} accepted={deviceManagerEfforts}
+        <div><AgentModelFields profile={chosen} model={model} effort={effort} codex={codex} place={deviceManagerEfforts}
           disabled={disabled || saving} onModel={setModel} onEffort={setEffort} /></div></details>}
       <button className="secondary-button" type="button" disabled={disabled || saving || !choice || needsProof}
         onClick={() => void save()}>{saving ? t.savingSelection : project ? choice && choice === settings?.agentId ? t.saveChoice : t.selectChat : context === 'task' ? t.selectTask : t.selectIdea}</button>

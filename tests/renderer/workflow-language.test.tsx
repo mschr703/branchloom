@@ -29,7 +29,7 @@ it.each([
       <TeamWorkflowView workspaceId="ws" expectedMemberId="member" projectId="p"
         onOpenAgents={vi.fn()} onOpenCard={vi.fn()} onOpenDecisions={vi.fn()} />
       <WorkflowStepRows columns={snapshot.columns} agents={[]} selectedIds={['todo']} approvalIds={[]}
-        worktreeIds={[]} parallelIds={[]} agentByColumn={{}} modelByColumn={{}} effortByColumn={{}}
+        worktreeIds={[]} parallelIds={[]} agentByColumn={{}} modelByColumn={{}} effortByColumn={{}} codex={{ models: undefined, reload: vi.fn() }}
         toggleStep={vi.fn()} toggleApproval={vi.fn()} toggleWorktree={vi.fn()} toggleParallel={vi.fn()}
         changeAgent={vi.fn()} changeEffort={vi.fn()} changeModel={vi.fn()} />
       <ProposalPreview snapshot={snapshot} proposal={{ title: 'Ridge {0}', explanation: 'Route [column:todo]',

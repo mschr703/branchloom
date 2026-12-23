@@ -628,11 +628,8 @@ const labels = {
   agent: { de: 'Agent', en: 'Agent', fr: 'Agent', 'zh-CN': '智能体', ru: 'Агент' },
   chooseAgent: { de: 'Agent auswählen', en: 'Choose agent', fr: 'Choisir un agent', 'zh-CN': '选择智能体', ru: 'Выберите агента' },
   model: { de: 'Modell', en: 'Model', fr: 'Modèle', 'zh-CN': '模型', ru: 'Модель' },
-  effort: { de: 'Effort', en: 'Effort', fr: 'Effort', 'zh-CN': '推理强度', ru: 'Усилие' },
+  effort: { de: 'Denkstufe', en: 'Reasoning level', fr: 'Niveau de raisonnement', 'zh-CN': '推理强度', ru: 'Глубина рассуждений' },
   cliDefault: { de: 'CLI-Standard', en: 'CLI default', fr: 'Par défaut de la CLI', 'zh-CN': 'CLI 默认值', ru: 'По умолчанию для CLI' },
-  low: { de: 'Low', en: 'Low', fr: 'Faible', 'zh-CN': '低', ru: 'Низкое' },
-  medium: { de: 'Medium', en: 'Medium', fr: 'Moyen', 'zh-CN': '中', ru: 'Среднее' },
-  high: { de: 'High', en: 'High', fr: 'Élevé', 'zh-CN': '高', ru: 'Высокое' },
   saveSettings: { de: 'Einstellungen speichern', en: 'Save settings', fr: 'Enregistrer les paramètres', 'zh-CN': '保存设置', ru: 'Сохранить настройки' },
   noCLI: {
     de: 'Noch kein CLI-Agent eingerichtet. Lege im Bereich „Agenten“ zuerst ein Profil an.',
@@ -759,22 +756,6 @@ const labels = {
   independent: { de: 'Unabhängiger Review', en: 'Independent review', fr: 'Revue indépendante', 'zh-CN': '独立审查', ru: 'Независимая проверка' },
   agentFor: { de: 'Agent für {0}', en: 'Agent for {0}', fr: 'Agent pour {0}', 'zh-CN': '“{0}”的智能体', ru: 'Агент для «{0}»' },
   manualMode: { de: 'Manuell', en: 'Manual', fr: 'Manuel', 'zh-CN': '手动', ru: 'Вручную' },
-  modelFor: { de: 'Modell für {0}', en: 'Model for {0}', fr: 'Modèle pour {0}', 'zh-CN': '“{0}”的模型', ru: 'Модель для «{0}»' },
-  columnDefault: {
-    de: 'Spalten-/Profilstandard',
-    en: 'Column or profile default',
-    fr: 'Par défaut de la colonne ou du profil',
-    'zh-CN': '列或配置默认值',
-    ru: 'По умолчанию для столбца или профиля',
-  },
-  effortFor: { de: 'Effort für {0}', en: 'Effort for {0}', fr: 'Effort pour {0}', 'zh-CN': '“{0}”的推理强度', ru: 'Усилие для «{0}»' },
-  columnCLI: {
-    de: 'Spalten-/CLI-Standard',
-    en: 'Column or CLI default',
-    fr: 'Par défaut de la colonne ou de la CLI',
-    'zh-CN': '列或 CLI 默认值',
-    ru: 'По умолчанию для столбца или CLI',
-  },
   workflowProgress: { de: 'Schritt {0} von {1}', en: 'Step {0} of {1}', fr: 'Étape {0} sur {1}', 'zh-CN': '第 {0} 步，共 {1} 步', ru: 'Шаг {0} из {1}' },
   cardRef: { de: 'Karte: {0}', en: 'Card · {0}', fr: 'Carte · {0}', 'zh-CN': '卡片 · {0}', ru: 'Карточка · {0}' },
   columnRef: { de: 'Spalte: {0}', en: 'Column · {0}', fr: 'Colonne · {0}', 'zh-CN': '列 · {0}', ru: 'Столбец · {0}' },
@@ -810,9 +791,6 @@ const labels = {
     ru: 'Срок должен быть в пределах ближайших 24 часов.',
   },
   counts: { de: '{0} Karten · {1} Schritte', en: 'Cards {0} · Steps {1}', fr: 'Cartes {0} · Étapes {1}', 'zh-CN': '{0} 张卡片 · {1} 个步骤', ru: 'Карточек {0} · Шагов {1}' },
-  xhigh: { de: 'XHigh', en: 'XHigh', fr: 'Très élevé', 'zh-CN': '极高', ru: 'Очень высокое' },
-  max: { de: 'Max', en: 'Max', fr: 'Maximal', 'zh-CN': '最大', ru: 'Максимальное' },
-  ultra: { de: 'Ultra', en: 'Ultra', fr: 'Ultra', 'zh-CN': '超高', ru: 'Сверхвысокое' },
 } satisfies Record<string, Record<LanguagePreference, string>>;
 
 export function workflowLabels(language: LanguagePreference) {

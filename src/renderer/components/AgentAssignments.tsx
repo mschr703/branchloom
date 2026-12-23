@@ -3,6 +3,7 @@ import { useUiLanguage } from '../ui-language';
 import { agentLabels } from './agent-language';
 import { cardAgentCopy } from './card-agent-language';
 import type { ProjectSnapshot } from '../../shared/types';
+import { levelName } from './AgentSetup';
 
 type Placement = { kind: string; detail: string };
 
@@ -29,7 +30,7 @@ export function projectAgentAssignments(snapshot: ProjectSnapshot, language: Lan
   }
   for (const column of columns.values()) {
     if (column.agentId) add(column.agentId, t('column'), [column.name, column.autoStart ? t('autoStart') : t('manualStart'),
-      column.model, column.effort].filter(Boolean).join(' · '));
+      column.model, column.effort && levelName(column.effort, language)].filter(Boolean).join(' · '));
   }
   for (const [cardId, choice] of Object.entries(snapshot.cardAgents ?? {})) {
     const title = cards.get(cardId);
@@ -41,7 +42,7 @@ export function projectAgentAssignments(snapshot: ProjectSnapshot, language: Lan
       if (!step.agentId) return;
       const label = columns.get(step.columnId)?.name;
       add(step.agentId, t('workflow'), [workflow.name, workflowState[workflow.state], t('step', index + 1),
-        label, step.model, step.effort, step.requireApproval ? t('approval') : null].filter(Boolean).join(' · '));
+        label, step.model, step.effort && levelName(step.effort, language), step.requireApproval ? t('approval') : null].filter(Boolean).join(' · '));
     });
   }
   for (const session of latest.values()) {

@@ -1,5 +1,5 @@
 import type { AgentPreset, ColumnEffort, WorkflowStep } from './types';
-import { COLUMN_EFFORTS } from './column-settings';
+import { checkAgentLevel, COLUMN_EFFORTS } from './column-settings';
 
 /** Step overrides are optional. Null means the column, profile or CLI default. */
 export function workflowStepSettings(
@@ -16,8 +16,7 @@ export function workflowStepSettings(
   const effort = rawEffort == null ? null : rawEffort as ColumnEffort;
   if (!kind && (model || effort)) throw new Error('Für Modell oder Effort zuerst einen Schritt-Agenten wählen.');
   if (kind === 'custom' && model) throw new Error('Ein eigener CLI-Agent benötigt Modellargumente im Agentenprofil.');
-  if (kind !== 'codex' && kind !== 'antigravity' && effort) throw new Error('Schritt-Effort wird derzeit nur für Codex und Antigravity CLI unterstützt.');
-  if (kind === 'antigravity' && effort === 'ultra') throw new Error('Antigravity CLI unterstützt maximal Effort „max“.');
+  if (kind) checkAgentLevel(kind, effort);
   return { model, effort };
 }
 
