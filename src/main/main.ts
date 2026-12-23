@@ -4885,7 +4885,7 @@ function createWindow(): void {
               checkSample.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.api-contract__result')?.textContent?.includes('$[0].id'); attempt++)
                 await new Promise((resolve) => setTimeout(resolve, 50));
-              if (!document.querySelector('.api-contract__result')?.textContent?.includes('$[0].id: erwartet string, gefunden number'))
+              if (!document.querySelector('.api-contract__result')?.textContent?.includes('$[0].id: erwartet Text, gefunden Zahl'))
                 throw new Error('F02 did not show the exact mismatched field and expected type.');
               [...contractHttp.querySelectorAll('button')].find((button) => button.textContent?.includes('Mock starten'))?.click();
               for (let attempt = 0; attempt < 100 && !(await window.studio.apiContractMockState(boardProject.id)).running; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -4929,12 +4929,13 @@ function createWindow(): void {
               const settingsTrigger = document.querySelector('.column-settings-trigger');
               if (!(settingsTrigger instanceof HTMLButtonElement)) throw new Error('Spalteneinstellungen fehlen im Board-Kopf.');
               settingsTrigger.click();
-              for (let attempt = 0; attempt < 100 && !document.querySelector('.column-settings-sheet'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              const settingsSheet = document.querySelector('.column-settings-sheet');
+              for (let attempt = 0; attempt < 100 && !document.querySelector('.column-manager-flow'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              const settingsSheet = document.querySelector('.column-manager');
               if (!settingsSheet?.querySelector('.column-settings select[aria-label^="Agent für"]') || !settingsSheet.textContent?.includes('Sitzungen aktueller Karten') || document.querySelector('.column-footer .column-settings')) throw new Error('Spaltenagent, Automatik oder Sitzungen liegen nicht im Kopfpanel.');
-              settingsSheet.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-              for (let attempt = 0; attempt < 100 && document.querySelector('.column-settings-sheet'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (document.querySelector('.column-settings-sheet')) throw new Error('Spalteneinstellungen schließen nicht mit Escape.');
+              // A modal dialog reports Escape as a request to close.
+              settingsSheet.dispatchEvent(new Event('cancel', { cancelable: true }));
+              for (let attempt = 0; attempt < 100 && document.querySelector('.column-manager'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              if (document.querySelector('.column-manager')) throw new Error('Spalteneinstellungen schließen nicht mit Escape.');
               for (let attempt = 0; attempt < 100 && !document.querySelector('.qa-coverage > summary'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               let panel = document.querySelector('.qa-coverage');
               panel?.querySelector('summary')?.click();
