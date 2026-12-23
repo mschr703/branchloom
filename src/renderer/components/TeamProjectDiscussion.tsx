@@ -154,6 +154,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const fetchSequence = useRef(0);
   const managerSettledAt = useRef(0);
   const pendingRef = useRef<PendingSend | null>(null);
+  const submittedDraft = useRef<string | null>(null);
   const managerAttempt = useRef<{ sourceMessageId: string; topicCardId: string | null;
     question: string; mutationId: string; expectedManagerId: string; expectedManagerRevision: number;
     describes: boolean } | null>(null);
@@ -253,8 +254,11 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
 
   // A mention remains an ordinary, visible message. The private advisor cannot post on anyone’s behalf.
   const ownerQuestion = manager?.repliesSupported === false && !canAskManager && !deviceDeputy && canPost;
-  const marked = ownerQuestion && markedForOwner(body);
-  const incomplete = marked && (body.trim() === ownerMention.trim() || body.trim().length > 600);
+  // The outbox is shared with other windows. A pending send only overlays this window's draft.
+  const composerBody = pending?.topicCardId === topicCardId ? pending.body : body;
+  const trimmed = composerBody.trim();
+  const marked = ownerQuestion && markedForOwner(composerBody);
+  const incomplete = marked && (trimmed === ownerMention.trim() || trimmed.length > 600);
   // Flags are ordinary messages. Only index visible sources in this live topic,
   // never infer delivery, unread status or whether the owner has answered.
   const flagged = active && !loading && !readError && lastRead === generation.current &&
@@ -299,7 +303,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       <LockKeyhole size={13} aria-hidden="true" />{deviceManagerName ? teamManagerText[language].privateAction.replace('{name}', () => deviceManagerName) : t.private}</button>
       : managerUnavailable ? <span>{t.noChoice}</span> : !manager ? <span>{t.loading}</span>
       : ownerQuestion ? <button type="button" onClick={toggleMention} aria-pressed={marked}
-        disabled={busy || loading || Boolean(pending) || (!marked && body.length + ownerMention.length > 600)}
+        disabled={busy || loading || Boolean(pending) || (!marked && composerBody.length + ownerMention.length > 600)}
         title={t.flagHint}>
         {marked ? t.unflag : t.flag}</button>
       : managerHostDisabled && !canAskManager && !canPost ? <span>{t.readOnly}</span>
@@ -335,6 +339,17 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     setPlanningSource(null);
     setLoading(false); setReadError(message);
   }, []);
+
+  const finishSend = useCallback((attempt: PendingSend, notice: string) => {
+    if (pendingRef.current && pendingRef.current.mutationId !== attempt.mutationId) return;
+    if (submittedDraft.current === attempt.mutationId) {
+      submittedDraft.current = null;
+      drafts.current.delete(attempt.topicCardId ?? '');
+      if (attempt.topicCardId === topicCardId) setBody('');
+    }
+    pendingRef.current = null; setPending(null); setDiscardConfirm(false); setError('');
+    setNotice(notice);
+  }, [topicCardId]);
 
   const load = useCallback(async () => {
     const scope = generation.current;
@@ -418,15 +433,16 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       window.dispatchEvent(new CustomEvent('branchloom:team-discussion-read', {
         detail: { workspaceId, projectId, memberId, messageIds: next.map((message) => message.id) },
       }));
-      if (reconciled) {
-        pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false); setError('');
-        setNotice(t.confirmed);
+      const current = pendingRef.current;
+      if (reconciled && queued) {
+        finishSend(queued, t.confirmed);
       } else if (queued) {
-        pendingRef.current = queued; setPending(queued); setBody(queued.body);
-      } else if (pendingRef.current && next.some((message) => !message.managerQuestionId && message.mutationId === pendingRef.current!.mutationId &&
-        message.authorId === memberId && message.body === pendingRef.current!.body && message.topicCardId === topicCardId)) {
-        pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false); setError('');
-        setNotice(t.confirmed);
+        if (current?.mutationId !== queued.mutationId) setDiscardConfirm(false);
+        pendingRef.current = queued; setPending(queued);
+      } else if (current && current.topicCardId === topicCardId &&
+        next.some(message => !message.managerQuestionId && message.mutationId === current.mutationId &&
+          message.authorId === memberId && message.body === current.body && message.topicCardId === topicCardId)) {
+        finishSend(current, t.confirmed);
       }
       return true;
     } catch (reason) {
@@ -434,7 +450,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       // Keep local drafts until a fresh authorized read makes the composer available again.
       hideConversation(`${t.chatOffline}: ${errorText(reason)}`);
     }
-  }, [workspaceId, projectId, memberId, topicCardId, canPost, hideConversation]);
+  }, [workspaceId, projectId, memberId, topicCardId, canPost, hideConversation, finishSend]);
 
   useLayoutEffect(() => {
     generation.current += 1;
@@ -491,6 +507,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     typing.current(false);
     if (!current && (topicCardId || mentionsBoard(text))) onBoardDiscussion?.();
     const scope = generation.current;
+    if (!current) submittedDraft.current = attempt.mutationId;
     pendingRef.current = attempt; setPending(attempt); setBusy(true); setError(''); setNotice('');
     try {
       const result = await window.studio.postTeamProjectMessage({ workspaceId, projectId, expectedMemberId: memberId,
@@ -500,9 +517,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         result.message.authorId !== memberId || result.message.body !== attempt.body ||
         result.message.topicCardId !== attempt.topicCardId)
         throw new Error(t.otherMessage);
-      pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false);
-      drafts.current.delete(topicCardId ?? '');
-      setNotice(t.sent);
+      finishSend(attempt, t.sent);
       const refreshed = await load();
       if (askAfter && refreshed && scope === generation.current) {
         setManagerSelected(result.message);
@@ -553,7 +568,6 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     if (!managerDraft && active && notice === t.inserted) document.getElementById('team-discussion-body')?.focus();
   }, [managerDraft, active, notice, t.inserted]);
 
-  const trimmed = body.trim();
   const muted = mutedTopics.includes(topicCardId);
   const focusedCard = focusBoard?.cards.find(card => card.id === topicCardId);
   // Wait for this topic's authenticated transcript and outbox. A focus token is
@@ -906,7 +920,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           {plan('append')}</button>
         <button className="text-button" type="button" onClick={() => setIncoming(undefined)}>{t.cancel}</button>
       </div>}
-      <textarea id="team-discussion-body" value={body} rows={2} maxLength={MAX_BODY}
+      <textarea id="team-discussion-body" value={composerBody} rows={2} maxLength={MAX_BODY}
         placeholder={t.compose} disabled={busy || loading || Boolean(readError) || Boolean(pending)}
         onBlur={() => typing.current(false)}
         onChange={event => {
@@ -916,14 +930,14 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
       {!managerSelected && descriptionChoice}
       <div className="team-discussion-compose-actions">
-        <span>{body.length > 500 ? `${body.length} / ${MAX_BODY}` : t.shortcut}</span>
+        <span>{composerBody.length > 500 ? `${composerBody.length} / ${MAX_BODY}` : t.shortcut}</span>
         {mayAskManager ? <button type="button" className="team-discussion-ask-button" aria-describedby="team-manager-disclosure"
           disabled={busy || managerBusy || loading || Boolean(readError) || Boolean(pending) || !trimmed || trimmed.length > 600}
           onClick={() => void send(undefined, true)}><Bot size={16} aria-hidden="true" />{t.askManager}</button> : null}
         <button type="submit" disabled={busy || loading || Boolean(readError) || Boolean(pending) || !trimmed || incomplete || trimmed.length > MAX_BODY}>
           <Send size={15} aria-hidden="true" />{busy ? t.sending : t.send}</button></div>
       {marked && <small className="team-manager-privacy">
-        {body.trim().length > 600 ? t.shorten
+        {trimmed.length > 600 ? t.shorten
           : t.ownerDecides}
       </small>}
       {mayAskManager && <small className="team-manager-privacy" id="team-manager-disclosure">
@@ -945,8 +959,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             void window.studio.discardTeamProjectMessage({ workspaceId, projectId, expectedMemberId: memberId, mutationId: pending.mutationId })
               .then(() => {
                 if (pendingRef.current?.mutationId !== pending.mutationId) return;
-                pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false); setError('');
-                setNotice(t.discarded);
+                finishSend(pending, t.discarded);
               }).catch((reason) => {
                 if (scope !== generation.current) return;
                 if (accountDenied(reason)) hideConversation(errorText(reason));

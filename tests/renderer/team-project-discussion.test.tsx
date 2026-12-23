@@ -1195,6 +1195,64 @@ it.each(['', 'General draft'])('keeps the card draft separate when a general out
   } finally { await view.unmount(); vi.useRealTimers(); }
 });
 
+it.each(['confirmed immediately', 'confirmed later', 'discarded locally', 'retried with identical text'])(
+  'keeps the general draft without restarting typing when a message from another window is %s', async outcome => {
+    const queued = { workspaceId, projectId, memberId, mutationId: 'other-window', body: 'Shared update', topicCardId: null };
+    const retry = outcome === 'retried with identical text';
+    const draft = retry ? queued.body : '  Still editing\nthis reply.  ';
+    const page = { messages: [], supportsManagerQuestions: false, activity: { lifetimeMs: 5_000, people: [], manager: false } };
+    const teamDiscussionPage = vi.fn().mockResolvedValue(page);
+    const pendingTeamProjectMessages = vi.fn().mockResolvedValue([]);
+    const discardTeamProjectMessage = vi.fn(async () => { pendingTeamProjectMessages.mockResolvedValue([]); });
+    const postTeamProjectMessage = vi.fn();
+    const signal = vi.fn().mockResolvedValue(undefined);
+    const { host, root, view, unmount } = mount({ teamDiscussionPage, pendingTeamProjectMessages,
+      discardTeamProjectMessage, postTeamProjectMessage, setTeamDiscussionTyping: signal });
+    const field = () => host.querySelector<HTMLTextAreaElement>('#team-discussion-body')!;
+    const refresh = () => act(async () => { host.querySelector<HTMLButtonElement>('.team-discussion-refresh')!.click(); });
+    try {
+      await act(async () => { root.render(view()); });
+      await typeInto(field(), draft);
+      expect(signal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ typing: true, topicCardId: null }));
+      pendingTeamProjectMessages.mockResolvedValue([queued]);
+      if (outcome !== 'confirmed immediately') {
+        await refresh();
+        expect(field().disabled).toBe(true);
+        expect(field().value).toBe(queued.body);
+        expect(signal).toHaveBeenLastCalledWith({ ...signal.mock.calls[0]![0], typing: false });
+      }
+      expect(postTeamProjectMessage).not.toHaveBeenCalled();
+      if (retry) {
+        postTeamProjectMessage.mockImplementationOnce(async () => {
+          pendingTeamProjectMessages.mockResolvedValue([]);
+          return { message: sample({ authorId: memberId, mutationId: queued.mutationId, body: queued.body }) };
+        });
+        await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.team-discussion-pending button')]
+          .find(button => button.textContent?.includes('erneut senden'))!.click(); });
+        expect(postTeamProjectMessage).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId,
+          expectedMemberId: memberId, topicCardId: null, mutationId: queued.mutationId, body: queued.body });
+        expect(discardTeamProjectMessage).not.toHaveBeenCalled();
+      } else if (outcome === 'discarded locally') {
+        await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.team-discussion-pending button')]
+          .find(button => button.textContent?.includes('Lokal verwerfen'))!.click(); });
+        await act(async () => { host.querySelector<HTMLButtonElement>('.team-discussion-discard')!.click(); });
+      } else {
+        teamDiscussionPage.mockResolvedValue({ ...page, messages: [sample({ authorId: memberId,
+          mutationId: queued.mutationId, body: queued.body })] });
+        await refresh();
+        expect(host.querySelector('.team-discussion-messages')?.textContent).toContain(queued.body);
+      }
+      if (!retry) {
+        expect(discardTeamProjectMessage).toHaveBeenCalledExactlyOnceWith({ workspaceId, projectId,
+          expectedMemberId: memberId, mutationId: queued.mutationId });
+        expect(postTeamProjectMessage).not.toHaveBeenCalled();
+      }
+      expect(field().disabled).toBe(false);
+      expect(field().value).toBe(draft);
+      expect(signal.mock.calls.filter(([input]) => input.typing)).toHaveLength(1);
+    } finally { await unmount(); }
+  });
+
 it('restores a pending card-topic send in its original thread without automatic replay', async () => {
   const cardId = 'card-pending';
   const postTeamProjectMessage = vi.fn();
