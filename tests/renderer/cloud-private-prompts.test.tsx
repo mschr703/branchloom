@@ -155,3 +155,148 @@ it.each([true, false, undefined])('offers idea planning only with explicit order
   expect(f.field().value).toBe(managerPromptText('de')('ideasQuestion'));
   expect(!!f.host.querySelector('.manager-prompts-note .pp-open')).toBe(mayOrder === true);
 });
+
+it('retries the new ticket even when the previous agent check is still pending', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  const f = fixture();
+  await f.show({ initialQuestion: question });
+  const select = Promise.withResolvers<PrivateChatView>();
+  const earlier = Promise.withResolvers<null>();
+  f.cloudPrivateChat.mockReturnValueOnce(select.promise).mockReturnValueOnce(earlier.promise)
+    .mockRejectedValueOnce(Error(codes.unavailable));
+  await f.select(0, 'second');
+  await f.show({ active: false });
+  await f.show();
+  await act(async () => select.resolve({ ...scope, ticket: 'new', agentId: 'second',
+    profiles: [{ id: 'second', name: 'Sam', model: null }], attempts: 0, limit: 5, truncated: false,
+    descriptions: 'included', cards: [] }));
+  const checked = () => f.cloudPrivateChat.mock.calls.flatMap(([command]) => command.action === 'check' ? [command.ticket] : []);
+  expect(checked()).toEqual(['ticket', 'new']);
+  expect(f.host.querySelector(toggle)).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+  expect(checked()).toEqual(['ticket', 'new', 'new']);
+  expect(f.host.querySelector(toggle)).not.toBeNull();
+  await act(async () => earlier.reject(Error(codes.denied)));
+  expect(f.host.querySelector(toggle)).not.toBeNull();
+  expect(f.field().value).toBe(question);
+});
+
+it('pauses commands when the window is hidden and checks again on return', async () => {
+  const f = fixture();
+  await f.show({ initialQuestion: question });
+  let hidden = true;
+  const visibility = vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+  onTestFinished(() => { visibility.mockRestore(); });
+  const changed = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  await changed();
+  expect(f.host.querySelector(toggle)).toBeNull();
+  const access = Promise.withResolvers<null>();
+  f.cloudPrivateChat.mockReturnValueOnce(access.promise);
+  hidden = false;
+  await changed();
+  expect(f.host.querySelector(toggle)).toBeNull();
+  await act(async () => access.resolve(null));
+  expect(f.host.querySelector(toggle)).not.toBeNull();
+  expect(f.field().value).toBe(question);
+});
+
+async function overlappingChecks() {
+  const f = fixture();
+  await f.show({ initialQuestion: question });
+  const previous = Promise.withResolvers<null>(), current = Promise.withResolvers<null>();
+  f.cloudPrivateChat.mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise);
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  await f.show({ active: false });
+  await f.show();
+  expect(f.cloudPrivateChat.mock.calls.map(([command]) => command.action)).toEqual(['open', 'check', 'check']);
+  const send = () => f.host.querySelector<HTMLButtonElement>('[data-dictation-send=private]')!;
+  expect(f.host.querySelector(toggle)).toBeNull();
+  expect(send().disabled).toBe(true);
+  return { ...f, previous, current, send };
+}
+
+it.each(['pending', 'offline'])('ignores an earlier grant while the check on return is %s', async state => {
+  const f = await overlappingChecks();
+  if (state === 'offline') await act(async () => { f.current.reject(Error(codes.unavailable)); });
+  await act(async () => { f.previous.resolve(null); });
+  expect(f.host.querySelector(toggle)).toBeNull();
+  expect(f.send().disabled).toBe(true);
+  expect(f.field().value).toBe(question);
+  if (state === 'pending') {
+    await act(async () => { f.current.resolve(null); });
+    expect(f.host.querySelector(toggle)).not.toBeNull();
+    expect(f.send().disabled).toBe(false);
+  }
+});
+
+it.each([codes.unavailable, codes.denied, codes.changed])('keeps the newer grant after an older check fails with %s', async code => {
+  const f = await overlappingChecks();
+  await act(async () => { f.current.resolve(null); });
+  expect(f.send().disabled).toBe(false);
+  await act(async () => { f.previous.reject(Error(code)); });
+  expect(f.host.querySelector(toggle)).not.toBeNull();
+  expect(f.send().disabled).toBe(false);
+  expect(f.field().value).toBe(question);
+  expect(f.cloudPrivateChat.mock.calls.map(([command]) => command.action)).not.toContain('close');
+});
+
+const sourceTrigger = '.team-prompt-sources > button';
+const choice = '.team-prompt-options input[type=checkbox]';
+
+it.each(['ideas', 'models'] as const)('restores the unchanged %s command but rereads choices only on demand', async kind => {
+  const f = fixture();
+  let title = 'Original title';
+  const teamWorkspace = vi.fn(async () => ({
+    member: { id: scope.memberId, workspaceId: scope.workspaceId, role: 'viewer', revokedAt: null },
+    projects: [{ id: scope.projectId, archived: false }],
+  }));
+  const teamIdeas = vi.fn(async () => ({ projectId: scope.projectId, ideas: [{ id: 'one', title, taken: false }] }));
+  const teamBoard = vi.fn(async () => ({ columns: [{ id: 'one', name: title }] }));
+  Object.assign(window.studio, { teamWorkspace, teamIdeas, teamBoard });
+  const read = kind === 'ideas' ? teamIdeas : teamBoard;
+  await f.show();
+  await f.select(1, 'card');
+  await f.click(toggle);
+  await f.click('[data-question=' + kind + ']');
+  const original = managerPromptText('de')(kind === 'ideas' ? 'ideasQuestion' : 'modelsQuestion');
+  expect(f.field().value).toBe(original);
+  await f.click(sourceTrigger);
+  await f.click(choice);
+  expect(f.host.querySelector<HTMLInputElement>(choice)?.checked).toBe(true);
+  expect(f.host.textContent).toContain(title);
+  await f.show({ active: false });
+  expect(f.host.textContent).not.toContain(title);
+  title = 'Revised title';
+  const access = Promise.withResolvers<null>();
+  f.cloudPrivateChat.mockReturnValueOnce(access.promise);
+  await f.show();
+  expect(f.host.querySelector(sourceTrigger)).toBeNull();
+  await act(async () => { access.resolve(null); });
+  expect(f.field().value).toBe(original);
+  expect(f.host.querySelector(sourceTrigger)?.getAttribute('aria-expanded')).toBe('false');
+  expect(f.host.querySelector(choice)).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+  await f.click(sourceTrigger);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(f.host.textContent).toContain(title);
+  expect(f.host.textContent).not.toContain('Original title');
+  expect(f.host.querySelector<HTMLInputElement>(choice)?.checked).toBe(false);
+  expect(f.field().value).toBe(original);
+});
+
+it.each(['ideasQuestion', 'modelsQuestion'] as const)('does not turn a manually typed %s into a command on return', async key => {
+  const f = fixture();
+  await f.show();
+  const typed = managerPromptText('de')(key);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(f.field(), typed);
+    f.field().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(f.host.querySelector(sourceTrigger)).toBeNull();
+  await f.show({ active: false });
+  await f.show();
+  expect(f.host.querySelector(toggle)).not.toBeNull();
+  expect(f.host.querySelector(sourceTrigger)).toBeNull();
+  expect(f.field().value).toBe(typed);
+});
