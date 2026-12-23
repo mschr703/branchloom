@@ -59,6 +59,7 @@ import { TeamCardTitleControl } from './TeamCardTitleControl';
 import { TeamCardColumnControl } from './TeamCardColumnControl';
 import { TeamCardPriorityControl } from './TeamCardPriorityControl';
 import { CardMemberRunSection } from './CardMemberRunSection';
+import { answerPauseCopy } from './answer-pause-language';
 import { CardOverview } from './CardOverview';
 import { CardWhiteboardLinks } from './CardWhiteboardLinks';
 import { CardIdeaSources } from './CardIdeaSources';
@@ -522,7 +523,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <CardReferenceNotice key={'reference-' + card.id} card={card} snapshot={snapshot} language={language} mutate={mutate}
           ownerMemberId={ownerMemberId} onTeamChange={() => { void onTeamCardChanged?.().catch(() => undefined); }} />
         <CardStateSource cardId={card.id} sources={snapshot.stateSources} language={language} />
-        <CardOverview card={card} column={cardColumn} columnAgent={columnAgent} latestSession={overviewSession}
+        <CardOverview card={card} column={cardColumn} columnAgent={columnAgent} latestSession={overviewSession} onResumed={async () => { await mutate(async () => null); }}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
             updatedAt={card.updatedAt} onRevision={recordRevision} />}
           reviewerContent={!card.archivedAt && <ReviewCardLink id={card.id} asFact />}
@@ -625,12 +626,12 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         {voiceError ? <p className="inline-error" role="alert">{diagnostic(voiceError)}</p> : null}
         {enabledAgents.length === 0 ? <p className="inline-note">{t.noProfiles}</p> : null}
         <div className="drawer-divider" />
-        <div ref={sessionHeadingRef} className="section-heading" tabIndex={-1}><Terminal size={19} /><h3>{t.terminal}</h3><span className={session?.state === 'running' ? 'session-state running' : 'session-state'}>{session?.state === 'running' ? t.running : session?.state === 'failed' ? t.failed : session?.state === 'exited' ? t.ended : session?.state === 'stopped' ? t.requested : t.noRun}</span></div>
+        <div ref={sessionHeadingRef} className="section-heading" tabIndex={-1}><Terminal size={19} /><h3>{t.terminal}</h3><span className={session?.state === 'running' ? 'session-state running' : 'session-state'}>{session?.answerPausedAt ? answerPauseCopy(language).paused : session?.state === 'running' ? t.running : session?.state === 'failed' ? t.failed : session?.state === 'exited' ? t.ended : session?.state === 'stopped' ? t.requested : t.noRun}</span></div>
         <TaskRevisionPanel card={card} session={session} inputMode={sessionInputMode} mutate={mutate} />
         {session && observedSessionActivity(session.output) ? <p className="card-observed-activity">{t.lastOutput}: {observedSessionActivity(session.output)}</p> : null}
         {sessions.length > 1 ? <label className="field-label">{t.selectSession}<select aria-label={t.selectSession} value={session?.id ?? ''} onChange={(event) => setSessionChoice(event.target.value)}>{sessions.map((item) => {
           const agent = snapshot.agents.find((preset) => preset.id === item.agentId);
-          return <option key={item.id} value={item.id}>{agent ? cardAgentLabel(language, agent) : t.unknownAgent} · {new Date(item.startedAt).toLocaleString(locale)} · {item.state === 'running' ? t.running : item.state === 'failed' ? t.failed : item.state === 'stopped' ? t.requested : t.ended}</option>;
+          return <option key={item.id} value={item.id}>{agent ? cardAgentLabel(language, agent) : t.unknownAgent} · {new Date(item.startedAt).toLocaleString(locale)} · {item.answerPausedAt ? answerPauseCopy(language).paused : item.state === 'running' ? t.running : item.state === 'failed' ? t.failed : item.state === 'stopped' ? t.requested : t.ended}</option>;
         })}</select></label> : null}
         {workflowHaltpoints.map((flow) => <p className="section-copy" role="status" key={flow.id}><strong>{flow.name}:</strong> {(flow.haltpoint!.state === 'reached' ? t.haltReached : t.haltRequested).replace('{step}', String(flow.haltpoint!.afterStepIndex + 1))}</p>)}
         {session ? <>
@@ -641,7 +642,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
             ? <form onSubmit={(event) => void send(event)}><input aria-label={t.message} value={message} onChange={(event) => setMessage(event.target.value)} placeholder={t.messageHint} /><button type="submit" className="icon-button" disabled={!message.trim()} aria-label={t.send}><Send size={17} /></button></form>
             : <p className="inline-note" role="status">{sessionInputMode === 'one-shot' ? t.readOnlyHint : t.modeUnknown}</p>}
             {inactiveMinutes === null ? <button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> {t.stop}</button> : null}</div> : null}
-          {sessionAgent?.kind === 'codex' && session.state !== 'running' && !hasRunningSession && !card.archivedAt ? <div className="resume-controls">
+          {sessionAgent?.kind === 'codex' && session.state !== 'running' && !hasRunningSession && !card.archivedAt && (!session.answerPausedAt || basisRestriction) ? <div className="resume-controls">
             {session.codexEphemeral ? <p className="section-copy">{t.ephemeral}</p>
               : basisRestriction && basisRestriction !== 'picker' ? <p className="section-copy">{basisCopy[language][basisRestriction]}</p> : <>
               {session.codexThreadId ? <p className="section-copy">{t.threadPrefix}<code>{session.codexThreadId}</code>{t.threadSuffix}</p>

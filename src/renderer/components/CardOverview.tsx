@@ -1,5 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { AgentIdentity } from './AgentIdentity';
+import { ResumePausedRun } from './AnswerPause';
+import { answerPauseCopy } from './answer-pause-language';
 import { ApprovedText } from './TeamCardBrief';
 import type { AgentPreset, Card, Column, Session } from '../../shared/types';
 import type { ReactNode } from 'react';
@@ -13,12 +15,15 @@ interface Props {
   reviewerContent?: ReactNode;
   whiteboardContent?: ReactNode;
   sourceContent?: ReactNode;
+  /** Reads the board again once a paused run continues. */
+  onResumed?: () => void | Promise<void>;
 }
 
-export function CardOverview({ card, column, columnAgent, latestSession, assigneeContent, reviewerContent, whiteboardContent, sourceContent }: Props) {
+export function CardOverview({ card, column, columnAgent, latestSession, assigneeContent, reviewerContent, whiteboardContent, sourceContent, onResumed }: Props) {
   const language = useUiLanguage();
   const stage = column?.name ?? 'Spalte unbekannt';
-  const runState = latestSession?.state === 'running' ? 'Agent läuft'
+  const pause = latestSession?.answerPausedAt ? answerPauseCopy(language) : null;
+  const runState = pause ? pause.paused : latestSession?.state === 'running' ? 'Agent läuft'
     : latestSession?.state === 'failed' ? 'Letzter Lauf fehlgeschlagen'
       : latestSession?.state === 'stopped' ? 'Letzter Lauf gestoppt'
         : latestSession?.state === 'exited' ? 'Letzter Lauf beendet' : null;
@@ -40,8 +45,10 @@ export function CardOverview({ card, column, columnAgent, latestSession, assigne
       {reviewerContent}
       {whiteboardContent}
       {sourceContent}
+      {pause && !card.archivedAt ? <div><dt>{pause.openQuestion}</dt><dd>{pause.saved}
+        {onResumed && <div className="card-overview-resume"><ResumePausedRun key={latestSession!.id} language={language} sessionId={latestSession!.id} title={card.title} onResumed={onResumed} /></div>}</dd></div> : null}
       {card.nextStep ? <div><dt>Geplanter Schritt</dt><dd>{card.nextStep}</dd></div> : null}
-      <div><dt>Nächster Hinweis</dt><dd>{nextStep}</dd></div>
+      {!pause || card.archivedAt ? <div><dt>Nächster Hinweis</dt><dd>{nextStep}</dd></div> : null}
     </dl>
   </section>;
 }

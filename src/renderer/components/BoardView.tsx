@@ -32,6 +32,7 @@ import type { Mutate } from './shared';
 import { CardPanel } from './CardPanel';
 import type { TeamReviewFocus } from './CardTeamDraftSection';
 import { TrelloImportPanel } from './TrelloImportPanel';
+import { answerPauseCopy } from './answer-pause-language';
 import { cardExcerpt } from './CardText';
 import { LocalTaskComposer } from './LocalTaskComposer';
 import { taskComposerText } from './task-composer-language';
@@ -726,6 +727,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   const runningSession = sessions.find((session) => session.state === 'running');
   const latestSession = [...sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
   const latestAgent = snapshot.agents.find((item) => item.id === latestSession?.agentId);
+  const pause = latestSession?.answerPausedAt ? answerPauseCopy(language) : null;
   const assignedAgent = snapshot.agents.find((item) => item.id === (runningSession?.agentId ?? (card.archivedAt ? null : column.agentId)));
   const destination = destinations.find((item) => item.id === destinationId);
   const destinationAgent = snapshot.agents.find((item) => item.id === destination?.agentId);
@@ -787,10 +789,11 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
       {card.description ? <span className="task-card-description" id={`board-card-description-${card.id}`}>{cardExcerpt(card.description)}</span> : null}
       {card.assigneeMemberId ? <span id={`board-card-assignee-${card.id}`} className="task-card-assignee-row"><TeamCardAssigneeIdentity language={language} memberId={card.assigneeMemberId} members={projectMembers} /></span> : null}
       {!card.archivedAt || sessions.length > 0 ? <span className="task-card-footer">
-        <span><span className="task-card-agent-state" title={reportedRun} id={`board-card-agent-${card.id}`}>{active
+        <span><span className="task-card-agent-state" title={reportedRun ?? pause?.saved} id={`board-card-agent-${card.id}`}>{active
           ? <>{assignedAgent ? <AgentIdentity agent={assignedAgent} /> : t('agent')} {t('working')}</>
           : reference ? <ReferenceMark language={language} />
           : reportedRun ? reportedRun
+          : pause ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {pause.paused} · {pause.openQuestion}</>
           : latestSession?.state === 'failed' || latestSession?.state === 'stopped'
             ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {latestSession.state === 'failed' ? t('failed') : t('stopped')}</>
             : assignedAgent ? <><AgentIdentity agent={assignedAgent} /> {column.autoStart ? '· ' + t('onMove') : '· ' + t('ready')}</>

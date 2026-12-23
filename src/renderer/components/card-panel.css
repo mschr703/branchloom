@@ -31,6 +31,7 @@
 .card-drawer .card-overview-facts dt { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .card-drawer .card-overview-facts dd { margin: 0; color: var(--text); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .card-drawer .card-overview-facts dd small { display: block; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.card-drawer .card-overview-resume { margin-top: 7px; }
 .card-drawer .card-overview-whiteboard-link { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 9px; }
 .card-drawer .card-overview-whiteboard-link .text-button { padding: 0; font-size: 13px; }
 .card-drawer .card-overview-whiteboard-link small { display: inline; }
