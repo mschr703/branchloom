@@ -73,7 +73,7 @@ it('previews and starts with the same request, allows opting out and never saves
   const loading = () => new Promise<never>(() => {});
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', {
-    startSession, previewCardStart, updateCard, cardWorkspace: async (cardId: string) => ({ cardId, repository: false, choice: { folder: null, baseRef: null }, own: false, standardOwn: false, ranBefore: false, standardBase: null, base: null, baseMissing: null, checkedOut: null, existing: false, branches: [] }), cardAttachments: empty, cardContextReferences: empty, cardQaReports: empty,
+    startSession, previewCardStart, updateCard, cardWorkspace: async (cardId: string) => ({ cardId, repository: false, choice: { folder: null, baseRef: null }, own: false, standardOwn: false, ranBefore: false, standardBase: null, base: null, baseMissing: null, checkedOut: null, existing: false, branches: [] }), cardAttachments: empty, cardContextReferences: empty, cardQaReports: empty, runHandoffs: empty, onSessionEvent: () => () => {},
     teamBoardCardComments: empty, teamProjectLink: async () => null, hostedTeamMemberRunForCard: async () => null,
     cardComponentChoiceState: loading, cardCriteria: loading, requirementConflictBoard: loading,
     cardSplitLinks: loading, devEnvironmentProfile: loading, bugScenarios: empty,

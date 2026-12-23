@@ -25,6 +25,7 @@ import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { LocalTeamUsage } from './LocalTeamUsage';
 import { TeamCardStart } from './TeamCardStart';
+import { TeamRunHandoff } from './TeamRunHandoff';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useChatBesideCard } from './useChatPlacement';
@@ -1138,6 +1139,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               requestStop={(runId, mutationId) => window.studio.requestTeamMemberRunStop({ workspaceId, projectId, runId, mutationId })}
               onRequested={(nextRun) => { setMemberRun((current) => current?.id === nextRun.id && current.cardId === selected.id ? nextRun : current);
                 void reload().catch((reason: unknown) => setError(errorText(reason))); }} /> : null}
+            {rights.canStartAgent && ownMemberId && !offline && visibleMemberRun && !isActive(visibleMemberRun) && <TeamRunHandoff key={`handoff:${ownMemberId}:${selected.id}`}
+              scope={{ workspaceId, projectId, expectedMemberId: ownMemberId }} cardId={selected.id} cardRevision={selected.revision} revision={visibleMemberRun.id + visibleMemberRun.state}
+              canDelete={(runId) => canRequestStop || (runId === visibleMemberRun.id && visibleMemberRun.actorId === ownMemberId)} />}
             {pendingReport ? <p className="inline-note" role="status">{pendingReport.state === 'succeeded' ? t('localEnd') : t('localFailed')} {t('pendingReport', pendingReport.runId.slice(0, 8))}</p> : null}
             {ownMemberId && editable && canApplyPlanning && rights.canStartAgent && rights.canManageTask && rights.canAcceptPlan && !offline &&
               <DirectRunSupplement scope={{ workspaceId, projectId, memberId: ownMemberId }} card={selected} board={board}

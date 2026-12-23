@@ -12,7 +12,7 @@ type Scope = Pick<MemberStartRequest, 'workspaceId' | 'projectId' | 'expectedMem
 /** What a start of this team card would hand over right now. It reads the same sources as the start and reserves nothing.
  * A team agreement is only read with the start, because it counts in the version of that moment. */
 export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRemoteClient, 'cardBrief' | 'runKnowledge'>, input: MemberStartRequest,
-  selectedRepository: (scope: Scope) => Promise<ProjectRepository | undefined>): Promise<StartPackagePreview | null> {
+  selectedRepository: (scope: Scope) => Promise<ProjectRepository | undefined>, checkout: (scope: Scope) => Promise<string | null>): Promise<StartPackagePreview | null> {
   const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision, knowledge = [], workflowStep: step } = input;
   const scope = { workspaceId, projectId, expectedMemberId };
   const brief = await remote.cardBrief({ ...scope, cardId, expectedRevision, withTask: true });
@@ -20,8 +20,10 @@ export async function previewMemberStart(store: StudioStore, remote: Pick<TeamRe
   if (!brief.task || brief.description === null) throw new Error('No preview: the card may name credentials or private paths.');
   const { title, ...task } = brief.task;
   const repository = step ? undefined : await selectedRepository(scope);
+  const path = repository ? null : await checkout(scope);
   const text = await chosenRunKnowledge(remote, scope, cardId, knowledge);
   return { ...composeStart(memberStartParts({ title, description: brief.description, task, ...(repository ? { repository } : { receive: input.allowSupplements }),
     roleContext: cardRoleContext(store, { projectId, team: { workspaceId, expectedMemberId } }, input.agentId, cardId, !step),
-    ...(text && { knowledge: { text, count: knowledge.length } }), step, readOnly: input.readOnly }), input.leaveOut), attachments: 0 };
+    ...(text && { knowledge: { text, count: knowledge.length } }), step, readOnly: input.readOnly,
+    agentKind: store.agent(input.agentId).kind, ...(path && { folder: { path, ...(brief.base && { at: brief.base }) } }) }), input.leaveOut), attachments: 0 };
 }

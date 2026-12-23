@@ -387,6 +387,9 @@ export interface StudioAPI {
   teamMemberRunCollisions(input: { workspaceId: string; projectId: string; runId: string }): Promise<import('../main/team-member-collisions').TeamMemberCollisionAssessment>;
   localTeamMemberActivity(input: { workspaceId: string; projectId: string }): Promise<Record<string, import('../main/team-member-activity-buffer').LocalTeamMemberActivity>>;
   /** The exact task a start would hand over, or null if the team server cannot tell it yet. Reserves nothing. */
+  /** What the last run of a team card left, for people who may start agents. Null if there is nothing or the team server does not know it. */
+  teamRunHandoff(input: { workspaceId: string; projectId: string; cardId: string; expectedMemberId: string; expectedRevision: number }): Promise<import('./team-earlier-run').TeamEarlierRun | null>;
+  deleteTeamRunHandoff(input: { workspaceId: string; projectId: string; expectedMemberId: string; runId: string }): Promise<void>;
   previewTeamMemberStart(input: import('./start-package').MemberStartRequest): Promise<import('./start-package').StartPackagePreview | null>;
   startTeamMemberAgent(input: import('./start-package').MemberStartRequest & { model?: string; effort?: ColumnEffort }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
   teamRunSupplement(input: import('./team-run-supplement').SupplementAction): Promise<import('./team-run-supplement').SupplementReport>;

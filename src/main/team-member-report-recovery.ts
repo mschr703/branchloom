@@ -50,7 +50,7 @@ export async function recoverTeamMemberReports(input: {
       const run = await input.remote.reportMemberRun({ workspaceId: report.workspaceId,
         projectId: report.projectId, runId: report.runId, deviceId: report.deviceId,
         expectedMemberId: report.actorId, state: report.state, exitCode: report.exitCode, changedPaths: report.changedPaths,
-        ...(report.managerProof ? { managerProof: report.managerProof } : {}) });
+        ...(report.managerProof ? { managerProof: report.managerProof } : {}), ...(report.handoff && { handoff: report.handoff }) });
       if (!confirmsExactReport(run, report)) continue;
       await input.outbox.acknowledge(report);
       confirmed++;

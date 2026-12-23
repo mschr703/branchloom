@@ -18,4 +18,6 @@ export type TeamCardBrief = {
   description: string | null;
   /** Only if asked for. null means withheld, missing means that the team server does not know it yet. */
   task?: import('./team-card-task').TeamCardTask & { title: string } | null;
+  /** The commit a run of this card would start from right now. */
+  base?: string;
 };

@@ -5,6 +5,8 @@ import { approvedDesignContext } from './design-guide';
 import { assertSafeModelContext, sharedTeamTitle } from './sensitive-content';
 import { largerCard } from './start-package';
 import type { StudioStore } from './store';
+import { coordinationForCard } from './team-coordination';
+import { earlierTeamRun } from './team-run-notes';
 import { taskChangeReasons } from './task-revisions';
 
 export function teamCardTask(store: StudioStore, cardId: string): TeamCardTask {
@@ -14,7 +16,9 @@ export function teamCardTask(store: StudioStore, cardId: string): TeamCardTask {
     criteria: cardCriteria(store, cardId).map((item) => item.text),
     // The board shows the same titles in the same way.
     larger: larger && { title: sharedTeamTitle(larger.title), parts: larger.parts.map(sharedTeamTitle) },
-    reasons: taskChangeReasons(store, cardId).slice(-TASK_REASONS), design: approvedDesignContext(store, card.projectId) };
+    reasons: taskChangeReasons(store, cardId).slice(-TASK_REASONS), design: approvedDesignContext(store, card.projectId),
+    // Cards of a team agreement already pass their notes on through it.
+    ...(!coordinationForCard(store, cardId) && { previous: earlierTeamRun(store.db, cardId) }) };
 }
 
 /** The design rules have a revision of their own that is fixed with the reservation. */

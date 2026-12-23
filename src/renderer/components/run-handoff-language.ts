@@ -19,6 +19,7 @@ export const handoffPhrases = phraseBook({
   'Nicht abgeschlossen': ['Not finished', 'Non terminée', '运行未完成', 'Не завершён'],
   'Lauf ist noch nicht beendet': ['The run has not ended yet', 'L’exécution est encore en cours', '运行尚未结束', 'Запуск ещё идёт'],
   'Von dir geändert': ['Changed by you', 'Modifiée par vous', '由你修改', 'Изменено вами'],
+  'Von einer Person geändert': ['Changed by a person', 'Modifiée par une personne', '已由他人修改', 'Изменено человеком'],
   'Commit {0}': ['Commit {0}', 'Commit {0}', '提交 {0}', 'Коммит {0}'],
   'Kein neuer Commit': ['No new commit', 'Aucun nouveau commit', '没有新提交', 'Новых коммитов нет'],
   'Änderungen ohne Commit': ['changes without a commit', 'modifications sans commit', '有未提交的更改', 'есть изменения без коммита'],

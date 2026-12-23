@@ -25,6 +25,7 @@ import { checkedTeamCardRelease, checkedTeamCardReleaseResult, gateWithHands, TE
 import { checkedAgreementOrder, checkedTeamRunOrderChange, checkedTeamRunOrderResult, type TeamRunOrderChange, type TeamRunOrderResult,
   TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED, TEAM_ORDER_CHANGED, TEAM_ORDER_INVALID } from '../shared/team-run-order';
 import { checkedRunHandoff, type TeamRunHandoff } from '../shared/team-run-handoff';
+import type { TeamRunNotes } from '../shared/team-earlier-run';
 import { checkedFollowStatus, type FollowRequest } from '../shared/team-follow-start';
 import { checkedStepRef, STEP_CHANGED, type StepRef } from '../shared/team-worker-step';
 import { checkedTeamRunGate, type TeamRunGate } from '../shared/team-run-gate';
@@ -2415,7 +2416,7 @@ export class TeamRemoteClient {
 
   async reportMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string;
     expectedMemberId?: string;
-    state: 'running' | 'succeeded' | 'failed'; exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof }): Promise<TeamMemberRun> {
+    state: 'running' | 'succeeded' | 'failed'; exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof; handoff?: TeamRunNotes }): Promise<TeamMemberRun> {
     if (input.expectedMemberId !== undefined && (typeof input.expectedMemberId !== 'string' || !UUID.test(input.expectedMemberId)))
       throw new TeamRemoteAccessDeniedError(403);
     if (input.managerProof !== undefined && (input.state !== 'succeeded' || !validManagerProof(input.managerProof)))
@@ -2425,9 +2426,16 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/member-runs/${input.runId}/report`, {
         deviceId: input.deviceId, state: input.state, exitCode: input.exitCode ?? null,
         managerProof: input.managerProof,
-        changedPaths: input.changedPaths ?? [],
+        changedPaths: input.changedPaths ?? [], handoff: input.handoff,
       }, MAX_RESPONSE, input.expectedMemberId));
     return checkedMemberRun(value?.run, input.projectId, true);
+  }
+
+  /** Takes the words of an agent back from the team server. The facts from Git stay with the run. */
+  async deleteMemberRunNotes({ workspaceId, projectId, expectedMemberId, runId }: { workspaceId: string; projectId: string; expectedMemberId: string; runId: string }): Promise<void> {
+    if (![projectId, expectedMemberId, runId].every((value) => UUID.test(value))) throw new Error('Invalid member run.');
+    const value = record(await this.authenticated(workspaceId, `/v1/projects/${projectId}/member-runs/${runId}/handoff/delete`, {}, MAX_RESPONSE, expectedMemberId));
+    if (value?.deleted !== true) throw new Error('Coordinator did not confirm this change.');
   }
 
   async cancelMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string }): Promise<TeamMemberRun> {

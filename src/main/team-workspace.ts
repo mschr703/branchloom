@@ -33,6 +33,7 @@ import { checkWorkerStep, installWorkerSteps, prepareWorkerStep } from './team-w
 import { installTeamMemberReviewRoute } from './team-member-review-route';
 import type { TeamMemberReviewMove } from '../shared/team-member-review-route';
 import { captureRunHandoff } from './team-run-handoff';
+import { keptRunNotes } from './team-run-notes';
 import { runEvidence, saveRunEvidence } from './team-run-evidence';
 import { teamRunGate, TEAM_RUN_BLOCKED } from './team-run-gate';
 import { isCardReference, REFERENCE_LOCKED } from './card-reference-lock';
@@ -497,6 +498,8 @@ export function installTeamWorkspaces(db: Database.Database): void {
     db.exec('ALTER TABLE team_member_runs ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0');
   if (!runColumns.some((column) => column.name === 'task_digest'))
     db.exec('ALTER TABLE team_member_runs ADD COLUMN task_digest TEXT');
+  if (!runColumns.some((column) => column.name === 'handoff_json'))
+    db.exec('ALTER TABLE team_member_runs ADD COLUMN handoff_json TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_team_member_run_stop_mutation ON team_member_runs(workspace_id, stop_mutation_id) WHERE stop_mutation_id IS NOT NULL');
   // Existing source events gain exactly one durable system post on upgrade.
   // Schema-only callers can install the team tables before the project/card tables.
@@ -886,7 +889,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
 /** Only the owning member/device reports a bounded outcome; raw CLI output never reaches the coordinator. */
 export function reportTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
   runId: string; deviceId: string; state: 'running' | 'succeeded' | 'failed';
-  exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof }, now = new Date()): TeamMemberRun {
+  exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof; handoff?: unknown }, now = new Date()): TeamMemberRun {
   if (!['running', 'succeeded', 'failed'].includes(input.state) ||
     (input.managerProof !== undefined && (input.state !== 'succeeded' || !validManagerProof(input.managerProof))) ||
     (input.state === 'succeeded' && input.exitCode !== 0) ||
@@ -951,8 +954,10 @@ export function reportTeamMemberRun(store: StudioStore, input: { credential: str
       throw new Error('Team member run state changed. Reload before reporting.');
     if (input.state === 'succeeded') recordMemberManagerResult(store.db, row.id, paths, input.managerProof, false);
     const timestamp = now.toISOString();
-    store.db.prepare(`UPDATE team_member_runs SET state = ?, updated_at = ?, exit_code = ?, changed_paths_json = ? WHERE id = ?`)
-      .run(input.state, timestamp, input.exitCode ?? null, JSON.stringify(paths), row.id);
+    // Only the report that ends the run may bring notes. A repeated one cannot bring back what somebody deleted.
+    const notes = input.state === 'running' || row.base_revision < 0 || coordinationForCard(store, row.card_id) ? null : keptRunNotes(input.handoff);
+    store.db.prepare(`UPDATE team_member_runs SET state = ?, updated_at = ?, exit_code = ?, changed_paths_json = ?, handoff_json = ? WHERE id = ?`)
+      .run(input.state, timestamp, input.exitCode ?? null, JSON.stringify(paths), notes, row.id);
     recordMemberRunEvent(store.db, row, input.state, timestamp);
     const result = memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow);
     if (row.base_revision >= 0 && row.state === 'running' && result.state === 'succeeded')

@@ -26,13 +26,14 @@ async function fixture() {
   onTestFinished(() => { device.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
   createCardCriterion(f.store, { cardId: f.card.id, text: 'Neben jedem Getränk steht der Preis.' });
   const received = join(root, 'received.txt'), script = join(root, 'synthetic-agent.cjs');
-  writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(received)}, process.argv[2]);`);
+  writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(received)}, process.argv[2]);
+require('node:fs').writeFileSync('preise.txt', '1');`);
   const agent = device.saveAgent({ name: 'Synthetic', kind: 'custom', command: process.execPath, args: [script, '{prompt}'], model: null, enabled: true });
   const request = (more: Partial<MemberStartRequest> = {}): MemberStartRequest => ({ workspaceId: f.scope.workspaceId, projectId: f.projectId, cardId: f.card.id,
     expectedMemberId: f.editor.member.id, agentId: agent.id, ...more,
     expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(f.card.id) as number });
   const remote = f.client(f.editor);
-  const preview = (more?: Partial<MemberStartRequest>, who = remote) => previewMemberStart(device, who, request(more), async () => undefined);
+  const preview = (more?: Partial<MemberStartRequest>, who = remote) => previewMemberStart(device, who, request(more), async () => undefined, async () => checkoutPath);
   const run = async (more?: Partial<MemberStartRequest>) => {
     const { agentId: _agent, expectedMemberId: _member, knowledge: _knowledge, allowSupplements: _supplement, ...input } = request(more);
     const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent });
@@ -58,6 +59,11 @@ it('shows exactly the text that the start hands over afterwards', async () => {
   const started = await f.run({ leaveOut: ['area'] });
   expect(started.result.state).toBe('succeeded');
   expect(started.text).toBe(less!.text);
+  // The next run of the card learns what this one did. The preview shows the same words.
+  const next = await f.preview();
+  expect(next!.parts.map((part) => part.id)).toEqual(['title', 'area', 'description', 'criteria', 'previous', 'design']);
+  expect(next!.text).toContain('preise.txt');
+  expect((await f.run()).text).toBe(next!.text);
 }, 30_000);
 
 it('refuses a preview for a member without the right to start agents and for an outdated card', async () => {
@@ -65,7 +71,7 @@ it('refuses a preview for a member without the right to start agents and for an 
   await expect(f.preview({ expectedMemberId: f.viewer.member.id }, f.client(f.viewer))).rejects.toThrow('not permitted');
   const { request } = f, revision = request().expectedRevision;
   f.store.updateCard({ id: f.card.id, title: 'Neue Route' });
-  await expect(previewMemberStart(f.device, f.client(f.editor), { ...request(), expectedRevision: revision }, async () => undefined)).rejects.toThrow('Reload');
+  await expect(previewMemberStart(f.device, f.client(f.editor), { ...request(), expectedRevision: revision }, async () => undefined, async () => null)).rejects.toThrow('Reload');
 });
 
 it('says that the text stays closed instead of showing a protected word', async () => {

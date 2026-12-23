@@ -1,12 +1,15 @@
 import type { ProjectRepository } from '../shared/project-repositories';
 import type { StartPartId } from '../shared/start-package';
 import type { TeamCardTask } from '../shared/team-card-task';
+import type { TeamEarlierRun } from '../shared/team-earlier-run';
 import type { WorkerStep } from '../shared/team-worker-step';
+import type { AgentPreset } from '../shared/types';
 import { compact } from './memory-passage';
 import { readOnlyNote } from './phase-access';
 import { resultModelHint } from './result-model-hint';
+import { earlierRunText, handoffRequests } from './run-handoff';
 import type { ModelContextField } from './sensitive-content';
-import { areaPart, changePart, criteriaPart, nextStepPart, splitPart, type StartPart } from './start-package';
+import { areaPart, changePart, criteriaPart, nextStepPart, PREVIOUS_LIMIT, splitPart, type StartPart } from './start-package';
 
 /** Everything one run of a team card gets on this device. */
 export interface MemberStart {
@@ -23,7 +26,18 @@ export interface MemberStart {
   /** The person can still send a change to the running agent. */
   receive?: boolean;
   readOnly?: boolean;
+  agentKind?: AgentPreset['kind'];
+  /** The Git folder on this device and the commit the run starts from, to see whether it holds what an earlier run did. */
+  folder?: { path: string; at?: string };
 }
+
+/** Whether this run leaves a handoff on the team server. A run in an own repository may have readers without access to it, and a
+ * change that somebody sends to a running agent is only meant for that run. Custom programs promise no final answer. */
+const leavesHandoff = ({ task, repository, receive, agentKind }: MemberStart) =>
+  task?.previous !== undefined && !repository && !receive && agentKind !== undefined && agentKind !== 'custom';
+
+const earlierRun = ({ runId, edited, ...run }: TeamEarlierRun, folder: NonNullable<MemberStart['folder']>) => earlierRunText({ ...run, sessionId: runId, projectId: '', cardId: '',
+  agentName: '', state: 'exited', editedAt: edited ? run.endedAt : null, elsewhere: true, git: run.git && { ...run.git, preexisting: false, lines: null } }, { ...folder, room: PREVIOUS_LIMIT });
 
 /** The description and the design rules come in one text, so that an older app loses neither. */
 export function memberCardText({ cardBrief, task }: { cardBrief: string; task?: TeamCardTask }): Pick<MemberStart, 'description' | 'task'> {
@@ -49,6 +63,7 @@ export function memberStartParts(input: MemberStart): StartPart[] {
     if (task.criteria.length) parts.push(criteriaPart(task.criteria));
     if (task.nextStep.trim()) parts.push(nextStepPart(task.nextStep));
     if (task.larger) parts.push(splitPart(task.larger));
+    if (task.previous && input.folder) add('previous', earlierRun(task.previous, input.folder));
     if (task.reasons.length) parts.push(changePart(task.reasons));
     add('design', task.design, [{ field: 'Designregeln', text: task.design }]);
   } else if (input.planning) add('next-step', input.planning, [{ field: 'Saved team card planning', text: input.planning }]);
@@ -68,5 +83,6 @@ export function memberStartParts(input: MemberStart): StartPart[] {
   // A hint for new 3D files is worth less than anything else in the text.
   const hint = resultModelHint([title, description, ...task?.criteria ?? []].join('\n'));
   if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
+  if (leavesHandoff(input)) add('report', handoffRequests.message);
   return parts;
 }

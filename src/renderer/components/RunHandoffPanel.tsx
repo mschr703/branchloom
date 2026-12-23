@@ -5,6 +5,23 @@ import { handoffLabels, useHandoffText } from './run-handoff-language';
 import './session-evidence.css';
 import './run-handoff.css';
 
+/** Notes of the agent apart from facts of Git, the same for every place that shows a handoff. */
+export function HandoffFacts({ notes, git }: { notes: HandoffNotes | null; git: (Omit<HandoffGit, 'preexisting' | 'lines'> & Partial<HandoffGit>) | null }) {
+  const t = useHandoffText();
+  const amount = (count: number) => count.toLocaleString(languageLocale(t.language));
+  const gitFacts = ({ head, committed, dirty, preexisting, fileCount, lines }: NonNullable<typeof git>) => {
+    const changed = t('{0} {0|Datei|Dateien} geändert', fileCount);
+    return [committed ? t('Commit {0}', head.slice(0, 10)) : t('Kein neuer Commit'), dirty && t('Änderungen ohne Commit'),
+      fileCount > 0 && (lines ? t('{0} (+{1} −{2})', changed, amount(lines.added), amount(lines.removed)) : changed),
+      preexisting && t('Im Ordner lagen schon vorher Änderungen')].filter(Boolean).join(' · ');
+  };
+  return <dl className="session-evidence-facts">
+    {handoffFields.map((field) => notes?.[field] && <div key={field}><dt>{t(handoffLabels[field])}</dt><dd>{notes[field]}</dd></div>)}
+    {git && <div><dt>Git</dt><dd>{gitFacts(git)}{git.files.length > 0 && <ul>{git.files.map((file) => <li key={file}><code>{file}</code></li>)}
+      {git.fileCount > git.files.length && <li>{t('und {0} weitere', amount(git.fileCount - git.files.length))}</li>}</ul>}</dd></div>}
+  </dl>;
+}
+
 /** What the last runs of a card left: notes of the agent, facts from Git. `revision` changes with the runs of the card. */
 export function RunHandoffPanel({ projectId, cardId, archived, revision }: { projectId: string; cardId: string; archived: boolean; revision: string }) {
   const t = useHandoffText();
@@ -47,12 +64,6 @@ export function RunHandoffPanel({ projectId, cardId, archived, revision }: { pro
       void apply(() => window.studio.deleteRunHandoff({ projectId, sessionId: run.sessionId }));
   };
   const amount = (count: number) => count.toLocaleString(languageLocale(t.language));
-  const gitFacts = ({ head, committed, dirty, preexisting, fileCount, lines }: HandoffGit) => {
-    const changed = t('{0} {0|Datei|Dateien} geändert', fileCount);
-    return [committed ? t('Commit {0}', head.slice(0, 10)) : t('Kein neuer Commit'), dirty && t('Änderungen ohne Commit'),
-      fileCount > 0 && (lines ? t('{0} (+{1} −{2})', changed, amount(lines.added), amount(lines.removed)) : changed),
-      preexisting && t('Im Ordner lagen schon vorher Änderungen')].filter(Boolean).join(' · ');
-  };
   const length = draft ? handoffLength(draft.notes) : 0;
   const state = [t.date(run.startedAt, { dateStyle: 'medium', timeStyle: 'short' }),
     run.state === 'running' ? t('Lauf ist noch nicht beendet') : !run.finished && t('Nicht abgeschlossen'),
@@ -70,11 +81,7 @@ export function RunHandoffPanel({ projectId, cardId, archived, revision }: { pro
         <div className="agent-actions"><button type="submit" className="primary-button" disabled={busy || length > HANDOFF_LIMIT}>{t('Speichern')}</button>
           <button type="button" className="secondary-button" disabled={busy} onClick={() => { setDraft(null); setError(''); }}>{t('Abbrechen')}</button></div>
       </form> : <>
-        <dl className="session-evidence-facts">
-          {handoffFields.map((field) => notes?.[field] && <div key={field}><dt>{t(handoffLabels[field])}</dt><dd>{notes[field]}</dd></div>)}
-          {git && <div><dt>Git</dt><dd>{gitFacts(git)}{git.files.length > 0 && <ul>{git.files.map((file) => <li key={file}><code>{file}</code></li>)}
-            {git.fileCount > git.files.length && <li>{t('und {0} weitere', amount(git.fileCount - git.files.length))}</li>}</ul>}</dd></div>}
-        </dl>
+        <HandoffFacts notes={notes} git={git} />
         {!archived && run === runs[0] && run.state !== 'running' && <p>{t('Der nächste Lauf dieser Karte bekommt diese Übergabe als ungeprüfte Angabe mit.')}</p>}
         {!archived && notes && run.state !== 'running' && <div className="agent-actions">
           <button type="button" className="secondary-button" disabled={busy} onClick={() => { setDraft({ sessionId: run.sessionId, notes }); setError(''); }}>{t('Ändern')}</button>

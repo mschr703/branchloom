@@ -80,6 +80,7 @@ import { teamFollowStartRequest } from './team-follow-start';
 import { teamRepairRequest } from './team-repair';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from './team-member-review-route';
 import { checkedBriefRequest, readTeamCardBrief } from './team-card-brief';
+import { deleteTeamRunNotes } from './team-run-notes';
 import { handleTeamCardDescription } from './team-card-description';
 import { TEAM_CARD_CREATE_BYTES } from '../shared/new-card';
 import { checkedDescriptionRequest, DESCRIPTION_VERSION } from '../shared/team-card-description';
@@ -1436,8 +1437,14 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, { run: reportTeamMemberRun(this.store, { ...input,
           managerProof: value.managerProof as TeamManagerProof | undefined,
           state: value.state as 'running' | 'succeeded' | 'failed',
-          exitCode: value.exitCode as number | null | undefined,
+          exitCode: value.exitCode as number | null | undefined, handoff: value.handoff,
           changedPaths: value.changedPaths as string[] | undefined }) });
+      }
+      const runNotes = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/handoff\/delete$/.exec(path);
+      if (runNotes && request.method === 'POST') {
+        await body(request, 16);
+        deleteTeamRunNotes(this.store.db, { credential: actorCredential, projectId: runNotes[1]!, runId: runNotes[2]! });
+        return reply(response, 200, { deleted: true });
       }
       const cardBrief = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/brief$/.exec(path);
       if (cardBrief && request.method === 'POST') {
@@ -1446,7 +1453,7 @@ export class TeamCoordinatorHttp {
         const input = checkedBriefRequest(await body(request, 2048));
         if (input.projectId !== cardBrief[1] || input.cardId !== cardBrief[2]) throw Error('Invalid request body');
         if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
-        return reply(response, 200, readTeamCardBrief(this.store, actorCredential, input));
+        return reply(response, 200, readTeamCardBrief(this.store, actorCredential, input, this.hostedAccountsRequired));
       }
       const description = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/description$/.exec(path);
       if (description && request.method === 'POST') {

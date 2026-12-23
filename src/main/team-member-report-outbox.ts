@@ -3,6 +3,7 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { validManagerProof } from '../shared/team-manager-check-validation';
+import { checkedRunNotes, type TeamRunNotes } from '../shared/team-earlier-run';
 
 interface Encryptor {
   isAsyncEncryptionAvailable(): Promise<boolean>;
@@ -21,6 +22,7 @@ export interface PendingTeamMemberReport {
   exitCode: number | null;
   changedPaths: string[];
   managerProof?: import('../shared/team-manager-coordination').TeamManagerProof;
+  handoff?: TeamRunNotes;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -50,7 +52,8 @@ function checked(value: unknown): PendingTeamMemberReport {
   return { workspaceId: item.workspaceId!, projectId: item.projectId!, cardId: item.cardId!,
     runId: item.runId!, actorId: item.actorId!, deviceId: item.deviceId!, state: item.state!,
     exitCode: item.exitCode!, changedPaths: [...item.changedPaths],
-    ...(item.managerProof ? { managerProof: { ...item.managerProof, keys: [...item.managerProof.keys] } } : {}) };
+    ...(item.managerProof ? { managerProof: { ...item.managerProof, keys: [...item.managerProof.keys] } } : {}),
+    ...(item.handoff && { handoff: checkedRunNotes(item.handoff) }) };
 }
 
 /** Local, encrypted terminal-report intent. It has no reserve, claim, or CLI launch operation. */

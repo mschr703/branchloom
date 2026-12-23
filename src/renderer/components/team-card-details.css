@@ -25,6 +25,7 @@
 .remote-team-card-detail .remote-card-execution > .remote-agent-permission { margin: 0; padding: 0; border: 0; }
 .remote-card-receives, .remote-card-code-limit { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .remote-member-worker .card-start-preview { margin-top: 14px; }
+.remote-team-card-detail .run-handoff { margin-block: 14px; }
 .remote-card-notice {
   position: sticky;
   bottom: 0;

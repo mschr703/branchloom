@@ -1789,6 +1789,33 @@ it('keeps a collapsed assignment honest when the member list fails or access is 
   } finally { await view.cleanup(); }
 });
 
+it('shows the handoff of the last run only to members who may start agents and lets only its author or an admin delete it', async () => {
+  const left = { runId: uuid('000000000099'), startedAt: '2026-12-23T09:00:00Z', endedAt: '2026-12-23T09:20:00Z', finished: true, edited: false,
+    notes: { new: 'Anmeldung steht', use: '', checked: '', open: '' }, git: null };
+  const run = { id: left.runId, workspaceId, projectId, cardId, actorId: uuid('000000000097'), deviceId: uuid('000000000096'), mutationId: uuid('000000000095'),
+    cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'succeeded', createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(), exitCode: 0, changedPaths: [] };
+  const open = async (memberId: string, canStartAgent: boolean, shown: object = run) => {
+    const view = setup(false, canStartAgent, false, 'developer');
+    const teamRunHandoff = vi.fn(async (_input: object) => left);
+    Object.assign(window.studio, { teamRunHandoff });
+    view.teamWorkspace.mockResolvedValue({ member: { id: memberId, displayName: 'Sam', role: 'developer' },
+      projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask: false, canStartAgent, canShareResult: false }] });
+    view.teamMemberRunForCard.mockResolvedValue(shown);
+    try {
+      await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+      await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+      const box = view.host.querySelector('.run-handoff');
+      return { asked: teamRunHandoff.mock.calls, text: box?.textContent ?? null, deletes: [...box?.querySelectorAll('button') ?? []].some((item) => item.textContent === 'Löschen') };
+    } finally { await view.cleanup(); }
+  };
+  const own = await open(run.actorId, true);
+  expect(own).toEqual({ asked: [[{ workspaceId, projectId, expectedMemberId: run.actorId, cardId, expectedRevision: 0 }]], text: expect.stringContaining('Anmeldung steht'), deletes: true });
+  expect(await open(uuid('000000000092'), true)).toMatchObject({ text: expect.stringContaining('Anmeldung steht'), deletes: false });
+  expect(await open(run.actorId, false)).toEqual({ asked: [], text: null, deletes: false });
+  expect(await open(run.actorId, true, { ...run, state: 'running' })).toEqual({ asked: [], text: null, deletes: false });
+});
+
 it('shows reported member-run state and changed files to a read-only teammate without exposing local controls', async () => {
   const view = setup(false);
   view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000092'), displayName: 'Sam', role: 'viewer' },

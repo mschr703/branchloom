@@ -1,6 +1,6 @@
 # Member result handoff (S03i source preview)
 
-This is the implemented source path, not an installer-release or two-physical-device acceptance claim. An executing team member runs a personal CLI in a local Git worktree and reports bounded state, exit code and relative changed paths. CLI credentials, raw output and absolute member paths do not go to the coordinator. A terminal report may be retried after a lost response without restarting the CLI. Source code crosses the boundary only through the separate, deliberate handoff below.
+This is the implemented source path, not an installer-release or two-physical-device acceptance claim. An executing team member runs a personal CLI in a local Git worktree and reports bounded state, exit code and relative changed paths. CLI credentials, raw output and absolute member paths do not go to the coordinator. Only the short [handoff note](RUN_HANDOFF.md) that the agent writes for the next run of the card is taken from its last message and sent with the report. A terminal report may be retried after a lost response without restarting the CLI. Source code crosses the boundary only through the separate, deliberate handoff below.
 
 ## Member path
 

@@ -37,6 +37,8 @@ export interface RunHandoff {
   /** Null when the agent left none. */
   notes: HandoffNotes | null;
   editedAt: string | null;
+  /** A member's agent worked on this team card, in a worktree of another device. */
+  elsewhere?: true;
   git: HandoffGit | null;
 }
 

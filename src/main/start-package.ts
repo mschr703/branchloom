@@ -52,10 +52,11 @@ export interface StartRequest {
   answered?: readonly string[];
 }
 
-const LIMITS = { area: 200, split: 600, previous: 1_500, change: 1_500, findings: 2_000, answers: 1_500, references: 2_000, rules: 2_000 } as const;
+export const PREVIOUS_LIMIT = 1_500;
+const LIMITS = { area: 200, split: 600, previous: PREVIOUS_LIMIT, change: 1_500, findings: 2_000, answers: 1_500, references: 2_000, rules: 2_000 } as const;
 const names: Record<OptionalStartPart, string> = { area: 'Area and labels', split: 'Parts of the larger card',
   predecessors: 'Results of earlier cards', previous: 'Earlier run on this card', findings: 'Open findings',
-  answers: 'Earlier answers', references: 'Files and links', rules: 'Project rules', whiteboard: 'Whiteboard notes' };
+  answers: 'Earlier answers', references: 'Files and links', rules: 'Project rules', whiteboard: 'Whiteboard notes', report: 'Request for a handoff' };
 const isOptional = (id: string): id is OptionalStartPart => (optionalStartParts as readonly string[]).includes(id);
 const lines = (text: string) => text.replace(/\r\n?/g, '\n');
 const bullet = (text: string) => `- ${lines(text).trim().replace(/\n/g, '\n  ')}`;
@@ -263,7 +264,7 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
 }
 
 /** Whole parts give way in this order until the text fits. What the task itself says never does. */
-const shortening: ReadonlyArray<[StartPartId, number]> = [['tools', 0], ['whiteboard', 0], ['predecessors', 1], ['rules', 5], ['references', 10], ['findings', 5],
+const shortening: ReadonlyArray<[StartPartId, number]> = [['tools', 0], ['report', 0], ['whiteboard', 0], ['predecessors', 1], ['rules', 5], ['references', 10], ['findings', 5],
   ['rules', 0], ['references', 0], ['findings', 0], ['answers', 0], ['split', 0], ['predecessors', 0], ['previous', 0], ['area', 0]];
 
 /** One text for the start and for its preview. */

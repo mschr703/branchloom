@@ -24,6 +24,8 @@ import type { StartPackageReceipt, StartPartChoice } from '../shared/start-packa
 import { assertSafeModelContext } from './sensitive-content';
 import { composeStart } from './start-package';
 import { memberCardText, memberStartParts } from './team-start-package';
+import { requestedHandoff } from './run-handoff';
+import type { TeamRunNotes } from '../shared/team-earlier-run';
 import { collectTeamMemberChangedPaths } from './team-member-changes';
 import { collectManagerProof } from './team-manager-check';
 import type { TeamManagerCheck, TeamManagerProof } from '../shared/team-manager-coordination';
@@ -36,6 +38,7 @@ import { commandLineSurplus } from './windows-command-line';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{40,64}$/i;
 const RUN_HEARTBEAT_MS = 10_000;
+const FINAL_ANSWER = 16_000;
 const AGREEMENT_TOO_LONG = 'Agent nicht gestartet. Auftrag und Team-Absprache sind zusammen zu lang. Kürze die Beschreibung der Karte.';
 
 type WorkerTarget = { workspaceId: string; projectId: string; runId: string; deviceId: string };
@@ -53,7 +56,7 @@ export interface TeamMemberRunRemote {
   readTeamRunCoordination?(input: TeamRunCoordinationTarget): Promise<TeamCoordinationSnapshot>;
   postTeamCoordination?(input: TeamCoordinationPost): Promise<TeamCoordinationSnapshot>;
   reportMemberRun(input: WorkerTarget & { expectedMemberId?: string; state: 'running' | 'succeeded' | 'failed';
-    exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof }): Promise<TeamMemberRun>;
+    exitCode?: number | null; changedPaths?: string[]; managerProof?: TeamManagerProof; handoff?: TeamRunNotes }): Promise<TeamMemberRun>;
   cancelMemberRun(input: WorkerTarget): Promise<TeamMemberRun>;
 }
 
@@ -134,6 +137,14 @@ function git(cwd: string, args: string[]): string {
     throw new Error('Local Git command failed. Inspect the selected checkout.');
   }
   return result.stdout.trim();
+}
+
+/** Null if Git cannot tell. */
+function runGit(path: string, base: string): TeamRunNotes['git'] {
+  try {
+    const head = git(path, ['rev-parse', '--verify', 'HEAD']);
+    return { head, committed: head !== base, dirty: git(path, ['status', '--porcelain', '--untracked-files=normal']) !== '' };
+  } catch { return null; }
 }
 
 function requireBase(root: string, commit: string): void {
@@ -233,6 +244,8 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   protectSupplement?: boolean;
   onIncompleteFileChange?: () => void;
   onUsage?: (usage: CodexTokenUsage | null) => void;
+  /** The last words of the agent: from the event stream of Codex, otherwise what a one-shot program printed. */
+  onFinalMessage?: (text: string) => void;
   codexJson?: boolean; onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string }) => void; onSpawn?: () => void;
   signal?: AbortSignal }): Promise<number | null> {
   return new Promise((resolveResult, reject) => {
@@ -250,7 +263,9 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
     const stdoutUtf8 = new StringDecoder('utf8');
     const stderrUtf8 = new StringDecoder('utf8');
     let emitted = 0;
+    let answer = '';
     const output = (text: string, source: 'stdout' | 'stderr') => {
+      if (input.onFinalMessage && !decoder && source === 'stdout') answer = (answer + text).slice(-FINAL_ANSWER);
       if (input.protectSupplement && (!decoder || source !== 'stdout')) return;
       const cap = 256 * 1024;
       for (let offset = 0; offset < text.length;) {
@@ -311,6 +326,8 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
       if (spawned && decoder?.incompleteFileChange()) input.onIncompleteFileChange?.();
       try { if (spawned) input.onUsage?.(decoder?.tokenUsage() ?? null); }
       catch { /* Missing usage can never change a run outcome. */ }
+      const said = decoder ? decoder.finalMessage() : answer;
+      if (said) input.onFinalMessage?.(said);
       if (tail && emitted < 256 * 1024) {
         try { input.onEvent?.({ type: 'output', data: tail }); }
         catch { /* A local view cannot change the process outcome. */ }
@@ -405,7 +422,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (input.correction && (!binding || check?.recordsCardId !== run.cardId))
       throw new Error('Die Absprache für diese Korrektur hat sich geändert.');
     const parts = memberStartParts({ title: run.cardTitle, ...memberCardText(run), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext,
-      ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly });
+      ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly,
+      ...(agent && { agentKind: agent.kind }), ...(!repo && { folder: { path: root, at: run.baseCommit } }) });
     let start = composeStart(parts, input.leaveOut);
     if (start.surplus) throw new Error('Member task prompt is too long.');
     if (!isAbsolute(input.worktreeBase)) throw new Error('Member worktree directory must be absolute.');
@@ -500,6 +518,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     };
     const revoke = () => { bridge?.revoke(run.id); if (receive) input.supplements?.close(run.id); };
     let designProofPath: string | undefined;
+    let left: TeamRunNotes['notes'] | undefined;
     try {
       let teamEnvironment: typeof NO_TEAM_AGENT_ACCESS | undefined;
       let args = unlinkedArgs;
@@ -582,7 +601,9 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         processResult = !args || !launcher || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
           designProofPath, protectSupplement: receive, onIncompleteFileChange: () => { patchIncomplete = true; },
           codexJson: agent?.kind === 'codex', onEvent: (event) => emit(event.type, event.data), signal: localSignal,
+          ...(start.parts.some(({ id }) => id === 'report') && { onFinalMessage: (text: string) => { left = requestedHandoff(text); } }),
           onUsage: usage => input.onUsage?.(run, usage, context), onSpawn: () => {
+            left = null;
             try { input.onUsage?.(run, null, context); } catch { /* Telemetry is optional. */ }
             try { input.onStartPackage?.(run, { characters: start.characters, parts: start.parts, left: start.left }); }
             catch { /* The list of parts is only for looking it up. */ }
@@ -650,7 +671,9 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       try { input.onCoordinatedResult(run, binding, [...paths]); }
       catch { emit('state', 'Für die gemeinsame Vorschau konnte kein lokaler Dateinachweis erstellt werden.'); }
     }
-    const receipt = proof ? { managerProof: proof } : {};
+    // Where nobody asks for a handoff, the team server learns nothing about commits either.
+    const handoff = left !== undefined && run.task?.previous !== undefined && !repo ? { handoff: { notes: left, git: runGit(path, run.baseCommit) } } : {};
+    const receipt = { ...(proof && { managerProof: proof }), ...handoff };
     const terminalReport: PendingTeamMemberReport = { workspaceId: run.workspaceId,
       projectId: run.projectId, cardId: run.cardId, runId: run.id, actorId: run.actorId,
       deviceId: run.deviceId, state, exitCode: processResult, changedPaths: sharedPaths, ...receipt };

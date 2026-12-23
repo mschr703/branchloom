@@ -81,6 +81,18 @@ it('gives way to a long description piece by piece and never shortens a criterio
   expect(withRoom(400).surplus).toBeGreaterThan(0);
 });
 
+it('asks for a handoff only where the next run may read it and the agent has a last word', () => {
+  const asks = (more: Partial<MemberStart>) => memberStartParts({ ...start, task: { ...task, previous: null }, agentKind: 'codex', ...more }).some(({ id }) => id === 'report');
+  expect(asks({})).toBe(true);
+  expect(asks({ agentKind: 'claude' })).toBe(true);
+  // An older team server, or an agreement that passes results on by itself.
+  expect(asks({ task })).toBe(false);
+  expect(asks({ agentKind: 'custom' })).toBe(false);
+  expect(asks({ agentKind: undefined })).toBe(false);
+  expect(asks({ receive: true })).toBe(false);
+  expect(asks({ repository: { fullName: 'example/source', defaultBranch: 'main', visibility: 'private', rules: '', privatePaths: [] } })).toBe(false);
+});
+
 it('names the part with credentials instead of starting', () => {
   const secret = 'ghp_' + 'a1B2'.repeat(9);
   for (const [more, field] of [[{ title: secret }, 'Team card title'], [{ description: secret }, 'Team card brief'],

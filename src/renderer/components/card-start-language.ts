@@ -43,6 +43,8 @@ export const startPhrases = phraseBook({
   'Auszüge aus Memory': ['Excerpts from Memory', 'Extraits de la mémoire', '记忆摘录', 'Фрагменты из памяти'],
   'Absprachen im Team': ['Team agreements', 'Accords de l’équipe', '团队约定', 'Договорённости в команде'],
   'Änderungen zum Prüfen': ['Changes to review', 'Modifications à vérifier', '待审查的更改', 'Изменения для проверки'],
+  'Bitte um eine Übergabe': ['Request for a handoff', 'Demande de transmission', '请求交接说明', 'Просьба о передаче'],
+  'Am Ende schreibt der Agent eine kurze Übergabe für den Teamserver. Lesen können sie Mitglieder, die hier Agenten starten dürfen.': ['At the end the agent writes a short handoff for the team server. Members who may start agents here can read it.', 'À la fin, l’agent rédige une courte transmission pour le serveur d’équipe. Les membres autorisés à lancer des agents ici peuvent la lire.', '智能体结束时会为团队服务器写一份简短交接。可在此启动智能体的成员都能阅读。', 'В конце агент пишет короткую передачу для сервера команды. Читать её могут участники с правом запускать здесь агентов.'],
   'Hinweise zu Werkzeugen': ['Notes on tools', 'Indications sur les outils', '工具说明', 'Указания по инструментам'],
 
   '{0} ({1})': ['{0} ({1})', '{0} ({1})', '{0}（{1}）', '{0} ({1})'],
@@ -81,7 +83,7 @@ const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschr
   predecessors: 'Ergebnisse der Vorgängerkarten', 'missing-code': 'Fehlender Code', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
   handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', references: 'Dateien, Ordner und Links', rules: 'Projektregeln',
   repository: 'Regeln des Repositorys', role: 'Rolle des Agenten', design: 'Designregeln', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',
-  whiteboard: 'Notizen vom Whiteboard', memory: 'Auszüge aus Memory', team: 'Absprachen im Team', review: 'Änderungen zum Prüfen', tools: 'Hinweise zu Werkzeugen',
+  whiteboard: 'Notizen vom Whiteboard', memory: 'Auszüge aus Memory', team: 'Absprachen im Team', review: 'Änderungen zum Prüfen', tools: 'Hinweise zu Werkzeugen', report: 'Bitte um eine Übergabe',
 } as const satisfies Record<StartPartId, Key>;
 /** These say how much there is. Title, description and text of the person count as the task. */
 const counted = { criteria: '{0} {0|Kriterium|Kriterien}', predecessors: '{0} {0|Vorgängerkarte|Vorgängerkarten}', references: '{0} {0|Datei oder Link|Dateien oder Links}', findings: '{0} {0|offener Befund|offene Befunde}',

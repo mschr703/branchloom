@@ -200,6 +200,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [showDiffReview, setShowDiffReview] = useState(false);
   const [directDesign, setDirectDesign] = useState<{ id: string; cardId: string; token: number } | null>(null);
   useEffect(() => { setDirectDesign(null); }, [card.id, focusDesignReview?.token, focusDisclosureReview?.token]);
+  /** Which run of a member the card knows and how far it is. Empty without one. */
+  const [memberRun, setMemberRun] = useState('');
   const [criterionQaFocus, setCriterionQaFocus] = useState<{ id: string; token: number } | null>(null);
   const [criterionReviewFocus, setCriterionReviewFocus] = useState<{ id: string; token: number } | null>(null);
   const [conflictRadar, setConflictRadar] = useState<ConflictRadarResult | null>(null);
@@ -457,6 +459,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     if (sent !== null) setMessage('');
   }
 
+  const runHandoff = <RunHandoffPanel key={`run-handoff-${card.id}`} projectId={card.projectId} cardId={card.id} archived={Boolean(card.archivedAt)}
+    revision={`${sessions[0]?.id}:${sessions[0]?.state}:${memberRun}`} />;
   return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closePanel(); }}>
     {preview.pane}
     <aside ref={drawerRef} tabIndex={-1} className="card-drawer" role="dialog" aria-modal={besideChat ? undefined : true} aria-labelledby={`card-dialog-title-${card.id}`} onKeyDown={(event) => {
@@ -513,7 +517,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           onOpenCard={(id) => {
             if (description === card.description || window.confirm(t.discardDescription)) onOpenCard(id);
           }} /> : null}
-        <CardMemberRunSection key={card.id} projectId={card.projectId} cardId={card.id} />
+        <CardMemberRunSection key={card.id} projectId={card.projectId} cardId={card.id} onState={setMemberRun} />
         {workspaceId && !card.archivedAt && revision !== null ? <TeamCardTitleControl key={`team-title-${card.id}`}
           workspaceId={workspaceId} projectId={card.projectId} card={{ id: card.id, title: card.title, revision }}
           onReload={refreshTeamCard} /> : null}
@@ -635,10 +639,10 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
             </>}
           </div> : null}
           {session.worktreePath ? <p className="run-meta">{t.gitWorktree}: <code>{session.worktreePath}</code>. {t.kept}</p> : null}<p className="run-meta">{t.started} {new Date(session.startedAt).toLocaleString(locale)} · {boardCount(language, 'runs', sessions.length)}</p>
-          <RunHandoffPanel key={`run-handoff-${card.id}`} projectId={card.projectId} cardId={card.id} archived={Boolean(card.archivedAt)} revision={`${sessions[0]?.id}:${sessions[0]?.state}`} />
+          {runHandoff}
           <SessionEvidencePanel key={`run-evidence-${card.id}`} sessions={sessions} archived={Boolean(card.archivedAt)} onOpenQa={(reportId) => setCriterionQaFocus((old) => ({ id: reportId, token: (old?.token ?? 0) + 1 }))} />
           {session.state !== 'running' ? <OutputErrorPanel key={session.id} projectId={card.projectId} sourceKind="session" sourceId={session.id} columns={snapshot.columns} onCreated={async (created) => { await mutate(async () => created); onOpenCard(created.id); }} /> : null}
-        </> : <div className="terminal-empty">{t.noRuns}</div>}
+        </> : <>{!memberRun && <div className="terminal-empty">{t.noRuns}</div>}{runHandoff}</>}
         <div className="drawer-divider" />
         <CardDevEnvironmentPanel key={`dev-env-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} startedRunId={preview.runId} onOpenBrowser={preview.show} />
         {session && workspaceId === null && !card.archivedAt && session.worktreePath &&

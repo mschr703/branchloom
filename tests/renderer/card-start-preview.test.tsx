@@ -162,6 +162,19 @@ describe('preview of a start for a team card', () => {
     expect(button().disabled).toBe(false);
   });
 
+  it('says who can read the handoff as long as the agent is asked for one', async () => {
+    preview.mockResolvedValue({ ...full, attachments: 0, parts: [...parts, { id: 'report', characters: 600 }] });
+    await open();
+    expect(host.textContent).toContain('Lesen können sie Mitglieder, die hier Agenten starten dürfen.');
+    const box = boxes().at(-1)!;
+    expect(box.closest('label')!.textContent).toBe('Bitte um eine Übergabe');
+    preview.mockResolvedValue({ ...full, attachments: 0, parts, left: [{ id: 'report', reason: 'chosen' }] });
+    await act(async () => box.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(preview).toHaveBeenLastCalledWith({ ...member, leaveOut: ['report'] });
+    expect(host.textContent).not.toContain('Lesen können sie');
+  });
+
   it('says why there is no preview and that an agreement is added later', async () => {
     preview.mockRejectedValue(new Error('No preview: the card may name credentials or private paths.'));
     await open();

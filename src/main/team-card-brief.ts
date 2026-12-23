@@ -2,6 +2,7 @@ import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-br
 import { checkedCardTask, type TeamCardTask } from '../shared/team-card-task';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { StudioStore } from './store';
+import { resolveCardRunBase } from './team-card-base';
 import { teamCardTask } from './team-card-task';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { requireTeamProjectCapability, type TeamCapability } from './team-workspace';
@@ -41,11 +42,12 @@ export function checkedCardBrief(input: TeamCardBriefRequest, result: unknown): 
   const { workspaceId, projectId, expectedMemberId: memberId, cardId, expectedRevision: revision } = input;
   const { description } = value;
   const withheld = description === null || withheldCardDescription(description);
-  return { workspaceId, projectId, memberId, cardId, revision, description: withheld ? null : description,
+  const base = input.withTask && typeof value.base === 'string' && /^[0-9a-f]{40,64}$/i.test(value.base) ? value.base : undefined;
+  return { workspaceId, projectId, memberId, cardId, revision, description: withheld ? null : description, ...(base && { base }),
     ...(input.withTask && value.task !== undefined && { task: value.task && openCardTask({ title: checkedTitle(value.task.title), ...checkedCardTask(value.task) }) }) };
 }
 
-export function readTeamCardBrief(store: StudioStore, credential: string, input: TeamCardBriefRequest): TeamCardBrief {
+export function readTeamCardBrief(store: StudioStore, credential: string, input: TeamCardBriefRequest, hosted = false): TeamCardBrief {
   const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision } = input;
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, credential, projectId, READ_DESCRIPTION);
@@ -57,6 +59,6 @@ export function readTeamCardBrief(store: StudioStore, credential: string, input:
       .get(projectId, cardId, expectedRevision);
     if (!card) throw Error('Card changed. Reload before applying this team action.');
     return checkedCardBrief(input, { workspaceId, projectId, memberId: actor.id, cardId, ...card,
-      ...(input.withTask && { task: { title: store.card(cardId).title, ...teamCardTask(store, cardId) } }) });
+      ...(input.withTask && { task: { title: store.card(cardId).title, ...teamCardTask(store, cardId) }, base: resolveCardRunBase(store, projectId, cardId, hosted).commit }) });
   })();
 }

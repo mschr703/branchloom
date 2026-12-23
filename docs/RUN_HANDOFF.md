@@ -6,7 +6,7 @@ Wenn ein Agent an einer Karte arbeitet, schreibt er am Ende eine kurze Übergabe
 
 - Ein einmaliger Codex-Lauf hängt die Übergabe an seine letzte Nachricht. Branchloom liest sie aus der Datei, in die Codex diese Nachricht schreibt.
 - Jeder andere Agent bekommt im Auftrag eine Anleitung und schickt die Übergabe über dasselbe lokale Werkzeug wie [Rückfragen](AGENT_QUESTIONS.md). Es gilt nur für die eigene laufende Sitzung.
-- Terminaltext wird nie ausgewertet. Schickt der Agent nichts, steht an der Karte **Kein Bericht vom Agenten**, und es bleiben die Angaben aus Git.
+- Bei Karten auf diesem Gerät wird Terminaltext nie ausgewertet. Schickt der Agent nichts, steht an der Karte **Kein Bericht vom Agenten**, und es bleiben die Angaben aus Git.
 - Bei einer unabhängigen Prüfung und bei Karten mit einer Team-Absprache fragt Branchloom nicht nach einer Übergabe.
 
 Alle vier Texte haben zusammen höchstens 1.600 Zeichen. Über das Werkzeug lehnt Branchloom längere Texte, erkannte Zugangsdaten und private Pfade ab und sagt dem Agenten den Grund, damit er es noch einmal versuchen kann. Eine letzte Nachricht lässt sich nicht wiederholen, dort wird gekürzt und Sensibles ausgeblendet. Pro Lauf gibt es eine Übergabe, eine spätere ersetzt die frühere.
@@ -36,8 +36,19 @@ Ist die Arbeit einer Vorgängerkarte noch nicht im Arbeitsordner dieser Karte, f
 
 Ziehst du die Karte in eine Spalte, die sofort startet, oder klickst du auf **Freigeben und starten**, startet in diesem Fall nichts, die Karte bleibt, wo sie ist, und eine Meldung nennt den Grund. Im Kartengespräch, bei einem Agentenwechsel und in einem Workflow fragt Branchloom nicht nach, der Agent erfährt es aber. Karten mit einer Team-Absprache sind ausgenommen, dort regelt die Absprache die Reihenfolge.
 
+## Läufe auf dem Gerät eines Mitglieds
+
+Startet ein Mitglied eine Teamkarte mit dem eigenen Agenten, hängt der Agent die Übergabe an seine letzte Nachricht. Nur dieser markierte Abschnitt geht nach dem Lauf mit der Laufmeldung an den Teamserver, dazu Commit, geänderte Dateien und ob noch Änderungen ohne Commit da sind. Die übrige Ausgabe bleibt auf dem Gerät des Mitglieds. Der nächste Lauf der Karte bekommt die Übergabe, egal auf welchem Gerät er startet. Im Auftrag steht dabei, dass die Änderungen in einem Arbeitsordner eines Teamgeräts liegen und nur dann im eigenen Ordner sind, wenn sie jemand übernommen hat.
+
+- Lesen können sie nur Mitglieder, die im Projekt Agenten starten dürfen, und die Person, auf deren Gerät das Projekt liegt. Sie steht in der Teamkarte unter **Ausführung** und nicht im Board, im Verlauf oder in anderen Laufmeldungen.
+- **Löschen** können die Texte das Mitglied, dessen Agent sie geschrieben hat, und Admins. Auf dem Gerät mit dem Projekt lassen sie sich an der Karte auch ändern.
+- Die Vorschau vor dem Start zeigt den Teil **Bitte um eine Übergabe**. Ist er abgewählt, fragt niemand danach, und es gehen nur die Angaben aus Git mit.
+- Gerät und Teamserver prüfen jeden der vier Texte auf Zugangsdaten und private Pfade. Der Teamserver lässt einen auffälligen Text weg, der Lauf wird trotzdem gemeldet.
+- Nicht gefragt wird bei eigenen Programmen, bei Läufen in einem eigenen Repository, bei Läufen mit **Ergänzungen** und bei Karten mit einer Team-Absprache, die ihre Ergebnisse selbst weitergibt.
+- Ein älterer Teamserver kennt Übergaben nicht. Dann wird keine erbeten und keine geschickt.
+
 ## Grenzen
 
 - **Geprüft, laut Agent** ist seine eigene Aussage. Sie belegt keinen Test, erfüllt kein [Abnahmekriterium](CARD_ACCEPTANCE.md) und gibt keine Karte frei.
 - Die Dateiliste stammt aus dem Stand am Ende des Laufs. Lagen vorher schon Änderungen im Ordner, steht das dabei, denn sie lassen sich dann nicht sicher trennen. Gespeichert werden höchstens acht Dateinamen und die Gesamtzahl.
-- Übergaben bleiben in der lokalen Datenbank dieses Geräts. Sie gehen nicht in ein [Projektpaket](PROJECT_PACKAGE.md), nicht ins Team und verschwinden mit der Karte.
+- Übergaben von Läufen auf diesem Gerät bleiben in seiner lokalen Datenbank und gehen nicht ins Team, auch nicht an Agenten der Mitglieder. Übergaben von Mitgliedern liegen beim Teamserver. Beide gehen nicht in ein [Projektpaket](PROJECT_PACKAGE.md) und verschwinden mit der Karte.

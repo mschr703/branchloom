@@ -111,6 +111,7 @@ export class CodexJsonlOutput {
     }
   }
   private usage: CodexTokenUsage | null | undefined;
+  private message: string | null = null;
 
   constructor(private readonly ephemeral = false,
     private readonly displayEvent?: (event: Record<string, unknown>) => string) {}
@@ -119,6 +120,9 @@ export class CodexJsonlOutput {
   tokenUsage(): CodexTokenUsage | null {
     return this.usage ? { ...this.usage } : null;
   }
+
+  /** The last words of the agent itself, never the output of a tool. */
+  finalMessage(): string | null { return this.message; }
 
   /** Totals of this process so far, or null before the first structured event. */
   workCounts(): RunWorkCounts | null { return this.work.counts(); }
@@ -194,6 +198,8 @@ export class CodexJsonlOutput {
       return { display: MALFORMED_EVENT_MESSAGE, threadId: null };
     const record = event as Record<string, unknown>;
     this.work.observe(record);
+    const said = record.type === 'item.completed' ? record.item as { type?: unknown; text?: unknown } | null : null;
+    if (said?.type === 'agent_message' && typeof said.text === 'string') this.message = said.text;
     const observed = observedEvent(record);
     if (observed) {
       if (observed.kind === 'file-change' && (observed.result === 'failed' || observed.result === 'completed'))

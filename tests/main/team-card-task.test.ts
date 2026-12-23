@@ -39,7 +39,7 @@ async function fixture() {
 
 const task = { area: 'Shop', labels: ['Oberfläche'], nextStep: 'Farbe prüfen',
   criteria: ['Neben jedem Getränk steht der Preis.', 'Bei zu wenig Münzen ist er rot.'],
-  larger: { title: 'Getränkeautomat bauen', parts: ['Münzen einwerfen'] }, reasons: [], design: '' };
+  larger: { title: 'Getränkeautomat bauen', parts: ['Münzen einwerfen'] }, reasons: [], design: '', previous: null };
 
 it('hands the device everything the card says about its task, before the start and with it', async () => {
   const f = await fixture();

@@ -54,6 +54,18 @@ it('replays only the current member and device terminal report and acknowledges 
   } finally { rmSync(f.root, { recursive: true, force: true }); }
 });
 
+it('keeps the handoff of the agent with a report that waits, also after a restart', async () => {
+  const f = fixture();
+  try {
+    const handoff = { notes: { new: 'Haltestellen.', use: '', checked: '', open: '' }, git: { head: 'b'.repeat(40), committed: true, dirty: false } };
+    await f.outbox.enqueue({ ...f.report, handoff });
+    const remote = { reportMemberRun: vi.fn().mockResolvedValue(f.run(f.report)) };
+    const outbox = new TeamMemberReportOutboxStore(f.root, secure);
+    expect(await recoverTeamMemberReports({ ...f.report, connections: { get: async () => f.connection }, outbox, remote })).toEqual({ attempted: 1, confirmed: 1, retained: 0 });
+    expect(remote.reportMemberRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runId: f.report.runId, handoff }));
+  } finally { rmSync(f.root, { recursive: true, force: true }); }
+});
+
 it('blocks replay if membership changes between selecting the queued report and dispatching it', async () => {
   const f = fixture();
   try {
