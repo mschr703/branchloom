@@ -81,7 +81,7 @@ Wähle **Lokal fragen** und markiere bis zu fünf Fundstellen. Hier können auch
 
 **An Ollama senden** übergibt die Frage und die ausgewählten Auszüge an die lokale Instanz. Die nummerierten Quellen unter der Antwort führen zu den gewählten Fundstellen. Prüfe dort Aussagen über Entscheidungen oder Abhängigkeiten. **Stoppen** bricht die Anfrage ab. Eine verspätete Antwort wird verworfen.
 
-Unter einer Antwort öffnet die Quellennummer die Karte oder den Lauf. **Im Graphen zeigen** wechselt in den zugehörigen Ausschnitt. Die App prüft die gewählten Fundstellen erneut, bevor sie eine Antwort zeigt oder einem Treffer folgt. Sie prüft auch beim Wechsel zurück ins Fenster. Hat sich ein Beleg geändert oder ist er weggefallen, blendet sie die betroffene Antwort aus. Wähle die Quellen dann neu aus. Eine erneute Prüfung startet kein Modell.
+Unter einer Antwort öffnet die Quellennummer die Karte oder den Lauf. **Im Graphen zeigen** wechselt in den zugehörigen Ausschnitt. Die App prüft die gewählten Fundstellen erneut, bevor sie eine Antwort zeigt oder einem Treffer folgt. Sie prüft auch beim Wechsel zurück ins Fenster. Hat sich ein Beleg geändert oder ist er weggefallen, blendet sie die betroffene Antwort aus. Das gilt auch, wenn du eine ausgewählte Karte während der Anfrage verschiebst oder wenn sich ihr Text außerhalb des sichtbaren Ausschnitts ändert. Das Modell erhält weiterhin nur die ausgewählten Auszüge. Wähle die Quellen dann neu aus. Eine erneute Prüfung startet kein Modell.
 
 Liegt eine Karte im Papierkorb, erscheinen weder sie noch ihre Läufe in der Projektsuche. Nach dem Wiederherstellen sind sie wieder auffindbar. Archivierte Karten bleiben in der Wortsuche gekennzeichnet.
 
