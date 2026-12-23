@@ -374,6 +374,7 @@ export function TeamWorkflowLibrary(props: Props) {
         : !editing && <button type="button" className="text-button" disabled={pending} onClick={back}>{w('refresh')}</button>}
     </div>}
     <fieldset className="team-plan-content" disabled={pending || props.disabled || !!retry || props.offline} aria-busy={pending}>
+      {(mode === 'edit' || mode === 'review' || mode === 'view') && detail?.descriptionsWithheld && <p role="note">{s('withheld')}</p>}
       {mode === 'pair' ? <WorkflowCardLink language={language} cards={board.cards.filter(available)} columns={columns}
         locked={props.offline || board.projectPauseState !== 'active' || board.queueState === 'running' || !manage}
         onSaving={onSaving} canPlan={canBind} onBack={back} onOpen={props.onOpenCard} onDenied={onAccessDenied}

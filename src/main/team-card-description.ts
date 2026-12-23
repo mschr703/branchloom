@@ -7,6 +7,7 @@ import { DESCRIPTION_MAX, type DescriptionAccept, type DescriptionReceipt, type 
 import type { StudioStore } from './store';
 import { ARCHIVE_DENIED, requireArchiveManager } from './team-card-archive';
 import { READ_DESCRIPTION, withheldCardDescription } from './team-card-brief';
+import { clearTeamCardDraft } from './team-card-draft';
 import { assertCardPlanningIdle, requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 
 const VERSIONS = 20;
@@ -85,6 +86,7 @@ function accept(store: StudioStore, credential: string, input: DescriptionAccept
       withheldCardDescription(card.proposed) || withheldCardDescription(card.current)) throw Error(ARCHIVE_INVALID);
   assertCardPlanningIdle(db, cardId);
   store.updateCard({ id: cardId, description: card.proposed });
+  clearTeamCardDraft(db, cardId);
   const revision = db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(cardId) as number;
   const now = new Date().toISOString();
   db.prepare(`INSERT INTO team_card_descriptions

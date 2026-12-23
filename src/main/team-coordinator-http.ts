@@ -1486,7 +1486,11 @@ export class TeamCoordinatorHttp {
         if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
         const result = handleTeamCardDescription(this.store, actorCredential, input);
         reply(response, 200, result);
-        if ('repeated' in result && !result.repeated) this.broadcastCard(input.projectId, result.cardId, result.revision);
+        if ('repeated' in result && !result.repeated) {
+          this.broadcastDraft(input.projectId, result.cardId, readTeamCardDraft(this.store.db,
+            { credential: actorCredential, projectId: input.projectId, cardId: result.cardId }).revision);
+          this.broadcastCard(input.projectId, result.cardId, result.revision);
+        }
         return;
       }
       const draft = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/draft$/.exec(path);

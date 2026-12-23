@@ -44,6 +44,30 @@ export function readTeamCardDraft(db: Database.Database, input: {
   return snapshot(input.projectId, input.cardId, row(db, input.cardId));
 }
 
+/**
+ * An approved text leaves the shared draft, because everyone in the project reads the draft. The text is
+ * deleted inside the shared document, so that open and offline editors follow instead of bringing it back.
+ */
+export function clearTeamCardDraft(db: Database.Database, cardId: string): void {
+  const before = row(db, cardId);
+  if (!before) return;
+  const document = new Y.Doc();
+  try {
+    Y.applyUpdate(document, before.state);
+    const body = document.getText('body');
+    body.delete(0, body.length);
+    db.prepare('UPDATE team_card_drafts SET state = ?, revision = ?, updated_at = ? WHERE card_id = ?')
+      .run(Buffer.from(Y.encodeStateAsUpdate(document)), before.revision + 1, new Date().toISOString(), cardId);
+  } finally { document.destroy(); }
+}
+
+/** Texts approved before drafts were cleared. A draft that someone changed since then is a new proposal and stays. */
+export function clearApprovedTeamCardDrafts(db: Database.Database): void {
+  const approved = db.prepare(`SELECT d.card_id FROM team_card_drafts d WHERE d.revision =
+    (SELECT MAX(v.draft_revision) FROM team_card_descriptions v WHERE v.card_id = d.card_id)`).pluck().all() as string[];
+  if (approved.length) db.transaction(() => { for (const cardId of approved) clearTeamCardDraft(db, cardId); }).immediate();
+}
+
 /** Only draft text changes here. Accepting it as a card plan is a separate permissioned command. */
 export function applyTeamCardDraftUpdate(db: Database.Database, input: {
   credential: string; projectId: string; cardId: string; mutationId: string; update: string;

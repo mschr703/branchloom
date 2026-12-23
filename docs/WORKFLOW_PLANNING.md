@@ -70,7 +70,7 @@ Unter **Übernommene Abläufe** kannst du **Ablauf beenden …** wählen, etwa w
 
 ## Einen Ablauf im Team verwenden
 
-Ein aktueller Teamserver stellt die gemeinsamen Vorlagen im selben Bereich bereit. Mitglieder mit Lesezugriff können einen Ablauf samt Schritten und Kartenzuordnung öffnen. Projekt-Admins mit Aufgabenverwaltung und Planfreigabe können ihn bearbeiten und übernehmen. Das Team sieht die Rollen. Profile und Zugänge bleiben auf dem jeweiligen Gerät.
+Ein aktueller Teamserver stellt die gemeinsamen Vorlagen im selben Bereich bereit. Mitglieder mit Lesezugriff können einen Ablauf samt Schritten und Kartenzuordnung öffnen. Die Beschreibungen der Aufgaben sehen nur Mitglieder, die im Projekt Agenten starten dürfen, genau wie bei den Karten. Projekt-Admins mit Aufgabenverwaltung und Planfreigabe können ihn bearbeiten und übernehmen. Das Team sieht die Rollen. Profile und Zugänge bleiben auf dem jeweiligen Gerät.
 
 1. Speichere die Vorlage. Ihre Texte sind für die Projektmitglieder sichtbar.
 2. Wähle **Ablauf ansehen → Karten zuordnen**. Bestimme die Startspalte für neue Aufgaben. Für vorhandene Karten bleiben Titel, Beschreibung und Position erhalten. Jede Karte kann nur einmal im aktiven Plan zugeordnet sein.

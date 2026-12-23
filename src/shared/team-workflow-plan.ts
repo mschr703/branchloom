@@ -26,7 +26,8 @@ export interface StepProgress {
   unchanged?: true;
 }
 export type PlanPosition = { cardId: string; step: number; progress?: StepProgress };
-export type PlanDetail = PlanSummary & { plan: WorkflowPlan; cards: PlanPosition[] };
+/** `descriptionsWithheld`: this member may not read card descriptions here, so the texts of the tasks are left out. */
+export type PlanDetail = PlanSummary & { plan: WorkflowPlan; cards: PlanPosition[]; descriptionsWithheld?: true };
 export interface TeamPlanLibrary {
   supportsConfirmedSteps?: true;
   projectId: string; workspaceId: string; memberId: string;
@@ -144,7 +145,8 @@ export function checkedPlanLibrary(value: unknown, request: TeamWorkflowPlanRequ
       return { cardId, step, progress };
     });
     if (new Set(cards.map(card => card.cardId)).size !== cards.length) return invalidPlan();
-    selected = { ...info, plan, cards };
+    selected = { ...info, plan, cards,
+      ...(record(detail).descriptionsWithheld === true && { descriptionsWithheld: true as const }) };
   }
   let receipt: TeamPlanLibrary['receipt'] = null;
   if (op.action === 'read') {

@@ -120,6 +120,7 @@ import { installCardQa } from './card-qa';
 import { installTeamReview } from './team-review';
 import { installTeamBoard } from './team-board';
 import { guardSharedArchive } from './team-card-archive';
+import { clearApprovedTeamCardDrafts } from './team-card-draft';
 import { installTeamArchiveRequests } from './team-archive-requests';
 import { installTeamWorkAreas } from './team-work-area-store';
 import { installDesignChecks } from './design-check-tables';
@@ -421,6 +422,7 @@ export class StudioStore {
     installWorkflowPlans(this.db);
     installWorkflowRounds(this.db);
     installTeamWorkflowPlans(this.db);
+    clearApprovedTeamCardDrafts(this.db);
     installTeamRunGate(this.db);
     installRunEvidence(this.db);
     installRunSupplements(this.db);

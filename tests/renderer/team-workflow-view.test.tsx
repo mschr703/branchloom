@@ -516,6 +516,19 @@ it('allows project readers to see a graph without any write controls', async () 
   expect(f.plans.mock.calls.every(([request]) => request.operation.action === 'read')).toBe(true);
 });
 
+it('says when descriptions of a shared plan are left out for this member', async () => {
+  const f = templates('admin'), note = 'Beschreibungen sehen hier nur Mitglieder, die Agenten starten dürfen.';
+  await f.render();
+  await f.click('Ablauf ansehen');
+  expect(f.host.querySelector('.wf-plan-library')?.textContent).not.toContain(note);
+  await f.click('Vorlagen');
+  Object.assign(f.selected, { descriptionsWithheld: true });
+  await f.click('Ablauf ansehen');
+  expect(f.host.querySelector('.wf-plan-library [role="note"]')?.textContent).toContain(note);
+  await f.click('Bearbeiten');
+  expect(f.host.querySelector('.wf-plan-library [role="note"]')?.textContent).toContain('bleiben beim Speichern erhalten');
+});
+
 it('does not expose team templates to an older server or offer a device-local fallback', async () => {
   const f = setup();
   await f.render();

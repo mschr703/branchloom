@@ -4,7 +4,7 @@ import * as Y from 'yjs';
 import { cardLinks } from '../../src/main/card-links';
 import { putInTrash } from '../../src/main/card-trash';
 import { teamBoardSnapshot } from '../../src/main/team-board';
-import { applyTeamCardDraftUpdate } from '../../src/main/team-card-draft';
+import { applyTeamCardDraftUpdate, readTeamCardDraft } from '../../src/main/team-card-draft';
 import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import { revokeTeamMember, setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 import type { DescriptionAccept } from '../../src/shared/team-card-description';
@@ -54,7 +54,7 @@ it('compares the shared draft with the approved description and replaces it only
   await expect(f.client().acceptCardDescription({ ...command, expectedDraftRevision: 1 })).rejects.toThrow(/changed/);
   await f.restart();
   const after = await f.review();
-  expect(after).toMatchObject({ revision: 1, current: 'Two routes\nand a map', proposed: 'Two routes\nand a map', authors: [],
+  expect(after).toMatchObject({ revision: 1, current: 'Two routes\nand a map', proposed: '', authors: [],
     versions: [{ id: command.mutationId, actorName: 'Owner', createdAt: expect.any(String) }] });
   expect(await f.client().cardDescriptionVersion({ ...f.target(), versionId: command.mutationId }))
     .toEqual({ ...f.target(), versionId: command.mutationId, text: 'private brief' });
@@ -149,4 +149,63 @@ it('treats earlier versions as part of the card itself', async () => {
   expect((await f.client().board(f.scope)).supportsDescriptionReview).toBe(true);
   f.store.db.prepare('DELETE FROM cards WHERE id=?').run(f.card.id);
   expect(f.store.db.prepare('SELECT count(*) FROM team_card_descriptions').pluck().get()).toBe(0);
+});
+
+it('takes an approved text out of the draft that everyone in the project reads', async () => {
+  const f = await fixture(), { db } = f.store;
+  setTeamCapabilityGrant(db, f.owner.credential, f.projectId, f.editor.member.id, 'edit_draft', true);
+  const opened = (actor: Actor) => readTeamCardDraft(f.store.db, { credential: actor.credential, projectId: f.projectId, cardId: f.card.id });
+  const textOf = (doc: Y.Doc) => doc.getText('body').toString();
+  const editor = new Y.Doc();
+  const pull = (doc: Y.Doc) => Y.applyUpdate(doc, Buffer.from(opened(f.viewer).update, 'base64'));
+  const push = (doc: Y.Doc, actor: Actor) => applyTeamCardDraftUpdate(f.store.db, { credential: actor.credential, projectId: f.projectId,
+    cardId: f.card.id, mutationId: randomUUID(), update: Buffer.from(Y.encodeStateAsUpdate(doc)).toString('base64') });
+  f.write('Approved secret');
+  pull(editor);
+  expect(textOf(editor)).toBe('Approved secret');
+  const before = opened(f.viewer).revision;
+  const command = await f.accept();
+  await f.client().acceptCardDescription(command);
+  expect(f.description()).toBe('Approved secret');
+  const cleared = opened(f.viewer);
+  expect(cleared.revision).toBe(before + 1);
+  expect(Buffer.from(cleared.update, 'base64').toString('latin1')).not.toContain('secret');
+  // Neither a repeated command nor an app that still holds the old text brings it back.
+  await f.client().acceptCardDescription(command);
+  expect(opened(f.viewer)).toEqual(cleared);
+  editor.getText('body').insert(0, 'Later idea. ');
+  push(editor, f.editor);
+  const next = new Y.Doc();
+  pull(next);
+  expect(textOf(next)).toBe('Later idea. ');
+  pull(editor);
+  expect(textOf(editor)).toBe('Later idea. ');
+  expect(await f.review()).toMatchObject({ current: 'Approved secret', proposed: 'Later idea. ', authors: ['editor'] });
+});
+
+it('clears drafts that were approved before this rule and keeps newer proposals', async () => {
+  const f = await fixture();
+  const other = f.create('Second');
+  const textOf = (cardId: string) => {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Buffer.from(readTeamCardDraft(f.store.db, { credential: f.viewer.credential, projectId: f.projectId, cardId }).update, 'base64'));
+    return doc.getText('body').toString();
+  };
+  const legacy = (cardId: string, approvedRevision: number, revision: number, text: string) => {
+    const doc = new Y.Doc();
+    doc.getText('body').insert(0, text);
+    f.store.db.prepare('INSERT INTO team_card_drafts(card_id,project_id,state,revision,updated_at) VALUES(?,?,?,?,?)')
+      .run(cardId, f.projectId, Buffer.from(Y.encodeStateAsUpdate(doc)), revision, new Date().toISOString());
+    f.store.db.prepare(`INSERT INTO team_card_descriptions
+      (workspace_id,mutation_id,project_id,card_id,actor_id,previous,draft_revision,committed_revision,created_at) VALUES(?,?,?,?,?,?,?,1,?)`)
+      .run(f.scope.workspaceId, randomUUID(), f.projectId, cardId, f.owner.owner.id, '', approvedRevision, new Date().toISOString());
+  };
+  legacy(f.card.id, 3, 3, 'Approved earlier');
+  legacy(other.id, 3, 4, 'Changed since then');
+  expect(textOf(f.card.id)).toBe('Approved earlier');
+  await f.restart();
+  expect(textOf(f.card.id)).toBe('');
+  expect(textOf(other.id)).toBe('Changed since then');
+  await f.restart();
+  expect(f.store.db.prepare('SELECT revision FROM team_card_drafts ORDER BY revision').pluck().all()).toEqual([4, 4]);
 });

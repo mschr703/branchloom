@@ -15,7 +15,8 @@ import { busyCards, teamCoordinationBlocker } from './team-coordination';
 import { basisSessionBlocker } from './worktree-basis-receipts';
 import { currentMemberEvidence, teamRunGate } from './team-run-gate';
 import { initializeProgress, installTeamWorkflowProgress, latestStepRuns, provedHostStep, recordStep } from './team-workflow-progress';
-import { requireTeamProjectCapability } from './team-workspace';
+import { READ_DESCRIPTION } from './team-card-brief';
+import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 
 type Command = Exclude<TeamPlanOperation, { action: 'read' }>;
 const changed = (): never => { throw Error(TEAM_ORDER_CHANGED); };
@@ -182,7 +183,14 @@ function stepRunProved(store: StudioStore, projectId: string, cardId: string, ho
     !teamCoordinationBlocker(store, cardId, local);
 }
 
-function mutate(store: StudioStore, credential: string, scope: PlanScope, command: Command, hosted: boolean) {
+/** Applied, these texts are card descriptions. The shared plan must not show them to anyone who may not read those. */
+function withheld(plan: PlanDetail): PlanDetail {
+  if (!plan.plan.tasks.some(task => task.description)) return plan;
+  return { ...plan, descriptionsWithheld: true,
+    plan: { ...plan.plan, tasks: plan.plan.tasks.map(task => ({ ...task, description: '' })) } };
+}
+
+function mutate(store: StudioStore, credential: string, scope: PlanScope, command: Command, hosted: boolean, readable: boolean) {
   const { db } = store;
   const { workspaceId, projectId } = scope;
   const add = (plan: PlanDetail['plan'], applied: ReturnType<typeof apply> | null) => {
@@ -210,8 +218,11 @@ function mutate(store: StudioStore, credential: string, scope: PlanScope, comman
     if (!previous) return add(plan, null);
     const old = detail(db, scope, previous.id);
     if (old.active || old.revision !== previous.revision) return changed();
+    // Whoever did not see a text cannot mean to delete it.
+    const kept = readable ? plan : { ...plan, tasks: plan.tasks.map(task => ({ ...task,
+      description: task.description || (old.plan.tasks.find(item => item.id === task.id)?.description ?? '') })) };
     db.prepare('UPDATE team_workflow_plans SET revision = revision + 1, name = ?, size = ?, plan_json = ? WHERE id = ?')
-      .run(plan.name, plan.tasks.length, JSON.stringify(plan), old.id);
+      .run(plan.name, plan.tasks.length, JSON.stringify(kept), old.id);
     return old.id;
   }
   const plan = detail(db, scope, command.source.id);
@@ -238,6 +249,7 @@ export function teamWorkflowPlans(store: StudioStore, credential: string, value:
   const { db } = store;
   const work = db.transaction((): TeamPlanLibrary => {
     authorize(store, credential, input);
+    const readable = teamMemberHasProjectCapability(db, memberId, projectId, READ_DESCRIPTION);
     let select: string | null = null;
     let receipt: TeamPlanLibrary['receipt'] = null;
     if (op.action === 'read') select = op.select;
@@ -250,7 +262,7 @@ export function teamWorkflowPlans(store: StudioStore, credential: string, value:
         if (previous.digest !== digest) return changed();
         select = previous.result_id;
       } else {
-        select = mutate(store, credential, input, op, hosted);
+        select = mutate(store, credential, input, op, hosted, readable);
         db.prepare(`INSERT INTO team_workflow_commands
           (workspace_id, project_id, mutation_id, actor_id, action, digest, result_id, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(workspaceId, projectId, op.mutationId, memberId,
@@ -261,7 +273,13 @@ export function teamWorkflowPlans(store: StudioStore, credential: string, value:
       FROM team_workflow_plans WHERE workspace_id = ? AND project_id = ? ORDER BY rowid DESC`).all(workspaceId, projectId) as Array<Omit<PlanSummary, 'active'> & { active: number }>;
     const entries = rows.map(row => ({ ...row, active: Boolean(row.active) }));
     if (receipt?.repeated && !entries.some(entry => entry.id === select)) select = null;
-    return { workspaceId, projectId, memberId, entries, selected: select ? detail(db, input, select) : null, receipt,
+    let selected = select ? detail(db, input, select) : null;
+    if (selected && !readable) {
+      selected = withheld(selected);
+      // The saved plan comes back as it was sent, with the texts this person wrote just now.
+      if (op.action === 'save' && !receipt?.repeated) selected = { ...selected, plan: op.plan };
+    }
+    return { workspaceId, projectId, memberId, entries, selected, receipt,
       supportsConfirmedSteps: true };
   });
   return op.action === 'read' ? work() : work.immediate();

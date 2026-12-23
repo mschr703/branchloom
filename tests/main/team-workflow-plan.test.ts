@@ -27,7 +27,7 @@ import { teamRunGate, teamRunGates } from '../../src/main/team-run-gate';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from '../../src/main/team-member-review-route';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { teamWorkflowPlans, workflowBoundCards } from '../../src/main/team-workflow-plan';
-import { createTeamMemberInvite, setTeamProjectAccess } from '../../src/main/team-workspace';
+import { createTeamMemberInvite, setTeamCapabilityGrant, setTeamProjectAccess } from '../../src/main/team-workspace';
 import { checkedPlanLibrary, checkedPlanRequest, type TeamPlanOperation } from '../../src/shared/team-workflow-plan';
 import { TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../../src/shared/team-run-order';
 
@@ -85,7 +85,9 @@ it('shares a fork and join across authenticated clients, retains existing conten
     const plan = (await owner.teamWorkflowPlans({ ...f.scope, operation: f.save })).selected!;
     const op = { ...f.apply(), bindings: [existing, null, null, null] };
     const preview = await reader.teamWorkflowPlans({ ...shared, operation: { action: 'read', select: plan.id } });
-    expect(preview.selected?.plan).toEqual(f.save.plan);
+    // Tasks and steps are shared. The texts become card descriptions, which take the right to start agents.
+    expect(preview.selected).toEqual({ ...plan, descriptionsWithheld: true,
+      plan: { ...f.save.plan, tasks: f.save.plan.tasks.map(task => ({ ...task, description: '' })) } });
     await expect(reader.teamWorkflowPlans({ ...shared, operation: op })).rejects.toThrow();
     await expect(reader.teamWorkflowPlans({ ...f.scope, operation: op })).rejects.toThrow();
     const result = await owner.teamWorkflowPlans({ ...f.scope, operation: op });
@@ -93,7 +95,11 @@ it('shares a fork and join across authenticated clients, retains existing conten
     expect(retry.receipt?.repeated).toBe(true);
     expect(retry.selected).toEqual(result.selected);
     const active = result.selected!;
-    expect((await reader.teamWorkflowPlans({ ...shared, operation: { action: 'read', select: active.id } })).selected).toEqual(active);
+    const follow = async () => (await reader.teamWorkflowPlans({ ...shared, operation: { action: 'read', select: active.id } })).selected;
+    expect(JSON.stringify(await follow())).not.toContain('Shared brief');
+    setTeamCapabilityGrant(f.store.db, f.credential, projectId, developer.id, 'start_agent', true);
+    expect(await follow()).toEqual(active);
+    setTeamCapabilityGrant(f.store.db, f.credential, projectId, developer.id, 'start_agent', false);
     const board = await reader.board({ projectId, workspaceId });
     expect(board.supportsWorkflowPlans).toBe(true);
     expect(board.cards).toHaveLength(4);
@@ -729,3 +735,31 @@ it.each(['clean commit', 'observed edits', 'plain review', 'failed capture', 'mi
       expect(() => f.run({ ...command, acceptedUnchanged: true })).toThrow(TEAM_ORDER_LOCKED);
     }
   });
+
+it('keeps texts that a planning admin cannot see when that admin changes a shared plan', async () => {
+  const f = fixture();
+  const { db } = f.store;
+  const admin = f.invite('admin');
+  db.prepare("INSERT INTO team_member_code_access(member_id,state) VALUES(?,'planning')").run(admin.id);
+  const server = new TeamCoordinatorHttp(f.store, undefined, Date.now, undefined, null, true);
+  try {
+    const coordinatorUrl = await server.start();
+    const { workspaceId, projectId } = f.scope;
+    const client = new TeamRemoteClient({ get: async () => ({ workspaceId, projectId, memberId: admin.id, credential: admin.token, coordinatorUrl }),
+    } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
+    const as = (operation: TeamPlanOperation) => client.teamWorkflowPlans({ ...f.scope, expectedMemberId: admin.id, operation });
+    const source = f.run(f.save).selected!;
+    const seen = (await as({ action: 'read', select: source.id })).selected!;
+    expect(seen.descriptionsWithheld).toBe(true);
+    const plan = { ...seen.plan, name: 'New name', tasks: seen.plan.tasks.map((task, i) => i ? task : { ...task, description: 'Written now' }) };
+    const command = { action: 'save' as const, ...mutation(), plan, previous: { id: seen.id, revision: seen.revision } };
+    expect((await as(command)).selected).toMatchObject({ plan, descriptionsWithheld: true });
+    expect(JSON.stringify((await as(command)).selected)).not.toMatch(/Shared brief|Written now/);
+    const stored = f.run({ action: 'read', select: source.id }).selected!;
+    expect(stored.plan.name).toBe('New name');
+    expect(stored.plan.tasks.map(task => task.description)).toEqual(['Written now', 'Shared brief', 'Shared brief', 'Shared brief']);
+    // The owner sees every text and can still remove one on purpose.
+    const emptied = { ...stored.plan, tasks: stored.plan.tasks.map(task => ({ ...task, description: '' })) };
+    expect(f.run({ action: 'save', ...mutation(), plan: emptied, previous: { id: stored.id, revision: stored.revision } }).selected?.plan).toEqual(emptied);
+  } finally { await server.close(); }
+});
