@@ -78,6 +78,9 @@
 .local-knowledge-question section { padding-top: 10px; border-top: 1px solid var(--border); }
 .local-knowledge-question section p { color: var(--text); white-space: pre-wrap; font-size: 13px; }
 .local-knowledge-question section button { max-width: 100%; white-space: normal; }
+.local-knowledge-citation { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.local-knowledge-citation > button:first-child { flex: 1 1 180px; min-width: 0; }
+.local-knowledge-citation svg { flex: none; }
 @container (max-width: 620px) {
   .local-knowledge-bar { flex-wrap: wrap; }
   .local-knowledge-bar label { flex: 1 0 100%; }

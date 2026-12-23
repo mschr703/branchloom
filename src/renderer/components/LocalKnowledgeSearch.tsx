@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ChevronUp, Search } from 'lucide-react';
 import type { ProjectMemoryHit } from '../../shared/project-memory-index';
 import { MAX_KNOWLEDGE_QUESTION, MAX_KNOWLEDGE_SOURCES, type KnowledgeAnswer, type KnowledgeModel,
@@ -28,7 +28,22 @@ function stop(target: KnowledgeTarget | null) {
   if (target) void window.studio.stopLocalKnowledge(target).catch(() => undefined);
 }
 
-export function LocalKnowledgeSearch({ projectId, revision, localTaskComparison, onComparisonRevoked,
+function sameSource(before: Source, after: Source) {
+  return before.kind === after.kind && before.sourceId === after.sourceId && before.semantic === after.semantic &&
+    before.cardId === after.cardId && before.sessionId === after.sessionId && before.updatedAt === after.updatedAt &&
+    before.title === after.title && before.snippet === after.snippet && before.archived === after.archived;
+}
+
+function isSource(hit: ProjectMemoryHit, kind: Source['kind']): hit is Source {
+  return hit.kind === kind && !!hit.sourceId && !hit.path && !hit.gitRef &&
+    (hit.kind === 'task' ? hit.cardId === hit.sourceId && !hit.sessionId : hit.sessionId === hit.sourceId);
+}
+
+export function LocalKnowledgeSearch(props: Props) {
+  return <SearchPanel key={props.projectId} {...props} />;
+}
+
+function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRevoked,
   onOpenCard, onOpenSession, onReveal }: Props) {
   const language = useUiLanguage();
   const t = knowledgeText(language);
@@ -37,14 +52,19 @@ export function LocalKnowledgeSearch({ projectId, revision, localTaskComparison,
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [expanded, setExpanded] = useState(false);
-  const [result, setResult] = useState<{ key: string; hits: Source[]; failed?: boolean }>();
+  const [result, setResult] = useState<{ hits: Source[]; failed?: boolean }>();
+  const [changed, setChanged] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [preview, setPreview] = useState(0);
+  const generation = useRef(0);
   const [mode, setMode] = useState<'words' | 'similar' | 'ask'>('words');
   const [revoked, setRevoked] = useState(false);
   const revoke = useCallback(() => { setRevoked(true); onComparisonRevoked?.(); }, [onComparisonRevoked]);
   const mayCompare = localTaskComparison === true && !revoked;
   const comparing = mayCompare && mode === 'similar';
   const asking = mode === 'ask';
-  const [similar, setSimilar] = useState<{ key: string; hits: Source[] }>();
+  const [ranked, setRanked] = useState<Source[]>([]);
+  const previous = useRef({ revision, mayCompare });
   const [checked, setChecked] = useState<string[]>([]);
   const [models, setModels] = useState<KnowledgeModel[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -52,58 +72,121 @@ export function LocalKnowledgeSearch({ projectId, revision, localTaskComparison,
   const [question, setQuestion] = useState('');
   const [running, setRunning] = useState(false);
   const [issue, setIssue] = useState('');
-  const [reply, setReply] = useState<KnowledgeAnswer>();
+  const [reply, setReply] = useState<KnowledgeAnswer & { sources: Source[] }>();
   const request = useRef<KnowledgeTarget | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const short = !!query.trim() && !/[\p{L}\p{N}]{2}/u.test(query.normalize('NFKD').replace(/\p{M}/gu, ''));
-  const key = JSON.stringify([projectId, revision, query, filter]);
-  const words = result?.key === key ? result.hits : [];
-  const ranked = mayCompare && similar?.key === key ? similar.hits : [];
+  const words = result?.hits ?? [];
   const hits = [...ranked, ...words.filter(hit => !ranked.some(card => hit.kind === 'task' && hit.sourceId === card.sourceId))];
   const selected = hits.filter(hit => checked.includes(hit.kind + ':' + hit.sourceId));
   const model = models.find(entry => entry.name === modelName);
-  const canSend = !!model && !!question.trim() && !!selected.length && !running && !loadingModels;
+  const canSend = !!model && !!question.trim() && !!selected.length && !running && !loadingModels && !checking;
 
   function clearReply() { setIssue(''); setReply(undefined); }
-  function cancel() {
+  function clearRequest() {
     const active = request.current;
     request.current = null;
     stop(active);
-    setRunning(false);
-    if (active) setIssue(t('stopped'));
+    setRunning(false); setReply(undefined);
+  }
+  function discardHits() {
+    generation.current++;
+    setChecking(false); setResult({ hits: [] }); setRanked([]); setChecked([]);
+  }
+  function cancel() {
+    if (checking) discardHits();
+    clearRequest(); setIssue(t('stopped'));
   }
   function close() {
-    cancel(); setExpanded(false); setMode('words'); setChecked([]); clearReply(); input.current?.focus();
+    generation.current++;
+    clearRequest(); setExpanded(false); setMode('words'); setChecked([]); clearReply(); input.current?.focus();
   }
   function show(next: typeof mode) {
     setExpanded(true); setMode(next); clearReply(); setChecked([]);
-    if (next === 'similar') setSimilar(undefined);
+    if (next === 'similar') setRanked([]);
   }
+  function discardSelection() {
+    if (request.current) clearRequest();
+    clearReply(); setChecked([]); setChanged(true);
+  }
+
+  // Re-read the same index pages. A keyword excerpt cannot confirm a comparison result.
+  async function load(check?: { ranking?: Source[]; open?: Source; graph?: boolean }) {
+    const id = ++generation.current;
+    const ranking = check ? check.ranking ?? ranked : [];
+    let destination: Source | undefined;
+    // Keep Escape within the search when the triggering button leaves the DOM.
+    if (check?.open) input.current?.focus();
+    if (check) setChecking(true);
+    try {
+      const kinds: Source['kind'][] = filter === 'all' ? ['task', 'conversation'] : [filter];
+      const pages = await Promise.all([
+        ...kinds.map(kind => window.studio.searchProjectMemoryIndex({ projectId, query, kind })),
+        ...(ranking.length ? [window.studio.searchProjectMemoryIndex({ projectId, kind: 'task', query: '', activeTasksOnly: true })] : []),
+      ]);
+      if (id !== generation.current) return;
+      if (pages.some(page => page.status?.projectId !== projectId)) { revoke(); throw Error(); }
+      const allowed = pages.every(page => page.status.localTaskComparison === true);
+      if (!allowed && mayCompare) { revoke(); return; }
+
+      const current = kinds.flatMap((kind, i) => pages[i]!.hits.filter((hit): hit is Source => isSource(hit, kind)));
+      if (!query.trim()) current.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      setResult({ hits: current });
+      if (!check) return;
+      const active = pages[kinds.length]?.hits ?? [];
+      const eligible = active.filter((hit): hit is Source => allowed && mayCompare && isSource(hit, 'task') &&
+        !hit.archived && !hit.comparisonBlocked).map(hit => ({ ...hit, semantic: true as const }));
+      const confirmed = ranking.flatMap(before => eligible.find(hit => sameSource(before, hit)) ?? []);
+      setRanked(confirmed);
+      const find = (before: Source) => (before.semantic ? confirmed : current).find(after => sameSource(before, after));
+      if (hits.some(hit => !find(hit)) || confirmed.length !== ranking.length) setChanged(true);
+      if (selected.some(hit => !find(hit))) { discardSelection(); return; }
+      if (check.open) destination = find(check.open);
+    } catch {
+      if (id === generation.current) {
+        setResult({ hits: [], failed: true }); setRanked([]);
+        if (check) discardSelection();
+      }
+    } finally {
+      if (id === generation.current) setChecking(false);
+    }
+    if (!destination) return;
+    if (!check?.graph && destination.kind === 'task' && onOpenCard && destination.cardId) onOpenCard(destination.cardId);
+    else if (!check?.graph && destination.kind === 'conversation' && onOpenSession && destination.sessionId) onOpenSession(destination.sessionId);
+    else { close(); onReveal(destination); }
+  }
+
   useLayoutEffect(() => () => { const active = request.current; request.current = null; stop(active); }, []);
   useLayoutEffect(() => { setRevoked(false); }, [projectId, revision, localTaskComparison]);
   useLayoutEffect(() => {
-    if (mayCompare || (!similar && mode !== 'similar')) return;
-    cancel(); setSimilar(undefined); setMode('words'); setChecked([]); clearReply();
-  }, [mayCompare, mode, similar]);
+    const changedScope = previous.current.revision !== revision || previous.current.mayCompare !== mayCompare;
+    previous.current = { revision, mayCompare };
+    if (request.current) clearRequest();
+    if (!mayCompare && (ranked.length || mode === 'similar')) setMode('words');
+    setChanged(expanded && changedScope && (changed || !!checked.length || mode === 'similar'));
+    setResult(undefined); setRanked([]); setChecked([]); setChecking(false); clearReply();
+    const id = generation.current;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (expanded && !short) {
+      if (changedScope) void load({ ranking: [] });
+      else timer = setTimeout(() => { if (generation.current === id) void load(); }, query ? 140 : 0);
+    }
+    return () => { generation.current++; clearTimeout(timer); };
+  }, [expanded, query, filter, revision, mayCompare]);
+
+  const refocus = useEffectEvent(() => {
+    if (!expanded || document.hidden) return;
+    if (comparing) setPreview(value => value + 1);
+    if (!short) void load({});
+  });
   useEffect(() => {
-    setResult(undefined); setSimilar(undefined); setChecked([]); clearReply();
-    if (request.current) cancel();
-    if (!expanded || short) return;
-    let active = true;
-    const timer = setTimeout(() => {
-      const kinds: Source['kind'][] = filter === 'all' ? ['task', 'conversation'] : [filter];
-      void Promise.all(kinds.map(kind => window.studio.searchProjectMemoryIndex({ projectId, query, kind })))
-        .then(pages => {
-          if (!active) return;
-          if (pages.some(page => page.status?.projectId !== projectId || page.status.localTaskComparison !== true)) revoke();
-          if (pages.some(page => page.status?.projectId !== projectId)) throw Error();
-          const hits = pages.flatMap((page, i) => page.hits.filter((hit): hit is Source => hit.kind === kinds[i]));
-          if (!query.trim()) hits.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-          setResult({ key, hits });
-        }).catch(() => { if (active) setResult({ key, hits: [], failed: true }); });
-    }, query ? 140 : 0);
-    return () => { active = false; clearTimeout(timer); };
-  }, [expanded, key, short, revoke]);
+    window.addEventListener('focus', refocus);
+    document.addEventListener('visibilitychange', refocus);
+    return () => {
+      window.removeEventListener('focus', refocus);
+      document.removeEventListener('visibilitychange', refocus);
+    };
+  }, []);
 
   async function checkModels() {
     if (loadingModels || running) return;
@@ -124,27 +207,31 @@ export function LocalKnowledgeSearch({ projectId, revision, localTaskComparison,
       const answer = await window.studio.askLocalKnowledge({ ...target, confirmed: true, model, query,
         question: question.trim(), sources: selected.map(({ kind, sourceId, title, snippet, updatedAt, archived, semantic }) =>
           ({ kind, sourceId, title, snippet, updatedAt, archived, ...(semantic && { semantic }) })) });
-      if (request.current === target) setReply(answer);
+      if (request.current !== target) return;
+      if (!answer.citations.length || new Set(answer.citations).size !== answer.citations.length ||
+        answer.citations.some(n => !Number.isInteger(n) || !selected[n - 1])) {
+        setIssue(t('invalid')); return;
+      }
+      // Citation numbers belong to the submitted order, even after the index reorders hits.
+      setReply({ ...answer, sources: selected });
+      await load({});
     } catch (reason) {
       if (request.current !== target) return;
       const code = String(reason);
+      if (code.includes('KNOWLEDGE_STALE')) {
+        discardHits(); setChanged(true);
+        return;
+      }
       if (code.includes('KNOWLEDGE_MODEL') || code.includes('KNOWLEDGE_UNAVAILABLE')) {
         setModelName(''); setModels([]);
       }
-      setIssue(t(code.includes('KNOWLEDGE_STALE') ? 'stale' : code.includes('KNOWLEDGE_BLOCKED') ? 'blocked' :
+      setIssue(t(code.includes('KNOWLEDGE_BLOCKED') ? 'blocked' :
         code.includes('KNOWLEDGE_BUSY') ? 'busy' : code.includes('KNOWLEDGE_ANSWER') ? 'invalid' : 'unavailable'));
     } finally {
       if (request.current === target) { request.current = null; setRunning(false); }
     }
   }
-  function reveal(hit: Source) {
-    setExpanded(false); setMode('words'); onReveal(hit);
-  }
-  function open(hit: Source) {
-    if (hit.kind === 'task' && onOpenCard && hit.cardId) onOpenCard(hit.cardId);
-    else if (hit.kind === 'conversation' && onOpenSession && hit.sessionId) onOpenSession(hit.sessionId);
-    else reveal(hit);
-  }
+  const direct = (hit: Source) => hit.kind === 'task' ? onOpenCard : onOpenSession;
   const typeName = (hit: Source) => (ranked.length ? s(hit.semantic ? 'match' : 'keyword') + ' · ' : '') +
     t(hit.kind === 'task' ? 'task' : 'run');
   return <section className="local-knowledge" aria-label={t('search')} onKeyDown={event => {
@@ -153,7 +240,15 @@ export function LocalKnowledgeSearch({ projectId, revision, localTaskComparison,
     <div className="local-knowledge-bar">
       <label><Search size={16} aria-hidden /><input ref={input} type="search" maxLength={160} aria-label={t('search')} placeholder={t('search')}
         value={query} disabled={running} onChange={event => { setQuery(event.target.value); setExpanded(true); }}
-        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); setExpanded(true); } }} /></label>
+        onKeyDown={event => {
+          if (event.key !== 'Enter') return;
+          event.preventDefault();
+          if (!expanded) setExpanded(true);
+          else if (!short && !running && !checking) {
+            if (comparing) setPreview(value => value + 1);
+            void load({});
+          }
+        }} /></label>
       <select aria-label={t('filter')} disabled={running} value={filter}
         onChange={event => {
           setFilter(event.target.value as Filter); setExpanded(true);
@@ -162,40 +257,40 @@ export function LocalKnowledgeSearch({ projectId, revision, localTaskComparison,
         <option value="all">{labels('all')}</option><option value="task">{t('tasks')}</option>
         <option value="conversation">{t('runs')}</option>
       </select>
-      {mayCompare && <button type="button" className="secondary-button small" aria-pressed={comparing} disabled={running || filter === 'conversation'}
+      {mayCompare && <button type="button" className="secondary-button small" aria-pressed={comparing} disabled={running || checking || filter === 'conversation'}
         onClick={() => show(comparing ? 'words' : 'similar')}>{s('similar')}</button>}
-      <button type="button" className="secondary-button small" aria-pressed={asking} disabled={running}
+      <button type="button" className="secondary-button small" aria-pressed={asking} disabled={running || checking}
         onClick={() => show(asking ? 'words' : 'ask')}>{t('ask')}</button>
       {expanded && <button type="button" className="icon-button" disabled={running} aria-label={t('close')} title={t('close')}
         onClick={close}><ChevronUp size={16} aria-hidden /></button>}
     </div>
     {expanded && <div className="local-knowledge-panel" data-split={comparing || asking}>
-      {comparing && <LocalSemanticSearch key={JSON.stringify([projectId, revision, filter])}
+      {comparing && <LocalSemanticSearch key={JSON.stringify([revision, filter])} refreshToken={preview}
         projectId={projectId} query={query} short={short} onRevoked={revoke} onResults={hits => {
-          setSimilar({ key, hits }); show('words'); input.current?.focus();
+          show('words'); void load({ ranking: hits }); input.current?.focus();
         }} />}
       <div>
-        {!!ranked.length && <div className="local-knowledge-ranking">
+        {changed && <p role="status">{t('changed')}</p>}
+        {!checking && !!ranked.length && <div className="local-knowledge-ranking">
           <p role="status">{s('ranked')}</p>
           <button type="button" className="text-button" disabled={running}
-            onClick={() => { setSimilar(undefined); setChecked([]); clearReply(); }}>{s('words')}</button>
+            onClick={() => { setRanked([]); setChecked([]); clearReply(); }}>{s('words')}</button>
         </div>}
         {asking && <p>{t('select')} {selected.length} / {MAX_KNOWLEDGE_SOURCES}</p>}
-        {!hits.length ? <p role="status">{short ? t('short') : result?.key !== key ? t('loading') : result.failed ? t('failed') : t('nothing')}</p> :
+        {checking || !hits.length ? <p role="status">{short ? t('short') : checking || !result ? t('loading') : result.failed ? t('failed') : t('nothing')}</p> :
           <ul aria-label={t('hits')}>{hits.map(hit => {
             const id = hit.kind + ':' + hit.sourceId;
             const picked = checked.includes(id);
-            const direct = hit.kind === 'task' ? hit.cardId && onOpenCard : hit.sessionId && onOpenSession;
             return <li key={id}>
               <label>
                 {asking && <input type="checkbox" checked={picked} disabled={running || (!picked && selected.length >= MAX_KNOWLEDGE_SOURCES)}
-                  onChange={() => { setChecked(picked ? checked.filter(value => value !== id) : [...checked, id]); clearReply(); }} />}
+                  onChange={() => { setChecked(picked ? checked.filter(value => value !== id) : [...checked, id]); clearReply(); setChanged(false); }} />}
                 <span><small>{typeName(hit)} · {new Date(hit.updatedAt).toLocaleString(languageLocale(language))}
                   {hit.archived && ' · ' + labels('archived')}</small><bdi>{hit.title}</bdi>{hit.snippet && <span>{shownExcerpt(language, hit)}</span>}</span>
               </label>
-              <div>{direct && <button type="button" className="text-button" disabled={running} onClick={() => open(hit)}>
+              <div>{direct(hit) && <button type="button" className="text-button" disabled={running} onClick={() => void load({ open: hit })}>
                 {t('open')} <ArrowUpRight size={14} aria-hidden /></button>}
-                <button type="button" className="text-button" disabled={running} onClick={() => reveal(hit)}>{t('reveal')}</button></div>
+                <button type="button" className="text-button" disabled={running} onClick={() => void load({ open: hit, graph: true })}>{t('reveal')}</button></div>
             </li>;
           })}</ul>}
       </div>
@@ -213,13 +308,17 @@ export function LocalKnowledgeSearch({ projectId, revision, localTaskComparison,
           <button className="secondary-button small" type="button" onClick={cancel}>{t('stop')}</button></div> :
           <button type="button" className="primary-button small" disabled={!canSend} onClick={() => void send()}>{t('send')}</button>}
         {issue && <p role="status">{issue}</p>}
-        {reply && <section aria-label={t('answer')}><strong>{t('answer')} · {modelName}</strong>
+        {!checking && !running && reply && <section aria-label={t('answer')}><strong>{t('answer')} · {modelName}</strong>
           <p role="status">{reply.answer}</p>
           <span>{t('references')}</span>
           {reply.citations.map(n => {
-            const hit = selected[n - 1];
-            return hit && <button type="button" className="text-button" key={n} onClick={() => open(hit)}>
-              [{n}] {typeName(hit)} · <bdi>{hit.title}</bdi> <ArrowUpRight size={14} aria-hidden /></button>;
+            const hit = reply.sources[n - 1]!;
+            return <div key={n} className="local-knowledge-citation">
+              <button type="button" className="text-button" onClick={() => void load({ open: hit })}>
+                <span>[{n}] {typeName(hit)} · <bdi>{hit.title}</bdi></span> <ArrowUpRight size={14} aria-hidden /></button>
+              {direct(hit) && <button type="button" className="text-button" onClick={() => void load({ open: hit, graph: true })}>
+                {t('reveal')} [{n}]</button>}
+            </div>;
           })}
         </section>}
       </div>}
