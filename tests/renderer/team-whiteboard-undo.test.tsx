@@ -6,12 +6,12 @@ import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Edge, Node } from '@xyflow/react';
+import { NodeChangeset, type Edge, type Node } from '@xyflow/react';
 import type { TeamWhiteboardAiInput } from '../../src/shared/team-whiteboard-ai';
 import type { TeamWhiteboardOperation, TeamWhiteboardSnapshot, TeamWhiteboardWindowEvent } from '../../src/shared/team-whiteboard';
 import type { WhiteboardChange } from '../../src/shared/whiteboard-changes';
 
-type Flow = { nodes: Node[]; edges: Edge[]; onNodeClick(event: object, node: Node): void };
+type Flow = { nodes: Node[]; edges: Edge[]; onNodeClick(event: object, node: Node): void; onNodesChange(changes: NodeChangeset): void };
 const flow = vi.hoisted(() => ({ props: null as unknown }));
 vi.mock('@xyflow/react', async importOriginal => {
   const React = await import('react');
@@ -106,7 +106,10 @@ describe('taking back own edits in the team view', () => {
     send({ kind: 'create-edge', sourceId: price.id, targetId: output.id, label: 'dann' });
     await open();
     expect(button('Rückgängig')?.disabled).toBe(true);
+    const softened = vi.fn();
+    find('.team-wb-inspector')!.animate = softened;
     await choose(price.id);
+    expect(softened).toHaveBeenCalledOnce();
     await removeChosen();
     expect(titles()).toEqual(['Ausgabe']);
     // The canvas already shows a normal save. It is said once for screen readers and moves nothing.
@@ -128,6 +131,16 @@ describe('taking back own edits in the team view', () => {
     await press('z', true);
     expect(titles()).toEqual(['Ausgabe']);
     expect(waiting).toEqual([]);
+  });
+
+  it('keeps boxes and lines in view while a saved change arrives', async () => {
+    const price = add('Preis', 0);
+    await open();
+    const size = { width: 160, height: 62 };
+    await act(async () => (flow.props as Flow).onNodesChange(new NodeChangeset([{ id: price.id, type: 'dimensions', dimensions: size }])));
+    await others({ kind: 'create-node', title: 'Ausgabe', x: 300, y: 0 });
+    // The canvas hides a box, and every line at it, for as long as its size is unknown.
+    expect((flow.props as Flow).nodes.map(item => [item.data.label, item.measured])).toEqual([['Preis', size], ['Ausgabe', undefined]]);
   });
 
   it('takes an applied proposal back as one step and says so', async () => {
@@ -152,8 +165,10 @@ describe('taking back own edits in the team view', () => {
     await click(button('Übernehmen · 3', '.wb-proposal'));
     expect(titles()).toEqual(['Preis', 'Rückgeld']);
     expect(find('.team-wb-ai-discussion')?.textContent).toContain('Alle im Projekt sehen die Änderung. Rückgängig mit Strg+Z.');
+    find('.team-wb-canvas')!.removeAttribute('data-gliding');
     await press('z');
     expect(sent.map(item => item.kind)).toEqual(['change-set', 'change-set']);
+    expect(find('.team-wb-canvas')!.hasAttribute('data-gliding')).toBe(true);
     expect(titles()).toEqual(['Ausgabe', 'Preis']);
     expect(board().nodes.find(item => item.id === price.id)).toMatchObject({ x: 0 });
     expect(host.textContent).not.toContain('Übernommen.');

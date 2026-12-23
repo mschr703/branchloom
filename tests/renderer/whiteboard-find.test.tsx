@@ -25,6 +25,7 @@ vi.mock('@xyflow/react', async () => {
   };
 });
 
+import { setReduceMotion } from '../../src/renderer/motion';
 import { WhiteboardView } from '../../src/renderer/components/WhiteboardView';
 
 const whiteboardNode = (id: string, title: string, reference: WhiteboardNode['reference'] = null): WhiteboardNode => ({
@@ -62,12 +63,16 @@ describe('Whiteboard box finder', () => {
       expect(results[0]?.textContent).toContain('Küche planen');
       expect(results[0]?.textContent).toContain('Entwurf');
       await act(async () => { results[0]!.click(); });
-      expect(fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'linked' }] }));
+      expect(fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'linked' }], duration: 180 }));
+      setReduceMotion(true);
+      await act(async () => { results[0]!.click(); });
+      expect(fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'linked' }], duration: 0 }));
       expect(host.querySelector('[data-node-id="linked"]')?.classList.contains('wb-node-search-focus')).toBe(true);
       expect(host.querySelector<HTMLDetailsElement>('.wb-node-index')?.open).toBe(false);
       expect(document.activeElement).toBe(host.querySelector('.wb-node-index summary'));
       expect(updateWhiteboardNode).not.toHaveBeenCalled();
     } finally {
+      setReduceMotion(false);
       await act(async () => { root.unmount(); });
       if (priorStudio) Object.defineProperty(window, 'studio', priorStudio); else Reflect.deleteProperty(window, 'studio');
       if (priorAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', priorAct); else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');

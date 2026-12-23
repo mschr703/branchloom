@@ -18,6 +18,7 @@ import type { WhiteboardNodeShape, WhiteboardSection } from '../../shared/types'
 import { whiteboardColumnNodeSize } from '../../shared/whiteboard-geometry';
 import { useWorkspaceText } from '../workspace-language';
 import { whiteboardStatus } from '../whiteboard-surface';
+import { keepMeasured, useCanvasGlide, useSoftSwap, motionTime } from '../whiteboard-motion';
 import { columnMembers, previewColumns, type ColumnDrop, type ColumnMove } from '../whiteboard-column';
 import { columnAppend, columnPosition, dragPoint, protectedMember, shiftsProtectedMember,
   teamColumnDrop, usesTeamColumns } from '../team-whiteboard-columns';
@@ -207,6 +208,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const [insertion, setInsertion] = useState<ColumnDrop | null>(null);
   const dragStart = useRef<TeamWhiteboardSnapshot | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const inspectorRef = useRef<HTMLElement>(null);
+  /** The last answer of the host, also between two renderings. */
+  const savedBoard = useRef<TeamWhiteboardSnapshot | null>(null);
   const [selectedId, setSelectedId] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const selectedIdsRef = useRef(selectedIds);
@@ -305,6 +309,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       if (currentGeneration !== generation.current) return;
       if (verification && (next.boardAutoFill?.enabled !== verification.enabled ||
         next.boardAutoFill.version <= verification.version)) setPolicyError(true);
+      savedBoard.current = next;
       setSnapshot(next); setStale(false); if (!pendingRef.current) setError(''); setLoading(false);
       const columnIds = new Set(next.sections?.filter(item => item.layout === 'column').map(item => item.id));
       setSelectedColumnId(current => columnIds.has(current) ? current : '');
@@ -345,7 +350,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           });
         }
       }
-      setNodes(next.nodes.map((node: TeamWhiteboardNode) => { const localDraft = draftRef.current?.id === node.id ? draftRef.current : null;
+      setNodes(current => keepMeasured(current, next.nodes.map((node: TeamWhiteboardNode) => { const localDraft = draftRef.current?.id === node.id ? draftRef.current : null;
         const cardId = node.reference?.kind === 'card' ? node.reference.cardId : null;
         return { id: node.id, position: localDraft ? { x: localDraft.x, y: localDraft.y } : { x: node.x, y: node.y },
         type: 'sharedBox', data: { label: cardId ? boardRef.current?.cards.find((card) => card.id === cardId)?.title ?? node.title : node.title,
@@ -355,7 +360,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         ...sharedBoxGeometry(node, columnIds.has(node.sectionId ?? '')), draggable: node.planState === 'draft' && !node.localAttachment,
         ...(node.localAttachment && { connectable: false }),
         selectable: true, selected: selectedNow.includes(node.id),
-      }; }));
+      }; })));
     } catch (reason) {
       if (currentGeneration !== generation.current) return;
       if (verification) setPolicyError(true);
@@ -667,8 +672,13 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         (!box.className?.includes('team-wb-column-member') || canChangeColumns))) }));
   }, [snapshot, edgeDraft, currentLink, boxes, connector.picking, unsaved, busy, writable, canChangeColumns]);
   const canvasNodes = snapshot ? previewColumns([...geometry, ...flowBoxes], snapshot, movingColumn, insertion) : [];
+  const savedSpots = useMemo(() => [...snapshot?.sections ?? [], ...snapshot?.nodes ?? []], [snapshot]);
   const shownFlow = comparing ? review.preview({ nodes: canvasNodes, edges: flowEdges }) : { nodes: canvasNodes, edges: flowEdges };
   useProposalView(review, canvasRef, flowApi);
+  // While edits are compared, the boxes also glide between before and after.
+  const spots = comparing ? shownFlow.nodes.map(({ id, position }) => ({ id, ...position })) : savedSpots;
+  useCanvasGlide(canvasRef, spots);
+  useSoftSwap(inspectorRef, [...selectedIds, selectedColumnId, selectedEdgeId].join('|'));
 
   useEffect(() => {
     if (!snapshot || mapRevision == null || snapshot.revision < mapRevision) return;
@@ -788,7 +798,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       if (members.filter(item => item.id !== source.id && item.y < position.y).length === members.findIndex(item => item.id === source.id)) return;
     }
     chooseNode(source);
-    void submit({ kind: 'place-node', id: source.id, expectedRevision: source.revision,
+    return submit({ kind: 'place-node', id: source.id, expectedRevision: source.revision,
       expectedBoardRevision: snapshot.revision, ...position });
   }
 
@@ -833,22 +843,27 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       // React Flow has already moved the dragged boxes. The host owns the final
       // stack positions, including any shifts of siblings, even after a retry.
       const ids = new Set(dragged?.map(item => item.id) ?? [node.id]);
-      setNodes(current => current.map(item => {
-        const saved = ids.has(item.id) && snapshot.nodes.find(box => box.id === item.id);
+      const settle = () => setNodes(current => current.map(item => {
+        const saved = ids.has(item.id) && savedBoard.current?.nodes.find(box => box.id === item.id);
         return saved ? { ...item, position: { x: saved.x, y: saved.y } } : item;
       }));
-      if (!canChangeColumns || pendingRef.current) return;
-      if (dragged?.length > 1) { setError('Ziehe jeweils eine Box oder verschiebe die ganze Spalte am Titel.'); return; }
-      if (column) {
-        if (!columns.some(item => item.id === column.id && item.updatedAt === column.updatedAt)) {
-          setError('Die Spalte hat sich inzwischen geändert. Prüfe den neuen Stand und verschiebe sie erneut.'); return;
-        }
-        moveColumn(column, node.position);
-      } else if (snapshot.revision !== start.revision || !source) {
-        setError('Das Whiteboard hat sich inzwischen geändert. Prüfe die Reihenfolge und ziehe die Box erneut.');
-      } else if (source.sectionId && !inColumn) {
-        setError('Boxen aus schreibgeschützten Bereichen können nicht in eine Spalte wechseln.');
-      } else placeNode(source, target?.id ?? null, target ?? node.position);
+      const send = () => {
+        if (!canChangeColumns || pendingRef.current) return;
+        if (dragged?.length > 1) { setError('Ziehe jeweils eine Box oder verschiebe die ganze Spalte am Titel.'); return; }
+        if (column) {
+          if (!columns.some(item => item.id === column.id && item.updatedAt === column.updatedAt)) {
+            setError('Die Spalte hat sich inzwischen geändert. Prüfe den neuen Stand und verschiebe sie erneut.'); return;
+          }
+          moveColumn(column, node.position);
+        } else if (snapshot.revision !== start.revision || !source) {
+          setError('Das Whiteboard hat sich inzwischen geändert. Prüfe die Reihenfolge und ziehe die Box erneut.');
+        } else if (source.sectionId && !inColumn) {
+          setError('Boxen aus schreibgeschützten Bereichen können nicht in eine Spalte wechseln.');
+        } else return placeNode(source, target?.id ?? null, target ?? node.position);
+      };
+      // A box on its way to the host waits where it was released.
+      const answer = send();
+      if (answer) void answer.finally(settle); else settle();
       return;
     }
     if (!source || source.localAttachment || !writable || pendingRef.current || busy || source.planState !== 'draft' || !mayLeave()) return;
@@ -1075,7 +1090,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         const heading = api?.flowToScreenPosition?.({ x: section.x + section.width / 2, y: section.y + 22 });
         if (api && bounds && heading && (heading.x < bounds.left + 40 || heading.x > bounds.right - 40 ||
           heading.y < bounds.top || heading.y > bounds.bottom))
-          void api.setCenter(section.x + section.width / 2, section.y + section.height / 2, { zoom: api.getZoom() });
+          void api.setCenter(section.x + section.width / 2, section.y + section.height / 2, { zoom: api.getZoom(), duration: motionTime(180) });
       }
       if (operation.kind === 'place-node' && result.node) {
         draftRef.current = nodeDraft(result.node); setDraft(draftRef.current);
@@ -1455,7 +1470,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           })}
         </div>}
       </div>
-      <aside className="team-wb-inspector" aria-label="Whiteboard-Details">
+      <aside ref={inspectorRef} className="team-wb-inspector" aria-label="Whiteboard-Details">
         {!comparing && snapshot && selectedIds.length > 1 && (canAcceptPlan || canProposePlan) &&
           <button type="button" className="secondary-button wb-batch-trigger" data-wb-batch="open"
             disabled={batchDisabled}
@@ -1610,7 +1625,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           canShare={canEdit} unavailable={stale || Boolean(pending) || dirtyDraft || connection !== 'live'}
           proposal={canCompare ? { review, busy: applying, applied: followed?.selection === selectionKey ? proposalApplied : '', onAsk: () => setProposalApplied(''),
             onApply: () => void applyProposal(),
-            onShow: boxes => { void flowApi.current?.fitView({ nodes: boxes.map(id => ({ id })), padding: 0.9, maxZoom: 1.15, duration: 280 }); } } : undefined} /> : null}
+            onShow: boxes => { void flowApi.current?.fitView({ nodes: boxes.map(id => ({ id })), padding: 0.9, maxZoom: 1.15, duration: motionTime(280) }); } } : undefined} /> : null}
       </aside>
     </div>
   </section>;

@@ -4,6 +4,7 @@ import type { WhiteboardEdge, WhiteboardNode } from '../../shared/types';
 import type { WhiteboardChange } from '../../shared/whiteboard-changes';
 import { chosenChanges, fitsBoard, previewProposal, proposalParts, type ProposalPart, type ProposedLook } from '../whiteboard-proposal-parts';
 import { useProposalText } from './whiteboard-proposal-language';
+import { motionTime } from '../whiteboard-motion';
 import './whiteboard-proposal.css';
 
 type Offer = { scope: string; changes: WhiteboardChange[]; off: ReadonlySet<string>; after: boolean };
@@ -62,7 +63,7 @@ export function useProposalView(review: ProposalReview, canvas: RefObject<HTMLEl
     const surface = canvas.current?.querySelector('.react-flow');
     if (!measured || !surface || typeof ResizeObserver === 'undefined') return;
     const boxes = review.touched.map(id => ({ id }));
-    const observer = new ResizeObserver(() => { void flow.current?.fitView({ nodes: boxes, padding: '12%', maxZoom: 1, duration: 280 }); });
+    const observer = new ResizeObserver(() => { void flow.current?.fitView({ nodes: boxes, padding: '12%', maxZoom: 1, duration: motionTime(280) }); });
     observer.observe(surface);
     return () => observer.disconnect();
   }, [review.changes, measured]);

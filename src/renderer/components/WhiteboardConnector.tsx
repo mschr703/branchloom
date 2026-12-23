@@ -5,6 +5,7 @@ import type { WhiteboardEdge } from '../../shared/types';
 import { useUiLanguage } from '../ui-language';
 import { useWorkspaceText } from '../workspace-language';
 import { useWhiteboardHints } from './whiteboard-tool-language';
+import { motionTime } from '../whiteboard-motion';
 import './whiteboard-connector.css';
 
 type Point = { id: string; x: number; y: number };
@@ -255,7 +256,7 @@ export function useWhiteboardConnector({ projectId, enabled, nodes, edges, onRea
         const node = nodes.find(item => item.id === id);
         return <span key={id}>{index === 1 && <ArrowRight size={14} aria-hidden="true" />}
           <button type="button" className="text-button" disabled={!node} title={node?.title}
-            onClick={() => void flowApi.current?.fitView({ nodes: [{ id }], padding: 0.6, maxZoom: 1.15, duration: 160 })}>
+            onClick={() => void flowApi.current?.fitView({ nodes: [{ id }], padding: 0.6, maxZoom: 1.15, duration: motionTime(160) })}>
             <bdi>{node?.title ?? '—'}</bdi>
           </button>
         </span>;

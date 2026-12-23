@@ -41,6 +41,7 @@ export function WhiteboardSelectionBar({ ids = [], box, count = 0, label, childr
     const position = (box || bounds) && selectionBarPosition(marked,
       { width: element.offsetWidth, height: element.offsetHeight }, { width: canvasWidth, height: canvasHeight });
     element.style.visibility = position ? '' : 'hidden';
+    element.style.opacity = position ? '' : '0';
     if (position) element.style.transform = `translate(${Math.round(position.x)}px, ${Math.round(position.y)}px)`;
   }
   const latest = useRef(place);

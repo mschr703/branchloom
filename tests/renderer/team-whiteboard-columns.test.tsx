@@ -8,11 +8,11 @@ import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import { TeamSharedWhiteboard } from '../../src/renderer/components/TeamSharedWhiteboard';
 
 const flow = vi.hoisted(() => ({ current: {} as ReactFlowProps, fitView: vi.fn() }));
-vi.mock('@xyflow/react', () => ({
+vi.mock('@xyflow/react', async importOriginal => ({
+  useNodesState: (await importOriginal<typeof import('@xyflow/react')>()).useNodesState,
   MarkerType: { ArrowClosed: 'arrow' }, Position: { Left: 'left', Right: 'right' }, SelectionMode: { Partial: 'partial' },
   Handle: () => null, Controls: () => null, Background: () => null,
   useNodesStore: () => '', useViewportStore: () => '',
-  useNodesState: (initial: unknown[]) => [...require('react').useState(initial), vi.fn()],
   ReactFlow: (props: ReactFlowProps) => {
     flow.current = props;
     require('react').useEffect(() => {
@@ -548,6 +548,24 @@ it('shows the insertion line and binds placement, reordering and release to the 
   expect(find('.team-wb-coordinates')).toBeNull();
   await click('.team-wb-placement button:last-child');
   expect(mutate.mock.calls[3]![0].operation).toEqual({ ...version, id: 'first', sectionId: 'todo', x: 75, y: 175 });
+});
+
+it('leaves a dropped box where it was released until the host answers', async () => {
+  const { mutate, load } = await setup();
+  let answer = (_error?: Error) => {};
+  mutate.mockImplementation(() => new Promise((resolve, reject) => {
+    answer = error => error ? reject(error) : resolve({ projectId: 'p', revision: 9, repeated: false });
+  }));
+  const { NodeChangeset } = await vi.importActual<typeof import('@xyflow/react')>('@xyflow/react');
+  await act(async () => flow.current.onNodesChange!(new NodeChangeset([{ id: 'free', type: 'position', position: { x: 30, y: 130 } }])));
+  await move('onNodeDragStop', 'free', 30, 130);
+  expect(node('free').position).toEqual({ x: 30, y: 130 });
+  await act(async () => answer(new Error('Offline')));
+  expect(node('free').position).toEqual({ x: 500, y: 200 });
+  load.mockResolvedValue({ ...board, revision: 9, nodes: board.nodes.map(item => item.id === 'free' ? { ...item, sectionId: 'todo', x: 75, y: 174 } : item) });
+  await click('.team-wb-unsaved button');
+  await act(async () => answer());
+  expect(node('free').position).toEqual({ x: 75, y: 174 });
 });
 
 it('adds a draft at the bottom, pauses after a remote column deletion and lets the author save the text on the canvas', async () => {

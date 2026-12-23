@@ -29,6 +29,7 @@ import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHI
 import { RepoMapPreview } from './RepoMapPreview';
 import { repoMapOverview } from '../repo-map-overview';
 import { discussionNotePosition } from '../whiteboard-selection';
+import { keepMeasured, useCanvasGlide, useSoftSwap, motionTime } from '../whiteboard-motion';
 import { discussionConnectionsCurrent, discussionIdeaSourceState, discussionSourceState, stageWhiteboardRevision, type StagedWhiteboardRevision, type WhiteboardRevisionParts } from '../whiteboard-proposal';
 import { WhiteboardImpactResult } from './WhiteboardImpactResult';
 import { WhiteboardFreeLineLayer, type WhiteboardFreeLineDraftView } from './WhiteboardFreeLineLayer';
@@ -241,6 +242,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const [edgeDependencyError, setEdgeDependencyError] = useState('');
   const edgeDependencyRequest = useRef(0);
   const [moveDraft, setMoveDraft] = useState<MoveDraft | null>(null);
+  /** A box dropped into or out of a column waits where it was released until its place is saved. */
+  const [dropped, setDropped] = useState<{ id: string; x: number; y: number } | null>(null);
   const [sizeFields, setSizeFields] = useState({ width: '', height: '' });
   const [connectTargetId, setConnectTargetId] = useState('');
   const [selectArea, setSelectArea] = useState(false);
@@ -444,7 +447,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
       onResize: (id, width, height, x, y) => { const section = board.sections?.find((item) => item.id === id); if (!section) return;
         void run(() => window.studio.updateWhiteboardSection({ projectId, id, width, height, x, y, expectedUpdatedAt: section.updatedAt })); } });
     const ports = whiteboardPorts(board.nodes, newEdgeDraft ? [...board.edges, newEdgeDraft] : board.edges);
-    setFlowNodes([...sectionNodes, ...board.nodes.map((item) => {
+    setFlowNodes(current => keepMeasured(current, [...sectionNodes, ...board.nodes.map((item) => {
       const cardId = item.reference?.kind === 'card' ? item.reference.cardId : null;
       const editingText = selected === item.id && editing === item.id && !selectArea && !cardId
         && item.contentKind !== 'image' && item.contentKind !== 'checklist' && item.planState === 'draft';
@@ -452,7 +455,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
       const linkedColumn = linkedCard ? snapshot.columns?.find((column) => column.id === linkedCard.columnId) : null;
       const { sourcePosition, targetPosition } = ports.get(item.id)!;
       const inColumn = board.sections?.some(section => section.id === item.sectionId && section.layout === 'column');
-      const pendingPosition = moveDraft?.id === item.id ? { x: moveDraft.x, y: moveDraft.y } : { x: item.x, y: item.y };
+      const { x, y } = [dropped, moveDraft].find(place => place?.id === item.id) ?? item;
+      const pendingPosition = { x, y };
       const pendingWidth = selected === item.id ? parsedDimension(sizeFields.width, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH) : item.width;
       const pendingHeight = selected === item.id ? parsedDimension(sizeFields.height, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT) : item.height;
       const columnSize = inColumn ? whiteboardColumnNodeSize({ ...item, width: pendingWidth, height: pendingHeight }) : {};
@@ -487,8 +491,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
         {item.materialUrl ? <small className="wb-node-material">{materialHost(item.materialUrl)} <ExternalLink size={12} aria-hidden="true" /></small> : null}
         {item.reference?.kind === 'folder' || item.reference?.kind === 'file' ? <small>{item.reference.path}</small> : null}</div></>,
     }, className: `wb-node${inColumn ? ' wb-column-member' : ''} wb-node-${item.materialUrl ? 'material' : item.reference?.kind ?? 'note'} wb-shape-${item.shape}${item.contentKind === 'checklist' ? ' wb-node-checklist' : item.contentKind === 'image' ? ' wb-node-image' : ''}${item.reference ? ' wb-node-linked' : ''}${item.planState === 'draft' ? ' wb-node-draft' : ''}${areaFocusId === item.id ? ' wb-node-discussion-focus' : ''}${nodeFocusId === item.id ? ' wb-node-search-focus' : ''}` };
-    })]);
-  }, [tx, shapeOptions, board.nodes, board.edges, newEdgeDraft, lineMode, board.sections, overview, showRepository, snapshot.cards, snapshot.columns, selected, editing, focusEditor, selectedSectionId, busy, autoSaving, selectArea, hasNodeDraft, areaIds, areaFocusId, nodeFocusId, draft, moveDraft, sizeFields, imageUrls, imageErrors]);
+    })]));
+  }, [tx, shapeOptions, board.nodes, board.edges, newEdgeDraft, lineMode, board.sections, overview, showRepository, snapshot.cards, snapshot.columns, selected, editing, focusEditor, selectedSectionId, busy, autoSaving, selectArea, hasNodeDraft, areaIds, areaFocusId, nodeFocusId, draft, moveDraft, dropped, sizeFields, imageUrls, imageErrors]);
 
   useEffect(() => {
     if (!flowNodes.length) { fittedCanvas.current = null; return; }
@@ -566,6 +570,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const shownFlow = useMemo(() => comparing && !showRepository ? previewReview({ nodes: canvasNodes, edges: flowEdges }) : { nodes: canvasNodes, edges: flowEdges },
     [comparing, previewReview, showRepository, canvasNodes, flowEdges]);
   useProposalView(review, canvasRef, flowApi);
+  const spots = useMemo(() => comparing && !showRepository
+    ? shownFlow.nodes.map(({ id, position }) => ({ id, ...position })) : [...board.sections ?? [], ...board.nodes],
+  [comparing, showRepository, shownFlow.nodes, board.sections, board.nodes]);
+  useCanvasGlide(canvasRef, spots);
+  useSoftSwap(inspectorRef, [selected, selectedSectionId, selectedEdge, selectedFreeLineId].join('|'));
   const selectedNode = board.nodes.find((item) => item.id === selected) ?? null;
   const selectedCardId = selectedNode?.reference?.kind === 'card' ? selectedNode.reference.cardId : null;
   const selectedCard = selectedCardId ? snapshot.cards.find((card) => card.id === selectedCardId) : null;
@@ -940,7 +949,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
         if (api && !dropPoint && canvas) {
           const p = api.flowToScreenPosition?.({ x: location.x + width / 2, y: location.y + 20 });
           if (p && (p.x < canvas.left + 100 || p.x > canvas.right - 40 || p.y < canvas.top || p.y > canvas.bottom))
-            void api.setCenter(location.x + width / 2, location.y + height / 2, { zoom: api.getZoom(), duration: 180 });
+            void api.setCenter(location.x + width / 2, location.y + height / 2, { zoom: api.getZoom(), duration: motionTime(180) });
         }
       }
       setSelectedSectionId(created.id); setSelected(null); setSelectedEdge(null); setCanvasMode('board');
@@ -1009,7 +1018,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     const placement = { projectId, id: node.id, x, y, sectionId, expectedUpdatedAt: original.updatedAt };
     if (!contentDirty && !geometryPending && !autoSaving && (target ||
       board.sections?.some(item => item.id === original.sectionId && item.layout === 'column'))) {
-      void run(() => window.studio.updateWhiteboardNode(placement));
+      setDropped({ id: node.id, ...node.position });
+      void run(() => window.studio.updateWhiteboardNode(placement)).finally(() => setDropped(null));
     } else setMoveDraft(placement);
   }
 
@@ -1314,7 +1324,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   function focusDiscussionSource(id: string) {
     if (!board.nodes.some((node) => node.id === id)) return;
     setAreaFocusId(id);
-    void flowApi.current?.fitView({ nodes: [{ id }], padding: 0.9, maxZoom: 1.15, duration: 280 });
+    void flowApi.current?.fitView({ nodes: [{ id }], padding: 0.9, maxZoom: 1.15, duration: motionTime(280) });
   }
 
   function focusFoundNode(id: string) {
@@ -1322,7 +1332,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     setNodeFocusId(id);
     if (nodeIndexRef.current) nodeIndexRef.current.open = false;
     nodeIndexRef.current?.querySelector<HTMLElement>('summary')?.focus();
-    void flowApi.current?.fitView({ nodes: [{ id }], padding: 0.9, maxZoom: 1.15, duration: 180 });
+    void flowApi.current?.fitView({ nodes: [{ id }], padding: 0.9, maxZoom: 1.15, duration: motionTime(180) });
   }
 
   function stageDiscussionNote(reply: WhiteboardDiscussionReply) {
@@ -1565,7 +1575,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     const proposalPanel = <WhiteboardProposal review={review} busy={busy} blocked={areaBusy || proposalSourceBlocked}
         onReveal={chatCovers ? selectionChat.finish : undefined}
         onApply={() => { if (areaReply) void stageWithCurrentSources(areaReply, () => void applyProposal()); else void applyProposal(); }}
-        onShow={boxes => { void flowApi.current?.fitView({ nodes: boxes.map(id => ({ id })), padding: 0.9, maxZoom: 1.15, duration: 280 }); }} />;
+        onShow={boxes => { void flowApi.current?.fitView({ nodes: boxes.map(id => ({ id })), padding: 0.9, maxZoom: 1.15, duration: motionTime(280) }); }} />;
     const appliedNotice = proposalApplied && <p className="wb-discussion-stale" role="status">{proposalText.applied}</p>;
     const conversation = <>
       {areaHistory.length ? <div className="wb-conversation" aria-label="Gesprächsverlauf">{(areaReply ? areaHistory.slice(0, selectionChat.active ? -1 : -2) : areaHistory).map((turn, index) => <p key={`${index}-${turn.role}`} className={turn.role === 'user' ? 'is-user' : 'is-agent'}><span>{turn.role === 'user' ? 'Du' : 'Projektagent'}</span>{turn.text}</p>)}</div> : null}

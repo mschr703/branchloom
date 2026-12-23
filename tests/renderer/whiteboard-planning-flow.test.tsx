@@ -1305,6 +1305,23 @@ describe('Whiteboard columns', () => {
     expect(acceptWhiteboardNodeDraft).not.toHaveBeenCalled();
     expect(promoteWhiteboardNodeToCard).not.toHaveBeenCalled();
   });
+
+  it('leaves a dropped box where it was released until its place in the column is saved', async () => {
+    let board: WhiteboardSnapshot = { nodes: [makeNode({ x: 20, y: 200 })], edges: [], sections: [column] };
+    let answer = (_saved: boolean) => {};
+    const updateWhiteboardNode = vi.fn(() => new Promise<WhiteboardNode>((resolve, reject) => { answer = saved => {
+      if (!saved) { reject(new Error('Datei gesperrt')); return; }
+      board = { ...board, nodes: [makeNode({ sectionId: column.id, x: 275, y: 152 })] }; resolve(board.nodes[0]!);
+    }; }));
+    const { node } = await renderBoard(() => board, { updateWhiteboardNode });
+    await drag(node('n1'), 'dragend', 560, 200);
+    expect(node('n1').dataset).toMatchObject({ x: '560', y: '200' });
+    await act(async () => answer(false));
+    expect(node('n1').dataset).toMatchObject({ x: '20', y: '200' });
+    await drag(node('n1'), 'dragend', 560, 200);
+    await act(async () => answer(true));
+    expect(node('n1').dataset).toMatchObject({ x: '275', y: '152' });
+  });
 });
 
 it('previews local pointer connections and preserves untitled descriptions when the canvas or a node is clicked', async () => {

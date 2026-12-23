@@ -93,6 +93,8 @@ Bei einem Karten-Agentenstart werden bis zu acht **freigegebene**, mit der Karte
 
 Auch der lesende Workflow-Planer erhält eine begrenzte Skizze aus bis zu 16 freigegebenen Projektboxen und 24 freigegebenen Verbindungen. Seine vorgeschlagenen Karten bleiben bis zur ausdrücklichen Annahme ein Entwurf. Der Whiteboard-Inhalt dient als Kontext, nicht als automatische Aufgaben- oder Statusfreigabe.
 
+Bei **Rückgängig**, **Vorher** und **Nachher** und beim Ablegen in eine Spalte gleiten Boxen kurz an ihren neuen Platz, ihre Linien gehen mit. Klickst, tippst oder scrollst du währenddessen, liegen sie sofort dort. Hast du in Windows die Animationseffekte ausgeschaltet, gibt es diese Übergänge nicht.
+
 ## Grenzen
 
 - Die Bereichsdiskussion verwendet derzeit ausschließlich einen konfigurierten Codex-CLI-Agenten. Verbindungen verlaufen als gerade Segmente zwischen den passend gewählten seitlichen oder vertikalen Griffen; bei dichter Anordnung können sie sich weiter kreuzen. Freie Linien sind ebenfalls gerade Strecken ohne geknickte oder gekrümmte Routen. Die gespeicherten Linienarten sind auf durchgezogen/gestrichelt und Pfeil/kein Pfeil begrenzt; automatische Graphanordnung und mehrstufige Entwurfsfreigabe sind noch offen. Pro Projekt sind höchstens 500 freie Linien mit einer Länge von 8–4096 Canvas-Pixeln möglich.

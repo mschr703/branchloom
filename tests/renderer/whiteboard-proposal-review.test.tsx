@@ -91,7 +91,9 @@ describe('comparing proposed Whiteboard edits', () => {
     expect(props().nodes.find(item => item.id === 'Preis')?.position).toEqual({ x: 0, y: 300 });
     expect(apply).not.toHaveBeenCalled();
 
+    find('.wb-canvas')!.removeAttribute('data-gliding');
     await click(button('Vorher'));
+    expect(find('.wb-canvas')!.hasAttribute('data-gliding')).toBe(true);
     expect(canvas()).toEqual(['Einwurf', 'Preis', 'Ausgabe']);
     expect(props().nodes.find(item => item.id === 'Preis')?.position).toEqual({ x: 300, y: 80 });
     await click(box('Entfernen: Ausgabe'));
@@ -113,6 +115,7 @@ describe('comparing proposed Whiteboard edits', () => {
     await act(async () => { find('.wb-canvas')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true })); });
     expect(step).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', direction: 'undo' });
     expect(canvas()).toEqual(['Einwurf', 'Preis', 'Ausgabe']);
+    expect(find('.wb-canvas')!.hasAttribute('data-gliding')).toBe(true);
     expect(find('.wb-select-all')?.textContent).toContain('3 / 3');
     expect(find('.wb-discussion')?.textContent).toContain('Sortier es um');
     expect(find('.wb-discussion')?.textContent).not.toContain('Übernommen');
@@ -183,6 +186,17 @@ describe('comparing proposed Whiteboard edits', () => {
       expect(apply).toHaveBeenCalledOnce();
       expect(find('.wb-inspector [role="status"]')?.textContent).toContain('Übernommen');
     });
+  });
+
+  it('keeps the known size of a box when the board is read again', async () => {
+    const size = { width: 222, height: 96 };
+    await click(button('Vorher'));
+    await act(async () => props().onNodesChange(new NodeChangeset([{ type: 'dimensions', id: 'Preis', dimensions: size }])));
+    apply.mockImplementation(async () => { saved = { ...saved, nodes: saved.nodes.map(item => ({ ...item, updatedAt: '2026-01-02' })) }; });
+    await click(button('Übernehmen · 3'));
+    // Without it the canvas would hide the box and its lines until the size is measured again.
+    expect(props().nodes.find(item => item.id === 'Preis')?.measured).toEqual(size);
+    expect(props().nodes.find(item => item.id === 'Einwurf')?.measured).toBeUndefined();
   });
 
   it('corrects the same proposal and keeps it when an answer brings no edits', async () => {

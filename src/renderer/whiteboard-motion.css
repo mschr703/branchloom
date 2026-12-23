@@ -1,0 +1,27 @@
+/* Transitions on the whiteboard follow one action of the user. Opacity and place only, never a delay for the next input.
+ * They rest for the system preference and for the switch in the app. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) [data-gliding] .react-flow__node {
+    transition: transform 220ms cubic-bezier(.2, .7, .3, 1), box-shadow 150ms ease, border-color 150ms ease !important;
+  }
+  /* Lines and their words stay attached to the boxes on the way. */
+  :root:not([data-motion='reduced']) [data-gliding] :is(.react-flow__edge-path, .react-flow__edge-textwrapper) {
+    transition: d 220ms cubic-bezier(.2, .7, .3, 1), transform 220ms cubic-bezier(.2, .7, .3, 1);
+  }
+
+  :root:not([data-motion='reduced']) :is(.wb-board-map-panel, .wb-key-list, .wb-node-index[open] > .wb-node-index-panel,
+    .wb-connection-index[open] > div, .sketch-palette, .wb-connector-picker) {
+    animation: wb-panel-enter 130ms ease-out;
+  }
+  /* The bar is hidden while a box is dragged. It returns softly once the box lies still. */
+  :root:not([data-motion='reduced']) .wb-selection-bar { transition: opacity 130ms ease-out; }
+  @starting-style { :root:not([data-motion='reduced']) .wb-selection-bar { opacity: 0; } }
+
+  :root:not([data-motion='reduced']) .team-shared-whiteboard .team-wb-node { transition: box-shadow 150ms ease, border-color 150ms ease; }
+
+  @keyframes wb-panel-enter { from { opacity: .4; translate: 0 -3px; } }
+}
+
+/* A lifted box reads as lifted without any movement of its own. */
+.wb-view .react-flow__node-default.wb-node.dragging,
+.team-shared-whiteboard .team-wb-node.dragging { box-shadow: 0 8px 20px rgb(20 20 22 / 14%) !important; }
