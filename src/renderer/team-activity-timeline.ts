@@ -2,12 +2,14 @@ import type { CollaborativeTeamBoard } from '../main/team-remote-client';
 import type { TeamMemberRunEvent } from '../main/team-workspace';
 import type { TeamManagerInitiative } from '../main/team-manager-settings';
 import type { TeamCoordinationGroup, TeamCoordinationMessage } from '../shared/team-coordination';
+import { activityText, type ActivityText } from './components/team-activity-language';
 import { teamManagerUpdates } from './team-manager-updates';
 
 type BoardCard = CollaborativeTeamBoard['cards'][number];
 export type ActivityCard = Pick<BoardCard, 'id' | 'coordination'> & Partial<Pick<BoardCard, 'memberRun' | 'runningSince'>>;
 const DAY = 24 * 60 * 60_000;
 const MAX_GROUPS = 4;
+const german = activityText.speak('de');
 
 export const activityAccessDenied = (reason: unknown) =>
   /Team access was revoked|Team action is not permitted|Team account changed|team workspace is not saved/i.test(String(reason));
@@ -56,16 +58,16 @@ export interface ActivityRow extends ActivitySource {
 
 /** One row per exchange. A later answer carries the original question as its source. */
 export function activityTimeline(events: TeamMemberRunEvent[], initiative: TeamManagerInitiative,
-  cards: ActivityCard[], groups: TeamCoordinationGroup[], now = Date.now()): ActivityRow[] {
+  cards: ActivityCard[], groups: TeamCoordinationGroup[], now = Date.now(), t: ActivityText = german): ActivityRow[] {
   const rows = new Map<string, ActivityRow>();
   for (const update of teamManagerUpdates(events, initiative, now, { limit: events.length })) {
     const last = update.sources.at(-1)!;
     const move = last.kind === 'succeeded' ? last.reviewMove : undefined;
     rows.set(update.id, { id: update.id, sequence: last.sequence, actorName: update.actorName, cardId: update.cardId, cardTitle: update.cardTitle,
-      runId: last.runId, memberRun: true, at: last.occurredAt, kind: last.kind, action: update.text,
+      runId: last.runId, memberRun: true, at: last.occurredAt, kind: last.kind, action: t(update.text),
       reviewMove: move && Date.parse(move.movedAt) <= now && Date.parse(move.movedAt) >= Date.parse(last.occurredAt)
         ? move : undefined,
-      source: 'Quelle ' + update.sources.map(item => '#' + item.sequence).join(', ') });
+      source: t('Quelle {0}', update.sources.map(item => '#' + item.sequence).join(', ')) });
   }
   const board = new Map(cards.map(card => [card.id, card]));
   // An admin requesting a stop or resolving a run is not evidence of who ran the agent.
@@ -82,7 +84,7 @@ export function activityTimeline(events: TeamMemberRunEvent[], initiative: TeamM
       const name = worker?.cardId === cardId ? worker.actorName :
         card.memberRun?.runId === runId ? card.memberRun.actorName : null;
       return { cardId, cardTitle: shared.title, runId, at: message.createdAt, memberRun: Boolean(name),
-        actorName: name ? 'Agent von ' + name : 'Agent', message: message.text };
+        actorName: name ? t('Agent von {0}', name) : t('Agent'), message: message.text };
     };
     const answers = new Map(group.messages.filter(item => item.kind === 'answer').map(item => [item.replyTo, item]));
     for (const question of group.messages) {
@@ -94,12 +96,12 @@ export function activityTimeline(events: TeamMemberRunEvent[], initiative: TeamM
       const latest = answer ? source(answer) : asked;
       if (!asked || !latest) continue;
       const id = 'question:' + question.id;
-      const receipt = answer?.fetchedAt ? 'Vom fragenden Lauf abgerufen'
+      const receipt = answer?.fetchedAt ? t('Vom fragenden Lauf abgerufen')
         : answer?.fetchedAt === null ? question.askingRunEnded
-          ? 'Fragender Lauf beendet · Abruf nicht belegt' : 'Abruf durch den fragenden Lauf offen'
+          ? t('Fragender Lauf beendet · Abruf nicht belegt') : t('Abruf durch den fragenden Lauf offen')
         : undefined;
       rows.set(id, { ...latest, id, kind: answer ? 'answer' : 'question',
-        action: answer ? 'Antwort' : 'Offene Frage', source: 'Lauf ' + latest.runId.slice(0, 8),
+        action: answer ? t('Antwort') : t('Offene Frage'), source: t('Lauf {0}', latest.runId.slice(0, 8)),
         question: answer ? asked : undefined, receipt });
     }
   }

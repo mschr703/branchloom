@@ -27,8 +27,8 @@ function digest(text: string) {
 /** What the suggestion is about. A new date or priority on a card is no new cause, other cards, titles, runs or reasons are. */
 export function hintCause(signal: ManagerSignal): string | null {
   if (!routineHint(signal)) return null;
-  const { id, kind, reason, cards, proposal, group } = signal;
-  return digest(JSON.stringify([kind, id, reason, cards.map(card => [card.id, card.title]), proposal?.agreement ?? null,
+  const { id, kind, cause, cards, proposal, group } = signal;
+  return digest(JSON.stringify([kind, id, cause, cards.map(card => [card.id, card.title]), proposal?.agreement ?? null,
     group?.runs.map(run => [run.cardId, run.runId, run.state]) ?? null]));
 }
 

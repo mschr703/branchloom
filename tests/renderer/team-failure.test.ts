@@ -13,11 +13,25 @@ it.each([
   ['Card changed. Reload before applying this team action.', 'Die Karte wurde inzwischen geändert.'],
   ['Team card is unavailable.', 'Diese Karte ist im Team nicht mehr verfügbar.'],
   ['Coordinator returned an invalid team board.', 'Der Teamserver hat unerwartet geantwortet.'],
+  ['Coordinator request failed (HTTP 404).', 'Der Teamserver hat die Anfrage nicht angenommen \\(HTTP 404\\)\\.'],
+  ['Team data changed. Reload before retrying.', 'Die Teamdaten haben sich inzwischen geändert.'],
+  ['Team agent worker is unavailable.', 'Der Teamserver ist gerade nicht bereit'],
+  ['Selected team manager CLI is unavailable or failed. Check its login and model.', 'Der Agent des Team-Managers hat nicht geantwortet.'],
+  ['Team manager is already preparing a brief.', 'Der Team-Manager schreibt schon eine Zusammenfassung.'],
+  ['Team manager returned an invalid answer. Try again.', 'Die Antwort des Team-Managers war nicht brauchbar.'],
+  ['Choose an enabled Codex CLI agent for the team manager.', 'Für die Zusammenfassung braucht der Team-Manager einen eingeschalteten Codex-Agenten.'],
 ])('explains "%s"', (message, start) => {
   expect(teamFailure(wrapped(message), 'de')).toMatch(new RegExp('^' + start));
   for (const language of ['en', 'fr', 'zh-CN', 'ru'] as const) {
     expect(teamFailure(wrapped(message), language)).not.toBe(teamFailure(wrapped(message), 'de'));
     expect(teamFailure(wrapped(message), language)).not.toContain('Coordinator');
+  }
+});
+
+it('keeps the number of a refused request in every language, so that support can name it', () => {
+  for (const language of ['de', 'en', 'fr', 'zh-CN', 'ru'] as const) {
+    expect(teamFailure(wrapped('Coordinator request failed (HTTP 409).'), language)).toMatch(/[(（]HTTP 409[)）]/);
+    expect(teamFailure(wrapped('Coordinator request failed (HTTP 409).'), language)).not.toContain('{0}');
   }
 });
 

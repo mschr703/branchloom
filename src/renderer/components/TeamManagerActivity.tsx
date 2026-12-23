@@ -6,24 +6,24 @@ import type { TeamMemberRunEvent } from '../../main/team-workspace';
 import { recentMemberRunCounts, visibleTeamManagerActivity } from '../team-manager-activity';
 import { managerReminderIds, teamManagerCalendarOutlook, type TeamManagerCalendarOutlook } from '../team-manager-calendar';
 import { meetingCopy } from './meeting-language';
+import { languageLocale } from '../language';
+import { teamFailure } from '../team-failure';
 import { useUiLanguage } from '../ui-language';
 import { activityAccessDenied, activityTimeline, type ActivityCard, type ActivityRow } from '../team-activity-timeline';
 import { useTeamActivityGroups } from '../use-team-activity-groups';
 import { TeamActiveMemberRuns } from './TeamActiveMemberRuns';
+import { activityText, useActivityText } from './team-activity-language';
 import './team-manager-activity.css';
 
-const labels: Record<TeamMemberRunEvent['kind'], string> = {
+const labels = {
   reserved: 'Lauf reserviert', dispatching: 'Start übergeben', running: 'Lauf gemeldet',
   succeeded: 'Erfolg gemeldet', failed: 'Fehler gemeldet', cancelled: 'Abbruch gemeldet',
   expired: 'Reservierung abgelaufen', stop_requested: 'Stopp angefordert',
   owner_resolved: 'Vom Owner geklärt',
-};
+} as const satisfies Record<TeamMemberRunEvent['kind'], keyof typeof activityText.book>;
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
-const stamp = new Intl.DateTimeFormat('de-DE', {
-  day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
-});
-const reportTime = (at: string) => <time dateTime={at} title={new Date(at).toLocaleString('de-DE')}>
-  {stamp.format(new Date(at))}</time>;
+const short = { dateStyle: 'short', timeStyle: 'short' } as const;
+const precise = { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' } as const;
 const sameRunEvent = (left: TeamMemberRunEvent, right: TeamMemberRunEvent): boolean =>
   left.sequence === right.sequence && left.projectId === right.projectId &&
   left.cardId === right.cardId && left.cardTitle === right.cardTitle &&
@@ -33,8 +33,8 @@ const sameRunEvent = (left: TeamMemberRunEvent, right: TeamMemberRunEvent): bool
   left.reviewMove?.movedAt === right.reviewMove?.movedAt &&
   left.reviewMove?.committedRevision === right.reviewMove?.committedRevision &&
   left.reviewMove?.afterGroupCheck === right.reviewMove?.afterGroupCheck;
-const calendarTime = (instant: string, timeZone: string): string => {
-  try { return new Date(instant).toLocaleString('de-DE', {
+const calendarTime = (locale: string, instant: string, timeZone: string): string => {
+  try { return new Date(instant).toLocaleString(locale, {
     day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
     timeZone, timeZoneName: 'short',
   }); } catch { return instant; }
@@ -74,6 +74,8 @@ function ActivitySession({ workspaceId, projectId, expectedMemberId, visibleCard
   const [lastActivityRead, setLastActivityRead] = useState(0);
   const [briefActivityRead, setBriefActivityRead] = useState(0);
   const language = useUiLanguage();
+  const t = useActivityText();
+  const failure = (own: string) => t.message(teamFailure(own, language));
   const meeting = meetingCopy(language);
   const [calendar, setCalendar] = useState<(TeamManagerCalendarOutlook & { due: string[] }) | null>(null);
   const [calendarError, setCalendarError] = useState('');
@@ -179,7 +181,7 @@ function ActivitySession({ workspaceId, projectId, expectedMemberId, visibleCard
     linked, events, onDenied);
   const initiative = settings?.initiative ?? 'attentive';
   const shown = visibleTeamManagerActivity(events, initiative);
-  const updates = activityTimeline(events, initiative, linked, peers.groups);
+  const updates = activityTimeline(events, initiative, linked, peers.groups, undefined, t);
   const hiddenQuestions = updates.slice(3).filter(item => item.kind === 'question').length;
   const staleGroup = peers.groups.some(group => group.stale);
   const recentRuns = recentMemberRunCounts(events);
@@ -243,12 +245,13 @@ function ActivitySession({ workspaceId, projectId, expectedMemberId, visibleCard
     }
     finally { if (request === calendarRequest.current) setCalendarBusy(false); }
   };
+  const reportTime = (at: string) => <time dateTime={at} title={t.date(at)}>{t.date(at, precise)}</time>;
   const renderCard = (row: Pick<ActivityRow, 'cardId' | 'cardTitle'>) =>
-    cardIds.has(row.cardId) ? <button type="button" className="text-button" aria-label={`Karte „${row.cardTitle}“ öffnen`}
+    cardIds.has(row.cardId) ? <button type="button" className="text-button" aria-label={t('Karte „{0}“ öffnen', row.cardTitle)}
       onClick={() => onOpenCard(row.cardId)}>{row.cardTitle}</button> : <span>{row.cardTitle}</span>;
   const renderRunLink = (row: Pick<ActivityRow, 'cardId' | 'cardTitle' | 'actorName' | 'runId'>, showId = false) => {
     if (!onOpenRun || !cardIds.has(row.cardId)) return null;
-    const label = showId ? `Lauf ${row.runId.slice(0, 8)} öffnen` : 'Lauf öffnen';
+    const label = showId ? t('Lauf {0} öffnen', row.runId.slice(0, 8)) : t('Lauf öffnen');
     return <button type="button" className="text-button"
       aria-label={`${label} · ${row.actorName} · ${row.cardTitle}${showId ? '' : ' · ' + row.runId.slice(0, 8)}`}
       onClick={() => onOpenRun(row.cardId, row.runId)}>{label}</button>;
@@ -264,18 +267,18 @@ function ActivitySession({ workspaceId, projectId, expectedMemberId, visibleCard
         </div>
         {renderCard(update)}
         {reviewMove && <small className="team-activity-review-move">
-          {reviewMove.afterGroupCheck ? 'Nach Gruppenprüfung automatisch' : 'Automatisch'} nach „Review“ verschoben
-          {' · '}Kartenversion {reviewMove.committedRevision}{' · '}{reportTime(reviewMove.movedAt)}
+          {reviewMove.afterGroupCheck ? t('Nach Gruppenprüfung automatisch nach „Review“ verschoben') : t('Automatisch nach „Review“ verschoben')}
+          {' · '}{t('Kartenversion {0}', reviewMove.committedRevision)}{' · '}{reportTime(reviewMove.movedAt)}
         </small>}
         {update.message && <p>{update.message}</p>}
         {update.receipt && <small>{update.receipt}</small>}
         {question && <details>
-          <summary>Frage zu „{question.cardTitle}“</summary>
+          <summary>{t('Frage zu „{0}“', question.cardTitle)}</summary>
           <div className="team-activity-person">
             <strong>{question.actorName}</strong>{reportTime(question.at)}
-            <button type="button" className="text-button" aria-label={`Karte „${question.cardTitle}“ öffnen`}
-              onClick={() => onOpenCard(question.cardId)}>Karte öffnen</button>
-            {(question.memberRun && renderRunLink(question, true)) || <small>Lauf {question.runId.slice(0, 8)}</small>}
+            <button type="button" className="text-button" aria-label={t('Karte „{0}“ öffnen', question.cardTitle)}
+              onClick={() => onOpenCard(question.cardId)}>{t('Karte öffnen')}</button>
+            {(question.memberRun && renderRunLink(question, true)) || <small>{t('Lauf {0}', question.runId.slice(0, 8))}</small>}
           </div>
           <p>{question.message}</p>
         </details>}
@@ -285,115 +288,112 @@ function ActivitySession({ workspaceId, projectId, expectedMemberId, visibleCard
         {(!runLink || !update.message) && <small>{update.source}</small>}</div>
     </li>;
   };
-  if (activityAccessDenied(error)) return <section className="team-manager-activity" aria-label="Team-Agentenaktivität">
-    <div role="alert">Die Teamaktivität ist für diesen Zugang nicht verfügbar.
-      <details><summary>Technischer Hinweis</summary>{error}</details>
+  if (activityAccessDenied(error)) return <section className="team-manager-activity" aria-label={t('Team-Agentenaktivität')}>
+    <div role="alert">
+      <p>{t('Die Teamaktivität ist für diesen Zugang nicht verfügbar.')} {failure(error)}</p>
+      <details><summary>{t('Technischer Hinweis')}</summary>{error}</details>
     </div>
-    <button className="text-button" type="button" onClick={() => setAccessRetry(key => key + 1)}>Zugriff erneut prüfen</button>
+    <button className="text-button" type="button" onClick={() => setAccessRetry(key => key + 1)}>{t('Zugriff erneut prüfen')}</button>
   </section>;
   const canReadCalendar = isOwner && Boolean(settings);
-  return <section className="team-manager-activity" aria-label="Team-Agentenaktivität">
+  return <section className="team-manager-activity" aria-label={t('Team-Agentenaktivität')}>
     <div className={canReadCalendar ? 'team-manager-calendar' : undefined}>
       <div className="team-activity-heading">
-        <h3>Agenten im Team</h3>
+        <h3>{t('Agenten im Team')}</h3>
         {canReadCalendar ? <button type="button" className="text-button" disabled={calendarBusy || Boolean(error)}
           onClick={() => { void requestCalendar(); }}>
           <CalendarDays aria-hidden="true" size={15} />
-          {calendarBusy ? 'Kalender wird gelesen …' : 'Kalenderausblick abrufen'}
+          {calendarBusy ? t('Kalender wird gelesen …') : t('Kalenderausblick abrufen')}
         </button> : null}
         {isOwner && settings?.agentId ? <button type="button" className="secondary-button team-manager-brief-action"
           disabled={briefBusy || Boolean(error)} onClick={() => { void requestBrief(); }}>
-          {briefBusy ? 'Manager fasst zusammen …' : briefSourcesChanged || newerBriefActivity
-            ? 'Aktivität erneut zusammenfassen' : 'Aktivität zusammenfassen'}
+          {briefBusy ? t('Manager fasst zusammen …') : briefSourcesChanged || newerBriefActivity
+            ? t('Aktivität erneut zusammenfassen') : t('Aktivität zusammenfassen')}
         </button> : null}
       </div>
-      {canReadCalendar && calendarError ? <p className="inline-error" role="alert">Kalender nicht erreichbar: {calendarError}</p> : null}
+      {canReadCalendar && calendarError ? <p className="inline-error" role="alert">{t('Kalender nicht erreichbar: {0}', failure(calendarError))}</p> : null}
       {canReadCalendar && calendar ? <div className="team-manager-calendar-outlook" role="status">
-        <div className="team-manager-brief-heading"><strong>Teamtermine · nächste {calendar.horizonDays} Tage</strong>
-          <time dateTime={calendar.observedAt}>{new Date(calendar.observedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
+        <div className="team-manager-brief-heading"><strong>{t('Teamtermine · nächste {0} Tage', calendar.horizonDays)}</strong>
+          <time dateTime={calendar.observedAt}>{t.date(calendar.observedAt, short)}</time></div>
         {calendar.events.length ? <ol>{calendar.events.map((event) => <li key={event.id}>
           {onOpenCalendarEvent ? <button type="button" className="text-button"
             onClick={() => onOpenCalendarEvent({ id: event.id, startsAt: event.startsAt })}>
-            {event.kind === 'review' ? 'Review' : 'Meeting'} · {event.title}</button>
-            : <span>{event.kind === 'review' ? 'Review' : 'Meeting'} · {event.title}</span>}
-          <time dateTime={event.startsAt}>{calendarTime(event.startsAt, event.timeZone)}</time>
+            {event.kind === 'review' ? t('Review') : t('Meeting')} · {event.title}</button>
+            : <span>{event.kind === 'review' ? t('Review') : t('Meeting')} · {event.title}</span>}
+          <time dateTime={event.startsAt}>{calendarTime(languageLocale(language), event.startsAt, event.timeZone)}</time>
           {calendar.due.includes(event.id) && <small>{meeting('reminder')}</small>}
-        </li>)}</ol> : <p>Keine laufenden oder bevorstehenden Teamtermine in diesem Zeitraum.</p>}
-        {calendar.remaining ? <p>Weitere {calendar.remaining} Termine in diesem Zeitraum stehen im Teamkalender.</p> : null}
-        {calendar.truncated ? <p>Der Kalenderabruf ist auf 500 Einträge begrenzt; weitere Termine können fehlen.</p> : null}
-        <p>Quelle: aktueller Teamkalender. Die Aufmerksamkeitsstufe begrenzt nur diesen Ausblick.</p>
-        {onOpenCalendar ? <button type="button" className="text-button" onClick={onOpenCalendar}>Teamkalender öffnen</button> : null}
+        </li>)}</ol> : <p>{t('Keine laufenden oder bevorstehenden Teamtermine in diesem Zeitraum.')}</p>}
+        {calendar.remaining ? <p>{t('Im Teamkalender {0|steht|stehen} {0} {0|weiterer Termin|weitere Termine} in diesem Zeitraum.', calendar.remaining)}</p> : null}
+        {calendar.truncated ? <p>{t('Der Kalenderabruf ist auf 500 Einträge begrenzt; weitere Termine können fehlen.')}</p> : null}
+        <p>{t('Quelle: aktueller Teamkalender. Die Aufmerksamkeitsstufe begrenzt nur diesen Ausblick.')}</p>
+        {onOpenCalendar ? <button type="button" className="text-button" onClick={onOpenCalendar}>{t('Teamkalender öffnen')}</button> : null}
       </div> : null}
     </div>
-    {isOwner && settings && !error && briefError ? <p className="inline-error" role="alert">Zusammenfassung fehlgeschlagen: {briefError}</p> : null}
+    {isOwner && settings && !error && briefError ? <p className="inline-error" role="alert">{t('Zusammenfassung fehlgeschlagen: {0}', failure(briefError))}</p> : null}
     {isOwner && settings && !error && briefSourcesChanged ? <p role="status">
-      Quellen der letzten Manager-Zusammenfassung haben sich geändert oder sind im aktuellen
-      Ereignisausschnitt nicht mehr prüfbar. Bitte erneut zusammenfassen.
+      {t('Quellen der letzten Manager-Zusammenfassung haben sich geändert oder sind im aktuellen Ereignisausschnitt nicht mehr prüfbar. Bitte erneut zusammenfassen.')}
     </p> : null}
     {isOwner && settings && !error && brief && !briefSourcesChanged ? <div className="team-manager-brief" role="status">
-      <div className="team-manager-brief-heading"><strong>{brief.generated ? 'Manager-Zusammenfassung' : 'Keine neuen Laufereignisse'}</strong>
-        <time dateTime={brief.observedAt}>{new Date(brief.observedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
+      <div className="team-manager-brief-heading"><strong>{brief.generated ? t('Manager-Zusammenfassung') : t('Keine neuen Laufereignisse')}</strong>
+        <time dateTime={brief.observedAt}>{t.date(brief.observedAt, short)}</time></div>
       <p lang={brief.language}>{brief.summary}</p>
-      {newerBriefActivity ? <p>Seit dieser Zusammenfassung wurden weitere bestätigte Laufereignisse
-        gemeldet. Für den aktuellen Stand erneut zusammenfassen.</p> : null}
-      {brief.generated ? <p className="team-manager-brief-note">Die KI fasst nur bestätigte Laufmeldungen zusammen.
-        Agentenfragen, Antworten, Dateien und Testergebnisse bleiben außen vor.</p> : null}
-      {brief.sources.length ? <details><summary>Belege ({brief.sources.length})</summary><ol>{brief.sources.map((source) =>
-        <li key={source.sequence}><span>#{source.sequence} · {labels[source.kind]} · {source.actorName}</span>
+      {newerBriefActivity ? <p>{t('Seit dieser Zusammenfassung wurden weitere bestätigte Laufereignisse gemeldet. Für den aktuellen Stand erneut zusammenfassen.')}</p> : null}
+      {brief.generated ? <p className="team-manager-brief-note">
+        {t('Die KI fasst nur bestätigte Laufmeldungen zusammen. Agentenfragen, Antworten, Dateien und Testergebnisse bleiben außen vor.')}</p> : null}
+      {brief.sources.length ? <details><summary>{t('Belege ({0})', brief.sources.length)}</summary><ol>{brief.sources.map((source) =>
+        <li key={source.sequence}><span>#{source.sequence} · {t(labels[source.kind])} · {source.actorName}</span>
           {renderCard(source)}{renderRunLink(source)}
-          <time dateTime={source.occurredAt}>{new Date(source.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></li>)}</ol></details> : null}
+          <time dateTime={source.occurredAt}>{t.date(source.occurredAt, short)}</time></li>)}</ol></details> : null}
     </div> : null}
-    {error ? <p className="inline-error" role="alert">Aktivität nicht erreichbar: {error}</p> : null}
-    {!loaded && !error ? <p role="status">Lade Aktivität …</p> : null}
+    {error ? <p className="inline-error" role="alert">{t('Aktivität nicht erreichbar: {0}', failure(error))}</p> : null}
+    {!loaded && !error ? <p role="status">{t('Lade Aktivität …')}</p> : null}
     <TeamActiveMemberRuns workspaceId={workspaceId} projectId={projectId} expectedMemberId={expectedMemberId} visibleCards={visibleCards}
       events={events} onDenied={onDenied} initiative={settings?.initiative ?? null} onOpenCard={onOpenCard} onOpenRun={onOpenRun}>
       {updates.length || peers.incomplete || peers.limited || staleGroup ? <div className="team-activity-recent">
-        <h4>Verlauf · letzte 24 Stunden</h4>
+        <h4>{t('Verlauf · letzte 24 Stunden')}</h4>
         {updates.length > 0 && <ol className="team-manager-update-list" aria-live="polite">
           {updates.slice(0, 3).map(renderUpdate)}</ol>}
         {updates.length > 3 ? <details>
-          <summary>Weitere Meldungen ({updates.length - 3}){hiddenQuestions > 0 &&
-            <span className="team-activity-question-count"> · {hiddenQuestions} {hiddenQuestions === 1 ? 'offene Frage' : 'offene Fragen'}</span>}</summary>
+          <summary>{t('Weitere Meldungen ({0})', updates.length - 3)}{hiddenQuestions > 0 &&
+            <span className="team-activity-question-count"> · {t('{0} {0|offene Frage|offene Fragen}', hiddenQuestions)}</span>}</summary>
           <ol className="team-manager-update-list">{updates.slice(3).map(renderUpdate)}</ol>
         </details> : null}
-        {peers.incomplete && <p role="status">Einige Agentenfragen und Antworten sind nicht erreichbar.</p>}
-        {staleGroup && <p>Fragen aus veralteten Absprachen sind ausgeblendet. Prüfe die betroffenen Karten.</p>}
-        {peers.limited && <p>Fragen und Antworten aus {peers.limited.displayed} von {peers.limited.total} Absprachen.
-          Weitere stehen bei den Karten.</p>}
+        {peers.incomplete && <p role="status">{t('Einige Agentenfragen und Antworten sind nicht erreichbar.')}</p>}
+        {staleGroup && <p>{t('Fragen aus veralteten Absprachen sind ausgeblendet. Prüfe die betroffenen Karten.')}</p>}
+        {peers.limited && <p>{t('Fragen und Antworten aus {0} von {1} Absprachen. Weitere stehen bei den Karten.', peers.limited.displayed, peers.limited.total)}</p>}
       </div> : null}
     </TeamActiveMemberRuns>
     {loaded && !error && (recentRuns.members.length || hasMoreEvents || recentRuns.unattributed) ? <details className="team-member-run-counts">
-      <summary>Läufe je Mitglied · letzte 24 Stunden{hasMoreEvents || recentRuns.unattributed ? ' (unvollständig)' : ''}</summary>
+      <summary>{hasMoreEvents || recentRuns.unattributed ? t('Läufe je Mitglied · letzte 24 Stunden (unvollständig)') : t('Läufe je Mitglied · letzte 24 Stunden')}</summary>
       {recentRuns.members.length ? <ul>{recentRuns.members.map((member) => <li key={member.actorId}>
         <strong>{member.actorName}</strong>
-        <span>{member.runningReported} laufend gemeldet</span>
-        <span>{member.succeeded} erfolgreich gemeldet</span>
-        <span>{member.failed} fehlgeschlagen</span>
-        {member.other ? <span>{member.other} sonstige Zustände</span> : null}
+        <span>{t('{0} laufend gemeldet', member.runningReported)}</span>
+        <span>{t('{0} erfolgreich gemeldet', member.succeeded)}</span>
+        <span>{t('{0} fehlgeschlagen', member.failed)}</span>
+        {member.other ? <span>{t('{0} {0|sonstiger Zustand|sonstige Zustände}', member.other)}</span> : null}
       </li>)}</ul> : null}
-      <p>Aus den letzten 100 Meldungen zählt pro Lauf nur der letzte gemeldete Zustand.
-        „Laufend“ sagt nichts darüber aus, ob der Lauf noch aktiv ist. Lokale Kosten und Tokens sind nicht enthalten.</p>
-      {hasMoreEvents || recentRuns.unattributed ? <p className="team-member-run-counts-limit">Ausschnitt unvollständig.
-        {hasMoreEvents ? ' Ältere Meldungen fehlen.' : ''}
-        {recentRuns.unattributed ? ` ${recentRuns.unattributed} ${recentRuns.unattributed === 1 ? 'Lauf' : 'Läufe'} ohne belegbaren Ausführenden nicht gezählt.` : ''}</p> : null}
+      <p>{t('Aus den letzten 100 Meldungen zählt pro Lauf nur der letzte gemeldete Zustand. „Laufend“ sagt nichts darüber aus, ob der Lauf noch aktiv ist. Lokale Kosten und Tokens sind nicht enthalten.')}</p>
+      {hasMoreEvents || recentRuns.unattributed ? <p className="team-member-run-counts-limit">{t('Ausschnitt unvollständig.')}
+        {hasMoreEvents ? ' ' + t('Ältere Meldungen fehlen.') : ''}
+        {recentRuns.unattributed ? ' ' + t('{0} {0|Lauf|Läufe} ohne belegbaren Ausführenden nicht gezählt.', recentRuns.unattributed) : ''}</p> : null}
     </details> : null}
-    {shown.length ? <details className="team-manager-event-details"><summary>Bestätigte Einzelereignisse ({shown.length})</summary><ol>{shown.map((event) => <li key={event.sequence}>
-      <span className="team-manager-activity-kind">#{event.sequence} · {labels[event.kind]}</span>
+    {shown.length ? <details className="team-manager-event-details"><summary>{t('Bestätigte Einzelereignisse ({0})', shown.length)}</summary><ol>{shown.map((event) => <li key={event.sequence}>
+      <span className="team-manager-activity-kind">#{event.sequence} · {t(labels[event.kind])}</span>
       <span>{event.actorName}</span>
       {renderCard(event)}{renderRunLink(event)}
-      <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
+      <time dateTime={event.occurredAt}>{t.date(event.occurredAt, short)}</time>
     </li>)}</ol></details> : null}
-    {loaded && !error && (hasMoreEvents || olderEvents.length > 0) ? <section className="team-manager-event-history" aria-label="Ältere Laufereignisse">
-      <h4>Ältere Laufereignisse</h4>
-      <p>Diese Einträge zählen nicht als aktuelle Live-Aktivität. Sie bleiben von der Tagesübersicht getrennt.</p>
+    {loaded && !error && (hasMoreEvents || olderEvents.length > 0) ? <section className="team-manager-event-history" aria-label={t('Ältere Laufereignisse')}>
+      <h4>{t('Ältere Laufereignisse')}</h4>
+      <p>{t('Diese Einträge zählen nicht als aktuelle Live-Aktivität. Sie bleiben von der Tagesübersicht getrennt.')}</p>
       {olderEvents.length ? <ol>{olderEvents.map((event) => <li key={event.sequence}>
-        <span>#{event.sequence} · {labels[event.kind]} · {event.actorName}</span>
+        <span>#{event.sequence} · {t(labels[event.kind])} · {event.actorName}</span>
         {renderCard(event)}{renderRunLink(event)}
-        <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time>
+        <time dateTime={event.occurredAt}>{t.date(event.occurredAt, short)}</time>
       </li>)}</ol> : null}
       {(olderHasMore ?? hasMoreEvents) && (olderEvents[0] ?? events[0]) ? <button type="button" className="secondary-button" disabled={olderBusy}
-        onClick={() => { void loadOlder(); }}>{olderBusy ? 'Historie wird gelesen …' : 'Ältere Ereignisse laden'}</button> : null}
-      {olderError ? <p className="inline-error" role="alert">Historie nicht erreichbar: {olderError}</p> : null}
+        onClick={() => { void loadOlder(); }}>{olderBusy ? t('Historie wird gelesen …') : t('Ältere Ereignisse laden')}</button> : null}
+      {olderError ? <p className="inline-error" role="alert">{t('Historie nicht erreichbar: {0}', failure(olderError))}</p> : null}
     </section> : null}
   </section>;
 }

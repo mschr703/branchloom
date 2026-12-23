@@ -10,6 +10,10 @@ const QUIET = new Set<TeamMemberRunEvent['kind']>([
   'failed', 'cancelled', 'expired', 'stop_requested', 'owner_resolved',
 ]);
 
+/** German wording, which is also the key in team-activity-language.ts. */
+export type TeamManagerUpdateText = 'Lauf reserviert' | 'Start übergeben' | 'Lauf als aktiv gemeldet' | 'Erfolg gemeldet' | 'Fehler gemeldet'
+  | 'Abbruch gemeldet' | 'Reservierung abgelaufen' | 'Stopp angefordert' | 'Vom Owner geklärt';
+
 export interface TeamManagerUpdate {
   id: string;
   kind: 'routine' | 'attention';
@@ -18,7 +22,7 @@ export interface TeamManagerUpdate {
   actorName: string;
   occurredAt: string;
   sources: TeamMemberRunEvent[];
-  text: string;
+  text: TeamManagerUpdateText;
 }
 
 /** A deterministic read model: the same coordinator facts produce the same IDs after reconnect. */

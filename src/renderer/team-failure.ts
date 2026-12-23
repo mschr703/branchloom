@@ -48,6 +48,43 @@ const reasons: [RegExp, string[]][] = [
     'Ce compte GitHub n’est pas celui que la personne a confirmé dans son profil. Utilisez le compte confirmé.',
     '这不是对方在个人资料中确认的 GitHub 账号。请使用已确认的账号。',
     'Это не тот аккаунт GitHub, который участник подтвердил в профиле. Используйте подтверждённый аккаунт.']],
+  [/^Coordinator request failed \((HTTP 4\d\d)\)\.$/, [
+    'Der Teamserver hat die Anfrage nicht angenommen ({0}). Lade das Projekt neu und versuche es noch einmal.',
+    'The team server did not accept the request ({0}). Reload the project and try again.',
+    'Le serveur d’équipe n’a pas accepté la demande ({0}). Rechargez le projet et réessayez.',
+    '团队服务器未接受该请求（{0}）。请重新加载项目后再试。', 'Сервер команды не принял запрос ({0}). Перезагрузите проект и повторите попытку.']],
+  [/^Team data changed\. Reload before retrying\.$/, [
+    'Die Teamdaten haben sich inzwischen geändert. Lade neu und versuche es noch einmal.',
+    'The team data has changed in the meantime. Reload and try again.',
+    'Les données de l’équipe ont changé entre-temps. Rechargez et réessayez.',
+    '团队数据已更改。请重新加载后再试。', 'Данные команды тем временем изменились. Обновите их и повторите попытку.']],
+  [/^Team agent worker is unavailable\.$/, [
+    'Der Teamserver ist gerade nicht bereit oder kann keinen Agenten starten. Versuch es gleich noch einmal.',
+    'The team server is not ready right now or cannot start an agent. Try again in a moment.',
+    'Le serveur d’équipe n’est pas prêt ou ne peut pas lancer d’agent pour le moment. Réessayez dans un instant.',
+    '团队服务器目前尚未就绪或无法启动智能体。请稍后重试。', 'Сервер команды сейчас не готов или не может запустить агента. Повторите попытку чуть позже.']],
+  [/^Selected team manager CLI is unavailable or failed\./, [
+    'Der Agent des Team-Managers hat nicht geantwortet. Prüfe auf dem Gerät des Team-Owners seine Anmeldung und das gewählte Modell.',
+    'The agent of the team manager did not answer. On the device of the team owner, check its sign-in and the chosen model.',
+    'L’agent du gestionnaire d’équipe n’a pas répondu. Sur l’appareil du propriétaire, vérifiez sa connexion et le modèle choisi.',
+    '团队管理器的智能体没有回应。请在团队所有者的设备上检查其登录状态和所选模型。',
+    'Агент менеджера команды не ответил. Проверьте на устройстве владельца вход в аккаунт агента и выбранную модель.']],
+  [/^Team manager is already preparing a brief\.$/, [
+    'Der Team-Manager schreibt schon eine Zusammenfassung. Warte, bis sie fertig ist.',
+    'The team manager is already writing a summary. Wait until it is ready.',
+    'Le gestionnaire d’équipe rédige déjà un résumé. Attendez qu’il soit prêt.',
+    '团队管理器正在撰写汇总。请等待其完成。', 'Менеджер команды уже готовит сводку. Дождитесь её завершения.']],
+  [/^Team manager returned an invalid answer\./, [
+    'Die Antwort des Team-Managers war nicht brauchbar. Versuch es noch einmal.',
+    'The answer of the team manager was not usable. Try again.',
+    'La réponse du gestionnaire d’équipe était inutilisable. Réessayez.',
+    '团队管理器的回答无法使用。请重试。', 'Ответ менеджера команды оказался непригодным. Повторите попытку.']],
+  [/^Choose an enabled Codex CLI agent for the team manager\.$/, [
+    'Für die Zusammenfassung braucht der Team-Manager einen eingeschalteten Codex-Agenten. Der Team-Owner wählt ihn in den Einstellungen des Team-Managers.',
+    'For the summary, the team manager needs an enabled Codex agent. The team owner chooses it in the team manager settings.',
+    'Pour le résumé, le gestionnaire d’équipe a besoin d’un agent Codex activé. Le propriétaire le choisit dans les réglages du gestionnaire.',
+    '要生成汇总，团队管理器需要一个已启用的 Codex 智能体。团队所有者可在团队管理器设置中选择。',
+    'Для сводки менеджеру команды нужен включённый агент Codex. Владелец выбирает его в настройках менеджера.']],
   [/^Coordinator returned an invalid/, [
     'Der Teamserver hat unerwartet geantwortet. Prüfe, ob Branchloom hier und beim Team-Owner aktuell ist.',
     'The team server gave an unexpected answer. Check that Branchloom is up to date here and at the team owner.',
@@ -59,5 +96,9 @@ const reasons: [RegExp, string[]][] = [
 /** Says what a refused or failed team request means. An unknown reason stays as it is, so nothing gets hidden. */
 export function teamFailure(reason: unknown, language: LanguagePreference): string {
   const message = failureText(reason);
-  return reasons.find(([pattern]) => pattern.test(message))?.[1][languages.indexOf(language)] ?? message;
+  for (const [pattern, texts] of reasons) {
+    const match = pattern.exec(message);
+    if (match) return texts[languages.indexOf(language)]!.replace('{0}', match[1] ?? '');
+  }
+  return message;
 }

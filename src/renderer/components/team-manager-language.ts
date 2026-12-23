@@ -124,7 +124,7 @@ const labels = {
   low: { de: 'Niedrig', en: 'Low', fr: 'Faible', 'zh-CN': '低', ru: 'Низкая' },
   medium: { de: 'Mittel', en: 'Medium', fr: 'Moyen', 'zh-CN': '中', ru: 'Средняя' },
   high: { de: 'Hoch', en: 'High', fr: 'Élevé', 'zh-CN': '高', ru: 'Высокая' },
-  xhigh: { de: 'Sehr hoch', en: 'Extra high', fr: 'Très élevé', 'zh-CN': '很高', ru: 'Очень высокая' },
+  xhigh: { de: 'Extra High', en: 'Extra high', fr: 'Très élevé', 'zh-CN': '很高', ru: 'Очень высокая' },
   max: { de: 'Maximal', en: 'Maximum', fr: 'Maximum', 'zh-CN': '最高', ru: 'Максимальная' },
   ultra: { de: 'Ultra', en: 'Ultra', fr: 'Ultra', 'zh-CN': '超高', ru: 'Ультра' },
   denied: {

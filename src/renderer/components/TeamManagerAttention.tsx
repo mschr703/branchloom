@@ -14,6 +14,7 @@ import { useAreaExpiry } from './TeamWorkAreas';
 import type { TeamWorkAreas } from '../../shared/team-work-areas';
 import { TeamJointReview } from './TeamJointResults';
 import { TeamManagerCoordination, managerAccessDenied } from './TeamManagerCoordination';
+import { useHintText } from './manager-hint-language';
 import './team-manager-attention.css';
 
 type Props = {
@@ -106,6 +107,7 @@ function SignalRow({ signal, open, onReview, onResults, shared, hints }: {
 }) {
   const { proposal, group } = signal;
   const language = useUiLanguage();
+  const t = useHintText();
   return <li>
     {!shared && <strong>{signal.title}</strong>}
     {!shared?.reason && <p>{signal.reason}</p>}
@@ -114,19 +116,19 @@ function SignalRow({ signal, open, onReview, onResults, shared, hints }: {
       const row = group?.runs.find(r => r.cardId === card.id);
       return <button key={card.id} type="button" className="text-button" onClick={() => open(card.id)}>
         <span>#{card.id.slice(0, 6)}</span><bdi>{card.title}</bdi>
-        {row?.runId && <small>Lauf #{row.runId.slice(0, 6)}</small>}
+        {row?.runId && <small>{t('Lauf #{0}', row.runId.slice(0, 6))}</small>}
         <ArrowUpRight size={14} aria-hidden="true" />
       </button>;
     })}</div>
     {signal.results && group && typeof window.studio.teamJointOverview === 'function' &&
       <button type="button" className="secondary-button small manager-signal-results" aria-haspopup="dialog"
         onClick={() => onResults(group.groupId)}>
-        {signal.results === 'report' ? jointLabels(language).open : 'Ergebnisse ansehen'}
+        {signal.results === 'report' ? jointLabels(language).open : t('Ergebnisse ansehen')}
       </button>}
     {proposal && typeof window.studio.saveTeamCoordination === 'function' &&
       <button type="button" className="secondary-button small manager-signal-review" data-signal={signal.id}
         onClick={() => onReview(proposal)}>
-        Absprache vorbereiten
+        {t('Absprache vorbereiten')}
       </button>}
     <HintActions signals={[signal]} set={hints.set} />
   </li>;
@@ -177,7 +179,8 @@ function SignalDialog({ scope, signals, limited, close, refresh, onResults, hint
   }, [draft, saved, denied]);
   const open = (id: string) => { close(); scope.onOpenCard(id); };
   const back = !!draft && !denied;
-  const t = hintLabels[useUiLanguage()];
+  const labels = hintLabels[useUiLanguage()];
+  const t = useHintText();
   // The row with the button is gone afterwards. Keep the keyboard inside the dialog.
   const settle: Hints = { ...hints, set: (items, action) => {
     hints.set(items, action);
@@ -186,24 +189,24 @@ function SignalDialog({ scope, signals, limited, close, refresh, onResults, hint
   return <dialog ref={ref} className="manager-signal-dialog" aria-labelledby={title}
     onCancel={e => { e.preventDefault(); closeDialog(); }}>
     <header>
-      {back && <button type="button" className="icon-button" disabled={saving} aria-label="Zurück zu den Hinweisen"
-        title="Zurück zu den Hinweisen" onClick={closeDialog}><ArrowLeft size={18} aria-hidden="true" /></button>}
-      <h2 tabIndex={-1} id={title}>{back ? 'Absprache prüfen' : 'Hinweise des Team-Managers'}</h2>
-      {!back && <button type="button" className="icon-button" aria-label="Hinweise schließen"
+      {back && <button type="button" className="icon-button" disabled={saving} aria-label={t('Zurück zu den Hinweisen')}
+        title={t('Zurück zu den Hinweisen')} onClick={closeDialog}><ArrowLeft size={18} aria-hidden="true" /></button>}
+      <h2 tabIndex={-1} id={title}>{back ? t('Absprache prüfen') : t('Hinweise des Team-Managers')}</h2>
+      {!back && <button type="button" className="icon-button" aria-label={t('Hinweise schließen')}
         onClick={closeDialog}><X size={18} aria-hidden="true" /></button>}
     </header>
-    {denied ? <p role="alert">Zugriff nicht bestätigt. Bitte prüfe die Projektfreigabe.</p>
+    {denied ? <p role="alert">{t('Zugriff nicht bestätigt. Bitte prüfe die Projektfreigabe.')}</p>
       : review ? <TeamManagerCoordination workspaceId={scope.workspaceId} projectId={scope.projectId} memberId={scope.memberId}
         board={scope.board} offline={scope.offline} standalone review={review} refresh={0} cardEditing={false}
         onEditing={noop} onAccessDenied={deny} onSelect={noop} onSaved={id => {
           setSaved(id); setDraft(null); refresh();
         }} />
       : saved ? <div className="manager-signal-saved">
-        <p role="status">Die Absprache ist im Projekt gespeichert. Es wurde kein Agent gestartet.</p>
-        <button type="button" className="secondary-button small" onClick={() => open(saved)}>Zur Karte</button>
+        <p role="status">{t('Die Absprache ist im Projekt gespeichert. Es wurde kein Agent gestartet.')}</p>
+        <button type="button" className="secondary-button small" onClick={() => open(saved)}>{t('Zur Karte')}</button>
       </div> : <>
-        <p className="manager-signal-source">Aus dem aktuellen Board und bestätigten Meldungen. Für diese Hinweise wird kein Modell aufgerufen.</p>
-        {limited && <p role="status">Nur ein Teil des Projekts konnte ausgewertet werden.</p>}
+        <p className="manager-signal-source">{t('Aus dem aktuellen Board und bestätigten Meldungen. Für diese Hinweise wird kein Modell aufgerufen.')}</p>
+        {limited && <p role="status">{t('Nur ein Teil des Projekts konnte ausgewertet werden.')}</p>}
         {signals.length ? <ul>{signalGroups(signals).map(group => {
           const first = group[0]!;
           const shared = group.length > 1 ? {
@@ -220,9 +223,9 @@ function SignalDialog({ scope, signals, limited, close, refresh, onResults, hint
             <ul>{rows}</ul>
           </li>;
         })}</ul>
-          : <p role="status">{hints.hidden.length ? t.empty : 'Für den aktuellen Stand liegen keine bestätigten Hinweise vor.'}</p>}
+          : <p role="status">{hints.hidden.length ? labels.empty : t('Für den aktuellen Stand liegen keine bestätigten Hinweise vor.')}</p>}
         {hints.hidden.length > 0 && <button type="button" className="text-button manager-signal-restore"
-          onClick={() => settle.set(hints.hidden, 'show')}>{t.restore(hints.hidden.length)}</button>}
+          onClick={() => settle.set(hints.hidden, 'show')}>{labels.restore(hints.hidden.length)}</button>}
       </>}
   </dialog>;
 }

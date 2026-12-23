@@ -1,20 +1,22 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { TeamActiveMemberRunPage, TeamActiveMemberRunReport, TeamMemberRunEvent } from '../../main/team-workspace';
 import type { TeamManagerInitiative } from '../../main/team-manager-settings';
-import { MEMBER_RUN_STALE_AFTER_MS, UNCERTAIN_MEMBER_RUN_LABEL } from '../member-run-freshness';
+import { MEMBER_RUN_STALE_AFTER_MS } from '../member-run-freshness';
 import { activityAccessDenied } from '../team-activity-timeline';
+import { activityText, useActivityText } from './team-activity-language';
 import './team-active-member-runs.css';
 
 type ReceivedPage = { value: TeamActiveMemberRunPage; startedAt: number; receivedAt: number };
 const terminal = new Set<TeamMemberRunEvent['kind']>(['succeeded', 'failed', 'cancelled', 'expired', 'owner_resolved']);
 
-function reportStatus(run: TeamActiveMemberRunReport, observedAt: string, elapsed: number, currentRead: boolean) {
+function reportStatus(run: TeamActiveMemberRunReport, observedAt: string, elapsed: number,
+  currentRead: boolean): { label: keyof typeof activityText.book; attention: boolean } {
   if (!currentRead) return { label: 'Zustand ungewiss · Host-Abfrage veraltet', attention: true };
   if (run.stopRequestedAt) return { label: 'Stopp angefordert · Bestätigung offen', attention: true };
   if (run.state === 'reserved') return { label: 'Start reserviert', attention: false };
   const reportAge = Date.parse(observedAt) - Date.parse(run.updatedAt);
   if (!Number.isFinite(reportAge) || reportAge < 0 || reportAge + elapsed > MEMBER_RUN_STALE_AFTER_MS)
-    return { label: UNCERTAIN_MEMBER_RUN_LABEL + '. Auf dem Gerät prüfen.', attention: true };
+    return { label: 'Zustand ungewiss · keine aktuelle Meldung. Auf dem Gerät prüfen.', attention: true };
   return { label: run.state === 'dispatching' ? 'Start vom Mitglied beansprucht' : 'Kürzlich vom Mitglied laufend gemeldet',
     attention: false };
 }
@@ -29,6 +31,7 @@ export function TeamActiveMemberRuns({ workspaceId, projectId, expectedMemberId,
   initiative?: TeamManagerInitiative | null;
   children?: ReactNode;
 }) {
+  const t = useActivityText();
   const [page, setPage] = useState<ReceivedPage | null>(null);
   const [tick, setTick] = useState(() => performance.now());
   const [error, setError] = useState(false);
@@ -89,63 +92,59 @@ export function TeamActiveMemberRuns({ workspaceId, projectId, expectedMemberId,
           <div className="team-activity-person">
             <strong>{run.actorName}</strong>
             <span className="team-active-run-state" data-attention={status.attention}
-              data-fresh={run.state === 'running' && !status.attention}>{status.label}</span>
+              data-fresh={run.state === 'running' && !status.attention}>{t(status.label)}</span>
           </div>
           {visible.has(run.cardId) ? <button type="button" className="text-button"
-            aria-label={`Karte „${run.cardTitle}“ öffnen`}
+            aria-label={t('Karte „{0}“ öffnen', run.cardTitle)}
             onClick={() => onOpenCard(run.cardId)}>{run.cardTitle}</button> : <span>{run.cardTitle}</span>}
         </div>
         {onOpenRun ? <button type="button" className="text-button"
-          aria-label={`Lauf ${run.runId.slice(0, 8)} öffnen · ${run.actorName} · ${run.cardTitle}`}
-          onClick={() => onOpenRun(run.cardId, run.runId)}>Lauf {run.runId.slice(0, 8)} öffnen</button> : null}
+          aria-label={`${t('Lauf {0} öffnen', run.runId.slice(0, 8))} · ${run.actorName} · ${run.cardTitle}`}
+          onClick={() => onOpenRun(run.cardId, run.runId)}>{t('Lauf {0} öffnen', run.runId.slice(0, 8))}</button> : null}
       </div>
-      <time dateTime={at} title={new Date(at).toLocaleString('de-DE')}>{new Date(at).toLocaleString('de-DE',
+      <time dateTime={at} title={t.date(at)}>{t.date(at,
         { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time>
     </li>;
   };
-  return <section className="team-active-member-runs" aria-label="Laufmeldungen der Teammitglieder"
+  return <section className="team-active-member-runs" aria-label={t('Laufmeldungen der Teammitglieder')}
     data-empty={currentRead && !runs.length && !children && !checkpoints.length}>
     {page ? <>{runs.length ? <>
-      <h4 className="team-active-runs-title">Offene Läufe</h4>
+      <h4 className="team-active-runs-title">{t('Offene Läufe')}</h4>
       <ol className="team-active-run-list">{runs.slice(0, 5).map(renderRun)}</ol>
-      {runs.length > 5 ? <details><summary>Weitere {runs.length - 5} {
-        runs.length === 6 ? 'Meldung' : 'Meldungen'}
-        {moreAttention > 0 && <span className="team-active-run-state" data-attention="true"> · {moreAttention} prüfen</span>}</summary>
+      {runs.length > 5 ? <details><summary>{t('Weitere {0} {0|Meldung|Meldungen}', runs.length - 5)}
+        {moreAttention > 0 && <span className="team-active-run-state" data-attention="true"> · {t('{0} prüfen', moreAttention)}</span>}</summary>
         <ol className="team-active-run-list">{runs.slice(5).map(renderRun)}</ol></details> : null}</>
-      : <p role="status">{currentRead ? 'Keine aktiven Mitgliederläufe gemeldet.'
-        : 'Zustand ungewiss · Host-Abfrage veraltet'}</p>}
-      {page.value.truncated ? <p>Mehr als 50 aktive Läufe. Hier sind nur die ersten 50 zu sehen.</p> : null}</> : null}
-    {error ? <p className="inline-error" role="status">Aktuelle Host-Meldungen nicht erreichbar.</p> : null}
-    {!page && !error ? <p role="status">Prüfe Host-Meldungen …</p> : null}
+      : <p role="status">{currentRead ? t('Keine aktiven Mitgliederläufe gemeldet.')
+        : t('Zustand ungewiss · Host-Abfrage veraltet')}</p>}
+      {page.value.truncated ? <p>{t('Mehr als 50 aktive Läufe. Hier sind nur die ersten 50 zu sehen.')}</p> : null}</> : null}
+    {error ? <p className="inline-error" role="status">{t('Aktuelle Host-Meldungen nicht erreichbar.')}</p> : null}
+    {!page && !error ? <p role="status">{t('Prüfe Host-Meldungen …')}</p> : null}
     {error ? <button type="button" className="text-button" onClick={() => setRefreshKey((key) => key + 1)}>
-      Erneut abrufen</button> : null}
+      {t('Erneut abrufen')}</button> : null}
     {children}
     {checkpoints.length ? <details className="team-active-run-checkpoints"><summary>
-      Gespeicherte 15-Minuten-Gerätemeldungen ({checkpoints.length})</summary>
-      <p>Hier stehen nur empfangene Meldungen. Bei Lücken bleibt offen, ob der Lauf weiterging.</p>
+      {t('Gespeicherte 15-Minuten-Gerätemeldungen ({0})', checkpoints.length)}</summary>
+      <p>{t('Hier stehen nur empfangene Meldungen. Bei Lücken bleibt offen, ob der Lauf weiterging.')}</p>
       <ol className="team-active-run-list">{checkpoints.map((checkpoint) => <li key={checkpoint.sourceId}>
         <span className="team-active-run-identity"><strong>{checkpoint.actorName}</strong>
           {visible.has(checkpoint.cardId) ? <button type="button" className="text-button"
             onClick={() => onOpenCard(checkpoint.cardId)}>{checkpoint.cardTitle}</button> : <span>{checkpoint.cardTitle}</span>}
           {onOpenRun ? <button type="button" className="text-button"
-            onClick={() => onOpenRun(checkpoint.cardId, checkpoint.runId)}>Lauf {checkpoint.runId.slice(0, 8)} öffnen</button> : null}</span>
-        <span className="team-active-run-state">Gerät meldete lokalen Lauf · Quelle G#{checkpoint.sourceId}</span>
-        <time dateTime={checkpoint.reportedAt}>{new Date(checkpoint.reportedAt).toLocaleString('de-DE',
-          { dateStyle: 'short', timeStyle: 'short' })}</time>
+            onClick={() => onOpenRun(checkpoint.cardId, checkpoint.runId)}>{t('Lauf {0} öffnen', checkpoint.runId.slice(0, 8))}</button> : null}</span>
+        <span className="team-active-run-state">{t('Gerät meldete lokalen Lauf · Quelle {0}', 'G#' + checkpoint.sourceId)}</span>
+        <time dateTime={checkpoint.reportedAt}>{t.date(checkpoint.reportedAt, { dateStyle: 'short', timeStyle: 'short' })}</time>
       </li>)}</ol>
-      {page?.value.checkpointsTruncated ? <p>Weitere ältere Gerätemeldungen sind in diesem 24-Stunden-Ausschnitt nicht enthalten.</p> : null}
+      {page?.value.checkpointsTruncated ? <p>{t('Weitere ältere Gerätemeldungen sind in diesem 24-Stunden-Ausschnitt nicht enthalten.')}</p> : null}
     </details> : null}
     {page ? <details className="team-active-runs-source">
-      <summary>Quelle und Abrufzeit</summary>
+      <summary>{t('Quelle und Abrufzeit')}</summary>
       <div className="team-active-runs-heading">
-        <time dateTime={page.value.observedAt}>Host-Abfrage {new Date(page.value.observedAt)
-          .toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'medium' })}</time>
+        <time dateTime={page.value.observedAt}>{t('Host-Abfrage {0}', t.date(page.value.observedAt, { dateStyle: 'short', timeStyle: 'medium' }))}</time>
       </div>
-      <p>Der Koordinator bestätigt den Empfang der Meldungen angemeldeter Teammitglieder.
-        Das ist keine unabhängige Prüfung des Prozesses oder des Ergebnisses.</p>
-      {initiative === 'quiet' ? <p>„Zurückhaltend“ blendet Routine- und Erfolgsmeldungen im Verlauf aus. Offene Läufe bleiben sichtbar.</p>
-        : initiative === 'balanced' ? <p>„Ausgewogen“ blendet die regelmäßigen 15-Minuten-Meldungen aus.</p>
-        : initiative === 'attentive' ? <p>Die Übersicht bündelt Start- und Laufmeldungen in 15-Minuten-Abschnitten. Die Uhrzeit gehört zur letzten Meldung im Abschnitt.</p> : null}
+      <p>{t('Der Koordinator bestätigt den Empfang der Meldungen angemeldeter Teammitglieder. Das ist keine unabhängige Prüfung des Prozesses oder des Ergebnisses.')}</p>
+      {initiative === 'quiet' ? <p>{t('„Zurückhaltend“ blendet Routine- und Erfolgsmeldungen im Verlauf aus. Offene Läufe bleiben sichtbar.')}</p>
+        : initiative === 'balanced' ? <p>{t('„Ausgewogen“ blendet die regelmäßigen 15-Minuten-Meldungen aus.')}</p>
+        : initiative === 'attentive' ? <p>{t('Die Übersicht bündelt Start- und Laufmeldungen in 15-Minuten-Abschnitten. Die Uhrzeit gehört zur letzten Meldung im Abschnitt.')}</p> : null}
     </details> : null}
   </section>;
 }

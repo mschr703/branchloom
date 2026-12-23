@@ -1,0 +1,71 @@
+import { phraseBook, type Phrases } from '../phrase-book';
+import { jointMessages } from './joint-message-language';
+
+/** Why two cards belong together. Keep the wording in step with the evidence in src/main/team-manager-relations.ts. */
+export const relationReasons = {
+  'Eine gespeicherte Abhängigkeit verbindet diese Karten.': ['A saved dependency connects these cards.', 'Une dépendance enregistrée relie ces cartes.', '已保存的依赖关系将这些卡片联系在一起。', 'Эти карточки связывает сохранённая зависимость.'],
+  'Diese Karten verwenden dieselbe Version des API-Vertrags.': ['These cards use the same version of the API contract.', 'Ces cartes utilisent la même version du contrat d’API.', '这些卡片使用同一版本的 API 契约。', 'Эти карточки используют одну версию контракта API.'],
+  'Die Kartenaufträge verweisen gegenseitig auf ihre Titel.': ['The tasks on these cards mention each other’s titles.', 'Les tâches de ces cartes mentionnent mutuellement leurs titres.', '这些卡片的任务互相提到了对方的标题。', 'Задачи этих карточек упоминают названия друг друга.'],
+  'Die Aufträge nennen dieselbe Datei.': ['The tasks name the same file.', 'Les tâches mentionnent le même fichier.', '这些任务提到了同一个文件。', 'В задачах назван один и тот же файл.'],
+  'Die Aufträge nennen denselben API-Pfad.': ['The tasks name the same API path.', 'Les tâches mentionnent le même chemin d’API.', '这些任务提到了同一个 API 路径。', 'В задачах назван один и тот же путь API.'],
+  'Beide Aufträge beziehen sich auf das Modul der jeweils anderen Karte.': ['Each task refers to the module of the other card.', 'Chaque tâche se réfère au module de l’autre carte.', '两个任务都涉及对方卡片的模块。', 'Каждая задача относится к модулю другой карточки.'],
+  'Die Aufträge nennen denselben technischen Bezeichner.': ['The tasks name the same technical identifier.', 'Les tâches mentionnent le même identifiant technique.', '这些任务提到了同一个技术标识符。', 'В задачах назван один и тот же технический идентификатор.'],
+} as const satisfies Phrases;
+
+/** The notices of the team manager and the dialog that lists them. */
+export const hintText = phraseBook({
+  'Lauf ohne aktuelle Bestätigung': ['Run without a recent confirmation', 'Exécution sans confirmation récente', '运行缺少最新确认', 'Запуск без свежего подтверждения'],
+  'Prüfe auf dem ausführenden Gerät, ob der Agent noch läuft. Warte damit, die Karte erneut zu starten.': ['Check on the device that runs it whether the agent is still working. Wait before you start the card again.', 'Vérifiez sur l’appareil concerné si l’agent travaille encore. Attendez avant de relancer la carte.', '请在执行设备上检查智能体是否仍在运行。先不要重新启动此卡片。', 'Проверьте на выполняющем устройстве, работает ли ещё агент. Пока не запускайте карточку снова.'],
+  'Absprache prüfen': ['Check agreement', 'Vérifier l’accord', '检查约定', 'Проверить договорённость'],
+  'Vergleiche die aktuellen Aufträge mit der Absprache, bevor die Agenten weiterarbeiten.': ['Compare the current tasks with the agreement before the agents continue.', 'Comparez les tâches actuelles avec l’accord avant que les agents ne poursuivent.', '在智能体继续工作之前，请将当前任务与约定进行比较。', 'Сравните текущие задачи с договорённостью, прежде чем агенты продолжат работу.'],
+  'Zusammenarbeit blockiert': ['Collaboration blocked', 'Collaboration bloquée', '协作受阻', 'Совместная работа заблокирована'],
+  'Öffne die beteiligten Karten und prüfe die Absprache und die letzten Laufbelege.': ['Open the cards involved and check the agreement and the latest run records.', 'Ouvrez les cartes concernées et vérifiez l’accord ainsi que les derniers relevés d’exécution.', '打开相关卡片，检查约定和最近的运行记录。', 'Откройте участвующие карточки и проверьте договорённость и последние записи о запусках.'],
+  'Lauf abgebrochen oder fehlgeschlagen': ['Run cancelled or failed', 'Exécution annulée ou échouée', '运行已取消或失败', 'Запуск отменён или завершился ошибкой'],
+  'Öffne den letzten Lauf auf dem ausführenden Gerät und prüfe den ersten Fehler.': ['Open the last run on the device that ran it and check the first error.', 'Ouvrez la dernière exécution sur l’appareil concerné et examinez la première erreur.', '在执行设备上打开最近一次运行，并检查第一个错误。', 'Откройте последний запуск на том устройстве, где он шёл, и проверьте первую ошибку.'],
+  'Gemeinsamer Test fehlgeschlagen': ['Joint test failed', 'Échec du test commun', '共同测试失败', 'Совместный тест не пройден'],
+  'Prüfe den ersten Fehler im Bericht für den Stand {0}.': ['Check the first error in the report for revision {0}.', 'Examinez la première erreur du rapport pour la version {0}.', '请检查版本 {0} 报告中的第一个错误。', 'Проверьте первую ошибку в отчёте по версии {0}.'],
+  'Feldprüfung fehlgeschlagen': ['Field check failed', 'Échec de la vérification des champs', '字段检查失败', 'Проверка полей не пройдена'],
+  'Vergleiche die Zuordnung mit den Datensätzen. Auf der Datenkarte kannst du eine begrenzte Nacharbeit prüfen.': ['Compare the mapping with the records. On the data card you can review a limited correction.', 'Comparez l’association avec les enregistrements. Sur la carte des données, vous pouvez examiner une correction limitée.', '请将对应关系与数据记录进行比较。你可以在数据卡片上查看有限的修正。', 'Сравните сопоставление с записями. На карточке данных можно проверить ограниченную доработку.'],
+  'Ergebnisse passen noch nicht zusammen': ['Results do not fit together yet', 'Les résultats ne concordent pas encore', '结果尚不一致', 'Результаты пока не согласуются'],
+  'Prüfe den letzten Bericht und die beteiligten Karten.': ['Check the latest report and the cards involved.', 'Vérifiez le dernier rapport et les cartes concernées.', '请检查最新报告和相关卡片。', 'Проверьте последний отчёт и участвующие карточки.'],
+  'Prüfnachweis fehlt': ['Proof of a check is missing', 'Preuve de vérification manquante', '缺少检查证明', 'Нет подтверждения проверки'],
+  'Öffne die beteiligten Karten und prüfe, welche Nachweise zum aktuellen Stand vorliegen.': ['Open the cards involved and check what evidence exists for the current state.', 'Ouvrez les cartes concernées et vérifiez quelles preuves existent pour l’état actuel.', '打开相关卡片，检查当前状态有哪些证明。', 'Откройте участвующие карточки и проверьте, какие подтверждения есть для текущего состояния.'],
+  'Prüfbericht geteilt': ['Report shared', 'Rapport de vérification partagé', '检查报告已共享', 'Отчёт о проверке опубликован'],
+  'Prüfe im Bericht, welche Dateien und Felder gemeinsam geprüft wurden.': ['Check in the report which files and fields were checked together.', 'Voyez dans le rapport quels fichiers et champs ont été vérifiés ensemble.', '请在报告中查看哪些文件和字段已共同检查。', 'Посмотрите в отчёте, какие файлы и поля проверялись вместе.'],
+  'Ein Funktionstest des gemeinsamen Stands ist noch nicht belegt.': ['A functional test of the joint state is not proven yet.', 'Aucun test fonctionnel de l’état commun n’est encore attesté.', '共同状态的功能测试尚无证明。', 'Функциональный тест общего состояния пока не подтверждён.'],
+  'Felder passen · Funktionstest offen': ['Fields match · functional test still open', 'Champs concordants · test fonctionnel à faire', '字段匹配 · 功能测试尚未完成', 'Поля совпадают · функциональный тест ещё нужен'],
+  'Gemeinsamer Test nicht belegt': ['Joint test not proven', 'Test commun non attesté', '共同测试无证明', 'Совместный тест не подтверждён'],
+  'Vergleiche die Beiträge der Agenten und prüfe, ob sie gemeinsam funktionieren.': ['Compare what the agents delivered and check whether it works together.', 'Comparez les contributions des agents et vérifiez si elles fonctionnent ensemble.', '比较各智能体的成果，并检查它们能否一起正常工作。', 'Сравните результаты агентов и проверьте, работают ли они вместе.'],
+  'Rückfrage offen': ['Question open', 'Question en attente', '有待回答的问题', 'Есть открытый вопрос'],
+  '{0} offene Rückfragen': ['{0} open questions', '{0} questions en attente', '{0} 个待回答的问题', '{0} {0|открытый вопрос|открытых вопроса|открытых вопросов}'],
+  'In der aktuellen Absprache fehlt eine Antwort.': ['The current agreement still lacks an answer.', 'Il manque une réponse dans l’accord actuel.', '当前约定中缺少一个回答。', 'В текущей договорённости не хватает ответа.'],
+  'Prüfe die Frage im Kartenverlauf. Ein anderer beteiligter Agent kann sie dort beantworten.': ['Check the question in the card history. Another agent involved can answer it there.', 'Consultez la question dans l’historique de la carte. Un autre agent concerné peut y répondre.', '请在卡片记录中查看该问题。另一个相关智能体可以在那里回答。', 'Посмотрите вопрос в истории карточки. Другой участвующий агент может ответить там.'],
+  'Mögliche Doppelarbeit': ['Possible duplicate work', 'Travail peut-être en double', '可能重复的工作', 'Возможно, двойная работа'],
+  'Diese offenen Karten haben denselben Titel. Ihre Aufträge können sich unterscheiden.': ['These open cards have the same title. Their tasks may differ.', 'Ces cartes ouvertes ont le même titre. Leurs tâches peuvent différer.', '这些未完成的卡片标题相同，但任务可能不同。', 'У этих открытых карточек одинаковое название. Их задачи могут отличаться.'],
+  'Mindestens eine Karte ist belegt. Vergleiche die Aufträge vor einem weiteren Start.': ['At least one card is in use. Compare the tasks before another start.', 'Au moins une carte est occupée. Comparez les tâches avant un autre démarrage.', '至少有一张卡片正在使用。再次启动前请比较任务。', 'Хотя бы одна карточка занята. Сравните задачи перед следующим запуском.'],
+  'Vergleiche beide Aufträge, bevor du Agenten startest.': ['Compare both tasks before you start agents.', 'Comparez les deux tâches avant de lancer des agents.', '启动智能体之前，请比较两个任务。', 'Сравните обе задачи, прежде чем запускать агентов.'],
+  'Zusammenhang während der Arbeit': ['Connection found during work', 'Lien repéré pendant le travail', '工作期间发现关联', 'Связь обнаружена во время работы'],
+  'Absprache vorgeschlagen': ['Agreement suggested', 'Accord proposé', '建议达成约定', 'Предложена договорённость'],
+  'Prüfe die Aufträge. Eine neue Absprache ist nach dem Lauf möglich.': ['Check the tasks. A new agreement is possible after the run.', 'Vérifiez les tâches. Un nouvel accord est possible après l’exécution.', '请检查任务。运行结束后可以建立新的约定。', 'Проверьте задачи. Новая договорённость возможна после запуска.'],
+  'Prüfe die gemeinsame Absprache vor dem ersten Start.': ['Check the joint agreement before the first start.', 'Vérifiez l’accord commun avant le premier démarrage.', '首次启动前请检查共同约定。', 'Проверьте общую договорённость перед первым запуском.'],
+  'Ein Projekt-Admin kann die Absprache bestätigen.': ['A project admin can confirm the agreement.', 'Un administrateur du projet peut confirmer l’accord.', '项目管理员可以确认该约定。', 'Администратор проекта может подтвердить договорённость.'],
+  'Voraussetzung offen': ['Prerequisite open', 'Prérequis en attente', '前置条件未完成', 'Условие ещё не выполнено'],
+  'Prüfe zuerst die Vorgängerkarte.': ['Check the prerequisite card first.', 'Vérifiez d’abord la carte préalable.', '请先检查前置卡片。', 'Сначала проверьте предшествующую карточку.'],
+  'Vorgängerlauf bestätigt': ['Prerequisite run confirmed', 'Exécution préalable confirmée', '前置运行已确认', 'Предшествующий запуск подтверждён'],
+  'Prüfe die Übergabe auf der Folgekarte und ob bereits ein Folgestart vorgemerkt ist.': ['Check the handover on the follow-up card and whether a follow-up start is already scheduled.', 'Vérifiez le transfert sur la carte suivante et si son démarrage est déjà prévu.', '请检查后续卡片上的交接情况，以及是否已安排后续启动。', 'Проверьте передачу на следующей карточке и не запланирован ли уже её запуск.'],
+
+  'Lauf #{0}': ['Run #{0}', 'Exécution #{0}', '运行 #{0}', 'Запуск #{0}'],
+  'Ergebnisse ansehen': ['View results', 'Voir les résultats', '查看结果', 'Посмотреть результаты'],
+  'Absprache vorbereiten': ['Prepare agreement', 'Préparer un accord', '准备约定', 'Подготовить договорённость'],
+  'Zurück zu den Hinweisen': ['Back to the notices', 'Retour aux signalements', '返回提示', 'Назад к уведомлениям'],
+  'Hinweise des Team-Managers': ['Notices from the team manager', 'Signalements du gestionnaire d’équipe', '团队管理器的提示', 'Уведомления менеджера команды'],
+  'Hinweise schließen': ['Close notices', 'Fermer les signalements', '关闭提示', 'Закрыть уведомления'],
+  'Zugriff nicht bestätigt. Bitte prüfe die Projektfreigabe.': ['Access not confirmed. Please check your access to the project.', 'Accès non confirmé. Vérifiez votre accès au projet.', '访问权限未确认。请检查你的项目访问权限。', 'Доступ не подтверждён. Проверьте свой доступ к проекту.'],
+  'Die Absprache ist im Projekt gespeichert. Es wurde kein Agent gestartet.': ['The agreement is saved in the project. No agent was started.', 'L’accord est enregistré dans le projet. Aucun agent n’a été lancé.', '约定已保存到项目中。未启动任何智能体。', 'Договорённость сохранена в проекте. Агенты не запускались.'],
+  'Zur Karte': ['Go to card', 'Voir la carte', '前往卡片', 'К карточке'],
+  'Aus dem aktuellen Board und bestätigten Meldungen. Für diese Hinweise wird kein Modell aufgerufen.': ['Taken from the current board and confirmed reports. No model is called for these notices.', 'D’après le tableau actuel et les messages confirmés. Aucun modèle n’est sollicité pour ces signalements.', '依据当前看板和已确认的消息。这些提示不会调用模型。', 'По текущей доске и подтверждённым сообщениям. Для этих уведомлений модель не вызывается.'],
+  'Nur ein Teil des Projekts konnte ausgewertet werden.': ['Only part of the project could be evaluated.', 'Seule une partie du projet a pu être analysée.', '只能评估项目的一部分。', 'Удалось оценить только часть проекта.'],
+  'Für den aktuellen Stand liegen keine bestätigten Hinweise vor.': ['There are no confirmed notices for the current state.', 'Aucun signalement confirmé pour l’état actuel.', '当前状态没有已确认的提示。', 'Для текущего состояния нет подтверждённых уведомлений.'],
+}, { ...jointMessages, ...relationReasons });
+
+export const useHintText = hintText.useText;
