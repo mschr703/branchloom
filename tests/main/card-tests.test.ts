@@ -29,8 +29,8 @@ const latest = async () => {
   const work = await finishedWork(card.store, card.cardId);
   return latestTest(card.store.db, card.cardId, 'missing' in work ? null : work.fingerprint);
 };
-const begun = () => vi.waitFor(() => expect(runs).toHaveLength(1), { timeout: 5_000 });
-const over = () => vi.waitFor(() => expect(heldReviews(card.store.db)).toEqual([]), { timeout: 5_000 });
+const begun = () => vi.waitFor(() => expect(runs).toHaveLength(1));
+const over = () => vi.waitFor(() => expect(heldReviews(card.store.db)).toEqual([]));
 const code = (cwd: string) => put(cwd, 'src/price.ts', lines(5, 'new'));
 
 beforeEach(() => {
@@ -149,7 +149,7 @@ describe('the test of a finished card', () => {
     tests = build();
     expect(await latest()).toMatchObject({ state: 'none', problem: 'interrupted', finishedAt: expect.any(String) });
     // Its copy could not be removed any more when Branchloom was closed.
-    await vi.waitFor(() => expect(existsSync(copy)).toBe(false), { timeout: 5_000 });
+    await vi.waitFor(() => expect(existsSync(copy)).toBe(false));
   });
 
   it('clears a copy that was still in use when its test had already ended', async () => {
@@ -158,7 +158,7 @@ describe('the test of a finished card', () => {
     const home = mkdtempSync(join(tmpdir(), `branchloom-card-test-${spawnSync(process.execPath, ['-e', '']).pid}-`));
     git(card.repo, 'worktree', 'add', '-q', '--detach', '--', join(home, 'copy'), 'HEAD');
     tests.dispose(); tests = build();
-    await vi.waitFor(() => { expect(existsSync(home)).toBe(false); expect(git(card.repo, 'worktree', 'list', '--porcelain')).not.toContain('branchloom-card-test-'); }, { timeout: 5_000 });
+    await vi.waitFor(() => { expect(existsSync(home)).toBe(false); expect(git(card.repo, 'worktree', 'list', '--porcelain')).not.toContain('branchloom-card-test-'); });
     expect(await latest()).toMatchObject({ state: 'passed' });
   });
 

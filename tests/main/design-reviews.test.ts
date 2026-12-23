@@ -29,7 +29,7 @@ const build = () => { reviews = new DesignReviews(card.store, { run, every: 5, o
 const start = () => checks.handle({ action: 'review', projectId: card.projectId, cardId: card.cardId, language: 'en' });
 const read = () => checks.handle({ action: 'card', projectId: card.projectId, cardId: card.cardId });
 const latest = async () => (await read()).review;
-const settled = () => vi.waitFor(async () => { const review = await latest(); if (!review || review.state === 'running') throw new Error('running'); return review; }, { timeout: 5_000 });
+const settled = () => vi.waitFor(async () => { const review = await latest(); if (!review || review.state === 'running') throw new Error('running'); return review; });
 async function choose(agentId: string | null, model: string | null = null, effort: 'high' | null = null) {
   const { revision, settings } = await checks.handle({ action: 'settings', projectId: card.projectId });
   return checks.handle({ action: 'save', projectId: card.projectId, revision, settings, reviewer: agentId ? { agentId, model, effort } : null });
@@ -234,7 +234,7 @@ describe('the page before a review', () => {
     const { revision, settings } = await checks.handle({ action: 'settings', projectId: card.projectId });
     return checks.handle({ action: 'save', projectId: card.projectId, revision, settings: { ...settings, pages } });
   };
-  const called = (count = 1) => vi.waitFor(() => expect(calls).toHaveLength(count), { timeout: 5_000 });
+  const called = (count = 1) => vi.waitFor(() => expect(calls).toHaveLength(count));
   beforeEach(() => {
     taken = [];
     reviews.dispose();

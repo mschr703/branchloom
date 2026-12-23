@@ -40,10 +40,10 @@ const ended = (id: string) => { const session = card.store.session(id); automati
 const work = async (change: (cwd: string) => void, options: Parameters<typeof card.run>[1] = {}) => ended(await card.run(change, options));
 /** The agent that got the points ends. */
 const corrected = async (change: (cwd: string) => void) => ended(await card.finish(card.store.latestSession(card.cardId)!, change));
-const testing = (count: number) => vi.waitFor(() => expect(runs).toHaveLength(count), { timeout: 5_000 });
-const looking = (count: number) => vi.waitFor(() => expect(asked).toHaveLength(count), { timeout: 5_000 });
-const correcting = (count: number) => vi.waitFor(() => expect(starts).toHaveLength(count), { timeout: 5_000 });
-const quiet = () => vi.waitFor(() => { expect(pending()).toBeNull(); expect(deviceRunCount(card.store.db)).toBe(0); }, { timeout: 5_000 });
+const testing = (count: number) => vi.waitFor(() => expect(runs).toHaveLength(count));
+const looking = (count: number) => vi.waitFor(() => expect(asked).toHaveLength(count));
+const correcting = (count: number) => vi.waitFor(() => expect(starts).toHaveLength(count));
+const quiet = () => vi.waitFor(() => { expect(pending()).toBeNull(); expect(deviceRunCount(card.store.db)).toBe(0); });
 const aboutTests = (index: number) => asked[index]!.input.prompt.startsWith('You look at the');
 
 beforeEach(async () => {

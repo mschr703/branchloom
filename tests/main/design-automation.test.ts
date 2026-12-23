@@ -57,8 +57,8 @@ const pending = (cardId = card.cardId) => pendingReview(card.store.db, cardId);
 /** The same two calls as in the app: before and after the routes hear about the end. */
 const ended = (id: string) => { const session = card.store.session(id); automation.ending(session); automation.ended(session); };
 const work = async (change: (cwd: string) => void, options: Parameters<typeof card.run>[1] = {}) => ended(await card.run(change, options));
-const started = (count: number) => vi.waitFor(() => expect(calls).toHaveLength(count), { timeout: 5_000 });
-const quiet = (cardId = card.cardId) => vi.waitFor(() => expect(pending(cardId)).toBeNull(), { timeout: 5_000 });
+const started = (count: number) => vi.waitFor(() => expect(calls).toHaveLength(count));
+const quiet = (cardId = card.cardId) => vi.waitFor(() => expect(pending(cardId)).toBeNull());
 const answered = async (value: ReviewAnswer) => { calls.at(-1)!.answer(value); await vi.waitFor(() => expect(card.store.db.prepare("SELECT 1 FROM design_reviews WHERE state = 'running'").get()).toBeUndefined()); };
 const another = (title = 'Second') => card.store.createCard({ projectId: card.projectId, columnId: card.columnId, title }).id;
 const assign = () => {
@@ -146,8 +146,9 @@ describe('a design review that starts by itself', () => {
     await vi.waitFor(async () => expect(await view()).toMatchObject({ pages: null, review: null, next: null }));
     expect(pages).toHaveLength(3);
     // Work without anything visible needs no picture either.
-    await work(cwd => put(cwd, 'notes.txt', lines(3)), { card: another() });
-    await new Promise(resolve => setTimeout(resolve, 50));
+    const second = another();
+    await work(cwd => put(cwd, 'notes.txt', lines(3)), { card: second });
+    await quiet(second);
     expect(pages).toHaveLength(3);
     expect(calls).toHaveLength(0);
   });

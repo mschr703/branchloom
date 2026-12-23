@@ -35,9 +35,9 @@ const approve = async (agentId?: string | null) => settings({ tests: (await comm
 const pending = (cardId = card.cardId) => pendingReview(card.store.db, cardId);
 const ended = (id: string) => { const session = card.store.session(id); automation.ending(session); automation.ended(session); };
 const work = async (change: (cwd: string) => void, options: Parameters<typeof card.run>[1] = {}) => ended(await card.run(change, options));
-const testing = (count: number) => vi.waitFor(() => expect(runs).toHaveLength(count), { timeout: 5_000 });
-const reviewing = (count: number) => vi.waitFor(() => expect(asked).toHaveLength(count), { timeout: 5_000 });
-const quiet = (cardId = card.cardId) => vi.waitFor(() => { expect(pending(cardId)).toBeNull(); expect(deviceRunCount(card.store.db)).toBe(0); }, { timeout: 5_000 });
+const testing = (count: number) => vi.waitFor(() => expect(runs).toHaveLength(count));
+const reviewing = (count: number) => vi.waitFor(() => expect(asked).toHaveLength(count));
+const quiet = (cardId = card.cardId) => vi.waitFor(() => { expect(pending(cardId)).toBeNull(); expect(deviceRunCount(card.store.db)).toBe(0); });
 
 beforeEach(() => {
   card = finishedCard(); runs = []; asked = []; starts = [];

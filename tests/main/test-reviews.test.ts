@@ -30,7 +30,7 @@ const build = () => {
 type Asked = Extract<DesignCheckRequest, { action: 'review' }>;
 const ask = (more: Partial<Asked> = {}) => checks.handle({ action: 'review', kind: 'test', projectId: card.projectId, cardId: card.cardId, language: 'en', ...more });
 const read = () => checks.handle({ action: 'card', projectId: card.projectId, cardId: card.cardId });
-const over = () => vi.waitFor(() => expect(heldReviews(card.store.db)).toEqual([]), { timeout: 5_000 });
+const over = () => vi.waitFor(() => expect(heldReviews(card.store.db)).toEqual([]));
 const test = async (exitCode: number, output = '') => { result = { exitCode, output }; await tests.start({ projectId: card.projectId, cardId: card.cardId, fingerprint: (await read()).testable!.fingerprint }); await over(); };
 async function choose(agentId: string | null) {
   const { revision, settings } = await checks.handle({ action: 'settings', projectId: card.projectId });

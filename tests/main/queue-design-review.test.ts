@@ -26,7 +26,7 @@ const withTest = (f: Board) => {
   setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
   f.store.setQueueAutoTest({ projectId: f.project.id, enabled: true, confirm: true });
 };
-const started = (f: Board, count: number) => vi.waitFor(() => expect(f.reviewed).toHaveLength(count), { timeout: 10_000 });
+const started = (f: Board, count: number) => vi.waitFor(() => expect(f.reviewed).toHaveLength(count));
 const answer = async (f: Board, value: ReviewAnswer) => {
   f.reviewed.at(-1)!.answer(value);
   await vi.waitFor(() => expect(f.store.db.prepare("SELECT 1 FROM design_reviews WHERE state = 'running'").get()).toBeUndefined());
@@ -152,7 +152,7 @@ describe('a queue whose cards get a design review', () => {
     const f = await reviewing({ cards: 5, check: async (...input) => { await testCompletedQueueCard(...input); tested = true; } });
     withTest(f); f.start();
     await f.succeed('Karte 1');
-    await vi.waitFor(() => expect(tested).toBe(true), { timeout: 10_000 });
+    await vi.waitFor(() => expect(tested).toBe(true));
     expect(f.running()).toEqual(names(2, 3));
     expect(f.reviewed).toEqual([]);
     await f.fail('Karte 2');
@@ -320,7 +320,7 @@ describe('a queue whose tests somebody reads', () => {
     const f = await failing();
     await f.succeed('Karte 1'); await started(f, 1); await answer(f, improve);
     await f.succeed('Karte 1');
-    await vi.waitFor(() => expect(f.active()).toEqual(names(2)), { timeout: 20_000 });
+    await vi.waitFor(() => expect(f.active()).toEqual(names(2)));
     expect(f.store.db.prepare(HELD).pluck().all()).toEqual([expect.stringContaining('Automatischer Kartentest nicht bestanden')]);
     expect(f.reviewed).toHaveLength(1);
     expect(corrections(f)).toEqual(names(1));
@@ -347,7 +347,7 @@ describe('a queue whose tests somebody reads', () => {
   it('sets the card aside at once when nobody is to read failed tests', async () => {
     const f = await failing({}, { testReview: 'off' });
     await f.succeed('Karte 1');
-    await vi.waitFor(() => expect(f.active()).toEqual(names(2)), { timeout: 20_000 });
+    await vi.waitFor(() => expect(f.active()).toEqual(names(2)));
     expect(f.reviewed).toEqual([]);
   }, TIME);
 
@@ -358,7 +358,7 @@ describe('a queue whose tests somebody reads', () => {
       for (const folder of folders.slice(1)) if (fs.realpathSync(folder) !== fs.realpathSync('.')) fs.appendFileSync(path.join(folder, 'late.txt'), 'late'); process.exit(1);`);
     await f.succeed('Karte 1');
     // With one card at a time the queue waits for the person.
-    await vi.waitFor(() => expect(f.now()).toMatchObject({ state: 'paused', pauseReason: expect.stringContaining('Automatischer Kartentest angehalten') }), { timeout: 20_000 });
+    await vi.waitFor(() => expect(f.now()).toMatchObject({ state: 'paused', pauseReason: expect.stringContaining('Automatischer Kartentest angehalten') }));
     expect(readFileSync(join(f.store.cardWorktree(f.id('Karte 1'))!.path, 'late.txt'), 'utf8')).toBe('late');
     expect(f.reviewed).toEqual([]);
   }, TIME);
@@ -375,7 +375,7 @@ describe('a queue whose tests somebody reads', () => {
   it('keeps the card while the look at it waits for a free place', async () => {
     const f = await failing({ cards: 4 });
     await f.succeed('Karte 1');
-    await vi.waitFor(() => expect(f.design.repairs(f.id('Karte 1'))).toBe(true), { timeout: 20_000 });
+    await vi.waitFor(() => expect(f.design.repairs(f.id('Karte 1'))).toBe(true));
     // Another card began during the test.
     expect(f.running()).toEqual(names(2, 3));
     expect(f.active()).toEqual(names(1, 2, 3));
@@ -403,7 +403,7 @@ describe('a queue whose cards get a test of their own', () => {
     await f.testsCards();
     return f;
   };
-  const testing = (f: Board, count: number) => vi.waitFor(() => expect(f.tested).toHaveLength(count), { timeout: 10_000 });
+  const testing = (f: Board, count: number) => vi.waitFor(() => expect(f.tested).toHaveLength(count));
 
   it('keeps the card until its test has passed', async () => {
     const f = await tested();
@@ -444,7 +444,7 @@ describe('a queue whose cards get a test of their own', () => {
     f.start();
     await f.succeed('Karte 1');
     // Its place is free during the test of the queue already. The card leaves the queue only after everything.
-    await vi.waitFor(() => expect(f.active()).toEqual(names(2, 3)), { timeout: 20_000 });
+    await vi.waitFor(() => expect(f.active()).toEqual(names(2, 3)));
     expect(f.tested).toEqual([]);
   }, TIME);
 
