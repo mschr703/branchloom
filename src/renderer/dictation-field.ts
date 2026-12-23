@@ -2,6 +2,12 @@ import type { DictationLanguage } from '../shared/dictation-language';
 
 export type WritingField = HTMLInputElement | HTMLTextAreaElement;
 
+/** A terminal has its own way in, and what arrives there is typed into a running program. */
+export interface TerminalInput { label(): string; ready(): boolean; insert(text: string): void }
+const terminals = new WeakMap<Element, TerminalInput>();
+export function registerTerminal(textarea: HTMLTextAreaElement, input: TerminalInput): void { terminals.set(textarea, input); }
+export const isTerminal = (element: Element | null): boolean => element !== null && terminals.has(element);
+
 /** Words of all five interface languages, plus the names forms use. */
 const secrets = /passw|kennwort|passphrase|mot de passe|парол|密码|口令|token|токен|令牌|secret|geheim|секрет|密钥|schlüssel|credential|one-time|\b(?:pin|key|clé)\b|(?<!\p{L})ключ/iu;
 const codes = /code(?!\p{L})|(?<!\p{L})код(?!\p{L}{3})|码/iu;
@@ -23,6 +29,7 @@ function isSecret(field: WritingField): boolean {
 
 /** The field the person is writing in, 'secret' where no recording may start, null when there is nothing to write in. */
 export function dictationField(element: Element | null): WritingField | 'secret' | null {
+  if (isTerminal(element)) return terminals.get(element!)!.ready() ? element as HTMLTextAreaElement : null;
   if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) || element.closest('.xterm')) return null;
   if (element instanceof HTMLInputElement && !['text', 'search', 'password'].includes(element.type)) return null;
   if (isSecret(element)) return 'secret';
@@ -30,7 +37,7 @@ export function dictationField(element: Element | null): WritingField | 'secret'
 }
 
 export function fieldLabel(field: WritingField): string {
-  const name = [named(field).join(' '), field.getAttribute('aria-label') ?? '', labels(field).join(' '), field.placeholder]
+  const name = [terminals.get(field)?.label() ?? '', named(field).join(' '), field.getAttribute('aria-label') ?? '', labels(field).join(' '), field.placeholder]
     .map(text => text.replace(/\s+/g, ' ').trim()).find(Boolean) ?? '';
   return name.length > 40 ? name.slice(0, 39).trimEnd() + '…' : name;
 }
@@ -40,6 +47,13 @@ const closing = /^[\s.,;:!?…)\]}”’»"'/]|^$/u;
 
 /** Puts dictated words where the caret is and never over selected text. False, and nothing changes, when they do not fit. */
 export function insertDictation(field: WritingField, text: string, language: DictationLanguage): boolean {
+  const terminal = terminals.get(field);
+  if (terminal) {
+    if (!terminal.ready()) return false;
+    // A line break would run the line.
+    terminal.insert(text.replace(/[\s\p{Cc}]+/gu, ' '));
+    return true;
+  }
   const words = text.replace(/[\s\p{Cc}]+/gu, ' ').trim();
   const at = field.selectionEnd ?? field.value.length;
   const before = field.value.slice(0, at); const after = field.value.slice(at);

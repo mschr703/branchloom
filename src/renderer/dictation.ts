@@ -1,4 +1,4 @@
-import { dictationField, insertDictation, type WritingField } from './dictation-field';
+import { dictationField, insertDictation, isTerminal, type WritingField } from './dictation-field';
 import { dictationLanguage } from './dictation-language';
 import { failureText } from './failure-text';
 import { isMouseShortcut, isShortcut } from './shortcuts';
@@ -13,8 +13,8 @@ export type DictationPhase = { kind: 'idle' } | { kind: 'opening' }
   | { kind: 'failed'; problem: VoiceProblem | 'recognition'; detail: string };
 export interface DictationView {
   phase: DictationPhase;
-  /** Words that did not go into a field by themselves. They wait until the person places or discards them. */
-  held: { text: string; reason: 'moved' | 'full' } | null;
+  /** Words that did not go into a field by themselves. They wait until the person places or discards them. In a terminal they always do. */
+  held: { text: string; reason: 'moved' | 'full' | 'terminal' } | null;
   /** Where waiting words would go. */
   target: WritingField | null;
 }
@@ -24,6 +24,8 @@ export const DICTATION_PANEL = 'data-dictation-panel';
 const SHORTEST_MS = 300;
 const NOTE_MS = 4000;
 const inPanel = (element: Element | null) => Boolean(element?.closest(`[${DICTATION_PANEL}]`));
+/** A terminal that takes no input keeps the key for itself. */
+const keepsKeys = (element: Element | null) => Boolean(element?.closest('.xterm')) && !dictationField(element);
 const writable = (element: Element | null) => { const field = dictationField(element); return field === 'secret' ? null : field; };
 
 /** Records while the talk key is held and puts the words into the field the person is writing in. It never sends anything. */
@@ -106,8 +108,9 @@ export function createDictation() {
     if (running !== id) return;
     running = null;
     const here = field?.isConnected && document.activeElement === field && writable(field);
-    const placed = here && insertDictation(field!, text, dictationLanguage());
-    if (!placed) show({ held: { text: [view.held?.text, text].filter(Boolean).join(' '), reason: here ? 'full' : 'moved' } });
+    const asks = isTerminal(field);
+    const placed = here && !asks && insertDictation(field!, text, dictationLanguage());
+    if (!placed) show({ held: { text: [view.held?.text, text].filter(Boolean).join(' '), reason: !here ? 'moved' : asks ? 'terminal' : 'full' } });
     phase({ kind: 'idle' });
   }
 
@@ -117,7 +120,7 @@ export function createDictation() {
   function down(event: KeyboardEvent) {
     if (key && isKey(event)) { consume(event); return; }
     if (event.key === 'Escape' && (opening || recording || running)) { consume(event); drop(); return; }
-    if (event.repeat || !isShortcut('dictate', event) || document.activeElement?.closest('.xterm')) return;
+    if (event.repeat || !isShortcut('dictate', event) || keepsKeys(document.activeElement)) return;
     consume(event);
     key = { code: event.code, name: event.key, modifiers: [event.ctrlKey && 'Control', event.metaKey && 'Meta', event.altKey && 'Alt', event.shiftKey && 'Shift'].filter(name => name !== false) };
     void start();
@@ -130,7 +133,7 @@ export function createDictation() {
   }
   function mouseDown(event: MouseEvent) {
     if (event.button === mouse) { consume(event); return; }
-    if (mouse !== null || !isMouseShortcut('dictate', event) || document.activeElement?.closest('.xterm')) return;
+    if (mouse !== null || !isMouseShortcut('dictate', event) || keepsKeys(document.activeElement)) return;
     consume(event);
     mouse = event.button;
     void start();
@@ -182,11 +185,16 @@ export function createDictation() {
     /** Places the waiting words where the person has put the caret. */
     insert() {
       const { held, target } = view;
-      if (!held || !target?.isConnected || !writable(target)) return;
+      if (!held) return;
+      if (!target?.isConnected || !writable(target)) { show({ target: null }); return; }
       target.focus();
       if (insertDictation(target, held.text, dictationLanguage())) show({ held: null }); else show({ held: { ...held, reason: 'full' } });
     },
-    discard: () => show({ held: null }),
+    discard() {
+      const { target } = view, back = inPanel(document.activeElement);
+      show({ held: null });
+      if (back) target?.focus();
+    },
   };
 }
 export type DictationControl = ReturnType<typeof createDictation>;

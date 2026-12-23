@@ -49,10 +49,20 @@ Branchloom fügt nur Text ein. Es drückt nie Enter, sendet nichts und startet k
 - **Abbrechen** oder Esc verwirft die Aufnahme oder die laufende Erkennung. Ein sehr kurzer Druck nimmt nichts auf.
 - Wechselst du das Feld oder das Fenster, endet die Aufnahme. Was du bis dahin gesagt hast, wird erkannt. Ist das Feld danach nicht mehr aktiv, bleibt der Text in der Anzeige stehen. Dort kannst du ihn ändern, in das jetzige Feld einsetzen, kopieren oder verwerfen. Dasselbe gilt, wenn der Text nicht mehr in das Feld passt.
 - Sperrst du den Computer oder geht er schlafen, verwirft Branchloom Aufnahme und Erkennung.
-- In Passwort- und Schlüsselfeldern startet keine Aufnahme. In einem Terminal gehört die Taste dem laufenden Programm.
+- In Passwort- und Schlüsselfeldern startet keine Aufnahme.
 - Es läuft immer nur eine Aufnahme. Das Mikrofon ist nur an, solange die Anzeige „Aufnahme läuft“ zeigt.
 
 In derselben Rubrik wählst du das Mikrofon und den Nachlauf. So lange hört das Mikrofon nach dem Loslassen noch zu, anfangs 0,25 Sekunden. Fehlt das gewählte Mikrofon, sagt Branchloom das und nimmt nicht stillschweigend ein anderes. Unter **Ausprobieren** kannst du alles testen, dieser Text wird nicht gespeichert. Alle Angaben gelten für dieses Gerät.
+
+### Im Terminal
+
+Die Taste funktioniert auch, wenn du in einem laufenden Terminal schreibst, im Projekt-Terminal, im Terminal eines Agenten und im Terminal eines Teamprojekts. Dort wird der Text **nie von selbst eingesetzt**, denn ein falsch verstandener Befehl kann Schaden anrichten.
+
+1. Nach dem Loslassen steht der Text zur Prüfung in der Anzeige. Du kannst ihn ändern.
+2. Erst **In „…“ einsetzen** schreibt ihn in das genannte Terminal.
+3. Enter drückst du selbst.
+
+Zeilenumbrüche und Steuerzeichen werden vorher zu Leerzeichen, damit keine Zeile von selbst startet. Programme, die auf einzelne Tasten warten, etwa auf „y“ oder „n“, sehen den eingesetzten Text aber sofort. Ob ein Programm im Terminal gerade nach einem Passwort fragt, kann Branchloom nicht erkennen. Diktiere dort keins. Endet das Terminal vorher, bleibt der Text in der Anzeige stehen. In einem Terminal, das nur Ausgabe zeigt, nimmt die Taste nichts auf.
 
 ## Mit einem Knopf aufnehmen
 
@@ -66,7 +76,7 @@ Unter **Design** kannst du nach der Auswahl eines gespeicherten lokalen Elements
 
 ## Grenzen
 
-- Der Text entsteht nach dem Ende der Aufnahme. Text schon beim Sprechen, Diktat im Terminal, eine Taste außerhalb von Branchloom und Sprachausgabe gibt es noch nicht.
+- Der Text entsteht nach dem Ende der Aufnahme. Text schon beim Sprechen, eine Taste außerhalb von Branchloom und Sprachausgabe gibt es noch nicht.
 - Sie verwendet bewusst kein Cloud-Transkriptionsangebot und sendet keine Aufnahme an einen API-Anbieter. Die allgemeine Agent-CLI kann eigene Netzkommunikation ausführen; das ist von diesem Sprachpfad getrennt.
 - Offen sind Prüfungen mit echter Stimme, echtem Mikrofon und unter Windows.
 

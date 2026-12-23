@@ -27,7 +27,7 @@ Dieselbe Taste darf in Bereichen, die nie gleichzeitig zuhören, Verschiedenes t
 - Auf kyrillischen Tastaturen zählt der Platz der Taste, auf lateinischen der aufgedruckte Buchstabe. AltGr und Strg mit Alt sind ausgeschlossen, weil Windows beides nicht unterscheidet.
 - Auf dem Whiteboard gelten die Tasten, solange du auf der Fläche arbeitest, nie beim Schreiben in einer Box oder im Chat. Knöpfe und Hinweise nennen immer die Taste, die gerade gilt.
 - Tasten von Windows, vom Fenstermenü und von der Textbearbeitung sind gesperrt, zum Beispiel Strg+C, Strg+Z, Strg+R und Alt+F4.
-- **Diktieren** wirkt, solange du die Taste gedrückt hältst, und ist anfangs nicht belegt. Mehr dazu unter [Lokale Spracheingabe](VOICE.md#mit-gehaltener-taste-diktieren).
+- **Diktieren** wirkt, solange du die Taste gedrückt hältst, und ist anfangs nicht belegt. Es wirkt als einziges Kürzel vom Schreiben auch in einem laufenden Terminal, das Programm darin bekommt die Taste dann nicht. Mehr dazu unter [Lokale Spracheingabe](VOICE.md#mit-gehaltener-taste-diktieren).
 - Das Terminal behält immer mindestens ein Kürzel zum Verlassen. Sonst käme man mit der Tastatur nicht mehr heraus.
 
 ## Noch nicht einstellbar

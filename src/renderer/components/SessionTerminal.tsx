@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import type { Session } from '../../shared/types';
+import { registerTerminal } from '../dictation-field';
 import { forgetOutput, rememberOutput, shownOutput } from '../terminal-replay';
 import { comboLabel } from '../shortcut-language';
 import { isShortcut, useShortcuts } from '../shortcuts';
@@ -94,6 +95,9 @@ export function SessionTerminal({ session, ariaLabel, allowInput = true, autoFoc
     terminalRef.current = terminal;
     writtenRef.current = '';
     const replay = replayRef.current = { fresh: true, active: 0 };
+    if (terminal.textarea) registerTerminal(terminal.textarea, {
+      label: () => container.getAttribute('aria-label') ?? '', ready: () => runningRef.current && !replay.active, insert: text => terminal.paste(text),
+    });
     const fitAndResize = () => {
       if (!container.isConnected || container.clientWidth === 0 || container.clientHeight === 0) return;
       fit.fit();

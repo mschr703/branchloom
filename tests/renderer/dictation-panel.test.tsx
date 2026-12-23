@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Dictation } from '../../src/renderer/components/Dictation';
+import { registerTerminal } from '../../src/renderer/dictation-field';
 import { resetAllShortcuts, saveShortcut } from '../../src/renderer/shortcuts';
 import { getUserMedia, installMicrophone, named, prepareTranscription, removeMicrophone, speechSetup, track } from './fake-microphone';
 
@@ -124,4 +125,39 @@ it('moves into an open dialog, where nothing outside can be used', async () => {
   await act(async () => { dialog.dispatchEvent(new Event('close')); });
   expect(dialog.contains(panel())).toBe(false);
   expect(panel()!.querySelector('textarea')!.value).toBe('heute testen');
+});
+
+it('asks before words go into a terminal and says that Enter stays with the person', async () => {
+  const typed = vi.fn(), screen = document.createElement('div');
+  screen.className = 'xterm'; screen.innerHTML = '<textarea aria-label="Terminal input"></textarea>'; document.body.append(screen);
+  // xterm keeps its text area outside the window. The terminal itself is what must stay in sight.
+  const box = (top: number, bottom: number) => () => ({ top, bottom, left: 0, right: 1000, width: 1000, height: bottom - top }) as DOMRect;
+  screen.getBoundingClientRect = box(100, window.innerHeight - 5); screen.firstElementChild!.getBoundingClientRect = box(-9999, -9999);
+  registerTerminal(screen.firstElementChild as HTMLTextAreaElement, { label: () => 'Befehlsterminal', ready: () => true, insert: typed });
+  await focus(screen.firstElementChild as HTMLElement);
+  await send('keydown'); await wait(1000); expect(panel()!.dataset.place).toBe('top');
+  await send('keyup'); await wait(250);
+  expect(panel()!.textContent).toContain('Prüfe den Text');
+  expect(panel()!.textContent).toContain('Enter drückst du selbst');
+  expect(typed).not.toHaveBeenCalled();
+  // The terminal keeps Tab, so the person would not get to the button with the keyboard.
+  expect(document.activeElement).toBe(panel()!.querySelector('textarea'));
+  await act(async () => button('In „Befehlsterminal“ einsetzen').click());
+  expect(typed).toHaveBeenCalledWith('heute testen');
+  expect(panel()).toBeNull(); expect(document.activeElement).toBe(screen.firstElementChild);
+  await send('keydown'); await wait(1000); await send('keyup'); await wait(250);
+  await act(async () => button('Verwerfen').click());
+  expect(typed).toHaveBeenCalledTimes(1);
+  expect(panel()).toBeNull(); expect(document.activeElement).toBe(screen.firstElementChild);
+});
+
+it('warns about a terminal also when the words were meant for a field', async () => {
+  const screen = document.createElement('div');
+  screen.className = 'xterm'; screen.innerHTML = '<textarea></textarea>'; document.body.append(screen);
+  registerTerminal(screen.firstElementChild as HTMLTextAreaElement, { label: () => 'Befehlsterminal', ready: () => true, insert: vi.fn() });
+  await send('keydown'); await wait(1000); await focus(field('two'));
+  expect(panel()!.textContent).not.toContain('Enter');
+  await focus(screen.firstElementChild as HTMLElement);
+  expect(panel()!.textContent).toContain('Enter drückst du selbst');
+  await send('keyup');
 });

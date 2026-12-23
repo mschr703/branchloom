@@ -8,7 +8,7 @@ Du gibst Befehle im interaktiven Terminal ein; die App führt beim Öffnen des B
 
 Ein laufendes Terminal bleibt erhalten, wenn du die Ansicht oder das Projekt wechselst. Beim Zurückkehren siehst du auch die Ausgabe aus der Zwischenzeit. Alte Abfragen aus dieser Ausgabe beantwortet das Terminal nicht noch einmal, damit nichts in die laufende Shell getippt wird.
 
-Tab gehört in einem laufenden Terminal der Shell. Mit **F6** (änderbar unter [Tastenkürzel](SHORTCUTS.md)) verlässt du es und landest auf dem Bedienelement direkt davor, meist **Stoppen**. Programme im Terminal erhalten diese Taste deshalb nicht. In einem beendeten Terminal führt Tab wie gewohnt weiter.
+Tab gehört in einem laufenden Terminal der Shell. Mit **F6** (änderbar unter [Tastenkürzel](SHORTCUTS.md)) verlässt du es und landest auf dem Bedienelement direkt davor, meist **Stoppen**. Programme im Terminal erhalten diese Taste deshalb nicht. In einem beendeten Terminal führt Tab wie gewohnt weiter. Hast du eine Taste zum [Diktieren](VOICE.md#im-terminal) festgelegt, gehört auch sie Branchloom. Diktierter Text kommt erst nach deiner Bestätigung an und nie mit Enter.
 
 Die letzten 30 Terminals sind im Bereich auswählbar. Ihre Ausgabe wird im lokalen App-Datenordner in SQLite auf die letzten 100.000 Zeichen begrenzt. Ein App-Neustart markiert einen damals laufenden Terminalprozess als fehlgeschlagen und startet ihn nicht erneut. Für einen neuen Prozess musst du erneut **Terminal starten** wählen.
 

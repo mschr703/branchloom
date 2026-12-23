@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createDictation } from '../../src/renderer/dictation';
+import { registerTerminal } from '../../src/renderer/dictation-field';
 import { resetAllShortcuts, saveShortcut } from '../../src/renderer/shortcuts';
 import { saveVoiceSettings } from '../../src/renderer/voice-settings';
 import { FakeRecorder, getUserMedia, installMicrophone, named, prepareTranscription, removeMicrophone, speechSetup, stream, track } from './fake-microphone';
@@ -138,6 +139,56 @@ it('leaves every key to a terminal', async () => {
   await settle();
   expect(getUserMedia).not.toHaveBeenCalled();
   expect(phase()).toEqual({ kind: 'idle' });
+});
+
+/** A terminal that takes input. What arrives there is typed into a real shell. */
+function terminal(ready = true) {
+  const typed = vi.fn(), state = { ready };
+  registerTerminal(field('term'), { label: () => 'Befehlsterminal', ready: () => state.ready, insert: typed });
+  field('term').focus();
+  return { typed, state };
+}
+
+it('records in a terminal but waits for the person before anything gets there', async () => {
+  const { typed } = terminal();
+  transcribe.mockResolvedValue('git status');
+  const passed = vi.fn(); field('term').addEventListener('keydown', passed); field('term').addEventListener('keyup', passed);
+  await speak(); await vi.advanceTimersByTimeAsync(5000);
+  expect(passed).not.toHaveBeenCalled();
+  expect(typed).not.toHaveBeenCalled();
+  expect(dictation.view()).toMatchObject({ held: { text: 'git status', reason: 'terminal' }, target: field('term') });
+  dictation.insert();
+  expect(typed).toHaveBeenCalledTimes(1);
+  expect(typed).toHaveBeenCalledWith('git status');
+  expect(document.activeElement).toBe(field('term'));
+  expect(field('term').value).toBe('');
+  expect(dictation.view().held).toBeNull();
+});
+
+it('takes every line break and control character out of the words for a terminal', async () => {
+  const { typed } = terminal();
+  transcribe.mockResolvedValue('eins\r\nzwei\u001b[201~\n');
+  await speak(); await vi.advanceTimersByTimeAsync(250);
+  dictation.edit(' ' + dictation.view().held!.text + '\n\u2028rm\r');
+  dictation.insert();
+  expect(typed.mock.calls[0]![0]).toMatch(/^ eins zwei \[201~ rm $/);
+});
+
+it('keeps the words when the terminal has ended in the meantime', async () => {
+  const { typed, state } = terminal();
+  await speak(); await vi.advanceTimersByTimeAsync(250);
+  state.ready = false;
+  dictation.insert();
+  expect(typed).not.toHaveBeenCalled();
+  expect(dictation.view().held).toEqual({ text: 'heute testen', reason: 'terminal' });
+  field('one').focus(); dictation.insert();
+  expect(field('one').value).toBe('heute testen');
+});
+
+it('leaves the key to a terminal that only shows output', async () => {
+  terminal(false);
+  expect(press().defaultPrevented).toBe(false); await settle();
+  expect(getUserMedia).not.toHaveBeenCalled();
 });
 
 it('stops at once when the field changes and keeps the words for the person to place', async () => {

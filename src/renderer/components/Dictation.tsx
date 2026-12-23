@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { createDictation, type DictationControl, type DictationView } from '../dictation';
-import { fieldLabel } from '../dictation-field';
+import { fieldLabel, isTerminal } from '../dictation-field';
 import type { LanguagePreference } from '../language';
 import { fill } from '../shortcut-language';
 import { voiceProblem, voiceText } from '../voice-language';
@@ -46,11 +46,14 @@ function Panel({ dictation, view: { phase, held, target }, language }: { dictati
   useLayoutEffect(() => { panel.current?.showPopover?.(); }, []);
   // The field stays in sight, also when it sits at the lower edge like the one of a chat.
   useLayoutEffect(() => {
-    const element = panel.current!, field = target?.getBoundingClientRect(), own = element.getBoundingClientRect();
+    const element = panel.current!, field = (target?.closest('.xterm') ?? target)?.getBoundingClientRect(), own = element.getBoundingClientRect();
     const covers = field && field.bottom > window.innerHeight - own.height - 2 * EDGE && field.top < window.innerHeight
       && field.right > (window.innerWidth - own.width) / 2 && field.left < (window.innerWidth + own.width) / 2;
     element.dataset.place = covers ? 'top' : 'bottom';
   }, [target, held?.reason, phase.kind]);
+  const words = useRef<HTMLTextAreaElement>(null);
+  // The terminal keeps Tab for itself, so the way to the button starts here.
+  useEffect(() => { if (held?.reason === 'terminal') words.current?.focus(); }, [held?.reason, held?.text]);
   const active = phase.kind === 'opening' || phase.kind === 'recording' || phase.kind === 'working';
   const name = target?.isConnected ? fieldLabel(target) : '';
 
@@ -69,8 +72,8 @@ function Panel({ dictation, view: { phase, held, target }, language }: { dictati
     </div>}
     {held && <div className="dictation-held">
       <p role="status">{t[held.reason]}</p>
-      <textarea aria-label={t.heldLabel} rows={3} value={held.text} onChange={event => dictation.edit(event.currentTarget.value)} />
-      {!target && <small>{t.pickField}</small>}
+      <textarea ref={words} aria-label={t.heldLabel} rows={3} value={held.text} onChange={event => dictation.edit(event.currentTarget.value)} />
+      {!target ? <small>{t.pickField}</small> : isTerminal(target) && <small>{t.terminalEnter}</small>}
       <div className="dictation-actions">
         <button type="button" className="primary-button" disabled={!target || !held.text.trim()} onMouseDown={keepCaret} onClick={dictation.insert}>
           {name ? fill(t.insertInto, { field: name }) : t.insert}</button>
