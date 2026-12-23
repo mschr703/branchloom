@@ -4308,7 +4308,7 @@ function createWindow(): void {
               const screenshotImage = document.querySelector('.card-qa-screenshot img[src^="data:image/png;base64,"]');
               if (!screenshotImage) throw new Error('QA-Screenshot wurde nach Klick nicht im Kartenbericht geöffnet.');
               await screenshotImage.decode();
-              if (!screenshotImage.naturalWidth || screenshotImage.naturalWidth > 960 || screenshotImage.naturalHeight > 600) throw new Error('QA-Screenshot überschreitet die begrenzten Bildmaße.');
+              if (!screenshotImage.naturalWidth || screenshotImage.naturalWidth > 768 || screenshotImage.naturalHeight > 1024) throw new Error('QA-Screenshot überschreitet die gewählte Prüfgröße.');
               for (let attempt = 0; attempt < 100 && qaButton.disabled; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               if (qaButton.disabled) throw new Error('Zweiter QA-Lauf konnte nicht gestartet werden.');
               viewportSetter.call(qaViewport, 'mobile');
