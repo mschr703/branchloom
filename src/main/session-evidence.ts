@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { recordLocalManagerResult } from './team-manager-results';
+import { installRunGitLines, readRunGitLines, saveRunGitLines } from './run-git-lines';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type Database from 'better-sqlite3';
@@ -50,6 +51,7 @@ export function installSessionEvidence(db: Database.Database): void {
   const columns = db.pragma('table_info(session_run_memory)') as Array<{ name: string }>;
   if (!columns.some(column => column.name === 'git_commit')) db.exec('ALTER TABLE session_run_memory ADD COLUMN git_commit TEXT');
   if (!columns.some(column => column.name === 'git_state')) db.exec('ALTER TABLE session_run_memory ADD COLUMN git_state TEXT');
+  installRunGitLines(db);
 }
 
 function git(cwd: string, args: string[]): string | null {
@@ -138,6 +140,7 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
   const tracked = trackedPaths.split('\0').filter(Boolean);
   const untracked = untrackedPaths.split('\0').filter(Boolean);
   const paths = [...new Set([...tracked, ...untracked])].sort();
+  const lines = await readRunGitLines({ cwd, base: launch.git_head, head, untracked, signal, run }).catch(() => null);
   const saved = store.db.prepare(`INSERT OR IGNORE INTO session_run_git_result
     (session_id, git_scope, git_head, git_dirty, git_checked_at, files_json, file_count, truncated, preexisting_changes)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(sessionId, point.scope, point.head, Number(point.dirty),
@@ -146,6 +149,7 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
     try { recordLocalManagerResult(store.db, sessionId, cwd, paths); }
     catch { /* Missing manager evidence keeps the agreement pending. Keep the Git receipt. */ }
   }
+  if (saved.changes && lines) saveRunGitLines(store.db, sessionId, lines);
   return saved.changes === 1;
 }
 

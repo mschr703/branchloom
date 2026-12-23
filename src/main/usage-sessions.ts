@@ -1,12 +1,17 @@
 import { codexTokenUsage, USAGE_PAGE_LIMIT, type UsageSession, type UsageSessionPage } from '../shared/usage';
 import type { StudioStore } from './store';
 
-type UsageRow = Omit<UsageSession, 'tokens' | 'memory' | 'work' | 'launch'> & {
+type UsageRow = Omit<UsageSession, 'tokens' | 'memory' | 'work' | 'launch' | 'changes'> & {
   provider: string | null; model: string | null; effort: string | null;
   input_tokens: number | null; cached_input_tokens: number | null; output_tokens: number | null;
   sources: number; characters: number | null;
   commands: number | null; file_changes: number; tools: number; subagents: number; cache_write_tokens: number | null; partial: number;
+  git_base: string | null; git_head: string | null; git_dirty: number; file_count: number; preexisting_changes: number;
+  added: number | null; removed: number | null; uncounted: number | null; mixed: number | null; keys_json: string | null;
 };
+
+/** A page keeps at most this many file marks, newest runs first. Without its marks a run still has its own file count. */
+const MAX_PAGE_KEYS = 50_000;
 
 /** One row per stored session. Never read a terminal transcript, raw log, note or prompt for usage. */
 export function readUsageSessions(store: StudioStore, input: { projectId: string; since: string }): UsageSessionPage {
@@ -22,6 +27,7 @@ export function readUsageSessions(store: StudioStore, input: { projectId: string
       t.input_tokens, t.cached_input_tokens, t.output_tokens,
       w.commands, w.file_changes, w.tools, w.subagents, w.cache_write_tokens, w.partial,
       e.agent_kind AS provider, e.configured_model AS model, e.configured_effort AS effort,
+      e.git_head AS git_base, g.git_head, g.git_dirty, g.file_count, g.preexisting_changes, l.added, l.removed, l.uncounted, l.mixed, l.keys_json,
       (SELECT COUNT(*) FROM session_run_memory m WHERE m.session_id = s.id) AS sources,
       (SELECT SUM(m.characters) FROM session_run_memory m WHERE m.session_id = s.id) AS characters
     FROM sessions s JOIN cards c ON c.id = s.card_id AND c.project_id = s.project_id
@@ -29,17 +35,29 @@ export function readUsageSessions(store: StudioStore, input: { projectId: string
     LEFT JOIN session_codex_usage t ON t.session_id = s.id
     LEFT JOIN session_codex_work w ON w.session_id = s.id
     LEFT JOIN session_run_evidence e ON e.session_id = s.id
+    LEFT JOIN session_run_git_result g ON g.session_id = s.id
+    LEFT JOIN session_run_git_lines l ON l.session_id = s.id
     WHERE s.project_id = ? AND s.started_at >= ? ORDER BY s.started_at DESC, s.id DESC LIMIT ?`)
     .all(input.projectId, input.since, USAGE_PAGE_LIMIT + 1) as UsageRow[];
+  let keysLeft = MAX_PAGE_KEYS;
+  const fileKeys = (json: string | null): string[] => {
+    const keys = json ? JSON.parse(json) as string[] : [];
+    if (keys.length > keysLeft) return [];
+    keysLeft -= keys.length;
+    return keys;
+  };
   return {
     truncated: rows.length > USAGE_PAGE_LIMIT,
     sessions: rows.slice(0, USAGE_PAGE_LIMIT).map(({ input_tokens, cached_input_tokens, output_tokens, sources, characters,
-      commands, file_changes, tools, subagents, cache_write_tokens, partial, provider, model, effort, ...session }) => {
+      commands, file_changes, tools, subagents, cache_write_tokens, partial, provider, model, effort,
+      git_base, git_head, git_dirty, file_count, preexisting_changes, added, removed, uncounted, mixed, keys_json, ...session }) => {
       const tokens = codexTokenUsage(input_tokens, cached_input_tokens, output_tokens);
       return { ...session, ...(tokens ? { tokens } : {}),
         ...(sources && characters ? { memory: { sources, excerptCharacters: characters } } : {}),
         ...(commands === null ? {} : { work: { commands, fileChanges: file_changes, tools, subagents, cacheWriteTokens: cache_write_tokens, partial: partial === 1 } }),
-        ...(provider === null ? {} : { launch: { provider, model, effort } }) };
+        ...(provider === null ? {} : { launch: { provider, model, effort } }),
+        ...(git_base && git_head ? { changes: { base: git_base, head: git_head, open: git_dirty === 1, files: file_count, added, removed,
+          uncounted: uncounted ?? 0, mixed: preexisting_changes === 1 || mixed === 1, keys: fileKeys(keys_json) } } : {}) };
     }),
   };
 }

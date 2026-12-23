@@ -32,12 +32,18 @@ export function usageFilterOptions(page: UsageSessionPage, filters: UsageFilters
     .sort((a, b) => b.runs - a.runs || Number(!a.value) - Number(!b.value) || a.value.localeCompare(b.value));
 }
 
-export type UsageSortKey = 'start' | 'task' | 'outcome' | 'duration' | 'tokens' | 'steps';
+export type UsageSortKey = 'start' | 'task' | 'outcome' | 'duration' | 'tokens' | 'steps' | 'lines';
 export interface UsageSort { key: UsageSortKey; down: boolean }
 
 /** Commands, file changes and tool calls together. Null when the run was not counted. */
 export function usageSteps(session: UsageSession): number | null {
   return session.work ? session.work.commands + session.work.fileChanges + session.work.tools : null;
+}
+
+/** Added and removed lines together. Null when the run has no counted comparison. */
+export function usageLines(session: UsageSession): number | null {
+  const { added, removed } = session.changes ?? { added: null, removed: null };
+  return added === null || removed === null ? null : added + removed;
 }
 
 export function sortUsageRuns(sessions: readonly UsageSession[], sort: UsageSort, now: number): UsageSession[] {
@@ -47,6 +53,7 @@ export function sortUsageRuns(sessions: readonly UsageSession[], sort: UsageSort
     if (sort.key === 'duration') return usageRunDurationMs(session, now);
     if (sort.key === 'tokens') return session.tokens ? session.tokens.inputTokens + session.tokens.outputTokens : null;
     if (sort.key === 'steps') return usageSteps(session);
+    if (sort.key === 'lines') return usageLines(session);
     return Date.parse(session.startedAt);
   };
   return sessions.map(session => ({ session, value: value(session) })).sort((a, b) => {

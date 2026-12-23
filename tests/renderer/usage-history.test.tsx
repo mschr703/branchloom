@@ -169,7 +169,7 @@ describe('usage history in the panel', () => {
     expect(text('.usage-recent')).toContain('Aufgabe missing');
     expect([...host.querySelectorAll('.usage-card-row')]).toHaveLength(1);
     expect([...host.querySelectorAll('.usage-agent')]).toHaveLength(1);
-    expect([...host.querySelectorAll('.usage-consumption:not(.usage-work) dd')].map(item => item.textContent)).toEqual(['Nicht erfasst', 'Nicht erfasst']);
+    expect([...host.querySelectorAll('.usage-consumption[aria-label="Verbrauch"] dd')].map(item => item.textContent)).toEqual(['Nicht erfasst', 'Nicht erfasst']);
     await click(host.querySelector<HTMLButtonElement>('.usage-selection button')!);
     expect(host.querySelector('.usage-selection button')).toBeNull();
     expect([...host.querySelectorAll('.usage-card-row')]).toHaveLength(6);

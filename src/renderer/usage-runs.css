@@ -8,10 +8,10 @@
 .usage-runs th[aria-sort] button { color: var(--text); font-weight: 650; }
 .usage-runs th button:hover, .usage-run-open:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .usage-runs td { padding: 11px 10px 11px 0; border-bottom: 1px solid var(--border); vertical-align: top; font-variant-numeric: tabular-nums; }
-.usage-runs .is-duration, .usage-runs .is-tokens, .usage-runs .is-steps { text-align: right; white-space: nowrap; }
-.usage-runs .is-steps { padding-right: 0; }
+.usage-runs .is-duration, .usage-runs .is-tokens, .usage-runs .is-steps, .usage-runs .is-lines { text-align: right; white-space: nowrap; }
+.usage-runs .is-lines { padding-right: 0; }
 .usage-runs .is-start { color: var(--muted); white-space: nowrap; }
-.usage-runs td.is-task { width: 46%; min-width: 0; }
+.usage-runs td.is-task { width: 42%; min-width: 0; }
 .usage-runs td.is-task > div { display: flex; align-items: flex-start; gap: 6px; }
 .usage-runs td small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .usage-runs .is-missing { color: var(--muted); }
@@ -25,12 +25,12 @@
   .usage-runs thead tr { display: flex; flex-wrap: wrap; gap: 0 14px; border-bottom: 1px solid var(--border); }
   .usage-runs th { padding: 0; border: 0; }
   .usage-runs th button { min-height: 36px; }
-  .usage-runs tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .usage-runs tbody tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 10px; padding: 12px 0; border-bottom: 1px solid var(--border); }
   .usage-runs td { padding: 0; border: 0; }
   .usage-runs td.is-task { grid-column: 1 / -1; grid-row: 1; width: auto; }
   .usage-runs td.is-start { grid-column: 1 / 3; }
-  .usage-runs td.is-outcome { text-align: right; }
-  .usage-runs :is(td.is-duration, td.is-tokens, td.is-steps) { text-align: left; white-space: normal; }
+  .usage-runs td.is-outcome { grid-column: 3 / -1; text-align: right; }
+  .usage-runs :is(td.is-duration, td.is-tokens, td.is-steps, td.is-lines) { text-align: left; white-space: normal; }
   .usage-runs td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: 11px; }
   .usage-runs td.is-task > div { align-items: center; }
   .usage-run-card { min-width: 32px; min-height: 32px; }

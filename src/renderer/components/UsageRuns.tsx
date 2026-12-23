@@ -6,7 +6,7 @@ import type { LanguagePreference } from '../language';
 import { includeTokens } from '../token-usage';
 import { useUiLanguage } from '../ui-language';
 import { formatUsageDuration, usageOrigin, usageOutcome, usageRunDurationMs, type UsageOutcome } from '../usage-data';
-import { usageFilterKeys, usageFilterOptions, usageSteps, type UsageFilterKey, type UsageFilters, type UsageSort, type UsageSortKey } from '../usage-filter';
+import { usageFilterKeys, usageFilterOptions, usageLines, usageSteps, type UsageFilterKey, type UsageFilters, type UsageSort, type UsageSortKey } from '../usage-filter';
 import { activityFormats, activityText, displayDuration, displayTokens } from './activity-language';
 import { AGENT_KIND_NAMES, AgentIdentity } from './AgentIdentity';
 import { usageText } from './usage-language';
@@ -51,7 +51,7 @@ export function UsageFilterBar({ page, filters, agents, onChange }: {
   </div>;
 }
 
-const columns: UsageSortKey[] = ['start', 'task', 'outcome', 'duration', 'tokens', 'steps'];
+const columns: UsageSortKey[] = ['start', 'task', 'outcome', 'duration', 'tokens', 'steps', 'lines'];
 
 /** Every row leads to the stored output of exactly this run. */
 export function UsageRuns({ sessions, total, sort, onSort, agents, availableCardIds, now, onOpenSession, onOpenCard, more }: {
@@ -85,9 +85,11 @@ export function UsageRuns({ sessions, total, sort, onSort, agents, availableCard
         const duration = usageRunDurationMs(session, now);
         const started = new Date(session.startedAt);
         const steps = usageSteps(session);
-        const { work, tokens, launch, memory } = session;
+        const { work, tokens, launch, memory, changes } = session;
         const parts = work && (['commands', 'fileChanges', 'tools', 'subagents'] as const)
           .map(key => `${usageText(language, key)}: ${numbers.format(work[key])}`).join(' · ');
+        const comparison = changes && [`${usageText(language, 'changedFiles')}: ${numbers.format(changes.files)}`,
+          usageText(language, changes.open ? 'comparisonOpen' : 'comparison', { a: changes.base.slice(0, 7), b: changes.head.slice(0, 7) })].join(' · ');
         return <tr className="usage-recent-row" key={session.id}>
           <td className="is-start"><time dateTime={session.startedAt}>{shortDay.format(started)} {shortTime.format(started)}</time></td>
           <td className="is-task"><div>
@@ -106,6 +108,10 @@ export function UsageRuns({ sessions, total, sort, onSort, agents, availableCard
           <td className="is-steps" data-label={usageText(language, 'steps')} title={parts}>
             {steps === null ? missing : work!.partial ? usageText(language, 'atLeast', { n: numbers.format(steps) }) : numbers.format(steps)}
             {parts && <span className="sr-only"> ({parts})</span>}</td>
+          <td className="is-lines" data-label={usageText(language, 'lines')} title={comparison}>
+            {usageLines(session) === null ? missing : <>+{numbers.format(changes!.added!)} −{numbers.format(changes!.removed!)}</>}
+            {comparison && <span className="sr-only"> ({comparison})</span>}
+            {changes?.mixed && <small>{usageText(language, 'mixedRun')}</small>}</td>
         </tr>;
       })}</tbody>
     </table> : <p className="usage-empty">{t.noRuns}</p>}

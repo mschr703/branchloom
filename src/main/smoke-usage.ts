@@ -44,6 +44,14 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
   const recordedAt = new Date().toISOString();
   launch.run(direct.id, 'synthetic-large', 'high', recordedAt, recordedAt);
   launch.run(queued.id, 'synthetic-small', 'low', recordedAt, recordedAt);
+  store.db.prepare('UPDATE session_run_evidence SET git_head = ? WHERE session_id IN (?, ?)').run('a'.repeat(40), direct.id, queued.id);
+  const gitResult = store.db.prepare(`INSERT INTO session_run_git_result (session_id, git_scope, git_head, git_dirty, git_checked_at, files_json, file_count, truncated, preexisting_changes)
+    VALUES (?, 'project', ?, 0, ?, '[]', ?, 0, 0)`);
+  const gitLines = store.db.prepare('INSERT INTO session_run_git_lines (session_id, added, removed, uncounted, mixed, keys_json) VALUES (?, ?, ?, 0, 0, ?)');
+  gitResult.run(direct.id, 'b'.repeat(40), recordedAt, 2);
+  gitLines.run(direct.id, 1200, 30, '["one","two"]');
+  gitResult.run(queued.id, 'c'.repeat(40), recordedAt, 1);
+  gitLines.run(queued.id, 10, 5, '["one"]');
   const source = store.usageSessions({ projectId: project.id, since: new Date(Date.now() - 86_400_000).toISOString() });
   if (source.sessions.length !== 4 || source.sessions.find((item) => item.id === old.id)?.origin !== 'unknown'
     || source.sessions.find((item) => item.id === queued.id)?.origin !== 'queue'
@@ -89,6 +97,9 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
     const steps = document.querySelector('.usage-work')?.textContent ?? '';
     if (!steps.includes('Befehle1') || !steps.includes('Werkzeugaufrufe1') || !steps.includes('Gezählte Läufe: 1 von 4')
       || !steps.includes('KontextverdichtungenNicht erfasst')) throw new Error('Counted work or its coverage is wrong: ' + steps);
+    const changed = document.querySelector('.usage-changes')?.textContent ?? '';
+    if (!changed.includes('Geänderte Dateien2') || !changed.includes('Davon in mehreren Läufen: 1') || !changed.includes('Hinzugefügte Zeilen1.210')
+      || !changed.includes('Entfernte Zeilen35') || !changed.includes('Verglichene Läufe: 2 von 4')) throw new Error('Git comparison or its coverage is wrong: ' + changed);
     const measure = [...document.querySelectorAll('.usage-measure button')].find((item) => item.textContent === 'Token');
     measure.click();
     const today = await wait(() => [...document.querySelectorAll('.usage-day')]
@@ -116,6 +127,9 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
     await wait(() => titles().length === 4 && document.activeElement?.closest('.usage-filters'), 'cleared filter');
     document.querySelector('.usage-runs th.is-tokens button').click();
     await wait(() => document.querySelector('.usage-runs th.is-tokens').getAttribute('aria-sort') === 'descending' && titles()[0] === 'Direct run', 'sorting by tokens');
+    document.querySelector('.usage-runs th.is-lines button').click();
+    await wait(() => document.querySelector('.usage-runs th.is-lines').getAttribute('aria-sort') === 'descending' && titles().slice(0, 2).join() === 'Direct run,Queue run'
+      && document.querySelector('.usage-runs td.is-lines').textContent.startsWith('+1.200 −30'), 'sorting by lines');
     const opener = [...document.querySelectorAll('.usage-run-open')].find((item) => item.textContent.startsWith('Queue run'));
     opener.focus();
     opener.click();

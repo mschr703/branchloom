@@ -64,6 +64,24 @@ export interface RunWorkCounts {
   partial: boolean;
 }
 
+/** The checkout at the end of a run compared with the commit at its start. It does not say who wrote a line. */
+export interface RunGitChanges {
+  base: string;
+  head: string;
+  /** The end also holds changes without a commit. */
+  open: boolean;
+  files: number;
+  /** Null when only the files were recorded. */
+  added: number | null;
+  removed: number | null;
+  /** Files without lines, such as pictures, or too large to count. */
+  uncounted: number;
+  /** Earlier open changes, a merge or another run in the same folder are part of the comparison. */
+  mixed: boolean;
+  /** One short mark per file, so that several runs can be added up without counting a file twice. */
+  keys: string[];
+}
+
 /** Small, output-free local record for usage summaries. No provider token data is inferred here. */
 export interface UsageSession {
   id: string;
@@ -80,6 +98,7 @@ export interface UsageSession {
   tokens?: CodexTokenUsage;
   memory?: { sources: number; excerptCharacters: number };
   work?: RunWorkCounts;
+  changes?: RunGitChanges;
   /** Recorded at the start. Runs from older versions have none. Null means that the profile left the choice to the CLI. */
   launch?: { provider: string; model: string | null; effort: string | null };
 }

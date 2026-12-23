@@ -135,6 +135,28 @@ export function UsageWork({ usage }: { usage: ProjectUsage }) {
   </section>;
 }
 
+/** Each run is compared on its own, so the lines are work of runs and never the change of the whole project. */
+export function UsageChanges({ usage }: { usage: ProjectUsage }) {
+  const language = useUiLanguage();
+  const { changes } = usage;
+  const format = (value: number) => activityFormats[language].numbers.format(value);
+  const figure = (value: number, partial = false) => !changes?.comparedRuns ? usageText(language, 'notRecorded')
+    : partial ? usageText(language, 'atLeast', { n: format(value) }) : format(value);
+  const missing = changes?.comparedRuns ? undefined : 'is-missing';
+  return <section className="usage-consumption usage-changes" aria-label={usageText(language, 'changes')}>
+    <div className="usage-section-head"><h3>{usageText(language, 'changes')}</h3>
+      {usage.runs > 0 && <span>{usageText(language, 'compared', { a: changes?.comparedRuns ?? 0, b: usage.runs })}</span>}</div>
+    <dl>
+      <div><dt>{usageText(language, 'changedFiles')}</dt><dd className={missing}>{figure(changes?.files ?? 0, changes?.partial)}</dd>
+        {changes && changes.sharedFiles > 0 && <dd className="usage-basis">{usageText(language, 'sharedFiles', { n: format(changes.sharedFiles) })}</dd>}</div>
+      <div><dt>{usageText(language, 'addedLines')}</dt><dd className={missing}>{figure(changes?.added ?? 0)}</dd></div>
+      <div><dt>{usageText(language, 'removedLines')}</dt><dd className={missing}>{figure(changes?.removed ?? 0)}</dd></div>
+    </dl>
+    <p>{[usageText(language, 'changesNote'), changes?.mixedRuns && usageText(language, 'mixedNote', { n: format(changes.mixedRuns) }),
+      changes?.uncounted && usageText(language, 'uncountedNote')].filter(Boolean).join(' ')}</p>
+  </section>;
+}
+
 export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOpenWorkflow, onOpenCard, onOpenSession }: Props) {
   const language = useUiLanguage();
   const t = activityText[language];
@@ -194,6 +216,7 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
     </div>
     <UsageConsumption usage={shown} />
     <UsageWork usage={shown} />
+    <UsageChanges usage={shown} />
     <div className="usage-outcomes" aria-label={t.moreOutcomes}><strong>{t.outcomes}</strong><span>{shown.completed} {t.completed}</span><span>{shown.stopped} {t.halted}</span><span>{shown.unknownOutcome} {t.unknown}</span><small>{t.exitHint}</small></div>
     <div className="usage-analysis">
       <section className="usage-agents" aria-label={t.byAgent}><div className="usage-section-head"><h3>{t.agents}</h3><span>{shown.agents.length} {t.during}</span></div>

@@ -17,6 +17,19 @@ export interface WorkTotals {
   cacheWriteRuns: number;
   cacheWriteTokens: number;
 }
+/** Git comparisons of single runs added up. Lines of overlapping runs count in each of them, a file counts once. */
+export interface ChangeTotals {
+  comparedRuns: number;
+  /** Left out, because the comparison also holds work from elsewhere. */
+  mixedRuns: number;
+  files: number;
+  sharedFiles: number;
+  added: number;
+  removed: number;
+  uncounted: number;
+  /** Not every file could be told apart, so the number of files can be higher. */
+  partial: boolean;
+}
 export interface UsageDay {
   key: string;
   label: string;
@@ -47,6 +60,7 @@ export interface ProjectUsage {
   tokens?: TokenTotals;
   rate?: TokenRate;
   work?: WorkTotals;
+  changes?: ChangeTotals;
 }
 
 export type UsageOutcome = 'running' | 'failed' | 'stopped' | 'completed' | 'unknown';
@@ -125,6 +139,21 @@ function includeWork(previous: WorkTotals | undefined, work: UsageSession['work'
   return totals;
 }
 
+function changeTotals(sessions: readonly UsageSession[]): ChangeTotals | undefined {
+  const compared = sessions.flatMap(({ changes }) => changes && changes.added !== null && changes.removed !== null
+    ? [{ ...changes, added: changes.added, removed: changes.removed }] : []);
+  if (!compared.length) return undefined;
+  const own = compared.filter(change => !change.mixed);
+  const runsPerFile = new Map<string, number>();
+  for (const change of own) for (const key of change.keys) runsPerFile.set(key, (runsPerFile.get(key) ?? 0) + 1);
+  const sum = (key: 'added' | 'removed' | 'uncounted') => own.reduce((total, change) => total + change[key], 0);
+  return { comparedRuns: own.length, mixedRuns: compared.length - own.length,
+    files: own.reduce((most, change) => Math.max(most, change.files), runsPerFile.size),
+    sharedFiles: [...runsPerFile.values()].filter(runs => runs > 1).length,
+    added: sum('added'), removed: sum('removed'), uncounted: sum('uncounted'),
+    partial: own.some(change => change.files > change.keys.length) };
+}
+
 /** Null when there is no basis. Under a minute of running time the hourly figure would mostly be noise. */
 export function tokensPerHour(rate: TokenRate | undefined): number | null {
   return rate && rate.durationMs >= 60_000 ? Math.round(rate.tokens / (rate.durationMs / 3_600_000)) : null;
@@ -164,6 +193,7 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
   let rate: TokenRate | undefined;
   let work: WorkTotals | undefined;
   const seen = new Set<string>();
+  const counted: UsageSession[] = [];
   const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
   for (const session of page.sessions) {
     const started = new Date(session.startedAt);
@@ -172,6 +202,7 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
     const day = byDay.get(localDay(started));
     if (!day || seen.has(session.id)) continue;
     seen.add(session.id);
+    counted.push(session);
     day.runs += 1;
     runs += 1;
     const origin = usageOrigin(session);
@@ -234,12 +265,13 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
       if (isFailed) workflow.failed += 1;
     }
   }
+  const changes = changeTotals(counted);
   return { truncated: page.truncated, runs, active, failed: failures, stopped, completed, unknownOutcome, knownDurationMs, unknownDurationCount,
     agents: [...byAgent.values()].sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name, 'de')),
     origins, workflows: [...byWorkflow.values()].sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name, 'de')),
     cards: [...byCard.values()].map(({ agentIds: _agentIds, ...card }) => card)
       .sort((a, b) => b.runs - a.runs || a.title.localeCompare(b.title, 'de')),
-    days, ...(tokens ? { tokens } : {}), ...(rate ? { rate } : {}), ...(work ? { work } : {}) };
+    days, ...(tokens ? { tokens } : {}), ...(rate ? { rate } : {}), ...(work ? { work } : {}), ...(changes ? { changes } : {}) };
 }
 
 export function formatUsageDuration(ms: number): string {
