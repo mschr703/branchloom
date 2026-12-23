@@ -10,6 +10,9 @@ export interface TeamBoardAutoFill {
   blocked?: 'capacity' | 'error';
 }
 
+/** Card ids, the newest first. */
+export interface TeamCardInbox { /** They have no box yet. */ waiting: string[]; /** The team has set them aside. */ hidden: string[] }
+
 export interface TeamWhiteboardSnapshot {
   projectId: string;
   revision: number;
@@ -23,6 +26,8 @@ export interface TeamWhiteboardSnapshot {
   cardBoxesEnabled?: true;
   /** Sub-boards. Only for an app that asks for them. Without it, everything in the answer lies on the main board. */
   levelsEnabled?: true;
+  /** Cards beside the Whiteboard. Omitted by coordinators that do not know this list. */
+  cardInbox?: TeamCardInbox;
   /** Omitted by coordinators that do not manage automatic card placement. */
   boardAutoFill?: TeamBoardAutoFill;
   sections?: WhiteboardSection[];
@@ -32,6 +37,8 @@ export interface TeamWhiteboardSnapshot {
 export type TeamWhiteboardOperation =
   | { kind: 'set-board-auto-fill'; enabled: boolean; expectedVersion: number }
   | { kind: 'sync-board-cards'; cardIds: string[] }
+  /** For everybody in the project. Nothing about the cards themselves changes. */
+  | { kind: 'hide-cards'; cardIds: string[]; hidden: boolean }
   | { kind: 'create-column'; title: string; x: number; y: number; boardId?: string | null }
   | { kind: 'update-column'; id: string; expectedUpdatedAt: string; title?: string; x?: number; y?: number }
   | { kind: 'delete-column'; id: string; expectedUpdatedAt: string }

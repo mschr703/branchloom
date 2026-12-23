@@ -15,7 +15,7 @@ import { WHITEBOARD_CHANGES_CONFLICT } from '../../shared/whiteboard-changes';
 import { CARD_BOX_WIDTH, cardBoxHeight, cardSpot } from '../../shared/whiteboard-places';
 import { useWhiteboardHints } from './whiteboard-tool-language';
 import { WhiteboardBoardMap } from './WhiteboardBoardMap';
-import { cardDragType, useWhiteboardInbox, WhiteboardInbox, WhiteboardInboxButton } from './WhiteboardInbox';
+import { besideInbox, cardDragType, useWhiteboardInbox, WhiteboardInbox, WhiteboardInboxButton } from './WhiteboardInbox';
 import { useArrivingPlaces, useWhiteboardPlaces, WhiteboardPlaces } from './WhiteboardPlaces';
 import { useWhiteboardInboxText } from './whiteboard-inbox-language';
 import { SubBoardFoot, WhiteboardPath } from './WhiteboardPath';
@@ -231,7 +231,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const levelText = useWhiteboardLevelText();
   const inbox = useWhiteboardInbox(snapshot, whole, !loading, canvasRef);
   const inboxText = useWhiteboardInboxText();
-  const [placedCard, setPlacedCard] = useState<{ title: string; where?: string } | null>(null);
+  const [placedCard, setPlacedCard] = useState<{ id: string; title: string; where?: string } | null>(null);
   const onLevel = boardId ? { boardId } : {};
   const [waitingLevel, setWaitingLevel] = useState<{ next: string | null; focus?: string } | null>(null);
   const [lineMode, setLineMode] = useState(false);
@@ -936,10 +936,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   /** The dropped point, or the middle of what the person sees. */
   function canvasPoint(dropPoint?: { x: number; y: number }) {
     const canvas = document.querySelector('.wb-canvas .react-flow');
-    const rect = canvas?.getBoundingClientRect();
+    const rect = besideInbox(canvas?.getBoundingClientRect());
     const workspace = canvas?.closest('.wb-workspace');
     const inspectorWidth = workspace ? parseFloat(getComputedStyle(workspace).getPropertyValue('--inspector-reserve')) || 0 : 0;
-    return flowApi.current?.screenToFlowPosition(dropPoint ?? { x: (rect?.left ?? 0) + ((rect?.width ?? 0) - inspectorWidth) / 2, y: (rect?.top ?? 0) + (rect?.height ?? 0) / 2 });
+    return flowApi.current?.screenToFlowPosition(dropPoint ?? { x: rect.left + (rect.width - inspectorWidth) / 2, y: rect.top + rect.height / 2 });
   }
 
   function placeFor(dropPoint: { x: number; y: number } | undefined, width: number, into?: WhiteboardSection) {
@@ -1075,7 +1075,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     try {
       await reload();
       if (latestProjectId.current !== projectId || failure) return;
-      setPlacedCard({ title: card.title, where: (into ? board.nodes : board.sections)?.find(item => item.id === (into ?? spot.sectionId))?.title });
+      setPlacedCard({ id: cardId, title: card.title, where: (into ? board.nodes : board.sections)?.find(item => item.id === (into ?? spot.sectionId))?.title });
       if (!into) { setNodeFocusId(id); if (!dropPoint) follow({ x: spot.x + spot.width / 2, y: spot.y + cardBoxHeight(card.title) / 2 }); }
     } catch (reason) { failure ||= message(reason); }
     finally { if (latestProjectId.current === projectId) { setBusy(false); setError(failure.includes(WHITEBOARD_CHANGES_CONFLICT) ? inboxText.changed : failure); } }
@@ -1083,10 +1083,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
 
   /** Moves the view only if the point would be out of sight. */
   function follow(point: { x: number; y: number }, center = point) {
-    const api = flowApi.current, canvas = document.querySelector('.wb-canvas .react-flow')?.getBoundingClientRect();
+    const api = flowApi.current, canvas = document.querySelector('.wb-canvas .react-flow')?.getBoundingClientRect(), free = besideInbox(canvas);
     const p = api?.flowToScreenPosition?.(point);
-    if (api && canvas && p && (p.x < canvas.left + 100 || p.x > canvas.right - 40 || p.y < canvas.top || p.y > canvas.bottom))
-      void api.setCenter(center.x, center.y, { zoom: api.getZoom(), duration: motionTime(180) });
+    if (api && canvas && p && (p.x < free.left + 100 || p.x > canvas.right - 40 || p.y < canvas.top || p.y > canvas.bottom))
+      void api.setCenter(center.x - (free.left - canvas.left) / 2 / api.getZoom(), center.y, { zoom: api.getZoom(), duration: motionTime(180) });
   }
 
   function dropOnCanvas(event: React.DragEvent<HTMLDivElement>) {
@@ -2133,7 +2133,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
             <button data-wb-tool="section" type="button" draggable={!busy} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, 'section'); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => void addSection()}><FolderTree size={17} aria-hidden="true" />{tx('Bereich')}</button>
           </div>
         </WhiteboardTools> : null}
-        {hasInbox ? <WhiteboardInbox inbox={inbox} blocked={inboxBlocked || connector.picking} busy={busy || autoSaving} placed={placedCard} onOpenCard={onOpenCard}
+        {hasInbox ? <WhiteboardInbox inbox={inbox} blocked={inboxBlocked || connector.picking ? tx('Zuerst die aktuelle Bearbeitung abschließen.') : ''} busy={busy || autoSaving} placed={placedCard} onOpenCard={onOpenCard}
           onPlace={cardId => void placeCard(cardId)} onHide={(cardIds, hidden) => { setPlacedCard(null); void run(() => window.studio.hideWhiteboardCards({ projectId, cardIds, hidden })); }}>
           {found => <><WhiteboardPlaces places={places} cards={found} agents={snapshot.agents ?? []} blocked={!readyForCanvasAction || inboxBlocked || connector.picking} onOpenAgents={onOpenAgents} />
             {!boardId && <WhiteboardBoardMap key={projectId} snapshot={snapshot} board={whole} label={inboxText.byColumn}

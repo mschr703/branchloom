@@ -19,6 +19,8 @@ export const teamWhiteboardPhrases = phraseBook({
   'Dein Antrag wurde abgelehnt.': ['Your request was declined.', 'Votre demande a été refusée.', '你的申请被拒绝。', 'Ваша заявка отклонена.'],
   'Freigegebene Karte öffnen': ['Open approved card', 'Ouvrir la carte approuvée', '打开已批准的卡片', 'Открыть одобренную карточку'],
   'Automatik für Board-Karten': ['Automatic board cards', 'Cartes du tableau automatiques', '看板卡片自动添加', 'Автоматическое добавление карточек доски'],
+  'Karten für alle ausblenden': ['Hide cards for everyone', 'Masquer des cartes pour tous', '对所有人隐藏卡片', 'Скрыть карточки для всех'],
+  'Ausgeblendete Karten wieder zeigen': ['Show hidden cards again', 'Afficher de nouveau les cartes masquées', '重新显示隐藏的卡片', 'Снова показать скрытые карточки'],
   'Board-Karten verknüpfen': ['Link board cards', 'Relier les cartes du tableau', '关联看板卡片', 'Связать карточки доски'],
   'Neues Unterboard: {0}': ['New sub-board: {0}', 'Nouveau sous-tableau : {0}', '新建子白板：{0}', 'Новая вложенная доска: {0}'],
   'Neue Box: {0}': ['New box: {0}', 'Nouveau bloc : {0}', '新建内容框：{0}', 'Новый блок: {0}'],

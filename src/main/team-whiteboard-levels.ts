@@ -23,7 +23,7 @@ export function checkedLevelOperation(item: Record<string, unknown>): boolean {
 
 /** What an app without levels gets. Its canvas shows the main board. A sub-board is a locked box there that says what lies in it. */
 export function olderTeamWhiteboard(whole: TeamWhiteboardSnapshot): TeamWhiteboardSnapshot {
-  const { levelsEnabled: _, ...board } = whiteboardLevel(whole, null);
+  const { levelsEnabled: _, cardInbox: __, ...board } = whiteboardLevel(whole, null);
   return { ...board, nodes: board.nodes.map(({ subBoard, ...node }) => subBoard ? { ...node, description: summary(whole, node) } : node) };
 }
 

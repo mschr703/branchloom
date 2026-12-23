@@ -134,6 +134,7 @@ export function teamWhiteboardStep(operation: TeamWhiteboardOperation, board: Te
       [step.column] = edited<ColumnState>(operation.id, pick(old, ['title', 'x', 'y']), pick(result.section, ['title', 'x', 'y']));
       break;
     }
+    case 'hide-cards': break;
     case 'delete-board':
       step.command = { id: mutationId, items: [operation.id] };
       break;

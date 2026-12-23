@@ -64,13 +64,13 @@ function placeInside(area: Rect, size: { width: number; height: number }, taken:
 }
 
 /** Where a card finds room without covering anything. An area or a column under the wanted point takes it in. */
-export function cardSpot(whole: WhiteboardSnapshot & { lines?: readonly WhiteboardFreeLine[] }, card: { title: string },
-  target: { boardId: string | null; sectionId?: string | null; near?: { x: number; y: number } }): CardSpot {
+export function cardSpot(whole: Pick<WhiteboardSnapshot, 'nodes' | 'edges' | 'sections'> & { lines?: readonly WhiteboardFreeLine[] }, card: { title: string },
+  target: { boardId: string | null; sectionId?: string | null; near?: { x: number; y: number }; /** Nobody can put anything into an area of a team. */ columnsOnly?: boolean }): CardSpot {
   const level = whiteboardLevel(whole, target.boardId);
   const sections = level.sections ?? [];
   const onLevel = target.boardId ? { boardId: target.boardId } : {};
   const section = target.sectionId ? sections.find(item => item.id === target.sectionId)
-    : target.near && [...sections].reverse().find(item => within(target.near!, item));
+    : target.near && [...sections].reverse().find(item => within(target.near!, item) && (!target.columnsOnly || item.layout === 'column'));
   if (section?.layout === 'column') return { ...columnEnd(level, section), width: section.width - 2 * WHITEBOARD_COLUMN_PADDING, sectionId: section.id, ...onLevel };
   const height = cardBoxHeight(card.title);
   const boxes = level.nodes.map(boxRect);

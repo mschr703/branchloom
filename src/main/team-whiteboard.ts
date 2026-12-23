@@ -7,6 +7,7 @@ import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest,
 import type { StudioStore } from './store';
 import { teamBoardSnapshot } from './team-board';
 import { MAX_FULL_TEAM_BOARD_CARDS, MAX_WHITEBOARD_NODES, teamWhiteboardCardPreview } from '../shared/whiteboard-board-map';
+import { hideTeamCards, teamCardInbox } from './team-whiteboard-inbox';
 import { installTeamBoardAutoFill, teamBoardAutoFill, setTeamBoardAutoFill, reconcileTeamBoardCards,
   type TeamBoardMaintenance } from './team-whiteboard-auto-fill';
 import { placeWhiteboardCards } from './whiteboard-board-map';
@@ -230,8 +231,10 @@ function checkedOperation(value: unknown): TeamWhiteboardOperation {
     if (typeof item.enabled !== 'boolean' || typeof item.expectedVersion !== 'number' ||
       !Number.isSafeInteger(item.expectedVersion) || item.expectedVersion < 0 || item.expectedVersion === Number.MAX_SAFE_INTEGER)
       throw new Error('Invalid team Whiteboard operation.');
-  } else if (item.kind === 'sync-board-cards') {
-    checkedKeys(item, ['kind', 'cardIds'], ['kind', 'cardIds']);
+  } else if (item.kind === 'sync-board-cards' || item.kind === 'hide-cards') {
+    const keys = item.kind === 'hide-cards' ? ['kind', 'cardIds', 'hidden'] : ['kind', 'cardIds'];
+    checkedKeys(item, keys, keys);
+    if (item.kind === 'hide-cards' && typeof item.hidden !== 'boolean') throw new Error('Invalid team Whiteboard operation.');
     if (!Array.isArray(item.cardIds) || !item.cardIds.length || item.cardIds.length > MAX_WHITEBOARD_NODES ||
       !item.cardIds.every(id => typeof id === 'string' && UUID.test(id)) || new Set(item.cardIds).size !== item.cardIds.length)
       throw new Error('Invalid team Whiteboard operation.');
@@ -343,6 +346,7 @@ function projectWhiteboardSnapshot(store: StudioStore, input: { projectId: strin
     .get(input.projectId, MAX_WHITEBOARD_FREE_LINES)) throw new Error('Whiteboard snapshot is too large for team preview.');
   const result = checkedTeamWhiteboardProjection({ projectId: input.projectId, revision: revision(store, input.projectId),
     columnsEnabled: true, boardMapEnabled: true, changeSetsEnabled: true, cardBoxesEnabled: true, levelsEnabled: true, boardAutoFill: teamBoardAutoFill(store.db, input.projectId),
+    cardInbox: teamCardInbox(store, input.projectId, sharedBoard, board.nodes),
     sections: board.sections ?? [], lines: whiteboardFreeLines(store, input.projectId),
     nodes: board.nodes.map((node) => {
       const linked = node.reference?.kind === 'card' ? sharedCards.get(node.reference.cardId) : null;
@@ -400,6 +404,9 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
       result = placeWhiteboardCards(store, projectId, board, preview);
       // Roll the entire batch back if the new projection exceeds the wire limit.
       if (result.added) readTeamWhiteboard(store, { credential: input.credential, projectId });
+    } else if (operation.kind === 'hide-cards') {
+      hideTeamCards(store, projectId, operation, allBoardCards(store, projectId), CHANGED);
+      result = { changed: operation.cardIds.length };
     } else if (operation.kind === 'change-set') {
       try {
         applyWhiteboardChanges(store, { projectId, changes: operation.changes }, { write,

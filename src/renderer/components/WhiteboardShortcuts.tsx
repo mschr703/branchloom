@@ -24,8 +24,10 @@ type KeyPress = Pick<KeyboardEvent, 'target' | 'key' | 'code' | 'ctrlKey' | 'met
 function runKey(event: KeyPress, view: Element, actions: Actions) {
   const { target } = event;
   if (event.defaultPrevented || event.repeat || !(target instanceof Element) ||
-    target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=dialog],.sketch-palette,.wb-inspector,.team-wb-inspector,.wb-board-map,.wb-inbox')) return;
+    target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=dialog],.sketch-palette,.wb-inspector,.team-wb-inspector,.wb-board-map')) return;
   const command = commands.find(name => isShortcut(`wb:${name}`, event));
+  // From the tray, only the card it has just placed can go back. The other keys mean the canvas.
+  if (target.closest(command === 'undo' ? '.wb-inbox:not([data-placed])' : '.wb-inbox')) return;
   const action = command ? actions[command] : isShortcut('wb:help', event) ? () => openWhiteboardKeys(view)
     : event.key === 'Escape' && !(event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) ? actions.escape : undefined;
   if (!action) return;

@@ -5,6 +5,7 @@ import type { StudioStore } from './store';
 import { teamBoardSnapshot } from './team-board';
 import { whiteboardSnapshot } from './whiteboard';
 import { placeWhiteboardCards } from './whiteboard-board-map';
+import { hiddenWhiteboardCards } from './whiteboard-hidden-cards';
 
 /** Dirty markers commit with the source change, even if the coordinator is offline.
  * Wait until after the whole transaction so a promotion can link its own box first. */
@@ -81,7 +82,8 @@ export function reconcileTeamBoardCards(store: StudioStore, policy: TeamBoardMai
           db.transaction(() => {
             const board = whiteboardSnapshot(store, projectId);
             const visible = teamBoardSnapshot(store, projectId, undefined, MAX_FULL_TEAM_BOARD_CARDS);
-            const preview = teamWhiteboardCardPreview(projectId, visible, board.nodes);
+            const hidden = new Set(hiddenWhiteboardCards(store, projectId));
+            const preview = teamWhiteboardCardPreview(projectId, { ...visible, cards: visible.cards.filter(card => !hidden.has(card.id)) }, board.nodes);
             if (preview.cardIds.length > preview.available) { blocked = 'capacity'; return; }
             const result = placeWhiteboardCards(store, projectId, board, preview);
             if (result.added) validateProjection(projectId);

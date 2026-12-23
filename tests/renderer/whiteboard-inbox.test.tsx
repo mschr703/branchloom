@@ -21,13 +21,13 @@ function fixture({ width = 1_200, language = 'de' as LanguagePreference } = {}) 
   const calls = { place: vi.fn(), hide: vi.fn(), open: vi.fn() };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
-  function Whiteboard({ snapshot, board, blocked, busy, loaded }: { snapshot: ProjectSnapshot; board: WhiteboardSnapshot; blocked: boolean; busy: boolean; loaded: boolean }) {
+  function Whiteboard({ snapshot, board, blocked, busy, loaded }: { snapshot: ProjectSnapshot; board: WhiteboardSnapshot; blocked: string; busy: boolean; loaded: boolean }) {
     const canvas = useRef<HTMLDivElement>(null);
     const inbox = useWhiteboardInbox(snapshot, board, loaded, canvas);
     return <div ref={canvas}><WhiteboardInboxButton inbox={inbox} />
       <WhiteboardInbox inbox={inbox} blocked={blocked} busy={busy} onPlace={calls.place} onHide={calls.hide} onOpenCard={calls.open} /></div>;
   }
-  const render = (snapshot: ProjectSnapshot, board = empty, { blocked = false, busy = false, loaded = true } = {}) => act(async () => root.render(
+  const render = (snapshot: ProjectSnapshot, board = empty, { blocked = '', busy = false, loaded = true } = {}) => act(async () => root.render(
     <StrictMode><UiLanguageContext.Provider value={language}><Whiteboard snapshot={snapshot} board={board} blocked={blocked} busy={busy} loaded={loaded} /></UiLanguageContext.Provider></StrictMode>));
   const all = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(`[data-wb-inbox="${name}"]`)];
   const press = (element?: HTMLElement | null) => act(async () => { element!.focus(); element!.click(); });
@@ -211,12 +211,12 @@ describe('tray for cards from the board', () => {
 
   it('says why nothing can be placed during another edit, and ignores clicks while saving', async () => {
     const { host, render, all, press, calls } = fixture();
-    await render(project([card('a')]), empty, { blocked: true });
+    await render(project([card('a')]), empty, { blocked: 'Zuerst speichern.' });
     expect(all('place')[0]!.disabled).toBe(true);
     expect(host.querySelector<HTMLElement>('.wb-inbox-list > li')!.draggable).toBe(false);
-    expect(host.textContent).toContain('Zuerst die aktuelle Bearbeitung abschließen.');
+    expect(host.textContent).toContain('Zuerst speichern.');
     await render(project([card('a')]), empty, { busy: true });
-    expect(host.textContent).not.toContain('Zuerst die aktuelle Bearbeitung abschließen.');
+    expect(host.textContent).not.toContain('Zuerst speichern.');
     await press(all('place')[0]);
     await press(all('hide')[0]);
     expect(calls.place).not.toHaveBeenCalled();

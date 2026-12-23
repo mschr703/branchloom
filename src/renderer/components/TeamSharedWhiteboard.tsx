@@ -5,8 +5,12 @@ import { useWhiteboardHints } from './whiteboard-tool-language';
 import { useWhiteboardLeaveNotice } from './WhiteboardLeaveNotice';
 import { WhiteboardSelectionBar } from './WhiteboardSelectionBar';
 import { BoardMapPanel } from './WhiteboardBoardMap';
+import { besideInbox, cardDragType, useInboxTray, WhiteboardInbox, WhiteboardInboxButton } from './WhiteboardInbox';
+import { useWhiteboardInboxText } from './whiteboard-inbox-language';
 import { useTeamBoardAutoFill } from '../use-team-board-auto-fill';
-import { teamWhiteboardCardPreview } from '../../shared/whiteboard-board-map';
+import { useTeamWaitingCards } from '../use-team-waiting-cards';
+import { MAX_WHITEBOARD_NODES, teamWhiteboardCardPreview } from '../../shared/whiteboard-board-map';
+import { CARD_BOX_WIDTH, cardBoxHeight, cardSpot } from '../../shared/whiteboard-places';
 import { WhiteboardFreeLineLayer } from './WhiteboardFreeLineLayer';
 import { LocalAttachmentLabel, sharedBoxGeometry, sharedGeometry, sharedGeometryTypes, TeamWhiteboardChecklist } from './TeamWhiteboardProjection';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -61,6 +65,8 @@ const shapes: Array<{ id: WhiteboardNodeShape; label: TeamWhiteboardPhrase; writ
 const shapeDragType = 'application/x-branchloom-team-whiteboard-shape';
 const draftNodeId = 'team-whiteboard-new-draft';
 const selectionTimeoutMs = 15_000;
+/** The details already stand beside this canvas. From this width on, the tray fits there too. */
+const ROOM_FOR_TRAY = 640;
 type NodeFields = Pick<TeamWhiteboardNode, 'title' | 'description' | 'x' | 'y' | 'shape'>;
 type NodeDraft = NodeFields & { id: string; boardId: string | null; expectedRevision: number; base: NodeFields };
 type Pending = { mutationId: string; operation: TeamWhiteboardOperation };
@@ -94,6 +100,7 @@ function outboxSummary(t: TeamWhiteboardPhrases, operation: TeamWhiteboardOperat
   switch (operation.kind) {
     case 'set-board-auto-fill': return t('Automatik für Board-Karten');
     case 'sync-board-cards': return `${t('Board-Karten verknüpfen')} · ${operation.cardIds.length}`;
+    case 'hide-cards': return `${operation.hidden ? t('Karten für alle ausblenden') : t('Ausgeblendete Karten wieder zeigen')} · ${operation.cardIds.length}`;
     case 'create-node': return operation.subBoard ? t('Neues Unterboard: {0}', operation.title) : t('Neue Box: {0}', operation.title);
     case 'update-node': return t('Box ändern: {0}', operation.title ?? known);
     case 'delete-node': return t('Box löschen: {0}', known);
@@ -107,7 +114,10 @@ function outboxSummary(t: TeamWhiteboardPhrases, operation: TeamWhiteboardOperat
     case 'create-edge': return t('Neue Verbindung');
     case 'update-edge': return t('Verbindung ändern: {0}', known);
     case 'delete-edge': return t('Verbindung löschen: {0}', known);
-    case 'change-set': return `${t('Gemeinsame Änderung')} · ${operation.changes.length}`;
+    case 'change-set': {
+      const [first, ...others] = operation.changes;
+      return first?.kind === 'create-node' && first.cardId && !others.length ? t('Neue Box: {0}', first.title) : `${t('Gemeinsame Änderung')} · ${operation.changes.length}`;
+    }
   }
 }
 
@@ -244,8 +254,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const boardRequest = useRef(0);
   const mapBoard = reviewBoard ?? board;
   const projectPolicy = snapshot?.projectId === projectId ? snapshot.boardAutoFill : undefined;
-  const cardPreview = useMemo(() => whole?.boardMapEnabled && mapBoard && whole.projectId === projectId
-    ? teamWhiteboardCardPreview(projectId, mapBoard, whole.nodes) : null, [whole, mapBoard, projectId]);
+  const cardPreview = useMemo(() => {
+    if (!whole?.boardMapEnabled || !mapBoard || whole.projectId !== projectId) return null;
+    const hidden = new Set(whole.cardInbox?.hidden);
+    return teamWhiteboardCardPreview(projectId, { ...mapBoard, cards: mapBoard.cards.filter(card => !hidden.has(card.id)) }, whole.nodes);
+  }, [whole, mapBoard, projectId]);
   const [nodes, setNodes, changeSaved] = useNodesState<Node>([]);
   const [selectedColumnId, setSelectedColumnId] = useState('');
   const [movingColumn, setMovingColumn] = useState<ColumnMove | null>(null);
@@ -303,6 +316,13 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const [notice, setNotice] = useState<string | RequestNotice>('');
   const [connection, setConnection] = useState<'connecting' | 'live' | 'offline'>('connecting');
   const [selections, setSelections] = useState<TeamWhiteboardSelectionMember[]>([]);
+  /** Cards beside the canvas. An older host does not know them and keeps the button for the columns. */
+  const hasTray = canEdit && !!whole?.cardInbox && !!whole.changeSetsEnabled && !!whole.cardBoxesEnabled;
+  const waitingCards = useTeamWaitingCards(hasTray ? whole.cardInbox : undefined, board, outbox, () => window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId }).catch(() => null));
+  const trayState = useInboxTray(projectId, !!whole?.cardInbox?.waiting.length, hasTray && !loading, canvasRef, ROOM_FOR_TRAY);
+  const tray = { projectId, ...waitingCards, ...trayState, setOpen: (open: boolean) => { trayState.setOpen(open); if (open) waitingCards.readNames(); } };
+  const trayText = useWhiteboardInboxText(true);
+  const [placedCard, setPlacedCard] = useState<{ id: string; title: string; where?: string } | null>(null);
   const [fallbackMembers, setFallbackMembers] = useState<TeamProjectMember[] | null>(null);
   useEffect(() => {
     if (projectMembers !== undefined || typeof window.studio.teamProjectMembers !== 'function') return;
@@ -825,9 +845,16 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   }
 
   function canvasPoint(point?: Node['position']) {
-    const canvas = canvasRef.current?.querySelector('.react-flow')?.getBoundingClientRect();
-    return flowApi.current?.screenToFlowPosition(point ?? { x: (canvas?.left ?? 0) + (canvas?.width ?? 600) / 2,
-      y: (canvas?.top ?? 0) + (canvas?.height ?? 400) / 2 }) ?? point ?? { x: 200, y: 150 };
+    const { left, top, width, height } = besideInbox(canvasRef.current?.querySelector('.react-flow')?.getBoundingClientRect());
+    return flowApi.current?.screenToFlowPosition(point ?? { x: left + (width || 600) / 2, y: top + (height || 400) / 2 }) ?? point ?? { x: 200, y: 150 };
+  }
+
+  /** Moves the view only if the point would be out of sight. */
+  function follow(point: Node['position'], center = point) {
+    const api = flowApi.current, canvas = canvasRef.current?.getBoundingClientRect(), { left, top, width, height } = besideInbox(canvas);
+    const shown = api?.flowToScreenPosition?.(point);
+    if (api && canvas && width && shown && (shown.x < left + 40 || shown.x > left + width - 40 || shown.y < top || shown.y > top + height))
+      void api.setCenter(center.x - (left - canvas.left) / 2 / api.getZoom(), center.y, { zoom: api.getZoom(), duration: motionTime(180) });
   }
 
   function createColumn(point?: Node['position']) {
@@ -939,10 +966,14 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
 
   /** The sub-board under the pointer while saved boxes are dragged. */
   function boardTarget(event: MouseEvent | TouchEvent, node: Node, dragged?: Node[]): string | null {
-    if (!snapshot?.levelsEnabled || !snapshot.nodes.some(item => item.id === node.id)) return null;
-    const { x, y } = dragPoint(flowApi.current, event, node);
+    if (!snapshot?.nodes.some(item => item.id === node.id)) return null;
+    return subBoardAt(dragPoint(flowApi.current, event, node), [node, ...dragged ?? []]);
+  }
+
+  function subBoardAt({ x, y }: Node['position'], moving: readonly { id: string }[] = []): string | null {
+    if (!snapshot?.levelsEnabled) return null;
     return snapshot.nodes.find(item => {
-      if (!item.subBoard || item.id === node.id || dragged?.some(other => other.id === item.id)) return false;
+      if (!item.subBoard || moving.some(other => other.id === item.id)) return false;
       const { width, height } = { ...whiteboardColumnNodeSize(item), ...nodes.find(drawn => drawn.id === item.id)?.measured };
       return x >= item.x && x <= item.x + width && y >= item.y && y <= item.y + height;
     })?.id ?? null;
@@ -1081,6 +1112,63 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     markBox(node, kept);
   }
 
+  /** The box shows the card itself, so nothing is copied. */
+  async function placeCard(cardId: string, dropped?: Node['position']) {
+    const card = tray.waiting.find(item => item.id === cardId);
+    if (!card || !snapshot || trayBlocked || trayBusy || pendingRef.current || !mayLeave()) return;
+    const point = canvasPoint(dropped), into = dropped ? subBoardAt(point) : null;
+    const columnId = into ? null : dropped ? teamColumnDrop(snapshot, point)?.id : selectedColumn?.id;
+    setPlacedCard(null); setBusy(true); setNotice('');
+    const before = savedBoard.current;
+    await refresh();
+    const now = savedBoard.current;
+    if (generation.current !== scope) return;
+    // Someone may have given it a place by now, perhaps on another level.
+    const free = now?.cardInbox?.waiting.includes(cardId);
+    if (!now || now === before || !free) {
+      setBusy(false);
+      if (now !== before) setNotice(trayText.changed);
+      return;
+    }
+    const spot = dropped && !into && !columnId ? { x: Math.round(point.x - CARD_BOX_WIDTH / 2), y: Math.round(point.y - 45), width: CARD_BOX_WIDTH, ...onLevel }
+      : cardSpot(now, card, { boardId: into ?? boardId, sectionId: columnId, columnsOnly: true, ...(!into && { near: point }) });
+    const id = crypto.randomUUID();
+    if (!await send({ kind: 'change-set', changes: [{ kind: 'create-node', id, cardId, title: card.title.trim().slice(0, 120), ...spot }] })) return;
+    const { nodes: saved = [], sections } = savedBoard.current ?? {};
+    setPlacedCard({ id: cardId, title: card.title, where: into ? saved.find(node => node.id === into)?.title : sections?.find(section => section.id === spot.sectionId)?.title });
+    const shown = saved.find(node => node.id === (into ?? id));
+    if (!shown || levels.at() !== boardId) return;
+    clearColumnSelection(); markBox(shown);
+    if (!dropped) follow({ x: spot.x + spot.width / 2, y: spot.y + cardBoxHeight(card.title) / 2 });
+  }
+
+  async function hideCards(cardIds: string[], hidden: boolean) {
+    if (!writable || trayBusy || pendingRef.current) return;
+    setPlacedCard(null);
+    for (let from = 0; from < cardIds.length; from += MAX_WHITEBOARD_NODES)
+      if (!await send({ kind: 'hide-cards', cardIds: cardIds.slice(from, from + MAX_WHITEBOARD_NODES), hidden })) return;
+  }
+
+  /** Saves an edit that has no draft. A refused one leaves nothing behind. */
+  async function send(operation: TeamWhiteboardOperation): Promise<boolean> {
+    const mutationId = crypto.randomUUID();
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId, mutationId, operation });
+      if (generation.current !== scope) return false;
+      keepStep(operation, result, mutationId);
+      await Promise.all([refreshOutbox(), refresh()]);
+      return generation.current === scope;
+    } catch (reason) {
+      if (generation.current !== scope) return false;
+      const state = await unconfirmed(mutationId);
+      if (state === 'refused') setNotice(trayText.changed);
+      else if (state === 'waiting') { setSteps(NO_TEAM_STEPS); setError(UNCONFIRMED); }
+      else if (state) setError(message(reason));
+      return false;
+    } finally { if (generation.current === scope) setBusy(false); }
+  }
+
   async function submitPlanRequest() {
     if (!canRequestPlan || !requestPreviewCurrent || !requestPreview || !selected || !selectedTargetColumnId || requestBusy || pending || dirtyDraft) return;
     const scope = planGeneration.current;
@@ -1206,6 +1294,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   function unsupported(operation: TeamWhiteboardOperation) {
     // A project setting is never a draft and must never be replayed from the draft outbox.
     if (operation.kind === 'set-board-auto-fill') return true;
+    if (operation.kind === 'hide-cards') return !snapshot?.cardInbox;
     if (operation.kind === 'change-set') return !snapshot?.changeSetsEnabled || (!snapshot.cardBoxesEnabled && operation.changes.some(change => 'cardId' in change && change.cardId !== undefined));
     if (usesTeamLevels(operation) && !snapshot?.levelsEnabled) return true;
     return operation.kind === 'sync-board-cards' ? !snapshot?.boardMapEnabled : usesTeamColumns(operation) && !snapshot?.columnsEnabled;
@@ -1295,14 +1384,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       if (operation.kind === 'update-edge' || operation.kind === 'delete-edge') setSelectedEdgeId('');
       if (operation.kind === 'delete-column') clearColumnSelection();
       if (operation.kind === 'create-column' && result.section) {
-        const section = result.section;
+        const section = result.section, middle = section.x + section.width / 2;
         chooseColumn(section);
-        const api = flowApi.current;
-        const bounds = canvasRef.current?.getBoundingClientRect();
-        const heading = api?.flowToScreenPosition?.({ x: section.x + section.width / 2, y: section.y + 22 });
-        if (api && bounds && heading && (heading.x < bounds.left + 40 || heading.x > bounds.right - 40 ||
-          heading.y < bounds.top || heading.y > bounds.bottom))
-          void api.setCenter(section.x + section.width / 2, section.y + section.height / 2, { zoom: api.getZoom(), duration: motionTime(180) });
+        follow({ x: middle, y: section.y + 22 }, { x: middle, y: section.y + section.height / 2 });
       }
       if (operation.kind === 'place-node' && result.node) {
         draftRef.current = nodeDraft(result.node); setDraft(draftRef.current);
@@ -1491,6 +1575,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const shortcutsEnabled = !comparing && !unsaved && !busy && !connector.picking && !newShape && !edgeDraft && !toolPaletteOpen && !!snapshot;
   const canStep = shortcutsEnabled && canCompare && writable && !stale && connection === 'live' && !batchOpen && !outboxBusyId && !outboxLoading;
   const canMove = writable && !!snapshot?.levelsEnabled && shortcutsEnabled && connection === 'live' && !batchOpen && !outboxBusyId;
+  const trayBlocked = stale ? tx('Zum Ändern erneut verbinden.')
+    : comparing || batchOpen || connector.picking || edgeDraft || levelMove.open || (pending && !busy) ? tx('Zuerst die aktuelle Bearbeitung abschließen.') : '';
+  const trayBusy = busy || !!outboxBusyId;
   const batchDisabled = !shortcutsEnabled || stale || connection !== 'live' || !!editing || !!outboxBusyId;
   const mapPaused = batchOpen || checkingBoard || savingPolicy || !writable || !shortcutsEnabled || !!outboxBusyId || !!editing || outboxLoading || !!outboxError ||
     outbox.some(item => item.operation.kind === 'sync-board-cards');
@@ -1562,19 +1649,20 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const status = whiteboardStatus({ connection, stale, conflicts, pending: outbox.length - conflicts });
   const statusText = status.parts.map(part => part === 'conflict' ? hints.conflict + ': ' + conflicts
     : part === 'pending' ? hints.pending + ': ' + (outbox.length - conflicts) : hints[part]).join(' · ');
+  const boardMap = !stale && !boardId && (projectPolicy || (cardPreview && canEdit)) && <BoardMapPanel preview={cardPreview} error={mapError && tx('Team-Board konnte nicht geprüft werden.') + ' ' + t.message(mapError)}
+      team={{ truncated: !!mapBoard?.truncated, checking: checkingBoard, onOpen: checkBoard, canEdit,
+        project: projectPolicy && { ...projectPolicy, saving: savingPolicy, error: policyError,
+          canChange: canEdit && canAcceptPlan, change: changeProjectAutoFill },
+        autoFill, connected: connection === 'live' }} disabled={mapBlocked} label={hasTray ? trayText.byColumn : undefined}
+      busy={busy && pending?.operation.kind === 'sync-board-cards'} onSync={cardIds => {
+        if (!cardPreview || mapBlocked || pendingRef.current || policyWrite.current) return;
+        selectBoxes(false);
+        void submit({ kind: 'sync-board-cards', cardIds });
+      }} />;
   return <section className="team-shared-whiteboard" aria-label={t('Gemeinsames Whiteboard')} {...keys}>
     <div className="team-wb-heading">{boardId && whole ? <WhiteboardPath heading="h3" path={levels.path} inside={whiteboardInside(whole, boardId)} onOpen={next => goToLevel(next)} />
       : <div><h3>{t('Whiteboard')}</h3><p>{t('Entwürfe fließen erst nach separater Freigabe in Aufgaben und Agentenarbeit.')}</p></div>}
-      {!stale && !boardId && (projectPolicy || (cardPreview && canEdit)) && <BoardMapPanel preview={cardPreview} error={mapError && tx('Team-Board konnte nicht geprüft werden.') + ' ' + t.message(mapError)}
-        team={{ truncated: !!mapBoard?.truncated, checking: checkingBoard, onOpen: checkBoard, canEdit,
-          project: projectPolicy && { ...projectPolicy, saving: savingPolicy, error: policyError,
-            canChange: canEdit && canAcceptPlan, change: changeProjectAutoFill },
-          autoFill, connected: connection === 'live' }} disabled={mapBlocked}
-        busy={busy && pending?.operation.kind === 'sync-board-cards'} onSync={cardIds => {
-          if (!cardPreview || mapBlocked || pendingRef.current || policyWrite.current) return;
-          selectBoxes(false);
-          void submit({ kind: 'sync-board-cards', cardIds });
-        }} />}
+      {hasTray ? <WhiteboardInboxButton inbox={tray} /> : boardMap}
       <div className="team-wb-status">
         <WhiteboardShortcuts team steps={canCompare} actions={shortcuts} />
         <span className={'team-wb-connection is-' + status.tone} role="status" title={statusText}>
@@ -1634,7 +1722,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         <button type="button" disabled={requestBusy} onClick={discardAndReload}>{t('Antragsstatus neu laden')}</button></div> : bundlePending ?
           <div className="team-wb-unsaved" role="status">{t('Planungsantrag noch ungeklärt. Prüfe den aktuellen Antrag, bevor du die Auswahl verlässt.')}
             <button type="button" onClick={discardAndReload}>{t('Auswahl verwerfen und Stand laden')}</button></div> : null}
-    <div className="team-wb-workspace">
+    <div className="team-wb-workspace" onDragEnd={() => { setInsertion(null); setDropBoardId(null); }}>
       <WhiteboardTools team open={toolPaletteOpen} onOpenChange={setToolPaletteOpen} dragType={shapeDragType}
         onColumn={snapshot?.columnsEnabled ? () => createColumn() : undefined}
         disabled={!writable || !snapshot || busy || Boolean(unsentText || pending || edgeDraft)} onShape={placeShape}
@@ -1651,6 +1739,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           onDragStart={event => { event.dataTransfer.setData(shapeDragType, 'board'); event.dataTransfer.effectAllowed = 'copy'; }}
           onClick={() => createSubBoard()}><Layers2 size={17} aria-hidden="true" />{levelText.board}</button>}
       </WhiteboardTools>
+      {hasTray && <WhiteboardInbox team inbox={tray} blocked={trayBlocked} busy={trayBusy || !writable} placed={placedCard} onOpenCard={onOpenCard}
+        onPlace={cardId => void placeCard(cardId)} onHide={(cardIds, hidden) => void hideCards(cardIds, hidden)}>{() => boardMap}</WhiteboardInbox>}
       <div className="team-wb-canvas" tabIndex={0} ref={canvasRef} {...connector.canvasProps} aria-label={t('Whiteboard-Zeichenfläche')}
         onKeyDownCapture={event => {
           if (!(event.target instanceof HTMLElement) || !event.target.matches('.react-flow__node') || event.nativeEvent.isComposing) return;
@@ -1672,16 +1762,23 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         }}
         onDragOver={event => {
           event.preventDefault();
+          if (event.dataTransfer.types.includes(cardDragType)) {
+            const point = canvasPoint({ x: event.clientX, y: event.clientY }), into = subBoardAt(point);
+            event.dataTransfer.dropEffect = trayBlocked || trayBusy ? 'none' : 'move';
+            setDropBoardId(into); showInsertion(snapshot && !into ? teamColumnDrop(snapshot, point) : null);
+            return;
+          }
           const allowed = event.dataTransfer.types.includes(shapeDragType) && writable && !busy && !unsaved;
           event.dataTransfer.dropEffect = allowed ? 'copy' : 'none';
           if (snapshot?.columnsEnabled && allowed)
             showInsertion(teamColumnDrop(snapshot, canvasPoint({ x: event.clientX, y: event.clientY })));
         }}
-        onDragLeave={event => { if (!(event.relatedTarget instanceof window.Node) || !event.currentTarget.contains(event.relatedTarget)) setInsertion(null); }}
+        onDragLeave={event => { if (!(event.relatedTarget instanceof window.Node) || !event.currentTarget.contains(event.relatedTarget)) { setInsertion(null); setDropBoardId(null); } }}
         onDrop={event => {
-          event.preventDefault(); setInsertion(null);
+          event.preventDefault(); setInsertion(null); setDropBoardId(null);
           const shape = event.dataTransfer.getData(shapeDragType), point = { x: event.clientX, y: event.clientY };
-          if (shape === 'column') createColumn(point);
+          if (event.dataTransfer.types?.includes(cardDragType)) void placeCard(event.dataTransfer.getData(cardDragType), point);
+          else if (shape === 'column') createColumn(point);
           else if (shape === 'board') createSubBoard(point);
           else if (shapes.some(item => item.id === shape)) placeShape(shape as WhiteboardNodeShape, point);
         }}>

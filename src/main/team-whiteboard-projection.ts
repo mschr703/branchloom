@@ -5,6 +5,7 @@ import { WHITEBOARD_COLUMN_WIDTH, WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_POSITION
   WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH } from '../shared/whiteboard-geometry';
 import { MAX_WHITEBOARD_FREE_LINE_LENGTH } from '../shared/whiteboard-free-line';
 import { MAX_WHITEBOARD_DEPTH, whiteboardPath } from '../shared/whiteboard-levels';
+import { MAX_FULL_TEAM_BOARD_CARDS } from '../shared/whiteboard-board-map';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function valid(condition: unknown): asserts condition {
@@ -112,6 +113,9 @@ export function checkedTeamWhiteboardReceipt(value: TeamWhiteboardMutationResult
     case 'sync-board-cards':
       if (value.added == null || !bounded(value.added, 0, operation.cardIds.length)) throw new Error(invalid);
       return { ...receipt, added: value.added };
+    case 'hide-cards':
+      if (value.changed !== operation.cardIds.length) throw new Error(invalid);
+      return { ...receipt, changed: value.changed };
     case 'change-set':
       if (value.changed !== operation.changes.length) throw new Error(invalid);
       return { ...receipt, changed: value.changed };
@@ -154,7 +158,7 @@ export function checkedTeamWhiteboardReceipt(value: TeamWhiteboardMutationResult
 
 /** Optional v1 additions must be bounded and belong to this exact project before reaching React Flow. */
 export function checkedTeamWhiteboardProjection(value: TeamWhiteboardSnapshot): TeamWhiteboardSnapshot {
-  const { projectId, revision, sections, lines, columnsEnabled, boardMapEnabled, changeSetsEnabled, cardBoxesEnabled, levelsEnabled, boardAutoFill } = value;
+  const { projectId, revision, sections, lines, columnsEnabled, boardMapEnabled, changeSetsEnabled, cardBoxesEnabled, levelsEnabled, boardAutoFill, cardInbox } = value;
   const sectionIds = new Set<string>(), lineIds = new Set<string>();
   valid(columnsEnabled === undefined || columnsEnabled === true);
   valid(boardMapEnabled === undefined || boardMapEnabled === true);
@@ -166,6 +170,11 @@ export function checkedTeamWhiteboardProjection(value: TeamWhiteboardSnapshot): 
     const { enabled, version, blocked } = boardAutoFill;
     valid(typeof enabled === 'boolean' && Number.isSafeInteger(version) && version >= 0);
     valid(blocked === undefined || (enabled && (blocked === 'capacity' || blocked === 'error')));
+  }
+  if (cardInbox !== undefined) {
+    valid(cardInbox && Array.isArray(cardInbox.waiting) && Array.isArray(cardInbox.hidden));
+    const ids = [...cardInbox.waiting, ...cardInbox.hidden];
+    valid(ids.length <= MAX_FULL_TEAM_BOARD_CARDS && new Set(ids).size === ids.length && ids.every(id => typeof id === 'string' && uuid.test(id)));
   }
   valid(sections === undefined || (Array.isArray(sections) && sections.length <= 100));
   valid(lines === undefined || (Array.isArray(lines) && lines.length <= 500));
@@ -193,6 +202,7 @@ export function checkedTeamWhiteboardProjection(value: TeamWhiteboardSnapshot): 
     ...(boardMapEnabled && { boardMapEnabled }),
     ...(changeSetsEnabled && { changeSetsEnabled }),
     ...(cardBoxesEnabled && { cardBoxesEnabled }),
+    ...(cardInbox && { cardInbox: { waiting: cardInbox.waiting, hidden: cardInbox.hidden } }),
     ...(boardAutoFill && { boardAutoFill: { enabled: boardAutoFill.enabled, version: boardAutoFill.version,
       ...(boardAutoFill.blocked && { blocked: boardAutoFill.blocked }) } }),
     ...(columnsEnabled && checkedSections && { columnsEnabled }),

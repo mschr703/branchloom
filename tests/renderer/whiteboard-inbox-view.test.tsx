@@ -259,12 +259,22 @@ describe('cards from the board on the local whiteboard', () => {
   });
 
   it('does nothing when a card is let go over the tray, and leaves typing there to the tray', async () => {
-    const { drag, cardId, linked, host, find } = await open(cards(...Array.from({ length: 10 }, (_, i) => 'Karte ' + i)));
+    const { drag, cardId, linked, host, find, press } = await open(cards(...Array.from({ length: 10 }, (_, i) => 'Karte ' + i)));
     const id = cardId('Karte 1');
     expect((await drag('dragover', id, 100, 100, '.wb-inbox-list')).defaultPrevented).toBe(false);
     await drag('drop', id, 100, 100, '.wb-inbox-list');
     expect(linked()).toEqual([]);
     await act(async () => { find('[data-wb-inbox="hide"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'n', code: 'KeyN', bubbles: true, cancelable: true })); });
     expect(host.querySelector('.wb-unsaved-node')).toBeNull();
+    await press(find('.wb-inbox-list [data-wb-inbox="place"]'));
+    expect(linked()).toHaveLength(1);
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true })); });
+    await act(async () => { await new Promise(done => setTimeout(done, 60)); });
+    expect(linked()).toEqual([]);
+    await press(find('.wb-inbox-list [data-wb-inbox="place"]'));
+    await press(find('.wb-inbox-list [data-wb-inbox="hide"]'));
+    await act(async () => { find('.wb-inbox-list [data-wb-inbox="hide"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true })); });
+    await act(async () => { await new Promise(done => setTimeout(done, 60)); });
+    expect(linked()).toHaveLength(1);
   });
 });

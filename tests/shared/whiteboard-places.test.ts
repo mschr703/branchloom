@@ -73,6 +73,12 @@ describe('a place for a card on the whiteboard', () => {
       .toMatchObject({ sectionId: 'column', x: 1_000 + WHITEBOARD_COLUMN_PADDING, y: 152 + WHITEBOARD_COLUMN_GAP, width: 372 - 2 * WHITEBOARD_COLUMN_PADDING });
   });
 
+  it('passes over areas where only columns take cards in', () => {
+    const near = { x: 1_100, y: 200 }, column = area({ id: 'column', layout: 'column', width: 372, height: 300 });
+    expect(cardSpot(board([], [area()]), card, { boardId: null, near, columnsOnly: true }).sectionId).toBeUndefined();
+    expect(cardSpot(board([], [column, area()]), card, { boardId: null, near, columnsOnly: true }).sectionId).toBe('column');
+  });
+
   it('looks only at the level the card goes to', () => {
     const inside = box(40, 40, { boardId: 'sub' });
     const spot = cardSpot(board([box(-104, -66), inside]), card, { boardId: 'sub', near: { x: 400, y: 100 } });

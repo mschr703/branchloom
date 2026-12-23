@@ -286,6 +286,14 @@ button.team-wb-presence-person:focus-visible { outline: 2px solid var(--focus); 
 .team-wb-inspector { overflow: auto; min-height: 0; }
 .team-wb-canvas .react-flow__controls-button { color: var(--text); background: var(--surface); fill: currentColor; border-color: var(--border); }
 .team-wb-canvas .react-flow__background { opacity: .4; }
+/* The tray with waiting cards stands between the tools and the canvas. Without room for that it lies on the canvas. */
+.team-wb-heading .wb-inbox-toggle { flex: none; margin-inline-start: auto; min-height: 32px; padding: 0 9px; font-size: 13px; }
+.team-wb-workspace:has(> .wb-inbox:not([hidden])) { grid-template-columns: var(--sketch-rail) 272px minmax(0, 1fr) 272px; }
+@container team-sketch (max-width: 1035px) {
+  .team-wb-workspace:has(> .wb-inbox:not([hidden])) { grid-template-columns: var(--sketch-rail) minmax(0, 1fr) 272px; }
+  .team-wb-workspace:has(> .wb-inbox:not([hidden])) > .team-wb-canvas { grid-area: 1 / 2; }
+  .team-wb-workspace > .wb-inbox { justify-self: start; width: min(320px, 100%); box-shadow: 8px 0 20px rgb(20 20 22 / 10%); }
+}
 @container team-sketch (max-width: 760px) {
   .team-wb-workspace { grid-template-columns: var(--sketch-rail) minmax(0, 1fr); grid-template-rows: clamp(390px, calc(100dvh - 286px), 620px) auto; }
   .team-wb-heading { flex-wrap: wrap; gap: 4px; }
@@ -293,6 +301,11 @@ button.team-wb-presence-person:focus-visible { outline: 2px solid var(--focus); 
   .team-wb-inspector { grid-column: 1 / -1; border: 0; border-top: 1px solid var(--border); }
   .team-wb-outbox li { align-items: start; flex-direction: column; }
   .team-wb-canvas .react-flow__controls-button { width: 44px; height: 44px; }
+  .team-wb-workspace:has(> .wb-inbox:not([hidden])) { grid-template-columns: var(--sketch-rail) minmax(0, 1fr); }
+  .team-wb-heading .wb-inbox-toggle { min-height: 44px; }
+  .team-wb-workspace .wb-inbox-icon { width: 44px; height: 44px; margin-top: 0; }
+  .team-wb-workspace :is(.wb-inbox-search input, .wb-inbox-hidden summary, .wb-inbox .wb-board-map > button) { min-height: 44px; }
+  .team-wb-workspace .wb-inbox-hidden summary { align-content: center; }
 }
 @media (max-width: 900px) { .team-shared-whiteboard { padding-inline: 16px; } }
 

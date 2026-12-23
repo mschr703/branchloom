@@ -24,12 +24,15 @@ export function hideWhiteboardCards(store: StudioStore, input: { projectId: stri
     if (store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId))
       throw new Error('Board-Karten lassen sich nur in lokalen Projekten ergänzen.');
     const own = store.db.prepare('SELECT 1 FROM cards WHERE id = ? AND project_id = ?');
-    const change = hidden ? store.db.prepare('INSERT OR IGNORE INTO whiteboard_hidden_cards (card_id, hidden_at) VALUES (?, ?)')
-      : store.db.prepare('DELETE FROM whiteboard_hidden_cards WHERE card_id = ?');
-    const stamp = new Date().toISOString();
-    for (const id of new Set(cardIds)) {
-      if (!own.get(id, projectId)) throw new Error('Karte fehlt in diesem Projekt. Bitte das Board erneut prüfen.');
-      if (hidden) change.run(id, stamp); else change.run(id);
-    }
+    if (!cardIds.every(id => own.get(id, projectId))) throw new Error('Karte fehlt in diesem Projekt. Bitte das Board erneut prüfen.');
+    markHiddenWhiteboardCards(store, cardIds, hidden);
   }).immediate();
+}
+
+/** The caller holds the transaction and has checked that these cards belong to the project. */
+export function markHiddenWhiteboardCards(store: StudioStore, cardIds: readonly string[], hidden: boolean): void {
+  const change = hidden ? store.db.prepare('INSERT OR IGNORE INTO whiteboard_hidden_cards (card_id, hidden_at) VALUES (?, ?)')
+    : store.db.prepare('DELETE FROM whiteboard_hidden_cards WHERE card_id = ?');
+  const stamp = new Date().toISOString();
+  for (const id of cardIds) if (hidden) change.run(id, stamp); else change.run(id);
 }

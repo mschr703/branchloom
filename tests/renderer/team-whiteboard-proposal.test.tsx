@@ -154,7 +154,11 @@ describe('comparing proposed edits on the shared Whiteboard', () => {
   });
 
   it('holds the canvas and its tools still while comparing', async () => {
-    await open();
+    const id = crypto.randomUUID();
+    saved = { ...saved, cardBoxesEnabled: true, cardInbox: { waiting: [id], hidden: [] } };
+    await open(view({ board: { columns: [{ id: 'todo', name: 'To Do' }], cards: [{ id, title: 'Startseite', columnId: 'todo' }] } }));
+    const place = () => find<HTMLButtonElement>('.wb-inbox-list [data-wb-inbox=place]')!.disabled;
+    expect(place()).toBe(false);
     offer(proposal);
     await question('Sortier es um');
     expect(props()).toMatchObject({ nodesDraggable: false, elementsSelectable: false });
@@ -164,7 +168,9 @@ describe('comparing proposed edits on the shared Whiteboard', () => {
     expect(find('.wb-proposal')).not.toBeNull();
     expect(find('.wb-selection-bar')).toBeNull();
     expect([...host.querySelectorAll<HTMLButtonElement>('button[data-shape]')].every(item => item.disabled)).toBe(true);
+    expect(place()).toBe(true);
     await click(button('Verwerfen'));
+    expect(place()).toBe(false);
     expect(canvas()).toEqual(['Einwurf', 'Preis', 'Ausgabe']);
     expect(props().nodes.every(item => item.selected)).toBe(true);
     expect(mutate).not.toHaveBeenCalled();

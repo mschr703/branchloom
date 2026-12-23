@@ -22,7 +22,7 @@ export interface PendingTeamWhiteboardMutation {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // Administrative project settings require a live confirmation and must never be replayed as drafts.
-const KINDS = new Set<TeamWhiteboardOperation['kind']>(['sync-board-cards', 'create-node', 'update-node', 'delete-node',
+const KINDS = new Set<TeamWhiteboardOperation['kind']>(['sync-board-cards', 'hide-cards', 'create-node', 'update-node', 'delete-node',
   'create-edge', 'update-edge', 'delete-edge', 'create-column', 'update-column', 'delete-column', 'place-node', 'change-set', 'delete-board', 'move-items', 'take-back']);
 const MAX_ITEMS = 100;
 const MAX_FILE = 1_500_000;
@@ -42,9 +42,9 @@ function checked(value: unknown): PendingTeamWhiteboardMutation {
     !item.operation || typeof item.operation !== 'object' || Array.isArray(item.operation) ||
     !KINDS.has(item.operation.kind) || Buffer.byteLength(JSON.stringify(item.operation), 'utf8') >
       (item.operation.kind === 'change-set' || item.operation.kind === 'move-items' ? MAX_WHITEBOARD_CHANGES_BYTES
-        : item.operation.kind === 'sync-board-cards' ? MAX_CARD_SELECTION : MAX_OPERATION))
+        : item.operation.kind === 'sync-board-cards' || item.operation.kind === 'hide-cards' ? MAX_CARD_SELECTION : MAX_OPERATION))
     throw new Error('Saved team Whiteboard mutation is invalid.');
-  if (item.operation.kind === 'sync-board-cards') {
+  if (item.operation.kind === 'sync-board-cards' || item.operation.kind === 'hide-cards') {
     const { cardIds } = item.operation;
     if (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > MAX_WHITEBOARD_NODES ||
       !cardIds.every(id => typeof id === 'string' && UUID.test(id)) || new Set(cardIds).size !== cardIds.length)
