@@ -2,7 +2,7 @@ import type { ReferenceProtection } from './card-reference';
 import type { RoleScope } from './custom-roles';
 import type { DeviceManagerEffort } from './device-manager';
 import type { IdeaPassage } from './idea-split';
-import type { CardPriority } from './types';
+import type { CardPriority, ColumnEffort } from './types';
 
 export const planningBatchSize = 80;
 export const planningFanIn = 8;
@@ -135,6 +135,8 @@ export type PlanningProfile = {
   /** Local precondition for reusing the exact displayed settings. Never sent to a coordinator. */
   key: string;
 };
+/** A saved choice that cannot plan on this device, and a level that planning does not have. */
+export type PlanningProfileGap = Pick<PlanningProfile, 'origin' | 'agentId'> & { level?: ColumnEffort };
 export type ProjectPlanningState = PlanningInventory & {
   /** Private, device-local suggestions for the unpromoted sources only. */
   held?: HeldIdeas;
@@ -143,6 +145,8 @@ export type ProjectPlanningState = PlanningInventory & {
   preferredAgentId?:string;
   profile?:PlanningProfile;
   profileUnavailable?:boolean;
+  /** Which saved choice cannot plan here. Missing when only the access could not be confirmed. */
+  profileGap?:PlanningProfileGap;
   jobId?:string;
   jobAgentId?:string;
   jobGoal?:string;

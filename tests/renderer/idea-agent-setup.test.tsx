@@ -463,3 +463,64 @@ it('keeps model and level folded away for the first choice of an agent', async (
   expect(ui.more().querySelector('summary')!.textContent).toBe('Modell und Denkstufe');
   expect(ui.button().textContent).toBe('Für Gespräche wählen');
 });
+
+it('says that the chosen agent is off and answers with it again only after it was switched on here', async () => {
+  const ui = projectSetup();
+  const saveAgent = vi.fn(async (input: object) => input);
+  Object.assign(window.studio, { saveAgent });
+  ui.workflowAgentSettings.mockResolvedValue(current);
+  const off = { ...snapshot.agents[0]!, name: 'Nora', enabled: false };
+  await ui.render([off, other]);
+  expect(ui.ready).toHaveBeenLastCalledWith(false);
+  await ui.open();
+  const gap = () => ui.panel()?.querySelector('.manager-gap');
+  expect(gap()?.textContent).toContain('Nora ist unter „Agenten“ ausgeschaltet. Schalte ihn ein oder wähle einen anderen.');
+  expect(ui.saveWorkflowAgentSettings).not.toHaveBeenCalled();
+  await act(async () => gap()!.querySelector('button')!.click());
+  expect(saveAgent).toHaveBeenCalledExactlyOnceWith({ ...off, enabled: true });
+  expect(gap()).toBeFalsy();
+  expect(ui.ready).toHaveBeenLastCalledWith(true);
+  expect(ui.trigger().title).toContain('Nora');
+  expect(ui.saveWorkflowAgentSettings).not.toHaveBeenCalled();
+  // The next read of the project is what counts, also when somebody switched the agent off again.
+  await ui.render([{ ...off, enabled: true }, other]);
+  expect(ui.ready).toHaveBeenLastCalledWith(true);
+  await ui.render([{ ...off }, other]);
+  expect(ui.ready).toHaveBeenLastCalledWith(false);
+});
+
+it('offers a switched off Codex profile where no agent can answer, and names what the others can do', async () => {
+  const saveAgent = vi.fn(async (input: object) => input);
+  const { host, render } = await notes(saveAgent);
+  await render([{ ...snapshot.agents[0]!, name: 'Nora', enabled: false }, { ...other, id: 'kim', name: 'Kim', kind: 'claude', command: 'claude' }]);
+  expect(host.textContent).toContain('Claude Code kann Karten bearbeiten, das hier aber noch nicht übernehmen.');
+  expect(host.textContent).not.toContain('Lege unter „Agenten“ ein aktives Codex-CLI-Profil an');
+  expect([...host.querySelectorAll('.manager-gap button')].map(button => button.textContent)).toEqual(['Nora einschalten']);
+  await act(async () => host.querySelector<HTMLButtonElement>('.manager-gap button')!.click());
+  expect(host.querySelector('.manager-gap')).toBeNull();
+  expect(host.querySelector('select')!.value).toBe('codex-one');
+});
+
+it('does not call a missing program a changed profile', async () => {
+  const ui = projectSetup();
+  ui.workflowAgentSettings.mockResolvedValue({ ...current, codexStatus: 'missing' } as WorkflowAgentSettings);
+  const locateAgents = vi.fn(async () => []);
+  Object.assign(window.studio, { locateAgents });
+  await ui.render();
+  await ui.open();
+  expect(ui.panel().textContent).toContain('findet die Codex CLI auf diesem Gerät nicht');
+  expect(locateAgents).not.toHaveBeenCalled();
+  expect(ui.panel().querySelector('.manager-gap')).toBeNull();
+});
+
+async function notes(saveAgent: unknown) {
+  vi.stubGlobal('studio', { workflowAgentSettings: vi.fn(async () => empty), saveWorkflowAgentSettings: vi.fn(), saveAgent });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  onTestFinished(async () => { await act(async () => root.unmount()); });
+  const render = (agents: ProjectSnapshot['agents']) => act(async () => {
+    root.render(<IdeaAgentSetup agents={agents} onReadyChange={() => undefined} />);
+  });
+  return { host, render };
+}

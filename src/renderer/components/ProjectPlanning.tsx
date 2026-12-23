@@ -4,11 +4,13 @@ import { ArrowUpRight, Check, ListTree, Square, X } from 'lucide-react';
 import { planningBatches, planningBatchSize, planningCallLimit, type PlanningScope, type ProjectPlanningRequest, type ProjectPlanningState } from '../../shared/project-planning';
 import type { LanguagePreference } from '../language';
 import { useRequestedPlanning, useUnclaimedPlanning } from '../requested-planning';
-import { useUiLanguage } from '../ui-language';
+import { UiLanguageContext, useUiLanguage } from '../ui-language';
 import { boardLabels, boardCount } from '../board-language';
 import { reviewCopy } from './board-review-language';
 import { planningText } from './project-planning-language';
 import { teamManagerText } from './team-manager-language';
+import { levelName } from './AgentSetup';
+import { ManagerGap } from './ManagerGap';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { ProjectPlanningDraft } from './ProjectPlanningDraft';
 import { IdeaTransferUndo } from './IdeaTransferUndo';
@@ -120,7 +122,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
   const manager = teamManagerText[language];
   const effort = profile ? profile.effort : 'low';
   const model = profile ? profile.model : agent?.model;
-  const details = <small>Codex · {model ?? manager.default} · {manager.managerEffort} {effort ? manager[effort] : manager.default}</small>;
+  const details = <small>Codex · {model ?? manager.default} · {manager.managerEffort} {effort ? levelName(effort, language) : manager.default}</small>;
   const finished = state && !['idle', 'ready', 'running'].includes(state.status);
   const currentScope = useRef(scope);
   const callback = useRef(onApplied);
@@ -365,7 +367,15 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
           </> : onlyTransfer ? <>
             <p role="status">{t(!state.ideaColumns?.length ? 'noTarget' : state.canApply ? 'manualOnly' : 'unavailable')}</p>
           </> : <>
-            {state.profileUnavailable && <p role="status">{t('profileUnavailable')}</p>}
+            {state.profileUnavailable && (state.profileGap ? <div>
+              <small>{t(profileSources[state.profileGap.origin])}</small>
+              <UiLanguageContext.Provider value={language}>
+                <ManagerGap agentId={state.profileGap.agentId} level={state.profileGap.level} usable={state.agents.map(a => a.id)}
+                  replaced={!!profile} disabled={busy} onChanged={() => void request({ action: 'read' }, undefined, state.digest)}>
+                  <p role="status">{t('profileUnavailable')}</p>
+                </ManagerGap>
+              </UiLanguageContext.Provider>
+            </div> : <p role="status">{t('profileUnavailable')}</p>)}
             {profile && agent && !choosingProfile ? <div>
               <small>{t(profileSources[profile.origin])}</small>
               <b>{agent.name}</b>

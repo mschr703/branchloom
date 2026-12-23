@@ -6,7 +6,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import type { DeviceManagerSettings } from '../../src/shared/device-manager';
 import type { PlanningInventory } from '../../src/shared/project-planning';
 import type { PlannerRunner } from '../../src/main/project-planning-model';
-import { planningProfile } from '../../src/main/project-planning-profile';
+import { planningProfile, rememberPlanningProfile } from '../../src/main/project-planning-profile';
 import { ProjectPlanningService } from '../../src/main/project-planning-service';
 import { StudioStore } from '../../src/main/store';
 import { saveTeamManagerSettings } from '../../src/main/team-manager-settings';
@@ -114,6 +114,47 @@ it('rejects a manager running an unsupported provider, without substituting a lo
   store.saveWorkflowAgentSettings({ agentId: other.id, model: null, effort: null });
   const data = await service.handle({ action: 'read', projectId });
   expect(data.profileUnavailable).toBe(true);
+  expect(data.profileGap).toEqual({ origin: 'workflow', agentId: other.id });
   expect(data.preferredAgentId).toBeUndefined();
   expect(launched).not.toHaveBeenCalled();
+});
+
+it('says which saved choice is missing and where it was made', async () => {
+  const { store, scope, agent, config, manager, projectId } = fixture();
+  config.profiles = [];
+  expect(await planningProfile(store, scope, {}, manager))
+    .toEqual({ profileUnavailable: true, profileGap: { origin: 'device', agentId: agent.id } });
+  store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: null });
+  store.saveAgent({ ...agent, enabled: false });
+  expect(await planningProfile(store, { projectId }, {}))
+    .toEqual({ profileUnavailable: true, profileGap: { origin: 'workflow', agentId: agent.id } });
+});
+
+it('names a level that planning does not have instead of lowering it', async () => {
+  const { store, scope, agent, config, manager, projectId } = fixture();
+  const host = createTeamWorkspace(store.db, { workspaceName: 'Local team', projectId, ownerName: 'Owner' });
+  saveTeamManagerSettings(store, { credential: host.credential, agentId: agent.id, model: null,
+    effort: 'max', initiative: 'balanced', expectedRevision: 0 });
+  const checkoutSession = vi.fn().mockResolvedValue({ memberId: host.owner.id, fingerprint: 'test' });
+  expect(await planningProfile(store, { projectId, team: { workspaceId: host.workspaceId, expectedMemberId: host.owner.id } }, { checkoutSession }))
+    .toEqual({ profileUnavailable: true, profileGap: { origin: 'team', agentId: agent.id, level: 'max' } });
+  config.effort = 'xhigh';
+  expect(await planningProfile(store, scope, {}, manager))
+    .toEqual({ profileUnavailable: true, profileGap: { origin: 'device', agentId: agent.id, level: 'xhigh' } });
+});
+
+it('keeps the reason next to the remembered choice that applies instead', async () => {
+  const { store, scope, agent, config, manager } = fixture();
+  const lou = store.saveAgent({ ...agent, id: undefined, name: 'Lou' });
+  rememberPlanningProfile(store, scope, lou.id);
+  config.profiles = [];
+  const result = await planningProfile(store, scope, {}, manager);
+  expect(result.profile).toMatchObject({ origin: 'saved', agentId: lou.id });
+  expect(result.profileGap).toEqual({ origin: 'device', agentId: agent.id });
+  // The manager was chosen first. A remembered profile that is off as well must not hide that.
+  store.saveAgent({ ...lou, enabled: false });
+  expect((await planningProfile(store, scope, {}, manager)).profileGap).toEqual({ origin: 'device', agentId: agent.id });
+  config.agentId = null;
+  expect(await planningProfile(store, scope, {}, manager))
+    .toEqual({ profileUnavailable: true, profileGap: { origin: 'saved', agentId: lou.id } });
 });

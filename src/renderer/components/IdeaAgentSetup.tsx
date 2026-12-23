@@ -4,6 +4,7 @@ import { agentLabels } from './agent-language';
 import { agentOptionLabel } from './AgentIdentity';
 import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { agentSetupText } from './agent-setup-language';
+import { ManagerGap, useSwitchedOn } from './ManagerGap';
 import { choiceProblem, standardCodexChecks } from './ConversationAgentOptions';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -91,7 +92,7 @@ function ProjectAgentPicker({ id, anchor, loading, dismiss, children }: {
   </div>, anchor.closest('dialog') ?? document.body);
 }
 
-export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigured, onRecipient, disabled = false, context = 'ideas', active = true }: {
+export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onConfigured, onRecipient, disabled = false, context = 'ideas', active = true }: {
   agents: Agent[]; onReadyChange: (ready: boolean) => void; onOpenAgents?: () => void; disabled?: boolean;
   onRecipient?: (recipient: ProjectChatRecipient | null | undefined) => void;
   context?: 'ideas' | 'project' | 'task'; active?: boolean; onConfigured?: () => void;
@@ -115,6 +116,7 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigur
   const returnAfterSave = useRef<HTMLButtonElement | null>(null);
   const dismiss = useCallback(() => { returnAfterSave.current = null; setAnchor(null); }, []);
   const codex = useCodexModels(project && Boolean(anchor));
+  const [agents, switchedOn] = useSwitchedOn(read);
   const enabled = agents.filter(usableIdeaAgent);
   const checks = standardCodexChecks(enabled, codexStatus);
   const available = enabled.filter(agent => !choiceProblem(agent, checks));
@@ -203,6 +205,8 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigur
   const recheck = <button type="button" className="text-button" disabled={disabled || saving}
     onClick={() => setRetry(value => value + 1)}>{label('retry')}</button>;
   const selection = <>
+    <ManagerGap agentId={settings?.agentId} agents={agents} usable={enabled.map(agent => agent.id)} checked
+      disabled={disabled || saving} onChanged={switchedOn} />
     {missing && <p role="status">{label('installCodex')}</p>}
     {available.length ? <div className="ideas-agent-controls"><label>{t.codexAgent}
       <select aria-label={project ? t.projectAgent : context === 'task' ? t.taskAgent : t.ideaAgent}
@@ -224,7 +228,7 @@ export function IdeaAgentSetup({ agents, onReadyChange, onOpenAgents, onConfigur
       <button className="secondary-button" type="button" disabled={disabled || saving || !choice || needsProof}
         onClick={() => void save()}>{saving ? t.savingSelection : project ? choice && choice === settings?.agentId ? t.saveChoice : t.selectChat : context === 'task' ? t.selectTask : t.selectIdea}</button>
     </div>
-      : !enabled.length && <p>{t.createHint}</p>}
+      : !agents.some(agent => agent.kind === 'codex') && <p>{t.createHint}</p>}
   </>;
 
   if (project) {

@@ -14,6 +14,7 @@ import { activityFormats, activityText, displayTokens } from './activity-languag
 import { agentRoleName } from './AgentIdentity';
 import { AgentSetupLine, levelName } from './AgentSetup';
 import { ModelAnswerText } from './ModelAnswerText';
+import { ManagerGap } from './ManagerGap';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { TeamManagerCoordination } from './TeamManagerCoordination';
 import { DeputyIdentity } from './TeamManagerDeputy';
@@ -496,6 +497,8 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
             </p>}
           </>}
         </div>}
+        {!offline && <ManagerGap agentId={settings.agentId} usable={settings.profiles.map(profile => profile.id)}
+          disabled={blocked} onChanged={() => { clear(); setRetry(value => value + 1); }} />}
         {!settings.profiles.length ? <div className="device-manager-create">
           <p role="status">{busy === 'load' ? t.checking
             : t.needProfile}</p>

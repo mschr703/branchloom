@@ -79,7 +79,7 @@ it('shows the verified device manager, actual model and effort without making a 
   await open(team);
   expect(get('.pp-inspector').textContent).toContain('Team-Manager auf diesem Gerät');
   expect(get('.pp-inspector').textContent).toContain('Planner');
-  expect(get('.pp-inspector').textContent).toContain('Codex · selected-model · Denkstufe Hoch');
+  expect(get('.pp-inspector').textContent).toContain('Codex · selected-model · Denkstufe High');
   expect(document.querySelector('.pp-field select')).toBeNull();
   expect(api).toHaveBeenCalledExactlyOnceWith({ ...team, action: 'read' });
   await click('.pp-dialog footer .primary-button');
@@ -122,6 +122,34 @@ it('creates a local Codex profile without closing the plan, assigning a manager 
   } finally {
     if (stubDialog) { Reflect.deleteProperty(prototype, 'showModal'); Reflect.deleteProperty(prototype, 'close'); }
   }
+});
+
+it('names the missing manager, where it was chosen and what applies instead', async () => {
+  const off = { id: 'gone', name: 'Nora', kind: 'codex', command: 'codex', args: [], model: null, enabled: false };
+  Object.assign(window.studio, { agents: vi.fn(async () => [off]), saveAgent: vi.fn(async (agent: object) => agent) });
+  state = { ...initial, preferredAgentId: undefined, profileUnavailable: true, profileGap: { origin: 'device', agentId: 'gone' } };
+  await open(team);
+  const gap = () => get('.pp-inspector .manager-gap').textContent;
+  expect(get('.pp-inspector').textContent).toContain('Team-Manager auf diesem Gerät');
+  expect(gap()).toContain('Nora ist unter „Agenten“ ausgeschaltet. Schalte ihn ein oder wähle einen anderen. Von selbst springt keiner ein.');
+  expect(get('.pp-inspector').textContent).not.toContain('Die bisherige Auswahl');
+  expect(get<HTMLSelectElement>('.pp-field select').value).toBe('');
+  const reads = api.mock.calls.filter(([request]) => request.action === 'read').length;
+  await click('.pp-inspector .manager-gap button');
+  expect(window.studio.saveAgent).toHaveBeenCalledExactlyOnceWith({ ...off, enabled: true });
+  expect(api.mock.calls.filter(([request]) => request.action === 'read')).toHaveLength(reads + 1);
+  expect(api.mock.calls.some(([request]) => request.action === 'start')).toBe(false);
+});
+
+it('does not ask for a choice while a remembered one applies, and speaks the language of the dialog', async () => {
+  Object.assign(window.studio, { agents: vi.fn(async () => [
+    { id: 'gone', name: 'Kim', kind: 'claude', command: 'claude', args: [], model: null, enabled: true }]) });
+  state = { ...initial, profileUnavailable: true, profileGap: { origin: 'workflow', agentId: 'gone' },
+    profile: { origin: 'saved', agentId: 'A', model: null, effort: 'low', key: 'key' } };
+  await open(local, 'fr');
+  const text = get('.pp-inspector .manager-gap').textContent;
+  expect(text).toBe('Kim (Claude Code) ne peut pas encore s’en charger ici. Pour l’instant, seul Codex CLI convient.');
+  expect(get('.pp-inspector').textContent).toContain('Planner');
 });
 
 it('never selects a lone replacement silently and saves it only with separate consent on start', async () => {

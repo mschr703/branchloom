@@ -46,6 +46,7 @@ async function setup() {
     saveDeviceManager: vi.fn((input: SaveDeviceManager) => service.save(input)),
     previewDeviceManager: vi.fn(), startDeviceManager: vi.fn(), teamManagerCoordination,
     detectAgents: vi.fn(), postTeamProjectMessage: vi.fn(),
+    agents: vi.fn(async () => store.agents()),
   };
   vi.stubGlobal('studio', api);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -209,5 +210,37 @@ it('drops late profile creation on membership change and does not offer setup of
   expect(host.querySelector('dialog')).toBeNull();
   await act(async () => release());
   expect(host.textContent).not.toContain('Später');
+  expect(api.saveDeviceManager).not.toHaveBeenCalled();
+});
+
+it('names the switched off manager and continues with it only after it was switched on', async () => {
+  const { host, api, scope, store, service, render, click } = await setup();
+  const nora = store.saveAgent({ kind: 'codex', name: 'Nora', command: 'codex', args: [], enabled: true, model: null });
+  const lou = store.saveAgent({ ...nora, id: undefined, name: 'Lou' });
+  await service.save({ ...scope, agentId: nora.id, expectedRevision: 0 });
+  store.saveAgent({ ...nora, enabled: false });
+  await render({ ...scope, memberId: randomUUID() });
+  await render();
+  expect(host.querySelector('.manager-gap')?.textContent).toContain('Nora ist unter „Agenten“ ausgeschaltet. Schalte ihn ein oder wähle einen anderen.');
+  expect(host.querySelector<HTMLSelectElement>('.device-manager select')!.value).toBe(nora.id);
+  expect(host.textContent).not.toContain('Vorschau ansehen');
+  await click('Nora einschalten');
+  expect(api.saveAgent).toHaveBeenCalledExactlyOnceWith({ ...nora, enabled: true });
+  expect(host.querySelector('.manager-gap')).toBeNull();
+  expect(host.textContent).toContain('Vorschau ansehen');
+  expect((await service.settings(scope)).agentId).toBe(nora.id);
+  expect(store.agent(lou.id).enabled).toBe(true);
+  expect(api.saveDeviceManager).not.toHaveBeenCalled();
+});
+
+it('offers a switched off Codex profile before a second one is created', async () => {
+  const { host, store, click, api } = await setup();
+  const off = store.agents().find(agent => agent.kind === 'codex')!;
+  expect(host.querySelector('.member-profile-add')).toBeTruthy();
+  expect(host.textContent).toContain('Claude Code');
+  await click(off.name + ' einschalten');
+  expect(store.agent(off.id).enabled).toBe(true);
+  expect(host.querySelector('.member-profile-add')).toBeNull();
+  expect(host.querySelector<HTMLSelectElement>('.device-manager select')!.value).toBe('');
   expect(api.saveDeviceManager).not.toHaveBeenCalled();
 });

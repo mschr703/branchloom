@@ -268,3 +268,21 @@ it('tells before sending what leaves the device', async () => {
   const f = await fixture();
   expect(f.host.querySelector('.cloud-private-compose')!.textContent).toMatch(/bis zu 300 offenen Karten.*Beschreibungen/u);
 });
+
+it('says that the chosen agent is off, switches it on only on request and then opens again', async () => {
+  const f = await fixture();
+  const off = { id: 'nora', name: 'Nora', kind: 'codex', command: 'codex', args: [], model: null, enabled: false };
+  const saveAgent = vi.fn(async (input: object) => input);
+  Object.assign(window.studio, { agents: vi.fn(async () => [off]), saveAgent });
+  f.profile.missingAgentId = 'nora';
+  await f.show('other');
+  await f.show();
+  expect(f.host.querySelector('.manager-gap')?.textContent).toContain('Nora ist unter „Agenten“ ausgeschaltet.');
+  expect(f.host.querySelector('select')!.value).toBe('');
+  const opened = f.api.mock.calls.filter(([command]) => command.action === 'open').length;
+  expect(saveAgent).not.toHaveBeenCalled();
+  await act(async () => { f.host.querySelector<HTMLButtonElement>('.manager-gap button')!.click(); });
+  expect(saveAgent).toHaveBeenCalledExactlyOnceWith({ ...off, enabled: true });
+  expect(f.api.mock.calls.filter(([command]) => command.action === 'open')).toHaveLength(opened + 1);
+  expect(f.api.mock.calls.some(([command]) => command.action === 'select' || command.action === 'ask')).toBe(false);
+});

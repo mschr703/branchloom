@@ -35,7 +35,8 @@ function fixture(live = false) {
   const ask = (ticket: string, question = 'Synthetic question', cardId?: string) =>
     service.cloudPrivateChat({ ...scope, action: 'ask', ticket, agentId, question, confirmed: true, cardId });
   const edit = (changes: { model: string }) => store.db.prepare('UPDATE agents SET model = ? WHERE id = ?').run(changes.model, agentId);
-  return { scope, service, workspace, board, secret, card, open, select, ask, run, remote, agentId, edit };
+  const enable = (on: boolean) => store.db.prepare('UPDATE agents SET enabled = ? WHERE id = ?').run(Number(on), agentId);
+  return { scope, service, workspace, board, secret, card, open, select, ask, run, remote, agentId, edit, enable };
 }
 
 it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')('answers privately using a real agent without publishing a message or changing the board', async () => {
@@ -225,4 +226,20 @@ it('requires deliberate confirmation, the selected profile, safe input and the d
   for (let i = 0; i < page.limit; ++i) page = (await f.ask(page.ticket))!;
   await expect(f.ask(page.ticket)).rejects.toThrow(errors.limit);
   expect(f.run).toHaveBeenCalledTimes(page.limit);
+});
+
+it('says which chosen agent is no longer available and selects none in its place', async () => {
+  const f = fixture();
+  expect(await f.open()).not.toHaveProperty('missingAgentId');
+  await f.select();
+  expect(await f.open()).not.toHaveProperty('missingAgentId');
+  f.enable(false);
+  const view = await f.open();
+  expect(view.agentId).toBeNull();
+  expect(view.missingAgentId).toBe(f.agentId);
+  await expect(f.ask(view.ticket)).rejects.toThrow(errors.input);
+  f.enable(true);
+  expect(await f.open()).toMatchObject({ agentId: f.agentId });
+  expect(f.run).not.toHaveBeenCalled();
+  expect(JSON.stringify([...f.remote.workspace.mock.calls, ...f.remote.board.mock.calls])).not.toContain(f.agentId);
 });

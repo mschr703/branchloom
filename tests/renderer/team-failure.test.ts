@@ -41,3 +41,12 @@ it('keeps an unknown reason readable instead of hiding it', () => {
   expect(teamFailure(wrapped('Coordinator is unavailable. The member result receipt remains uncertain.'), 'de'))
     .toBe('Coordinator is unavailable. The member result receipt remains uncertain.');
 });
+
+it('says what to do when the device that hosts the team is off, but not after an answer of the server', () => {
+  const owner = { de: 'Gerät des Team-Owners', en: 'team owner’s device', fr: 'appareil du propriétaire', 'zh-CN': '团队所有者的设备', ru: 'устройстве владельца' };
+  for (const language of ['de', 'en', 'fr', 'zh-CN', 'ru'] as const) {
+    expect(teamFailure(wrapped('Coordinator is unavailable.'), language)).toContain(owner[language]);
+    expect(teamFailure(wrapped('Coordinator is unavailable.'), language)).toContain('Branchloom');
+    expect(teamFailure(wrapped('Coordinator request failed (HTTP 503).'), language)).not.toContain('Branchloom');
+  }
+});

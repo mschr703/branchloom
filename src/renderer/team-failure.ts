@@ -3,7 +3,14 @@ import { failureText } from './failure-text';
 
 const languages: LanguagePreference[] = ['de', 'en', 'fr', 'zh-CN', 'ru'];
 const reasons: [RegExp, string[]][] = [
-  [/^(?:Coordinator is unavailable|Coordinator request failed \(HTTP 5\d\d\))\.$/, [
+  // Nothing answered at all. A team without cloud lives on the owner's device.
+  [/^Coordinator is unavailable\.$/, [
+    'Der Teamserver ist gerade nicht erreichbar. Läuft er auf dem Gerät des Team-Owners, muss Branchloom dort geöffnet sein.',
+    'The team server is not reachable right now. If it runs on the team owner’s device, Branchloom must be open there.',
+    'Le serveur d’équipe est injoignable pour le moment. S’il se trouve sur l’appareil du propriétaire, Branchloom doit y être ouvert.',
+    '目前无法连接团队服务器。如果它运行在团队所有者的设备上，请确保那里已打开 Branchloom。',
+    'Сервер команды сейчас недоступен. Если он работает на устройстве владельца, там должен быть открыт Branchloom.']],
+  [/^Coordinator request failed \(HTTP 5\d\d\)\.$/, [
     'Der Teamserver ist gerade nicht erreichbar. Versuch es gleich noch einmal.',
     'The team server is not reachable right now. Try again in a moment.',
     'Le serveur d’équipe est injoignable pour le moment. Réessayez dans un instant.',

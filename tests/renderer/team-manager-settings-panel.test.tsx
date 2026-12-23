@@ -50,7 +50,8 @@ it('marks a saved non-Codex manager as unavailable and only allows an executable
     const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === 'Auswahl speichern')!;
     expect(select.querySelector<HTMLOptionElement>('option[value="claude"]')?.disabled).toBe(true);
     expect(button.disabled).toBe(true);
-    expect(host.textContent).toContain('Dieses Manager-Profil kann nicht starten');
+    expect(host.querySelector('.manager-gap')?.textContent)
+      .toBe('Claude (Claude Code) kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI. Wähle einen anderen Agenten. Von selbst springt keiner ein.');
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, 'codex');
       select.dispatchEvent(new Event('change', { bubbles: true }));
@@ -226,4 +227,33 @@ it('keeps a saved level visible without a current catalog, does not block other 
   expect(codexModels).toHaveBeenCalledTimes(2);
   expect(levels()).toEqual(['', 'high']);
   expect(host.querySelector('.agent-setup-hint')).toBeNull();
+});
+
+it('names a manager that was switched off and can use it again after switching it on', async () => {
+  const saved = { workspaceId: 'workspace', agentId: 'nora', agentName: 'Nora', agentKind: 'codex', agentEnabled: false, model: null,
+    effort: null, initiative: 'balanced', revision: 3, updatedAt: null };
+  let agents = [{ id: 'nora', name: 'Nora', kind: 'codex', command: 'codex', args: [], model: null, enabled: false }];
+  const saveTeamManagerSettings = vi.fn();
+  const saveAgent = vi.fn(async (input: typeof agents[number]) => { agents = [input]; return input; });
+  Object.defineProperty(window, 'studio', { configurable: true, value: { teamManagerSettings: vi.fn(async () => saved),
+    saveTeamManagerSettings, saveAgent, agents: vi.fn(async () => agents) } });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    await act(async () => { root.render(<TeamManagerSettingsPanel workspaceId="workspace" isOwner />); });
+    expect(host.querySelector('.manager-gap')?.textContent).toContain('Nora ist unter „Agenten“ ausgeschaltet.');
+    expect(host.querySelector('summary')?.textContent).toContain('deaktiviert');
+    const announced = vi.fn();
+    window.addEventListener('branchloom:team-manager-settings-changed', announced, { once: true });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.manager-gap button')!.click(); });
+    expect(announced).toHaveBeenCalledOnce();
+    expect(host.querySelector('summary')?.textContent).not.toContain('deaktiviert');
+    expect(saveAgent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'nora', enabled: true }));
+    expect(host.querySelector('.manager-gap')).toBeNull();
+    const select = host.querySelector<HTMLSelectElement>('.team-manager-fields select')!;
+    expect(select.value).toBe('nora');
+    expect(select.selectedOptions[0]!.disabled).toBe(false);
+    expect(saveTeamManagerSettings).not.toHaveBeenCalled();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });

@@ -1,0 +1,6 @@
+.manager-gap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.manager-gap > p { flex: 1 0 100%; margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.manager-gap > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.manager-gap > small { color: var(--muted); }
+.manager-gap > [role="alert"] { color: var(--danger); }
+@media (max-width: 720px) { .manager-gap > button { min-height: 44px; } }

@@ -137,12 +137,13 @@ export class ProjectPlanningService {
     return planningProfile(this.store,scope,this.remote,this.manager).catch(()=>({profileUnavailable:true,profile:undefined}));
   }
 
-  private state(data:PlanningInventory,job?:Job,preferred?:Pick<ProjectPlanningState,'profile'|'profileUnavailable'>):ProjectPlanningState {
+  private state(data:PlanningInventory,job?:Job,preferred?:Pick<ProjectPlanningState,'profile'|'profileUnavailable'|'profileGap'>):ProjectPlanningState {
     const agents=this.store.agents().filter(isVisualReviewer).map(({id,name,model})=>({id,name,model}));
     const profile=job?.profile ?? preferred?.profile;
     // Keep excerpts in the planning process. Renderer polling returns only the summary counts.
     const cards = data.cards.map(({description,descriptionTruncated,passages,...card})=>card);
     return {...data,cards,cardReferences:(job?.data ?? data).cardReferences,descriptions:job?.descriptions,agents,profile,profileUnavailable:preferred?.profileUnavailable,
+      profileGap:preferred?.profileGap,
       preferredAgentId:profile?.agentId ?? job?.agent.id,
       status:job?.status??'idle', jobId:job?.id, jobAgentId:job?.agent.id, jobGoal:job?.goal,
       batches:planningBatches(data.cards.length),completed:job?.completed??0,total:planningCallLimit(data.cards.length),covered:job?.covered??0,

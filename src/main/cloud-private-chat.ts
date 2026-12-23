@@ -156,7 +156,7 @@ export class CloudPrivateChat {
     const agents = this.store.agents().filter(isVisualReviewer);
     const agent = agents.find(item => item.id === selected);
     const columns = new Map(board.columns.map(c => [c.id, sharedTeamTitle(c.name)]));
-    const view: PrivateChatView = { ...scope, ticket: randomUUID(), agentId: agent?.id ?? null,
+    const view: PrivateChatView = { ...scope, ticket: randomUUID(), agentId: agent?.id ?? null, ...(selected && !agent && { missingAgentId: selected }),
       profiles: agents.map(({ id, name, model }) => ({ id, name, model })),
       cards: board.cards.map(card => ({ id: card.id, title: sharedTeamTitle(card.title), column: columns.get(card.columnId) ?? '' })),
       truncated: board.truncated, mayOrder, ...this.device.budget(scope) };

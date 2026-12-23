@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { PlanningProfile, PlanningScope } from '../shared/project-planning';
+import type { PlanningProfile, PlanningProfileGap, PlanningScope } from '../shared/project-planning';
 import { deviceManagerEfforts } from '../shared/device-manager';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
 import { conversationProfile } from './conversation-agent';
@@ -8,11 +8,12 @@ import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { isVisualReviewer } from './visual-review-cli';
 
-type Preferred = { profile?: PlanningProfile; profileUnavailable?: boolean };
+type Preferred = { profile?: PlanningProfile; profileUnavailable?: boolean; profileGap?: PlanningProfileGap };
 type Choice = {
   agentId: string | null; model?: string | null; effort?: ColumnEffort | null; revision?: number;
 };
 const unavailable: Preferred = { profileUnavailable: true };
+const missing = (profileGap: PlanningProfileGap): Preferred => ({ profileUnavailable: true, profileGap });
 const identity = ({ projectId, team }: PlanningScope) => [projectId, team?.workspaceId, team?.expectedMemberId];
 const settingKey = (scope: PlanningScope) => 'planning-profile/' + JSON.stringify(identity(scope));
 
@@ -29,18 +30,24 @@ export async function planningProfile(store: StudioStore, scope: PlanningScope,
   function resolve(origin: PlanningProfile['origin'], choice: Choice, expected?: Pick<AgentPreset, 'name' | 'model'>,
     assignment?: [string, number | undefined]): Preferred {
     const agent = store.agents().find(item => item.id === choice.agentId);
-    if (!agent || !isVisualReviewer(agent) || (expected && (expected.model !== agent.model || expected.name !== agent.name))) return unavailable;
+    if (!agent || !isVisualReviewer(agent)) return choice.agentId ? missing({ origin, agentId: choice.agentId }) : unavailable;
+    if (expected && (expected.model !== agent.model || expected.name !== agent.name)) return unavailable;
     const model = choice.model ?? agent.model;
     const effort = choice.effort ?? (origin === 'saved' || origin === 'ideas' ? 'low' : null);
-    if (!isVisualReviewer({ ...agent, model }) || effort === 'max' || effort === 'ultra' ||
-        (effort !== null && !deviceManagerEfforts.includes(effort)) || (effort === 'xhigh' && !model)) return unavailable;
+    if (!isVisualReviewer({ ...agent, model })) return unavailable;
+    if (effort === 'max' || effort === 'ultra' || (effort !== null && !deviceManagerEfforts.includes(effort)) || (effort === 'xhigh' && !model))
+      return missing({ origin, agentId: agent.id, level: effort });
     const key = createHash('sha256').update(JSON.stringify([identity(scope), origin, agent, model, effort, choice.revision, assignment])).digest('hex');
     return { profile: { origin, agentId: agent.id, model, effort, key } };
   }
   function withFallback(managerChoice: Preferred): Preferred {
     if (managerChoice.profile) return managerChoice;
     const saved = store.db.prepare('SELECT value_json FROM settings WHERE key=?').pluck().get(settingKey(scope));
-    if (typeof saved === 'string') return { ...managerChoice, ...resolve('saved', { agentId: JSON.parse(saved) }) };
+    if (typeof saved === 'string') {
+      const own = resolve('saved', { agentId: JSON.parse(saved) });
+      // The manager was chosen first. A remembered profile that is missing as well does not hide why.
+      return own.profile || !managerChoice.profileUnavailable ? { ...managerChoice, ...own } : managerChoice;
+    }
     if (!managerChoice.profileUnavailable && scope.source === 'ideas') {
       // Only a deliberate ideas override is scoped to this project and membership.
       const { overrideId } = conversationProfile(store, { projectId, team, role: 'ideas' });
@@ -74,7 +81,9 @@ export async function planningProfile(store: StudioStore, scope: PlanningScope,
               settings.deputy.expiresAt <= Date.now()))) return unavailable;
         if (settings.agentId) {
           const profile = settings.profiles.find(item => item.id === settings.agentId);
-          if (!profile || (settings.effort && !profile.efforts?.includes(settings.effort))) return withFallback(unavailable);
+          if (!profile) return withFallback(missing({ origin: 'device', agentId: settings.agentId }));
+          if (settings.effort && !profile.efforts?.includes(settings.effort))
+            return withFallback(missing({ origin: 'device', agentId: profile.id, level: settings.effort }));
           return withFallback(resolve('device', settings, profile,
             settings.deputy ? [settings.deputy.id, settings.assignmentRevision] : undefined));
         }

@@ -17,6 +17,8 @@ export interface PrivateChatView extends DeviceManagerScope {
   ticket: string;
   profiles: Array<{ id: string; name: string; model: string | null }>;
   agentId: string | null;
+  /** The saved choice while it cannot answer. Nothing takes its place by itself. */
+  missingAgentId?: string;
   cards: PrivateChatCard[];
   truncated: boolean;
   /** May open and approve an ordering proposal for this project. */

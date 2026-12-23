@@ -1,6 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
 import { managerEntry } from './ManagerNavigation';
+import { ManagerGap, useSwitchedOn } from './ManagerGap';
 import { AgentModelFields, AgentSetupLine, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { agentOptionLabel } from './AgentIdentity';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -50,7 +51,9 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
   const viewGeneration = useRef(0);
   const currentSaved = saved?.workspaceId === workspaceId ? saved : null;
   const canEdit = isOwner && localOwner && currentSaved?.repliesSupported !== false;
-  const choices = profiles ? profiles.filter((item) => item.enabled) : agents;
+  const [known, switchedOn] = useSwitchedOn(profiles ?? agents);
+  const choices = known.filter((item) => item.enabled);
+  const savedAgent = known.find((item) => item.id === currentSaved?.agentId);
   // Only the live profile editor supplies updated local names. The team owns its saved identity.
   const savedProfile = profiles?.find((item) => item.id === currentSaved?.agentId);
   const executableAgent = !agentId || choices.some((item) => item.id === agentId && item.kind === 'codex');
@@ -82,7 +85,7 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
       setMemberQuestionsEnabled(!suggested && value.memberQuestionsEnabled === true);
     }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
     if (isOwner && localOwner && !profiles) void window.studio.agents().then((items) => {
-      if (active) setAgents(items.filter((item) => item.enabled));
+      if (active) setAgents(items);
     }).catch((reason: unknown) => { if (active) setError(messageOf(reason)); });
     return () => { active = false; viewGeneration.current += 1; };
   }, [workspaceId, expectedMemberId, isOwner, localOwner, Boolean(profiles), suggestedAgent?.id, refresh]);
@@ -133,14 +136,19 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
           <label>{t.initiative}<select disabled={busy} value={initiative} onChange={(event) => setInitiative(event.currentTarget.value as TeamManagerInitiative)}>
             {Object.entries(initiativeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         </div>
-        {!hasCodex ? <p role="status">{t.enableProfile}</p> : null}
+        {known.length || executableAgent ? <ManagerGap agentId={agentId} agents={known}
+          usable={choices.filter((item) => item.kind === 'codex').map((item) => item.id)}
+          disabled={busy} onChanged={(agent) => {
+            switchedOn(agent);
+            window.dispatchEvent(new CustomEvent('branchloom:team-manager-settings-changed', { detail: { workspaceId, source: viewGeneration } }));
+          }} /> : <p role="status">{t.cannotRun}</p>}
+        {!hasCodex && !agentId ? <p role="status">{t.enableProfile}</p> : null}
         <label className="team-manager-member-questions"><input type="checkbox" checked={memberQuestionsEnabled}
           disabled={!agentId || !executableAgent || busy}
           onChange={(event) => setMemberQuestionsEnabled(event.currentTarget.checked)} />
           <span><strong>{t.allowQuestions}</strong>
             <small>{t.attempts}</small></span></label>
         <p>{t.hostWarning}</p>
-        {!executableAgent ? <p role="status">{t.cannotRun}</p> : null}
         <button type="button" className="primary-button" disabled={busy || !executableAgent || levelBlocked || (!hasCodex && !currentSaved.agentId)} onClick={() => void save()}>{busy ? t.saving : t.save}</button>
       </> : currentSaved && !unavailable && !isOwner ? <p>{currentSaved.agentId && currentSaved.memberQuestionsEnabled ? t.allowed : t.notAllowed} {t.ownerOnly}</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
@@ -149,9 +157,9 @@ export function TeamManagerSettingsPanel({ workspaceId, expectedMemberId, isOwne
   if (onSaved) return content;
   return <details className="team-manager-settings">
     <summary><span className="manager-picker-title"><Bot size={17} aria-hidden="true" />{t.teamManager}</span>
-      <small>{currentSaved?.agentName ? <><AgentSetupLine {...teamManagerSetup(currentSaved, savedProfile ??
-        agents.find((item) => item.id === currentSaved.agentId))} name={savedProfile?.name ?? currentSaved.agentName} />
-        {(savedProfile?.enabled ?? currentSaved.agentEnabled) === false && ' ' + t.disabled}</>
+      <small>{currentSaved?.agentName ? <><AgentSetupLine {...teamManagerSetup(currentSaved, savedAgent)}
+        name={savedProfile?.name ?? currentSaved.agentName} />
+        {(savedAgent?.enabled ?? currentSaved.agentEnabled) === false && ' ' + t.disabled}</>
         : error ? t.noChoice : !currentSaved ? t.loading : memberEntry ? entry.member : t.notSelected}</small>
       <span className="team-manager-edit">{canEdit ? currentSaved?.agentId ? t.changeProfile : t.choose : t.details}<ChevronDown size={15} aria-hidden="true" /></span>
     </summary>

@@ -250,8 +250,8 @@ it.each(languages)('shows the local check for confidential content in %s', async
 });
 
 it('explains an unreachable team server wherever a message is shown, and keeps unknown reports as they are', () => {
-  expect(teamWorkText.message('de', offline)).toBe('Der Teamserver ist gerade nicht erreichbar. Versuch es gleich noch einmal.');
-  expect(teamWorkText.message('fr', offline)).toBe('Le serveur d’équipe est injoignable pour le moment. Réessayez dans un instant.');
+  expect(teamWorkText.message('de', offline)).toBe('Der Teamserver ist gerade nicht erreichbar. Läuft er auf dem Gerät des Team-Owners, muss Branchloom dort geöffnet sein.');
+  expect(teamWorkText.message('fr', offline)).toBe('Le serveur d’équipe est injoignable pour le moment. S’il se trouve sur l’appareil du propriétaire, Branchloom doit y être ouvert.');
   expect(teamWorkText.message('ru', 'fatal: bad object HEAD')).toBe('fatal: bad object HEAD');
 });
 

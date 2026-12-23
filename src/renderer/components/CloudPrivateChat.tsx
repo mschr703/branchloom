@@ -10,6 +10,7 @@ import { managerReplyLabel } from './manager-reply-language';
 import { ModelAnswerText } from './ModelAnswerText';
 import { ProjectPlanningButton } from './ProjectPlanning';
 import { projectChatText } from './project-chat-language';
+import { ManagerGap } from './ManagerGap';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import './cloud-private-chat.css';
 
@@ -233,6 +234,8 @@ function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPri
           {view.cards.map(entry => <option key={entry.id} value={entry.id}>{entry.title} · {entry.column} · #{entry.id.slice(0, 6)}</option>)}
         </select>}
       </div>
+      {!paused && <ManagerGap agentId={agent?.id ?? view.missingAgentId} usable={view.profiles.map(profile => profile.id)}
+        disabled={!!busy} onChanged={() => void open()} />}
       {view.truncated && <small>{t.partial}</small>}
       <small>{context} {t.warning}</small>
       <textarea id="cloud-private-message" ref={input} rows={3} value={question} maxLength={maxQuestion}

@@ -121,12 +121,6 @@ const labels = {
     'zh-CN': '仅针对卡片文字提供建议。未检查代码或图片，仍需单独验收。',
     ru: 'Мнение по тексту карточки. Код и изображения не проверялись. Приёмка требует отдельного решения.',
   },
-  low: { de: 'Niedrig', en: 'Low', fr: 'Faible', 'zh-CN': '低', ru: 'Низкая' },
-  medium: { de: 'Mittel', en: 'Medium', fr: 'Moyen', 'zh-CN': '中', ru: 'Средняя' },
-  high: { de: 'Hoch', en: 'High', fr: 'Élevé', 'zh-CN': '高', ru: 'Высокая' },
-  xhigh: { de: 'Extra High', en: 'Extra high', fr: 'Très élevé', 'zh-CN': '很高', ru: 'Очень высокая' },
-  max: { de: 'Maximal', en: 'Maximum', fr: 'Maximum', 'zh-CN': '最高', ru: 'Максимальная' },
-  ultra: { de: 'Ultra', en: 'Ultra', fr: 'Ultra', 'zh-CN': '超高', ru: 'Ультра' },
   denied: {
     de: 'Prüfe, ob du noch als Owner oder bestätigte Vertretung mit diesem Projekt verbunden bist.',
     en: 'Check that you are still the project owner or its confirmed deputy.',
