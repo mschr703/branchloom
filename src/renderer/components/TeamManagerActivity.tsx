@@ -73,7 +73,8 @@ function ActivitySession({ workspaceId, projectId, expectedMemberId, visibleCard
   const [briefBusy, setBriefBusy] = useState(false);
   const [lastActivityRead, setLastActivityRead] = useState(0);
   const [briefActivityRead, setBriefActivityRead] = useState(0);
-  const meeting = meetingCopy(useUiLanguage());
+  const language = useUiLanguage();
+  const meeting = meetingCopy(language);
   const [calendar, setCalendar] = useState<(TeamManagerCalendarOutlook & { due: string[] }) | null>(null);
   const [calendarError, setCalendarError] = useState('');
   const [calendarBusy, setCalendarBusy] = useState(false);
@@ -212,7 +213,7 @@ function ActivitySession({ workspaceId, projectId, expectedMemberId, visibleCard
     if (!isOwner || !settings || error || briefBusy) return;
     const request = ++briefRequest.current;
     setBriefBusy(true); setBriefError(''); setBrief(null);
-    try { const result = await window.studio.teamManagerBrief({ workspaceId, projectId, expectedMemberId });
+    try { const result = await window.studio.teamManagerBrief({ workspaceId, projectId, expectedMemberId, language });
       if (request === briefRequest.current && result.projectId === projectId) {
         setBriefActivityRead(activityRead.current); setBrief(result);
       } }
@@ -332,7 +333,7 @@ function ActivitySession({ workspaceId, projectId, expectedMemberId, visibleCard
     {isOwner && settings && !error && brief && !briefSourcesChanged ? <div className="team-manager-brief" role="status">
       <div className="team-manager-brief-heading"><strong>{brief.generated ? 'Manager-Zusammenfassung' : 'Keine neuen Laufereignisse'}</strong>
         <time dateTime={brief.observedAt}>{new Date(brief.observedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></div>
-      <p>{brief.summary}</p>
+      <p lang={brief.language}>{brief.summary}</p>
       {newerBriefActivity ? <p>Seit dieser Zusammenfassung wurden weitere bestätigte Laufereignisse
         gemeldet. Für den aktuellen Stand erneut zusammenfassen.</p> : null}
       {brief.generated ? <p className="team-manager-brief-note">Die KI fasst nur bestätigte Laufmeldungen zusammen.

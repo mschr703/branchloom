@@ -70,6 +70,7 @@ import type { TeamMemberCollisionAssessment } from './team-member-collisions';
 import { validReviewColumns, type SaveTeamMemberReviewRoute, type TeamMemberReviewRoute,
   type TeamMemberReviewScope } from '../shared/team-member-review-route';
 import { validManagerExpectation, type TeamManagerSettings, type TeamManagerInitiative } from './team-manager-settings';
+import { answerLanguage } from '../shared/answer-language';
 import type { TeamManagerBrief } from './team-manager-brief';
 import type { TeamManagerReply, TeamManagerReplyResult, TeamManagerReplySource } from './team-manager-replies';
 import type { ColumnEffort, StudioAPI } from '../shared/types';
@@ -2090,10 +2091,10 @@ export class TeamRemoteClient {
       100_000), 'manager');
   }
 
-  async teamManagerBrief(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<TeamManagerBrief> {
+  async teamManagerBrief(input: Parameters<StudioAPI['teamManagerBrief']>[0]): Promise<TeamManagerBrief> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
     if (!UUID.test(input.expectedMemberId)) throw new TeamRemoteAccessDeniedError(403);
-    const item = record(await this.projectRead(input, `/v1/projects/${input.projectId}/manager/brief`, {}, 100_000));
+    const item = record(await this.projectRead(input, `/v1/projects/${input.projectId}/manager/brief`, { language: input.language }, 100_000));
     if (!item || item.projectId !== input.projectId || typeof item.generated !== 'boolean' ||
       typeof item.summary !== 'string' || !item.summary.trim() || item.summary.length > 1_000 ||
       typeof item.observedAt !== 'string' || !Number.isFinite(Date.parse(item.observedAt)) ||
@@ -2101,7 +2102,7 @@ export class TeamRemoteClient {
       (item.generated && item.sources.length === 0) || (!item.generated && item.sources.length !== 0))
       throw new Error('Coordinator returned an invalid manager brief.');
     const sources = checkedMemberRunEvents({ events: item.sources, hasMore: false }, 0, input.projectId).events;
-    return { projectId: input.projectId, generated: item.generated, summary: item.summary,
+    return { projectId: input.projectId, generated: item.generated, summary: item.summary, language: answerLanguage(item.language),
       observedAt: item.observedAt, sources };
   }
 
@@ -2142,7 +2143,7 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/discussion/manager-replies`, {
         sourceMessageId: input.sourceMessageId, question: input.question, mutationId: input.mutationId,
         expectedManagerRevision: input.expectedManagerRevision, expectedManagerId: input.expectedManagerId,
-        includeDescriptions: input.includeDescriptions,
+        includeDescriptions: input.includeDescriptions, language: input.language,
       }, 100_000));
     if (!value || typeof value.repeated !== 'boolean')
       throw new Error('Coordinator returned an invalid manager reply receipt.');

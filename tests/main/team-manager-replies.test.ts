@@ -632,9 +632,10 @@ it('keeps a failed CLI attempt out of the shared transcript', async () => {
 });
 
 it('serves a persisted reply through the authenticated coordinator to a second member client', async () => {
-  const f = fixture();
+  const f = fixture(), prompts: string[] = [];
   const coordinator = new TeamCoordinatorHttp(f.store, undefined, Date.now, undefined,
     async (invocation) => {
+      prompts.push(invocation.stdin!);
       writeFileSync(invocation.outputPath, JSON.stringify({ answer: 'First agree on the card scope.',
         citedMessageIds: [f.second.id] }));
     });
@@ -659,8 +660,9 @@ it('serves a persisted reply through the authenticated coordinator to a second m
       const memberClient = new TeamRemoteClient(memberConnections, new TeamJoinAttemptStore(memberRoot, secure));
       const mutationId = randomUUID();
       const result = await ownerClient.requestTeamManagerReply({ workspaceId: f.owner.workspaceId, expectedMemberId: f.owner.owner.id,
-        projectId: f.project.id, sourceMessageId: f.second.id, question: 'What next?', mutationId });
+        projectId: f.project.id, sourceMessageId: f.second.id, question: 'What next?', mutationId, language: 'ru' });
       expect(result.reply.body).toBe('First agree on the card scope.');
+      expect(prompts).toEqual([expect.stringContaining('otherwise Russian.')]);
       expect(await memberClient.listTeamManagerReplies({ workspaceId: f.owner.workspaceId, expectedMemberId: f.member.member.id,
         projectId: f.project.id, topicCardId: null })).toEqual([result.reply]);
       for (let index = 0; index < 101; index++) postTeamProjectMessage(f.store, {

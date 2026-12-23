@@ -16,30 +16,30 @@ interface Props {
 const copy = {
   de: {
     ask: 'Managerbericht anfordern', busy: 'Manager fasst zusammen …', sources: 'Quellen',
-    hint: 'Erstellt mit {name} einen deutschen Bericht aus bis zu 20 Teammeldungen der letzten 24 Stunden. Es können Modellkosten anfallen.',
+    hint: 'Erstellt mit {name} einen Bericht aus bis zu 20 Teammeldungen der letzten 24 Stunden. Es können Modellkosten anfallen.',
     empty: 'Keine Laufmeldungen in den letzten 24 Stunden.',
     failed: 'Kein aktueller Bericht verfügbar. Prüfe den Teamzugang und versuche es erneut.',
   },
   en: {
     ask: 'Request manager brief', busy: 'Preparing brief…', sources: 'Sources',
-    hint: 'Uses {name} to summarize up to 20 team events from the past 24 hours in German. Model charges may apply.',
+    hint: 'Uses {name} to summarize up to 20 team events from the past 24 hours. Model charges may apply.',
     empty: 'No run events in the last 24 hours.',
     failed: 'No current brief available. Check team access and try again.',
   },
   fr: {
     ask: 'Demander un bilan', busy: 'Préparation du bilan…', sources: 'Sources',
-    hint: 'Avec {name}, résume en allemand jusqu’à 20 événements de l’équipe des dernières 24 heures. Des frais peuvent s’appliquer.',
+    hint: 'Avec {name}, résume jusqu’à 20 événements de l’équipe des dernières 24 heures. Des frais peuvent s’appliquer.',
     empty: 'Aucun événement d’exécution au cours des dernières 24 heures.',
     failed: 'Bilan indisponible. Vérifiez votre accès à l’équipe et réessayez.',
   },
   'zh-CN': {
     ask: '请求经理简报', busy: '正在生成简报…', sources: '来源',
-    hint: '使用 {name} 汇总过去 24 小时内最多 20 条团队事件，生成德语简报。可能产生模型费用。',
+    hint: '使用 {name} 汇总过去 24 小时内最多 20 条团队事件。可能产生模型费用。',
     empty: '过去 24 小时内没有运行事件。', failed: '暂无最新简报。请检查团队访问权限后重试。',
   },
   ru: {
     ask: 'Запросить сводку менеджера', busy: 'Подготовка сводки…', sources: 'Источники',
-    hint: 'С помощью {name} будет создана сводка на немецком языке по 20 последним событиям команды за сутки. За использование модели может взиматься плата.',
+    hint: 'С помощью {name} будет создана сводка по 20 последним событиям команды за сутки. За использование модели может взиматься плата.',
     empty: 'За последние сутки нет событий запуска.',
     failed: 'Свежая сводка недоступна. Проверьте доступ к команде и повторите попытку.',
   },
@@ -108,6 +108,8 @@ export function FeedManagerBrief({ target, items, ...rest }: Props) {
 function BriefSession({ target, items, language, onCard }: Props) {
   const [view, setView] = useState<View>();
   const request = useRef<() => void>(() => {});
+  const spoken = useRef(language);
+  spoken.current = language;
   useLayoutEffect(() => {
     let generation = 0;
     let reading = false;
@@ -144,7 +146,7 @@ function BriefSession({ target, items, language, onCard }: Props) {
         const before = await inspect(target, false, current);
         if (!current() || before.selection.key !== selection.key) throw Error();
         // This is the only billable call. There is deliberately no retry.
-        const report = await window.studio.teamManagerBrief(before.scope);
+        const report = await window.studio.teamManagerBrief({ ...before.scope, language: spoken.current });
         if (!current()) return;
         const after = await inspect(target, true, current);
         if (!current() || after.selection.key !== selection.key ||
@@ -189,7 +191,7 @@ function BriefSession({ target, items, language, onCard }: Props) {
     </button>
     {view.failed && <p className="agent-feed-brief-note" role="status">{t.failed}</p>}
     {report && <div className="agent-feed-brief" role="status">
-      <p lang={report.generated ? 'de' : language}>{report.generated ? report.summary : t.empty}</p>
+      <p lang={report.generated ? report.language : language}>{report.generated ? report.summary : t.empty}</p>
       {report.generated && <div className="agent-feed-brief-sources">
         <span>{t.sources}</span>
         {report.sources.map(source => {

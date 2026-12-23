@@ -349,14 +349,15 @@ export interface StudioAPI {
     Promise<import('../main/team-workspace').TeamCardRunEventPage>;
   teamActiveMemberRuns(input: { workspaceId: string; expectedMemberId?: string; projectId: string }):
     Promise<import('../main/team-workspace').TeamActiveMemberRunPage>;
-  teamManagerBrief(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<import('../main/team-manager-brief').TeamManagerBrief>;
+  teamManagerBrief(input: { workspaceId: string; projectId: string; expectedMemberId: string;
+    language?: import('./answer-language').AnswerLanguage }): Promise<import('../main/team-manager-brief').TeamManagerBrief>;
   listTeamManagerReplies(input: { workspaceId: string; projectId: string; expectedMemberId: string; topicCardId: string | null }):
     Promise<import('../main/team-manager-replies').TeamManagerReply[]>;
   teamManagerReplySource(input: { workspaceId: string; projectId: string; expectedMemberId: string; replyId: string;
     messageId: string; topicCardId: string | null }): Promise<import('../main/team-manager-replies').TeamManagerReplySource>;
   requestTeamManagerReply(input: { workspaceId: string; projectId: string; expectedMemberId: string; sourceMessageId: string;
     question: string; mutationId: string; expectedManagerRevision?: number; expectedManagerId?: string;
-    includeDescriptions?: boolean }):
+    includeDescriptions?: boolean; language?: import('./answer-language').AnswerLanguage }):
     Promise<import('../main/team-manager-replies').TeamManagerReplyResult>;
   teamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;
   chooseTeamMemberCheckout(input: { workspaceId: string; projectId: string }): Promise<string | null>;

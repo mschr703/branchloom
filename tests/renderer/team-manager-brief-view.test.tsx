@@ -92,7 +92,7 @@ it('keeps current read errors visible alongside quiet history and exposes the re
 
 it('lets the owner explicitly request a brief, inspect source events, and open the cited card', async () => {
   const teamManagerBrief = vi.fn().mockResolvedValue({ projectId: 'project', generated: true,
-    summary: 'A member reported a failed run.', sources: [event], observedAt: event.occurredAt });
+    summary: 'A member reported a failed run.', language: 'en', sources: [event], observedAt: event.occurredAt });
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     teamManagerSettings: vi.fn().mockResolvedValue(settings),
     teamMemberRunEvents: vi.fn().mockResolvedValue({ events: [event], hasMore: false }),
@@ -115,8 +115,8 @@ it('lets the owner explicitly request a brief, inspect source events, and open t
     await act(async () => { updateRun!.click(); });
     expect(onOpenRun).toHaveBeenCalledWith('card', 'run');
     await act(async () => { request!.click(); });
-    expect(teamManagerBrief).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'reader' });
-    expect(host.querySelector('.team-manager-brief')?.textContent).toContain('A member reported a failed run.');
+    expect(teamManagerBrief).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'project', expectedMemberId: 'reader', language: 'de' });
+    expect(host.querySelector('.team-manager-brief p[lang="en"]')?.textContent).toBe('A member reported a failed run.');
     expect(host.querySelector('.team-manager-brief')?.textContent).toContain('Belege (1)');
     const source = host.querySelector('.team-manager-brief .text-button') as HTMLButtonElement;
     await act(async () => { source.click(); });

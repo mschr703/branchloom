@@ -25,11 +25,11 @@ function fixture(cards: Array<{ title: string; description?: string; column?: nu
   const saved = store.db.transaction(() => cards.map(({ column = 0, ...card }) =>
     store.createCard({ projectId: project.id, columnId: columns[column]!.id, ...card })))();
   /** Runs the real request path. Answers are used in turn, `cite` names titles or raw IDs. */
-  async function ask(question: string, answers: Array<Answer | (() => Answer)>, { credential = owner.credential, describes = false } = {}) {
+  async function ask(question: string, answers: Array<Answer | (() => Answer)>, { credential = owner.credential, describes = false, language }: { credential?: string; describes?: boolean; language?: 'fr' } = {}) {
     const prompts: string[] = [];
     const source = postTeamProjectMessage(store, { credential, projectId: project.id, mutationId: randomUUID(), body: question }).message;
     const { reply } = await requestTeamManagerReply(store, { credential, projectId: project.id, sourceMessageId: source.id, question,
-      mutationId: randomUUID(), ...(describes && { includeDescriptions: true }) }, async call => {
+      mutationId: randomUUID(), language, ...(describes && { includeDescriptions: true }) }, async call => {
       const prompt = call.stdin!;
       const given = answers[prompts.push(prompt) - 1];
       if (given === undefined) throw Error('Unexpected model call');
@@ -258,4 +258,10 @@ it('leaves a description with a recognizable secret out and still answers', asyn
   for (const title of ['Zugang', 'Pfad']) expect(boardOf(prompts[0]!)!.cards.find(card => card.title === title)).toMatchObject({ note: 'withheld' });
   await expect(f.ask('Sortier mal bitte die Karten', [{ answer: 'Vier Karten.', organizeGoal: `Nutze ${secret}` }], { describes: true })).rejects.toThrow('gesperrt');
   expect(f.list()).toHaveLength(1);
+});
+
+it('knows the language of the app for a team message that does not show one', async () => {
+  const f = fixture();
+  expect((await f.ask('hey', [{}], { language: 'fr' })).prompts[0]).toContain('use the language of the conversation before it, otherwise French.');
+  expect((await f.ask('hey', [{}])).prompts[0]).toContain('use the language of the conversation before it.');
 });

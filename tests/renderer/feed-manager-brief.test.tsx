@@ -17,7 +17,7 @@ const item: AgentFeedItem = { id: 'team-run', projectId: 'project', source: 'tea
   at: source.occurredAt, cardId: 'card', cardTitle: 'Shop', runId: 'run', state: 'finished',
   label: 'Success reported', canOpenCard: true };
 const local: AgentFeedItem = { ...item, id: 'local', source: 'local', report: 'private', cardTitle: 'private' };
-const report: TeamManagerBrief = { projectId: 'project', generated: true, summary: 'Erfolg gemeldet.',
+const report: TeamManagerBrief = { projectId: 'project', generated: true, summary: 'Success reported.', language: 'en',
   observedAt: '2026-03-16T08:31:00Z', sources: [source] };
 
 function setup() {
@@ -69,10 +69,10 @@ it('asks once on a deliberate click, sends only the pinned scope and links verif
   expect(f.api.teamManagerBrief).not.toHaveBeenCalled();
   expect(f.api.hostedTeamMemberActivity).not.toHaveBeenCalled();
   await f.click();
-  expect(f.api.teamManagerBrief).toHaveBeenCalledExactlyOnceWith(target);
+  expect(f.api.teamManagerBrief).toHaveBeenCalledExactlyOnceWith({ ...target, language: 'en' });
   expect(f.api.teamManagerSettings).toHaveBeenLastCalledWith('team', 'reader');
   expect(f.api.teamMemberRunEvents).toHaveBeenLastCalledWith(target);
-  expect(f.mount.querySelector('.agent-feed-brief p[lang="de"]')?.textContent).toBe(report.summary);
+  expect(f.mount.querySelector('.agent-feed-brief p[lang="en"]')?.textContent).toBe(report.summary);
   expect(f.mount.textContent).not.toContain('private');
   const link = f.mount.querySelector<HTMLButtonElement>('.agent-feed-brief-sources button')!;
   expect(link.textContent).toContain('#10');
@@ -83,6 +83,23 @@ it('asks once on a deliberate click, sends only the pinned scope and links verif
   await f.tick();
   expect(f.mount.textContent).toContain(report.summary);
   expect(f.api.teamManagerBrief).toHaveBeenCalledTimes(1);
+});
+
+it('asks in the language the app has now and names the language the answer is really in', async () => {
+  const f = setup();
+  await f.render();
+  await f.render({ language: 'fr' });
+  await f.click();
+  expect(f.api.teamManagerBrief).toHaveBeenCalledExactlyOnceWith({ ...target, language: 'fr' });
+  // An older server answers in German whatever it was asked for.
+  f.api.teamManagerBrief.mockResolvedValueOnce({ ...report, summary: 'Ein Lauf war erfolgreich.', language: 'de' });
+  await f.click();
+  expect(f.mount.querySelector('.agent-feed-brief p')?.getAttribute('lang')).toBe('de');
+  // Nothing happened: the sentence comes from the app itself.
+  f.api.teamMemberRunEvents.mockResolvedValue({ events: [], hasMore: false });
+  f.api.teamManagerBrief.mockResolvedValueOnce({ ...report, generated: false, summary: '', sources: [], language: 'de' });
+  await f.click();
+  expect(f.mount.querySelector('.agent-feed-brief p')?.getAttribute('lang')).toBe('fr');
 });
 
 it('does not offer a request for private items, foreign projects, non-owners, revoked access or unsupported managers', async () => {
@@ -116,7 +133,7 @@ it('confirms the saved local owner and project link without starting a stopped h
   expect(f.button()).toBeNull();
   await f.tick();
   await f.click();
-  expect(f.api.teamManagerBrief).toHaveBeenCalledExactlyOnceWith(target);
+  expect(f.api.teamManagerBrief).toHaveBeenCalledExactlyOnceWith({ ...target, language: 'en' });
   f.api.teamProjectLink.mockResolvedValue(null);
   await f.tick();
   expect(f.mount.textContent).toBe('');

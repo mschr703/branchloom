@@ -911,7 +911,7 @@ export class TeamCoordinatorHttp {
           mutationId: value.mutationId as string,
           expectedManagerRevision: value.expectedManagerRevision as number | undefined,
           expectedManagerId: value.expectedManagerId as string | undefined,
-          includeDescriptions: value.includeDescriptions as boolean | undefined,
+          includeDescriptions: value.includeDescriptions as boolean | undefined, language: value.language,
         }, this.managerExecutor && this.countedManager(managerReplies[1]!)));
       }
       if (managerReplySource && request.method === 'GET') {
@@ -1319,7 +1319,7 @@ export class TeamCoordinatorHttp {
       const managerBrief = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/brief$/.exec(path);
       if (managerBrief && request.method === 'POST') {
         const projectId = managerBrief[1]!;
-        await body(request);
+        const { language } = await body(request);
         requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
         if (authenticateTeamMember(this.store.db, actorCredential).role !== 'owner')
           return reply(response, 403, { error: 'Team action is not permitted' });
@@ -1329,7 +1329,7 @@ export class TeamCoordinatorHttp {
         this.managerBriefBusy.add(projectId);
         try {
           return reply(response, 200, await createTeamManagerBrief(this.store,
-            { credential: actorCredential, projectId }, this.countedManager(projectId)));
+            { credential: actorCredential, projectId, language }, this.countedManager(projectId)));
         } finally { this.managerBriefBusy.delete(projectId); }
       }
       if (memberEvents && request.method === 'GET') {
