@@ -1,14 +1,16 @@
 import type { DescriptionAccess } from '../shared/cloud-private-chat';
+import { deviceManagerErrors as errors, deviceManagerFailure, type DeviceManagerScope } from '../shared/device-manager';
 import type { Card } from '../shared/types';
-import type { BoardContext } from './project-board-context';
 import { modelText } from './project-board-context';
 import { descriptionSearch } from './team-manager-descriptions';
-import type { CollaborativeTeamBoard } from './team-remote-client';
+import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-client';
 
 /** Each time. A question opens cards at most twice: those that fit, then those the agent asks for. */
 const MAX_OPENED = 5;
 /** All supplied texts together. */
 const MAX_TEXT = 12_000;
+/** What the team client reports when a colleague was faster. */
+const TEAM_DATA_CHANGED = 'Team data changed. Reload before retrying.';
 
 type BoardCard = CollaborativeTeamBoard['cards'][number];
 const asCard = ({ id, title, planningArea, nextStep }: BoardCard, description = '') =>
@@ -18,6 +20,19 @@ const asCard = ({ id, title, planningArea, nextStep }: BoardCard, description = 
 export function cardsToOpen(cards: readonly BoardCard[], question: string, earlier: string, selected: string | undefined, cited: readonly string[]): string[] {
   const named = descriptionSearch(cards.map(card => asCard(card)), question, earlier).select(selected ?? null).chosen.map(card => card.id);
   return [...new Set([...named.slice(0, 3), ...cited, ...named.slice(3)])].slice(0, MAX_OPENED);
+}
+
+/** Read with the person's own right. Undefined: this service hands no descriptions over. A refusal says so only while `confirm` still finds the access. */
+export async function approvedDescription(remote: Partial<Pick<TeamRemoteClient, 'cardBrief'>>, { workspaceId, projectId, memberId }: DeviceManagerScope,
+  card: BoardCard, confirm: () => Promise<unknown>): Promise<string | null | undefined> {
+  try {
+    return (await remote.cardBrief?.({ workspaceId, projectId, expectedMemberId: memberId, cardId: card.id, expectedRevision: card.revision }))?.description;
+  } catch (reason) {
+    if (reason instanceof Error && reason.message === TEAM_DATA_CHANGED) throw Error(errors.changed);
+    if (deviceManagerFailure(reason).message !== errors.denied) throw reason;
+    await confirm();
+    return undefined;
+  }
 }
 
 export interface OpenedRow { card: string; state: string; description?: string }
@@ -48,14 +63,14 @@ export class OpenedCards {
     return wanted.length > 0;
   }
 
-  /** Long texts shrink to the passages around the asked words. */
-  rows(board: BoardContext, question: string, earlier: string): OpenedRow[] {
+  /** Long texts shrink to the passages around the asked words. `names` pairs the ID that the agent knows with the card. */
+  rows(names: Iterable<readonly [string, string]>, question: string, earlier: string): OpenedRow[] {
     const cards = this.cards.map(card => asCard(card, this.texts.get(card.id) ?? ''));
     const supplied = descriptionSearch(cards, question, earlier).describe(cards.filter(card => this.texts.has(card.id)), MAX_TEXT);
-    return [...board.hits].flatMap(([card, { cardId }]) => {
-      const text = supplied.get(cardId!);
+    return [...names].flatMap(([card, cardId]) => {
+      const text = supplied.get(cardId);
       if (!text) return [];
-      if (this.texts.get(cardId!) === null) return [{ card, state: 'withheld' }];
+      if (this.texts.get(cardId) === null) return [{ card, state: 'withheld' }];
       return [{ card, state: text.descriptionState, ...(text.description && { description: text.description }) }];
     });
   }

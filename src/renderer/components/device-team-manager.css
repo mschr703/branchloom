@@ -137,7 +137,7 @@
 .manager-review-results .device-manager-sources:empty { display: none; }
 .manager-review-results button svg { flex-shrink: 0; }
 @media (max-width: 520px), (pointer: coarse) {
-  .manager-review-results button, .manager-review-choices label { min-height: 44px; }
+  .manager-review-results button, .manager-review-choices label, .device-manager .manager-description-choice label { min-height: 44px; }
 }
 .manager-consultations {
   border-top: 1px solid var(--border);
@@ -175,6 +175,30 @@
 }
 .device-manager-preview li span:first-child { font-variant-numeric: tabular-nums; }
 .device-manager-preview li span:last-child { font-size: 12px; }
+.device-manager .manager-description-choice label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+}
+.manager-descriptions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.manager-descriptions strong { font-weight: 600; }
+.device-manager-preview .manager-descriptions ol {
+  max-height: min(45vh, 420px);
+  padding-inline: 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.device-manager-preview .manager-descriptions li:last-child { border-bottom: none; }
+.device-manager-preview .manager-descriptions li { grid-template-columns: 3em minmax(0, 1fr); }
+.device-manager .manager-descriptions li > :not(:first-child) { grid-column: 2; }
+.device-manager .manager-descriptions li > span { font-size: 12px; }
+.device-manager .manager-descriptions li p {
+  max-width: 74ch;
+  margin-top: 4px;
+  color: var(--text);
+  font-size: 14px;
+}
 .device-manager .device-manager-question, .device-manager-answer p[role="status"] {
   white-space: pre-wrap;
   color: var(--text);

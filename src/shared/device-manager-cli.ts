@@ -12,7 +12,19 @@ export interface DeviceManagerCard {
   linked: boolean;
 }
 
+/** An approved card description as the agent receives it. The person sees exactly this before it is sent. */
+export interface DeviceManagerDescription {
+  number: number;
+  state: typeof deviceManagerDescriptionStates[number];
+  /** Missing where nothing is written or the text was held back. */
+  text?: string;
+}
+export const deviceManagerDescriptionStates = ['complete', 'excerpt', 'empty', 'withheld'] as const;
+/** An answer that rests on them stays with the person who asked. */
+export const usesDescriptions = (descriptions?: readonly DeviceManagerDescription[]) => !!descriptions?.some(({ text }) => text);
+
 export interface DeviceManagerInput {
+  descriptions?: DeviceManagerDescription[];
   memory?: import('./manager-memory').ManagerFact[];
   effort?: import('./device-manager').DeviceManagerEffort;
   agent: AgentPreset;

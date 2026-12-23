@@ -8,7 +8,7 @@ import type {
   DeviceManagerAnswer, DeviceManagerPreview, DeviceManagerRequest, DeviceManagerScope, DeviceManagerSettings,
   SaveDeviceManager, StartDeviceManager, ManagerFocus,
 } from '../shared/device-manager';
-import { MAX_DEVICE_MANAGER_CARDS, type DeviceManagerCard, type DeviceManagerResult, type DeviceManagerInput } from '../shared/device-manager-cli';
+import { MAX_DEVICE_MANAGER_CARDS, usesDescriptions, type DeviceManagerCard, type DeviceManagerDescription, type DeviceManagerResult, type DeviceManagerInput } from '../shared/device-manager-cli';
 import { validAgentAdvice, questionEvidence, type AgentQuestionAdvice } from '../shared/manager-agent-question';
 import type { CodexTokenUsage } from '../shared/usage';
 import { memberRunFreshness } from '../shared/member-run-freshness';
@@ -21,6 +21,7 @@ import type { TeamManagerCoordinationOverview, TeamManagerProposal } from '../sh
 import { cloudAccountOrigin } from './cloud-account-origin';
 import { CloudPrivateChat, runPrivateChat } from './cloud-private-chat';
 import type { PrivateChatRequest } from '../shared/cloud-private-chat';
+import { approvedDescription, cardsToOpen, OpenedCards } from './cloud-private-descriptions';
 import { checkedDeviceManagerField, checkedDeviceManagerResult, deviceManagerPromptSize, runDeviceManager } from './device-manager-cli';
 import { projectPauseRequested } from './project-pause';
 import { relevantTitles } from './project-card-context';
@@ -528,10 +529,27 @@ export class DeviceManagerService {
     } catch (reason) { throw safeFailure(reason); }
   }
 
-  private async prepare(scope: DeviceManagerScope, question: string, focus?: ManagerFocus, agentQuestion?: AgentQuestionAdvice, runId?: string) {
+  /** The approved descriptions that fit the question, exactly as the agent gets them. */
+  private async described(scope: DeviceManagerScope, connection: string, rows: CollaborativeTeamBoard['cards'], cards: DeviceManagerCard[], question: string,
+    mask: (text: string) => string, deputy?: TeamManagerDeputy, focus?: ManagerFocus): Promise<Pick<DeviceManagerPreview, 'descriptions' | 'descriptionsUnavailable'>> {
+    // A card whose title stays here keeps its text here as well.
+    const shown = rows.slice(0, cards.length).filter((_, i) => cards[i]!.title !== WITHHELD_TITLE);
+    const opened = new OpenedCards(shown, 'included', card => approvedDescription(this.remote, scope, card,
+      async () => authorizedProject(scope, await this.remote.workspace(scope.workspaceId), !!deputy)));
+    await opened.open(cardsToOpen(shown, question, '', focus?.cardId, []));
+    if ((await this.connection(scope)).token !== connection || projectPauseRequested(this.store, scope.projectId) ||
+      (deputy?.assignment && deputy.assignment.expiresAt <= Date.now())) fail(errors.denied);
+    if (opened.access !== 'included') return { descriptionsUnavailable: true };
+    const names = shown.map(card => [String(rows.indexOf(card) + 1), card.id] as const);
+    return { descriptions: opened.rows(names, question, '').map(({ card, state, description }) =>
+      ({ number: Number(card), state: state as DeviceManagerDescription['state'], ...(description && { text: mask(description.normalize('NFKC')) }) })) };
+  }
+
+  private async prepare(scope: DeviceManagerScope, { question, focus, agentQuestion, runId, descriptions }: Omit<DeviceManagerRequest, keyof DeviceManagerScope>) {
     if (typeof question !== 'string' || !question.trim() || question.length > 600) fail(errors.input);
     if (runId !== undefined && (!validManagerId(runId) || !focus || agentQuestion !== undefined)) fail(errors.input);
     if (agentQuestion !== undefined && !validAgentAdvice(agentQuestion, focus)) fail(errors.input);
+    if (descriptions !== undefined && (descriptions !== true || runId !== undefined || agentQuestion !== undefined)) fail(errors.input);
     const { connection, board: allCards, overview, roster, names, membership, deputy } = await this.authorized(scope, focus);
     let board = focus === undefined ? allCards : focusBoard(allCards, overview, focus, runId);
     const settings = this.local(scope, deputy);
@@ -598,6 +616,7 @@ export class DeviceManagerService {
         blocker = { topic, text };
       } else blocker = { topic };
     }
+    const texts = descriptions && cards.length ? await this.described(scope, connection, board.cards, cards, question, mask, deputy, focus) : {};
     const bindings = runId ? [] : board.cards.slice(0, cards.length).map(c => [c.columnId, c.coordination?.id, c.memberRun?.runId,
       c.runningSince, c.completedAt, c.assigneeMemberId, c.runGate, c.labels, c.coordination?.openQuestions,
       c.id === focus?.cardId ? recentFailure(board, c)?.runId : undefined]);
@@ -620,9 +639,9 @@ export class DeviceManagerService {
     // State and freshness have already been checked and remain bound to the preview.
     const runs = group?.runs.map(run => agentQuestion && run.state === 'running' ? { ...run, at: null } : run);
     const digest = hash([membership, settings.revision, settings.effort, settings.delegation?.revision, agent, question, cards, targets, truncated, bindings, specialists, skills.revision,
-      memory, projection.bindings, evidence, focus, group && [group.groupId, group.revision, group.expectedMessages, group.state, runs]]);
+      memory, projection.bindings, texts, evidence, focus, group && [group.groupId, group.revision, group.expectedMessages, group.state, runs]]);
     return { agent, connection, digest, targets, mask, specialists, deputy, blocker, preview: { ...settings, cards, question, truncated,
-      bytes: blocker ? deviceManagerPromptSize(question, cards, blocker, memory) : bytes,
+      bytes: blocker || texts.descriptions ? deviceManagerPromptSize(question, cards, blocker, memory, texts.descriptions) : bytes, ...texts,
       ...(memory && { memory }),
       ...(runId ? { runId } : {}),
       ...(agentQuestion ? { agentQuestion, ...(blocker?.text && { agentQuestionText: blocker.text }) } : {}),
@@ -636,7 +655,7 @@ export class DeviceManagerService {
     this.pending = undefined;
     this.preparing = scope;
     try {
-      const { digest, preview, agent, specialists, deputy } = await this.prepare(scope, input.question, input.focus, input.agentQuestion, input.runId);
+      const { digest, preview, agent, specialists, deputy } = await this.prepare(scope, input);
       if (this.preparing !== scope) fail(errors.changed);
       if (preview.attempts >= limit) fail(errors.limit);
       const approval = createHmac('sha256', this.secret).update(digest).update(randomUUID()).digest('hex');
@@ -739,7 +758,7 @@ export class DeviceManagerService {
     if (this.active) fail(errors.busy);
     const pending = this.pending;
     if (input.confirmed !== true || typeof input.approval !== 'string' ||
-      Object.keys(input).some(k => !['workspaceId', 'projectId', 'memberId', 'question', 'approval', 'confirmed', 'specialistApprovals', 'specialistDecision', 'focus', 'agentQuestion', 'runId'].includes(k)))
+      Object.keys(input).some(k => !['workspaceId', 'projectId', 'memberId', 'question', 'approval', 'confirmed', 'specialistApprovals', 'specialistDecision', 'focus', 'agentQuestion', 'runId', 'descriptions'].includes(k)))
       fail(errors.input);
     if (!pending || !matches(pending.scope, scope) || pending.approval !== input.approval || pending.expires <= Date.now())
       fail(errors.changed);
@@ -758,7 +777,7 @@ export class DeviceManagerService {
     let entry: string | undefined;
     try {
       const recheck = async () => {
-        const current = await this.prepare(scope, question, input.focus, input.agentQuestion, input.runId);
+        const current = await this.prepare(scope, input);
         if (signal.aborted || current.digest !== pending.digest || pending.expires <= Date.now()) fail(errors.changed);
         return current;
       };
@@ -800,17 +819,18 @@ export class DeviceManagerService {
       let managerTokens: CodexTokenUsage | undefined;
       const result = await this.invoke(active, before.connection, () => this.run({ agent: before.agent, signal, question,
         ...(before.preview.effort && { effort: before.preview.effort }),
-        cards: before.preview.cards, ...(before.preview.memory && { memory: before.preview.memory }),
+        cards: before.preview.cards, ...(before.preview.descriptions && { descriptions: before.preview.descriptions }), ...(before.preview.memory && { memory: before.preview.memory }),
         ...(input.focus ? { focused: true as const } : {}),
         ...(before.preview.truncated && { partial: true as const }),
         ...(before.preview.runId ? { runOnly: true as const } : {}),
         ...(before.blocker ? { blocker: before.blocker } : {}),
         ...(notes.length ? { advice: notes } : {}) }, usage => { managerTokens = usage; }), before.preview.effort);
       if (signal.aborted) fail(errors.cancelled);
-      const after = await this.prepare(scope, question, input.focus, input.agentQuestion, input.runId);
+      const after = await this.prepare(scope, input);
       if (signal.aborted || after.digest !== pending.digest) fail(errors.changed);
+      const described = usesDescriptions(after.preview.descriptions);
       let checked: DeviceManagerResult;
-      try { checked = checkedDeviceManagerResult(result, after.preview.cards); }
+      try { checked = checkedDeviceManagerResult(result, after.preview.cards, described); }
       catch { fail(errors.invalidAnswer); }
       if (after.mask(checked.answer) !== checked.answer || (input.focus && !checked.references.includes(1)) ||
         notes.some(note => !checked.references.includes(note.number))) fail(errors.invalidAnswer);
@@ -819,7 +839,7 @@ export class DeviceManagerService {
       if (draft && (after.mask(draft.text) !== draft.text || (input.focus && draft.target !== 1))) fail(errors.invalidAnswer);
       const choices = input.focus ? undefined : targetChoices(after.preview, checked.references, after.targets);
       const target = draft && !choices && after.targets[draft.target - 1];
-      return { ...scope, answer: checked.answer, references: checked.references.map(n => after.targets[n - 1]!.id),
+      return { ...scope, answer: checked.answer, ...(described && { usesDescriptions: true as const }), references: checked.references.map(n => after.targets[n - 1]!.id),
         ...(after.preview.runId ? { runId: after.preview.runId } : {}),
         ...(choices && { targetChoices: choices }),
         ...(draft && { draft: target

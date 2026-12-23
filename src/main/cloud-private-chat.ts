@@ -4,7 +4,7 @@ import { deviceManagerErrors as errors, deviceManagerFailure, type DeviceManager
 import { MAX_CHAT_SOURCES, projectChatBases, type ProjectChatBasis, type ProjectChatInput } from '../shared/project-chat';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { AgentPreset, Card } from '../shared/types';
-import { cardsToOpen, OpenedCards, type OpenedRow } from './cloud-private-descriptions';
+import { approvedDescription, cardsToOpen, OpenedCards, type OpenedRow } from './cloud-private-descriptions';
 import { runIsolatedTextReview } from './device-manager-cli';
 import { boardPrompt, correctionFor, HOW_TO_TALK, INFO_OR_TASK, NO_ACTION, organizeGoal, organizeRule, replyLanguage, sourceKey, today, withTitles } from './manager-prompt';
 import { BOARD_SOURCE, boardContext, evaluatedCards, type BoardContext } from './project-board-context';
@@ -18,9 +18,6 @@ import { isVisualReviewer } from './visual-review-cli';
 /** These failures say nothing about access, identity or the chosen profile. The conversation can go on. */
 const resumable: readonly string[] = [errors.unavailable, errors.timeout, errors.cancelled, errors.input, errors.busy,
   errors.limit, errors.empty, errors.invalidAnswer];
-
-/** What the team client reports when a colleague was faster. */
-const TEAM_DATA_CHANGED = 'Team data changed. Reload before retrying.';
 
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function fail(code: string): never { throw Error(code); }
@@ -162,17 +159,6 @@ export class CloudPrivateChat {
       mayOrder: (member.role === 'owner' || member.role === 'admin') && canAcceptPlan && canManageTask && canStartAgent };
   }
 
-  /** Undefined: this service hands no descriptions over. A refusal says so only while access itself is confirmed. */
-  private async description({ workspaceId, projectId, memberId }: DeviceManagerScope, proof: string, card: Board['cards'][number]) {
-    try {
-      return (await this.remote.cardBrief?.({ workspaceId, projectId, expectedMemberId: memberId, cardId: card.id, expectedRevision: card.revision }))?.description;
-    } catch (reason) {
-      if (deviceManagerFailure(reason).message !== errors.denied) throw reason;
-      if ((await this.access({ workspaceId, projectId, memberId })).proof !== proof) fail(errors.denied);
-      return undefined;
-    }
-  }
-
   private async snapshot(scope: DeviceManagerScope, focusCardId?: string) {
     const { connection, proof, mayOrder, mayRead } = await this.access(scope);
     const { workspaceId, projectId, memberId } = scope;
@@ -258,8 +244,10 @@ export class CloudPrivateChat {
       const history = session.cardId === cardId ? session.history : [];
       const turns: Turns = [...history.flatMap(({ question, answer, basis }): Turns => [{ role: 'user', text: question }, { role: 'assistant', text: answer, basis }]),
         { role: 'user', text: question }];
-      const opened = new OpenedCards(board.cards, session.view.descriptions, card => this.description(scope, session.proof, card).catch(reason => {
-        if (reason instanceof Error && reason.message === TEAM_DATA_CHANGED) { cardChanged = true; fail(errors.changed); }
+      const opened = new OpenedCards(board.cards, session.view.descriptions, card => approvedDescription(this.remote, scope, card, async () => {
+        if ((await this.access(scope)).proof !== session.proof) fail(errors.denied);
+      }).catch(reason => {
+        if (reason instanceof Error && reason.message === errors.changed) cardChanged = true;
         throw reason;
       }));
       const result = await this.device.run(scope, session.view.ticket, connection,
@@ -276,7 +264,7 @@ export class CloudPrivateChat {
           await opened.open(fitting);
           const context = privateBoard(board, question, [...(cardId ? [cardId] : []), ...fitting]);
           const selected = [...context.hits].find(([, hit]) => hit.cardId === cardId)?.[0];
-          const promptWith = (more: boolean) => projectPrompt(turns, context, { access: opened.access, opened: opened.rows(context, question, earlier), more },
+          const promptWith = (more: boolean) => projectPrompt(turns, context, { access: opened.access, opened: opened.rows([...context.hits].map(([id, hit]) => [id, hit.cardId!] as const), question, earlier), more },
             selected, !!session.view.mayOrder, input.language);
           let prompt = promptWith(true);
           const asked = conversation.scope === 'project' || !!cardId;

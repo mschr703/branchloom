@@ -1,4 +1,4 @@
-import type { DeviceManagerCard } from './device-manager-cli';
+import type { DeviceManagerCard, DeviceManagerDescription } from './device-manager-cli';
 import type { DelegationState } from './manager-delegation';
 import type { TeamManagerProposal, TeamManagerScope } from './team-manager-coordination';
 
@@ -45,6 +45,8 @@ export interface DeviceManagerRequest extends DeviceManagerScope {
   runId?: string;
   agentQuestion?: import('./manager-agent-question').AgentQuestionAdvice;
   question: string;
+  /** Read the approved descriptions of the cards that fit. The answer then stays with this person. */
+  descriptions?: true;
 }
 
 export interface DeviceManagerPreview extends DeviceManagerSettings {
@@ -58,6 +60,10 @@ export interface DeviceManagerPreview extends DeviceManagerSettings {
   focusSources?: ManagerFocus[];
   question: string;
   cards: DeviceManagerCard[];
+  /** Every text that goes along. */
+  descriptions?: DeviceManagerDescription[];
+  /** Asked for, but this team service does not hand them over. */
+  descriptionsUnavailable?: true;
   truncated: boolean;
   bytes: number;
   specialists?: import('./team-manager-specialists').TeamSpecialistOffer[];
@@ -77,6 +83,8 @@ export interface DeviceManagerAnswer extends DeviceManagerScope {
   delegation?: DelegationState;
   runId?: string;
   answer: string;
+  /** Not everyone in the project may open the texts behind it. It must not be passed on. */
+  usesDescriptions?: true;
   draft?: { kind: 'before' | 'supplement'; text: string } & (ManagerFocus | { cardId?: never; revision?: never });
   /** A partial or ambiguous source set needs a user choice, even if the model picked a number. */
   targetChoices?: ManagerFocus[];

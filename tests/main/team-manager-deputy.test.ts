@@ -232,6 +232,32 @@ it.each(['expire', 'revoke', 'project', 'role', 'account'] as const)('never revi
   expect((await owner.service.deputy(owner.scope)).assignment).toBeNull();
 });
 
+it('reads approved descriptions as the accepted deputy, and only until the appointment ends', async () => {
+  const f = await fixture();
+  const { admin, serverStore, projectId } = f;
+  const columnId = serverStore.snapshot(projectId).columns[0]!.id;
+  serverStore.createCard({ projectId, columnId, title: 'Getränkeautomat', description: 'Eine Dose kostet 2 Euro.' });
+  serverStore.createCard({ projectId, columnId, title: 'Fahrplan', description: 'Der Fahrplan hängt am Gleis.' });
+  await f.accept();
+  await f.enable();
+  const question = 'Was kostet eine Dose am Getränkeautomaten?', input = { ...admin.scope, question, descriptions: true as const };
+  const preview = await admin.service.preview(input);
+  const number = preview.cards.find(card => card.title === 'Getränkeautomat')!.number;
+  expect(preview.descriptions).toEqual([{ number, state: 'complete', text: 'Eine Dose kostet 2 Euro.' }]);
+  admin.run.mockResolvedValue({ answer: 'Laut „Getränkeautomat“ kostet eine Dose 2 Euro.', references: [number], proposals: [] });
+  const reply = await admin.service.start({ ...input, confirmed: true, approval: preview.approval });
+  expect(reply).toMatchObject({ answer: 'Laut „Getränkeautomat“ kostet eine Dose 2 Euro.', usesDescriptions: true });
+  const read = admin.remote.cardBrief.bind(admin.remote);
+  const late = vi.spyOn(admin.remote, 'cardBrief').mockImplementation(async request => {
+    const brief = await read(request);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 86_400_001 });
+    onTestFinished(() => { vi.useRealTimers(); });
+    return brief;
+  });
+  await expect(admin.service.preview(input)).rejects.toThrow('DENIED');
+  expect(late).toHaveBeenCalledOnce();
+});
+
 it('discards the answer on server withdrawal during execution', async () => {
   const { accept, enable, admin, owner } = await fixture();
   const assignment = await accept();

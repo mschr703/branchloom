@@ -120,7 +120,7 @@ it('opens a scoped preview from an observed failure, rechecks muted topics, and 
   await click('Frage prüfen');
   expect(mutes).toHaveBeenLastCalledWith({ workspaceId: 'team', projectId: 'game', expectedMemberId: 'owner' });
   expect(mutes).toHaveBeenCalledTimes(2);
-  expect(api.previewDeviceManager).toHaveBeenCalledWith({ ...scope, focus: { cardId: 'Shop', revision: 2 }, question: text });
+  expect(api.previewDeviceManager).toHaveBeenCalledWith({ ...scope, focus: { cardId: 'Shop', revision: 2 }, question: text, descriptions: true });
   expect(api.startDeviceManager).not.toHaveBeenCalled();
   expect(host.querySelector('.device-manager-question')?.textContent).toBe(text);
   await click('An Codex senden');
@@ -683,7 +683,7 @@ it('keeps earlier advice local to the same view and board, with no replay or dra
     specialists: [{ ...reply, requestId: 'consultation-id',
     finishedAt: '2026-03-01T10:00:00Z', cardRevision: 2, reviewer: { ...plan.reviewer, profileRole: 'design' } }] });
   await click('Vorschau ansehen');
-  expect(api.previewDeviceManager).toHaveBeenCalledWith({ ...scope, focus, question });
+  expect(api.previewDeviceManager).toHaveBeenCalledWith({ ...scope, focus, question, descriptions: true });
   await act(async () => host.querySelector<HTMLInputElement>('.manager-review-choices input')!.click());
   await click('An Codex senden');
   expect(api.startDeviceManager).toHaveBeenCalledWith({ ...scope, focus, question, approval: 'proof', confirmed: true,
@@ -700,7 +700,7 @@ it('keeps earlier advice local to the same view and board, with no replay or dra
   expect(history?.querySelector('.manager-usage')?.textContent).toContain('256 Token für 1 von 2 Läufen');
   expect(history?.textContent).not.toContain('im Chat vorbereiten');
   await click('Vorschau ansehen');
-  expect(api.previewDeviceManager).toHaveBeenLastCalledWith({ ...scope, focus, question: 'Was ist als Nächstes offen?' });
+  expect(api.previewDeviceManager).toHaveBeenLastCalledWith({ ...scope, focus, question: 'Was ist als Nächstes offen?', descriptions: true });
   expect(api.onPrepareReply).not.toHaveBeenCalled();
   expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
   await render({ ...board, cards: board.cards.map(card => ({ ...card, revision: 3 })) }, scope, 'Shop');
@@ -758,7 +758,7 @@ it('keeps selection, preview, model use, and publishing a team agreement separat
 it('previews the precise projection, binds consent to it, and requires explicit confirmation to share', async () => {
   const { api, click, host, render } = await setup(true);
   await click('Vorschau ansehen');
-  expect(api.previewDeviceManager).toHaveBeenCalledExactlyOnceWith({ ...scope, question });
+  expect(api.previewDeviceManager).toHaveBeenCalledExactlyOnceWith({ ...scope, question, descriptions: true });
   expect(host.querySelector('.device-manager-preview')?.textContent).toContain('Auswahl');
   expect(host.querySelector('.device-manager-preview')?.textContent).not.toContain('Shop');
   expect(host.textContent).toContain('Teil des Projekts');
@@ -792,7 +792,7 @@ it('invalidates preview on edited question, card revision or project pause, but 
   expect(host.querySelector('.device-manager-preview')).toBeNull();
   api.previewDeviceManager.mockResolvedValueOnce({ ...projection, question: 'Was ist offen?' });
   await click('Vorschau ansehen');
-  expect(api.previewDeviceManager).toHaveBeenLastCalledWith({ ...scope, question: 'Was ist offen?' });
+  expect(api.previewDeviceManager).toHaveBeenLastCalledWith({ ...scope, question: 'Was ist offen?', descriptions: true });
   await render({ ...board, cards: board.cards.map(c => ({ ...c, revision: 3 })) });
   expect(host.textContent).toContain('Kartenstand hat sich geändert');
   expect(host.textContent).not.toContain('An Codex senden');

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DeviceManagerService } from '../../src/main/device-manager';
 import type { runDeviceManager } from '../../src/main/device-manager-cli';
 import { runTeamSpecialist, teamSpecialistPrompt } from '../../src/main/team-manager-specialist-cli';
@@ -1968,3 +1968,159 @@ it.each(['Alice Example', 'https://example.test', 'C:\\private\\document', 'a'.r
     expect(f.run).not.toHaveBeenCalled();
     expect(f.review).not.toHaveBeenCalled();
   });
+
+describe('with card descriptions', () => {
+  const asked = 'Wie lange gilt die Sitzungsdauer?', lasts = 'Eine Sitzung endet nach 30 Minuten ohne Eingabe.';
+  const fromCard = 'Laut Karte endet eine Sitzung nach 30 Minuten ohne Eingabe.';
+  /** What stands behind each card, by its title. Null: this service does not know the request. */
+  async function described(texts: Record<string, string | null> | null = { Sitzungsdauer: lasts, Anmeldung: 'Ein Feld für die Adresse.' }) {
+    const f = fixture();
+    await f.enable();
+    const cardBrief = vi.fn<TeamRemoteClient['cardBrief']>(async ({ cardId, expectedRevision, ...scope }) => {
+      const card = f.board.cards.find(item => item.id === cardId)!;
+      if (card.revision !== expectedRevision) throw Error('Team data changed. Reload before retrying.');
+      return texts ? { workspaceId: scope.workspaceId, projectId: scope.projectId, memberId: scope.expectedMemberId, cardId, revision: card.revision, description: texts[card.title] ?? '' } : null;
+    });
+    Object.assign(f.remote, { cardBrief });
+    const look = (text = asked, more: object = {}) => service.preview({ ...f.scope, question: text, descriptions: true, ...more });
+    const send = async (approval: string, more: object = {}) => service.start({ ...f.scope, question: asked, descriptions: true, confirmed: true, approval, ...more });
+    f.run.mockResolvedValue({ answer: fromCard, references: [2], proposals: [] });
+    return { ...f, texts, cardBrief, look, send };
+  }
+
+  it('shows every text before it is sent, sends exactly those and marks the answer', async () => {
+    const f = await described();
+    const preview = await f.look();
+    expect(preview.descriptions).toEqual([{ number: 2, state: 'complete', text: lasts }]);
+    expect(f.cardBrief).toHaveBeenCalledExactlyOnceWith({ workspaceId: f.scope.workspaceId, projectId: f.scope.projectId, expectedMemberId: f.scope.memberId, cardId: f.board.cards[1]!.id, expectedRevision: 5 });
+    expect(f.run).not.toHaveBeenCalled();
+    const reply = await f.send(preview.approval);
+    expect(f.run.mock.calls[0]![0].descriptions).toEqual(preview.descriptions);
+    expect(reply).toMatchObject({ answer: fromCard, references: [f.board.cards[1]!.id], usesDescriptions: true });
+  });
+
+  it('reads nothing unless the person asks for it', async () => {
+    const f = await described();
+    const preview = await f.preview(asked);
+    expect(preview).not.toHaveProperty('descriptions');
+    const reply = await service.start({ ...f.scope, question: asked, confirmed: true, approval: preview.approval });
+    expect(f.cardBrief).not.toHaveBeenCalled();
+    expect(f.run.mock.calls[0]![0]).not.toHaveProperty('descriptions');
+    expect(reply).not.toHaveProperty('usesDescriptions');
+    // Agreeing to the overview is not agreeing to the texts.
+    await expect(f.send((await f.preview(asked)).approval)).rejects.toThrow(errors.changed);
+    expect(f.run).toHaveBeenCalledOnce();
+    await expect(f.look(asked, { descriptions: 'yes' })).rejects.toThrow(errors.input);
+  });
+
+  it('starts with the chosen card and stays within its topic', async () => {
+    const f = await described();
+    const focus = { cardId: f.board.cards[0]!.id, revision: 4 };
+    expect((await f.look(asked, { focus })).descriptions).toEqual([{ number: 1, state: 'complete', text: 'Ein Feld für die Adresse.' }]);
+    expect(f.cardBrief).toHaveBeenCalledOnce();
+  });
+
+  it('works on with the overview where the team service hands no descriptions over', async () => {
+    const f = await described(null);
+    const preview = await f.look();
+    expect(preview).toMatchObject({ descriptionsUnavailable: true });
+    expect(preview).not.toHaveProperty('descriptions');
+    f.run.mockResolvedValue({ answer, references: [2], proposals: [], draft: { kind: 'supplement', target: 2, text: 'Hinweis vor Ablauf' } });
+    const reply = await f.send(preview.approval);
+    expect(reply).not.toHaveProperty('usesDescriptions');
+    expect(reply.draft).toMatchObject({ text: 'Hinweis vor Ablauf' });
+  });
+
+  it('takes a refusal for a missing service only while the access itself stands', async () => {
+    const f = await described();
+    f.cardBrief.mockRejectedValue(Error('Team access was revoked or is unavailable.'));
+    expect(await f.look()).toMatchObject({ descriptionsUnavailable: true });
+    f.cardBrief.mockRejectedValue(Error('Coordinator is unavailable.'));
+    await expect(f.look()).rejects.toThrow(errors.unavailable);
+    f.cardBrief.mockImplementation(async () => { f.workspace.projects[0]!.canStartAgent = false; throw Error('Team access was revoked or is unavailable.'); });
+    await expect(f.look()).rejects.toThrow(errors.denied);
+    expect(f.run).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the account changes', (f: Fixture) => { f.connection.credential = 'y'.repeat(43); }],
+    ['the project is paused', (f: Fixture) => {
+      store.db.prepare('INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)').run(f.scope.projectId, 'Synthetic local project', 'synthetic', stamp);
+      store.db.prepare('INSERT INTO project_run_pauses (project_id, requested_at) VALUES (?, ?)').run(f.scope.projectId, stamp);
+    }],
+  ])('shows nothing when %s while a text is read', async (_name, change) => {
+    const f = await described();
+    f.cardBrief.mockImplementation(async ({ cardId, expectedMemberId: memberId, ...scope }) => {
+      change(f);
+      return { ...scope, memberId, cardId, revision: 5, description: lasts };
+    });
+    await expect(f.look()).rejects.toThrow(errors.denied);
+    expect(f.cardBrief).toHaveBeenCalledOnce();
+  });
+
+  it('keeps secrets, names and hidden titles on this device', async () => {
+    const f = await described({ Sitzungsdauer: 'Alice Example prüft die Sitzungsdauer im Example Project.', Anmeldung: 'Sitzungsdauer mit password=Abcdef1234567890' });
+    const preview = await f.look();
+    expect(preview.descriptions).toEqual([{ number: 2, state: 'complete', text: '[…] prüft die Sitzungsdauer im […].' }]);
+    expect((await f.look('Was gehört zur Anmeldung?')).descriptions).toEqual([{ number: 1, state: 'withheld' }]);
+    f.board.cards[1]!.title = 'Sitzungsdauer https://example.test/private';
+    f.cardBrief.mockClear();
+    expect((await f.look()).descriptions).toEqual([]);
+    expect(f.cardBrief).not.toHaveBeenCalled();
+    // A hidden card keeps its place in the list, and other spellings of a name are names as well.
+    f.board.cards[0]!.title = f.board.cards[1]!.title;
+    f.board.cards[1]!.title = 'Sitzungsdauer';
+    f.texts!.Sitzungsdauer = 'Ａｌｉｃｅ Example prüft die Sitzungsdauer.';
+    expect((await f.look()).descriptions).toEqual([{ number: 2, state: 'complete', text: '[…] prüft die Sitzungsdauer.' }]);
+  });
+
+  it('does not call an answer private when no text went along', async () => {
+    const f = await described({ Sitzungsdauer: '' });
+    const preview = await f.look();
+    expect(preview.descriptions).toEqual([{ number: 2, state: 'empty' }]);
+    f.run.mockResolvedValue({ answer, references: [2], proposals: [] });
+    expect(await f.send(preview.approval)).not.toHaveProperty('usesDescriptions');
+  });
+
+  it('drops the answer when a text changes on the way, before or while the agent works', async () => {
+    const f = await described();
+    const first = await f.look();
+    f.texts!.Sitzungsdauer = 'Eine Sitzung endet nach 60 Minuten.';
+    await expect(f.send(first.approval)).rejects.toThrow(errors.changed);
+    expect(f.run).not.toHaveBeenCalled();
+    const second = await f.look();
+    f.run.mockImplementation(async () => { f.board.cards[1]!.revision++; return { answer: fromCard, references: [2], proposals: [] }; });
+    await expect(f.send(second.approval)).rejects.toThrow(errors.changed);
+    f.cardBrief.mockRejectedValue(Error('Team data changed. Reload before retrying.'));
+    await expect(f.look()).rejects.toThrow(errors.changed);
+  });
+
+  it('offers no draft for shared cards from a protected text', async () => {
+    const f = await described();
+    const { approval } = await f.look();
+    f.run.mockResolvedValue({ answer: fromCard, references: [2], proposals: [], draft: { kind: 'supplement', target: 2, text: 'Ende nach 30 Minuten' } });
+    await expect(f.send(approval)).rejects.toThrow(errors.invalidAnswer);
+  });
+
+  it('never adds them to the report about a single run or to the open question of an agent', async () => {
+    const f = await described();
+    const focus = { cardId: f.board.cards[0]!.id, revision: 4 };
+    await expect(f.look(asked, { focus, runId: randomUUID() })).rejects.toThrow(errors.input);
+    const ref = { groupId: randomUUID(), revision: 1, questionId: randomUUID(), runId: randomUUID(), cardId: focus.cardId, cardRevision: 4, createdAt: stamp };
+    await expect(f.look(asked, { focus, agentQuestion: { ref, topic: 'coordination', includeText: false } })).rejects.toThrow(errors.input);
+    expect(f.cardBrief).not.toHaveBeenCalled();
+  });
+
+  it('gives a specialist only what it got before', async () => {
+    const f = await described({ Sitzungsdauer: lasts, Shop: 'Der Shop braucht eine Tastaturbedienung mit 12 Tasten.' });
+    store.saveAgent({ ...f.agent, id: undefined, role: 'design', name: 'Design' });
+    f.board.cards[1]!.title = 'Shop';
+    const text = 'Wie lässt sich die Tastaturbedienung im Shop prüfen?';
+    const preview = await f.look(text);
+    expect(preview.descriptions).toHaveLength(1);
+    f.run.mockResolvedValue({ answer: 'Laut Karte gibt es 12 Tasten.', references: [2], proposals: [] });
+    await f.send(preview.approval, { question: text, specialistApprovals: [preview.specialists![0]!.approval] });
+    expect(f.review).toHaveBeenCalledOnce();
+    expect(JSON.stringify(f.review.mock.calls[0])).not.toContain('12 Tasten');
+  });
+});

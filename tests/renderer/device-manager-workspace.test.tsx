@@ -234,7 +234,7 @@ it('opens help from the current card without forwarding coordination messages or
   const preview = [...host.querySelectorAll<HTMLButtonElement>('.device-manager button')].find(item => item.textContent === 'Vorschau ansehen')!;
   await act(async () => preview.click());
   expect(service.previewDeviceManager).toHaveBeenCalledWith({ workspaceId: 'ws', projectId: 'game', memberId: 'owner',
-    focus: { cardId: 'Shop', revision: 1 }, question: 'Was blockiert diese Karte und welche Klärung hilft als Nächstes?' });
+    focus: { cardId: 'Shop', revision: 1 }, question: 'Was blockiert diese Karte und welche Klärung hilft als Nächstes?', descriptions: true });
   expect(service.postTeamProjectMessage).not.toHaveBeenCalled();
   expect(service.saveTeamCoordination).not.toHaveBeenCalled();
 });

@@ -8,12 +8,15 @@ import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-
 import { deviceManagerErrors as codes } from '../../shared/device-manager';
 import type { DeviceManagerAnswer, DeviceManagerEffort, DeviceManagerPreview, DeviceManagerScope, DeviceManagerSettings } from '../../shared/device-manager';
 import { memberRunFreshness } from '../../shared/member-run-freshness';
+import { usesDescriptions } from '../../shared/device-manager-cli';
 import { managerFactLines } from '../../shared/manager-memory';
 import { includeTokens, type TokenTotals } from '../token-usage';
 import { activityFormats, activityText, displayTokens } from './activity-language';
 import { agentRoleName } from './AgentIdentity';
 import { AgentSetupLine, levelName } from './AgentSetup';
 import { ModelAnswerText } from './ModelAnswerText';
+import { DescriptionChoice, SuppliedDescriptions } from './ManagerDescriptions';
+import { managerDescriptionsText } from './manager-descriptions-language';
 import { ManagerGap } from './ManagerGap';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { TeamManagerCoordination } from './TeamManagerCoordination';
@@ -98,7 +101,7 @@ function same(scope: DeviceManagerScope, value: DeviceManagerScope) {
 function Projection({ preview }: { preview: DeviceManagerPreview }) {
   const language = useUiLanguage();
   const t = teamManagerText[language];
-  const clarify = agentQuestionLabel(language);
+  const clarify = agentQuestionLabel(language), describe = managerDescriptionsText.useText();
   return <div className="device-manager-preview">
     <strong>{t.preview} {!preview.cards.length ? t.questionOnly : preview.cards.length === 1 ? t.oneCard : preview.cards.length + ' ' + t.cards}</strong>
     <p className="device-manager-question">{preview.question}</p>
@@ -118,7 +121,9 @@ function Projection({ preview }: { preview: DeviceManagerPreview }) {
         <span>{card.column} · {card.activity} · {card.linked ? t.linked : t.noLink}</span>
       </li>)}
     </ol>}
-    <p>{preview.cards.length ? t.payload : t.payloadQuestion} {t.warning}</p>
+    <SuppliedDescriptions preview={preview} />
+    <p>{usesDescriptions(preview.descriptions) ? describe('Codex erhält diese Frage, die Kartenübersicht und die Beschreibungen.')
+      : preview.cards.length ? t.payload : t.payloadQuestion} {t.warning}</p>
   </div>;
 }
 
@@ -169,6 +174,10 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
   const clarify = agentQuestionLabel(language);
   const [discipline, setDiscipline] = useState<AgentQuestionAdvice['topic']>('coordination');
   const [includeText, setIncludeText] = useState(false);
+  const describe = managerDescriptionsText.useText();
+  /** Off for a question from the team, because its answer is meant for everyone there. */
+  const [withDescriptions, setWithDescriptions] = useState(!initialQuestion);
+  const canDescribe = !agentQuestion && !runId && board.cards.length > 0;
   const t = teamManagerText[language];
   const { label } = momentCopy(language);
   const messages: Record<typeof codes[keyof typeof codes], string> = {
@@ -338,12 +347,14 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
         const selected = agentQuestion && { ref: agentQuestion.ref, topic: discipline, includeText };
         const next = await window.studio.previewDeviceManager({ ...scope, question: requested, ...(focus ? { focus } : {}),
           ...(runId && { runId }),
+          ...(canDescribe && withDescriptions && { descriptions: true as const }),
           ...(selected && { agentQuestion: selected }) });
         if (key !== generation.current) return;
         if (!same(scope, next) || next.deputy?.id !== settings.deputy?.id ||
           next.assignmentRevision !== settings.assignmentRevision) throw new Error(codes.denied);
         if (epoch !== sourceEpoch.current || version !== current.current || next.agentId !== agentId || next.revision !== settings.revision ||
           next.effort !== effort || next.profiles.find(p => p.id === agentId)?.model !== settings.profiles.find(p => p.id === agentId)?.model ||
+          (next.descriptions && !(canDescribe && withDescriptions)) ||
           next.focus?.cardId !== focus?.cardId || next.focus?.revision !== focus?.revision ||
           next.runId !== runId || (runId && (next.question !== requested || next.cards.length !== 1 ||
             next.specialists?.length || next.specialistDecision || next.memory)) ||
@@ -371,13 +382,15 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
         setRequests(1 + (automatic ? projection.specialists?.filter(item => item.automaticReason).length ?? 0 : approvals.length));
         const next = await window.studio.startDeviceManager({ ...scope, question: projection.question, approval: projection.approval,
           ...(projection.runId && { runId: projection.runId }),
+          ...((projection.descriptions || projection.descriptionsUnavailable) && { descriptions: true as const }),
           ...(projection.agentQuestion && { agentQuestion: projection.agentQuestion }),
           confirmed: true, ...(projection.focus ? { focus: projection.focus } : {}), ...(automatic ? { specialistDecision: projection.specialistDecision }
             : approvals.length ? { specialistApprovals: approvals } : {}) });
         if (key !== generation.current) return;
         if (!same(scope, next)) throw new Error(codes.denied);
         if (next.runId !== runId || (runId && (next.references.length !== 1 || next.references[0] !== topicCardId ||
-          next.draft || next.proposals.length || next.specialists?.length))) throw new Error(codes.changed);
+          next.draft || next.proposals.length || next.specialists?.length)) ||
+          !!next.usesDescriptions !== usesDescriptions(projection.descriptions)) throw new Error(codes.changed);
         setSettings({ ...settings, attempts: next.attempts, limit: next.limit, delegation: next.delegation });
         if (epoch === sourceEpoch.current && version === current.current) {
           setAnswer(next);
@@ -567,6 +580,8 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
               placeholder={board.cards.length ? t.cardQuestion : t.help}
               value={question} onChange={event => { clear(); setQuestionEdited(true); setQuestion(event.currentTarget.value); }} />
           </label>}
+          {canDescribe && !projection && <DescriptionChoice checked={withDescriptions} disabled={blocked}
+            onChange={checked => { clear(); setWithDescriptions(checked); }} />}
           {!agentQuestion && !runId && !offline && (!projection || answer) &&
             <ManagerMeeting scope={scope} question={question} cardId={selectedTopic} disabled={blocked}
               onEditing={setPlanning} />}
@@ -634,14 +649,14 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
             <p role="status"><ModelAnswerText text={answer.answer} /></p>
             {canPlan &&
               <ConversationPlanButton disabled={blocked} scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
-                goal={[question, answer.answer].join('\n\n')} />}
+                goal={answer.usesDescriptions ? question : [question, answer.answer].join('\n\n')} />}
             {!agentQuestion && !runId && <ManagerPlanAction board={board} scope={scope} settings={settings} answer={answer} topicCardId={selectedTopic}
               onPrerequisite={update => setPrerequisite(previous => update.state === 'saving' ||
                 previous?.mutationId === update.mutationId ? update : previous)}
               disabled={Boolean(busy || editing || offline)} onOpenCard={onOpenCard} onEditing={setPlanning} />}
             {!!answer.specialists?.length && <TeamSpecialistResults replies={answer.specialists} disabled={blocked}
               onOpenCard={onOpenCard} topicCardId={topicCardId} onPrepareReply={stageReply} />}
-            {stageReply && <div>
+            {answer.usesDescriptions ? <p>{describe('Die Antwort nutzt Kartenbeschreibungen. Nicht alle im Team dürfen sie lesen, deshalb bleibt sie bei dir.')}</p> : stageReply && <div>
               <button type="button" className="secondary-button small" disabled={blocked}
                 onClick={() => stageReply(answer.answer)}>{t.draftReply}</button>
               <p>{t.draftHint}</p>
