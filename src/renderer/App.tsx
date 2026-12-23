@@ -675,7 +675,7 @@ export function App() {
     else if (item.kind === 'session') void openSessionFromMemory(item.sourceId);
     else if (item.kind === 'plan') { if (setView('workflows')) setOpenPlan((old) => ({ id: item.sourceId, token: (old?.token ?? 0) + 1 })); }
     else if (item.kind === 'diff') navigateToDiffComment(item.sourceId, item.id.slice(5));
-    else if (item.kind === 'guest') navigateToEntity('card', item.sourceId);
+    else if (item.kind === 'guest' || item.kind === 'card') navigateToEntity('card', item.sourceId);
     else if (item.kind === 'disclosure') navigateToQaReport(item.sourceId, item.id.slice('disclosure:'.length), 'disclosure');
     else if (item.kind === 'design') navigateToQaReport(item.sourceId, item.id.slice('design:'.length), 'design');
     else if (item.kind === 'qa') navigateToQaReport(item.sourceId, item.id.slice(3));

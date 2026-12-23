@@ -7,8 +7,11 @@ const FILE = /^rollout-.+-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/
 const MAX_FIRST_LINE = 1024 * 1024;
 const CLOCK_TOLERANCE = 2_000;
 
-/** `known`: the conversation that this run is already linked to, for example because it was continued. */
-export interface CodexRun { cwd: string; startedAt: string; until: string; known?: string | null }
+/**
+ * `known`: the conversation that this run is already linked to, for example because it was continued.
+ * `beganWithin`: without other proof of a turn in this run, only a conversation that began this soon after it (in ms) counts.
+ */
+export interface CodexRun { cwd: string; startedAt: string; until: string; known?: string | null; beganWithin?: number }
 
 const codexHome = () => process.env.CODEX_HOME || join(homedir(), '.codex');
 
@@ -72,6 +75,7 @@ export async function recordedCodexConversation(run: CodexRun, options: { home?:
     const created = Date.parse(meta.timestamp);
     if (created > until) continue;
     if (!(created >= since) && id !== known) return null;
+    if (run.beganWithin !== undefined && created > Date.parse(run.startedAt) + run.beganWithin) return null;
     own.push(id);
   }
   // Nothing was written since the start. The known record has to exist, or there is nothing to continue.

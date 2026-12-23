@@ -40,7 +40,7 @@ beforeEach(async () => {
     projects: async () => [project('project-a'), project('project-b')],
     projectOrganization: async () => ({ groups: [], assignments: {}, sort: 'name' }),
     snapshot: async (id: string) => snapshot(id),
-    deviceRuns: async () => ({ observedAt: at, limit: null, answerPauseMinutes: null, occupied: open.length, waiting: [], paused: [], morePaused: 0, projects: [],
+    deviceRuns: async () => ({ observedAt: at, limit: null, answerPauseMinutes: null, occupied: open.length, waiting: [], paused: [], leftovers: [], morePaused: 0, projects: [],
       running: open.map(id => ({ id: `run-${id}`, kind: 'session', projectId: 'project-b', projectName: 'B', cardId: 'c', title: 'Speisekarte', agentName: 'Codex',
         startedAt: at, stopping: false, lastOutputAt: null, question: { id, askedAt: at }, wait: null })) }),
     reviewInboxItems: async () => ({ items: [], hasMore: false }), agentQuestionDecisionCount: async () => 0,

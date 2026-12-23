@@ -23,7 +23,7 @@ const snapshot = (id: string) => ({
   runPause: { state: 'active', running: [] },
 } as unknown as ProjectSnapshot);
 const overview: DeviceRunOverview = {
-  observedAt: at, limit: 1, occupied: 1, morePaused: 0, paused: [], projects: [],
+  observedAt: at, limit: 1, occupied: 1, leftovers: [], morePaused: 0, paused: [], projects: [],
   running: [{ id: 's', kind: 'session', projectId: 'project-b', projectName: 'Project B', cardId: 'c', title: 'Asks something', agentName: 'Codex',
     startedAt: at, stopping: false, lastOutputAt: null, question: { id: 'question-b', askedAt: at } }],
   waiting: [{ id: 'w', kind: 'workflow', projectId: 'project-b', projectName: 'Project B', workflowId: 'flow-project-b', cardId: 'c2', title: 'Waits',

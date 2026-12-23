@@ -1,9 +1,10 @@
-import type { DevicePaused, DeviceProjectLimit, DeviceRunning, DeviceRunOverview, DeviceWaiting } from '../shared/device-runs';
+import type { DeviceLeftover, DevicePaused, DeviceProjectLimit, DeviceRunning, DeviceRunOverview, DeviceWaiting } from '../shared/device-runs';
 import type { Workflow } from '../shared/types';
 import { receivableAgentQuestions } from './agent-questions';
 import { answerPauseMinutes, answerPauses, answerWait } from './answer-pause';
 import { deviceRunCount, deviceRunLimit, heldMemberRuns, slotLine } from './device-runs';
 import { wireframeStartBlockReason } from './card-wireframe-gate';
+import { knownLeftovers, programName } from './leftover-processes';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { cardRunGate, projectRunCapacity } from './parallel-runs';
 import { queueUnintegratedDependencies } from './queue-git-dependencies';
@@ -90,9 +91,9 @@ function pausedRows(store: StudioStore, projects: Map<string, string>, leaving: 
     AND id NOT IN (SELECT workflow_id FROM queue_run_skips)`).all() as Array<{ id: string; since: string }>;
   const queues = store.db.prepare(`SELECT project_id AS id, pause_reason AS detail, updated_at AS since FROM project_queues
     WHERE state = 'paused'`).all() as Array<{ id: string; detail: string | null; since: string }>;
-  const sessions = store.db.prepare(`SELECT s.id, s.project_id AS projectId, c.title, s.interrupted_at AS since FROM sessions s
+  const sessions = store.db.prepare(`SELECT s.id, s.project_id AS projectId, s.card_id AS cardId, c.title, s.interrupted_at AS since FROM sessions s
     JOIN cards c ON c.id = s.card_id WHERE s.interrupted_at IS NOT NULL AND s.interruption_reviewed_at IS NULL`)
-    .all() as Array<{ id: string; projectId: string; title: string; since: string }>;
+    .all() as Array<{ id: string; projectId: string; cardId: string; title: string; since: string }>;
   const stops = store.db.prepare('SELECT project_id AS id, requested_at AS since FROM project_run_pauses').all() as Array<{ id: string; since: string }>;
   const rows: DevicePaused[] = [
     ...flows.map(({ id, since }) => {
@@ -102,16 +103,24 @@ function pausedRows(store: StudioStore, projects: Map<string, string>, leaving: 
     }),
     ...queues.map(row => ({ id: `queue:${row.id}`, kind: 'queue' as const, projectId: row.id, projectName: '', sourceId: row.id, title: '',
       reason: 'queue' as const, detail: row.detail, since: row.since })),
-    ...sessions.map(row => ({ id: `session:${row.id}`, kind: 'session' as const, projectId: row.projectId, projectName: '', sourceId: row.id,
+    ...sessions.map(row => ({ id: `session:${row.id}`, kind: 'session' as const, projectId: row.projectId, projectName: '', sourceId: row.id, cardId: row.cardId,
       title: row.title, reason: 'interrupted' as const, detail: null, since: row.since })),
     ...answerPauses(store.db).filter(row => !leaving.has(row.sessionId)).map(row => ({ id: `answer:${row.sessionId}`, kind: 'session' as const, projectId: row.projectId, projectName: '',
-      sourceId: row.sessionId, title: row.title, reason: 'answer' as const, detail: row.question, since: row.pausedAt,
+      sourceId: row.sessionId, cardId: row.cardId, title: row.title, reason: 'answer' as const, detail: row.question, since: row.pausedAt,
       wait: { questionId: row.questionId, askedAt: row.askedAt, silentSince: row.silentSince, minutes: row.minutes } })),
     ...stops.map(row => ({ id: `project:${row.id}`, kind: 'project' as const, projectId: row.id, projectName: '', sourceId: row.id, title: '',
       reason: 'project' as const, detail: null, since: row.since })),
   ];
   return rows.filter(row => projects.has(row.projectId)).map(row => ({ ...row, projectName: projects.get(row.projectId)! }))
     .sort((left, right) => right.since.localeCompare(left.since) || left.id.localeCompare(right.id));
+}
+
+/** What the last check found. The agent itself and what it once started are separate entries. */
+function leftoverRows(store: StudioStore, projects: Map<string, string>): DeviceLeftover[] {
+  return knownLeftovers(store.db).filter(item => projects.has(item.projectId)).flatMap(item => [true, false].flatMap((certain): DeviceLeftover[] => {
+    const processes = (certain ? item.own : item.candidates).map(entry => ({ pid: entry.pid, program: programName(entry.program), startedAt: new Date(entry.startedAt).toISOString() }));
+    return processes.length ? [{ sessionId: item.sessionId, projectId: item.projectId, projectName: projects.get(item.projectId)!, cardId: item.cardId, title: item.title, certain, processes }] : [];
+  }));
 }
 
 /** A route keeps its state while it waits for a slot. The mark lets views say so instead of showing a run. */
@@ -150,6 +159,6 @@ export function deviceRunOverview(store: StudioStore): DeviceRunOverview {
         effective: limit !== null && limit <= own.value ? { value: limit, source: 'device' } : own };
     }).sort((left, right) => left.projectName.localeCompare(right.projectName));
     return { observedAt: new Date().toISOString(), limit, answerPauseMinutes: answerPauseMinutes(store.db), occupied: deviceRunCount(store.db), running, waiting,
-      paused: paused.slice(0, SHOWN_PAUSED), morePaused: Math.max(0, paused.length - SHOWN_PAUSED), projects: limits };
+      leftovers: leftoverRows(store, projects), paused: paused.slice(0, SHOWN_PAUSED), morePaused: Math.max(0, paused.length - SHOWN_PAUSED), projects: limits };
   })();
 }

@@ -55,6 +55,20 @@ it('ignores conversations that began only after this run had ended', async () =>
   await expect(recordedCodexConversation(run, { home: root })).resolves.toBe(uuid('a'));
 });
 
+it('does not take a session that somebody opened in the same folder later for the one of this run', async () => {
+  const { root, record } = home();
+  record('b', '/work/station', at(12), at(21));
+  await expect(recordedCodexConversation({ ...run, beganWithin: 60_000 }, { home: root })).resolves.toBeNull();
+  record('a', '/work/station', at(5, 40), at(29));
+  await expect(recordedCodexConversation({ ...run, beganWithin: 60_000 }, { home: root })).resolves.toBeNull();
+});
+
+it('accepts the one that began together with this run', async () => {
+  const { root, record } = home();
+  record('a', '/work/station', at(5, 40), at(29));
+  await expect(recordedCodexConversation({ ...run, beganWithin: 60_000 }, { home: root })).resolves.toBe(uuid('a'));
+});
+
 it('leaves out threads that Codex started for its own helpers', async () => {
   const { root, record } = home();
   record('a', '/work/station', at(5, 2), at(20));

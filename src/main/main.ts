@@ -189,6 +189,8 @@ import { directWorkflowLinks, linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
 import { holdMemberRun, setDeviceRunLimit } from './device-runs';
 import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
+import { linkInterruptedConversations } from './interrupted-conversations';
+import { LeftoverMonitor } from './leftover-processes';
 import { AnswerPauseMonitor, continueCodexSession, endAnswerPause, markPausedSessions, setAnswerPauseMinutes } from './answer-pause';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
@@ -273,6 +275,7 @@ let apiContractHttp: ApiContractHttp | null = null;
 let queueEngine: ProjectQueueEngine;
 let recoveryMonitor: SessionRecoveryMonitor | null = null;
 let answerPauseMonitor: AnswerPauseMonitor | null = null;
+let leftoverMonitor: LeftoverMonitor | null = null;
 let browser: StudioBrowser | null = null;
 let designInspector: DesignInspector | null = null;
 let trelloSignIn: TrelloSignIn | null = null;
@@ -494,6 +497,7 @@ function installIpc(): void {
   agentBrowserBridge?.setProofCollector(designProofCollector);
   runner = new SessionRunner(db, (event: SessionEvent) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
+    if (event.type === 'state' && event.state !== 'running') leftoverMonitor?.look();
   }, (session, finalMessage) => {
     workflowEngine.onSessionFinished(session, finalMessage);
     queueEngine.onSessionFinished(session);
@@ -511,6 +515,9 @@ function installIpc(): void {
   recoveryMonitor.start();
   answerPauseMonitor = new AnswerPauseMonitor(db, runner);
   answerPauseMonitor.start();
+  leftoverMonitor = new LeftoverMonitor(db, sessionId => runner?.hasLiveProcess(sessionId) ?? false);
+  leftoverMonitor.look();
+  void linkInterruptedConversations(db).catch(() => { /* Without a proven conversation the person chooses it. */ });
   commandRunner = new CommandTerminalRunner(db, (event: CommandTerminalEvent) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:command-terminal-event', event);
   });
@@ -1614,9 +1621,17 @@ function installIpc(): void {
   bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemoryForCheckout(db, input));
   bind('startSession', async ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval }: Parameters<StudioAPI['startSession']>[0]) => {
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
+    await leftoverMonitor?.refresh(cardId);
     return runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, directCardStart: true });
   });
-  bind('resumeCodexSession', (input: { sessionId: string; picker?: boolean }) => runner && continueCodexSession(db, runner, input));
+  bind('resumeCodexSession', async (input: { sessionId: string; picker?: boolean }) => {
+    await leftoverMonitor?.assertGone(input.sessionId);
+    return runner && continueCodexSession(db, runner, input);
+  });
+  bind('endLeftoverProcess', async (input: Parameters<StudioAPI['endLeftoverProcess']>[0]) => {
+    await leftoverMonitor?.end(input);
+    return deviceRunOverview(db);
+  });
   bind('endAnswerPause', (input: Parameters<StudioAPI['endAnswerPause']>[0]) => endAnswerPause(db, input));
   bind('acknowledgeInterruptedSession', (input: { projectId: string; sessionId: string }) => db.acknowledgeInterruptedSession(input));
   bind('sendSession', (input: { sessionId: string; text: string }) => runner?.send(input));
@@ -6926,6 +6941,8 @@ app.on('before-quit', () => {
   recoveryMonitor = null;
   answerPauseMonitor?.dispose();
   answerPauseMonitor = null;
+  leftoverMonitor?.dispose();
+  leftoverMonitor = null;
   browser?.dispose();
   browser = null;
   designInspector?.dispose();

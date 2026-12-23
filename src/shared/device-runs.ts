@@ -63,6 +63,8 @@ export interface DevicePaused {
   projectName: string;
   /** Workflow or session, otherwise the project. */
   sourceId: string;
+  /** Only for a run: the card where it can be checked and continued. */
+  cardId?: string;
   title: string;
   reason: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user' | 'interrupted' | 'queue' | 'project' | 'answer';
   detail: string | null;
@@ -80,6 +82,18 @@ export interface DeviceProjectLimit {
   effective: { value: number; source: 'device' | 'project' | 'queue' };
 }
 
+/** Processes that are still there although this app no longer runs them. */
+export interface DeviceLeftover {
+  sessionId: string;
+  projectId: string;
+  projectName: string;
+  cardId: string;
+  title: string;
+  /** The process of the run itself, proven by ID, start time and program. Otherwise only a hint. */
+  certain: boolean;
+  processes: Array<{ pid: number; program: string; startedAt: string }>;
+}
+
 export interface DeviceRunOverview {
   observedAt: string;
   limit: number | null;
@@ -89,6 +103,7 @@ export interface DeviceRunOverview {
   running: DeviceRunning[];
   waiting: DeviceWaiting[];
   paused: DevicePaused[];
+  leftovers: DeviceLeftover[];
   /** Older paused entries beyond the shown ones. */
   morePaused: number;
   projects: DeviceProjectLimit[];

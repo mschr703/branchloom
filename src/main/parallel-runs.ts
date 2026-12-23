@@ -9,6 +9,7 @@ import { projectPauseRequested } from './project-pause';
 import { planInputBlocker } from './workflow-manual-review';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { teamCoordinationBlocker } from './team-coordination';
+import { knownLeftovers } from './leftover-processes';
 import { deviceFullMessage, deviceRunCount, deviceRunLimit } from './device-runs';
 import { workflowPrerequisites } from './team-workflow-progress';
 
@@ -255,6 +256,8 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   if (occupied) blockers.push(occupied.state === 'stopped'
     ? 'Stopp angefordert. Warte, bis der Agent beendet ist.'
     : 'Auf dieser Karte läuft bereits ein Agent.');
+  const leftover = knownLeftovers(store.db).find(item => item.cardId === cardId && item.own.length);
+  if (leftover) blockers.push(`Ein Agentenprozess des früheren Laufs ist noch aktiv (PID ${leftover.own[0]!.pid}). Beende ihn zuerst unter „Läufe auf diesem Gerät“.`);
   const slots: string[] = [];
   if (running.length >= capacity) slots.push(`Projektkapazität erreicht: ${running.length} von ${capacity} Plätzen belegt.`);
   const device = { limit: deviceRunLimit(store.db), running: deviceRunCount(store.db) };

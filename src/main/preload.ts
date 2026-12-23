@@ -531,6 +531,7 @@ const studio: StudioAPI = {
   setDeviceRunLimit: (input) => invoke('setDeviceRunLimit', input),
   setAnswerPauseMinutes: (input) => invoke('setAnswerPauseMinutes', input),
   endAnswerPause: (input) => invoke('endAnswerPause', input),
+  endLeftoverProcess: (input) => invoke('endLeftoverProcess', input),
   linkWorkflowCards: (input) => invoke('linkWorkflowCards', input),
   setCardRunDependencies: (input) => invoke('setCardRunDependencies', input),
   approveCardDependency: (input) => invoke('approveCardDependency', input),

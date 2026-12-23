@@ -13,7 +13,7 @@
 
 ## Warten
 
-Workflow-Schritte und Warteschlangen, denen nur ein freier Platz fehlt, warten in der Reihenfolge ihrer Anmeldung. Die Karte bleibt dabei in ihrer Spalte und es entsteht kein Fehler. Sobald ein Platz frei wird, startet der nächste passende Auftrag, auch aus einem anderen Projekt. Ist nur das eigene Projekt voll, hält das die anderen Projekte nicht auf. Vor dem Start gelten alle Prüfungen erneut. Hat sich eine geprüfte Karte währenddessen geändert, pausiert der Schritt zur neuen Prüfung.
+Workflow-Schritte und Warteschlangen, denen nur ein freier Platz fehlt, warten in der Reihenfolge ihrer Anmeldung. Die Karte bleibt dabei in ihrer Spalte und es entsteht kein Fehler. Sobald ein Platz frei wird, startet der nächste passende Auftrag, auch aus einem anderen Projekt. Ist nur das eigene Projekt voll, hält das die anderen Projekte nicht auf. Das gilt auch für einen Schritt, der seine Karten nacheinander bearbeitet: Bei voller Projektgrenze endete er früher mit einem Startfehler und einer Pause, jetzt wartet er und startet von selbst. Einen Workflow, den du selbst angehalten oder dessen Lauf du gestoppt hast, startet ein freier Platz nicht wieder. Vor dem Start gelten alle Prüfungen erneut. Hat sich eine geprüfte Karte währenddessen geändert, pausiert der Schritt zur neuen Prüfung.
 
 Ein direkter Start durch dich wird bei voller Grenze mit dem Grund abgelehnt und nicht vorgemerkt. Das gilt auch für den Autostart eines Teams, das auf diesem Computer liegt.
 
@@ -29,6 +29,16 @@ Nach einem Neustart läuft nichts von selbst weiter. Wartende Routen sind dann p
 - Die Pause beendet den Prozess des Agenten. Seine offenen Hintergrundbefehle enden dabei wie bei einem Stopp. Der Platz wird erst nach dem bestätigten Prozessende frei.
 
 Ein pausierter Lauf gilt weder als fertig noch als fehlgeschlagen. Er bleibt auch nach einem Neustart in der Übersicht, an der Karte und unter den offenen Agentenfragen stehen. **Fortsetzen** öffnet dasselbe Gespräch in einer neuen Sitzung und stellt die Frage dort wieder zur Antwort bereit. Das zählt als neuer Lauf und braucht einen freien Platz. **Nicht fortsetzen** an der Karte beendet die Pause ohne neuen Lauf. Von selbst geht nichts weiter.
+
+## Übrig nach dem Lauf
+
+Stürzt die App ab oder wird sie hart beendet, kann ein Agent ohne sie weiterlaufen. Branchloom merkt sich deshalb beim Start eines Laufs die Prozess-ID, das Programm und die Startzeit. Nach dem App-Start und nach jedem Laufende vergleicht es diese Angaben mit den Prozessen des Computers. Gelesen werden nur Nummer, Elternprozess, Startzeit und Programm. Aufrufzeilen werden nicht gespeichert.
+
+- **Agentenprozess läuft noch** steht nur dort, wo Prozess-ID, Startzeit und Programm zusammenpassen und das Laufende nicht schon bestätigt ist. Diesen Prozess kannst du mit **Beenden** und einer zweiten Bestätigung schließen. Direkt davor prüft Branchloom ihn erneut, damit eine inzwischen neu vergebene Prozess-ID nichts anderes trifft. Bis dahin startet die Karte keinen neuen Agenten.
+- **Gehört möglicherweise zu diesem Lauf** nennt alles andere: Server, Terminals und Befehle, die der Agent gestartet hat, oder einen Prozess, dessen Programm nicht passt. Branchloom beendet sie nicht. Beim Beenden des Agenten bleiben sie ebenfalls stehen.
+- Codex- und Claude-Sitzungen, die du selbst außerhalb von Branchloom geöffnet hast, werden weder gezeigt noch beendet, auch nicht im selben Projektordner. Dasselbe gilt für den gemeinsamen Hintergrunddienst von Codex.
+
+Übriggebliebene Prozesse zählen nicht zur Obergrenze dieses Geräts. Ist der Agent selbst schon beendet, nennt Branchloom nur Prozesse, die nachweislich zu seiner Laufzeit entstanden sind. Nicht jedes System bewahrt diese Angabe auf. Dann fehlt der Hinweis. Eine leere Liste ist also kein Beweis, dass kein Server mehr läuft.
 
 ## Zu offenen Fragen springen
 

@@ -7,9 +7,10 @@ import { AnswerPauseChoice, ResumePausedRun } from './AnswerPause';
 import { answerPauseCopy } from './answer-pause-language';
 import { deviceRunCopy } from './device-runs-language';
 import { DeviceRunLimit } from './DeviceRunLimit';
+import { LeftoverProcesses } from './LeftoverProcesses';
 
 /** One recorded place in one local project. */
-export interface DeviceRunTarget { kind: 'session' | 'workflow' | 'queue' | 'question' | 'project'; projectId: string; sourceId: string }
+export interface DeviceRunTarget { kind: 'session' | 'card' | 'workflow' | 'queue' | 'question' | 'project'; projectId: string; sourceId: string }
 
 export function DeviceRunsDialog({ language, onClose, onOpen }: {
   language: LanguagePreference; onClose: () => void; onOpen: (target: DeviceRunTarget) => void;
@@ -62,13 +63,14 @@ export function DeviceRunsDialog({ language, onClose, onOpen }: {
       : { kind: 'queue', projectId: item.projectId, sourceId: item.projectId }));
   const paused = (item: DevicePaused) => {
     const title = item.title || item.projectName;
+    const target: DeviceRunTarget = { kind: item.cardId ? 'card' : item.kind, projectId: item.projectId, sourceId: item.cardId ?? item.sourceId };
     return entry(item.id, title, <>{item.title ? `${item.projectName} · ` : ''}{t.since} {time(item.since)}</>,
       <><span className={item.reason === 'answer' ? 'device-run-attention' : undefined}>{t.pauses[item.reason]}</span>{item.detail ? <small>{item.detail}</small> : null}
         {item.wait ? <small>{pause.pausedAfter(item.wait.minutes)}</small> : null}</>,
       item.reason === 'answer' ? <div className="device-run-actions">
         <ResumePausedRun language={language} sessionId={item.sourceId} title={title} onResumed={reload} />
-        {open(t.open, title, { kind: item.kind, projectId: item.projectId, sourceId: item.sourceId })}
-      </div> : open(t.open, title, { kind: item.kind, projectId: item.projectId, sourceId: item.sourceId }));
+        {open(t.open, title, target)}
+      </div> : open(t.open, title, target));
   };
   const section = (heading: string, count: number, rows: ReactNode) => count ? <section>
     <h3>{heading} <span>{count}</span></h3><ul>{rows}</ul></section> : null;
@@ -90,11 +92,12 @@ export function DeviceRunsDialog({ language, onClose, onOpen }: {
           <div><strong id="device-runs-pause-label">{pause.title}</strong><p>{pause.hint}</p></div>
           <AnswerPauseChoice language={language} overview={overview} onSaved={accept} labelledBy="device-runs-pause-label" />
         </div>
+        <LeftoverProcesses language={language} items={overview.leftovers} time={time} onEnded={accept} onReload={reload} />
         {section(t.running, overview.running.length, overview.running.map(running))}
         {section(t.waiting, overview.waiting.length, overview.waiting.map(waiting))}
         {section(t.paused, overview.paused.length + overview.morePaused, <>{overview.paused.map(paused)}
           {overview.morePaused ? <li className="device-runs-older">{t.older(overview.morePaused)}</li> : null}</>)}
-        {!overview.running.length && !overview.waiting.length && !overview.paused.length && <p className="device-runs-idle">{t.idle}</p>}
+        {!overview.running.length && !overview.waiting.length && !overview.paused.length && !overview.leftovers.length && <p className="device-runs-idle">{t.idle}</p>}
         {overview.projects.length > 0 && <section data-device-limits><h3>{t.limits}</h3><ul>
           {overview.projects.map(item => <li key={item.projectId}><strong>{item.projectName}</strong>
             <span>{t.atMost(item.effective.value)}</span><small>{t.sources[item.effective.source]} · {t.now(item.running)}</small></li>)}

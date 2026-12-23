@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionRunner } from '../../src/main/cli';
-import { sessionProcess } from '../../src/main/session-processes';
+import { recordSessionProcess, sessionProcess } from '../../src/main/session-processes';
 import { StudioStore } from '../../src/main/store';
 
 const roots: string[] = [];
@@ -31,11 +31,28 @@ describe('process of a run', () => {
     const saved = sessionProcess(store.db, session.id)!;
     expect(saved).toEqual({ sessionId: session.id, pid: Number(/pid (\d+)/.exec(store.session(session.id).output)![1]), executable: process.execPath, cwd: root, spawnedAt: expect.any(String) });
     expect(Math.abs(Date.parse(saved.spawnedAt) - Date.parse(session.startedAt))).toBeLessThan(5_000);
+    const { identified } = store.db.prepare('SELECT identified_at AS identified FROM session_processes WHERE session_id = ?').get(session.id) as { identified: string };
+    expect(Date.parse(identified) - Date.parse(saved.spawnedAt)).toBeGreaterThanOrEqual(0);
+    expect(Date.parse(identified) - Date.parse(saved.spawnedAt)).toBeLessThan(5_000);
     runner.stop(session.id);
     runner.dispose();
     await new Promise(resolve => setTimeout(resolve, 500));
     store.close();
   }, 15_000);
+
+  it('keeps the last proof of life when the app was closed during the run', () => {
+    const { root, store, card, agent } = fixture('');
+    const session = store.createSession({ cardId: card.id, agentId: agent.id, prompt: '' });
+    recordSessionProcess(store.db, { sessionId: session.id, pid: 500, executable: '/opt/codex', cwd: root, spawnedAt: session.startedAt });
+    store.db.prepare("UPDATE sessions SET last_output_at = '2026-12-22T10:00:00.000Z' WHERE id = ?").run(session.id);
+    store.close();
+    for (let start = 0; start < 2; start++) {
+      const later = new StudioStore(join(root, 'store.sqlite'));
+      expect(later.session(session.id).state).toBe('failed');
+      expect(later.db.prepare('SELECT pid, seen_at FROM session_processes WHERE session_id = ?').get(session.id)).toEqual({ pid: 500, seen_at: '2026-12-22T10:00:00.000Z' });
+      later.close();
+    }
+  });
 
   it('knows about typed text that was not sent yet and ignores what the terminal answers by itself', async () => {
     const { store, card, agent, runner } = fixture('setInterval(() => {}, 1000)');

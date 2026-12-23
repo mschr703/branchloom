@@ -118,4 +118,29 @@ describe('a real local process', () => {
     expect(released).toEqual([first.id]);
     expect(states).toEqual(['ended']);
   }, 15_000);
+
+  it('starts nothing with an agent that was switched off while its route waited', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'device-runs-revoked-'));
+    const store = new StudioStore(join(root, 'test.sqlite'));
+    const runner = new SessionRunner(store, () => undefined, () => undefined, null, null, async () => true, null, undefined, () => queue.resumeWaiting());
+    const engine = new WorkflowEngine(store, runner);
+    const queue = new ProjectQueueEngine(store, engine);
+    onTestFinished(() => { runner.dispose(); queue.dispose(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
+    const [active, revoked, next] = ['active', 'revoked', 'next'].map(name => {
+      const agent = store.saveAgent({ name, kind: 'custom', command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], model: null, enabled: true });
+      const path = join(root, name);
+      mkdirSync(path);
+      const projectId = store.createProject({ name, path }).id;
+      const columnId = store.snapshot(projectId).columns[0]!.id;
+      const card = store.createCard({ projectId, columnId, title: name });
+      return { agent, card, flow: store.createWorkflow({ projectId, name, cardIds: [card.id], steps: [{ id: 's', columnId, agentId: agent.id, requireApproval: false }] }) };
+    });
+    setDeviceRunLimit(store.db, 1);
+    for (const { flow } of [active!, revoked!, next!]) engine.setState({ id: flow.id, state: 'running' });
+    store.saveAgent({ ...revoked!.agent, enabled: false });
+    runner.stop(store.latestSession(active!.card.id)!.id);
+    await vi.waitFor(() => expect(store.latestSession(next!.card.id)?.state).toBe('running'), { timeout: 8_000 });
+    expect(store.latestSession(revoked!.card.id)).toBeNull();
+    expect(store.workflow(revoked!.flow.id)).toMatchObject({ state: 'paused', startError: { message: expect.stringContaining('disabled') } });
+  }, 15_000);
 });

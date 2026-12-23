@@ -12,12 +12,19 @@ export function installSessionProcesses(db: Database.Database): void {
     spawned_at TEXT NOT NULL,
     gone_at TEXT
   );`);
+  const columns = db.prepare('PRAGMA table_info(session_processes)').all() as Array<{ name: string }>;
+  for (const name of ['identified_at', 'seen_at']) if (!columns.some(item => item.name === name)) db.exec(`ALTER TABLE session_processes ADD COLUMN ${name} TEXT`);
+  // This app was closed or crashed during these runs. Their last output is the last proof that the process was alive.
+  db.exec(`UPDATE session_processes SET seen_at = (SELECT coalesce(s.last_output_at, session_processes.identified_at) FROM sessions s WHERE s.id = session_id)
+    WHERE seen_at IS NULL AND session_id IN (SELECT id FROM sessions WHERE state = 'running')`);
 }
 
 export function recordSessionProcess(db: Database.Database, input: SessionProcess): void {
-  db.prepare(`INSERT INTO session_processes (session_id, pid, executable, cwd, spawned_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(session_id) DO UPDATE SET pid = coalesce(session_processes.pid, excluded.pid)`)
-    .run(input.sessionId, Number.isInteger(input.pid) && input.pid! > 0 ? input.pid : null, input.executable, input.cwd, input.spawnedAt);
+  const pid = Number.isInteger(input.pid) && input.pid! > 0 ? input.pid : null;
+  // The process holds its ID at this moment. Whoever gets the same ID later must have started after it.
+  db.prepare(`INSERT INTO session_processes (session_id, pid, executable, cwd, spawned_at, identified_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(session_id) DO UPDATE SET pid = excluded.pid, identified_at = excluded.identified_at WHERE session_processes.pid IS NULL`)
+    .run(input.sessionId, pid, input.executable, input.cwd, input.spawnedAt, pid && new Date().toISOString());
 }
 
 export function sessionProcess(db: Database.Database, sessionId: string): SessionProcess | null {

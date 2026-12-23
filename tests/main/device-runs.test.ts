@@ -189,6 +189,34 @@ describe('waiting for a slot', () => {
     expect(titles()).toEqual(['One', 'Two']);
   });
 
+  it('never continues a route that the person stopped, whichever way a project slot becomes free', () => {
+    const { store, project, workflows, queue, started, titles, finish } = fixture();
+    const a = project('A');
+    setProjectRunCapacity(store, { projectId: a.id, capacity: 1 });
+    const flows = ['Stopped run', 'Paused while waiting', 'Running'].map(name => {
+      const flow = a.flow(name);
+      store.db.prepare('UPDATE workflows SET steps_json = ? WHERE id = ?').run(JSON.stringify(flow.steps.map(step => ({ ...step, useWorktree: true }))), flow.id);
+      return flow;
+    });
+    const [stopped, paused, running] = flows;
+    // One route loses its run through a stop, the other one is paused before it ever got a slot.
+    workflows.setState({ id: stopped!.id, state: 'running' });
+    workflows.setState({ id: paused!.id, state: 'running' });
+    workflows.setState({ id: paused!.id, state: 'paused' });
+    finish(started[0]!, 'stopped');
+    expect(store.workflow(stopped!.id).state).toBe('paused');
+    workflows.setState({ id: running!.id, state: 'running' });
+    expect(titles()).toEqual(['Stopped run', 'Running']);
+    setProjectRunCapacity(store, { projectId: a.id, capacity: 4 });
+    queue.resumeWaiting();
+    finish(started[1]!);
+    expect(titles()).toEqual(['Stopped run', 'Running']);
+    expect([stopped, paused].map(flow => store.workflow(flow!.id).state)).toEqual(['paused', 'paused']);
+    // Only a new decision starts it.
+    workflows.setState({ id: paused!.id, state: 'running' });
+    expect(titles()).toEqual(['Stopped run', 'Running', 'Paused while waiting']);
+  });
+
   it('still stops a route that is blocked by more than a missing slot', () => {
     const { store, project, workflows, agent } = fixture();
     setDeviceRunLimit(store.db, 1);

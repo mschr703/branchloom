@@ -720,6 +720,8 @@ export interface StudioAPI {
   setAnswerPauseMinutes(input: { minutes: number | null }): Promise<import('./device-runs').DeviceRunOverview>;
   /** Leaves a paused run stopped instead of continuing it. */
   endAnswerPause(input: { projectId: string; sessionId: string }): Promise<void>;
+  /** Ends the proven agent process of a run that this app no longer controls. */
+  endLeftoverProcess(input: { projectId: string; sessionId: string }): Promise<import('./device-runs').DeviceRunOverview>;
   linkWorkflowCards(input: import('./parallel-runs').WorkflowCardLink): Promise<CardRunGate>;
   setCardRunDependencies(input: { cardId: string; prerequisiteCardIds: string[] }): Promise<CardRunGate>;
   approveCardDependency(input: { cardId: string; prerequisiteCardId?: string; qaReportId: string; note: string }): Promise<CardRunGate>;

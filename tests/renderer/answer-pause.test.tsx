@@ -19,9 +19,9 @@ const at = '2026-01-01T10:00:00.000Z', later = '2026-01-01T10:10:00.000Z';
 const run = (title: string, wait: DeviceRunning['wait']): DeviceRunning => ({ id: title, kind: 'session', projectId: 'p1', projectName: 'Beispielprojekt',
   cardId: `card-${title}`, title, agentName: 'Codex', startedAt: at, stopping: false, lastOutputAt: at, question: { id: `q-${title}`, askedAt: at }, wait });
 const overview: DeviceRunOverview = {
-  observedAt: at, limit: 2, answerPauseMinutes: 10, occupied: 2, morePaused: 0, waiting: [], projects: [],
+  observedAt: at, limit: 2, answerPauseMinutes: 10, occupied: 2, leftovers: [], morePaused: 0, waiting: [], projects: [],
   running: [run('Gleisplan', { silentSince: at, pauseAt: later, kept: null }), run('Fahrkarten', { silentSince: at, pauseAt: null, kept: 'conversation' })],
-  paused: [{ id: 'answer:s3', kind: 'session', projectId: 'p1', projectName: 'Beispielprojekt', sourceId: 's3', title: 'Speisekarte', reason: 'answer',
+  paused: [{ id: 'answer:s3', kind: 'session', projectId: 'p1', projectName: 'Beispielprojekt', sourceId: 's3', cardId: 'c3', title: 'Speisekarte', reason: 'answer',
     detail: 'Welche Farbe soll die Karte haben?', since: later, wait: { questionId: 'q3', askedAt: at, silentSince: at, minutes: 10 } }],
 };
 const session: Session = { id: 's3', projectId: 'p1', cardId: 'c3', agentId: 'a', state: 'stopped', startedAt: at, endedAt: later, exitCode: null, output: '', answerPausedAt: later };
@@ -73,7 +73,7 @@ it('shows the open question of a paused run and continues it only on request', a
   expect(paused.textContent).toContain('10 Minuten');
   expect(api.resumeCodexSession).not.toHaveBeenCalled();
   await click(button('Öffnen', paused));
-  expect(onOpen).toHaveBeenCalledWith({ kind: 'session', projectId: 'p1', sourceId: 's3' });
+  expect(onOpen).toHaveBeenCalledWith({ kind: 'card', projectId: 'p1', sourceId: 'c3' });
   api.deviceRuns.mockResolvedValue({ ...overview, paused: [] });
   await click(button('Fortsetzen', paused));
   expect(api.resumeCodexSession).toHaveBeenCalledExactlyOnceWith({ sessionId: 's3' });

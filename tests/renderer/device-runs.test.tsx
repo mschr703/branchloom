@@ -11,9 +11,9 @@ import type { DeviceRunOverview } from '../../src/shared/device-runs';
 import type { Card } from '../../src/shared/types';
 
 const at = '2026-01-01T10:00:00.000Z';
-const empty: DeviceRunOverview = { observedAt: at, limit: null, answerPauseMinutes: null, occupied: 0, running: [], waiting: [], paused: [], morePaused: 0, projects: [] };
+const empty: DeviceRunOverview = { observedAt: at, limit: null, answerPauseMinutes: null, occupied: 0, running: [], waiting: [], paused: [], leftovers: [], morePaused: 0, projects: [] };
 const busy: DeviceRunOverview = {
-  observedAt: at, limit: 2, answerPauseMinutes: null, occupied: 2, morePaused: 3,
+  observedAt: at, limit: 2, answerPauseMinutes: null, occupied: 2, leftovers: [], morePaused: 3,
   running: [
     { id: 's1', kind: 'session', projectId: 'p1', projectName: 'Beispielprojekt', cardId: 'c1', title: 'Fahrkarten prüfen', agentName: 'Codex',
       startedAt: at, stopping: false, lastOutputAt: at, question: { id: 'q1', askedAt: at }, wait: { silentSince: at, pauseAt: null, kept: null } },
@@ -64,6 +64,23 @@ afterEach(async () => {
 });
 const show = (props: Partial<Parameters<typeof DeviceRunsDialog>[0]> = {}) => act(async () =>
   root.render(<DeviceRunsDialog language="de" onClose={vi.fn()} onOpen={vi.fn()} {...props} />));
+
+it('shows what a run left behind instead of claiming that nothing is going on', async () => {
+  deviceRuns.mockResolvedValue({ ...empty, leftovers: [{ sessionId: 's9', projectId: 'p1', projectName: 'Beispielprojekt', cardId: 'c9', title: 'Signal bauen', certain: true,
+    processes: [{ pid: 4711, program: 'codex', startedAt: at }] }] });
+  await show();
+  expect(row('Signal bauen').textContent).toContain('codex, PID 4711');
+  expect(host.textContent).not.toContain('Gerade läuft, wartet und pausiert hier nichts.');
+});
+
+it('leads from an interrupted run to its card, where it can be continued', async () => {
+  const onOpen = vi.fn();
+  deviceRuns.mockResolvedValue({ ...empty, paused: [{ id: 'session:s8', kind: 'session', projectId: 'p1', projectName: 'Beispielprojekt', cardId: 'c8', sourceId: 's8',
+    title: 'Weiche stellen', reason: 'interrupted', detail: null, since: at }] });
+  await show({ onOpen });
+  await click(row('Weiche stellen').querySelector('button')!);
+  expect(onOpen).toHaveBeenCalledWith({ kind: 'card', projectId: 'p1', sourceId: 'c8' });
+});
 
 it('names the wait reason, the place in line and the limit that really applies', async () => {
   await show();
