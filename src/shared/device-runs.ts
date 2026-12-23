@@ -1,3 +1,5 @@
+import type { LimitWait } from './usage-limit';
+
 export const MAX_DEVICE_RUNS = 16;
 
 export const ANSWER_PAUSE_MINUTES = { min: 1, max: 240 };
@@ -66,11 +68,13 @@ export interface DevicePaused {
   /** Only for a run: the card where it can be checked and continued. */
   cardId?: string;
   title: string;
-  reason: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user' | 'interrupted' | 'queue' | 'project' | 'answer';
+  reason: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user' | 'interrupted' | 'queue' | 'project' | 'answer' | 'limit';
   detail: string | null;
   since: string;
   /** Only for 'answer': the open question, the silence before the pause and the chosen minutes. */
   wait?: { questionId: string; askedAt: string; silentSince: string; minutes: number };
+  /** Only for 'limit'. */
+  limit?: LimitWait;
 }
 
 export interface DeviceProjectLimit {
@@ -99,6 +103,8 @@ export interface DeviceRunOverview {
   limit: number | null;
   /** Pause after this many silent minutes with an open question. Null: never. */
   answerPauseMinutes: number | null;
+  /** Continue by itself after a usage limit. */
+  limitContinue: boolean;
   occupied: number;
   running: DeviceRunning[];
   waiting: DeviceWaiting[];

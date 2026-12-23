@@ -3,6 +3,7 @@ import type { Card, Column, Session } from '../../shared/types';
 import type { SessionRecoveryState } from '../../shared/session-recovery';
 import { answerPauseCopy } from './answer-pause-language';
 import { useRecoveryText } from './session-recovery-phrases-language';
+import { LimitWaitPanel } from './UsageLimit';
 import { obviousTerminalColumnName } from '../../shared/review-destination';
 import type { Mutate } from './shared';
 import './session-recovery.css';
@@ -85,7 +86,9 @@ export function SessionRecoveryPanel({ session, card, columns, mutate }: { sessi
           onClick={() => void decide(() => window.studio.endAnswerPause({ projectId: session.projectId, sessionId: session.id }))}>{pause.end}</button>
       </div> : null}
     </div> : null}
-    {state ? <SessionRecoveryDetails state={state} /> : null}
+    {session.limitWait && mutate ? <LimitWaitPanel key={session.id} language={t.language} wait={session.limitWait} projectId={session.projectId} sessionId={session.id}
+      title={card?.title ?? ''} onDone={() => mutate(async () => undefined)} /> : null}
+    {state ? <SessionRecoveryDetails state={state} limited={Boolean(session.limitWait)} /> : null}
     {state?.finalization?.stopRequestedAt && !state.finalization.processExitedAt && state.process === 'attached' && mutate
       ? <button type="button" className="secondary-button small" onClick={() => void mutate(() => window.studio.stopSession(session.id))}>{t('Stoppen erneut anfordern')}</button> : null}
     {state?.review?.eligible && card && mutate ? <div className="session-recovery-review">
@@ -100,7 +103,7 @@ export function SessionRecoveryPanel({ session, card, columns, mutate }: { sessi
   </section>;
 }
 
-export function SessionRecoveryDetails({ state }: { state: SessionRecoveryState }) {
+export function SessionRecoveryDetails({ state, limited = false }: { state: SessionRecoveryState; limited?: boolean }) {
   const t = useRecoveryText();
   const time = (value: string) => <time dateTime={value}>{t.date(value)}</time>;
   return <>
@@ -111,6 +114,7 @@ export function SessionRecoveryDetails({ state }: { state: SessionRecoveryState 
         : state.process === 'attached' ? 'Der lokale PTY ist noch an Branchloom gebunden; der bisherige Lauf bleibt derselbe.'
         : state.process === 'interrupted' ? 'Nach App-Neustart ist der frühere PTY nicht mehr an Branchloom gebunden. Prüfe Verlauf und Dateien vor einem neuen Start.'
           : state.process === 'unconfirmed' ? 'Die Datenbank meldet einen Lauf, aber ein lokaler PTY ist nicht belegt. Starte nichts erneut, bevor du den Zustand geprüft hast.'
+            : limited ? 'Der Lauf ist weder fertig noch fehlgeschlagen. Codex hat sein Nutzungslimit erreicht.'
             : state.sessionState === 'failed' ? 'Der Lauf ist mit Fehler beendet. Ob CLI, Modellanbieter oder Prozess die Ursache war, zeigt nur der gespeicherte Terminalverlauf.'
               : state.answerPause ? 'Der Lauf ist weder fertig noch fehlgeschlagen. Sein Prozess wurde für die Pause beendet.'
               : state.sessionState === 'stopped' ? 'Für diesen Lauf wurde Stoppen angefordert. Prüfe den Terminalbeleg für das Prozessende.'

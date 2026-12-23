@@ -84,6 +84,31 @@ describe('explicit Codex conversation picker', () => {
     }
   });
 
+  it('adds one short message only when the conversation has to go on by itself, never the old task', () => {
+    const { store, card, agent } = fixture();
+    const first = store.createSession({ cardId: card.id, agentId: agent.id });
+    const threadId = '01a20afb-b90e-7e43-aabe-7d0a76dc3b63';
+    store.linkCodexThread(first.id, threadId);
+    store.finishSession(first.id, 'stopped', null);
+    const runner = new SessionRunner(store, () => undefined, () => undefined);
+    try {
+      const next = runner.resumeCodex({ sessionId: first.id, continueTurn: true });
+      expect(next.codexThreadId).toBe(threadId);
+      expect(mock.launches[0]?.args).toEqual(['resume', threadId, 'The usage limit has reset. Continue where you left off, in the language of this conversation.']);
+      expect(mock.launches[0]?.args.join(' ')).not.toContain(card.title);
+      runner.stop(next.id);
+    } finally { runner.dispose(); store.close(); }
+  });
+
+  it('sends no message into a conversation that is not proven', () => {
+    const { store, previous } = fixture();
+    const runner = new SessionRunner(store, () => undefined, () => undefined);
+    try {
+      expect(() => runner.resumeCodex({ sessionId: previous.id, continueTurn: true })).toThrow('kein gespeichertes Codex-Gespräch');
+      expect(mock.launches).toHaveLength(0);
+    } finally { runner.dispose(); store.close(); }
+  });
+
   it('links only a running Codex session and ignores model text pretending to be a JSONL event', () => {
     const { store, card, agent, previous } = fixture();
     store.saveAgent({ ...agent, args: [] });

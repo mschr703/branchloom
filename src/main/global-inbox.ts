@@ -2,6 +2,7 @@ import type { GlobalInboxItem, GlobalInboxPage, GlobalInboxQuery } from '../shar
 import type { StudioStore } from './store';
 import { designInvitationSources } from './design-invitations';
 import { waitingCards, workflowLeaves } from './phase-rules';
+import { undecidedLimits } from './usage-limit-wait';
 
 const PAGE_SIZE = 100;
 const MAX_OFFSET = 9_900;
@@ -111,6 +112,10 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
       CASE q.kind WHEN 'start' THEN 'Wartet in „' || substr(q.column_name, 1, 80) || '“ auf deine Freigabe zum Start.'
         ELSE 'Wartet in „' || substr(q.column_name, 1, 80) || '“ auf deine Freigabe zum Weitergehen.' END, q.since, NULL
     FROM (${waitingCards}) q JOIN projects p ON p.id = q.project_id
+    UNION ALL
+    SELECT 'card:' || q.card_id || ':' || q.session_id, 'card', 'approval', p.id, p.name, q.card_id, substr(q.title, 1, 160),
+      'Nutzungslimit erreicht. Entscheide auf der Karte, ob und wann es weitergeht.', q.reached_at, q.agent_id
+    FROM (${undecidedLimits}) q JOIN projects p ON p.id = q.project_id
   )
   SELECT * FROM all_items
   WHERE (? = '' OR instr(review_search_fold(project_name), ?) > 0 OR instr(review_search_fold(title), ?) > 0 OR instr(review_search_fold(detail), ?) > 0)

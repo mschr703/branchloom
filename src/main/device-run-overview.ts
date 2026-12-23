@@ -9,6 +9,7 @@ import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { cardRunGate, projectRunCapacity } from './parallel-runs';
 import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import type { StudioStore } from './store';
+import { limitContinueEnabled, limitWaits, shownLimitWait } from './usage-limit-wait';
 
 const SHOWN_PAUSED = 50;
 /** Checking every card of a long route would block the app without telling more. */
@@ -108,6 +109,8 @@ function pausedRows(store: StudioStore, projects: Map<string, string>, leaving: 
     ...answerPauses(store.db).filter(row => !leaving.has(row.sessionId)).map(row => ({ id: `answer:${row.sessionId}`, kind: 'session' as const, projectId: row.projectId, projectName: '',
       sourceId: row.sessionId, cardId: row.cardId, title: row.title, reason: 'answer' as const, detail: row.question, since: row.pausedAt,
       wait: { questionId: row.questionId, askedAt: row.askedAt, silentSince: row.silentSince, minutes: row.minutes } })),
+    ...limitWaits(store.db).filter(row => !leaving.has(row.sessionId)).map(row => ({ id: `limit:${row.sessionId}`, kind: 'session' as const, projectId: row.projectId, projectName: '',
+      sourceId: row.sessionId, cardId: row.cardId, title: row.title, reason: 'limit' as const, detail: null, since: row.reachedAt, limit: shownLimitWait(row) })),
     ...stops.map(row => ({ id: `project:${row.id}`, kind: 'project' as const, projectId: row.id, projectName: '', sourceId: row.id, title: '',
       reason: 'project' as const, detail: null, since: row.since })),
   ];
@@ -158,7 +161,7 @@ export function deviceRunOverview(store: StudioStore): DeviceRunOverview {
         running: running.filter(run => run.kind === 'session' && run.projectId === projectId).length,
         effective: limit !== null && limit <= own.value ? { value: limit, source: 'device' } : own };
     }).sort((left, right) => left.projectName.localeCompare(right.projectName));
-    return { observedAt: new Date().toISOString(), limit, answerPauseMinutes: answerPauseMinutes(store.db), occupied: deviceRunCount(store.db), running, waiting,
+    return { observedAt: new Date().toISOString(), limit, answerPauseMinutes: answerPauseMinutes(store.db), limitContinue: limitContinueEnabled(store.db), occupied: deviceRunCount(store.db), running, waiting,
       leftovers: leftoverRows(store, projects), paused: paused.slice(0, SHOWN_PAUSED), morePaused: Math.max(0, paused.length - SHOWN_PAUSED), projects: limits };
   })();
 }

@@ -24,6 +24,11 @@ describe('settings search', () => {
       expect(findSettings(query, 'none', language)[0]).toMatchObject({ id: 'deviceRuns', scope: 'device' });
     });
 
+  it.each([['de', 'Nutzungslimit'], ['en', 'usage limit'], ['fr', 'limite d’utilisation'], ['zh-CN', '使用上限'], ['ru', 'лимит использования']] as const)(
+    'finds continuing after the usage limit for %s "%s"', (language, query) => {
+      expect(findSettings(query, 'none', language).map(item => item.id)).toContain('limitContinue');
+    });
+
   it.each([['de', 'Frage'], ['en', 'waiting time'], ['fr', 'pause'], ['zh-CN', '暂停'], ['ru', 'пауза']] as const)('finds the pause on an open question for %s "%s"', (language, query) => {
     expect(findSettings(query, 'none', language).map(item => item.id)).toContain('answerPause');
   });

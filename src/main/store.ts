@@ -31,6 +31,7 @@ import { installDirectAutoReview, reconcilePendingDirectAutoReviews } from './di
 import { cardRunGate, installActiveCardIndex, installParallelRuns } from './parallel-runs';
 import { installDeviceRuns } from './device-runs';
 import { installAnswerPauses } from './answer-pause';
+import { installLimitWaits } from './usage-limit-wait';
 import { installSessionProcesses } from './session-processes';
 import { cardAgentChoices, earlierCardAgents, installCardAgentChoices } from './card-agent-choice';
 import { installTeamCardAgents } from './team-card-agent';
@@ -397,6 +398,7 @@ export class StudioStore {
     installParallelRuns(this.db);
     installDeviceRuns(this.db);
     installAnswerPauses(this.db);
+    installLimitWaits(this.db);
     installSessionProcesses(this.db);
     installCardAgentChoices(this.db);
     installTeamCardAgents(this.db);

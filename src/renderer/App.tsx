@@ -59,6 +59,7 @@ import { ProjectConflictMonitor } from './components/ProjectConflictBanner';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
 import { NotificationCenter } from './components/NotificationCenter';
 import { hasCompletedWork } from './components/CommunityNotice';
+import { codexAtWork, LimitContinueNotice } from './components/UsageLimit';
 import { ManagerPulse } from './components/ManagerPulse';
 import type { ProjectChatRun } from '../shared/project-chat';
 import { workCopy } from './components/work-chat-copy';
@@ -1288,6 +1289,7 @@ export function App() {
         {snapshot.runPause.state === 'requested' ? <details><summary>{text.finishing(snapshot.runPause.running.length)}</summary><ul>{snapshot.runPause.running.map((item) => <li key={`${item.kind}:${item.id}`}><button type="button" onClick={() => navigateToEntity('card', item.cardId)}>{item.kind === 'agent' ? text.agent : item.kind === 'team-agent' ? text.memberAgent : item.kind === 'integration-test' ? text.integrationTest : text.integration} · {item.title}</button></li>)}</ul></details> : <span>{text.resumeHint}</span>}
       </div> : null}
 
+      <LimitContinueNotice language={language} active={codexAtWork(localSnapshot)} />
       {localSnapshot && <ProjectConflictMonitor key={localSnapshot.project.id} projectId={localSnapshot.project.id}
         sessions={localSnapshot.sessions} running={localSnapshot.runPause.running}
         onOpenCard={id => navigateToEntity('card', id)} />}

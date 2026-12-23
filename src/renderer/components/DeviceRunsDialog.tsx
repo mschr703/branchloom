@@ -5,6 +5,8 @@ import { languageLocale, type LanguagePreference } from '../language';
 import { useDeviceRuns } from '../useDeviceRuns';
 import { AnswerPauseChoice, ResumePausedRun } from './AnswerPause';
 import { answerPauseCopy } from './answer-pause-language';
+import { LimitContinueChoice, limitReason, limitSummary, LimitWaitActions } from './UsageLimit';
+import { usageLimitCopy } from './usage-limit-language';
 import { deviceRunCopy } from './device-runs-language';
 import { DeviceRunLimit } from './DeviceRunLimit';
 import { LeftoverProcesses } from './LeftoverProcesses';
@@ -17,6 +19,7 @@ export function DeviceRunsDialog({ language, onClose, onOpen }: {
 }) {
   const t = deviceRunCopy(language);
   const pause = answerPauseCopy(language);
+  const limit = usageLimitCopy(language);
   const dialog = useRef<HTMLDialogElement>(null);
   const { overview, failed, accept, reload } = useDeviceRuns(5_000);
   useEffect(() => {
@@ -65,9 +68,13 @@ export function DeviceRunsDialog({ language, onClose, onOpen }: {
     const title = item.title || item.projectName;
     const target: DeviceRunTarget = { kind: item.cardId ? 'card' : item.kind, projectId: item.projectId, sourceId: item.cardId ?? item.sourceId };
     return entry(item.id, title, <>{item.title ? `${item.projectName} · ` : ''}{t.since} {time(item.since)}</>,
-      <><span className={item.reason === 'answer' ? 'device-run-attention' : undefined}>{t.pauses[item.reason]}</span>{item.detail ? <small>{item.detail}</small> : null}
-        {item.wait ? <small>{pause.pausedAfter(item.wait.minutes)}</small> : null}</>,
-      item.reason === 'answer' ? <div className="device-run-actions">
+      <><span className={item.reason === 'answer' || item.limit?.ask ? 'device-run-attention' : undefined}>{item.limit ? limitSummary(language, item.limit) : t.pauses[item.reason]}</span>{item.detail ? <small>{item.detail}</small> : null}
+        {item.wait ? <small>{pause.pausedAfter(item.wait.minutes)}</small> : null}
+        {item.limit?.ask ? <small>{limitReason(language, item.limit)}</small> : null}</>,
+      item.limit ? <div className="limit-run-actions">
+        <LimitWaitActions language={language} wait={item.limit} projectId={item.projectId} sessionId={item.sourceId} title={title} onDone={reload} />
+        {open(t.open, title, target)}
+      </div> : item.reason === 'answer' ? <div className="device-run-actions">
         <ResumePausedRun language={language} sessionId={item.sourceId} title={title} onResumed={reload} />
         {open(t.open, title, target)}
       </div> : open(t.open, title, target));
@@ -91,6 +98,8 @@ export function DeviceRunsDialog({ language, onClose, onOpen }: {
             <DeviceRunLimit language={language} overview={overview} onSaved={accept} labelledBy="device-runs-limit-label" /></div>
           <div><strong id="device-runs-pause-label">{pause.title}</strong><p>{pause.hint}</p></div>
           <AnswerPauseChoice language={language} overview={overview} onSaved={accept} labelledBy="device-runs-pause-label" />
+          <div><strong>{limit.title}</strong><p id="device-runs-limit-continue">{limit.hint}</p></div>
+          <LimitContinueChoice language={language} overview={overview} onSaved={accept} describedBy="device-runs-limit-continue" />
         </div>
         <LeftoverProcesses language={language} items={overview.leftovers} time={time} onEnded={accept} onReload={reload} />
         {section(t.running, overview.running.length, overview.running.map(running))}

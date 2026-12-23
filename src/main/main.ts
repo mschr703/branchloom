@@ -217,6 +217,8 @@ import { cardWorkspaceView } from './card-workspace-view';
 import { setPhaseRules } from './phase-rules';
 import { phasePreview } from './phase-preview';
 import { approvePhaseStart } from './phase-start';
+import { UsageLimitMonitor } from './usage-limit-monitor';
+import { endLimitWait, markLimitWaits, planLimitContinue, setLimitContinue } from './usage-limit-wait';
 import { AnswerPauseMonitor, continueCodexSession, endAnswerPause, markPausedSessions, setAnswerPauseMinutes } from './answer-pause';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
@@ -306,6 +308,7 @@ let apiContractHttp: ApiContractHttp | null = null;
 let queueEngine: ProjectQueueEngine;
 let recoveryMonitor: SessionRecoveryMonitor | null = null;
 let answerPauseMonitor: AnswerPauseMonitor | null = null;
+let usageLimitMonitor: UsageLimitMonitor | null = null;
 let leftoverMonitor: LeftoverMonitor | null = null;
 let browser: StudioBrowser | null = null;
 let designInspector: DesignInspector | null = null;
@@ -558,6 +561,13 @@ function installIpc(): void {
   recoveryMonitor.start();
   answerPauseMonitor = new AnswerPauseMonitor(db, runner);
   answerPauseMonitor.start();
+  usageLimitMonitor = new UsageLimitMonitor(db, runner, { beforeResume: async sessionId => { await leftoverMonitor?.assertGone(sessionId); },
+    onChange: session => {
+      const event: SessionEvent = { sessionId: session.id, cardId: session.cardId, type: 'evidence', data: 'Usage limit decision changed' };
+      if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
+      eventNotices.changed();
+    } });
+  usageLimitMonitor.start();
   leftoverMonitor = new LeftoverMonitor(db, sessionId => runner?.hasLiveProcess(sessionId) ?? false);
   leftoverMonitor.look();
   void linkInterruptedConversations(db).catch(() => { /* Without a proven conversation the person chooses it. */ });
@@ -1292,7 +1302,7 @@ function installIpc(): void {
   });
   bind('snapshot', (projectId: string) => db.db.transaction(() => {
     const snapshot = db.snapshot(projectId);
-    return { ...snapshot, sessions: markPausedSessions(db.db, snapshot.sessions), workflows: markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows)),
+    return { ...snapshot, sessions: markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions)), workflows: markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows)),
       cardWaits: cardWaits(db, projectId), directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
   })());
@@ -1748,6 +1758,12 @@ function installIpc(): void {
     return deviceRunOverview(db);
   });
   bind('endAnswerPause', (input: Parameters<StudioAPI['endAnswerPause']>[0]) => endAnswerPause(db, input));
+  bind('setLimitContinue', (input: Parameters<StudioAPI['setLimitContinue']>[0]) => {
+    setLimitContinue(db.db, input?.enabled);
+    return deviceRunOverview(db);
+  });
+  bind('planLimitContinue', (input: Parameters<StudioAPI['planLimitContinue']>[0]) => planLimitContinue(db, input));
+  bind('endLimitWait', (input: Parameters<StudioAPI['endLimitWait']>[0]) => endLimitWait(db, input));
   bind('acknowledgeInterruptedSession', (input: { projectId: string; sessionId: string }) => db.acknowledgeInterruptedSession(input));
   bind('sendSession', (input: { sessionId: string; text: string }) => runner?.send(input));
   bind('writeSessionInput', (input: { sessionId: string; data: string }) => runner?.writeRaw(input));
@@ -7109,6 +7125,8 @@ app.on('before-quit', () => {
   recoveryMonitor = null;
   answerPauseMonitor?.dispose();
   answerPauseMonitor = null;
+  usageLimitMonitor?.dispose();
+  usageLimitMonitor = null;
   leftoverMonitor?.dispose();
   leftoverMonitor = null;
   browser?.dispose();

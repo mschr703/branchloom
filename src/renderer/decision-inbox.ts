@@ -1,6 +1,8 @@
 import { agentCaption, type AgentCaption } from './agent-caption';
 import { decisionCopy } from './components/decision-language';
+import { limitReason } from './components/UsageLimit';
 import { phaseRulesCopy } from './components/phase-rules-language';
+import { usageLimitCopy } from './components/usage-limit-language';
 import { workflowLabels } from './components/workflow-language';
 import type { LanguagePreference } from './language';
 import { shownFailure } from './phrase-book';
@@ -91,7 +93,13 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       nextAction: phaseRulesCopy(language)(wait.kind === 'start' ? 'decisionStart' : 'decisionLeave'),
       updatedAt: wait.since, workflowId: null, sessionId: null, cardId }] : [];
   });
-  if (snapshot.queue.state !== 'paused') return [...interruptions, ...waiting, ...workflows];
+  const limits = snapshot.sessions.flatMap((session): DecisionItem[] => {
+    const card = cards.get(session.cardId), wait = session.limitWait;
+    return card && wait?.ask ? [{ id: `card:${card.id}:${session.id}`, kind: 'card', category: 'approval', title: card.title, reason: '',
+      context: [usageLimitCopy(language).reached, agents.get(session.agentId)?.name].filter(Boolean).join(' · '),
+      nextAction: limitReason(language, wait), updatedAt: wait.reachedAt, workflowId: null, sessionId: session.id, cardId: card.id }] : [];
+  });
+  if (snapshot.queue.state !== 'paused') return [...interruptions, ...limits, ...waiting, ...workflows];
   const active = snapshot.workflows.find((workflow) => workflow.id === snapshot.queue.activeWorkflowId);
   return [
     {
@@ -106,6 +114,7 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       sessionId: null, cardId: null,
     },
     ...interruptions,
+    ...limits,
     ...waiting,
     ...workflows,
   ];

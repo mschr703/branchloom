@@ -30,7 +30,7 @@ describe('compact workspace navigation', () => {
   });
 
   it('shows an honest lower bound when older review pages exist and no stale count on project changes', () => {
-    const snapshot = { project: { id: 'p' }, columns: [], cards: [], agents: [], workflows: [], queue: { state: 'off' } } as ProjectSnapshot;
+    const snapshot = { project: { id: 'p' }, columns: [], cards: [], agents: [], sessions: [], workflows: [], queue: { state: 'off' } } as ProjectSnapshot;
     expect(decisionNavigationStatus(snapshot, 'p', { projectId: 'other', reviewCount: 7, questionCount: 0, hasMore: false })).toBeNull();
     expect(decisionNavigationStatus(snapshot, 'p', { projectId: 'p', reviewCount: 100, questionCount: 2, hasMore: true })).toEqual({ count: 102, hasMore: true });
     const html = renderToStaticMarkup(createElement(WorkspaceNavigation, { activeView: 'board', decisionCount: 102, decisionHasMore: true, onView: () => undefined }));

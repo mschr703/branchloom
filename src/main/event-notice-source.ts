@@ -4,6 +4,7 @@ import { projectPauseRequested } from './project-pause';
 import type { FinishedProposal } from './project-planning-service';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON } from './queue-activations';
 import type { StudioStore } from './store';
+import { undecidedLimits } from './usage-limit-wait';
 
 export interface NoticeSource {
   key: string;
@@ -91,7 +92,9 @@ export function noticeSources(store: StudioStore, kind: EventKind, since: string
         .filter((row) => !paused(row) && !open.has(row.id) && !OWN_PAUSES.some((reason) => row.title.startsWith(reason)))
         .map((row): NoticeSource => ({ ...card(row, `waiting:queue:${row.projectId}`), title: row.projectName, cards: row.id ? store.workflow(row.id).cardIds : [],
           open: { kind: 'queue', id: `queue:${row.projectId}`, projectId: row.projectId, sourceId: row.projectId } }));
-      return [...flows, ...queues];
+      const limits = read('q.session_id AS id, q.title, q.reached_at AS at, q.agent_id AS agentId, q.card_id AS cardId',
+        `(${undecidedLimits}) q JOIN projects p ON p.id = q.project_id`, '1').filter((row) => !paused(row)).map((row) => card(row, `waiting:limit:${row.id}`));
+      return [...flows, ...queues, ...limits];
     }
   }
 }

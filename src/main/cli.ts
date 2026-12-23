@@ -186,6 +186,9 @@ export class AgentSpawnError extends Error {
   }
 }
 
+/** The conversation already holds the task and everything done so far. Rights, model and level stay those of the conversation. */
+const CONTINUE_MESSAGE = 'The usage limit has reset. Continue where you left off, in the language of this conversation.';
+
 /** Codex joins keys that arrive within 120 ms. The rest is reserve for a busy computer. */
 const SUBMIT_PAUSE = 250;
 
@@ -542,8 +545,9 @@ export class SessionRunner {
     return row;
   }
 
-  /** Resume a CLI-confirmed conversation ID, or open the cwd-scoped picker. Never replay the old prompt. */
-  resumeCodex(input: { sessionId: string; picker?: boolean }): Session {
+  /** Resume a CLI-confirmed conversation ID, or open the cwd-scoped picker. Never replay the old prompt.
+   * `continueTurn`: the last turn ended at the usage limit, so a short message asks the agent to go on. */
+  resumeCodex(input: { sessionId: string; picker?: boolean; continueTurn?: boolean }): Session {
     const previous = this.store.session(input.sessionId);
     assertNoWorkflowRound(this.store.db, previous.projectId);
     if (previous.state === 'running') throw new Error('Laufende Sitzung kann nicht erneut geöffnet werden.');
@@ -559,6 +563,7 @@ export class SessionRunner {
     if (previous.worktreePath && this.store.activeCommandTerminalForCard(card.id)) throw new Error('Im Karten-Worktree läuft noch ein Befehlsterminal. Zuerst stoppen.');
     const onlyReads = phaseRules(this.store, card.columnId).access === 'read-only';
     const exactId = input.picker === true ? null : previous.codexThreadId ?? null;
+    if (input.continueTurn && !exactId) throw new Error('Für diesen Lauf gibt es kein gespeichertes Codex-Gespräch. Wähle das Gespräch selbst aus.');
     assertBasisResume(this.store, previous, !exactId);
     assertCardApiContractResume(this.store, card.id, previous.id);
     assertCardComponentChoiceResume(this.store, card.id, previous.id, project.path);
@@ -591,7 +596,7 @@ export class SessionRunner {
       // event. The picker remains available when no ID is proven or the user
       // chooses it. Neither path selects --last or sends an old prompt.
       attempted = true;
-      child = spawnPty(launcher.executable, [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow, 'resume', ...(onlyReads ? codexReadOnlyArgs : []), ...(exactId ? [exactId] : ['--include-non-interactive'])], {
+      child = spawnPty(launcher.executable, [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow, 'resume', ...(onlyReads ? codexReadOnlyArgs : []), ...(exactId ? [exactId] : ['--include-non-interactive']), ...(input.continueTurn ? [CONTINUE_MESSAGE] : [])], {
         cwd: worktree?.cwd ?? project.path,
         env: { ...process.env, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...NO_TEAM_AGENT_ACCESS, TERM: 'xterm-256color' } as Record<string, string>,
         cols: 100, rows: 30,

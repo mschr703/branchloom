@@ -17,7 +17,7 @@ Workflow-Schritte und Warteschlangen, denen nur ein freier Platz fehlt, warten i
 
 Ein direkter Start durch dich wird bei voller Grenze mit dem Grund abgelehnt und nicht vorgemerkt. Das gilt auch für den Autostart eines Teams, das auf diesem Computer liegt.
 
-Nach einem Neustart läuft nichts von selbst weiter. Wartende Routen sind dann pausiert und brauchen eine bewusste Fortsetzung.
+Nach einem Neustart läuft nichts von selbst weiter. Wartende Routen sind dann pausiert und brauchen eine bewusste Fortsetzung. Die einzige Ausnahme sind Gespräche, die [am Nutzungslimit](#nach-dem-nutzungslimit-weiterarbeiten) warten.
 
 ## Pause bei offener Frage
 
@@ -29,6 +29,21 @@ Nach einem Neustart läuft nichts von selbst weiter. Wartende Routen sind dann p
 - Die Pause beendet den Prozess des Agenten. Seine offenen Hintergrundbefehle enden dabei wie bei einem Stopp. Der Platz wird erst nach dem bestätigten Prozessende frei.
 
 Ein pausierter Lauf gilt weder als fertig noch als fehlgeschlagen. Er bleibt auch nach einem Neustart in der Übersicht, an der Karte und unter den offenen Agentenfragen stehen. **Fortsetzen** öffnet dasselbe Gespräch in einer neuen Sitzung und stellt die Frage dort wieder zur Antwort bereit. Das zählt als neuer Lauf und braucht einen freien Platz. **Nicht fortsetzen** an der Karte beendet die Pause ohne neuen Lauf. Von selbst geht nichts weiter.
+
+## Nach dem Nutzungslimit weiterarbeiten
+
+**Automatisch fortsetzen** ist eingeschaltet, bis du es in dieser Übersicht oder unter **App & Projekt** ausschaltest. Die Auswahl gilt nur für diesen Computer. Beim ersten laufenden Codex-Agenten weist Branchloom einmal darauf hin.
+
+Erreicht ein interaktiver Codex-Lauf sein Nutzungslimit, beendet Branchloom den wartenden Prozess, speichert das Gespräch und gibt den Platz frei. Die Karte zeigt dann zum Beispiel **Geht um 15:45 Uhr weiter**. Zu dieser Zeit, eine Minute nach dem Ende des Limits, öffnet Branchloom dasselbe Gespräch in einer neuen Sitzung. Codex bekommt nur einen kurzen Satz, dass es weitergeht. Der Auftrag wird nicht neu gesendet. Rechte, Modell und Denkstufe kommen aus dem Gespräch und werden nicht erweitert.
+
+- **Jetzt fortsetzen** beginnt sofort. **Nicht fortsetzen** beendet das Warten ohne neuen Lauf. Das Gespräch bleibt an der Karte und lässt sich später von Hand fortsetzen.
+- Der Computer und Branchloom müssen zu dieser Zeit an sein. War die App geschlossen oder hat der Computer geschlafen, geht ein überfälliges Gespräch erst zwei Minuten nach dem Öffnen oder Aufwachen weiter. So bleibt Zeit zum Abbrechen.
+- Höchstens drei Fortsetzungen folgen von selbst aufeinander. Danach fragt Branchloom.
+- Branchloom fragt auch beim Wochenlimit, wenn Codex keine Uhrzeit nennt, wenn ein Guthaben aufgebraucht ist, wenn die Karte inzwischen verschoben oder geändert wurde und wenn das Fortsetzen nicht klappt. Diese Entscheidungen stehen auch in den Benachrichtigungen.
+- Die Fortsetzung zählt als neuer Lauf. Ist kein Platz frei, wartet sie auf den nächsten.
+- Startet jemand die Karte vorher neu oder archiviert sie, entfällt die geplante Fortsetzung.
+
+Branchloom liest Limit und Uhrzeit nur aus der lokalen Codex-Aufzeichnung dieses Laufs und fragt kein Konto ab. Dafür muss der Lauf mindestens zehn Sekunden still sein, und sein Gespräch muss wie bei der Pause eindeutig feststehen. Andere Agenten, Einzelläufe, Workflows, Warteschlangen und Karten mit Team-Absprache setzt Branchloom nach einem Limit noch nicht von selbst fort. Für sie gilt weiter, was die CLI meldet.
 
 ## Übrig nach dem Lauf
 

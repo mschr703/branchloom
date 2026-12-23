@@ -66,6 +66,10 @@ export const deviceFailure = {
 
 /** What the main process reports in German only about changes, previews and starting: English, French, Chinese, Russian. */
 export const deviceMessages = {
+  // Runs at their usage limit
+  'Dieser Lauf wartet nicht mehr auf sein Nutzungslimit.': ['This run is no longer waiting for its usage limit.', 'Cette exécution n’attend plus la fin de sa limite d’utilisation.', '此运行已不再等待使用上限重置。', 'Этот запуск больше не ждёт сброса лимита использования.'],
+  'Der Anbieter hat keine Uhrzeit genannt. Setze das Gespräch selbst fort, sobald es wieder geht.': ['The provider did not state a time. Continue the conversation yourself as soon as it is possible again.', 'Le fournisseur n’a pas indiqué d’heure. Reprenez vous-même la conversation dès que c’est de nouveau possible.', '提供商未说明时间。可以继续时，请自行继续对话。', 'Провайдер не указал время. Продолжите беседу сами, как только это снова станет возможно.'],
+  'Ungültige Auswahl für das Weiterarbeiten nach dem Nutzungslimit.': ['Invalid choice for continuing after the usage limit.', 'Choix non valide pour la reprise après la limite d’utilisation.', '达到使用上限后继续工作的选择无效。', 'Недопустимый выбор для продолжения после лимита использования.'],
   // Changes of a card
   'Git-Diff konnte nicht gelesen werden: {0}': ['The Git diff could not be read: {0}', 'Le diff Git n’a pas pu être lu : {0}', '无法读取 Git 差异：{0}', 'Не удалось прочитать различия Git: {0}'],
   'Diff enthält einen nicht unterstützten Dateipfad. Bitte direkt in Git prüfen.': ['The diff contains a file path that is not supported. Check it directly in Git.', 'Le diff contient un chemin de fichier non pris en charge. Vérifiez directement dans Git.', '差异中包含不支持的文件路径。请直接在 Git 中检查。', 'В различиях есть неподдерживаемый путь к файлу. Проверьте напрямую в Git.'],

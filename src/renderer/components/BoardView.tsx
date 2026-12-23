@@ -45,6 +45,7 @@ import { CardPanel } from './CardPanel';
 import type { TeamReviewFocus } from './CardTeamDraftSection';
 import { TrelloImportPanel } from './TrelloImportPanel';
 import { answerPauseCopy } from './answer-pause-language';
+import { limitReason, limitSummary } from './UsageLimit';
 import { cardExcerpt } from './CardText';
 import { LocalTaskComposer } from './LocalTaskComposer';
 import { taskComposerText } from './task-composer-language';
@@ -812,6 +813,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   const latestSession = [...sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
   const latestAgent = snapshot.agents.find((item) => item.id === latestSession?.agentId);
   const pause = latestSession?.answerPausedAt ? answerPauseCopy(language) : null;
+  const limit = latestSession?.limitWait;
   const cardAgent = agentOfCard(snapshot, card);
   const assignedAgent = snapshot.agents.find((item) => item.id === (runningSession?.agentId ?? (card.archivedAt ? null : cardAgent?.agentId)));
   const destination = destinations.find((item) => item.id === destinationId);
@@ -879,10 +881,11 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
       {card.description ? <span className="task-card-description" id={`board-card-description-${card.id}`}>{cardExcerpt(card.description)}</span> : null}
       {card.assigneeMemberId ? <span id={`board-card-assignee-${card.id}`} className="task-card-assignee-row"><TeamCardAssigneeIdentity language={language} memberId={card.assigneeMemberId} members={projectMembers} /></span> : null}
       {!card.archivedAt || sessions.length > 0 ? <span className="task-card-footer">
-        <span><span className="task-card-agent-state" title={reportedRun ?? pause?.saved} id={`board-card-agent-${card.id}`}>{active
+        <span><span className="task-card-agent-state" title={reportedRun ?? (limit ? limitReason(language, limit) : pause?.saved)} id={`board-card-agent-${card.id}`}>{active
           ? <>{assignedAgent ? <AgentIdentity agent={assignedAgent} /> : t('agent')} {t('working')}</>
           : reference ? <ReferenceMark language={language} />
           : reportedRun ? reportedRun
+          : limit ? <span className="task-card-limit">{limitSummary(language, limit)}</span>
           : pause ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {pause.paused} · {pause.openQuestion}</>
           : snapshot.phaseWaits?.[card.id] ? <>{assignedAgent && <><AgentIdentity agent={assignedAgent} /> </>}{phaseRulesCopy(language)('tileWaits')}</>
           : latestSession?.state === 'failed' || latestSession?.state === 'stopped'

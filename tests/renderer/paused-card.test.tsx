@@ -7,6 +7,7 @@ import { BoardView } from '../../src/renderer/components/BoardView';
 import { CardOverview } from '../../src/renderer/components/CardOverview';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
 import { answerPauseCopy } from '../../src/renderer/components/answer-pause-language';
+import { usageLimitCopy } from '../../src/renderer/components/usage-limit-language';
 import { LANGUAGE_OPTIONS } from '../../src/renderer/language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { ProjectSnapshot, Session } from '../../src/shared/types';
@@ -21,6 +22,7 @@ const snapshot = (session: Session) => ({
   queue: { projectId: 'p', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null },
 } as unknown as ProjectSnapshot);
 const { answerPausedAt: _paused, ...stopped } = run;
+const atLimit: Session = { ...stopped, limitWait: { reachedAt: later, resetsAt: null, resumeAt: null, ask: 'time', detail: null, waitsForSlot: false } };
 const mutate = async <T,>(action: () => Promise<T>) => action();
 const panel = (session: Session) => {
   const data = snapshot(session), host = document.createElement('div');
@@ -66,4 +68,19 @@ it('offers one way to continue a paused run and leaves an archived card alone', 
   const data = snapshot(run);
   expect(renderToStaticMarkup(<CardOverview card={{ ...data.cards[0]!, archivedAt: later }} column={data.columns[0]} columnAgent={undefined}
     latestSession={run} assigneeContent={null} />)).not.toContain(t.resume);
+});
+
+it.each(LANGUAGE_OPTIONS.map(option => option.value))('names the usage limit on the board tile in %s', language => {
+  const t = usageLimitCopy(language), host = document.createElement('div');
+  host.innerHTML = renderToStaticMarkup(<BoardView snapshot={snapshot(atLimit)} mutate={mutate} language={language} />);
+  const tile = host.querySelector('.task-card-agent-state')!;
+  expect(tile.textContent).toBe(t.needsYou);
+  expect(tile.getAttribute('title')).toBe(t.asks.time);
+});
+
+it('offers one way to continue after a usage limit', () => {
+  const t = usageLimitCopy('de');
+  expect(panel(atLimit).querySelector('.session-state')!.textContent).toBe(t.reached);
+  expect(panel(atLimit).querySelector('.resume-controls')).toBeNull();
+  expect(panel(atLimit).textContent).toContain(t.now);
 });

@@ -39,7 +39,7 @@ const copy: Record<LanguagePreference, DeviceRunCopy> = {
     pauses: {
       approval: 'Wartet auf deine Freigabe', manual: 'Manueller Schritt wartet auf deine Bestätigung', review: 'Ergebnis muss geprüft werden',
       wireframe: 'Wireframe ist noch nicht freigegeben', haltpoint: 'Haltepunkt erreicht', user: 'Angehalten',
-      interrupted: 'Lauf wurde unterbrochen und noch nicht geprüft', queue: 'Warteschlange pausiert', project: 'Neue Läufe im Projekt pausiert', answer: 'Wartet auf deine Antwort',
+      interrupted: 'Lauf wurde unterbrochen und noch nicht geprüft', queue: 'Warteschlange pausiert', project: 'Neue Läufe im Projekt pausiert', answer: 'Wartet auf deine Antwort', limit: 'Nutzungslimit erreicht',
     },
     sources: { device: 'begrenzt durch dieses Gerät', project: 'begrenzt durch die Projekteinstellung', queue: 'begrenzt durch die Warteschlange' },
     summary: (running, waiting) => `Gerät: ${running} ${running === 1 ? 'läuft' : 'laufen'}${waiting ? `, ${waiting} ${waiting === 1 ? 'wartet' : 'warten'}` : ''}`,
@@ -69,7 +69,7 @@ const copy: Record<LanguagePreference, DeviceRunCopy> = {
     pauses: {
       approval: 'Waiting for your approval', manual: 'A manual step waits for your confirmation', review: 'The result needs a review',
       wireframe: 'The wireframe is not approved yet', haltpoint: 'Breakpoint reached', user: 'On hold',
-      interrupted: 'The run was interrupted and has not been checked yet', queue: 'Queue paused', project: 'New runs in the project are paused', answer: 'Waiting for your answer',
+      interrupted: 'The run was interrupted and has not been checked yet', queue: 'Queue paused', project: 'New runs in the project are paused', answer: 'Waiting for your answer', limit: 'Usage limit reached',
     },
     sources: { device: 'limited by this device', project: 'limited by the project setting', queue: 'limited by the queue' },
     summary: (running, waiting) => `Device: ${running} running${waiting ? `, ${waiting} waiting` : ''}`,
@@ -99,7 +99,7 @@ const copy: Record<LanguagePreference, DeviceRunCopy> = {
     pauses: {
       approval: 'Attend votre validation', manual: 'Une étape manuelle attend votre confirmation', review: 'Le résultat doit être vérifié',
       wireframe: 'La maquette n’est pas encore validée', haltpoint: 'Point d’arrêt atteint', user: 'Suspendu',
-      interrupted: 'L’exécution a été interrompue et n’est pas encore vérifiée', queue: 'File en pause', project: 'Nouvelles exécutions du projet en pause', answer: 'Attend votre réponse',
+      interrupted: 'L’exécution a été interrompue et n’est pas encore vérifiée', queue: 'File en pause', project: 'Nouvelles exécutions du projet en pause', answer: 'Attend votre réponse', limit: 'Limite d’utilisation atteinte',
     },
     sources: { device: 'limité par cet appareil', project: 'limité par le réglage du projet', queue: 'limité par la file' },
     summary: (running, waiting) => `Appareil : ${running} en cours${waiting ? `, ${waiting} en attente` : ''}`,
@@ -122,7 +122,7 @@ const copy: Record<LanguagePreference, DeviceRunCopy> = {
     },
     pauses: {
       approval: '等待你批准', manual: '手动步骤等待你确认', review: '结果需要检查', wireframe: '线框图尚未批准', haltpoint: '已到达断点', user: '已暂停',
-      interrupted: '运行被中断，尚未检查', queue: '队列已暂停', project: '项目中的新运行已暂停', answer: '正在等待你的回答',
+      interrupted: '运行被中断，尚未检查', queue: '队列已暂停', project: '项目中的新运行已暂停', answer: '正在等待你的回答', limit: '已达到使用上限',
     },
     sources: { device: '受此设备限制', project: '受项目设置限制', queue: '受队列限制' },
     summary: (running, waiting) => `设备：${running} 个运行中${waiting ? `，${waiting} 个等待` : ''}`,
@@ -151,7 +151,7 @@ const copy: Record<LanguagePreference, DeviceRunCopy> = {
     pauses: {
       approval: 'Ждёт вашего одобрения', manual: 'Ручной шаг ждёт вашего подтверждения', review: 'Нужно проверить результат',
       wireframe: 'Макет ещё не одобрен', haltpoint: 'Достигнута точка остановки', user: 'Остановлено',
-      interrupted: 'Запуск был прерван и ещё не проверен', queue: 'Очередь приостановлена', project: 'Новые запуски в проекте приостановлены', answer: 'Ждёт вашего ответа',
+      interrupted: 'Запуск был прерван и ещё не проверен', queue: 'Очередь приостановлена', project: 'Новые запуски в проекте приостановлены', answer: 'Ждёт вашего ответа', limit: 'Лимит использования достигнут',
     },
     sources: { device: 'ограничено этим устройством', project: 'ограничено настройкой проекта', queue: 'ограничено очередью' },
     summary: (running, waiting) => `Устройство: выполняется ${running}${waiting ? `, ожидает ${waiting}` : ''}`,

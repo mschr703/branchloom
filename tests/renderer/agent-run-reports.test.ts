@@ -124,6 +124,16 @@ it('surfaces only the latest receivable question on that live card and revision'
     .toMatchObject({ state: 'running', questionId: 'q', detail: question.question, at: askedAt, label: '有待回答的问题' });
 });
 
+it('names the usage limit and the planned time instead of a plain stop', () => {
+  const limitWait = { reachedAt: endedAt, resetsAt: endedAt, resumeAt: endedAt, ask: null, detail: null, waitsForSlot: false };
+  const held: Session = { ...session, state: 'stopped', exitCode: null, limitWait };
+  const [row] = agentRunReports({ ...snapshot, sessions: [held] }, 'de');
+  expect(row).toMatchObject({ state: 'stopped', label: 'Nutzungslimit erreicht' });
+  expect(row!.detail).toMatch(/^Geht .* weiter$/);
+  expect(agentRunReports({ ...snapshot, sessions: [{ ...held, limitWait: { ...limitWait, resumeAt: null, ask: 'weekly' } }] }, 'en')[0])
+    .toMatchObject({ label: 'Usage limit reached', detail: 'Usage limit reached, waiting for you' });
+});
+
 it('keeps failed and interrupted attempts in history after a retry, independent of exit order', () => {
   const sessions: Session[] = [{ ...session, state: 'failed', exitCode: 9 }, { ...running, id: 'retry', startedAt: askedAt },
     { ...session, state: 'failed', id: 'interrupted', exitCode: null }, { ...session, state: 'stopped', id: 'stopped' }];

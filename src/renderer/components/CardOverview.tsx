@@ -2,6 +2,8 @@ import { useUiLanguage } from '../ui-language';
 import { AgentIdentity } from './AgentIdentity';
 import { ResumePausedRun } from './AnswerPause';
 import { answerPauseCopy } from './answer-pause-language';
+import { heldRunLabel, LimitWaitPanel } from './UsageLimit';
+import { usageLimitCopy } from './usage-limit-language';
 import { ApprovedText } from './TeamCardBrief';
 import type { AgentPreset, Card, Column, Session } from '../../shared/types';
 import type { ReactNode } from 'react';
@@ -27,7 +29,8 @@ export function CardOverview({ card, column, columnAgent, agentFixed, latestSess
   const language = useUiLanguage();
   const stage = column?.name ?? t('Spalte unbekannt');
   const pause = latestSession?.answerPausedAt ? answerPauseCopy(language) : null;
-  const runState = pause ? pause.paused : latestSession?.state === 'running' ? t('Agent läuft')
+  const limit = latestSession?.limitWait;
+  const runState = latestSession && heldRunLabel(language, latestSession) ? heldRunLabel(language, latestSession) : latestSession?.state === 'running' ? t('Agent läuft')
     : latestSession?.state === 'failed' ? t('Letzter Lauf fehlgeschlagen')
       : latestSession?.state === 'stopped' ? t('Letzter Lauf gestoppt')
         : latestSession?.state === 'exited' ? t('Letzter Lauf beendet') : null;
@@ -49,10 +52,12 @@ export function CardOverview({ card, column, columnAgent, agentFixed, latestSess
       {reviewerContent}
       {whiteboardContent}
       {sourceContent}
+      {limit && !card.archivedAt && onResumed ? <div><dt>{usageLimitCopy(language).reached}</dt><dd>
+        <LimitWaitPanel key={latestSession!.id} language={language} wait={limit} projectId={card.projectId} sessionId={latestSession!.id} title={card.title} onDone={onResumed} /></dd></div> : null}
       {pause && !card.archivedAt ? <div><dt>{pause.openQuestion}</dt><dd>{pause.saved}
         {onResumed && <div className="card-overview-resume"><ResumePausedRun key={latestSession!.id} language={language} sessionId={latestSession!.id} title={card.title} onResumed={onResumed} /></div>}</dd></div> : null}
       {card.nextStep ? <div><dt>{t('Geplanter Schritt')}</dt><dd>{card.nextStep}</dd></div> : null}
-      {!pause || card.archivedAt ? <div><dt>{t('Nächster Hinweis')}</dt><dd>{nextStep}</dd></div> : null}
+      {!(pause || limit) || card.archivedAt ? <div><dt>{t('Nächster Hinweis')}</dt><dd>{nextStep}</dd></div> : null}
     </dl>
   </section>;
 }
