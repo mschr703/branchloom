@@ -119,7 +119,7 @@ function QueueStartDialog({ projectId, templateId, hours, endAt, language = 'de'
 
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !starting) onClose(); }}>
     <section className="dialog queue-start-review" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="queue-start-title">
-      <header className="queue-start-heading"><div><h2 id="queue-start-title" ref={headingRef} tabIndex={-1}>{s('Projektlauf prüfen')}</h2><p>{s('Erst mit „Starten“ wird eine neue Karte beansprucht.')}</p></div><button className="icon-button" type="button" onClick={onClose} disabled={starting} aria-label={s('Schließen')}>×</button></header>
+      <header className="queue-start-heading"><div><h2 id="queue-start-title" ref={headingRef} tabIndex={-1}>{s('Projektlauf prüfen')}</h2><p>{s('Erst mit „Queue starten“ wird eine neue Karte beansprucht.')}</p></div><button className="icon-button" type="button" onClick={onClose} disabled={starting} aria-label={s('Schließen')}>×</button></header>
       {review ? <>
         <dl className="queue-start-facts">
           <div><dt>{s('Projekt')}</dt><dd><strong>{review.project.name}</strong><small title={review.project.path}>{review.project.path}</small></dd></div>

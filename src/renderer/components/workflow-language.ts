@@ -767,7 +767,7 @@ const labels = {
     'zh-CN': '结束时间必须在接下来的 24 小时内。',
     ru: 'Срок должен быть в пределах ближайших 24 часов.',
   },
-  counts: { de: '{0} Karten · {1} Schritte', en: 'Cards {0} · Steps {1}', fr: 'Cartes {0} · Étapes {1}', 'zh-CN': '{0} 张卡片 · {1} 个步骤', ru: 'Карточек {0} · Шагов {1}' },
+  counts: { de: 'Karten {0} · Schritte {1}', en: 'Cards {0} · Steps {1}', fr: 'Cartes {0} · Étapes {1}', 'zh-CN': '{0} 张卡片 · {1} 个步骤', ru: 'Карточек {0} · Шагов {1}' },
 } satisfies Record<string, Record<LanguagePreference, string>>;
 
 export function workflowLabels(language: LanguagePreference) {

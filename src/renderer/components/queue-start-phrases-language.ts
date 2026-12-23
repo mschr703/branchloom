@@ -2,7 +2,7 @@ import { phraseBook } from '../phrase-book';
 
 export const queueStartText = phraseBook({
   'Projektlauf prüfen': ['Check the project run', 'Vérifier l’exécution du projet', '检查项目运行', 'Проверка запуска проекта'],
-  'Erst mit „Starten“ wird eine neue Karte beansprucht.': ['A new card is claimed only when you start.', 'Une nouvelle carte n’est prise qu’au démarrage.', '只有启动后才会占用新卡片。', 'Новая карточка берётся только после запуска.'],
+  'Erst mit „Queue starten“ wird eine neue Karte beansprucht.': ['A new card is claimed only when you start.', 'Une nouvelle carte n’est prise qu’au démarrage.', '只有启动后才会占用新卡片。', 'Новая карточка берётся только после запуска.'],
   Schließen: ['Close', 'Fermer', '关闭', 'Закрыть'],
   'Aktuellen Projektstand laden …': ['Loading the current state of the project…', 'Chargement de l’état actuel du projet…', '正在加载项目的当前状态……', 'Загружается текущее состояние проекта…'],
   'Erneut laden': ['Reload', 'Recharger', '重新加载', 'Загрузить снова'],
