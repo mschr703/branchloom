@@ -227,7 +227,7 @@ it('requires a separate click for the chosen profile and discards consent on pro
   await click('dialog input');
   expect(api.startVisualCheck).not.toHaveBeenCalled();
   await click('.card-check-start');
-  expect(api.startVisualCheck).toHaveBeenCalledExactlyOnceWith({ ...source, reviewerId: 'second', approval: 'approval-2', confirmed: true });
+  expect(api.startVisualCheck).toHaveBeenCalledExactlyOnceWith({ ...source, reviewerId: 'second', approval: 'approval-2', confirmed: true, language: 'de' });
   expect(host.textContent).toContain(result.observation);
   expect(host.querySelector<HTMLSelectElement>('.card-check-draft select')?.value).toBe('author');
   expect(draft).not.toHaveBeenCalled();

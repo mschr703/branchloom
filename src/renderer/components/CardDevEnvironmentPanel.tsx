@@ -84,7 +84,7 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, onOpenBro
     if (busy) return;
     setBusy(true); setError(''); setAdvice(null);
     try {
-      const answer = await window.studio.adviseDevEnvironment({ projectId, cardId });
+      const answer = await window.studio.adviseDevEnvironment({ projectId, cardId, language: t.language });
       setInspection(answer.inspection); setAdvice(answer);
     } catch (reason) { setError(t.message(reason)); }
     finally { setBusy(false); }

@@ -521,7 +521,7 @@ export interface StudioAPI {
   saveDevEnvironmentProfile(input: import('./dev-environment').SaveDevEnvironmentProfile): Promise<import('./dev-environment').DevEnvironmentProfile>;
   devEnvironmentAudit(input: { projectId: string; cardId: string }): Promise<import('./dev-environment').DevEnvironmentAuditEvent[]>;
   inspectDevEnvironment(input: { projectId: string; cardId: string }): Promise<import('./dev-environment').DevEnvironmentInspection>;
-  adviseDevEnvironment(input: { projectId: string; cardId: string }): Promise<import('./dev-environment').GuidedDevEnvironmentAdvice>;
+  adviseDevEnvironment(input: { projectId: string; cardId: string; language?: import('./answer-language').AnswerLanguage }): Promise<import('./dev-environment').GuidedDevEnvironmentAdvice>;
   applyGuidedDevEnvironment(input: { adviceId: string; projectId: string; cardId: string }): Promise<import('./dev-environment').DevEnvironmentProfile>;
   cardDevEnvironment(cardId: string): Promise<import('./dev-environment').CardDevEnvironment | null>;
   verifyCardDevEnvironment(input: { cardId: string; expectedRunId: string }): Promise<import('./dev-environment').CardDevEnvironment>;

@@ -241,7 +241,7 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
     running.current = source;
     setError(''); setNotice(''); setBusy(true); setConsent('');
     try {
-      const updated = await window.studio.startVisualCheck({ ...source, reviewerId, approval: authorization, confirmed: true });
+      const updated = await window.studio.startVisualCheck({ ...source, reviewerId, approval: authorization, confirmed: true, language: t.language });
       if (request === serial.current) setPreview(updated);
       if (updated.result) notifyInboxChanged();
     } catch (reason) {

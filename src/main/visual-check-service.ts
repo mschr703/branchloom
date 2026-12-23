@@ -108,7 +108,7 @@ export class VisualCheckService {
     const controller = new AbortController();
     this.active = { controller, projectId: row.projectId, reviewerId: agent.id, cardId: input.cardId, reportId: input.reportId };
     try {
-      const answer = await this.run({ agent, png: row.png, width: row.width, height: row.height, signal: controller.signal });
+      const answer = await this.run({ agent, png: row.png, width: row.width, height: row.height, signal: controller.signal, language: input.language });
       if (controller.signal.aborted) throw new Error('Prüfung gestoppt.');
       this.authorized(input);
       if (!this.store.db.prepare('SELECT 1 FROM visual_check_reservations WHERE source_key = ? AND attempt_id = ?')

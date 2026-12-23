@@ -1,3 +1,5 @@
+import type { AnswerLanguage } from './answer-language';
+
 /** Advisory local checks. Results cannot be used as approval or as an agent-run receipt. */
 export interface CardProofCheck {
   state: 'missing' | 'stale' | 'failed' | 'documented';
@@ -18,6 +20,7 @@ export interface StartVisualCheck extends VisualCheckSource {
   reviewerId: string;
   approval: string;
   confirmed: true;
+  /** The interface language, so that the assessment can be read. */ language?: AnswerLanguage;
 }
 
 export interface VisualCheckResult {

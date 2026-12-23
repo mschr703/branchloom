@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { answerLanguageName, type AnswerLanguage } from '../shared/answer-language';
 import type { DevEnvironmentCandidate, DevEnvironmentInspection, GuidedDevEnvironmentAdvice } from '../shared/dev-environment';
 import { codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { devEnvironmentProfile, saveDevEnvironmentProfile } from './dev-environment';
@@ -109,7 +110,7 @@ export class GuidedDevEnvironment {
     return inspectDevEnvironment(this.store, this.runner, input);
   }
 
-  async advise(input: { projectId: string; cardId: string }): Promise<GuidedDevEnvironmentAdvice> {
+  async advise(input: { projectId: string; cardId: string; language?: AnswerLanguage }): Promise<GuidedDevEnvironmentAdvice> {
     const inspection = this.inspect(input);
     const settings = this.store.workflowAgentSettings();
     if (!settings.agentId) throw new Error('Choose a workflow agent in Settings before asking for setup advice.');
@@ -133,7 +134,7 @@ export class GuidedDevEnvironment {
         'Use only the supplied Git HEAD evidence and classified previous failure. You have not inspected other files or run the app.',
         'Choose a candidateId from the list or none. Never invent or modify executable, arguments, install commands, readiness checks, or shell actions.',
         'Explain the likely issue and one focused next manual check. Do not claim any fix, profile save, dependency installation, or server start occurred.',
-        'Cite only evidence IDs supplied here. Respond in German with bounded plain text. Return JSON matching the schema.',
+        `Cite only evidence IDs supplied here. Respond in ${answerLanguageName(input.language)} with bounded plain text. Return JSON matching the schema.`,
         `Inspection: ${JSON.stringify(context)}`,
       ].join('\n\n');
       const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',

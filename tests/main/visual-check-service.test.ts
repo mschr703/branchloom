@@ -102,8 +102,8 @@ it('sends only the chosen capture and profile, preserves failed QA and never app
     steps: [{ id: 'one', columnId: 'demo', agentId: agent.id, requireApproval: true }] });
   const before = cardProofReview(store, source.cardId);
   expect(before.state).toBe('failed');
-  const reviewed = await service.start(request());
-  expect(run).toHaveBeenCalledExactlyOnceWith({ agent, png, width: 390, height: 844, signal: expect.any(AbortSignal) });
+  const reviewed = await service.start({ ...request(), language: 'fr' });
+  expect(run).toHaveBeenCalledExactlyOnceWith({ agent, png, width: 390, height: 844, signal: expect.any(AbortSignal), language: 'fr' });
   expect(reviewed).toMatchObject({ attempts: 1, result: { ...answer, reviewerId: agent.id, reviewerName: agent.name,
     model: agent.model, finishedAt: stamp } });
   expect(cardProofReview(store, source.cardId)).toEqual(before);
