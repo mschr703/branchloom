@@ -5,8 +5,10 @@ import { DesignProofs, ProofCard } from './DesignProofs';
 import { useUiLanguage } from '../ui-language';
 import { previewLabels } from './design-preview-language';
 import { codeLimitText, type CodeLimit } from '../team-code-limit';
+import { useTeamRunText, type TeamRunPhrase } from './team-run-phrases-language';
 
 function ReviewImage({ picture, title, onReady }: { picture: string; title: string; onReady?: () => void }) {
+  const t = useTeamRunText();
   const ref = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -25,12 +27,12 @@ function ReviewImage({ picture, title, onReady }: { picture: string; title: stri
       onReady?.();
     } catch { setFailed(true); }
   }, [picture]);
-  return failed ? <p role="alert">Das Bild lässt sich nicht anzeigen.</p> :
+  return failed ? <p role="alert">{t('Das Bild lässt sich nicht anzeigen.')}</p> :
     <canvas className="design-review-image" ref={ref} width={PROOF_WIDTH} height={PROOF_HEIGHT}
-      role="img" aria-label={'Für den Owner sichtbares Bild zu ' + title} />;
+      role="img" aria-label={t('Für den Owner sichtbares Bild zu {0}', title)} />;
 }
 
-function reason(error: unknown) {
+function reason(error: unknown): TeamRunPhrase {
   const detail = error instanceof Error ? error.message : '';
   if (detail.includes(PROOF_DENIED)) return PROOF_DENIED;
   if (detail.includes(PROOF_UNAVAILABLE)) return PROOF_UNAVAILABLE;
@@ -55,9 +57,10 @@ export function TeamDesignProofs(props: Props) {
 function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView, reviewAllowed, onOpenCard, refresh, cardId, codeLimit }: Props) {
   const language = useUiLanguage();
   const t = previewLabels(language);
+  const work = useTeamRunText();
   const [list, setList] = useState<ProofList>();
-  const [error, setError] = useState('');
-  const [loadError, setLoadError] = useState('');
+  const [error, setError] = useState<TeamRunPhrase | ''>('');
+  const [loadError, setLoadError] = useState<TeamRunPhrase | ''>('');
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Pending>();
   const [ready, setReady] = useState('');
@@ -141,7 +144,7 @@ function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView,
       if (!list?.approvedRevision || !list.canShare || item.source !== 'agent' ||
         list.items.some(proof => proof.runId === item.sessionId)) return null;
       if (item.revision !== list.approvedRevision || Date.parse(item.capturedAt) + PROOF_TTL <= Date.now())
-        return <span>Nur lokal · Aufnahme oder Designregel ist abgelaufen.</span>;
+        return <span>{work('Nur lokal')} · {work('Aufnahme oder Designregel ist abgelaufen.')}</span>;
       if (pending?.runId !== item.sessionId) return <button type="button" className="text-button" disabled={busy || !!pending}
         onClick={() => void act(async () => {
           const preview = await window.studio.previewTeamProof({ ...scope, runId: item.sessionId });
@@ -150,41 +153,39 @@ function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView,
             throw new Error(PROOF_UNAVAILABLE);
           }
           setReady(''); setPending({ ...preview, runId: item.sessionId });
-        })}>Bild für Owner prüfen</button>;
+        })}>{work('Bild für Owner prüfen')}</button>;
       return <div className="design-proof-review">
-        <strong>Vorschau für den Owner von „{projectName}“</strong>
+        <strong>{work('Vorschau für den Owner von „{0}“', projectName)}</strong>
         <ReviewImage key={pending.token} picture={pending.picture} title={pending.cardTitle} onReady={() => setReady(pending.token)} />
-        <p>Prüfe das Bild auf private Daten. Nur dieses Bild zu „{pending.cardTitle}“ wird auf dem Teamserver
-          bis zu sieben Tage ab Laufende für den Owner sichtbar. Ein Widerruf löscht keine bereits erstellten Kopien.</p>
+        <p>{work('Prüfe das Bild auf private Daten. Nur dieses Bild zu „{0}“ wird auf dem Teamserver bis zu sieben Tage ab Laufende für den Owner sichtbar. Ein Widerruf löscht keine bereits erstellten Kopien.', pending.cardTitle)}</p>
         <div className="design-proof-actions">
-          <button type="button" className="secondary-button" disabled={busy} onClick={() => setPending(undefined)}>Abbrechen</button>
+          <button type="button" className="secondary-button" disabled={busy} onClick={() => setPending(undefined)}>{work('Abbrechen')}</button>
           <button type="button" className="primary-button" disabled={busy || ready !== pending.token}
             onClick={() => void act(async () => {
               const result = await window.studio.publishTeamProof(pending.token);
               setList(visibleList(result)); setPending(undefined);
-            })}>Dieses Bild mit dem Owner teilen</button>
+            })}>{work('Dieses Bild mit dem Owner teilen')}</button>
         </div>
       </div>;
     }} />;
   return <>
     {!ownerView && local}
-    {(loadError || error) && <p className="inline-error" role="alert">{cardId && loadError === PROOF_DENIED ? t('proofAccess') : loadError || error}</p>}
+    {(loadError || error) && <p className="inline-error" role="alert">{cardId && loadError === PROOF_DENIED ? t('proofAccess') : loadError ? work(loadError) : error && work(error)}</p>}
     {codeLimit ? <p className="design-proof-status">{codeLimitText(language, codeLimit)}</p>
       : (reviewAllowed === false || (reviewAllowed && list?.approvedRevision === null)) &&
         <p className="design-proof-status">{t('proofRules')}</p>}
     {reviewAllowed && !codeLimit && !list && !loadError && !error && <p className="design-proof-status" role="status">{t('loadingCaptures')}</p>}
-    {list?.approvedRevision && <section className="design-proofs" aria-label="Bildfreigaben">
-      <h3>{list.owner ? 'Für dich freigegebene Bilder' : 'Deine Bildfreigaben'}</h3>
-      <p>Regeln v{list.approvedRevision} · Maximal {PROOF_MAX} Bilder pro Projekt für bis zu sieben Tage ab Laufende.
-        Bei einem Regelwechsel werden die Freigaben entfernt.</p>
-      {!hosted && !list.canShare && <p>Du kannst derzeit keine eigenen Bilder teilen. Prüfe Ergebnisfreigabe und Projektstatus.</p>}
-      {!list.items.length && <p>{cardId ? t('noSharedProofs') : 'Noch keine Bilder freigegeben.'}</p>}
+    {list?.approvedRevision && <section className="design-proofs" aria-label={work('Bildfreigaben')}>
+      <h3>{list.owner ? work('Für dich freigegebene Bilder') : work('Deine Bildfreigaben')}</h3>
+      <p>{work('Regeln v{0}', list.approvedRevision)} · {work('Maximal {0} Bilder pro Projekt für bis zu sieben Tage ab Laufende. Bei einem Regelwechsel werden die Freigaben entfernt.', PROOF_MAX)}</p>
+      {!hosted && !list.canShare && <p>{work('Du kannst derzeit keine eigenen Bilder teilen. Prüfe Ergebnisfreigabe und Projektstatus.')}</p>}
+      {!list.items.length && <p>{cardId ? t('noSharedProofs') : work('Noch keine Bilder freigegeben.')}</p>}
       {list.items.map(item => <article className="design-proof-entry" key={item.runId}
-        aria-label={`Aufnahme „${item.cardTitle}“ · Lauf #${item.runId.slice(0, 6)}`}>
+        aria-label={`${work('Aufnahme „{0}“', item.cardTitle)} · ${work('Lauf #{0}', item.runId.slice(0, 6))}`}>
         <div>
           <ProofCard cardId={item.cardId} title={item.cardTitle} onOpenCard={onOpenCard} />
-          <p><bdi>{item.memberName}</bdi> · Lauf #{item.runId.slice(0, 6)} · freigegeben am {new Date(item.sharedAt).toLocaleString('de-DE')}</p>
-          <p>Sichtbar bis {new Date(item.expiresAt).toLocaleString('de-DE')}</p>
+          <p><bdi>{item.memberName}</bdi> · {work('Lauf #{0}', item.runId.slice(0, 6))} · {work('freigegeben am {0}', work.date(item.sharedAt))}</p>
+          <p>{work('Sichtbar bis {0}', work.date(item.expiresAt))}</p>
         </div>
         <div className="design-proof-actions">
           {list.owner && <button className="text-button" type="button" disabled={busy}
@@ -197,11 +198,11 @@ function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView,
               if (next.runId !== item.runId || next.expiresAt !== item.expiresAt || next.expiresAt <= Date.now())
                 throw new Error(PROOF_UNAVAILABLE);
               setImage({ ...next, reader: list.expectedMemberId, revision: item.revision });
-            })}>{image?.runId === item.runId ? 'Bild schließen' : 'Bild ansehen'}</button>}
+            })}>{image?.runId === item.runId ? work('Bild schließen') : work('Bild ansehen')}</button>}
           {!hosted && <button className="text-button" type="button" disabled={busy} onClick={() => void act(async () => {
             setList(visibleList(await window.studio.removeTeamProof({ ...scope, runId: item.runId })));
             if (item.runId === image?.runId) setImage(undefined);
-          })}>Freigabe aufheben</button>}
+          })}>{work('Freigabe aufheben')}</button>}
         </div>
         {list.owner && image?.runId === item.runId &&
           <ReviewImage key={item.runId} picture={image.picture} title={item.cardTitle} />}

@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FEATURE_BODY, FEATURE_TITLE } from '../../shared/brainstorm';
+import { useTeamRunText, type TeamRunPhrase } from './team-run-phrases-language';
 import './hosted-draft.css';
 
 type Props = {
@@ -34,10 +35,11 @@ export function HostedDraftPreview(props: Props) {
 function DraftDialog(props: Props) {
   const { projectId, workspaceId, onDismiss } = props;
   const manual = props.source === 'manual';
+  const t = useTeamRunText();
   const [heading, setHeading] = useState(manual ? '' : props.title);
   const [content, setContent] = useState(manual ? '' : props.body);
   const [access, setAccess] = useState<Awaited<ReturnType<typeof resolveTarget>>>();
-  const [problem, setProblem] = useState('');
+  const [problem, setProblem] = useState<TeamRunPhrase | ''>('');
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [mutationId] = useState(() => crypto.randomUUID());
@@ -58,15 +60,15 @@ function DraftDialog(props: Props) {
     return () => { live.current = active = false; node.close(); };
   }, [projectId, workspaceId]);
 
-  const t = heading.trim(), b = content.trim();
-  const valid = t && b && t.length <= FEATURE_TITLE && b.length <= FEATURE_BODY;
+  const title = heading.trim(), body = content.trim();
+  const valid = title && body && title.length <= FEATURE_TITLE && body.length <= FEATURE_BODY;
   function deny() {
     setAccess(undefined);
     setProblem('Der Zugang oder das Projekt hat sich geändert. Prüfe den Entwurf erneut.');
   }
   function dismiss() {
     if (pending.current) return;
-    if (manual && access?.writable && !submitted && (t || b) && !window.confirm('Ungespeicherte Idee verwerfen?')) return;
+    if (manual && access?.writable && !submitted && (title || body) && !window.confirm(t('Ungespeicherte Idee verwerfen?'))) return;
     onDismiss();
   }
   async function share() {
@@ -83,11 +85,11 @@ function DraftDialog(props: Props) {
       }
       setSubmitted(true);
       const id = await window.studio.shareBrainstormFeature({
-        projectId, workspaceId, expectedMemberId: access.memberId, mutationId, title: t, body: b,
+        projectId, workspaceId, expectedMemberId: access.memberId, mutationId, title, body,
       });
       if (!live.current) return;
       if (!id?.trim()) throw new Error();
-      if (manual) props.onShared(id, t);
+      if (manual) props.onShared(id, title);
       else props.onShared(id);
     } catch (reason) {
       if (!live.current) return;
@@ -102,24 +104,24 @@ function DraftDialog(props: Props) {
   return createPortal(<dialog className="team-access-dialog hosted-draft" ref={dialog} aria-labelledby={label}
     onCancel={event => { event.preventDefault(); dismiss(); }}>
     <header>
-      <div><h2 id={label}>{manual ? 'Eigene Idee fürs Team' : 'Entwurf fürs Team prüfen'}</h2>
-        {access ? <p>{[access.team, access.name].filter(Boolean).join(' / ')} · Whiteboard</p> : null}
+      <div><h2 id={label}>{manual ? t('Eigene Idee fürs Team') : t('Entwurf fürs Team prüfen')}</h2>
+        {access ? <p>{[access.team, access.name].filter(Boolean).join(' / ')} · {t('Whiteboard')}</p> : null}
       </div>
     </header>
     {access?.writable ? <>
-      <p>{manual ? 'Erst beim Teilen sehen alle im Projekt Titel und Text als Entwurf. Das private Gespräch bleibt bei dir.'
-        : 'Alle im Projekt sehen nur diese Kopie. Verlauf und Quellenliste werden nicht angehängt.'}</p>
-      <label>Titel<input autoFocus={manual} value={heading} readOnly={submitted || busy} onChange={event => setHeading(event.target.value)} /></label>
-      <label>Text<textarea rows={6} value={content} readOnly={submitted || busy} onChange={event => setContent(event.target.value)} /></label>
-      <small aria-live="polite">{t.length > FEATURE_TITLE ? `Titel bitte auf ${FEATURE_TITLE} Zeichen kürzen.`
-        : b.length > FEATURE_BODY ? `Text bitte um ${b.length - FEATURE_BODY} Zeichen kürzen.`
-        : !t || !b ? 'Titel und Text ergänzen.' : `${b.length} / ${FEATURE_BODY} Zeichen`}</small>
-    </> : !problem && <p role="status">{access ? 'Du hast hier keine Schreibrechte.' : 'Projektzugriff prüfen …'}</p>}
-    {problem && <p className="inline-error" role="alert">{problem}</p>}
+      <p>{manual ? t('Erst beim Teilen sehen alle im Projekt Titel und Text als Entwurf. Das private Gespräch bleibt bei dir.')
+        : t('Alle im Projekt sehen nur diese Kopie. Verlauf und Quellenliste werden nicht angehängt.')}</p>
+      <label>{t('Titel')}<input autoFocus={manual} value={heading} readOnly={submitted || busy} onChange={event => setHeading(event.target.value)} /></label>
+      <label>{t('Text')}<textarea rows={6} value={content} readOnly={submitted || busy} onChange={event => setContent(event.target.value)} /></label>
+      <small aria-live="polite">{title.length > FEATURE_TITLE ? t('Titel bitte auf {0} Zeichen kürzen.', FEATURE_TITLE)
+        : body.length > FEATURE_BODY ? t('Text bitte um {0} Zeichen kürzen.', body.length - FEATURE_BODY)
+        : !title || !body ? t('Titel und Text ergänzen.') : t('{0} / {1} Zeichen', body.length, FEATURE_BODY)}</small>
+    </> : !problem && <p role="status">{access ? t('Du hast hier keine Schreibrechte.') : t('Projektzugriff prüfen …')}</p>}
+    {problem && <p className="inline-error" role="alert">{t(problem)}</p>}
     <footer>
-      <button type="button" className="secondary-button" disabled={busy} onClick={dismiss}>{submitted ? 'Schließen' : 'Abbrechen'}</button>
+      <button type="button" className="secondary-button" disabled={busy} onClick={dismiss}>{submitted ? t('Schließen') : t('Abbrechen')}</button>
       {access?.writable && <button type="button" className="primary-button" disabled={busy || !valid}
-        onClick={() => void share()}>{busy ? 'Wird geteilt …' : submitted ? 'Erneut versuchen' : 'Im Team-Whiteboard teilen'}</button>}
+        onClick={() => void share()}>{busy ? t('Wird geteilt …') : submitted ? t('Erneut versuchen') : t('Im Team-Whiteboard teilen')}</button>}
     </footer>
   </dialog>, document.body);
 }

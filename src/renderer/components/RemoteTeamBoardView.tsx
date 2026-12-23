@@ -3,6 +3,7 @@ import { BoardTools, ResetBoardFilters } from './BoardTools';
 import { boardLabels, boardCount } from '../board-language';
 import { failureText } from '../failure-text';
 import { teamFailure } from '../team-failure';
+import { memberRunReport } from '../member-run-report';
 import { ColumnCards } from './ColumnCards';
 import { BoardSizeButton } from './BoardSizeSettings';
 import { BoardStatusMenu } from './BoardStatusMenu';
@@ -500,7 +501,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       } catch (reason) {
         if (live) {
           setAgentList('error');
-          setWorkerErrors((current) => ({ ...current, [selectedId]: teamFailure(reason, language) }));
+          setWorkerErrors((current) => ({ ...current, [selectedId]: memberRunReport(language, failureText(reason)) }));
         }
       }
     };
@@ -1166,14 +1167,14 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                   setPendingReports((current) => ({ ...current, [selected.id]: null }));
                   const pending = await window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selected.id });
                   setPendingReports((current) => ({ ...current, [selected.id]: pending }));
-                } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: teamFailure(reason, language) })); }
+                } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: memberRunReport(language, failureText(reason)) })); }
                 finally { setBusyWorkerCards((current) => current.filter((id) => id !== selected.id)); }
               }}>{t('launch')}</button>{workerBusy ? <button type="button" className="text-button" onClick={() => void window.studio.stopTeamMemberAgent({ workspaceId, projectId, cardId: selected.id })}>{t('stop')}</button> : null}
                 {visibleMemberRun && visibleMemberRun.actorId === ownMemberId && ['succeeded', 'failed'].includes(visibleMemberRun.state) ? <button type="button" className="text-button" onClick={async () => {
                   try {
                     const path = await window.studio.openTeamMemberWorktree({ workspaceId, projectId, cardId: selected.id, runId: visibleMemberRun.id });
                     if (!path) setWorkerErrors((current) => ({ ...current, [selected.id]: t('missingTree') }));
-                  } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: teamFailure(reason, language) })); }
+                  } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: memberRunReport(language, failureText(reason)) })); }
                 }}>{t('openWorktree')}</button> : null}</div>}
               </TeamStepStart>
               {ownMemberId && visibleMemberRun && visibleMemberRun.actorId === ownMemberId && !offline &&
@@ -1181,7 +1182,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                   workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId}
                   cardId={selected.id} runId={visibleMemberRun.id} refreshKey={visibleMemberRun.state} />}
               {workerError ? <p className="inline-error" role="alert">{workerError}</p> : null}
-              {selectedWorkerActivity?.state ? <p className="inline-note" role="status">{selectedWorkerActivity.state}</p> : null}
+              {selectedWorkerActivity?.state ? <p className="inline-note" role="status">{memberRunReport(language, selectedWorkerActivity.state)}</p> : null}
               {selectedWorkerActivity?.output ? <pre className="remote-member-worker-output" aria-label={t('localOutput')}>{selectedWorkerActivity.output}</pre> : null}
             </section> : null}
           </section>

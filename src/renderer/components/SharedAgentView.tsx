@@ -19,6 +19,7 @@ import { DeviceTeamManager } from './DeviceTeamManager';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
+import { useTeamRunText, type TeamRunPhrase } from './team-run-phrases-language';
 import './agent-overview.css';
 
 interface Scope { workspaceId: string; projectId: string; expectedMemberId?: string }
@@ -167,10 +168,11 @@ const managerLinks = {
 type Props = Scope & { libraryTarget?: { panel:'roles'|'skills' }; onOpenConversation?: OpenConversation; onNavigate?: Navigate; onOpenManager?: () => void };
 
 function ProjectAgents({ libraryTarget, workspaceId, projectId, expectedMemberId, onOpenConversation, onNavigate, onOpenManager }: Props) {
+  const t = useTeamRunText();
   const [profileRevision, setProfileRevision] = useState(0);
   const refreshProfiles = () => setProfileRevision(value => value + 1);
   const [access, setAccess] = useState<Access | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<TeamRunPhrase | ''>('');
   const [reload, setReload] = useState(0);
   const language = useUiLanguage();
   const link = managerLinks[language];
@@ -209,11 +211,11 @@ function ProjectAgents({ libraryTarget, workspaceId, projectId, expectedMemberId
   const managerKey = JSON.stringify([managerRole, deputy?.id, deputy?.revision]);
   const automatic = access?.board.columns.filter(column => column.startsAgent) ?? [];
   return <div className="standard-page agent-overview">
-    <header className="agent-overview-heading"><h2>Agenten</h2>
-      <button className="icon-button" aria-label="Teamzugriff aktualisieren" title="Teamzugriff aktualisieren" type="button"
+    <header className="agent-overview-heading"><h2>{t('Agenten')}</h2>
+      <button className="icon-button" aria-label={t('Teamzugriff aktualisieren')} title={t('Teamzugriff aktualisieren')} type="button"
         onClick={() => { setError(''); setAccess(null); setReload(value => value + 1); }}><RefreshCw size={16} aria-hidden="true" /></button>
     </header>
-    {error ? <p className="inline-error" role="alert">{error}</p> : !access ? <p role="status">Teamzugriff wird geprüft …</p> :
+    {error ? <p className="inline-error" role="alert">{t(error)}</p> : !access ? <p role="status">{t('Teamzugriff wird geprüft …')}</p> :
       <div key={JSON.stringify([access.memberId, access.roleRevision])}>
         {((libraryTarget?.panel === 'roles' && !access.canStart && !access.owner) ||
           (libraryTarget?.panel === 'skills' && !managerRole)) && <p role="status">{extensionCopy(language)('limited')}</p>}
@@ -234,17 +236,16 @@ function ProjectAgents({ libraryTarget, workspaceId, projectId, expectedMemberId
           assignmentRevision={managerRole === 'deputy' ? deputy?.revision : undefined}
           team={{ workspaceId, expectedMemberId: access.memberId }} onDesignChange={refreshProfiles} />}
         {access.canStart ? <MemberProfileChoice {...access} onNavigate={onNavigate} onCreated={refreshProfiles} /> : <div className="shared-agent-next">
-          <p>Für eigene Kartenläufe brauchst du Bearbeitungszugang und die Freigabe „Agentenstart“.
-            Bitte den Team-Owner, deine Rechte für dieses Projekt zu prüfen.</p>
+          <p>{t('Für eigene Kartenläufe brauchst du Bearbeitungszugang und die Freigabe „Agentenstart“. Bitte den Team-Owner, deine Rechte für dieses Projekt zu prüfen.')}</p>
           {onNavigate && <button type="button" className="text-button" onClick={() => onNavigate('team')}>
-            Team öffnen <ArrowRight size={16} aria-hidden="true" />
+            {t('Team öffnen')} <ArrowRight size={16} aria-hidden="true" />
           </button>}
         </div>}
         <section className="shared-agent-scope">
-          <h3><Workflow size={17} aria-hidden="true" /> Automatischer Start auf dem Board</h3>
+          <h3><Workflow size={17} aria-hidden="true" /> {t('Automatischer Start auf dem Board')}</h3>
           {automatic.length ? <ul>{automatic.map(column => <li key={column.id}>{column.name}</li>)}</ul>
-            : <p>Für keine sichtbare Spalte ist ein automatischer Agentenstart gemeldet.</p>}
-          <p>Die Teamansicht zeigt die freigegebenen Spalten. Die Workflow-Schritte und lokalen Profile anderer Mitglieder bleiben privat.</p>
+            : <p>{t('Für keine sichtbare Spalte ist ein automatischer Agentenstart gemeldet.')}</p>}
+          <p>{t('Die Teamansicht zeigt die freigegebenen Spalten. Die Workflow-Schritte und lokalen Profile anderer Mitglieder bleiben privat.')}</p>
         </section>
       </div>}
   </div>;

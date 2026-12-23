@@ -114,7 +114,7 @@ export function QueueResultsPanel({ results, error, onRetry, onOpenCard, onOpenS
     {results.latestActivation ? <div className="queue-results-run">
       <strong>{t('Letzter Start')}</strong>
       <span><time dateTime={results.latestActivation.startedAt}>{t.date(results.latestActivation.startedAt)}</time>
-        · {t('{0} beanspruchte Karten', results.latestActivation.total)} · {results.latestActivation.endedAt ? results.latestActivation.endState === 'off' ? t('beendet') : t('pausiert') : t('läuft')}
+        {' · '}{t('{0} beanspruchte Karten', results.latestActivation.total)} · {results.latestActivation.endedAt ? results.latestActivation.endState === 'off' ? t('beendet') : t('pausiert') : t('läuft')}
       </span>
       {results.latestActivation.total > 0 ? <small>
         {t('{0} abgeschlossen', results.latestActivation.counts.done)} · {t('{0} brauchen Prüfung', results.latestActivation.counts['needs-attention'])} · {t('{0} zurückgestellt', results.latestActivation.counts.skipped)}{results.latestActivation.counts.running > 0 ? ` · ${t('{0} laufen', results.latestActivation.counts.running)}` : null}{results.latestActivation.counts.pending > 0 ? ` · ${t('{0} ausstehend', results.latestActivation.counts.pending)}` : null}

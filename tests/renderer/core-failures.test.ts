@@ -34,8 +34,8 @@ it('has the same values in every language and no wording left behind', () => {
 });
 
 it('only knows failures the main process still reports', () => {
-  const folder = resolve('src/main');
-  const source = readdirSync(folder).filter(name => name.endsWith('.ts')).map(name => readFileSync(resolve(folder, name), 'utf8')).join('\n');
+  const source = ['src/main', 'src/shared'].flatMap(folder => readdirSync(resolve(folder)).filter(name => name.endsWith('.ts'))
+    .map(name => readFileSync(resolve(folder, name), 'utf8'))).join('\n');
   const gone = Object.keys(coreFailures).filter(english => !english.split(/\{\d\}/).every(piece => source.includes(piece)));
   expect(gone).toEqual([]);
 });

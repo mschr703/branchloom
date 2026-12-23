@@ -3,8 +3,9 @@ import type { TeamMemberRunCheckpoint, TeamMemberRunEvent, TeamRunSystemMessage 
 import type { TeamManagerInitiative } from '../../main/team-manager-settings';
 import { teamManagerUpdates } from '../team-manager-updates';
 import { TeamRunSupplement } from './TeamRunSupplement';
+import { useTeamRunText, type TeamRunPhrase } from './team-run-phrases-language';
 
-const RUN_EVENT_TEXT: Record<TeamMemberRunEvent['kind'], string> = {
+const RUN_EVENT_TEXT = {
   reserved: 'Lauf für diese Karte reserviert.',
   dispatching: 'Koordinator hat die Übergabe an das Mitgliedsgerät begonnen.',
   running: 'Mitgliedsgerät hat den Lauf als gestartet bestätigt.',
@@ -14,13 +15,14 @@ const RUN_EVENT_TEXT: Record<TeamMemberRunEvent['kind'], string> = {
   expired: 'Reservierung ist abgelaufen.',
   stop_requested: 'Stopp wurde angefordert.',
   owner_resolved: 'Projektleitung hat den Lauf aufgelöst.',
-};
+} as const satisfies Record<TeamMemberRunEvent['kind'], TeamRunPhrase>;
 
 /** Read-only coordinator facts in the selected card topic; no agent log or synthetic chat message. */
 export function TeamCardRunUpdates({ workspaceId, projectId, expectedMemberId, cardId, active, focusRun }: {
   workspaceId: string; projectId: string; expectedMemberId: string; cardId: string; active: boolean;
   focusRun?: { runId: string; token: number } | null;
 }) {
+  const t = useTeamRunText();
   const [events, setEvents] = useState<TeamMemberRunEvent[]>([]);
   const [systemMessages, setSystemMessages] = useState<TeamRunSystemMessage[]>([]);
   const [checkpoints, setCheckpoints] = useState<TeamMemberRunCheckpoint[]>([]);
@@ -140,72 +142,67 @@ export function TeamCardRunUpdates({ workspaceId, projectId, expectedMemberId, c
   };
 
   if (!selectedRunId && !updates.length && !visibleMessages.length && !error && !displayHasMore) return null;
-  return <section className="team-discussion-run-updates" aria-label="Bestätigte Agentenlauf-Meldungen">
-    <div className="team-discussion-run-heading"><strong>{selectedRunId ? `Lauf ${selectedRunId.slice(0, 8)}` : 'Agentenläufe'}</strong>
-      <span>Bestätigte Koordinator-Meldungen</span></div>
+  return <section className="team-discussion-run-updates" aria-label={t('Bestätigte Agentenlauf-Meldungen')}>
+    <div className="team-discussion-run-heading"><strong>{selectedRunId ? t('Lauf {0}', selectedRunId.slice(0, 8)) : t('Agentenläufe')}</strong>
+      <span>{t('Bestätigte Koordinator-Meldungen')}</span></div>
     {selectedRunId ? <button type="button" className="team-discussion-run-more"
-      onClick={() => setSelectedRunId(null)}>Zur Kartenübersicht</button> : null}
-    {observedAt ? <p>Zuletzt abgerufen <time dateTime={observedAt}>{new Date(observedAt).toLocaleString('de-DE',
-      { dateStyle: 'short', timeStyle: 'short' })}</time> · kein Live-Prozessbeleg.</p> : null}
-    {error ? <p role="status">Laufmeldungen derzeit nicht erreichbar.</p> : null}
+      onClick={() => setSelectedRunId(null)}>{t('Zur Kartenübersicht')}</button> : null}
+    {observedAt ? <p>{t.rich('Zuletzt abgerufen {0}', <time dateTime={observedAt}>{t.date(observedAt, { dateStyle: 'short', timeStyle: 'short' })}</time>)} · {t('kein Live-Prozessbeleg.')}</p> : null}
+    {error ? <p role="status">{t('Laufmeldungen derzeit nicht erreichbar.')}</p> : null}
     {active && selectedRunId && !error && loadedRunId === selectedRunId && displayEvents.length > 0 &&
       <TeamRunSupplement workspaceId={workspaceId} projectId={projectId} expectedMemberId={expectedMemberId}
         cardId={cardId} historyRunId={selectedRunId} historyRead={historyRead} />}
     {selectedRunId && !error && loadedRunId === selectedRunId && !displayEvents.length ?
-      <p>Für diesen Lauf liegen keine Ereignisse vor.</p> : null}
-    {selectedRunId ? <ol aria-label="Quellereignisse dieses Laufs">{displayEvents.slice(-visibleCount).reverse().map((event) => <li
+      <p>{t('Für diesen Lauf liegen keine Ereignisse vor.')}</p> : null}
+    {selectedRunId ? <ol aria-label={t('Quellereignisse dieses Laufs')}>{displayEvents.slice(-visibleCount).reverse().map((event) => <li
       key={`event:${event.sequence}`}>
       <span className="team-discussion-run-mark" data-kind={['failed', 'stop_requested', 'expired'].includes(event.kind)
         ? 'attention' : 'routine'} aria-hidden="true" />
-      <span><strong>{displayMessages.find((message) => message.sourceSequence === event.sequence)?.body ?? RUN_EVENT_TEXT[event.kind]}</strong>
+      <span><strong>{t.message(displayMessages.find((message) => message.sourceSequence === event.sequence)?.body ?? RUN_EVENT_TEXT[event.kind])}</strong>
         {' · '}{event.actorName}</span>
-      <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString('de-DE',
-        { dateStyle: 'short', timeStyle: 'short' })}</time>
-      <small>Quelle #{event.sequence} · {event.kind}</small>
+      <time dateTime={event.occurredAt}>{t.date(event.occurredAt, { dateStyle: 'short', timeStyle: 'short' })}</time>
+      <small>{t('Quelle #{0}', event.sequence)} · {event.kind}</small>
     </li>)}</ol> : null}
     {latestCheckpoint ? <p className="team-discussion-run-latest-checkpoint">
-      <strong>Neuester Gerätebericht</strong> · {latestCheckpoint.actorName} · gemeldet <time dateTime={latestCheckpoint.reportedAt}>
-        {new Date(latestCheckpoint.reportedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}
-      </time> · Quelle G#{latestCheckpoint.sourceId}. Kein unabhängiger Prozess- oder Fortschrittsbeleg.
+      <strong>{t('Neuester Gerätebericht')}</strong> · {latestCheckpoint.actorName} · {t.rich('gemeldet {0}', <time dateTime={latestCheckpoint.reportedAt}>
+        {t.date(latestCheckpoint.reportedAt, { dateStyle: 'short', timeStyle: 'short' })}
+      </time>)} · {t('Quelle G#{0}. Kein unabhängiger Prozess- oder Fortschrittsbeleg.', latestCheckpoint.sourceId)}
     </p> : null}
     {selectedRunId && displayCheckpoints.length ? <details className="team-discussion-run-checkpoints">
-      <summary>Gespeicherte Gerätemeldungen dieses Laufs ({displayCheckpoints.length}{checkpointsTruncated ? '+' : ''})</summary>
-      <p>Nur empfangene Geräteberichte aus höchstens 30 Tagen. Keine unabhängige Prüfung des Prozesses oder seines Fortschritts.</p>
-      <ol aria-label="Gerätequellen dieses Laufs">{displayCheckpoints.map((checkpoint) => <li key={checkpoint.sourceId}>
+      <summary>{t('Gespeicherte Gerätemeldungen dieses Laufs ({0})', `${displayCheckpoints.length}${checkpointsTruncated ? '+' : ''}`)}</summary>
+      <p>{t('Nur empfangene Geräteberichte aus höchstens 30 Tagen. Keine unabhängige Prüfung des Prozesses oder seines Fortschritts.')}</p>
+      <ol aria-label={t('Gerätequellen dieses Laufs')}>{displayCheckpoints.map((checkpoint) => <li key={checkpoint.sourceId}>
         <span className="team-discussion-run-mark" aria-hidden="true" />
-        <span><strong>Gerät meldete lokalen Lauf</strong> · {checkpoint.actorName}</span>
-        <time dateTime={checkpoint.reportedAt}>{new Date(checkpoint.reportedAt).toLocaleString('de-DE',
-          { dateStyle: 'short', timeStyle: 'short' })}</time>
-        <small>Quelle G#{checkpoint.sourceId}</small>
+        <span><strong>{t('Gerät meldete lokalen Lauf')}</strong> · {checkpoint.actorName}</span>
+        <time dateTime={checkpoint.reportedAt}>{t.date(checkpoint.reportedAt, { dateStyle: 'short', timeStyle: 'short' })}</time>
+        <small>{t('Quelle G#{0}', checkpoint.sourceId)}</small>
       </li>)}</ol>
-      {checkpointsTruncated ? <p>Weitere ältere Gerätemeldungen dieses Laufs sind in diesem Ausschnitt nicht enthalten.</p> : null}
+      {checkpointsTruncated ? <p>{t('Weitere ältere Gerätemeldungen dieses Laufs sind in diesem Ausschnitt nicht enthalten.')}</p> : null}
     </details> : null}
-    {!selectedRunId && visibleMessages.length ? <ol aria-label="Gespeicherte Systemmeldungen">{visibleMessages.map((message) => <li
+    {!selectedRunId && visibleMessages.length ? <ol aria-label={t('Gespeicherte Systemmeldungen')}>{visibleMessages.map((message) => <li
       key={`system:${message.sourceSequence}`}>
       <span className="team-discussion-run-mark" data-kind="attention" aria-hidden="true" />
-      <span><strong>Koordinator · Systemmeldung</strong> — {message.body} · {message.actorName}</span>
-      <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString('de-DE',
-        { dateStyle: 'short', timeStyle: 'short' })}</time>
-      <small>Lauf {message.runId.slice(0, 8)} · Quelle #{message.sourceSequence} · <button type="button"
-        className="team-discussion-run-link" onClick={() => setSelectedRunId(message.runId)}>Lauf öffnen</button></small>
+      <span><strong>{t('Koordinator')} · {t('Systemmeldung')}</strong> — {t.message(message.body)} · {message.actorName}</span>
+      <time dateTime={message.createdAt}>{t.date(message.createdAt, { dateStyle: 'short', timeStyle: 'short' })}</time>
+      <small>{t('Lauf {0}', message.runId.slice(0, 8))} · {t('Quelle #{0}', message.sourceSequence)} · <button type="button"
+        className="team-discussion-run-link" onClick={() => setSelectedRunId(message.runId)}>{t('Lauf öffnen')}</button></small>
     </li>)}</ol> : null}
     {!selectedRunId && updates.length ? <ol>{updates.map((update) => <li key={update.id}>
       <span className="team-discussion-run-mark" data-kind={update.kind} aria-hidden="true" />
-      <span><strong>{update.text}</strong> · {update.actorName}</span>
-      <time dateTime={update.occurredAt}>{new Date(update.occurredAt).toLocaleString('de-DE',
-        { dateStyle: 'short', timeStyle: 'short' })}</time>
-      <small>Quelle {update.sources.map((source) => `#${source.sequence}`).join(', ')}
+      <span><strong>{t.message(update.text)}</strong> · {update.actorName}</span>
+      <time dateTime={update.occurredAt}>{t.date(update.occurredAt, { dateStyle: 'short', timeStyle: 'short' })}</time>
+      <small>{t('Quelle {0}', update.sources.map((source) => `#${source.sequence}`).join(', '))}
         {update.sources.every((source) => source.runId === update.sources[0]?.runId) ? <> · <button type="button"
-          className="team-discussion-run-link" onClick={() => setSelectedRunId(update.sources[0]!.runId)}>Lauf öffnen</button></> : null}</small>
+          className="team-discussion-run-link" onClick={() => setSelectedRunId(update.sources[0]!.runId)}>{t('Lauf öffnen')}</button></> : null}</small>
     </li>)}</ol> : null}
     {(selectedRunId ? displayEvents.length > visibleCount : canReveal) || displayHasMore ? <button type="button" className="team-discussion-run-more"
       disabled={loadingMore} onClick={() => { if (selectedRunId ? displayEvents.length > visibleCount : canReveal)
         setVisibleCount((count) => count + 3);
-        else void loadOlder(); }}>{loadingMore ? 'Lädt…' : 'Ältere Meldungen anzeigen'}</button> : null}
+        else void loadOlder(); }}>{loadingMore ? t('Lädt…') : t('Ältere Meldungen anzeigen')}</button> : null}
     {historical ? <button type="button" className="team-discussion-run-more"
-      onClick={() => setRefreshKey((key) => key + 1)}>Neueste Meldungen laden</button> : null}
+      onClick={() => setRefreshKey((key) => key + 1)}>{t('Neueste Meldungen laden')}</button> : null}
     {error ? <button type="button" className="team-discussion-run-more"
-      onClick={() => setRefreshKey((key) => key + 1)}>Erneut laden</button> : null}
-    {displayHasMore ? <p>Weitere ältere {selectedRunId ? 'Laufereignisse' : 'Kartenereignisse'} sind abrufbar.</p> : null}
+      onClick={() => setRefreshKey((key) => key + 1)}>{t('Erneut laden')}</button> : null}
+    {displayHasMore ? <p>{selectedRunId ? t('Weitere ältere Laufereignisse sind abrufbar.') : t('Weitere ältere Kartenereignisse sind abrufbar.')}</p> : null}
   </section>;
 }

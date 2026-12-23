@@ -5,8 +5,10 @@ import type { TeamMemberRunEvent } from '../../main/team-workspace';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
 import { observedSessionActivity, readableSessionOutput } from '../activity-transcript';
 import { boardCount, boardLabels } from '../board-language';
+import { memberRunReport } from '../member-run-report';
 import { useUiLanguage } from '../ui-language';
 import { reportedCardState } from './RemoteTeamCardActivity';
+import { useTeamRunText, type TeamRunPhrase, type TeamRunText } from './team-run-phrases-language';
 import './board-session-dock.css';
 import './team-member-activity-dock.css';
 
@@ -21,34 +23,33 @@ const dockLabels = {
   ru: ['Запуски агентов команды', 'Увеличить область запусков', 'Уменьшить область запусков', 'Мои'],
 } as const;
 type LocalActivity = Record<string, { actorId: string; runId: string; output: string; raw?: string; state: string }>;
-const eventLabels: Record<TeamMemberRunEvent['kind'], string> = {
+const eventLabels = {
   reserved: 'Start reserviert', dispatching: 'Agentenstart beansprucht', running: 'Laufend gemeldet',
   succeeded: 'Erfolg gemeldet', failed: 'Fehler gemeldet', cancelled: 'Start abgebrochen',
   expired: 'Reservierung abgelaufen', stop_requested: 'Stopp angefragt',
   owner_resolved: 'Unsicheren Lauf vom Owner geklärt',
-};
-const date = new Intl.DateTimeFormat('de-DE', { dateStyle: 'short', timeStyle: 'short' });
-const formatTime = (at: string) => Number.isFinite(Date.parse(at)) ? date.format(new Date(at)) : 'unbekannt';
+} as const satisfies Record<TeamMemberRunEvent['kind'], TeamRunPhrase>;
 const moved = (event: TeamMemberRunEvent) => event.kind === 'succeeded' ? event.reviewMove : undefined;
 const eventTime = (event: TeamMemberRunEvent) => moved(event)?.movedAt ?? event.occurredAt;
 const runTime = (run: MemberRun) => ('stopRequestedAt' in run && run.stopRequestedAt) || run.updatedAt;
-function status(run: MemberRun | null, observedAt: string) {
-  if (!run) return 'Nur lokale Ausgabe · Ergebnis in der Karte prüfen';
-  if (run.state === 'succeeded') return 'Erfolgreich gemeldet';
-  if (run.state === 'failed') return 'Fehlgeschlagen gemeldet';
-  return memberRunReportLabel(run.state, run.updatedAt, observedAt, 'stopRequestedAt' in run ? run.stopRequestedAt : null);
+function status(t: TeamRunText, run: MemberRun | null, observedAt: string) {
+  if (!run) return t('Nur lokale Ausgabe · Ergebnis in der Karte prüfen');
+  if (run.state === 'succeeded') return t('Erfolgreich gemeldet');
+  if (run.state === 'failed') return t('Fehlgeschlagen gemeldet');
+  return memberRunReportLabel(run.state, run.updatedAt, observedAt, 'stopRequestedAt' in run ? run.stopRequestedAt : null, t.language);
 }
 
 function LocalLog({ title, activity, id }: { title: string; activity: LocalActivity[string]; id: string }) {
+  const t = useTeamRunText();
   const [raw, setRaw] = useState(false);
   const output = (raw || !activity.output) && activity.raw ? activity.raw : activity.output;
   const panel = useRef<HTMLElement>(null);
   useEffect(() => { panel.current?.scrollIntoView?.({ block: 'nearest' }); }, []);
-  return <section ref={panel} id={id} className="team-member-activity-log" aria-label="Lokale Agentenausgabe">
-    <header><strong>{title}</strong><span>Lokaler Ausschnitt · maximal 12.000 Zeichen</span></header>
-    {activity.raw && activity.output ? <div className="team-member-activity-log-tabs" role="group" aria-label="Ausgabeansicht">
-      <button type="button" aria-pressed={!raw} onClick={() => setRaw(false)}>Lesbar</button>
-      <button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>Rohereignisse</button>
+  return <section ref={panel} id={id} className="team-member-activity-log" aria-label={t('Lokale Agentenausgabe')}>
+    <header><strong>{title}</strong><span>{t('Lokaler Ausschnitt')} · {t('maximal 12.000 Zeichen')}</span></header>
+    {activity.raw && activity.output ? <div className="team-member-activity-log-tabs" role="group" aria-label={t('Ausgabeansicht')}>
+      <button type="button" aria-pressed={!raw} onClick={() => setRaw(false)}>{t('Lesbar')}</button>
+      <button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>{t('Rohereignisse')}</button>
     </div> : null}
     <pre role="log" tabIndex={0} aria-live="off">{readableSessionOutput(output)}</pre>
   </section>;
@@ -66,6 +67,9 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
   const toggle = useRef<HTMLButtonElement>(null);
   const language = useUiLanguage();
   const t = boardLabels(language);
+  const work = useTeamRunText();
+  const formatTime = (at: string) => Number.isFinite(Date.parse(at))
+    ? work.date(at, { dateStyle: 'short', timeStyle: 'short' }) : work('unbekannt');
   const [heading, enlarge, reduce, mine] = dockLabels[language];
   const [scope, setScope] = useState<Scope>('all');
   const [selectedLog, setSelectedLog] = useState<string | null>(null);
@@ -100,8 +104,8 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
   const filtered = runs.filter(({ run, card }) => run ? matches(run.actorId) : card.runningSince ? scope !== 'mine' : scope !== 'team');
   const history = events.filter(event => matches(event.actorId))
     .sort((a, b) => Date.parse(eventTime(b)) - Date.parse(eventTime(a)) || b.sequence - a.sequence);
-  const scopeLabel = scope === 'mine' ? 'Meine: ' : scope === 'team' ? 'Team: ' : '';
-  const count = `${scopeLabel}${filtered.length} ${filtered.length === 1 ? 'Lauf' : 'Läufe'} · ${history.length} ${history.length === 1 ? 'Ereignis' : 'Ereignisse'}`;
+  const amount = `${work('{0} {0|Lauf|Läufe}', filtered.length)} · ${work('{0} {0|Ereignis|Ereignisse}', history.length)}`;
+  const count = scope === 'mine' ? work('Meine: {0}', amount) : scope === 'team' ? work('Team: {0}', amount) : amount;
 
   // Never bring a transcript or local activity text into the collapsed board.
   const latest = history[0];
@@ -110,15 +114,15 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
   const useRun = latestRun?.run && (!latest || Date.parse(runTime(latestRun.run)) > Date.parse(eventTime(latest)) ||
     (latest.kind === 'running' && latestRun.run.runId === latest.runId && latestRun.run.state === 'running'));
   const summary = useRun && latestRun?.run ? {
-    label: status(latestRun.run, observedAt), actor: latestRun.run.actorName, title: latestRun.card.title,
+    label: status(work, latestRun.run, observedAt), actor: latestRun.run.actorName, title: latestRun.card.title,
     at: runTime(latestRun.run), stale: offline,
   } : latest ? {
-    label: moved(latest) ? 'In „Review“ verschoben' : eventLabels[latest.kind],
+    label: moved(latest) ? work('In „Review“ verschoben') : work(eventLabels[latest.kind]),
     actor: latest.actorName, title: latest.cardTitle, at: eventTime(latest), stale: offline || eventsError,
   } : null;
-  const headline = summary ? `${summary.stale ? 'Letzter Stand: ' : ''}${summary.label} · ${summary.actor} · ${summary.title}`
-    : filtered[0] ? (filtered[0].card.runningSince ? t('hostReport') : 'Lokaler Lauf') + ' · ' + filtered[0].card.title
-    : eventsError ? 'Verlauf nicht erreichbar' : '';
+  const headline = summary ? `${summary.stale ? work('Letzter Stand: {0}', summary.label) : summary.label} · ${summary.actor} · ${summary.title}`
+    : filtered[0] ? (filtered[0].card.runningSince ? t('hostReport') : work('Lokaler Lauf')) + ' · ' + filtered[0].card.title
+    : eventsError ? work('Verlauf nicht erreichbar') : '';
   const renderEvent = (event: TeamMemberRunEvent) => {
     const visible = cards.some(card => card.id === event.cardId);
     const review = moved(event);
@@ -126,15 +130,14 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
     const movedAt = review && formatTime(review.movedAt);
     return <button key={event.sequence} type="button" className="team-member-event" data-kind={event.kind}
       disabled={!visible} onClick={() => onOpenCard(event.cardId)}
-      title={visible ? event.cardTitle : 'Karte außerhalb des geladenen Board-Ausschnitts'}>
+      title={visible ? event.cardTitle : work('Karte außerhalb des geladenen Board-Ausschnitts')}>
       <span className="team-member-event-mark" aria-hidden="true" />
-      <span><strong>{eventLabels[event.kind]} · {event.actorName}</strong><small>{event.cardTitle}</small>
-        {review && <small className="team-member-review-receipt">Automatisch nach „Review“ verschoben
-          {review.afterGroupCheck ? ' · nach Gruppenprüfung' : ''} · <span>Kartenversion {review.committedRevision}</span>
+      <span><strong>{work(eventLabels[event.kind])} · {event.actorName}</strong><small>{event.cardTitle}</small>
+        {review && <small className="team-member-review-receipt">{work('Automatisch nach „Review“ verschoben')}{review.afterGroupCheck && ` · ${work('nach Gruppenprüfung')}`} · <span>{work('Kartenversion {0}', review.committedRevision)}</span>
           {movedAt !== reportedAt && <> · <time dateTime={review.movedAt}>{movedAt}</time></>}</small>}
       </span>
       <span className="team-member-event-source"><time dateTime={event.occurredAt}>{reportedAt}</time>
-        <small>Quelle #{event.sequence}</small></span>
+        <small>{work('Quelle #{0}', event.sequence)}</small></span>
     </button>;
   };
   return <section className="board-session-dock team-member-activity-dock"
@@ -172,12 +175,12 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
         aria-controls={panelId} onClick={() => setLarge(value => !value)}>
         {large ? <Minimize2 size={16} aria-hidden /> : <Maximize2 size={16} aria-hidden />}
       </button></div>
-      <div className="team-member-activity-scroll" tabIndex={0} role="region" aria-label="Läufe und Verlauf">
+      <div className="team-member-activity-scroll" tabIndex={0} role="region" aria-label={work('Läufe und Verlauf')}>
         <div className="team-member-activity-list" aria-live="polite">
           {filtered.map(({ card, run }) => {
             const reportedAt = run ? formatTime(runTime(run)) : '';
             const host = !run && !!card.runningSince;
-            const report = host ? t('hostReport') : status(run, observedAt);
+            const report = host ? t('hostReport') : status(work, run, observedAt);
             const label = offline && (run || host) ? t('last') + ': ' + report : report;
             const freshness = offline ? 'stale' : !run ? host ? 'fresh' : 'local' : run.state === 'succeeded' || run.state === 'failed'
               ? 'fresh' : memberRunFreshness(run.state, run.updatedAt, observedAt);
@@ -188,36 +191,35 @@ export function TeamMemberActivityDock({ cards, recentMemberRuns = [], events = 
             const showLog = activity?.runId === selectedLog;
             return <div key={run?.runId ?? card.id} className="team-member-activity-entry">
               <button type="button" className="team-member-activity-row" onClick={() => onOpenCard(card.id)}
-                aria-label={`${card.title} öffnen, ${run?.actorName ?? (host ? t('host') : 'lokaler Agent')}, ${label}${run ? ', zuletzt gemeldet ' + reportedAt : ''}`}>
+                aria-label={run ? work('{0} öffnen, {1}, {2}, zuletzt gemeldet {3}', card.title, run.actorName, label, reportedAt)
+                  : work('{0} öffnen, {1}, {2}', card.title, host ? t('host') : work('lokaler Agent'), label)}>
                 <span className="team-member-activity-marker" data-freshness={freshness} aria-hidden="true" />
                 <span className="team-member-activity-work"><strong>{card.title}</strong>
-                  <small>{run?.actorName ?? (host ? t('host') : 'Lokaler Agent')}{activity?.state ? ' · ' + activity.state : ''}</small>
+                  <small>{run?.actorName ?? (host ? t('host') : work('Lokaler Agent'))}{activity?.state ? ' · ' + memberRunReport(language, activity.state) : ''}</small>
                   {observed && <small className="team-member-activity-observed">{observed}</small>}</span>
                 <span className="team-member-activity-report"><span>{label}</span>
-                  {run && <time dateTime={runTime(run)}>Zuletzt {reportedAt}</time>}</span>
+                  {run && <time dateTime={runTime(run)}>{work('Zuletzt {0}', reportedAt)}</time>}</span>
               </button>
               {activity && (activity.output || activity.raw) ? <>
                 <button type="button" className="team-member-activity-open-log" aria-expanded={showLog}
                   aria-controls={showLog ? logId : undefined} onClick={() => setSelectedLog(showLog ? null : activity.runId)}>
-                  {showLog ? 'Ausgabe schließen' : 'Lokale Ausgabe ansehen'}</button>
+                  {showLog ? work('Ausgabe schließen') : work('Lokale Ausgabe ansehen')}</button>
                 {showLog && <LocalLog id={logId} activity={activity} title={card.title} />}
               </> : null}
             </div>;
           })}
-          {!filtered.length && <p className="board-session-empty">{runs.length ? 'Für diese Auswahl ist kein Mitgliederlauf gemeldet.' : 'Kein Mitgliederlauf gemeldet.'}</p>}
+          {!filtered.length && <p className="board-session-empty">{runs.length ? work('Für diese Auswahl ist kein Mitgliederlauf gemeldet.') : work('Kein Mitgliederlauf gemeldet.')}</p>}
         </div>
-        {events.length || eventsError ? <section className="team-member-event-feed" aria-label="Bestätigte Agentenereignisse">
-          <h3>Verlauf <small>{offline || eventsError ? 'Letzter bekannter Stand' : 'Koordinator-Meldungen'}</small></h3>
+        {events.length || eventsError ? <section className="team-member-event-feed" aria-label={work('Bestätigte Agentenereignisse')}>
+          <h3>{work('Verlauf')} <small>{offline || eventsError ? work('Letzter bekannter Stand') : work('Koordinator-Meldungen')}</small></h3>
           {history.slice(0, 2).map(renderEvent)}
-          {history.length > 2 && <details><summary>Weitere Ereignisse ({history.length - 2})</summary>
+          {history.length > 2 && <details><summary>{work('Weitere Ereignisse ({0})', history.length - 2)}</summary>
             {history.slice(2).map(renderEvent)}</details>}
-          {eventsError && !events.length && <p className="board-session-empty">Ereignisverlauf nicht verfügbar.</p>}
-          {!history.length && events.length > 0 && <p className="board-session-empty">Für diese Auswahl ist kein Agentenereignis gemeldet.</p>}
+          {eventsError && !events.length && <p className="board-session-empty">{work('Ereignisverlauf nicht verfügbar.')}</p>}
+          {!history.length && events.length > 0 && <p className="board-session-empty">{work('Für diese Auswahl ist kein Agentenereignis gemeldet.')}</p>}
         </section> : null}
-        <details className="team-member-activity-limit"><summary>Quellen und Umfang</summary>
-          <p>Aktive und bis zu fünf zuletzt abgeschlossene Mitgliederläufe im sichtbaren Board.
-            Der Verlauf zeigt bis zu 30 Meldungen des Koordinators. Er bestätigt keine Arbeitsergebnisse.
-            Lokale Agentenausgabe ist nur auf dem ausführenden Gerät sichtbar.</p>
+        <details className="team-member-activity-limit"><summary>{work('Quellen und Umfang')}</summary>
+          <p>{work('Aktive und bis zu fünf zuletzt abgeschlossene Mitgliederläufe im sichtbaren Board. Der Verlauf zeigt bis zu 30 Meldungen des Koordinators. Er bestätigt keine Arbeitsergebnisse. Lokale Agentenausgabe ist nur auf dem ausführenden Gerät sichtbar.')}</p>
         </details>
       </div>
     </div>}

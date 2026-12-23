@@ -27,3 +27,12 @@ it.each(books)('%s says the same in every language', (_file, book) => {
   ]);
   expect(broken).toEqual([]);
 });
+
+const views = import.meta.glob<string>('../../src/renderer/**/*.tsx', { eager: true, query: '?raw', import: 'default' });
+
+// JSX drops the line break in front of the point, and the point then sticks to the word before it.
+it('keeps the space in front of a separating point', () => {
+  const translated = Object.entries(views).filter(([, source]) => source.includes('-phrases-language'));
+  expect(translated.length).toBeGreaterThan(1);
+  expect(translated.filter(([, source]) => /^[ \t]*·/m.test(source)).map(([file]) => file)).toEqual([]);
+});
