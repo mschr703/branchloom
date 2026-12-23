@@ -35,6 +35,10 @@ function inProjectHead(commit: ChangelogCommit, scope: ProjectChangelog['scope']
 export const confirmedState = (passage?: string) => passage
   ? ` · von einer Person nach dem Kartentext bestätigt: „${passage}“ · kein Agentenlauf, keine Prüfung` : '';
 
+/** A new card has no earlier column. Its confirmed state names the same column twice. */
+export const columnChange = (from = 'unbekannt', to = 'unbekannt', passage?: string) =>
+  (passage && from === to ? `in „${to}“ angelegt` : `von „${from}“ nach „${to}“ verschoben`) + confirmedState(passage);
+
 /** A chronology of recorded sources, not an inferred story of completed work. */
 export function changelogDigest(result: ProjectChangelog, limit = 18,
   filter: { kind?: ChangelogEventFilter; gitAuthor?: string; agentName?: string; cardId?: string;
@@ -83,7 +87,7 @@ export function changelogDigest(result: ProjectChangelog, limit = 18,
     id: `card:${card.id}`, kind: 'card', at: card.occurredAt, title: card.cardTitle,
     detail: card.kind === 'completed' ? 'Karte als abgeschlossen markiert'
       : card.kind === 'reopened' ? 'Karte wieder geöffnet'
-        : `Von „${card.fromColumnName ?? 'unbekannt'}“ nach „${card.toColumnName ?? 'unbekannt'}“ verschoben${confirmedState(card.passage)}`,
+        : columnChange(card.fromColumnName ?? undefined, card.toColumnName ?? undefined, card.passage).replace(/^./, letter => letter.toUpperCase()),
     source: 'Gespeicherte Kartenänderung', cardId: card.cardId,
   });
   for (const codex of result.codexEvents ?? []) {

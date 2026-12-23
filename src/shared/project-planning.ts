@@ -44,7 +44,7 @@ export type PlanningInventory = {
   ideaColumns?: { id: string; name: string }[];
   /** A confirmed area is stored with the card. Missing with an older coordinator. */
   areas?: true;
-  /** Board only: columns that never start an agent. Cards may move between them. Missing with an older coordinator. */
+  /** Columns that never start an agent. Cards may move between them, and a single idea may go to one. Missing with an older coordinator. */
   boardColumns?: { id: string; name: string }[];
   /** Ideas only: the new cards can go to the start of the column, and the answer names them. */
   placement?: true;
@@ -63,7 +63,7 @@ export type PlanningEdit = {
   after: string[];
   /** Topic of the card. Without it, an existing card keeps its own area. */
   area?: string;
-  /** Board only: move the card to the end of this column. */
+  /** An existing card moves to the end of this column. A new card goes there instead of the column for the whole selection. */
   columnId?: string;
   /** Only with `columnId`: the sentence of this card that states how far the work is. */
   passage?: string;
@@ -71,7 +71,7 @@ export type PlanningEdit = {
   reference?: true;
 };
 export type PlanningChange = { action:'read'; source?:'ideas'; includeDescriptions?:true;
-  /** Board only: a team server adds areas and open columns. An older app does not expect them in the answer. */ sorting?:true } | ({
+  /** A team server adds open columns, on a board also areas. An older app does not expect them in the answer. */ sorting?:true } | ({
   action:'apply'; digest:string; confirmed:true;
   /** Proposed relative order. Only selected slots move, within their own column. */
   edits: PlanningEdit[]; reorder:boolean;

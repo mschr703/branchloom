@@ -12,7 +12,7 @@ import { ChangelogReversals } from './ChangelogReversals';
 import { ChangelogInspector } from './ChangelogInspector';
 import type { ChangelogCommit, ChangelogPeriod, ChangelogScope, ChangelogSource, ProjectChangelog } from '../../shared/changelog';
 import type { IntegrationItem } from '../../shared/integration-queue';
-import { changelogDigest, confirmedState, type ChangelogEventFilter, type DigestEntry, type HistoryMilestone } from '../changelog-digest';
+import { changelogDigest, columnChange, type ChangelogEventFilter, type DigestEntry, type HistoryMilestone } from '../changelog-digest';
 import { changelogCardStories } from '../changelog-card-stories';
 import { ProjectStaticPreviewPanel } from './ProjectStaticPreviewPanel';
 import { IntegrationResultFolder } from './IntegrationResultFolder';
@@ -90,7 +90,7 @@ function runStatus(run: ProjectChangelog['agentRuns'][number]): string {
 function cardEventStatus(event: NonNullable<ProjectChangelog['cardEvents']>[number], passage = event.passage): string {
   return event.kind === 'completed' ? 'als abgeschlossen markiert'
     : event.kind === 'reopened' ? 'wieder geöffnet'
-      : `von „${event.fromColumnName ?? 'unbekannt'}“ nach „${event.toColumnName ?? 'unbekannt'}“ verschoben${confirmedState(passage)}`;
+      : columnChange(event.fromColumnName ?? undefined, event.toColumnName ?? undefined, passage);
 }
 
 function resultHasLimitedCardSources(result: ProjectChangelog): boolean {

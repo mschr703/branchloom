@@ -674,6 +674,96 @@ it('moves an unclear card without deciding its type, and changes nothing else on
   expect(request.choices[2]).toMatchObject({ id: 'card2', kind: 'unclear' });
 });
 
+/** Ideas with their Trello list. One target takes them all, unless the plan or a person names another column. */
+const columnPlan = (): ProjectPlanningState => ({ ...ready, areas: true, placement: true, cardReferences: true, unclassified: [], ideaColumns,
+  boardColumns: [...ideaColumns, { id: 'test', name: 'Testing' }, { id: 'done', name: 'Done' }],
+  cards: ['Roadmap', 'In Prüfung', 'Done', 'Rules'].map((column, i) => ({ ...cards[i]!, column, columnId: 'ideas', after: [] })),
+  suggestions: [{ ...make(0), kind: 'task', timing: 'now' }, { ...make(1), kind: 'task', timing: 'later', columnId: 'test', passage: 'Trello-Liste: In Prüfung' },
+    { ...make(2), kind: 'task', timing: 'later', columnId: 'done', passage: 'Trello-Liste: Done' }, { ...make(3), kind: 'concept', timing: 'later', columnId: 'triage' }] });
+
+it('shows where each new card goes and names every column in the confirmation and afterwards', async () => {
+  state = columnPlan();
+  await open(ideaScope);
+  expect([...document.querySelectorAll('.pp-scroll .pp-title small')].map(row => row.firstChild!.textContent))
+    .toEqual(['Roadmap', 'In Prüfung → Testing', '→ Done', 'Rules → Triage']);
+  expect([...document.querySelectorAll('.pp-scroll .pp-evidence')].map(row => row.textContent)).toEqual(['Trello-Liste: In Prüfung', 'Trello-Liste: Done']);
+  expect(get('.pp-actions').textContent).toContain('Eigene Spalte (3)');
+  // Every clear card can be taken with one click. Finished work and explanations still need a look.
+  await input('.pp-tools select', 'columnMoves');
+  await click('.pp-actions input');
+  expect(chosen()).toEqual([cards[1]!.title]);
+  await input('.pp-tools select', 'task');
+  expect(get('.pp-actions').textContent).toContain('Alle eindeutigen (2)');
+  await click('.pp-actions input');
+  expect(chosen()).toEqual([cards[0]!.title, cards[1]!.title]);
+  await input('.pp-tools select', '');
+  await click('.pp-scroll > :nth-child(3) .pp-card');
+  expect(get('.pp-inspector').textContent).toContain('„Done“ wird nie vorausgewählt');
+  expect(get('.pp-inspector').textContent).toContain('aus dem Eintrag oder seiner Trello-Liste');
+  await click('.pp-scroll > :nth-child(3) .pp-select input');
+  await click('.pp-dialog > footer .primary-button');
+  expect([...document.querySelectorAll('.pp-summary p > span')].map(row => row.textContent).slice(0, 3)).toEqual(['Zielspalte · To do · 1', 'Testing · 1', 'Done · 1']);
+  expect(get('.pp-summary').textContent).not.toContain('Verschobene Karten');
+  expect([...document.querySelectorAll('.pp-confirm .pp-title')].map(row => row.firstChild!.textContent)).toEqual(['#1 · ', '#1 · ', '#1 · ']);
+  expect([...document.querySelectorAll('.pp-confirm .pp-diff')].map(row => row.textContent)).toEqual([expect.not.stringContaining('Spalte'),
+    expect.stringContaining('Spalte · TestingTrello-Liste: In Prüfung'), expect.stringContaining('Spalte · DoneTrello-Liste: Done')]);
+  api.mockResolvedValueOnce({ ...initial, digest: 'second', ideaColumns, status: 'applied', created: 3, applied: 3, cardIds: ['a', 'b', 'c'] });
+  await click('.pp-dialog > footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'apply', columnId: 'todo', edits: [{ id: 'card0', priority: 'none', after: [] },
+    { id: 'card1', priority: 'none', after: [], columnId: 'test', passage: 'Trello-Liste: In Prüfung' }, { id: 'card2', priority: 'none', after: [], columnId: 'done', passage: 'Trello-Liste: Done' }] }));
+  expect(get('.pp-receipt').textContent).toContain('Karten angelegt · 3 · To do 1 · Testing 1 · Done 1');
+});
+
+it('lets a person choose another column for one idea or return it to the common one', async () => {
+  state = columnPlan();
+  await open(ideaScope);
+  const edits = () => (api.mock.calls.at(-1)![0] as unknown as { edits: { id: string; columnId?: string; passage?: string }[] }).edits.map(({ id, columnId, passage }) => [id, columnId, passage]);
+  expect(get<HTMLSelectElement>('.pp-column').value).toBe('todo');
+  expect(get('.pp-column option:checked').textContent).toBe('To do · Zielspalte');
+  await input('.pp-column', 'test');
+  expect(get('.pp-inspector > small').textContent).toContain('Roadmap → Testing');
+  // The passage of another card is no reason here, and the common target may change without moving this one.
+  expect(document.querySelector('.pp-inspector .pp-evidence')).toBeNull();
+  await input('.pp-target select', 'triage');
+  await click('.pp-scroll > :nth-child(1) .pp-select input');
+  // The order counts within one column.
+  await click('.pp-scroll > :nth-child(2) .pp-card');
+  await click('.pp-inspector > .pp-choice input');
+  expect(get('.pp-order b').textContent).toBe('Reihenfolge · 2');
+  await click('.pp-order button');
+  await input('.pp-column', 'triage');
+  expect(document.querySelector('.pp-inspector .pp-evidence')).toBeNull();
+  // The other chosen card stands in another column, so there is nothing to swap with.
+  expect([...document.querySelectorAll<HTMLButtonElement>('.pp-order button')].map(button => button.disabled)).toEqual([true, true]);
+  await click('.pp-scroll > :nth-child(4) .pp-select input');
+  // This card follows the common column again. The last one keeps the column from the proposal.
+  await input('.pp-target select', 'todo');
+  await click('.pp-dialog > footer .primary-button');
+  await click('.pp-dialog > footer .primary-button');
+  expect(edits()).toEqual([['card1', undefined, undefined], ['card0', 'test', undefined], ['card3', 'triage', undefined]]);
+});
+
+it('returns all ideas to the common column and brings the proposed ones back', async () => {
+  state = columnPlan();
+  await open(ideaScope);
+  await click('.pp-take-columns');
+  expect(document.querySelector('.pp-evidence')).toBeNull();
+  expect(get('.pp-scroll').textContent).not.toContain('→');
+  // Without the finished column nothing speaks against this card any more.
+  await input('.pp-tools select', 'task');
+  expect(get('.pp-actions').textContent).toContain('Alle eindeutigen (3)');
+  await click('.pp-take-columns');
+  expect(get('.pp-actions').textContent).toContain('Alle eindeutigen (2)');
+  expect(document.querySelectorAll('.pp-scroll .pp-evidence')).toHaveLength(2);
+});
+
+it('offers no own column with an older team server', async () => {
+  const { boardColumns: _, ...older } = columnPlan();
+  state = { ...older, suggestions: older.suggestions.map(({ columnId: _c, passage: _p, ...row }) => row) };
+  await open(ideaScope);
+  for (const selector of ['.pp-column', '.pp-take-columns']) expect(document.querySelector(selector)).toBeNull();
+});
+
 it('counts places without the cards that leave a column', () => {
   const draft = [{ ...make(0), columnId: 'review' }, { ...make(2), priority: 'high' as const }, make(1)];
   const view = planningPreview(cards, draft, new Set(['card0', 'card1', 'card2']), true);

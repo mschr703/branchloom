@@ -88,6 +88,9 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
   const transferButton = useRef<HTMLButtonElement>(null);
   const [receipt, setReceipt] = useState<{ count: number; column?: string; first?: string; recovered: boolean; heldFailed: boolean }>();
   const receiptButton = useRef<HTMLButtonElement>(null);
+  /** The answer to a transfer no longer names finished columns. */
+  const columnNames = useRef(new Map<string, string>());
+  for (const { id, name } of state?.boardColumns ?? []) columnNames.current.set(id, name);
   const [references, setReferences] = useState(0);
   const busy = !!pending && pending !== 'status';
   const saving = pending === 'apply' || pending === 'transfer';
@@ -128,7 +131,14 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
         const columnId = 'columnId' in action ? action.columnId : undefined;
         const first = action.action === 'apply' ? action.edits.findIndex(edit => !edit.reference) :
           action.action === 'transfer' ? action.ideaIds.findIndex(id => !action.references?.includes(id)) : -1;
-        setReceipt({ count: reply.created ?? reply.applied ?? 0, column: reply.ideaColumns?.find(column => column.id === columnId)?.name,
+        const common = reply.ideaColumns?.find(column => column.id === columnId)?.name;
+        const places = new Map<string, number>();
+        if (action.action === 'apply') for (const edit of action.edits) {
+          const name = edit.columnId ? columnNames.current.get(edit.columnId) : common;
+          if (name) places.set(name, (places.get(name) ?? 0) + 1);
+        }
+        setReceipt({ count: reply.created ?? reply.applied ?? 0,
+          column: action.action === 'apply' && action.edits.some(edit => edit.columnId) ? [...places].map(entry => entry.join(' ')).join(' · ') : common,
           first: reply.cardIds?.[first], recovered: reply.interrupted === 'saved', heldFailed: !!reply.heldUnavailable });
       }
       setReferences(action.action === 'apply' ? action.edits.filter(edit => edit.reference).length : 0);

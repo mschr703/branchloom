@@ -1,12 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
-import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { markCardReferences } from './card-reference';
+import { ideaDestinations, ideaPlaces, settleIdeaCards } from './idea-columns';
 import type { TransferredCard } from './idea-transfer';
 import { insertManualRunDependency } from './parallel-runs';
 import { planningDescription } from './planning-description';
-import { placeCardsFirst } from './project-planning-ideas';
 import { projectPauseRequested } from './project-pause';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -29,9 +28,8 @@ function inventory(store: StudioStore, projectId: string, credential: string, in
   const board = readTeamWhiteboard(store, { projectId, credential });
   const columns = db.prepare('SELECT id, name, auto_start, position FROM columns WHERE project_id=? ORDER BY position, id')
     .all(projectId) as { id: string; name: string; auto_start: number }[];
-  const ideaColumns = columns.filter(c => !c.auto_start && !obviousTerminalColumnName(c.name) &&
-    !/^(closed|terminé|完成|已完成|готово)$/iu.test(c.name.trim()) && !suspiciousTeamPlanText(c.name))
-    .map(c => ({ id: c.id, name: sharedTeamTitle(c.name) }));
+  const { ideaColumns, boardColumns } = ideaDestinations(columns.filter(c => !c.auto_start && !suspiciousTeamPlanText(c.name))
+    .map(c => ({ id: c.id, name: sharedTeamTitle(c.name) })));
   const destinations = db.prepare(`SELECT id, column_id, position, content_revision, updated_at, archived_at, completed_at
     FROM cards WHERE project_id=? ORDER BY column_id, position, id`).all(projectId);
   // An individual request or a two-box bundle needs its own separate decision.
@@ -85,16 +83,17 @@ function inventory(store: StudioStore, projectId: string, credential: string, in
   const result = { cards, ideaColumns, digest: hash.digest('hex'), excluded, canPlan, canApply };
   if (includeDescriptions && Buffer.byteLength(JSON.stringify(result)) > 32 * 1024 * 1024)
     throw Error(TEAM_ORDER_INVALID);
-  return { trello, actorId: actor.id, result };
+  return { trello, actorId: actor.id, boardColumns, result };
 }
 
 /** projectPlanningData validates the selected DAG and holds the write lock across every promotion and link. */
 export function teamIdeaPlanning(store: StudioStore, projectId: string, change: PlanningChange,
   credential: string): PlanningInventory {
   if (change.source !== 'ideas') throw Error(TEAM_ORDER_INVALID);
-  const { result: before, trello, actorId } = inventory(store, projectId, credential,
-    change.action === 'read' && change.includeDescriptions === true);
-  if (change.action === 'read') return before;
+  const { result: before, trello, actorId, boardColumns } = inventory(store, projectId, credential,
+    change.action === 'read' ? change.includeDescriptions : change.edits.some(edit => edit.passage));
+  // An older app expects exactly the fields it knows.
+  if (change.action === 'read') return { ...before, ...(change.sorting && { boardColumns }) };
   if (!before.canApply) throw Error(TEAM_ORDER_LOCKED);
   if (change.digest !== before.digest) throw Error(changed);
   const eligible = new Set(before.cards.map(c => c.id));
@@ -102,6 +101,7 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
       !before.ideaColumns.some(c => c.id === change.columnId) || change.edits.some(e => !eligible.has(e.id) ||
         e.area && suspiciousTeamPlanText(e.area)))
     throw Error(TEAM_ORDER_INVALID);
+  const placeOf = ideaPlaces(change, boardColumns, before.cards);
   const ids = new Map<string, string>();
   const mark = store.db.prepare(`UPDATE team_trello_ideas SET card_id=?, promoted_by=?, promoted_at=?
     WHERE project_id=? AND id=? AND source_id=? AND card_id IS NULL AND promoted_at IS NULL`);
@@ -111,7 +111,7 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
     const source = trello.get(edit.id);
     if (source) {
       // The model receives an optional excerpt. The card receives the full confirmed text.
-      const card = store.createCard({ projectId, columnId: change.columnId, title: source.title,
+      const card = store.createCard({ projectId, columnId: placeOf(edit), title: source.title,
         description: source.description, priority: edit.priority });
       if (edit.area) store.updateCard({ id: card.id, planningArea: edit.area });
       if (mark.run(card.id, actorId, stamp, projectId, source.id, source.source_id).changes !== 1) throw Error(changed);
@@ -119,7 +119,7 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
       ids.set(edit.id, card.id);
       continue;
     }
-    const target = { credential, projectId, nodeId: edit.id, targetColumnId: change.columnId };
+    const target = { credential, projectId, nodeId: edit.id, targetColumnId: placeOf(edit) };
     const preview = previewTeamWhiteboardPromotion(store, target);
     const receipt = acceptTeamWhiteboardPromotion(store, { ...target,
       mutationId: randomUUID(), previewToken: preview.previewToken });
@@ -132,7 +132,7 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
     insertManualRunDependency(store, ids.get(edit.id)!, ids.get(parent)!);
   markCardReferences(store, change.edits.flatMap(edit => edit.reference ? ids.get(edit.id)! : []));
   const created = [...ids.values()];
-  if (change.place === 'start') placeCardsFirst(store, change.columnId, created);
+  settleIdeaCards(store, change, placeOf, ids);
   // The state of each card right now is what an undo compares with.
   const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck();
   const rows = change.edits.map(({ id, reference, after }): TransferredCard => {

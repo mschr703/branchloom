@@ -8,8 +8,8 @@ import { localIdeaPlanning, type TransferredIdea } from './project-planning-idea
 import type { StudioStore } from './store';
 
 const changed = 'An den Karten hat sich etwas geändert. Bitte erneut prüfen.';
-/** Every transfer writes these itself or every card has them. They are checked one by one below. */
-const everyTransfer = ['trello_imports', 'whiteboard_nodes', 'card_run_dependencies', 'team_card_archive_states', 'local_card_trash'];
+/** Every transfer writes these itself or every card has them. They are checked one by one below. A later move changes the card row. */
+const everyTransfer = ['card_column_events', 'trello_imports', 'whiteboard_nodes', 'card_run_dependencies', 'team_card_archive_states', 'local_card_trash'];
 
 /** The state of a card right after its transfer. An undo only takes back what still looks exactly like this. */
 export type TransferredCard = Pick<TransferredIdea, 'ideaId' | 'cardId' | 'updatedAt' | 'reference' | 'after'> & { revision?: number };

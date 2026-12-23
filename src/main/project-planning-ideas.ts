@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { PlanningChange, PlanningChoice, PlanningEdit, PlanningInventory } from '../shared/project-planning';
-import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { markCardReferences } from './card-reference';
 import { planningDescription } from './planning-description';
+import { ideaDestinations, ideaPlaces, settleIdeaCards } from './idea-columns';
 import { arrangedIdeas } from './idea-order';
 import { ideaSplitRoles } from './idea-split';
 import { linkSynthesisSourcesToCard } from './ideas';
@@ -26,8 +26,7 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
   const paused = projectPauseRequested(store, projectId);
   const columns = db.prepare('SELECT id, name, auto_start, position FROM columns WHERE project_id=? ORDER BY position, id')
     .all(projectId) as { id: string; name: string; auto_start: number }[];
-  const ideaColumns = columns.filter(c => !c.auto_start && !obviousTerminalColumnName(c.name) &&
-    !/^(closed|terminé|完成|已完成|готово)$/iu.test(c.name.trim())).map(({ id, name }) => ({ id, name }));
+  const { ideaColumns, boardColumns } = ideaDestinations(columns.filter(c => !c.auto_start).map(({ id, name }) => ({ id, name })));
   // Bind the entire append destination once. Single-card conversion previews would rescan a growing column per idea.
   const board = db.prepare('SELECT id, column_id, position, title, updated_at, archived_at, completed_at, content_revision ' +
     'FROM cards WHERE project_id=? ORDER BY column_id, position, id').all(projectId);
@@ -78,16 +77,8 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
   // The digest above ignores the place. Arranging the list must not void a reviewed proposal.
   const places = new Map(arrangedIdeas(db, projectId).map((row, index) => [row.id, index]));
   if (places.size) cards.sort((a, b) => places.get(a.id)! - places.get(b.id)!);
-  return { open, result: { cards, ideaColumns, areas: true as const, placement: true as const, cardReferences: true as const,
+  return { open, result: { cards, ideaColumns, boardColumns, areas: true as const, placement: true as const, cardReferences: true as const,
     digest: digest.digest('hex'), excluded, canPlan: canApply, canApply } };
-}
-
-/** New cards were appended in confirmed order. Existing cards only move back and keep their order, revision and evidence. */
-export function placeCardsFirst({ db }: StudioStore, columnId: string, cardIds: string[]) {
-  const added = new Set(cardIds);
-  const order = db.prepare('SELECT id FROM cards WHERE column_id=? ORDER BY position, created_at, id').pluck().all(columnId) as string[];
-  const move = db.prepare('UPDATE cards SET position=? WHERE id=?');
-  [...cardIds, ...order.filter(id => !added.has(id))].forEach((id, position) => move.run(position, id));
 }
 
 /** What the last transfer made. Identifiers and classifications only, never a title or text. */
@@ -109,19 +100,21 @@ function rememberLast(store: StudioStore, projectId: string, edits: PlanningEdit
 /** The caller validates the selected dependency graph and holds an immediate transaction for the entire conversion. */
 export function localIdeaPlanning(store: StudioStore, projectId: string, change: PlanningChange): PlanningInventory {
   if (change.source !== 'ideas') throw Error(TEAM_ORDER_INVALID);
-  const { open, result } = inventory(store, projectId, change.action === 'read' && change.includeDescriptions);
+  const { open, result } = inventory(store, projectId,
+    change.action === 'read' ? change.includeDescriptions : change.edits.some(edit => edit.passage));
   if (change.action === 'read') return result;
   if (!result.canApply) throw Error(TEAM_ORDER_LOCKED);
   if (result.digest !== change.digest) throw Error(changed);
   if (!store.db.inTransaction || change.confirmed !== true || change.reorder !== true ||
       !result.ideaColumns.some(c => c.id === change.columnId) || change.edits.some(e => !open.has(e.id)))
     throw Error(TEAM_ORDER_INVALID);
+  const placeOf = ideaPlaces(change, result.boardColumns, result.cards);
   const cardIds = new Map<string, string>();
   const known = new Map(knownChoices(store, { projectId, source: 'ideas' }).map(row => [row.id, row]));
   const stamp = store.db.prepare('UPDATE ideas SET updated_at=? WHERE project_id=? AND id=? AND card_id=?');
   for (const edit of change.edits) {
     const row = open.get(edit.id)!;
-    const card = store.createCard({ projectId, columnId: change.columnId, title: row.title, description: row.body,
+    const card = store.createCard({ projectId, columnId: placeOf(edit), title: row.title, description: row.body,
       priority: edit.priority });
     if (edit.area) store.updateCard({ id: card.id, planningArea: edit.area });
     // The existing source attachment keeps Trello deduplication and any draft Whiteboard node on this same card.
@@ -135,7 +128,7 @@ export function localIdeaPlanning(store: StudioStore, projectId: string, change:
     insertManualRunDependency(store, cardIds.get(edit.id)!, cardIds.get(parent)!);
   const created = [...cardIds.values()];
   markCardReferences(store, change.edits.flatMap(edit => edit.reference ? cardIds.get(edit.id)! : []));
-  if (change.place === 'start') placeCardsFirst(store, change.columnId, created);
+  settleIdeaCards(store, change, placeOf, cardIds);
   rememberLast(store, projectId, change.edits, cardIds, known);
   return { ...inventory(store, projectId).result, created: created.length, cardIds: created };
 }

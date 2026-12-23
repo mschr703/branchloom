@@ -75,7 +75,7 @@ function sortsOnly(data:PlanningInventory,{id,priority,after,reference,columnId,
 /** The board checks both ends again when it saves. */
 function movable(data:PlanningInventory,id:string,columnId:string) {
   const from=data.cards.find(card=>card.id===id)?.columnId;
-  return [from,columnId].every(end=>data.boardColumns?.some(column=>column.id===end));
+  return (data.ideaColumns ? [columnId] : [from,columnId]).every(end=>data.boardColumns?.some(column=>column.id===end));
 }
 
 /** Refuse a place that this inventory cannot store, instead of quietly appending the cards. */
@@ -178,7 +178,7 @@ export class ProjectPlanningService {
     const deadline=setTimeout(()=>this.stop(job,'stopped'),45*60_000);
     try {
       const answer=await designProjectPlan({cards:data.cards,rows,goal:job.goal,
-        agent:job.profile ? {...job.agent,model:job.profile.model} : job.agent,effort:job.profile?.effort,columns:data.boardColumns,
+        agent:job.profile ? {...job.agent,model:job.profile.model} : job.agent,effort:job.profile?.effort,columns:data.boardColumns,ideas:!!job.scope.source,
         signal:job.controller.signal,run:this.run,before:()=>this.current(job),
         progress:covered=>{ job.completed++; job.covered=covered; }});
       const protections=await this.protections(job);

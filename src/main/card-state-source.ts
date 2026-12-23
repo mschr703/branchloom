@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 
 /** A person confirmed the state of a card with a passage of its own text. That is neither a run nor a check result. */
@@ -9,6 +10,12 @@ export function installCardStateSources(db: Database.Database): void {
 /** Belongs to the move that was just recorded in the same transaction. */
 export function recordStateSource(db: Database.Database, cardId: string, passage: string): void {
   db.prepare('UPDATE card_column_events SET passage=? WHERE rowid=(SELECT MAX(rowid) FROM card_column_events WHERE card_id=?)').run(passage, cardId);
+}
+
+/** A new card was confirmed right in this column. It has no earlier one, so the event names the same column twice. */
+export function recordFirstState(db: Database.Database, cardId: string, passage: string): void {
+  db.prepare(`INSERT INTO card_column_events (id, card_id, from_column_id, to_column_id, from_column_name, to_column_name, recorded_at, passage)
+    SELECT ?, c.id, k.id, k.id, k.name, k.name, c.updated_at, ? FROM cards c JOIN columns k ON k.id=c.column_id WHERE c.id=?`).run(randomUUID(), passage, cardId);
 }
 
 /** Only for cards that still stand where the person confirmed them. Every later move ends it. */

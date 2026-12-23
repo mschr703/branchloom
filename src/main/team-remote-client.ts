@@ -321,17 +321,18 @@ function checkedPlanningInventory(value: unknown, command: PlanningChange): Plan
       ![excluded.archived, excluded.completed, excluded.locked].every(n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0) ||
       !Array.isArray(data.cards) || data.cards.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
   if (ideas || sorting) {
-    const columns = ideas ? data.ideaColumns : data.boardColumns;
-    if (!Array.isArray(columns) || columns.length > PLANNING_LIMIT ||
-        (creating && data.created !== command.edits.length) ||
+    if ((creating && data.created !== command.edits.length) ||
         (placed && (!Array.isArray(data.cardIds) || data.cardIds.length !== data.created || !data.cardIds.every(coordinationId) ||
           new Set(data.cardIds).size !== data.created))) throw Error(TEAM_ORDER_INVALID);
-    const targets = new Set<string>();
-    for (const raw of columns) {
-      const col = record(raw);
-      if (!col || Object.keys(col).length !== 2 || !coordinationId(col.id) || targets.has(col.id) ||
-          !validPlanningText(col.name, 200, true)) throw Error(TEAM_ORDER_INVALID);
-      targets.add(col.id);
+    for (const columns of [...(ideas ? [data.ideaColumns] : []), ...(sorting ? [data.boardColumns] : [])]) {
+      const targets = new Set<string>();
+      if (!Array.isArray(columns) || columns.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
+      for (const raw of columns) {
+        const col = record(raw);
+        if (!col || Object.keys(col).length !== 2 || !coordinationId(col.id) || targets.has(col.id) ||
+            !validPlanningText(col.name, 200, true)) throw Error(TEAM_ORDER_INVALID);
+        targets.add(col.id);
+      }
     }
   }
   const ids = new Set<string>();
@@ -340,7 +341,7 @@ function checkedPlanningInventory(value: unknown, command: PlanningChange): Plan
     const details = command.action === 'read' && command.includeDescriptions;
     const excerpt = !!(details && card && 'description' in card);
     const limited = !!(details && card && 'descriptionTruncated' in card);
-    const area = !!(sorting && card && 'area' in card);
+    const area = !!(sorting && !ideas && card && 'area' in card);
     if (!card || Object.keys(card).length !== 6 + Number(excerpt) + Number(limited) + Number(area) ||
         (area && !validPlanningText(card.area, 200, true)) ||
         (excerpt && (typeof card.description !== 'string' || card.description.length > 1600 ||
@@ -2350,7 +2351,7 @@ export class TeamRemoteClient {
     // An older coordinator rejects an unknown field. Ask before the first write and never drop a confirmed choice silently.
     const ideas = command.source === 'ideas';
     const capabilities = record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities);
-    const sorting = !ideas && capabilities?.boardSorting === 1;
+    const sorting = capabilities?.[ideas ? 'ideaSorting' : 'boardSorting'] === 1;
     const areas = ideas ? capabilities?.ideaAreas === 1 : sorting, placement = ideas && capabilities?.ideaPlacement === 1;
     const cardReferences = capabilities?.[ideas ? 'cardReferences' : 'boardReferences'] === 1;
     if (command.action === 'apply' && !cardReferences && command.edits.some(edit => edit.reference)) throw Error(PLANNING_CHANGED);

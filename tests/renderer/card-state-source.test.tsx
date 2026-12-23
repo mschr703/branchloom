@@ -26,6 +26,16 @@ it('says in the history that a person confirmed the state, and never that a run 
   expect(markdown).not.toContain('*fertig*');
 });
 
+it('calls a new card created and not moved', () => {
+  const event = { id: 'new', cardId: 'crane', cardTitle: 'Kran', kind: 'moved' as const, occurredAt: at, fromColumnName: 'Testing', toColumnName: 'Testing', passage: 'Trello-Liste: Testing' };
+  const created = { ...report, cardEvents: [event] };
+  expect(changelogDigest(created, 1_000).days[0]!.entries[0]!.detail).toBe('In „Testing“ angelegt · von einer Person nach dem Kartentext bestätigt: „Trello-Liste: Testing“ · kein Agentenlauf, keine Prüfung');
+  expect(changelogMarkdown(created)).toContain('in „Testing“ angelegt');
+  expect(page(renderToStaticMarkup(<ChangelogReport result={created} onOpenSession={() => undefined} />)).textContent).not.toContain('nach „Testing“ verschoben');
+  // Two columns can share a name. Without a passage it was an ordinary move.
+  expect(changelogMarkdown({ ...report, cardEvents: [{ ...event, passage: undefined }] })).toContain('von „Testing“ nach „Testing“ verschoben');
+});
+
 it('names the passage on the open card only while the card stands where the person confirmed it', () => {
   const sources = { buoy: { passage: 'Ist fertig und geprüft.', at } };
   const note = page(renderToStaticMarkup(<CardStateSource cardId="buoy" sources={sources} language="de" />)).querySelector('[role="note"]')!;

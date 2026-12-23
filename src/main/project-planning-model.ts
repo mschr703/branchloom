@@ -6,6 +6,7 @@ import { finishesWork, reportsProgress } from '../shared/planning-columns';
 import { titleNeedsReview } from '../shared/planning-triage';
 import { specialistSignals } from '../shared/specialist-signals';
 import { runIsolatedTextReview } from './device-manager-cli';
+import { ideaList, ideaTexts } from './idea-columns';
 import { assertSafeModelContext, scanModelContext, sharedTeamTitle } from './sensitive-content';
 
 import { planningBatchSize as batchSize, planningFanIn as fanIn } from '../shared/project-planning';
@@ -163,6 +164,10 @@ const areaRule = 'areas: fachliche Bereiche des Projekts, zum Beispiel ein Spiel
   'Höchstens ' + areaLimit + ' kurze Namen. Übernimm passende Namen aus der Liste areas in den Daten wörtlich. Karten ohne klaren Bereich weglassen.\n';
 const columnRule = 'moves: nur Karten, die inhaltlich eindeutig in eine andere der Spalten unter columns gehören, zum Beispiel ein Fehler in eine Spalte für Fehler. ' +
   'column ist deren c. Sonst bleibt die Karte, wo sie ist. Leere Liste ist erlaubt.\n';
+/** Ideas go to one column unless a plan names another. A general entry column would only repeat that choice. */
+const ideaColumnRule = 'moves: nur Einträge, die inhaltlich eindeutig in eine der Spalten unter columns gehören, zum Beispiel ein Fehler in eine Spalte für Fehler. ' +
+  'column ist deren c. Allgemeine Eingangsspalten wie To Do nie nennen. Leere Liste ist erlaubt.\n';
+const ideaListRule = 'Bei jedem Eintrag ist column die bisherige Trello-Liste. Sagt ihr Name den Stand, ist quote „Trello-Liste: “ und dieser Name.\n';
 const stateRule = 'states: Die Spalten unter states sagen, wie weit die Arbeit ist. Nenne eine Karte nur, wenn ihr title oder ihre description das ausdrücklich feststellt, ' +
   'zum Beispiel „ist fertig und geprüft“, „wird gerade gebaut“, „wartet auf Abnahme“, „Entscheidung offen“ oder eine passende Trello-Liste. state ist das s der passenden Spalte. ' +
   'quote ist diese Stelle wörtlich aus der Karte. Wünsche, Ziele, Bedingungen und Verneinungen wie „soll fertig werden“, „fertig ist es, wenn“ oder „noch nicht getestet“ belegen den Stand nicht. ' +
@@ -172,12 +177,13 @@ const stateRule = 'states: Die Spalten unter states sagen, wie weit die Arbeit i
 export async function designProjectPlan(input: {
   agent: AgentPreset; goal: string; cards: PlanningCard[]; rows:Row[]; signal: AbortSignal;
   effort?: Parameters<PlannerRunner>[7];
-  /** Columns of an existing board that start no agent. Without them, the plan proposes neither areas nor columns. */
+  /** Columns that start no agent. Without them, the plan proposes neither areas nor columns. */
   columns?: PlanningInventory['boardColumns'];
+  /** The entries are not on the board yet. Their work packages already name the area. */ ideas?: boolean;
   run:PlannerRunner; before:()=>Promise<void>;
   /** After every finished call, also a failed one. */ progress:(covered:number)=>void;
 }) {
-  const {agent,goal,cards,rows,signal,run} = input;
+  const {agent,goal,cards,rows,signal,run,ideas} = input;
   const byNo = new Map(rows.map(row=>[row.n,row]));
   const labels = new Map<number,Group>();
   const kinds = new Map<number,PlanningKind>();
@@ -197,6 +203,11 @@ export async function designProjectPlan(input: {
   const named=(input.columns ?? []).filter(column=>shownName(column.name));
   const topical=named.filter(column=>!reports(column.name)), states=named.filter(column=>reports(column.name));
   const columns=topical.length>1 ? topical : [];
+  /** A list with the name of a column says where its entries belong. That needs no judgement. */
+  const listed=(card:PlanningCard)=>{
+    const column=ideaList(card) && named.find(({name})=>fold(name)===fold(card.column));
+    return column && {column,passage:findPassage(ideaTexts(card),ideaList(card))};
+  };
   const areas=new Map<number,string>(), targets=new Map<number,string | null>();
   const stated=new Map<number,{column:NonNullable<PlanningInventory['boardColumns']>[number]; passage:string} | null>();
   // One spelling per area. The first one wins, and names that the board already uses come first.
@@ -213,14 +224,14 @@ export async function designProjectPlan(input: {
       'Dies sind Arbeitspakete mit je einer Beispielkarte n. Ordne die Pakete gemeinsam, auch über Abschnittsgrenzen. Links oder Duplikate nur zwischen den konkreten Beispielkarten.\n' :
       'Ordne jede Quelle genau einem Typ in triage zu. Nutze Titel, Liste und Beschreibung. task nur für konkrete Arbeit, concept für Erklärungen und Regeln, reference für Übersichten und Nachschlagematerial, mixed für beides mit Aufgabe, unclear bei Zweifel oder Widerspruch. Erklärungen sind keine Aufträge.\n' +
       'Nenne in now zusätzlich die höchstens acht wichtigsten task-Nummern für eine erste funktionierende Fassung passend zum Ziel. Leere Listen sind erlaubt. after nennt vorhandene Voraussetzungen. Füge nur notwendige neue Verbindungen hinzu.\n') +
-      (sorting ? areaRule + (columns.length ? columnRule : '') + (states.length ? stateRule : '') : '') +
-      JSON.stringify({goal,...(sorting && {areas:[...areaNames.values()].slice(0,60),
+      (sorting ? (ideas ? '' : areaRule) + (columns.length ? ideas ? ideaColumnRule : columnRule : '') + (states.length ? stateRule + (ideas ? ideaListRule : '') : '') : '') +
+      JSON.stringify({goal,...(sorting && {...(!ideas && {areas:[...areaNames.values()].slice(0,60)}),
         ...(columns.length && {columns:columns.map((column,i)=>({c:i+1,name:shownName(column.name)}))}),
         ...(states.length && {states:states.map((column,i)=>({s:i+1,name:shownName(column.name)}))})}),items:data}) +
       (problem && `\nDeine vorige Antwort war nicht verwendbar, weil sie ${problem}. Bearbeite diesen Abschnitt noch einmal vollständig.`);
     const numbers=new Set(data.map(row=>row.n));
     const format=!sorting ? synthesis ? schema : sourceSchema :
-      object({...sourceSchema.properties,...areaSchema,...(columns.length && moveSchema(columns.length)),...(states.length && stateSchema)});
+      object({...sourceSchema.properties,...(!ideas && areaSchema),...(columns.length && moveSchema(columns.length)),...(states.length && stateSchema)});
     let broken='';
     let reply:Answer;
     try {
@@ -249,7 +260,7 @@ export async function designProjectPlan(input: {
     // A card that the answer puts into two columns stays where it is.
     for (const {column,items} of reply.moves ?? []) for (const n of new Set(items)) targets.set(n,targets.has(n) ? null : columns[column-1]!.id);
     for (const {item,state,quote} of reply.states ?? []) {
-      const {title,description=''}=byNo.get(item)!, column=states[state-1]!, passage=findPassage([title,description],quote);
+      const {title,description=''}=byNo.get(item)!, column=states[state-1]!, passage=findPassage(ideas ? ideaTexts(cards[item-1]!) : [title,description],quote);
       if (passage) stated.set(item,stated.has(item) && stated.get(item)?.column!==column ? null : {column,passage});
     }
     for(const {item,after} of reply.duplicates) if (!duplicates.has(item)) duplicates.set(item,after);
@@ -344,8 +355,10 @@ export async function designProjectPlan(input: {
         (additions.get(n)??[]).every(parent=>firstTasks.has(parent))) firstTasks.add(n);
     const area=areas.get(n), target=targets.get(n), from=cards[n-1]!.columnId;
     // Whatever already reports a state was put there by work or by a person. That is newer than any text.
-    const free=topical.some(column=>column.id===from), state=free && !explains(n) && stated.get(n) || undefined;
-    const move=state ? state.column.id : free && columns.length && target && target!==from && (kind==='task' || explains(n)) && target;
+    const free=ideas || topical.some(column=>column.id===from), list=ideas && listed(cards[n-1]!) || undefined;
+    const state=free && !explains(n) && (stated.get(n) ?? (list?.passage && reports(list.column.name) && list)) || undefined;
+    const topic=target ?? (list && !reports(list.column.name) && list.column.id);
+    const move=state ? state.column.id : free && columns.length && topic && topic!==from && (kind==='task' || explains(n)) && topic;
     const finished=!!state && finishesWork(state.column.name);
     return { id:id(n), ...(area && {area}), ...(move && {columnId:move}), ...(state && {passage:state.passage}), phase:topics.get(n)??g?.name??'', reason:g?.reason??'',
       kind,timing:firstTasks.has(n) && !finished?'now':'later',...(incomplete && {incomplete:true}),

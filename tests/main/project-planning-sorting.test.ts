@@ -85,7 +85,6 @@ it('refuses columns that start agents or belong elsewhere, and saves nothing', (
     ...['', 'Netz', 5 as never].map(passage => [edit(a, { columnId: f.columns.Review, passage })]), [edit(a, { area: '' })], [edit(a, { area: ' Kai' })], [edit(a, { priority: 'high' }), edit(automatic, { columnId: f.columns.Ideen })]])
     expect(() => f.data(apply(digest, edits))).toThrow(TEAM_ORDER_INVALID);
   expect(f.data().digest).toBe(digest);
-  expect(() => f.data({ action: 'apply', source: 'ideas', confirmed: true, reorder: true, digest, columnId: f.columns.Ideen!, edits: [edit(a, { columnId: f.columns.Fehler })] })).toThrow(TEAM_ORDER_INVALID);
 });
 
 it('notices a changed area or a changed empty column before confirming', () => {
@@ -305,6 +304,32 @@ it('reads the list of an imported card as a passage, also in a shortened text', 
   expect(row(card)).toMatchObject({ kind: 'unclear', incomplete: true, columnId: f.columns.Review, passage: 'Trello-Liste: Abnahme' });
   await confirm([edit(card, { columnId: f.columns.Review, passage: 'Trello-Liste: Abnahme' })]);
   expect(f.order('Review')).toEqual(['Boje am kai']);
+});
+
+it('checks the passage again on the team server and never shows it to other members', async () => {
+  const f = fixture();
+  const card = f.card('Boje am kai', 'Ideen', undefined, 'Intern: Wartet auf die Abnahme durch Mara.');
+  const connect = await team(f), admin = connect('admin');
+  const passage = 'Wartet auf die Abnahme durch Mara.', { plan, confirm, row } = await propose(f, reporter([], [['Boje', 'Review', passage]]), admin.client, admin.ids, true);
+  expect(row(card)).toMatchObject({ columnId: f.columns.Review, passage: 'Intern: Wartet auf die Abnahme durch Mara.' });
+  for (const wrong of ['Wurde von Mara geprüft.', '', 'x'.repeat(400)])
+    await expect(admin.client.projectPlanning(admin.scope, apply(plan.digest, [edit(card, { columnId: f.columns.Review, passage: wrong })]))).rejects.toThrow(TEAM_ORDER_INVALID);
+  await expect(admin.client.projectPlanning(admin.scope, apply(plan.digest, [edit(card, { passage })]))).rejects.toThrow(TEAM_ORDER_INVALID);
+  await confirm([edit(card, { columnId: f.columns.Review, passage: row(card).passage })]);
+  expect(f.order('Review')).toEqual(['Boje am kai']);
+  // The shared record says that a passage was confirmed. Its text belongs to the description.
+  const payload = f.store.db.prepare("SELECT payload_json FROM team_card_commands WHERE command='project_planning'").pluck().get() as string;
+  expect(JSON.parse(payload)).toMatchObject({ columnId: f.columns.Review, fromText: true });
+  expect(payload).not.toContain('Mara');
+});
+
+it('does not finish a card with an open required review', () => {
+  const f = fixture();
+  const card = f.card('Boje am kai', 'Ideen', undefined, 'Ist fertig.');
+  f.store.db.prepare(`INSERT INTO board_reviews (id, project_id, card_id, role, instruction, required, content_token) VALUES ('r', ?, ?, 'qa', '', 1, 't')`).run(f.projectId, card);
+  const { digest } = f.data();
+  expect(() => f.data(apply(digest, [edit(card, { columnId: f.columns.Fertig, passage: 'Ist fertig.' })]))).toThrow('Pflichtprüfung');
+  expect(f.order('Ideen')).toEqual(['Boje am kai']);
 });
 
 it('accepts a passage from a long imported title exactly as the agent saw it', async () => {

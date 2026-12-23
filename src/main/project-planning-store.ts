@@ -32,7 +32,7 @@ export function checkedPlanningChange(change: PlanningChange): PlanningChange {
   if (!change || typeof change !== 'object' || Array.isArray(change)) throw Error(TEAM_ORDER_INVALID);
   const ideas = change.source === 'ideas';
   if (change.action === 'read') {
-    const include = change.includeDescriptions === true, sorting = !ideas && change.sorting === true;
+    const include = change.includeDescriptions === true, sorting = change.sorting === true;
     if (Object.keys(change).length !== 1 + Number(ideas) + Number(include) + Number(sorting)) throw Error(TEAM_ORDER_INVALID);
     return {action:'read', ...(ideas && {source:'ideas' as const}), ...(include && {includeDescriptions:true as const}),
       ...(sorting && {sorting:true as const})};
@@ -46,7 +46,7 @@ export function checkedPlanningChange(change: PlanningChange): PlanningChange {
   const ids = new Set<string>();
   const edits = Array.from(change.edits, edit => {
     const named = (key: 'area' | 'reference' | 'columnId' | 'passage') => !!edit && typeof edit === 'object' && key in edit;
-    const area = named('area'), reference = named('reference'), moved = !ideas && named('columnId'), quoted = moved && named('passage');
+    const area = named('area'), reference = named('reference'), moved = named('columnId'), quoted = moved && named('passage');
     if (!edit || typeof edit !== 'object' || Array.isArray(edit) ||
         Object.keys(edit).length !== 3 + Number(area) + Number(reference) + Number(moved) + Number(quoted) ||
         (area && !validPlanningArea(edit.area)) || (moved && !uuid(edit.columnId)) ||
