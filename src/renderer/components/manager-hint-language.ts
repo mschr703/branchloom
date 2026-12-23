@@ -1,16 +1,6 @@
-import { phraseBook, type Phrases } from '../phrase-book';
+import { phraseBook } from '../phrase-book';
 import { jointMessages } from './joint-message-language';
-
-/** Why two cards belong together. Keep the wording in step with the evidence in src/main/team-manager-relations.ts. */
-export const relationReasons = {
-  'Eine gespeicherte Abhängigkeit verbindet diese Karten.': ['A saved dependency connects these cards.', 'Une dépendance enregistrée relie ces cartes.', '已保存的依赖关系将这些卡片联系在一起。', 'Эти карточки связывает сохранённая зависимость.'],
-  'Diese Karten verwenden dieselbe Version des API-Vertrags.': ['These cards use the same version of the API contract.', 'Ces cartes utilisent la même version du contrat d’API.', '这些卡片使用同一版本的 API 契约。', 'Эти карточки используют одну версию контракта API.'],
-  'Die Kartenaufträge verweisen gegenseitig auf ihre Titel.': ['The tasks on these cards mention each other’s titles.', 'Les tâches de ces cartes mentionnent mutuellement leurs titres.', '这些卡片的任务互相提到了对方的标题。', 'Задачи этих карточек упоминают названия друг друга.'],
-  'Die Aufträge nennen dieselbe Datei.': ['The tasks name the same file.', 'Les tâches mentionnent le même fichier.', '这些任务提到了同一个文件。', 'В задачах назван один и тот же файл.'],
-  'Die Aufträge nennen denselben API-Pfad.': ['The tasks name the same API path.', 'Les tâches mentionnent le même chemin d’API.', '这些任务提到了同一个 API 路径。', 'В задачах назван один и тот же путь API.'],
-  'Beide Aufträge beziehen sich auf das Modul der jeweils anderen Karte.': ['Each task refers to the module of the other card.', 'Chaque tâche se réfère au module de l’autre carte.', '两个任务都涉及对方卡片的模块。', 'Каждая задача относится к модулю другой карточки.'],
-  'Die Aufträge nennen denselben technischen Bezeichner.': ['The tasks name the same technical identifier.', 'Les tâches mentionnent le même identifiant technique.', '这些任务提到了同一个技术标识符。', 'В задачах назван один и тот же технический идентификатор.'],
-} as const satisfies Phrases;
+import { teamRunMessages } from './team-run-message-language';
 
 /** The notices of the team manager and the dialog that lists them. */
 export const hintText = phraseBook({
@@ -66,6 +56,6 @@ export const hintText = phraseBook({
   'Aus dem aktuellen Board und bestätigten Meldungen. Für diese Hinweise wird kein Modell aufgerufen.': ['Taken from the current board and confirmed reports. No model is called for these notices.', 'D’après le tableau actuel et les messages confirmés. Aucun modèle n’est sollicité pour ces signalements.', '依据当前看板和已确认的消息。这些提示不会调用模型。', 'По текущей доске и подтверждённым сообщениям. Для этих уведомлений модель не вызывается.'],
   'Nur ein Teil des Projekts konnte ausgewertet werden.': ['Only part of the project could be evaluated.', 'Seule une partie du projet a pu être analysée.', '只能评估项目的一部分。', 'Удалось оценить только часть проекта.'],
   'Für den aktuellen Stand liegen keine bestätigten Hinweise vor.': ['There are no confirmed notices for the current state.', 'Aucun signalement confirmé pour l’état actuel.', '当前状态没有已确认的提示。', 'Для текущего состояния нет подтверждённых уведомлений.'],
-}, { ...jointMessages, ...relationReasons });
+}, { ...jointMessages, ...teamRunMessages });
 
 export const useHintText = hintText.useText;

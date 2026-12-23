@@ -5,7 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import type { TeamManagerCoordinationOverview, TeamManagerGroupStatus } from '../../src/shared/team-manager-coordination';
 import { TEAM_RUN_READY, TEAM_RUN_WAITING } from '../../src/shared/team-run-gate';
-import { hintText, relationReasons } from '../../src/renderer/components/manager-hint-language';
+import { hintText } from '../../src/renderer/components/manager-hint-language';
+import { teamRunMessages } from '../../src/renderer/components/team-run-message-language';
+import { teamRunText } from '../../src/renderer/components/team-run-phrases-language';
 import { TeamManagerAttention } from '../../src/renderer/components/TeamManagerAttention';
 import { hintCause, readManagerHints } from '../../src/renderer/manager-hints';
 import { managerSignals } from '../../src/renderer/team-manager-attention';
@@ -36,7 +38,7 @@ const test = { state: 'failed' as const, head: 'a'.repeat(40), at: stamp, detail
 const twins = board([card('a', members[0]!), card('b', members[0]!), card('c', members[1]!), card('d', members[1]!)]);
 const busy = board([card('a', members[0]!, { runningSince: stamp }), card('b', members[0]!)]);
 const loose = board([card('a', members[0]!), card('b', members[1]!)]);
-const reason = Object.keys(relationReasons)[0]!;
+const reason = 'Eine gespeicherte Abhängigkeit verbindet diese Karten.';
 const proposals = [{ cardIds: ['a', 'b'], expectedCards: { a: 1, b: 1 }, reason, agreement: 'Übersicht für März', source: 'evidence' as const }];
 const waits = (status: 'blocked' | 'member', detail: string) => ({ runGate: { cardId: 'b', canStart: status !== 'blocked', dependencies: [{ source: 'manual' as const, prerequisiteCardId: 'a', status, detail, runId: 'run-a' }] } });
 
@@ -87,12 +89,16 @@ it.each(scenes)('names "%s" with its reason and next step in every language', (t
   }
 });
 
-it('knows every reason the host gives for related cards', () => {
-  const source = readFileSync('src/main/team-manager-relations.ts', 'utf8').replaceAll('\r\n', '\n');
-  const evidence = source.slice(source.indexOf('const evidence = {'), source.indexOf('} as const;', source.indexOf('const evidence = {')));
-  const given = [...evidence.matchAll(/^ {2}\w+: \['([^']+)'/gm)].map(match => match[1]);
-  expect(given.length).toBeGreaterThan(5);
-  expect(Object.keys(relationReasons).sort()).toEqual(given.sort());
+it('knows every reason and every draft the host gives for related cards, in the words of the agreement editor', () => {
+  const given = ['team-manager-relations.ts', 'team-manager-proposal.ts'].flatMap(file => {
+    const source = readFileSync('src/main/' + file, 'utf8').replaceAll('\r\n', '\n');
+    return [...source.matchAll(/^ {2}(?:\w+|'[\w-]+'): \['([^']+)',\s*'([^']+)'\]/gm)].flatMap(match => [match[1]!, match[2]!]);
+  });
+  expect(given.length).toBeGreaterThan(20);
+  for (const text of given) {
+    expect(teamRunMessages).toHaveProperty([text]);
+    for (const language of languages) expect(hintText.message(language, text)).toBe(teamRunText.message(language, text));
+  }
 });
 
 const studio = { saveTeamCoordination: async () => null, teamJointOverview: async () => null };

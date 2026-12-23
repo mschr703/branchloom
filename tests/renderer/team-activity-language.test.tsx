@@ -6,6 +6,7 @@ import type { TeamCoordinationGroup, TeamCoordinationMessage } from '../../src/s
 import { activityText } from '../../src/renderer/components/team-activity-language';
 import { TeamActiveMemberRuns } from '../../src/renderer/components/TeamActiveMemberRuns';
 import { TeamManagerActivity } from '../../src/renderer/components/TeamManagerActivity';
+import { teamRunMessages } from '../../src/renderer/components/team-run-message-language';
 import { languageLocale } from '../../src/renderer/language';
 import { activityTimeline } from '../../src/renderer/team-activity-timeline';
 import { teamFailure } from '../../src/renderer/team-failure';
@@ -174,4 +175,10 @@ it('builds the timeline in the language it is asked for and in German without on
   }
   expect(new Set(german.map(row => row.action))).toEqual(new Set(['Lauf reserviert', 'Start übergeben', 'Lauf als aktiv gemeldet', 'Abbruch gemeldet', 'Reservierung abgelaufen', 'Stopp angefordert',
     'Vom Owner geklärt', 'Fehler gemeldet', 'Erfolg gemeldet', 'Offene Frage', 'Antwort']));
+});
+
+it('names the state of a run in the words the card uses for it', () => {
+  const shared = Object.keys(activityText.book).filter(key => Object.hasOwn(teamRunMessages, key));
+  expect(shared).toEqual(expect.arrayContaining(['Lauf reserviert', 'Start übergeben', 'Lauf als aktiv gemeldet', 'Abbruch gemeldet', 'Vom Owner geklärt']));
+  for (const key of shared) expect(activityText.book).toHaveProperty([key], teamRunMessages[key as keyof typeof teamRunMessages]);
 });

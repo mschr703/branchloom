@@ -1,17 +1,18 @@
 import { phraseBook } from '../phrase-book';
+import { teamRunMessages } from './team-run-message-language';
 
 /** What members, their runs and the team manager report. Titles, names and messages of agents are only ever values. */
 export const activityText = phraseBook({
-  'Lauf reserviert': ['Run reserved', 'Exécution réservée', '已预留运行', 'Запуск зарезервирован'],
-  'Start übergeben': ['Start handed over', 'Démarrage transmis', '已转交启动', 'Запуск передан'],
+  'Lauf reserviert': teamRunMessages['Lauf reserviert'],
+  'Start übergeben': teamRunMessages['Start übergeben'],
   'Lauf gemeldet': ['Run reported', 'Exécution signalée', '已报告运行', 'Сообщено о запуске'],
-  'Lauf als aktiv gemeldet': ['Run reported as active', 'Exécution signalée comme active', '运行报告为进行中', 'Запуск отмечен как активный'],
+  'Lauf als aktiv gemeldet': teamRunMessages['Lauf als aktiv gemeldet'],
   'Erfolg gemeldet': ['Success reported', 'Réussite signalée', '已报告成功', 'Сообщено об успехе'],
   'Fehler gemeldet': ['Error reported', 'Erreur signalée', '已报告错误', 'Сообщено об ошибке'],
-  'Abbruch gemeldet': ['Cancellation reported', 'Annulation signalée', '已报告取消', 'Сообщено об отмене'],
+  'Abbruch gemeldet': teamRunMessages['Abbruch gemeldet'],
   'Reservierung abgelaufen': ['Reservation expired', 'Réservation expirée', '预留已过期', 'Резерв истёк'],
   'Stopp angefordert': ['Stop requested', 'Arrêt demandé', '已请求停止', 'Запрошена остановка'],
-  'Vom Owner geklärt': ['Settled by the owner', 'Réglé par le propriétaire', '所有者已处理', 'Решено владельцем'],
+  'Vom Owner geklärt': teamRunMessages['Vom Owner geklärt'],
   'Agent von {0}': ['Agent of {0}', 'Agent de {0}', '{0} 的智能体', 'Агент участника {0}'],
   Agent: ['Agent', 'Agent', '智能体', 'Агент'],
   Antwort: ['Answer', 'Réponse', '回答', 'Ответ'],
