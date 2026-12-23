@@ -12,6 +12,7 @@ import { ConversationAgentSetup } from './ConversationAgentSetup';
 import { HostedDraftPreview } from './HostedDraftPreview';
 import { ProjectPlanningButton, planningLimitation } from './ProjectPlanning';
 import { TeamTrelloImport, type TeamTrelloReceipt } from './TeamTrelloImport';
+import { planningText } from './project-planning-language';
 import { teamTrelloText } from './team-trello-import-language';
 import { SharedIdeaList } from './SharedIdeaList';
 import { TeamIdeaCollection } from './TeamIdeaCollection';
@@ -29,10 +30,11 @@ const questions = new Map<string, string>();
 
 function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onOpenCard, access, registerLeaveGuard }: Props & { access: Access }) {
   const t = ideasCopy[useUiLanguage()];
-  const trello = teamTrelloText(useUiLanguage());
+  const trello = teamTrelloText(useUiLanguage()), planning = planningText(useUiLanguage(), true);
   const [receipt, setReceipt] = useState<TeamTrelloReceipt>();
   const [imports, setImports] = useState(0);
   const [transferred, setTransferred] = useState(false);
+  const [chosen, setChosen] = useState<string[]>();
   const key = JSON.stringify([workspaceId, projectId, access.memberId]);
   const [message, setMessage] = useState(questions.get(key) ?? '');
   const [agents, setAgents] = useState<AgentPreset[] | null>();
@@ -95,17 +97,19 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
     finally { setBusy(false); }
   }
   const planner = !access.archived && <ProjectPlanningButton scope={{ projectId, team, source: 'ideas' }}
-    disabled={busy || writing || !!proposal} limitation={access.limitation} className="secondary-button"
+    disabled={busy || writing || !!proposal} limitation={access.limitation} className="secondary-button" chosen={chosen}
     onApplied={() => { setShared(undefined); setTransferred(true); setPublished(crypto.randomUUID()); }} onOpenCard={onOpenCard} />;
+  // While somebody chooses, the way into the planning stands beside the choice.
+  const entry = !chosen && planner;
   return <section className="shared-ideas" aria-label={t.ideas}>
-    {!access.writable && planner}
+    {!access.writable && entry}
     {access.writable && <header className="shared-idea-entry">
       <h2>{t.ideas}</h2>
       <button type="button" className="text-button shared-idea-new" title={t.noAgent} aria-haspopup="dialog" disabled={busy}
         onClick={() => setWriting(true)}><PenLine size={16} aria-hidden />{t.write}</button>
       {access.plan && <TeamTrelloImport scope={{ ...team, projectId }} destination={access.destination}
         disabled={busy || writing || !!proposal} onShared={result => { setShared(undefined); setReceipt(result); setImports(value => value + 1); }} />}
-      {!receipt && planner}
+      {!receipt && entry}
       {shared ? <div className="shared-idea-saved" role="status" data-node-id={shared.id}>
         <span><bdi>{shared.title}</bdi> {t.shared}</span>
         {onOpenWhiteboard && <button type="button" className="text-button" disabled={busy}
@@ -116,13 +120,19 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
           <strong>{trello('created')} · {receipt.created} / {trello('skipped')} · {receipt.skipped}</strong>
           <p>{trello('next')}</p>
         </div>
-        {planner}
+        {entry}
       </div>}
       {writing && <HostedDraftPreview source="manual" {...team} projectId={projectId}
         onDismiss={() => setWriting(false)} onShared={(id, title) => { setReceipt(undefined); setShared({ id, title }); setPublished(id); setWriting(false); }} />}
     </header>}
     <TeamIdeaCollection version={imports + published} {...team} projectId={projectId} onOpenCard={onOpenCard}
-      undo={access.plan ? { justTransferred: transferred, disabled: busy || writing || !!proposal, onBusy: setBusy, onUndone: () => setPublished(crypto.randomUUID()) } : undefined} />
+      undo={access.plan ? { justTransferred: transferred, disabled: busy || writing || !!proposal, onBusy: setBusy, onUndone: () => setPublished(crypto.randomUUID()) } : undefined}
+      choice={access.plan ? { ids: chosen, set: setChosen } : undefined} />
+    {chosen && <div className="team-idea-chosen">
+      <strong role="status">{planning('selected')} · {chosen.length}</strong>
+      <button type="button" className="text-button" disabled={busy} onClick={() => setChosen(undefined)}>{t.clear}</button>
+      {planner}
+    </div>}
     {onOpenWhiteboard && typeof window.studio.teamWhiteboard === 'function' &&
       <SharedIdeaList key={published} {...team} projectId={projectId} disabled={busy || writing}
         onOpenWhiteboard={onOpenWhiteboard} onOpenCard={onOpenCard} />}

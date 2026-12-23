@@ -1,8 +1,8 @@
 /* The shared backlog. One line per idea, so that a few hundred stay readable. */
 .team-ideas { container-type: inline-size; margin-block: 20px 28px; }
 .team-ideas header, .team-idea-filter, .team-ideas > ul > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.shared-ideas .team-ideas h2 { margin: 0; }
-.team-ideas h2 span, .team-idea-more span { margin-left: 4px; color: var(--muted); font-size: 13px; font-weight: 450; font-variant-numeric: tabular-nums; }
+.shared-ideas .team-ideas h2 { margin: 0 auto 0 0; }
+.team-ideas h2 span, .team-idea-more span, .team-idea-every span { margin-left: 4px; color: var(--muted); font-size: 13px; font-weight: 450; font-variant-numeric: tabular-nums; }
 .team-idea-filter { margin-block: 10px 0; }
 .team-idea-filter input { flex: 1; min-width: 0; }
 .team-idea-filter :is(input, select) { min-height: 36px; font-size: 14px; }
@@ -39,8 +39,18 @@ button.team-idea-title:hover strong { color: var(--accent); }
 .team-ideas .text-button:not(.idea-transfer *) { min-height: 28px; padding: 2px 0; font-size: 13px; }
 .team-ideas :is(button, input, select, .team-idea-text):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .team-idea-more { margin-top: 8px; }
-.team-ideas header .team-idea-arrange { margin-left: auto; }
 .team-ideas .team-idea-lost { padding-bottom: 8px; color: var(--danger); }
+/* Choosing for the planning. The bar stays in reach while the list is longer than the window. */
+.team-idea-every, .team-idea-pick { display: flex; align-items: center; cursor: pointer; }
+.team-idea-every { min-height: 36px; gap: 10px; padding-left: 2px; color: var(--text); font-size: 13px; }
+.team-idea-every span { margin-left: -6px; }
+.team-idea-pick { flex: none; width: 32px; height: 32px; margin: -6px -10px -6px 0; }
+.team-idea-pick:empty { cursor: default; }
+.team-ideas :is(.team-idea-every, .team-idea-pick) input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--accent); }
+.team-idea-chosen { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: -20px 0 28px; padding: 10px 2px; border-top: 1px solid var(--border); background: var(--bg); }
+.team-idea-chosen strong { margin-right: auto; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.team-idea-chosen button { min-height: 36px; font-size: 14px; }
+.team-idea-chosen button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Arranging is a mode of its own, so the list stays quiet while reading. */
 .team-ideas > ul.arranging > li { position: relative; cursor: grab; }
 .team-ideas > ul > li.dragging { opacity: .55; }
@@ -51,6 +61,10 @@ button.team-idea-title:hover strong { color: var(--accent); }
 :root[data-theme] .team-idea-move .icon-button { width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; border: 0; background: transparent; color: var(--muted); }
 :root[data-theme] .team-idea-move .icon-button:not(:disabled):hover { background: var(--surface-3, var(--surface-2)); color: var(--text); }
 :root[data-theme] .team-idea-move .icon-button:disabled { opacity: .3; }
+@media (max-width: 650px) {
+  .team-idea-chosen button { min-height: 44px; }
+  .team-idea-chosen .pp-open { flex: 1 1 100%; justify-content: center; }
+}
 @container (max-width: 560px) {
   .team-idea-filter { flex-direction: column; align-items: stretch; gap: 8px; }
   .team-idea-filter input { flex: none; }
@@ -63,6 +77,10 @@ button.team-idea-title:hover strong { color: var(--accent); }
   .arranging .team-idea-main { flex: 1 1 100%; }
   .arranging .team-idea-origin { flex: 1; min-width: 0; }
   .team-idea-move { order: 1; margin-block: -6px; }
+  .team-idea-every { min-height: 44px; }
+  .team-ideas > ul.choosing > li { position: relative; min-height: 44px; padding-left: 38px; }
+  .team-ideas ul.choosing.readable .team-idea-main, .team-ideas ul.choosing.readable .team-idea-origin { padding-left: 16px; }
+  .choosing .team-idea-pick { position: absolute; top: 0; left: 0; width: 34px; height: 44px; margin: 0; padding-left: 2px; }
   :root[data-theme] .team-idea-move .icon-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
   /* The touch area grows without pushing a title of two lines into the text below. */
   button.team-idea-title { position: relative; }

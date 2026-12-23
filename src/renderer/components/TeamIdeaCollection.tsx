@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ArrowRight, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import type { TeamIdeaList, TeamIdeaRow, TeamTrelloScope } from '../../shared/team-trello';
 import { ideaPassages } from '../../shared/idea-split';
@@ -24,11 +24,13 @@ type Props = TeamTrelloScope & {
   version?: string;
   /** Only for whoever may release plans. Right after a transfer the way back also stands above the open ideas. */
   undo?: { justTransferred: boolean; disabled: boolean; onBusy(busy: boolean): void; onUndone(): void };
+  /** Open ideas for the next planning, or undefined while nobody is choosing. Only for whoever may take ideas to the board. */
+  choice?: { ids?: string[]; set: Dispatch<SetStateAction<string[] | undefined>> };
   onOpenCard?: (cardId: string) => void;
 };
 
 /** The collected Trello cards are the shared backlog. Reading them never plans, moves or starts anything. */
-export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, version, undo, onOpenCard }: Props) {
+export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, version, undo, choice, onOpenCard }: Props) {
   const language = useUiLanguage();
   const t = ideasCopy[language], trello = teamTrelloText(language), common = teamKnowledgeText(language);
   const locale = languageLocale(language);
@@ -88,7 +90,26 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
     onLost() { setLost(true); reload(); } });
   // Only open ideas wait for a decision. The board has its own order.
   const editing = hits.some(idea => idea.id === dividing);
-  const mayArrange = !!list?.arrange && stage === 'open' && !editing && (arranging || hits.length > 1), active = mayArrange && arranging;
+  const picked = useMemo(() => choice?.ids && new Set(choice.ids), [choice?.ids]), choosing = !!picked;
+  const mayArrange = !!list?.arrange && stage === 'open' && !editing && !choosing && (arranging || hits.length > 1), active = mayArrange && arranging;
+  const pickable = choosing ? hits.filter(idea => stageOf(idea) === 'open') : [], chosen = pickable.filter(idea => picked!.has(idea.id)).length;
+  function pick(targets: TeamIdeaRow[], on: boolean) {
+    const ids = new Set(targets.map(idea => idea.id));
+    choice?.set(current => [...(current ?? []).filter(id => !ids.has(id)), ...on ? ids : []]);
+  }
+  // Somebody else may have taken or divided a chosen idea in the meantime.
+  useEffect(() => {
+    if (!list) return;
+    const open = new Set(list.ideas.filter(idea => stageOf(idea) === 'open').map(idea => idea.id));
+    choice?.set(current => current?.every(id => open.has(id)) ? current : current?.filter(id => open.has(id)));
+  }, [list]);
+  /** The button that was pressed is gone. Continue where the choice begins or ended. */
+  const start = useRef<HTMLButtonElement>(null), every = useRef<HTMLInputElement>(null), wasChoosing = useRef(choosing);
+  useLayoutEffect(() => {
+    if (wasChoosing.current === choosing) return;
+    wasChoosing.current = choosing;
+    (choosing ? every : start).current?.focus();
+  }, [choosing]);
   function showAll(value: Stage) { setStage(value); setSource('all'); setKnown('all'); setQuery(''); setLimit(PAGE); }
   function show(id: string, value: Stage) { next.current = id; showAll(value); }
   useLayoutEffect(() => {
@@ -119,6 +140,8 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
   return <section className="team-ideas" aria-label={trello('collection')}>
     <header>
       <h2>{trello('collection')} <span>{ideas.length}</span></h2>
+      {choice && !choosing && stage === 'open' && !editing && !active && hits.length > 0 &&
+        <button type="button" ref={start} className="text-button team-idea-start" onClick={() => choice.set([])}>{t.select}</button>}
       {mayArrange && <button type="button" className="text-button team-idea-arrange" onClick={() => { setArranging(!active); setLost(false); }}>
         {trello(active ? 'arranged' : 'arrange')}</button>}
       <button type="button" className="icon-button" onClick={reload} aria-label={common('refresh')} title={common('refresh')}><RefreshCw size={15} aria-hidden /></button>
@@ -149,19 +172,24 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
     {active && <small className="team-idea-rule">{trello('orderFor')}</small>}
     {lost && <p role="alert" className="team-idea-lost">{trello('orderLost')}</p>}
     <p className="sr-only" aria-live="polite">{active ? order.placed : done && ideaSplitText(language, true)(done)}</p>
-    {!hits.length ? <p role="status">{t.noMatches}</p> : <ul ref={order.list} className={[list!.texts && 'readable', active && 'arranging'].filter(Boolean).join(' ') || undefined}>{hits.slice(0, limit).map(idea =>
+    {pickable.length > 0 && <label className="team-idea-every"><input type="checkbox" checked={chosen === pickable.length}
+      ref={field => { every.current = field; if (field) field.indeterminate = chosen > 0 && chosen < pickable.length; }}
+      onChange={event => pick(pickable, event.target.checked)} />{p('selectResults')} <span>{pickable.length}</span></label>}
+    {!hits.length ? <p role="status">{t.noMatches}</p> : <ul ref={order.list} className={[list!.texts && 'readable', active && 'arranging', choosing && 'choosing'].filter(Boolean).join(' ') || undefined}>{hits.slice(0, limit).map(idea =>
       <TeamIdea key={idea.id} idea={idea} scope={{ workspaceId, projectId, expectedMemberId }} locale={locale} onOpenCard={onOpenCard}
+        pick={picked && <label className="team-idea-pick">{stageOf(idea) === 'open' && <input type="checkbox" checked={picked.has(idea.id)}
+          aria-label={t.select + ' · ' + idea.title} onChange={event => pick([idea], event.target.checked)} />}</label>}
         {...(active && { row: order.row(idea), controls: order.controls(idea) })}
         parts={idea.split && <TeamIdeaParts split={idea.split} find={id => ideas.find(item => item.id === id)} onShow={item => show(item.id, stageOf(item))} onUndo={() => reunite(idea.id)} onFailed={reload} />}
-        {...(list!.divide && !active && !idea.taken && !idea.split && { divide: { editing: idea.id === dividing, onFailed: reload, onSplit: parts => split(idea.id, parts),
+        {...(list!.divide && !active && !choosing && !idea.taken && !idea.split && { divide: { editing: idea.id === dividing, onFailed: reload, onSplit: parts => split(idea.id, parts),
           onEditing(value) { setDone(undefined); setDividing(value ? idea.id : undefined); } } })} />)}</ul>}
     {hits.length > limit && <button type="button" className="text-button team-idea-more" onClick={() => setLimit(value => value + PAGE)}>
       {common('more')} <span>{hits.length - limit}</span></button>}
   </section>;
 }
 
-function TeamIdea({ idea, scope, locale, onOpenCard, row, controls, parts, divide }: { idea: TeamIdeaRow; scope: TeamTrelloScope; locale: string; onOpenCard?: Props['onOpenCard'];
-  row?: ComponentProps<'li'>; controls?: ReactNode; parts?: ReactNode; divide?: Omit<ComponentProps<typeof TeamIdeaDivide>, 'title' | 'text'> }) {
+function TeamIdea({ idea, scope, locale, onOpenCard, pick, row, controls, parts, divide }: { idea: TeamIdeaRow; scope: TeamTrelloScope; locale: string; onOpenCard?: Props['onOpenCard'];
+  pick?: ReactNode; row?: ComponentProps<'li'>; controls?: ReactNode; parts?: ReactNode; divide?: Omit<ComponentProps<typeof TeamIdeaDivide>, 'title' | 'text'> }) {
   const language = useUiLanguage();
   const t = ideasCopy[language], trello = teamTrelloText(language);
   const { review } = idea;
@@ -187,6 +215,7 @@ function TeamIdea({ idea, scope, locale, onOpenCard, row, controls, parts, divid
   // A short text is already complete in the row. Opening it only helps when it can be divided.
   const openable = idea.more || !!divide && ideaPassages(idea.excerpt ?? '').length > 1;
   return <li tabIndex={-1} {...row}>
+    {pick}
     <div className="team-idea-main">
       {openable ? <button type="button" className="team-idea-title" aria-expanded={open} onClick={toggle}>
         <Chevron size={15} aria-hidden /><strong><bdi>{idea.title}</bdi></strong></button>
