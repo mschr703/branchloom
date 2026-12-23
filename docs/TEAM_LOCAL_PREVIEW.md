@@ -42,6 +42,14 @@ Planning only ends code rights in Branchloom at once. Access that already exists
 
 If a member removes their GitHub connection, their code actions pause in teams that require it. The list says so, and the member finds **Connect GitHub** right there. Planning and team access remain. A repository invitation starts with the confirmed account, and another account is refused before GitHub sends anything.
 
+### See who uses which provider
+
+**Team → Members** names the providers of each member, for example Codex or Gemini CLI. **Set up** means that a device of this person has an enabled agent profile and found its program. Branchloom does not start the program for this, so it does not know whether someone is signed in. **Last used** is the start of the latest run on a card of this project. Runs in other projects are not shown. If neither is known, the list says so.
+
+The team never sees an account, an email address, a plan, a model or the name of a profile. An own program is not reported as set up. It appears only after a run on a shared card, where the team sees it anyway.
+
+Everyone decides for themselves with **Visibility** in their own row. The choice applies to all of their devices in this team, and hiding deletes what was reported. An agent that works on a team card stays visible there. A device that has not been heard from for 30 days no longer counts, and a team server without this feature shows nothing.
+
 ### Give earlier members a date
 
 If the server offers it, owners find **GitHub for code rights** in **Team → Members**. It lists members from before the condition and lets you set the same date for some or all of them, 7, 14 or 30 days ahead. Nobody is locked out without notice, and nothing changes before that date.

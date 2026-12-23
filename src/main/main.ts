@@ -85,6 +85,7 @@ import { DeviceExtensions } from './extensions';
 import { TeamRemoteClient } from './team-remote-client';
 import { TeamPlanTransfer } from './team-plan-transfer';
 import { TeamMemberDevice } from './team-member-device';
+import { setUpProviders, TeamProviderReporter } from './team-provider-reporter';
 import { RunSupplementChannels } from './team-run-supplement-channel';
 import { checkSupplementAction, supplementDenied } from '../shared/team-run-supplement';
 import { TeamJointService } from './team-joint-service';
@@ -789,8 +790,13 @@ function installIpc(): void {
   bind('setTeamProjectPresence', async (input: Parameters<StudioAPI['setTeamProjectPresence']>[0]) => {
     // Cleanup can follow a completed sign-out. No session remains to send the final presence event.
     if (input?.view === null && !await teamConnections.get(input.workspaceId)) return [];
-    return teamRemoteClient.setProjectPresence(input);
+    const people = await teamRemoteClient.setProjectPresence(input);
+    if (input.view !== null) void providerReporter.visit(input.workspaceId, input.projectId);
+    return people;
   });
+  const providerReporter = new TeamProviderReporter(teamRemoteClient,
+    { id: () => teamMemberDevice.deviceId(), kinds: () => setUpProviders(locateAgents()) });
+  bind('setTeamProviderSharing', (input: Parameters<StudioAPI['setTeamProviderSharing']>[0]) => providerReporter.choose(input, input.shown));
   bind('teamGithubDeadlines', (input: Parameters<StudioAPI['teamGithubDeadlines']>[0]) => teamRemoteClient.githubDeadlines(input));
   bind('noteTeamGithubDeadline', (input: Parameters<StudioAPI['noteTeamGithubDeadline']>[0]) => teamRemoteClient.noteGithubDeadline(input));
   bind('changeTeamMemberRole', (input: Parameters<StudioAPI['changeTeamMemberRole']>[0]) => teamRemoteClient.changeMemberRole(input));

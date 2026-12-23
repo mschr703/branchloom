@@ -134,6 +134,7 @@ const studio: StudioAPI = {
   teamProjectMembers: (input) => invoke('teamProjectMembers', input),
   teamProjectPresence: (input) => invoke('teamProjectPresence', input),
   setTeamProjectPresence: (input) => invoke('setTeamProjectPresence', input),
+  setTeamProviderSharing: (input) => invoke('setTeamProviderSharing', input),
   teamGithubDeadlines: (input) => invoke('teamGithubDeadlines', input),
   noteTeamGithubDeadline: (input) => invoke('noteTeamGithubDeadline', input),
   changeTeamMemberRole: (input) => invoke('changeTeamMemberRole', input),

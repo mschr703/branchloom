@@ -49,7 +49,7 @@ it('shows only active members with actual access to the requested project', asyn
     expect(first.find((member) => member.id === viewer.member.id)).toEqual({
       id: viewer.member.id, displayName: 'Viewer', role: 'viewer', roleRevision: 0, projectAccess: 'read',
       canEditDraft: false, canManageTask: false, canStartAgent: false,
-      colorKey: memberColor(viewer.member.id, null), colorRevision: 0, lastCardChangeAt: null,
+      providers: [], colorKey: memberColor(viewer.member.id, null), colorRevision: 0, lastCardChangeAt: null,
       lastCardChangeCard: null,
     });
     expect(JSON.stringify(first)).not.toContain(owner.credential);

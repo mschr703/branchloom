@@ -103,6 +103,8 @@ import { teamManagerFailures } from '../shared/team-manager-failures';
 import { teamDesign } from './team-design';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { setTeamCardAgent, sharedCardAgents, sharedColumnAgents } from './team-card-agent';
+import { saveTeamProviders, teamProviderSharing } from './team-providers';
+import { PROVIDER_BYTES } from '../shared/team-providers';
 import { TEAM_AGENT_BUSY, TEAM_AGENT_BYTES, TEAM_AGENT_REUSED, TEAM_AGENT_UNCHANGED, TEAM_AGENT_UNRELEASED } from '../shared/team-card-agent';
 import { setTeamCardBase, sharedCardBases } from './team-card-base';
 import { TEAM_BASE_ANSWERS, TEAM_BASE_BUSY, TEAM_BASE_BYTES } from '../shared/team-card-base';
@@ -807,6 +809,14 @@ export class TeamCoordinatorHttp {
           ? teamProfile(this.store.db, actorCredential, projectId, memberId)
           : saveTeamProfile(this.store.db, actorCredential, projectId, memberId, await body(request, profileBodyLimit));
         return reply(response, 200, result);
+      }
+      const ownProviders = /^\/v1\/projects\/([0-9a-f-]{36})\/members\/([0-9a-f-]{36})\/providers$/.exec(path);
+      if (ownProviders && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = ownProviders[1]!, memberId = ownProviders[2]!;
+        if (!UUID.test(projectId) || !UUID.test(memberId) || request.url !== path) throw Error('Invalid request body');
+        return reply(response, 200, request.method === 'GET'
+          ? teamProviderSharing(this.store.db, actorCredential, projectId, memberId)
+          : saveTeamProviders(this.store.db, actorCredential, projectId, memberId, await body(request, PROVIDER_BYTES)));
       }
       const projectMembers = /^\/v1\/projects\/([0-9a-f-]{36})\/members$/.exec(path);
       if (request.method === 'GET' && projectMembers) {

@@ -35,6 +35,7 @@ import { installLimitWaits } from './usage-limit-wait';
 import { installSessionProcesses } from './session-processes';
 import { cardAgentChoices, earlierCardAgents, installCardAgentChoices } from './card-agent-choice';
 import { installTeamCardAgents } from './team-card-agent';
+import { installTeamProviders } from './team-providers';
 import { installTeamCardBases } from './team-card-base';
 import { cardWorkspaces, installCardWorkspaces } from './card-workspace';
 import { installPhaseRules, phaseRuns, phaseWaits, projectPhaseRules, requirePhaseApproval, stepNeedsApproval } from './phase-rules';
@@ -402,6 +403,7 @@ export class StudioStore {
     installSessionProcesses(this.db);
     installCardAgentChoices(this.db);
     installTeamCardAgents(this.db);
+    installTeamProviders(this.db);
     installTeamCardBases(this.db);
     installCardWorkspaces(this.db);
     installPhaseRules(this.db);

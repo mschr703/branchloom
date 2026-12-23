@@ -303,6 +303,8 @@ export interface StudioAPI {
   teamProjectMembers(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('../main/team-remote-client').TeamProjectMember[]>;
   teamProjectPresence(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('./team-presence').TeamPresenceMember[]>;
   setTeamProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: import('./team-presence').TeamPresenceView | null; cardId?: string | null }): Promise<import('./team-presence').TeamPresenceMember[]>;
+  /** Whether the team sees which providers this person has set up. Only the person itself decides. */
+  setTeamProviderSharing(input: import('./team-providers').ProviderScope & import('./team-providers').ProviderSharing): Promise<import('./team-providers').ProviderSharing>;
   teamGithubDeadlines(input: { workspaceId: string; expectedMemberId: string; change?: import('./team-github-deadline').GithubDeadlineChange }): Promise<import('./team-github-deadline').GithubDeadlineMember[]>;
   /** Tells the owner that this device showed the date to the person. */
   noteTeamGithubDeadline(input: { workspaceId: string; expectedMemberId: string; dueAt: string }): Promise<void>;

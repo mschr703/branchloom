@@ -1,0 +1,12 @@
+.team-providers { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 2px 14px; }
+.team-providers ul { display: flex; flex-wrap: wrap; min-width: 0; gap: 2px 14px; margin: 0; padding: 0; list-style: none; }
+.team-providers li { display: inline-flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 0 5px; }
+.team-providers li strong { color: var(--text); font-weight: 530; }
+.team-providers .agent-identity__provider { width: 14px; height: 14px; flex: none; }
+.team-providers > .text-button { display: inline-flex; align-items: center; gap: 4px; margin-inline: -4px; padding: 2px 4px; font-size: 13px; font-weight: 480; }
+.team-providers-dialog .team-agent-start { margin: 0 0 12px; justify-content: flex-start; font-size: 14px; font-weight: 510; }
+.team-providers-dialog p { margin: 0 0 8px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.team-providers-dialog .inline-error { margin-top: 12px; }
+@media (pointer: coarse), (max-width: 600px) {
+  .team-providers > .text-button { min-height: 44px; }
+}

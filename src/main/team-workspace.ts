@@ -1,6 +1,8 @@
 import { requireReviewableLaunch, requireShareableBoardReviews } from './board-reviews';
 import { installCardDetails, newCardDetails, newCardFields } from './team-card-details';
 import { hostAgentForEntry, reportedAgent } from './team-card-agent';
+import { memberProviders, providersHidden } from './team-providers';
+import type { MemberProvider } from '../shared/team-providers';
 import { checkedTeamAgent, type TeamAgentSetting } from '../shared/team-card-agent';
 import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -83,6 +85,10 @@ export interface TeamProjectMember {
   canManageTask: boolean;
   canStartAgent: boolean;
   canShareResult?: boolean;
+  /** Empty: nothing is known, or the member hides it. */
+  providers: MemberProvider[];
+  /** Only the member learns that the empty list is a choice. */
+  providersHidden?: true;
   colorKey?: TeamMemberColor;
   colorRevision?: number;
   lastCardChangeAt?: string | null;
@@ -1549,6 +1555,7 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
   const grantRows = db.prepare(`SELECT member_id, capability FROM team_project_capability_grants WHERE project_id = ?`)
     .all(projectId) as Array<{ member_id: string; capability: TeamCapability }>;
   const grants = new Set(grantRows.map((row) => `${row.member_id}:${row.capability}`));
+  const providers = memberProviders(db, projectId);
   return rows.flatMap((row) => {
     if (!hostedAccountAvailable(db, row.hosted_account_id)) return [];
     const access = row.role === 'owner' ? 'edit' : row.access ?? projectDefault?.access ?? 'edit';
@@ -1570,6 +1577,7 @@ export function listTeamProjectMembers(db: Database.Database, credential: string
       projectAccess: canWrite ? 'edit' as const : 'read' as const,
       canEditDraft, canManageTask, canStartAgent,
       ...(actor.role === 'owner' ? { canShareResult: row.role !== 'viewer' && can('share_result') } : {}),
+      providers: providers.get(row.id) ?? [], ...(actor.id === row.id && providersHidden(db, row.id) ? { providersHidden: true as const } : {}),
       colorKey: memberColor(row.id, row.color_key), colorRevision: row.color_revision,
       lastCardChangeAt: lastChange?.changed_at ?? null,
       lastCardChangeCard: lastChange?.title ? { id: lastChange.card_id, title: sharedTeamTitle(lastChange.title) } : null }];

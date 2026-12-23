@@ -26,6 +26,7 @@ import { ManagedTeamProjects } from './ManagedTeamProjects';
 import { ProjectRepositories } from './ProjectRepositories';
 import { TeamProjectProfile } from './TeamProjectProfile';
 import { memberMonogram, ProfileButton, TeamPortrait } from './TeamProfile';
+import { TeamMemberProviders } from './TeamMemberProviders';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
 import { TeamManagerAttention } from './TeamManagerAttention';
@@ -353,7 +354,10 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
             {project?.githubDue && <small className="team-member-github">{githubDeadlineText(language)('until', {
               date: new Date(project.githubDue).toLocaleDateString(languageLocale(language), { dateStyle: 'medium' }) })}</small>}
           </div>
-          {hasAccess ? <TeamPeopleActivity member={profile} activity={activity} onOpenCard={onOpenCard} />
+          {hasAccess ? <TeamPeopleActivity member={profile} activity={activity} onOpenCard={onOpenCard}>
+            {project && <TeamMemberProviders member={project} onSaved={onRoleChanged}
+              scope={self && workspaceId && projectId && onRoleChanged ? { workspaceId, projectId, expectedMemberId: member.id } : undefined} />}
+          </TeamPeopleActivity>
             : <span className="team-member-evidence" />}
           <div className="team-member-access">
             {!hasAccess ? t.noProject : localAccess ? t[localAccess] : project && projectAccess(project)}

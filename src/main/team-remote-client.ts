@@ -63,6 +63,8 @@ import { checkedTeamLabels } from './team-board-labels';
 import { checkedFixedAgent, checkedTeamAgent, sameTeamAgent, TEAM_AGENT_ANSWERS, TEAM_AGENT_BYTES, TEAM_AGENT_UNRELEASED, TEAM_AGENT_UNSUPPORTED,
   type TeamAgentSetting, type TeamCardAgent,
   type TeamCardAgentChange, type TeamCardAgentReceipt } from '../shared/team-card-agent';
+import { checkedMemberProviders, checkedProviderChange, PROVIDER_BYTES, PROVIDERS_UNSUPPORTED, type MemberProvider,
+  type ProviderReport, type ProviderScope, type ProviderSharing } from '../shared/team-providers';
 import { checkedTeamBase, sameTeamBase, TEAM_BASE_ANSWERS, TEAM_BASE_BYTES, TEAM_BASE_GROUPED, TEAM_BASE_REPOSITORIES, TEAM_BASE_UNSUPPORTED, validTeamBranch,
   type TeamCardBase, type TeamCardBaseChange, type TeamCardBaseReceipt } from '../shared/team-card-base';
 import { checkedCardPhase, checkedRulesChange, checkedRulesReceipt, checkedTeamRules, TEAM_PHASE_APPROVAL, TEAM_READ_ONLY, TEAM_RULES_ANSWERS, TEAM_RULES_BYTES,
@@ -323,6 +325,10 @@ export interface TeamProjectMember {
   canManageTask: boolean;
   canStartAgent: boolean;
   canShareResult?: boolean;
+  /** Missing on a server that does not know providers. Empty: nothing is known, or the member hides it. */
+  providers?: MemberProvider[];
+  /** Only in the own row: the member hides the providers from the team. */
+  providersHidden?: true;
   /** Only a service that confirms accounts sends it, and only to the owner and to this person. */
   github?: MemberGithub;
   /** Code rights depend on a confirmed account from this date on, and none is confirmed yet. Same readers. */
@@ -2996,6 +3002,15 @@ export class TeamRemoteClient {
     return { memberId: input.memberId, displayName: value.displayName, picture: value.picture, revision: value.revision };
   }
 
+  /** What the own devices say about their providers. Without a change it only reads whether the team may see it. */
+  async memberProviders(input: ProviderScope, change?: ProviderReport | ProviderSharing): Promise<ProviderSharing> {
+    if (![input.projectId, input.expectedMemberId].every(id => UUID.test(id))) throw Error('Invalid team project.');
+    const value = record(await this.projectRead(input, `/v1/projects/${input.projectId}/members/${input.expectedMemberId}/providers`,
+      change && { ...checkedProviderChange({ ...change }) }, 15_000, PROVIDER_BYTES));
+    if (typeof value?.shown !== 'boolean') throw Error('Coordinator returned an invalid provider answer.');
+    return { shown: value.shown };
+  }
+
   async projectMembers(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<TeamProjectMember[]> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team project.');
     const value = record(await this.projectRead(input, `/v1/projects/${input.projectId}/members`));
@@ -3030,6 +3045,9 @@ export class TeamRemoteClient {
         (!UUID.test(lastCard.id as string) || typeof lastCard.title !== 'string' ||
           !lastCard.title.trim() || lastCard.title.length > 160 || !member.lastCardChangeAt))
         throw new Error('Coordinator returned an invalid project roster.');
+      let providers: MemberProvider[] | undefined;
+      try { providers = checkedMemberProviders(member.providers); }
+      catch { throw new Error('Coordinator returned an invalid project roster.'); }
       ids.add(member.id);
       return { id: member.id, displayName: member.displayName, role: member.role as TeamRole, ...marks,
         roleRevision: member.roleRevision as number,
@@ -3039,6 +3057,7 @@ export class TeamRemoteClient {
         canManageTask: member.canManageTask, canStartAgent: member.canStartAgent,
         ...(typeof member.canShareResult === 'boolean' ? { canShareResult: member.canShareResult } : {}),
         ...(github && { github: { id: github.id as string, login: github.login as string } }), ...dueMark(member),
+        ...(providers && { providers }), ...(member.providersHidden === true && { providersHidden: true as const }),
         colorKey: memberColor(member.id, member.colorKey as string | undefined),
         colorRevision: member.colorRevision === undefined ? undefined : member.colorRevision as number,
         lastCardChangeAt: member.lastCardChangeAt === undefined ? undefined : member.lastCardChangeAt as string | null,
@@ -3725,6 +3744,7 @@ export class TeamRemoteClient {
       if (response.status === 422) throw Error(projectProfileTaken);
       if (response.status === 400) throw Error('Invalid request body');
     }
+    if (path.endsWith('/providers') && [404, 405, 501].includes(response.status)) throw Error(PROVIDERS_UNSUPPORTED);
     if (!response.ok && path.endsWith('/profile')) {
       if (response.status === 404) throw Error(profileUnavailable);
       if (response.status === 409) throw Error(profileChanged);
