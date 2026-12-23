@@ -41,8 +41,8 @@ it('shows the rules the board already uses, in board order and with the origin o
   expect(row('Automatische Warteschlange')?.textContent).toBe('Pausiert');
   expect(row('Gespeicherte Workflows')?.textContent).toBe('2');
   expect(row('To Do')?.textContent).toBe('Noch kein Agent zugewiesen.');
-  expect(row('Building')?.textContent).toMatch(/Automatisch.*column-model.*High.*Modell aus der Spalte/);
-  expect(row('Checking')?.textContent).toMatch(/Manuell.*profile-model.*Modell aus dem Agentenprofil/);
+  expect(row('Building')?.textContent).toMatch(/Agent sofort starten.*column-model.*High.*Modell aus der Spalte/);
+  expect(row('Checking')?.textContent).toMatch(/Nichts starten.*profile-model.*Modell aus dem Agentenprofil/);
   expect(row('Gone')?.textContent).toBe('Noch kein Agent zugewiesen.');
   expect(panel().textContent).toContain('Bei blockierten Karten mit anderen Aufgaben weitermachen');
   expect(panel().textContent).not.toContain('Ruhende Queue');
