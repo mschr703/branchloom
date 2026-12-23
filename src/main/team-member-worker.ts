@@ -338,6 +338,9 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   });
 }
 
+/** The task itself is fixed with the reservation. An earlier card may still get a newer result until the claim. */
+const ownTask = (task: TeamMemberRun['task']) => JSON.stringify({ ...task, predecessors: undefined });
+
 /** One deliberate run on a member's machine. An uncertain claim is never retried into a second process. */
 export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise<TeamMemberWorkerResult> {
   if (!input || ![input.workspaceId, input.projectId, input.cardId, input.mutationId, input.deviceId]
@@ -421,10 +424,10 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (input.follow && !binding) throw new Error('Die Absprache für diesen Folgestart fehlt.');
     if (input.correction && (!binding || check?.recordsCardId !== run.cardId))
       throw new Error('Die Absprache für diese Korrektur hat sich geändert.');
-    const parts = memberStartParts({ title: run.cardTitle, ...memberCardText(run), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext,
+    const partsOf = (from: TeamMemberRun) => memberStartParts({ title: run.cardTitle, ...memberCardText(from), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext,
       ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly,
       ...(agent && { agentKind: agent.kind }), ...(!repo && { folder: { path: root, at: run.baseCommit } }) });
-    let start = composeStart(parts, input.leaveOut);
+    let parts = partsOf(run), start = composeStart(parts, input.leaveOut);
     if (start.surplus) throw new Error('Member task prompt is too long.');
     if (!isAbsolute(input.worktreeBase)) throw new Error('Member worktree directory must be absolute.');
     await input.checkoutSession?.assertCurrent();
@@ -460,7 +463,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (response.run.actorId !== run.actorId || response.run.baseCommit !== run.baseCommit ||
       response.run.cardTitle !== run.cardTitle || response.run.cardBrief !== run.cardBrief ||
       response.run.designProofRevision !== run.designProofRevision ||
-      JSON.stringify(response.run.task) !== JSON.stringify(run.task) ||
+      ownTask(response.run.task) !== ownTask(run.task) ||
       (response.run.cardPlanningContext ?? '') !== planningContext) {
       throw new Error('Member run changed between reservation and claim. Inspect it before starting another process.');
     }
@@ -522,6 +525,12 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     try {
       let teamEnvironment: typeof NO_TEAM_AGENT_ACCESS | undefined;
       let args = unlinkedArgs;
+      // Only the claim says what the earlier cards left. Meanwhile somebody may have corrected or deleted it.
+      parts = partsOf(response.run);
+      if (args) {
+        start = composeStart(parts, input.leaveOut);
+        args = launchArgs(start.text);
+      }
       let context: RunContextCounts = { addedCharacters: 0 };
       const supplement = channel && !localSignal.aborted && !response.run.stopRequestedAt
         ? await input.supplements!.register({ workspaceId: run.workspaceId, expectedMemberId: run.actorId,

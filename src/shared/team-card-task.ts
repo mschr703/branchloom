@@ -1,5 +1,6 @@
 import { DESIGN_RULE_LIMIT } from './design-guide';
 import { checkedEarlierRun, type TeamEarlierRun } from './team-earlier-run';
+import { checkedFinishedCards, type TeamFinishedCard } from './team-finished-card';
 
 /** What a team card says about its task besides title and description. The team server sends it only to people
  * who may start agents in the project, before a start and with it. Never store it in a report or on the board. */
@@ -17,6 +18,8 @@ export interface TeamCardTask {
   /** What the last run of the card left, null if there is none. Missing where runs pass their notes on in another way:
    * within a team agreement, or if the team server is older. Then nobody asks for them either. */
   previous?: TeamEarlierRun | null;
+  /** The finished cards this one builds on, newest first. Missing if the team server is older. */
+  predecessors?: TeamFinishedCard[];
 }
 
 export const TASK_REASONS = 10;
@@ -32,10 +35,11 @@ export function checkedCardTask(value: unknown): TeamCardTask {
     return input.map((item) => text(item, most, 1));
   };
   if (!value || typeof value !== 'object') throw Error('Team card task is invalid.');
-  const { area, labels, nextStep, criteria, larger, reasons, design, previous } = value as Partial<TeamCardTask>;
+  const { area, labels, nextStep, criteria, larger, reasons, design, previous, predecessors } = value as Partial<TeamCardTask>;
   if (larger === undefined) throw Error('Team card task is invalid.');
   return { area: text(area, 80), labels: list(labels, 12, 32), nextStep: text(nextStep, 240), criteria: list(criteria, 30, 500),
     larger: larger && { title: text(larger.title, 200, 1), parts: list(larger.parts, 30, 200) },
     reasons: list(reasons, TASK_REASONS, 1_000), design: text(design, DESIGN_RULE_LIMIT + 1_000),
-    ...(previous !== undefined && { previous: previous && checkedEarlierRun(previous) }) };
+    ...(previous !== undefined && { previous: previous && checkedEarlierRun(previous) }),
+    ...(predecessors !== undefined && { predecessors: checkedFinishedCards(predecessors) }) };
 }

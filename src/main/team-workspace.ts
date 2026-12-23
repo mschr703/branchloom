@@ -763,7 +763,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
         ? { ...binding(), ...checkWorkerStep(store.db, previous, 'repeat', input.stepDigest) } : {};
       if (previous.state === 'reserved')
         checkRunSource(store.db, input.projectId, repository, !!(context.coordination || context.stepDigest));
-      return { run: previous.state === 'reserved' ? withCardTask(store, withMemberDesign(store, memberRun(previous)), previous.task_digest) : memberRun(previous),
+      return { run: previous.state === 'reserved' ? withCardTask(store, withMemberDesign(store, memberRun(previous)), previous.task_digest, hosted) : memberRun(previous),
         repeated: true, ...context, ...(repository && { repository }) };
     }
     assertProjectCanStart(store, input.projectId);
@@ -772,7 +772,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
     requireReviewableLaunch(store.db,card.id,store.column(card.columnId).name);
     const planningContext = savedCardPlanningContext(card);
     assertSafeMemberPrompt(card.title, card.description, planningContext);
-    const taskDigest = reserveCardTask(store, card.id);
+    const taskDigest = reserveCardTask(store, card.id, hosted);
     const revision = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?').get(card.id) as { revision: number };
     if (revision.revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
     if (store.projectQueue(input.projectId).state === 'running' ||
@@ -809,7 +809,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
     const step = commitStep();
     if (repository) saveRunRepository(store.db, id, repository, read());
     else reserveMemberReview(store, run, confirmedBinding.coordination);
-    return { run: withCardTask(store, withMemberDesign(store, run, true), taskDigest), repeated: false, ...confirmedBinding, ...step,
+    return { run: withCardTask(store, withMemberDesign(store, run, true), taskDigest, hosted), repeated: false, ...confirmedBinding, ...step,
       ...(repository && { repository }) };
   }).immediate();
 }
@@ -881,7 +881,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     }
     if (input.knowledge !== undefined) saveRunEvidence(store, row.project_id, row.id, input.knowledge);
     if (group) bindManagerRun(store.db, group, 'member', row.id, row.card_id);
-    return { run: withCardTask(store, withMemberDesign(store, memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow)), row.task_digest),
+    return { run: withCardTask(store, withMemberDesign(store, memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow)), row.task_digest, hosted),
       claimed: true, ...step, ...(repository ? { repository } : captureRunHandoff(store, row.id, gate, group)) };
   }).immediate();
 }

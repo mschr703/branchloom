@@ -7,6 +7,7 @@ import { cardRunGate } from './parallel-runs';
 import { includes, pastRuns } from './run-handoff';
 import type { StudioStore } from './store';
 import { coordinationForCard } from './team-coordination';
+import { memberCode } from './team-member-code';
 import { cleanStatus } from './worktree-basis-guards';
 import { standingExtras } from './worktree-extras';
 
@@ -55,7 +56,8 @@ export interface PredecessorCode {
   loose?: true;
 }
 
-interface Place { project: string; commit: string; base: string; own: boolean }
+/** Where a start works. `base` is what a folder of its own is made from. */
+export interface Place { project: string; commit: string; base: string; own: boolean }
 
 /** Null when there is nothing to compare. A broken base is named by the start itself. */
 function startPlace(store: StudioStore, cardId: string, ownFolder: boolean): Place | null {
@@ -70,7 +72,9 @@ function startPlace(store: StudioStore, cardId: string, ownFolder: boolean): Pla
 
 const literal = (path: string) => [`:(top,literal)${path}`, `:(literal)${path}`];
 
-function codeOf(store: StudioStore, cardId: string, place: Place): PredecessorCode {
+export function codeOf(store: StudioStore, cardId: string, place: Place): PredecessorCode {
+  const elsewhere = memberCode(store, cardId, place);
+  if (elsewhere) return elsewhere;
   const runs = pastRuns(store, cardId, 5), last = runs.find((run) => run.git)?.git ?? null, tree = store.cardWorktree(cardId);
   const head = tree ? commitOf(place.project, `refs/heads/${tree.branch}`) : last?.head ?? null;
   const commit = head && (head !== last?.head || runs.some((run) => run.git?.committed)) ? head : null;

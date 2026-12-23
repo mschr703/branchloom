@@ -24,13 +24,14 @@ interface Row {
   changed_paths_json: string; handoff_json: string | null;
 }
 
-/** The last ended runs of members on this card that did something, newest first. Runs in an own repository stay with their members. */
-function rows(db: Database.Database, cardId: string, limit: number): Array<Row & { kept: Kept | null; files: string[] }> {
+/** The last ended runs of members on this card that did something, newest first. Runs in an own repository stay with their members.
+ * `also` names a run that counts although it changed nothing. */
+function rows(db: Database.Database, cardId: string, limit: number, also: string | null = null): Array<Row & { kept: Kept | null; files: string[] }> {
   return (db.prepare(`SELECT r.id, r.project_id, r.card_id, m.display_name AS actor, r.state, r.exit_code, r.created_at, r.updated_at, r.changed_paths_json, r.handoff_json
     FROM team_member_runs r JOIN team_members m ON m.id = r.actor_id
-    WHERE r.card_id = ? AND r.state IN ('succeeded', 'failed') AND r.base_revision >= 0 AND (r.changed_paths_json <> '[]' OR json_extract(r.handoff_json, '$.notes') IS NOT NULL
+    WHERE r.card_id = ? AND r.state IN ('succeeded', 'failed') AND r.base_revision >= 0 AND (r.id = ? OR r.changed_paths_json <> '[]' OR json_extract(r.handoff_json, '$.notes') IS NOT NULL
       OR json_extract(r.handoff_json, '$.git.committed') = 1)
-    ORDER BY r.updated_at DESC, r.rowid DESC LIMIT ?`).all(cardId, limit) as Row[])
+    ORDER BY r.updated_at DESC, r.rowid DESC LIMIT ?`).all(cardId, also, limit) as Row[])
     .map((row) => ({ ...row, kept: row.handoff_json === null ? null : JSON.parse(row.handoff_json) as Kept, files: JSON.parse(row.changed_paths_json) as string[] }));
 }
 
@@ -42,7 +43,7 @@ export function earlierTeamRun(db: Database.Database, cardId: string): TeamEarli
 }
 
 /** The same runs next to those of the device that holds the project. */
-export const memberRunHandoffs = (db: Database.Database, cardId: string, limit: number): RunHandoff[] => rows(db, cardId, limit).map((run) => ({
+export const memberRunHandoffs = (db: Database.Database, cardId: string, limit: number, also?: string | null): RunHandoff[] => rows(db, cardId, limit, also).map((run) => ({
   sessionId: run.id, projectId: run.project_id, cardId: run.card_id, agentName: run.actor, startedAt: run.created_at, endedAt: run.updated_at,
   state: 'exited', finished: run.state === 'succeeded', notes: run.kept?.notes ?? null, editedAt: run.kept?.editedAt ?? null, elsewhere: true,
   git: run.kept?.git ? { ...run.kept.git, preexisting: false, files: run.files.slice(0, 8), fileCount: run.files.length, lines: null } : null }));

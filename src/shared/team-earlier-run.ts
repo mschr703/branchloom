@@ -44,13 +44,19 @@ export function checkedRunNotes(value: unknown): TeamRunNotes {
   return { notes: checkedNotes(notes), git: checkedGit(git) };
 }
 
-/** Read only known fields. A newer team server may say more. */
-export function checkedEarlierRun(value: unknown): TeamEarlierRun {
-  const { runId, startedAt, endedAt, finished, edited, git, ...rest } = (value && typeof value === 'object' ? value : invalid()) as Partial<TeamEarlierRun>;
-  if (typeof runId !== 'string' || !/^[0-9a-f-]{36}$/i.test(runId) || typeof finished !== 'boolean' || typeof edited !== 'boolean') return invalid();
-  const own = checkedRunNotes({ ...rest, git });
-  const files = git?.files ?? [], fileCount = git?.fileCount ?? 0;
+/** The same with the names of the files, as the team server hands it out. */
+export function checkedRunGit(value: unknown): TeamEarlierRun['git'] {
+  const git = checkedGit(value);
+  if (!git) return null;
+  const { files = [], fileCount = 0 } = value as Partial<HandoffGit>;
   if (!Array.isArray(files) || files.length > 8 || files.some((file) => typeof file !== 'string' || !file || file.length > 300)
     || !Number.isSafeInteger(fileCount) || fileCount < files.length || fileCount > 100) return invalid();
-  return { runId, startedAt: time(startedAt), endedAt: time(endedAt), finished, edited, notes: own.notes, git: own.git && { ...own.git, files: [...files], fileCount } };
+  return { ...git, files: [...files], fileCount };
+}
+
+/** Read only known fields. A newer team server may say more. */
+export function checkedEarlierRun(value: unknown): TeamEarlierRun {
+  const { runId, startedAt, endedAt, finished, edited, notes, git } = (value && typeof value === 'object' ? value : invalid()) as Partial<TeamEarlierRun>;
+  if (typeof runId !== 'string' || !/^[0-9a-f-]{36}$/i.test(runId) || typeof finished !== 'boolean' || typeof edited !== 'boolean') return invalid();
+  return { runId, startedAt: time(startedAt), endedAt: time(endedAt), finished, edited, notes: checkedRunNotes({ notes }).notes, git: checkedRunGit(git ?? null) };
 }

@@ -5,6 +5,7 @@ import { failureText } from '../failure-text';
 import { memberRunReport } from '../member-run-report';
 import { startPhrases } from './card-start-language';
 import { useStartPreview } from './CardStartPreview';
+import { MissingCodeNote } from './MissingPredecessorCode';
 
 /** What the agent of this device gets with a team card, right before the button that starts it.
  * A team server that cannot tell yet leaves the plain sentence in its place. */
@@ -15,12 +16,13 @@ export function TeamCardStart({ request, revision, language, disabled, agreement
   children: (start: { blocked: boolean; leaveOut?: StartPartChoice[]; reset: () => void }) => ReactNode;
 }) {
   const read = typeof window.studio.previewTeamMemberStart === 'function' ? (input: MemberStartRequest) => window.studio.previewTeamMemberStart(input) : undefined;
-  const { request: start, blocked, reset, view } = useStartPreview(request, revision, disabled,
+  const { request: start, blocked, reset, view, missing } = useStartPreview(request, revision, disabled,
     { read, message: (error) => memberRunReport(language, failureText(error)) });
   return <>
     {view ?? <p className="remote-card-receives">{[fallback, note].filter(Boolean).join(' ')}</p>}
     {view && note && <p className="field-help">{note}</p>}
     {view && agreement && <p className="field-help">{startPhrases.text(language, 'Die Team-Absprache kommt beim Start dazu.')}</p>}
+    {missing.length > 0 && <MissingCodeNote missing={missing} />}
     {children({ blocked, leaveOut: start?.leaveOut, reset })}
   </>;
 }

@@ -36,6 +36,17 @@ Ist die Arbeit einer Vorgängerkarte noch nicht im Arbeitsordner dieser Karte, f
 
 Ziehst du die Karte in eine Spalte, die sofort startet, oder klickst du auf **Freigeben und starten**, startet in diesem Fall nichts, die Karte bleibt, wo sie ist, und eine Meldung nennt den Grund. Im Kartengespräch, bei einem Agentenwechsel und in einem Workflow fragt Branchloom nicht nach, der Agent erfährt es aber. Karten mit einer Team-Absprache sind ausgenommen, dort regelt die Absprache die Reihenfolge.
 
+### Vorgängerkarten im Team
+
+Bei einer Teamkarte gilt dasselbe, egal ob die Vorgängerkarte auf dem Gerät mit dem Projekt oder bei einem Mitglied lief:
+
+- Wer im Projekt Agenten starten darf, bekommt die Ergebnisse vom Teamserver, in der Vorschau und beim Start. Andere Mitglieder sehen sie nicht.
+- Startet die Person, auf deren Gerät das Projekt liegt, bekommt ihr Agent auch die Ergebnisse aus Läufen der Mitglieder.
+- Berichte und Dateinamen aus Läufen auf dem Gerät mit dem Projekt gehen nicht an Mitglieder. Ihr Agent erfährt nur, dass die Karte fertig ist und ob ihr Code im Startstand liegt.
+- Haben zwei Karten dieselbe Team-Absprache, kommt das Ergebnis nur über die Absprache. Wartet die Karte zusätzlich auf eine Karte außerhalb davon, geht deren Ergebnis wie oben mit.
+- Fehlt der Code einer Vorgängerkarte im Startstand oder ist das nicht sicher, steht das beim Mitglied über dem Startknopf. Der Start bleibt möglich, und der Agent erfährt es. Übernehmen kann das Ergebnis nur, wer das Projekt auf dem eigenen Gerät hat, siehe [Ergebnis eines Mitglieds](TEAM_MEMBER_HANDOFF.md).
+- Ein älterer Teamserver kennt das nicht. Dann fehlt dieser Teil.
+
 ## Läufe auf dem Gerät eines Mitglieds
 
 Startet ein Mitglied eine Teamkarte mit dem eigenen Agenten, hängt der Agent die Übergabe an seine letzte Nachricht. Nur dieser markierte Abschnitt geht nach dem Lauf mit der Laufmeldung an den Teamserver, dazu Commit, geänderte Dateien und ob noch Änderungen ohne Commit da sind. Die übrige Ausgabe bleibt auf dem Gerät des Mitglieds. Der nächste Lauf der Karte bekommt die Übergabe, egal auf welchem Gerät er startet. Im Auftrag steht dabei, dass die Änderungen in einem Arbeitsordner eines Teamgeräts liegen und nur dann im eigenen Ordner sind, wenn sie jemand übernommen hat.

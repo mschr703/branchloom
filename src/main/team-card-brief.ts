@@ -59,6 +59,6 @@ export function readTeamCardBrief(store: StudioStore, credential: string, input:
       .get(projectId, cardId, expectedRevision);
     if (!card) throw Error('Card changed. Reload before applying this team action.');
     return checkedCardBrief(input, { workspaceId, projectId, memberId: actor.id, cardId, ...card,
-      ...(input.withTask && { task: { title: store.card(cardId).title, ...teamCardTask(store, cardId) }, base: resolveCardRunBase(store, projectId, cardId, hosted).commit }) });
+      ...(input.withTask && { task: { title: store.card(cardId).title, ...teamCardTask(store, cardId, hosted) }, base: resolveCardRunBase(store, projectId, cardId, hosted).commit }) });
   })();
 }

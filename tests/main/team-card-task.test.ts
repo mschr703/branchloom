@@ -39,7 +39,7 @@ async function fixture() {
 
 const task = { area: 'Shop', labels: ['Oberfläche'], nextStep: 'Farbe prüfen',
   criteria: ['Neben jedem Getränk steht der Preis.', 'Bei zu wenig Münzen ist er rot.'],
-  larger: { title: 'Getränkeautomat bauen', parts: ['Münzen einwerfen'] }, reasons: [], design: '', previous: null };
+  larger: { title: 'Getränkeautomat bauen', parts: ['Münzen einwerfen'] }, reasons: [], design: '', previous: null, predecessors: [] };
 
 it('hands the device everything the card says about its task, before the start and with it', async () => {
   const f = await fixture();
@@ -96,7 +96,7 @@ it('names the reason of a change only to a device that continues earlier work', 
     expectedContentRevision: f.revision(), title, description: 'Der Automat zeigt den Preis.', reason });
   change('Preis zeigen', 'Kürzerer Titel.');
   // Nobody has worked on the card yet, so there is nothing to compare with.
-  expect(teamCardTask(f.store, f.cardId).reasons).toEqual([]);
+  expect(teamCardTask(f.store, f.cardId, false).reasons).toEqual([]);
   const finish = async (state: 'succeeded' | 'failed') => {
     const { run } = await f.reserve();
     await f.client(f.editor).claimMemberRun(f.act(run.id));
@@ -108,7 +108,7 @@ it('names the reason of a change only to a device that continues earlier work', 
   expect((await finish('failed')).task?.reasons).toEqual(['Rot fehlte.']);
   // A failed run did not settle it. The next successful one does.
   expect((await finish('succeeded')).task?.reasons).toEqual(['Rot fehlte.']);
-  expect(teamCardTask(f.store, f.cardId).reasons).toEqual([]);
+  expect(teamCardTask(f.store, f.cardId, false).reasons).toEqual([]);
 });
 
 it('sends the approved design rules on their own, so the text can keep them apart from the description', async () => {
@@ -128,4 +128,17 @@ it('takes nothing but complete, bounded data from a team server', () => {
     { ...task, labels: [1] }, { ...task, larger: { title: '', parts: [] } }, { ...task, larger: undefined }, { ...task, area: 'x'.repeat(201) },
     { ...task, reasons: ['x'.repeat(1_001)] }, { ...task, design: 'x'.repeat(4_001) }, { ...task, nextStep: 'a\0b' }])
     expect(() => checkedCardTask(wrong)).toThrow('invalid');
+});
+
+it('takes the results of earlier cards only complete and bounded, and does without them from an older server', () => {
+  const card = { cardId: randomUUID(), title: 'Münzen prüfen', done: 'run', at: '2026-12-01T10:00:00.000Z', changed: false, corrected: false, withheld: false,
+    notes: { new: 'Münzen zählen.', use: '', checked: '', open: '' }, git: { head: 'a'.repeat(40), committed: true, dirty: false, files: ['coins.ts'], fileCount: 1 }, code: { commit: 'a'.repeat(40), reason: 'apart' } };
+  const read = (value: unknown) => checkedCardTask({ ...task, predecessors: value }).predecessors;
+  expect(read([{ ...card, later: 1, code: { ...card.code, later: 1 } }])).toEqual([card]);
+  expect(read([{ ...card, done: 'user', at: '', notes: null, git: null, code: null }])).toHaveLength(1);
+  const { predecessors: _, ...older } = task;
+  expect(checkedCardTask(older)).toEqual(older);
+  for (const wrong of [null, {}, Array(9).fill(card), [null], [{ ...card, cardId: 'x' }], [{ ...card, title: ' ' }], [{ ...card, title: 'x'.repeat(201) }], [{ ...card, done: 'maybe' }], [{ ...card, at: 'gestern' }],
+    [{ ...card, withheld: undefined }], [{ ...card, notes: { new: 'x' } }], [{ ...card, notes: { ...card.notes, new: 'x'.repeat(1_601) } }], [{ ...card, git: { ...card.git, files: [''] } }],
+    [{ ...card, code: undefined }], [{ ...card, code: { commit: 'HEAD', reason: null } }], [{ ...card, code: { commit: null, reason: 'project' } }]]) expect(() => read(wrong)).toThrow('invalid');
 });

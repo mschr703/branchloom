@@ -9,7 +9,7 @@ import { listReviewComments, previewCardDiff } from './diff-review';
 import { clip, compact } from './memory-passage';
 import { listReviewRules } from './review-rules';
 import { missingPredecessorCode, predecessorCode, predecessors } from './predecessor-code';
-import { DETAILED, missingCodeText, predecessorFacts, resultsText } from './predecessor-results';
+import { DETAILED, missingCodeText, predecessorFacts, resultsText, type PredecessorFacts } from './predecessor-results';
 import { previousRunText } from './run-handoff';
 import { DONE_MARKER, REVIEW_PASS_MARKER } from './run-markers';
 import { assertSafeModelContext, scanModelContext, type ModelContextField } from './sensitive-content';
@@ -83,17 +83,21 @@ function listPart(id: StartPartId, head: string, entries: readonly string[], tot
   return shown(entries.length);
 }
 
+/** What the finished cards before this one left. Whoever leaves the reports out still has to tell the agent what it will not find. */
+export function resultParts(results: readonly PredecessorFacts[], missing: MissingPredecessorCode[]): StartPart[] {
+  if (!results.length) return [];
+  const shown = (detailed: number): StartPart => ({ id: 'predecessors', count: results.length, text: resultsText(results, detailed),
+    shorter: (fewer) => shown(Math.min(fewer, detailed)) });
+  return [shown(DETAILED), ...(missing.length ? [{ id: 'missing-code' as const, count: missing.length, text: missingCodeText(missing), missingCode: missing,
+    check: [{ field: 'Titel der Vorgängerkarte', text: missing.map((item) => item.title).join('\n') }] }] : [])];
+}
+
 /** The agreement of a team already carries what its other cards left. */
 function predecessorParts(store: StudioStore, { cardId, checkout }: StartRequest, readCode: typeof predecessorCode): StartPart[] {
   const cards = predecessors(store, cardId);
   if (!cards.length) return [];
   const ownFolder = checkout.ownFolder || checkout.creates === true, code = readCode(store, cardId, ownFolder, cards);
-  const results = predecessorFacts(store, cards, code), missing = missingPredecessorCode(store, cardId, ownFolder, cards, code);
-  const shown = (detailed: number): StartPart => ({ id: 'predecessors', count: cards.length, text: resultsText(results, detailed),
-    shorter: (fewer) => shown(Math.min(fewer, detailed)) });
-  // Whoever leaves the reports out still has to tell the agent what it will not find.
-  return [shown(DETAILED), ...(missing.length ? [{ id: 'missing-code' as const, count: missing.length, text: missingCodeText(missing), missingCode: missing,
-    check: [{ field: 'Titel der Vorgängerkarte', text: missing.map((item) => item.title).join('\n') }] }] : [])];
+  return resultParts(predecessorFacts(store, cards, code), missingPredecessorCode(store, cardId, ownFolder, cards, code));
 }
 
 /** Comments and checks count only for the files the agent is going to see. */

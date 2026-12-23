@@ -4,6 +4,7 @@ import { clip, compact } from './memory-passage';
 import type { Predecessor, PredecessorCode } from './predecessor-code';
 import { pastRuns, reportLines } from './run-handoff';
 import type { StudioStore } from './store';
+import { memberRunHandoffs } from './team-run-notes';
 
 /** What one finished card may say, title and facts included. */
 const ROOM = 800;
@@ -25,11 +26,23 @@ export interface PredecessorFacts {
   corrected: boolean;
   notes: HandoffNotes | null;
   git: RunHandoff['git'];
+  /** The team server names it. Its report stays on the device that holds the project, or somebody else finished it. */
+  team?: { withheld: boolean };
+}
+
+/** What ran on this card, here or on the device of a member, newest first. */
+export const everyRun = (store: StudioStore, cardId: string, limit: number, also?: string | null): RunHandoff[] =>
+  [...pastRuns(store, cardId, limit), ...memberRunHandoffs(store.db, cardId, limit, also)].sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, limit);
+
+/** A run on this device notes the revision of its card. The team server keeps the words themselves. */
+function changedSince(store: StudioStore, run: RunHandoff, card: Predecessor): boolean {
+  if (run.elsewhere) return Boolean(store.db.prepare('SELECT 1 FROM team_member_runs r JOIN cards c ON c.id = r.card_id WHERE r.id = ? AND (c.title <> r.card_title OR c.description <> r.card_brief)').get(run.sessionId));
+  const revision = store.db.prepare('SELECT content_revision FROM session_card_revisions WHERE session_id = ?').pluck().get(run.sessionId) as number | undefined;
+  return revision !== undefined && revision < card.revision;
 }
 
 /** Without a finished run there is no report, whatever the agent wrote. */
-function facts(store: StudioStore, card: Predecessor, code: PredecessorCode | null): PredecessorFacts {
-  const [last, ...earlier] = pastRuns(store, card.cardId, 5);
+export function cardFacts(store: StudioStore, card: Predecessor, code: PredecessorCode | null, [last, ...earlier] = everyRun(store, card.cardId, 5)): PredecessorFacts {
   // An agent someone works with never ends by itself. Their own confirmation says whether that run was done.
   const done = last?.finished ? 'run' : last?.state === 'stopped' && (card.by === 'released' || card.by === 'approved') ? 'confirmed' : 'user';
   const known = { title: card.title, done, at: last?.endedAt ?? last?.startedAt ?? '', code } as const;
@@ -38,24 +51,25 @@ function facts(store: StudioStore, card: Predecessor, code: PredecessorCode | nu
   const built = [last, ...earlier.filter((run) => run.finished)].find((run) => run.git && (run.git.committed || run.git.fileCount > 0)) ?? last;
   const notes = built === last || !built.notes || !last.notes ? last.notes ?? built.notes
     : { ...built.notes, checked: last.notes.checked || built.notes.checked, open: last.notes.open || built.notes.open };
-  const revision = store.db.prepare('SELECT content_revision FROM session_card_revisions WHERE session_id = ?').pluck().get(last.sessionId) as number | undefined;
-  return { ...known, changed: revision !== undefined && revision < card.revision, corrected: Boolean(last.editedAt || built.editedAt), notes, git: built.git };
+  return { ...known, changed: changedSince(store, last, card), corrected: Boolean(last.editedAt || built.editedAt), notes, git: built.git };
 }
 
-/** Newest first, cards without a run last. */
+/** Cards without a run come last. */
+export const newestFirst = <T extends { at: string }>(cards: T[]): T[] => cards.sort((a, b) => b.at.localeCompare(a.at));
+
 export const predecessorFacts = (store: StudioStore, cards: readonly Predecessor[], code: Map<string, PredecessorCode>): PredecessorFacts[] =>
-  cards.map((card) => facts(store, card, code.get(card.cardId) ?? null)).sort((a, b) => b.at.localeCompare(a.at));
+  newestFirst(cards.map((card) => cardFacts(store, card, code.get(card.cardId) ?? null)));
 
 /** One finished card as data for the next agent. Reads nothing itself. */
 export function predecessorText({ code, ...card }: PredecessorFacts): string {
-  const title = titleOf(card), day = card.at.slice(0, 10);
-  if (card.done === 'user') return `${title}: finished by the user.`;
+  const title = titleOf(card), day = card.at.slice(0, 10), person = card.team ? 'a person of the team' : 'the user';
+  if (card.done === 'user') return `${title}: finished by ${person}.`;
   const place = !code?.commit ? '' : `, commit ${code.commit.slice(0, 10)}`
     + (code.reason === 'unknown' ? '' : code.reason === 'apart' || code.reason === 'behind' ? ', not in this folder' : ', included in this folder');
   const loose = !code?.loose ? '' : place ? ', with more changes without a commit' : ', changes in this folder without a commit';
-  const head = `${title}: ${card.done === 'run' ? `finished ${day}` : `stopped ${day} and confirmed by the user`}${place}${loose}.`
-    + (card.changed ? ' Its task changed after that.' : '') + (card.corrected ? ' Report corrected by the user.' : '')
-    + (card.notes ? '' : '\n  No report from the agent.');
+  const head = `${title}: ${card.done === 'run' ? `finished ${day}` : `stopped ${day} and confirmed by ${person}`}${place}${loose}.`
+    + (card.changed ? ' Its task changed after that.' : '') + (card.corrected ? ` Report corrected by ${person}.` : '')
+    + (card.notes ? '' : card.team?.withheld ? '\n  Its report stays on the device it ran on.' : '\n  No report from the agent.');
   return head + reportLines(card, ROOM - head.length, '  ');
 }
 
