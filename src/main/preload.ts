@@ -296,6 +296,13 @@ const studio: StudioAPI = {
     ipcRenderer.on('studio:team-whiteboard-event', listener);
     return () => ipcRenderer.removeListener('studio:team-whiteboard-event', listener);
   },
+  startTeamBoardWatch: (input) => invoke('startTeamBoardWatch', input),
+  stopTeamBoardWatch: (watchId) => invoke('stopTeamBoardWatch', watchId),
+  onTeamBoardEvent: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: Parameters<typeof callback>[0]): void => callback(payload);
+    ipcRenderer.on('studio:team-board-event', listener);
+    return () => ipcRenderer.removeListener('studio:team-board-event', listener);
+  },
   updateTeamCardDraft: (input) => invoke('updateTeamCardDraft', input),
   stageTeamCardDraftUpdate: (input) => invoke('stageTeamCardDraftUpdate', input),
   pendingTeamCardDraftUpdates: (input) => invoke('pendingTeamCardDraftUpdates', input),

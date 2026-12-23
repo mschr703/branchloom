@@ -480,6 +480,9 @@ export interface StudioAPI {
   startTeamWhiteboardWatch(input: { watchId: string; workspaceId: string; projectId: string; clientId: string }): Promise<void>;
   stopTeamWhiteboardWatch(watchId: string): Promise<void>;
   onTeamWhiteboardEvent(callback: (event: import('./team-whiteboard').TeamWhiteboardWindowEvent) => void): () => void;
+  startTeamBoardWatch(input: import('./team-board-watch').TeamBoardWatchInput): Promise<void>;
+  stopTeamBoardWatch(watchId: string): Promise<void>;
+  onTeamBoardEvent(callback: (event: import('./team-board-watch').TeamBoardWatchEvent) => void): () => void;
   updateTeamCardDraft(input: DraftEditorTarget & import('../main/team-draft-outbox').PendingTeamDraftUpdate): Promise<import('../main/team-card-draft').TeamCardDraft & { repeated: boolean }>;
   stageTeamCardDraftUpdate(input: DraftEditorTarget & import('../main/team-draft-outbox').StagedTeamDraftUpdate): Promise<void>;
   pendingTeamCardDraftUpdates(input: DraftReadTarget): Promise<import('../main/team-draft-outbox').PendingTeamDraftUpdate[]>;

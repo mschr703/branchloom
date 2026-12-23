@@ -46,6 +46,7 @@ import { useBoardReviewData } from './useBoardReviewData';
 import { useTeamBoardSelection } from './TeamBoardSelection';
 import { useTeamBoardPositions, TeamCardActions } from './TeamBoardPositions';
 import { useTeamBoardMoves } from './TeamBoardMoves';
+import { useTeamBoardLive } from '../use-team-board-live';
 import { BoardScroll } from './BoardScroll';
 import { ColumnGrip, ColumnOrder } from './ColumnGrip';
 import { BoardAgentExchange } from './BoardAgentExchange';
@@ -603,12 +604,14 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     } finally { if (generation === boardRead.current) boardPending.current = false; }
   }, [workspaceId, projectId, pinnedReader, selectCard, restart, language]);
 
+  const readDue = useTeamBoardLive({ workspaceId, projectId, reading: boardPending,
+    read: () => { void readBoard().catch(() => { /* Displayed by readBoard. */ }); } });
   useEffect(() => {
     const load = () => { void readBoard().catch(() => { /* Displayed by readBoard. */ }); };
     load();
-    const timer = setInterval(() => { if (!document.hidden && !boardPending.current) load(); }, 3_000);
+    const timer = setInterval(() => { if (!document.hidden && !boardPending.current && readDue()) load(); }, 3_000);
     return () => { boardRead.current++; clearInterval(timer); };
-  }, [readBoard, reloadToken, focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token]);
+  }, [readBoard, readDue, reloadToken, focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token]);
 
   useEffect(() => {
     if (!ownMemberId) return;

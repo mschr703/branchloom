@@ -9,6 +9,7 @@ import { ResultModelService } from './result-model-service';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { AgentPreset, CommandTerminalEvent, QueueState, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
+import { TeamBoardWatches } from './team-board-watch';
 import { PersonalAccountClient } from './personal-account';
 import { CloudAccountClient, cloudCode } from './cloud-account-client';
 import { profileForDistribution, resolveCloudAccountOrigin } from './cloud-account-origin';
@@ -268,11 +269,13 @@ let teamBoardHttp: TeamBoardHttp | null = null;
 let teamLocalService: TeamLocalService | null = null;
 const teamDraftWatches = new Map<string, AbortController>();
 const teamWhiteboardWatches = new Map<string, AbortController>();
+let teamBoardWatches: TeamBoardWatches | null = null;
 function stopAllTeamDraftWatches(): void {
   for (const controller of teamDraftWatches.values()) controller.abort();
   teamDraftWatches.clear();
   for (const controller of teamWhiteboardWatches.values()) controller.abort();
   teamWhiteboardWatches.clear();
+  teamBoardWatches?.stopAll();
 }
 let tailnetBoardHttp: TeamBoardHttp | null = null;
 let tailnetBoardIp: string | null = null;
@@ -1112,6 +1115,11 @@ function installIpc(): void {
     teamWhiteboardWatches.get(watchId)?.abort();
     teamWhiteboardWatches.delete(watchId);
   });
+  const boardWatches = teamBoardWatches = new TeamBoardWatches(
+    (input, onEvent, signal) => teamRemoteClient.streamBoard(input, onEvent, signal),
+    (event) => { if (window && !window.isDestroyed()) window.webContents.send('studio:team-board-event', event); });
+  bind('startTeamBoardWatch', (input: Parameters<StudioAPI['startTeamBoardWatch']>[0]) => boardWatches.start(input));
+  bind('stopTeamBoardWatch', (watchId: string) => boardWatches.stop(watchId));
   // An old editor must never submit unsent updates under the next saved account.
   function pinnedDraft<T extends { expectedMemberId: string }>(input: T): T {
     if (typeof input?.expectedMemberId !== 'string' || !input.expectedMemberId)

@@ -45,6 +45,7 @@ import { checkedTeamLabels } from './team-board-labels';
 import { readTeamPlanSnapshot, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
 import { MAX_FULL_TEAM_BOARD_CARDS } from '../shared/whiteboard-board-map';
 import { teamBoardSnapshot } from './team-board';
+import { BOARD_STREAM_LIMIT, TeamBoardSignals } from './team-board-signals';
 import { changeSharedProof, listSharedProofs, pruneDesignProofs, readSharedProof } from './team-design-proofs';
 import { PROOF_BODY_LIMIT, PROOF_UNAVAILABLE, type ProofCommand } from '../shared/team-design-proofs';
 import { LIVE_CHANGED, LIVE_DENIED, LIVE_LIMIT } from '../shared/team-live-preview';
@@ -143,6 +144,7 @@ type WhiteboardSelectionRecord = TeamWhiteboardSelectionMember & { credential: s
 /** In-memory state shared by the listeners of one local host, never persisted or exported. */
 export class TeamCoordinatorLiveState {
   readonly previews = new TeamLivePreviews();
+  readonly boards = new TeamBoardSignals();
   readonly subscribers = new Set<DraftSubscriber>();
   readonly presence = new Map<string, PresenceRecord>();
   readonly typing = new DiscussionActivityStore();
@@ -320,6 +322,7 @@ export class TeamCoordinatorHttp {
 
   async close(): Promise<void> {
     this.liveState.previews.close(this.instance);
+    this.liveState.boards.close(this.instance);
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
     for (const subscriber of this.subscribers) {
@@ -1111,6 +1114,9 @@ export class TeamCoordinatorHttp {
         return;
       }
       const board = /^\/v1\/projects\/([0-9a-f-]{36})\/board$/.exec(path);
+      const boardEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/events$/.exec(path);
+      if (request.method === 'GET' && boardEvents) return this.liveState.boards.open(this.store.db,
+        { response, credential: actorCredential, projectId: boardEvents[1]!, listenerId: this.instance });
       const createCard = /^\/v1\/projects\/([0-9a-f-]{36})\/cards$/.exec(path);
       if (request.method === 'POST' && createCard) {
         const value = await body(request, TEAM_CARD_CREATE_BYTES);
@@ -1597,6 +1603,8 @@ export class TeamCoordinatorHttp {
         reply(response, 403, { error: 'Project write is not permitted.' });
       } else if (message === LIVE_LIMIT || message === LIVE_DENIED || message === LIVE_CHANGED) {
         reply(response, message === LIVE_LIMIT ? 429 : message === LIVE_DENIED ? 403 : 409, { error: message });
+      } else if (message === BOARD_STREAM_LIMIT) {
+        reply(response, 429, { error: message });
       } else if (message === profileChanged || message === profileTaken || message === PROOF_UNAVAILABLE ||
           message === projectProfileConflict || message === projectProfileTaken) {
         reply(response, message === profileTaken || message === projectProfileTaken ? 422 : 409, { error: message });

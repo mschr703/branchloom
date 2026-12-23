@@ -47,6 +47,7 @@ import { cloudShortCodePattern } from '../shared/team-invite-code';
 import type { SavedTeamConnection, TeamConnectionSecret } from './team-connection-store';
 import { TeamConnectionStore, checkedCoordinatorUrl, teamCoordinatorTransport } from './team-connection-store';
 import { activeTailnetIPv4 } from './team-review-tailnet';
+import { readBoardStream } from './team-board-watch';
 import { enableLanSystemTrust, isLanHttpsOrigin } from './team-lan-proxy';
 import { TeamJoinAttemptStore } from './team-join-attempt';
 import type { ActiveTeamInvitation, AssignableTeamRole, TeamMember, TeamRole, TeamMemberColor, TeamMemberRunEvent, TeamCardRunEventPage,
@@ -3426,6 +3427,17 @@ export class TeamRemoteClient {
       if (!signal.aborted) throw error;
     } finally { clearTimeout(idleTimer); await reader.cancel().catch(() => undefined); }
     if (!signal.aborted) throw new Error('Coordinator event stream closed.');
+  }
+
+  /** Only says that something changed. The board is still read with this member's own rights. */
+  async streamBoard(input: { workspaceId: string; projectId: string }, onEvent: (event: 'connected' | 'changed') => void,
+    signal: AbortSignal): Promise<void> {
+    if (!UUID.test(input.projectId)) throw new Error('Invalid team board watch.');
+    const connection = await this.connections.get(input.workspaceId);
+    if (!connection) throw new Error('This team workspace is not saved on this device.');
+    return readBoardStream((active) => this.guardedRequest(
+      `${connection.coordinatorUrl}/v1/projects/${input.projectId}/board/events`,
+      { headers: { Authorization: `Bearer ${connection.credential}` }, signal: active }), onEvent, signal);
   }
 
   /** Reconnect is owned by the main-process watch loop; every event is validated before UI delivery. */
