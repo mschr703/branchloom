@@ -1,4 +1,5 @@
 import { useUiLanguage } from '../ui-language';
+import { ResumePausedRun } from './AnswerPause';
 import { decisionCopy } from './decision-language';
 import { languageLocale } from '../language';
 import { AgentIdentity } from './AgentIdentity';
@@ -15,6 +16,8 @@ function questionTime(askedAt: string, locale: string, t: typeof decisionCopy.de
 }
 
 function status(question: AgentQuestion, t: typeof decisionCopy.de): string {
+  if (question.paused) return t.pausedDelivery;
+  if (question.continued) return t.continuedDelivery;
   if (question.delivery === 'delivered') return t.delivered;
   if (question.delivery === 'prepared') return t.prepared;
   if (question.delivery === 'stale') return t.stale;
@@ -108,11 +111,11 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
   const canSend = !loading && picked.length === selected.length && picked.length >= 1 && picked.every((item) => item.receivable)
     && (picked.length === 1 || new Set(picked.map((item) => item.cardId)).size >= 2)
     && Boolean(answer.trim()) && !busy;
-  const open = questions.filter(item => item.receivable);
-  const canGroup = new Set(open.map(item => item.cardId)).size >= 2;
-  const history = questions.filter(item => !item.receivable);
+  const open = questions.filter(item => item.receivable || item.paused);
+  const canGroup = new Set(questions.filter(item => item.receivable).map(item => item.cardId)).size >= 2;
+  const history = questions.filter(item => !item.receivable && !item.paused);
   const review = (ids: string[]) => {
-    setSelected(ids.filter(id => open.some(item => item.id === id)));
+    setSelected(ids.filter(id => questions.some(item => item.id === id && item.receivable)));
     requestAnimationFrame(() => composeRef.current?.querySelector('textarea')?.focus());
   };
 
@@ -122,7 +125,7 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
     // Never redirect an existing draft to a different question.
     if (target?.receivable && !answer && !selected.length) review([target.id]);
     else if (target) {
-      if (!target.receivable && historyRef.current) historyRef.current.open = true;
+      if (!target.receivable && !target.paused && historyRef.current) historyRef.current.open = true;
       const row = Array.from(document.querySelectorAll<HTMLElement>('[data-agent-question-id]'))
         .find(node => node.dataset.agentQuestionId === target.id);
       if (!answer && !selected.length) row?.focus({ preventScroll: true });
@@ -154,6 +157,7 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
         {item.receivable && <button type="button" className="secondary-button" disabled={busy}
           aria-label={`${t.respond} · ${item.agentName} · ${item.cardTitle}`}
           onClick={() => review([item.id])}>{t.respond}</button>}
+        {item.paused && <ResumePausedRun language={language} sessionId={item.sessionId} title={item.cardTitle} onResumed={() => refresh(true)} />}
         <button type="button" className="decision-subaction" onClick={() => onOpenCard(item.cardId)}>{t.card}</button>
         <button type="button" className="decision-subaction" onClick={() => onOpenSession(item.sessionId)}>{t.session}</button>
       </div>

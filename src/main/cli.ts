@@ -27,6 +27,7 @@ import { recordFinalReport } from './local-session-report';
 import { recordCodexObservedEvents } from './codex-observed-events';
 import { recordGitCaptureSettled, recordProcessExited, recordStopRequested, sessionFinalization } from './session-finalization';
 import { reserveDirectAutoReview, settleDirectAutoReview } from './direct-auto-review';
+import { recordSessionProcess } from './session-processes';
 import { CodexPipeProcess, type AgentProcess } from './codex-pipe-process';
 import { approvedCardWireframeContext } from './card-wireframe';
 import { approvedDesignContext } from './design-guide';
@@ -169,10 +170,23 @@ export class AgentSpawnError extends Error {
 /** Codex joins keys that arrive within 120 ms. The rest is reserve for a busy computer. */
 const SUBMIT_PAUSE = 250;
 
+/** The text left on the input line after these keys. Null when they say nothing about it. */
+function typedText(data: string): string | null {
+  const keys = data
+    // Line breaks inside a paste are part of the text.
+    .replace(/\u001b\[200~([\s\S]*?)\u001b\[201~/g, (_, text: string) => text.replace(/[\r\n]/g, ' '))
+    // Focus, cursor and colour reports come from the terminal itself. Arrows and shortcuts add no text.
+    .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|[\]P_^X][^\u0007\u001b]*(?:\u0007|\u001b\\)|O[ -~]|[ -~])/g, '');
+  const sent = Math.max(keys.lastIndexOf('\r'), keys.lastIndexOf('\u0003'), keys.lastIndexOf('\u0015'));
+  const text = keys.slice(sent + 1).replace(/[\u0000-\u001f\u007f]/g, '');
+  return text || (sent >= 0 ? '' : null);
+}
+
 /** A single explicit user-triggered agent run. No shell string or implicit restart. */
 export class SessionRunner {
   private readonly processes = new Map<string, AgentProcess>();
   private readonly pendingFirstTurn = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly unsentInput = new Set<string>();
   private readonly submissions = new Map<string, string[]>();
   private readonly finalMessageFiles = new Map<string, { directory: string; path: string }>();
   private readonly stopAwaitingExit = new Set<string>();
@@ -395,7 +409,7 @@ export class SessionRunner {
       // Missing CLIs, nonzero exits and uncertain outcomes never enter retry.
       throw new AgentSpawnError(error instanceof Error ? error.message : String(error));
     }
-    this.attachProcess(row, child, agent.kind === 'codex' && input.mode === 'one-shot');
+    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, agent.kind === 'codex' && input.mode === 'one-shot');
     this.sessionCheckoutKeys.set(row.id, checkoutKey);
     const mode = input.mode ?? 'interactive';
     const sources: RunSource[] = input.prompt === undefined ? ['card-text'] : input.prompt.trim() ? ['manual-prompt'] : [];
@@ -506,7 +520,7 @@ export class SessionRunner {
       this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state', data: String(error), state: failed.state });
       throw error;
     }
-    this.attachProcess(row, child);
+    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path });
     this.sessionCheckoutKeys.set(row.id, checkoutKey);
     this.recordCapability(row.id, 'resume');
     try {
@@ -532,7 +546,7 @@ export class SessionRunner {
     try { this.store.recordAgentCapability(sessionId, capability); } catch { /* The operation remains visible in the session. */ }
   }
 
-  private attachProcess(row: Session, child: AgentProcess, codexJson = false): void {
+  private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, codexJson = false): void {
     const decoder = codexJson ? new CodexJsonlOutput(row.codexEphemeral === true) : null;
     let canPersistObservedEvents = true;
     const persistObservedEvents = () => {
@@ -551,6 +565,16 @@ export class SessionRunner {
     };
     if (decoder) this.store.startCodexRawLog(row.id);
     this.processes.set(row.id, child);
+    // ConPTY can report the process ID only after the first output.
+    const spawnedAt = new Date().toISOString();
+    let identified = false;
+    const identify = () => {
+      if (identified) return;
+      identified = child.pid > 0;
+      try { recordSessionProcess(this.store.db, { sessionId: row.id, pid: child.pid, spawnedAt, ...spawned }); }
+      catch { /* Without this record nothing is claimed about the process later. */ }
+    };
+    identify();
     this.emit({ sessionId: row.id, cardId: row.cardId, type: 'state', data: 'Agent started', state: 'running' });
     this.recordCapability(row.id, 'start');
     // Keep diagnostic stderr in the local raw log without treating telemetry,
@@ -560,6 +584,7 @@ export class SessionRunner {
     });
     child.onData((data) => {
       if (this.disposed || this.store.session(row.id).state !== 'running') return;
+      identify();
       if (decoder) this.store.appendCodexRawLog(row.id, data);
       const parsed = decoder?.feed(data);
       persistObservedEvents();
@@ -589,6 +614,7 @@ export class SessionRunner {
       if (pending) clearTimeout(pending);
       this.pendingFirstTurn.delete(row.id);
       this.processes.delete(row.id);
+      this.unsentInput.delete(row.id);
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);
       const finalMessage = this.readAndClearFinalMessage(row.id);
@@ -652,6 +678,8 @@ export class SessionRunner {
     if (!child || this.store.session(input.sessionId).state !== 'running') throw new Error('Sitzung läuft nicht mehr.');
     if (typeof input.data !== 'string' || !input.data || input.data.length > 4096) throw new Error('Terminaleingabe muss zwischen 1 und 4096 Zeichen lang sein.');
     child.write(input.data);
+    const typed = typedText(input.data);
+    if (typed !== null) this.unsentInput[typed ? 'add' : 'delete'](input.sessionId);
     this.recordCapability(input.sessionId, 'input');
   }
 
@@ -660,6 +688,7 @@ export class SessionRunner {
     if (!child || this.store.session(input.sessionId).state !== 'running') throw new Error('Session is not running');
     if (!input.text.trim() || input.text.length > 10_000 || /\0/.test(input.text)) throw new Error('Message must be 1-10000 characters');
     this.submit(input.sessionId, child, input.text);
+    this.unsentInput.delete(input.sessionId);
     this.recordCapability(input.sessionId, 'input');
   }
 
@@ -694,6 +723,9 @@ export class SessionRunner {
 
   /** An in-memory PTY handle proves only that this app still owns the local process. */
   hasLiveProcess(sessionId: string): boolean { return this.processes.has(sessionId); }
+
+  /** Text that a person typed into the terminal and has not sent yet. */
+  hasUnsentInput(sessionId: string): boolean { return this.unsentInput.has(sessionId); }
 
   /** Show the same short-lived checkout hold before a user confirms another turn. */
   hasPendingSessionCapture(sessionId: string): boolean {

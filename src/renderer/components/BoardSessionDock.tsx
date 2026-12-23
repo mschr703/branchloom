@@ -1,3 +1,4 @@
+import { answerPauseCopy } from './answer-pause-language';
 import { languageLocale, type LanguagePreference } from '../language';
 import { boardLabels, boardCount } from '../board-language';
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
@@ -40,7 +41,7 @@ export function BoardSessionDock({ language = 'de', snapshot, onOpenSession, mem
   memberActivityError = false, onOpenMemberCard, onShowCard, onOpenTeamCard, onOpenQaReport,
   teamPresence = [], workflowEvidence = {} }: Props) {
   const t = boardLabels(language);
-  const stateLabel = (session: Session) => t(session.state === 'running' ? 'running' : session.state === 'failed' ? 'error' : session.state === 'stopped' ? 'stoppedState' : 'exited');
+  const stateLabel = (session: Session) => session.answerPausedAt ? answerPauseCopy(language).paused : t(session.state === 'running' ? 'running' : session.state === 'failed' ? 'error' : session.state === 'stopped' ? 'stoppedState' : 'exited');
   const outputTime = (session: Session) => session.lastOutputAt && Number.isFinite(Date.parse(session.lastOutputAt))
     ? new Date(session.lastOutputAt).toLocaleString(languageLocale(language), { dateStyle: 'short', timeStyle: 'short' }) : null;
   const running = snapshot.sessions.filter((session) => session.state === 'running').sort((a, b) => b.startedAt.localeCompare(a.startedAt));

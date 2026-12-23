@@ -11,14 +11,14 @@ import type { DeviceRunOverview } from '../../src/shared/device-runs';
 import type { Card } from '../../src/shared/types';
 
 const at = '2026-01-01T10:00:00.000Z';
-const empty: DeviceRunOverview = { observedAt: at, limit: null, occupied: 0, running: [], waiting: [], paused: [], morePaused: 0, projects: [] };
+const empty: DeviceRunOverview = { observedAt: at, limit: null, answerPauseMinutes: null, occupied: 0, running: [], waiting: [], paused: [], morePaused: 0, projects: [] };
 const busy: DeviceRunOverview = {
-  observedAt: at, limit: 2, occupied: 2, morePaused: 3,
+  observedAt: at, limit: 2, answerPauseMinutes: null, occupied: 2, morePaused: 3,
   running: [
     { id: 's1', kind: 'session', projectId: 'p1', projectName: 'Beispielprojekt', cardId: 'c1', title: 'Fahrkarten prüfen', agentName: 'Codex',
-      startedAt: at, stopping: false, lastOutputAt: at, question: { id: 'q1', askedAt: at } },
+      startedAt: at, stopping: false, lastOutputAt: at, question: { id: 'q1', askedAt: at }, wait: { silentSince: at, pauseAt: null, kept: null } },
     { id: 'w:p9:c9', kind: 'member', workspaceId: 'w', projectId: 'p9', projectName: null, cardId: 'c9', title: null, agentName: null,
-      startedAt: at, stopping: false, lastOutputAt: null, question: null },
+      startedAt: at, stopping: false, lastOutputAt: null, question: null, wait: null },
   ],
   waiting: [
     { id: 'f1:c2', kind: 'workflow', projectId: 'p2', projectName: 'Webshop', workflowId: 'f1', cardId: 'c2', title: 'Warenkorb', reason: 'device',

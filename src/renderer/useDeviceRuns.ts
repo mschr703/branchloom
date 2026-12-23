@@ -30,5 +30,5 @@ export function useDeviceRuns(every?: number) {
     const timer = every ? window.setInterval(() => { if (!document.hidden) void load(); }, every) : undefined;
     return () => { request.current += 1; window.removeEventListener(CHANGED, changed); unsubscribe?.(); window.clearInterval(timer); };
   }, [every, load]);
-  return { overview, failed, accept };
+  return { overview, failed, accept, reload: load };
 }

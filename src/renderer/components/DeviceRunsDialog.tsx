@@ -3,6 +3,8 @@ import { X } from 'lucide-react';
 import type { DevicePaused, DeviceRunning, DeviceWaiting } from '../../shared/device-runs';
 import { languageLocale, type LanguagePreference } from '../language';
 import { useDeviceRuns } from '../useDeviceRuns';
+import { AnswerPauseChoice, ResumePausedRun } from './AnswerPause';
+import { answerPauseCopy } from './answer-pause-language';
 import { deviceRunCopy } from './device-runs-language';
 import { DeviceRunLimit } from './DeviceRunLimit';
 
@@ -13,8 +15,9 @@ export function DeviceRunsDialog({ language, onClose, onOpen }: {
   language: LanguagePreference; onClose: () => void; onOpen: (target: DeviceRunTarget) => void;
 }) {
   const t = deviceRunCopy(language);
+  const pause = answerPauseCopy(language);
   const dialog = useRef<HTMLDialogElement>(null);
-  const { overview, failed, accept } = useDeviceRuns(5_000);
+  const { overview, failed, accept, reload } = useDeviceRuns(5_000);
   useEffect(() => {
     const element = dialog.current!;
     element.showModal();
@@ -44,7 +47,8 @@ export function DeviceRunsDialog({ language, onClose, onOpen }: {
       <>{run.stopping ? <span>{t.stopping}</span>
         : run.question ? <span className="device-run-attention">{t.question}, {t.since} {time(run.question.askedAt)}</span>
           : !own && !run.title ? <span>{t.memberHint}</span> : null}
-      {own && !run.stopping ? <small>{run.lastOutputAt ? <>{t.output} {time(run.lastOutputAt)}</> : t.noOutput}</small> : null}</>,
+      {own && !run.stopping ? <small>{run.lastOutputAt ? <>{t.output} {time(run.lastOutputAt)}</> : t.noOutput}{run.wait?.pauseAt ? <> · {pause.planned} {time(run.wait.pauseAt)}</> : null}</small> : null}
+      {run.wait?.kept && !run.stopping ? <small>{pause.kept[run.wait.kept]}</small> : null}</>,
       !own ? null : run.question
         ? open(t.answer, title, { kind: 'question', projectId: run.projectId, sourceId: run.question.id }, true)
         : open(t.open, title, { kind: 'session', projectId: run.projectId, sourceId: run.id }));
@@ -59,8 +63,12 @@ export function DeviceRunsDialog({ language, onClose, onOpen }: {
   const paused = (item: DevicePaused) => {
     const title = item.title || item.projectName;
     return entry(item.id, title, <>{item.title ? `${item.projectName} · ` : ''}{t.since} {time(item.since)}</>,
-      <><span>{t.pauses[item.reason]}</span>{item.detail ? <small>{item.detail}</small> : null}</>,
-      open(t.open, title, { kind: item.kind, projectId: item.projectId, sourceId: item.sourceId }));
+      <><span className={item.reason === 'answer' ? 'device-run-attention' : undefined}>{t.pauses[item.reason]}</span>{item.detail ? <small>{item.detail}</small> : null}
+        {item.wait ? <small>{pause.pausedAfter(item.wait.minutes)}</small> : null}</>,
+      item.reason === 'answer' ? <div className="device-run-actions">
+        <ResumePausedRun language={language} sessionId={item.sourceId} title={title} onResumed={reload} />
+        {open(t.open, title, { kind: item.kind, projectId: item.projectId, sourceId: item.sourceId })}
+      </div> : open(t.open, title, { kind: item.kind, projectId: item.projectId, sourceId: item.sourceId }));
   };
   const section = (heading: string, count: number, rows: ReactNode) => count ? <section>
     <h3>{heading} <span>{count}</span></h3><ul>{rows}</ul></section> : null;
@@ -79,6 +87,8 @@ export function DeviceRunsDialog({ language, onClose, onOpen }: {
             <p>{t.limitHint}</p></div>
           <div className="device-runs-choice"><span id="device-runs-limit-label">{t.limit}</span>
             <DeviceRunLimit language={language} overview={overview} onSaved={accept} labelledBy="device-runs-limit-label" /></div>
+          <div><strong id="device-runs-pause-label">{pause.title}</strong><p>{pause.hint}</p></div>
+          <AnswerPauseChoice language={language} overview={overview} onSaved={accept} labelledBy="device-runs-pause-label" />
         </div>
         {section(t.running, overview.running.length, overview.running.map(running))}
         {section(t.waiting, overview.waiting.length, overview.waiting.map(waiting))}

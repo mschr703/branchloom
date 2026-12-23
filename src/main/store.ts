@@ -30,6 +30,8 @@ import { installSessionFinalization } from './session-finalization';
 import { installDirectAutoReview, reconcilePendingDirectAutoReviews } from './direct-auto-review';
 import { cardRunGate, installActiveCardIndex, installParallelRuns } from './parallel-runs';
 import { installDeviceRuns } from './device-runs';
+import { installAnswerPauses } from './answer-pause';
+import { installSessionProcesses } from './session-processes';
 import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
@@ -371,6 +373,8 @@ export class StudioStore {
     installDevAccounts(this.db);
     installParallelRuns(this.db);
     installDeviceRuns(this.db);
+    installAnswerPauses(this.db);
+    installSessionProcesses(this.db);
     installWorkflowPlans(this.db);
     installWorkflowRounds(this.db);
     installTeamWorkflowPlans(this.db);

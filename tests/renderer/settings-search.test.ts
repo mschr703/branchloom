@@ -24,6 +24,10 @@ describe('settings search', () => {
       expect(findSettings(query, 'none', language)[0]).toMatchObject({ id: 'deviceRuns', scope: 'device' });
     });
 
+  it.each([['de', 'Frage'], ['en', 'waiting time'], ['fr', 'pause'], ['zh-CN', '暂停'], ['ru', 'пауза']] as const)('finds the pause on an open question for %s "%s"', (language, query) => {
+    expect(findSettings(query, 'none', language).map(item => item.id)).toContain('answerPause');
+  });
+
   it('ignores case, accents and hyphens', () => {
     expect(ids('NACHT-MODUS')[0]).toBe('theme');
     expect(ids('invite', 'local', 'fr')[0]).toBe('guestLink');

@@ -36,6 +36,7 @@ export function sessionStatus(session: Session, interrupted = false): { status: 
   if (session.state === 'running') return { status: 'running', label: 'Läuft' };
   if (interrupted) return { status: 'attention', label: 'Unterbrochen' };
   if (session.state === 'failed' || (session.state === 'exited' && session.exitCode !== null && session.exitCode !== 0)) return { status: 'attention', label: 'Fehlgeschlagen' };
+  if (session.answerPausedAt) return { status: 'paused', label: 'Pausiert' };
   if (session.state === 'stopped') return { status: 'stopped', label: 'Gestoppt' };
   return { status: 'finished', label: 'Beendet' };
 }

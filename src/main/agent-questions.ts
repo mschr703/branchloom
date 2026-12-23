@@ -8,11 +8,17 @@ type Row = {
   agent_name: string; card_revision: number; current_revision: number; card_archived_at: string | null; session_state: string;
   question: string; asked_at: string; answer_id: string | null; answer: string | null; answer_source: 'user' | null;
   answered_at: string | null; delivery: AgentQuestionDelivery; delivered_at: string | null;
-  delivery_note: string | null;
+  delivery_note: string | null; paused: number; continued: number;
 };
 
 const RECEIVABLE_SQL = `q.delivery = 'open' AND q.answer_id IS NULL
   AND c.archived_at IS NULL AND c.content_revision = q.card_revision AND s.state = 'running'
+  AND s.id = (SELECT latest.id FROM sessions latest WHERE latest.card_id = q.card_id
+    ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)`;
+
+const PAUSED_SQL = `q.delivery = 'open' AND q.answer_id IS NULL
+  AND c.archived_at IS NULL AND c.content_revision = q.card_revision AND s.state = 'stopped'
+  AND EXISTS (SELECT 1 FROM session_answer_pauses pause WHERE pause.session_id = s.id AND pause.ended_at IS NULL)
   AND s.id = (SELECT latest.id FROM sessions latest WHERE latest.card_id = q.card_id
     ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)`;
 
@@ -39,7 +45,9 @@ function questionRow(store: StudioStore, id: string): Row | undefined {
   return store.db.prepare(`SELECT q.*, c.title AS card_title, c.content_revision AS current_revision,
     c.archived_at AS card_archived_at,
     s.state AS session_state, a.name AS agent_name,
-    answer.answer, answer.source AS answer_source, answer.created_at AS answered_at
+    answer.answer, answer.source AS answer_source, answer.created_at AS answered_at,
+    ${PAUSED_SQL} AS paused,
+    q.delivery = 'stale' AND EXISTS (SELECT 1 FROM session_answer_pauses pause WHERE pause.session_id = s.id AND pause.resumed_session_id IS NOT NULL) AS continued
     FROM agent_questions q JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
     JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
     JOIN agents a ON a.id = s.agent_id
@@ -57,6 +65,7 @@ function asQuestion(store: StudioStore, row: Row): AgentQuestion {
     deliveryNote: row.delivery_note,
     receivable: row.delivery === 'open' && !row.answer_id && !row.card_archived_at && row.session_state === 'running' &&
       row.current_revision === row.card_revision && store.latestSession(row.card_id)?.id === row.session_id,
+    paused: row.paused === 1, continued: row.continued === 1,
   };
 }
 
@@ -66,19 +75,19 @@ export function agentQuestions(store: StudioStore, projectId: string): AgentQues
     JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
     JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
     WHERE q.project_id = ?
-    ORDER BY CASE WHEN ${RECEIVABLE_SQL} THEN 0 WHEN q.answer_id IS NULL THEN 1 ELSE 2 END,
+    ORDER BY CASE WHEN ${RECEIVABLE_SQL} OR ${PAUSED_SQL} THEN 0 WHEN q.answer_id IS NULL THEN 1 ELSE 2 END,
       q.asked_at DESC, q.id DESC LIMIT 100`)
     .all(projectId) as Array<{ id: string }>;
   return rows.map((row) => questionRow(store, row.id)).filter((row): row is Row => Boolean(row)).map((row) => asQuestion(store, row));
 }
 
-/** Count only questions that can still receive an answer in their exact running card session. */
+/** Count only questions that still need this person: in their exact running card session, or in a run paused for them. */
 export function agentQuestionDecisionCount(store: StudioStore, projectId: string): number {
   store.project(projectId);
   const row = store.db.prepare(`SELECT COUNT(*) AS count FROM agent_questions q
     JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
     JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
-    WHERE q.project_id = ? AND ${RECEIVABLE_SQL}`)
+    WHERE q.project_id = ? AND (${RECEIVABLE_SQL} OR ${PAUSED_SQL})`)
     .get(projectId) as { count: number };
   return row.count;
 }

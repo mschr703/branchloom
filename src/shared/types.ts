@@ -83,7 +83,7 @@ export interface AgentPreset { id: string; name: string; kind: 'codex' | 'claude
 export interface AgentDetection { kind: AgentPreset['kind']; command: string; available: boolean; version: string | null; status: 'ready' | 'found' | 'missing' | 'timeout' | 'error'; profileId?: string }
 export type AgentCapability = 'start' | 'input' | 'stop' | 'resume';
 export interface AgentCapabilityEvidence { agentId: string; capability: AgentCapability; sessionId: string; observedAt: string }
-export interface Session { id: string; projectId: string; cardId: string; agentId: string; state: SessionState; startedAt: string; endedAt: string | null; exitCode: number | null; output: string; lastOutputAt?: string | null; worktreePath?: string | null; codexThreadId?: string | null; codexEphemeral?: boolean }
+export interface Session { id: string; projectId: string; cardId: string; agentId: string; state: SessionState; startedAt: string; endedAt: string | null; exitCode: number | null; output: string; lastOutputAt?: string | null; worktreePath?: string | null; codexThreadId?: string | null; codexEphemeral?: boolean; /** Paused by this app while a question waited. */ answerPausedAt?: string }
 /** Decoded Codex JSONL terminal text, stored locally and fetched only on request. */
 export interface SessionRawLog { projectId: string; cardId: string; sessionId: string; format: 'codex-jsonl'; text: string; truncatedCharacters: number }
 export interface InterruptedSessionReview { sessionId: string; projectId: string; cardId: string; cardTitle: string; agentName: string; interruptedAt: string; worktreePath: string | null }
@@ -716,6 +716,10 @@ export interface StudioAPI {
   deviceRuns(): Promise<import('./device-runs').DeviceRunOverview>;
   /** Null removes the limit. Active runs continue in both cases. */
   setDeviceRunLimit(input: { limit: number | null }): Promise<import('./device-runs').DeviceRunOverview>;
+  /** Null switches the pause off. */
+  setAnswerPauseMinutes(input: { minutes: number | null }): Promise<import('./device-runs').DeviceRunOverview>;
+  /** Leaves a paused run stopped instead of continuing it. */
+  endAnswerPause(input: { projectId: string; sessionId: string }): Promise<void>;
   linkWorkflowCards(input: import('./parallel-runs').WorkflowCardLink): Promise<CardRunGate>;
   setCardRunDependencies(input: { cardId: string; prerequisiteCardIds: string[] }): Promise<CardRunGate>;
   approveCardDependency(input: { cardId: string; prerequisiteCardId?: string; qaReportId: string; note: string }): Promise<CardRunGate>;

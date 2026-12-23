@@ -1,5 +1,18 @@
 export const MAX_DEVICE_RUNS = 16;
 
+export const ANSWER_PAUSE_MINUTES = { min: 1, max: 240 };
+
+/** Why a run stays active although it waits longer than chosen: there is no proven way to continue it later. */
+export type KeptRunningReason = 'agent' | 'one-shot' | 'route' | 'team' | 'changed' | 'draft' | 'conversation' | 'stop';
+
+export interface AnswerWait {
+  /** The later of the question and the last output. */
+  silentSince: string;
+  /** Null when no pause is planned for this run. */
+  pauseAt: string | null;
+  kept: KeptRunningReason | null;
+}
+
 export type SlotWaitReason = 'device' | 'project';
 
 export interface DeviceRunning {
@@ -18,6 +31,8 @@ export interface DeviceRunning {
   lastOutputAt: string | null;
   /** Set only while exactly this run can still receive the answer. */
   question: { id: string; askedAt: string } | null;
+  /** Set together with the question. */
+  wait: AnswerWait | null;
 }
 
 /** 'step': earlier cards of a serial step. 'queue': the queue works on one card at a time. */
@@ -49,9 +64,11 @@ export interface DevicePaused {
   /** Workflow or session, otherwise the project. */
   sourceId: string;
   title: string;
-  reason: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user' | 'interrupted' | 'queue' | 'project';
+  reason: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user' | 'interrupted' | 'queue' | 'project' | 'answer';
   detail: string | null;
   since: string;
+  /** Only for 'answer': the open question, the silence before the pause and the chosen minutes. */
+  wait?: { questionId: string; askedAt: string; silentSince: string; minutes: number };
 }
 
 export interface DeviceProjectLimit {
@@ -66,6 +83,8 @@ export interface DeviceProjectLimit {
 export interface DeviceRunOverview {
   observedAt: string;
   limit: number | null;
+  /** Pause after this many silent minutes with an open question. Null: never. */
+  answerPauseMinutes: number | null;
   occupied: number;
   running: DeviceRunning[];
   waiting: DeviceWaiting[];

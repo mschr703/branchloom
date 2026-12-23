@@ -26,7 +26,8 @@ label.agent-question-choice { cursor: pointer; }
 .agent-question-choice strong { display: block; font-size: 16px; font-weight: 600; max-width: 72ch; white-space: pre-wrap; }
 .agent-question-choice small { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .agent-question-links { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; align-self: start; }
-.agent-question-links .secondary-button { min-height: 36px; font-size: 13px; }
+.agent-question-links :is(.primary-button, .secondary-button) { min-height: 36px; font-size: 13px; }
+.agent-question-links .answer-pause-error { flex-basis: 100%; margin: 0; color: var(--danger); font-size: 13px; }
 .agent-question-answer { grid-column: 1 / -1; margin: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .agent-question-answer p { margin: 0 0 4px; max-width: 72ch; white-space: pre-wrap; }
 .agent-question-answer > span { color: var(--muted); }

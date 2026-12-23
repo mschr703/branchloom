@@ -22,6 +22,10 @@ export interface AgentQuestion {
   deliveryNote: string | null;
   /** Current server-side delivery eligibility, including the exact active card session. */
   receivable: boolean;
+  /** The run was paused while it waited. It has to continue before the answer can reach it. */
+  paused?: boolean;
+  /** The same question stays open in the run that continued this conversation. */
+  continued?: boolean;
 }
 
 export interface AgentQuestionSuggestion {

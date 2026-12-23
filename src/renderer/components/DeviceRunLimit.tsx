@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { MAX_DEVICE_RUNS, type DeviceRunOverview } from '../../shared/device-runs';
 import type { LanguagePreference } from '../language';
 import { useDeviceRuns } from '../useDeviceRuns';
+import { AnswerPauseChoice, plainMessage } from './AnswerPause';
+import { answerPauseCopy } from './answer-pause-language';
+import { QuestionJumpSetting } from './QuestionJumpSetting';
 import { deviceRunCopy } from './device-runs-language';
 import './device-runs.css';
-
-const messageOf = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason))
-  .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 export function DeviceRunLimit({ language, overview, onSaved, labelledBy }: {
   language: LanguagePreference; overview: DeviceRunOverview | null; onSaved: (next: DeviceRunOverview) => void; labelledBy: string;
@@ -17,7 +17,7 @@ export function DeviceRunLimit({ language, overview, onSaved, labelledBy }: {
   async function save(value: string) {
     setBusy(true); setError('');
     try { onSaved(await window.studio.setDeviceRunLimit({ limit: value ? Number(value) : null })); }
-    catch (reason) { setError(`${t.saveFailed} ${messageOf(reason)}`); }
+    catch (reason) { setError(`${t.saveFailed} ${plainMessage(reason)}`); }
     finally { setBusy(false); }
   }
   return <div className="device-run-limit">
@@ -31,10 +31,16 @@ export function DeviceRunLimit({ language, overview, onSaved, labelledBy }: {
 
 export function DeviceRunLimitSettings({ language }: { language: LanguagePreference }) {
   const t = deviceRunCopy(language);
+  const pause = answerPauseCopy(language);
   const { overview, failed, accept } = useDeviceRuns();
-  return <div className="app-language-settings device-run-settings"><div><h4 id="app-device-runs-heading">{t.title}</h4>
+  return <><div className="app-language-settings device-run-settings"><div><h4 id="app-device-runs-heading">{t.title}</h4>
     <p><span id="app-device-runs-limit">{t.limit}</span>. {t.limitHint}</p>
     {failed && !overview ? <p role="alert">{t.loadFailed}</p> : null}</div>
     <DeviceRunLimit language={language} overview={overview} onSaved={accept} labelledBy="app-device-runs-heading app-device-runs-limit" />
-  </div>;
+  </div>
+  <div className="app-language-settings device-run-settings answer-pause-settings"><div><h4 id="app-answer-pause-heading">{pause.title}</h4>
+    <p>{pause.hint}</p></div>
+    <AnswerPauseChoice language={language} overview={overview} onSaved={accept} labelledBy="app-answer-pause-heading" />
+  </div>
+  <QuestionJumpSetting language={language} /></>;
 }

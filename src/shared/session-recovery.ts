@@ -35,5 +35,7 @@ export interface SessionRecoveryState {
   events: SessionConnectionEvent[];
   finalization?: SessionFinalizationReceipt | null;
   review?: DirectSessionReviewGate;
+  /** Set while this run is paused because a question waits for its person. */
+  answerPause?: { question: string; pausedAt: string; minutes: number } | null;
   autoReview?: DirectAutoReviewOutcome | null;
 }

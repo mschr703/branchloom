@@ -3,6 +3,7 @@ import type { ConnectionSignal, SessionConnectionEvent, SessionRecoveryState } f
 import type { StudioStore } from './store';
 import { directSessionReviewGate, sessionFinalization } from './session-finalization';
 import { directAutoReviewOutcome } from './direct-auto-review';
+import { answerPauses } from './answer-pause';
 import { closeWorkflowRound } from './workflow-round-ledger';
 
 export function installSessionRecovery(db: Database.Database): void {
@@ -83,6 +84,7 @@ export class SessionRecoveryMonitor {
     return { sessionId, signal, checkedAt: new Date().toISOString(), sessionState: session.state, process,
       events: events.map((row): SessionConnectionEvent => ({ signal: row.signal, observedAt: row.observed_at })),
       finalization, review: directSessionReviewGate(this.store, sessionId),
+      answerPause: answerPauses(this.store.db).find(row => row.sessionId === sessionId) ?? null,
       autoReview: directAutoReviewOutcome(this.store, sessionId) };
   }
 }

@@ -1,11 +1,12 @@
 import type { LanguagePreference } from './language';
 import { boardLabels } from './board-language';
+import { answerPauseCopy } from './components/answer-pause-language';
 import type { Card, Session, Workflow } from '../shared/types';
 import type { BoardWorkflowSignal } from './board-workflow-signals';
 import type { WorkflowRunEvidence, WorkflowRunEvidenceRow } from '../shared/workflow-evidence';
 
 export interface SessionAttention {
-  kind: 'review' | 'manual' | 'failed' | 'stopped';
+  kind: 'review' | 'manual' | 'failed' | 'stopped' | 'paused';
   title: string;
   detail: string;
   next: string;
@@ -20,6 +21,10 @@ export function sessionAttention(session: Session, signal: BoardWorkflowSignal |
     detail: session.exitCode === null ? t('exitUnknown') : t('exitCode', session.exitCode),
     next: t('checkOutput'),
   };
+  if (session.answerPausedAt) {
+    const pause = answerPauseCopy(language);
+    return { kind: 'paused', title: pause.paused, detail: pause.openQuestion, next: pause.saved };
+  }
   if (session.state === 'stopped') return {
     kind: 'stopped', title: t('stopped'), detail: t('stoppedInfo'),
     next: t('restart'),

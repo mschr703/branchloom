@@ -189,6 +189,7 @@ import { directWorkflowLinks, linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
 import { holdMemberRun, setDeviceRunLimit } from './device-runs';
 import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
+import { AnswerPauseMonitor, continueCodexSession, endAnswerPause, markPausedSessions, setAnswerPauseMinutes } from './answer-pause';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
 import { checkedSnapshotTarget, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
@@ -271,6 +272,7 @@ let devAccountBrowser: DevAccountBrowser | null = null;
 let apiContractHttp: ApiContractHttp | null = null;
 let queueEngine: ProjectQueueEngine;
 let recoveryMonitor: SessionRecoveryMonitor | null = null;
+let answerPauseMonitor: AnswerPauseMonitor | null = null;
 let browser: StudioBrowser | null = null;
 let designInspector: DesignInspector | null = null;
 let trelloSignIn: TrelloSignIn | null = null;
@@ -507,6 +509,8 @@ function installIpc(): void {
   recoveryMonitor = new SessionRecoveryMonitor(db, () => net.isOnline(), (sessionId) => runner?.hasLiveProcess(sessionId) ?? false,
     (projectId) => queueEngine.pauseForConnectionLoss(projectId), () => queueEngine.resumeIdleAfterReconnect());
   recoveryMonitor.start();
+  answerPauseMonitor = new AnswerPauseMonitor(db, runner);
+  answerPauseMonitor.start();
   commandRunner = new CommandTerminalRunner(db, (event: CommandTerminalEvent) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:command-terminal-event', event);
   });
@@ -1210,7 +1214,7 @@ function installIpc(): void {
   });
   bind('snapshot', (projectId: string) => db.db.transaction(() => {
     const snapshot = db.snapshot(projectId);
-    return { ...snapshot, workflows: markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows)),
+    return { ...snapshot, sessions: markPausedSessions(db.db, snapshot.sessions), workflows: markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows)),
       directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
   })());
@@ -1587,6 +1591,10 @@ function installIpc(): void {
     queueEngine.resumeWaiting();
     return deviceRunOverview(db);
   });
+  bind('setAnswerPauseMinutes', (input: Parameters<StudioAPI['setAnswerPauseMinutes']>[0]) => {
+    setAnswerPauseMinutes(db.db, input?.minutes);
+    return deviceRunOverview(db);
+  });
   bind('linkWorkflowCards', (input: Parameters<StudioAPI['linkWorkflowCards']>[0]) => linkWorkflowCards(db, input));
   bind('setCardRunDependencies', (input: Parameters<StudioAPI['setCardRunDependencies']>[0]) => {
     const gate = setCardRunDependencies(db, input);
@@ -1608,7 +1616,8 @@ function installIpc(): void {
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
     return runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, directCardStart: true });
   });
-  bind('resumeCodexSession', (input: { sessionId: string; picker?: boolean }) => runner?.resumeCodex(input));
+  bind('resumeCodexSession', (input: { sessionId: string; picker?: boolean }) => runner && continueCodexSession(db, runner, input));
+  bind('endAnswerPause', (input: Parameters<StudioAPI['endAnswerPause']>[0]) => endAnswerPause(db, input));
   bind('acknowledgeInterruptedSession', (input: { projectId: string; sessionId: string }) => db.acknowledgeInterruptedSession(input));
   bind('sendSession', (input: { sessionId: string; text: string }) => runner?.send(input));
   bind('writeSessionInput', (input: { sessionId: string; data: string }) => runner?.writeRaw(input));
@@ -6915,6 +6924,8 @@ app.on('before-quit', () => {
   queueEngine?.dispose();
   recoveryMonitor?.dispose();
   recoveryMonitor = null;
+  answerPauseMonitor?.dispose();
+  answerPauseMonitor = null;
   browser?.dispose();
   browser = null;
   designInspector?.dispose();

@@ -18,3 +18,18 @@ Workflow-Schritte und Warteschlangen, denen nur ein freier Platz fehlt, warten i
 Ein direkter Start durch dich wird bei voller Grenze mit dem Grund abgelehnt und nicht vorgemerkt. Das gilt auch für den Autostart eines Teams, das auf diesem Computer liegt.
 
 Nach einem Neustart läuft nichts von selbst weiter. Wartende Routen sind dann pausiert und brauchen eine bewusste Fortsetzung.
+
+## Pause bei offener Frage
+
+**Bei offener Frage pausieren** ist ausgeschaltet, bis du eine Zeit von 1 bis 240 Minuten wählst. Die Auswahl gilt nur für diesen Computer. Branchloom prüft drei Dinge getrennt und zeigt sie in der Übersicht: die letzte Ausgabe, die Zeit der offenen Frage und den geplanten Pausenzeitpunkt.
+
+- Pausiert wird nur, wenn der Agent eine [Frage gemeldet](AGENT_QUESTIONS.md) hat, sie noch beantwortet werden kann und danach so lange keine Ausgabe kam. Jede Ausgabe beginnt die Zeit neu. Stille ohne Frage, zum Beispiel bei einem langen Test, ist nie ein Grund.
+- Vorher muss feststehen, dass sich genau dieses Gespräch fortsetzen lässt. Das ist heute nur bei interaktiven Codex-Läufen möglich. Branchloom liest dafür die Kopfzeile der lokalen Codex-Aufzeichnungen und verlangt genau ein passendes Gespräch in diesem Ordner.
+- In allen anderen Fällen läuft der Agent weiter und die Übersicht nennt den Grund: anderer Agent, Einzellauf, laufender Workflow oder laufende Warteschlange, Team-Absprache, geänderte Karte oder geänderter Arbeitsordner, nicht gesendeter Text im Terminal oder ein nicht eindeutiges Gespräch.
+- Die Pause beendet den Prozess des Agenten. Seine offenen Hintergrundbefehle enden dabei wie bei einem Stopp. Der Platz wird erst nach dem bestätigten Prozessende frei.
+
+Ein pausierter Lauf gilt weder als fertig noch als fehlgeschlagen. Er bleibt auch nach einem Neustart in der Übersicht, an der Karte und unter den offenen Agentenfragen stehen. **Fortsetzen** öffnet dasselbe Gespräch in einer neuen Sitzung und stellt die Frage dort wieder zur Antwort bereit. Das zählt als neuer Lauf und braucht einen freien Platz. **Nicht fortsetzen** an der Karte beendet die Pause ohne neuen Lauf. Von selbst geht nichts weiter.
+
+## Zu offenen Fragen springen
+
+**Automatisch hinspringen** unter **App & Projekt**, Bereich **App**, ist ebenfalls ausgeschaltet. Eingeschaltet wechselt Branchloom zu einer neu gemeldeten Frage, die ein laufender Agent noch annehmen kann. Es springt nicht, solange ein Eingabefeld den Fokus hat, ein Dialog offen ist oder du in den letzten Sekunden getippt, geklickt oder gescrollt hast. Ungespeicherte Arbeit bleibt stehen, ohne Nachfrage. Jede Frage löst höchstens einen Wechsel aus, und die nächste folgt erst, wenn die gezeigte erledigt ist. Das Fenster drängt sich nicht vor andere Programme.

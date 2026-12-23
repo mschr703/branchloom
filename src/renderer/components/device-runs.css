@@ -20,14 +20,17 @@ dialog.device-runs {
 .device-run-settings > .device-run-limit { flex: 0 1 210px; }
 .device-run-limit select { min-width: 176px; font-size: 14px; }
 .device-run-limit p { margin-top: 6px; }
+.app-language-settings.question-jump-settings label { flex: 0 1 210px; display: flex; place-items: center start; gap: 8px; min-height: 34px; padding: 6px 0; background: none; box-shadow: none; font-size: 14px; }
+.app-language-settings.question-jump-settings input { position: static; flex: none; width: 16px; height: 16px; opacity: 1; }
 .device-runs ul { padding: 0; list-style: none; }
-.device-runs li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 92px; align-items: center; gap: 4px 18px; padding: 11px 0; border-bottom: 1px solid var(--border); }
+.device-runs li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 104px; align-items: center; gap: 4px 18px; padding: 11px 0; border-bottom: 1px solid var(--border); }
 .device-runs li:last-child { border-bottom: 0; padding-bottom: 0; }
 .device-runs li strong { font-weight: 560; overflow-wrap: anywhere; }
 .device-runs li small { display: block; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .device-run-state { min-width: 0; overflow-wrap: anywhere; }
 .device-run-attention { font-weight: 600; }
 .device-runs li button { justify-content: center; width: 100%; }
+.device-run-actions { display: grid; gap: 6px; }
 .device-runs li.device-runs-older { display: block; color: var(--muted); font-size: 13px; }
 .device-runs [data-device-limits] li { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.1fr); padding: 7px 0; }
 .device-runs-idle { padding: 14px 0; }

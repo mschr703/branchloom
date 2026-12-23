@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { Card, Column, Session } from '../../shared/types';
 import type { SessionRecoveryState } from '../../shared/session-recovery';
+import { useUiLanguage } from '../ui-language';
+import { answerPauseCopy } from './answer-pause-language';
 import { obviousTerminalColumnName } from '../../shared/review-destination';
 import type { Mutate } from './shared';
 import './session-recovery.css';
@@ -12,6 +14,7 @@ export function SessionRecoveryPanel({ session, card, columns, mutate }: { sessi
   const [error, setError] = useState(false);
   const [targetColumnId, setTargetColumnId] = useState('');
   const [marking, setMarking] = useState(false);
+  const pause = answerPauseCopy(useUiLanguage());
 
   useEffect(() => {
     let active = true;
@@ -28,6 +31,7 @@ export function SessionRecoveryPanel({ session, card, columns, mutate }: { sessi
           && old.review?.eligible === result.review?.eligible
           && old.review?.sourceColumnId === result.review?.sourceColumnId
           && old.review?.cardUpdatedAt === result.review?.cardUpdatedAt
+          && old.answerPause?.pausedAt === result.answerPause?.pausedAt
           && old.autoReview?.state === result.autoReview?.state
           && old.autoReview?.reason === result.autoReview?.reason ? old : result);
         setError(false);
@@ -63,10 +67,25 @@ export function SessionRecoveryPanel({ session, card, columns, mutate }: { sessi
     finally { setMarking(false); }
   }
 
+  async function decide(action: () => Promise<unknown>) {
+    await mutate?.(action);
+    setState(await window.studio.sessionRecovery(session.id).catch(() => state));
+  }
+
   return <section className="session-recovery" aria-label="Verbindung und Wiederaufnahme" aria-live="polite">
     <strong>Verbindung und Wiederaufnahme</strong>
     {error ? <p role="alert">Netz- und Prozessstatus konnten gerade nicht gelesen werden. Der gespeicherte Terminalverlauf bleibt erhalten.</p> : null}
     {!state && !error ? <p>Netz- und Prozessstatus werden geprüft…</p> : null}
+    {state?.answerPause ? <div className="session-answer-pause">
+      <strong>{pause.pausedAfter(state.answerPause.minutes)}</strong>
+      <blockquote>{state.answerPause.question}</blockquote>
+      <p>{pause.saved}</p>
+      {mutate ? <div>
+        <button type="button" className="primary-button small" onClick={() => void decide(() => window.studio.resumeCodexSession({ sessionId: session.id }))}>{pause.resume}</button>
+        <button type="button" className="secondary-button small" title={pause.endHint}
+          onClick={() => void decide(() => window.studio.endAnswerPause({ projectId: session.projectId, sessionId: session.id }))}>{pause.end}</button>
+      </div> : null}
+    </div> : null}
     {state ? <SessionRecoveryDetails state={state} /> : null}
     {state?.finalization?.stopRequestedAt && !state.finalization.processExitedAt && state.process === 'attached' && mutate
       ? <button type="button" className="secondary-button small" onClick={() => void mutate(() => window.studio.stopSession(session.id))}>Stoppen erneut anfordern</button> : null}
@@ -92,6 +111,7 @@ export function SessionRecoveryDetails({ state }: { state: SessionRecoveryState 
         : state.process === 'interrupted' ? 'Nach App-Neustart ist der frühere PTY nicht mehr an Branchloom gebunden. Prüfe Verlauf und Dateien vor einem neuen Start.'
           : state.process === 'unconfirmed' ? 'Die Datenbank meldet einen Lauf, aber ein lokaler PTY ist nicht belegt. Starte nichts erneut, bevor du den Zustand geprüft hast.'
             : state.sessionState === 'failed' ? 'Der Lauf ist mit Fehler beendet. Ob CLI, Modellanbieter oder Prozess die Ursache war, zeigt nur der gespeicherte Terminalverlauf.'
+              : state.answerPause ? 'Der Lauf ist weder fertig noch fehlgeschlagen. Sein Prozess wurde für die Pause beendet.'
               : state.sessionState === 'stopped' ? 'Für diesen Lauf wurde Stoppen angefordert. Prüfe den Terminalbeleg für das Prozessende.'
                 : 'Dieser Lauf ist beendet. Sein gespeicherter Verlauf bleibt lesbar.'}</p>
       {state.finalization?.processExitedAt ? <p>Prozessende erfasst: <time dateTime={state.finalization.processExitedAt}>{time(state.finalization.processExitedAt)}</time>. Git-Ergebnisaufnahme: {state.finalization.gitCapture === 'pending' ? 'läuft noch' : state.finalization.gitCapture === 'captured' ? 'gespeichert' : 'fehlgeschlagen'}.</p> : null}

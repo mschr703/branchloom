@@ -18,6 +18,8 @@ import { ConversationPlanProvider } from './components/ConversationPlan';
 import { ExtensionCatalog, type LibraryPanel } from './components/ExtensionCatalog';
 import { DeviceRunsDialog, type DeviceRunTarget } from './components/DeviceRunsDialog';
 import { DeviceRunsLink } from './components/DeviceRunsLink';
+import { questionJumpCopy } from './components/QuestionJumpSetting';
+import { useQuestionJump } from './question-jump';
 import { deviceRunCopy } from './components/device-runs-language';
 import { ProjectCalendarView, TeamProjectCalendarView } from './components/ProjectCalendarView';
 import { CommandTerminalView } from './components/CommandTerminalView';
@@ -649,6 +651,18 @@ export function App() {
     if (projectId !== item.projectId) { setRemoteBoard(null); setProjectId(item.projectId); }
     return true;
   }
+
+  useQuestionJump(question => {
+    if (currentView.current === 'decisions' && projectId === question.projectId && !remoteBoard) return true;
+    // An automatic step never asks and never discards. A view with unsaved work stays where it is.
+    const ask = window.confirm;
+    window.confirm = () => false;
+    try {
+      if (!canLeaveProject() || !openGlobalItem({ kind: 'question', projectId: question.projectId, sourceId: question.id })) return false;
+    } finally { window.confirm = ask; }
+    setNotice(questionJumpCopy(language).jumped(question.title));
+    return true;
+  });
 
   useEffect(() => {
     if (!pendingGlobalItem || snapshot?.project.id !== pendingGlobalItem.projectId || projectId !== pendingGlobalItem.projectId) return;
