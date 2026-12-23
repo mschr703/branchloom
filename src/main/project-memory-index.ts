@@ -8,6 +8,7 @@ import { gitEnvironment, gitOptions } from './worktree-inspection';
 import type Database from 'better-sqlite3';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus, ProjectMemoryMapSources, ProjectMemorySearch, ProjectMemorySearchInput, ProjectMemorySourceDetail, ProjectMemorySourceInput, ProjectMemorySourceKind } from '../shared/project-memory-index';
 import { searchSessionTranscripts } from './session-search';
+import { semanticTextBlocked } from './local-semantic-search';
 import type { StudioStore } from './store';
 
 const runFile = promisify(execFile);
@@ -343,7 +344,11 @@ function activeTaskSearch(store: StudioStore, projectId: string): ProjectMemoryS
       WHERE s.project_id = ? AND s.kind = 'task' AND c.archived_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM local_card_trash WHERE card_id = c.id)
       ORDER BY s.updated_at DESC, s.source_id ASC LIMIT 24`).all(projectId) as SourceRow[];
-    return { status, hits: rows.map(sourceHit) };
+    const hits = rows.map(sourceHit);
+    for (const hit of hits) {
+      if (semanticTextBlocked(hit.title) || semanticTextBlocked(hit.snippet)) hit.comparisonBlocked = true;
+    }
+    return { status, hits };
   })();
 }
 

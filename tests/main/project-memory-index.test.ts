@@ -276,6 +276,33 @@ it('marks a newly archived card and its previous sessions even before a reindex'
 describe('local active task comparison', () => {
   const options = { kind: 'task', query: '', activeTasksOnly: true } as const;
 
+  it('flags only the comparison excerpts that cannot be sent to a local model', () => {
+    const { store, project, card } = fixture(false);
+    const projectId = project.id;
+    const add = (title: string, description: string) => {
+      const { id } = store.createCard({ projectId, columnId: card.columnId, title });
+      store.updateCard({ id, description });
+      return id;
+    };
+    const link = add('References', 'Read https://example.invalid/guide');
+    const path = add('Edit src/sample.ts', 'Review the sample');
+    const privateText = add('Test configuration', 'api_key=' + 'x'.repeat(28));
+    const safe = add('Update references', 'Please read the guide');
+    syncTasks(store, projectId);
+
+    const comparison = () => searchProjectMemoryIndex(store, { ...options, projectId }).hits;
+    const blocked = () => comparison().filter(hit => hit.comparisonBlocked).map(hit => hit.cardId);
+    expect(comparison()).toHaveLength(5);
+    expect(blocked().sort()).toEqual([link, path, privateText].sort());
+    expect(comparison().find(hit => hit.cardId === safe)).not.toHaveProperty('comparisonBlocked');
+    const keyword = searchProjectMemoryIndex(store, { projectId, kind: 'task', query: 'guide' });
+    expect(keyword.hits.find(hit => hit.cardId === link)).toMatchObject({ title: 'References' });
+    expect(keyword.hits.every(hit => !('comparisonBlocked' in hit))).toBe(true);
+    store.updateCard({ id: link, description: 'Read the guide' });
+    syncTasks(store, projectId);
+    expect(blocked().sort()).toEqual([path, privateText].sort());
+  });
+
   it('filters 24 newer archived cards before limiting results and breaks ties by source ID', () => {
     const { store, project, card } = fixture(false);
     const projectId = project.id;

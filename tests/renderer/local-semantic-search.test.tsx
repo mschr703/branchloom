@@ -20,6 +20,7 @@ const task = (sourceId: string) => ({ kind: 'task', sourceId, title: 'Card ' + s
 const card = (id: string) => ({ ...task(id), cardId: id });
 const run = { ...task('1'), kind: 'conversation', title: 'Agent run', snippet: 'Run text', sessionId: '1' };
 const word = { ...card('1'), snippet: 'Marker in keyword excerpt' };
+const blocked = { ...card('restricted'), comparisonBlocked: true as const };
 
 async function click(element: HTMLElement) {
   await act(async () => { element.click(); });
@@ -117,6 +118,41 @@ it('previews at most 24 distinct active tasks and only compares explicitly selec
   expect(api.askLocalKnowledge).not.toHaveBeenCalled();
   await click(button('Im Graphen zeigen'));
   expect(reveal).toHaveBeenCalledWith(expect.objectContaining({ sourceId: '2', kind: 'task' }));
+});
+
+it('explains blocked cards without exposing their excerpts and selects only eligible cards for comparison', async () => {
+  const { api, host, button, checkboxes, prepare } = await fixture();
+  api.searchProjectMemoryIndex.mockResolvedValueOnce({ status: { projectId: 'p', localTaskComparison: true },
+    hits: [card('2'), blocked, card('3')] });
+  await prepare();
+  const blockedInput = checkboxes()[1]!;
+  const row = blockedInput.closest('li')!;
+  expect(row.textContent).toContain(blocked.title);
+  expect(row.textContent).toMatch(/Vergleich gesperrt.*vertraulich/i);
+  expect(host.textContent).not.toContain(blocked.snippet);
+  expect(blockedInput.disabled).toBe(true);
+  expect(checkboxes().map(input => input.checked)).toEqual([true, false, true]);
+  await click(button('Auswahl aufheben'));
+  expect(checkboxes().every(input => !input.checked)).toBe(true);
+  expect(button('Mit Ollama vergleichen').disabled).toBe(true);
+  await click(button('Alle auswählen'));
+  await click(button('Mit Ollama vergleichen'));
+  expect(api.searchLocalKnowledge).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    sources: [task('2'), task('3')],
+  }));
+});
+
+it('keeps selection and comparison disabled when every preview card is blocked', async () => {
+  const { api, button, checkboxes, prepare } = await fixture();
+  api.searchProjectMemoryIndex.mockResolvedValueOnce({ status: { projectId: 'p', localTaskComparison: true }, hits: [blocked] });
+  await prepare();
+  expect(checkboxes()).toHaveLength(1);
+  expect(checkboxes()[0]!.disabled).toBe(true);
+  expect(checkboxes()[0]!.checked).toBe(false);
+  expect(button('Alle auswählen').disabled).toBe(true);
+  expect(button('Mit Ollama vergleichen').disabled).toBe(true);
+  await click(button('Mit Ollama vergleichen'));
+  expect(api.searchLocalKnowledge).not.toHaveBeenCalled();
 });
 
 it('merges ranked cards once, keeps runs and requires a separate source and model choice to answer', async () => {

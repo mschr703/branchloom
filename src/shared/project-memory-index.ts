@@ -13,6 +13,8 @@ export interface ProjectMemoryIndexStatus {
 }
 
 export interface ProjectMemoryHit {
+  /** Local task preview only. The service rechecks the actual source before sending it. */
+  comparisonBlocked?: true;
   archived?: true;
   kind: ProjectMemorySourceKind;
   sourceId: string;

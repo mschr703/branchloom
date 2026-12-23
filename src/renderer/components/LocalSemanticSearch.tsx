@@ -38,7 +38,9 @@ export function LocalSemanticSearch({ projectId, query, short, onRevoked, onResu
   const [running, setRunning] = useState(false);
   const request = useRef<KnowledgeTarget | null>(null);
   const model = models.find(item => item.name === modelName);
-  const selected = cards.filter(card => checked.includes(card.sourceId));
+  const selectable = cards.filter(card => !card.comparisonBlocked);
+  const selected = selectable.filter(card => checked.includes(card.sourceId));
+  const allSelected = selectable.length > 0 && selected.length === selectable.length;
   const canSearch = !!model && !!query.trim() && !short && !!selected.length;
 
   useLayoutEffect(() => {
@@ -125,18 +127,18 @@ export function LocalSemanticSearch({ projectId, query, short, onRevoked, onResu
       {models.map(item => <option key={item.name} value={item.name}>{modelLabel(item, languageLocale(language))}</option>)}
     </select>}
     {cards.length ? <>
-      <div><span>{s('preview')} · {checked.length} / {cards.length}</span>
-        <button type="button" className="text-button" disabled={running}
-          onClick={() => setChecked(checked.length === cards.length ? [] : cards.map(card => card.sourceId))}>
-          {checked.length === cards.length ? s('none') : s('all')}
+      <div><span>{s('preview')} · {selected.length} / {selectable.length}</span>
+        <button type="button" className="text-button" disabled={running || !selectable.length}
+          onClick={() => setChecked(allSelected ? [] : selectable.map(card => card.sourceId))}>
+          {allSelected ? s('none') : s('all')}
         </button>
       </div>
       <ul aria-label={s('preview')}>{cards.map(card => {
-        const picked = checked.includes(card.sourceId);
+        const picked = selected.includes(card);
         return <li key={card.sourceId}>
-          <label><input type="checkbox" checked={picked} disabled={running}
+          <label><input type="checkbox" checked={picked} disabled={running || card.comparisonBlocked}
             onChange={() => setChecked(picked ? checked.filter(id => id !== card.sourceId) : [...checked, card.sourceId])} />
-            <span><bdi>{card.title}</bdi><span>{card.snippet}</span></span>
+            <span><bdi>{card.title}</bdi><span>{card.comparisonBlocked ? s('comparisonBlocked') : card.snippet}</span></span>
           </label>
         </li>;
       })}</ul>

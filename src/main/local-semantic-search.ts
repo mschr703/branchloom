@@ -11,12 +11,16 @@ export function searchLicense(value: unknown): string | undefined {
   return ['BSD-2-Clause', 'BSD-3-Clause', 'CC0-1.0', 'CC-BY-4.0', 'MPL-2.0'].find(id => id === label);
 }
 
-export function checkSemanticText(text: string) {
+export function semanticTextBlocked(text: string): boolean {
   // An excerpt can itself contain a filesystem path even when the hit has no path metadata.
   const absolute = /[a-z]:[\\/]|\\|\bfile:|(?:^|[^\p{L}\p{N}_])(?:~|\.{1,2})?\/\S/iu;
   const relative = /[\p{L}\p{N}_.-]\/[^\s/]+(?:\/|\.[\p{L}\p{N}]+)|\/\.[\p{L}\p{N}]/u;
-  if (absolute.test(text) || relative.test(text) || containsKnownCredential(text) ||
-      scanModelContext([{ field: 'Search', text }]).length) throw Error('KNOWLEDGE_BLOCKED');
+  return absolute.test(text) || relative.test(text) || containsKnownCredential(text) ||
+    scanModelContext([{ field: 'Search', text }]).length > 0;
+}
+
+export function checkSemanticText(text: string) {
+  if (semanticTextBlocked(text)) throw Error('KNOWLEDGE_BLOCKED');
 }
 
 export function embeddingRequest({ model, device, query, sources }: SemanticSearchRequest) {
