@@ -30,7 +30,7 @@ export function ProjectCardFolders({ projectId, language = 'de', children }: { p
     finally { if (open.current) setBusy(null); }
   }
   const remove = (item: CardFolder) => run('remove', async () => {
-    const outcome = await window.studio.removeCardFolder({ projectId, cardId: item.cardId, token: item.token!, confirmed: true });
+    const outcome = await window.studio.removeCardFolder({ projectId, cardId: item.cardId, token: item.token!, confirmed: true, ignored: item.ignored.length > 0 });
     await look();
     return outcome === 'removed' ? '' : t('changed');
   });
@@ -42,13 +42,14 @@ export function ProjectCardFolders({ projectId, language = 'de', children }: { p
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
     {view && !view.folders.length ? <p role="status">{t('none')}</p> : null}
     {view?.folders.length ? <ul className="project-folder-extras-list">{view.folders.map(item => <li key={item.cardId} data-card={item.cardId}>
-      <div><strong><bdi>{item.title}</bdi></strong><p>{t(item.keep ?? 'free')}</p>{item.uploaded === false ? <p>{t('local')}</p> : null}{item.keep === 'unfinished' ? <p><bdi>{item.path}</bdi></p> : null}<p>{t('used', day(item.lastUsedAt))}</p>
+      <div><strong><bdi>{item.title}</bdi></strong><p>{t(item.keep ?? 'free')}</p>{!item.keep && item.uploaded === false ? <p>{t('local')}</p> : null}{item.keep === 'unfinished' ? <p><bdi>{item.path}</bdi></p> : null}<p>{t('used', day(item.lastUsedAt))}</p>
         {asked === item.cardId ? <div className="project-card-folders-question" role="group" aria-label={t('question')}>
           <p><b>{t('question')}</b> <bdi>{item.path}</bdi></p><p>{t('stays', item.branch)}</p>
-          <div><button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void remove(item)}>{t(busy === 'remove' ? 'removing' : 'confirm')}</button>
+          {item.ignored.length ? <><p>{t('lost')}</p><ul className="project-card-folders-lost">{item.ignored.map(path => <li key={path}><bdi>{path}</bdi></li>)}</ul></> : null}
+          <div><button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void remove(item)}>{t(busy === 'remove' ? 'removing' : item.ignored.length ? 'confirmLost' : 'confirm')}</button>
             <button type="button" className="secondary-button" autoFocus disabled={busy !== null} onClick={() => setAsked(null)}>{t('keep')}</button></div>
         </div> : null}</div>
-      {item.keep || asked === item.cardId ? null : <button type="button" className="secondary-button" aria-label={t('removeOne', item.title)} disabled={busy !== null} onClick={() => { setError(''); setAsked(item.cardId); }}>{t('remove')}</button>}
+      {!item.token || asked === item.cardId ? null : <button type="button" className="secondary-button" aria-label={t('removeOne', item.title)} disabled={busy !== null} onClick={() => { setError(''); setAsked(item.cardId); }}>{t('remove')}</button>}
     </li>)}</ul> : null}
     {view?.removed.length ? <div className="project-card-folders-removed"><h5>{t('removed')}</h5><ul>{view.removed.slice(0, RECENT).map(item => <li key={item.cardId}>{t(item.automatic ? 'removedAuto' : 'removedAt', item.title, item.at ? day(item.at) : '')}</li>)}</ul></div> : null}
     {children}

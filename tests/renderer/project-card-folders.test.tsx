@@ -6,7 +6,7 @@ import { ProjectCardFolders } from '../../src/renderer/components/ProjectCardFol
 import type { LanguagePreference } from '../../src/renderer/language';
 import type { CardFolder, CardFoldersView, KeepReason, RemovalOutcome, RemoveCardFolder } from '../../src/shared/worktree-removal';
 
-const folder = (cardId: string, keep: KeepReason | null = null): CardFolder => ({ cardId, title: `Task ${cardId}`, path: `/synthetic/worktrees/${cardId}`, branch: `jarvis/card-${cardId}`, finished: false, lastUsedAt: '2026-03-01T10:00:00.000Z', keep, token: keep ? null : `token-${cardId}`, uploaded: keep ? null : true });
+const folder = (cardId: string, keep: KeepReason | null = null): CardFolder => ({ cardId, title: `Task ${cardId}`, path: `/synthetic/worktrees/${cardId}`, branch: `jarvis/card-${cardId}`, finished: false, lastUsedAt: '2026-03-01T10:00:00.000Z', keep, token: keep ? null : `token-${cardId}`, uploaded: keep ? null : true, ignored: [] });
 const view = (folders: CardFolder[], removed: CardFoldersView['removed'] = []): CardFoldersView => ({ projectId: 'p1', folders, removed });
 const read = vi.fn<(projectId: string) => Promise<CardFoldersView>>();
 const remove = vi.fn<(input: RemoveCardFolder) => Promise<RemovalOutcome>>();
@@ -36,6 +36,17 @@ describe('card folders in the project settings', () => {
     expect(buttons().map(item => item.getAttribute('aria-label') ?? item.textContent)).toEqual(['Erneut prüfen', 'Ordner von Task a entfernen']);
   });
 
+  it('names the ignored files and removes them only after a question of their own', async () => {
+    read.mockResolvedValue(view([{ ...folder('a', 'ignored'), token: 'token-a', uploaded: true, ignored: ['node_modules/', 'result.log'] }, folder('b', 'ignored')]));
+    await render(); await click('Ordner prüfen');
+    expect(row('b').querySelector('button')).toBeNull();
+    await click('Ordner von Task a entfernen');
+    expect(row('a').textContent).toContain('Diese Dateien gibt es vielleicht nur hier. Sie werden endgültig gelöscht:');
+    expect([...row('a').querySelectorAll('li')].map(item => item.textContent)).toEqual(['node_modules/', 'result.log']);
+    await click('Ordner und diese Dateien löschen');
+    expect(remove).toHaveBeenCalledExactlyOnceWith({ projectId: 'p1', cardId: 'a', token: 'token-a', confirmed: true, ignored: true });
+  });
+
   it('says which folder the automatic cleanup leaves alone, but still lets the person remove it', async () => {
     read.mockResolvedValue(view([folder('a'), { ...folder('b'), uploaded: false }]));
     await render(); await click('Ordner prüfen');
@@ -62,7 +73,7 @@ describe('card folders in the project settings', () => {
     await click('Ordner von Task a entfernen');
     read.mockResolvedValue(view([folder('b', 'unmerged')], [{ cardId: 'a', title: 'Task a', branch: 'jarvis/card-a', at: '2026-03-02T10:00:00.000Z', automatic: false }]));
     await click('Ordner entfernen');
-    expect(remove).toHaveBeenCalledExactlyOnceWith({ projectId: 'p1', cardId: 'a', token: 'token-a', confirmed: true });
+    expect(remove).toHaveBeenCalledExactlyOnceWith({ projectId: 'p1', cardId: 'a', token: 'token-a', confirmed: true, ignored: false });
     expect(row('a')).toBeNull();
     expect(host.textContent).toContain('Task a, 2. März 2026');
   });
@@ -90,7 +101,7 @@ describe('card folders in the project settings', () => {
   });
 
   it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('has no German left in %s', async language => {
-    read.mockResolvedValue(view((['busy', 'uncertain', 'changes', 'ignored', 'unmerged', 'git', 'unreadable', 'unfinished'] as const).map((keep, index) => folder(String(index), keep)).concat({ ...folder('x'), uploaded: false }),
+    read.mockResolvedValue(view((['busy', 'uncertain', 'changes', 'ignored', 'unmerged', 'git', 'unreadable', 'unfinished'] as const).map((keep, index) => folder(String(index), keep)).concat({ ...folder('x', 'ignored'), token: 'x', uploaded: false, ignored: ['a.log'] }),
       [{ cardId: 'a', title: 'Task a', branch: 'b', at: '2026-03-02T10:00:00.000Z', automatic: true }]));
     await render(language);
     await act(async () => buttons()[0]!.click());

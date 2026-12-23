@@ -89,7 +89,8 @@ describe('which card folders are no longer needed', () => {
     const { folders } = await cardFolders(store, project.id);
     expect(Object.fromEntries(folders.map(item => [item.title, item.keep]))).toEqual({ clean: null, changes: 'changes', new: 'changes', ignored: 'ignored', unmerged: 'unmerged', running: 'busy' });
     expect(folders.find(item => item.title === 'clean')).toMatchObject({ path: trees.clean!.path, branch: trees.clean!.branch, token: expect.stringMatching(/^[a-f0-9]{64}$/) });
-    expect(folders.filter(item => item.keep).map(item => item.token)).toEqual([null, null, null, null, null]);
+    // Only ignored files can go along, and only if the person agrees to exactly the named ones.
+    expect(folders.filter(item => item.keep && item.token).map(item => [item.title, item.ignored])).toEqual([['ignored', ['result.log']]]);
     expect(git(path, 'worktree', 'list', '--porcelain')).toBe(before);
   });
 
@@ -262,6 +263,52 @@ describe('removing a card folder', () => {
   });
 });
 
+describe('ignored files of a card folder', () => {
+  async function withFiles() {
+    const all = fixture(), { root, path, store, project, card } = all;
+    put(path, '.gitignore', '/packages\n/node_modules\n.env.local\n*.log\n'); git(path, 'add', '-A'); git(path, 'commit', '-qm', 'Rules');
+    const one = card(), tree = ensureCardWorktree(store, one.id);
+    put(tree.path, 'node_modules/tool/index.js'); put(tree.path, 'result.log'); put(root, 'elsewhere/kept.txt', 'elsewhere\n');
+    // npm links the packages of a workspace this way.
+    link(join(root, 'elsewhere'), join(tree.path, 'node_modules/own-package'));
+    const target = async (change = {}) => ({ projectId: project.id, cardId: one.id, token: (await only(store, project.id)).token!, confirmed: true as const, ...change });
+    return { ...all, one, tree, target };
+  }
+
+  it('names them and removes them only if the person agreed to exactly these', async () => {
+    const { root, store, project, tree, target } = await withFiles();
+    expect(await only(store, project.id)).toMatchObject({ keep: 'ignored', ignored: ['node_modules/', 'result.log'], token: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(await removeCardFolder(store, await target())).toBe('changed');
+    const old = await target({ ignored: true });
+    put(tree.path, 'later.log');
+    expect(await removeCardFolder(store, old)).toBe('changed');
+    expect(readFileSync(join(tree.path, 'later.log'), 'utf8')).toBe('synthetic\n');
+    expect(await removeCardFolder(store, await target({ ignored: true }))).toBe('removed');
+    expect([existsSync(tree.path), existsSync(waiting(tree.path))]).toEqual([false, false]);
+    expect(readFileSync(join(root, 'elsewhere/kept.txt'), 'utf8')).toBe('elsewhere\n');
+  });
+
+  it('brings the folder back if another ignored file appears at the last moment', async () => {
+    const { store, one, tree } = await withFiles(), record = store.cardWorktree(one.id)!;
+    takeAway(store, record, false, ['node_modules/']);
+    expect(finishRemoval(store, record)).toBe('changed');
+    expect(existsSync(join(tree.path, 'result.log'))).toBe(true);
+    expect(existsSync(join(tree.path, 'node_modules/own-package/kept.txt'))).toBe(true);
+  });
+
+  it('names any other reason first and does not offer it then', async () => {
+    const { store, project, tree } = await withFiles();
+    commit(tree.path, 'feature.txt', 'feature\n');
+    expect(await only(store, project.id)).toMatchObject({ keep: 'unmerged', token: null, ignored: [] });
+  });
+
+  it('does not offer a list that nobody can read through', async () => {
+    const { store, project, tree } = await withFiles();
+    for (let index = 0; index < 60; index++) put(tree.path, `many-${index}.log`);
+    expect(await only(store, project.id)).toMatchObject({ keep: 'ignored', token: null });
+  });
+});
+
 describe('links in a card folder', () => {
   it('removes only the link, not what it leads to, also with links behind it', async () => {
     const { root, store, project, card, path, extras } = fixture();
@@ -307,7 +354,10 @@ describe('links in a card folder', () => {
     }
     const { folders } = await cardFolders(store, project.id);
     expect(folders).toHaveLength(4);
-    for (const item of folders) expect([item.title, ['ignored', 'changes'].includes(item.keep!), item.token]).toEqual([item.title, true, null]);
+    for (const item of folders) expect([item.title, ['ignored', 'changes'].includes(item.keep!)]).toEqual([item.title, true]);
+    // A link can go along only like any other ignored file: named, so that the person agrees to exactly that.
+    expect(folders.find(item => item.title === 'tracked')!.token).toBeNull();
+    for (const item of folders.filter(one => one.token)) expect([item.title, item.ignored.map(name => name.replace(/\/$/, ''))]).toEqual([item.title, [places[item.title as keyof typeof places][0]]]);
     for (const record of store.cardWorktreesForProject(project.id)) { takeAway(store, record, false); expect(finishRemoval(store, record)).toBe('changed'); }
     expect(readFileSync(join(root, 'elsewhere/guide.md'), 'utf8')).toBe('guide\n');
     expect(existsSync(join(root, 'empty'))).toBe(true);

@@ -44,7 +44,7 @@ Unter Linux und macOS lässt sich ein Ordner nur verknüpfen, wenn die Regel in 
 - kein Lauf, Terminal, Testserver oder Ablauf ihn noch braucht und das Ende früherer Läufe belegt ist,
 - kein Git-Vorgang offen und der Ordner nicht von Hand gesperrt ist.
 
-Vor dem Entfernen nennt Branchloom Ordner und Branch und prüft alles noch einmal. Hat sich etwas geändert, bleibt der Ordner. Entfernt wird nur der Ordner. Der Branch, alle Läufe und Ergebnisse bleiben. Startet die Karte später wieder, legt Branchloom den Ordner mit demselben Branch neu an.
+Vor dem Entfernen nennt Branchloom Ordner und Branch und prüft alles noch einmal. Hat sich etwas geändert, bleibt der Ordner. Stehen dem Entfernen nur noch Dateien im Weg, die Git ignoriert, etwa `node_modules/`, nennt die Nachfrage jede davon und löscht sie nur nach Zustimmung zu genau dieser Liste. Bei mehr als 50 Namen bleibt der Ordner. Entfernt wird nur der Ordner. Der Branch, alle Läufe und Ergebnisse bleiben. Startet die Karte später wieder, legt Branchloom den Ordner mit demselben Branch neu an.
 
 Verknüpfte Ordner des Projekts werden nur gelöst, nie gelöscht. Git für Windows löscht mit `git worktree remove` auch durch eine Verknüpfung hindurch. Deshalb löst Branchloom zuerst jede Verknüpfung einzeln und prüft, dass sie weg ist. Erst dann hebt es seine Sperre auf, löscht die Dateien selbst und lässt Git den leeren Eintrag vergessen. Klappt ein Schritt vor dem Löschen nicht, kommt der Ordner samt Verknüpfungen und Sperre zurück.
 
@@ -52,6 +52,7 @@ Auf Wunsch räumt Branchloom einmal pro Stunde selbst auf, solange die App offen
 
 - Die Karte ist abgeschlossen, archiviert oder liegt in einer Spalte wie „Done“ oder „Erledigt“.
 - Der Ordner ruht seit einem Tag.
+- Es liegen keine ignorierten eigenen Dateien darin.
 - Alle Commits sind nach dem letzten Abrufen oder Hochladen auch auf einem Server. In einem Repository ohne Server entfernt Branchloom daher nichts von selbst.
 
 Entfernte Ordner stehen mit Datum in den Vorgaben. Voreingestellt ist das Aufräumen von Hand.
