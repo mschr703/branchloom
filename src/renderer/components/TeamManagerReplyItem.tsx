@@ -11,7 +11,7 @@ import type { TeamManagerReply } from '../../main/team-manager-replies';
 import type { TeamManagerReplySource } from '../../main/team-manager-replies';
 
 /** A cited model suggestion remains visually distinct from human conversation. */
-export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, onLoadSource, onPropose, onOpenCard, organize }: {
+export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, onLoadSource, onPropose, onOpenCard, organize, change }: {
   reply: TeamManagerReply;
   visibleMessageIds: ReadonlySet<string>;
   onOpenSource: (messageId: string) => void;
@@ -20,6 +20,8 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
   onOpenCard?: (cardId: string) => void;
   /** The way to the ordering proposal, only below the newest answer. */
   organize?: ReactNode;
+  /** The proposed change to an existing card with its decisions. */
+  change?: ReactNode;
 }) {
   const language = useUiLanguage();
   const t = managerReplyLabel(language);
@@ -81,7 +83,8 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
         <small>{t('savedSource', source.message.id.slice(0, 8))}</small>
       </section> : null}
       {organize ? <div className="team-manager-organize">{organize}</div> : null}
-      {onPropose && !reply.organize && reply.basis !== 'talk' ? <button type="button" className="team-manager-ask-link" onClick={onPropose}>{t('propose')}</button> : null}
+      {change}
+      {onPropose && !reply.organize && !reply.change && reply.basis !== 'talk' ? <button type="button" className="team-manager-ask-link" onClick={onPropose}>{t('propose')}</button> : null}
     </div>
   </li>;
 }

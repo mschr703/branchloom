@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { agentOfCard } from '../../shared/card-agent-choice';
 import { openPlan, type CardPlan } from '../../shared/card-change';
-import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { moveApproval } from '../../shared/phase-rules';
-import type { Card, CardPriority, ProjectSnapshot } from '../../shared/types';
+import type { Card, ProjectSnapshot } from '../../shared/types';
 import { boardLabels } from '../board-language';
 import { shownFailure } from '../phrase-book';
 import { AgentIdentity } from './AgentIdentity';
 import { FixedAgentHint } from './CardAgentChoice';
+import { PlanFields } from './CardChangeFields';
 import { WorkspaceMoveHint } from './CardWorkspace';
 import { cardChangeText } from './chat-card-change-language';
 import { PhaseMoveHint } from './PhaseRules';
@@ -41,7 +41,6 @@ export function ChatCardPlan({ card, plan, snapshot, disabled, onEdit, onSaved, 
   const target = column(open?.columnId), approval = target && moveApproval(snapshot, card, target.id);
   const starts = (id: string | undefined) => !!column(id)?.autoStart && !!column(id)!.agentId && !snapshot.references?.includes(card.id);
   const agent = target && agentOfCard(snapshot, card, target.id)?.agent;
-  const day = (value: string | null | undefined) => value ? t.date(value + 'T12:00', { day: 'numeric', month: 'long', year: 'numeric' }) : t('kein Termin');
 
   async function apply({ columnId, due, priority }: CardPlan) {
     const allowed = columnId && moveApproval(snapshot, card, columnId);
@@ -88,14 +87,7 @@ export function ChatCardPlan({ card, plan, snapshot, disabled, onEdit, onSaved, 
   }
 
   return <>
-    {plan.columnId !== undefined && <div className="chat-change-field"><label>{board('column')}<select value={plan.columnId} disabled={locked} onChange={event => onEdit({ ...plan, columnId: event.target.value })}>
-      {columns.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <small>{t('Bisher: {0}', column(card.columnId)?.name ?? '')}</small></div>}
-    {plan.due !== undefined && <div className="chat-change-field"><label>{t('Termin')}<input type="date" value={plan.due ?? ''} disabled={locked} onChange={event => onEdit({ ...plan, due: event.target.value || null })} /></label>
-      <small>{t('Bisher: {0}', day(card.plannedDueDate))}</small></div>}
-    {plan.priority !== undefined && <div className="chat-change-field"><label>{board('priority')}<select value={plan.priority} disabled={locked} onChange={event => onEdit({ ...plan, priority: event.target.value as CardPriority })}>
-      {CARD_PRIORITIES.map(item => <option key={item.value} value={item.value}>{board(item.value)}</option>)}</select></label>
-      <small>{t('Bisher: {0}', board(card.priority))}</small></div>}
+    <PlanFields card={card} plan={plan} columns={columns} disabled={locked} onEdit={onEdit} />
     {target && <>
       <FixedAgentHint language={language} snapshot={snapshot} card={card} columnId={target.id} />
       {starts(target.id) && <WorkspaceMoveHint language={language} snapshot={snapshot} card={card} />}

@@ -24,6 +24,8 @@ import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-
 import { TeamCardRunUpdates } from './TeamCardRunUpdates';
 import { TeamManagerReplyItem } from './TeamManagerReplyItem';
 import { TeamManagerReason } from './TeamManagerReason';
+import { TeamCardChange } from './TeamCardChange';
+import { useTeamCardChanges } from './use-team-card-changes';
 import { shownFailure } from '../phrase-book';
 import { managerReplyLabel } from './manager-reply-language';
 import type { DeputyAssignment } from '../../shared/team-manager-deputy';
@@ -133,6 +135,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const [cardSearch, setCardSearch] = useState<string | null>(null);
   const searchTrigger = useRef<HTMLElement | null>(null);
   const [managerReplies, setManagerReplies] = useState<TeamManagerReply[]>([]);
+  const cardChanges = useTeamCardChanges({ workspaceId, projectId, expectedMemberId: memberId }, active && managerReplies.some(reply => reply.change));
   const [planningSource, setPlanningSource] = useState<PlanningSource | null>(null);
   const [managerSelected, setManagerSelected] = useState<TeamProjectMessage | null>(null);
   const [managerQuestion, setManagerQuestion] = useState('Welche nächsten Schritte würdest du vorschlagen?');
@@ -839,6 +842,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           onLoadSource={(replyId, messageId, sourceTopicCardId) => window.studio.teamManagerReplySource({
             workspaceId, projectId, expectedMemberId: memberId, replyId, messageId, topicCardId: sourceTopicCardId })}
           onOpenCard={onOpenCard}
+          change={<TeamCardChange reply={entry.reply} changes={cardChanges} newest={entry.id === newestReply} onOpenCard={onOpenCard} onChanged={onPlanApplied} />}
           organize={entry.reply.organize && entry.id === newestReply && (mayOrder
             ? <ProjectPlanningButton organize className="secondary-button small" chatGoal={entry.reply.organize} scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }}
               onApplied={onPlanApplied} disabled={busy || !!pending || !!planningSource || managerBusy || muteBusy} />

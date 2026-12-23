@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
+import type { TeamCardChangeRequest } from '../../src/shared/team-card-change';
 import type { TeamPlanBundleRequest, TeamPlanRequest } from '../../src/shared/team-whiteboard';
-import { teamManagerDecisionItems } from '../../src/renderer/team-manager-decisions';
+import { teamManagerDecisionItems, withCardChanges } from '../../src/renderer/team-manager-decisions';
 
 const task = (id: string, projectId = 'project', status: TeamPlanRequest['status'] = 'pending') => ({
   id, projectId, status, title: `Task ${id}`, requesterName: 'Alex', nodeId: `node-${id}`,
@@ -37,4 +38,13 @@ it('places a confirmed card proposal in the same chronological decision list', (
     { id: 'task', kind: 'task', title: 'Task task', requesterName: 'Alex',
       sourceNodeId: 'node-task', createdAt: '2026-12-05T05:00:00.000Z' },
   ]);
+});
+
+it('puts open changes to cards between the other requests and keeps the one that is on the screen', () => {
+  const change = (id: string, status: TeamCardChangeRequest['status'], createdAt: string) => ({ id, status, createdAt, cardId: 'card', cardTitle: 'Steg', authorName: 'Robin' }) as TeamCardChangeRequest;
+  const items = teamManagerDecisionItems('project', [task('task')], [bundle('bundle')]);
+  const changes = [change('late', 'pending', '2026-12-05T06:00:00.000Z'), change('between', 'pending', '2026-12-05T04:30:00.000Z'), change('done', 'accepted', '2026-12-05T04:10:00.000Z')];
+  expect(withCardChanges(items, changes).map(item => item.id)).toEqual(['bundle', 'between', 'task', 'late']);
+  expect(withCardChanges(items, changes)[1]).toEqual({ id: 'between', kind: 'change', title: 'Steg', requesterName: 'Robin', createdAt: '2026-12-05T04:30:00.000Z', request: changes[1] });
+  expect(withCardChanges(items, changes, 'done').map(item => item.id)).toEqual(['bundle', 'done', 'between', 'task', 'late']);
 });

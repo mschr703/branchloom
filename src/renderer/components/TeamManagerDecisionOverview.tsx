@@ -6,7 +6,12 @@ import { AgentIdentity } from './AgentIdentity';
 import { managerReplyLabel } from './manager-reply-language';
 import { focusTeamRequest } from './TeamRequestGroup';
 import { useEffect, useRef, useState } from 'react';
-import { teamManagerDecisionItems, type TeamManagerDecisionItem } from '../team-manager-decisions';
+import { teamManagerDecisionItems, withCardChanges, type TeamManagerDecisionItem } from '../team-manager-decisions';
+import { failureText } from '../failure-text';
+import { cardChangeText } from './chat-card-change-language';
+import { TeamCardChangeRequestView } from './TeamCardChange';
+import { teamCardChangeText } from './team-card-change-language';
+import { useTeamCardChanges } from './use-team-card-changes';
 import type { TeamCardPlanningSource } from '../../main/team-card-planning-requests';
 import './team-manager-decisions.css';
 
@@ -15,14 +20,19 @@ const MAX_VISIBLE = 5;
 const RIGHTS_ERROR = 'Current project approval rights are unavailable.';
 
 /** A small, source-backed project view. The existing inboxes remain responsible for decisions. */
-export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode, onOpenCard }: {
-  workspaceId: string; projectId: string; onOpenNode: (nodeId: string) => void;
+export function TeamManagerDecisionOverview({ workspaceId, projectId, memberId, onOpenNode, onOpenCard }: {
+  workspaceId: string; projectId: string; memberId?: string; onOpenNode: (nodeId: string) => void;
   onOpenCard: (cardId: string, requestId: string) => boolean;
 }) {
   const language = useUiLanguage();
   const t = decisionCopy[language];
   const locale = languageLocale(language);
-  const [items, setItems] = useState<TeamManagerDecisionItem[]>([]);
+  const [requests, setItems] = useState<TeamManagerDecisionItem[]>([]);
+  const changes = useTeamCardChanges({ workspaceId, projectId, expectedMemberId: memberId ?? '' }, !!memberId);
+  const [openChange, setOpenChange] = useState<string>();
+  const items = withCardChanges(requests, changes.list?.items ?? [], openChange);
+  // An older team server has no such requests.
+  const changeProblem = changes.failure !== undefined && failureText(changes.failure) !== 'Bitte den Teamserver aktualisieren.';
   const [expanded, setExpanded] = useState(false);
   const [limited, setLimited] = useState(false);
   const [observedAt, setObservedAt] = useState('');
@@ -99,7 +109,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       document.removeEventListener('visibilitychange', visible); };
   }, [workspaceId, projectId]);
 
-  const openRequest = async (item: TeamManagerDecisionItem, destination: 'request' | 'source' = 'request') => {
+  const openRequest = async (item: Exclude<TeamManagerDecisionItem, { kind: 'change' }>, destination: 'request' | 'source' = 'request') => {
     const generation = sequence.current;
     let request = ++requestReadSequence.current;
     sourceReadSequence.current += 1;
@@ -195,7 +205,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       }
     }
   };
-  const empty = !loading && !error && !items.length && !limited;
+  const empty = !loading && !error && !items.length && !limited && !changeProblem;
   return <section className="team-manager-decisions" aria-label={t.myDecisions} data-empty={empty || undefined}>
     <header>{!empty && <h3>{t.pending}</h3>}
       {observedAt ? <time dateTime={observedAt}>{t.asOf} {new Date(observedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}</time> : null}
@@ -204,21 +214,24 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
       <p className="inline-error" role="alert">{t.unavailable}: {shownFailure(language, error)}</p> :
       items.length ? <><ol>{items.slice(0, expanded ? items.length : MAX_VISIBLE).map((item) => <li key={`${item.kind}:${item.id}`}>
         <div>
-          <small>{item.kind === 'card' ? t.cardPlanning : item.kind === 'task' ? t.box : t.linkedTasks} · {item.requesterName}
+          <small>{item.kind === 'change' ? cardChangeText.text(language, 'Änderung an einer Karte') : item.kind === 'card' ? t.cardPlanning : item.kind === 'task' ? t.box : t.linkedTasks} · {item.requesterName}
             {' · '}<time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time>
           </small>
           <strong>{item.title}</strong>
-          <span>{item.kind === 'card' ? item.hasSource ? t.withSource : t.cardChange
-            : item.kind === 'task' ? t.addTask : t.connect}</span>
+          {item.kind !== 'change' && <span>{item.kind === 'card' ? item.hasSource ? t.withSource : t.cardChange
+            : item.kind === 'task' ? t.addTask : t.connect}</span>}
         </div>
-        <div className="team-manager-decision-actions"><button type="button" onClick={() => void openRequest(item)}>{t.reviewRequest}</button>
+        {item.kind === 'change' ? <><div className="team-manager-decision-actions"><button type="button" aria-expanded={openChange === item.id}
+            onClick={() => setOpenChange(openChange === item.id ? undefined : item.id)}>{openChange === item.id ? managerReplyLabel(language)('close') : t.reviewRequest}</button></div>
+          {openChange === item.id && <div className="team-card-change"><TeamCardChangeRequestView item={item.request} changes={changes} named /></div>}</>
+        : <div className="team-manager-decision-actions"><button type="button" onClick={() => void openRequest(item)}>{t.reviewRequest}</button>
           {item.kind === 'card' ? item.hasSource ? <button type="button"
               aria-expanded={sourceReview?.requestId === item.id && sourceReview.cardId === item.cardId}
               onClick={() => {
                 if (sourceReview?.requestId === item.id && sourceReview.cardId === item.cardId) setSourceReview(null);
                 else void inspectCardSource(item);
               }}>{sourceReview?.requestId === item.id ? t.closeSource : t.checkSource}</button> : null
-            : <button type="button" onClick={() => void openRequest(item, 'source')}>{t.openSource}</button>}</div>
+            : <button type="button" onClick={() => void openRequest(item, 'source')}>{t.openSource}</button>}</div>}
         {item.kind === 'card' && sourceReview?.requestId === item.id && sourceReview.cardId === item.cardId ? <div className="team-manager-decision-source">
           {sourceReview.message && <>
             <strong>{t.savedMessage} · {sourceReview.message.authorName}</strong>
@@ -234,6 +247,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, onOpenNode
         {limited ? <p>{t.limited}</p> : null}
       </> : <p>{limited ? t.noLimited
         : t.noProject}</p>}
+    {changeProblem && <p className="inline-error" role="alert">{teamCardChangeText.text(language, 'Die Vorschläge sind gerade nicht erreichbar.')} {shownFailure(language, changes.failure)}</p>}
     {notice ? <p role="status">{notice}</p> : null}
   </section>;
 }

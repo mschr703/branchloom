@@ -248,3 +248,23 @@ it.each<[LanguagePreference, string, string, string]>([
   expect(reply).toContain(marker);
   for (const german of ['Gefragt', 'AI-Vorschlag', 'Quellen', 'Nachricht', 'Stand ', 'Karten', 'Beleg', 'Planung']) expect(reply).not.toContain(german);
 });
+
+it('puts the proposed change below its answer and asks for the current state only then', async () => {
+  const change = { cardIds: [twins[0]!.id], old: 'Der Preis leuchtet', body: 'Der Preis blinkt' };
+  const teamCardChanges = vi.fn().mockResolvedValue({ ...scope, expectedMemberId: 'member', items: [], truncated: false, mayPropose: true, mayDecide: false, mayRead: true });
+  const teamBoard = vi.fn().mockResolvedValue({ cards: [{ id: twins[0]!.id, title: 'Getränkeautomat', columnId: 'open', revision: 4 }], columns: [{ id: 'open', name: 'Geplant' }] });
+  const listTeamManagerReplies = vi.fn().mockResolvedValue([saved()]);
+  connect({ teamCardChanges, teamBoard, listTeamManagerReplies });
+  await discussion();
+  expect(teamCardChanges).not.toHaveBeenCalled();
+  expect(host.querySelector('.team-manager-reply')!.textContent).toContain('Planung aus Antwort vorschlagen');
+  await act(async () => root.render(null));
+  listTeamManagerReplies.mockResolvedValue([saved({ change })]);
+  await discussion();
+  expect(teamCardChanges).toHaveBeenCalledWith({ ...scope, expectedMemberId: 'member' });
+  const section = host.querySelector('.team-manager-reply .team-card-change')!;
+  expect(section.querySelector('blockquote')!.textContent).toBe('Der Preis leuchtet');
+  expect(section.querySelector('textarea')!.value).toBe('Der Preis blinkt');
+  // The change is the proposal. A second one for a new card would only confuse.
+  expect(host.querySelector('.team-manager-reply')!.textContent).not.toContain('Planung aus Antwort vorschlagen');
+});

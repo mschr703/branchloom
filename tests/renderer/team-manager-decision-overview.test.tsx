@@ -530,3 +530,47 @@ it('shows an opening error if the checked card navigation throws', async () => {
     expect(host.textContent).not.toContain('Prüfe den aktuellen Antrag');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
+
+it('lets an admin decide on a proposed change of a card right in the list', async () => {
+  const request = { id: 'change-1', cardId: 'card', cardTitle: 'Cola-Maschine', authorId: 'alex', authorName: 'Alex', replyId: 'reply', reason: 'Kinder fragen ständig.', status: 'pending',
+    change: { cardId: 'card', plan: { columnId: 'check' } }, createdAt: '2026-12-05T04:00:00.000Z', decidedAt: null, decidedByName: null, decisionReason: null };
+  const list = { workspaceId, projectId, expectedMemberId: 'kim', truncated: false, mayPropose: true, mayDecide: true, mayRead: true };
+  const teamCardChanges = vi.fn().mockResolvedValue({ ...list, items: [request] });
+  const changeTeamCard = vi.fn().mockResolvedValue({ item: { ...request, status: 'accepted', decidedByName: 'Kim' }, revision: 5, repeated: false, agentLaunch: null });
+  const studio = { teamWorkspace: vi.fn().mockResolvedValue({ member: { role: 'admin' }, projects: [{ id: projectId, canAcceptPlan: true, canManageTask: true }] }),
+    listTeamPlanRequests: vi.fn().mockResolvedValue([]), listTeamPlanBundles: vi.fn().mockResolvedValue([]), teamCardChanges, changeTeamCard,
+    pendingCardPlanningDecisions: vi.fn().mockResolvedValue({ items: [], truncated: false }),
+    teamBoard: vi.fn().mockResolvedValue({ cards: [{ id: 'card', title: 'Cola-Maschine', columnId: 'open', revision: 4 }], columns: [{ id: 'open', name: 'Offen' }, { id: 'check', name: 'Prüfen' }] }) };
+  Object.defineProperty(window, 'studio', { configurable: true, value: studio });
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  const click = (text: string) => act(async () => { [...host.querySelectorAll('button')].find(item => item.textContent === text)!.click(); });
+  const view = () => act(async () => { root.render(<TeamManagerDecisionOverview workspaceId={workspaceId} projectId={projectId} memberId="kim" onOpenNode={vi.fn()} onOpenCard={() => true} />); });
+  try {
+    await view();
+    expect(teamCardChanges).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: 'kim' });
+    expect(host.querySelector('section')!.dataset.empty).toBeUndefined();
+    expect(host.textContent).toContain('Änderung an einer Karte · Alex');
+    expect(studio.teamBoard).not.toHaveBeenCalled();
+    await click('Antrag prüfen');
+    expect(host.textContent).toContain('Spalte: PrüfenBisher: Offen');
+    expect(host.textContent!.split('Cola-Maschine').length + host.textContent!.split('Alex').length).toBe(4);
+    await click('Annehmen');
+    expect(changeTeamCard.mock.calls[0]![0]).toMatchObject({ action: 'accept', requestId: 'change-1', expectedRevision: 4 });
+    expect(host.textContent).toContain('Angenommen von Kim.');
+    await click('Schließen');
+    expect(host.querySelector('li')).toBeNull();
+    // An older team server knows no such requests, and that is no reason to worry anyone.
+    await act(async () => { root.render(null); });
+    teamCardChanges.mockRejectedValue(Error("Error invoking remote method 'teamCardChanges': Error: Bitte den Teamserver aktualisieren."));
+    await view();
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    expect(host.querySelector('section')!.dataset.empty).toBe('true');
+    await act(async () => { root.render(null); });
+    teamCardChanges.mockRejectedValue(Error('Coordinator is unavailable.'));
+    await view();
+    expect(host.querySelector('[role=alert]')!.textContent).toContain('Die Vorschläge sind gerade nicht erreichbar.');
+    expect(host.querySelector('section')!.dataset.empty).toBeUndefined();
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});

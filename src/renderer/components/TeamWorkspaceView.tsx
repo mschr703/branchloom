@@ -675,7 +675,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   if (area === 'reviews') return <div key={memberId} className="standard-page team-project-reviews">
     <h2>{t.approvals}</h2>{status}
     {selectedProject && <>
-      {admin && selectedProject.canAcceptPlan && <TeamManagerDecisionOverview {...scoped} onOpenNode={openNode}
+      {admin && selectedProject.canAcceptPlan && <TeamManagerDecisionOverview {...scoped} memberId={memberId} onOpenNode={openNode}
         onOpenCard={(id, request) => {
           if (!onOpenCard) return false;
           onOpenCard(id, request); return true;

@@ -1,5 +1,6 @@
 import type { TeamPlanBundleRequest, TeamPlanRequest } from '../shared/team-whiteboard';
 import type { TeamCardPlanningDecisionList } from '../main/team-card-planning-requests';
+import type { TeamCardChangeRequest } from '../shared/team-card-change';
 
 type DecisionBase = {
   id: string;
@@ -9,7 +10,8 @@ type DecisionBase = {
 };
 export type TeamManagerDecisionItem = DecisionBase & (
   { kind: 'task' | 'bundle'; sourceNodeId: string } |
-  { kind: 'card'; cardId: string; hasSource: boolean }
+  { kind: 'card'; cardId: string; hasSource: boolean } |
+  { kind: 'change'; request: TeamCardChangeRequest }
 );
 
 /** Only confirmed pending requests for this project; titles and source IDs come from the coordinator. */
@@ -26,6 +28,13 @@ export function teamManagerDecisionItems(projectId: string, tasks: TeamPlanReque
   const cardItems: TeamManagerDecisionItem[] = cardDecisions.map((item) => ({
     id: item.requestId, kind: 'card', title: item.cardTitle, requesterName: item.authorName,
     createdAt: item.createdAt, cardId: item.cardId, hasSource: item.hasSource }));
-  return [...taskItems, ...bundleItems, ...cardItems].sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  return inOrder([...taskItems, ...bundleItems, ...cardItems]);
+}
+
+const inOrder = (items: TeamManagerDecisionItem[]) => items.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+
+/** Open changes to existing cards join the list. The one on the screen stays there with its decision. */
+export function withCardChanges(items: TeamManagerDecisionItem[], changes: readonly TeamCardChangeRequest[], shownId?: string): TeamManagerDecisionItem[] {
+  return inOrder([...items, ...changes.filter(({ id, status }) => status === 'pending' || id === shownId).map(request =>
+    ({ id: request.id, kind: 'change' as const, title: request.cardTitle, requesterName: request.authorName, createdAt: request.createdAt, request }))]);
 }

@@ -29,6 +29,12 @@ it.each([
   ['Mutation ID was already used for another card agent.', 'Diese Änderung wurde schon für eine andere Wahl verwendet.'],
   ['This team server cannot fix an agent for a card yet.', 'Dieser Teamserver kennt den festen Agenten'],
   ['A team member has reserved this card for a run on their device.', 'Ein Teammitglied hat diese Karte'],
+  ['Team card planning is locked by an active run.', 'An dieser Karte arbeitet gerade ein Agent.'],
+  ['Team card change is unavailable.', 'Diesen Vorschlag gibt es nicht mehr.'],
+  ['Team card change was already decided.', 'Über diesen Vorschlag wurde schon entschieden.'],
+  ['Too many pending team card changes.', 'Für diese Karte warten schon zu viele Vorschläge.'],
+  ['Team card change contains sensitive content.', 'Der Text enthält vermutlich Zugangsdaten.'],
+  ['The proposing member no longer has planning rights.', 'Wer das vorgeschlagen hat, hat hier kein Planungsrecht mehr.'],
   ['Choose an enabled Codex CLI agent for the team manager.', 'Für die Zusammenfassung braucht der Team-Manager einen eingeschalteten Codex-Agenten.'],
 ])('explains "%s"', (message, start) => {
   expect(teamFailure(wrapped(message), 'de')).toMatch(new RegExp('^' + start));

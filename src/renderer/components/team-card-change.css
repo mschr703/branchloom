@@ -1,0 +1,15 @@
+.team-card-change { display: grid; gap: 10px; min-width: 0; margin-top: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); }
+.team-card-change:has(> .team-manager-ask-link:only-child) { padding: 0; border: 0; }
+:is(.team-card-change, .team-discussion-entry .team-card-change) > p { margin: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.team-card-change.team-card-change > p.team-change-hint, .team-card-change label > small { color: var(--muted); font-size: 12px; font-weight: 400; }
+.team-card-change label { display: grid; gap: 6px; font-size: 13px; font-weight: 550; }
+.team-card-change :is(input, textarea, select) { width: 100%; font-weight: 400; resize: vertical; }
+.team-card-change button { justify-self: start; }
+.chat-change-old.is-new blockquote { color: var(--text); }
+.team-change-plan { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.team-change-plan li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 0; border: 0; overflow-wrap: anywhere; }
+.team-change-plan small { color: var(--muted); font-size: 12px; }
+.team-manager-decisions li > .team-card-change { flex: 1 1 100%; margin-top: 0; }
+.team-manager-decisions .team-change-plan li { justify-content: flex-start; padding: 0; border: 0; gap: 2px 12px; }
+.team-manager-decisions .team-card-change :is(span, strong) { color: inherit; font-size: inherit; }
+.team-manager-decision-actions button[aria-expanded="true"]:first-child { border-color: var(--border); background: var(--surface); color: var(--text); }

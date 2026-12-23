@@ -49,6 +49,32 @@ const reasons: [RegExp, string[]][] = [
   [/^Team card is unavailable\.$/, [
     'Diese Karte ist im Team nicht mehr verfügbar.', 'This card is no longer available in the team.',
     'Cette carte n’est plus disponible dans l’équipe.', '团队中已无法使用此卡片。', 'Эта карточка больше недоступна в команде.']],
+  [/^Team card planning is locked by an active run\.$/, [
+    'An dieser Karte arbeitet gerade ein Agent. Warte, bis er fertig ist, oder halte die Warteschlange an.',
+    'An agent is working on this card right now. Wait until it is done, or pause the queue.',
+    'Un agent travaille sur cette carte en ce moment. Attendez qu’il ait terminé ou mettez la file en pause.',
+    '有智能体正在处理此卡片。请等待其完成，或暂停队列。', 'Над этой карточкой сейчас работает агент. Дождитесь, пока он закончит, или приостановите очередь.']],
+  [/^Team card change is unavailable\.$/, [
+    'Diesen Vorschlag gibt es nicht mehr. Lade den aktuellen Stand.', 'This proposal no longer exists. Load the current version.',
+    'Cette proposition n’existe plus. Chargez la version actuelle.', '此建议已不存在。请加载当前版本。', 'Этого предложения больше нет. Загрузите текущую версию.']],
+  [/^Team card change was already decided\.$/, [
+    'Über diesen Vorschlag wurde schon entschieden.', 'This proposal has already been decided.',
+    'Une décision a déjà été prise sur cette proposition.', '此建议已有决定。', 'По этому предложению уже принято решение.']],
+  [/^Too many pending team card changes\.$/, [
+    'Für diese Karte warten schon zu viele Vorschläge. Ein Projekt-Admin muss zuerst darüber entscheiden.',
+    'Too many proposals are already waiting for this card. A project admin has to decide on them first.',
+    'Trop de propositions attendent déjà pour cette carte. Un administrateur du projet doit d’abord les traiter.',
+    '此卡片已有太多待处理的建议。项目管理员需要先处理它们。', 'Для этой карточки уже ждёт слишком много предложений. Сначала их должен рассмотреть администратор проекта.']],
+  [/^Team card change contains sensitive content\.$/, [
+    'Der Text enthält vermutlich Zugangsdaten. Entferne sie aus dem Vorschlag und aus der Karte.',
+    'The text probably contains access data. Remove it from the proposal and from the card.',
+    'Le texte contient probablement des identifiants. Retirez-les de la proposition et de la carte.',
+    '文本中可能包含访问凭据。请从建议和卡片中将其删除。', 'Текст, вероятно, содержит данные для входа. Удалите их из предложения и из карточки.']],
+  [/^The proposing member no longer has planning rights\.$/, [
+    'Wer das vorgeschlagen hat, hat hier kein Planungsrecht mehr. Lehne den Vorschlag ab oder ändere die Karte selbst.',
+    'Whoever proposed this no longer has the planning right here. Decline the proposal or change the card yourself.',
+    'La personne qui a fait cette proposition n’a plus le droit de planification ici. Refusez-la ou modifiez la carte vous-même.',
+    '提出此建议的人在此已没有规划权限。请拒绝该建议或自行修改卡片。', 'У автора предложения здесь больше нет права на планирование. Отклоните его или измените карточку сами.']],
   [/^TEAM_MEMBER_GITHUB_MISSING$/, [
     'Dafür ist ein bestätigtes GitHub-Konto nötig. Die Person verbindet es im eigenen Profil unter „GitHub-Konto“.',
     'This needs a confirmed GitHub account. The person connects it in their own profile under “GitHub account”.',

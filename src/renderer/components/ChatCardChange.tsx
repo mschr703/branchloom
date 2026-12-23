@@ -7,6 +7,7 @@ import type { ProjectSnapshot } from '../../shared/types';
 import { useSessionInputMode } from '../session-input-mode';
 import { useUiLanguage } from '../ui-language';
 import { useCardText } from './card-phrases-language';
+import { CardChoices, WordingFields } from './CardChangeFields';
 import { ReferenceDialog } from './CardReference';
 import { referenceText } from './card-reference-language';
 import { ChatCardPlan } from './ChatCardPlan';
@@ -15,7 +16,7 @@ import { projectChatText } from './project-chat-language';
 import './chat-card-change.css';
 
 /** The store keeps no longer text together with its reason and its earlier wording. */
-const MAX_DESCRIPTION = 6_000, MAX_REASON = 1_000, MAX_TITLE = 160;
+const MAX_DESCRIPTION = 6_000, MAX_REASON = 1_000;
 
 interface Props {
   draft: ProjectChatSuggestion;
@@ -116,11 +117,8 @@ export function ChatCardChange({ draft, change, request, snapshot, disabled, onE
   const discard = <button type="button" className="text-button" disabled={locked} onClick={onDiscard}>{projectChatText[language].discard}</button>;
   if (!cards.length || (chosen && !card)) return <><p role="status">{t('Diese Karte ist nicht mehr auf dem Board.')}</p>{discard}</>;
 
-  const choices = cards.length > 1 && !done && !planned && <fieldset className="chat-change-choices" disabled={locked}><legend>{t('Welche Karte meinst du?')}</legend>
-    {cards.map(item => <label key={item.id}><input type="radio" name={`chat-change-${change.cardIds.join()}`} checked={item.id === chosen} onChange={() => choose(item.id)} />
-      <span>{item.title}</span><small>{place(item.columnId)}</small>
-      {cards.some(other => other !== item && other.title === item.title) && !!item.description.trim() && <small className="chat-change-twin">{item.description.trim().slice(0, 120)}</small>}
-    </label>)}</fieldset>;
+  const choices = cards.length > 1 && !done && !planned && <CardChoices chosen={chosen} disabled={locked} onChoose={choose} cards={cards.map(item => ({ id: item.id, title: item.title, place: place(item.columnId),
+    hint: cards.some(other => other !== item && other.title === item.title) ? item.description.trim().slice(0, 120) : undefined }))} />;
   if (!card) return <>{choices}<div className="chat-change-actions">{discard}</div></>;
 
   const name = <p className="chat-change-card">{onOpenCard
@@ -163,10 +161,8 @@ export function ChatCardChange({ draft, change, request, snapshot, disabled, onE
   return <>{choices}{name}
     {session && <p role="note">{t('Ein Agent arbeitet gerade an dieser Karte. Er erfährt von der Änderung erst, wenn du sie ihm danach schickst. Weitere Schritte im Ablauf pausieren so lange.')}</p>}
     {change.unplaced && <p role="note">{t('Die alte Stelle war auf der Karte nicht eindeutig zu finden. Der neue Text kommt ans Ende.')}</p>}
-    {change.title !== undefined && <label>{onCard('Neuer Titel')}<input value={title} maxLength={MAX_TITLE} disabled={locked} onChange={event => onEdit({ ...draft, change: { ...change, title: event.target.value } })} /></label>}
-    {change.old && <div className="chat-change-old"><span>{t('Bisher')}</span><blockquote>{change.old}</blockquote></div>}
-    {writes && <label>{t(change.old ? 'Neu' : 'Wird ergänzt')}<textarea rows={4} value={text} disabled={locked}
-      placeholder={change.old && t('Leer lassen entfernt die Stelle.')} onChange={event => onEdit({ ...draft, body: event.target.value })} /></label>}
+    <WordingFields title={change.title} old={change.old} text={writes ? text : undefined} disabled={locked}
+      onTitle={next => onEdit({ ...draft, change: { ...change, title: next } })} onText={body => onEdit({ ...draft, body })} />
     <p>{t('Der übrige Text der Karte bleibt, wie er ist.')}</p>
     {later}
     <label>{onCard('Warum ändert sich der Auftrag?')}<textarea rows={2} value={reason} maxLength={MAX_REASON} disabled={locked} onChange={event => { setReason(event.target.value); onEdit(draft); }} /></label>
