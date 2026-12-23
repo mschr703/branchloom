@@ -41,7 +41,7 @@ describe('local program setup', () => {
     expect(await act({ ...request, command: 'custom', args: ['--override', 'untrusted'] } as AgentProgramRequest)).toBe('installed');
     expect(run).toHaveBeenCalledExactlyOnceWith({ executable: winget, prefixArgs: [] },
       ['install', '--id', program.winget, '--exact', '--source', 'winget', '--dependency-source', 'winget',
-        '--scope', 'user', '--no-upgrade', '--disable-interactivity'], 180_000);
+        '--scope', 'user', '--no-upgrade', '--disable-interactivity'], 600_000);
     expect(options.detail).toContain('winget ' + run.mock.calls[0]![1].join(' '));
   });
 

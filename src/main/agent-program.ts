@@ -112,7 +112,8 @@ export function agentProgramActions(services: ProgramServices) {
         });
         if (!accepted) return 'cancelled';
         if (find(program.command)) return 'alreadyInstalled';
-        const code = await run({ executable, prefixArgs: [] }, args, 180_000);
+        // Some of these programs are larger than 300 MB. Slow connections need several minutes for them.
+        const code = await run({ executable, prefixArgs: [] }, args, 600_000);
         if (code === 'timeout') return 'timeout';
         return code === 0 ? 'installed' : 'installFailed';
       } finally { installing = false; }
