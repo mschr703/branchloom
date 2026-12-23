@@ -1,0 +1,12 @@
+/* The page stands left of the card. The grip between the two still belongs to the card. */
+.remote-team-card-backdrop > .card-preview-pane { order: -2; }
+.card-preview-pane.enlarged ~ .remote-team-card-detail { visibility: hidden; }
+.remote-team-card-backdrop > .card-preview-pane.enlarged { z-index: 3; }
+@media (max-width: 1080px) {
+  .card-preview-pane ~ .remote-team-card-detail { visibility: hidden; }
+  .remote-team-card-backdrop > .card-preview-pane { z-index: 3; }
+}
+@container project-work (max-width: 1080px) {
+  .card-preview-pane ~ .remote-team-card-detail { visibility: hidden; }
+  .remote-team-card-backdrop > .card-preview-pane { z-index: 3; }
+}

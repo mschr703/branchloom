@@ -78,7 +78,7 @@ export function BoardDependencyTrace({ language = 'de', projectId, cards, onOpen
     setDependencyIndex(0);
     if (focusedCardId && cards.some((card) => card.id === focusedCardId)) {
       void window.studio.cardRunGate(focusedCardId).then((gate) => {
-        if (current && gate.projectId === projectId && gate.cardId === focusedCardId) setDependencies(gate.dependencies.filter((dependency) => dependency.status !== 'approved'));
+        if (current && gate.projectId === projectId && gate.cardId === focusedCardId) setDependencies(gate.dependencies.filter((dependency) => dependency.status !== 'approved' && dependency.status !== 'released'));
       }).catch(() => { if (current) setDependencies([]); });
     }
     return () => { current = false; };

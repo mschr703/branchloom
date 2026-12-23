@@ -47,17 +47,12 @@ describe('agent context handoff', () => {
     const f = fixture(`Synthetic token sk-${'a'.repeat(24)}\nWhen is it ready?`);
     try {
       createCardCriterion(f.store, { cardId: f.card.id, text: 'QA route loads' });
-      const criterionAt = new Date(Date.now() + 60_000).toISOString();
-      f.store.db.prepare('UPDATE card_acceptance_criteria SET updated_at = ? WHERE card_id = ?').run(criterionAt, f.card.id);
       addCardContextReference(f.store, { cardId: f.card.id, kind: 'url', target: 'https://example.org/guide?token=synthetic-private-value#section' });
       const before = f.store.snapshot(f.project.id).sessions.length;
       const preview = previewAgentHandoff(f.store, f.args);
-      expect(preview.passages.map((item) => item.id)).toContain('open-points');
-      expect(preview.passages.find((item) => item.id === 'open-points')?.sourceAt).toBe(criterionAt);
-      expect(preview.passages.map((item) => item.id)).toContain('criteria');
+      // Task, criteria, files and open points go along with every start and are not offered a second time.
+      expect(preview.passages.map((item) => item.id)).toEqual(['last-run', 'git']);
       expect(preview.passages.find((item) => item.id === 'git')?.text).toContain('HEAD nicht verifiziert');
-      expect(preview.passages.find((item) => item.id === 'card')?.text).toContain('[ausgeblendet: API-Schlüssel]');
-      expect(preview.passages.find((item) => item.id === 'references')?.text).toContain('https://example.org/guide');
       expect(JSON.stringify(preview)).not.toContain('synthetic-private-value');
       expect(JSON.stringify(preview)).not.toContain(`sk-${'a'.repeat(24)}`);
       expect(f.store.snapshot(f.project.id).sessions).toHaveLength(before);
@@ -80,8 +75,11 @@ describe('agent context handoff', () => {
       const edited = selection(preview);
       edited[0]!.text += `\nsk-${'b'.repeat(24)}`;
       expect(() => startAgentHandoff(f.store, f.runner, { preview, selected: edited })).toThrow('Modellübergabe gesperrt');
-      f.store.updateCard({ id: f.card.id, description: 'Changed after preview' });
+      createCardCriterion(f.store, { cardId: f.card.id, text: 'Added after preview' });
       expect(() => startAgentHandoff(f.store, f.runner, { preview, selected: selection(preview) })).toThrow('Quelle hat sich');
+      const again = previewAgentHandoff(f.store, f.args);
+      f.store.updateCard({ id: f.card.id, description: 'Changed after preview' });
+      expect(() => startAgentHandoff(f.store, f.runner, { preview: again, selected: selection(again) })).toThrow('Quelle hat sich');
       expect(f.store.snapshot(f.project.id).sessions).toHaveLength(1);
     } finally { f.runner.dispose(); f.store.close(); }
   });

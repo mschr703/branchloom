@@ -8,10 +8,12 @@ import { setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { cardFingerprint, queueUnreviewedIntegrationAuthorized, setIntegrationPolicy } from '../../src/main/integration-queue';
 import { approveCardDependency, cardRunGate, reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
 import { ProjectQueueEngine } from '../../src/main/queue';
+import { queueOutlook } from '../../src/main/queue-outlook';
 import { StudioStore } from '../../src/main/store';
 import { coordinationForCard, postLocalCoordination, readLocalCoordination, recordTeamCoordinationLaunch, saveTeamCoordination } from '../../src/main/team-coordination';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
 import { WorkflowEngine } from '../../src/main/workflows';
+import { WAITING_FOR_CARDS } from '../../src/shared/queue-cards';
 import type { Session } from '../../src/shared/types';
 
 function fixture(postCheck?: () => Promise<void>) {
@@ -201,8 +203,9 @@ it('allows explicit manual confirmation on the new agreement but never reuses th
     saveTeamCoordination(f.store, { ...f.update, agreement: 'Use XML.' });
     expect(resume().state).toBe('done');
     expect(cardRunGate(f.store, f.other.id).dependency?.status).toBe('blocked');
-    expect(f.startQueue()).toMatchObject({ state: 'paused', activeWorkflowId: null,
-      pauseReason: expect.stringContaining('geändert') });
+    expect(f.startQueue()).toMatchObject({ state: 'running', activeWorkflowId: null, pauseReason: WAITING_FOR_CARDS });
+    expect(queueOutlook(f.store, f.projectId)).toMatchObject({ next: [],
+      waiting: { cards: [{ id: f.other.id, waitsFor: [{ title: f.target.title, state: 'open' }] }] } });
     expect(f.store.card(f.other.id).columnId).toBe(f.other.columnId);
     expect(f.started).toHaveLength(1);
   } finally { f.close(); }

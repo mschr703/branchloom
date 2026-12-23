@@ -8,6 +8,7 @@ import {
   TEAM_AGREEMENT_LIMIT, TEAM_CARD_LIMIT, TEAM_HISTORY_LIMIT, type TeamCoordinationGroup, type TeamCoordinationMessage,
   type TeamCoordinationSave, type TeamCoordinationSnapshot, type TeamCoordinationTarget,
 } from '../../shared/team-coordination';
+import { TEAM_BASE_GROUPED } from '../../shared/team-card-base';
 import { AgentIdentity } from './AgentIdentity';
 import { failureText } from '../failure-text';
 import { useTeamWorkText, type TeamWorkPhrase, type TeamWorkText } from './team-work-phrases-language';
@@ -366,6 +367,7 @@ function CardCoordination({ discussion, previewGate, workspaceId, projectId, car
       const detail = failureText(reason);
       setFailure(disconnected(reason) ? 'Bestätigung fehlt. Prüfe nach dem Verbinden, ob deine Änderung angekommen ist.'
         : /vertrauliche Angaben|sensitive content/.test(detail) ? 'Entferne vertrauliche Angaben vor dem Teilen.'
+        : detail.includes(TEAM_BASE_GROUPED) ? 'Eine der Karten hat eine eigene Basis. In einer Absprache starten alle Karten vom selben Stand.'
         : /Agent arbeitet noch|locked by an active run/.test(detail) ? 'Warte auf das Ende der beteiligten Agentenläufe.'
         : 'Änderung nicht bestätigt. Prüfe den Teamstand und ob eine Karte schon zu einer anderen Absprache gehört.');
     } finally { writing.current = false; setBusy(false); }

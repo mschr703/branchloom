@@ -1,0 +1,90 @@
+import type { CardMemorySelection } from './card-memory';
+import type { ReferenceChoice } from './card-reference';
+import type { WorkerStep } from './team-worker-step';
+
+/** Everything a card can hand to an agent at the start, in the order of the text. */
+export const startPartIds = ['title', 'area', 'description', 'conversation', 'own-task', 'criteria', 'stage', 'next-step', 'split',
+  'predecessors', 'missing-code', 'previous', 'change', 'handoff', 'findings', 'answers', 'references', 'rules', 'repository', 'role', 'design', 'wireframe', 'api-contract', 'components',
+  'whiteboard', 'memory', 'team', 'review', 'tools', 'report'] as const;
+export type StartPartId = typeof startPartIds[number];
+
+/** Parts a person may leave out for one start. Everything else belongs to the task itself. */
+export const optionalStartParts = ['area', 'split', 'predecessors', 'previous', 'findings', 'answers', 'references', 'rules', 'whiteboard', 'report'] as const satisfies readonly StartPartId[];
+export type OptionalStartPart = typeof optionalStartParts[number];
+/** The saved description only steps back when the person wrote a task of their own. */
+export type StartPartChoice = OptionalStartPart | 'description';
+
+/** Quotation marks count twice here, as Windows does when it starts a program. */
+export const START_TEXT_LIMIT = 30_000;
+
+export interface StartPartInfo {
+  id: StartPartId;
+  characters: number;
+  /** Entries of a list, such as criteria or files. */
+  count?: number;
+}
+
+export interface StartPartLeft {
+  id: StartPartId;
+  /** `size` for want of room, `sensitive` for what looks like credentials, `chosen` by the person. */
+  reason: 'size' | 'sensitive' | 'chosen';
+  /** Entries that are missing while the rest of the part went along. */
+  count?: number;
+}
+
+/** What went along with a run. Never the text itself. */
+export interface StartPackageReceipt {
+  characters: number;
+  parts: StartPartInfo[];
+  left: StartPartLeft[];
+}
+
+/** A card before this one whose code is not in the folder this start works in. */
+export interface MissingPredecessorCode {
+  cardId: string;
+  title: string;
+  /** Not merged yet, not committed in its own folder or in the project folder, merged after the folder of this card was made, or not readable. */
+  reason: 'apart' | 'uncommitted' | 'project' | 'behind' | 'unknown';
+  /** The person already chose to go on without it. */
+  accepted: boolean;
+}
+
+export interface StartPackagePreview extends StartPackageReceipt {
+  text: string;
+  /** The person decides about these before a single start. */
+  missingCode: MissingPredecessorCode[];
+  /** Characters above the limit, counted the same way. The start is refused until they are gone. */
+  surplus: number;
+  /** Files attached to the card. They lie outside the project and never go along. */
+  attachments: number;
+}
+
+/** A start on this device for a team card. The preview asks for the same. */
+export interface MemberStartRequest {
+  workspaceId: string;
+  projectId: string;
+  cardId: string;
+  expectedMemberId: string;
+  expectedRevision: number;
+  agentId: string;
+  allowSupplements?: true;
+  /** The column of the card only allows reading. The team server refuses a start that does not say so. */
+  readOnly?: true;
+  /** Released references chosen for this run. The device reads their texts again before it starts. */
+  knowledge?: ReferenceChoice[];
+  workflowStep?: WorkerStep;
+  leaveOut?: StartPartChoice[];
+}
+
+export interface CardStartRequest {
+  cardId: string;
+  agentId?: string;
+  prompt?: string;
+  mode?: 'interactive' | 'one-shot';
+  useWorktree?: boolean;
+  previewApproval?: string;
+  memory?: CardMemorySelection;
+  leaveOut?: StartPartChoice[];
+  /** Cards before this one the person goes on without, although their code is missing. */
+  withoutCode?: string[];
+}

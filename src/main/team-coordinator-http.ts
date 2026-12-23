@@ -1,7 +1,7 @@
 import { teamRepositories } from './project-repository-store';
 import { changeTeamIdea, requireTeamTrelloAccess, TEAM_TRELLO_BYTES, teamIdeaList, teamIdeaText } from './team-trello-ideas';
 import { readTeamTransfer, TEAM_TRANSFER_BYTES, undoTeamTransfer } from './team-idea-transfer';
-import { repositoryChanged, type RunRepository } from './project-repository-run';
+import { repositoryChanged, repositoryRequired, type RunRepository } from './project-repository-run';
 import type { Change as RepositoryChange } from './project-repository-data';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -70,6 +70,9 @@ import { checkedPlanRequest, sharedPlanBytes } from '../shared/team-workflow-pla
 import { changeTeamRunOrder, saveOrderedTeamCoordination, TEAM_ORDER_CYCLE, TEAM_ORDER_CHANGED, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID,
   TEAM_ORDER_LOCKED } from './team-run-order';
 import { checkedTeamRunOrderChange } from '../shared/team-run-order';
+import { handLinks, olderRunGate, TEAM_RELEASE_ANSWERS, TEAM_RELEASE_BUSY, TEAM_RELEASE_BYTES, TEAM_RELEASE_DENIED, TEAM_RELEASE_INVALID } from '../shared/team-card-releases';
+import { releaseTeamCards } from './team-card-releases';
+import type { TeamRunGate } from '../shared/team-run-gate';
 import { checkedTeamCardBefore } from '../shared/team-run-order';
 import { insertTeamCardBefore } from './team-run-order';
 import { selectedWorkerSteps } from './team-workflow-worker';
@@ -79,6 +82,7 @@ import { teamFollowStartRequest } from './team-follow-start';
 import { teamRepairRequest } from './team-repair';
 import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from './team-member-review-route';
 import { checkedBriefRequest, readTeamCardBrief } from './team-card-brief';
+import { deleteTeamRunNotes } from './team-run-notes';
 import { handleTeamCardDescription } from './team-card-description';
 import { TEAM_CARD_CREATE_BYTES } from '../shared/new-card';
 import { checkedDescriptionRequest, DESCRIPTION_VERSION } from '../shared/team-card-description';
@@ -98,10 +102,17 @@ import { listTeamCalendarEvents, saveTeamCalendarEvent } from './team-calendar';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
 import { readTeamDeputy, changeTeamDeputy } from './team-manager-deputy';
 import { deputyChanged, deputyDenied } from '../shared/team-manager-deputy';
+import { teamManagerFailures } from '../shared/team-manager-failures';
 import { teamDesign } from './team-design';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { setTeamCardAgent, sharedCardAgents, sharedColumnAgents } from './team-card-agent';
+import { saveTeamProviders, teamProviderSharing } from './team-providers';
+import { PROVIDER_BYTES } from '../shared/team-providers';
 import { TEAM_AGENT_BUSY, TEAM_AGENT_BYTES, TEAM_AGENT_REUSED, TEAM_AGENT_UNCHANGED, TEAM_AGENT_UNRELEASED } from '../shared/team-card-agent';
+import { setTeamCardBase, sharedCardBases } from './team-card-base';
+import { TEAM_BASE_ANSWERS, TEAM_BASE_BUSY, TEAM_BASE_BYTES } from '../shared/team-card-base';
+import { TEAM_PHASE_APPROVAL, TEAM_READ_ONLY, TEAM_RULE_REFUSED, TEAM_RULES_BYTES } from '../shared/team-phase-rules';
+import { changeTeamPhaseRules, sharedCardPhases, sharedColumnRules, sharedPhaseRefusal } from './team-phase-rules';
 import { teamManagerCoordination } from './team-manager-coordination';
 import { boardReviewData, reviewContext } from './board-reviews';
 import { PLANNING_CHANGED, planningDigest, projectPlanningData } from './project-planning-store';
@@ -235,6 +246,13 @@ function memberManifestHeader(request: IncomingMessage): MemberTransferManifest 
 }
 
 class ProjectWriteDenied extends Error {}
+
+/** Older apps check every word of `runGate`. What they do not know travels in a field of its own. */
+function sentGate(gate: TeamRunGate | undefined) {
+  if (!gate?.dependencies.length) return {};
+  const handFinished = handLinks(gate);
+  return { runGate: olderRunGate(gate), ...(handFinished.length && { handFinished }) };
+}
 
 /** One authenticated coordinator listener, bound to an explicitly selected interface. */
 export class TeamCoordinatorHttp {
@@ -807,6 +825,14 @@ export class TeamCoordinatorHttp {
           : saveTeamProfile(this.store.db, actorCredential, projectId, memberId, await body(request, profileBodyLimit));
         return reply(response, 200, result);
       }
+      const ownProviders = /^\/v1\/projects\/([0-9a-f-]{36})\/members\/([0-9a-f-]{36})\/providers$/.exec(path);
+      if (ownProviders && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = ownProviders[1]!, memberId = ownProviders[2]!;
+        if (!UUID.test(projectId) || !UUID.test(memberId) || request.url !== path) throw Error('Invalid request body');
+        return reply(response, 200, request.method === 'GET'
+          ? teamProviderSharing(this.store.db, actorCredential, projectId, memberId)
+          : saveTeamProviders(this.store.db, actorCredential, projectId, memberId, await body(request, PROVIDER_BYTES)));
+      }
       const projectMembers = /^\/v1\/projects\/([0-9a-f-]{36})\/members$/.exec(path);
       if (request.method === 'GET' && projectMembers) {
         return reply(response, 200, { members: listTeamProjectMembers(this.store.db, actorCredential, projectMembers[1]!) });
@@ -1190,18 +1216,21 @@ export class TeamCoordinatorHttp {
           const completedAt = new Map(rows.map((row) => [row.id, row.completed_at]));
           const active = this.store.db.prepare(`SELECT run.id AS runId, run.card_id AS cardId,
               run.actor_id AS actorId, member.display_name AS actorName, run.state, run.updated_at AS updatedAt,
-              run.stop_requested_at AS stopRequestedAt, run.agent_json AS agentJson
+              run.stop_requested_at AS stopRequestedAt, run.agent_json AS agentJson, run.base_branch AS baseBranch, run.read_only AS readOnly
             FROM team_member_runs run JOIN team_members member ON member.id = run.actor_id
             WHERE run.project_id = ? AND run.state IN ('reserved','dispatching','running')
               AND (run.state != 'reserved' OR run.expires_at > ?)`)
             .all(board[1]!, new Date(this.now()).toISOString()) as Array<{ runId: string; cardId: string;
-              actorId: string; actorName: string; updatedAt: string; stopRequestedAt: string | null; agentJson: string | null;
+              actorId: string; actorName: string; updatedAt: string; stopRequestedAt: string | null; agentJson: string | null; baseBranch: string | null; readOnly: number;
               state: 'reserved' | 'dispatching' | 'running' }>;
           const memberRuns = new Map(active.map((item) => [item.cardId,
             { runId: item.runId, actorId: item.actorId, actorName: item.actorName,
-              state: item.state, updatedAt: item.updatedAt, stopRequestedAt: item.stopRequestedAt, ...runAgent(item.agentJson) }]));
+              state: item.state, updatedAt: item.updatedAt, stopRequestedAt: item.stopRequestedAt, ...runAgent(item.agentJson),
+              ...(item.baseBranch && { baseBranch: item.baseBranch }), ...(item.readOnly && { readOnly: true }) }]));
+          const cardBases = sharedCardBases(this.store.db, board[1]!);
           const cardAgents = sharedCardAgents(this.store.db, board[1]!, !this.hostedAccountsRequired);
           const columnAgents = sharedColumnAgents(this.store.db, board[1]!);
+          const phases = sharedCardPhases(this.store, board[1]!), rules = sharedColumnRules(this.store, board[1]!);
           const recentMemberRuns = visibleCardIds.length ? this.store.db.prepare(`SELECT run.id AS runId,
               run.card_id AS cardId, run.actor_id AS actorId, member.display_name AS actorName,
               run.state, run.updated_at AS updatedAt, run.exit_code AS exitCode
@@ -1214,9 +1243,12 @@ export class TeamCoordinatorHttp {
               updatedAt: string; exitCode: number | null }> : [];
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
-            supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true,
-            columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns).map((column) =>
-              columnAgents.has(column.id) ? { ...column, agent: columnAgents.get(column.id) } : column),
+            supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true, supportsPhaseRules: true, supportsCardReleases: true,
+            ...(this.hostedAccountsRequired && { teamColumnAgents: true }),
+            ...(repositoryRequired(this.store.db, board[1]!) && { repositoryBases: true }),
+            columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns).map((column) => ({ ...column,
+              ...(columnAgents.has(column.id) && { agent: columnAgents.get(column.id) }),
+              rules: rules[column.id] })),
             columnOrderRevision: columnOrderRevision(this.store.db, board[1]!),
             supportsLabels: true, labels: teamLabelCatalog(this.store.db, board[1]!, (reader.role === 'owner' || reader.role === 'admin') &&
               teamMemberHasProjectCapability(this.store.db, reader.id, board[1]!, 'manage_task')),
@@ -1231,12 +1263,14 @@ export class TeamCoordinatorHttp {
             archiveStamp: stamps.get(card.id),
             ...(labels.has(card.id) ? { labels: labels.get(card.id) } : {}),
             ...(cardAgents.has(card.id) ? { agent: cardAgents.get(card.id) } : {}),
+            ...(cardBases.has(card.id) ? { base: cardBases.get(card.id) } : {}),
+            ...(phases.has(card.id) ? { phase: phases.get(card.id) } : {}),
             ...(groups[card.id] ? { coordination: groups[card.id] } : {}),
             ...(supplements.has(card.id) ? { supplement: supplements.get(card.id) } : {}),
             ...(reviewSources.has(card.id) ? { reviewSource: reviewSources.get(card.id) } : {}),
             workflowBound: workflowCards.has(card.id),
             ...(steps.has(card.id) ? { workflowStep: steps.get(card.id) } : {}),
-            ...(gates.get(card.id)?.dependencies.length ? { runGate: gates.get(card.id) } : {}),
+            ...sentGate(gates.get(card.id)),
             assigneeMemberId: assignees.get(card.id) ?? null,
             plannedDueDate: plannedDueDates.get(card.id) ?? null,
             completedAt: completedAt.get(card.id) ?? null,
@@ -1261,7 +1295,7 @@ export class TeamCoordinatorHttp {
         const value = await body(request);
         const result = reserveTeamMemberRun(this.store, { credential: actorCredential,
           projectId: memberRuns[1]!, cardId: memberRuns[2]!, deviceId: value.deviceId as string,
-          repository: value.repository as RunRepository | undefined, agent: value.agent,
+          repository: value.repository as RunRepository | undefined, agent: value.agent, access: value.access,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
           stepDigest: value.stepDigest as string | undefined,
           coordinationVersion: value.coordinationVersion as number | undefined }, new Date(), this.hostedAccountsRequired);
@@ -1400,7 +1434,7 @@ export class TeamCoordinatorHttp {
         const value = await body(request);
         const result = requestTeamMemberRunStop(this.store, { credential: actorCredential,
           projectId: stopRequest[1]!, runId: stopRequest[2]!, mutationId: value.mutationId as string });
-        const { cardBrief: _privateBrief, cardPlanningContext: _privatePlan, ...run } = result.run;
+        const { cardBrief: _privateBrief, cardPlanningContext: _privatePlan, task: _privateTask, ...run } = result.run;
         return reply(response, result.repeated ? 200 : 201, { run, repeated: result.repeated });
       }
       const memberRunAction = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/(claim|report|cancel)$/.exec(path);
@@ -1417,8 +1451,14 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, { run: reportTeamMemberRun(this.store, { ...input,
           managerProof: value.managerProof as TeamManagerProof | undefined,
           state: value.state as 'running' | 'succeeded' | 'failed',
-          exitCode: value.exitCode as number | null | undefined,
+          exitCode: value.exitCode as number | null | undefined, handoff: value.handoff,
           changedPaths: value.changedPaths as string[] | undefined }) });
+      }
+      const runNotes = /^\/v1\/projects\/([0-9a-f-]{36})\/member-runs\/([0-9a-f-]{36})\/handoff\/delete$/.exec(path);
+      if (runNotes && request.method === 'POST') {
+        await body(request, 16);
+        deleteTeamRunNotes(this.store.db, { credential: actorCredential, projectId: runNotes[1]!, runId: runNotes[2]! });
+        return reply(response, 200, { deleted: true });
       }
       const cardBrief = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/brief$/.exec(path);
       if (cardBrief && request.method === 'POST') {
@@ -1427,7 +1467,7 @@ export class TeamCoordinatorHttp {
         const input = checkedBriefRequest(await body(request, 2048));
         if (input.projectId !== cardBrief[1] || input.cardId !== cardBrief[2]) throw Error('Invalid request body');
         if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
-        return reply(response, 200, readTeamCardBrief(this.store, actorCredential, input));
+        return reply(response, 200, readTeamCardBrief(this.store, actorCredential, input, this.hostedAccountsRequired));
       }
       const description = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/description$/.exec(path);
       if (description && request.method === 'POST') {
@@ -1578,6 +1618,21 @@ export class TeamCoordinatorHttp {
         if (!result.repeated) this.broadcastCard(cardAgent[1]!, cardAgent[2]!, result.revision);
         return;
       }
+      const base = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/base$/.exec(path);
+      if (request.method === 'POST' && base) {
+        const input = await body(request, TEAM_BASE_BYTES);
+        if (requestUrl.search || input.projectId !== base[1] || input.cardId !== base[2]) throw Error('Invalid request body');
+        const result = setTeamCardBase(this.store, actorCredential, input, this.hostedAccountsRequired);
+        reply(response, 200, result);
+        if (!result.repeated) this.broadcastCard(base[1]!, base[2]!, result.revision);
+        return;
+      }
+      const release = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/release$/.exec(path);
+      if (request.method === 'POST' && release) {
+        const input = await body(request, TEAM_RELEASE_BYTES);
+        if (requestUrl.search || input.projectId !== release[1] || input.cardId !== release[2]) throw Error(TEAM_RELEASE_INVALID);
+        return reply(response, 200, releaseTeamCards(this.store, actorCredential, input, this.hostedAccountsRequired));
+      }
       const labelChange = /^\/v1\/projects\/([0-9a-f-]{36})\/labels$/.exec(path);
       if (request.method === 'POST' && labelChange) {
         if (request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
@@ -1589,6 +1644,15 @@ export class TeamCoordinatorHttp {
         reply(response, 200, receipt);
         if (cardId) this.broadcastCard(labelChange[1]!, cardId, receipt.revision!);
         return;
+      }
+      const columnRules = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/columns\/rules$/.exec(path);
+      if (request.method === 'POST' && columnRules) {
+        if (request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        if (this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
+        const input = await body(request, TEAM_RULES_BYTES);
+        if (input.projectId !== columnRules[1]) throw Error('Invalid request body');
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        return reply(response, 200, changeTeamPhaseRules(this.store, actorCredential, input, this.hostedAccountsRequired));
       }
       const boardColumns = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/columns(\/plan)?$/.exec(path);
       if (request.method === 'POST' && boardColumns) {
@@ -1618,7 +1682,7 @@ export class TeamCoordinatorHttp {
         const result = moveTeamCard(this.store, { credential: actorCredential,
           projectId: move[1]!, cardId: move[2]!, columnId: value.columnId as string,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
-          expectedAutoStart: value.expectedAutoStart as boolean | undefined, agentStarterAvailable: Boolean(this.startAgent) });
+          expectedAutoStart: value.expectedAutoStart as boolean | undefined, approval: value.approval as { runId: string | null } | undefined, agentStarterAvailable: Boolean(this.startAgent) });
         let launch = result.agentLaunch;
         if (!result.repeated && launch) {
           const actor = authenticateTeamMember(this.store.db, actorCredential);
@@ -1636,7 +1700,7 @@ export class TeamCoordinatorHttp {
       }
       reply(response, 404, { error: 'Route is unavailable' });
     } catch (error) {
-      const message = error instanceof Error ? error.message : '';
+      const message = sharedPhaseRefusal(error) ?? (error instanceof Error ? error.message : '');
       if (error instanceof ProjectWriteDenied) {
         reply(response, 403, { error: 'Project write is not permitted.' });
       } else if (message === LIVE_LIMIT || message === LIVE_DENIED || message === LIVE_CHANGED) {
@@ -1756,6 +1820,13 @@ export class TeamCoordinatorHttp {
         message === 'The team manager reply limit is reached.' ||
         message === 'Daily team manager reply limit reached for this member.') {
         reply(response, 429, { error: message });
+      } else if (message.startsWith('Daily team manager request limit reached')) {
+        reply(response, 429, { error: teamManagerFailures.day });
+      } else if (message.startsWith('This member manager request already started.') || message.startsWith('Team cards changed while the manager answered.')) {
+        reply(response, 409, { error: message });
+      } else if (message.startsWith('Modellübergabe gesperrt: ')) {
+        // The full text names places in the shared content. It stays on this side.
+        reply(response, 400, { error: teamManagerFailures.sensitive });
       } else if (message === 'Choose a team manager agent first.') {
         reply(response, 400, { error: message });
       } else if (message === 'Choose a human team message for the manager.') {
@@ -1766,7 +1837,7 @@ export class TeamCoordinatorHttp {
         message === 'The selected team manager CLI is unavailable.' ||
         message.startsWith('Workflow agent failed or timed out')) {
         reply(response, 503, { error: 'Selected team manager CLI is unavailable or failed.' });
-      } else if (message.startsWith('Team manager returned')) {
+      } else if (/^Team manager (?:returned|cited|did not cite) /.test(message)) {
         reply(response, 502, { error: 'Team manager returned an invalid answer.' });
       } else if (message === ARCHIVE_LIMIT) {
         reply(response, 429, { error: message });
@@ -1782,19 +1853,23 @@ export class TeamCoordinatorHttp {
         reply(response, 423, { error: message });
       } else if (message === 'Team card creation ID was already used for another action.') {
         reply(response, 409, { error: message });
-      } else if (message === 'Team card planning is locked by an active run.' ||
+      } else if (message.includes('reserved this card') || message === 'Team card planning is locked by an active run.' ||
         message === 'Team card has an active agent run. Finish it before assigning a member.') {
         reply(response, 423, { error: message });
       } else if (message === PROJECT_PAUSE_MESSAGE) {
         reply(response, 423, { error: PROJECT_PAUSE_MESSAGE });
-      } else if (message === TEAM_AGENT_BUSY) {
+      } else if (message === TEAM_PHASE_APPROVAL || message === TEAM_READ_ONLY || Object.values<string>(TEAM_RULE_REFUSED).includes(message)) {
+        reply(response, 409, { error: message });
+      } else if (message === TEAM_RELEASE_DENIED || TEAM_RELEASE_ANSWERS.includes(message)) {
+        reply(response, message === TEAM_RELEASE_DENIED ? 403 : message === TEAM_RELEASE_INVALID ? 400 : message === TEAM_RELEASE_BUSY ? 423 : 409, { error: message });
+      } else if (message === TEAM_AGENT_BUSY || message === TEAM_BASE_BUSY) {
         reply(response, 423, { error: message });
-      } else if (message === TEAM_AGENT_UNCHANGED || message === TEAM_AGENT_UNRELEASED || message === TEAM_AGENT_REUSED ||
+      } else if (TEAM_BASE_ANSWERS.includes(message) || message === TEAM_AGENT_UNCHANGED || message === TEAM_AGENT_UNRELEASED || message === TEAM_AGENT_REUSED ||
         message === 'Assignee is unavailable or cannot access this project.' ||
         message === 'Team card already has this assignee.' ||
         message === 'Mutation ID was already used for another card assignment.') {
         reply(response, 409, { error: message });
-      } else if (message.includes('reserved this card') || message === 'Team agent base is locked while a run is active.' ||
+      } else if (message === 'Team agent base is locked while a run is active.' ||
         message === 'Team agent start permission is locked while this member has an active run.' ||
         message === 'Team card is active. Pause the queue and finish its run before starting another agent.') {
         reply(response, 423, { error: message });

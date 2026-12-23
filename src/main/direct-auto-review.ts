@@ -4,7 +4,7 @@ import type { Card } from '../shared/types';
 import type { DirectAutoReviewOutcome, DirectReviewRoute } from '../shared/direct-auto-review';
 import type { StudioStore } from './store';
 import { sessionFinalization } from './session-finalization';
-import { phaseRules } from './phase-rules';
+import { movesOnTo, phaseRules } from './phase-rules';
 import { safeReviewDestination } from './review-destination';
 
 interface RouteRow { project_id: string; enabled: number; target_column_id: string | null; revision: number; updated_at: string }
@@ -73,8 +73,8 @@ export function setDirectReviewRoute(store: StudioStore, input: {
 
 /** The rule of the column goes before the review column of the project. A column's own rule carries revision 0. */
 export function destinationAfterTurn(store: StudioStore, projectId: string, columnId: string): { targetId: string; revision: number } | null {
-  const { next, nextColumnId } = phaseRules(store, columnId), route = directReviewRoute(store, projectId);
-  const found = next === 'move' && nextColumnId ? { targetId: nextColumnId, revision: 0 }
+  const { next } = phaseRules(store, columnId), route = directReviewRoute(store, projectId), to = movesOnTo(store, columnId);
+  const found = to ? { targetId: to.columnId, revision: 0 }
     : next === 'project' && route.enabled && route.targetColumnId ? { targetId: route.targetColumnId, revision: route.revision } : null;
   return found && found.targetId !== columnId && safeReviewDestination(store, projectId, found.targetId)
     && (next === 'project' || store.column(found.targetId).position > store.column(columnId).position) ? found : null;

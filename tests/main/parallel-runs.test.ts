@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
+import { cardWaits } from '../../src/main/card-waits';
 import { approveCardDependency, cardRunGate, reserveCardSession, setCardRunDependencies, setProjectRunCapacity } from '../../src/main/parallel-runs';
 
 const roots: string[] = [];
@@ -187,6 +188,7 @@ describe('parallel session reservation and dependency gate', () => {
     const passed = addQa(store, first.id, project.id, 'passed', '2099-01-01T00:00:00.000Z');
     expect(() => approveCardDependency(store, { cardId: second.id, qaReportId: passed, note: 'short' })).toThrow('10 bis 1000');
     const gate = approveCardDependency(store, { cardId: second.id, qaReportId: passed, note: 'Sichtprüfung und QA sind akzeptiert.' });
+    expect(cardWaits(store, project.id)[second.id]).toMatchObject([{ cardId: first.id, state: 'done', approval: 'Sichtprüfung und QA sind akzeptiert.' }]);
     expect(gate.dependency?.status).toBe('approved');
     expect(gate.canStart).toBe(true);
     for (let index = 0; index < 11; index += 1) addQa(store, first.id, project.id, 'passed', '2099-01-02T00:00:00.000Z');

@@ -3,8 +3,8 @@ import type Database from 'better-sqlite3';
 import type { AgentHandoffPreview, AgentHandoffReceipt, AgentHandoffSelection, HandoffPassage } from '../shared/agent-handoff';
 import type { Session } from '../shared/types';
 import { cardCriteria } from './card-acceptance';
-import { cardContextReferences } from './card-context';
 import { cardQaReports } from './card-qa';
+import { handoffText, previousRun } from './run-handoff';
 import { captureRunGit, sessionRunEvidence } from './session-evidence';
 import { reviewCardWorktree } from './git-worktree';
 import { assertSafeModelContext, redactSensitiveText } from './sensitive-content';
@@ -37,13 +37,6 @@ function passage(id: string, title: string, source: string, sourceAt: string, ra
     fingerprint: hash(JSON.stringify([id, raw, revision])), selected, truncated, redacted: redaction.redacted };
 }
 
-function contextTarget(kind: string, target: string, label?: string | null): string {
-  if (kind === 'design') return label || 'Gespeicherter Design-Beleg';
-  if (kind !== 'url') return target;
-  try { const url = new URL(target); return `${url.origin}${url.pathname}`; }
-  catch { return '[ungültige URL]'; }
-}
-
 function checkedSource(store: StudioStore, input: { projectId: string; cardId: string; sourceSessionId: string; targetAgentId: string }) {
   if (!input || typeof input.projectId !== 'string' || typeof input.cardId !== 'string' || typeof input.sourceSessionId !== 'string' || typeof input.targetAgentId !== 'string') throw new Error('Ungültige Agentenwechsel-Anfrage.');
   const card = store.card(input.cardId);
@@ -60,35 +53,28 @@ function checkedSource(store: StudioStore, input: { projectId: string; cardId: s
   return { card, source, target };
 }
 
+/** Only what the card itself does not say. Task, criteria, files and findings come with every start. */
 function sourcePassages(store: StudioStore, input: { projectId: string; cardId: string; sourceSessionId: string; targetAgentId: string; useWorktree: boolean }): HandoffPassage[] {
   const { card, source } = checkedSource(store, input);
   const result: HandoffPassage[] = [];
-  result.push(passage('card', 'Kartenziel', 'Gespeicherte Karte', card.updatedAt,
-    `${card.title}\n\n${card.description || '[Keine Beschreibung gespeichert]'}`, true));
-
-  const criteria = cardCriteria(store, card.id);
-  if (criteria.length) result.push(passage('criteria', 'Abnahmekriterien', 'Gespeicherte Kartenkriterien',
-    criteria.reduce((last, item) => item.updatedAt > last ? item.updatedAt : last, criteria[0]!.updatedAt),
-    criteria.slice(0, 8).map((item, index) => `${index + 1}. ${item.text} · ${item.evidence.filter((link) => link.currentForCriterion && link.sourceAvailable).length} aktuelle Quellenverweise`).join('\n')
-      + (criteria.length > 8 ? `\n[${criteria.length - 8} weitere Kriterien nicht einbezogen]` : ''), true));
-
   const launch = sessionRunEvidence(store, { projectId: input.projectId, sessionId: source.id }).launch;
   const lastRunAt = [source.endedAt ?? source.startedAt, launch?.recordedAt, launch?.versionCheckedAt].filter((value): value is string => Boolean(value)).sort().at(-1)!;
+  const run = previousRun(store, card.id);
   result.push(passage('last-run', 'Letzter Kartenlauf', 'Gespeicherte Sitzung und lokaler Startbeleg', lastRunAt,
     `Sitzung ${source.id}; Status ${source.state}; Exit-Code ${source.exitCode ?? 'unbekannt'}.\n` +
     (launch ? `Agent ${launch.agentName} (${launch.agentKind}); konfiguriertes Modell ${launch.configuredModel ?? 'nicht ermittelt'}; CLI-Version ${launch.versionCheck === 'ready' ? launch.version ?? 'ohne Ausgabe' : launch.versionCheck}; Git vor Start ${launch.git.head ?? 'unbekannt'}; Arbeitsbaum ${launch.git.dirty === null ? 'unbekannt' : launch.git.dirty ? 'geändert' : 'sauber'}; Eingabequellen ${launch.sources.join(', ') || 'keine'}.` : 'Für diesen älteren Lauf liegt kein Startbeleg vor.')
-    + '\nTerminaltext und Modellverarbeitung wurden nicht ausgewertet.', true));
+    + (run?.notes ? '' : '\nTerminaltext und Modellverarbeitung wurden nicht ausgewertet.'), true,
+    // The task goes along with every start. A package prepared for another task is out of date.
+    JSON.stringify([card.title, card.description, cardCriteria(store, card.id).map((item) => item.text)])));
+
+  if (run?.notes) result.push(passage('notes', 'Übergabe des Agenten', run.editedAt ? 'Gespeicherte Übergabe, von dir geändert' : 'Gespeicherte Übergabe, ungeprüft',
+    run.editedAt ?? run.endedAt ?? run.startedAt,
+    handoffText(run, { path: (input.useWorktree && store.cardWorktree(card.id)?.path) || store.project(card.projectId).path, room: MAX_PASSAGE }), true));
 
   const qa = cardQaReports(store, card.id).slice(0, 2);
   if (qa.length) result.push(passage('qa', 'Letzte Browser-QA', 'Gespeicherte Karten-QA-Berichte', qa[0]!.endedAt,
     qa.map((item) => `${item.endedAt}: ${item.status}; ${item.viewportWidth} × ${item.viewportHeight}; Bericht ${item.id}; ${item.diagnostics.length} Diagnosen.`).join('\n')
       + '\nDie Berichte beweisen keine Agenten-Testausführung und keine Bindung der ausgelieferten Seite an einen Commit.', true));
-
-  const refs = cardContextReferences(store, card.id).slice(0, 8);
-  if (refs.length) result.push(passage('references', 'Verknüpfte Quellen', 'Gespeicherte Karten-Kontextbezüge', refs.at(-1)!.addedAt,
-    refs.map((item) => `${item.kind}: ${contextTarget(item.kind, item.target, item.label)} (${item.available ? 'lokal verfügbar' : 'nicht verfügbar'})`).join('\n')
-      + '\nURL-Zugangsdaten, Suchparameter und Fragmente werden nicht übernommen. Datei-, Ordner- und Webseiteninhalte wurden nicht gelesen.', false,
-    JSON.stringify(refs.map((item) => [item.id, item.kind, item.target, item.available, item.addedAt]))));
 
   const project = store.project(card.projectId);
   const git = captureRunGit(project.path, 'project');
@@ -101,12 +87,6 @@ function sourcePassages(store: StudioStore, input: { projectId: string; cardId: 
   } else if (input.useWorktree) gitText += '\nFür diese Karte ist noch kein Worktree gespeichert; er würde erst beim bestätigten Start angelegt.';
   result.push(passage('git', 'Git-Stand', 'Lesende lokale Git-Abfrage', git.checkedAt, gitText, true));
 
-  const explicitQuestions = card.description.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.includes('?')).slice(0, 3);
-  const unchecked = criteria.filter((item) => !item.evidence.some((link) => link.currentForCriterion && link.sourceAvailable && link.sourceStatus === 'passed')).slice(0, 3);
-  const openAt = unchecked.reduce((latest, item) => item.updatedAt > latest ? item.updatedAt : latest, card.updatedAt);
-  if (explicitQuestions.length || unchecked.length) result.push(passage('open-points', 'Offene Punkte', 'Fragen im Kartentext und fehlende aktuelle QA-Verweise', openAt,
-    [...explicitQuestions.map((line) => `Frage im Kartentext: ${line}`), ...unchecked.map((item) => `Kriterium ohne aktuell verknüpfte bestandene QA: ${item.text}`)].join('\n')
-      + '\nDiese Liste ist eine Quellenübersicht, keine automatische Entscheidung über Erledigung.', false));
   return result;
 }
 
@@ -134,15 +114,15 @@ export function startAgentHandoff(store: StudioStore, runner: SessionRunner, inp
     return { field: original.title, text: `### ${original.title}\nQuelle: ${original.source}; Stand: ${original.sourceAt}; ${selection.text === original.text ? 'Originalausschnitt' : 'vom Nutzer bearbeitet'}\n${selection.text.trim()}` };
   });
   if (length > MAX_TOTAL) throw new Error('Kontextpaket ist zu lang.');
-  const prompt = `Arbeite an dieser Karte mit dem bewusst ausgewählten Kontextpaket. Prüfe Aussagen und Quellen selbst; ein alter Lauf oder QA-Bericht bestätigt keine Modellverarbeitung.\n\n${sections.map((item) => item.text).join('\n\n')}`;
-  assertSafeModelContext([{ field: 'Kontextpaket', text: prompt }]);
+  const handoff = `Another agent worked on this card before. The user released these notes about it. Check statements and sources yourself, an earlier run or report proves nothing:\n\n${sections.map((item) => item.text).join('\n\n')}`;
+  assertSafeModelContext([{ field: 'Kontextpaket', text: handoff }]);
   const createdAt = new Date().toISOString();
   const inserted = store.db.prepare(`INSERT OR IGNORE INTO agent_handoffs (token, project_id, card_id, source_session_id, target_agent_id, target_session_id, selected_json, content_sha256, state, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 'starting', ?, ?)`).run(preview.token, preview.projectId, preview.cardId, preview.sourceSessionId, preview.targetAgentId,
-      JSON.stringify(input.selected.map((item) => ({ id: item.id, fingerprint: item.fingerprint }))), hash(prompt), createdAt, createdAt);
+      JSON.stringify(input.selected.map((item) => ({ id: item.id, fingerprint: item.fingerprint }))), hash(handoff), createdAt, createdAt);
   if (!inserted.changes) throw new Error('Dieses Kontextpaket wurde bereits verwendet. Bitte den Kartenlauf prüfen.');
   try {
-    const session = runner.start({ cardId: preview.cardId, agentId: preview.targetAgentId, prompt, useWorktree: preview.useWorktree });
+    const session = runner.start({ cardId: preview.cardId, agentId: preview.targetAgentId, handoff, useWorktree: preview.useWorktree });
     store.db.prepare("UPDATE agent_handoffs SET target_session_id = ?, state = 'started', updated_at = ? WHERE token = ?")
       .run(session.id, new Date().toISOString(), preview.token);
     return session;

@@ -18,7 +18,7 @@ const RECEIVABLE_SQL = `q.delivery = 'open' AND q.answer_id IS NULL
 
 const PAUSED_SQL = `q.delivery = 'open' AND q.answer_id IS NULL
   AND c.archived_at IS NULL AND c.content_revision = q.card_revision AND s.state = 'stopped'
-  AND EXISTS (SELECT 1 FROM session_answer_pauses pause WHERE pause.session_id = s.id AND pause.ended_at IS NULL)
+  AND EXISTS (SELECT 1 FROM session_waits pause WHERE pause.session_id = s.id AND pause.ended_at IS NULL)
   AND s.id = (SELECT latest.id FROM sessions latest WHERE latest.card_id = q.card_id
     ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)`;
 
@@ -47,7 +47,7 @@ function questionRow(store: StudioStore, id: string): Row | undefined {
     s.state AS session_state, a.name AS agent_name,
     answer.answer, answer.source AS answer_source, answer.created_at AS answered_at,
     ${PAUSED_SQL} AS paused,
-    q.delivery = 'stale' AND EXISTS (SELECT 1 FROM session_answer_pauses pause WHERE pause.session_id = s.id AND pause.resumed_session_id IS NOT NULL) AS continued
+    q.delivery = 'stale' AND EXISTS (SELECT 1 FROM session_waits pause WHERE pause.session_id = s.id AND pause.resumed_session_id IS NOT NULL) AS continued
     FROM agent_questions q JOIN cards c ON c.id = q.card_id AND c.project_id = q.project_id
     JOIN sessions s ON s.id = q.session_id AND s.card_id = q.card_id AND s.project_id = q.project_id
     JOIN agents a ON a.id = s.agent_id

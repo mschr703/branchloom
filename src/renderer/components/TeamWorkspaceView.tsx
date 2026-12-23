@@ -5,6 +5,8 @@ import { requireProjectMember } from '../project-member';
 import { AccountActions } from './AccountEntry';
 import { accountText } from './account-language';
 import { githubText } from './account-github-language';
+import { githubDeadlineText } from './github-deadline-language';
+import { TeamGithubDeadlines } from './TeamGithubDeadlines';
 import { teamAccessText, teamRoleName } from './team-access-language';
 import { shownFailure } from '../phrase-book';
 import { teamFailure } from '../team-failure';
@@ -24,6 +26,7 @@ import { ManagedTeamProjects } from './ManagedTeamProjects';
 import { ProjectRepositories } from './ProjectRepositories';
 import { TeamProjectProfile } from './TeamProjectProfile';
 import { memberMonogram, ProfileButton, TeamPortrait } from './TeamProfile';
+import { TeamMemberProviders } from './TeamMemberProviders';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
 import { TeamManagerAttention } from './TeamManagerAttention';
@@ -348,8 +351,13 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
             </div>
             <span className="team-member-role">{teamRoleName(language, member)}</span>
             {project?.github && <small className="team-member-github">GitHub: <bdi>{project.github.login}</bdi></small>}
+            {project?.githubDue && <small className="team-member-github">{githubDeadlineText(language)('until', {
+              date: new Date(project.githubDue).toLocaleDateString(languageLocale(language), { dateStyle: 'medium' }) })}</small>}
           </div>
-          {hasAccess ? <TeamPeopleActivity member={profile} activity={activity} onOpenCard={onOpenCard} />
+          {hasAccess ? <TeamPeopleActivity member={profile} activity={activity} onOpenCard={onOpenCard}>
+            {project && <TeamMemberProviders member={project} onSaved={onRoleChanged}
+              scope={self && workspaceId && projectId && onRoleChanged ? { workspaceId, projectId, expectedMemberId: member.id } : undefined} />}
+          </TeamPeopleActivity>
             : <span className="team-member-evidence" />}
           <div className="team-member-access">
             {!hasAccess ? t.noProject : localAccess ? t[localAccess] : project && projectAccess(project)}
@@ -639,7 +647,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
     {status}
     {selectedProject && memberId && board && <TeamProjectActivity key={memberId} {...scoped}
       memberId={memberId} board={board} boardReadAt={readStartedAt} offline={Boolean(error)}
-      onOpenCard={openCard} onReload={refreshMembers} canStartAgent={selectedProject.canStartAgent} codeLimit={codeLimit}
+      onOpenCard={openCard} onReload={refreshMembers} canStartAgent={selectedProject.canStartAgent} codeLimit={codeLimit} members={members}
       results={!managerOffline && !codeLimit && board.cards.some(c => c.coordination) && <TeamJointResults {...scoped}
         board={board} memberId={memberId} members={members} onCard={openCard} />}
       attention={overview => <TeamManagerAttention {...scoped} memberId={memberId} members={members} board={board}
@@ -725,6 +733,8 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
             offline={managerOffline} onChanged={refreshMembers} />}
         {workArea === 'members' && !managerOffline && !archived && memberId &&
           <ProjectRepositories {...scoped} expectedMemberId={memberId} covered={!!access} />}
+        {workArea === 'members' && workspace.githubDeadlines && owner && !managerOffline && !archived &&
+          <TeamGithubDeadlines workspaceId={workspaceId} expectedMemberId={memberId} onChanged={refreshMembers} />}
         {workArea === 'members' && <TeamMemberOverview {...scoped} hosted={hosted} projectMembers={members}
           rosterError={rosterError} currentMemberId={memberId} fallbackMember={workspace.member}
           onRoleChanged={archived ? undefined : refreshMembers} onRefresh={refreshMembers} presence={presence} presenceState={presenceState}

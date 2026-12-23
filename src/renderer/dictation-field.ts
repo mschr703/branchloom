@@ -45,6 +45,8 @@ const joined = /[\s([{„“‚‘«"'/\-\p{Script=Han}、。《》（），：�
 const closing = /^[\s.,;:!?…)\]}”’»"'/\p{Script=Han}、。《》（），：；？！]|^$/u;
 const chinese = /[\p{Script=Han}、。《》（），：；？！]$/u;
 
+export const joinWords = (parts: readonly string[]): string => parts.reduce((all, part) => all + (joined.test(all) || closing.test(part) ? '' : ' ') + part, '');
+
 /** Puts dictated words where the caret is and never over selected text. False, and nothing changes, when they do not fit. */
 export function insertDictation(field: WritingField, text: string): boolean {
   const terminal = terminals.get(field);

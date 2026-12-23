@@ -13,6 +13,7 @@ const entryText = phraseBook({
   'Gastfeedback von {0}': ['Guest feedback from {0}', 'Avis de {0} (invité)', '访客 {0} 的反馈', 'Отзыв гостя {0}'],
   'Wartet in „{0}“ auf deine Freigabe zum Start.': ['Waiting in “{0}” for your approval to start.', 'Attend votre accord dans « {0} » pour démarrer.', '正在“{0}”中等待你批准启动。', 'Ждёт в «{0}» вашего одобрения для запуска.'],
   'Wartet in „{0}“ auf deine Freigabe zum Weitergehen.': ['Waiting in “{0}” for your approval to go on.', 'Attend votre accord dans « {0} » pour avancer.', '正在“{0}”中等待你批准继续。', 'Ждёт в «{0}» вашего одобрения для перехода дальше.'],
+  'Nutzungslimit erreicht. Entscheide auf der Karte, ob und wann es weitergeht.': ['Usage limit reached. Decide on the card whether and when it continues.', 'Limite d’utilisation atteinte. Décidez sur la carte si et quand cela continue.', '已达到使用上限。请在卡片上决定是否以及何时继续。', 'Лимит использования достигнут. Решите на карточке, продолжать ли и когда.'],
   // A check in the browser
   'Browser-QA · Fehler: {0}': ['Browser QA · Error: {0}', 'Test du navigateur · Erreur : {0}', '浏览器测试 · 错误：{0}', 'Проверка в браузере · Ошибка: {0}'],
   'Browser-QA · Abbruch: {0}': ['Browser QA · Stopped: {0}', 'Test du navigateur · Interrompu : {0}', '浏览器测试 · 已中止：{0}', 'Проверка в браузере · Прервана: {0}'],

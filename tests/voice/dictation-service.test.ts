@@ -15,7 +15,7 @@ function worker() {
   child.kill.mockImplementation(() => { child.emit('close', null); return true; });
   return child;
 }
-const native = { ready: [] as SpeechModelId[], recognize: vi.fn(), prepare: vi.fn(), stop: vi.fn() };
+const native = { ready: [] as SpeechModelId[], recognize: vi.fn(), preview: vi.fn(), prepare: vi.fn(), stop: vi.fn() };
 let python = true;
 function service() {
   const children: ReturnType<typeof worker>[] = [];
@@ -26,7 +26,7 @@ function service() {
     options: { modelDirectory: join(tmpdir(), 'models'), spawnProcess: spawnProcess as never } }) };
 }
 const clip = new Uint8Array(200), wav = encodeWav(new Float32Array(16_000));
-afterEach(() => { native.ready = []; native.recognize.mockReset(); native.prepare.mockReset(); native.stop.mockReset(); python = true; });
+afterEach(() => { native.ready = []; native.recognize.mockReset(); native.preview.mockReset(); native.prepare.mockReset(); native.stop.mockReset(); python = true; });
 
 it('ends the speech model when the person cancels', async () => {
   const { dictation, children } = service();
@@ -136,4 +136,52 @@ it('opens the model early, but never for Python', () => {
   expect(native.prepare).toHaveBeenCalledWith({ model: 'parakeet-v3', folder: '/models/parakeet-v3', language: 'de', detect: false });
   dictation.dispose();
   expect(native.stop).toHaveBeenCalled();
+});
+
+/** Loud and quiet in turn, with a pause at the given second. */
+const speech = (seconds: number, pause = -1) => encodeWav(Float32Array.from({ length: seconds * 16_000 }, (_, index) =>
+  Math.abs(index / 16_000 - pause) < 0.2 ? 0 : (0.2 + 0.1 * Math.sin(index / 1500)) * Math.sin(index / 6)));
+
+it('gives the words so far of a short recording, and none of them is settled', async () => {
+  const { dictation } = service();
+  native.ready = ['parakeet-v3'];
+  native.preview.mockResolvedValue('Hallo');
+  await expect(dictation.preview(speech(5), 'de', 'parakeet-v3')).resolves.toEqual({ text: 'Hallo', until: 0 });
+  expect(native.preview.mock.calls[0]![0]).toHaveLength(5 * 16_000);
+  expect(native.preview.mock.calls[0]![1]).toEqual({ model: 'parakeet-v3', folder: '/models/parakeet-v3', language: 'de', detect: false });
+});
+
+it('settles a longer recording up to its pause, so that the next look stays short', async () => {
+  const { dictation } = service();
+  native.ready = ['parakeet-v3'];
+  native.preview.mockResolvedValue('Hallo');
+  const settled = (await dictation.preview(speech(14, 7), 'de', 'parakeet-v3'))!;
+  expect(Math.abs(settled.until / 16_000 - 7)).toBeLessThan(0.3);
+  expect(native.preview.mock.calls[0]![0]).toHaveLength(settled.until);
+});
+
+it('gives no early words with a model that is too slow for that, with Python, for foreign sound and when the engine has none', async () => {
+  const { dictation, spawnProcess } = service();
+  native.ready = ['whisper-base'];
+  await expect(dictation.preview(speech(5), 'de', 'whisper-base')).resolves.toBeNull();
+  native.ready = [];
+  await expect(dictation.preview(speech(5), 'de')).resolves.toBeNull();
+  native.ready = ['parakeet-v3'];
+  await expect(dictation.preview(clip, 'de')).resolves.toBeNull();
+  await expect(dictation.preview(speech(61), 'de')).resolves.toBeNull();
+  expect(native.preview).not.toHaveBeenCalled();
+  expect(spawnProcess).not.toHaveBeenCalled();
+  native.preview.mockResolvedValue(null);
+  await expect(dictation.preview(speech(5), 'de')).resolves.toBeNull();
+});
+
+it('ends a look at the words when the computer is locked', async () => {
+  const { dictation, power } = service();
+  native.ready = ['parakeet-v3'];
+  let signal!: AbortSignal;
+  native.preview.mockImplementation((_, __, given: AbortSignal) => { signal = given; return new Promise(done => given.addEventListener('abort', () => done(null))); });
+  const words = dictation.preview(speech(5), 'de');
+  power.emit('lock-screen');
+  await expect(words).resolves.toBeNull();
+  expect(signal.aborted).toBe(true);
 });

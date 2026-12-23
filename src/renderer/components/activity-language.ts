@@ -1,3 +1,4 @@
+import { usageLimitCopy } from './usage-limit-language';
 import { languageLocale, russianCountForm, type LanguagePreference } from '../language';
 import type { ActivityItem } from '../activity-data';
 import { tokenDetails, type TokenTotals } from '../token-usage';
@@ -135,6 +136,8 @@ const labels = {
   run: { de: 'Lauf', en: 'run', fr: 'exécution', 'zh-CN': '次运行', ru: 'запуск' },
   runs: { de: 'Läufe', en: 'runs', fr: 'exécutions', 'zh-CN': '次运行', ru: 'запусков' },
   agent: { de: 'Agent', en: 'agent', fr: 'agent', 'zh-CN': '个智能体', ru: 'агент' },
+  person: { de: 'Person', en: 'person', fr: 'personne', 'zh-CN': '名成员', ru: 'участник' },
+  people: { de: 'Personen', en: 'people', fr: 'personnes', 'zh-CN': '名成员', ru: 'участники' },
   agents: { de: 'Agenten', en: 'Agents', fr: 'Agents', 'zh-CN': '智能体', ru: 'Агенты' },
   direct: { de: 'Direkt', en: 'Direct', fr: 'Direct', 'zh-CN': '直接启动', ru: 'Напрямую' },
   workflow: { de: 'Workflow', en: 'Workflow', fr: 'Flux de travail', 'zh-CN': '工作流', ru: 'Процесс' },
@@ -285,6 +288,8 @@ const labels = {
   wireframe: { de: 'Wireframe prüfen', en: 'Review wireframe', fr: 'Vérifier la maquette', 'zh-CN': '检查线框图', ru: 'Проверить макет' },
   haltpoint: { de: 'Haltepunkt erreicht', en: 'Checkpoint reached', fr: 'Point d’arrêt atteint', 'zh-CN': '已到达暂停点', ru: 'Достигнута точка остановки' },
   waiting: { de: 'Wartet auf Fortsetzung', en: 'Waiting to resume', fr: 'En attente de reprise', 'zh-CN': '等待继续', ru: 'Ожидание продолжения' },
+  usageLimit: { de: usageLimitCopy('de').reached, en: usageLimitCopy('en').reached, fr: usageLimitCopy('fr').reached, 'zh-CN': usageLimitCopy('zh-CN').reached, ru: usageLimitCopy('ru').reached },
+  held: { de: 'Wartet', en: 'Waiting', fr: 'En attente', 'zh-CN': '等待中', ru: 'Ожидает' },
   slotWait: { de: 'Wartet auf Platz', en: 'Waiting for a slot', fr: 'Attend une place', 'zh-CN': '等待位置', ru: 'Ждёт места' },
   slotDevice: { de: 'Wartet auf einen freien Platz auf diesem Gerät', en: 'Waiting for a free slot on this device', fr: 'Attend une place libre sur cet appareil', 'zh-CN': '等待此设备上的空闲位置', ru: 'Ждёт свободного места на этом устройстве' },
   slotProject: { de: 'Alle Plätze dieses Projekts sind belegt', en: 'All slots of this project are in use', fr: 'Toutes les places de ce projet sont occupées', 'zh-CN': '该项目的位置已全部占用', ru: 'Все места этого проекта заняты' },
@@ -359,6 +364,7 @@ const activityLabels = [
   'paused', 'review', 'confirm', 'approval', 'noneVisible', 'checkStart', 'notStarted', 'wireframe', 'waiting',
   'userPause', 'reviewRun', 'manual', 'nextStep', 'pauseReason', 'lastRun', 'agentRun', 'card', 'archived',
   'live', 'withoutRun', 'unknownTime', 'today', 'yesterday', 'slotWait', 'slotDevice', 'slotProject',
+  'held', 'usageLimit',
 ] as const;
 const generatedLabels = new Map(activityLabels.map(key => [labels[key].de, key]));
 
@@ -372,18 +378,19 @@ export function groupTitle(language: LanguagePreference, generated: string, firs
   return activityFormats[language].day.format(new Date(first.timestamp));
 }
 
-export function countLabel(language: LanguagePreference, count: number, noun: 'entry' | 'card' | 'run' | 'agent' | 'source') {
+export function countLabel(language: LanguagePreference, count: number, noun: 'entry' | 'card' | 'run' | 'agent' | 'person' | 'source') {
   const t = activityText[language];
   if (language === 'ru') {
     const forms = {
       entry: ['запись', 'записи', 'записей'], card: ['карточка', 'карточки', 'карточек'],
-      run: ['запуск', 'запуска', 'запусков'], agent: ['агент', 'агента', 'агентов'], source: ['источник', 'источника', 'источников'],
+      run: ['запуск', 'запуска', 'запусков'], agent: ['агент', 'агента', 'агентов'],
+      person: ['участник', 'участника', 'участников'], source: ['источник', 'источника', 'источников'],
     } as const;
     const [one, few, many] = forms[noun];
     return russianCountForm(count, one, few, many);
   }
   if (language === 'zh-CN' && noun === 'card') return '张卡片';
-  const many = { entry: t.entries, card: t.cards, run: t.runs, agent: t.agents, source: t.sources };
+  const many = { entry: t.entries, card: t.cards, run: t.runs, agent: t.agents, person: t.people, source: t.sources };
   const label = count === 1 || (count === 0 && language === 'fr') ? t[noun] : many[noun];
   return language === 'en' || language === 'fr' ? label.toLocaleLowerCase(language) : label;
 }

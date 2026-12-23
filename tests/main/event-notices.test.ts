@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { recordAgentQuestion } from '../../src/main/agent-questions';
+import { changeCardWait, releaseCardWaits } from '../../src/main/card-waits';
 import { EventNotices, type EventNoticeDevice } from '../../src/main/event-notices';
 import { reviseReviewedPlan, saveReviewedPlan } from '../../src/main/plan-review';
 import { ProjectQueueEngine } from '../../src/main/queue';
@@ -102,6 +103,66 @@ describe('event notices', () => {
     ask(store, old.id);
     restarted.look();
     expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('say that a card is free once it waits for nothing any more', () => {
+    const { store, project, columns, card, notify, open } = fixture();
+    const first = card('Draw the menu'), second = card('Agree on prices'), next = card('Print the menu'), known = card('Known already');
+    const finish = (id: string) => store.moveCard({ id, columnId: columns.find(item => item.name === 'Done')!.id });
+    const revision = (id: string) => store.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(id) as number;
+    const release = (id: string, child: string) => releaseCardWaits(store, { prerequisiteCardId: id, revision: revision(id), cardIds: [child], released: true });
+    const link = (cardId: string, prerequisiteCardId: string, waits = true) => changeCardWait(store, { cardId, prerequisiteCardId, waits });
+    for (const one of [first, second]) link(next.id, one.id);
+    link(known.id, first.id);
+    finish(first.id); release(first.id, known.id);
+    const notices = open();
+    notices.save({ events: { free: { notify: true, sound: 'off' } } });
+    release(first.id, next.id);
+    finish(second.id);
+    notices.look();
+    expect(notify).not.toHaveBeenCalled();
+
+    release(second.id, next.id);
+    notices.look(); notices.look();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify.mock.lastCall!.slice(0, 2)).toEqual([{ title: 'Karte ist frei', body: 'In Branchloom ansehen.' },
+      { kind: 'card', id: `card:${next.id}`, projectId: project.id, sourceId: next.id }]);
+    const releasedAt = store.db.prepare('SELECT max(released_at) FROM card_dependency_releases').pluck().get();
+    expect(notices.status().recent).toMatchObject([{ kind: 'free', title: 'Print the menu', projectName: 'Secret project', at: releasedAt }]);
+
+    // Blocked again and free again is news. A card without any link never waited.
+    releaseCardWaits(store, { prerequisiteCardId: second.id, revision: revision(second.id), cardIds: [next.id], released: false });
+    notices.look();
+    expect(notices.status().recent).toEqual([]);
+    release(second.id, next.id);
+    notices.look();
+    expect(notify).toHaveBeenCalledTimes(2);
+    for (const one of [first, second]) link(next.id, one.id, false);
+    expect(notices.status().recent).toEqual([]);
+  });
+
+  it('do not call a card free that is already worked on, finished, archived, a reference or shared with a team', () => {
+    const { store, project, columns, card, run, notify, open } = fixture();
+    const first = card(), done = columns.find(item => item.name === 'Done')!.id;
+    const cards = Array.from({ length: 6 }, () => card());
+    for (const { id } of cards) changeCardWait(store, { cardId: id, prerequisiteCardId: first.id, waits: true });
+    const notices = open();
+    notices.save({ events: { free: { notify: true, sound: 'off' } } });
+    store.moveCard({ id: first.id, columnId: done });
+    const revision = store.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(first.id) as number;
+    releaseCardWaits(store, { prerequisiteCardId: first.id, revision, cardIds: cards.map(item => item.id), released: true });
+    const session = run(cards[0]!.id);
+    store.finishSession(session.id, 'exited', 0);
+    store.moveCard({ id: cards[1]!.id, columnId: done });
+    store.setCardArchived({ id: cards[2]!.id, archived: true });
+    store.db.prepare('UPDATE cards SET completed_at=? WHERE id=?').run(new Date().toISOString(), cards[3]!.id);
+    store.db.prepare("INSERT INTO card_references VALUES (?, 's', '2026-01-01T00:00:00.000Z')").run(cards[5]!.id);
+    notices.look();
+    expect(notices.status().recent.map(item => item.open.sourceId)).toEqual([cards[4]!.id]);
+    expect(notify).toHaveBeenCalledTimes(1);
+    store.db.prepare("INSERT INTO team_workspaces (id, name, created_at) VALUES ('w', 'Team', ?)").run(new Date().toISOString());
+    store.db.prepare(`INSERT INTO team_projects (workspace_id, project_id, added_at) VALUES ('w', ?, ?)`).run(project.id, new Date().toISOString());
+    expect(notices.status().recent).toEqual([]);
   });
 
   it('keep every private text out of the notification', () => {

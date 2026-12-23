@@ -2,7 +2,10 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { QueueResultsPanel } from '../../src/renderer/components/QueueResultsPanel';
+import type { LanguagePreference } from '../../src/renderer/language';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { QueueResults } from '../../src/shared/queue-results';
+import { queueResultsMarkdown } from '../../src/shared/queue-results-markdown';
 
 describe('queue results panel', () => {
   it('shows sourced card and workflow links without claiming tests or a merge', () => {
@@ -17,6 +20,19 @@ describe('queue results panel', () => {
     expect(html).toContain('Sitzung ansehen');
     expect(html).toContain('kein Test- oder Merge-Nachweis');
     expect(html).not.toContain('<Check this>');
+  });
+
+  it('gives the reason why a card was set aside, on the page and in the copy', () => {
+    const reason = 'Automatischer Kartentest nicht bestanden: verify <b>';
+    const results: QueueResults = { projectId: 'p', total: 1, truncated: false, latestActivation: null, latestItems: [], latestTruncated: false,
+      counts: { done: 0, 'needs-attention': 1, running: 0, skipped: 0, pending: 0 },
+      items: [{ cardId: 'card', cardTitle: 'Tomaten', workflowId: 'flow', workflowName: 'Route', activationId: null, status: 'needs-attention', hold: reason,
+        updatedAt: '2026-11-26T01:00:00.000Z', lastSession: null, integration: null, test: null, review: null }] };
+    const html = (language: LanguagePreference) => renderToStaticMarkup(createElement(UiLanguageContext.Provider, { value: language },
+      createElement(QueueResultsPanel, { results, error: null, onRetry: () => {} })));
+    expect(html('de')).toContain('Zur Seite gelegt: Automatischer Kartentest nicht bestanden: verify &lt;b&gt;');
+    expect(html('en')).toContain('Set aside: Automatic card test not passed: verify &lt;b&gt;');
+    expect(queueResultsMarkdown(results)).toContain('  - Zur Seite gelegt: Automatischer Kartentest nicht bestanden: verify \\<b\\>');
   });
 
   it('keeps active and unstarted work visible in the collapsed summary', () => {

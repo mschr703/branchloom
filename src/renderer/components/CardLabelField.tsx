@@ -1,8 +1,9 @@
 import { Check, X } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { LABEL_NAME_LIMIT, labelKey, labelName, type LabelColor, type ProjectLabel } from '../../shared/project-labels';
 import { addCardLabel } from '../card-labels';
 import type { LanguagePreference } from '../language';
+import { useHeldPress } from '../use-held-press';
 import { cardPanelCopy } from './card-panel-language';
 import { LabelColors, LabelMark } from './LabelMark';
 import { labelProblem, projectLabelText } from './project-label-language';
@@ -31,16 +32,7 @@ export function CardLabelField({ labels, catalog, language, disabled, onChange, 
 
   useLayoutEffect(() => { list.current?.children[active]?.scrollIntoView?.({ block: 'nearest' }); }, [active]);
 
-  // Leaving the field folds its list away and moves what is below. The button that was pressed keeps its click.
-  const unfolded = open || !!typed;
-  useEffect(() => {
-    if (!unfolded) return;
-    const hold = (event: PointerEvent) => {
-      if (event.target instanceof Element && !field.current?.contains(event.target)) event.target.closest('button')?.setPointerCapture?.(event.pointerId);
-    };
-    document.addEventListener('pointerdown', hold, true);
-    return () => document.removeEventListener('pointerdown', hold, true);
-  }, [unfolded]);
+  useHeldPress(field, open || !!typed);
 
   function put(name: string) {
     try { onChange(addCardLabel(labels, name)); setText(''); setActive(-1); setError(''); return true; }

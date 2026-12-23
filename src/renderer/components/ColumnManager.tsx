@@ -208,7 +208,7 @@ export function ColumnManager({ columns, revision, source, queue, language, team
         {facts.get(selected.key)?.startsAgent && <p>{t('startsAgent')}</p>}
         {details && selected.id && facts.has(selected.id) && <details className="column-manager-flow">
           <summary>{t('flow')}</summary>
-          <p>{t('flowHint')}</p>
+          {!locked && <p>{t('flowHint')}</p>}
           {details(selected.id, leave)}
         </details>}
       </section>

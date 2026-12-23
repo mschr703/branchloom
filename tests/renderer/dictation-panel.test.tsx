@@ -6,7 +6,7 @@ import { Dictation } from '../../src/renderer/components/Dictation';
 import { registerTerminal } from '../../src/renderer/dictation-field';
 import { resetAllShortcuts, saveShortcut } from '../../src/renderer/shortcuts';
 import { saveVoiceSettings } from '../../src/renderer/voice-settings';
-import { getUserMedia, installMicrophone, named, prepareTranscription, removeMicrophone, speechSetup, track } from './fake-microphone';
+import { FakeRecorder, getUserMedia, installMicrophone, named, prepareTranscription, removeMicrophone, setup, speechSetup, track } from './fake-microphone';
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -46,6 +46,22 @@ it('shows the state, the microphone and the time, and goes away with the words i
   expect(panel()!.querySelector('[role="status"]')!.textContent).not.toContain('0:12');
   await send('keyup'); await wait(250);
   expect(field().value).toBe('heute testen');
+  expect(panel()).toBeNull();
+});
+
+it('shows words while the person speaks, with room for them from the start and without reading each change aloud', async () => {
+  saveVoiceSettings({ model: 'parakeet-v3' }); speechSetup.mockResolvedValue(setup(['parakeet-v3']));
+  const previewTranscription = vi.fn().mockResolvedValue({ text: 'heute', until: 0 });
+  Object.assign(window.studio, { previewTranscription });
+  const live = () => panel()!.querySelector('.dictation-live');
+  await send('keydown');
+  expect(live()!.textContent).toBe('Der Text erscheint hier, während du sprichst.');
+  FakeRecorder.made.at(-1)!.hear(); await wait(1000);
+  expect(live()!.textContent).toBe('heute');
+  expect(live()!.closest('[role="status"], [aria-live]')).toBeNull();
+  previewTranscription.mockResolvedValue(null); await wait(1000);
+  expect(live()!.textContent).toBe('Der Text kommt nach dem Loslassen.');
+  await send('keyup'); await wait(250);
   expect(panel()).toBeNull();
 });
 

@@ -94,21 +94,88 @@ describe('speech engine', () => {
     running().answer({ kind: 'text', text: 'Hallo' });
     await expect(words).resolves.toBe('Hallo');
   });
+
+  it('shows words while the person speaks, and the finished recording waits for that instead of failing', async () => {
+    const early = engine.preview(sound, german), final = engine.recognize(sound, german);
+    expect(running().kinds()).toEqual(['open', 'recognize']);
+    running().answer({ kind: 'text', text: ' Hallo ' });
+    await expect(early).resolves.toBe('Hallo');
+    await vi.waitFor(() => expect(running().kinds()).toEqual(['open', 'recognize', 'recognize']));
+    running().answer({ kind: 'text', text: 'Hallo Karte' });
+    await expect(final).resolves.toBe('Hallo Karte');
+    expect(FakeSpeechProcess.made).toHaveLength(1);
+  });
+
+  it('gives no words early while a finished recording is being recognized', async () => {
+    const final = engine.recognize(sound, german);
+    await expect(engine.preview(sound, german)).resolves.toBeNull();
+    expect(running().kinds()).toEqual(['open', 'recognize']);
+    running().answer({ kind: 'text', text: 'Hallo' });
+    await expect(final).resolves.toBe('Hallo');
+  });
+
+  it('leaves a second look out while the first one runs, and the finished recording still waits for the first one', async () => {
+    const early = engine.preview(sound, german);
+    await expect(engine.preview(sound, german)).resolves.toBeNull();
+    const final = engine.recognize(sound, german);
+    running().answer({ kind: 'text', text: 'Hallo' });
+    await expect(early).resolves.toBe('Hallo');
+    await vi.waitFor(() => expect(running().kinds()).toEqual(['open', 'recognize', 'recognize']));
+    running().answer({ kind: 'text', text: 'Hallo Karte' });
+    await expect(final).resolves.toBe('Hallo Karte');
+  });
+
+  it('has nothing to show for silence and does not ask the model about it', async () => {
+    await expect(engine.preview(new Float32Array(16_000), german)).resolves.toBe('');
+    expect(FakeSpeechProcess.made).toHaveLength(0);
+  });
+
+  it('keeps a failed look at the words to itself, and the finished recording opens the model again', async () => {
+    const early = engine.preview(sound, german); running().crash();
+    await expect(early).resolves.toBeNull();
+    const final = engine.recognize(sound, german);
+    expect(FakeSpeechProcess.made).toHaveLength(2);
+    running().answer({ kind: 'text', text: 'Hallo' });
+    await expect(final).resolves.toBe('Hallo');
+  });
+
+  it('ends at once when the person cancels while the recording still waits for the early words', async () => {
+    const stop = new AbortController(), early = engine.preview(sound, german), final = engine.recognize(sound, german, stop.signal);
+    stop.abort();
+    await expect(final).rejects.toThrow('abgebrochen');
+    await expect(early).resolves.toBeNull();
+    expect(running().ended).toBe(true);
+    expect(FakeSpeechProcess.made).toHaveLength(1);
+  });
 });
 
-// Needs downloaded models: BRANCHLOOM_TEST_SPEECH_MODELS=<folder with whisper-base and parakeet-v3>, *.wav beside them.
+// Needs downloaded models: BRANCHLOOM_TEST_SPEECH_MODELS=<folder with whisper-base, parakeet-v3 and x-asr-zh-en>, *.wav beside them.
 const models = process.env.BRANCHLOOM_TEST_SPEECH_MODELS;
+function startReal() {
+  vi.useRealTimers();
+  return new SpeechEngine(() => {
+    const child = fork(resolve('dist-main/main/voice/speech-worker.js'), { serialization: 'advanced' });
+    return { send: request => void child.send(request), onReply: listener => void child.on('message', message => listener(message as SpeechReply)), onExit: listener => void child.on('exit', listener), end: () => void child.kill() };
+  });
+}
 describe.skipIf(!models)('speech engine with the real models', () => {
-  it.each([['whisper-base', 'de'], ['parakeet-v3', 'de'], ['parakeet-v3', 'ru'], ['whisper-base', 'zh']] as const)('%s writes down %s, also without being told the language', async (model, language) => {
-    vi.useRealTimers();
-    const real = new SpeechEngine(() => {
-      const child = fork(resolve('dist-main/main/voice/speech-worker.js'), { serialization: 'advanced' });
-      return { send: request => void child.send(request), onReply: listener => void child.on('message', message => listener(message as SpeechReply)), onExit: listener => void child.on('exit', listener), end: () => void child.kill() };
-    });
+  // With more than about 40 seconds at once the Chinese model takes its whole process down.
+  it.each([['x-asr-zh-en', 'zh'], ['parakeet-v3', 'de']] as const)('%s writes down a whole minute of %s up to its end', async (model, language) => {
+    const real = startReal(), sentence = decodeWav(readFileSync(join(models!, language + '.wav')))!, minute = new Float32Array(60 * 16_000);
+    const times = Math.floor(minute.length / (sentence.length + 8_000));
+    for (let index = 0; index < times; index++) minute.set(sentence, index * (sentence.length + 8_000));
+    try {
+      const text = await real.recognize(minute, { model, folder: join(models!, model), language, detect: false });
+      expect(text.match({ zh: /手机/g, de: /Handy/g }[language])!.length).toBeGreaterThanOrEqual(times - 1);
+    } finally { real.stop(); }
+  }, 90_000);
+
+  it.each([['whisper-base', 'de'], ['parakeet-v3', 'de'], ['parakeet-v3', 'ru'], ['whisper-base', 'zh'], ['x-asr-zh-en', 'zh']] as const)('%s writes down %s, also without being told the language', async (model, language) => {
+    const real = startReal();
     try {
       for (const chosen of [{ language, detect: false }, { language: 'en', detect: true }]) {
         const text = await real.recognize(decodeWav(readFileSync(join(models!, language + '.wav')))!, { model, folder: join(models!, model), ...chosen });
-        expect(text).toMatch({ de: /Anmeldung.*Handy/, ru: /телефоне/, zh: /手机/ }[language]);
+        expect(text).toMatch({ de: /Anmeldung.*Handy/, ru: /телефоне/, zh: /手[机機]/ }[language]);
       }
     } finally { real.stop(); }
   }, 60_000);

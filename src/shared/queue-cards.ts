@@ -1,0 +1,47 @@
+import type { Card, ProjectQueue } from './types';
+
+/** The routes the queue is working on, in the order in which it took their cards. */
+export function queueWorkflowIds(queue: Pick<ProjectQueue, 'activeWorkflowId' | 'activeWorkflowIds'>): string[] {
+  return queue.activeWorkflowIds ?? (queue.activeWorkflowId ? [queue.activeWorkflowId] : []);
+}
+
+/** How many cards the queue keeps running at once. */
+export interface QueueWidth {
+  cards: number;
+  /** The number set for the project. */
+  set: number;
+  /** Why only one card is possible. 'no-git': there is nothing an own folder could start from. 'integrates': every finished card changes the project for the next one. */
+  reason: 'no-git' | 'integrates' | null;
+}
+
+/**
+ * `open`: the other card is not finished. `release`: a person finished it and has not let this card go yet.
+ * The others say why this card would not find its code: `result`: it is not part of the project yet. `project`: it lies in the project folder
+ * without a commit. `behind`: the folder of this card is older. `unknown`: Git cannot tell.
+ */
+export interface QueueCardWait { title: string; state: 'open' | 'release' | 'result' | 'project' | 'behind' | 'unknown' }
+
+/** The first cards in To Do that wait for others. */
+export interface QueueWaiting {
+  cards: Array<Pick<Card, 'id' | 'title'> & { waitsFor: QueueCardWait[] }>;
+  more: boolean;
+}
+
+export interface QueueOutlook {
+  width: QueueWidth;
+  /** All runs of this computer together. Null: no limit. */
+  deviceLimit: number | null;
+  /** The next cards in their order. */
+  next: Array<Pick<Card, 'id' | 'title'>>;
+  waiting: QueueWaiting;
+}
+
+/** A card the queue had taken before it was paused. `setAside`: a new start leaves it to the person, because its run would be repeated. */
+export interface BegunQueueCard { id: string; title: string; setAside: boolean }
+
+/** What a running queue waits for. The texts are stored, views translate them. */
+export const WAITING_FOR_CARDS = 'Die übrigen Karten warten auf andere Karten.';
+export const WAITING_FOR_APPROVAL = 'Die begonnenen Karten warten auf deine Freigabe.';
+export const WAITING_FOR_LIMIT = 'Der Anbieter hat sein Nutzungslimit erreicht. Neue Karten mit ihm starten erst danach.';
+export const PROJECT_FOLDER_BUSY = 'Im Projektordner arbeitet eine Karte. Daneben startet keine weitere.';
+export const PROJECT_FOLDER_NEXT = 'Die nächste Karte arbeitet im Projektordner. Sie startet, sobald keine andere mehr läuft.';

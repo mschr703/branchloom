@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArrowDown, ArrowUp, MoreHorizontal, Trash2 } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, Clock3, MoreHorizontal, Trash2 } from 'lucide-react';
 import { trashActionLabel } from './CardTrash';
 import { archiveLabels } from './team-archive-language';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamBoardChange } from '../../shared/team-board-change';
 import type { LanguagePreference } from '../language';
 import { boardLabels } from '../board-language';
+import { cardWaitsText } from './card-waits-language';
 import { ShortcutKeys } from './ShortcutKeys';
 import { TeamReferenceButton, useTeamReferences } from './TeamCardReferences';
 
 type Card = CollaborativeTeamBoard['cards'][number];
 type Direction = 'up' | 'down';
+/** Every entry together with a small gap. */
+const MENU_HEIGHT = 313;
 
 export function useTeamBoardPositions({ workspaceId, projectId, memberId, enabled, reload, language }: {
   workspaceId: string; projectId: string; memberId: string | null;
@@ -65,14 +68,16 @@ export function useTeamBoardPositions({ workspaceId, projectId, memberId, enable
 }
 
 /** The same menu on the board, in the table and in the card. Without the right to decide, it sends a suggestion instead. */
-export function TeamCardActions({ card, previous, next, move, archive, trash, propose, locked, reorder, language }: {
+export function TeamCardActions({ card, previous, next, move, archive, trash, waits, propose, locked, reorder, language }: {
   card: Card; previous?: Card; next?: Card; language: LanguagePreference;
   archive?: () => void; trash?: () => void; propose?: boolean; move?: () => void;
+  /** Opens what the card waits for. */
+  waits?: () => void;
   /** Why archiving and deleting have to wait. The reason stays readable in the menu. */
   locked?: string; reorder?: (other: Card, direction: Direction) => void;
 }) {
   const t = boardLabels(language);
-  const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
+  const [position, setPosition] = useState<{ top?: number; bottom?: number; left: number; maxHeight: number } | null>(null);
   // Inside an open card only its own dialog accepts input.
   const [host, setHost] = useState<Element>();
   const anchor = useRef<HTMLButtonElement>(null);
@@ -97,7 +102,7 @@ export function TeamCardActions({ card, previous, next, move, archive, trash, pr
     };
   }, [position]);
   const references = useTeamReferences();
-  if (!move && !archive && !trash && !previous && !next && !references?.canChange) return null;
+  if (!move && !archive && !trash && !waits && !previous && !next && !references?.canChange) return null;
   return <>
     <button ref={anchor} type="button" className="card-quick-trigger" aria-label={t('quick', card.title)}
       aria-controls={position ? id : undefined} aria-expanded={!!position}
@@ -106,8 +111,9 @@ export function TeamCardActions({ card, previous, next, move, archive, trash, pr
         if (position) return close();
         const rect = event.currentTarget.getBoundingClientRect();
         setHost(event.currentTarget.closest('dialog') ?? document.body);
-        setPosition({ left: Math.max(8, Math.min(rect.right - 220, window.innerWidth - 228)),
-          top: rect.bottom + 245 <= window.innerHeight ? rect.bottom + 5 : Math.max(8, rect.top - 245) });
+        const below = window.innerHeight - rect.bottom, down = below >= MENU_HEIGHT || below >= rect.top;
+        setPosition({ left: Math.max(8, Math.min(rect.right - 220, window.innerWidth - 228)), maxHeight: Math.min(MENU_HEIGHT - 13, (down ? below : rect.top) - 13),
+          ...(down ? { top: rect.bottom + 5 } : { bottom: window.innerHeight - rect.top + 5 }) });
       }}><MoreHorizontal aria-hidden size={18} /></button>
     {position && host && createPortal(<div ref={panel} id={id} role="group" aria-label={t('quick', card.title)}
       style={position} className="card-quick-actions card-quick-popover"
@@ -117,6 +123,8 @@ export function TeamCardActions({ card, previous, next, move, archive, trash, pr
         <ArrowUp size={15} aria-hidden />{t('before', previous.title)}</button>}
       {next && reorder && <button type="button" onClick={() => { close(); reorder(next, 'down'); }}>
         <ArrowDown size={15} aria-hidden />{t('after', next.title)}</button>}
+      {waits && <button type="button" aria-haspopup="dialog" onClick={() => { close(); waits(); }}>
+        <Clock3 size={15} aria-hidden />{cardWaitsText.text(language, 'Wartet auf …')}</button>}
       <TeamReferenceButton cardIds={[card.id]} before={close} />
       {archive && <button type="button" aria-haspopup="dialog" disabled={!!locked} aria-describedby={locked ? id + '-lock' : undefined} onClick={() => { close(); archive(); }}>
         <Archive size={15} aria-hidden />{archiveLabels(language)(propose ? 'propose' : 'archive')}</button>}

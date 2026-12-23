@@ -3,10 +3,14 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { agentCardMetadataEnabled, cardMetadataFingerprint, projectLabels, updateAgentCardMetadata } from './agent-card-metadata';
 import { recordAgentQuestion } from './agent-questions';
 import { supportsDesignDelivery, type CardCheckDeliveryService } from './card-check-delivery';
+import { recordAgentHandoff } from './run-handoff';
+import { handoffLength } from '../shared/run-handoff';
 import type { AgentPreset } from '../shared/types';
 import type { StudioStore } from './store';
 
 const MAX_BODY_BYTES = 4_096;
+/** The largest handoff still fits when a client escapes every character. */
+const MAX_HANDOFF_BYTES = 12_288;
 
 function respond(response: ServerResponse, status: number, payload: unknown): void {
   response.writeHead(status, {
@@ -17,17 +21,17 @@ function respond(response: ServerResponse, status: number, payload: unknown): vo
   response.end(JSON.stringify(payload));
 }
 
-function body(request: IncomingMessage): Promise<unknown> {
+function body(request: IncomingMessage, most = MAX_BODY_BYTES): Promise<unknown> {
   return new Promise((resolve, reject) => {
     let bytes = 0;
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => {
       bytes += chunk.length;
-      if (bytes > MAX_BODY_BYTES) { reject(new Error('Request body is too large.')); request.resume(); return; }
+      if (bytes > most) { reject(new Error('Request body is too large.')); request.resume(); return; }
       chunks.push(chunk);
     });
     request.on('end', () => {
-      if (bytes > MAX_BODY_BYTES) return;
+      if (bytes > most) return;
       try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
       catch { reject(new Error('Invalid JSON body.')); }
     });
@@ -44,7 +48,7 @@ export class AgentCardMetadataBridge {
 
   constructor(
     private readonly store: StudioStore,
-    private readonly changed: (sessionId: string, cardId: string, kind: 'metadata' | 'question') => void,
+    private readonly changed: (sessionId: string, cardId: string, kind: 'metadata' | 'question' | 'handoff') => void,
     private readonly listenPort = 0,
     private readonly unavailable: (error: Error) => void = () => undefined,
   ) {}
@@ -170,9 +174,16 @@ GET the URL with Authorization: Bearer <token> to read the current priority, lab
       if (card.projectId !== session.projectId || card.archivedAt) throw new Error('The session card is unavailable.');
       if (request.url === '/v1/agent-question') {
         if (!/^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? '')) { respond(response, 415, { error: 'JSON content type required.' }); return; }
-        const value = await body(request);
+        const value = await body(request, MAX_HANDOFF_BYTES);
         if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid question request.');
         const input = value as Record<string, unknown>;
+        if (Object.hasOwn(input, 'handoff')) {
+          if (Object.keys(input).length > 1) throw new Error('Send a handoff and a question separately.');
+          const notes = recordAgentHandoff(this.store, sessionId, input.handoff);
+          this.changed(sessionId, card.id, 'handoff');
+          respond(response, 200, { cardId: card.id, sessionId, characters: handoffLength(notes) });
+          return;
+        }
         if (Object.keys(input).some((key) => !['requestId', 'question'].includes(key))) throw new Error('Unsupported question field.');
         const saved = recordAgentQuestion(this.store, { sessionId, requestId: input.requestId as string, question: input.question as string });
         this.changed(sessionId, card.id, 'question');

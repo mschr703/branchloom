@@ -8,7 +8,7 @@ import { discussWhiteboardSelection as discuss } from '../../src/main/whiteboard
 import { applyWhiteboardChanges } from '../../src/main/whiteboard-changes';
 import { projectChatSettings } from '../../src/main/project-chat-recipient';
 import { recipientChanged } from '../../src/shared/project-chat';
-import { savedWhiteboardCardContext, savedWhiteboardProjectContext } from '../../src/main/whiteboard-card-context';
+import { savedWhiteboardProjectContext, whiteboardCardNotes } from '../../src/main/whiteboard-card-context';
 import { SessionRunner } from '../../src/main/cli';
 import { saveIdea } from '../../src/main/ideas';
 import { convertReviewedIdeaToCard } from './idea-conversion';
@@ -183,9 +183,10 @@ describe('selected Whiteboard discussion', () => {
     createWhiteboardNode(store, { projectId: project.id, title: 'Old task title', description: 'Sketch context', x: 0, y: 0,
       reference: { kind: 'card', cardId: card.id } });
     store.updateCard({ id: card.id, title: 'Current task title' });
-    expect(savedWhiteboardCardContext(store, card.id)).toContain('Current task title: Sketch context');
+    const notes = () => whiteboardCardNotes(store, card.id).entries.join('\n');
+    expect(notes()).toContain('Sketch context');
     expect(savedWhiteboardProjectContext(store, project.id)).toContain('Current task title: Sketch context');
-    expect(savedWhiteboardCardContext(store, card.id)).not.toContain('Old task title');
+    expect(notes()).not.toContain('Old task title');
     const linkedNode = whiteboardSnapshot(store, project.id).nodes[0]!;
     const discussion = await discussWhiteboardSelection(store, { projectId: project.id, nodeIds: [linkedNode.id], question: 'What task is this?' }, async (call) => {
       expect(call.stdin).toContain('Current task title');
@@ -397,8 +398,9 @@ describe('selected Whiteboard discussion', () => {
     const { store, project, card } = fixture();
     const linked = createWhiteboardNode(store, { projectId: project.id, title: 'Saved context', description: 'A planned screen', x: 0, y: 0, reference: { kind: 'card', cardId: card.id } });
     const unrelated = createWhiteboardNode(store, { projectId: project.id, title: 'Unrelated', x: 100, y: 0 });
-    const text = savedWhiteboardCardContext(store, card.id);
-    expect(text).toContain(`[whiteboard:${linked.id}]`);
+    const text = whiteboardCardNotes(store, card.id).entries.join('\n');
+    expect(text).toContain('A planned screen');
+    expect(text).not.toContain(linked.id);
     expect(text).not.toContain(unrelated.id);
     expect(text).not.toContain('Unrelated');
     store.close();
@@ -421,8 +423,8 @@ describe('selected Whiteboard discussion', () => {
       expect(store.session(session.id).state).toBe('exited');
       expect(store.session(session.id).output).toContain('Prompt saved');
       const prompt = readFileSync(promptPath, 'utf8');
-      expect(prompt).toContain(`[whiteboard:${node.id}]`);
-      expect(prompt).toContain('[shape:note]');
+      expect(prompt).not.toMatch(/\[whiteboard:|\[shape:/);
+      expect(prompt).not.toContain(node.id);
       expect(prompt).toContain('Navigation and detail panel');
     } finally { runner.dispose(); store.close(); }
   }, 15_000);

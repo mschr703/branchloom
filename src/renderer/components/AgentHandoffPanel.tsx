@@ -73,7 +73,7 @@ export function AgentHandoffPanel({ card, sourceSession, targetAgentId, useWorkt
       <button type="button" className="secondary-button small" disabled={!canPrepare || busy} onClick={() => void prepare()}>{busy && !preview ? t('Lese Quellen…') : t('Kontextpaket vorbereiten')}</button>
       {!sourceSession ? <p>{t('Für diese Karte liegt noch kein Quelllauf vor.')}</p> : sourceSession.state === 'running' ? <p>{t('Beende den laufenden Agenten vor einem Wechsel.')}</p> : queueRunning ? <p>{t('Pausiere die Projektwarteschlange vor dem Wechsel.')}</p> : !targetAgentId || targetAgentId === sourceSession.agentId ? <p>{t('Wähle oben einen anderen Agenten.')}</p> : null}
       {activePreview ? <div className="agent-handoff-preview">
-        <p><strong>{t('Vorschau')}</strong> · {t('{0} lokale Quellen', activePreview.passages.length)} · {t('maximal 15 Minuten gültig. Ein freigegebener Wireframe wird beim normalen Kartenstart weiterhin zusätzlich eingebunden.')}</p>
+        <p><strong>{t('Vorschau')}</strong> · {t('{0} lokale Quellen', activePreview.passages.length)} · {t('maximal 15 Minuten gültig. Auftrag, Kriterien, Dateien und alles andere von der Karte geht von selbst mit.')}</p>
         {activePreview.passages.map((item) => <div className="agent-handoff-passage" key={item.id}>
           <label className="agent-handoff-choice"><input type="checkbox" checked={Boolean(selected[item.id])} disabled={busy} onChange={(event) => setSelected((old) => ({ ...old, [item.id]: event.target.checked }))} /><strong>{t.message(item.title)}</strong></label>
           <small>{t.message(item.source)} · {t.date(item.sourceAt)}{item.truncated ? ` · ${t('gekürzt')}` : ''}{item.redacted ? ` · ${t('sensible Muster ausgeblendet')}` : ''}</small>

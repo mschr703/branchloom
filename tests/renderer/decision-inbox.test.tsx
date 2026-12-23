@@ -44,6 +44,13 @@ describe('decision inbox', () => {
     expect(html).toContain('Freigabe an der Karte');
     expect(html).toContain('Karte öffnen');
   });
+  it('lists a run at its usage limit only while it needs a decision', () => {
+    const at = (ask: 'weekly' | null) => decisionItems({ ...snapshot, workflows: [], queue: { ...snapshot.queue, state: 'off' }, sessions: [{ id: 'run', projectId: 'project', cardId: 'card', agentId: 'agent',
+      state: 'stopped', startedAt: date, endedAt: date, exitCode: null, output: '', limitWait: { reachedAt: date, resetsAt: null, resumeAt: ask ? null : date, ask, detail: null, waitsForSlot: false } }] });
+    expect(at(null)).toEqual([]);
+    expect(at('weekly')).toEqual([expect.objectContaining({ id: 'card:card:run', kind: 'card', category: 'approval', title: 'Karte prüfen', cardId: 'card', updatedAt: date,
+      context: 'Nutzungslimit erreicht · Synthetischer Agent', nextAction: 'Das Wochenlimit ist erreicht. Branchloom macht erst weiter, wenn du zustimmst.' })]);
+  });
   it('shows only persisted paused states and excludes skipped workflows', () => {
     const items = decisionItems({
       ...snapshot,

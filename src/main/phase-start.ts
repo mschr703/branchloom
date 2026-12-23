@@ -4,6 +4,7 @@ import { prepareCardFolder } from './card-folder-preparation';
 import type { SessionRunner } from './cli';
 import { startsInOwnFolder } from './git-defaults';
 import { phaseWaits } from './phase-rules';
+import { assertPredecessorCode } from './predecessor-code';
 import type { StudioStore } from './store';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
 
@@ -18,6 +19,7 @@ export async function approvePhaseStart(store: StudioStore, runner: Pick<Session
   agentId();
   const useWorktree = startsInOwnFolder(store, input.cardId);
   checkPlanCardInputs(store, input.cardId, useWorktree);
+  assertPredecessorCode(store, input.cardId, useWorktree);
   if (useWorktree) await prepareCardFolder(store, input.cardId);
   return runner.start({ cardId: input.cardId, agentId: agentId(), useWorktree });
 }

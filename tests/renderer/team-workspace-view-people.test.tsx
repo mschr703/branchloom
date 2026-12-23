@@ -274,3 +274,34 @@ it('gives a planning-only member an open activity view and no way into results t
   expect(host.querySelector('.joint-trigger')).toBeNull();
   for (const call of [guarded.teamJointOverview, guarded.reviewBaseHistory]) expect(call).not.toHaveBeenCalled();
 });
+
+it('offers dates for GitHub only to an owner whose service enforces them', async () => {
+  const { api, host } = await setup();
+  const teamGithubDeadlines = vi.fn().mockResolvedValue([{ memberId: teammate.id, displayName: 'Bea', role: 'developer', state: 'open' }]);
+  Object.assign(api, { teamGithubDeadlines });
+  await poll();
+  expect(host.querySelector('.github-deadlines')).toBeNull();
+  api.teamWorkspace.mockResolvedValue({ ...workspace, githubDeadlines: true });
+  await poll();
+  expect(host.querySelector('.github-deadlines')!.textContent).toContain('1 ohne Frist');
+  expect(teamGithubDeadlines).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'team', expectedMemberId: 'a' });
+  api.teamWorkspace.mockResolvedValue({ ...workspace, githubDeadlines: true, member: { ...teammate, workspaceId: scope.workspaceId } });
+  await poll();
+  await poll();
+  expect(host.querySelector('.github-deadlines')).toBeNull();
+  expect(teamGithubDeadlines).toHaveBeenCalledOnce();
+});
+
+it('shows the providers of everybody but lets a person decide only about the own ones', async () => {
+  const { api, host, refresh } = await setup();
+  // An older team server sends no providers. Then nobody is asked to decide anything.
+  expect(host.querySelector('.team-providers')).toBeNull();
+  const set = { kind: 'codex', setUpAt: observedAt, usedAt: null };
+  api.teamProjectMembers.mockResolvedValue([{ ...owner, providers: [set] }, { ...teammate, providers: [] }]);
+  await refresh();
+  const [own, other] = [...host.querySelectorAll('.team-members-list > li')];
+  expect(own!.querySelector('.team-providers')!.textContent).toContain('Codexeingerichtet');
+  expect(own!.querySelector('.team-providers button')).not.toBeNull();
+  expect(other!.querySelector('.team-providers')!.textContent).toBe('Anbieter nicht bekannt');
+  expect(other!.querySelector('.team-providers button')).toBeNull();
+});

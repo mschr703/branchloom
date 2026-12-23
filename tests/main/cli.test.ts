@@ -49,10 +49,10 @@ describe('real CLI process transports', () => {
       await Promise.race([ended, new Promise<string>((_, reject) => setTimeout(() => reject(new Error('Plan fixture did not exit')), 10_000))]);
       const delivered = readFileSync(captured, 'utf8');
       expect(delivered).toContain('Synthetic task');
-      expect(delivered).toContain('Saved card plan (current card data, not completion evidence):');
-      expect(delivered).toContain('Planning area: Onboarding');
-      expect(delivered).toContain('Next planned step: Check the setup path in the running app');
-      expect(delivered).toContain('Planned date: 2026-12-09');
+      expect(delivered).toContain('Task: Run a real process\nArea: Onboarding');
+      expect(delivered).toContain('Next planned step for this card: Check the setup path in the running app');
+      // A date helps to plan the board. It says nothing about the work.
+      expect(delivered).not.toContain('2026-12-09');
       expect(sessionRunEvidence(store, { projectId: card.projectId, sessionId: session.id }).launch?.sources).toContain('saved-card-plan');
     } finally { runner.dispose(); store.close(); }
   }, 15_000);
@@ -127,7 +127,7 @@ describe('real CLI process transports', () => {
       const saved = store.session(session.id);
       expect(saved.state).toBe('exited');
       expect(saved.output).toContain('AGY_ARGS=');
-      expect(saved.output).toContain('"--model","synthetic-model","--effort","high","-p","Synthetic task"');
+      expect(saved.output.replace(/\s+/g, ' ')).toMatch(/"--model","synthetic-model","--effort","high","-p","Work on this card.*Synthetic task"/);
     } finally {
       runner.dispose();
       store.close();

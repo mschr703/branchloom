@@ -1,8 +1,11 @@
 import { SILENT_MINUTES, type EventKind, type EventNoticeTarget } from '../shared/event-notices';
+import { freeCards } from './card-waits';
 import { projectPauseRequested } from './project-pause';
 import type { FinishedProposal } from './project-planning-service';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON } from './queue-activations';
 import type { StudioStore } from './store';
+import { limitedQueues, limitedWorkflows } from './usage-limit-route';
+import { undecidedLimits } from './usage-limit-wait';
 
 export interface NoticeSource {
   key: string;
@@ -41,8 +44,15 @@ export function noticeSources(store: StudioStore, kind: EventKind, since: string
         "q.delivery = 'open' AND q.answer_id IS NULL AND s.state = 'running'").map((row) => card(row, `question:${row.id}`));
     case 'crash':
       // An interrupted run belongs to a closed app. The inbox lists it after the next start.
-      return read(run('s.ended_at'), runs, "s.state = 'failed' AND s.ended_at >= ? AND s.interrupted_at IS NULL", since)
+      // A run of a workflow counts once the workflow knows about it. Until then it may still turn out to be a usage limit.
+      return read(run('s.ended_at'), runs, `s.state = 'failed' AND s.ended_at >= ? AND s.interrupted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM workflow_progress w WHERE w.session_id = s.id AND w.state = 'running')`, since)
         .map((row) => card(row, `crash:${row.id}`));
+    case 'free': {
+      const free = freeCards(store);
+      return read('c.id, c.title, c.updated_at AS at, NULL AS agentId, c.id AS cardId', 'cards c JOIN projects p ON p.id = c.project_id',
+        'c.id IN (SELECT value FROM json_each(?))', JSON.stringify([...free.keys()])).map((row) => card({ ...row, at: free.get(row.cardId)! }, `free:${row.id}`));
+    }
     case 'done':
       return read(run('s.ended_at'), runs, "s.state = 'exited' AND s.ended_at >= ?", since).map((row) => card(row, `done:${row.id}`));
     case 'silent':
@@ -70,7 +80,7 @@ export function noticeSources(store: StudioStore, kind: EventKind, since: string
     case 'waiting': {
       const paused = (row: Row) => projectPauseRequested(store, row.projectId);
       const flows = read("w.id, w.name AS title, w.updated_at AS at, NULL AS agentId, '' AS cardId", 'workflows w JOIN projects p ON p.id = w.project_id',
-        "w.state = 'paused' AND NOT EXISTS (SELECT 1 FROM queue_run_skips k WHERE k.workflow_id = w.id)").filter((row) => !paused(row)).flatMap((row) => {
+        `w.state = 'paused' AND NOT EXISTS (SELECT 1 FROM queue_run_skips k WHERE k.workflow_id = w.id) AND w.id NOT IN (${limitedWorkflows})`).filter((row) => !paused(row)).flatMap((row) => {
         const flow = store.workflow(row.id);
         // Pausing or stopping a run also leaves the step for review. The person already knows about that.
         const stopped = flow.pauseReason === 'review' && store.workflowProgress(flow.id, flow.currentStep)
@@ -80,12 +90,14 @@ export function noticeSources(store: StudioStore, kind: EventKind, since: string
       });
       const open = new Set(flows.map((flow) => flow.open.sourceId));
       const queues = (read("COALESCE(q.active_workflow_id, '') AS id, COALESCE(q.pause_reason, '') AS title, q.updated_at AS at, NULL AS agentId, '' AS cardId",
-        'project_queues q JOIN projects p ON p.id = q.project_id', "q.state = 'paused'"))
+        'project_queues q JOIN projects p ON p.id = q.project_id', `q.state = 'paused' AND q.project_id NOT IN (${limitedQueues})`))
         // The workflow in front of the queue already says what is needed.
         .filter((row) => !paused(row) && !open.has(row.id) && !OWN_PAUSES.some((reason) => row.title.startsWith(reason)))
         .map((row): NoticeSource => ({ ...card(row, `waiting:queue:${row.projectId}`), title: row.projectName, cards: row.id ? store.workflow(row.id).cardIds : [],
           open: { kind: 'queue', id: `queue:${row.projectId}`, projectId: row.projectId, sourceId: row.projectId } }));
-      return [...flows, ...queues];
+      const limits = read('q.session_id AS id, q.title, q.reached_at AS at, q.agent_id AS agentId, q.card_id AS cardId',
+        `(${undecidedLimits}) q JOIN projects p ON p.id = q.project_id`, '1').filter((row) => !paused(row)).map((row) => card(row, `waiting:limit:${row.id}`));
+      return [...flows, ...queues, ...limits];
     }
   }
 }

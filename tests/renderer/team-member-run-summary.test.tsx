@@ -29,6 +29,9 @@ it('shows only a confirmed historical review move without implying approval', as
     expect(host.textContent).toContain('Kartenrevision 1');
     expect(host.textContent).toContain('keine Freigabe');
     expect(host.querySelector('time')?.dateTime).toBe(run.updatedAt);
+    await act(async () => { root.render(<TeamMemberRunSummary run={{ ...run, phaseMove: { column: 'Umsetzung', movedAt: run.updatedAt, committedRevision: 1 } }} />); });
+    expect(host.textContent).toContain('Nach der Laufmeldung automatisch nach „Umsetzung“ verschoben');
+    expect(host.textContent).not.toContain('Review');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 

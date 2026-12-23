@@ -4,8 +4,10 @@ import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type Database from 'better-sqlite3';
 import type { TeamCoordinationRef } from '../shared/team-coordination';
 import { projectPauseRequested } from './project-pause';
+import { movesOnTo, phaseRules } from './phase-rules';
+import { safeReviewDestination } from './review-destination';
 import type { StudioStore } from './store';
-import { resolveTeamAgentBase } from './team-agent-base';
+import { resolveCardRunBase } from './team-card-base';
 import { coordinationForCard } from './team-coordination';
 import { managerGroupResult } from './team-manager-results';
 import { activeMemberReviewRoute } from './team-member-review-route';
@@ -13,6 +15,17 @@ import { teamMemberHasProjectCapability, type TeamMemberRun } from './team-works
 
 type Route = NonNullable<ReturnType<typeof activeMemberReviewRoute>>;
 type Move = (store: StudioStore, cardId: string, targetId: string, revision: number) => number;
+
+/** The rule of a column goes before the route of the project. Its revisions are negative, so the two never look alike. */
+function reviewRoute(store: StudioStore, projectId: string, columnId: string): Route | null {
+  if (phaseRules(store, columnId).next === 'project') return activeMemberReviewRoute(store.db, projectId);
+  const to = movesOnTo(store, columnId);
+  if (!to || !safeReviewDestination(store, projectId, to.columnId) || store.column(to.columnId).position <= store.column(columnId).position) return null;
+  // The owner's own app sets a rule without a name.
+  const ownerId = to.setBy ?? store.db.prepare(`SELECT m.id FROM team_members m JOIN team_projects p ON p.workspace_id = m.workspace_id
+    WHERE p.project_id = ? AND m.role = 'owner' AND m.revoked_at IS NULL`).pluck().get(projectId) as string | undefined;
+  return ownerId ? { ownerId, revision: -to.revision, columns: { sourceColumnId: columnId, targetColumnId: to.columnId } } : null;
+}
 
 /** Only an owner-approved field check can authorize a grouped move on behalf of an agent-only member. */
 function approvedGroup(store: StudioStore, projectId: string, ownerId: string, group: TeamCoordinationRef) {
@@ -31,10 +44,10 @@ export function withdrawMemberReview(db: Database.Database, projectId: string, m
 
 /** A repeat reservation never refreshes this snapshot or opts an older run into a new rule. */
 export function reserveMemberReview(store: StudioStore, run: TeamMemberRun, group?: TeamCoordinationRef): void {
-  const route = activeMemberReviewRoute(store.db, run.projectId);
+  const card = store.card(run.cardId);
+  const route = reviewRoute(store, run.projectId, card.columnId);
   if (!route || (group ? !approvedGroup(store, run.projectId, route.ownerId, group)
     : !teamMemberHasProjectCapability(store.db, run.actorId, run.projectId, 'manage_task'))) return;
-  const card = store.card(run.cardId);
   // The chosen workflow controls this card's route, including the owner's confirmation.
   if (card.columnId !== route.columns.sourceColumnId || card.completedAt ||
       store.db.prepare('SELECT 1 FROM team_workflow_bindings WHERE card_id=?').get(run.cardId)) return;
@@ -105,7 +118,7 @@ export function settleMemberReview(store: StudioStore, run: TeamMemberRun, move:
     db.transaction(() => {
       if (!db.prepare('SELECT 1 FROM team_member_review_candidates WHERE run_id = ? AND reported = 0').get(run.id)
         || projectPauseRequested(store, projectId) || store.projectQueue(projectId).state === 'running') return;
-      const route = activeMemberReviewRoute(db, projectId);
+      const route = reviewRoute(store, projectId, store.card(run.cardId).columnId);
       if (!route) return;
       const group = coordinationForCard(store, run.cardId);
       if (group && (group.stale || !group.check || !approvedGroup(store, projectId, route.ownerId, group))) return;
@@ -123,8 +136,10 @@ export function settleMemberReview(store: StudioStore, run: TeamMemberRun, move:
         if (!other || other.card_id !== peer.cardId) return;
         moves.push(other);
       }
-      const base = resolveTeamAgentBase(store, projectId, current.base_revision > 0);
-      if (!base.commit || moves.some(row => row.base_commit !== base.commit || row.base_revision !== base.revision)) return;
+      if (moves.some(row => {
+        const base = resolveCardRunBase(store, projectId, row.card_id, current.base_revision > 0);
+        return !base.commit || row.base_commit !== base.commit || row.base_revision !== base.revision;
+      })) return;
       const receipt = db.prepare(`UPDATE team_member_review_candidates SET committed_revision = ?, moved_at = ?
         WHERE run_id = ? AND moved_at IS NULL`);
       const movedAt = new Date().toISOString();

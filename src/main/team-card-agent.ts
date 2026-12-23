@@ -8,8 +8,7 @@ import type { ColumnEffort } from '../shared/types';
 import { checkedChoice } from './card-agent-choice';
 import { redactSensitiveText } from './sensitive-content';
 import type { StudioStore } from './store';
-import { busyCards } from './team-coordination';
-import { assertNoTeamMemberRun, requireTeamProjectCapability } from './team-workspace';
+import { runCardCommand } from './team-card-command';
 
 export function installTeamCardAgents(db: Database.Database): void {
   // `host_agent_id` never leaves this device. It is the profile its owner released for runs here.
@@ -36,13 +35,16 @@ export function sharedCardAgents(db: Database.Database, projectId: string, start
     [cardId, { kind, model, effort, by, at, ...(startsHere && { hostReady: ready === 1 }) }]));
 }
 
-/** The agent a column of this device uses. It names the program, the model and the level, never the profile. */
+/** The agent of a column. On a device it is the owner's, named by program, model and level but never by profile. Elsewhere it is the one the team chose. */
 export function sharedColumnAgents(db: Database.Database, projectId: string): Map<string, TeamAgentSetting> {
   const rows = db.prepare(`SELECT b.id, a.kind, COALESCE(b.model, a.model) AS model, b.effort FROM columns b
     JOIN agents a ON a.id = b.agent_id WHERE b.project_id = ? AND a.enabled = 1`).all(projectId) as Array<TeamAgentSetting & { id: string }>;
-  return new Map(rows.map(({ id, kind, model, effort }) => [id, { kind,
+  const named = db.prepare(`SELECT s.column_id, s.kind, s.model, s.effort FROM team_column_agents s JOIN columns b ON b.id = s.column_id
+    WHERE b.project_id = ? AND b.agent_id IS NULL`).all(projectId) as Array<TeamAgentSetting & { column_id: string }>;
+  const shared = named.map(({ column_id, ...agent }): [string, TeamAgentSetting] => [column_id, agent]);
+  return new Map([...shared, ...rows.map(({ id, kind, model, effort }): [string, TeamAgentSetting] => [id, { kind,
     model: kind !== 'custom' && validTeamModel(model) && !redactSensitiveText(model).redacted ? model : null,
-    effort: effort && agentLevels(kind).includes(effort) ? effort : null }]));
+    effort: effort && agentLevels(kind).includes(effort) ? effort : null }])]);
 }
 
 /** The agent an automatic column starts on this device. Without the owner's release nothing takes the place of a fixed one. */
@@ -98,29 +100,12 @@ function checkedChange(input: unknown): TeamCardAgentChange {
  * Only the owner's own app may pass a profile. A choice from anywhere else releases nothing on this device.
  */
 export function setTeamCardAgent(store: StudioStore, credential: string, input: unknown, hostAgentId: string | null = null): TeamCardAgentReceipt {
-  const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision, mutationId, agent } = checkedChange(input);
+  const { agent, ...change } = checkedChange(input);
+  const { projectId, cardId } = change;
   const db = store.db;
-  return db.transaction(() => {
-    const actor = requireTeamProjectCapability(db, credential, projectId, 'manage_task');
-    if (actor.workspaceId !== workspaceId || actor.id !== expectedMemberId) throw Error('Team action is not permitted.');
-    const payload = JSON.stringify({ agent });
-    const previous = db.prepare(`SELECT actor_id, project_id, card_id, command, payload_json, base_revision, committed_revision
-      FROM team_card_commands WHERE workspace_id = ? AND mutation_id = ?`).get(workspaceId, mutationId) as { actor_id: string; project_id: string;
-        card_id: string; command: string; payload_json: string; base_revision: number; committed_revision: number } | undefined;
-    if (previous) {
-      if (previous.actor_id !== actor.id || previous.project_id !== projectId || previous.card_id !== cardId || previous.command !== 'set_agent'
-        || previous.payload_json !== payload || previous.base_revision !== expectedRevision) throw Error(TEAM_AGENT_REUSED);
-      return { cardId, revision: previous.committed_revision, agent, repeated: true };
-    }
-    const card = store.card(cardId);
-    if (card.projectId !== projectId || card.archivedAt) throw Error('Team card is unavailable.');
-    assertNoTeamMemberRun(db, cardId);
-    if (busyCards(db, new Set([cardId]))) throw Error(TEAM_AGENT_BUSY);
-    const revision = db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(cardId) as number;
-    if (revision !== expectedRevision) throw Error('Card changed. Reload before applying this team action.');
+  const saved = runCardCommand(store, credential, change, { command: 'set_agent', payload: JSON.stringify({ agent }), reused: TEAM_AGENT_REUSED, busy: TEAM_AGENT_BUSY }, (actor, at) => {
     const now = (db.prepare(read + ' AND c.id = ?').get(projectId, cardId) as Row | undefined) ?? null;
     if (sameTeamAgent(now, agent) && (now?.hostAgentId ?? null) === hostAgentId) throw Error(TEAM_AGENT_UNCHANGED);
-    const at = new Date().toISOString();
     // A release says what this device may start. Whose choice it was stays.
     const chosen = now && sameTeamAgent(now, agent) ? now : { by: actor.id, at };
     if (!agent) db.prepare('DELETE FROM team_card_agents WHERE card_id = ?').run(cardId);
@@ -128,11 +113,6 @@ export function setTeamCardAgent(store: StudioStore, credential: string, input: 
       ON CONFLICT(card_id) DO UPDATE SET kind = excluded.kind, model = excluded.model, effort = excluded.effort,
         chosen_by = excluded.chosen_by, chosen_at = excluded.chosen_at, host_agent_id = excluded.host_agent_id`)
       .run(cardId, agent.kind, agent.model, agent.effort, chosen.by, chosen.at, hostAgentId);
-    // A device that still shows the earlier choice cannot start with it. Its reservation names the old revision.
-    db.prepare('UPDATE cards SET content_revision = content_revision + 1, updated_at = ? WHERE id = ?').run(at, cardId);
-    db.prepare(`INSERT INTO team_card_commands (workspace_id, mutation_id, actor_id, project_id, card_id,
-      command, payload_json, base_revision, committed_revision, created_at) VALUES (?, ?, ?, ?, ?, 'set_agent', ?, ?, ?, ?)`)
-      .run(workspaceId, mutationId, actor.id, projectId, cardId, payload, revision, revision + 1, at);
-    return { cardId, revision: revision + 1, agent, repeated: false };
-  }).immediate();
+  });
+  return { cardId, agent, ...saved };
 }

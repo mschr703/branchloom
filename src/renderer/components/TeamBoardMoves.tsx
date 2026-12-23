@@ -5,10 +5,15 @@ import type { LanguagePreference } from '../language';
 import { isShortcut } from '../shortcuts';
 import { useBoardCardDrag } from '../use-board-card-drag';
 import { TEAM_AGENT_UNRELEASED } from '../../shared/team-card-agent';
+import { TEAM_PHASE_APPROVAL } from '../../shared/team-phase-rules';
 import { teamAgentName, teamAgentOf } from '../team-card-agent-view';
+import { teamFailure } from '../team-failure';
+import { teamApproval } from '../team-phase-view';
 import { cardAgentCopy } from './card-agent-language';
 import { hostBlocksMove, TeamAgentMoveHint } from './TeamAgentMoveHint';
+import { phaseRulesCopy } from './phase-rules-language';
 import { useTeamReferences } from './TeamCardReferences';
+import { TeamPhaseMoveHint } from './TeamPhaseRules';
 
 type Item = CollaborativeTeamBoard['cards'][number];
 type Lane = CollaborativeTeamBoard['columns'][number];
@@ -18,8 +23,8 @@ type Options = {
   enabled: boolean; canStart: boolean; onSending: (value: boolean) => void; busyCardIds: string[]; language: LanguagePreference; reload: () => Promise<void>;
 };
 
-function MoveChoice({ card, target, columns, cancel, confirm, language }: {
-  card: Item; target: string; columns: Lane[]; cancel: () => void; confirm: (id: string) => void; language: LanguagePreference;
+function MoveChoice({ card, target, columns, all, cancel, confirm, language }: {
+  card: Item; target: string; columns: Lane[]; all: Lane[]; cancel: () => void; confirm: (id: string) => void; language: LanguagePreference;
 }) {
   const t = boardLabels(language);
   const ref = useRef<HTMLDialogElement>(null);
@@ -42,9 +47,11 @@ function MoveChoice({ card, target, columns, cancel, confirm, language }: {
         </select>
       </label>
       {selected && <TeamAgentMoveHint language={language} columns={columns} card={card} columnId={id} reference={reference} />}
+      {selected && <TeamPhaseMoveHint language={language} columns={all} card={card} columnId={id} reference={reference} />}
       {selected?.startsAgent && !reference && <p className="team-card-start-warning" role="status">{t('teamMoveStarts')}</p>}
       <div><button type="button" className="text-button" onClick={cancel}>{t('cancel')}</button>
-        <button type="submit" className="primary-button" disabled={!selected || hostBlocksMove(card, selected, reference)}>{t('move')}</button></div>
+        <button type="submit" className="primary-button" disabled={!selected || hostBlocksMove(card, selected, reference)}>
+          {selected && teamApproval(all, card, id) ? phaseRulesCopy(language, true)('approveMove') : t('move')}</button></div>
     </form>
   </dialog>;
 }
@@ -96,9 +103,11 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
     setBusy(true); onSending(true);
     setFeedback(null);
     pending.current = intent;
+    // Dialog and notice say what an approval means before this point is reached.
+    const approval = teamApproval(board!.columns, card, to);
     try {
       const result = await window.studio.moveTeamCard({ workspaceId, projectId, cardId: card.id, columnId: to,
-        expectedRevision: card.revision, mutationId, expectedAutoStart: !!target.startsAgent });
+        expectedRevision: card.revision, mutationId, expectedAutoStart: !!target.startsAgent, ...(approval && { approval }) });
       pending.current = null;
       follow.current = { id: card.id, to };
       setMovedId(card.id);
@@ -117,6 +126,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
         : message.includes('Coordinator is unavailable') ? t('teamMoveUnknown')
         : message.includes('worker is unavailable') ? t('teamMoveWorker')
         : message.includes(TEAM_AGENT_UNRELEASED) ? cardAgentCopy(language)('hostBlocks', { agent: card.agent ? teamAgentName(language, card.agent) : '' })
+        : message.includes(TEAM_PHASE_APPROVAL) ? teamFailure(reason, language)
         : t('cannotMove', card.title);
       setFeedback({ text, failed: true });
       return false;
@@ -137,7 +147,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
   async function move(card: Item, to: string): Promise<boolean> {
     const intent = begin(card, to);
     if (!available(intent)) { setFeedback({ text: t('teamMoveStale'), failed: true }); return false; }
-    if (columns.find(c => c.id === to)?.startsAgent) {
+    if (columns.find(c => c.id === to)?.startsAgent || teamApproval(board!.columns, card, to)) {
       setChoice(intent);
       return false;
     }
@@ -148,7 +158,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
   const result = feedback && <p className={feedback.failed ? 'inline-error' : feedback.quiet ? 'sr-only' : 'inline-note'}
     role={feedback.failed ? 'alert' : 'status'}>{feedback.text}</p>;
   const control = <>
-    {choice && available(choice) && <MoveChoice language={language} card={choice.card} target={choice.to}
+    {choice && available(choice) && <MoveChoice language={language} card={choice.card} target={choice.to} all={board!.columns}
       columns={columns.filter(c => c.id !== choice.card.columnId)} cancel={() => setChoice(null)}
       confirm={id => { setChoice(null); void send(begin(choice.card, id)); }} />}
   </>;
@@ -158,5 +168,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
     setChoice(begin(card, ''));
   }
   return { drag, movable, allowed, control, feedback: result, onKeyDown, movedId, busy: busy || !!choice,
-    openMove: (card: Item) => { if (movable(card)) setChoice(begin(card, '')); } };
+    openMove: (card: Item) => { if (movable(card)) setChoice(begin(card, '')); },
+    /** For a place that already said what the move does. */
+    moveNow: (card: Item, to: string) => { if (movable(card)) void send(begin(card, to)); } };
 }

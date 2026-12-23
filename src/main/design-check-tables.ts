@@ -1,0 +1,16 @@
+import type Database from 'better-sqlite3';
+
+/** All of it stays on this device. A project package and a team never carry them. */
+export function installDesignChecks(db: Database.Database): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS project_design_checks (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, revision INTEGER NOT NULL, settings_json TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS card_design_choices (
+    card_id TEXT PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE, declined_at TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS design_reviewer_levels (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, agent_id TEXT NOT NULL, model TEXT, effort TEXT);
+  CREATE TABLE IF NOT EXISTS design_reviews (
+    id TEXT PRIMARY KEY, card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    state TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed')), problem TEXT, started_at TEXT NOT NULL, finished_at TEXT,
+    reviewer_json TEXT NOT NULL, surface TEXT, files_json TEXT NOT NULL, images_json TEXT NOT NULL, answer_json TEXT);
+  CREATE INDEX IF NOT EXISTS design_reviews_card ON design_reviews(card_id, started_at);`);
+}

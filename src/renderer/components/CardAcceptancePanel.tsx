@@ -6,7 +6,7 @@ import type { CardCriterion, CardCriterionEvidenceKind } from '../../shared/card
 import { useCardText } from './card-phrases-language';
 import './card-acceptance.css';
 
-export function CardAcceptancePanel({ card, onOpenEvidence }: { card: Card; onOpenEvidence: (kind: CardCriterionEvidenceKind, sourceId: string) => void }) {
+export function CardAcceptancePanel({ card, onOpenEvidence, onChanged }: { card: Card; onOpenEvidence: (kind: CardCriterionEvidenceKind, sourceId: string) => void; onChanged?: () => void }) {
   const t = useCardText();
   const [criteria, setCriteria] = useState<CardCriterion[]>([]);
   const [reports, setReports] = useState<CardQaReport[]>([]);
@@ -42,6 +42,8 @@ export function CardAcceptancePanel({ card, onOpenEvidence }: { card: Card; onOp
     });
     return () => { active = false; };
   }, [card.id]);
+
+  useEffect(() => onChanged?.(), [criteria]);
 
   async function apply(action: () => Promise<CardCriterion[]>) {
     if (busy) return;

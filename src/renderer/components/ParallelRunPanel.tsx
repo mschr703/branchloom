@@ -1,29 +1,28 @@
 import { useEffect, useRef, useState } from 'react';
+import type { CardWait } from '../../shared/card-waits';
 import type { CardRunGate } from '../../shared/parallel-runs';
 import type { Card } from '../../shared/types';
 import type { Mutate } from './shared';
 import { useCardText } from './card-phrases-language';
 
-export function ParallelRunPanel({ card, cards, mutate, onGate }: { card: Card; cards: Card[]; mutate: Mutate; onGate: (gate: CardRunGate | null) => void }) {
+export function ParallelRunPanel({ card, waits, mutate, onGate }: { card: Card; waits?: CardWait[]; mutate: Mutate; onGate: (gate: CardRunGate | null) => void }) {
   const t = useCardText();
   const [gate, setGate] = useState<CardRunGate | null>(null);
   const [error, setError] = useState('');
   const [reportId, setReportId] = useState('');
   const [dependencyId, setDependencyId] = useState('');
   const [note, setNote] = useState('');
-  const [extraIds, setExtraIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const editingDependencies = useRef(false);
+  const refresh = useRef<() => void>(undefined);
 
   function accept(next: CardRunGate) {
     setGate(next);
     onGate(next);
-    if (!editingDependencies.current) setExtraIds(next.dependencies.filter((item) => item.source === 'manual').map((item) => item.prerequisiteCardId));
   }
 
   useEffect(() => {
     let active = true;
-    const refresh = async () => {
+    const read = async () => {
       try {
         const next = await window.studio.cardRunGate(card.id);
         if (active) { accept(next); setError(''); }
@@ -31,26 +30,27 @@ export function ParallelRunPanel({ card, cards, mutate, onGate }: { card: Card; 
         if (active) { setGate(null); onGate(null); setError(t.message(reason)); }
       }
     };
-    setGate(null); onGate(null); setReportId(''); setDependencyId(''); setNote(''); setExtraIds([]); editingDependencies.current = false;
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 5000);
+    setGate(null); onGate(null); setReportId(''); setDependencyId(''); setNote('');
+    refresh.current = () => void read();
+    void read();
+    const timer = window.setInterval(() => void read(), 5000);
     return () => { active = false; window.clearInterval(timer); };
   }, [card.id, onGate]);
+
+  // The field „Wartet auf“ decides whether the card may start. The button must not lag behind it.
+  const links = JSON.stringify(waits?.map((wait) => [wait.cardId, wait.state]));
+  const known = useRef(links);
+  useEffect(() => {
+    if (known.current === links) return;
+    known.current = links;
+    refresh.current?.();
+  }, [links]);
 
   async function changeCapacity(capacity: number) {
     setBusy(true); setError('');
     try {
       const updated = await mutate(() => window.studio.setProjectRunCapacity({ projectId: card.projectId, capacity }));
       if (updated !== null) accept(await window.studio.cardRunGate(card.id));
-    } catch (reason) { setError(t.message(reason)); }
-    finally { setBusy(false); }
-  }
-
-  async function saveDependencies(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setError('');
-    try {
-      const next = await mutate(() => window.studio.setCardRunDependencies({ cardId: card.id, prerequisiteCardIds: extraIds }));
-      if (next) { editingDependencies.current = false; accept(next); }
     } catch (reason) { setError(t.message(reason)); }
     finally { setBusy(false); }
   }
@@ -69,9 +69,6 @@ export function ParallelRunPanel({ card, cards, mutate, onGate }: { card: Card; 
     finally { setBusy(false); }
   }
 
-  const fixed = new Set(gate?.dependencies.filter((item) => item.source !== 'manual').map((item) => item.prerequisiteCardId) ?? []);
-  const candidates = cards.filter((item) => item.projectId === card.projectId && item.id !== card.id && !item.archivedAt);
-
   return <section className="stacked-form" aria-label={t('Parallele Kartenläufe')}>
     <div className="section-heading"><h3>{t('Parallele Läufe')}</h3></div>
     {gate ? <>
@@ -83,18 +80,6 @@ export function ParallelRunPanel({ card, cards, mutate, onGate }: { card: Card; 
       <p className="run-meta" role="status">{t('{0} von {1} Plätzen belegt.', gate.runningCount, gate.capacity)}</p>
       {gate.device?.limit ? <p className="field-help">{t('Auf diesem Gerät laufen höchstens {0} gleichzeitig, über alle Projekte. Es gilt der kleinere Wert.', gate.device.limit)}</p> : null}
       {gate.running.length ? <ul>{gate.running.map((run) => <li key={run.sessionId}>{run.title} · {run.worktreePath ? t('eigener Worktree') : t('Projektordner')}</li>)}</ul> : null}
-      <details>
-        <summary>{t('Vorgänger festlegen')} · {gate.dependencies.length}</summary>
-        <p className="field-help">{t('Diese Karte startet erst nach belegten Ergebnissen aller Vorgänger. Vorgänger aus Teilkarten oder bestätigten Whiteboard-Linien bleiben hier fest zugeordnet.')}</p>
-        <form className="stacked-form" onSubmit={(event) => void saveDependencies(event)}>
-          {candidates.map((item) => <label className="check-option" key={item.id}><input type="checkbox" checked={fixed.has(item.id) || extraIds.includes(item.id)} disabled={busy || fixed.has(item.id)} onChange={() => { editingDependencies.current = true; setExtraIds((old) => old.includes(item.id) ? old.filter((id) => id !== item.id) : [...old, item.id]); }} />{item.title}{fixed.has(item.id) ? ` · ${gate.dependencies.find((entry) => entry.prerequisiteCardId === item.id)?.source === 'split' ? t('Teilkarte') : t('Whiteboard')}` : ''}</label>)}
-          {!candidates.length ? <p className="field-help">{t('Lege zuerst weitere aktive Karten im Projekt an.')}</p> : null}
-          <button className="secondary-button" type="submit" disabled={busy || extraIds.length + fixed.size > 8}>{t('Vorgänger speichern')}</button>
-        </form>
-      </details>
-      {gate.dependencies.length ? <ul>{gate.dependencies.map((item) => <li key={item.prerequisiteCardId}>
-        <strong>{item.prerequisiteTitle}</strong> · {item.status === 'workflow' ? t('Workflow-Ergebnis belegt') : item.status === 'approved' ? t('QA-Freigabe: {0}', item.approvalNote ?? '') : t('Wartet auf Ergebnis oder QA-Freigabe')}
-      </li>)}</ul> : null}
       {selected ? <form className="stacked-form" onSubmit={(event) => void approve(event)}>
         {blockedWithQa.length > 1 ? <label className="field-label">{t('Vorgänger')}<select value={selected.prerequisiteCardId} onChange={(event) => { setDependencyId(event.target.value); setReportId(''); }}>
           {blockedWithQa.map((item) => <option key={item.prerequisiteCardId} value={item.prerequisiteCardId}>{item.prerequisiteTitle}</option>)}

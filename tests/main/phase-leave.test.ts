@@ -147,13 +147,13 @@ describe('going on from a column only with approval', () => {
     store.close();
   });
 
-  it('is not offered in a team project', () => {
+  it('stays in force when the project is shared with a team', () => {
     const { store, project, plan, work, rule } = fixture();
     rule({ next: 'approval', nextColumnId: work.id });
     store.db.prepare("INSERT INTO team_workspaces (id, name, created_at) VALUES ('w', 'Team', '2026-01-01')").run();
     store.db.prepare("INSERT INTO team_projects (project_id, workspace_id, added_at) VALUES (?, 'w', '2026-01-01')").run(project.id);
-    expect(phaseRules(store, plan.id)).toMatchObject({ next: 'project', nextColumnId: null });
-    expect(() => rule({ next: 'stay' })).toThrow('Teamprojekt');
+    expect(phaseRules(store, plan.id)).toMatchObject({ next: 'approval', nextColumnId: work.id });
+    expect(rule({ next: 'stay', nextColumnId: null }).next).toBe('stay');
     store.close();
   });
 });

@@ -1,27 +1,52 @@
+import type { MissingPredecessorCode } from '../shared/start-package';
+import { git } from './git-defaults';
 import { reviewCardWorktree } from './git-worktree';
 import { integrationEvidence } from './integration-evidence';
 import { integrationPolicy, integrationQueue, queueUnreviewedIntegrationAuthorized } from './integration-queue';
 import { cardRunGate } from './parallel-runs';
+import { missingPredecessorCode } from './predecessor-code';
 import { queueAutoQaCurrent } from './queue-auto-qa';
+import { queueUsesOwnFolder } from './queue-width';
 import type { StudioStore } from './store';
+import { coordinationForCard } from './team-coordination';
 
 export const WAITING_GIT_INTEGRATION = 'Wartet auf automatische Git-Integration des Vorgängers.';
 
+export type QueueMissingCode = Omit<MissingPredecessorCode, 'accepted'>;
+
 /** A finished predecessor's worktree is not the code a new card checks out from project HEAD. */
-export function queueUnintegratedDependencies(store: StudioStore, cardId: string): string[] {
-  const blockers: string[] = [];
+function unintegratedPredecessors(store: StudioStore, cardId: string, known: ReadonlySet<string>): QueueMissingCode[] {
+  const found: QueueMissingCode[] = [];
   for (const dependency of cardRunGate(store, cardId).dependencies) {
-    if (dependency.status === 'blocked' || !store.cardWorktree(dependency.prerequisiteCardId)) continue;
+    if (dependency.status === 'blocked' || known.has(dependency.prerequisiteCardId) || !store.cardWorktree(dependency.prerequisiteCardId)) continue;
+    const predecessor = { cardId: dependency.prerequisiteCardId, title: dependency.prerequisiteTitle };
     try {
       const review = reviewCardWorktree(store, dependency.prerequisiteCardId);
-      if (review && (review.ahead > 0 || review.sourceStatus.length > 0))
-        blockers.push(`Vorgänger „${dependency.prerequisiteTitle}“ hat Worktree-Änderungen, die noch nicht im Projektbranch liegen. Vor dem Start dieser Queue-Karte prüfen und integrieren.`);
-    } catch {
-      blockers.push(`Der Worktree von Vorgänger „${dependency.prerequisiteTitle}“ lässt sich nicht verifizieren. Vor dem Start dieser Queue-Karte den Git-Stand prüfen.`);
-    }
+      if (review && (review.ahead > 0 || review.sourceStatus.length > 0)) found.push({ ...predecessor, reason: 'apart' });
+    } catch { found.push({ ...predecessor, reason: 'unknown' }); }
   }
-  return blockers;
+  return found;
 }
+
+/** Where the project and all its branches stand. Every way in which missing code arrives moves one of them. Null when Git cannot tell. */
+export function branchHeads(path: string): string | null {
+  try { return git(path, 'rev-parse', 'HEAD', '--branches'); } catch { return null; }
+}
+
+/** The finished predecessors whose code this card would not find where the queue starts it. */
+export function queueMissingCode(store: StudioStore, cardId: string, routeId: string | null): QueueMissingCode[] {
+  // A team agreement decides about the order of its cards itself.
+  const code = coordinationForCard(store, cardId) ? [] : missingPredecessorCode(store, cardId, queueUsesOwnFolder(store, cardId, routeId));
+  // The person already started this card without the accepted code. That holds until the card before changes.
+  return [...code.filter(item => !item.accepted).map(({ accepted: _accepted, ...item }) => item),
+    ...unintegratedPredecessors(store, cardId, new Set(code.map(item => item.cardId)))];
+}
+
+export const queueMissingCodeText = ({ title, reason }: QueueMissingCode): string =>
+  reason === 'project' ? `Die Änderungen von Vorgänger „${title}“ liegen ohne Commit im Projektordner. Vor dem Start dieser Queue-Karte committen.`
+    : reason === 'behind' ? `Der Arbeitsordner dieser Karte ist älter als das Ergebnis von Vorgänger „${title}“. Vor dem Start dieser Queue-Karte aktualisieren.`
+      : reason === 'unknown' ? `Der Worktree von Vorgänger „${title}“ lässt sich nicht verifizieren. Vor dem Start dieser Queue-Karte den Git-Stand prüfen.`
+        : `Vorgänger „${title}“ hat Worktree-Änderungen, die noch nicht im Projektbranch liegen. Vor dem Start dieser Queue-Karte prüfen und integrieren.`;
 
 /** Wait only when every unintegrated predecessor has current evidence for an already approved automatic merge. */
 export function queueCanWaitForAutomaticIntegration(store: StudioStore, projectId: string, cardId: string): boolean {

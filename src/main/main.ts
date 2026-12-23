@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { ResultModelService } from './result-model-service';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import type { AgentPreset, CommandTerminalEvent, QueueState, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
+import type { AgentPreset, CommandTerminalEvent, QueueState, Session, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
 import { TeamBoardWatches } from './team-board-watch';
 import { PersonalAccountClient } from './personal-account';
@@ -30,7 +30,8 @@ import { localCardKnowledge } from './card-knowledge';
 import { localCardReferences } from './card-reference';
 import { cardProofReview } from './card-proof-review';
 import { CardSpecialistService } from './card-specialist-service';
-import { recordLocalTeamUsage, readLocalTeamUsage } from './local-team-usage';
+import { recordLocalTeamStart, recordLocalTeamUsage, readLocalTeamUsage } from './local-team-usage';
+import { previewMemberStart } from './team-start-preview';
 import { withModelCalls } from './model-calls';
 import { CardDisclosureCheckService } from './card-disclosure-check';
 import { dismissDisclosureNotice } from './disclosure-monitor';
@@ -80,11 +81,16 @@ import { desktopTeamPrompts } from './team-prompts-desktop';
 import { projectChatSettings, requireProjectRecipient } from './project-chat-recipient';
 import { acceptTeamTrelloIdeas, previewTeamTrelloIdeas } from './team-trello-import';
 import { BoardReviewService } from './board-review-service';
+import { DesignChecks } from './design-check';
+import { DesignReviews } from './design-reviews';
+import type { DesignCheckRequest } from '../shared/design-check';
 import { CustomRoles, cardRoleContext } from './custom-roles';
 import { DeviceExtensions } from './extensions';
 import { TeamRemoteClient } from './team-remote-client';
 import { TeamPlanTransfer } from './team-plan-transfer';
 import { TeamMemberDevice } from './team-member-device';
+import { setUpProviders, TeamProviderReporter } from './team-provider-reporter';
+import { ownCodexUsage } from './codex-usage-level';
 import { RunSupplementChannels } from './team-run-supplement-channel';
 import { checkSupplementAction, supplementDenied } from '../shared/team-run-supplement';
 import { TeamJointService } from './team-joint-service';
@@ -113,6 +119,8 @@ import { BrowserSessionPersistence } from './browser-persistence';
 import { cardPreviewPorts, openCardPreview } from './card-preview-browser';
 import { CardPages } from './card-page';
 import { markCardPage } from './page-mark';
+import { joinCardPages, TeamCardPages } from './team-card-page';
+import { teamCardOf } from '../shared/browser-space';
 import { PageWindows } from './page-window';
 import { qaGitPoint } from './qa-git-evidence';
 import { detectAgents, SessionRunner } from './cli';
@@ -132,6 +140,7 @@ import { folderExtras, previewFolderExtra, saveFolderExtras } from './worktree-e
 import { cardPullRequest, linkCardPullRequest, pullRequestUrl, readCardPullRequest } from './card-pull-request';
 import { cardFolders, FolderCleanupSchedule, removeCardFolder } from './worktree-removal';
 import { prepareCardFolder } from './card-folder-preparation';
+import { assertPredecessorCode } from './predecessor-code';
 import { approveCardScript, cardScripts, endCardScript, endCardScripts, removeCardScript, reviewCardScript, runningCardScript } from './card-scripts';
 import { fetchRemote, GitFetchSchedule } from './git-fetch';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, setIntegrationPolicy } from './integration-queue';
@@ -181,6 +190,7 @@ import { apiContractOverview, bindCardApiContract, checkApiContractResponse, pre
 import { ApiContractHttp } from './api-contract-http';
 import { addRequirementClaim, refreshRequirementClaim, removeRequirementClaim, requirementConflictBoard, resolveRequirementConflict } from './requirement-conflicts';
 import { syncWhiteboardCards } from './whiteboard-board-map';
+import { hiddenWhiteboardCards, hideWhiteboardCards } from './whiteboard-hidden-cards';
 import { acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, confirmWhiteboardEdgeDependency, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardEdgeDependency, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardCardNodeLinks, whiteboardMaterialUrl, whiteboardSnapshot } from './whiteboard';
 import { createWhiteboardImage, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, transferredWhiteboardBytes, whiteboardImageDataUrl } from './whiteboard-images';
 import { WhiteboardHistory } from './whiteboard-history';
@@ -194,7 +204,7 @@ import { analyzeWhiteboardImpact, createCardFromWhiteboardImpact } from './white
 import { acceptRepoMap, previewRepoMap } from './repo-map-import';
 import { parseProjectPackage, PROJECT_PACKAGE_LIMIT } from './project-package';
 import { ProjectQueueEngine } from './queue';
-import { WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
+import { queueWorkflowIds } from '../shared/queue-cards';
 import { runAutomaticQueueQa } from './queue-auto-qa';
 import { queueResults } from './queue-results';
 import { SessionRecoveryMonitor } from './session-recovery';
@@ -203,15 +213,19 @@ import { directReviewRoute, setDirectReviewRoute } from './direct-auto-review';
 import { reviewedWorkflows } from './workflow-card-review';
 import { directWorkflowLinks, linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
+import { cardWaits, changeCardWait } from './card-waits';
 import { holdMemberRun, setDeviceRunLimit } from './device-runs';
 import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
 import { LeftoverMonitor } from './leftover-processes';
 import { agentForEntry } from './card-agent-choice';
-import { cardWorkspaceView, setCardWorkspace } from './card-workspace-view';
+import { cardWorkspaceView } from './card-workspace-view';
 import { setPhaseRules } from './phase-rules';
 import { phasePreview } from './phase-preview';
 import { approvePhaseStart } from './phase-start';
+import { UsageLimitMonitor } from './usage-limit-monitor';
+import { continueLimitedRun, markLimitedWorkflows } from './usage-limit-route';
+import { endLimitWait, limitWait, markLimitWaits, planLimitContinue, setLimitContinue } from './usage-limit-wait';
 import { AnswerPauseMonitor, continueCodexSession, endAnswerPause, markPausedSessions, setAnswerPauseMinutes } from './answer-pause';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
@@ -222,6 +236,7 @@ import { workflowRunEvidence } from './workflow-evidence';
 import { workflowRoundResults } from './workflow-round-results';
 import { openResultDirectory } from './open-result-directory';
 import { localRunEvidence } from './local-session-report';
+import { deleteRunHandoff, editRunHandoff, runHandoffs } from './run-handoff';
 import { captureRunGit, linkSessionQa, recordSessionGitResult, recordSessionLaunch, sessionRunEvidence, unlinkSessionQa } from './session-evidence';
 import { agentHandoffReceipt, previewAgentHandoff, startAgentHandoff } from './agent-handoff';
 import { inspectSelectedCardMemory, previewCardMemoryForCheckout } from './card-memory';
@@ -231,6 +246,7 @@ import { agentBrowserPolicy, setAgentBrowserPolicy } from './agent-browser-polic
 import { AgentBrowserLive } from './agent-browser-live';
 import { agentBrowserSteps } from './agent-browser-steps';
 import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from './project-agent-rights';
+import { queueOutlook } from './queue-outlook';
 import { queueStartPreview, startReviewedProjectQueue } from './queue-start-review';
 import { AgentBrowserBridge } from './agent-browser-bridge';
 import { installPreviewControls } from './agent-preview-wiring';
@@ -300,13 +316,14 @@ let apiContractHttp: ApiContractHttp | null = null;
 let queueEngine: ProjectQueueEngine;
 let recoveryMonitor: SessionRecoveryMonitor | null = null;
 let answerPauseMonitor: AnswerPauseMonitor | null = null;
+let usageLimitMonitor: UsageLimitMonitor | null = null;
 let leftoverMonitor: LeftoverMonitor | null = null;
 let browser: StudioBrowser | null = null;
 let designInspector: DesignInspector | null = null;
 let trelloSignIn: TrelloSignIn | null = null;
 let agentCardMetadataBridge: AgentCardMetadataBridge | null = null;
 let agentBrowserBridge: AgentBrowserBridge | null = null;
-let cardPages: CardPages | null = null;
+let cardPages: ReturnType<typeof joinCardPages> | null = null;
 let teamAgentBridge: TeamAgentBridge | null = null;
 let releaseUpdater: ReleaseUpdateController;
 let releaseCheckTimer: NodeJS.Timeout | null = null;
@@ -526,13 +543,23 @@ function installIpc(): void {
   agentBrowserBridge?.setProofCollector(designProofCollector);
   const eventNotices = createEventNotices(db, userDataDirectory, () => window);
   app.once('before-quit', () => eventNotices.dispose());
+  const showLimitChange = (session: Session) => {
+    const event: SessionEvent = { sessionId: session.id, cardId: session.cardId, type: 'evidence', data: 'Usage limit decision changed' };
+    if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
+    eventNotices.changed();
+  };
   runner = new SessionRunner(db, (event: SessionEvent) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
     if (event.type === 'state') eventNotices.changed();
     if (event.type === 'state' && event.state !== 'running') leftoverMonitor?.look();
-  }, (session, finalMessage) => {
+  }, async (session, finalMessage) => {
+    // Without a saved wait the run is an ordinary failure.
+    const waits = await usageLimitMonitor?.runEnded(session).catch(() => false);
+    if (!db.db.open) return;
     workflowEngine.onSessionFinished(session, finalMessage);
     queueEngine.onSessionFinished(session);
+    if (waits) showLimitChange(session);
+    else if (session.state === 'failed') eventNotices.changed();
   }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector, () => queueEngine.resumeWaiting());
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
@@ -541,7 +568,9 @@ function installIpc(): void {
   devEnvironmentRunner = devRunner;
   const previewPorts = cardPreviewPorts(db, devRunner);
   agentBrowserBridge?.setPreviewPorts(previewPorts.cardOn);
-  const pages = cardPages = new CardPages(db, devRunner, previewPorts, () => browser);
+  const teamPages = new TeamCardPages(db.db, previewPorts, () => browser, async workspaceId => (await teamConnections.get(workspaceId))?.memberId ?? null);
+  const pages = cardPages = joinCardPages(new CardPages(db, devRunner, previewPorts, () => browser), teamPages);
+  teamConnections.watch(workspaceId => { void teamPages.connectionChanged(workspaceId); });
   const previewControls = installPreviewControls(db, agentBrowserBridge, devRunner, id => runner?.hasLiveProcess(id) === true);
   queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,
     (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId), runner);
@@ -550,6 +579,9 @@ function installIpc(): void {
   recoveryMonitor.start();
   answerPauseMonitor = new AnswerPauseMonitor(db, runner);
   answerPauseMonitor.start();
+  usageLimitMonitor = new UsageLimitMonitor(db, runner, { beforeResume: async sessionId => { await leftoverMonitor?.assertGone(sessionId); },
+    routes: { workflows: workflowEngine, queue: queueEngine, online: () => net.isOnline() }, onChange: showLimitChange });
+  usageLimitMonitor.start();
   leftoverMonitor = new LeftoverMonitor(db, sessionId => runner?.hasLiveProcess(sessionId) ?? false);
   leftoverMonitor.look();
   void linkInterruptedConversations(db).catch(() => { /* Without a proven conversation the person chooses it. */ });
@@ -754,7 +786,7 @@ function installIpc(): void {
   bind('revokeHostedMember', (input: Parameters<StudioAPI['revokeHostedMember']>[0]) => teamRemoteClient.revokeHostedMember(input));
   bind('resumeTeamJoin', () => teamRemoteClient.resumeJoin());
   bind('cancelTeamJoin', () => teamRemoteClient.cancelPendingJoin());
-  bind('teamWorkspace', (workspaceId: string) => teamRemoteClient.workspace(workspaceId));
+  bind('teamWorkspace', (workspaceId: string) => teamPages.watch(workspaceId, teamRemoteClient.workspace(workspaceId)));
   bind('teamProjectProfile', (input: Parameters<StudioAPI['teamProjectProfile']>[0]) => teamRemoteClient.projectProfile(input));
   bind('teamMemberProfile', (input: Parameters<StudioAPI['teamMemberProfile']>[0]) => teamRemoteClient.memberProfile(input));
   bind('saveTeamMemberProfile', (input: Parameters<StudioAPI['saveTeamMemberProfile']>[0]) =>
@@ -764,8 +796,17 @@ function installIpc(): void {
   bind('setTeamProjectPresence', async (input: Parameters<StudioAPI['setTeamProjectPresence']>[0]) => {
     // Cleanup can follow a completed sign-out. No session remains to send the final presence event.
     if (input?.view === null && !await teamConnections.get(input.workspaceId)) return [];
-    return teamRemoteClient.setProjectPresence(input);
+    const people = await teamRemoteClient.setProjectPresence(input);
+    if (input.view !== null) void providerReporter.visit(input.workspaceId, input.projectId);
+    return people;
   });
+  const providerReporter = new TeamProviderReporter(teamRemoteClient,
+    { id: () => teamMemberDevice.deviceId(), kinds: () => setUpProviders(locateAgents()), usage: ownCodexUsage(db.db) }, db.db);
+  bind('setTeamProviderSharing', (input: Parameters<StudioAPI['setTeamProviderSharing']>[0]) => providerReporter.choose(input, input.shown));
+  bind('teamUsageSharing', (input: Parameters<StudioAPI['teamUsageSharing']>[0]) => providerReporter.usage(input));
+  bind('setTeamUsageSharing', (input: Parameters<StudioAPI['setTeamUsageSharing']>[0]) => providerReporter.shareUsage(input, input.on));
+  bind('teamGithubDeadlines', (input: Parameters<StudioAPI['teamGithubDeadlines']>[0]) => teamRemoteClient.githubDeadlines(input));
+  bind('noteTeamGithubDeadline', (input: Parameters<StudioAPI['noteTeamGithubDeadline']>[0]) => teamRemoteClient.noteGithubDeadline(input));
   bind('changeTeamMemberRole', (input: Parameters<StudioAPI['changeTeamMemberRole']>[0]) => teamRemoteClient.changeMemberRole(input));
   bind('changeTeamMemberColor', (input: Parameters<StudioAPI['changeTeamMemberColor']>[0]) => teamRemoteClient.changeMemberColor(input));
   bind('teamBoard', async (input: Parameters<StudioAPI['teamBoard']>[0]) => {
@@ -886,6 +927,7 @@ function installIpc(): void {
   bind('prepareJointBranch', (input: Parameters<StudioAPI['prepareJointBranch']>[0]) => jointResults.prepareBranch(input));
   bind('createJointBranch', (input: Parameters<StudioAPI['createJointBranch']>[0]) => jointResults.createBranch(input));
   bind('teamWorkflowPlans', (input: Parameters<StudioAPI['teamWorkflowPlans']>[0]) => teamRemoteClient.teamWorkflowPlans(input));
+  bind('releaseTeamCards', (input: Parameters<StudioAPI['releaseTeamCards']>[0]) => teamRemoteClient.releaseTeamCards(input));
   bind('changeTeamRunOrder', (input: Parameters<StudioAPI['changeTeamRunOrder']>[0]) => teamRemoteClient.changeTeamRunOrder(input));
   bind('teamFollowView', (input: Parameters<StudioAPI['teamFollowView']>[0]) => followPilot.read(input));
   bind('teamFollowActivity', (input: Parameters<StudioAPI['teamFollowActivity']>[0]) => followPilot.activity(input));
@@ -976,9 +1018,11 @@ function installIpc(): void {
         !input.workflowStep) : '';
       const knowledge = input.knowledge && !correction && !follow
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, roleContext, knowledge, knowledgeSources: input.knowledge,
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, roleContext, knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
+        onStartPackage: (run, receipt) => recordLocalTeamStart(db, run, receipt),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
+        ...(input.readOnly === true && { readOnly: true as const }),
         workflowStep: input.workflowStep,
         designProofCollector: selected ? undefined : designProofCollector,
         checkoutSession: { memberId: actor.memberId, assertCurrent },
@@ -998,6 +1042,10 @@ function installIpc(): void {
       return result;
     } finally { memberWorkerControllers.delete(key); release(); queueEngine.resumeWaiting(); }
   }
+  bind('previewTeamMemberStart', (input: Parameters<StudioAPI['previewTeamMemberStart']>[0]) => previewMemberStart(db, teamRemoteClient, input,
+    async (scope) => (await (await repositories(scope)).selected(scope, false))?.repo, async (scope) => (await agentSetup.localCheckout(scope)).checkoutPath));
+  bind('teamRunHandoff', async (input: Parameters<StudioAPI['teamRunHandoff']>[0]) => (await teamRemoteClient.cardBrief({ ...input, withTask: true }))?.task?.previous ?? null);
+  bind('deleteTeamRunHandoff', (input: Parameters<StudioAPI['deleteTeamRunHandoff']>[0]) => teamRemoteClient.deleteMemberRunNotes(input));
   bind('startTeamMemberAgent', (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => startMemberWorker(input));
   bind('stopTeamMemberAgent', (input: Parameters<StudioAPI['stopTeamMemberAgent']>[0]) => {
     const controller = memberWorkerControllers.get(`${input.workspaceId}:${input.projectId}:${input.cardId}`);
@@ -1025,6 +1073,9 @@ function installIpc(): void {
   bind('proposeTeamCardPlanning', (input: Parameters<StudioAPI['proposeTeamCardPlanning']>[0]) => teamRemoteClient.proposeCardPlanning(input));
   bind('decideTeamCardPlanning', (input: Parameters<StudioAPI['decideTeamCardPlanning']>[0]) => teamRemoteClient.decideCardPlanning(input));
   bind('assignTeamCard', (input: Parameters<StudioAPI['assignTeamCard']>[0]) => teamRemoteClient.assignCard(input));
+  bind('setTeamPhaseRules', (input: Parameters<StudioAPI['setTeamPhaseRules']>[0]) => teamRemoteClient.changePhaseRules(input));
+  bind('setTeamCardBase', (input: Parameters<StudioAPI['setTeamCardBase']>[0]) => teamRemoteClient.setCardBase(input));
+  bind('teamBaseBranches', (input: Parameters<StudioAPI['teamBaseBranches']>[0]) => agentSetup.baseBranches(input));
   bind('setTeamCardAgent', (input: Parameters<StudioAPI['setTeamCardAgent']>[0]) => teamRemoteClient.setCardAgent(input));
   bind('changeTeamBoard', (input: Parameters<StudioAPI['changeTeamBoard']>[0]) => teamRemoteClient.changeBoard(input));
   bind('changeTeamColumn', (input: Parameters<StudioAPI['changeTeamColumn']>[0]) => teamRemoteClient.changeBoardColumn(input));
@@ -1274,8 +1325,8 @@ function installIpc(): void {
   });
   bind('snapshot', (projectId: string) => db.db.transaction(() => {
     const snapshot = db.snapshot(projectId);
-    return { ...snapshot, sessions: markPausedSessions(db.db, snapshot.sessions), workflows: markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows)),
-      directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
+    return { ...snapshot, sessions: markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions)), workflows: markLimitedWorkflows(db.db, markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows))),
+      cardWaits: cardWaits(db, projectId), directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
   })());
   bind('apiContractOverview', (projectId: string) => apiContractOverview(db, projectId));
@@ -1354,7 +1405,8 @@ function installIpc(): void {
   bind('compareTrelloIdea', (input: Parameters<StudioAPI['compareTrelloIdea']>[0]) => compareTrelloIdea(db, input));
   bind('applyTrelloIdeaSource', (input: Parameters<StudioAPI['applyTrelloIdeaSource']>[0]) => applyTrelloIdeaSource(db, input));
   const steps = new WhiteboardHistory(db);
-  bind('whiteboard', (projectId: string) => ({ ...whiteboardSnapshot(db, projectId), history: steps.state(projectId) }));
+  bind('whiteboard', (projectId: string) => ({ ...whiteboardSnapshot(db, projectId), history: steps.state(projectId), hiddenCardIds: hiddenWhiteboardCards(db, projectId) }));
+  bind('hideWhiteboardCards', (input: Parameters<StudioAPI['hideWhiteboardCards']>[0]) => hideWhiteboardCards(db, input));
   bind('stepWhiteboard', (input: Parameters<StudioAPI['stepWhiteboard']>[0]) => steps.step(input));
   bind('applyWhiteboardChanges', (input: Parameters<StudioAPI['applyWhiteboardChanges']>[0]) =>
     steps.record(input.projectId, () => applyWhiteboardChanges(db, input)));
@@ -1503,7 +1555,7 @@ function installIpc(): void {
   bind('openCardPage', (input: Parameters<StudioAPI['openCardPage']>[0]) => pages.open(input));
   bind('markCardPage', (input: Parameters<StudioAPI['markCardPage']>[0]) => {
     if (!browser) throw new Error('Die Webvorschau ist nicht verfügbar.');
-    return markCardPage({ card: id => db.card(id), worktree: id => db.cardWorktree(id)?.path ?? null, run: id => devRunner.card(id), point: id => qaGitPoint(db, db.card(id)), browser }, input);
+    return markCardPage({ card: id => teamCardOf(id) ?? db.card(id), worktree: id => db.cardWorktree(id)?.path ?? null, run: id => teamCardOf(id) ? null : devRunner.card(id), point: id => qaGitPoint(db, db.card(id)), browser }, input);
   });
   bind('cancelPageMark', () => browser?.cancelMark());
   const pageWindows = new PageWindows({ browser: () => browser, pages });
@@ -1615,7 +1667,10 @@ function installIpc(): void {
     const column = db.column(input.columnId);
     const autoAgentId = agentForEntry(db, before.id, column);
     const useWorktree = Boolean(autoAgentId) && startsInOwnFolder(db, before.id);
-    if (autoAgentId) checkPlanCardInputs(db, before.id, useWorktree);
+    if (autoAgentId) {
+      checkPlanCardInputs(db, before.id, useWorktree);
+      assertPredecessorCode(db, before.id, useWorktree);
+    }
     const moved = db.moveCard(input);
     if (autoAgentId) {
       try { runner?.start({ cardId: moved.id, agentId: autoAgentId, useWorktree }); }
@@ -1667,6 +1722,8 @@ function installIpc(): void {
   bind('setProjectRunCapacity', (input: Parameters<StudioAPI['setProjectRunCapacity']>[0]) => {
     const capacity = setProjectRunCapacity(db, input);
     queueEngine.resumeWaiting();
+    // A running queue takes the new number at once. Fewer places never stop a card.
+    queueEngine.onBoardChanged(input.projectId);
     return capacity;
   });
   bind('deviceRuns', () => deviceRunOverview(db));
@@ -1685,6 +1742,16 @@ function installIpc(): void {
     queueEngine.onBoardChanged(gate.projectId);
     return gate;
   });
+  bind('changeCardWait', (input: Parameters<StudioAPI['changeCardWait']>[0]) => {
+    const gate = changeCardWait(db, input);
+    queueEngine.onBoardChanged(gate.projectId);
+    return gate;
+  });
+  bind('releaseCardWaits', async (input: Parameters<StudioAPI['releaseCardWaits']>[0]) => {
+    const released = await teamLocalService!.releaseCardWaits(input);
+    queueEngine.onBoardChanged(released.projectId);
+    return released;
+  });
   bind('approveCardDependency', (input: Parameters<StudioAPI['approveCardDependency']>[0]) => {
     const gate = approveCardDependency(db, input);
     queueEngine.onBoardChanged(gate.projectId);
@@ -1692,18 +1759,26 @@ function installIpc(): void {
   });
   bind('saveAgent', (input: Omit<AgentPreset, 'id'> & { id?: string }) => {
     const saved = db.saveAgent(input);
-    if (input.id) { specialists.cancelReviewer(input.id); visualChecks.cancelReviewer(input.id); deviceManager.cancelReviewer(input.id); }
+    if (input.id) { specialists.cancelReviewer(input.id); visualChecks.cancelReviewer(input.id); designReviews.cancelReviewer(input.id); deviceManager.cancelReviewer(input.id); }
     return saved;
   });
   bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemoryForCheckout(db, input));
-  bind('startSession', async ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval }: Parameters<StudioAPI['startSession']>[0]) => {
+  bind('previewCardStart', async ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval, leaveOut }: Parameters<StudioAPI['previewCardStart']>[0]) => {
+    const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
+    return runner?.previewStart({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, leaveOut, directCardStart: true });
+  });
+  bind('startSession', async ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval, leaveOut, withoutCode }: Parameters<StudioAPI['startSession']>[0]) => {
     await leftoverMonitor?.refresh(cardId);
+    assertPredecessorCode(db, cardId, useWorktree === true, withoutCode);
     if (useWorktree === true) await prepareCardFolder(db, cardId);
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
-    return runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, directCardStart: true });
+    return runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, leaveOut, directCardStart: true });
   });
   bind('resumeCodexSession', async (input: { sessionId: string; picker?: boolean }) => {
     await leftoverMonitor?.assertGone(input.sessionId);
+    // A one-shot run goes on as the next run of its workflow step and never in a terminal.
+    if (db.session(input.sessionId).codexEphemeral && limitWait(db.db, input.sessionId))
+      return continueLimitedRun(db, { workflows: workflowEngine, queue: queueEngine }, input.sessionId, 'person');
     return runner && continueCodexSession(db, runner, input);
   });
   bind('endLeftoverProcess', async (input: Parameters<StudioAPI['endLeftoverProcess']>[0]) => {
@@ -1711,6 +1786,12 @@ function installIpc(): void {
     return deviceRunOverview(db);
   });
   bind('endAnswerPause', (input: Parameters<StudioAPI['endAnswerPause']>[0]) => endAnswerPause(db, input));
+  bind('setLimitContinue', (input: Parameters<StudioAPI['setLimitContinue']>[0]) => {
+    setLimitContinue(db.db, input?.enabled);
+    return deviceRunOverview(db);
+  });
+  bind('planLimitContinue', (input: Parameters<StudioAPI['planLimitContinue']>[0]) => planLimitContinue(db, input));
+  bind('endLimitWait', (input: Parameters<StudioAPI['endLimitWait']>[0]) => endLimitWait(db, input));
   bind('acknowledgeInterruptedSession', (input: { projectId: string; sessionId: string }) => db.acknowledgeInterruptedSession(input));
   bind('sendSession', (input: { sessionId: string; text: string }) => runner?.send(input));
   bind('writeSessionInput', (input: { sessionId: string; data: string }) => runner?.writeRaw(input));
@@ -1740,6 +1821,9 @@ function installIpc(): void {
   bind('readProjectMemorySource', (input: Parameters<StudioAPI['readProjectMemorySource']>[0]) => readProjectMemorySource(db, input));
   bind('sessionForProject', (input: { projectId: string; sessionId: string }) => db.sessionForProject(input.projectId, input.sessionId));
   bind('sessionRawLog', (input: Parameters<StudioAPI['sessionRawLog']>[0]) => db.sessionRawLogForProject(input.projectId, input.cardId, input.sessionId));
+  bind('runHandoffs', (input: Parameters<StudioAPI['runHandoffs']>[0]) => runHandoffs(db, input));
+  bind('editRunHandoff', (input: Parameters<StudioAPI['editRunHandoff']>[0]) => editRunHandoff(db, input));
+  bind('deleteRunHandoff', (input: Parameters<StudioAPI['deleteRunHandoff']>[0]) => deleteRunHandoff(db, input));
   bind('sessionRunEvidence', (input: Parameters<StudioAPI['sessionRunEvidence']>[0]) => localRunEvidence(db, input));
   bind('linkSessionQa', (input: Parameters<StudioAPI['linkSessionQa']>[0]) => linkSessionQa(db, input));
   bind('unlinkSessionQa', (input: Parameters<StudioAPI['unlinkSessionQa']>[0]) => unlinkSessionQa(db, input));
@@ -1769,14 +1853,11 @@ function installIpc(): void {
   });
   bind('setWorkflowState', (input: Parameters<StudioAPI['setWorkflowState']>[0]) => {
     if (input.state === 'paused') {
-      const before = db.workflow(input.id);
-      const queue = db.projectQueue(before.projectId);
-      if (queue.state === 'running' && queue.activeWorkflowId === before.id) {
-        queueEngine.setState({ projectId: before.projectId, state: 'paused' });
-        return db.workflow(before.id);
-      }
+      const queue = db.projectQueue(db.workflow(input.id).projectId);
+      if (queue.state === 'running' && queueWorkflowIds(queue).includes(input.id)) return queueEngine.pauseCard(input.id);
     }
     const workflow = workflowEngine.setStateFromView(input);
+    if (input.state === 'running') queueEngine.continueAfterLimit(workflow.projectId);
     queueEngine.onBoardChanged(workflow.projectId);
     return workflow;
   });
@@ -1798,6 +1879,7 @@ function installIpc(): void {
       projectPlanningService.cancelProject(input.projectId);
       specialists.cancelProject(input.projectId);
       visualChecks.cancelProject(input.projectId);
+      designReviews.cancelProject(input.projectId);
       disclosures.cancelProject(input.projectId);
       deviceManager.cancelProject(input.projectId);
       suggestions.stop(input.projectId);
@@ -1805,8 +1887,8 @@ function installIpc(): void {
     }
     return state;
   });
-  bind('queueCandidates', (projectId: string) => db.projectQueue(projectId).continueBlocked
-    ? db.runnableQueueCandidates(projectId, 5) : db.queueCandidates(projectId, 5));
+  bind('queueCandidates', (projectId: string) => db.runnableQueueCandidates(projectId, 5));
+  bind('queueOutlook', (projectId: string) => queueOutlook(db, projectId));
   bind('queueResults', (projectId: string) => queueResults(db, projectId));
   bind('skipQueuedCard', (input: Parameters<StudioAPI['skipQueuedCard']>[0]) => db.skipQueuedCard(input));
   bind('workflowAgentSettings', (check?: 'codex' | 'private') => check === 'private' ? projectChatSettings(db) : check === 'codex'
@@ -1899,7 +1981,7 @@ function installIpc(): void {
   bind('gitDefaults', (projectId: string) => gitDefaults(db, projectId));
   bind('saveGitDefaults', (input: Parameters<StudioAPI['saveGitDefaults']>[0]) => saveGitDefaults(db, input));
   bind('cardWorkspace', (cardId: string) => cardWorkspaceView(db, cardId));
-  bind('setCardWorkspace', (input: Parameters<StudioAPI['setCardWorkspace']>[0]) => setCardWorkspace(db, input));
+  bind('setCardWorkspace', (input: Parameters<StudioAPI['setCardWorkspace']>[0]) => teamLocalService!.setCardWorkspace(input));
   bind('setPhaseRules', (input: Parameters<StudioAPI['setPhaseRules']>[0]) => setPhaseRules(db, input));
   bind('phasePreview', (input: Parameters<StudioAPI['phasePreview']>[0]) => phasePreview(db, input));
   bind('approvePhaseStart', (input: Parameters<StudioAPI['approvePhaseStart']>[0]) => approvePhaseStart(db, runner!, input));
@@ -1951,6 +2033,10 @@ function installIpc(): void {
     boardReviewService, deviceManager, disclosures, teamTerminal, googleCalendar));
   app.once('before-quit', () => { projectPlanningService.dispose(); boardReviewService.dispose(); });
   const roles = new CustomRoles(db, teamRemoteClient);
+  const designReviews = new DesignReviews(db, { onFree: () => queueEngine.resumeWaiting() });
+  app.once('before-quit', () => designReviews.dispose());
+  const designChecks = new DesignChecks(db, designReviews);
+  bind('designCheck', (input: DesignCheckRequest) => designChecks.handle(input));
   bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
   bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));
   const extensions = new DeviceExtensions(db);
@@ -2186,12 +2272,13 @@ function installIpc(): void {
     if (!(audio instanceof Uint8Array) || audio.byteLength === 0 || audio.byteLength > 8 * 1024 * 1024) throw new Error('Die Audioaufnahme muss zwischen 1 Byte und 8 MiB groß sein.');
     return speech.dictation.transcribe(audio, language, id, model, detect);
   });
+  bind('previewTranscription', (...[audio, language, model, detect]: Parameters<StudioAPI['previewTranscription']>) => speech.dictation.preview(audio, language, model, detect));
   bind('cancelTranscription', (id: string) => speech.dictation.cancel(id));
   bind('browserState', () => browser?.state());
   bind('browserUse', (owner: Parameters<StudioAPI['browserUse']>[0]) => { if (owner?.kind === 'project') db.project(owner.projectId); return browser?.use(owner); });
   bind('browserForget', async (input: Parameters<StudioAPI['browserForget']>[0]) => {
     const state = await browser?.forget(input);
-    if (input.owner.kind === 'project') cardPages?.forget(input.owner.projectId);
+    cardPages?.forget(input.owner);
     return state;
   });
   bind('browserEarlier', (input: Parameters<StudioAPI['browserEarlier']>[0]) => browser?.earlier(input));
@@ -7012,7 +7099,7 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
   projectStaticPreviewManager = new ProjectStaticPreviewManager(store);
   agentCardMetadataBridge = new AgentCardMetadataBridge(store, (sessionId, cardId, kind) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', {
-      sessionId, cardId, type: 'state', data: kind === 'question' ? 'Agent question recorded' : 'Card metadata updated', state: 'running',
+      sessionId, cardId, type: 'state', data: kind === 'question' ? 'Agent question recorded' : kind === 'handoff' ? 'Handoff recorded' : 'Card metadata updated', state: 'running',
     } satisfies SessionEvent);
   }, 0, (error) => console.error('[Branchloom] optional agent card metadata bridge unavailable', error));
   void agentCardMetadataBridge.start().catch(() => undefined);
@@ -7030,9 +7117,7 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
     if (!store) return;
     try {
       advanceAutomaticIntegrations(store);
-      const waiting = store.db.prepare(`SELECT project_id AS projectId FROM project_queues
-        WHERE state = 'running' AND pause_reason = ?`).all(WAITING_GIT_INTEGRATION) as Array<{ projectId: string }>;
-      for (const { projectId } of waiting) queueEngine.onBoardChanged(projectId);
+      queueEngine.checkWaiting();
     }
     catch (error) { console.error('[Branchloom] automatic integration scan failed', error); }
   }, 10_000);
@@ -7073,6 +7158,8 @@ app.on('before-quit', () => {
   recoveryMonitor = null;
   answerPauseMonitor?.dispose();
   answerPauseMonitor = null;
+  usageLimitMonitor?.dispose();
+  usageLimitMonitor = null;
   leftoverMonitor?.dispose();
   leftoverMonitor = null;
   browser?.dispose();

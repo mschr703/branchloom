@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CodexJsonlOutput } from '../../src/main/codex-jsonl';
 import { recordCodexObservedEvents } from '../../src/main/codex-observed-events';
-import { readLocalTeamUsage, recordLocalTeamUsage } from '../../src/main/local-team-usage';
+import { readLocalTeamUsage, recordLocalTeamStart, recordLocalTeamUsage } from '../../src/main/local-team-usage';
 import { sessionRunEvidence } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 import { runLocalMemberProcess } from '../../src/main/team-member-worker';
@@ -218,6 +218,24 @@ describe('device-local team usage', () => {
     remote.checkoutSession.mockResolvedValueOnce({ memberId: run.actorId, fingerprint: 'local-only' })
       .mockRejectedValueOnce(new Error('switched'));
     await expect(read()).rejects.toThrow('switched');
+  });
+
+  it('keeps what went along with a start only with that one run, also after an upgrade', async () => {
+    const { restart } = fixture();
+    const { run, read } = team();
+    store.db.exec('ALTER TABLE local_team_usage DROP COLUMN start_json');
+    restart();
+    const receipt = { characters: 900, parts: [{ id: 'title' as const, characters: 60 }, { id: 'criteria' as const, characters: 300, count: 2 }],
+      left: [{ id: 'split' as const, reason: 'chosen' as const }] };
+    recordLocalTeamUsage(store, run, null);
+    recordLocalTeamStart(store, run, { ...receipt, text: 'private' } as typeof receipt);
+    recordLocalTeamUsage(store, run, tokens);
+    // A late second report cannot change the record.
+    recordLocalTeamStart(store, run, { ...receipt, characters: 1 });
+    restart();
+    expect((await read({ cardId: run.cardId, runId: run.id })).runs[0]).toMatchObject({ tokens, startPackage: receipt });
+    expect((await read({ cardId: run.cardId })).runs[0]).not.toHaveProperty('startPackage');
+    expect(JSON.stringify(store.db.prepare('SELECT * FROM local_team_usage').all())).not.toContain('private');
   });
 
   it('distinguishes the complete correction prompt from an added context count across a local upgrade', async () => {

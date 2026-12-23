@@ -58,6 +58,22 @@ it('projects only approved team rules into the private member brief and rejects 
   } finally { f.store.close(); }
 });
 
+it('refuses a brief that only fits together with its design rules while quotation marks count once', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const key = { workspaceId: f.owner.workspaceId, projectId: f.project.id };
+    decideDesignGuide(f.store, { ...key, expectedRevision: 0, action: 'save', draft: { text: 'Large silhouettes.', requestScreenshot: false } });
+    decideDesignGuide(f.store, { ...key, expectedRevision: 1, action: 'approve' });
+    const reserve = (description: string) => {
+      f.store.updateCard({ id: f.card.id, description });
+      return reserveTeamMemberRun(f.store, { ...f.request, mutationId: randomUUID(), expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(f.card.id) as number });
+    };
+    expect(() => reserve('x'.repeat(20_000) + '"'.repeat(6_000))).toThrow('Member task prompt is too long.');
+    expect(reserve('x'.repeat(26_000)).run.cardBrief).toContain('Large silhouettes.');
+  } finally { f.store.close(); }
+});
+
 it('reserves one card on an authorized member device, persists it, and never duplicates a retry', () => {
   const f = fixture();
   try {
@@ -274,6 +290,23 @@ it('returns a precise locked response for a member start during owner safe pause
     });
     expect(response.status).toBe(423);
     expect(await response.json()).toEqual({ error: 'Projekt ist sicher angehalten. Erst das Projekt bewusst fortsetzen.' });
+  } finally { await coordinator.close(); f.store.close(); }
+});
+
+it('answers a move of a card in a member run as locked, not as outdated', async () => {
+  const f = fixture();
+  const coordinator = new TeamCoordinatorHttp(f.store);
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    reserveTeamMemberRun(f.store, f.request);
+    const base = await coordinator.start();
+    const response = await fetch(`${base}/v1/projects/${f.project.id}/cards/${f.card.id}/column`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${f.owner.credential}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ columnId: f.store.snapshot(f.project.id).columns[1]!.id, expectedRevision: 0, mutationId: randomUUID() }),
+    });
+    expect(await response.json()).toEqual({ error: 'A team member has reserved this card for a run on their device.' });
+    expect(response.status).toBe(423);
   } finally { await coordinator.close(); f.store.close(); }
 });
 

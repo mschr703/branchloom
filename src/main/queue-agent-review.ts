@@ -1,12 +1,14 @@
+import { queueWorkflowIds } from '../shared/queue-cards';
 import { basisSessionBlocker, basisWorkflowBlocker } from './worktree-basis-receipts';
 import { spawnSync } from 'node:child_process';
 import type Database from 'better-sqlite3';
 import type { Session, Workflow, WorktreeReview } from '../shared/types';
 import type { StudioStore } from './store';
 import { reviewCardWorktree } from './git-worktree';
+import { REVIEW_PASS_MARKER } from './run-markers';
 import { sessionRunEvidence } from './session-evidence';
 
-export const REVIEW_PASS_MARKER = '[BRANCHLOOM_REVIEW_PASS]';
+export { REVIEW_PASS_MARKER };
 
 /** Give the reviewer the exact, bounded committed diff. A read-only Codex run
  * must not depend on shell approvals to discover what it is reviewing. */
@@ -86,7 +88,7 @@ export function recordQueueAgentReview(store: StudioStore, input: {
   const queue = store.projectQueue(session.projectId);
   // The same read-only stage may be used in a manually started workflow. It
   // completes there, but only a live queue claim may create an auto-merge receipt.
-  if (queue.state !== 'running' || queue.activeWorkflowId !== workflow.id) return true;
+  if (queue.state !== 'running' || !queueWorkflowIds(queue).includes(workflow.id)) return true;
   const activation = store.db.prepare(`SELECT a.id FROM queue_activations a
     JOIN queue_runs q ON q.activation_id = a.id
     WHERE a.project_id = ? AND a.ended_at IS NULL AND q.workflow_id = ? AND q.card_id = ?`)

@@ -38,7 +38,7 @@ function fixture() {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
-  return { host, field, click, render, sync, onBusyChange, onReload };
+  return { host, root, field, click, render, sync, onBusyChange, onReload };
 }
 
 describe('Whiteboard Board map', () => {
@@ -65,6 +65,18 @@ describe('Whiteboard Board map', () => {
     await act(async () => { field('auto').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })); });
     expect(field('preview').getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(field('preview'));
+  });
+
+  it('neither offers nor adds cards a person has hidden from the whiteboard', async () => {
+    const { host, root, field, click, sync } = fixture();
+    const snapshot = { ...initial, cards: [card('one'), card('info', 'todo', 1)] };
+    await act(async () => root.render(<WhiteboardBoardMap snapshot={snapshot} board={{ nodes: [], edges: [], hiddenCardIds: ['info'] }}
+      disabled={false} onBusyChange={() => {}} onReload={async () => {}} label="Alle nach Spalten" />));
+    expect(field('preview').textContent).toBe('Alle nach Spalten · 1');
+    await click('preview');
+    expect(Array.from(host.querySelectorAll('.wb-board-map-list li'), title => title.textContent)).toEqual(['Card one']);
+    await click('auto');
+    expect(sync).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', cardIds: ['one'] });
   });
 
   it('remembers opt-in only for this project, waits for edits to finish and avoids refilling a manual deletion immediately', async () => {

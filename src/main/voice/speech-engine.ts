@@ -7,12 +7,15 @@ import { hasSound } from './speech-sound';
 export interface SpeechTarget extends Hearing { model: SpeechModelId; folder: string }
 const IDLE_MS = 120_000, LIMIT_MS = 120_000;
 const silent = () => new Error('Keine verständliche Sprache erkannt.');
+const cancelled = () => new Error('Die Erkennung wurde abgebrochen.');
 
 /** Keeps one speech model open for a while, so that the next recording does not wait for it. */
 export class SpeechEngine {
   private process: SpeechProcess | null = null;
   private opened = '';
   private waiting: ((reply: SpeechReply | Error) => void) | null = null;
+  /** A look at the words while the person is still speaking. */
+  private early: Promise<string> | null = null;
   private idle: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly start: StartSpeechProcess) {}
@@ -22,14 +25,35 @@ export class SpeechEngine {
   }
 
   async recognize(samples: Float32Array, target: SpeechTarget, signal?: AbortSignal): Promise<string> {
-    if (signal?.aborted) throw new Error('Die Erkennung wurde abgebrochen.');
-    if (this.waiting) throw new Error('Es läuft schon eine Erkennung.');
+    if (signal?.aborted) throw cancelled();
     if (!hasSound(samples)) throw silent();
+    if (this.early) {
+      const stop = (): void => this.stop();
+      signal?.addEventListener('abort', stop, { once: true });
+      await this.early.catch(() => undefined);
+      signal?.removeEventListener('abort', stop);
+    }
+    const text = await this.ask(samples, target, signal);
+    if (!text) throw silent();
+    return text;
+  }
+
+  /** What was said so far. Null when there is nothing to tell: the finished recording comes first, and it also reports what is wrong. */
+  async preview(samples: Float32Array, target: SpeechTarget, signal?: AbortSignal): Promise<string | null> {
+    if (this.waiting) return null;
+    if (!hasSound(samples)) return '';
+    const early = this.early = this.ask(samples, target, signal);
+    try { return await early; } catch { return null; } finally { if (this.early === early) this.early = null; }
+  }
+
+  private async ask(samples: Float32Array, target: SpeechTarget, signal?: AbortSignal): Promise<string> {
+    if (signal?.aborted) throw cancelled();
+    if (this.waiting) throw new Error('Es läuft schon eine Erkennung.');
     const process = this.open(target);
     clearTimeout(this.idle);
-    const fail = (message: string) => () => { this.waiting?.(new Error(message)); this.stop(); };
-    const cancel = fail('Die Erkennung wurde abgebrochen.');
-    const limit = setTimeout(fail('Die Erkennung hat das Zeitlimit von zwei Minuten erreicht.'), LIMIT_MS);
+    const fail = (reason: Error) => () => { this.waiting?.(reason); this.stop(); };
+    const cancel = fail(cancelled());
+    const limit = setTimeout(fail(new Error('Die Erkennung hat das Zeitlimit von zwei Minuten erreicht.')), LIMIT_MS);
     signal?.addEventListener('abort', cancel, { once: true });
     try {
       const reply = await new Promise<SpeechReply>((resolve, reject) => {
@@ -40,7 +64,6 @@ export class SpeechEngine {
         this.stop();
         throw new Error('Das Sprachmodell lässt sich nicht verwenden. Entferne es unter Einstellungen > Spracheingabe und lade es neu.');
       }
-      if (!reply.text.trim()) throw silent();
       return reply.text.trim();
     } finally {
       clearTimeout(limit);

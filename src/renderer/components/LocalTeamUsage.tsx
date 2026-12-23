@@ -3,6 +3,7 @@ import { codexTokenUsage, type LocalTeamUsagePage, type LocalTeamUsageRequest, t
 import { languageLocale } from '../language';
 import { includeTokens, type TokenTotals } from '../token-usage';
 import { displayTokens } from './activity-language';
+import { startPreviewText } from './card-start-language';
 import { useTeamRunText, type TeamRunText } from './team-run-phrases-language';
 import './local-team-usage.css';
 
@@ -42,11 +43,13 @@ function TeamUsageRows({ page, cardTitles, cardId, runId }: Props & { page: Loca
   const [visible, setVisible] = useState(8);
   const { cards, total } = useMemo(() => summarize(page), [page]);
   if (!page.runs.length) return <span>{runId ? t('Kein lokaler Beleg für diesen Lauf.') : t('Noch keine lokalen Laufbelege.')}</span>;
-  const counts = runId && page.runs[0]?.context;
+  const { context, startPackage: given } = runId ? page.runs[0]! : {};
+  const counts = context && (!given || context.addedCharacters > 0 || context.promptCharacters !== undefined) ? context : null;
   return <>
     {page.truncated && <span role="status">{t('Die Auswertung umfasst die neuesten 10.000 lokalen Läufe.')}</span>}
     <span>{displayTokens(total, page.runs.length, t.language)}</span>
     {!runId && <small>{t('{0} von {1} mit Codex-Verbrauchsdaten. Cache ist Teil der Eingabe.', total?.measuredRuns ?? 0, page.runs.length)}</small>}
+    {given && <small>{startPreviewText.given(t.language)}: {startPreviewText.receipt(t.language, given)}</small>}
     {counts && <small>{contextDetails(t, counts)}</small>}
     {!cardId && <details>
       <summary>{t('Nach Karte aufschlüsseln ({0})', cards.length)}</summary>

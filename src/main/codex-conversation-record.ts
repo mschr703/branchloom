@@ -47,6 +47,14 @@ async function touchedSince(folder: string, since: number, depth: number): Promi
   return files;
 }
 
+/** The record of a known conversation, if it was written to since then. Continued conversations keep their first file. */
+export async function codexRecordFile(run: { conversation: string; since: string }, options: { home?: string } = {}): Promise<string | null> {
+  const since = Date.parse(run.since) - CLOCK_TOLERANCE;
+  if (!Number.isFinite(since)) return null;
+  const files = await touchedSince(join(options.home ?? codexHome(), 'sessions'), since, 3);
+  return files.find(file => file.toLowerCase().endsWith(`-${run.conversation.toLowerCase()}.jsonl`)) ?? null;
+}
+
 /**
  * An interactive Codex run does not name its conversation in the terminal, but the CLI records it on this computer.
  * Only the header of each record is read. The answer is given only when exactly one conversation of this folder

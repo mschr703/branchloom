@@ -10,11 +10,13 @@ import { activityGroups, activityItems, formatDuration, sessionDuration, session
   type ActivityItem, type ActivityKindFilter, type ActivityStatusFilter } from '../activity-data';
 import { readableSessionOutput, serializeSessionTranscript, sessionTranscriptFileName, usesTerminalScreen } from '../activity-transcript';
 import { usageStart, type UsagePeriod } from '../usage-data';
-import { UsagePanel } from './UsagePanel';
+import { UsagePanel, type OpenTeamRun } from './UsagePanel';
 import { SessionTerminal } from './LazySessionTerminal';
 import '../activity.css';
 
-interface Props { snapshot: ProjectSnapshot; openSession?: { id: string; token: number } | null; onSessionClosed?: () => void; onOpenCard: (id: string) => void; onOpenWorkflow: (id: string) => void; onSaveSessionAsNote?: (session: Session) => Promise<void> }
+interface Props { snapshot: ProjectSnapshot; openSession?: { id: string; token: number } | null; onSessionClosed?: () => void; onOpenCard: (id: string) => void; onOpenWorkflow: (id: string) => void; onSaveSessionAsNote?: (session: Session) => Promise<void>;
+  /** The team this project is shared with. */
+  workspaceId?: string; onOpenTeamRun?: OpenTeamRun }
 
 
 function dateTime(value: string, language: LanguagePreference): string {
@@ -131,7 +133,7 @@ function ActivityRow({ item, axis, now, openTranscript, onOpenCard, onOpenWorkfl
   </article>;
 }
 
-export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCard, onOpenWorkflow, onSaveSessionAsNote }: Props) {
+export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCard, onOpenWorkflow, onSaveSessionAsNote, workspaceId, onOpenTeamRun }: Props) {
   const language = useUiLanguage();
   const t = activityText[language];
   const statusNames: Record<ActivityStatusFilter, string> = {
@@ -331,7 +333,8 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
       onShowAgent={(id, period) => {
         setKind('session'); setStatus('all'); setQuery(''); setAgentFilter({ id, period }); setSection('activity');
       }}
-      onOpenWorkflow={onOpenWorkflow} onOpenCard={onOpenCard} onOpenSession={openTranscript} key={snapshot.project.id} /> : <div className="activity-browser">
+      onOpenWorkflow={onOpenWorkflow} onOpenCard={onOpenCard} onOpenSession={openTranscript}
+      workspaceId={workspaceId} onOpenTeamRun={onOpenTeamRun} key={snapshot.project.id} /> : <div className="activity-browser">
       <div className="activity-status-filters" role="group" aria-label={t.filterStatus}>
         {agentFilter && <button className="activity-agent-filter" type="button" autoFocus
           onClick={() => { setAgentFilter(null); activitySearch.current?.focus(); }}>

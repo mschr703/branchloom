@@ -226,3 +226,44 @@ it('shares only a confirmed commit, rejects stale selections and keeps the previ
     ]);
   } finally { await t.dispose(); }
 });
+
+it('fixes the base of a card from the own checkout on a server without a repository', async () => {
+  const t = await fixture();
+  const { owner, scope } = t;
+  try {
+    expect(await owner.setup.baseBranches(scope)).toEqual({ checkout: false, branches: [], known: null, moved: null });
+    const path = join(t.root, 'copy');
+    mkdirSync(path);
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], { cwd: path, encoding: 'utf8' }).trim();
+    git('init', '-q', '-b', 'main');
+    git('commit', '-q', '--allow-empty', '-m', 'one');
+    git('branch', 'release/2');
+    const release = git('rev-parse', 'release/2');
+    git('commit', '-q', '--allow-empty', '-m', 'two');
+    // Branches of runs and joint checks belong to the app. Nobody starts a card from them.
+    for (const name of ['branchloom/member-1', 'branchloom/integration-1', 'branchloom/review-1', 'jarvis/card-1']) git('branch', name);
+    owner.picker.mockResolvedValue(path);
+    await owner.setup.chooseLegacy(scope);
+    const seen = await owner.setup.baseBranches({ ...scope, base: { branch: 'release/2', commit: release } });
+    expect(seen).toEqual({ checkout: true, known: true, moved: null, branches: [
+      { ref: 'refs/heads/main', name: 'main', remote: false, commit: git('rev-parse', 'main') }, { ref: 'refs/heads/release/2', name: 'release/2', remote: false, commit: release }] });
+    const offer = (base: { branch: string; commit: string }) => owner.setup.baseBranches({ ...scope, base });
+    expect(await offer({ branch: 'release/2', commit: 'b'.repeat(40) })).toMatchObject({ known: false, moved: null });
+    // The branch went on after the choice. An older copy of a branch is no news.
+    expect((await offer({ branch: 'main', commit: release })).moved).toMatchObject({ ref: 'refs/heads/main', commit: git('rev-parse', 'main') });
+    expect((await offer({ branch: 'release/2', commit: git('rev-parse', 'main') })).moved).toBeNull();
+    await expect(owner.setup.baseBranches({ ...scope, expectedMemberId: randomUUID() })).rejects.toThrow();
+
+    const me = (await owner.remote.workspace(scope.workspaceId)).member.id;
+    const columnId = (await owner.remote.board(scope)).columns[0]!.id;
+    const card = await owner.remote.createCard({ ...scope, columnId, title: 'Card', mutationId: randomUUID() } as never);
+    const saved = await owner.remote.setCardBase({ ...scope, expectedMemberId: me, cardId: card.cardId, expectedRevision: 0, mutationId: randomUUID(),
+      base: { branch: 'release/2', commit: release } });
+    // No project base is set at all. The card brings its own.
+    const run = { ...scope, cardId: card.cardId, deviceId: owner.device.deviceId(), mutationId: randomUUID() };
+    const reserved = await owner.remote.reserveMemberRun({ ...run, expectedRevision: saved.revision });
+    expect(reserved.run).toMatchObject({ baseCommit: release, baseBranch: 'release/2' });
+    expect(await owner.remote.claimMemberRun({ ...scope, runId: reserved.run.id, deviceId: run.deviceId })).toMatchObject({ claimed: true });
+    expect(JSON.stringify(t.sent)).not.toContain(path);
+  } finally { await t.dispose(); }
+});

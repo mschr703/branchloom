@@ -8,10 +8,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
+import type { TeamCardTask } from '../../src/shared/team-card-task';
 import type { TeamCoordinationGroup, TeamRunCoordinationTarget } from '../../src/shared/team-coordination';
 import { runLocalMemberProcess, runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
 import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import { TeamMemberReportOutboxStore } from '../../src/main/team-member-report-outbox';
+
+// The real count of a Windows command line, also where these tests run on another system.
+const system = vi.hoisted(() => ({ windows: false }));
+vi.mock('../../src/main/windows-command-line', async original => {
+  const real = await original<typeof import('../../src/main/windows-command-line')>();
+  return { ...real, commandLineSurplus: (executable: string, args: readonly string[]) => real.commandLineSurplus(executable, args, system.windows ? 'win32' : 'linux') };
+});
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -122,6 +130,45 @@ it('starts with the chosen model and level and tells the team only the program, 
   expect(reserve).toHaveBeenCalledWith(expect.objectContaining({ agent: { kind: 'custom', model: null, effort: null } }));
 }, 30_000);
 
+it('keeps a run to reading where the column only allows that, and does not believe a changed file', async () => {
+  const start = async (script: string, readOnly: boolean, confirmed = readOnly) => {
+    const f = fixture(), received = join(f.root, 'received.json');
+    writeFileSync(join(f.root, 'synthetic-agent.cjs'), `require('node:fs').writeFileSync(${JSON.stringify(received)}, JSON.stringify(process.argv.slice(2)));${script}`);
+    if (confirmed) f.run.readOnly = true;
+    const agent = { ...f.input.agent, kind: 'claude' as const, args: [join(f.root, 'synthetic-agent.cjs'), '--dangerously-skip-permissions'] };
+    const reserve = vi.spyOn(f.remote, 'reserveMemberRun'), report = vi.spyOn(f.remote, 'reportMemberRun');
+    const result = runTeamMemberWorker({ ...f.input, agent, remote: f.remote, ...(readOnly && { readOnly: true as const }) });
+    return { f, result, reserve, report, args: () => JSON.parse(readFileSync(received, 'utf8')) as string[] };
+  };
+  const reading = await start('', true);
+  expect(await reading.result).toMatchObject({ state: 'succeeded', changedPaths: [] });
+  expect(reading.reserve).toHaveBeenCalledWith(expect.objectContaining({ access: 'read-only' }));
+  expect(reading.args()).not.toContain('--dangerously-skip-permissions');
+  expect(reading.args()).toContain('--disallowedTools=mcp__*');
+  expect(reading.args().at(-1)).toContain('This column only allows reading.');
+
+  const wrote = await start("require('node:fs').writeFileSync('changed.txt', 'x');", true);
+  expect(await wrote.result).toMatchObject({ state: 'failed', exitCode: 0, startError: expect.stringContaining('only allowed reading') });
+  expect(wrote.report).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'failed', changedPaths: ['changed.txt'] }));
+
+  const free = await start('', false);
+  await free.result;
+  expect(free.reserve.mock.calls[0]![0]).not.toHaveProperty('access');
+  expect(free.args()).toContain('--dangerously-skip-permissions');
+  // What the server confirmed and what this device would start have to be the same.
+  for (const [asked, confirmed] of [[true, false], [false, true]] as const) {
+    const wrong = await start('', asked, confirmed);
+    await expect(wrong.result).rejects.toThrow('invalid member run');
+    expect(wrong.f.calls).not.toContain('claim');
+  }
+}, 30_000);
+
+it('refuses a program that cannot be kept to reading before it reserves the card', async () => {
+  const f = fixture();
+  await expect(runTeamMemberWorker({ ...f.input, remote: f.remote, readOnly: true })).rejects.toThrow('cannot keep this program to reading');
+  expect(f.calls).toEqual([]);
+});
+
 it('rejects another member reservation before creating a worktree', async () => {
   const f = fixture();
   const memberId = randomUUID();
@@ -163,6 +210,102 @@ function coordinatedFixture() {
   };
   return { ...f, remote, group, scope, snapshot, read };
 }
+
+it('counts a long task the way Windows does and starts nothing that would not fit', async () => {
+  const f = fixture();
+  f.run.cardBrief = 'x'.repeat(27_000) + '"'.repeat(2_000);
+  await expect(runTeamMemberWorker({ ...f.input, remote: f.remote })).rejects.toThrow('Member task prompt is too long.');
+  expect(f.calls).toEqual(['reserve', 'cancel']);
+  // Everything else in the line counts as well, the profile of this device included.
+  const g = fixture();
+  g.run.cardBrief = 'x'.repeat(28_000);
+  const withNote = ({ agent }: typeof g.input) => ({ ...agent, args: [...agent.args, '--note', 'y'.repeat(6_000)] });
+  system.windows = true;
+  try { await expect(runTeamMemberWorker({ ...g.input, agent: withNote(g.input), remote: g.remote })).rejects.toThrow('Member task prompt is too long.'); }
+  finally { system.windows = false; }
+  expect(g.calls).toEqual(['reserve', 'cancel']);
+  // The same task runs where this limit does not exist. Windows itself refuses the line, whatever the app counts.
+  const elsewhere = fixture();
+  elsewhere.run.cardBrief = g.run.cardBrief;
+  expect((await runTeamMemberWorker({ ...elsewhere.input, agent: withNote(elsewhere.input), remote: elsewhere.remote })).state)
+    .toBe(process.platform === 'win32' ? 'failed' : 'succeeded');
+}, 30_000);
+
+it.each([['the quotation marks', '"', 600, 0], ['the profile', 'x', 1, 6_000]])('says that nothing started when %s make a task with an agreement too long', async (_what, sign, count, profile) => {
+  const f = coordinatedFixture();
+  f.run.cardBrief = 'x'.repeat(27_500);
+  f.group.agreement = sign.repeat(count);
+  const agent = { ...f.input.agent, args: [...f.input.agent.args, 'y'.repeat(profile)] };
+  system.windows = true;
+  try {
+    const result = await runTeamMemberWorker({ ...f.input, agent, remote: f.remote });
+    expect(result).toMatchObject({ state: 'failed', exitCode: null, changedPaths: [], startError: expect.stringContaining('zusammen zu lang') });
+  } finally { system.windows = false; }
+}, 30_000);
+
+const cardTask: TeamCardTask = { area: 'Shop', labels: [], nextStep: 'Farbe prüfen', criteria: ['Neben jedem Getränk steht der Preis.'],
+  larger: { title: 'Automat bauen', parts: ['Münzen einwerfen'] }, reasons: [], design: 'Design v2\nGroße Umrisse.' };
+const keepPrompt = (root: string) => {
+  const received = join(root, 'received.txt');
+  writeFileSync(join(root, 'synthetic-agent.cjs'), `require('node:fs').writeFileSync(${JSON.stringify(received)}, process.argv[2]);`);
+  return () => readFileSync(received, 'utf8');
+};
+
+it('hands the whole task of the card to the agent, each part once, and says afterwards what went along', async () => {
+  const f = fixture(), prompt = keepPrompt(f.root), onStartPackage = vi.fn();
+  Object.assign(f.run, { task: cardTask, cardBrief: `Use sample data.\n\n${cardTask.design}`, cardPlanningContext: 'Saved card plan:\nPlanned date: 2026-12-30' });
+  const spies = (['claimMemberRun', 'reportMemberRun'] as const).map(name => vi.spyOn(f.remote, name));
+  expect((await runTeamMemberWorker({ ...f.input, remote: f.remote, onStartPackage })).state).toBe('succeeded');
+  for (const part of ['Use sample data.', cardTask.design, cardTask.criteria[0]!, 'Area: Shop', 'Farbe prüfen', 'Münzen einwerfen']) expect(prompt().split(part)).toHaveLength(2);
+  expect(prompt()).not.toContain('Planned date');
+  // The device keeps a list of the parts. Neither it nor the team server gets the words again.
+  expect(onStartPackage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: f.run.id }), { characters: prompt().length, left: [],
+    parts: expect.arrayContaining([{ id: 'criteria', characters: expect.any(Number), count: 1 }]) });
+  for (const calls of [onStartPackage.mock.calls.map(([, receipt]) => receipt), ...spies.map(spy => spy.mock.calls)]) expect(JSON.stringify(calls)).not.toContain('Getränk');
+}, 30_000);
+
+it('leaves out what the person took out for this start', async () => {
+  const f = fixture(), prompt = keepPrompt(f.root), onStartPackage = vi.fn();
+  Object.assign(f.run, { task: cardTask });
+  await runTeamMemberWorker({ ...f.input, remote: f.remote, leaveOut: ['split'], onStartPackage });
+  expect(prompt()).not.toContain('Münzen einwerfen');
+  expect(prompt()).toContain('Neben jedem Getränk');
+  expect(onStartPackage.mock.calls[0]![1].left).toEqual([{ id: 'split', reason: 'chosen' }]);
+  const g = fixture();
+  await expect(runTeamMemberWorker({ ...g.input, remote: g.remote, leaveOut: ['criteria' as never] })).rejects.toThrow('nicht weglassen');
+  expect(g.calls).toEqual([]);
+}, 30_000);
+
+it('starts nothing when the criteria changed between reservation and claim', async () => {
+  const f = fixture();
+  f.run.task = cardTask;
+  const remote = { ...f.remote, async claimMemberRun() {
+    f.calls.push('claim');
+    return { run: { ...f.run, state: 'dispatching' as const, task: { ...cardTask, criteria: ['Etwas anderes.'] } }, claimed: true };
+  } };
+  await expect(runTeamMemberWorker({ ...f.input, remote })).rejects.toThrow('changed between reservation and claim');
+  expect(f.calls).not.toContain('running');
+});
+
+it('lets the parts of the larger card give way before a team agreement stops the start', async () => {
+  const f = coordinatedFixture(), prompt = keepPrompt(f.root), onStartPackage = vi.fn();
+  f.group.agreement = 'y'.repeat(600);
+  Object.assign(f.run, { task: { ...cardTask, larger: { title: 'Automat bauen', parts: Array.from({ length: 5 }, (_, index) => `${index} ${'p'.repeat(90)}`) } } });
+  const length = async (cardBrief: string) => {
+    f.run.cardBrief = cardBrief;
+    const result = await runTeamMemberWorker({ ...f.input, remote: f.remote, onStartPackage });
+    return { result, characters: onStartPackage.mock.lastCall![1].characters as number };
+  };
+  const { characters } = await length('x');
+  const g = coordinatedFixture(), long = keepPrompt(g.root);
+  g.group.agreement = f.group.agreement;
+  Object.assign(g.run, { task: f.run.task, cardBrief: 'x'.repeat(30_000 - characters + 200) });
+  expect(await runTeamMemberWorker({ ...g.input, remote: g.remote, onStartPackage })).toMatchObject({ state: 'succeeded' });
+  expect(prompt()).toContain('Automat bauen');
+  expect(long()).not.toContain('Automat bauen');
+  expect(long()).toContain(g.group.agreement);
+  expect(onStartPackage.mock.lastCall![1].left).toEqual([{ id: 'split', reason: 'size' }]);
+}, 30_000);
 
 it.each(['before', 'during'])('rejects an account switch %s the run-bound launch read', async phase => {
   const f = coordinatedFixture();
@@ -433,6 +576,33 @@ it('cancels before claim when the member checkout does not match the host Git ba
     f.calls.push('reserve'); return { run: { ...f.run, baseCommit: '0'.repeat(40) }, repeated: false };
   } };
   await expect(runTeamMemberWorker({ ...f.input, remote })).rejects.toThrow('different Git HEAD');
+  expect(f.calls).toEqual(['reserve', 'cancel']);
+  expect(existsSync(f.input.worktreeBase)).toBe(false);
+});
+
+it('starts from the fixed base of the card although the checkout stands on another commit', async () => {
+  const f = fixture();
+  const git = (...args: string[]) => spawnSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', ...args],
+    { cwd: f.input.checkoutPath, encoding: 'utf8', windowsHide: true }).stdout.trim();
+  const base = git('rev-parse', 'HEAD');
+  git('commit', '--allow-empty', '-qm', 'later on main');
+  expect(git('rev-parse', 'HEAD')).not.toBe(base);
+  const run = { ...f.run, baseBranch: 'release/2' };
+  const remote = { ...f.remote, async reserveMemberRun() { f.calls.push('reserve'); return { run, repeated: false }; },
+    async claimMemberRun() { f.calls.push('claim'); return { run: { ...run, state: 'dispatching' as const }, claimed: true }; } };
+  const result = await runTeamMemberWorker({ ...f.input, remote });
+  expect(result).toMatchObject({ state: 'succeeded', changedPaths: ['src/member.txt'] });
+  expect(spawnSync('git', ['merge-base', 'HEAD', base], { cwd: result.worktreePath, encoding: 'utf8', windowsHide: true }).stdout.trim()).toBe(base);
+  // The checkout of the person stays where it was.
+  expect(git('log', '-1', '--format=%s')).toBe('later on main');
+});
+
+it('names the missing commit before claim when the checkout does not know the fixed base', async () => {
+  const f = fixture();
+  const remote = { ...f.remote, async reserveMemberRun() {
+    f.calls.push('reserve'); return { run: { ...f.run, baseCommit: 'c'.repeat(40), baseBranch: 'release/2' }, repeated: false };
+  } };
+  await expect(runTeamMemberWorker({ ...f.input, remote })).rejects.toThrow('does not contain the fixed base');
   expect(f.calls).toEqual(['reserve', 'cancel']);
   expect(existsSync(f.input.worktreeBase)).toBe(false);
 });

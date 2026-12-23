@@ -17,6 +17,7 @@ Der Hauptprozess prüft beim Speichern und unmittelbar vor jeder Terminaleingabe
 ## Grenzen
 
 - Wortlautvorschläge erkennen keine Bedeutung, Synonyme, widersprüchliche Geschäftsregeln oder verdeckte Geltungsbereiche zuverlässig. Unterschiedliche Formulierungen können fehlen; zufällig ähnliche Fragen können erscheinen. Es gibt keine automatische Antwort oder Bündelung.
+- Dasselbe Werkzeug nimmt auch die [Übergabe](RUN_HANDOFF.md) am Ende eines Laufs an. Sie erscheint an der Karte, nicht unter den Fragen.
 - Nur Fragen, die der Agent tatsächlich über das lokale Werkzeug meldet, erscheinen. Freier Terminaltext wird nicht als Frage interpretiert.
 - Neue Kartenläufe erhalten die Werkzeuganleitung im Auftrag. Beim gezielten Codex-Fortsetzen wird der Sitzungstoken neu vergeben, die Anleitung aber nicht automatisch als neue Nachricht wiederholt.
 - Die projektweite Inbox enthält die Fragen des aktiven Projekts. Der Navigationszähler zählt Fragen, die noch an ihre genaue laufende Sitzung zugestellt werden können, und Fragen eines Laufs, der [deswegen pausiert](DEVICE_RUNS.md#pause-bei-offener-frage) ist. Solche Fragen lassen sich nach **Fortsetzen** beantworten. Die Sammelansicht aller Projekte bleibt für Fragen offen.

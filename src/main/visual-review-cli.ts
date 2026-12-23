@@ -24,16 +24,19 @@ const disabled = ['shell_tool', 'unified_exec', 'shell_snapshot', 'view_image', 
 const failure = 'Die visuelle Zweitmeinung ist fehlgeschlagen. Prüfe Codex CLI, Anmeldung und Modell.';
 const cancelled = 'Visuelle Zweitmeinung abgebrochen.';
 
-function environment(): NodeJS.ProcessEnv {
+/** Nothing of the person's environment reaches an isolated reviewer unless it is named here or by its program. */
+export function reviewerEnvironment(own: readonly string[]): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'APPDATA',
-    'LOCALAPPDATA', 'CODEX_HOME', 'CODEX_API_KEY', 'OPENAI_API_KEY']) {
+    'LOCALAPPDATA', ...own]) {
     if (process.env[key]) env[key] = process.env[key];
   }
   env.PATH = (process.env.PATH ?? '').split(delimiter)
     .filter((entry) => isAbsolute(entry) && !/[\\/]node_modules[\\/]\.bin[\\/]?$/i.test(entry)).join(delimiter);
   return env;
 }
+
+const environment = () => reviewerEnvironment(['CODEX_HOME', 'CODEX_API_KEY', 'OPENAI_API_KEY']);
 
 /** Never execute a profile-supplied path or forward its flags. Roles are descriptive. */
 export function isVisualReviewer(agent: AgentPreset): boolean {
@@ -56,9 +59,9 @@ export function isolatedReviewerLauncher(env = environment()) {
   return launcher;
 }
 
-/** Both local reviewers use the same fixed capabilities. Never forward profile arguments. */
+/** Both local reviewers use the same fixed capabilities. Never forward profile arguments. Images are names of files in cwd. */
 export function launchIsolatedCodexReview(agent: AgentPreset, cwd: string, prompt: string, mode: 'image' | 'text',
-  effort?: DeviceManagerEffort | null): CodexPipeProcess {
+  effort?: DeviceManagerEffort | null, images: string[] = mode === 'image' ? ['capture.png'] : []): CodexPipeProcess {
   const env = environment();
   const launcher = isolatedReviewerLauncher(env);
   if (!isVisualReviewer(agent) || !launcher) throw new Error('Codex CLI nicht verfügbar.');
@@ -69,7 +72,8 @@ export function launchIsolatedCodexReview(agent: AgentPreset, cwd: string, promp
     '-c', 'suppress_unstable_features_warning=true',
     '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0', '-c', 'mcp_servers={}',
     '-c', 'history.persistence="none"', '-c', 'analytics.enabled=false'];
-  if (mode === 'image') args.push('--image', 'capture.png');
+  // The option takes everything up to the next flag, so another one has to follow.
+  if (images.length) args.push('--image', images.join(','));
   args.push('--output-schema', 'schema.json');
   if (agent.model) args.push('--model', agent.model);
   if (effort) {

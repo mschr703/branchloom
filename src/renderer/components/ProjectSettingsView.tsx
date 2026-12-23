@@ -9,6 +9,7 @@ import type { ThemePreference } from '../theme';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { AccountActions } from './AccountEntry';
 import { AgentBrowserSettings } from './AgentBrowserSettings';
+import { DesignCheckSettings } from './DesignCheckSettings';
 import { DeviceRunLimitSettings } from './DeviceRunLimit';
 import { LocalWorkflowSettings } from './LocalWorkflowSettings';
 import { ProjectAgentRights } from './ProjectAgentRights';
@@ -130,6 +131,7 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
               <SettingsScope scope="project" language={language} path={project.path} /></div>
             <ProjectAgentRights key={`rights-${project.id}`} projectId={project.id} language={language} />
             <ProjectDirectReviewRoute key={`direct-review-${project.id}`} projectId={project.id} language={language} />
+            {active === 'project' && <DesignCheckSettings key={`design-${project.id}`} projectId={project.id} />}
             {active === 'project' && <ProjectGitDefaults key={`git-${project.id}`} projectId={project.id} language={language} />}
           </section>
           <section id="settings-panel-agents" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-agents" hidden={active !== 'agents'}>

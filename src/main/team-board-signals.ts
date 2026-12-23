@@ -35,7 +35,10 @@ function onBoardWrite(db: Database.Database, listener: Listener): () => void {
         BEGIN SELECT team_board_written(NEW.project_id); END;`,
       `CREATE TEMP TRIGGER IF NOT EXISTS team_board_run_update AFTER UPDATE OF state, stop_requested_at ON main.team_member_runs
         WHEN NEW.state IS NOT OLD.state OR NEW.stop_requested_at IS NOT OLD.stop_requested_at
-        BEGIN SELECT team_board_written(NEW.project_id); END;`).join('\n'));
+        BEGIN SELECT team_board_written(NEW.project_id); END;`,
+      // Releasing a card changes neither card, but everybody waits for exactly this news.
+      ...['INSERT', 'DELETE'].map((change) => `CREATE TEMP TRIGGER IF NOT EXISTS team_board_release_${change.toLowerCase()} AFTER ${change} ON main.card_dependency_releases
+        BEGIN SELECT team_board_written((SELECT project_id FROM main.cards WHERE id = ${change === 'DELETE' ? 'OLD' : 'NEW'}.child_card_id)); END;`)).join('\n'));
     listeners.set(db, current = added);
   }
   current.add(listener);

@@ -4,6 +4,7 @@ import type { Card, ProjectSnapshot, Workflow } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { cardWorkspaceCopy } from './card-workspace-language';
 import type { Mutate } from './shared';
+import { baseOptions, packedBase, packedBranch, shortCommit, TeamBaseFields } from './TeamCardBase';
 import './card-workspace.css';
 
 export interface CardWorkspaceState {
@@ -44,9 +45,10 @@ export function CardWorkspaceSettings({ language, workspace, card, running, muta
   const { view } = workspace;
   // A field that is locked while saving would drop the focus, and Escape would no longer close the card.
   const saving = useRef(false);
+  const [teamDraft, setTeamDraft] = useState<string | null | undefined>(undefined);
   if (workspace.failed) return <p className="inline-error" role="alert">{t('unread')} <button className="text-button" type="button" onClick={workspace.reload}>{t('again')}</button></p>;
   if (!view) return null;
-  const { choice } = view, locked = Boolean(card.archivedAt);
+  const { choice } = view, locked = Boolean(card.archivedAt), team = choice.team ?? null;
   const folder = (own: boolean) => t(own ? 'own' : 'project');
 
   async function save(change: Partial<CardWorkspaceChoice>) {
@@ -58,20 +60,42 @@ export function CardWorkspaceSettings({ language, workspace, card, running, muta
     saving.current = false;
   }
 
+  // In a team the base belongs to the card for everybody. An existing folder keeps the one it started from.
+  const shared = view.inTeam && view.repository && !view.existing && (!view.repositoryBases || Boolean(team));
+  const offered = shared && !view.repositoryBases ? view.branches : [];
+  const current = packedBase(team), options = baseOptions(team, offered);
+  // A branch that moved on meanwhile is no longer what the person saw.
+  const wanted = teamDraft === undefined || (teamDraft && !options.some(item => item.value === teamDraft)) ? current : teamDraft;
+  const earlier = offered.find(item => item.ref === view.earlierBase);
+
+  async function saveTeamBase() {
+    if (saving.current) return;
+    saving.current = true;
+    const next = await mutate(() => window.studio.setCardWorkspace({ projectId: card.projectId, cardId: card.id, choice,
+      base: { ref: options.find(item => item.value === wanted)?.ref ?? null, seenAt: team?.at ?? null } }));
+    if (next) { workspace.accept(next); setTeamDraft(undefined); }
+    saving.current = false;
+  }
+
   if (!view.repository && choice.folder !== 'own') return <p className="field-help">{t('noGit')}</p>;
   const known = !choice.baseRef || view.branches.some(item => item.ref === choice.baseRef);
   return <section className="card-workspace" aria-label={t('title')}>
-    <label className="field-label">{t('folder')}<select aria-label={t('folder')} value={choice.folder ?? ''} disabled={locked} onChange={event => void save({ folder: (event.target.value || null) as CardWorkspaceChoice['folder'] })}>
+    <label className="field-label">{t('folder')}<select aria-label={t('folder')} value={choice.folder ?? ''} disabled={locked || Boolean(team)} onChange={event => void save({ folder: (event.target.value || null) as CardWorkspaceChoice['folder'] })}>
       <option value="">{t(view.standardOwn && view.ranBefore ? 'asBefore' : 'standard', { value: folder(view.standardOwn) })}</option>
       <option value="own" disabled={!view.repository}>{t('own')}</option>
       <option value="project">{t('project')}</option>
     </select></label>
-    {view.own && view.repository && (!view.existing || view.baseMissing) && <label className="field-label">{t('base')}<select aria-label={t('base')} value={choice.baseRef ?? ''} disabled={locked} onChange={event => void save({ baseRef: event.target.value || null })}>
+    {shared && <TeamBaseFields language={language} base={team} byName={team?.byName} moved={offered.length ? view.moved : null} branches={offered}
+      standard={t('standard', { value: (view.own ? view.standardBase : view.checkedOut) ?? t('noBranch') })} value={wanted} pending={wanted !== current} busy={false} disabled={locked} onChoose={setTeamDraft} onSave={() => void saveTeamBase()} />}
+    {earlier && wanted === current && <p className="field-help">{t('earlierBase', { base: earlier.name })} <button type="button" className="text-button" onClick={() => setTeamDraft(packedBranch(earlier))}>{t('takeBranch')}</button></p>}
+    {!view.inTeam && view.own && view.repository && (!view.existing || view.baseMissing) && <label className="field-label">{t('base')}<select aria-label={t('base')} value={choice.baseRef ?? ''} disabled={locked} onChange={event => void save({ baseRef: event.target.value || null })}>
       <option value="">{t('standard', { value: view.standardBase ?? t('noBranch') })}</option>
       {!known && <option value={choice.baseRef!}>{t('missingBranch', { base: choice.baseRef!.replace(/^refs\/(?:heads|remotes)\//, '') })}</option>}
       {view.branches.map(item => <option key={item.ref} value={item.ref}>{item.name}</option>)}
     </select></label>}
     {!view.repository ? <p className="inline-error" role="alert">{t('noGitOwn')}</p>
+      : team && view.baseMissing ? <p className="inline-error" role="alert">{t('teamMissing', { base: team.branch, commit: shortCommit(team.commit) })}</p>
+      : shared && (team || wanted !== current) ? null
       : view.own && view.baseMissing ? <p className="inline-error" role="alert">{t(view.existing ? 'baseGone' : 'baseMissing', { base: view.baseMissing })}</p>
       : <p className="field-help">{!view.own ? t('inProject', { branch: view.checkedOut ?? t('noBranch') })
         : view.existing ? t('continues', { base: view.base!.name }) : t('startsNew', { base: view.base!.name, commit: view.base!.commit.slice(0, 7) })}

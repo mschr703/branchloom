@@ -8,7 +8,8 @@ export interface QueueDeadlineStop {
   templateSteps: string;
   activationId: string;
   runUntil: string;
-  claim?: { workflowId: string; cardId: string; steps: string };
+  /** The cards this start took, by their route. */
+  claims: Map<string, { cardId: string; steps: string }>;
 }
 
 function localActivation(store: StudioStore, projectId: string, templateId: string, runUntil: string) {
@@ -24,7 +25,11 @@ export function newDeadlineStop(store: StudioStore, template: Workflow, runUntil
   const activation = localActivation(store, template.projectId, template.id, runUntil);
   if (!activation || !template.steps.some(step => step.agentId)) throw Error('Local queue activation not verified.');
   return { project: store.project(template.projectId), templateId: template.id, templateSteps: JSON.stringify(template.steps),
-    activationId: activation.id, runUntil };
+    activationId: activation.id, runUntil, claims: new Map() };
+}
+
+export function claimedForDeadlineStop(grant: QueueDeadlineStop, flow: Workflow): void {
+  grant.claims.set(flow.id, { cardId: flow.cardIds[0]!, steps: JSON.stringify(flow.steps) });
 }
 
 export function currentDeadlineStop(store: StudioStore, projectId: string) {
@@ -33,14 +38,14 @@ export function currentDeadlineStop(store: StudioStore, projectId: string) {
 }
 
 /** Never infer the target from an active session alone. The engine's own claim, the
- * current step, the usage origin and the still-open activation must agree. */
+ * current step, the usage origin and the still-open activation must agree. Another run in the same folder makes it unclear. */
 export function deadlineStopTarget(store: StudioStore, projectId: string, workflow: Workflow): string | undefined {
   const grant = currentDeadlineStop(store, projectId);
-  const claim = grant?.claim;
+  const claim = grant?.claims.get(workflow.id);
   if (!grant || !claim || Date.parse(grant.runUntil) > Date.now() ||
     JSON.stringify(store.project(projectId)) !== JSON.stringify(grant.project) ||
     JSON.stringify(store.workflow(grant.templateId).steps) !== grant.templateSteps ||
-    workflow.projectId !== projectId || workflow.id !== claim.workflowId || workflow.state !== 'running' ||
+    workflow.projectId !== projectId || workflow.state !== 'running' ||
     workflow.cardIds.length !== 1 || workflow.cardIds[0] !== claim.cardId || workflow.plan ||
     JSON.stringify(workflow.steps) !== claim.steps) return;
   const agentId = workflow.steps[workflow.currentStep]?.agentId;
@@ -55,7 +60,7 @@ export function deadlineStopTarget(store: StudioStore, projectId: string, workfl
       AND p.step_index=? AND p.state='running' AND s.state='running'
       AND ? IN (s.agent_id, (SELECT r.step_agent_id FROM step_agent_replacements r WHERE r.session_id=s.id))
       AND c.archived_at IS NULL AND s.ended_at IS NULL AND s.started_at>=a.started_at AND s.started_at<=a.run_until
-      AND NOT EXISTS (SELECT 1 FROM sessions x WHERE x.project_id=s.project_id AND x.state='running' AND x.id<>s.id)
+      AND NOT EXISTS (SELECT 1 FROM sessions x WHERE x.project_id=s.project_id AND x.state='running' AND x.id<>s.id AND x.worktree_path IS s.worktree_path)
       AND NOT EXISTS (SELECT 1 FROM workflow_progress x WHERE x.session_id=s.id AND x.rowid<>p.rowid)`)
     .get(projectId, grant.activationId, workflow.id, claim.cardId, workflow.currentStep, agentId) as { id: string } | undefined;
   return target?.id;

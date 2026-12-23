@@ -48,6 +48,7 @@ import { failureMessage } from './failure-message';
 import { shownFailure } from './phrase-book';
 import { failureText } from './failure-text';
 import { FailureBanner } from './components/FailureBanner';
+import { GithubDeadlineNotice } from './components/GithubDeadlineNotice';
 import type { BrowserOwner } from '../shared/browser-space';
 import { decisionNavigationStatus, useDecisionInboxIndicator } from './decision-navigation';
 import type { GlobalInboxItem } from '../shared/global-inbox';
@@ -58,6 +59,7 @@ import { ProjectConflictMonitor } from './components/ProjectConflictBanner';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
 import { NotificationCenter } from './components/NotificationCenter';
 import { hasCompletedWork } from './components/CommunityNotice';
+import { codexAtWork, LimitContinueNotice } from './components/UsageLimit';
 import { ManagerPulse } from './components/ManagerPulse';
 import type { ProjectChatRun } from '../shared/project-chat';
 import { workCopy } from './components/work-chat-copy';
@@ -199,8 +201,8 @@ export function App() {
   } | null>(null);
   const [managerFocus, setManagerFocus] = useState(0);
   const [openManagerFor, setOpenManagerFor] = useState<{ workspaceId: string; projectId: string } | null>(null);
-  function openCardChat(cardId: string, scope: 'private' | 'team') {
-    setChatCard(current => ({ cardId, token: (current?.token ?? 0) + 1 }));
+  function openCardChat(cardId: string, scope: 'private' | 'team', draft?: string) {
+    setChatCard(current => ({ cardId, token: (current?.token ?? 0) + 1, ...(draft && { draft }) }));
     chatWindow.onBoardDiscussion();
     setChatScope(scope); setChatDockOpen(true);
   }
@@ -1066,7 +1068,7 @@ export function App() {
           if (!accessLost && memberId === scope.expectedMemberId && setView('design'))
             setTeamProofFocus({ workspaceId: scope.workspaceId, projectId: scope.projectId, cardId, memberId });
         }}
-        onOpenChat={(id) => openCardChat(id, 'team')} onOpenWhiteboard={() => showWhiteboard()}
+        onOpenChat={(id, draft) => openCardChat(id, 'team', draft)} onOpenBrowser={() => setView('browser')} onOpenWhiteboard={() => showWhiteboard()}
         onTeam={(nodeId) => { if (nodeId) showWhiteboard(nodeId); else setView('team'); }} />,
       ideas: () => <SharedIdeasView {...scope} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} onOpenCard={openProjectCard} />,
       whiteboard: () => collaboration('whiteboard'),
@@ -1104,7 +1106,9 @@ export function App() {
         // IdeasView already checks unsaved text before this explicit action. Placement finishes while its save is still busy.
         setWhiteboardOpenNodeId(nodeId); currentView.current = 'whiteboard'; setCurrentView('whiteboard');
           }} openIdeaId={ideaOpenId} openPlacement={ideaPlacementDraft?.projectId === snapshot.project.id && ideaPlacementDraft.ideaId === ideaOpenId ? ideaPlacementDraft.placement : null} onIdeaOpened={() => { setIdeaOpenId(null); setIdeaPlacementDraft(null); }} onNavigate={setView} registerLeaveGuard={register.ideas} language={language} />,
-      activity: () => <ActivityView snapshot={snapshot} openSession={navigationTarget?.kind === 'session' ? navigationTarget : null} onSessionClosed={() => setNavigationTarget((old) => old?.kind === 'session' ? null : old)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onSaveSessionAsNote={saveSessionAsNote} />,
+      activity: () => <ActivityView snapshot={snapshot} openSession={navigationTarget?.kind === 'session' ? navigationTarget : null} onSessionClosed={() => setNavigationTarget((old) => old?.kind === 'session' ? null : old)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onSaveSessionAsNote={saveSessionAsNote}
+        workspaceId={localLink?.workspaceId} onOpenTeamRun={({ cardId, runId, memberId }) => selectedWorkspace &&
+          openTeamDiscussion({ workspaceId: selectedWorkspace, projectId: snapshot.project.id, memberId, topicCardId: cardId, runId })} />,
       changelog: () => <ChangelogView key={snapshot.project.id} projectId={snapshot.project.id} cardTitles={snapshot.cards} cardId={historyCardId}
         onOpenCard={(id) => navigateToEntity('card', id)} onOpenQaReport={navigateToQaReport} onOpenSession={(id) => void openSessionFromMemory(id)} />,
       workflows: () => <WorkflowView snapshot={snapshot} mutate={mutate} onOpenWorktree={navigateToWorktree} registerLeaveGuard={register.workflows} openWorkflow={navigationTarget?.kind === 'workflow' ? navigationTarget : null} openPlan={openPlan} queueCommand={queueCommand?.projectId === snapshot.project.id ? queueCommand : null} onQueueCommandHandled={() => setQueueCommand(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenSession={(id) => void openSessionFromMemory(id)} onNavigate={setView} language={language} />,
@@ -1287,9 +1291,11 @@ export function App() {
         {snapshot.runPause.state === 'requested' ? <details><summary>{text.finishing(snapshot.runPause.running.length)}</summary><ul>{snapshot.runPause.running.map((item) => <li key={`${item.kind}:${item.id}`}><button type="button" onClick={() => navigateToEntity('card', item.cardId)}>{item.kind === 'agent' ? text.agent : item.kind === 'team-agent' ? text.memberAgent : item.kind === 'integration-test' ? text.integrationTest : text.integration} · {item.title}</button></li>)}</ul></details> : <span>{text.resumeHint}</span>}
       </div> : null}
 
+      <LimitContinueNotice language={language} active={codexAtWork(localSnapshot)} />
       {localSnapshot && <ProjectConflictMonitor key={localSnapshot.project.id} projectId={localSnapshot.project.id}
         sessions={localSnapshot.sessions} running={localSnapshot.runPause.running}
         onOpenCard={id => navigateToEntity('card', id)} />}
+      <GithubDeadlineNotice teams={teamProjects.checked} />
       <RequestedPlanning language={language} onApplied={refresh} />
       {error ? <FailureBanner key={error} text={shownFailure(language, error)} dismissLabel={text.dismissError} onDismiss={() => setError('')} /> : null}
       {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
@@ -1424,7 +1430,11 @@ export function App() {
       projects={projects} activeId={projectId} connections={teamProjects.connections} teamProjects={teamProjects.projects}
       checked={teamProjects.checked}
       activeShared={activeTeamProject && connection ? { ...activeTeamProject, personal: Boolean(connection.personal) } : null}
-      close={() => identity.open(null)} refresh={() => setTeamEpoch(v => v + 1)}
+      close={() => {
+        // A team may have waited for the account that was just connected.
+        if (identity.target?.page === 'github') teamProjects.refresh();
+        identity.open(null);
+      }} refresh={() => setTeamEpoch(v => v + 1)}
       beforeTransfer={canLeaveProject}
       onTransferred={target => {
         // The modal already checked the editor's leave guard before preparing the plan.

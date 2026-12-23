@@ -12,9 +12,11 @@ import { teamCardNumbers } from '../team-card-numbers';
 import { activityLanes, activityWindow, activityStatuses, adoptedBases, codexReceipts,
   combinedTests, currentRead, filterActivity, projectHistory, reportTargets, type ActivityStatus,
   sharedGitReport, visibleCoordination, type ProjectEvent, type ProjectHistory } from '../team-project-activity';
+import { mergeRunEvents, runWorkers, teamRuns, withWorker } from '../team-run-usage';
 import { TeamRunInspection } from './TeamChangelogRuns';
 import { ReportedChecks } from './JointCheckSummaryView';
 import { LocalTeamUsage } from './LocalTeamUsage';
+import { TeamRunPeople } from './TeamRunPeople';
 import { AgentProviderMark, AGENT_KIND_NAMES } from './AgentIdentity';
 import './team-project-activity.css';
 
@@ -26,6 +28,7 @@ type Props = {
   boardReadAt?: number;
   offline?: boolean;
   canStartAgent?: boolean;
+  members?: ReadonlyArray<{ id: string; displayName: string }> | null;
   /** Set while the coordinator keeps code evidence from this person. Nothing protected is asked for then. */
   codeLimit?: CodeLimit;
   results?: ReactNode;
@@ -80,6 +83,38 @@ function useProjectRead<T>(key: string, interval: number, read: (guard: Guard) =
   return page?.key === key ? page : undefined;
 }
 
+type OlderEvents = Pick<ProjectHistory, 'events' | 'hasMore'>;
+/** Older reports only arrive on request. They stay loaded while the latest page moves on. */
+function useOlderEvents(props: Current, latest: ProjectHistory | null) {
+  const { onDenied } = props;
+  const [kept, setKept] = useState<OlderEvents | null>(null);
+  const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => {
+    if (latest) setKept(previous => previous && mergeRunEvents(previous, latest));
+  }, [latest]);
+  const history = latest && mergeRunEvents(kept, latest);
+  const load = async () => {
+    const first = history?.events[0];
+    if (!first || state === 'loading') return;
+    setState('loading');
+    try {
+      const page = await window.studio.teamMemberRunEvents({ ...projectScope(props), expectedMemberId: props.memberId,
+        beforeSequence: first.sequence });
+      if (!alive.current) return;
+      if (page.events.some(event => event.projectId !== props.projectId)) throw Error();
+      setKept({ events: [...page.events, ...history!.events], hasMore: page.hasMore });
+      setState('idle');
+    } catch (reason) {
+      if (!alive.current) return;
+      if (denied(reason)) onDenied();
+      else setState('failed');
+    }
+  };
+  return { history, state, load, loaded: kept !== null };
+}
+
 function useActivitySources(props: Current, t: Text) {
   const { board, memberId, codeLimit, onDenied } = props;
   const now = Date.now();
@@ -92,7 +127,8 @@ function useActivitySources(props: Current, t: Text) {
       [...page.events, ...(active.checkpoints ?? [])].some(event => event.projectId !== scope.projectId)) throw Error();
     return { ...page, active };
   }, onDenied);
-  const history = recent?.value && currentRead(recent.startedAt, now) ? recent.value : null;
+  const older = useOlderEvents(props, recent?.value && currentRead(recent.startedAt, now) ? recent.value : null);
+  const { history } = older;
   // Confirmed base changes outlive the file shares. Never reconstruct them from a current commit or a test.
   const canReadBases = typeof window.studio.reviewBaseHistory === 'function';
   const baseKey = history && canReadBases && !codeLimit && board.cards.length > 1 ? JSON.stringify([t.locale, board.cards.map(card => card.id).sort()]) : '';
@@ -130,7 +166,7 @@ function useActivitySources(props: Current, t: Text) {
     ...projectHistory(history, board, memberId, Math.max(0, now - recent!.startedAt), t),
     ...(overview ? combinedTests(overview, t) : []), ...receipts, ...(bases?.entries ?? []),
   ] : [];
-  return { entries, history, overview, recent, basesMissing: !canReadBases || Boolean(baseRead && !bases),
+  return { entries, history, older, overview, recent, basesMissing: !canReadBases || Boolean(baseRead && !bases),
     incomplete: Boolean(manager && !overview || overview?.truncated || bases?.truncated ||
       groups.length > reportLimit || reports && receipts.length !== targets.length) };
 }
@@ -262,6 +298,9 @@ function EventRow({ entry, props, numbers, expanded, toggle, confirmedCodex }: {
 
 const ranges = [['entire', 0], ['hour', 1], ['day', 24], ['week', 168]] as const;
 
+/** The app accepts this many runs in one request. Loaded older reports can contain more. */
+const localUsageRuns = 250;
+
 /** Only an explicit provider search may request an index of this member's visible local runs.
  * Never send the search term, fetch a remote profile, or infer a provider from a card assignment. */
 function useProviderSearch(props: Current, entries: ProjectEvent[], query: string) {
@@ -271,8 +310,11 @@ function useProviderSearch(props: Current, entries: ProjectEvent[], query: strin
     item.actor?.id === props.memberId && item.runId === item.ownRun).map(item => item.ownRun!))].sort() : [];
   const key = visibleRuns.length ? JSON.stringify(visibleRuns) : '';
   const page = useProjectRead(key, 30_000, async () => {
-    const data = await window.studio.localTeamUsage({ ...projectScope(props), expectedMemberId: props.memberId, visibleRuns });
-    return codexReceipts(data, entries);
+    const parts = Array.from({ length: Math.ceil(visibleRuns.length / localUsageRuns) }, (_, i) =>
+      visibleRuns.slice(i * localUsageRuns, (i + 1) * localUsageRuns));
+    const receipts = await Promise.all(parts.map(async part => codexReceipts(await window.studio.localTeamUsage({
+      ...projectScope(props), expectedMemberId: props.memberId, visibleRuns: part }), entries)));
+    return new Map(receipts.flatMap(part => [...part]));
   }, props.onDenied);
   const receipts = page?.value && currentRead(page.startedAt, Date.now()) ? page.value : undefined;
   return { receipts, loading: Boolean(key && !page), missing: Boolean(key && page && !receipts), wantsProvider };
@@ -282,11 +324,12 @@ function ActivityBody(props: Current) {
   const language = useUiLanguage();
   const t = projectActivityText[language];
   const { board, attention } = props;
-  const { history, entries, recent, overview, incomplete, basesMissing } = useActivitySources(props, t);
+  const { history, older, entries, recent, overview, incomplete, basesMissing } = useActivitySources(props, t);
   const [hours, setHours] = useState(0);
   const [gitOnly, setGitOnly] = useState(false);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<ActivityStatus>('all');
+  const [workerId, setWorkerId] = useState('');
   const [ids, setIds] = useState<string[]>([]);
   const [expanded, setExpanded] = useState('');
   const [limit, setLimit] = useState(16);
@@ -298,26 +341,50 @@ function ActivityBody(props: Current) {
     setExpanded(items.length === 1 ? items[0]!.id : '');
     setLimit(16);
   };
+  const chooseWorker = (id: string) => { setWorkerId(id); select([]); };
   const reset = () => {
-    setHours(0); setGitOnly(false); setStatus('all'); setQuery(''); select([]);
+    setHours(0); setGitOnly(false); setStatus('all'); setWorkerId(''); setQuery(''); select([]);
     search.current?.focus();
   };
+  const log = useRef<HTMLHeadingElement>(null);
+  const loadedFrom = useRef<HTMLDivElement>(null);
+  const olderLoaded = useRef(false);
+  const hasOlder = Boolean(history?.hasMore);
+  // The button disappears with the last older page. Do not drop the keyboard focus with it.
+  useEffect(() => {
+    if (olderLoaded.current && !hasOlder && document.activeElement === document.body) loadedFrom.current?.focus();
+    olderLoaded.current = false;
+  }, [hasOlder]);
   if (!recent) return <p className="tpa-state" role="status">{t.reading}</p>;
   if (!history) return <p className="tpa-state" role="status">{recent.value ? t.outdated : t.unavailable}</p>;
   const observed = Math.max(Date.parse(board.observedAt), Date.parse(history.active.observedAt));
   const available = entries.filter(entry => entry.at <= observed);
-  const filtered = Boolean(query.trim() || status !== 'all' || gitOnly || hours);
-  const matches = filterActivity(available, board, query, status, gitOnly, provider.receipts);
+  const workers = runWorkers(history);
+  const people = [...new Map(available.flatMap(entry => {
+    const person = entry.runId ? workers.get(entry.runId) : undefined;
+    return person ? [[person.id, person] as const] : [];
+  })).values()].sort((a, b) => a.name.localeCompare(b.name, t.locale) || a.id.localeCompare(b.id));
+  const worker = people.find(person => person.id === workerId);
+  const narrowed = Boolean(query.trim() || status !== 'all' || gitOnly);
+  const filtered = Boolean(narrowed || hours || worker);
+  const matches = filterActivity(withWorker(available, workers, worker?.id ?? ''), board, query, status, gitOnly, provider.receipts);
   const period = activityWindow(matches, observed, hours);
   const selected = new Set(period.points.filter(item => ids.includes(item.id)).map(item => item.id));
   const rows = selected.size ? period.points.filter(item => selected.has(item.id)) : period.points;
   const first = rows[0];
   const selection = selected.size && first ? clusterTitle(first.actor?.name ??
     (first.tone === 'base' ? t.base : first.commit ? t.checks : t.coordinator), [...rows].reverse(), t) : '';
+  const showReports = (runId: string) => {
+    select(period.points.filter(entry => entry.runId === runId));
+    log.current?.focus();
+  };
   const numbers = teamCardNumbers(board.cards);
   const current = period.points.filter(entry => entry.current);
   const stopping = current.filter(entry => entry.current === 'stopping').length;
   const uncertain = current.filter(entry => entry.current === 'uncertain').length;
+  const counted = teamRuns(history, board);
+  const inPeriod = (run: { at: number; person: { id: string } }) => (!worker || run.person.id === worker.id) &&
+    (!hours || run.at >= observed - hours * 3_600_000);
   const truncated = board.truncated || history.active.checkpointsTruncated || history.active.truncated || history.hasMore;
   return <>
     <div className="tpa-context">
@@ -335,7 +402,7 @@ function ActivityBody(props: Current) {
             onChange={event => { setQuery(event.target.value); select([]); }} />
         </label>
         <label>{t.period}
-          <select value={hours} onChange={event => { setHours(Number(event.target.value)); select([]); }}>
+          <select className="tpa-period" value={hours} onChange={event => { setHours(Number(event.target.value)); select([]); }}>
             {ranges.map(([key, value]) => <option key={value} value={value}>{t[key]}</option>)}
           </select>
         </label>
@@ -344,6 +411,12 @@ function ActivityBody(props: Current) {
             {activityStatuses.map(value => <option key={value} value={value}>{t[value]}</option>)}
           </select>
         </label>
+        {(people.length > 1 || worker) && <label>{t.runBy}
+          <select className="tpa-worker" value={worker?.id ?? ''} onChange={event => chooseWorker(event.target.value)}>
+            <option value="">{t.all}</option>
+            {people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
+          </select>
+        </label>}
         {(available.some(item => item.commit) || gitOnly) && <button type="button" className="tpa-git-filter" aria-pressed={gitOnly}
           onClick={() => { setGitOnly(value => !value); select([]); }}>
           {gitOnly ? <Check size={16} aria-hidden="true" /> : <GitCommitHorizontal size={16} aria-hidden="true" />}{t.gitOnly}
@@ -360,13 +433,23 @@ function ActivityBody(props: Current) {
       <TimePlot period={period} selection={selected} select={select} />
       <p className="tpa-hint">{t.hint}</p>
     </> : !provider.loading && <div className="tpa-empty" role="status">
-      <h3>{query.trim() || status !== 'all' ? t.noResults : gitOnly ? t.noGit : hours ? t.noPeriod : t.empty}</h3>
+      <h3>{query.trim() || status !== 'all' || worker ? t.noResults : gitOnly ? t.noGit : hours ? t.noPeriod : t.empty}</h3>
       {filtered ? <button type="button" onClick={reset}>{t.showAll}</button> : <p>{t.auto}</p>}
     </div>}
+    {(history.hasMore || older.loaded) && history.events[0] && <div className="tpa-since" ref={loadedFrom} tabIndex={-1}>
+      <span>{t.since} {t.shortDate.format(Date.parse(history.events[0].occurredAt))} {stamp(Date.parse(history.events[0].occurredAt), t)}</span>
+      {history.hasMore ? <button type="button" className="tpa-older" aria-disabled={older.state === 'loading'}
+        onClick={() => { olderLoaded.current = true; void older.load(); }}>{older.state === 'loading' ? t.olderLoading : t.older}</button>
+        : <span>{t.oldest}</span>}
+      {older.state === 'failed' && <p role="alert">{t.olderFailed}</p>}
+    </div>}
     {attention?.(overview)}
+    {!narrowed && <TeamRunPeople runs={counted.runs.filter(inPeriod)} unstarted={counted.unstarted.filter(inPeriod).length}
+      person={worker} choose={chooseWorker} cards={board.cards} numbers={numbers} onOpenCard={props.onOpenCard} members={props.members}
+      reported={new Set(period.points.flatMap(entry => entry.runId ?? []))} onShowReports={showReports} />}
     {period.points.length > 0 && <section className="tpa-log" aria-label={t.events}>
       <div className="tpa-log-heading">
-        <h3 aria-live="polite">{selection ? t.selection : t.events} <span>{rows.length}</span></h3>
+        <h3 aria-live="polite" ref={log} tabIndex={-1}>{selection ? t.selection : t.events} <span>{rows.length}</span></h3>
         {selection && <>
           <span className="tpa-selection">{selection}</span>
           <button type="button" className="tpa-reset" onClick={() => select([])}>
@@ -383,6 +466,7 @@ function ActivityBody(props: Current) {
       <summary>{t.sources}{truncated || incomplete ? ' · ' + t.limited : ''}</summary>
       <p>{t.coverage}</p>
       <p>{t.freshness}</p>
+      <p>{t.runScope}</p>
       {board.truncated && <p>{t.partialBoard}</p>}
       {incomplete && <p>{t.partialGroups}</p>}
       {props.codeLimit ? <p>{codeLimitText(language, props.codeLimit)}</p> : <>

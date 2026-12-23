@@ -1,0 +1,18 @@
+.queue-width { display: grid; gap: 6px; margin: 12px 0; }
+.queue-width .section-copy { margin: 0; max-width: 74ch; }
+.queue-cards { margin: 18px 0; font-size: 13px; }
+.queue-cards > strong { display: block; color: var(--text); font-weight: 600; }
+.queue-cards .section-copy { margin: 6px 0 0; }
+.queue-cards ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.queue-cards li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; padding: 9px 0; border-top: 1px solid var(--border); color: var(--text); line-height: 1.5; }
+.queue-cards li > div:first-child { flex: 1 1 280px; min-width: 0; }
+.queue-cards li :is(span, small, .queue-card-link) { overflow-wrap: anywhere; }
+.queue-cards li small { display: block; color: var(--muted); font-size: 13px; line-height: 1.5; }
+/* The reason of a waiting card always stands below its title. */
+.queue-cards li > small { flex-basis: 100%; }
+.queue-card-link { appearance: none; border: 0; background: none; padding: 0; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
+.queue-card-link:hover { text-decoration-color: currentColor; }
+.queue-card-link:focus-visible, .queue-card-actions a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.queue-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.queue-card-actions a { color: var(--accent); }
+.queue-cards-more { margin-top: 10px; }

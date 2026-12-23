@@ -20,6 +20,8 @@ it('shows only short IDs, types and lengths of selected project knowledge for th
   ];
   const sessionRunEvidence: StudioAPI['sessionRunEvidence'] = async ({ sessionId, projectId }) => ({
     projectId, sessionId, cardId: 'card', linkedQa: [],
+    ...(sessionId === 'new' ? { startPackage: { characters: 1_900, left: [{ id: 'whiteboard' as const, reason: 'chosen' as const }],
+      parts: [{ id: 'title' as const, characters: 40 }, { id: 'criteria' as const, characters: 300, count: 3 }] } } : {}),
     ...(sessionId === 'new' ? { tokens: { inputTokens: 650, cachedInputTokens: 500, outputTokens: 52 } } : {}),
     launch: {
       sessionId, agentName: 'Local', agentKind: 'codex', mode: 'one-shot', configuredModel: null,
@@ -36,8 +38,9 @@ it('shows only short IDs, types and lengths of selected project knowledge for th
   const root = createRoot(host);
   try {
     await act(async () => { root.render(<SessionEvidencePanel sessions={sessions} archived={false} onOpenQa={vi.fn()} />); });
-    expect(host.textContent).toContain('Ausgewähltes Projektwissen');
-    expect(host.textContent).toContain('Auftragsänderung · Verknüpfte Whiteboard-Inhalte');
+    // The exact list of parts replaces the rough sources of older runs.
+    expect(host.textContent).toContain('MitgegebenTitel und Abnahmekriterien (3) · 1.900 Zeichen. Nicht dabei: Notizen vom Whiteboard (abgewählt).');
+    expect(host.textContent).not.toContain('Eingabequellen');
     expect(host.textContent).toContain('Git dddddddddd · Mindestens eine Datei fehlt');
     expect(host.textContent).toContain('3 Auszüge aus dem Projektwissen');
     expect(host.textContent).toContain('Entscheidung #120abc · 34 Zeichen');
@@ -55,7 +58,8 @@ it('shows only short IDs, types and lengths of selected project knowledge for th
       select.value = 'old';
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
-    expect(host.textContent).toContain('Kartentitel und Beschreibung');
+    expect(host.textContent).toContain('EingabequellenKartentitel und Beschreibung');
+    expect(host.textContent).not.toContain('Mitgegeben');
     expect(host.textContent).not.toContain('Projektwissen');
     expect(host.textContent).not.toContain('Git dddddddddd');
     expect(host.textContent).not.toContain('#013abc');

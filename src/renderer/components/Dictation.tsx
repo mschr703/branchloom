@@ -38,7 +38,7 @@ function DictationPanel({ dictation, view, language }: { dictation: DictationCon
   return createPortal(<Panel dictation={dictation} view={view} language={language} />, place);
 }
 
-function Panel({ dictation, view: { phase, held, target }, language }: { dictation: DictationControl; view: DictationView; language: LanguagePreference }) {
+function Panel({ dictation, view: { phase, live, held, target }, language }: { dictation: DictationControl; view: DictationView; language: LanguagePreference }) {
   const t = voiceText(language);
   const panel = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState('');
@@ -50,7 +50,7 @@ function Panel({ dictation, view: { phase, held, target }, language }: { dictati
     const covers = field && field.bottom > window.innerHeight - own.height - 2 * EDGE && field.top < window.innerHeight
       && field.right > (window.innerWidth - own.width) / 2 && field.left < (window.innerWidth + own.width) / 2;
     element.dataset.place = covers ? 'top' : 'bottom';
-  }, [target, held?.reason, phase.kind]);
+  }, [target, held?.reason, phase.kind, live !== null]);
   const words = useRef<HTMLTextAreaElement>(null);
   // The terminal keeps Tab for itself, so the way to the button starts here.
   useEffect(() => { if (held?.reason === 'terminal') words.current?.focus(); }, [held?.reason, held?.text]);
@@ -65,6 +65,7 @@ function Panel({ dictation, view: { phase, held, target }, language }: { dictati
       {phase.kind === 'recording' && <Elapsed since={phase.startedAt} />}
       <button type="button" className="secondary-button" aria-label={t.cancelRecording} title="Esc" onMouseDown={keepCaret} onClick={dictation.cancel}>{t.cancel}</button>
     </div>}
+    {active && live && <p className="dictation-live" data-empty={!live.text || undefined}><span>{live.text || (live.late ? t.liveLate : t.liveWait)}</span></p>}
     {phase.kind === 'sending' && <div className="dictation-state">
       <p role="status">{t[phase.chat]}<small>{t.sendingStops}</small></p>
       <button type="button" className="secondary-button" title="Esc" onMouseDown={keepCaret} onClick={dictation.cancel}>{t.dontSend}</button>

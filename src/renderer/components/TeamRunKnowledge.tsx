@@ -1,5 +1,5 @@
 import { BookOpen, ChevronRight } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { CARD_MEMORY_MAX_CHARACTERS } from '../../shared/card-memory';
 import type { ReferenceChoice } from '../../shared/card-reference';
 import { RUN_KNOWLEDGE_LIMIT, runKnowledgeText, type RunKnowledge, type RunKnowledgeItem } from '../../shared/run-knowledge';
@@ -11,10 +11,12 @@ import './card-memory-picker.css';
 const same = (a: ReferenceChoice, b: ReferenceChoice) => a.id === b.id && a.stamp === b.stamp;
 
 /** Released references for one own run. Nothing is chosen in advance. The device reads the texts again before it starts. */
-export function TeamRunKnowledge({ workspaceId, projectId, memberId, cardId, revision, language, disabled, failure, choice }: {
+export function TeamRunKnowledge({ workspaceId, projectId, memberId, cardId, revision, language, disabled, failure, onChoice }: {
   workspaceId: string; projectId: string; memberId: string; cardId: string; revision: number; language: LanguagePreference; disabled: boolean;
   /** A refused start. The choice may be the reason, so it is checked again. */
-  failure: string; choice: RefObject<ReferenceChoice[]>;
+  failure: string;
+  /** Has to stay the same function, or a choice is lost with every render. */
+  onChoice: (choice: ReferenceChoice[]) => void;
 }) {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
@@ -28,10 +30,10 @@ export function TeamRunKnowledge({ workspaceId, projectId, memberId, cardId, rev
 
   function choose(next: RunKnowledgeItem[]) {
     current.current = next;
-    choice.current = next.map(({ id, stamp }) => ({ id, stamp }));
+    onChoice(next.map(({ id, stamp }) => ({ id, stamp })));
     setChosen(next);
   }
-  useEffect(() => () => { choice.current = []; }, [choice]);
+  useEffect(() => () => onChoice([]), [onChoice]);
   useEffect(() => {
     let active = true;
     if (typeof window.studio.teamRunKnowledge !== 'function') return;

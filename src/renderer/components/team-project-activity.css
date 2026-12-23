@@ -21,8 +21,8 @@
   font-weight: 570;
   letter-spacing: -.025em;
 }
-.team-project-activity :where(.tpa-refresh, .tpa-point, .tpa-reset, .tpa-git-filter, .tpa-more, .tpa-event-summary,
-  .tpa-cards button, .tpa-empty button) {
+.team-project-activity :where(.tpa-refresh, .tpa-point, .tpa-reset, .tpa-git-filter, .tpa-more, .tpa-older, .tpa-event-summary,
+  .tpa-table button, .tpa-cards button, .tpa-empty button) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -39,10 +39,10 @@
   text-align: left;
   cursor: pointer;
 }
-.team-project-activity :is(.tpa-refresh, .tpa-reset, .tpa-more, .tpa-cards button, .tpa-empty button):hover {
+.team-project-activity :is(.tpa-refresh, .tpa-reset, .tpa-more, .tpa-older, .tpa-table button, .tpa-cards button, .tpa-empty button):hover {
   background: var(--surface-3);
 }
-.team-project-activity :is(.tpa-refresh, .tpa-reset, .tpa-more, .tpa-cards button, .tpa-empty button):active {
+.team-project-activity :is(.tpa-refresh, .tpa-reset, .tpa-more, .tpa-older, .tpa-table button, .tpa-cards button, .tpa-empty button):active {
   transform: scale(.98);
 }
 .team-project-activity :is(button, select, input, summary):focus-visible {
@@ -93,6 +93,7 @@
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+.tpa-context .tpa-worker { max-width: 220px; }
 .tpa-warn { color: var(--warning); font-weight: 540; }
 .tpa-state, .tpa-empty {
   padding: 32px 0;
@@ -101,7 +102,7 @@
   border-top: 1px solid var(--border);
   max-width: 70ch;
 }
-.tpa-empty h3, .tpa-log-heading h3 {
+.tpa-empty h3, .tpa-log-heading h3, .tpa-people h3 {
   font-size: 16px;
   font-weight: 550;
   margin: 0;
@@ -211,6 +212,49 @@
   margin: 10px 0 12px;
   max-width: 74ch;
 }
+.tpa-since {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 20px;
+  min-height: 36px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.tpa-since p { flex-basis: 100%; margin: 4px 0; color: var(--danger); }
+.team-project-activity .tpa-older { margin-left: -8px; color: var(--focus); font-size: 13px; }
+.tpa-older[aria-disabled="true"] { cursor: default; opacity: .7; }
+
+.tpa-people { margin-top: 20px; }
+.tpa-people h3 { padding: 8px 0; }
+.tpa-people h4 { margin: 16px 0 4px; font-size: 14px; font-weight: 530; }
+.tpa-people p { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+.tpa-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tpa-table :is(th, td) {
+  padding: 4px 24px 4px 0;
+  border-top: 1px solid var(--border);
+  font-weight: 400;
+  text-align: left;
+  color: var(--soft);
+}
+.tpa-table :is(th, td):last-child { padding-right: 0; }
+.tpa-table thead th { padding-block: 6px; border-top: none; color: var(--muted); }
+.tpa-table tbody th { width: 34%; overflow-wrap: anywhere; }
+.tpa-person-runs tbody th { width: 46%; }
+.team-project-activity .tpa-table button { margin-left: -8px; font-size: 14px; font-weight: 510; }
+.team-project-activity .tpa-person-runs button { font-weight: 450; }
+.team-project-activity .tpa-person-runs thead button { gap: 4px; min-height: 28px; color: var(--muted); font-size: 13px; font-weight: 400; }
+.team-project-activity .tpa-person-runs th[aria-sort] button { color: var(--text); font-weight: 530; }
+.team-project-activity .tpa-person-runs td:last-child button { color: var(--focus); font-size: 13px; }
+.team-project-activity .tpa-table button[aria-pressed="true"] {
+  color: var(--focus);
+  background: color-mix(in srgb, var(--focus) 12%, var(--surface));
+}
+.tpa-table [data-result="succeeded"] { color: var(--positive); }
+.tpa-table [data-result="failed"] { color: var(--danger); }
+.tpa-table [data-result="resolved"] { color: var(--warning); }
+
 .tpa-log { margin-top: 20px; }
 .tpa-log-heading { min-height: 40px; margin-bottom: 4px; }
 .tpa-log-heading h3 span { color: var(--muted); font-weight: 430; font-size: 14px; margin-left: 6px; }
@@ -294,11 +338,26 @@
   .tpa-context label { justify-content: space-between; flex: 1 1 auto; }
   .tpa-context .tpa-search { flex-basis: 100%; }
   .tpa-context select { flex: 1; }
+  .tpa-context .tpa-worker { max-width: none; }
   .tpa-search input { min-height: 44px; }
   .tpa-cards .cl-inspector button { min-width: 44px; min-height: 44px; }
-  .team-project-activity :is(.tpa-refresh, .tpa-reset, .tpa-git-filter, .tpa-more, .tpa-cards button, .tpa-empty button, .tpa-context select, .tpa-sources summary) {
+  .team-project-activity :is(.tpa-refresh, .tpa-reset, .tpa-git-filter, .tpa-more, .tpa-older, .tpa-table button, .tpa-cards button, .tpa-empty button, .tpa-context select, .tpa-sources summary) {
     min-height: 44px;
   }
+  /* One block per person or run. Every value keeps its name. */
+  .tpa-table, .tpa-table tbody { display: block; }
+  .tpa-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tpa-table tbody tr { display: flex; flex-wrap: wrap; gap: 0 16px; padding: 4px 0 8px; border-top: 1px solid var(--border); }
+  .tpa-table tbody :is(th, td) { width: auto; padding: 0; border: none; }
+  .tpa-table tbody th { flex: 1 0 100%; order: -1; }
+  .tpa-table td::before { content: attr(data-label) ' '; color: var(--muted); }
+  /* The headings stay visible here, they sort the runs. The way to the reports sits next to the card. */
+  .tpa-person-runs thead { position: static; display: block; width: auto; height: auto; clip-path: none; }
+  .tpa-person-runs thead tr { display: flex; flex-wrap: wrap; gap: 0 14px; }
+  .tpa-person-runs thead th { padding: 0; }
+  .tpa-person-runs tbody th { flex: 1 0 calc(100% - 116px); }
+  .tpa-person-runs tbody td:last-child { flex: 0 0 auto; max-width: 100px; margin-left: auto; order: -1; }
+  .team-project-activity .tpa-person-runs td:last-child button { margin: 0 -8px 0 0; }
 }
 @container project-history (max-width: 520px) {
   .tpa-header h2 { font-size: 20px; }

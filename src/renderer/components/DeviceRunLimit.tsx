@@ -5,6 +5,8 @@ import { shownFailure } from '../phrase-book';
 import { useDeviceRuns } from '../useDeviceRuns';
 import { AnswerPauseChoice } from './AnswerPause';
 import { answerPauseCopy } from './answer-pause-language';
+import { LimitContinueChoice } from './UsageLimit';
+import { usageLimitCopy } from './usage-limit-language';
 import { QuestionJumpSetting } from './QuestionJumpSetting';
 import { deviceRunCopy } from './device-runs-language';
 import './device-runs.css';
@@ -33,6 +35,7 @@ export function DeviceRunLimit({ language, overview, onSaved, labelledBy }: {
 export function DeviceRunLimitSettings({ language }: { language: LanguagePreference }) {
   const t = deviceRunCopy(language);
   const pause = answerPauseCopy(language);
+  const limit = usageLimitCopy(language);
   const { overview, failed, accept } = useDeviceRuns();
   return <><div className="app-language-settings device-run-settings"><div><h4 id="app-device-runs-heading">{t.title}</h4>
     <p><span id="app-device-runs-limit">{t.limit}</span>. {t.limitHint}</p>
@@ -42,6 +45,10 @@ export function DeviceRunLimitSettings({ language }: { language: LanguagePrefere
   <div className="app-language-settings device-run-settings answer-pause-settings"><div><h4 id="app-answer-pause-heading">{pause.title}</h4>
     <p>{pause.hint}</p></div>
     <AnswerPauseChoice language={language} overview={overview} onSaved={accept} labelledBy="app-answer-pause-heading" />
+  </div>
+  <div className="app-language-settings limit-continue-settings"><div><h4>{limit.title}</h4>
+    <p id="app-limit-continue-hint">{limit.hint}</p></div>
+    <LimitContinueChoice language={language} overview={overview} onSaved={accept} describedBy="app-limit-continue-hint" />
   </div>
   <QuestionJumpSetting language={language} /></>;
 }

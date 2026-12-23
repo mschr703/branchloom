@@ -1,3 +1,4 @@
+import { queueWorkflowIds } from '../shared/queue-cards';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { runCardQa } from './card-qa';
@@ -55,7 +56,7 @@ export function queueAutoQaCurrent(store: StudioStore, projectId: string, workfl
 export async function runAutomaticQueueQa(store: StudioStore, runner: DevEnvironmentRunner,
   projectId: string, workflowId: string, cardId: string): Promise<void> {
   const queue = store.projectQueue(projectId);
-  if (queue.state !== 'running' || queue.activeWorkflowId !== workflowId || !queue.autoQa)
+  if (queue.state !== 'running' || !queueWorkflowIds(queue).includes(workflowId) || !queue.autoQa)
     throw new Error('The queue no longer authorizes automatic browser QA.');
   const test = integrationEvidence(store, cardId).test;
   if (!test || test.state !== 'passed' || !test.current || !test.endedAt)
@@ -70,7 +71,7 @@ export async function runAutomaticQueueQa(store: StudioStore, runner: DevEnviron
 
   const stillAuthorized = (): void => {
     const current = store.projectQueue(projectId);
-    if (current.state !== 'running' || current.activeWorkflowId !== workflowId
+    if (current.state !== 'running' || !queueWorkflowIds(current).includes(workflowId)
       || currentActivationId(store, projectId) !== activationId)
       throw new Error('The queue changed before the managed browser QA preview started.');
   };
@@ -99,7 +100,7 @@ export async function runAutomaticQueueQa(store: StudioStore, runner: DevEnviron
     if (latest?.id === run.id && (latest.state === 'starting' || latest.state === 'ready')) runner.stop(run.id);
   }
   if (!reportId || store.projectQueue(projectId).state !== 'running'
-    || store.projectQueue(projectId).activeWorkflowId !== workflowId
+    || !queueWorkflowIds(store.projectQueue(projectId)).includes(workflowId)
     || currentActivationId(store, projectId) !== activationId)
     throw new Error('The queue changed during browser QA; review the saved report.');
   store.db.prepare(`INSERT INTO queue_auto_qa_receipts

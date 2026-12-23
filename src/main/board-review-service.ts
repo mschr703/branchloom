@@ -6,6 +6,7 @@ import type { StudioStore } from './store';
 import { CustomRoles } from './custom-roles';
 import { boardReviewData, boardRoles } from './board-reviews';
 import { isVisualReviewer } from './visual-review-cli';
+import { canReviewDesign } from './design-review-cli';
 import { runIsolatedTextReview } from './device-manager-cli';
 import { assertSafeModelContext } from './sensitive-content';
 import { projectPauseRequested } from './project-pause';
@@ -36,6 +37,17 @@ export function boardReviewProfiles(store:StudioStore,scope:RoleScope) {
     .all(scopeKey(scope)) as {role:string;agent_id:string}[];
 }
 
+const installProfiles = (store: StudioStore) => store.db.exec(`CREATE TABLE IF NOT EXISTS device_review_agents(
+  scope TEXT NOT NULL, role TEXT NOT NULL, agent_id TEXT NOT NULL, PRIMARY KEY(scope,role));`);
+
+/** The person's own choice on this device. Null removes it. */
+export function chooseBoardReviewer(store: StudioStore, scope: RoleScope, role: string, agentId: string | null) {
+  installProfiles(store);
+  if (agentId === null) store.db.prepare('DELETE FROM device_review_agents WHERE scope=? AND role=?').run(scopeKey(scope),role);
+  else store.db.prepare(`INSERT INTO device_review_agents(scope,role,agent_id) VALUES(?,?,?)
+    ON CONFLICT(scope,role) DO UPDATE SET agent_id=excluded.agent_id`).run(scopeKey(scope),role,agentId);
+}
+
 /** Keep profile bindings and advisory responses on the requesting device. */
 export class BoardReviewService {
   private active?: Active;
@@ -44,9 +56,8 @@ export class BoardReviewService {
   private local: CustomRoles;
   constructor(private store: StudioStore, private remote: Remote, private run = runIsolatedTextReview) {
     this.local = new CustomRoles(store,remote);
-    store.db.exec(`CREATE TABLE IF NOT EXISTS device_review_agents(
-        scope TEXT NOT NULL, role TEXT NOT NULL, agent_id TEXT NOT NULL, PRIMARY KEY(scope,role));
-      CREATE TABLE IF NOT EXISTS device_review_opinions(
+    installProfiles(store);
+    store.db.exec(`CREATE TABLE IF NOT EXISTS device_review_opinions(
         scope TEXT NOT NULL, review_id TEXT NOT NULL, fingerprint TEXT NOT NULL, response TEXT NOT NULL,
         PRIMARY KEY(scope,review_id));`);
   }
@@ -59,7 +70,8 @@ export class BoardReviewService {
     const data = team ? await this.remote.boardReviews({ projectId, workspaceId:team.workspaceId, expectedMemberId:team.expectedMemberId },change) :
       boardReviewData(this.store.db,projectId,change,true,null,localRoles.map(r=>r.id));
     if (this.closed) throw Error(changed);
-    const agents = this.store.agents().filter(isVisualReviewer).map(({ id,name,kind,model }) => ({ id,name,kind,model }));
+    // Claude Code only takes the design review of a finished local card. The short text opinions stay with Codex.
+    const agents = this.store.agents().filter(agent => isVisualReviewer(agent) || (!team && canReviewDesign(agent))).map(({ id,name,kind,model }) => ({ id,name,kind,model }));
     const mappings = boardReviewProfiles(this.store,scope);
     const reviewers: BoardReviewer[] = boardRoles.map(kind => {
       const id = mappings.find(m=>m.role===kind)?.agent_id;
@@ -159,11 +171,9 @@ export class BoardReviewService {
     if (request.action === 'profile') {
       const data = await this.snapshot(scope,{action:'list'});
       if (!data.canEdit || !boardRoles.some(k=>k===request.role) ||
-        request.agentId !== null && !data.agents.some(a=>a.id===request.agentId)) throw Error(changed);
+        request.agentId !== null && !data.agents.some(a=>a.id===request.agentId && (a.kind === 'codex' || request.role === 'design'))) throw Error(changed);
       this.cancelProject(projectId);
-      if (request.agentId === null) this.store.db.prepare('DELETE FROM device_review_agents WHERE scope=? AND role=?').run(key,request.role);
-      else this.store.db.prepare(`INSERT INTO device_review_agents(scope,role,agent_id) VALUES(?,?,?)
-        ON CONFLICT(scope,role) DO UPDATE SET agent_id=excluded.agent_id`).run(key,request.role,request.agentId);
+      chooseBoardReviewer(this.store,scope,request.role,request.agentId);
       return this.snapshot(scope,{action:'list'});
     }
     if (change.action !== 'list') this.cancelProject(projectId);

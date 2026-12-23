@@ -1,0 +1,126 @@
+import type { StartPackageReceipt, StartPartId, StartPartInfo } from '../../shared/start-package';
+import { languageLocale, type LanguagePreference } from '../language';
+import { phraseBook } from '../phrase-book';
+
+export const startPhrases = phraseBook({
+  'Der Agent bekommt: {0} · {1} Zeichen': ['The agent receives: {0} · {1} characters', 'L’agent reçoit : {0} · {1} caractères', '智能体将收到：{0} · {1} 个字符', 'Агент получит: {0} · символов: {1}'],
+  'Vorschau wird gelesen…': ['Reading the preview…', 'Lecture de l’aperçu…', '正在读取预览…', 'Предпросмотр загружается…'],
+  Auftrag: ['task', 'consignes', '任务', 'задание'],
+  '{0} {0|Kriterium|Kriterien}': ['{0} {0|criterion|criteria}', '{0} {0|critère|critères}', '{0} 项标准', '{0} {0|критерий|критерия|критериев}'],
+  '{0} {0|Vorgängerkarte|Vorgängerkarten}': ['{0} {0|prerequisite card|prerequisite cards}', '{0} {0|carte prérequise|cartes prérequises}', '{0} 张前置卡片', '{0} {0|предшествующая карточка|предшествующие карточки|предшествующих карточек}'],
+  '{0} {0|Datei oder Link|Dateien oder Links}': ['{0} {0|file or link|files or links}', '{0} {0|fichier ou lien|fichiers ou liens}', '{0} 个文件或链接', '{0} {0|файл или ссылка|файла или ссылки|файлов или ссылок}'],
+  '{0} {0|offener Befund|offene Befunde}': ['{0} open {0|finding|findings}', '{0} {0|constat ouvert|constats ouverts}', '{0} 项未解决的发现', '{0} {0|открытое замечание|открытых замечания|открытых замечаний}'],
+  '{0} {0|Antwort|Antworten} von dir': ['{0} of your answers', '{0} de vos réponses', '你的 {0} 条回答', '{0} {0|ваш ответ|ваших ответа|ваших ответов}'],
+  '{0} {0|Projektregel|Projektregeln}': ['{0} project {0|rule|rules}', '{0} {0|règle|règles} du projet', '{0} 条项目规则', '{0} {0|правило|правила|правил} проекта'],
+  '{0} {0|Auszug|Auszüge} aus Memory': ['{0} {0|excerpt|excerpts} from Memory', '{0} {0|extrait|extraits} de la mémoire', '{0} 段记忆摘录', '{0} {0|фрагмент|фрагмента|фрагментов} из памяти'],
+  '{0} {0|weiterer Teil|weitere Teile}': ['{0} more {0|part|parts}', '{0} {0|autre partie|autres parties}', '另外 {0} 个部分', 'ещё {0} {0|часть|части|частей}'],
+
+  Titel: ['Title', 'Titre', '标题', 'Название'],
+  'Bereich und Labels': ['Area and labels', 'Domaine et étiquettes', '领域和标签', 'Область и метки'],
+  Beschreibung: ['Description', 'Description de la carte', '描述', 'Описание'],
+  'Frühere Nachrichten': ['Earlier messages', 'Messages précédents', '之前的消息', 'Прежние сообщения'],
+  'Dein Text für diesen Start': ['Your text for this start', 'Votre texte pour ce lancement', '你为本次启动写的内容', 'Ваш текст для этого запуска'],
+  Abnahmekriterien: ['Acceptance criteria', 'Critères d’acceptation', '验收标准', 'Критерии приёмки'],
+  'Schritt im Workflow': ['Workflow step', 'Étape du workflow', '工作流步骤', 'Шаг рабочего процесса'],
+  'Geplanter Schritt': ['Planned step', 'Étape prévue', '计划步骤', 'Запланированный шаг'],
+  'Teil einer größeren Karte': ['Part of a larger card', 'Partie d’une carte plus grande', '属于一张更大的卡片', 'Часть большей карточки'],
+  'Grund der Änderung': ['Reason for the change', 'Raison de la modification', '更改原因', 'Причина изменения'],
+  'Übergabe vom letzten Agenten': ['Handoff from the last agent', 'Transmission du dernier agent', '上一个智能体的交接', 'Передача от прошлого агента'],
+  'Ergebnisse der Vorgängerkarten': ['Results of the prerequisite cards', 'Résultats des cartes prérequises', '前置卡片的结果', 'Результаты предшествующих карточек'],
+  'Fehlender Code': ['Missing code', 'Code manquant', '缺少的代码', 'Недостающий код'],
+  'Früherer Lauf dieser Karte': ['Earlier run of this card', 'Exécution précédente de cette carte', '此卡片之前的运行', 'Прошлый запуск этой карточки'],
+  'Offene Befunde': ['Open findings', 'Constats ouverts', '未解决的发现', 'Открытые замечания'],
+  'Deine Antworten': ['Your answers', 'Vos réponses', '你的回答', 'Ваши ответы'],
+  'Dateien, Ordner und Links': ['Files, folders and links', 'Fichiers, dossiers et liens', '文件、文件夹和链接', 'Файлы, папки и ссылки'],
+  Projektregeln: ['Project rules', 'Règles du projet', '项目规则', 'Правила проекта'],
+  'Regeln des Repositorys': ['Rules of the repository', 'Règles du dépôt', '仓库规则', 'Правила репозитория'],
+  'Rolle des Agenten': ['Role of the agent', 'Rôle de l’agent', '智能体的角色', 'Роль агента'],
+  Designregeln: ['Design rules', 'Règles de design', '设计规则', 'Правила дизайна'],
+  'Freigegebener Entwurf': ['Approved draft', 'Maquette validée', '已批准的草图', 'Одобренный эскиз'],
+  'API-Vertrag': ['API contract', 'Contrat d’API', 'API 约定', 'Контракт API'],
+  Komponenten: ['Components', 'Composants', '组件', 'Компоненты'],
+  'Notizen vom Whiteboard': ['Whiteboard notes', 'Notes du whiteboard', '白板笔记', 'Заметки с холста'],
+  'Auszüge aus Memory': ['Excerpts from Memory', 'Extraits de la mémoire', '记忆摘录', 'Фрагменты из памяти'],
+  'Absprachen im Team': ['Team agreements', 'Accords de l’équipe', '团队约定', 'Договорённости в команде'],
+  'Änderungen zum Prüfen': ['Changes to review', 'Modifications à vérifier', '待审查的更改', 'Изменения для проверки'],
+  'Bitte um eine Übergabe': ['Request for a handoff', 'Demande de transmission', '请求交接说明', 'Просьба о передаче'],
+  'Am Ende schreibt der Agent eine kurze Übergabe für den Teamserver. Lesen können sie Mitglieder, die hier Agenten starten dürfen.': ['At the end the agent writes a short handoff for the team server. Members who may start agents here can read it.', 'À la fin, l’agent rédige une courte transmission pour le serveur d’équipe. Les membres autorisés à lancer des agents ici peuvent la lire.', '智能体结束时会为团队服务器写一份简短交接。可在此启动智能体的成员都能阅读。', 'В конце агент пишет короткую передачу для сервера команды. Читать её могут участники с правом запускать здесь агентов.'],
+  'Hinweise zu Werkzeugen': ['Notes on tools', 'Indications sur les outils', '工具说明', 'Указания по инструментам'],
+
+  '{0} ({1})': ['{0} ({1})', '{0} ({1})', '{0}（{1}）', '{0} ({1})'],
+  '{0} Zeichen': ['{0} characters', '{0} caractères', '{0} 个字符', 'символов: {0}'],
+  '{0} {0|weiterer passt|weitere passen} nicht hinein': ['{0} more {0|does|do} not fit', '{0} de plus ne {0|tient|tiennent} pas', '另有 {0} 项放不下', 'ещё {0} не {0|помещается|помещаются|помещаются}'],
+  'passt nicht mehr hinein': ['no longer fits', 'ne tient plus', '已放不下', 'уже не помещается'],
+  'bleibt weg, sieht nach Zugangsdaten aus': ['left out, looks like credentials', 'écarté, ressemble à des identifiants', '已省略，疑似凭据', 'не передаётся, похоже на учётные данные'],
+  'abgewählt': ['deselected', 'désélectionné', '已取消选择', 'не выбрано'],
+  'Genauer Text': ['Exact text', 'Texte exact', '完整文本', 'Точный текст'],
+  'Der Startauftrag ist um {0} Zeichen zu lang. Kürze Beschreibung, eigenen Auftrag, Kriterien oder ausgewähltes Wissen.': ['The task is {0} characters too long. Shorten the description, your own text, the criteria or the selected knowledge.', 'Les consignes dépassent la limite de {0} caractères. Raccourcissez la description, votre texte, les critères ou les extraits choisis.', '任务超出 {0} 个字符。请缩短描述、你自己的内容、验收标准或所选知识。', 'Задание длиннее допустимого на {0} символов. Сократите описание, свой текст, критерии или выбранные знания.'],
+  'Die Karte hat noch keine Abnahmekriterien. Damit weiß der Agent genauer, wann er fertig ist.': ['This card has no acceptance criteria yet. They tell the agent more precisely when it is done.', 'Cette carte n’a pas encore de critères d’acceptation. Ils indiquent plus précisément à l’agent quand il a terminé.', '这张卡片还没有验收标准。有了它们，智能体能更清楚何时算完成。', 'У карточки ещё нет критериев приёмки. По ним агент точнее поймёт, когда работа готова.'],
+  '{0} {0|Anhang geht|Anhänge gehen} nicht mit. Lege Dateien, die der Agent lesen soll, im Projekt ab und verknüpfe sie hier.': ['{0} {0|attachment does|attachments do} not go along. Put files the agent should read into the project and link them here.', '{0} {0|pièce jointe n’est pas transmise|pièces jointes ne sont pas transmises}. Placez dans le projet les fichiers que l’agent doit lire et liez-les ici.', '{0} 个附件不会一起发送。请把智能体需要阅读的文件放入项目，并在此处关联。', '{0} {0|вложение не передаётся|вложения не передаются|вложений не передаются}. Поместите файлы, которые агент должен прочитать, в проект и привяжите их здесь.'],
+
+  'Code der Vorgängerkarte fehlt': ['Code of the prerequisite card is missing', 'Le code de la carte prérequise manque', '缺少前置卡片的代码', 'Нет кода предшествующей карточки'],
+  'Code von {0} Vorgängerkarten fehlt': ['Code of {0} prerequisite cards is missing', 'Le code de {0} cartes prérequises manque', '缺少 {0} 张前置卡片的代码', 'Нет кода предшествующих карточек: {0}'],
+  '„{0}“ ist noch nicht ins Projekt übernommen.': ['“{0}” has not been merged into the project yet.', '« {0} » n’est pas encore intégrée au projet.', '“{0}”尚未合并到项目中。', '«{0}» ещё не перенесена в проект.'],
+  '„{0}“ hat im eigenen Arbeitsordner noch Änderungen ohne Commit.': ['“{0}” still has changes without a commit in its own folder.', '« {0} » a encore des modifications sans commit dans son propre dossier.', '“{0}”自己的文件夹中仍有未提交的更改。', 'У «{0}» в своей папке ещё есть изменения без коммита.'],
+  'Die Änderungen aus „{0}“ liegen ohne Commit im Projektordner. Ein eigener Arbeitsordner enthält sie erst nach einem Commit.': ['The changes from “{0}” are in the project folder without a commit. A card folder contains them only after a commit.', 'Les modifications de « {0} » se trouvent sans commit dans le dossier du projet. Le dossier d’une carte ne les contient qu’après un commit.', '“{0}”的更改位于项目文件夹中，但尚未提交。提交之后，卡片文件夹才会包含这些更改。', 'Изменения из «{0}» лежат в папке проекта без коммита. В папку карточки они попадут только после коммита.'],
+  '„{0}“ ist im Projekt, aber der Arbeitsordner dieser Karte ist älter.': ['“{0}” is in the project, but the folder of this card is older.', '« {0} » est dans le projet, mais le dossier de cette carte est plus ancien.', '“{0}”已在项目中，但此卡片的文件夹版本较旧。', '«{0}» уже в проекте, но папка этой карточки старее.'],
+  'Git konnte nicht prüfen, ob der Code von „{0}“ schon da ist.': ['Git could not check whether the code of “{0}” is already there.', 'Git n’a pas pu vérifier si le code de « {0} » est déjà présent.', 'Git 无法检查“{0}”的代码是否已存在。', 'Git не смог проверить, есть ли здесь код «{0}».'],
+  'Startest du trotzdem, erfährt der Agent, dass dieser Code fehlt.': ['If you start anyway, the agent is told that this code is missing.', 'Si vous lancez quand même, l’agent est informé que ce code manque.', '如果仍然启动，智能体会得知缺少这些代码。', 'Если всё равно запустить, агент узнает, что этого кода нет.'],
+  'Erst übernehmen': ['Merge it first', 'L’intégrer d’abord', '先合并', 'Сначала перенести'],
+  'Erst aktualisieren': ['Update the folder first', 'Mettre à jour d’abord', '先更新', 'Сначала обновить'],
+  'Trotzdem starten': ['Start anyway', 'Lancer quand même', '仍然启动', 'Всё равно запустить'],
+  'Der Code von {0} fehlt weiterhin. Du hast den Start ohne ihn bestätigt.': ['The code of {0} is still missing. You confirmed starting without it.', 'Le code de {0} manque toujours. Vous avez confirmé le lancement sans ce code.', '{0} 的代码仍然缺少。你已确认在没有这些代码的情况下启动。', 'Кода {0} по-прежнему нет. Вы подтвердили запуск без него.'],
+  '„{0}“': ['“{0}”', '« {0} »', '“{0}”', '«{0}»'],
+
+  'Die Team-Absprache kommt beim Start dazu.': ['The team agreement is added at the start.', 'L’accord d’équipe s’ajoute au lancement.', '团队约定会在启动时加入。', 'Договорённость команды добавится при запуске.'],
+  Mitgegeben: ['Passed along', 'Transmis', '已传递', 'Передано'],
+  'Nicht dabei: {0}.': ['Not included: {0}.', 'Non transmis : {0}.', '未包含：{0}。', 'Не вошло: {0}.'],
+});
+
+type Key = keyof typeof startPhrases.book;
+const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschreibung', conversation: 'Frühere Nachrichten', 'own-task': 'Dein Text für diesen Start',
+  criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', 'next-step': 'Geplanter Schritt', split: 'Teil einer größeren Karte',
+  predecessors: 'Ergebnisse der Vorgängerkarten', 'missing-code': 'Fehlender Code', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
+  handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', references: 'Dateien, Ordner und Links', rules: 'Projektregeln',
+  repository: 'Regeln des Repositorys', role: 'Rolle des Agenten', design: 'Designregeln', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',
+  whiteboard: 'Notizen vom Whiteboard', memory: 'Auszüge aus Memory', team: 'Absprachen im Team', review: 'Änderungen zum Prüfen', tools: 'Hinweise zu Werkzeugen', report: 'Bitte um eine Übergabe',
+} as const satisfies Record<StartPartId, Key>;
+/** These say how much there is. Title, description and text of the person count as the task. */
+const counted = { criteria: '{0} {0|Kriterium|Kriterien}', predecessors: '{0} {0|Vorgängerkarte|Vorgängerkarten}', references: '{0} {0|Datei oder Link|Dateien oder Links}', findings: '{0} {0|offener Befund|offene Befunde}',
+  answers: '{0} {0|Antwort|Antworten} von dir', rules: '{0} {0|Projektregel|Projektregeln}', memory: '{0} {0|Auszug|Auszüge} aus Memory',
+} as const satisfies Partial<Record<StartPartId, Key>>;
+const task: readonly StartPartId[] = ['title', 'description', 'conversation', 'own-task'];
+
+const listed = (language: LanguagePreference, items: string[]) => new Intl.ListFormat(languageLocale(language)).format(items);
+
+export const startPreviewText = {
+  part: (language: LanguagePreference, id: StartPartId) => startPhrases.text(language, names[id]),
+  row: (language: LanguagePreference, { id, count }: Pick<StartPartInfo, 'id' | 'count'>) => {
+    const name = startPhrases.text(language, names[id]);
+    return count === undefined ? name : startPhrases.text(language, '{0} ({1})', name, count);
+  },
+  /** What matters most in a few words. The list below names the rest. */
+  short: (language: LanguagePreference, parts: readonly StartPartInfo[]) => {
+    const items = [startPhrases.text(language, 'Auftrag')];
+    for (const [id, key] of Object.entries(counted)) {
+      const count = parts.find((part) => part.id === id)?.count;
+      if (count) items.push(startPhrases.text(language, key, count));
+    }
+    const rest = parts.filter(({ id }) => !task.includes(id) && !(id in counted)).length;
+    if (rest) items.push(startPhrases.text(language, '{0} {0|weiterer Teil|weitere Teile}', rest));
+    return listed(language, items);
+  },
+  left: (language: LanguagePreference, { reason, count }: Pick<StartPackageReceipt['left'][number], 'reason' | 'count'>) =>
+    count ? startPhrases.text(language, '{0} {0|weiterer passt|weitere passen} nicht hinein', count)
+      : startPhrases.text(language, reason === 'size' ? 'passt nicht mehr hinein' : reason === 'sensitive' ? 'bleibt weg, sieht nach Zugangsdaten aus' : 'abgewählt'),
+  given: (language: LanguagePreference) => startPhrases.text(language, 'Mitgegeben'),
+  /** One sentence for the record of a run. */
+  receipt: (language: LanguagePreference, { parts, left, characters }: StartPackageReceipt) => {
+    const amount = characters.toLocaleString(languageLocale(language));
+    const away = left.map((item) => `${startPhrases.text(language, names[item.id])} (${startPreviewText.left(language, item)})`);
+    return `${listed(language, parts.map((part) => startPreviewText.row(language, part)))} · ${startPhrases.text(language, '{0} Zeichen', amount)}.`
+      + (away.length ? ` ${startPhrases.text(language, 'Nicht dabei: {0}.', away.join(', '))}` : '');
+  },
+};
+
+export const useStartPreviewText = startPhrases.useText;

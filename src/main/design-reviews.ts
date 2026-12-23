@@ -1,0 +1,154 @@
+import type Database from 'better-sqlite3';
+import { randomUUID } from 'node:crypto';
+import type { AnswerLanguage } from '../shared/answer-language';
+import type { MissingWork } from '../shared/design-check';
+import type { DesignReview, DesignReviewer, DesignReviewMark, ReviewAnswer, ReviewProblem } from '../shared/design-review';
+import type { SurfaceRules } from '../shared/design-surface';
+import { boardReviewData } from './board-reviews';
+import { runDesignReview } from './design-review-cli';
+import { designReviewMaterial, designReviewPrompt } from './design-review-material';
+import { holdReview } from './device-runs';
+import { finishedWork } from './finished-work';
+import { ReviewFailure } from './isolated-claude-review';
+import { cardSessionOccupied } from './local-session-occupancy';
+import { assertProjectCanStart, projectPauseRequested } from './project-pause';
+import { assertSafeModelContext } from './sensitive-content';
+import type { StudioStore } from './store';
+import { surfaceState } from './surface-state';
+
+const KEPT = 10;
+const missing: Record<MissingWork, string> = {
+  'no-run': 'Auf dieser Karte hat noch kein Agent gearbeitet.',
+  running: 'Auf dieser Karte arbeitet gerade ein Agent.',
+  unreadable: 'Die Änderung dieser Karte lässt sich nicht aus Git lesen.',
+};
+
+type Row = { id: string; state: DesignReview['state']; problem: ReviewProblem | null; startedAt: string; finishedAt: string | null;
+  reviewer: string; surface: string | null; files: string; images: string; answer: string | null };
+
+/** `now` is what Git says at this moment. Without it nothing is claimed about later changes. */
+export function latestReview(db: Database.Database, cardId: string, now: string | null = null): DesignReview | null {
+  const row = db.prepare(`SELECT id, state, problem, started_at startedAt, finished_at finishedAt, reviewer_json reviewer, surface, files_json files, images_json images, answer_json answer
+    FROM design_reviews WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(cardId) as Row | undefined;
+  if (!row) return null;
+  const { surface, reviewer, files, images, answer, ...rest } = row;
+  return { ...rest, reviewer: JSON.parse(reviewer), files: JSON.parse(files), images: JSON.parse(images), answer: answer && JSON.parse(answer),
+    current: surface && now ? surface === now : null };
+}
+
+export function reviewMarks(db: Database.Database, projectId: string): DesignReviewMark[] {
+  const rows = db.prepare(`SELECT r.card_id cardId, r.state, r.answer_json answer FROM design_reviews r WHERE r.project_id = ?
+    AND r.rowid = (SELECT rowid FROM design_reviews WHERE card_id = r.card_id ORDER BY started_at DESC, rowid DESC LIMIT 1)
+    AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.card_id = r.card_id AND s.started_at > r.started_at)`).all(projectId) as { cardId: string; state: DesignReview['state']; answer: string | null }[];
+  return rows.map(({ cardId, state, answer }) => {
+    const given = answer ? JSON.parse(answer) as ReviewAnswer : null;
+    return { cardId, state, verdict: given?.verdict ?? null, points: given?.points.length ?? 0 };
+  });
+}
+
+interface Active { projectId: string; cardId: string; agentId: string; controller: AbortController; problem?: ReviewProblem }
+export interface DesignReviewStart { projectId: string; cardId: string; reviewer: DesignReviewer; rules: SurfaceRules; language: AnswerLanguage }
+
+/** Runs separate reviewers that only read. Their verdict is advice, only a person approves. */
+export class DesignReviews {
+  private active = new Map<string, Active>();
+  private closed = false;
+
+  /** `onFree` runs whenever the place of a review can be used by somebody else. */
+  constructor(private store: StudioStore, private services: { run?: typeof runDesignReview; every?: number; onFree?: () => void } = {}) {
+    // A review lives in this process only. Whatever is still marked as running ended with it.
+    store.db.prepare("UPDATE design_reviews SET state = 'failed', problem = 'interrupted', finished_at = ? WHERE state = 'running'").run(new Date().toISOString());
+  }
+
+  /** Returns once the review runs. A second click changes nothing. */
+  async start({ projectId, cardId, reviewer, rules, language }: DesignReviewStart): Promise<void> {
+    this.ready(projectId, cardId);
+    if (this.active.has(cardId)) return;
+    const agent = this.store.agents().find(item => item.id === reviewer.id);
+    if (!agent) throw new Error('Wähle in den Projekteinstellungen, wer das Design prüft.');
+    // What really runs is kept. The profile may name another model later.
+    const model = reviewer.model ?? agent.model;
+    const id = randomUUID(), startedAt = new Date().toISOString(), controller = new AbortController();
+    const active: Active = { projectId, cardId, agentId: agent.id, controller };
+    const release = holdReview(this.store.db, { id, projectId, cardId, agentName: agent.name, startedAt, stopping: () => controller.signal.aborted });
+    this.active.set(cardId, active);
+    const end = () => {
+      this.active.delete(cardId); release();
+      if (!this.closed) this.services.onFree?.();
+    };
+    try {
+      const work = await finishedWork(this.store, cardId);
+      if ('missing' in work) throw new Error(missing[work.missing]);
+      const instruction = this.store.db.prepare("SELECT instruction FROM board_reviews WHERE card_id = ? AND role = 'design'").pluck().get(cardId) as string | undefined ?? '';
+      assertSafeModelContext([{ field: 'Prüfauftrag', text: instruction }]);
+      const surface = await surfaceState(work, rules);
+      const material = await designReviewMaterial(this.store, work, rules);
+      const { files } = material;
+      if (!files.length && !material.images.length) throw new Error('Für eine Designprüfung fehlt etwas Sichtbares: keine Designdatei geändert, kein Bild vorhanden.');
+      // Reading took a moment. The person may have stopped or changed something meanwhile.
+      this.ready(projectId, cardId);
+      if (controller.signal.aborted) { end(); return; }
+      const images = material.images.map(({ png, ...image }) => image);
+      this.store.db.transaction(() => {
+        this.assign(projectId, cardId);
+        this.store.db.prepare(`INSERT INTO design_reviews (id, card_id, project_id, state, started_at, reviewer_json, surface, files_json, images_json)
+          VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?)`).run(id, cardId, projectId, startedAt, JSON.stringify({ ...reviewer, model }), surface, JSON.stringify(files), JSON.stringify(images));
+        this.store.db.prepare(`DELETE FROM design_reviews WHERE card_id = ? AND id NOT IN (
+          SELECT id FROM design_reviews WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ${KEPT})`).run(cardId, cardId);
+      }).immediate();
+      const input = { agent: { ...agent, model }, effort: reviewer.effort, prompt: designReviewPrompt(material, { language, instruction }),
+        images: material.images, places: [...files.map(file => file.path), ...images.map(image => image.name)], signal: controller.signal };
+      void this.work(id, active, input).finally(end);
+    } catch (error) { end(); throw error; }
+  }
+
+  private ready(projectId: string, cardId: string): void {
+    if (this.closed) throw new Error('Branchloom wird gerade beendet.');
+    assertProjectCanStart(this.store, projectId);
+    if (this.store.card(cardId).archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
+    if (cardSessionOccupied(this.store.db, cardId)) throw new Error(missing.running);
+  }
+
+  /** Asking for a review puts the reviewer on the card, where its order and the approval are. It never becomes a condition by itself. */
+  private assign(projectId: string, cardId: string): void {
+    this.store.db.prepare('DELETE FROM card_design_choices WHERE card_id = ?').run(cardId);
+    if (this.store.db.prepare("SELECT 1 FROM board_reviews WHERE card_id = ? AND role = 'design'").get(cardId)) return;
+    const { revision } = boardReviewData(this.store.db, projectId, { action: 'list' }, true, null);
+    boardReviewData(this.store.db, projectId, { action: 'assign', revision, role: 'design', cardIds: [cardId], required: false }, true, null);
+  }
+
+  private async work(id: string, active: Active, input: Parameters<typeof runDesignReview>[0]): Promise<void> {
+    const watch = setInterval(() => {
+      const problem = this.interruption(active);
+      if (problem) this.cancel(active, problem);
+    }, this.services.every ?? 2_000);
+    let answer: ReviewAnswer | null = null;
+    let problem: ReviewProblem | null = null;
+    try { answer = await (this.services.run ?? runDesignReview)(input); }
+    catch (error) {
+      problem = error instanceof ReviewFailure ? error.problem : 'failed';
+      if (problem === 'stopped') problem = active.problem ?? problem;
+    } finally { clearInterval(watch); }
+    if (!this.closed && this.store.db.open) this.store.db.prepare('UPDATE design_reviews SET state = ?, problem = ?, answer_json = ?, finished_at = ? WHERE id = ?')
+      .run(answer ? 'done' : 'failed', problem, answer && JSON.stringify(answer), new Date().toISOString(), id);
+  }
+
+  private interruption({ projectId, cardId }: Active): ReviewProblem | null {
+    if (!this.store.db.open) return 'stopped';
+    const card = this.store.db.prepare('SELECT archived_at FROM cards WHERE id = ?').get(cardId) as { archived_at: string | null } | undefined;
+    if (!card || card.archived_at || projectPauseRequested(this.store, projectId)) return 'stopped';
+    return cardSessionOccupied(this.store.db, cardId) ? 'changed' : null;
+  }
+
+  private cancel(active: Active, problem: ReviewProblem): void {
+    active.problem ??= problem;
+    active.controller.abort();
+  }
+  private cancelWhere(matches: (active: Active) => boolean): void {
+    for (const active of this.active.values()) if (matches(active)) this.cancel(active, 'stopped');
+  }
+  stop(cardId: string): void { this.cancelWhere(active => active.cardId === cardId); }
+  cancelProject(projectId: string): void { this.cancelWhere(active => active.projectId === projectId); }
+  cancelReviewer(agentId: string): void { this.cancelWhere(active => active.agentId === agentId); }
+  dispose(): void { this.closed = true; this.cancelWhere(() => true); }
+}

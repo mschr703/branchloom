@@ -1,3 +1,5 @@
+import { queueWorkflowIds } from '../shared/queue-cards';
+import { queueWidth } from './queue-width';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { ConfirmTaskRevisionInput, TaskRevision, TaskRevisionHistory, TaskRevisionDelivery } from '../shared/task-revisions';
@@ -80,7 +82,8 @@ export function confirmTaskRevision(store: StudioStore, input: ConfirmTaskRevisi
       if (linked) {
         if (store.workflow(linked.id).state === 'running') store.setWorkflowState(linked.id, 'paused');
         const queue = store.projectQueue(old.projectId);
-        if (queue.state === 'running' && queue.activeWorkflowId === linked.id) {
+        // With several cards at once only this one waits for the person.
+        if (queue.state === 'running' && queue.activeWorkflowId === linked.id && queueWorkflowIds(queue).length === 1 && queueWidth(store, old.projectId).cards === 1) {
           store.saveProjectQueue({ projectId: old.projectId, state: 'paused', templateWorkflowId: queue.templateWorkflowId,
             activeWorkflowId: queue.activeWorkflowId, pauseReason: 'Auftragsrevision bestätigt: laufenden Kartenstand und Ergebnis vor Fortsetzung prüfen.' });
         }
@@ -101,19 +104,32 @@ function latestCurrent(store: StudioStore, cardId: string): TaskRevision | null 
   return row && row.committed_content_revision === contentRevision(store, cardId) ? revision(row) : null;
 }
 
-export function currentTaskRevisionContext(store: StudioStore, cardId: string): { id: string; text: string } | null {
-  const latest = latestCurrent(store, cardId);
-  if (!latest) return null;
-  const text = `Confirmed task revision ${latest.number} for this card supersedes its previous scope.\n`
-    + `Current title: ${latest.toTitle}\nCurrent description: ${latest.toDescription || '[none]'}\n`
-    + `Reason for change: ${latest.reason}\nReview existing work before removing anything; the revision does not prove any code was changed.`;
-  assertSafeModelContext([{ field: 'Task revision', text }]);
-  return { id: latest.id, text };
+/** The confirmed revision whose text the card still has. Planning fields may have changed since. */
+export function currentTaskRevision(store: StudioStore, cardId: string): TaskRevision | null {
+  const row = store.db.prepare('SELECT * FROM task_revisions WHERE card_id = ? ORDER BY revision_number DESC LIMIT 1').get(cardId) as RevisionRow | undefined;
+  if (!row) return null;
+  const card = store.card(cardId);
+  return row.to_title === card.title && row.to_description === card.description ? revision(row) : null;
+}
+
+/** Why the task is not what an earlier run knew, oldest reason first. The new text itself is already on the card.
+ * A run of a team member counts like one on this device: it knows the revisions its own card revision contains. */
+export function taskChangeReasons(store: StudioStore, cardId: string): string[] {
+  if (!currentTaskRevision(store, cardId)) return [];
+  return store.db.prepare(`SELECT r.reason FROM task_revisions r WHERE r.card_id = @cardId
+    AND (EXISTS (SELECT 1 FROM sessions s WHERE s.card_id = r.card_id AND s.started_at <= r.created_at)
+      OR EXISTS (SELECT 1 FROM team_member_run_events e WHERE e.project_id = r.project_id AND e.card_id = r.card_id
+        AND e.kind = 'dispatching' AND e.occurred_at <= r.created_at))
+    AND r.revision_number > coalesce((SELECT max(known.revision_number) FROM task_revisions known JOIN sessions s ON s.id = known.target_session_id
+      WHERE known.card_id = r.card_id AND known.delivery IN ('included', 'submitted') AND s.state = 'exited'), 0)
+    AND r.committed_content_revision > coalesce((SELECT max(m.card_revision) FROM team_member_runs m
+      WHERE m.card_id = r.card_id AND m.state = 'succeeded'), -1)
+    ORDER BY r.revision_number`).pluck().all({ cardId }) as string[];
 }
 
 export function recordTaskRevisionInLaunch(store: StudioStore, input: { revisionId: string; cardId: string; sessionId: string }): void {
   store.db.transaction(() => {
-    const current = latestCurrent(store, input.cardId);
+    const current = currentTaskRevision(store, input.cardId);
     if (!current || current.id !== input.revisionId || current.delivery !== 'prepared') return;
     const session = store.session(input.sessionId);
     if (session.cardId !== input.cardId || session.state !== 'running') return;

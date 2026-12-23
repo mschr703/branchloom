@@ -9,6 +9,7 @@ import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { runIntegrationTest, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { enqueueIntegration, prepareIntegration } from '../../src/main/integration-queue';
+import { setProjectRunCapacity } from '../../src/main/parallel-runs';
 import { queueAutoQaCurrent } from '../../src/main/queue-auto-qa';
 import { ProjectQueueEngine } from '../../src/main/queue';
 import { StudioStore } from '../../src/main/store';
@@ -120,6 +121,7 @@ describe('automatic queue browser QA provenance', () => {
       const workflow = store.createWorkflow({ projectId: project.id, name: 'Check', cardIds: [first.id],
         steps: [{ id: 'execute', columnId: columns[2]!.id, agentId: agent.id, requireApproval: false }] });
       store.db.prepare("UPDATE workflows SET state = 'done', current_step = 1 WHERE id = ?").run(workflow.id);
+      setProjectRunCapacity(store, { projectId: project.id, capacity: 1 });
       store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: workflow.id,
         activeWorkflowId: workflow.id, pauseReason: null });
       enqueueIntegration(store, first.id); prepareIntegration(store, first.id);

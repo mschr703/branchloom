@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
 import type { BoardReview, BoardReviewChange, BoardReviewData } from '../shared/board-reviews';
+import { finishedStage as closed } from '../shared/review-destination';
 import { specialistSignals } from '../shared/specialist-signals';
 import { assertSafeModelContext } from './sensitive-content';
 
@@ -9,7 +10,6 @@ const changed = 'Card changed. Reload before applying this team action.';
 const invalid = 'Invalid request body';
 const idPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const hash = (x: unknown) => createHash('sha256').update(JSON.stringify(x)).digest('hex');
-const closed = /^(done|complete|completed|finished|erledigt|abgeschlossen|fertig|closed|terminé|完成|已完成|готово)$/iu;
 const review = /^(review|in review|prüfung|in prüfung|testing|test|à vérifier|проверка|审核|测试)$/iu;
 
 export function installBoardReviews(db: Database.Database) {

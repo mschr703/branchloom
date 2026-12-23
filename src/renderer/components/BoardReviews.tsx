@@ -3,6 +3,9 @@ import { Check, CheckCheck, Clock3, Lightbulb, Play, RotateCw, Settings2, Square
 import { boardLabels, boardCount } from '../board-language';
 import { boardPreferenceStorage } from '../board-view-preference';
 import { isShortcut } from '../shortcuts';
+import { LoaderCircle } from 'lucide-react';
+import { verdictIcons } from './DesignReviewResult';
+import { useDesignReviewText, verdictText } from './design-review-language';
 import { BoardReviewPanel, ReviewError, ReviewIcon, type ReviewPanel } from './BoardReviewPanel';
 import { ReviewPicker } from './ReviewPicker';
 import type { ReviewCard, ReviewData } from './useBoardReviewData';
@@ -51,20 +54,24 @@ const statusIcons = { planned: Clock3, ready: Play, approved: Check, stale: Rota
 
 export function ReviewMarks({ id, table }: { id: string; table?: boolean }) {
   const ui = useContext(Reviews);
+  const r = useDesignReviewText();
   const items = ui?.model.byCard.get(id);
   if (!ui || !items?.length) return null;
-  const { t, roles, names, agents } = ui.model;
+  const { t, roles, names, agents, marks } = ui.model;
   return <span className="review-marks">{items.map(item => {
-    const Icon = statusIcons[item.status];
     const role = roles.get(item.role);
+    // Once a person has approved, the advice before does not matter any more.
+    const mark = role?.kind === 'design' && item.status !== 'approved' ? marks.get(id) : undefined;
+    const Icon = mark?.state === 'running' ? LoaderCircle : mark?.verdict ? verdictIcons[mark.verdict] : statusIcons[item.status];
+    const said = mark?.state === 'running' ? r('wird geprüft') : mark?.verdict && [r(verdictText[mark.verdict]), mark.points > 0 && r('{0} {0|Punkt|Punkte}', mark.points)].filter(Boolean).join(', ');
     const name = names.get(item.role) ?? item.role;
     const profile = role?.agentId && agents.get(role.agentId);
-    const label = [name, profile && profile.name, t(item.status), t(item.required ? 'required' : 'optional')].filter(Boolean).join(' · ');
+    const label = [name, profile && profile.name, t(item.status), said && r('Prüfer: {0}', said), t(item.required ? 'required' : 'optional')].filter(Boolean).join(' · ');
     return <button key={item.id} type="button" data-review-kind={role?.kind ?? 'custom'} title={label}
       className="review-mark" aria-label={label} tabIndex={ui.role ? -1 : undefined} aria-haspopup="dialog"
       onClick={() => ui.open(id)}>
       <ReviewIcon kind={role?.kind ?? 'custom'} size={14} /><span>{name}</span>
-      {table ? ' · ' + t(item.status) : <Icon size={13} aria-hidden />}
+      {table ? ' · ' + (said || t(item.status)) : <>{!!mark?.points && <b>{mark.points}</b>}<Icon size={13} aria-hidden /></>}
     </button>;
   })}</span>;
 }

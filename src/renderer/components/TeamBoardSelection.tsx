@@ -3,6 +3,10 @@ import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { TEAM_MOVE_LIMIT } from '../../shared/team-board-change';
 import { boardCount, boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
+import { TEAM_PHASE_APPROVAL } from '../../shared/team-phase-rules';
+import { teamFailure } from '../team-failure';
+import { teamApproval } from '../team-phase-view';
+import { phaseRulesCopy } from './phase-rules-language';
 import { TeamKnowledgeButton, TeamReferenceButton } from './TeamCardReferences';
 import './team-board-selection.css';
 
@@ -52,13 +56,15 @@ const labels = {
   },
 } satisfies Record<string, Record<LanguagePreference, string>>;
 
-function MovePreview({ cards, columns, target, busy, language, choose, cancel, confirm }: {
-  cards: Cards; columns: Column[]; target?: Column; busy: boolean; language: LanguagePreference;
+function MovePreview({ cards, columns, all, target, busy, language, choose, cancel, confirm }: {
+  cards: Cards; columns: Column[]; all: Column[]; target?: Column; busy: boolean; language: LanguagePreference;
   choose: (column?: Column) => void; cancel: () => void; confirm: () => void;
 }) {
   const t = boardLabels(language);
   const dialog = useRef<HTMLDialogElement>(null);
   const moving = cards.filter(card => card.columnId !== target?.id);
+  // An approval counts for one card and the result somebody looked at, never for a whole selection.
+  const single = new Set(target ? moving.filter(card => teamApproval(all, card, target.id)).map(card => card.id) : []);
   useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
@@ -78,13 +84,14 @@ function MovePreview({ cards, columns, target, busy, language, choose, cancel, c
     <ul tabIndex={0} aria-label={t('selected', cards.length)}>
       {cards.map(card => <li key={card.id}><span>#{card.id.slice(0, 6)}</span> <bdi>{card.title}</bdi>
         {card.columnId === target?.id && <small>{labels.stays[language]}</small>}
+        {single.has(card.id) && <small>{phaseRulesCopy(language, true)('markApproval')}</small>}
       </li>)}
     </ul>
     <div role="status">{target && <strong>{boardCount(language, 'cards', moving.length)} → <bdi>{target.name}</bdi></strong>}
-      <small>{labels.manual[language]}</small>
+      <small>{single.size ? teamFailure(TEAM_PHASE_APPROVAL, language) : labels.manual[language]}</small>
     </div>
     <footer><button type="button" className="text-button" onClick={cancel}>{t('cancel')}</button>
-      <button type="button" className="primary-button" disabled={busy || !target || !moving.length} onClick={confirm}>{t('move')}</button>
+      <button type="button" className="primary-button" disabled={busy || !target || !moving.length || single.size > 0} onClick={confirm}>{t('move')}</button>
     </footer>
   </dialog>;
 }
@@ -171,7 +178,7 @@ export function useTeamBoardSelection({ scopeKey, visibleCards, columns, enabled
         <TeamReferenceButton cardIds={cards.map(card => card.id)} className="secondary-button" disabled={locked} done={() => setState(null)} />
         <TeamKnowledgeButton cardIds={cards.map(card => card.id)} className="secondary-button" disabled={locked} done={() => setState(null)} />
       </>}
-      {selection.step === 'review' && <MovePreview cards={cards} columns={manual} language={language} busy={locked}
+      {selection.step === 'review' && <MovePreview cards={cards} columns={manual} all={columns} language={language} busy={locked}
         target={target} choose={column => setState({ ...selection, target: column })}
         cancel={() => setState({ scopeKey, step: 'select', cards })} confirm={confirm} />}
     </div>}

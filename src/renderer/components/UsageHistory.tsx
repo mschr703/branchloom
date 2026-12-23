@@ -32,7 +32,9 @@ function describe(usage: Counted, measure: UsageMeasure, language: LanguagePrefe
 
 /** One bar per local day. Hatching marks what is missing, so a gap in the readings never looks like zero. */
 export function UsageHistory({ usage, period, measure, onMeasure, selected, onSelect }: {
-  usage: ProjectUsage; period: UsagePeriod; measure: UsageMeasure; onMeasure: (measure: UsageMeasure) => void;
+  usage: ProjectUsage; period: UsagePeriod; measure: UsageMeasure;
+  /** Missing when runs are all there is to show. */
+  onMeasure?: (measure: UsageMeasure) => void;
   selected: string | null; onSelect: (day: string | null) => void;
 }) {
   const language = useUiLanguage();
@@ -65,9 +67,9 @@ export function UsageHistory({ usage, period, measure, onMeasure, selected, onSe
 
   return <section className="usage-history" aria-label={text('days')}>
     <div className="usage-section-head">
-      <div className="usage-measure" role="group" aria-label={text('measure')}>{(['runs', 'tokens', 'rate'] as const).map(item =>
+      {onMeasure ? <div className="usage-measure" role="group" aria-label={text('measure')}>{(['runs', 'tokens', 'rate'] as const).map(item =>
         <button type="button" key={item} aria-pressed={measure === item} onClick={() => onMeasure(item)}>{text(item)}</button>)}
-      </div>
+      </div> : <h3>{text('days')}</h3>}
     </div>
     <div className="usage-chart" ref={chart} role="group" aria-label={text('days')} onPointerLeave={() => setPointed(null)}>
       <span className="usage-axis is-top" aria-hidden="true">{compact.format(top)}</span>

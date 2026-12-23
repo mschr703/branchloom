@@ -11,9 +11,9 @@ import type { SpeechModelState, SpeechSetup } from '../../src/shared/speech-mode
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>, now: SpeechSetup, tell: (setup: SpeechSetup) => void;
 const studio = { speechSetup: vi.fn(async () => now), onSpeechSetup: (callback: typeof tell) => { tell = callback; return () => undefined; },
   loadSpeechModel: vi.fn(), cancelSpeechModel: vi.fn(), removeSpeechModel: vi.fn(), openSpeechModelPage: vi.fn() };
-const none = (id: SpeechModelState['id']): SpeechModelState => ({ id, status: 'none', done: 0, total: id === 'whisper-base' ? 207_557_382 : 488_251_891, problem: null });
-const setup = (light: Partial<SpeechModelState> = {}, balanced: Partial<SpeechModelState> = {}, rest: Partial<SpeechSetup> = {}): SpeechSetup =>
-  ({ models: [{ ...none('whisper-base'), ...light }, { ...none('parakeet-v3'), ...balanced }], python: false, free: 52_300_000_000, folder: '/models', ...rest });
+const none = (id: SpeechModelState['id']): SpeechModelState => ({ id, status: 'none', done: 0, total: { 'whisper-base': 207_557_382, 'parakeet-v3': 488_251_891, 'x-asr-zh-en': 136_396_739 }[id], problem: null });
+const setup = (light: Partial<SpeechModelState> = {}, balanced: Partial<SpeechModelState> = {}, rest: Partial<SpeechSetup> = {}, chinese: Partial<SpeechModelState> = {}): SpeechSetup =>
+  ({ models: [{ ...none('whisper-base'), ...light }, { ...none('parakeet-v3'), ...balanced }, { ...none('x-asr-zh-en'), ...chinese }], python: false, free: 52_300_000_000, folder: '/models', ...rest });
 const show = (language: LanguagePreference = 'de') => act(async () => root.render(<SpeechModelSettings language={language} />));
 /** Numbers and units are joined with a space that does not break. */
 const text = (element: Element = host) => element.textContent!.replaceAll('\u00a0', ' ');
@@ -108,6 +108,20 @@ it('lets the person choose between the models that are there and shows the one i
   expect(voiceSettings().model).toBe('whisper-base'); expect(radio(0).checked).toBe(true);
 });
 
+it('offers a model of its own for Chinese and never makes it a choice against the others', async () => {
+  await show();
+  for (const fact of ['Chinesisch', 'X-ASR', '136 MB', '175 MB', 'Chinesisch und Englisch', 'Apache 2.0', 'Diktatsprache']) expect(text(row(2))).toContain(fact);
+  expect(radio(2)).toBeNull();
+  await click(button(2, 'Laden'));
+  expect(studio.loadSpeechModel).toHaveBeenCalledWith('x-asr-zh-en');
+  expect(voiceSettings().model).toBe('whisper-base');
+  await act(async () => tell(setup({}, { status: 'ready' }, {}, { status: 'ready' })));
+  expect(radio(1).checked).toBe(true);
+  await act(async () => tell(setup({}, {}, {}, { status: 'ready' })));
+  expect(radio(0).checked || radio(1).checked).toBe(false);
+  expect(names(2)).toEqual(['Entfernen']);
+});
+
 it('says when files are missing and offers them again', async () => {
   now = setup({ status: 'damaged' });
   await show();
@@ -139,6 +153,7 @@ it('speaks every language and is found by the words people use', async () => {
     expect(findSettings('Whisper', 'local', value)[0]).toMatchObject({ id: 'speechModel', go: { section: 'voice' } });
   }
   expect(seen.size).toBe(LANGUAGE_OPTIONS.length * 2);
+  expect(findSettings('X-ASR', 'none', 'de')[0]).toMatchObject({ id: 'speechModel' });
   expect(findSettings('Sprachmodell', 'none', 'de')[0]).toMatchObject({ id: 'speechModel' });
   expect(findSettings('offline', 'none', 'de')[0]).toMatchObject({ id: 'speechModel' });
 });

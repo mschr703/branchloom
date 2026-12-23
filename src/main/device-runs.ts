@@ -41,27 +41,39 @@ export function heldMemberRuns(db: Database.Database): HeldMemberRun[] {
   return [...memberRuns.get(db) ?? []];
 }
 
+/** A design review is an agent too, but no run of the card. As a session it would make an approval invalid. */
+export interface HeldReview { id: string; projectId: string; cardId: string; agentName: string; startedAt: string; stopping: () => boolean }
+const reviewRuns = new WeakMap<Database.Database, Set<HeldReview>>();
+
+export function heldReviews(db: Database.Database): HeldReview[] {
+  return [...reviewRuns.get(db) ?? []];
+}
+
 export function deviceRunCount(db: Database.Database): number {
   const local = db.prepare(`SELECT count(*) FROM ${occupiedSessions}`).pluck().get(pendingExits(db)) as number;
-  return local + (memberRuns.get(db)?.size ?? 0);
+  return local + (memberRuns.get(db)?.size ?? 0) + (reviewRuns.get(db)?.size ?? 0);
 }
 
 export function deviceFullMessage(running: number, limit: number): string {
   return `${DEVICE_FULL}: ${running} von ${limit} Plätzen belegt.`;
 }
 
-/** Takes the slot before any remote preparation. The returned function gives it back. A local check without an agent takes none. */
-export function holdMemberRun(db: Database.Database, run: MemberRun, startsAgent = true): () => void {
-  if (!startsAgent) return () => {};
+function hold<T>(all: WeakMap<Database.Database, Set<T>>, db: Database.Database, run: T): () => void {
   const limit = deviceRunLimit(db);
   const running = deviceRunCount(db);
   if (limit !== null && running >= limit) throw new Error(deviceFullMessage(running, limit));
-  const runs = memberRuns.get(db) ?? new Set();
-  memberRuns.set(db, runs);
-  const held = { ...run, startedAt: new Date().toISOString() };
-  runs.add(held);
-  return () => { runs.delete(held); };
+  const runs = all.get(db) ?? new Set();
+  all.set(db, runs);
+  runs.add(run);
+  return () => { runs.delete(run); };
 }
+
+/** Takes the slot before any remote preparation. The returned function gives it back. A local check without an agent takes none. */
+export function holdMemberRun(db: Database.Database, run: MemberRun, startsAgent = true): () => void {
+  return startsAgent ? hold(memberRuns, db, { ...run, startedAt: new Date().toISOString() }) : () => {};
+}
+
+export const holdReview = (db: Database.Database, review: HeldReview): (() => void) => hold(reviewRuns, db, review);
 
 // Whoever began to wait first is first in the map. A restart pauses all routes, so no line has to survive it.
 const lines = new WeakMap<Database.Database, Map<string, SlotWait>>();

@@ -32,7 +32,7 @@ On such a server, **GitHub connection required** stands directly below the role 
 
 The invited person first sees the team, project, role and condition, and confirms the GitHub account only then. The name for the team follows after that. If the connection is removed in the meantime, the server refuses the code without using it up. The person can connect again and continue on the same page.
 
-**Planning only** lets someone edit drafts and suggest plans. Source code, code results and agent starts stay blocked, even with a connected GitHub account. People who joined earlier keep their access.
+**Planning only** lets someone edit drafts and suggest plans. Source code, code results and agent starts stay blocked, even with a connected GitHub account. People who joined earlier keep their access until the owner sets a date for them.
 
 ### Change a role later
 
@@ -41,6 +41,24 @@ Owners can move a member to **Planning only** in **Team → Members**, or back t
 Planning only ends code rights in Branchloom at once. Access that already exists on GitHub is not touched. Revoke it separately if needed. After a return to another role, agent starts and repositories are granted again on purpose.
 
 If a member removes their GitHub connection, their code actions pause in teams that require it. The list says so, and the member finds **Connect GitHub** right there. Planning and team access remain. A repository invitation starts with the confirmed account, and another account is refused before GitHub sends anything.
+
+### See who uses which provider
+
+**Team → Members** names the providers of each member, for example Codex or Gemini CLI. **Set up** means that a device of this person has an enabled agent profile and found its program. Branchloom does not start the program for this, so it does not know whether someone is signed in. **Last used** is the start of the latest run on a card of this project. Runs in other projects are not shown. If neither is known, the list says so.
+
+The team never sees an account, an email address, a plan, a model or the name of a profile. An own program is not reported as set up. It appears only after a run on a shared card, where the team sees it anyway.
+
+Everyone decides for themselves with **Visibility** in their own row. The choice applies to all of their devices in this team, and hiding deletes what was reported. An agent that works on a team card stays visible there. A device that has not been heard from for 30 days no longer counts, and a team server without this feature shows nothing.
+
+The same dialog can share how much of your Codex limit is left, for example 62 % of five hours and 81 % of seven days. This is off until you turn it on, and it applies to this device only. The dialog first shows what the team would see. Branchloom takes the value from the local records of its own interactive Codex runs and does not ask an account. One-time runs leave no such record. Codex measures with every answer, so the list always names the time. A window disappears at its reset, because nobody knows the rest after that. If you turn the sharing off, hide your providers or leave the team, the value is deleted. Without a connection it ends on this device at once and on the team server with the next contact. Other providers do not supply a proven value yet.
+
+### Give earlier members a date
+
+If the server offers it, owners find **GitHub for code rights** in **Team → Members**. It lists members from before the condition and lets you set the same date for some or all of them, 7, 14 or 30 days ahead. Nobody is locked out without notice, and nothing changes before that date.
+
+Each of these members sees the date on every page, with **Connect GitHub** next to it. **Remind me tomorrow** hides the notice until the next day. The owner sees when the notice was first shown. An older version of the app cannot show it, so tell the person yourself if it still says that the notice was not shown.
+
+Anyone without a confirmed account on that date keeps planning and team access, while their code actions pause. They continue once an account is confirmed. Results already shared and agent starts already allowed do not come back by themselves. A date can be extended or removed, but never made earlier. An extension ends a running pause until the new date. Without a date the condition no longer applies to that member.
 
 ## Keep a reading copy of a project
 

@@ -1,10 +1,15 @@
 import { agentCaption, type AgentCaption } from './agent-caption';
 import { decisionCopy } from './components/decision-language';
+import { limitReason } from './components/UsageLimit';
 import { phaseRulesCopy } from './components/phase-rules-language';
+import { usageLimitCopy } from './components/usage-limit-language';
 import { workflowLabels } from './components/workflow-language';
 import type { LanguagePreference } from './language';
 import { shownFailure } from './phrase-book';
-import type { ProjectSnapshot } from '../shared/types';
+import { queueCardsText } from './components/queue-cards-language';
+import { queueWorkflowIds } from '../shared/queue-cards';
+import type { ProjectSnapshot, Workflow } from '../shared/types';
+import { QUEUE_AT_LIMIT } from '../shared/usage-limit';
 
 export interface DecisionItem {
   id: string;
@@ -31,6 +36,9 @@ export function filterDecisionItems(items: DecisionItem[], category: DecisionFil
   );
 }
 
+/** The route of this queue card is done, but its test or check did not pass. */
+const refused = (workflow: Workflow) => workflow.state === 'done' && workflow.queueHold !== undefined;
+
 /** Only persisted, actionable pause states enter the inbox. No model text is inferred. */
 export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePreference = 'de'): DecisionItem[] {
   const t = decisionCopy[language];
@@ -47,7 +55,8 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
   const cards = new Map(snapshot.cards.map((card) => [card.id, card]));
   const agents = new Map(snapshot.agents.map((agent) => [agent.id, agent]));
   const workflows = snapshot.workflows
-    .filter((workflow) => workflow.state === 'paused' && !workflow.queueSkip)
+    // Its card already asks, or says when it goes on.
+    .filter((workflow) => !workflow.queueSkip && !workflow.limitWait && (workflow.state === 'paused' || refused(workflow)))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .map((workflow): DecisionItem => {
       const step = workflow.steps[workflow.currentStep];
@@ -61,11 +70,12 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       const cardsLabel = cardNames.length ? `${w('cards')}: ${cardNames.slice(0, 3).join(', ')}${additional}` : null;
       const caption = agent ? agentCaption(agent, stepLabel + ' · ', cardsLabel ? ' · ' + cardsLabel : '') : undefined;
       const withoutAgent = step ? step.agentId ? t.agentMissing : w('noAgent') : null;
-      const pause = pauseLabels[workflow.pauseReason ?? 'user'];
+      const pause = refused(workflow) ? { title: t.reviewStep, next: queueCardsText.text(language, 'Erledigt, sobald du die Karte verschiebst, archivierst oder ihr Ergebnis übernimmst.') }
+        : pauseLabels[workflow.pauseReason ?? 'user'];
       return {
-        id: `workflow:${workflow.id}`, kind: 'workflow', category: workflow.pauseReason === 'approval' || workflow.pauseReason === 'manual' || workflow.pauseReason === 'review' ? workflow.pauseReason : 'paused',
+        id: `workflow:${workflow.id}`, kind: 'workflow', category: refused(workflow) ? 'review' : workflow.pauseReason === 'approval' || workflow.pauseReason === 'manual' || workflow.pauseReason === 'review' ? workflow.pauseReason : 'paused',
         title: `${pause.title}: ${workflow.name}`,
-        reason: [workflow.startError && shownFailure(language, workflow.startError.message), workflow.pauseReason === 'review' ? t.restartWarning : null].filter(Boolean).join(' '),
+        reason: refused(workflow) ? shownFailure(language, workflow.queueHold!.reason) : [workflow.startError && shownFailure(language, workflow.startError.message), workflow.pauseReason === 'review' ? t.restartWarning : null].filter(Boolean).join(' '),
         agentCaption: caption,
         context: caption?.text ?? ([stepLabel, withoutAgent, cardsLabel].filter(Boolean).join(' · ') || null),
         nextAction: pause.next, updatedAt: workflow.updatedAt,
@@ -91,22 +101,30 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       nextAction: phaseRulesCopy(language)(wait.kind === 'start' ? 'decisionStart' : 'decisionLeave'),
       updatedAt: wait.since, workflowId: null, sessionId: null, cardId }] : [];
   });
-  if (snapshot.queue.state !== 'paused') return [...interruptions, ...waiting, ...workflows];
-  const active = snapshot.workflows.find((workflow) => workflow.id === snapshot.queue.activeWorkflowId);
+  const limits = snapshot.sessions.flatMap((session): DecisionItem[] => {
+    const card = cards.get(session.cardId), wait = session.limitWait;
+    return card && wait?.ask ? [{ id: `card:${card.id}:${session.id}`, kind: 'card', category: 'approval', title: card.title, reason: '',
+      context: [usageLimitCopy(language).reached, agents.get(session.agentId)?.name].filter(Boolean).join(' · '),
+      nextAction: limitReason(language, wait), updatedAt: wait.reachedAt, workflowId: null, sessionId: session.id, cardId: card.id }] : [];
+  });
+  const others = [...interruptions, ...limits, ...waiting, ...workflows];
+  if (snapshot.queue.state !== 'paused') return others;
+  const taken = queueWorkflowIds(snapshot.queue).flatMap((id) => snapshot.workflows.find((workflow) => workflow.id === id) ?? []);
+  if (taken.some((workflow) => workflow.limitWait) && snapshot.queue.pauseReason?.startsWith(QUEUE_AT_LIMIT)) return others;
+  const halted = taken.find((workflow) => workflow.state === 'paused' && !workflow.queueSkip);
+  const active = halted ?? taken[0];
+  const takenCards = taken.map((workflow) => cards.get(workflow.cardIds[0]!)?.title ?? workflow.name);
   return [
     {
       id: 'queue', kind: 'queue', title: t.pausedQueue,
       category: 'paused',
       reason: snapshot.queue.pauseReason ? shownFailure(language, snapshot.queue.pauseReason.trim()) : '',
-      context: active ? `${w('activeRoute')} ${active.name}` : null,
-      nextAction: active?.state === 'paused' && !active.queueSkip
-        ? t.queueActiveHint : t.queueHint,
+      context: taken.length > 1 ? `${w('cards')}: ${takenCards.join(', ')}` : active ? `${w('activeRoute')} ${active.name}` : null,
+      nextAction: halted ? t.queueActiveHint : t.queueHint,
       updatedAt: snapshot.queue.updatedAt,
       workflowId: active?.id ?? null,
       sessionId: null, cardId: null,
     },
-    ...interruptions,
-    ...waiting,
-    ...workflows,
+    ...others,
   ];
 }

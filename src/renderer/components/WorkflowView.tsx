@@ -2,12 +2,16 @@ import { useUiLanguage } from '../ui-language';
 import { deadlineError, workflowLabels } from './workflow-language';
 import { activityText } from './activity-language';
 import { deviceRunCopy } from './device-runs-language';
+import { queueWorkflowIds, type QueueOutlook } from '../../shared/queue-cards';
+import { QUEUE_AT_LIMIT } from '../../shared/usage-limit';
+import { limitDescription } from './UsageLimit';
+import { usageLimitCopy } from './usage-limit-language';
 import { FixedCardAgents } from './CardAgentChoice';
 import { FlowWorkspaces } from './CardWorkspace';
 import { AgentIdentity } from './AgentIdentity';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, GitBranch, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
-import type { Card, Column, ColumnEffort, ProjectSnapshot, Workflow, WorkflowStep } from '../../shared/types';
+import type { Column, ColumnEffort, ProjectSnapshot, Workflow, WorkflowStep } from '../../shared/types';
 import type { QueueResults } from '../../shared/queue-results';
 import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
@@ -21,7 +25,9 @@ import { WorkflowStepRows, stepColumn } from './WorkflowStepRows';
 import { WorkflowRunEvidencePanel } from './WorkflowRunEvidencePanel';
 import { WorkflowStepHaltpointControl } from './WorkflowStepHaltpointControl';
 import { QueueResultsPanel } from './QueueResultsPanel';
+import { QueueNextCards, QueueTakenCards, QueueWidthField } from './QueueCards';
 import { QueueStartPreview } from './QueueStartPreview';
+import { queueCardsText } from './queue-cards-language';
 import { ProjectViewTabs, type PlanningView } from './ProjectViewTabs';
 import { parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadline';
 import '../queue-preview.css';
@@ -39,8 +45,14 @@ export function workflowPauseCopy(reason: Workflow['pauseReason'], language: Lan
   return { description: t('pausedHint'), action: t('resume') };
 }
 
+/** What the button of a paused workflow does. */
+export function workflowPauseAction(workflow: Workflow, language: LanguagePreference = 'de'): string {
+  return workflow.limitWait ? usageLimitCopy(language).now : workflowPauseCopy(workflow.pauseReason, language).action;
+}
+
 export function workflowPauseDescription(workflow: Workflow, language: LanguagePreference = 'de'): string {
   const t = workflowLabels(language);
+  if (workflow.limitWait) return limitDescription(language, workflow.limitWait);
   if (workflow.startError && /Team-(?:Absprache|Memory)/i.test(workflow.startError.message))
     return shownFailure(language, workflow.startError.message) + t('checkMemory');
   if (workflow.startError && (workflow.pauseReason === 'review' || workflow.pauseReason === 'manual'))
@@ -48,20 +60,6 @@ export function workflowPauseDescription(workflow: Workflow, language: LanguageP
   return workflow.startError
     ? t('startError', shownFailure(language, workflow.startError.message))
     : workflowPauseCopy(workflow.pauseReason, language).description;
-}
-
-export function QueuePreview({ language: preference, cards, loading, error, skipBlocked = false }: { language?: LanguagePreference; cards: Card[]; loading: boolean; error: string | null; skipBlocked?: boolean }) {
-  const currentLanguage = useUiLanguage();
-  const language = preference ?? currentLanguage;
-  const t = workflowLabels(language);
-  return <div className="queue-preview" aria-label={t('candidates')}>
-    <strong>{skipBlocked ? t('readyCandidates') : t('candidates')}</strong>
-    {loading ? <p className="section-copy" role="status">{t('loading')}</p>
-      : error ? <p className="inline-note" role="status">{shownFailure(language, error)}</p>
-        : cards.length ? <ol>{cards.map((card) => <li key={card.id}>{card.title}</li>)}</ol>
-          : <p className="section-copy">{skipBlocked ? t('blocked') : t('emptyQueue')}</p>}
-    <p className="section-copy">{t('previewHint')}</p>
-  </div>;
 }
 
 export function orderedStepColumns(columns: Column[], selectedIds: string[], previousSteps: WorkflowStep[] = []): Column[] {
@@ -134,7 +132,10 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   const [skipWorkflowId, setSkipWorkflowId] = useState<string | null>(null);
   const [skipReason, setSkipReason] = useState('');
   const [deleteWorkflowId, setDeleteWorkflowId] = useState<string | null>(null);
-  const [queuePreview, setQueuePreview] = useState<{ projectId: string; cards: Card[]; error: string | null } | null>(null);
+  const [outlookAnswer, setOutlookAnswer] = useState<{ projectId: string; outlook: QueueOutlook | null; error: string | null } | null>(null);
+  const outlook = outlookAnswer?.projectId === snapshot.project.id ? outlookAnswer.outlook : null;
+  const severalCards = (outlook?.width.cards ?? 1) > 1;
+  const activeIds = queueWorkflowIds(snapshot.queue);
   const [queueReport, setQueueReport] = useState<{ projectId: string; results: QueueResults | null; error: string | null } | null>(null);
   const [queueReportRetry, setQueueReportRetry] = useState(0);
   const skipWorkflow = snapshot.workflows.find((item) => item.id === skipWorkflowId);
@@ -166,9 +167,9 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   useEffect(() => {
     let active = true;
     const projectId = snapshot.project.id;
-    void window.studio.queueCandidates(projectId).then(
-      (cards) => { if (active) setQueuePreview({ projectId, cards, error: null }); },
-      (error: unknown) => { if (active) setQueuePreview({ projectId, cards: [], error: error instanceof Error ? error.message : t('previewMissing') }); },
+    void window.studio.queueOutlook(projectId).then(
+      (value) => { if (active) setOutlookAnswer({ projectId, outlook: value, error: null }); },
+      (error: unknown) => { if (active) setOutlookAnswer({ projectId, outlook: null, error: error instanceof Error ? error.message : t('previewMissing') }); },
     );
     return () => { active = false; };
   }, [snapshot]);
@@ -250,9 +251,11 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     if (result) setDeleteWorkflowId(null);
   }
 
+  const queueWaitsForLimit = snapshot.queue.pauseReason?.startsWith(QUEUE_AT_LIMIT)
+    && snapshot.workflows.some(workflow => activeIds.includes(workflow.id) && workflow.limitWait);
   const queueActions = (
       <div className="workflow-actions"><span>{snapshot.queue.state === 'running' ? t('runningHint') : snapshot.queue.state === 'paused' ? t('waitingHint') : t('offHint')}</span>
-        {snapshot.queue.state !== 'running' ? <button className="primary-button small" type="button" disabled={!queueTemplateId || !hasTodoColumn} onClick={openQueueStart}><Play size={14} /> {snapshot.queue.state === 'paused' ? t('resumeQueue') : t('enableQueue')}</button> : <button className="secondary-button small" type="button" onClick={() => void mutate(() => window.studio.setProjectQueue({ projectId: snapshot.project.id, state: 'paused' }))}><Pause size={14} /> {t('pauseQueue')}</button>}
+        {queueWaitsForLimit ? null : snapshot.queue.state !== 'running' ? <button className="primary-button small" type="button" disabled={!queueTemplateId || !hasTodoColumn} onClick={openQueueStart}><Play size={14} /> {snapshot.queue.state === 'paused' ? t('resumeQueue') : t('enableQueue')}</button> : <button className="secondary-button small" type="button" onClick={() => void mutate(() => window.studio.setProjectQueue({ projectId: snapshot.project.id, state: 'paused' }))}><Pause size={14} /> {t('pauseQueue')}</button>}
         {snapshot.queue.state !== 'off' ? <button className="secondary-button small" type="button" onClick={() => void mutate(() => window.studio.setProjectQueue({ projectId: snapshot.project.id, state: 'off' }))}>{t('disable')}</button> : null}
       </div>
   );
@@ -261,7 +264,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     <ProjectViewTabs active="workflows" onNavigate={(view) => onNavigate?.(view)} disabled={!onNavigate} language={language} />
     <WorkflowPlanLibrary heading key={snapshot.project.id} snapshot={snapshot} mutate={mutate} language={language}
       registerLeaveGuard={registerLeaveGuard} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenWorktree={onOpenWorktree} pauseCopy={flow => ({
-        action: workflowPauseCopy(flow.pauseReason, language).action, description: workflowPauseDescription(flow, language),
+        action: workflowPauseAction(flow, language), description: workflowPauseDescription(flow, language),
       })} />
     <details ref={plannerSection} className="wf-planner-disclosure" key={'planner-' + snapshot.project.id}>
       <summary>{t('plan')}</summary>
@@ -272,17 +275,19 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     {queueStartRequest?.projectId === snapshot.project.id ? <QueueStartPreview {...queueStartRequest} language={language} mutate={mutate} onClose={closeQueueStart} /> : null}
     {deleteWorkflow ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDeleteWorkflowId(null); }}><div className="dialog" role="dialog" aria-modal="true" aria-label={t('deleteTitle')}><div className="dialog-heading"><div><small>{t('deleteHeading')}</small><h2>{t('deleteQuestion')}</h2></div><button className="icon-button" type="button" onClick={() => setDeleteWorkflowId(null)} aria-label={t('close')}>×</button></div><p><strong>{deleteWorkflow.name}</strong></p><p>{t('deleteHint')}</p><div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setDeleteWorkflowId(null)}>{t('cancel')}</button><button className="danger-button" type="button" onClick={() => void deleteDraftWorkflow()}>{t('deleteForever')}</button></div></div></div> : null}
 
-    <details ref={queueSection} id="workflow-queue" key={snapshot.project.id} className="wf-queue-disclosure" aria-label={t('queue')}>
+    <details ref={queueSection} id="workflow-queue" key={'queue-' + snapshot.project.id} className="wf-queue-disclosure" aria-label={t('queue')}>
       <summary>{t('queue')} <span className={`state-badge ${snapshot.queue.state === 'off' ? 'draft' : snapshot.queue.state}`}>{snapshot.queue.state === 'running' ? t('active') : snapshot.queue.state === 'paused' ? t('paused') : t('off')}</span></summary>
       <section className="workflow-card">
         <p>{t('queueHint')}</p>
         {snapshot.queue.state === 'running' && queueActions}
-      <label className="field-label">{t('route')}<select value={queueTemplateId} disabled={snapshot.queue.state === 'running' || Boolean(snapshot.queue.activeWorkflowId)} onChange={(event) => setQueueTemplateId(event.target.value)}><option value="">{t('chooseRoute')}</option>{snapshot.workflows.filter((workflow) => !workflow.plan && workflow.id !== snapshot.queue.activeWorkflowId).map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}</select></label>
+        <QueueTakenCards snapshot={snapshot} language={language} pauseDescription={workflow => workflowPauseDescription(workflow, language)} onOpenCard={onOpenCard} onSkip={setSkipWorkflowId} />
+      <label className="field-label">{t('route')}<select value={queueTemplateId} disabled={snapshot.queue.state === 'running' || activeIds.length > 0} onChange={(event) => setQueueTemplateId(event.target.value)}><option value="">{t('chooseRoute')}</option>{snapshot.workflows.filter((workflow) => !workflow.plan && !activeIds.includes(workflow.id)).map((workflow) => <option key={workflow.id} value={workflow.id}>{workflow.name}</option>)}</select></label>
+      <QueueWidthField projectId={snapshot.project.id} outlook={outlook} language={language} mutate={mutate} />
       <label className="field-label">{t('stopAfter')}<select value={queueHours} disabled={snapshot.queue.state === 'running'} onChange={(event) => { setQueueHours(Number(event.target.value)); setQueueUntilError(''); }}><option value={0}>{t('unlimited')}</option><option value={1}>{t('hour')}</option><option value={4}>{t('fourHours')}</option><option value={8}>{t('eightHours')}</option><option value={-1}>{t('setTime')}</option></select></label>
       {queueHours === -1 && snapshot.queue.state !== 'running' ? <label className="field-label">{t('until')}<input value={queueUntilText} onChange={(event) => { setQueueUntilText(event.target.value); setQueueUntilError(''); }} placeholder={t('exampleTime')} aria-describedby="queue-until-help" /><small id="queue-until-help">{t('timeHint')}</small></label> : null}
       {queueUntilError ? <p className="inline-error" role="alert">{queueUntilError}</p> : null}
       {snapshot.queue.state === 'running' ? <p className="section-copy" role="status">{snapshot.queue.runUntil ? t('cutoff', new Date(snapshot.queue.runUntil).toLocaleString(languageLocale(language))) : t('noDeadline')} {t(snapshot.queue.requestStopAtDeadline ? 'deadlineStopHint' : 'noInterrupt')}</p> : <p className="section-copy">{t('duration')}</p>}
-      <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.continueBlocked === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; void mutate(() => window.studio.setQueueContinueBlocked({ projectId: snapshot.project.id, enabled })); }} /><span>{t('continueBlocked')}</span></label>
+      <label className="queue-policy"><input type="checkbox" checked={severalCards || snapshot.queue.continueBlocked === true} disabled={severalCards || snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; void mutate(() => window.studio.setQueueContinueBlocked({ projectId: snapshot.project.id, enabled })); }} /><span>{t('continueBlocked')}{severalCards ? ` (${queueCardsText.text(language, 'bei mehreren Karten gleichzeitig immer an')})` : ''}</span></label>
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.autoResumeIdle === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; void mutate(() => window.studio.setQueueAutoResumeIdle({ projectId: snapshot.project.id, enabled })); }} /><span>{t('autoNetwork')}</span></label>
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.autoResumeAfterRestart === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; void mutate(() => window.studio.setQueueAutoResumeAfterRestart({ projectId: snapshot.project.id, enabled })); }} /><span>{t('autoRestart')}</span></label>
       <label className="queue-policy"><input type="checkbox" checked={snapshot.queue.autoTest === true} disabled={snapshot.queue.state === 'running'} onChange={(event) => { const enabled = event.currentTarget.checked; void mutate(() => window.studio.setQueueAutoTest({ projectId: snapshot.project.id, enabled, confirm: enabled })); }} /><span>{t('autoTest')}</span></label>
@@ -293,11 +298,9 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       <p className="section-copy">{t('browserHint')}</p>
       <p className="section-copy">{t('resumeHint')}</p>
       <p className="section-copy">{t('completedHint', snapshot.queue.completedCount)}</p>
-      <QueuePreview language={language} cards={queuePreview?.projectId === snapshot.project.id ? queuePreview.cards : []} loading={queuePreview?.projectId !== snapshot.project.id} error={queuePreview?.projectId === snapshot.project.id ? queuePreview.error : null} skipBlocked={snapshot.queue.continueBlocked === true} />
+      <QueueNextCards outlook={outlook} error={outlookAnswer?.projectId === snapshot.project.id ? outlookAnswer.error : null} language={language} />
       {!hasTodoColumn ? <p className="inline-note" role="status">{t('requiresTodo')}</p> : null}
-      {snapshot.queue.activeWorkflowId ? <p className="section-copy">{t('activeRoute')} <a href={`#workflow-${snapshot.queue.activeWorkflowId}`}>{snapshot.workflows.find((workflow) => workflow.id === snapshot.queue.activeWorkflowId)?.name ?? t('openWorkflow')}</a>{t('reviewInterrupted')}</p> : null}
       {snapshot.queue.pauseReason ? <p className="inline-note" role="status">{shownFailure(language, snapshot.queue.pauseReason)}</p> : null}
-      {snapshot.queue.state !== 'running' && snapshot.queue.activeWorkflowId && snapshot.workflows.find((item) => item.id === snapshot.queue.activeWorkflowId)?.state === 'paused' ? <div className="workflow-actions"><span>{t('skipBlocked')}</span><button className="secondary-button small" type="button" onClick={() => setSkipWorkflowId(snapshot.queue.activeWorkflowId)}>{t('skipActive')}</button></div> : null}
         {snapshot.queue.state !== 'running' && queueActions}
       <QueueResultsPanel results={queueReport?.projectId === snapshot.project.id ? queueReport.results : null} error={queueReport?.projectId === snapshot.project.id ? queueReport.error : null} onRetry={() => setQueueReportRetry((value) => value + 1)} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />
       </section>
@@ -307,7 +310,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       <button className="secondary-button" type="button" onClick={newDraft}>
         <Plus size={16} />{t('manual')}</button>
     </div>
-    {snapshot.workflows.length > 0 && <div className="workflow-list">{[...snapshot.workflows].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((workflow) => <article className={openWorkflow?.id === workflow.id ? 'workflow-card search-target' : 'workflow-card'} id={`workflow-${workflow.id}`} tabIndex={-1} key={workflow.id}><div className="workflow-card-top"><div><span className="workflow-kicker"><GitBranch size={14} /> {t('workflow')}</span><h3>{workflow.name}</h3><p>{t('counts', workflow.cardIds.length, workflow.steps.length)}</p></div><span className={`state-badge ${workflow.slotWait ? 'draft' : workflow.state}`}>{workflow.slotWait ? activityText[language].slotWait : workflow.state === 'running' ? t('running') : workflow.queueSkip ? t('skipped') : workflow.state === 'paused' ? t('paused') : workflow.state === 'done' ? t('done') : workflow.state === 'cancelled' ? t('cancelled') : t('draft')}</span></div><div className="workflow-route">{workflow.steps.map((step, index) => {
+    {snapshot.workflows.length > 0 && <div className="workflow-list">{[...snapshot.workflows].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((workflow) => <article className={openWorkflow?.id === workflow.id ? 'workflow-card search-target' : 'workflow-card'} id={`workflow-${workflow.id}`} tabIndex={-1} key={workflow.id}><div className="workflow-card-top"><div><span className="workflow-kicker"><GitBranch size={14} /> {t('workflow')}</span><h3>{workflow.name}</h3><p>{t('counts', workflow.cardIds.length, workflow.steps.length)}</p></div><span className={`state-badge ${workflow.slotWait ? 'draft' : workflow.state}`}>{workflow.slotWait ? activityText[language].slotWait : workflow.state === 'running' ? t('running') : workflow.queueSkip ? t('skipped') : workflow.queueHold ? queueCardsText.text(language, 'Zur Seite gelegt') : workflow.state === 'paused' ? t('paused') : workflow.state === 'done' ? t('done') : workflow.state === 'cancelled' ? t('cancelled') : t('draft')}</span></div><div className="workflow-route">{workflow.steps.map((step, index) => {
       const agent = snapshot.agents.find((item) => item.id === step.agentId);
       return <div className={index === workflow.currentStep && workflow.state === 'paused' ? 'route-step paused' : index === workflow.currentStep && workflow.state === 'running' ? 'route-step current' : 'route-step'} aria-current={index === workflow.currentStep && (workflow.state === 'paused' || workflow.state === 'running') ? 'step' : undefined} key={step.id}><span className="route-number">{index + 1}</span><span><strong>{columns.find((column) => column.id === step.columnId)?.name ?? t('removedColumn')}</strong><small>{agent ? <AgentIdentity agent={agent} /> : t('noAgent')}{step.model ? ` · ${step.model}` : ''}{step.effort ? ` · ${levelName(step.effort, language)}` : ''}{step.useWorktree ? t('treeMark') : ''}{step.parallel ? t('parallelMark') : ''}{step.qualityReview ? t('reviewMark') : ''}{step.requireApproval ? t('approveMark') : ''}{workflow.plan?.instructions[index] && <span className="wf-plan-instruction">{workflow.plan.instructions[index]}</span>}{index === workflow.currentStep && workflow.state === 'paused' ? t('pausedMark') : ''}</small></span>{index < workflow.steps.length - 1 ? <ArrowRight size={16} /> : null}</div>;
     })}</div>
@@ -315,7 +318,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     <FlowWorkspaces language={language} snapshot={snapshot} workflow={workflow} />
     {workflow.plan && (workflow.state === 'draft' || workflow.state === 'paused') &&
       <WorkflowManualReview snapshot={snapshot} flow={workflow} language={language} mutate={mutate} />}
-    <div className="workflow-actions"><span>{workflow.state === 'cancelled' ? t('cancelled') + ' · ' + new Date(workflow.updatedAt).toLocaleString(languageLocale(language)) : workflow.queueSkip ? t('skippedAt', new Date(workflow.queueSkip.at).toLocaleString(languageLocale(language)), workflow.queueSkip.reason) : workflow.state === 'paused' ? workflowPauseDescription(workflow, language) : workflow.state === 'draft' ? hasManualIssue(snapshot, workflow) || waitingForTasks(workflow, snapshot.workflows).length ? workflowPlanLabels(language)('blocked') : t('ready') : workflow.state === 'running' ? (workflow.slotWait ? `${deviceRunCopy(language).reasons[workflow.slotWait]} · ` : '') + t('workflowProgress', Math.min(workflow.currentStep + 1, workflow.steps.length), workflow.steps.length) : t('completeHint')}</span>{workflow.state === 'running' ? <button className="secondary-button small" type="button" onClick={() => void mutate(() => window.studio.setWorkflowState({ id: workflow.id, state: 'paused' }))}><Pause size={14} /> {t('pause')}</button> : (workflow.state === 'draft' || workflow.state === 'paused') && !workflow.queueSkip ? <button key={workflow.cardReview?.stamp} className="primary-button small" type="button" disabled={hasManualIssue(snapshot, workflow) || waitingForTasks(workflow, snapshot.workflows).length > 0} onClick={() => void mutate(() => window.studio.setWorkflowState({ id: workflow.id, state: 'running', expected: reviewedStep(workflow) }))}><Play size={14} /> {workflow.state === 'paused' ? workflowPauseCopy(workflow.pauseReason, language).action : t('start')}</button> : null}{workflow.state === 'draft' && !workflow.plan ? <button className="secondary-button small" type="button" onClick={() => editDraft(workflow)}><Pencil size={14} /> {t('edit')}</button> : null}{workflow.state === 'draft' && !workflow.plan ? <button className="secondary-button small" type="button" onClick={() => setDeleteWorkflowId(workflow.id)}><Trash2 size={14} /> {t('delete')}</button> : null}</div><WorkflowStepHaltpointControl workflow={workflow} columns={columns} mutate={mutate} /><WorkflowRunEvidencePanel projectId={snapshot.project.id} workflow={workflow} columns={columns} onOpenCard={onOpenCard} onOpenSession={onOpenSession} /></article>)}</div>}
+    <div className="workflow-actions"><span>{workflow.state === 'cancelled' ? t('cancelled') + ' · ' + new Date(workflow.updatedAt).toLocaleString(languageLocale(language)) : workflow.queueSkip ? t('skippedAt', new Date(workflow.queueSkip.at).toLocaleString(languageLocale(language)), workflow.queueSkip.reason) : workflow.queueHold ? shownFailure(language, workflow.queueHold.reason) : workflow.state === 'paused' ? workflowPauseDescription(workflow, language) : workflow.state === 'draft' ? hasManualIssue(snapshot, workflow) || waitingForTasks(workflow, snapshot.workflows).length ? workflowPlanLabels(language)('blocked') : t('ready') : workflow.state === 'running' ? (workflow.slotWait ? `${deviceRunCopy(language).reasons[workflow.slotWait]} · ` : '') + t('workflowProgress', Math.min(workflow.currentStep + 1, workflow.steps.length), workflow.steps.length) : t('completeHint')}</span>{workflow.state === 'running' ? <button className="secondary-button small" type="button" onClick={() => void mutate(() => window.studio.setWorkflowState({ id: workflow.id, state: 'paused' }))}><Pause size={14} /> {t('pause')}</button> : (workflow.state === 'draft' || workflow.state === 'paused') && !workflow.queueSkip ? <button key={workflow.cardReview?.stamp} className="primary-button small" type="button" disabled={hasManualIssue(snapshot, workflow) || waitingForTasks(workflow, snapshot.workflows).length > 0} onClick={() => void mutate(() => window.studio.setWorkflowState({ id: workflow.id, state: 'running', expected: reviewedStep(workflow) }))}><Play size={14} /> {workflow.state === 'paused' ? workflowPauseAction(workflow, language) : t('start')}</button> : null}{workflow.state === 'draft' && !workflow.plan ? <button className="secondary-button small" type="button" onClick={() => editDraft(workflow)}><Pencil size={14} /> {t('edit')}</button> : null}{workflow.state === 'draft' && !workflow.plan ? <button className="secondary-button small" type="button" onClick={() => setDeleteWorkflowId(workflow.id)}><Trash2 size={14} /> {t('delete')}</button> : null}</div><WorkflowStepHaltpointControl workflow={workflow} columns={columns} mutate={mutate} /><WorkflowRunEvidencePanel projectId={snapshot.project.id} workflow={workflow} columns={columns} onOpenCard={onOpenCard} onOpenSession={onOpenSession} /></article>)}</div>}
 
     {showForm ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false); }}><form className="dialog wide" onSubmit={(event) => void create(event)}><div className="dialog-heading"><div><small>{t('newRoute')}</small><h2>{editingWorkflowId ? t('editWorkflow') : t('createTitle')}</h2></div><button className="icon-button" type="button" onClick={() => setShowForm(false)} aria-label={t('close')}>×</button></div><label>{t('name')}<input autoFocus required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} placeholder={t('nameHint')} /></label><div className="form-section"><strong>{t('cards')}</strong><p>{t('selectCards')}</p><div className="option-grid">{snapshot.cards.length ? snapshot.cards.map((card) => <label className="check-option" key={card.id}><input type="checkbox" checked={cardIds.includes(card.id)} onChange={() => toggle(card.id, cardIds, setCardIds)} /><span>{card.title}</span></label>) : <span className="field-help">{t('firstCard')}</span>}</div></div><div className="form-section"><strong>{t('steps')}</strong><p>{t('stepHelp')} {editingWorkflowId ? t('append') : t('initialOrder')}</p>{editingWorkflowId && stepIds.length ? <p className="inline-note">{t('order')} {orderedStepColumns(columns, stepIds, snapshot.workflows.find((workflow) => workflow.id === editingWorkflowId)?.steps).map((column) => column.name).join(' → ')}</p> : null}<WorkflowStepRows language={language} columns={columns} agents={snapshot.agents} selectedIds={stepIds} approvalIds={approvalIds} worktreeIds={worktreeIds} parallelIds={parallelIds} reviewIds={reviewIds} agentByColumn={agentByColumn} modelByColumn={modelByColumn} effortByColumn={effortByColumn} codex={codex} toggleStep={(id) => toggle(id, stepIds, setStepIds)} toggleApproval={(id) => toggle(id, approvalIds, setApprovalIds)} toggleWorktree={(id) => { toggle(id, worktreeIds, setWorktreeIds); if (worktreeIds.includes(id)) { setParallelIds((old) => old.filter((item) => item !== id)); setReviewIds((old) => old.filter((item) => item !== id)); } }} toggleParallel={(id) => { toggle(id, parallelIds, setParallelIds); if (!parallelIds.includes(id)) setReviewIds((old) => old.filter((item) => item !== id)); }} toggleReview={(id) => toggle(id, reviewIds, setReviewIds)} changeAgent={(id, agentId) => { setAgentByColumn((old) => ({ ...old, [id]: agentId })); setModelByColumn((old) => ({ ...old, [id]: '' })); setEffortByColumn((old) => ({ ...old, [id]: '' })); setWorktreeIds((old) => old.filter((item) => item !== id)); setParallelIds((old) => old.filter((item) => item !== id)); setReviewIds((old) => old.filter((item) => item !== id)); }} changeModel={(id, model) => setModelByColumn((old) => ({ ...old, [id]: model }))} changeEffort={(id, effort) => setEffortByColumn((old) => ({ ...old, [id]: effort }))} /></div><div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setShowForm(false)}>{t('cancel')}</button><button className="primary-button" type="submit" disabled={cardIds.length === 0 || stepIds.length === 0 || unprovenStep}>{editingWorkflowId ? t('save') : t('add')}</button></div></form></div> : null}
   </div>;

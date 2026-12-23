@@ -2,9 +2,12 @@ export interface RunDependency {
   prerequisiteCardId: string;
   prerequisiteTitle: string;
   source: 'split' | 'manual' | 'whiteboard';
-  status: 'blocked' | 'workflow' | 'approved';
+  /** `released`: a person finished this card and confirmed that the next one may start. There is neither a run nor a check behind it. */
+  status: 'blocked' | 'workflow' | 'approved' | 'released';
   approvalNote: string | null;
   reports: Array<{ id: string; endedAt: string }>;
+  /** Only for a card that a person finished. */
+  hand?: { releasedAt: string | null; by?: string; again?: true };
 }
 
 export interface WorkflowEdge {
@@ -44,6 +47,6 @@ export interface ReserveCardSessionInput {
   agentId: string;
   worktreePath?: string | null;
   codexThreadId?: string | null;
-  /** Codex exec --ephemeral: the run is retained by Branchloom, not resumable in Codex. */
+  /** One run of codex exec. Branchloom keeps its result, and nobody opens its conversation by hand. */
   codexEphemeral?: boolean;
 }

@@ -1,6 +1,8 @@
 import type { LanguagePreference } from './language';
 import { boardLabels } from './board-language';
 import { answerPauseCopy } from './components/answer-pause-language';
+import { limitReason, limitSummary } from './components/UsageLimit';
+import { usageLimitCopy } from './components/usage-limit-language';
 import type { Card, Session, Workflow } from '../shared/types';
 import type { BoardWorkflowSignal } from './board-workflow-signals';
 import type { WorkflowRunEvidence, WorkflowRunEvidenceRow } from '../shared/workflow-evidence';
@@ -16,6 +18,7 @@ export interface SessionAttention {
 export function sessionAttention(session: Session, signal: BoardWorkflowSignal | null, linkedToRun = false, language: LanguagePreference = 'de'): SessionAttention | null {
   const t = boardLabels(language);
   if (session.state === 'running') return null;
+  if (session.limitWait) return { kind: 'paused', title: usageLimitCopy(language).reached, detail: limitSummary(language, session.limitWait), next: limitReason(language, session.limitWait) };
   if (session.state === 'failed') return {
     kind: 'failed', title: t('failed'),
     detail: session.exitCode === null ? t('exitUnknown') : t('exitCode', session.exitCode),

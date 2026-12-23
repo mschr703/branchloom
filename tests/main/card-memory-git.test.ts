@@ -91,6 +91,7 @@ it('rechecks after preview and again at the actual checkout before reserving a s
 
 it('compares the registered card worktree, excludes drafts and files, and records the sources sent to a synthetic CLI', async () => {
   const { store, runner, ended, cwd, hash, start, preview, inspect, request, received, card, note } = await fixture();
+  store.finishSession(store.createSession({ cardId: card.id, agentId: request.agentId }).id, 'exited', 0);
   confirmTaskRevision(store, { ...request, expectedContentRevision: taskRevisionHistory(store, request).contentRevision,
     title: card.title, description: 'Only use the release branch.', reason: 'Release freeze' });
   createWhiteboardNode(store, { projectId: request.projectId, title: 'Board', x: 0, y: 0,

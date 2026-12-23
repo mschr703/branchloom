@@ -22,7 +22,7 @@ export type PhaseWait =
   | { kind: 'leave'; columnId: string; since: string; sessionId: string };
 
 /** What the person saw when they let a card go on. It does not count for a card that changed since. */
-export interface PhaseApproval { cardUpdatedAt: string; sessionId: string | null }
+export interface PhaseApproval { cardUpdatedAt: string; /** The last run. On a shared card it can be the one of a member. */ sessionId: string | null }
 
 export interface PhasePreview {
   entry: {
@@ -50,16 +50,16 @@ export function wantsApproval(rules: Record<string, PhaseRules> | undefined, col
 }
 
 /** Columns a card can go on to. By itself it never reaches the last column or one that starts an agent. */
-export function laterColumns(columns: readonly Column[], from: Pick<Column, 'position'>, byItself = false): Column[] {
+export function laterColumns<T extends Pick<Column, 'position' | 'name' | 'autoStart'>>(columns: readonly T[], from: Pick<Column, 'position'>, byItself = false): T[] {
   const later = columns.filter(column => column.position > from.position).sort((a, b) => a.position - b.position);
   return byItself ? later.filter((column, index) => index < later.length - 1 && !column.autoStart && !obviousTerminalColumnName(column.name)) : later;
 }
 
 /** The approval for one move, bound to the card and the run on screen. Undefined when the move needs none. */
-export function moveApproval(snapshot: Pick<ProjectSnapshot, 'phaseRules' | 'columns' | 'sessions'>, card: Pick<Card, 'id' | 'columnId' | 'updatedAt'>, toId: string): PhaseApproval | undefined {
+export function moveApproval(snapshot: Pick<ProjectSnapshot, 'phaseRules' | 'phaseRuns' | 'columns' | 'sessions'>, card: Pick<Card, 'id' | 'columnId' | 'updatedAt'>, toId: string): PhaseApproval | undefined {
   if (!wantsApproval(snapshot.phaseRules, snapshot.columns, card.columnId, toId)) return undefined;
   const latest = snapshot.sessions.filter(session => session.cardId === card.id).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
-  return { cardUpdatedAt: card.updatedAt, sessionId: latest?.id ?? null };
+  return { cardUpdatedAt: card.updatedAt, sessionId: snapshot.phaseRuns?.[card.id] ?? latest?.id ?? null };
 }
 
 /** Only these programs have switches that keep them from changing files. */

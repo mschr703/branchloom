@@ -331,3 +331,73 @@ it('keeps an unavailable team review service inside its own rail', async () => {
   await click('.review-error button');
   expect(document.querySelectorAll('.review-pick')).toHaveLength(2);
 });
+
+it('shows on the board what the reviewer said, without the look of an approval', async () => {
+  state = { ...state, reviews: [review('card-0', 'design'), { ...review('card-1', 'design'), status: 'approved', approvedAt: stamp }, review('card-2')] };
+  let marks: unknown[] = [{ cardId: 'card-0', state: 'done', verdict: 'improve', points: 3 }, { cardId: 'card-1', state: 'done', verdict: 'fits', points: 0 }];
+  const designCheck = vi.fn(async () => marks);
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    await mount();
+    // The board was mounted without this service. Leaving and coming back reads it.
+    await act(async () => { root.render(null); });
+    Object.assign(window.studio, { designCheck });
+    await act(async () => root.render(<BoardView snapshot={snapshot} mutate={vi.fn()} />));
+    const mark = (index: number) => [...document.querySelectorAll<HTMLElement>('.board-card-wrap')][index]!.querySelector<HTMLElement>('.review-mark')!;
+    expect(mark(0).title).toContain('Prüfer: Nachbessern, 3 Punkte');
+    expect(mark(0).textContent).toBe('Design3');
+    // The person has decided already. The advice before does not matter any more.
+    expect(mark(1).title).not.toContain('Prüfer:');
+    marks = [{ cardId: 'card-0', state: 'running', verdict: null, points: 0 }];
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    expect(mark(0).title).toContain('Prüfer: wird geprüft');
+    marks = [];
+    // Closer together while a review runs.
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    expect(mark(0).title).not.toContain('Prüfer:');
+    expect(designCheck).toHaveBeenLastCalledWith({ action: 'reviews', projectId });
+  } finally { vi.useRealTimers(); }
+});
+
+it('offers Claude Code only where it can review, and one way to ask for a design review', async () => {
+  state = { ...state, agents: [...state.agents, { id: 'claude', name: 'Claude Code', model: null, kind: 'claude' }], reviews: [review('card-0', 'design'), review('card-0', 'qa')],
+    reviewers: state.reviewers.map(role => ({ ...role, agentId: 'profile' })) };
+  await mount();
+  Object.assign(window.studio, { designCheck: vi.fn(async ({ action }: { action: string }) => { if (action === 'reviews') return []; throw new Error('unavailable'); }) });
+  await click('.review-mark');
+  const options = (kind: string) => [...document.querySelectorAll<HTMLOptionElement>(`.review-record[data-review-kind=${kind}] select option`)].map(option => option.textContent);
+  expect(options('design')).toEqual(expect.arrayContaining(['Claude Code']));
+  expect(options('qa')).not.toEqual(expect.arrayContaining(['Claude Code']));
+  const buttons = (kind: string) => [...document.querySelectorAll(`.review-record[data-review-kind=${kind}] button`)].map(item => item.textContent).join();
+  expect(buttons('qa')).toContain('Prüfer fragen');
+  expect(buttons('design')).not.toContain('Prüfer fragen');
+});
+
+it('replaces the guess from the title by what the finished work really changed', async () => {
+  await mount();
+  const answer = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a',
+    decision: { action: 'none', reason: 'no-surface' }, surface: { size: 'none', files: 0, lines: 0, models: 0, paths: [] as string[] } };
+  let next = answer;
+  const designCheck = vi.fn(async ({ action }: { action: string }) => action === 'reviews' ? [] : next);
+  Object.assign(window.studio, { designCheck });
+  const open = async () => { await click('.review-tools button'); await click('.review-suggestion .text-button'); };
+  await open();
+  expect(designCheck).toHaveBeenCalledWith({ action: 'card', projectId, cardId: 'card-0' });
+  expect(document.querySelector('.review-body .card-design-check')!.textContent).toContain('Keine Designdateien');
+  expect(document.querySelector('.review-suggestion')).toBeNull();
+  await click('.review-top .icon-button');
+  next = { ...answer, decision: { action: 'suggest', reason: 'larger' }, surface: { size: 'larger', files: 3, lines: 200, models: 0, paths: ['a.css'] } };
+  await open();
+  expect(document.querySelector('.review-suggestion')).toBeNull();
+  await click('.card-design-check-actions .secondary-button');
+  expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'assign', role: 'design', cardIds: ['card-0'] }));
+});
+
+it('does not read local work for a card of a team', async () => {
+  await mount(true);
+  const designCheck = vi.fn();
+  Object.assign(window.studio, { designCheck });
+  await click('.review-tools button'); await click('.review-suggestion .text-button');
+  expect(document.querySelector('.review-body h2')!.textContent).toBe('Label color');
+  expect(designCheck).not.toHaveBeenCalled();
+});

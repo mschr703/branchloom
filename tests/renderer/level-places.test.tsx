@@ -41,6 +41,17 @@ it('keeps every level of a card run selectable unless the model is known to lack
   expect(levelChoices({ kind: 'claude', model: 'opus', effort: null, models })).toEqual({ levels: [], problem: 'provider' });
 });
 
+it('offers a review the levels that both reading reviewers can start', () => {
+  const at = (kind: AgentPreset['kind'], model: string | null, effort: ColumnEffort | null) => levelChoices({ kind, model, effort, models, place: 'review' });
+  expect(at('claude', null, null)).toEqual({ levels: ['low', 'medium', 'high', 'xhigh'], problem: null });
+  expect(at('claude', 'opus', 'high').problem).toBe('unreported');
+  expect(at('codex', 'model-a', 'high')).toEqual({ levels: ['low', 'high', 'xhigh'], problem: null });
+  // A review would refuse what a card run can try.
+  expect(at('codex', null, null)).toEqual({ levels: [], problem: 'model' });
+  expect(at('codex', 'model-new', 'max').problem).toBe('unverified');
+  expect(at('gemini', 'flash', null)).toEqual({ levels: [], problem: 'provider' });
+});
+
 it('asks for proof in a card run only when the model is known to lack the level', () => {
   const proof = (profile: AgentPreset, effort: ColumnEffort | '', column?: { model?: string | null; effort?: ColumnEffort | null }, model = '') =>
     levelNeedsProof(profile, { model, effort }, null, models, 'card-run', column);
@@ -123,7 +134,8 @@ it('saves a level for a Claude column and blocks a Codex level that the model la
 
 it('keeps a saved step as it is and blocks a new level that its model lacks', async () => {
   const updateDraftWorkflow = vi.fn(async (input: unknown) => input);
-  vi.stubGlobal('studio', new Proxy({ codexModels: async () => models, updateDraftWorkflow } as Record<string, unknown>, {
+  vi.stubGlobal('studio', new Proxy({ codexModels: async () => models, updateDraftWorkflow,
+    queueOutlook: async () => ({ width: { cards: 1, set: 1, reason: null }, deviceLimit: null, next: [], waiting: { cards: [], more: false } }) } as Record<string, unknown>, {
     get: (known, key: string) => known[key] ?? (key.startsWith('on') ? () => () => undefined : async () => []),
   }));
   const step = { id: 's', columnId: 'work', agentId: 'Nora', model: 'model-a', effort: 'max' as ColumnEffort, requireApproval: false };

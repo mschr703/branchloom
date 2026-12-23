@@ -1,0 +1,176 @@
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { lstat, readFile, readlink } from 'node:fs/promises';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import type { MissingWork } from '../shared/design-check';
+import type { ChangedPath } from '../shared/design-surface';
+import { cardBase } from './git-defaults';
+import { verifiedCardWorktreePath } from './git-worktree';
+import { cardSessionOccupied } from './local-session-occupancy';
+import { countNewLines, readNumstat } from './run-git-lines';
+import type { StudioStore } from './store';
+
+const execFileAsync = promisify(execFile);
+const DEADLINE_MS = 10_000;
+const MAX_OUTPUT = 8 * 1024 * 1024;
+const MAX_HASHED_BYTES = 64 * 1024 * 1024;
+const MAX_COUNTED_BYTES = 20 * 1024 * 1024;
+const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
+/** `path` starts at the project folder, `gitPath` at the repository. They differ when the project is one part of a repository. */
+export interface FinishedFile extends ChangedPath { gitPath: string }
+export interface FinishedWork {
+  cardId: string;
+  scope: 'card-worktree' | 'project';
+  /** Top folder of the checkout that was read. */
+  root: string;
+  base: string;
+  head: string;
+  /** Also contains work that is not committed yet. */
+  open: boolean;
+  /** Work of others is in the same folder and cannot be told apart. */
+  mixed: boolean;
+  /** Earlier runs of this card are left out, because others worked in between or their start is unknown. */
+  earlier: boolean;
+  files: FinishedFile[];
+  /** Another value means another content. */
+  fingerprint: string;
+}
+
+type RunRow = { id: string; card: string; worktree: string | null; launch: string | null; dirty: number | null;
+  head: string | null; rest: number | null; mixed: number | null };
+interface Range { scope: FinishedWork['scope']; cwd: string; base: string | null; end: string | null; mixed: boolean; runs: number;
+  /** Start of the first run in a folder of its own. */
+  first?: string | null }
+
+const runs = `SELECT s.id, s.card_id card, s.worktree_path worktree, e.git_head launch, e.git_dirty dirty, g.git_head head, g.git_dirty rest, l.mixed
+  FROM sessions s LEFT JOIN session_run_evidence e ON e.session_id = s.id
+  LEFT JOIN session_run_git_result g ON g.session_id = s.id LEFT JOIN session_run_git_lines l ON l.session_id = s.id`;
+
+/** The shared folder holds the work of many cards. Only the last runs in a row belong to this card alone. */
+function projectRange(store: StudioStore, cardId: string, projectId: string): Range | null {
+  const all = store.db.prepare(`${runs} WHERE s.project_id = ? AND s.worktree_path IS NULL ORDER BY s.rowid DESC`).all(projectId) as RunRow[];
+  const from = all.findIndex(row => row.card === cardId);
+  const after = all.slice(from).findIndex(row => row.card !== cardId);
+  const own = after < 0 ? all.slice(from) : all.slice(from, from + after);
+  // A run without a receipt says nothing about its start, so the change begins after it.
+  const gap = own.findIndex(row => !row.launch);
+  const known = gap < 0 ? own : own.slice(0, gap);
+  const first = known.at(-1), last = known[0];
+  if (!first?.launch || !last) return null;
+  const others = from > 0;
+  if (others && !last.head) return null;
+  return { scope: 'project', cwd: store.project(projectId).path, base: first.launch, end: others ? last.head : null,
+    mixed: first.dirty === 1 || known.some(row => row.mixed === 1) || (others && last.rest === 1), runs: known.length };
+}
+
+const folderRuns = (store: StudioStore, cardId: string, worktree: string | null) => worktree
+  ? store.db.prepare(`${runs} WHERE s.card_id = ? AND s.worktree_path = ? ORDER BY s.rowid`).all(cardId, worktree) as RunRow[] : [];
+
+/** A folder of its own counts from the point where its branch left the base branch. */
+function folderRange(store: StudioStore, cardId: string, projectId: string, own: RunRow[]): Range | null {
+  const first = own.find(row => row.launch)?.launch ?? null;
+  const path = verifiedCardWorktreePath(store, { projectId, cardId });
+  if (path) return { scope: 'card-worktree', cwd: path, base: null, end: null, mixed: false, runs: own.length, first };
+  // The folder is gone after a clean take-over. Its commits are still in the repository.
+  const last = [...own].reverse().find(row => row.head);
+  return first && last?.head && last.rest === 0
+    ? { scope: 'card-worktree', cwd: store.project(projectId).path, base: first, end: last.head, mixed: false, runs: own.length, first } : null;
+}
+
+/** Reads what this card changed, from Git and never from what an agent says about it. Nothing is written and no link is followed. */
+export async function finishedWork(store: StudioStore, cardId: string, deadlineMs = DEADLINE_MS): Promise<FinishedWork | { missing: MissingWork }> {
+  const card = store.card(cardId);
+  if (cardSessionOccupied(store.db, cardId)) return { missing: 'running' };
+  const latest = store.latestSession(cardId);
+  if (!latest && !store.cardWorktree(cardId)) return { missing: 'no-run' };
+  const own = latest?.worktreePath === null ? null : folderRuns(store, cardId, latest?.worktreePath ?? null);
+  const shared = own ? null : projectRange(store, cardId, card.projectId);
+  const { total } = store.db.prepare('SELECT COUNT(*) total FROM sessions WHERE card_id = ?').get(cardId) as { total: number };
+  const signal = AbortSignal.timeout(deadlineMs);
+  const read = async (cwd: string, ...args: string[]) => (await execFileAsync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args], {
+    cwd, encoding: 'utf8', signal, maxBuffer: MAX_OUTPUT, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+  })).stdout;
+  const revision = async (cwd: string, ...args: string[]) => {
+    const id = (await read(cwd, ...args)).trim();
+    if (!COMMIT.test(id)) throw new Error('Unexpected Git answer');
+    return id;
+  };
+  try {
+    const project = store.project(card.projectId);
+    const range = own ? folderRange(store, cardId, project.id, own) : shared;
+    if (!range) return { missing: 'unreadable' };
+    const root = (await read(range.cwd, 'rev-parse', '--show-toplevel')).trim();
+    const prefix = (await read(project.path, 'rev-parse', '--show-prefix')).trim();
+    const now = await revision(root, 'rev-parse', '--verify', 'HEAD');
+    const head = range.end ?? now;
+    let { base, mixed } = range;
+    if (!base) {
+      const target = cardBase(store, project.id, cardId)?.commit ?? await revision(project.path, 'rev-parse', '--verify', 'HEAD');
+      base = await revision(root, 'merge-base', target, head);
+      // After a take-over both branches meet at the end. The start of the first run still tells the change.
+      if (base === head && range.first) base = range.first;
+    }
+    if (base !== head) {
+      await read(root, 'merge-base', '--is-ancestor', base, head);
+      // A merge brings in work of others.
+      if (own && base === range.first) mixed ||= (await read(root, 'rev-list', '--count', '--min-parents=2', `${base}..${head}`)).trim() !== '0';
+    }
+    const compared = range.end ? [base, head] : [base];
+    const options = ['--no-ext-diff', '--no-textconv', '--find-renames', '-z'];
+    const [numstat, names, touched, unknown] = await Promise.all([
+      read(root, 'diff', '--numstat', ...options, ...compared, '--'), read(root, 'diff', '--name-status', ...options, ...compared, '--'),
+      range.end ? '' : read(root, 'diff', '--name-only', '--no-ext-diff', '-z', 'HEAD', '--'),
+      range.end ? '' : read(root, 'ls-files', '--others', '--exclude-standard', '-z', '--'),
+    ]);
+    const counted = readNumstat(numstat);
+    if (!counted) return { missing: 'unreadable' };
+    const status = statusByPath(names);
+    const inProject = (gitPath: string) => prefix && gitPath.startsWith(prefix) ? gitPath.slice(prefix.length) : gitPath;
+    const files: FinishedFile[] = counted.map(({ path, added, removed }) => ({ path: inProject(path), gitPath: path, status: status.get(path) ?? 'modified', added, removed }));
+    const untracked = unknown.split('\0').filter(Boolean);
+    const budget = { bytes: MAX_COUNTED_BYTES };
+    for (const path of untracked) {
+      if (signal.aborted) return { missing: 'unreadable' };
+      files.push({ path: inProject(path), gitPath: path, status: 'added', added: await countNewLines(join(root, path), budget) ?? 0, removed: 0 });
+    }
+    files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    const openPaths = [...new Set([...touched.split('\0').filter(Boolean), ...untracked])].sort();
+    const contents = await openContents(root, openPaths, signal);
+    if (await revision(root, 'rev-parse', '--verify', 'HEAD') !== now) return { missing: 'unreadable' };
+    return { cardId, scope: range.scope, root, base, head, open: openPaths.length > 0, mixed, earlier: range.runs < total, files,
+      fingerprint: createHash('sha256').update(JSON.stringify([cardId, range.scope, base, head, contents])).digest('hex') };
+  } catch { return { missing: 'unreadable' }; }
+}
+
+function statusByPath(raw: string): Map<string, ChangedPath['status']> {
+  const parts = raw.split('\0');
+  const result = new Map<string, ChangedPath['status']>();
+  for (let index = 0; index + 1 < parts.length; index += 2) {
+    const letter = parts[index]![0];
+    // A rename or copy names its old path first.
+    if (letter === 'R' || letter === 'C') index++;
+    result.set(parts[index + 1]!, letter === 'A' ? 'added' : letter === 'D' ? 'deleted' : 'modified');
+  }
+  return result;
+}
+
+/** Commits name their content themselves. Open files are read here, large ones only by size and time. */
+async function openContents(root: string, paths: string[], signal: AbortSignal): Promise<[path: string, content: string][]> {
+  let bytes = MAX_HASHED_BYTES;
+  const result: [string, string][] = [];
+  for (const path of paths) {
+    signal.throwIfAborted();
+    const file = join(root, path);
+    const info = await lstat(file).catch(() => null);
+    let content = 'gone';
+    if (info?.isSymbolicLink()) content = 'link ' + await readlink(file);
+    else if (info?.isFile() && info.size <= bytes) {
+      bytes -= info.size;
+      content = createHash('sha256').update(await readFile(file)).digest('hex');
+    } else if (info) content = `${info.size} ${info.mtimeMs}`;
+    result.push([path, content]);
+  }
+  return result;
+}

@@ -7,13 +7,14 @@ import { DONE_MARKER, type SessionRunner } from '../../src/main/cli';
 import { ensureCardWorktree, mergeCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
 import { attestIntegrationReview, integrationEvidence, runIntegrationTest, setIntegrationTestScript } from '../../src/main/integration-evidence';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, integrationQueue, prepareIntegration, setIntegrationPolicy } from '../../src/main/integration-queue';
-import { setCardRunDependencies, cardRunGate, reserveCardSession } from '../../src/main/parallel-runs';
+import { setCardRunDependencies, cardRunGate, reserveCardSession, setProjectRunCapacity } from '../../src/main/parallel-runs';
 import { ProjectQueueEngine } from '../../src/main/queue';
-import { queueUnintegratedDependencies } from '../../src/main/queue-git-dependencies';
+import { queueMissingCode } from '../../src/main/queue-git-dependencies';
 import { queueStartPreview } from '../../src/main/queue-start-review';
 import { queueResults } from '../../src/main/queue-results';
 import { StudioStore } from '../../src/main/store';
 import { WorkflowEngine } from '../../src/main/workflows';
+import { WAITING_FOR_CARDS } from '../../src/shared/queue-cards';
 import type { Session } from '../../src/shared/types';
 
 const roots: string[] = [];
@@ -30,7 +31,8 @@ function commit(cwd: string, file: string, content: string): string {
   return git(cwd, ['rev-parse', 'HEAD']);
 }
 
-function fixture(continueBlocked: boolean) {
+/** One card at a time, so that the order of the starts shows what the queue skipped. */
+function fixture(continueBlocked: boolean, withIndependent = true) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-queue-git-deps-'));
   roots.push(root);
   const repo = join(root, 'repo');
@@ -48,6 +50,8 @@ function fixture(continueBlocked: boolean) {
   const child = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Child' });
   const independent = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Independent' });
   setCardRunDependencies(store, { cardId: child.id, prerequisiteCardIds: [parent.id] });
+  if (!withIndependent) store.moveCard({ id: independent.id, columnId: columns[1]!.id, position: 0 });
+  setProjectRunCapacity(store, { projectId: project.id, capacity: 1 });
   const template = store.createWorkflow({ projectId: project.id, name: 'Implement', cardIds: [templateCard.id],
     steps: [{ id: 'execute', columnId: columns[2]!.id, agentId: agent.id, requireApproval: false, useWorktree: true }] });
   if (continueBlocked) store.setQueueContinueBlocked({ projectId: project.id, enabled: true });
@@ -75,35 +79,36 @@ function finishParent(f: ReturnType<typeof fixture>, notifyQueue = true): string
 }
 
 describe('queued Git dependencies', () => {
-  it('pauses before a dependent card whose finished predecessor is still only in a worktree', () => {
-    const f = fixture(false);
+  it('leaves a dependent card in To Do until its finished predecessor is taken over from the worktree', () => {
+    const f = fixture(false, false);
     try {
       f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id });
       expect(f.started.map((session) => session.cardId)).toEqual([f.parent.id]);
       const originalHead = git(f.repo, ['rev-parse', 'HEAD']);
       const sourceHead = finishParent(f);
       expect(cardRunGate(f.store, f.child.id).dependencies[0]?.status).toBe('workflow');
-      expect(queueUnintegratedDependencies(f.store, f.child.id)).toHaveLength(1);
-      expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'paused', activeWorkflowId: null });
-      expect(f.store.projectQueue(f.project.id).pauseReason).toContain('noch nicht im Projektbranch');
+      expect(queueMissingCode(f.store, f.child.id, f.template.id)).toHaveLength(1);
+      expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'running', activeWorkflowId: null, pauseReason: WAITING_FOR_CARDS });
       expect(f.started.map((session) => session.cardId)).toEqual([f.parent.id]);
       expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(originalHead);
       const before = queueStartPreview(f.store, { projectId: f.project.id, templateWorkflowId: f.template.id, durationHours: 1 });
-      expect(before.gitDependencyWarning).toContain('noch nicht im Projektbranch');
+      expect(before.candidates).toEqual([]);
+      expect(before.waiting).toEqual({ more: false, cards: [{ id: f.child.id, title: 'Child', waitsFor: [{ title: 'Parent', state: 'result' }] }] });
       const review = reviewCardWorktree(f.store, f.parent.id)!;
       mergeCardWorktree(f.store, { cardId: f.parent.id, previewToken: review.previewToken, confirm: true });
       expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(sourceHead);
-      expect(queueUnintegratedDependencies(f.store, f.child.id)).toEqual([]);
+      expect(queueMissingCode(f.store, f.child.id, f.template.id)).toEqual([]);
       const after = queueStartPreview(f.store, { projectId: f.project.id, templateWorkflowId: f.template.id, durationHours: 1 });
-      expect(after.gitDependencyWarning).toBeNull();
+      expect(after.candidates.map((card) => card.id)).toEqual([f.child.id]);
+      expect(after.waiting).toEqual({ more: false, cards: [] });
       expect(after.token).not.toBe(before.token);
-      f.queue.setState({ projectId: f.project.id, state: 'running' });
+      f.queue.onBoardChanged(f.project.id);
       expect(f.started.map((session) => session.cardId)).toEqual([f.parent.id, f.child.id]);
     } finally { f.queue.dispose(); f.store.close(); }
   }, 120_000);
 
-  it('takes independent work while leaving the stale-base dependent card unclaimed', () => {
-    const f = fixture(true);
+  it.each([true, false])('takes independent work while leaving the stale-base dependent card unclaimed (blocked cards set aside: %s)', (continueBlocked) => {
+    const f = fixture(continueBlocked);
     try {
       f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id });
       finishParent(f);
@@ -114,21 +119,20 @@ describe('queued Git dependencies', () => {
     } finally { f.queue.dispose(); f.store.close(); }
   }, 120_000);
 
-  it('does not wait indefinitely when automatic integration lacks a human review and passed test', () => {
-    const f = fixture(false);
+  it('does not announce an automatic integration that lacks a human review and passed test', () => {
+    const f = fixture(false, false);
     try {
       setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
       setIntegrationPolicy(f.store, { projectId: f.project.id, mode: 'automatic', confirm: true });
       f.queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: f.template.id });
       finishParent(f);
-      expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'paused', activeWorkflowId: null });
-      expect(f.store.projectQueue(f.project.id).pauseReason).toContain('noch nicht im Projektbranch');
+      expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'running', activeWorkflowId: null, pauseReason: WAITING_FOR_CARDS });
       expect(f.started.map((session) => session.cardId)).toEqual([f.parent.id]);
     } finally { f.queue.dispose(); f.store.close(); }
   }, 120_000);
 
   it('waits for an already approved automatic integration, then starts the dependent card from the new base', async () => {
-    const f = fixture(false);
+    const f = fixture(false, false);
     try {
       setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
       setIntegrationPolicy(f.store, { projectId: f.project.id, mode: 'automatic', confirm: true });
@@ -142,6 +146,12 @@ describe('queued Git dependencies', () => {
       expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'running',
         pauseReason: 'Wartet auf automatische Git-Integration des Vorgängers.' });
       expect(f.started.map((session) => session.cardId)).toEqual([f.parent.id]);
+      // No branch has to move for the promise of that takeover to end.
+      f.queue.checkWaiting();
+      setIntegrationPolicy(f.store, { projectId: f.project.id, mode: 'manual', confirm: true });
+      f.queue.checkWaiting();
+      expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'running', pauseReason: WAITING_FOR_CARDS });
+      f.store.db.prepare("UPDATE integration_policies SET mode = 'automatic'").run();
       expect(advanceAutomaticIntegrations(f.store)).toHaveLength(1);
       f.queue.onBoardChanged(f.project.id);
       expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(sourceHead);
@@ -151,7 +161,7 @@ describe('queued Git dependencies', () => {
   }, 120_000);
 
   it('holds a legacy queue route without an independent reviewer before unattended integration', async () => {
-    const f = fixture(false);
+    const f = fixture(false, false);
     try {
       setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
       expect(f.store.projectQueue(f.project.id).autoIntegrateUnreviewed).toBe(false);
@@ -193,7 +203,7 @@ describe('queued Git dependencies', () => {
       f.store.db.prepare('UPDATE project_queues SET run_until = ? WHERE project_id = ?')
         .run(originalDeadline, f.project.id);
       f.queue.onBoardChanged(f.project.id);
-      expect(f.store.projectQueue(f.project.id).state).toBe('paused');
+      expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'running', pauseReason: WAITING_FOR_CARDS });
       expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
       expect(git(f.repo, ['rev-parse', 'HEAD'])).toBe(originalHead);
       expect(f.started.map((session) => session.cardId)).toEqual([f.parent.id]);
@@ -227,7 +237,7 @@ describe('queued Git dependencies', () => {
   }, 120_000);
 
   it('does not integrate a tested predecessor with no independent reviewer', async () => {
-    const f = fixture(false);
+    const f = fixture(false, false);
     try {
       const route = f.store.createWorkflow({ projectId: f.project.id, name: 'Approved queue route',
         cardIds: f.template.cardIds,
@@ -243,7 +253,7 @@ describe('queued Git dependencies', () => {
       const sourceHead = finishParent(f);
       await vi.waitFor(() => expect(integrationEvidence(f.store, f.parent.id).test)
         .toMatchObject({ state: 'passed', current: true }), { timeout: 30_000, interval: 100 });
-      expect(f.store.projectQueue(f.project.id).state).toBe('paused');
+      await vi.waitFor(() => expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'running', activeWorkflowId: null, pauseReason: WAITING_FOR_CARDS }));
       expect(f.started.map((session) => session.cardId)).toEqual([f.parent.id]);
       expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
       f.queue.onBoardChanged(f.project.id);

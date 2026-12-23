@@ -318,3 +318,30 @@ it('offers a team profile on other coordinators without labelling them as Cloud'
   expect(host.querySelector('.brand-cloud')).toBeNull();
   expect(host.querySelector('.topbar-profile')?.getAttribute('aria-label')).toContain('Noa Fox');
 });
+
+it('shows a member the date for GitHub on every page until the service no longer sends it', async () => {
+  const { api, host } = await setup([{ ...own, personal: true }], false, origin, account);
+  expect(host.querySelector('.github-deadline-notice')).toBeNull();
+  const noteTeamGithubDeadline = vi.fn().mockResolvedValue(undefined);
+  Object.assign(api, { noteTeamGithubDeadline, personalGithub: vi.fn().mockResolvedValue({ action: 'status', available: true, connection: null }) });
+  const answer = (extra: object) => async (workspaceId: string) => ({ workspaceName: 'North',
+    member: { workspaceId, id: 'me', role: 'developer', revokedAt: null }, projects: [{ id: 'project', name: 'Plan' }], ...extra });
+  const poll = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  const dueAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
+  api.teamWorkspace.mockImplementation(answer({ githubDue: dueAt }));
+  await poll();
+  const notice = () => host.querySelector('.github-deadline-notice');
+  expect(notice()!.textContent).toContain('im Team „North“');
+  expect(host.querySelector('[data-board="project"]')).not.toBeNull();
+  expect(noteTeamGithubDeadline).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws', expectedMemberId: 'me', dueAt });
+  await openProfile(host);
+  await act(async () => notice()!.querySelector<HTMLButtonElement>('button')!.click());
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(host.querySelector('.account-hub[open]')!.textContent).toContain('GitHub-Konto');
+  // Whoever connected an account does not wait for the next poll to lose the notice.
+  api.teamWorkspace.mockImplementation(answer({}));
+  expect(notice()).not.toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>('.account-hub[open] button[aria-label="Schließen"]')!.click());
+  expect(host.querySelector('.account-hub[open]')).toBeNull();
+  expect(notice()).toBeNull();
+});

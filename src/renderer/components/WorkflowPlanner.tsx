@@ -219,6 +219,6 @@ export function WorkflowPlanner({ language: preference, snapshot, mutate, openPl
       </form> : null}
       <PlanReviewPanel plan={planDraft} onRuleSaved={() => setRulesRevision((value) => value + 1)} />
     </div> : null}
-    <ReviewRulesPanel projectId={snapshot.project.id} refreshKey={rulesRevision} />
+    <ReviewRulesPanel projectId={snapshot.project.id} refreshKey={rulesRevision} team={Boolean(snapshot.team)} />
   </section>;
 }

@@ -56,7 +56,7 @@ const studio = {
     { id: 'm', number: 1, createdAt: at, delivery: 'included', committedContentRevision: 0, sourceSessionId: null, reason: 'r', fromTitle: 'A', fromDescription: '', toTitle: 'B', toDescription: '' }] }),
   agentHandoffReceipt: async () => ({ startedAt: at, selectedSources: [{ id: 'card' }], contentSha256: 'c'.repeat(64) }),
   previewAgentHandoff: async () => ({ cardId: 'card', sourceSessionId: 'run', targetAgentId: 'other', useWorktree: false, passages: [
-    { id: 'card', title: 'Gespeicherte Karte', source: 'Lesende lokale Git-Abfrage', sourceAt: at, text: 'Karte', selected: true, truncated: true, redacted: true, fingerprint: 'f' }] }),
+    { id: 'card', title: 'Letzter Kartenlauf', source: 'Lesende lokale Git-Abfrage', sourceAt: at, text: 'Karte', selected: true, truncated: true, redacted: true, fingerprint: 'f' }] }),
 };
 
 let root: ReturnType<typeof createRoot> | undefined;
@@ -88,7 +88,7 @@ const everything = <>
   <CardContextPanel card={card} />
   <CardAcceptancePanel card={card} onOpenEvidence={() => undefined} />
   <CardSplitPanel card={card} columns={[column]} mutate={mutate} onOpenCard={() => undefined} />
-  <ParallelRunPanel card={card} cards={[card, { ...card, id: 'q', title: own.earlier }]} mutate={mutate} onGate={() => undefined} />
+  <ParallelRunPanel card={card} mutate={mutate} onGate={() => undefined} />
   <CardComponentChoicePanel cardId="card" projectId="project" archived={false} />
   <ComponentRecommendationList disabled={false} selectedKeys={[]} onInspect={() => undefined} result={{ projectId: 'project', cardId: 'card', cardRevision: 1, scannedFiles: 4, partial: true,
     notes: ['Zeit-, Byte- oder Kandidatenlimit erreicht.'], recommendations: [{ candidate, evidence: [{ cardField: 'title', cardTerm: 'Knopf', sourceField: 'export', sourceTerm: 'Button', rule: 'fixed-ui-term' }] }] } as never} />

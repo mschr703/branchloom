@@ -29,7 +29,7 @@ export function TeamMemberRunSummary({ run, actorName, collisionAssessment }: {
   const collisions = collisionAssessment?.runId === run.id ? collisionAssessment : null;
   return <section className="team-member-run-summary" aria-label={t('Mitgliederlauf')}>
     <div className="team-member-run-summary-line"><span className={`team-member-run-signal${active ? ' is-active' : ''}`} aria-hidden="true" />
-      <strong>{stopPending ? `${t('Stopp angefordert')} · ${t('wartet auf Mitglied')}` : t(teamMemberRunStateLabel(run.state))}</strong><span>{actorName || t('Mitglied {0}', run.actorId.slice(0, 8))} · {t('Gerät {0}', run.deviceId.slice(0, 8))}{run.agent && ' · ' + teamAgentName(language, run.agent)}</span></div>
+      <strong>{stopPending ? `${t('Stopp angefordert')} · ${t('wartet auf Mitglied')}` : t(teamMemberRunStateLabel(run.state))}</strong><span>{actorName || t('Mitglied {0}', run.actorId.slice(0, 8))} · {t('Gerät {0}', run.deviceId.slice(0, 8))}{run.agent && ' · ' + teamAgentName(language, run.agent)}{run.baseBranch && ' · ' + t('Start von {0}', run.baseBranch)}</span></div>
     <p>{stopPending ? t('Die Anfrage ist beim Koordinator gespeichert. Der lokale Prozess ist noch nicht als beendet bestätigt; die Karte bleibt belegt.') : active ? t('Status zuletzt vom Koordinator bestätigt; bei Verbindungsabbruch kann der lokale Lauf weiterarbeiten.') :
       t('Der Laufstatus ist gemeldet. Code und Tests wurden hier noch nicht übernommen oder geprüft.')}</p>
     {run.exitCode !== null ? <small>{t('Exit-Code {0}', run.exitCode)}</small> : null}
@@ -40,6 +40,10 @@ export function TeamMemberRunSummary({ run, actorName, collisionAssessment }: {
     </p>}
     {run.knowledge && <p>{t.rich('Mitgegebenes Projektwissen: {0}', run.knowledge.map(({ id, title, releasedAt }, index) =>
       <span key={id}>{index ? ', ' : ''}<bdi>{title}</bdi> ({t('Freigabe vom {0}', t.date(releasedAt, { dateStyle: 'medium' }))})</span>))}</p>}
+    {run.state === 'succeeded' && run.phaseMove && <p>
+      {t('Nach der Laufmeldung automatisch nach „{0}“ verschoben', run.phaseMove.column)} · <time dateTime={run.phaseMove.movedAt}>{t.date(run.phaseMove.movedAt)}</time>
+      {' · '}{t('Kartenrevision {0}. Der Wechsel erteilt keine Freigabe.', run.phaseMove.committedRevision)}
+    </p>}
     {run.changedPaths.length > 0 ? <details className="team-member-run-paths"><summary>{t('{0} gemeldete {0|Datei|Dateien} ansehen', run.changedPaths.length)}</summary>
       <p>{t('Relative Pfade vom Mitgliedergerät; Inhalt und Git-Diff liegen weiterhin dort.')}</p>
       <ul>{run.changedPaths.map((path) => <li key={path}><code>{path}</code></li>)}</ul>

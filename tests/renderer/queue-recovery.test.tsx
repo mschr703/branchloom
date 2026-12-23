@@ -78,10 +78,10 @@ describe('queue recovery view', () => {
 
   it('offers a deliberate skip only for a paused active queue workflow', () => {
     const paused = renderToStaticMarkup(createElement(WorkflowView, { snapshot, mutate }));
-    expect(paused).toContain('Aktive Karte überspringen');
+    expect(paused).toContain('Endgültig überspringen');
     expect(paused).toContain('Die nächste Karte startet erst nach ausdrücklichem');
     const running = renderToStaticMarkup(createElement(WorkflowView, { snapshot: { ...snapshot, queue: { ...snapshot.queue, state: 'running' }, workflows: [{ ...route, state: 'running' }] }, mutate }));
-    expect(running).not.toContain('Aktive Karte überspringen');
+    expect(running).not.toContain('Endgültig überspringen');
   });
 
   it('shows a pending spawn-only retry and keeps the pause control available', () => {
@@ -91,7 +91,7 @@ describe('queue recovery view', () => {
     expect(html).toContain('vor Prozessbeginn fehlgeschlagen');
     expect(html).toContain('Nächster Versuch 03:15:00');
     expect(html).toContain('Queue pausieren');
-    expect(html).not.toContain('Aktive Karte überspringen');
+    expect(html).not.toContain('Endgültig überspringen');
   });
 
   it('shows the audited skip and removes the workflow restart action', () => {
@@ -100,6 +100,6 @@ describe('queue recovery view', () => {
     expect(html).toContain('Übersprungen');
     expect(html).toContain('&lt;blocked&gt;');
     expect(html).not.toContain('Schritt erneut starten');
-    expect(html).not.toContain('Aktive Karte überspringen');
+    expect(html).not.toContain('Endgültig überspringen');
   });
 });

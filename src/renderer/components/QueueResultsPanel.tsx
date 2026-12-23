@@ -40,6 +40,7 @@ function ResultItems({ items, onOpenCard, onOpenSession }: {
             : t('Sitzung {0}', session.state)}</>
           : ` · ${t('Noch keine Sitzung')}`}
       </small>
+      {item.hold ? <small>{t('Zur Seite gelegt: {0}', t.message(item.hold))}</small> : null}
       {item.routeApprovals?.length ? <small>
         {t('Agentenschritte vorab freigegeben:')} {item.routeApprovals.map((approval) => approval.stepIndex + 1).join(', ')}
         {' · '}{t('Queue-Start {0}', item.routeApprovals[0]!.activationId.slice(0, 8))}

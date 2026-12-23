@@ -106,6 +106,152 @@ export const teamReports: Record<string, readonly [string, string, string, strin
     'This team server does not know fixed agents for cards yet. Please update the team server.',
     'Ce serveur d’équipe ne connaît pas encore les agents fixés par carte. Mettez-le à jour.',
     '此团队服务器尚不支持为卡片固定智能体。请更新团队服务器。', 'Этот сервер команды ещё не умеет закреплять агента за карточкой. Обновите его.'],
+  // The base of a team card
+  'Team card already starts from this commit.': [
+    'Für diese Karte gilt dieser Stand schon.', 'This commit already applies to the card.', 'Cet état s’applique déjà à la carte.',
+    '此卡片已采用该提交。', 'Это состояние уже действует для карточки.'],
+  'Team card has an active agent run. Finish it before choosing its base.': [
+    'An dieser Karte arbeitet gerade ein Agent. Warte auf das Ende des Laufs und wähle die Basis dann neu.',
+    'An agent is working on this card right now. Wait for the run to end, then choose the base again.',
+    'Un agent travaille en ce moment sur cette carte. Attendez la fin de l’exécution, puis choisissez à nouveau la base.',
+    '智能体正在处理此卡片。请等待运行结束后再选择基础。', 'С этой карточкой сейчас работает агент. Дождитесь конца запуска и выберите базу снова.'],
+  'Cards in one agreement start from the same base. This card cannot have its own.': [
+    'Karten mit gemeinsamer Absprache starten vom selben Stand. Eine eigene Basis geht hier nicht.',
+    'Cards in one agreement start from the same commit. An own base is not possible here.',
+    'Les cartes d’un même accord partent du même état. Une base propre n’est pas possible ici.',
+    '同一约定中的卡片从同一提交开始，此处不能单独设置基础。', 'Карточки одной договорённости начинают с одного состояния. Своя база здесь невозможна.'],
+  'The repository of the host device does not contain this commit.': [
+    'Dieser Stand fehlt auf dem Gerät des Team-Owners. Übertrage den Branch zuerst zum gemeinsamen Repository, dann holt ihn der Owner.',
+    'This commit is missing on the team owner’s device. Push the branch to the shared repository first, then the owner fetches it.',
+    'Cet état manque sur l’appareil du propriétaire. Envoyez d’abord la branche au dépôt commun, puis le propriétaire la récupère.',
+    '团队所有者的设备缺少此提交。请先将分支推送到共享仓库，再由所有者获取。', 'На устройстве владельца команды нет этого состояния. Сначала отправьте ветку в общий репозиторий, затем владелец её получит.'],
+  'This team card already has a work folder on the host device. Its base stays.': [
+    'Diese Karte hat auf dem Gerät des Team-Owners schon einen Arbeitsordner. Ihre Basis bleibt.',
+    'This card already has a work folder on the team owner’s device. Its base stays.',
+    'Cette carte a déjà un dossier de travail sur l’appareil du propriétaire. Sa base reste.',
+    '此卡片在团队所有者的设备上已有工作文件夹，其基础保持不变。', 'У этой карточки уже есть рабочая папка на устройстве владельца команды. Её база не меняется.'],
+  'This project uses connected repositories. Their confirmed commit is the base.': [
+    'Dieses Projekt nutzt verbundene Repositories. Dort gilt der bestätigte Stand als Basis.',
+    'This project uses connected repositories. Their confirmed commit is the base.',
+    'Ce projet utilise des dépôts connectés. Leur état confirmé sert de base.',
+    '此项目使用已连接的仓库，以其已确认的提交为基础。', 'Этот проект использует подключённые репозитории. Базой служит их подтверждённое состояние.'],
+  'Mutation ID was already used for another card base.': [
+    'Diese Änderung wurde schon für eine andere Basis verwendet. Lade die Karte neu und wähle noch einmal.',
+    'This change was already used for another base. Reload the card and choose again.',
+    'Cette modification a déjà servi à une autre base. Rechargez la carte et choisissez à nouveau.',
+    '此更改已用于其他基础。请重新加载卡片后再选。', 'Это изменение уже использовано для другой базы. Обновите карточку и выберите снова.'],
+  'This team server cannot fix a base for a card yet.': [
+    'Dieser Teamserver kennt die eigene Basis für Karten noch nicht. Bitte den Teamserver aktualisieren.',
+    'This team server does not know an own base for cards yet. Please update the team server.',
+    'Ce serveur d’équipe ne connaît pas encore les bases par carte. Mettez-le à jour.',
+    '此团队服务器尚不支持为卡片设置基础。请更新团队服务器。', 'Этот сервер команды ещё не знает отдельной базы для карточек. Обновите его.'],
+  // The rules of a team column
+  'This team server cannot share the rules of a column yet.': [
+    'Dieser Teamserver kennt Regeln für Spalten noch nicht. Bitte den Teamserver aktualisieren.',
+    'This team server does not know rules for columns yet. Please update the team server.',
+    'Ce serveur d’équipe ne connaît pas encore les règles de colonne. Mettez-le à jour.',
+    '此团队服务器尚不支持列规则。请更新团队服务器。', 'Этот сервер команды ещё не знает правил столбцов. Обновите его.'],
+  'This team column lets a card go on only with an approval.': [
+    'Aus dieser Spalte gehen Karten nur mit einer Freigabe weiter. Öffne die Karte und gib sie dort frei.',
+    'Cards leave this column only with an approval. Open the card and approve it there.',
+    'Les cartes ne quittent cette colonne qu’avec un accord. Ouvrez la carte et donnez-le.',
+    '卡片只有经批准才能离开此列。请打开卡片并在那里批准。', 'Карточки уходят из этого столбца только с разрешения. Откройте карточку и дайте его там.'],
+  'This team column only allows reading. Update the app or reload the board before starting an agent.': [
+    'Diese Spalte erlaubt nur Lesen. Lade das Board neu und starte dann noch einmal. Hilft das nicht, aktualisiere Branchloom.',
+    'This column only allows reading. Reload the board, then start again. If that does not help, update Branchloom.',
+    'Cette colonne n’autorise que la lecture. Rechargez le tableau, puis relancez. Si cela ne suffit pas, mettez Branchloom à jour.',
+    '此列仅允许读取。请重新加载看板后再次启动。如果仍然无效，请更新 Branchloom。', 'Этот столбец разрешает только чтение. Обновите доску и запустите снова. Если не поможет, обновите Branchloom.'],
+  'Choose an agent for this team column first.': [
+    'Diese Spalte hat noch keinen Agenten. Ohne ihn lässt sich kein Start anbieten.',
+    'This column has no agent yet. Without one, no start can be offered.',
+    'Cette colonne n’a pas encore d’agent. Sans lui, aucun démarrage ne peut être proposé.',
+    '此列还没有智能体，因此无法提供启动。', 'У этого столбца ещё нет агента. Без него запуск предложить нельзя.'],
+  'Only Codex and Claude can be limited to reading in a team column.': [
+    '„Nur lesen“ geht nur bei Codex und Claude. Diese Spalte hat einen anderen Agenten.',
+    '“Read only” works only with Codex and Claude. This column has another agent.',
+    '« Lecture seule » ne fonctionne qu’avec Codex et Claude. Cette colonne a un autre agent.',
+    '“只读”仅适用于 Codex 和 Claude，而此列使用其他智能体。', '«Только чтение» работает лишь с Codex и Claude. У этого столбца другой агент.'],
+  'A team column that only allows reading leaves no change to go on with.': [
+    'Eine Spalte, die nur Lesen erlaubt, hinterlässt keine Änderung. Von selbst geht die Karte deshalb nicht weiter.',
+    'A column that only allows reading leaves no change. That is why the card does not go on by itself.',
+    'Une colonne en lecture seule ne laisse aucune modification. La carte n’avance donc pas d’elle-même.',
+    '只读列不会留下更改，因此卡片不会自动继续。', 'Столбец только для чтения не оставляет изменений. Поэтому карточка сама дальше не идёт.'],
+  'The next team column has to be further to the right.': [
+    'Die nächste Spalte muss weiter rechts liegen. Wähle eine andere.',
+    'The next column has to be further to the right. Choose another one.',
+    'La colonne suivante doit se trouver plus à droite. Choisissez-en une autre.',
+    '下一列必须更靠右。请选择其他列。', 'Следующий столбец должен быть правее. Выберите другой.'],
+  'No card goes by itself to the last team column or to one that starts an agent.': [
+    'Von selbst geht im Team keine Karte in die letzte Spalte oder in eine, die sofort einen Agenten startet. Wähle eine andere.',
+    'In a team, no card goes by itself to the last column or to one that starts an agent at once. Choose another one.',
+    'En équipe, aucune carte ne passe seule dans la dernière colonne ni dans une colonne qui lance aussitôt un agent. Choisissez-en une autre.',
+    '在团队中，卡片不会自动进入最后一列或会立即启动智能体的列。请选择其他列。', 'В команде карточка не переходит сама в последний столбец или в тот, что сразу запускает агента. Выберите другой.'],
+  'Pause the project queue before changing the rules of a team column in its route.': [
+    'Der Projektlauf nutzt diese Spalte gerade. Pausiere ihn, bevor du ihre Regeln änderst.',
+    'The project run is using this column right now. Pause it before you change its rules.',
+    'L’exécution du projet utilise cette colonne. Mettez-la en pause avant de changer ses règles.',
+    '项目运行正在使用此列。请先暂停，再更改其规则。', 'Запуск проекта сейчас использует этот столбец. Приостановите его, прежде чем менять правила.'],
+  'Only the owner can allow this on the device that runs the project.': [
+    'Das kann nur der Owner in seiner App erlauben, denn es gilt für sein Gerät.',
+    'Only the owner can allow this in their own app, because it applies to that device.',
+    'Seul le propriétaire peut l’autoriser dans son application, car cela concerne son appareil.',
+    '只有所有者能在自己的应用中允许此操作，因为它作用于其设备。', 'Разрешить это может только владелец в своём приложении, ведь это касается его устройства.'],
+  'No device of this team starts agents by itself.': [
+    'In diesem Team startet kein Gerät von selbst Agenten. Biete den Start stattdessen an.',
+    'No device in this team starts agents by itself. Offer the start instead.',
+    'Aucun appareil de cette équipe ne démarre d’agent de lui-même. Proposez plutôt le démarrage.',
+    '此团队中没有设备会自动启动智能体。请改为提供启动。', 'В этой команде ни одно устройство не запускает агентов само. Вместо этого предложите запуск.'],
+  // What a team card waits for
+  'Team card release is not permitted.': [
+    'Freigeben dürfen Owner und Admins mit Planfreigabe. Frag den Team-Owner.',
+    'Owners and admins who accept plans can release cards. Ask the team owner.',
+    'Seuls les propriétaires et admins qui valident les plans peuvent valider. Adressez-vous au propriétaire.',
+    '只有可批准计划的所有者和管理员才能放行。请联系团队所有者。', 'Разрешать могут владельцы и администраторы, которые утверждают планы. Обратитесь к владельцу команды.'],
+  'Team card release changed. Reload before retrying.': [
+    'Die Karten haben sich inzwischen geändert. Prüfe den aktuellen Stand und entscheide neu.',
+    'The cards have changed in the meantime. Check the current state, then decide again.',
+    'Les cartes ont changé entre-temps. Vérifiez l’état actuel, puis décidez à nouveau.',
+    '卡片已被更改。请查看当前状态后再决定。', 'Карточки тем временем изменились. Проверьте текущее состояние и решите заново.'],
+  'This team card is not finished yet. It cannot release another card.': [
+    'Diese Karte ist noch nicht erledigt. Sie gibt noch keine andere frei.',
+    'This card is not finished yet. It cannot release another one.',
+    'Cette carte n’est pas encore terminée. Elle ne peut pas en débloquer une autre.',
+    '此卡片尚未完成，不能放行其他卡片。', 'Эта карточка ещё не готова. Другую она пока не освобождает.'],
+  'An agent is still working on one of these team cards. Wait for its run to end.': [
+    'An einer dieser Karten arbeitet noch ein Agent. Warte auf das Ende des Laufs.',
+    'An agent is still working on one of these cards. Wait for its run to end.',
+    'Un agent travaille encore sur l’une de ces cartes. Attendez la fin de l’exécution.',
+    '仍有智能体在处理其中一张卡片。请等待运行结束。', 'С одной из этих карточек ещё работает агент. Дождитесь конца запуска.'],
+  'The agreement of the finished team card needs attention before it can release another card.': [
+    'Die Absprache der erledigten Karte ist noch offen. Klärt sie zuerst.',
+    'The agreement of the finished card is still open. Settle it first.',
+    'L’accord de la carte terminée est encore ouvert. Réglez-le d’abord.',
+    '已完成卡片的约定尚未处理。请先解决。', 'Договорённость готовой карточки ещё открыта. Сначала уладьте её.'],
+  'Invalid team card release.': [
+    'Diese Freigabe passt nicht zum aktuellen Board. Lade neu und versuche es noch einmal.',
+    'This release does not fit the current board. Reload and try again.',
+    'Cette validation ne correspond pas au tableau actuel. Rechargez et réessayez.',
+    '此放行与当前看板不符。请重新加载后再试。', 'Это разрешение не подходит к текущей доске. Обновите её и повторите попытку.'],
+  'This team server cannot release cards finished by hand yet.': [
+    'Dieser Teamserver kann von Hand erledigte Karten noch nicht freigeben. Bitte den Teamserver aktualisieren.',
+    'This team server cannot release cards finished by hand yet. Please update the team server.',
+    'Ce serveur d’équipe ne peut pas encore débloquer les cartes terminées à la main. Mettez-le à jour.',
+    '此团队服务器尚不支持放行手动完成的卡片。请更新团队服务器。', 'Этот сервер команды ещё не умеет разрешать карточки, выполненные вручную. Обновите его.'],
+  'Team run order change is not permitted.': [
+    'Worauf eine Karte wartet, legen Owner und Admins mit Planfreigabe fest. Frag den Team-Owner.',
+    'Owners and admins who accept plans decide what a card waits for. Ask the team owner.',
+    'Les propriétaires et admins qui valident les plans décident de ce qu’une carte attend. Adressez-vous au propriétaire.',
+    '由可批准计划的所有者和管理员决定卡片等待什么。请联系团队所有者。', 'Что ждёт карточка, решают владельцы и администраторы, которые утверждают планы. Обратитесь к владельцу команды.'],
+  'Team run order changed. Reload before retrying.': [
+    'Eine der beiden Karten hat sich inzwischen geändert. Prüfe den aktuellen Stand und wähle dann neu.',
+    'One of the two cards has changed in the meantime. Check the current state, then choose again.',
+    'L’une des deux cartes a changé entre-temps. Vérifiez l’état actuel, puis choisissez à nouveau.',
+    '两张卡片中的一张已被更改。请查看当前状态后再选择。', 'Одна из двух карточек тем временем изменилась. Проверьте текущее состояние и выберите снова.'],
+  'Team run order is locked by an active run.': [
+    'An einer der beiden Karten arbeitet gerade ein Agent, oder das Projekt pausiert. Versuch es danach noch einmal.',
+    'An agent is working on one of the two cards right now, or the project is paused. Try again afterwards.',
+    'Un agent travaille en ce moment sur l’une des deux cartes, ou le projet est en pause. Réessayez ensuite.',
+    '智能体正在处理其中一张卡片，或项目已暂停。请稍后再试。', 'С одной из двух карточек сейчас работает агент, или проект приостановлен. Повторите попытку позже.'],
   // Moving, planning and the calendar
   'Pause the project queue and finish the active run before moving this card.': [
     'Pausiere die Warteschlange und warte auf das Ende des Laufs, bevor du diese Karte verschiebst.',

@@ -10,6 +10,7 @@ import { recordedCodexConversation, type CodexRun } from './codex-conversation-r
 import { sessionProcess } from './session-processes';
 import type { StudioStore } from './store';
 import { coordinationForCard } from './team-coordination';
+import { closeLimitWait, limitWait } from './usage-limit-wait';
 import { openWorkflowRound } from './workflow-round-ledger';
 import { assertBasisResume } from './worktree-basis-receipts';
 
@@ -40,8 +41,8 @@ export function setAnswerPauseMinutes(db: Database.Database, minutes: number | n
   return minutes;
 }
 
-/** Why a run that waits for its answer keeps running although its time is over. */
-function savedReason(store: StudioStore, session: Session): KeptRunningReason | null {
+/** Why a run cannot be ended now and safely continued later. */
+export function resumeObstacle(store: StudioStore, session: Session): KeptRunningReason | null {
   const agent = store.agent(session.agentId);
   if (agent.kind !== 'codex' || !agent.enabled) return 'agent';
   const mode = store.db.prepare('SELECT mode FROM session_run_evidence WHERE session_id = ?').pluck().get(session.id);
@@ -78,7 +79,7 @@ export function answerWait(store: StudioStore, sessionId: string, askedAt: strin
   const minutes = answerPauseMinutes(store.db);
   if (minutes === null) return { silentSince: since, pauseAt: null, kept: null };
   const finding = findingsOf(store.db).get(sessionId);
-  const kept = savedReason(store, store.session(sessionId)) ?? (finding?.silentSince === since ? finding.reason : null);
+  const kept = resumeObstacle(store, store.session(sessionId)) ?? (finding?.silentSince === since ? finding.reason : null);
   return { silentSince: since, pauseAt: kept ? null : new Date(Date.parse(since) + minutes * 60_000).toISOString(), kept };
 }
 
@@ -115,13 +116,18 @@ export function endAnswerPause(store: StudioStore, input: { projectId: string; s
 }
 
 /**
- * Continues a conversation after a deliberate choice. Questions of a paused run stay open in the new one, so that the
- * answer reaches the process that is alive now. A conversation from the picker may be a different one and gets none.
+ * Continues a conversation after a deliberate choice, or by the plan the person can cancel until then. Questions of the
+ * ended run stay open in the new one, so that the answer reaches the process that is alive now. A conversation from the
+ * picker may be a different one and gets none. After a usage limit nothing else would make the agent go on, so it is told.
  */
-export function continueCodexSession(store: StudioStore, runner: Pick<SessionRunner, 'resumeCodex'>, input: { sessionId: string; picker?: boolean }): Session {
-  const next = runner.resumeCodex(input);
+export function continueCodexSession(store: StudioStore, runner: Pick<SessionRunner, 'resumeCodex'>, input: { sessionId: string; picker?: boolean },
+  by: 'plan' | 'person' = 'person'): Session {
+  const continueTurn = !input.picker && limitWait(store.db, input.sessionId) !== null;
+  const next = runner.resumeCodex(continueTurn ? { ...input, continueTurn } : input);
   store.db.transaction(() => {
-    if (!closePause(store.db, input.sessionId, next.id) || input.picker) return;
+    const paused = closePause(store.db, input.sessionId, next.id);
+    const limited = closeLimitWait(store.db, input.sessionId, { sessionId: next.id, by });
+    if (!(paused || limited) || input.picker) return;
     const revision = store.db.prepare('SELECT content_revision FROM session_card_revisions WHERE session_id = ?').pluck().get(next.id);
     const open = store.db.prepare("SELECT * FROM agent_questions WHERE session_id = ? AND delivery = 'open' AND answer_id IS NULL AND card_revision = ?")
       .all(input.sessionId, revision) as Array<{ id: string; project_id: string; card_id: string; request_id: string; card_revision: number; question: string }>;
@@ -173,7 +179,7 @@ export class AnswerPauseMonitor {
       || !receivableAgentQuestions(this.store.db).some(item => item.id === question.id)) return null;
     const session = this.store.session(question.sessionId);
     const since = silentSince(question.askedAt, session.lastOutputAt);
-    if ((this.options.now?.() ?? Date.now()) - Date.parse(since) < minutes * 60_000 || savedReason(this.store, session)) return null;
+    if ((this.options.now?.() ?? Date.now()) - Date.parse(since) < minutes * 60_000 || resumeObstacle(this.store, session)) return null;
     if (this.runner.hasUnsentInput(session.id)) { this.keep(session.id, since, 'draft'); return null; }
     return { session, since, minutes };
   }

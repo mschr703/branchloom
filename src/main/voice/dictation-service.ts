@@ -1,11 +1,15 @@
 import { DEFAULT_DICTATION_LANGUAGE, isDictationLanguage, speechModelCode, type DictationLanguage } from '../../shared/dictation-language';
-import { isSpeechModelId, speechModelFor, type SpeechModelId } from '../../shared/speech-models';
+import { isSpeechModelId, speechModelFor, speechModels, type SpeechModelId, type SpeechPreview } from '../../shared/speech-models';
 import { decodeWav, MAX_SPEECH_SECONDS, SPEECH_RATE } from '../../shared/speech-wav';
 import type { SpeechEngine, SpeechTarget } from './speech-engine';
 import type { SpeechModels } from './speech-models';
+import { splitSpeech } from './speech-sound';
 import { transcribeAudio, type VoiceRuntimeOptions } from './transcribe';
 
 interface PowerEvents { on(event: 'lock-screen' | 'suspend', listener: () => void): unknown; removeListener(event: 'lock-screen' | 'suspend', listener: () => void): unknown }
+
+/** Longer pieces would make the words come later and later. */
+const PREVIEW_SECONDS = 12;
 
 /** Runs the local speech recognition for the window and ends it when nobody waits for the words any more. */
 export class DictationService {
@@ -27,6 +31,20 @@ export class DictationService {
     this.running.add(run);
     try { return await this.recognize(audio, language, model, detect, run.stop.signal); }
     finally { this.running.delete(run); }
+  }
+
+  /** The words so far, only to look at. Null when this device or model has none to give. */
+  async preview(audio: Uint8Array, language: DictationLanguage, chosen?: SpeechModelId, detect = false): Promise<SpeechPreview | null> {
+    const target = this.target(language, chosen, detect);
+    const samples = target && speechModels[target.model].live ? decodeWav(audio) : null;
+    if (!target || !samples || samples.length > MAX_SPEECH_SECONDS * SPEECH_RATE) return null;
+    const [part, rest] = splitSpeech(samples, PREVIEW_SECONDS);
+    const run = { stop: new AbortController() };
+    this.running.add(run);
+    try {
+      const text = await this.input.engine.preview(part!, target, run.stop.signal);
+      return text === null ? null : { text, until: rest ? part!.length : 0 };
+    } finally { this.running.delete(run); }
   }
 
   /** Called when a recording starts: opening the model takes a while, speaking does too. */

@@ -1,5 +1,7 @@
 import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentSetup } from '../shared/team-agent-setup';
 import type Database from 'better-sqlite3';
+import { validBaseCommit, type TeamBaseBranches, type TeamBaseSetting } from '../shared/team-card-base';
+import { branches, commitOf, movedBranch, repositoryOf } from './git-defaults';
 import type { ReviewBaseLocal } from '../shared/team-review-base';
 import { reviewBaseMessages } from '../shared/team-review-base';
 import { validManagerId } from '../shared/team-manager-check-validation';
@@ -61,6 +63,15 @@ export class TeamAgentSetupService {
     const actor = await this.access(scope);
     const checkoutPath = this.device.checkout(scope.workspaceId, scope.projectId, actor.memberId);
     return { checkoutPath, actor };
+  }
+
+  /** The branches of the person's own checkout, and what it knows about a base. Nothing about it leaves the device. */
+  async baseBranches(scope: TeamAgentScope & { base?: TeamBaseSetting }): Promise<TeamBaseBranches> {
+    const { checkoutPath } = await this.localCheckout(scope);
+    if (!checkoutPath) return { checkout: false, branches: [], known: null, moved: null };
+    const { root } = repositoryOf(checkoutPath);
+    const all = branches(root), base = scope.base && validBaseCommit(scope.base.commit) ? scope.base : null;
+    return { checkout: true, branches: all, known: base && commitOf(root, base.commit) === base.commit, moved: base && movedBranch(root, base, all) };
   }
 
   async chooseLegacy(scope: TeamAgentScope): Promise<string | null> {

@@ -1,0 +1,112 @@
+/* Cards wait beside the tools, so the way onto the canvas is short. */
+.wb-canvas-has-rail:has(> .wb-inbox:not([hidden])) { --wb-inbox: 272px; grid-template-columns: var(--sketch-rail) var(--wb-inbox) minmax(0, 1fr); }
+.wb-canvas-has-rail:has(> .wb-inbox:not([hidden])) > .react-flow { grid-area: 1 / 3; }
+.wb-canvas:has(> .wb-inbox:not([hidden])) > .wb-welcome {
+  left: calc(50% + (var(--sketch-rail) + var(--wb-inbox)) / 2);
+  width: min(350px, calc(100% - var(--sketch-rail) - var(--wb-inbox) - 36px));
+}
+.wb-inbox {
+  position: relative;
+  z-index: 11;
+  grid-area: 1 / 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.wb-inbox[hidden] { display: none; }
+.wb-inbox > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 8px 0 14px; }
+.wb-inbox h3 { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 14px; font-weight: 650; }
+.wb-inbox h3 span { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.wb-inbox p { margin: 0; color: var(--muted); font-size: 13px; }
+.wb-inbox .wb-inbox-note { padding: 2px 14px 10px; overflow-wrap: anywhere; }
+.wb-inbox .wb-inbox-note:empty { padding-bottom: 4px; }
+.wb-inbox-search { display: grid; justify-items: start; gap: 4px; padding: 0 14px 8px; }
+.wb-inbox-search input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.wb-inbox-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 6px 10px; }
+.wb-inbox ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.wb-inbox li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; border-radius: 6px; }
+.wb-inbox-list > li { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); border-radius: 0; }
+.wb-inbox-list > li:first-child { border-top-color: transparent; }
+.wb-inbox-list > li[draggable=true] { cursor: grab; }
+.wb-inbox-list > li:hover { background: var(--surface-2); }
+.wb-inbox-card {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  min-height: 44px;
+  align-content: center;
+  padding: 7px 4px 7px 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: inherit;
+  font: inherit;
+  text-align: left;
+}
+.wb-inbox-card strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.wb-inbox-card small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.wb-inbox-card:hover strong { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
+.wb-inbox-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-top: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.wb-inbox header .wb-inbox-icon { margin: 0; }
+.wb-inbox-icon:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+.wb-inbox-icon:disabled { opacity: .46; cursor: default; }
+.wb-inbox :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.wb-inbox-empty { padding: 6px 8px; }
+.wb-inbox-empty strong { font-weight: 600; }
+.wb-inbox-scroll > .text-button { margin: 6px 8px; }
+.wb-inbox-hidden { margin-top: 10px; padding: 8px 0 0; border-top: 1px solid var(--border); }
+.wb-inbox-hidden summary { padding: 4px 8px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.wb-inbox-hidden p { padding: 2px 8px 6px; }
+.wb-inbox-hidden li { padding-left: 8px; }
+.wb-inbox-hidden li span { padding: 7px 0; color: var(--muted); overflow-wrap: anywhere; }
+.wb-inbox-hidden .wb-inbox-icon { margin-top: 3px; }
+/* The column placement opens upwards and may be wider than the tray. */
+.wb-inbox .wb-board-map { position: static; padding: 8px; border-top: 1px solid var(--border); }
+.wb-inbox .wb-board-map > button { width: 100%; justify-content: center; min-height: 34px; font-size: 13px; }
+.wb-inbox .wb-board-map-panel { top: auto; right: auto; bottom: 56px; left: 8px; width: min(344px, calc(100cqw - var(--sketch-rail) - 24px)); max-height: calc(100% - 72px); }
+@container whiteboard (max-width: 920px) {
+  .wb-canvas-has-rail:has(> .wb-inbox:not([hidden])) { grid-template-columns: var(--sketch-rail) minmax(0, 1fr); }
+  .wb-canvas-has-rail:has(> .wb-inbox:not([hidden])) > .react-flow { grid-area: 1 / 2; }
+  .wb-canvas:has(> .wb-inbox:not([hidden])) > .wb-welcome { visibility: hidden; }
+  .wb-canvas-has-rail > .wb-inbox { justify-self: start; width: min(320px, 100%); box-shadow: 8px 0 20px rgb(20 20 22 / 10%); }
+  .wb-inbox-icon { width: 44px; height: 44px; margin-top: 0; }
+  .wb-inbox-hidden .wb-inbox-icon { margin-top: 0; }
+  .wb-inbox-search input, .wb-inbox-hidden summary, .wb-inbox .wb-board-map > button { min-height: 44px; }
+  .wb-inbox-hidden summary { align-content: center; }
+}

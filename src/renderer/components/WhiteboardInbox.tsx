@@ -1,0 +1,123 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Eye, EyeOff, SquareArrowRight, SquareKanban, X } from 'lucide-react';
+import type { ProjectSnapshot, WhiteboardSnapshot } from '../../shared/types';
+import { whiteboardInbox, type WaitingCard } from '../../shared/whiteboard-inbox';
+import { useWorkspaceText } from '../workspace-language';
+import { useWhiteboardInboxText } from './whiteboard-inbox-language';
+import './whiteboard-inbox.css';
+
+export const cardDragType = 'application/x-branchloom-whiteboard-card';
+const PORTION = 100;
+/** Fewer cards than this are found faster by looking. */
+const SEARCH_FROM = 9;
+/** From this width on, the tray and the canvas fit side by side. */
+const SIDE_BY_SIDE = 860;
+
+const plain = (text: string) => text.toLocaleLowerCase('de-DE').normalize('NFKD').replace(/\p{M}/gu, '');
+
+function remembered(key: string) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+/** Which cards wait, and whether their tray is open. The choice is kept per project on this device. */
+export function useWhiteboardInbox(snapshot: ProjectSnapshot, board: WhiteboardSnapshot, loaded: boolean, canvas: RefObject<HTMLElement | null>) {
+  const projectId = snapshot.project.id;
+  const key = 'branchloom:whiteboard-inbox:v1:' + projectId;
+  const { waiting, hidden } = useMemo(() => whiteboardInbox(projectId, snapshot.columns ?? [], snapshot.cards, board.nodes, board.hiddenCardIds, snapshot.references),
+    [projectId, snapshot.columns, snapshot.cards, board.nodes, board.hiddenCardIds, snapshot.references]);
+  const [wide, setWide] = useState<boolean>();
+  const [visit, setVisit] = useState({ key: '', open: false });
+  const trigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => setWide((canvas.current?.clientWidth ?? 0) >= SIDE_BY_SIDE), [key, loaded, canvas]);
+  // Decided once per visit and together with the first drawing, so the canvas fits its boxes into the room that is left.
+  // A card that arrives later raises the number and moves nothing on the screen.
+  const at = loaded && wide !== undefined ? key : '';
+  if (visit.key !== at) {
+    const choice = at && remembered(key);
+    setVisit({ key: at, open: !!at && !!wide && (choice ? choice === 'open' : waiting.length > 0) });
+  }
+  const open = visit.key === at && visit.open;
+  function setOpen(next: boolean) {
+    setVisit({ key: at, open: next });
+    try { localStorage.setItem(key, next ? 'open' : 'closed'); } catch { /* It then holds until the project is left. */ }
+    if (!next) trigger.current?.focus({ preventScroll: true });
+  }
+  return { projectId, waiting, hidden, open, setOpen, trigger };
+}
+
+export function WhiteboardInboxButton({ inbox: { waiting, open, setOpen, trigger } }: { inbox: ReturnType<typeof useWhiteboardInbox> }) {
+  const t = useWhiteboardInboxText();
+  return <button ref={trigger} type="button" className="secondary-button wb-inbox-toggle" data-wb-inbox="toggle" aria-expanded={open} aria-controls="wb-inbox"
+    onClick={() => setOpen(!open)}><SquareKanban size={16} aria-hidden="true" />{t.title}{waiting.length ? ' · ' + waiting.length : ''}</button>;
+}
+
+export function WhiteboardInbox({ inbox, blocked, busy, placed, onPlace, onHide, onOpenCard, children }: {
+  inbox: ReturnType<typeof useWhiteboardInbox>;
+  /** Something else is being edited. Unlike a short save, this shows. */ blocked: boolean; busy: boolean;
+  /** Where the last card went. */ placed?: { title: string; where?: string } | null;
+  onPlace: (cardId: string) => void; onHide: (cardIds: string[], hidden: boolean) => void; onOpenCard: (cardId: string) => void; children?: ReactNode;
+}) {
+  const t = useWhiteboardInboxText();
+  const tx = useWorkspaceText();
+  const { projectId, waiting, hidden, open, setOpen } = inbox;
+  const [query, setQuery] = useState('');
+  const [long, setLong] = useState(false);
+  const [limit, setLimit] = useState(PORTION);
+  const tray = useRef<HTMLElement>(null);
+  const pressed = useRef<{ id: string; action: string; index: number } | null>(null);
+  useEffect(() => { setQuery(''); setLong(false); setLimit(PORTION); pressed.current = null; }, [projectId]);
+  // The field stays while the list gets shorter. Nothing jumps under the pointer.
+  if (waiting.length >= SEARCH_FROM && !long) setLong(true);
+  const words = plain(query.trim());
+  const found = useMemo(() => words ? waiting.filter(card => plain(card.title + '\n' + card.columnName).includes(words)) : waiting, [waiting, words]);
+  const shown = found.slice(0, limit);
+
+  // The pressed button leaves together with its card. The next one takes its place, so a row of cards needs no searching.
+  useEffect(() => {
+    const last = pressed.current;
+    if (!last || waiting.some(card => card.id === last.id)) return;
+    pressed.current = null;
+    if (document.activeElement !== document.body && !tray.current?.contains(document.activeElement)) return;
+    const next = [...tray.current?.querySelectorAll<HTMLElement>(`.wb-inbox-list [data-wb-inbox="${last.action}"]`) ?? []];
+    (next[Math.min(last.index, next.length - 1)] ?? tray.current?.querySelector<HTMLElement>('[data-wb-inbox="close"]'))?.focus({ preventScroll: true });
+  }, [waiting]);
+  useEffect(() => { if (!busy) pressed.current = null; }, [busy]);
+
+  function press(card: WaitingCard, action: 'place' | 'hide', index: number) {
+    if (busy) return;
+    pressed.current = { id: card.id, action, index };
+    if (action === 'place') onPlace(card.id); else onHide([card.id], true);
+  }
+
+  return <aside ref={tray} id="wb-inbox" className="wb-inbox" aria-label={t.title} hidden={!open}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault(); event.stopPropagation();
+      if (query) setQuery(''); else setOpen(false);
+    }}>
+    <header><h3>{t.title}{waiting.length ? <span>{waiting.length}</span> : null}</h3>
+      <button type="button" className="wb-inbox-icon" data-wb-inbox="close" title={t.close} aria-label={t.close} onClick={() => setOpen(false)}><X size={16} aria-hidden="true" /></button></header>
+    <p className="wb-inbox-note" role="status">{blocked ? tx('Zuerst die aktuelle Bearbeitung abschließen.')
+      : placed ? t.placed(placed.title, placed.where) : waiting.length ? t.hint : ''}</p>
+    {waiting.length > 0 && long ? <div className="wb-inbox-search">
+      <input type="search" value={query} aria-label={t.search} placeholder={t.searchFor} onChange={event => { setQuery(event.target.value); setLimit(PORTION); }} />
+      {words && found.length > 1 ? <button type="button" className="text-button" data-wb-inbox="hide-all" disabled={busy} onClick={() => { onHide(found.map(card => card.id), true); setQuery(''); }}>{t.hideAll(found.length)}</button> : null}
+    </div> : null}
+    <div className="wb-inbox-scroll">
+      {!waiting.length ? <div className="wb-inbox-empty"><strong>{t.empty}</strong><p>{t.emptyAbout}</p></div>
+        : !found.length ? <p className="wb-inbox-empty">{t.none}</p>
+          : <ul className="wb-inbox-list">{shown.map((card, index) => <li key={card.id} draggable={!blocked} onDragStart={event => {
+            event.dataTransfer.setData(cardDragType, card.id); event.dataTransfer.effectAllowed = 'move';
+          }}>
+            <button type="button" className="wb-inbox-card" data-wb-inbox="open" title={t.open(card.title)} onClick={() => onOpenCard(card.id)}><strong>{card.title}</strong><small>{card.columnName}</small></button>
+            <button type="button" className="wb-inbox-icon" data-wb-inbox="place" disabled={blocked} title={t.placeTip} aria-label={t.place(card.title)} onClick={() => press(card, 'place', index)}><SquareArrowRight size={16} aria-hidden="true" /></button>
+            <button type="button" className="wb-inbox-icon" data-wb-inbox="hide" title={t.hideTip} aria-label={t.hide(card.title)} onClick={() => press(card, 'hide', index)}><EyeOff size={16} aria-hidden="true" /></button>
+          </li>)}</ul>}
+      {found.length > shown.length ? <button type="button" className="text-button" data-wb-inbox="more" onClick={() => setLimit(limit + PORTION)}>{t.more(found.length - shown.length)}</button> : null}
+      {hidden.length ? <details className="wb-inbox-hidden"><summary>{t.hidden} · {hidden.length}</summary><p>{t.hiddenAbout}</p>
+        <ul>{hidden.map(card => <li key={card.id}><span>{card.title}</span>
+          <button type="button" className="wb-inbox-icon" data-wb-inbox="show" title={t.show} aria-label={t.showNamed(card.title)} onClick={() => { if (!busy) onHide([card.id], false); }}><Eye size={16} aria-hidden="true" /></button></li>)}</ul></details> : null}
+    </div>
+    {children}
+  </aside>;
+}

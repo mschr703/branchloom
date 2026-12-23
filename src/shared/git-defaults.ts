@@ -16,7 +16,7 @@ export interface GitDefaults {
   prException: boolean;
 }
 
-export interface GitBranch { ref: string; name: string; remote: boolean }
+export interface GitBranch { ref: string; name: string; remote: boolean; commit: string }
 
 /** `program`: the sign-in needs a program that could open a window. */
 export type GitFetchProblem = 'program' | 'no-remote' | 'sign-in' | 'offline' | 'missing' | 'failed';

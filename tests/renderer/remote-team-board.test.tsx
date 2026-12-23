@@ -985,6 +985,36 @@ it('adds the limited request channel only to the explicitly selected manual run 
   } finally { await view.cleanup(); }
 });
 
+it('shows what the agent gets before the start and starts with exactly that choice', async () => {
+  const view = setup(false, true, false, 'developer');
+  const preview = { text: 'Task: Preis anzeigen', characters: 420, surplus: 0, attachments: 0, left: [], missingCode: [],
+    parts: [{ id: 'title', characters: 20 }, { id: 'criteria', characters: 200, count: 2 }, { id: 'split', characters: 90 }] };
+  const previewTeamMemberStart = vi.fn(async (_input: object) => preview);
+  Object.assign(window.studio, { previewTeamMemberStart });
+  view.teamBoard.mockResolvedValue({ ...board, supportsRunSupplements: true });
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 450)); });
+  const start = { workspaceId, projectId, cardId, expectedMemberId: uuid('000000000097'), expectedRevision: 0, agentId: uuid('000000000098') };
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
+    expect(view.host.querySelector('.remote-card-receives')).not.toBeNull();
+    await selectLocalProfile(view.host);
+    await settle();
+    expect(previewTeamMemberStart).toHaveBeenLastCalledWith(start);
+    const shown = () => view.host.querySelector('.remote-member-worker .card-start-preview')!;
+    expect(shown().querySelector('summary')!.textContent).toBe('Der Agent bekommt: Auftrag, 2 Kriterien und 1 weiterer Teil · 420 Zeichen');
+    expect(view.host.querySelector('.remote-card-receives')).toBeNull();
+    // Whatever changes the text asks for it again.
+    await act(async () => view.host.querySelector<HTMLInputElement>('.run-supplement-choice input')!.click());
+    await settle();
+    expect(previewTeamMemberStart).toHaveBeenLastCalledWith({ ...start, allowSupplements: true });
+    await act(async () => shown().querySelector<HTMLInputElement>('li input')!.click());
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click());
+    expect(view.startTeamMemberAgent).toHaveBeenCalledExactlyOnceWith({ ...start, allowSupplements: true, leaveOut: ['split'] });
+  } finally { await view.cleanup(); }
+});
+
 it('requires a separate decision on the worker card and distinguishes that decision from a tool read', async () => {
   const view = setup(false, true, false, 'developer');
   const runId = uuid('000000000088'), actorId = uuid('000000000097');
@@ -1759,6 +1789,35 @@ it('keeps a collapsed assignment honest when the member list fails or access is 
   } finally { await view.cleanup(); }
 });
 
+it('shows the handoff of the last run only to members who may start agents and lets only its author or an admin delete it', async () => {
+  const left = { runId: uuid('000000000099'), startedAt: '2026-12-23T09:00:00Z', endedAt: '2026-12-23T09:20:00Z', finished: true, edited: false,
+    notes: { new: 'Anmeldung steht', use: '', checked: '', open: '' }, git: null };
+  const run = { id: left.runId, workspaceId, projectId, cardId, actorId: uuid('000000000097'), deviceId: uuid('000000000096'), mutationId: uuid('000000000095'),
+    cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'succeeded', createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(), exitCode: 0, changedPaths: [] };
+  const open = async (memberId: string, canStartAgent: boolean, shown: object | null = run) => {
+    const view = setup(false, canStartAgent, false, 'developer');
+    const teamRunHandoff = vi.fn(async (_input: object) => left);
+    Object.assign(window.studio, { teamRunHandoff });
+    view.teamWorkspace.mockResolvedValue({ member: { id: memberId, displayName: 'Sam', role: 'developer' },
+      projects: [{ id: projectId, name: 'Synthetic app', canEditDraft: false, canManageTask: false, canStartAgent, canShareResult: false }] });
+    view.teamMemberRunForCard.mockResolvedValue(shown);
+    try {
+      await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+      await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+      const box = view.host.querySelector('.run-handoff');
+      return { asked: teamRunHandoff.mock.calls, text: box?.textContent ?? null, deletes: [...box?.querySelectorAll('button') ?? []].some((item) => item.textContent === 'Löschen') };
+    } finally { await view.cleanup(); }
+  };
+  const own = await open(run.actorId, true);
+  expect(own).toEqual({ asked: [[{ workspaceId, projectId, expectedMemberId: run.actorId, cardId, expectedRevision: 0 }]], text: expect.stringContaining('Anmeldung steht'), deletes: true });
+  expect(await open(uuid('000000000092'), true)).toMatchObject({ text: expect.stringContaining('Anmeldung steht'), deletes: false });
+  expect(await open(run.actorId, false)).toEqual({ asked: [], text: null, deletes: false });
+  expect(await open(run.actorId, true, { ...run, state: 'running' })).toEqual({ asked: [], text: null, deletes: false });
+  // The last run may have been one on the device with the project, of which the member runs say nothing.
+  expect(await open(run.actorId, true, null)).toEqual({ asked: own.asked, text: expect.stringContaining('Anmeldung steht'), deletes: false });
+});
+
 it('shows reported member-run state and changed files to a read-only teammate without exposing local controls', async () => {
   const view = setup(false);
   view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000092'), displayName: 'Sam', role: 'viewer' },
@@ -2476,8 +2535,7 @@ it.each(['board', 'table', 'stale', 'running', 'denied', 'cancel'])('previews ar
       return;
     }
     await act(async () => trigger!.click());
-    const option = document.querySelector<HTMLButtonElement>('.card-quick-actions button[aria-haspopup="dialog"]')!;
-    expect(option.textContent).toContain('archivieren');
+    const option = [...document.querySelectorAll<HTMLButtonElement>('.card-quick-actions button[aria-haspopup="dialog"]')].find(item => item.textContent!.includes('archivieren'))!;
     if (mode === 'running') {
       expect(option.disabled).toBe(true);
       expect(document.querySelector('.local-archive-lock')?.textContent).toContain('aktiven Lauf');
@@ -2658,7 +2716,14 @@ it.each(['legacy', 'editor', 'archive', 'viewer'])('keeps archive history and di
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
       projectId={projectId} projectName="Board" onTeam={() => undefined} />));
     await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
-    expect(view.host.querySelector('.team-archive-open, .card-quick-trigger')).toBeNull();
+    expect(view.host.querySelector('.team-archive-open')).toBeNull();
+    // An older team server still saves what a card waits for.
+    const trigger = view.host.querySelector<HTMLButtonElement>('.card-quick-trigger');
+    if (mode !== 'legacy') expect(trigger).toBeNull();
+    else {
+      await act(async () => trigger!.click());
+      expect([...document.querySelectorAll('.card-quick-popover button')].map(item => item.textContent)).toEqual(['Wartet auf …']);
+    }
     expect(read).not.toHaveBeenCalled(); expect(write).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
 });
@@ -3293,5 +3358,21 @@ it('shows no agent choice of the team while the server does not support it', asy
   try {
     await view.open();
     expect(view.host.querySelector('.team-card-agent-control')).toBeNull();
+  } finally { await view.cleanup(); }
+});
+
+it('offers the branches of the own project folder as the base of a team card, if the server supports it', async () => {
+  const commit = 'b'.repeat(40), more = { supportsCardBases: true, cards: [{ ...board.cards[0]!, base: { branch: 'release/2', commit, by: uuid('000000000097'), at: '2028-01-01T00:00:00.000Z' } }] };
+  const view = await openFixed(more);
+  try {
+    const teamBaseBranches = vi.fn().mockResolvedValue({ checkout: true, known: true, moved: null, branches: [{ ref: 'refs/heads/main', name: 'main', remote: false, commit: 'a'.repeat(40) }] });
+    Object.assign(window.studio, { teamBaseBranches });
+    await view.open();
+    expect(teamBaseBranches).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'), base: { branch: 'release/2', commit } });
+    const select = view.host.querySelector<HTMLSelectElement>('.card-workspace select')!;
+    expect([...select.options].map(item => item.textContent)).toEqual(['Stand des Projekts', 'release/2 · bbbbbbb', 'main · aaaaaaa']);
+    view.teamBoard.mockResolvedValue({ ...board });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.querySelector('.card-workspace')).toBeNull();
   } finally { await view.cleanup(); }
 });

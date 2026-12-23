@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { DONE_MARKER, type SessionRunner } from '../../src/main/cli';
+import { DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
 import { setIntegrationTestScript, runIntegrationTest } from '../../src/main/integration-evidence';
 import { advanceAutomaticIntegrations, enqueueIntegration, prepareIntegration, setIntegrationPolicy } from '../../src/main/integration-queue';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
@@ -42,15 +42,15 @@ function fixture(queueMode = false) {
     { id: 'write', columnId: columns[2]!.id, agentId: writer.id, requireApproval: false, useWorktree: true },
     { id: 'review', columnId: columns[3]!.id, agentId: reviewer.id, requireApproval: false, useWorktree: true, qualityReview: true },
   ] });
-  const started: Array<{ session: Session; readOnly: boolean; prompt: string }> = [];
-  const runner = { start: (input: { cardId: string; agentId: string; readOnly?: boolean; prompt: string }) => {
+  const started: Array<{ session: Session; readOnly: boolean; review: CardStart['review'] }> = [];
+  const runner = { start: (input: CardStart & { agentId: string }) => {
     const tree = ensureCardWorktree(store, input.cardId);
     const session = reserveCardSession(store, { cardId: input.cardId, agentId: input.agentId, worktreePath: tree.path });
     if (input.readOnly) recordSessionLaunch(store, { sessionId: session.id, agentName: reviewer.name,
       agentKind: reviewer.kind, mode: 'one-shot', configuredModel: null, configuredEffort: null,
       profileArgumentCount: 0, sources: ['manual-prompt'], promptDelivery: 'argv',
       git: captureRunGit(tree.path, 'card-worktree') });
-    started.push({ session, readOnly: input.readOnly === true, prompt: input.prompt });
+    started.push({ session, readOnly: input.readOnly === true, review: input.review });
     return session;
   }, stop: () => undefined } as unknown as SessionRunner;
   const engine = new WorkflowEngine(store, runner);
@@ -69,8 +69,8 @@ async function reachReview(f: ReturnType<typeof fixture>, alreadyStarted = false
   f.engine.onSessionFinished(f.store.finishSession(writerSession.id, 'exited', 0));
   expect(f.started).toHaveLength(2);
   expect(f.started[1]!.readOnly).toBe(true);
-  expect(f.started[1]!.prompt).toContain('diff --git a/result.txt b/result.txt');
-  expect(f.started[1]!.prompt).toContain('Do not call tools');
+  expect(f.started[1]!.review?.diff).toContain('diff --git a/result.txt b/result.txt');
+  expect(f.started[1]!.review?.sourceHead).toBe(git(tree.path, 'rev-parse', 'HEAD'));
   const reviewerSession = f.started[1]!.session;
   await recordSessionGitResult(f.store, reviewerSession.id, tree.path);
   return reviewerSession;
@@ -85,6 +85,22 @@ it('completes a manual read-only reviewer step without issuing an automatic queu
     expect(f.store.workflow(f.route.id).state).toBe('done');
     expect((f.store.db.prepare('SELECT COUNT(*) AS count FROM queue_agent_reviews').get() as { count: number }).count).toBe(0);
     expect(git(f.repo, 'rev-parse', 'HEAD')).not.toBe(git(f.store.cardWorktree(f.card.id)!.path, 'rev-parse', 'HEAD'));
+  } finally { f.store.close(); }
+}, 60_000);
+
+it('issues the receipt for every card of a running queue and not only for the first', async () => {
+  const f = fixture();
+  try {
+    const reviewSession = await reachReview(f);
+    const other = f.store.createCard({ projectId: f.project.id, columnId: f.store.snapshot(f.project.id).columns[1]!.id, title: 'Other card' });
+    const first = f.store.createWorkflow({ projectId: f.project.id, name: 'First route', cardIds: [other.id], steps: [f.route.steps[0]!] });
+    f.store.saveProjectQueue({ projectId: f.project.id, state: 'running', templateWorkflowId: f.route.id, activeWorkflowId: first.id,
+      activeWorkflowIds: [first.id, f.route.id], pauseReason: null });
+    f.store.db.prepare(`INSERT INTO queue_runs (project_id, card_id, workflow_id, activation_id)
+      SELECT project_id, ?, ?, id FROM queue_activations WHERE project_id = ? AND ended_at IS NULL`).run(f.card.id, f.route.id, f.project.id);
+    f.engine.onSessionFinished(f.store.finishSession(reviewSession.id, 'exited', 0),
+      `No blocking findings.\n${REVIEW_PASS_MARKER}\n${DONE_MARKER}`);
+    expect(f.store.db.prepare('SELECT workflow_id FROM queue_agent_reviews').pluck().all()).toEqual([f.route.id]);
   } finally { f.store.close(); }
 }, 60_000);
 

@@ -9,6 +9,7 @@ import { reviewCardWorktreeConflicts } from '../../src/main/conflict-radar';
 import { previewCardDiff } from '../../src/main/diff-review';
 import { cardBase, gitDefaults, saveGitDefaults, startsInOwnFolder } from '../../src/main/git-defaults';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
+import { setProjectRunCapacity } from '../../src/main/parallel-runs';
 import { ProjectQueueEngine } from '../../src/main/queue';
 import { queueStartPreview } from '../../src/main/queue-start-review';
 import { StudioStore } from '../../src/main/store';
@@ -205,6 +206,8 @@ describe('workflow and queue', () => {
 
   it('names the own folder before the queue starts and asks again after a change', () => {
     const { store, project, card, columns, agent, engine, runner, choose } = flowFixture();
+    // With several cards at once every card gets its own folder. Then there is nothing to name.
+    setProjectRunCapacity(store, { projectId: project.id, capacity: 1 });
     const template = store.createWorkflow({ projectId: project.id, name: 'Queue', cardIds: [card().id], steps: [step(columns[2]!.id, agent.id)] });
     const queued = store.createCard({ projectId: project.id, columnId: columns.find(item => item.name === 'To Do')!.id, title: 'Queued' });
     new ProjectQueueEngine(store, engine, undefined, undefined, undefined, runner);

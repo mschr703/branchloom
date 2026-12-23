@@ -7,7 +7,8 @@ import { useTeamRunText } from './team-run-phrases-language';
 import { failureText } from '../failure-text';
 
 /** Host-side recovery stays visible on the canonical card and requires a deliberate owner decision. */
-export function CardMemberRunSection({ projectId, cardId }: { projectId: string; cardId: string }) {
+export function CardMemberRunSection({ projectId, cardId, onState }: { projectId: string; cardId: string;
+  /** Id and state of the run, for other places of the card. */ onState?: (state: string) => void }) {
   const t = useTeamRunText();
   const [run, setRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
   const [collisions, setCollisions] = useState<TeamMemberCollisionAssessment | null>(null);
@@ -41,6 +42,9 @@ export function CardMemberRunSection({ projectId, cardId }: { projectId: string;
     const timer = setInterval(() => { if (!document.hidden) refresh(); }, 3_000);
     return () => { active = false; clearInterval(timer); };
   }, [projectId, run?.id]);
+
+  const state = run && run.projectId === projectId && run.cardId === cardId ? `${run.id}:${run.state}` : '';
+  useEffect(() => { onState?.(state); }, [onState, state]);
 
   if (!run || run.projectId !== projectId || run.cardId !== cardId) return null;
   const uncertain = run.state === 'dispatching' || run.state === 'running';

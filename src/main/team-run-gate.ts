@@ -1,14 +1,17 @@
 import type Database from 'better-sqlite3';
 import { isCardReference } from './card-reference-lock';
+import { agreementHold, finishedByHand, handFinish } from './card-releases';
 import { supersededInputs } from './team-run-handoff';
 import { needsSupplementReview } from './team-run-supplement-store';
 import { currentRunBase } from './team-review-base';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { validManagerProof } from '../shared/team-manager-check-validation';
+import { handCanRelease, withHand } from '../shared/team-card-releases';
 import { TEAM_RUN_BLOCKED, TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDependency, type TeamRunGate } from '../shared/team-run-gate';
 import { cardRunDependencies, pendingWorkflowEdges, runDependencyRows } from './parallel-runs';
 import type { StudioStore } from './store';
 import { resolveTeamAgentBase } from './team-agent-base';
+import { sharedCardBases, type RunBase } from './team-card-base';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { coordinationForCard } from './team-coordination';
 import { teamMemberHasProjectCapability } from './team-workspace';
@@ -98,7 +101,7 @@ type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId'>;
 
 /** Null delegates to the existing host workflow and per-edge QA checks. */
 function producerEvidence(store: StudioStore, projectId: string, id: string,
-  base: () => ReturnType<typeof resolveTeamAgentBase>, run: MemberReceipt | undefined, stale: Set<string>, liveGroup?: string,
+  base: () => Pick<RunBase, 'commit' | 'revision'>, run: MemberReceipt | undefined, stale: Set<string>, liveGroup?: string,
   plan?: { child: string; planId: string; confirmation: string | null }, confirmingUnchanged?: string): Evidence | null {
   const block = (reason: keyof typeof TEAM_RUN_WAITING): Evidence =>
     ({ status: 'blocked', detail: TEAM_RUN_WAITING[reason], runId: null });
@@ -190,25 +193,35 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
     if (!edges.length) return gates;
     const receipts = latestMembers(store, projectId, [...new Set(edges.map(edge => edge.prerequisite_id))]);
     const stale = supersededInputs(store.db, [...receipts.values()].flatMap(r => r?.state === 'succeeded' ? [r.id] : []));
+    // The result has to fit the card that would start. A card with an own base cannot build on files from another commit.
+    const own = sharedCardBases(store.db, projectId);
     for (const edge of edges) {
       const { child_card_id: child, prerequisite_id: id, source } = edge;
       const gate = gates.get(child)!;
       if (gate.dependencies.some(value => value.prerequisiteCardId === id)) continue;
       // Never use a plan-specific human sign-off to release an unrelated dependency on the same card.
       const plan = protectedPairs.get(child + '/' + id);
-      const key = plan?.confirmation ? id + '/' + plan.confirmation + (receipts.get(id)?.path_count ? '' : '/' + child) : id;
-      if (!producers.has(key)) producers.set(key, producerEvidence(store, projectId, id, base, receipts.get(id), stale, undefined, plan));
+      const fixed = own.get(child);
+      const key = (fixed ? fixed.commit + '/' : '') + (plan?.confirmation ? id + '/' + plan.confirmation + (receipts.get(id)?.path_count ? '' : '/' + child) : id);
+      if (!producers.has(key)) producers.set(key, producerEvidence(store, projectId, id, fixed ? () => ({ commit: fixed.commit, revision: 0 }) : base,
+        receipts.get(id), stale, undefined, plan));
       let evidence = producers.get(key);
       if (plan?.manual && source === 'manual' && evidence?.detail === TEAM_RUN_WAITING.missing)
         evidence = { status: 'workflow', detail: TEAM_RUN_READY.workflow, runId: null };
       if (!evidence) {
         // QA clearance belongs to a specific child. Never share one child's approval with its siblings.
-        const { status } = cardRunDependencies(store, child, [edge]).items[0]!;
+        const local = cardRunDependencies(store, child, [edge]).items[0]!.status;
+        // The confirmation of a person follows below, the same way with and without a run.
+        const status = local === 'released' ? 'blocked' : local;
         evidence = { status, detail: status === 'blocked' ? TEAM_RUN_WAITING.local : TEAM_RUN_READY[status], runId: null };
       }
-      gate.dependencies.push({ prerequisiteCardId: id,
-        source: protectedPairs.has(child + '/' + id) ? 'plan' : source, ...evidence });
-      if (evidence.status === 'blocked') gate.canStart = false;
+      const dependency: TeamRunDependency = { prerequisiteCardId: id,
+        source: protectedPairs.has(child + '/' + id) ? 'plan' : source, ...evidence };
+      const hand = handCanRelease(dependency) ? handFinish(store, edge) : undefined;
+      const hold = !hand && handCanRelease(dependency) && finishedByHand(store.db, id) && agreementHold(store, id);
+      if (hold) dependency.detail = TEAM_RUN_WAITING[hold];
+      gate.dependencies.push(hand ? withHand(dependency, hand) : dependency);
+      gate.canStart &&= gate.dependencies.at(-1)!.status !== 'blocked';
     }
     return gates;
   })();

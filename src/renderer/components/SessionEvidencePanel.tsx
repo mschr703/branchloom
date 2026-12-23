@@ -7,6 +7,7 @@ import { includeTokens } from '../token-usage';
 import { displayTokens } from './activity-language';
 import { useUiLanguage } from '../ui-language';
 import { cardMemoryLanguage } from './card-memory-language';
+import { startPreviewText } from './card-start-language';
 import { useCheckText, type CheckText } from './check-phrases-language';
 import { useMemoryText } from './memory-phrases-language';
 import './session-evidence.css';
@@ -75,6 +76,8 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
   const linked = new Set(evidence?.linkedQa.map((item) => item.reportId) ?? []);
   const available = archived ? [] : reports.filter((item) => item.startedAt >= session.startedAt && !linked.has(item.id));
   const launch = evidence?.sessionId === session.id ? evidence.launch : null;
+  // Runs from before this list existed only know the kinds of their sources.
+  const given = launch && evidence?.startPackage?.parts.length ? { label: startPreviewText.given(t.language), text: startPreviewText.receipt(t.language, evidence.startPackage) } : null;
   return <details className="session-evidence">
     <summary>{t('Laufbeleg')} <span>{t('{0} zugeordnete Browser-QA', evidence?.linkedQa.length ?? 0)}</span></summary>
     <div className="session-evidence-body">
@@ -86,7 +89,7 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
         <div><dt>{t('CLI-Version')}</dt><dd>{launch.versionCheck === 'ready' ? launch.version ?? t('Prüfung erfolgreich, keine Versionsangabe') : launch.versionCheck === 'timeout' ? t('Versionsprüfung: Zeitlimit') : launch.versionCheck === 'error' ? t('Versionsprüfung fehlgeschlagen') : t('Nicht geprüft')}</dd></div>
         <div><dt>{t('Startmodus')}</dt><dd>{launch.mode === 'one-shot' ? t('Einzelschritt') : launch.mode === 'resume' ? t('Codex fortsetzen') : t('Interaktiv')} · {launch.promptDelivery === 'argv' ? t('Starttext beim Prozessstart als CLI-Argument übergeben') : launch.promptDelivery === 'pty-written' ? t('Starttext ans lokale PTY geschrieben; CLI-Empfang ungeprüft') : launch.promptDelivery === 'pty-delayed' ? t('Verzögerte PTY-Eingabe vorgesehen; Zustellung ungeprüft') : launch.promptDelivery === 'resume' ? t('Alter Auftrag nicht erneut gesendet') : launch.promptDelivery === 'none' ? t('Kein Starttext übergeben') : t('Promptübergabe ungeprüft')}</dd></div>
         <div><dt>{t('Konfiguration')}</dt><dd>{t('Modell: {0}', launch.configuredModel ?? t('CLI-/Profilstandard, nicht ermittelt'))} · {t('Effort: {0}', launch.configuredEffort ?? t('Standard, nicht ermittelt'))} · {t('{0} Profilargumente (Inhalt hier nicht gespeichert)', launch.profileArgumentCount)}</dd></div>
-        <div><dt>{t('Eingabequellen')}</dt><dd>{launch.sources.length ? launch.sources.map((source) => sourceLabel[source] ?? source).join(' · ') + '.' : t('Kein Starttext.')} {launch.sources.length ? launch.promptDelivery === 'argv' || launch.promptDelivery === 'pty-written' ? t('An den lokalen Prozess übergeben; dessen Verarbeitung ungeprüft.') : t('Beim Start vorbereitet; Übergabe ungeprüft.') : ''} {t('Weitere CLI-Dateizugriffe wurden nicht erfasst.')}</dd></div>
+        <div><dt>{given ? given.label : t('Eingabequellen')}</dt><dd>{given ? given.text : launch.sources.length ? launch.sources.map((source) => sourceLabel[source] ?? source).join(' · ') + '.' : t('Kein Starttext.')} {launch.sources.length ? launch.promptDelivery === 'argv' || launch.promptDelivery === 'pty-written' ? t('An den lokalen Prozess übergeben; dessen Verarbeitung ungeprüft.') : t('Beim Start vorbereitet; Übergabe ungeprüft.') : ''} {t('Weitere CLI-Dateizugriffe wurden nicht erfasst.')}</dd></div>
         {launch.memory?.length ? <div>
           <dt>{t('{0} {0|Auszug|Auszüge} aus dem Projektwissen', launch.memory.length)}</dt>
           <dd>{launch.memory.map((item) => <div key={`${item.kind}:${item.id}`}>

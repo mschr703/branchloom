@@ -2,6 +2,9 @@ import type { GlobalInboxItem, GlobalInboxPage, GlobalInboxQuery } from '../shar
 import type { StudioStore } from './store';
 import { designInvitationSources } from './design-invitations';
 import { waitingCards, workflowLeaves } from './phase-rules';
+import { openQueueHolds } from './queue-holds';
+import { limitedQueues, limitedWorkflows } from './usage-limit-route';
+import { undecidedLimits } from './usage-limit-wait';
 
 const PAGE_SIZE = 100;
 const MAX_OFFSET = 9_900;
@@ -44,14 +47,17 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
     FROM workflows w JOIN projects p ON p.id = w.project_id
     LEFT JOIN queue_run_skips skipped ON skipped.workflow_id = w.id
     LEFT JOIN workflow_start_errors start_error ON start_error.workflow_id = w.id
-    WHERE w.state = 'paused' AND skipped.workflow_id IS NULL
+    WHERE w.state = 'paused' AND skipped.workflow_id IS NULL AND w.id NOT IN (${limitedWorkflows})
+    UNION ALL
+    SELECT 'workflow:' || w.id, 'workflow', 'review', p.id, p.name, w.id, substr(w.name, 1, 160), substr(hold.reason, 1, 300), hold.held_at, NULL
+    FROM (${openQueueHolds}) hold JOIN workflows w ON w.id = hold.workflow_id AND w.state = 'done' JOIN projects p ON p.id = w.project_id
     UNION ALL
     SELECT 'queue:' || q.project_id, 'queue', 'paused',
       p.id, p.name, q.project_id, 'Warteschlange pausiert',
       substr(coalesce(nullif(trim(q.pause_reason), ''), 'Route und aktiven Ablauf vor dem Fortsetzen prüfen.'), 1, 300),
       q.updated_at, NULL
     FROM project_queues q JOIN projects p ON p.id = q.project_id
-    WHERE q.state = 'paused'
+    WHERE q.state = 'paused' AND q.project_id NOT IN (${limitedQueues})
     UNION ALL
     SELECT 'session:' || s.id, 'session', 'review',
       p.id, p.name, s.id, 'Unterbrochener Agentenlauf: ' || substr(c.title, 1, 140),
@@ -111,6 +117,10 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
       CASE q.kind WHEN 'start' THEN 'Wartet in „' || substr(q.column_name, 1, 80) || '“ auf deine Freigabe zum Start.'
         ELSE 'Wartet in „' || substr(q.column_name, 1, 80) || '“ auf deine Freigabe zum Weitergehen.' END, q.since, NULL
     FROM (${waitingCards}) q JOIN projects p ON p.id = q.project_id
+    UNION ALL
+    SELECT 'card:' || q.card_id || ':' || q.session_id, 'card', 'approval', p.id, p.name, q.card_id, substr(q.title, 1, 160),
+      'Nutzungslimit erreicht. Entscheide auf der Karte, ob und wann es weitergeht.', q.reached_at, q.agent_id
+    FROM (${undecidedLimits}) q JOIN projects p ON p.id = q.project_id
   )
   SELECT * FROM all_items
   WHERE (? = '' OR instr(review_search_fold(project_name), ?) > 0 OR instr(review_search_fold(title), ?) > 0 OR instr(review_search_fold(detail), ?) > 0)

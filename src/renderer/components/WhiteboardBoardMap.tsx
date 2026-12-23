@@ -16,13 +16,14 @@ type Props = {
   disabled: boolean;
   onBusyChange: (busy: boolean) => void;
   onReload: (focus: boolean) => Promise<void>;
+  label?: string;
 };
 
 function automatic(key: string) {
   try { return localStorage.getItem(key) === 'on'; } catch { return false; }
 }
 
-export function WhiteboardBoardMap({ snapshot, board, disabled, onBusyChange, onReload }: Props) {
+export function WhiteboardBoardMap({ snapshot, board, disabled, onBusyChange, onReload, label }: Props) {
   const tx = useWorkspaceText();
   const language = useUiLanguage();
   const projectId = snapshot.project.id;
@@ -33,8 +34,10 @@ export function WhiteboardBoardMap({ snapshot, board, disabled, onBusyChange, on
   const [error, setError] = useState('');
   const running = useRef(false);
   const attempted = useRef<string | null>(null);
-  const preview = useMemo(() => whiteboardCardPreview(projectId, snapshot.columns ?? [], snapshot.cards, board.nodes),
-    [projectId, snapshot.columns, snapshot.cards, board.nodes]);
+  const preview = useMemo(() => {
+    const hidden = new Set(board.hiddenCardIds);
+    return whiteboardCardPreview(projectId, snapshot.columns ?? [], snapshot.cards.filter(card => !hidden.has(card.id)), board.nodes);
+  }, [projectId, snapshot.columns, snapshot.cards, board.nodes, board.hiddenCardIds]);
   const missing = preview.cardIds.length;
   const full = missing > preview.available;
   const blocked = disabled || busy || !missing || !!snapshot.team;
@@ -83,7 +86,7 @@ export function WhiteboardBoardMap({ snapshot, board, disabled, onBusyChange, on
   }
 
   if (snapshot.team) return null;
-  return <BoardMapPanel preview={preview} disabled={disabled} busy={busy} added={added}
+  return <BoardMapPanel preview={preview} disabled={disabled} busy={busy} added={added} label={label}
     error={error && tx('Übernahme fehlgeschlagen') + ' · ' + shownFailure(language, error)} onSync={cardIds => void sync(true, cardIds)}>
     <label><input type="checkbox" data-wb-board-map="auto" checked={auto} disabled={busy || (!auto && (disabled || full))}
       onChange={event => changeAutomatic(event.currentTarget.checked)} />
@@ -97,9 +100,9 @@ type ProjectAutoFill = TeamBoardAutoFill & {
 };
 
 /** Project policy supersedes the per-device option on updated team servers. */
-export function BoardMapPanel({ preview, disabled, busy, onSync, added, error, children, team }: {
+export function BoardMapPanel({ preview, disabled, busy, onSync, added, error, children, team, label }: {
   preview: ReturnType<typeof whiteboardCardPreview> | null; disabled: boolean; busy: boolean; onSync: (cardIds: string[]) => void;
-  added?: number; error?: string; children?: ReactNode;
+  added?: number; error?: string; children?: ReactNode; label?: string;
   team?: { truncated: boolean; checking: boolean; connected: boolean; canEdit: boolean; onOpen: () => void;
     project?: ProjectAutoFill;
     autoFill: ReturnType<typeof useTeamBoardAutoFill> };
@@ -142,10 +145,10 @@ export function BoardMapPanel({ preview, disabled, busy, onSync, added, error, c
         setOpen(!open);
       }}>
       {error || full || project?.blocked || project?.error ? <CircleAlert size={16} aria-hidden="true" /> : <Columns2 size={16} aria-hidden="true" />}
-      {busy || project?.saving ? tx('Speichert…') : tx('Board-Karten')}{missing ? ' · ' + missing : ''}
+      {busy || project?.saving ? tx('Speichert…') : label ?? tx('Board-Karten')}{missing ? ' · ' + missing : ''}
     </button>
     {!open && error && <span role="alert" className="sr-only">{error}</span>}
-    {open && <div id={panelId} className="wb-board-map-panel" role="group" aria-label={tx('Board-Karten')} aria-busy={busy || team?.checking || project?.saving}>
+    {open && <div id={panelId} className="wb-board-map-panel" role="group" aria-label={label ?? tx('Board-Karten')} aria-busy={busy || team?.checking || project?.saving}>
       {project && <>
         <div className="wb-project-map-setting">
           <label>

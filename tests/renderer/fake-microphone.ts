@@ -10,6 +10,8 @@ export class FakeRecorder {
   ondataavailable?: ((event: { data: Blob }) => void) | null; onstop?: () => void; onerror?: () => void;
   constructor() { FakeRecorder.made.push(this); }
   start() { this.state = 'recording'; }
+  /** Sound that arrives while the recording goes on. */
+  hear() { this.ondataavailable?.({ data: new Blob(['x']) }); }
   stop() {
     if (this.state === 'inactive') throw new Error('InvalidStateError');
     this.state = 'inactive';
@@ -28,7 +30,7 @@ class FakeDecoder {
 }
 /** What the app says about the speech models. */
 export const setup = (ready: SpeechModelId[], python = false): SpeechSetup => ({ python, free: 50e9, folder: '/models',
-  models: (['whisper-base', 'parakeet-v3'] as const).map(id => ({ id, status: ready.includes(id) ? 'ready' : 'none', done: 0, total: 100e6, problem: null })) });
+  models: (['whisper-base', 'parakeet-v3', 'x-asr-zh-en'] as const).map(id => ({ id, status: ready.includes(id) ? 'ready' : 'none', done: 0, total: 100e6, problem: null })) });
 export const speechSetup = vi.fn();
 export const prepareTranscription = vi.fn();
 export const track = { label: 'Synthetic microphone', stop: vi.fn(), onended: null as null | (() => void) };

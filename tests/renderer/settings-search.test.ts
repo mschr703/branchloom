@@ -14,6 +14,7 @@ describe('settings search', () => {
     ['en', 'dark mode', 'theme'], ['en', 'reasoning', 'effort'], ['en', 'guest', 'guestLink'],
     ['fr', 'mode sombre', 'theme'], ['fr', 'langue', 'language'], ['fr', 'invité', 'guestLink'],
     ['zh-CN', '深色', 'theme'], ['zh-CN', '语言', 'language'], ['zh-CN', '推理', 'effort'],
+    ['de', 'Designprüfung', 'designCheck'], ['de', '3D-Modell', 'designCheck'], ['de', 'wer prüft', 'designCheck'], ['en', 'design review', 'designCheck'], ['zh-CN', '设计检查', 'designCheck'],
     ['ru', 'тёмная', 'theme'], ['ru', 'язык', 'language'], ['ru', 'гость', 'guestLink'],
   ] as const)('finds %s "%s"', (language, query, id) => {
     expect(ids(query, 'local', language)[0]).toBe(id);
@@ -22,6 +23,11 @@ describe('settings search', () => {
   it.each([['de', 'gleichzeitig'], ['de', 'Obergrenze'], ['en', 'parallel'], ['fr', 'simultané'], ['zh-CN', '同时'], ['ru', 'одновременно']] as const)(
     'finds the limit of this device for %s "%s" even without a project', (language, query) => {
       expect(findSettings(query, 'none', language)[0]).toMatchObject({ id: 'deviceRuns', scope: 'device' });
+    });
+
+  it.each([['de', 'Nutzungslimit'], ['en', 'usage limit'], ['fr', 'limite d’utilisation'], ['zh-CN', '使用上限'], ['ru', 'лимит использования']] as const)(
+    'finds continuing after the usage limit for %s "%s"', (language, query) => {
+      expect(findSettings(query, 'none', language).map(item => item.id)).toContain('limitContinue');
     });
 
   it.each([['de', 'Frage'], ['en', 'waiting time'], ['fr', 'pause'], ['zh-CN', '暂停'], ['ru', 'пауза']] as const)('finds the pause on an open question for %s "%s"', (language, query) => {

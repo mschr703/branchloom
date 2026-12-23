@@ -2,7 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { teamPeopleText } from './team-people-language';
 import { languageLocale, type LanguagePreference } from '../language';
 import { boardLabels } from '../board-language';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Bot, Eye, PencilLine } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamPresenceMember } from '../../shared/team-presence';
@@ -82,17 +82,18 @@ export function useTeamPeopleActivity({ cards = [], recentMemberRuns = [], obser
   return { status, byId, locations, runs };
 }
 
-function reportedTime(value: string, language: LanguagePreference) {
+export function reportedTime(value: string, language: LanguagePreference) {
   const timestamp = new Intl.DateTimeFormat(languageLocale(language), { dateStyle: 'short', timeStyle: 'short' });
   const when = new Date(value);
   return Number.isFinite(when.getTime())
     ? <time dateTime={value} title={when.toLocaleString(languageLocale(language))}>{timestamp.format(when)}</time> : null;
 }
 
-export function TeamPeopleActivity({ member, activity, onOpenCard }: {
+export function TeamPeopleActivity({ member, activity, onOpenCard, children }: {
   member: Pick<TeamProjectMember, 'id' | 'displayName' | 'lastCardChangeAt' | 'lastCardChangeCard'>;
   activity: ReturnType<typeof useTeamPeopleActivity>;
   onOpenCard?: (cardId: string) => void;
+  children?: ReactNode;
 }) {
   const language = useUiLanguage();
   const t = teamPeopleText[language];
@@ -139,5 +140,6 @@ export function TeamPeopleActivity({ member, activity, onOpenCard }: {
       <summary>{reports.length === 2 ? t.oneMore : `${reports.length - 1} ${t.more}`}</summary>
       {reports.slice(1).map(report)}
     </details>}
+    {children}
   </div>;
 }

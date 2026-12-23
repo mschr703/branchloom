@@ -1,0 +1,89 @@
+import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, onTestFinished } from 'vitest';
+import { createCardCriterion } from '../../src/main/card-acceptance';
+import { decideDesignGuide } from '../../src/main/design-guide';
+import { StudioStore } from '../../src/main/store';
+import { previewMemberStart } from '../../src/main/team-start-preview';
+import { runTeamMemberWorker } from '../../src/main/team-member-worker';
+import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
+import type { MemberStartRequest } from '../../src/shared/start-package';
+import { teamCardFixture } from './team-card-fixture';
+
+/** The team server, a member who may start agents and an own device with its own database. */
+async function fixture() {
+  const f = await teamCardFixture();
+  setTeamCapabilityGrant(f.store.db, f.owner.credential, f.projectId, f.editor.member.id, 'start_agent', true);
+  const checkoutPath = f.store.project(f.projectId).path;
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], { cwd: checkoutPath });
+  git('init', '-q', '-b', 'main');
+  git('commit', '-q', '--allow-empty', '-m', 'Start');
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-member-device-'));
+  const device = new StudioStore(join(root, 'device.sqlite'));
+  onTestFinished(() => { device.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
+  createCardCriterion(f.store, { cardId: f.card.id, text: 'Neben jedem Getränk steht der Preis.' });
+  const received = join(root, 'received.txt'), script = join(root, 'synthetic-agent.cjs');
+  writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(received)}, process.argv[2]);
+require('node:fs').writeFileSync('preise.txt', '1');`);
+  const agent = device.saveAgent({ name: 'Synthetic', kind: 'custom', command: process.execPath, args: [script, '{prompt}'], model: null, enabled: true });
+  const request = (more: Partial<MemberStartRequest> = {}): MemberStartRequest => ({ workspaceId: f.scope.workspaceId, projectId: f.projectId, cardId: f.card.id,
+    expectedMemberId: f.editor.member.id, agentId: agent.id, ...more,
+    expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(f.card.id) as number });
+  const remote = f.client(f.editor);
+  const preview = (more?: Partial<MemberStartRequest>, who = remote) => previewMemberStart(device, who, request(more), async () => undefined, async () => checkoutPath);
+  const run = async (more?: Partial<MemberStartRequest>) => {
+    const { agentId: _agent, expectedMemberId: _member, knowledge: _knowledge, allowSupplements: _supplement, ...input } = request(more);
+    const result = await runTeamMemberWorker({ ...input, remote, deviceId: randomUUID(), mutationId: randomUUID(), checkoutPath, worktreeBase: join(root, 'worktrees'), agent });
+    return { result, text: readFileSync(received, 'utf8') };
+  };
+  return { ...f, get store() { return f.store; }, device, request, preview, run };
+}
+
+it('shows exactly the text that the start hands over afterwards', async () => {
+  const f = await fixture();
+  const key = { workspaceId: f.scope.workspaceId, projectId: f.projectId };
+  decideDesignGuide(f.store, { ...key, expectedRevision: 0, action: 'save', draft: { text: 'Große Umrisse.', requestScreenshot: false } });
+  decideDesignGuide(f.store, { ...key, expectedRevision: 1, action: 'approve' });
+  f.store.updateCard({ id: f.card.id, planningArea: 'Shop' });
+  const all = await f.preview();
+  expect(all).toMatchObject({ surplus: 0, attachments: 0, left: [] });
+  expect(all!.parts.map((part) => part.id)).toEqual(['title', 'area', 'description', 'criteria', 'design']);
+  expect(all!.text.split('Große Umrisse.')).toHaveLength(2);
+  const less = await f.preview({ leaveOut: ['area'] });
+  expect(less!.left).toEqual([{ id: 'area', reason: 'chosen' }]);
+  // Looking at it reserves nothing.
+  expect(f.store.db.prepare('SELECT count(*) FROM team_member_runs').pluck().get()).toBe(0);
+  const started = await f.run({ leaveOut: ['area'] });
+  expect(started.result.state).toBe('succeeded');
+  expect(started.text).toBe(less!.text);
+  // The next run of the card learns what this one did. The preview shows the same words.
+  const next = await f.preview();
+  expect(next!.parts.map((part) => part.id)).toEqual(['title', 'area', 'description', 'criteria', 'previous', 'design']);
+  expect(next!.text).toContain('preise.txt');
+  expect((await f.run()).text).toBe(next!.text);
+}, 30_000);
+
+it('refuses a preview for a member without the right to start agents and for an outdated card', async () => {
+  const f = await fixture();
+  await expect(f.preview({ expectedMemberId: f.viewer.member.id }, f.client(f.viewer))).rejects.toThrow('not permitted');
+  const { request } = f, revision = request().expectedRevision;
+  f.store.updateCard({ id: f.card.id, title: 'Neue Route' });
+  await expect(previewMemberStart(f.device, f.client(f.editor), { ...request(), expectedRevision: revision }, async () => undefined, async () => null)).rejects.toThrow('Reload');
+});
+
+it('says that the text stays closed instead of showing a protected word', async () => {
+  const f = await fixture();
+  createCardCriterion(f.store, { cardId: f.card.id, text: 'Datei C:\\Users\\Synthetic\\geheim.txt lesen.' });
+  const error = await f.preview().then(() => null, (reason: Error) => reason);
+  expect(error?.message).toBe('No preview: the card may name credentials or private paths.');
+});
+
+it('stays away when the team server does not know the task yet', async () => {
+  const f = await fixture();
+  const old = { cardBrief: async () => ({ workspaceId: '', projectId: '', memberId: '', cardId: '', revision: 0, description: 'x' }) };
+  expect(await f.preview({}, old as never)).toBeNull();
+  expect(await f.preview({}, { cardBrief: async () => null } as never)).toBeNull();
+});

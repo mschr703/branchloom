@@ -130,6 +130,23 @@ it('round trips the same assignments between two profiles, rejects guest changes
   } finally {await server.close();}
 });
 
+it('offers Claude Code as the design reviewer of local cards and nowhere else',async()=>{
+  const {store,projectId}=fixture();
+  const claude=store.saveAgent({name:'Claude review',kind:'claude',command:'claude',args:[],model:null,enabled:true}).id;
+  store.saveAgent({name:'Claude with options',kind:'claude',command:'claude',args:['--settings','x.json'],model:null,enabled:true});
+  const board={projectId,revision:0,canEdit:true,reviews:[],suggestions:[]};
+  const service=new BoardReviewService(store,{boardReviews:async()=>board} as never);
+  const local=await service.handle({projectId,action:'list'});
+  expect(local.agents.filter(agent=>agent.kind==='claude').map(agent=>agent.name)).toEqual(['Claude Code','Claude review']);
+  const chosen=await service.handle({projectId,action:'profile',role:'design',agentId:claude});
+  expect(chosen.reviewers.find(role=>role.id==='design')!.agentId).toBe(claude);
+  await expect(service.handle({projectId,action:'profile',role:'security',agentId:claude})).rejects.toThrow();
+  const team={workspaceId:randomUUID(),expectedMemberId:randomUUID()};
+  expect((await service.handle({projectId,team,action:'list'})).agents.map(agent=>agent.kind)).not.toContain('claude');
+  await expect(service.handle({projectId,team,action:'profile',role:'design',agentId:claude})).rejects.toThrow();
+  service.dispose();
+});
+
 it('rejects private fields and malformed review payloads before looking up a team connection',async()=>{
   const {store,projectId,a}=fixture();
   const team={workspaceId:randomUUID(),expectedMemberId:randomUUID()};

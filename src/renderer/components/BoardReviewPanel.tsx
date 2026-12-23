@@ -3,6 +3,8 @@ import { BadgeCheck, Check, Lightbulb, ListChecks, MousePointerClick, PenTool, P
 import type { BoardReview, BoardReviewer, BoardReviewState, ReviewDiscipline } from '../../shared/board-reviews';
 import { boardLabels } from '../board-language';
 import { languageLocale } from '../language';
+import type { CardDesignCheck as DesignCheck } from '../../shared/design-check';
+import { CardDesignCheck } from './CardDesignCheck';
 import { roleCopy } from './role-copy';
 import { reviewProfile, type ReviewCard, type ReviewData } from './useBoardReviewData';
 
@@ -15,13 +17,15 @@ export function ProfileSelect({ role, model }: { role: BoardReviewer; model: Rev
   const { t, language, pending, data, agents, names, request } = model;
   const agent = role.agentId ? agents.get(role.agentId) : undefined;
   const unassigned = boardLabels(language)('unassigned');
-  if (role.kind === 'custom' || !data?.canEdit || !data.agents.length) {
+  // Claude Code reviews finished design work. The short text opinions stay with Codex.
+  const choices = data?.agents.filter(item => role.kind === 'design' || item.kind !== 'claude') ?? [];
+  if (role.kind === 'custom' || !data?.canEdit || !choices.length) {
     return <span>{agent ? reviewProfile(agent, language) : unassigned}</span>;
   }
   return <select disabled={!!pending} aria-label={names.get(role.id) + ' · ' + t('profiles')} value={agent?.id ?? ''}
     onChange={event => void request({ action: 'profile', role: role.id, agentId: event.currentTarget.value || null })}>
     <option value="">{unassigned}</option>
-    {data.agents.map(a => <option key={a.id} value={a.id}>{reviewProfile(a, language)}{a.model && ' · ' + a.model}</option>)}
+    {choices.map(a => <option key={a.id} value={a.id}>{reviewProfile(a, language)}{a.model && ' · ' + a.model}</option>)}
   </select>;
 }
 
@@ -30,6 +34,8 @@ export function ReviewError({ model }: { model: ReviewData }) {
     <button className="text-button" type="button" onClick={() => void model.request({ action: 'list' })}>
       {boardLabels(model.language)('reload')}</button></div>;
 }
+
+const localDesign = (model: ReviewData) => model.localProjectId && typeof window.studio?.designCheck === 'function' ? model.localProjectId : null;
 
 function RecordEditor({ item, card, model }: { item: BoardReview; card: ReviewCard; model: ReviewData }) {
   const { language, t, roles, names, agents, pending, data, request } = model;
@@ -54,6 +60,8 @@ function RecordEditor({ item, card, model }: { item: BoardReview; card: ReviewCa
   const revision = data.revision;
   const { id, version } = item;
   const kind = role?.kind ?? 'custom';
+  // The review above sees the real change. An opinion from the title alone would only compete with it.
+  const consultable = agent?.kind === 'codex' && !(kind === 'design' && localDesign(model));
   return <section className="review-record" data-dirty={dirty || Boolean(evidence.trim()) || undefined} data-review-kind={kind}>
     <div className="review-line">
       <span className="review-icon"><ReviewIcon kind={kind} /></span>
@@ -87,7 +95,7 @@ function RecordEditor({ item, card, model }: { item: BoardReview; card: ReviewCa
       {!approved && role && <label>{t('profiles')}<ProfileSelect role={role} model={model} /></label>}
       {consulting ? <button className="secondary-button small" type="button"
         onClick={() => void request({ action: 'stop', id })}>{t('stop')}</button>
-        : !approved && !dirty && !model.paused && agent?.kind === 'codex' && (preview ? <div className="review-send">
+        : !approved && !dirty && !model.paused && consultable && (preview ? <div className="review-send">
           <p>{t('preview')}</p>
           <blockquote>{card.title}{'\n'}{role?.name}{item.instruction && '\n' + item.instruction}{role?.mission && '\n' + role.mission}</blockquote>
           <label>{t('evidence')}<textarea rows={3} maxLength={1800} value={evidence} disabled={busy}
@@ -95,7 +103,7 @@ function RecordEditor({ item, card, model }: { item: BoardReview; card: ReviewCa
           <div className="review-line">
             <button type="button" className="primary-button small" disabled={busy}
               onClick={async () => {
-                const result = await request({ action: 'consult', id, version, revision, agentId: agent.id,
+                const result = await request({ action: 'consult', id, version, revision, agentId: agent!.id,
                   confirmed: true, ...(evidence.trim() ? { evidence: evidence.trim() } : {}) });
                 if (result) { setPreview(false); setEvidence(''); }
               }}>{t('send')}</button>
@@ -132,6 +140,9 @@ export function BoardReviewPanel({ model, panel, show, cards, columns, suggestio
   const checks = card && byCard.get(card.id) || [];
   const available = data?.reviewers.filter(role => !checks.some(c => c.role === role.id));
   const writable = data?.canEdit && !(card && card.archivedAt);
+  const [design, setDesign] = useState<DesignCheck>();
+  // What Git says about the finished work counts more than a word in the title.
+  const proposed = design && card && design.cardId === card.id && !design.missing ? suggestions.filter(item => item.cardId !== card.id || item.role !== 'design') : suggestions;
   useLayoutEffect(() => {
     const node = dialog.current!;
     if (node.showModal) node.showModal();
@@ -153,6 +164,9 @@ export function BoardReviewPanel({ model, panel, show, cards, columns, suggestio
       <h2 id="review-heading">{card ? card.title : t(panel === 'profiles' ? 'profiles' : 'ideas')}</h2>
       {card && <>
         {card.description && <p>{card.description}</p>}
+        {localDesign(model) && <CardDesignCheck projectId={localDesign(model)!} cardId={card.id}
+          stamp={[card.updatedAt, card.completedAt, roles.get('design')?.agentId].join()} assigned={checks.some(check => check.role === 'design')} writable={Boolean(writable && !pending)}
+          onPlan={() => assign('design', [card.id])} onCheck={check => { setDesign(check); void model.reloadMarks(); }} onStarted={() => void model.request({ action: 'list' })} />}
         <h3>{t('checks')}</h3>
         {!checks.length && <p>{t('empty')}</p>}
         {checks.map(item => <RecordEditor item={item} card={card} model={model}
@@ -171,7 +185,7 @@ export function BoardReviewPanel({ model, panel, show, cards, columns, suggestio
         <b>{names.get(role.id)}</b><ProfileSelect role={role} model={model} />
       </label>) : <>
         {panel === 'ideas' && <p>{t(suggestions.length ? 'reason' : 'noIdeas')}</p>}
-        {suggestions.map(({ cardId, role, reason }) => {
+        {proposed.map(({ cardId, role, reason }) => {
           const target = cards.get(cardId);
           if (!target || !roles.has(role) || (card && cardId !== card.id)) return null;
           return <section key={JSON.stringify([cardId, role])} className="review-suggestion">

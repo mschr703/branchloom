@@ -18,6 +18,7 @@ import { BoardGlide } from './BoardGlide';
 import { ColumnCards } from './ColumnCards';
 import { AgentIdentity, agentKindName, agentOptionLabel } from './AgentIdentity';
 import { FixedAgentHint, FixedAgentMoved } from './CardAgentChoice';
+import { CardReleaseStrip, CardWaitsLine } from './CardWaits';
 import { WorkspaceMoveHint } from './CardWorkspace';
 import { moveApproval, type PhaseApproval } from '../../shared/phase-rules';
 import { PhaseMark, PhaseMoveHint } from './PhaseRules';
@@ -44,6 +45,7 @@ import { CardPanel } from './CardPanel';
 import type { TeamReviewFocus } from './CardTeamDraftSection';
 import { TrelloImportPanel } from './TrelloImportPanel';
 import { answerPauseCopy } from './answer-pause-language';
+import { limitReason, limitSummary } from './UsageLimit';
 import { cardExcerpt } from './CardText';
 import { LocalTaskComposer } from './LocalTaskComposer';
 import { taskComposerText } from './task-composer-language';
@@ -60,6 +62,7 @@ import { BoardSizeButton } from './BoardSizeSettings';
 import { BoardStatusMenu } from './BoardStatusMenu';
 import { ColumnFrame } from './ColumnFrame';
 import { useBoardSize } from '../board-size';
+import { shownWaitStage } from '../card-waits';
 import { flushSync } from 'react-dom';
 import { PlannerTableView } from './PlannerTableView';
 import { BoardWorkflowMarkers } from './BoardWorkflowMarkers';
@@ -358,6 +361,11 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     setSelectedId(cardId);
   }
 
+  function openCardWorktree(cardId: string) {
+    openBoardCard(cardId);
+    setCheckTarget({ kind: 'worktree', cardId, target: 'integration', token: Date.now() });
+  }
+
   function showBoardCard(cardId: string) {
     const card = snapshot.cards.find((item) => item.id === cardId);
     if (!card) return;
@@ -414,7 +422,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     const team = snapshot.team;
     const moved = team ? await mutate(() => window.studio.moveTeamCard({
       workspaceId: team.workspaceId, projectId: snapshot.project.id, cardId: card.id, columnId,
-      mutationId: crypto.randomUUID(), expectedRevision: team.revisions[card.id]!, expectedAutoStart: destination.autoStart,
+      mutationId: crypto.randomUUID(), expectedRevision: team.revisions[card.id]!, expectedAutoStart: destination.autoStart, ...(approval && { approval: { runId: approval.sessionId } }),
     })) : await mutate(() => window.studio.moveCard({ id: card.id, columnId, approval }));
     if (!moved) { setAnnouncement(t('cannotMove', card.title)); return false; }
     setMovedCardId(card.id);
@@ -551,6 +559,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
       </div>
     </div>
     {movedCardId && <FixedAgentMoved language={language} snapshot={snapshot} cardId={movedCardId} mutate={mutate} onClose={() => setMovedCardId(null)} />}
+    <CardReleaseStrip key={'waits-' + snapshot.project.id} language={language} snapshot={snapshot} mutate={mutate} onOpenCard={openBoardCard} />
     {boardSize.statusBar && (runningSessions.length > 0 || Boolean(decisionCount)) ? <div className="board-live-strip" role="status">{runningSessions.length > 0 ? <><span className="board-live-summary"><i aria-hidden="true" />{boardCount(language, 'agents', runningSessions.length)}</span><span className="board-live-divider" aria-hidden="true" />{runningSessions.slice(0, 2).map((session) => { const card = snapshot.cards.find((item) => item.id === session.cardId); const agent = snapshot.agents.find((item) => item.id === session.agentId); return <button key={session.id} type="button" onClick={() => openBoardCard(session.cardId, true, session.id)} title={t('openAgent', agent?.name ?? t('agent'), card?.title ?? t('task'))}>{agent ? <AgentIdentity agent={agent} /> : t('agent')} <span aria-hidden="true">→</span> {card?.title ?? t('task')}</button>; })}{runningSessions.length > 2 ? <span>+{runningSessions.length - 2} {t('more')}</span> : null}</> : null}{decisionCount ? <button className="board-decision-link" type="button" aria-label={openDecisionLabel} onClick={() => onNavigate?.('decisions')}><span className="board-decision-full">{openDecisionLabel}</span><span className="board-decision-short" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''} {t('open')}</span><ArrowRight size={13} aria-hidden="true" /></button> : null}</div> : null}
     <div className={`board-filters${boardLayout === 'table' ? ' is-table' : ''}`} role="search" aria-label={t('filters')}>
       <BoardLayoutSwitch value={boardLayout} onChange={chooseBoardLayout} language={language} />
@@ -659,7 +668,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
       focusDisclosureReview={checkTarget?.cardId === selected.id && checkTarget.kind === 'disclosure' ? checkTarget : null}
       teamReviewFocus={reviewTarget?.cardId === selected.id ? reviewTarget : null} onTeamCardChanged={onTeamCardChanged}
       ownerMemberId={memberActivity?.ownerMemberId}
-      onClose={closeBoardCard} onOpenCard={openBoardCard} onOpenIdea={onOpenIdea} onOpenWhiteboard={onOpenWhiteboard} onOpenDesign={onOpenDesign} onOpenDesignOverview={onOpenDesignOverview} onOpenBrowser={onOpenBrowser} focusSession={focusSession} focusSessionId={focusSessionId} focusReviewComment={openCard?.id === selected.id && openCard.reviewCommentId ? { id: openCard.reviewCommentId, token: openCard.token } : null}
+      onClose={closeBoardCard} onOpenCard={openBoardCard} onOpenWorktree={openCardWorktree} onOpenIdea={onOpenIdea} onOpenWhiteboard={onOpenWhiteboard} onOpenDesign={onOpenDesign} onOpenDesignOverview={onOpenDesignOverview} onOpenBrowser={onOpenBrowser} focusSession={focusSession} focusSessionId={focusSessionId} focusReviewComment={openCard?.id === selected.id && openCard.reviewCommentId ? { id: openCard.reviewCommentId, token: openCard.token } : null}
       focusWorktree={checkTarget?.cardId === selected.id && checkTarget.kind === 'worktree' && !snapshot.team && !selected.archivedAt
         ? checkTarget : undefined}
       focusQaSetup={openCard?.id === selected.id && openCard.qaSetup ? openCard.token : undefined} focusQaReport={openCard?.id === selected.id && openCard.qaReportId ? { id: openCard.qaReportId, token: openCard.token } : null} /> : null}
@@ -804,6 +813,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   const latestSession = [...sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
   const latestAgent = snapshot.agents.find((item) => item.id === latestSession?.agentId);
   const pause = latestSession?.answerPausedAt ? answerPauseCopy(language) : null;
+  const limit = latestSession?.limitWait;
   const cardAgent = agentOfCard(snapshot, card);
   const assignedAgent = snapshot.agents.find((item) => item.id === (runningSession?.agentId ?? (card.archivedAt ? null : cardAgent?.agentId)));
   const destination = destinations.find((item) => item.id === destinationId);
@@ -858,22 +868,24 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
 
   return <div className={`board-card-wrap${bulkMode ? ' is-selecting' : ''}${isDragOrigin ? ' is-drag-origin' : ''}`} data-card-id={card.id} {...review.target}>
     {!card.archivedAt && bulkMode ? <label className="board-bulk-card-select"><input type="checkbox" checked={bulkSelected} onChange={() => onToggleBulk(card.id)} aria-label={t('selectBulk', card.title)} /><span className="sr-only">{t('select')}</span></label> : null}
-    <button ref={cardButton} id={`board-card-${card.id}`} type="button" draggable={!card.archivedAt} onDragStart={(event) => onCardDragStart(event, card)} onDragEnd={onCardDragEnd} onPointerDown={(event) => onCardPointerDown(event, card)} onPointerMove={(event) => onCardPointerMove(event, card)} onPointerUp={(event) => void onCardPointerUp(event, card)} onPointerCancel={(event) => onCardPointerCancel(event, card)} onLostPointerCapture={(event) => onCardPointerCancel(event, card)} className={`task-card${card.archivedAt ? ' archived' : ''}${active ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={latestSession?.state ?? 'none'} aria-label={t('openCard', card.title, column.name) + (card.archivedAt ? t('archivedSuffix') : '') + (active ? t('runningSuffix') : '')} aria-describedby={[coordination?.openQuestions ? `team-question-${card.id}` : null, card.description ? `board-card-description-${card.id}` : null, workflowSignal ? `board-card-workflow-${card.id}` : null, card.assigneeMemberId ? `board-card-assignee-${card.id}` : null, reference || reportedRun || assignedAgent || latestAgent ? `board-card-agent-${card.id}` : null].filter(Boolean).join(' ') || undefined} aria-keyshortcuts={destinations.length ? ariaShortcut('moveCard') : undefined} onKeyDown={(event) => { if (destinations.length && isMoveShortcut(event)) { event.preventDefault(); openMove(); } }} onClick={(event) => { if (cardClickAllowed(card.id)) onSelect(card.id); else event.preventDefault(); }} {...review.button}>
+    <button ref={cardButton} id={`board-card-${card.id}`} type="button" draggable={!card.archivedAt} onDragStart={(event) => onCardDragStart(event, card)} onDragEnd={onCardDragEnd} onPointerDown={(event) => onCardPointerDown(event, card)} onPointerMove={(event) => onCardPointerMove(event, card)} onPointerUp={(event) => void onCardPointerUp(event, card)} onPointerCancel={(event) => onCardPointerCancel(event, card)} onLostPointerCapture={(event) => onCardPointerCancel(event, card)} className={`task-card${card.archivedAt ? ' archived' : ''}${active ? ' is-running' : ''}`} data-priority={card.priority} data-run-state={latestSession?.state ?? 'none'} aria-label={t('openCard', card.title, column.name) + (card.archivedAt ? t('archivedSuffix') : '') + (active ? t('runningSuffix') : '')} aria-describedby={[coordination?.openQuestions ? `team-question-${card.id}` : null, card.description ? `board-card-description-${card.id}` : null, workflowSignal ? `board-card-workflow-${card.id}` : null, shownWaitStage(snapshot, card) ? `board-card-waits-${card.id}` : null, card.assigneeMemberId ? `board-card-assignee-${card.id}` : null, reference || reportedRun || assignedAgent || latestAgent ? `board-card-agent-${card.id}` : null].filter(Boolean).join(' ') || undefined} aria-keyshortcuts={destinations.length ? ariaShortcut('moveCard') : undefined} onKeyDown={(event) => { if (destinations.length && isMoveShortcut(event)) { event.preventDefault(); openMove(); } }} onClick={(event) => { if (cardClickAllowed(card.id)) onSelect(card.id); else event.preventDefault(); }} {...review.button}>
       {review.check}
       <span className="task-card-grip" aria-hidden="true">{card.archivedAt ? <Archive size={15} /> : <GripVertical size={15} />}</span>
       {workflowSignal ? <BoardWorkflowMarkers language={language} cardId={card.id} signal={workflowSignal} /> : null}
       <span className="task-card-kicker"><span title={t('cardId', card.id)}>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{card.priority === 'low' ? <ArrowDown size={12} aria-hidden="true" /> : card.priority === 'medium' ? null : <ArrowUp size={12} aria-hidden="true" />}{t(card.priority)}</span> : null}</span>
       <strong>{card.title}</strong>
       <TeamQuestionHint cardId={card.id} link={coordination} language={language} />
+      <CardWaitsLine language={language} snapshot={snapshot} card={card} />
       {card.archivedAt ? <span className="task-card-archive-label">{t('archived')}</span> : null}
       <BoardCardLabels labels={card.labels} />
       {card.description ? <span className="task-card-description" id={`board-card-description-${card.id}`}>{cardExcerpt(card.description)}</span> : null}
       {card.assigneeMemberId ? <span id={`board-card-assignee-${card.id}`} className="task-card-assignee-row"><TeamCardAssigneeIdentity language={language} memberId={card.assigneeMemberId} members={projectMembers} /></span> : null}
       {!card.archivedAt || sessions.length > 0 ? <span className="task-card-footer">
-        <span><span className="task-card-agent-state" title={reportedRun ?? pause?.saved} id={`board-card-agent-${card.id}`}>{active
+        <span><span className="task-card-agent-state" title={reportedRun ?? (limit ? limitReason(language, limit) : pause?.saved)} id={`board-card-agent-${card.id}`}>{active
           ? <>{assignedAgent ? <AgentIdentity agent={assignedAgent} /> : t('agent')} {t('working')}</>
           : reference ? <ReferenceMark language={language} />
           : reportedRun ? reportedRun
+          : limit ? <span className="task-card-limit">{limitSummary(language, limit)}</span>
           : pause ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {pause.paused} · {pause.openQuestion}</>
           : snapshot.phaseWaits?.[card.id] ? <>{assignedAgent && <><AgentIdentity agent={assignedAgent} /> </>}{phaseRulesCopy(language)('tileWaits')}</>
           : latestSession?.state === 'failed' || latestSession?.state === 'stopped'

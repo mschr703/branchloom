@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import type Database from 'better-sqlite3';
 import { assertRunMemory, runSources, type RunGitPoint, type RunGitResult, type RunLaunchEvidence, type RunLinkedQa, type SessionRunEvidence, type VersionCheck } from '../shared/session-evidence';
 import type { GitMemoryReceipt } from '../shared/card-memory';
+import type { StartPackageReceipt } from '../shared/start-package';
 import type { StudioStore } from './store';
 import { codexTokenUsage } from '../shared/usage';
 
@@ -38,6 +39,10 @@ export function installSessionEvidence(db: Database.Database): void {
     session_id TEXT NOT NULL REFERENCES session_run_evidence(session_id) ON DELETE CASCADE,
     position INTEGER NOT NULL, source_id TEXT NOT NULL, kind TEXT NOT NULL,
     fingerprint TEXT NOT NULL, characters INTEGER NOT NULL, git_commit TEXT, git_state TEXT, PRIMARY KEY(session_id, position)
+  );
+  CREATE TABLE IF NOT EXISTS session_start_packages (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    characters INTEGER NOT NULL, parts_json TEXT NOT NULL, left_json TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS session_run_qa (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -179,6 +184,12 @@ export function recordSessionLaunch(store: StudioStore, input: Omit<RunLaunchEvi
   })();
 }
 
+/** Which parts went along and which stayed behind. Never the text, it can hold private words of the card. */
+export function recordSessionStartPackage(store: StudioStore, sessionId: string, { characters, parts, left }: StartPackageReceipt): void {
+  store.db.prepare('INSERT INTO session_start_packages (session_id, characters, parts_json, left_json) VALUES (?, ?, ?, ?)')
+    .run(sessionId, characters, JSON.stringify(parts), JSON.stringify(left));
+}
+
 /** Called only for a known CLI after its bounded local --version check, never for custom programs. */
 export function recordSessionVersion(store: StudioStore, sessionId: string, status: Exclude<VersionCheck, 'unchecked'>, version: string | null): void {
   if (!['ready', 'timeout', 'error'].includes(status) || (version && version.length > 160)) throw new Error('Ungültige CLI-Versionsprüfung.');
@@ -209,6 +220,8 @@ export function sessionRunEvidence(store: StudioStore, input: { projectId: strin
     git_commit, git_state FROM session_run_memory WHERE session_id = ? ORDER BY position`).all(session.id) as StoredSource[])
     .map(({ git_commit, git_state, ...item }) => git_commit && git_state
       ? { ...item, git: { commit: git_commit, state: git_state } } : item) : [];
+  const startPackage = store.db.prepare('SELECT characters, parts_json AS parts, left_json AS "left" FROM session_start_packages WHERE session_id = ?')
+    .get(session.id) as { characters: number; parts: string; left: string } | undefined;
   const gitResultRow = store.db.prepare('SELECT * FROM session_run_git_result WHERE session_id = ?').get(session.id) as GitResultRow | undefined;
   const qa = store.db.prepare(`SELECT link.report_id, link.linked_at, report.status, report.started_at, report.ended_at,
     report.requested_url, report.viewport_width, report.viewport_height FROM session_run_qa link
@@ -217,6 +230,8 @@ export function sessionRunEvidence(store: StudioStore, input: { projectId: strin
   return {
     sessionId: session.id, projectId: session.projectId, cardId: session.cardId,
     ...(tokens ? { tokens } : {}),
+    ...(startPackage && { startPackage: { characters: startPackage.characters, parts: JSON.parse(startPackage.parts) as StartPackageReceipt['parts'],
+      left: JSON.parse(startPackage.left) as StartPackageReceipt['left'] } }),
     launch: row ? {
       sessionId: row.session_id, agentName: row.agent_name, agentKind: row.agent_kind, mode: row.mode,
       configuredModel: row.configured_model, configuredEffort: row.configured_effort,

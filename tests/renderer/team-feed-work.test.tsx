@@ -187,6 +187,17 @@ it('keeps long input intact and refuses a direct supplement above its own limit'
   ui.idle();
 });
 
+it('takes a note from the preview of a card as an unsent draft, up to the length of a message', async () => {
+  const ui = setup(), note = 'Rückmeldung zur Vorschau dieser Karte:\n' + 'a'.repeat(1_900);
+  await ui.render({ cardId: 'target', token: 1, draft: note });
+  expect(ui.text()).toBe(note);
+  await ui.render({ cardId: 'target', token: 2, draft: 'a'.repeat(2_001) });
+  expect(ui.text()).toBe(note);
+  await ui.render({ ...focus, token: 3, draft: 'a'.repeat(601) });
+  expect(ui.host.querySelector('.team-chat-planning-draft')).toBeNull();
+  ui.idle();
+});
+
 it('keeps a proposed change on the original card when another run has already taken over', async () => {
   const ui = setup();
   ui.api.teamBoard.mockResolvedValue({ ...ui.board, cards: [ui.active('different')] });

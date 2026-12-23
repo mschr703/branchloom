@@ -7,7 +7,9 @@ export const TEAM_COLUMN_CONFLICT = 'Team data changed. Reload before retrying.'
 export const TEAM_COLUMN_TINTS = ['default', 'lilac', 'blue', 'sand', 'coral'] as const satisfies readonly ColumnTint[];
 export type TeamBoardColumn = TeamBoardSnapshot['columns'][number] & { revision?: number; tint?: ColumnTint; purpose?: string; symbol?: import('./column-plan').ColumnSymbol;
   /** What a start in this column would use on the coordinating device. */
-  agent?: import('./team-card-agent').TeamAgentSetting };
+  agent?: import('./team-card-agent').TeamAgentSetting;
+  /** What happens when a card arrives, a run ends and a card leaves. */
+  rules?: import('./team-phase-rules').TeamPhaseRules };
 export type TeamColumnChange = {
   workspaceId: string; projectId: string; expectedMemberId: string; columnId: string;
   expectedRevision: number; name?: string; tint?: ColumnTint;

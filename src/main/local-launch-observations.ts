@@ -29,7 +29,7 @@ export function recordUnstartedSession(store: StudioStore, id: string) {
 export function rejectedBeforeLaunch(error: unknown): boolean {
   const err = error as NodeJS.ErrnoException | undefined;
   return !!err && typeof err.syscall === 'string' && /^spawn(?: |$)/.test(err.syscall)
-    && ['ENOENT','EACCES','ENOEXEC','ENOTDIR','E2BIG'].includes(err.code ?? '');
+    && ['ENOENT','EACCES','ENOEXEC','ENOTDIR','E2BIG','ENAMETOOLONG'].includes(err.code ?? '');
 }
 
 export function recordTerminalObservation(store: StudioStore, id: string, type: 'unstarted' | 'exited', exitCode: number | null) {

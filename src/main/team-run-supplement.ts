@@ -8,7 +8,7 @@ import { requireTeamProjectCapability, settleReviewedSupplement, teamMemberHasPr
 import { checkedCoordinationText, coordinationForCard } from './team-coordination';
 import { hasSupersededInput } from './team-run-handoff';
 import { projectPauseRequested } from './project-pause';
-import { resolveTeamAgentBase } from './team-agent-base';
+import { resolveCardRunBase } from './team-card-base';
 import { supplementState, type SupplementRow } from './team-run-supplement-store';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -91,7 +91,7 @@ export function handleRunSupplement(store: StudioStore, credential: string, inpu
       const group = coordinationForCard(store, cardId);
       if (group?.stale || (group?.id ?? null) !== binding.group_id || (group?.revision ?? null) !== binding.group_revision)
         return false;
-      const base = resolveTeamAgentBase(store, projectId, hosted);
+      const base = resolveCardRunBase(store, projectId, cardId, hosted);
       return base.commit === run.base_commit && base.revision === run.base_revision;
     }
 

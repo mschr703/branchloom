@@ -26,7 +26,7 @@ describe('workflow planner', () => {
     expect(html).toContain('Neuer Workflow');
     expect(html).toContain('Route mit einem Agenten entwerfen');
     expect(html).toContain('Automatische Warteschlange');
-    expect(html).toContain('Branchloom nimmt dann freie To-Do-Karten nacheinander auf');
+    expect(html).toContain('Branchloom nimmt dann freie To-Do-Karten von selbst auf und hält die eingestellte Zahl am Laufen');
   });
 
   it('shows the global agent and requires an actual agent before planning', () => {
@@ -43,6 +43,12 @@ describe('workflow planner', () => {
     expect(html).not.toContain('Jarvis plant');
     expect(html).toContain('Noch kein CLI-Agent eingerichtet');
     expect(html).toMatch(/<button[^>]+disabled=""[^>]*>.*Ablauf vorschlagen/s);
+  });
+
+  it('says in a team project that members can read the active rules', () => {
+    const shown = (project: ProjectSnapshot) => renderToStaticMarkup(createElement(WorkflowPlanner, { snapshot: project, mutate: async <T,>(action: () => Promise<T>) => action() }));
+    expect(shown({ ...snapshot, team: { workspaceId: 'w', revisions: {} } })).toContain('können aktivierte Regeln lesen');
+    expect(shown(snapshot)).not.toContain('können aktivierte Regeln lesen');
   });
 
   it('renders a proposed route and cards safely before acceptance', () => {

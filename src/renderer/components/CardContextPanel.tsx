@@ -15,7 +15,7 @@ const referenceNote = (t: CardText, item: CardContextReference): string => {
   return item.available ? t('Projektdatei') : t('Datei fehlt oder liegt nicht mehr im Projekt');
 };
 
-export function CardContextPanel({ card, attachmentRequest }: { card: Card; attachmentRequest?: { cardId: string; attachmentId: string; token: number } | null }) {
+export function CardContextPanel({ card, attachmentRequest, onChanged }: { card: Card; attachmentRequest?: { cardId: string; attachmentId: string; token: number } | null; onChanged?: () => void }) {
   const t = useCardText();
   const [items, setItems] = useState<CardContextReference[]>([]);
   const [kind, setKind] = useState<CardContextKind>('file');
@@ -42,6 +42,8 @@ export function CardContextPanel({ card, attachmentRequest }: { card: Card; atta
       .catch((reason: unknown) => { if (live) { setError(t.message(reason)); setLoading(false); } });
     return () => { live = false; };
   }, [card.id]);
+
+  useEffect(() => onChanged?.(), [items]);
 
   useEffect(() => {
     if (attachmentRequest?.cardId === card.id) void prepareAttachment(attachmentRequest.attachmentId);

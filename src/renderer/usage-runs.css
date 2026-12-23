@@ -1,6 +1,10 @@
 .usage-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -8px 0 22px; }
 .usage-filters select { flex: 1 1 140px; min-width: 0; max-width: 220px; min-height: 32px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--soft); font: inherit; font-size: 13px; text-overflow: ellipsis; }
 .usage-filters select[data-active] { flex-basis: 190px; border-color: var(--text); color: var(--text); font-weight: 600; }
+.usage-filters select.usage-runner { flex-basis: 190px; max-width: 300px; }
+.usage-panel .run-coverage { margin: -10px 0 24px; color: var(--soft); font-size: 13px; line-height: 1.5; }
+.usage-team-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: -10px 0 24px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.usage-people { margin-bottom: 32px; }
 .usage-filters button { padding: 6px 4px; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .usage-runs { width: 100%; border-collapse: collapse; font-size: 13px; }
 .usage-runs th { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--border); font-weight: 400; text-align: left; white-space: nowrap; }
@@ -31,6 +35,10 @@
   .usage-runs td.is-start { grid-column: 1 / 3; }
   .usage-runs td.is-outcome { grid-column: 3 / -1; text-align: right; }
   .usage-runs :is(td.is-duration, td.is-tokens, td.is-steps, td.is-lines) { text-align: left; white-space: normal; }
+  .usage-runs.is-team :is(td.is-start, td.is-outcome) { grid-row: 2; }
+  .usage-runs.is-team td.is-person { grid-column: 1 / 4; grid-row: 3; overflow-wrap: anywhere; }
+  .usage-runs.is-team td.is-duration { grid-column: 4; grid-row: 3; text-align: right; }
+  .usage-runs.is-team td.is-duration:nth-child(4) { grid-column: 1 / -1; text-align: left; }
   .usage-runs td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: 11px; }
   .usage-runs td.is-task > div { align-items: center; }
   .usage-run-card { min-width: 32px; min-height: 32px; }

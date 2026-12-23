@@ -8,7 +8,8 @@ import { queueStartPreview } from '../../src/main/queue-start-review';
 import { reviewedWorkflows } from '../../src/main/workflow-card-review';
 import { createCardCriterion, updateCardCriterion } from '../../src/main/card-acceptance';
 import { WorkflowEngine } from '../../src/main/workflows';
-import { DONE_MARKER, type SessionRunner } from '../../src/main/cli';
+import { DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
+import { cardStartParts, composeStart } from '../../src/main/start-package';
 import { cardRunGate, reserveCardSession, setCardRunDependencies } from '../../src/main/parallel-runs';
 import { validateWorkflowPlan, workflowPlanLevels, type WorkflowPlan, type WorkflowPlanStep } from '../../src/shared/workflow-plan';
 
@@ -81,7 +82,7 @@ describe('local workflow card review', () => {
     expect(f.start).not.toHaveBeenCalled();
     expect(f.engine.setStateFromView(f.request('setup')).state).toBe('running');
     expect(f.spawn).toHaveBeenCalledTimes(1);
-    expect(f.start.mock.calls[0]![0].prompt).toContain('Revised');
+    expect(f.start.mock.calls[0]![0]).toMatchObject({ cardId, stage: { number: 1 } });
   });
 
   it('binds manual confirmation to the visible criteria, movement and completion history even after undo', () => {
@@ -172,7 +173,7 @@ describe('reusable project workflows', () => {
     expect(() => engine.setState({ id: first.id, state: 'running', expected: first })).toThrow('changed');
     expect(start).not.toHaveBeenCalled();
     expect(run('setup').state).toBe('running');
-    expect(start).toHaveBeenCalledWith(expect.objectContaining({ agentId: f.agent.id, useWorktree: true, prompt: expect.stringContaining('Build the sample') }));
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ agentId: f.agent.id, useWorktree: true, stage: expect.objectContaining({ instruction: 'Build the sample' }) }));
     const session = start.mock.results[0]!.value;
     store.appendOutput(session.id, DONE_MARKER);
     engine.onSessionFinished(store.finishSession(session.id, 'exited', 0));
@@ -291,10 +292,11 @@ it('requires a working custom prompt argument at save, apply, approval and actua
   f.store.saveAgent(f.agent);
   applyWorkflowPlan(f.store, f.input);
   const flow = f.flow('setup');
-  const start = vi.fn(({ cardId, agentId, prompt }: { cardId: string; agentId: string; prompt: string }) => {
+  const start = vi.fn(({ cardId, agentId, stage }: CardStart & { agentId: string }) => {
     expect(f.store.db.inTransaction).toBe(false);
-    const args = buildAgentArgs(f.store.agent(agentId), prompt, 'one-shot');
-    expect(args).toEqual([expect.stringContaining('--task=Work on the following card')]);
+    const { text } = composeStart(cardStartParts(f.store, { cardId, checkout: { path: f.store.project(f.projectId).path, ownFolder: false }, stage }));
+    const args = buildAgentArgs(f.store.agent(agentId), text, 'one-shot');
+    expect(args).toEqual([expect.stringContaining('--task=Work on this card')]);
     expect(args[0]).toContain('Sample');
     expect(args[0]).toContain('Build the sample');
     return f.store.createSession({ cardId, agentId });
