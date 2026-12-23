@@ -5,6 +5,7 @@ import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
 import { teamAccessText } from './team-access-language';
+import { usePreviewExpiry } from './useAccountExpiry';
 
 export function AccountBeta({ profile, busy, submit, clearError, join }: {
   profile: PersonalProfile; busy: boolean;
@@ -17,6 +18,8 @@ export function AccountBeta({ profile, busy, submit, clearError, join }: {
   const input = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<BetaTeamPreview | null>(null);
   const [checking, setChecking] = useState(false);
+  const [expired, setExpired] = useState(false);
+  const withinDeadline = usePreviewExpiry(preview?.redeemBy, () => setExpired(true));
   const [issue, setIssue] = useState<'' | 'betaWrongCode' | 'betaUnavailable' | 'betaCheckFailed' | 'betaLimit'>('');
 
   async function check(event: FormEvent) {
@@ -34,7 +37,7 @@ export function AccountBeta({ profile, busy, submit, clearError, join }: {
     try {
       const current = await window.studio.inspectAccountInvitation(profile.id, code);
       if (current.kind !== 'beta') setIssue('betaUnavailable');
-      else setPreview(current);
+      else { setExpired(false); setPreview(current); }
     } catch (reason) {
       setIssue(String(reason).includes('CLOUD_INVALID') ? 'betaUnavailable' :
         String(reason).includes('CLOUD_LIMIT') ? 'betaLimit' : 'betaCheckFailed');
@@ -61,9 +64,12 @@ export function AccountBeta({ profile, busy, submit, clearError, join }: {
     <p>{t('betaTerms')}</p>
     <p>{t('betaDeadline')} <time dateTime={preview.redeemBy}>{deadline.format(new Date(preview.redeemBy))}</time></p>
     <p>{t('betaTermEnds')}</p>
-    <button className="primary-button" disabled={busy} type="button" onClick={() => void submit({
-      action:'activateBeta', accountId:profile.id, previewId:preview.previewId, confirmed:true,
-    }, preview.workspaceId)}>{t('betaStart')}</button>
+    {expired ? <p role="alert">{t('betaExpired')}</p> :
+      <button className="primary-button" disabled={busy} type="button" onClick={() => {
+        if (withinDeadline()) void submit({
+          action:'activateBeta', accountId:profile.id, previewId:preview.previewId, confirmed:true,
+        }, preview.workspaceId);
+      }}>{t('betaStart')}</button>}
     <button className="text-button" type="button" onClick={() => { clearError(); setPreview(null); }}>{a.changeCode}</button>
   </div>;
 }

@@ -295,7 +295,7 @@ it.each(LANGUAGE_OPTIONS)('keeps a trial separate from an invitation until expli
   expect(host.querySelector('time')!.dateTime).toBe(endsAt);
 });
 
-async function lostBetaConfirmation() {
+async function openBetaPreview() {
   const hub = timedDirectory(signedIn.teams);
   const { api, actions, render, click, host, personalGithub } = hub;
   const preview = { kind: 'beta', workspaceId: 'ws-spring', workspaceName: 'Spring Studio', projectName: 'Demo',
@@ -311,10 +311,6 @@ async function lostBetaConfirmation() {
   api.inspectAccountInvitation.mockResolvedValueOnce(preview);
   host.querySelector<HTMLInputElement>('input[type="password"]')!.value = 'BLB1.' + randomBytes(32).toString('base64url');
   await click(t('betaCheck'));
-  api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_UNAVAILABLE'));
-  await click(t('betaStart'));
-  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('betaRetry'));
-  expect(actions.reload).toHaveBeenCalledOnce();
 
   async function refresh(next: PersonalAccount | Error) {
     if (next instanceof Error) actions.reload.mockRejectedValueOnce(next);
@@ -329,6 +325,66 @@ async function lostBetaConfirmation() {
   }
   return { ...hub, preview, trial, active, activation, refresh };
 }
+
+async function lostBetaConfirmation() {
+  const hub = await openBetaPreview();
+  const { api, click, host, actions } = hub;
+  api.personalAccount.mockRejectedValueOnce(new Error('CLOUD_UNAVAILABLE'));
+  await click(t('betaStart'));
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('betaRetry'));
+  expect(actions.reload).toHaveBeenCalledOnce();
+  return hub;
+}
+
+it.each(['timer', 'delayed click'])('prevents starting an open trial at the redemption deadline (%s)', async mode => {
+  const { host, api, button, click, advance, preview } = await openBetaPreview();
+  const deadline = Date.parse(preview.redeemBy);
+  await advance(deadline - Date.now() - 1);
+  expect(button(t('betaStart')).matches(':disabled')).toBe(false);
+  expect(host.textContent).not.toContain(t('betaExpired'));
+  if (mode === 'timer') await advance(1);
+  else {
+    // A suspended window may receive a click before the timeout runs.
+    vi.setSystemTime(deadline + 1);
+    await click(t('betaStart'));
+  }
+  expect(button(t('betaStart'))).toBeFalsy();
+  expect(host.textContent).toContain(t('betaExpired'));
+  await click(a.changeCode);
+  expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('');
+  expect(host.textContent).not.toContain(t('betaExpired'));
+  expect(api.personalAccount).not.toHaveBeenCalled();
+  expect(api.inspectAccountInvitation).toHaveBeenCalledOnce();
+});
+
+it('can still confirm a timely activation after the redemption deadline without redeeming again', async () => {
+  const { host, button, advance, preview, refresh, active, trial } = await lostBetaConfirmation();
+  await advance(Date.parse(preview.redeemBy) - Date.now());
+  expect(button(t('betaStart'))).toBeFalsy();
+  expect(host.textContent).toContain(t('betaExpired'));
+  await refresh(active);
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(t('betaActive'));
+  expect(host.querySelector('.account-directory')?.textContent).toContain(trial.workspaceName);
+  expect(host.querySelector('time')?.dateTime).toBe(trial.access.endsAt);
+});
+
+it.each(['expired', 'other workspace', 'other account'])(
+  'requires an account refresh before accepting a mismatched activation reply (%s)', async mode => {
+    const { host, api, actions, click, refresh, active, trial } = await openBetaPreview();
+    const account = mode === 'other account' ? { ...active.account, id: 'second-id' } : active.account;
+    const team: Membership = { ...trial };
+    if (mode === 'expired') team.access = { ...trial.access, endsAt: endsAfter(0) };
+    if (mode === 'other workspace') team.workspaceId = 'another-workspace';
+    api.personalAccount.mockResolvedValueOnce({ account, teams: [...signedIn.teams, team] });
+    await click(t('betaStart'));
+    expect(actions.replace).not.toHaveBeenCalled();
+    expect(actions.reload).toHaveBeenCalledOnce();
+    expect(host.textContent).not.toContain(t('betaActive'));
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('betaUnconfirmed'));
+    await refresh(active);
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(t('betaActive'));
+    expect(host.querySelector('.account-directory')?.textContent).toContain(trial.workspaceName);
+  });
 
 it('confirms a lost activation from the refreshed account and shows the active trial in the directory', async () => {
   const { host, api, refresh, active, trial } = await lostBetaConfirmation();

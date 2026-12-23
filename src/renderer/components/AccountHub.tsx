@@ -37,6 +37,12 @@ type Props = {
   onConnected: (workspaceId: string) => void; onOpen: (project: SharedProjectTarget, manage: boolean, manager?: boolean) => void;
 };
 
+function confirmsTrial(account: PersonalAccount | null, accountId: string, workspaceId: string | undefined) {
+  return account?.account.id === accountId && account.teams.some(team =>
+    team.workspaceId === workspaceId && team.role === 'owner' && team.access?.kind === 'beta' &&
+    team.access.status === 'active' && Date.parse(team.access.endsAt) > Date.now());
+}
+
 export function AccountHub({ target, personal, replace, reload, projects, activeId, activeShared, checked, connections, teamProjects, close,
   refresh, beforeTransfer, onSignedOut, onTransferred, onCreateLocal, onOpenLocal, onConnected, onOpen }: Props) {
   const language = useUiLanguage();
@@ -223,9 +229,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       if (current === undefined) { setError(t('betaRetry')); return; }
       if (!current || current.account.id !== trial.accountId) { go('teams'); return; }
       setAccountOffline(false);
-      const active = current.teams.some(team => team.workspaceId === trial.workspaceId && team.role === 'owner' &&
-        team.access?.kind === 'beta' && team.access.status === 'active' && Date.parse(team.access.endsAt) > Date.now());
-      if (!active) { setError(t('betaUnconfirmed')); return; }
+      if (!confirmsTrial(current, trial.accountId, trial.workspaceId)) { setError(t('betaUnconfirmed')); return; }
       go('teams');
       setNotice(t('betaActive'));
     });
@@ -250,6 +254,11 @@ export function AccountHub({ target, personal, replace, reload, projects, active
         if (action.action === 'accept') setAcceptingAs(undefined);
       }
       if (isInvitation && generation !== accountGeneration.current) return;
+      if (action.action === 'activateBeta' && !confirmsTrial(result, action.accountId, trialWorkspaceId)) {
+        if (trialWorkspaceId) pendingTrial.current = { accountId: action.accountId, workspaceId: trialWorkspaceId };
+        setError(t('betaUnconfirmed'));
+        return;
+      }
       replace(result);
       setAccountOffline(false);
       if (action.action === 'logout') {
