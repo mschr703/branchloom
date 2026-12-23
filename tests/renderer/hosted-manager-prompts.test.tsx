@@ -197,3 +197,99 @@ it('keeps commands out of inactive, unconfigured, run and queue contexts', async
   expect(button(toggle)).toBeNull();
   expect(onQueueCommand).not.toHaveBeenCalled();
 });
+
+const sourceToggle = '.team-prompt-sources > button';
+
+it('restores the unchanged host question after checking the owner and reloads idea titles only on request', async () => {
+  const { api, render } = setup();
+  await render();
+  await click(toggle);
+  await click('[data-question=ideas]');
+  await click(sourceToggle);
+  await click('.team-prompt-options input');
+  expect(document.querySelector('.team-prompt-options')?.textContent).toContain('Collect rainwater');
+  expect(button('.team-prompt-insert button').disabled).toBe(false);
+
+  await render({ active: false });
+  expect(button(sourceToggle)).toBeNull();
+  const access = Promise.withResolvers<typeof owner>();
+  api.hostedTeamMemberActivity.mockReturnValue(access.promise);
+  api.teamIdeas.mockResolvedValue({ projectId: 'project', texts: true, ideas: [
+    { id: 'idea', title: 'Measure rainfall', list: null, collectedAt: '2026-01-01T10:00:00Z', taken: false },
+  ] });
+  await render();
+  expect(field().value).toBe(t('ideasQuestion'));
+  expect(button(sourceToggle)).toBeNull();
+  expect(document.body.textContent).not.toContain('Collect rainwater');
+  await act(async () => access.resolve(owner));
+  expect(button(sourceToggle)?.getAttribute('aria-expanded')).toBe('false');
+  expect(api.teamIdeas).toHaveBeenCalledTimes(1);
+  expect(document.body.textContent).not.toContain('Collect rainwater');
+
+  const membership = Promise.withResolvers<unknown>();
+  api.teamWorkspace.mockReturnValueOnce(membership.promise);
+  await click(sourceToggle);
+  expect(api.teamIdeas).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('.team-prompt-options')).toBeNull();
+  await act(async () => membership.resolve({
+    member: { id: 'owner', workspaceId: 'team', role: 'owner', revokedAt: null },
+    projects: [{ id: 'project', archived: false }],
+  }));
+  expect(api.teamIdeas).toHaveBeenLastCalledWith({ projectId: 'project', workspaceId: 'team', expectedMemberId: 'owner' });
+  expect(document.querySelector('.team-prompt-options')?.textContent).toContain('Measure rainfall');
+  expect(document.body.textContent).not.toContain('Collect rainwater');
+  expect(button('.team-prompt-insert button').disabled).toBe(true);
+  expect(field().value).toBe(t('ideasQuestion'));
+  for (const action of [api.discussProject, api.postTeamProjectMessage, api.projectPlanning]) expect(action).not.toHaveBeenCalled();
+});
+
+it('does not infer a host command from the same question typed by hand after clearing a draft', async () => {
+  const { api, render } = setup();
+  await render();
+  await click(toggle);
+  await click('[data-question=models]');
+  expect(button(sourceToggle)).not.toBeNull();
+  await type('');
+  await type(t('modelsQuestion'));
+  expect(button(sourceToggle)).toBeNull();
+  await render({ active: false });
+  await render();
+  expect(button(toggle)).not.toBeNull();
+  expect(field().value).toBe(t('modelsQuestion'));
+  expect(button(sourceToggle)).toBeNull();
+  expect(api.teamWorkspace).not.toHaveBeenCalled();
+});
+
+it('does not reopen sources when a replaced question is retyped after a tab change', async () => {
+  const { api, render } = setup();
+  await render();
+  await click(toggle);
+  await click('[data-question=models]');
+  expect(button(sourceToggle)).not.toBeNull();
+  await type('A different draft');
+  await render({ active: false });
+  await render();
+  await type(t('modelsQuestion'));
+  expect(button(sourceToggle)).toBeNull();
+  expect(api.teamWorkspace).not.toHaveBeenCalled();
+});
+
+it('drops the previous source picker when the host identity changes', async () => {
+  const { api, render } = setup();
+  await render();
+  await click(toggle);
+  await click('[data-question=ideas]');
+  await click(sourceToggle);
+  expect(document.querySelector('.team-prompt-options')?.textContent).toContain('Collect rainwater');
+  await render({ active: false });
+  api.hostedTeamMemberActivity.mockResolvedValue({ ownerMemberId: 'new-owner' });
+  await render();
+  expect(button(toggle)).not.toBeNull();
+  expect(button(sourceToggle)).toBeNull();
+  expect(document.body.textContent).not.toContain('Collect rainwater');
+  expect(api.teamIdeas).toHaveBeenCalledTimes(1);
+  await click(toggle);
+  await click('.personal-prompt-open');
+  expect(api.personalPrompts).toHaveBeenCalledExactlyOnceWith({ action: 'read', projectId: 'project',
+    team: { workspaceId: 'team', expectedMemberId: 'new-owner' } });
+});
