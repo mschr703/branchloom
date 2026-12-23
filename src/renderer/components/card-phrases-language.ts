@@ -324,7 +324,7 @@ export const cardText = phraseBook({
   'Pausiere die Projektwarteschlange vor dem Wechsel.': ['Pause the project queue before you switch.', 'Mettez la file du projet en pause avant de changer.', '切换前请先暂停项目队列。', 'Перед сменой приостановите очередь проекта.'],
   'Wähle oben einen anderen Agenten.': ['Choose another agent above.', 'Choisissez un autre agent ci-dessus.', '请在上方选择其他智能体。', 'Выберите выше другого агента.'],
   '{0} lokale Quellen': ['{0} local sources', '{0} sources locales', '{0} 个本地来源', 'Локальных источников: {0}'],
-  'maximal 15 Minuten gültig. Ein freigegebener Wireframe wird beim normalen Kartenstart weiterhin zusätzlich eingebunden.': ['valid for up to 15 minutes. An approved wireframe is still added at the normal card start.', 'valable 15 minutes au plus. Un wireframe validé est toujours ajouté au démarrage normal de la carte.', '有效期最长 15 分钟。正常启动卡片时仍会附加已批准的线框图。', 'действует не более 15 минут. Одобренный макет по-прежнему добавляется при обычном запуске карточки.'],
+  'maximal 15 Minuten gültig. Auftrag, Kriterien, Dateien und alles andere von der Karte geht von selbst mit.': ['valid for up to 15 minutes. The task, criteria, files and everything else on the card go along by themselves.', 'valable 15 minutes au plus. Les consignes, les critères, les fichiers et tout le reste de la carte sont transmis automatiquement.', '有效期最长 15 分钟。任务、标准、文件以及卡片上的其他内容会自动一起传递。', 'действует не более 15 минут. Задание, критерии, файлы и всё остальное с карточки передаётся само.'],
   gekürzt: ['shortened', 'abrégé', '已截短', 'сокращено'],
   'sensible Muster ausgeblendet': ['sensitive patterns hidden', 'éléments sensibles masqués', '已隐藏敏感内容', 'чувствительные данные скрыты'],
   '{0} bearbeiten': ['Edit {0}', 'Modifier {0}', '编辑{0}', 'Изменить: {0}'],

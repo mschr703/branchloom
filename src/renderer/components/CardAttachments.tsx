@@ -28,7 +28,7 @@ export function AttachmentList({ items, archived, busy, onOpen, onRemove, onPrep
   </li>)}</ul>;
 }
 
-export function CardAttachments({ card, onPrepareContext }: { card: Card; onPrepareContext: (id: string) => void }) {
+export function CardAttachments({ card, onPrepareContext, onChanged }: { card: Card; onPrepareContext: (id: string) => void; onChanged?: () => void }) {
   const t = useCardText();
   const [items, setItems] = useState<CardAttachment[]>([]);
   const [busy, setBusy] = useState(false);
@@ -39,6 +39,7 @@ export function CardAttachments({ card, onPrepareContext }: { card: Card; onPrep
     void window.studio.cardAttachments(card.id).then((value) => { if (live) setItems(value); }).catch((reason) => { if (live) setError(t.message(reason)); });
     return () => { live = false; };
   }, [card.id]);
+  useEffect(() => onChanged?.(), [items]);
 
   async function choose() {
     setBusy(true); setError('');

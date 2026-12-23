@@ -5,7 +5,7 @@ import type { CardComponentChoiceState, ProjectComponentLibrary } from '../../sh
 import { useCardText } from './card-phrases-language';
 import './card-component-choice.css';
 
-interface Props { cardId: string; projectId: string; archived: boolean }
+interface Props { cardId: string; projectId: string; archived: boolean; onChanged?: () => void }
 
 function VariantSnapshot({ cardId, variantId, label }: { cardId: string; variantId: string; label: string }) {
   const t = useCardText();
@@ -68,7 +68,7 @@ export function ProjectComponentLibraryList({ library, disabled, selectedKeys, o
   </section>;
 }
 
-export function CardComponentChoicePanel({ cardId, projectId, archived }: Props) {
+export function CardComponentChoicePanel({ cardId, projectId, archived, onChanged }: Props) {
   const t = useCardText();
   const [state, setState] = useState<CardComponentChoiceState | null>(null);
   const [catalog, setCatalog] = useState<ComponentCatalog | null>(null);
@@ -92,6 +92,7 @@ export function CardComponentChoicePanel({ cardId, projectId, archived }: Props)
       .catch((reason: unknown) => { if (live && generation.current === current) setError(t.message(reason)); });
     return () => { live = false; generation.current++; };
   }, [cardId, projectId]);
+  useEffect(() => onChanged?.(), [state]);
 
   async function search() {
     const current = generation.current;

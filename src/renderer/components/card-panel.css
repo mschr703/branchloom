@@ -16,9 +16,6 @@
 .card-drawer .card-prompt-context { font-size: 13px; line-height: 1.45; }
 .card-drawer .card-prompt-context label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .card-drawer .card-prompt-context input { width: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--accent); }
-.card-drawer .card-prompt-context summary { color: var(--muted); cursor: pointer; margin-top: 6px; }
-.card-drawer .card-prompt-context pre { max-height: 210px; overflow: auto; margin: 8px 0 0; padding: 10px;
-  background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; user-select: text; }
 .card-drawer .card-observed-activity { margin: -3px 0 1px; color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .card-drawer .card-session-inactivity { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .card-drawer .card-session-inactivity strong { display: block; color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.4; font-variant-numeric: tabular-nums; }

@@ -3,9 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CardPanel, directCardPrompt } from '../../src/renderer/components/CardPanel';
+import { CardPanel } from '../../src/renderer/components/CardPanel';
 import { cardDiagnostic, cardPanelCopy } from '../../src/renderer/components/card-panel-language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
+import type { CardStartRequest, StartPackagePreview } from '../../src/shared/start-package';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 
 const stamp = '2026-01-02T10:00:00Z';
@@ -60,29 +61,19 @@ it('translates only known card diagnostics', () => {
   expect(cardDiagnostic('ru', 'Agent starten')).toBe('Agent starten');
 });
 
-it.each(Object.values(cardPanelCopy))('includes the stored task once and keeps the blank and manual paths distinct', labels => {
-  const compose = (instruction: string, include = true) => directCardPrompt(instruction, card.description, include, labels);
-  expect(compose('  ').prompt).toBeUndefined();
-  expect(compose('  Check only  ', false).prompt).toBe('Check only');
-  expect(compose('Check only').prompt).toBe([labels.description, card.description, '', labels.prompt, 'Check only'].join('\n'));
-  expect(compose(card.description + '\nFollow up').prompt).toBe(card.description + '\nFollow up');
-  expect(directCardPrompt('One\nTwo', 'One\r\nTwo', true, labels).prompt).toBe('One\nTwo');
-  expect(directCardPrompt('Check', ' ', true, labels).prompt).toBe('Check');
-  expect(compose('x'.repeat(30_000)).tooLong).toBe(true);
-  expect(compose('x'.repeat(30_000), false).tooLong).toBe(false);
-  expect(compose('x'.repeat(30_001), false).tooLong).toBe(true);
-});
-
-it('previews exactly what starts, allows opting out and never saves uncommitted description edits', async () => {
+it('previews and starts with the same request, allows opting out and never saves uncommitted description edits', async () => {
   const host = document.body.appendChild(document.createElement('main'));
   const root = createRoot(host);
-  const startSession = vi.fn(async () => null), updateCard = vi.fn();
+  const startSession = vi.fn(async (_input: CardStartRequest) => null), updateCard = vi.fn();
+  const previewCardStart = vi.fn(async ({ prompt = '' }: CardStartRequest): Promise<StartPackagePreview> => ({
+    text: `Task: ${card.title}\n\n${prompt}`, characters: prompt.length, surplus: Math.max(0, prompt.length - 30_000), attachments: 0, left: [],
+    parts: [{ id: 'title', characters: 20 }, { id: 'references', characters: 20, count: 1 }] }));
   const empty = async () => [];
   // The prompt must be usable while unrelated card inspectors are still loading.
   const loading = () => new Promise<never>(() => {});
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', {
-    startSession, updateCard, cardWorkspace: async (cardId: string) => ({ cardId, repository: false, choice: { folder: null, baseRef: null }, own: false, standardOwn: false, ranBefore: false, standardBase: null, base: null, baseMissing: null, checkedOut: null, existing: false, branches: [] }), cardAttachments: empty, cardContextReferences: empty, cardQaReports: empty,
+    startSession, previewCardStart, updateCard, cardWorkspace: async (cardId: string) => ({ cardId, repository: false, choice: { folder: null, baseRef: null }, own: false, standardOwn: false, ranBefore: false, standardBase: null, base: null, baseMissing: null, checkedOut: null, existing: false, branches: [] }), cardAttachments: empty, cardContextReferences: empty, cardQaReports: empty,
     teamBoardCardComments: empty, teamProjectLink: async () => null, hostedTeamMemberRunForCard: async () => null,
     cardComponentChoiceState: loading, cardCriteria: loading, requirementConflictBoard: loading,
     cardSplitLinks: loading, devEnvironmentProfile: loading, bugScenarios: empty,
@@ -107,15 +98,24 @@ it('previews exactly what starts, allows opting out and never saves uncommitted 
     expect(toggle.checked).toBe(true);
     await edit('.card-content-editor textarea', 'Unsaved');
     expect(host.textContent).toContain(cardPanelCopy.de.taskUnsaved);
-    const preview = host.querySelector('.card-prompt-context pre')!.textContent;
-    expect(preview).toContain(card.description);
-    expect(preview).not.toContain('Unsaved');
+    const settled = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 450)); });
+    await settled();
+    // The title always goes along, so only the own words of the person are sent.
+    expect(host.querySelector('.card-start-preview pre')!.textContent).toBe(`Task: ${card.title}\n\nAdditional task`);
     await act(async () => start().click());
-    expect(startSession).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: preview }));
+    const { memory: _, ...asked } = previewCardStart.mock.lastCall![0];
+    expect(startSession).toHaveBeenLastCalledWith(asked);
+    expect(asked).toMatchObject({ prompt: 'Additional task' });
+    expect(asked.leaveOut).toBeUndefined();
     await act(async () => toggle.click());
+    await act(async () => host.querySelector<HTMLInputElement>('.card-start-preview li input')!.click());
     await act(async () => start().click());
-    expect(startSession).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: 'Additional task' }));
+    expect(startSession).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: 'Additional task', leaveOut: ['description', 'references'] }));
+    // The choice was for that one start.
+    await act(async () => start().click());
+    expect(startSession.mock.lastCall![0].leaveOut).toEqual(['description']);
     await edit(input, 'X'.repeat(30_001));
+    await settled();
     expect(start().disabled).toBe(true);
     expect(updateCard).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }

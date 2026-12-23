@@ -56,7 +56,7 @@ const studio = {
     { id: 'm', number: 1, createdAt: at, delivery: 'included', committedContentRevision: 0, sourceSessionId: null, reason: 'r', fromTitle: 'A', fromDescription: '', toTitle: 'B', toDescription: '' }] }),
   agentHandoffReceipt: async () => ({ startedAt: at, selectedSources: [{ id: 'card' }], contentSha256: 'c'.repeat(64) }),
   previewAgentHandoff: async () => ({ cardId: 'card', sourceSessionId: 'run', targetAgentId: 'other', useWorktree: false, passages: [
-    { id: 'card', title: 'Gespeicherte Karte', source: 'Lesende lokale Git-Abfrage', sourceAt: at, text: 'Karte', selected: true, truncated: true, redacted: true, fingerprint: 'f' }] }),
+    { id: 'card', title: 'Letzter Kartenlauf', source: 'Lesende lokale Git-Abfrage', sourceAt: at, text: 'Karte', selected: true, truncated: true, redacted: true, fingerprint: 'f' }] }),
 };
 
 let root: ReturnType<typeof createRoot> | undefined;
