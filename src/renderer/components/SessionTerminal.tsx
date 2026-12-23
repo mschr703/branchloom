@@ -1,3 +1,4 @@
+import { olderWindowsConsole } from '../windows-console';
 import { useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
@@ -80,6 +81,7 @@ export function SessionTerminal({ session, ariaLabel, allowInput = true, autoFoc
       // Agent output may contain OSC 8 links. Never open a target supplied by
       // terminal output through the renderer's default browser handler.
       linkHandler: { activate: () => undefined },
+      ...olderWindowsConsole(),
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit);

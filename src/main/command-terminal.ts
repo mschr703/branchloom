@@ -2,7 +2,8 @@ import { recordTerminalObservation, rejectedBeforeLaunch } from './local-launch-
 import { pendingExits } from './local-session-occupancy';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { spawn as ptySpawn, type IPty } from 'node-pty';
+import type { IPty } from 'node-pty';
+import { spawn as ptySpawn } from './pty-process';
 import type { CommandShell, CommandTerminal, CommandTerminalEvent } from '../shared/types';
 import { StudioStore } from './store';
 import { ensureCardWorktree } from './git-worktree';
@@ -65,7 +66,7 @@ export class CommandTerminalRunner {
     this.processes.set(row.id, child);
     this.emit({ terminalId: row.id, projectId: row.projectId, type: 'state', data: 'Terminal gestartet.', state: 'running' });
     child.onData((data) => {
-      if (!this.processes.has(row.id) || this.disposed) return;
+      if (!data || !this.processes.has(row.id) || this.disposed) return;
       this.store.appendCommandOutput(row.id, data);
       this.emit({ terminalId: row.id, projectId: row.projectId, type: 'output', data });
     });

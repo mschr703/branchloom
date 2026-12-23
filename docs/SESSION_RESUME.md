@@ -8,6 +8,8 @@ Erst nach dieser Prüfung kann der Eintrag mit **Prüfung abgeschlossen** quitti
 
 Wenn du bei laufender Karte **Stoppen** ausdrücklich klickst, wird der Lauf als gestoppt gespeichert und erscheint nicht als unerwartete Unterbrechung. Beim Beenden der ganzen App während eines laufenden Karten-Agenten wird dagegen ein Prüfhinweis angelegt, auch wenn Branchloom den untergeordneten Prozess beendet. So bleibt sichtbar, dass seine letzten Datei- oder externen Änderungen noch geprüft werden müssen.
 
+**Stoppen** und deine Eingaben wirken auch bei einem Agenten, der noch nichts ausgegeben hat. Die Konsole von Windows 10 meldet sich bei einem stillen Programm nicht von selbst. Branchloom öffnet das Terminal dann kurz nach dem Start selbst, spätestens beim Stoppen. Als beendet gilt der Lauf weiterhin erst, wenn der Prozess sein Ende gemeldet hat.
+
 Ein kurzer WLAN-Ausfall bei weiterhin laufender App wird nicht als Neustart behandelt. Ob der CLI-Agent selbst wieder verbindet, hängt von dessen Implementierung ab. Falls er beendet wird, kann ein neuer Lauf nur bewusst gestartet werden; ein automatisches Wiederholen könnte Dateien oder externe Aktionen doppelt ändern.
 
 Wenn ein Codex-Lauf beendet wurde oder nach App-Neustart als fehlgeschlagen erscheint, öffne seine Karte. Für einen Codex-Workflow-Schritt, dessen CLI den strukturierten JSONL-Eintrag `thread.started` geliefert hat, zeigt Branchloom die gespeicherte Gesprächs-ID. **Dieses Gespräch fortsetzen** startet nach deinem Klick `codex resume <ID>` als neue, protokollierte PTY-Sitzung im selben Projektordner oder im gespeicherten Karten-Worktree. Prüfe vorher Verlauf, Dateien und mögliche externe Aktionen. Es wird kein alter Auftrag erneut gesendet.
@@ -25,5 +27,7 @@ Auch eine kürzere, aber beschädigte JSON-Objekt- oder Array-Zeile erscheint nu
 Die neue Sitzung bleibt eine **manuelle Karten-Sitzung**. Ein pausierter Workflow oder eine Projektwarteschlange wird dadurch nicht automatisch abgeschlossen oder erneut gestartet. Bei aktiver Projektwarteschlange ist die manuelle Fortsetzung gesperrt, bis sie pausiert ist. Ein laufender Codex-Prozess kann bei einem kurzen WLAN-Ausfall selbst weiterlaufen; dieser Knopf greift erst nach dessen Ende. Studio verspricht keine automatische Wiederverbindung oder das Fortsetzen einer mitten im Tool-Aufruf unterbrochenen Runde.
 
 Das Kartenterminal rendert ANSI-Steuersequenzen mit xterm.js und leitet bei interaktiven PTY-Sitzungen echte Tastatureingaben weiter. Das separate Nachrichtenfeld bleibt dort für längere Texte. One-Shot-Codex-Läufe schließen ihre Standardeingabe, damit sie nach der Antwort nicht auf weitere Eingabe warten; währenddessen lässt sich kein weiterer Text in denselben Lauf senden. Für neue Anweisungen einen neuen Lauf starten. **Stoppen** beendet die Studio-Sitzung. Gespeicherte Ausgabe bleibt in der Aktivitätsansicht einsehbar.
+
+Die Konsole von Windows 10 bricht lange Zeilen selbst um. Die Terminalansicht erkennt das und kopiert eine umbrochene Zeile wieder zusammenhängend. In der gespeicherten Ausgabe bleiben diese Umbrüche stehen. Eine Suche nach einem langen Text kann ihn dort deshalb verfehlen.
 
 Grundlage: [offizielle OpenAI-Dokumentation zu `codex resume`](https://learn.chatgpt.com/docs/developer-commands?surface=cli#codex-resume) und [Codex CLI](https://learn.chatgpt.com/docs/codex/cli).

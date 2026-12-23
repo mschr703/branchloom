@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { codexPackagedArgs, resolveAgentLauncher, type AgentLauncher } from './agent-launcher';
 import { localPrograms } from './agent-availability';
-import { spawn as spawnPty } from 'node-pty';
+import { spawn as spawnPty } from './pty-process';
 import type { AgentCapability, AgentDetection, AgentPreset, Column, ColumnEffort, Session, SessionEvent } from '../shared/types';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import type { CardMemorySelection } from '../shared/card-memory';

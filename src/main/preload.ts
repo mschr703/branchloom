@@ -145,6 +145,7 @@ const studio: StudioAPI = {
   teamCalendarEvents: (input) => invoke('teamCalendarEvents', input),
   saveTeamCalendarEvent: (input) => invoke('saveTeamCalendarEvent', input),
   supportsDeviceManager: () => process.platform === 'win32',
+  windowsBuild: () => process.platform === 'win32' ? Number(process.getSystemVersion().split('.')[2]) || null : null,
   cloudPrivateChat: (input) => invoke('cloudPrivateChat', input),
   teamManagerDeputy: (input) => invoke('teamManagerDeputy', input),
   changeTeamManagerDeputy: (input) => invoke('changeTeamManagerDeputy', input),

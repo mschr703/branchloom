@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,6 +38,9 @@ function bind(store: StudioStore, projectId: string, cardId: string, revision: n
   const overview = apiContractOverview(store, projectId);
   return bindCardApiContract(store, { projectId, cardId, revision, expectedContentRevision: overview.cardRevisions[cardId]! });
 }
+// The Windows 10 console breaks long lines. Keep the received argument itself instead of its terminal picture.
+const savePrompt = ['-e', 'require("node:fs").writeFileSync("received-prompt.txt", process.argv[1]); console.log("Prompt saved")', '{prompt}'];
+const receivedPrompt = (cwd: string) => readFileSync(join(cwd, 'received-prompt.txt'), 'utf8');
 function git(cwd: string, args: string[]): void {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
   if (result.status !== 0) throw new Error(String(result.stderr || result.error));
@@ -118,7 +121,7 @@ describe('shared API contract', () => {
     const { store, project, frontend } = fixture();
     const contract = save(store, project.id); bind(store, project.id, frontend.id, 1);
     const agent = store.saveAgent({ name: 'Prompt reader', kind: 'custom', command: process.execPath,
-      args: ['-e', 'console.log(process.argv[1])', '{prompt}'], model: null, enabled: true });
+      args: savePrompt, model: null, enabled: true });
     let resolveEnd!: () => void;
     const ended = new Promise<void>((resolve) => { resolveEnd = resolve; });
     const runner = new SessionRunner(store, () => undefined, () => resolveEnd());
@@ -126,7 +129,8 @@ describe('shared API contract', () => {
       const session = runner.start({ cardId: frontend.id, agentId: agent.id, mode: 'one-shot' });
       await Promise.race([ended, new Promise<void>((_, reject) => setTimeout(() => reject(new Error('CLI did not exit')), 10_000))]);
       expect(store.session(session.id).state).toBe('exited');
-      expect(store.session(session.id).output).toContain(contract.fingerprint);
+      expect(store.session(session.id).output).toContain('Prompt saved');
+      expect(receivedPrompt(project.path)).toContain(contract.fingerprint);
       expect(sessionRunEvidence(store, { projectId: project.id, sessionId: session.id }).launch?.sources).toContain('api-contract');
       const empty = runner.start({ cardId: frontend.id, agentId: agent.id, prompt: '', mode: 'one-shot' });
       for (let attempt = 0; attempt < 40 && store.session(empty.id).state === 'running'; attempt++)
@@ -148,7 +152,7 @@ describe('shared API contract', () => {
     bind(store, project.id, frontend.id, first.revision);
     bind(store, project.id, backend.id, first.revision);
     const agent = store.saveAgent({ name: 'Synthetic contract reader', kind: 'custom', command: process.execPath,
-      args: ['-e', 'console.log(process.argv[1])', '{prompt}'], model: null, enabled: true });
+      args: savePrompt, model: null, enabled: true });
     const runner = new SessionRunner(store, () => undefined, () => undefined);
     try {
       const frontendRun = runner.start({ cardId: frontend.id, agentId: agent.id, mode: 'one-shot', useWorktree: true });
@@ -159,10 +163,11 @@ describe('shared API contract', () => {
       }
       for (const session of [frontendRun, backendRun]) {
         expect(store.session(session.id).state).toBe('exited');
-        const output = store.session(session.id).output;
-        expect(output).toContain(`approved revision 1, sha256 ${first.fingerprint}`);
-        expect(output).toContain('example_id');
-        expect(output).toContain('NOT_FOUND');
+        expect(store.session(session.id).output).toContain('Prompt saved');
+        const prompt = receivedPrompt(session.worktreePath!);
+        expect(prompt).toContain(`approved revision 1, sha256 ${first.fingerprint}`);
+        expect(prompt).toContain('example_id');
+        expect(prompt).toContain('NOT_FOUND');
         expect(sessionRunEvidence(store, { projectId: project.id, sessionId: session.id }).launch?.sources).toContain('api-contract');
       }
       const snapshots = store.db.prepare(`SELECT revision, fingerprint FROM session_api_contract_snapshots

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { spawn, type IPty } from 'node-pty';
+import type { IPty } from 'node-pty';
+import { spawn } from './pty-process';
 import type { CommandShell } from '../shared/types';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import { teamTerminalMessages as messages, teamTerminalOutputLimit, type TeamTerminalEvent,
