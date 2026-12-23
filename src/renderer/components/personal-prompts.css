@@ -14,6 +14,13 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+.personal-prompts .personal-prompt-recovery {
+  margin: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--accent);
+  color: var(--text);
+  line-height: 1.5;
+}
 .personal-prompts::backdrop { background: rgb(0 0 0 / 32%); }
 .personal-prompts > header { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .personal-prompts h2 { font-size: 19px; line-height: 1.3; font-weight: 600; margin-bottom: 4px; }

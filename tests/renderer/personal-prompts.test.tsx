@@ -293,3 +293,131 @@ it.each([
   expect(document.querySelector('dialog')?.textContent).not.toContain('Previous draft');
   expect(document.querySelector('.personal-prompt-list')?.textContent).toBe('Next prompt');
 });
+
+const localEdit = { name:'Local draft', icon:'code', message:'Review {selection} for {project}.', favorite:false } as const;
+const remoteEdit = { ...review, message:'Changed in another window.' };
+
+async function interruptedEdit(error:'changed'|'unavailable' = 'changed') {
+  const f = await setup([review],'manage','en');
+  const confirm = vi.spyOn(window,'confirm').mockReturnValue(false);
+  onTestFinished(()=>{confirm.mockRestore();});
+  await f.choose(review.name);
+  await f.choose('Edit');
+  await f.input('input',localEdit.name);
+  await f.input('textarea',localEdit.message);
+  await f.choose('Code');
+  await f.click('.personal-prompts input[type=checkbox]');
+  f.personalPrompts.mockResolvedValueOnce({error});
+  await f.choose('Save');
+  expect(f.personalPrompts).toHaveBeenLastCalledWith({...scope,action:'save',revision:'current',
+    prompt:{...localEdit,id:review.id}});
+  return {...f,confirm};
+}
+
+it.each([
+  {change:'the original was edited', prompts:[remoteEdit], id:undefined},
+  {change:'only the original icon changed', prompts:[{...review,icon:'idea' as const}], id:undefined},
+  {change:'the original was removed', prompts:[], id:undefined},
+  {change:'only another prompt changed', prompts:[{...remoteEdit,id:'two',name:'Other'}, {...review}], id:review.id},
+])('keeps unsaved changes for deliberate saving after reload when $change',async({prompts,id})=>{
+  const {choose,click,personalPrompts,confirm,submit,draft}=await interruptedEdit();
+  personalPrompts.mockResolvedValueOnce({library:{revision:'next',prompts}});
+  await choose('Reload');
+  expect(confirm).not.toHaveBeenCalled();
+  expect(personalPrompts.mock.calls.map(([request])=>request.action)).toEqual(['read','save','read']);
+  expect(personalPrompts).toHaveBeenLastCalledWith({...scope,action:'read'});
+  expect(document.querySelector<HTMLInputElement>('dialog input:not([type=checkbox])')?.value).toBe(localEdit.name);
+  expect(document.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe(localEdit.message);
+  await click('.personal-prompts-content .primary-button');
+  expect(personalPrompts).toHaveBeenCalledTimes(4);
+  const saved=personalPrompts.mock.calls[3]![0];
+  expect(saved).toMatchObject({...scope,action:'save',revision:'next',prompt:localEdit});
+  if (saved.action==='save') expect(saved.prompt.id).toBe(id);
+  expect(draft).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it('retains a new prompt when another window saves the first entry',async()=>{
+  const {choose,input,personalPrompts}=await setup([],'manage','en');
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
+  onTestFinished(()=>{confirm.mockRestore();});
+  await choose('New prompt');
+  await input('input',localEdit.name);
+  await input('textarea',localEdit.message);
+  await choose('Code');
+  personalPrompts.mockResolvedValueOnce({error:'changed'})
+    .mockResolvedValueOnce({library:{revision:'first',prompts:[review]}});
+  await choose('Save');
+  await choose('Reload');
+  expect(confirm).not.toHaveBeenCalled();
+  expect(personalPrompts.mock.calls.map(([request])=>request.action)).toEqual(['read','save','read']);
+  await choose('Save');
+  expect(personalPrompts).toHaveBeenLastCalledWith({...scope,action:'save',revision:'first',prompt:localEdit});
+});
+
+function expectPrivateEditHidden() {
+  const dialog=document.querySelector('dialog.personal-prompts')!;
+  const values=[...dialog.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('input,textarea')].map(field=>field.value);
+  const text=[dialog.textContent,...values].join('\n');
+  for (const value of [localEdit.name,localEdit.message,review.name,review.message]) expect(text).not.toContain(value);
+}
+
+it.each(['save','reload'] as const)('removes private text from the dialog when storage is unavailable on %s',async phase=>{
+  const f=await interruptedEdit(phase==='save'?'unavailable':'changed');
+  if (phase==='reload') {
+    f.personalPrompts.mockResolvedValueOnce({error:'unavailable'});
+    await f.choose('Reload');
+  }
+  expect(document.querySelector('dialog [role=alert]')?.textContent).toContain('Check project access');
+  expectPrivateEditHidden();
+  const next=phase==='save' ? {...scope,projectId:'next-project'} : {...scope,team:{...scope.team,expectedMemberId:'guest'}};
+  f.personalPrompts.mockResolvedValue({library:{revision:null,prompts:[]}});
+  await f.manage(next);
+  expectPrivateEditHidden();
+  await f.manage(scope);
+  expectPrivateEditHidden();
+  expect(document.querySelector('dialog textarea')).toBeNull();
+  expect(f.personalPrompts.mock.calls.filter(([request])=>request.action==='save')).toHaveLength(1);
+});
+
+it.each([
+  {change:'project',next:{...scope,projectId:'next-project'}},
+  {change:'member',next:{...scope,team:{...scope.team,expectedMemberId:'guest'}}},
+])('never reinstates a pending conflict after a $change switch and return',async({next})=>{
+  const {personalPrompts,choose,manage,confirm}=await interruptedEdit();
+  const pending=Promise.withResolvers<PersonalPromptResult>();
+  personalPrompts.mockReturnValueOnce(pending.promise);
+  await choose('Reload');
+  expect(confirm).not.toHaveBeenCalled();
+  const fresh={...review,name:'Fresh scope',message:'Current text.'};
+  personalPrompts.mockResolvedValueOnce({library:{revision:'other',prompts:[fresh]}})
+    .mockResolvedValueOnce({library:{revision:'back',prompts:[fresh]}});
+  await manage(next);
+  expect(personalPrompts).toHaveBeenLastCalledWith({...next,action:'read'});
+  expectPrivateEditHidden();
+  await manage(scope);
+  expect(personalPrompts).toHaveBeenLastCalledWith({...scope,action:'read'});
+  await act(async()=>pending.resolve({library:{revision:'late',prompts:[review]}}));
+  expectPrivateEditHidden();
+  expect(document.querySelector('.personal-prompt-list')?.textContent).toBe(fresh.name);
+  expect(personalPrompts.mock.calls.map(([request])=>request.action)).toEqual(['read','save','read','read','read']);
+});
+
+it('keeps an independent copy editable when concurrent additions fill the library',async()=>{
+  const {choose,button,personalPrompts,confirm}=await interruptedEdit();
+  const full=Array.from({length:personalPromptLimit},(_,index)=>({...review,id:String(index),name:'Example '+index}));
+  personalPrompts.mockResolvedValueOnce({library:{revision:'crowded',prompts:full}});
+  await choose('Reload');
+  expect(document.querySelector('.personal-prompt-recovery')?.textContent).toContain('new private copy');
+  expect(button('Save').disabled).toBe(true);
+  await choose('Save');
+  expect(personalPrompts.mock.calls.filter(([request])=>request.action==='save')).toHaveLength(1);
+  personalPrompts.mockResolvedValueOnce({library:{revision:'space',prompts:full.slice(1)}});
+  await choose('Reload');
+  expect(button('Save').disabled).toBe(false);
+  expect(document.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe(localEdit.message);
+  expect(document.querySelector('.personal-prompt-recovery')?.textContent).toContain('new private copy');
+  expect(confirm).not.toHaveBeenCalled();
+  await choose('Save');
+  expect(personalPrompts).toHaveBeenLastCalledWith({...scope,action:'save',revision:'space',prompt:localEdit});
+});
