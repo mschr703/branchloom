@@ -130,3 +130,45 @@ liveIt('understands everyday messages and orders with a real CLI', async () => {
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }, 900_000);
+
+liveIt('draws a flow with connected boxes and corrects it with a real CLI', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-live-project-chat-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    execFileSync('git', ['init', root], { stdio: 'ignore' });
+    const project = store.createProject({ name: 'Synthetic vending game', path: root });
+    const executable = resolveExecutable('codex');
+    if (!executable) throw new Error('Codex CLI unavailable');
+    const agent = store.saveAgent({ name: 'Codex', kind: 'codex', command: executable, args: [], model: null, enabled: true });
+    store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: 'low' });
+    const columnId = store.snapshot(project.id).columns[0]!.id;
+    for (const [title, description] of vending) store.createCard({ projectId: project.id, columnId, title, description });
+    const turns: ProjectChatInput['turns'] = [];
+    const draw = async (text: string, open?: NonNullable<ProjectChatReply['suggestion']>) => {
+      turns.push({ role: 'user', text });
+      const reply = await discussProject(store, { projectId: project.id, language: 'de', turns: [...turns], ...(open?.sketch && { sketch: { title: open.title, ...open.sketch } }) });
+      turns.push({ role: 'assistant', text: reply.answer, ...(reply.basis && { basis: reply.basis }) });
+      const sketch = reply.suggestion?.sketch;
+      console.info(`${text}\n→ ${reply.answer}\n  ${sketch?.boxes.map((box, i) => `${i + 1} ${box.title} (${box.shape})`).join(', ')}\n  ${sketch?.lines.map(line => `${line.from + 1}→${line.to + 1} ${line.label}`).join(', ')}`);
+      return reply;
+    };
+    const first = await draw('mal mir mal auf wie das mit dem getränkeautomat abläuft vom geld einwerfen bis man die dose hat');
+    expect(first.suggestion?.kind).toBe('canvas');
+    expect(first.suggestion?.sketch?.boxes.length).toBeGreaterThanOrEqual(3);
+    expect(first.suggestion?.sketch?.lines.length).toBeGreaterThanOrEqual(2);
+    const before = first.suggestion!.sketch!.boxes.map(box => box.title);
+    const second = await draw('da fehlt noch was passiert wenn das geld nicht reicht', first.suggestion!);
+    const after = second.suggestion?.sketch;
+    expect(after?.boxes.length).toBeGreaterThan(before.length);
+    expect(after?.boxes.some(box => /geld|betrag|münz|zu wenig|reicht/i.test(`${box.title} ${box.text}`))).toBe(true);
+    // A correction keeps what the person did not mention.
+    expect(before.filter(title => after?.boxes.some(box => box.title === title)).length).toBeGreaterThanOrEqual(Math.ceil(before.length / 2));
+    // Talking about something else leaves the open drawing alone.
+    const aside = await draw('wie viele plätze hat das inventar', second.suggestion!);
+    expect(aside.suggestion).toBeNull();
+    expect(store.db.prepare('SELECT count(*) FROM whiteboard_nodes').pluck().get()).toBe(0);
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}, 400_000);

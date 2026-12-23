@@ -10,6 +10,7 @@ import { currentIdeaPlacement, type IdeaCategory, type IdeaReply } from '../../s
 import { recipientChanged, type ProjectChatFinding, type ProjectChatRecipient, type ProjectChatRun, type ProjectChatReply, type ProjectChatSuggestion, type ProjectChatThreadSummary } from '../../shared/project-chat';
 import type { ProjectMemoryHit } from '../../shared/project-memory-index';
 import type { PlanningScope } from '../../shared/project-planning';
+import type { SketchRequest } from '../chat-sketch-layout';
 import { prepareChatCanvasNode } from '../project-chat-canvas';
 import { deadlineError } from './workflow-language';
 import { isQueueTimeCommand, parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadline';
@@ -38,6 +39,8 @@ interface Props {
   workspaceId?: string;
   onSharedDraft?: (nodeId: string) => void;
   onSaveCanvas?: (title: string, description: string) => Promise<void>;
+  /** Opens the whiteboard with a preview. `onSaved` follows once the person applied it there. */
+  onShowSketch?: (request: Omit<SketchRequest, 'projectId'>) => Promise<void>;
   onQueueCommand?: (text: string) => boolean | void;
   onOpenAgents?: () => void;
   onBoardDiscussion?: () => void;
@@ -79,7 +82,7 @@ function basisNote(turn: ConversationTurn, t: typeof projectChatText[keyof typeo
   return turn.basis === 'general' ? t.generalBasis : turn.unproven && turn.basis !== 'missing' ? t.unprovenBasis : '';
 }
 
-export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onQueueCommand, onOpenAgents, onBoardDiscussion, followUp, followRun, onFollowUpUsed, active = true }: Props) {
+export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraft, focusCard, onOpenCard, onOpenSession, onOpenIdea, onSaveTask, onSaveCanvas, onShowSketch, onQueueCommand, onOpenAgents, onBoardDiscussion, followUp, followRun, onFollowUpUsed, active = true }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const locale = languageLocale(language);
@@ -150,6 +153,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     setError(t.changedRecipient);
     setAgentReady(false); setRecipient(null); reloadRecipient(value => value + 1);
   }
+  // A cloud project takes one note, which everyone there checks first.
+  const sketch = onShowSketch && !workspaceId ? draft?.sketch : undefined;
   let canvasProblem = '';
   if (draft?.kind === 'canvas') {
     try { prepareChatCanvasNode(projectId, draftReply, draft); }
@@ -261,6 +266,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     try {
       const answer = await window.studio.discussProject({ projectId, language, ...(runScope && { run: runScope }),
         ...(recipient && { recipientKey: recipient.key }),
+        ...(sketch && draft && !saved && { sketch: { title: draft.title, ...sketch } }),
         turns: next.map(({ role, text, basis }) => ({ role, text, ...(basis && { basis }) })) });
       if (epoch !== projectEpoch.current) return;
       const completed: ConversationTurn[] = [...turns, { role: 'user', text: message.trim() },
@@ -358,6 +364,15 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       `${reason instanceof Error ? reason.message : String(reason)} ${t.uncertain}`); }
     finally { if (savingIdea.current === epoch) savingIdea.current = null;
       if (epoch === projectEpoch.current) setBusy(false); }
+  }
+
+  async function showSketch() {
+    if (!onShowSketch || !draft || !sketch || busy || saved) return;
+    const epoch = projectEpoch.current;
+    setBusy(true); setError('');
+    try { await onShowSketch({ title: draft.title, body: draft.body, sketch, onSaved: () => { if (epoch === projectEpoch.current) setSaved(true); } }); }
+    catch (reason) { if (epoch === projectEpoch.current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { if (epoch === projectEpoch.current) setBusy(false); }
   }
 
   async function saveCanvas() {
@@ -502,14 +517,21 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
           {pendingSuggestion ? <div className="project-chat-new-proposal" role="status"><p>{t.proposal} <strong>{pendingSuggestion.draft.title}</strong>{t.retained}</p><div><button type="button" className="text-button" onClick={() => {
             setDraft(pendingSuggestion.draft); setDraftReply(pendingSuggestion.reply); setDraftEdited(false); setPendingSuggestion(null); setSaved(false);
           }}>{t.accept}</button><button type="button" className="text-button" onClick={() => setPendingSuggestion(null)}>{t.discard}</button></div></div> : null}
-          <p>{t.editHint}</p>
+          {sketch ? <>
+            <p className="project-chat-canvas-note">{t.sketchHint}</p>
+            <div className="project-chat-idea-actions"><button type="button" className="secondary-button" disabled={busy || saved || !draft.title.trim()} onClick={() => void showSketch()}>{saved ? t.savedBoard : t.showSketch}</button>
+              {onSaveCanvas && !saved && <button type="button" className="text-button" disabled={busy} onClick={() => { setDraft({ ...draft, sketch: undefined }); setDraftEdited(true); }}>{t.oneNote}</button>}</div>
+          </> : <p>{t.editHint}</p>}
           {draftReply?.sources.length ? <p className="project-chat-draft-origin">{t.from} {draftReply.sources.map((source) => `${source.kind}:${source.sourceId}`).join(', ')}</p> : null}
           <label>{t.title}<input value={draft.title} disabled={busy} maxLength={draft.kind === 'canvas' ? 120 : 160}
             onChange={(event) => { setDraft({ ...draft, title: event.target.value }); setDraftEdited(true); setSaved(false); }} /></label>
-          <label>{t.description}<textarea rows={5} maxLength={8_000} disabled={busy} value={draft.body}
+          <label>{t.description}<textarea rows={sketch ? 2 : 5} maxLength={8_000} disabled={busy} value={draft.body}
             onChange={(event) => { setDraft({ ...draft, body: event.target.value }); setDraftEdited(true); setSaved(false); }} /></label>
-          <label>{t.steps}<textarea rows={4} disabled={busy} value={draft.steps.join('\n')}
-            onChange={(event) => { setDraft({ ...draft, steps: event.target.value.split('\n').slice(0, 8) }); setDraftEdited(true); setSaved(false); }} /></label>
+          {sketch ? <><h4>{sketch.boxes.length} {t.sketchBoxes}</h4>
+            <ol className="project-chat-sketch">{sketch.boxes.map((box, from) => <li key={from}><strong>{box.title}</strong>{box.text && <span>{box.text}</span>}
+              {sketch.lines.filter(line => line.from === from).map(line => <small key={line.to}>{line.label && line.label + ' '}→ {sketch.boxes[line.to]!.title}</small>)}</li>)}</ol></>
+          : <label>{t.steps}<textarea rows={4} disabled={busy} value={draft.steps.join('\n')}
+            onChange={(event) => { setDraft({ ...draft, steps: event.target.value.split('\n').slice(0, Math.max(8, draft.steps.length)) }); setDraftEdited(true); setSaved(false); }} /></label>}
           {draft.kind === 'task' && onSaveTask ? <button type="button" className="secondary-button" disabled={busy || saved || !draft.title.trim() || !draft.body.trim()} onClick={() => void saveTask()}>{saved ? t.cardCreated : t.createCard}</button> : null}
           {draft.kind === 'canvas' && workspaceId && onSharedDraft ? <>
             <p className="project-chat-canvas-note">{t.reviewWhiteboard}</p>
@@ -520,7 +542,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
               projectId={projectId} title={draft.title} body={[draft.body, ...draft.steps.filter(step => step.trim()).map(step => '- ' + step)].join('\n')}
               onDismiss={() => setReviewScope(null)}
               onShared={id => { setSaved(true); setReviewScope(null); onSharedDraft(id); }} />}
-          </> : draft.kind === 'canvas' && onSaveCanvas ? <>
+          </> : draft.kind === 'canvas' && onSaveCanvas && !sketch ? <>
             <p className="project-chat-canvas-note">{t.whiteboardHint}</p>
             {canvasProblem ? <p className="project-chat-canvas-problem" role="status">{canvasProblem}</p> : null}
             <button type="button" className="secondary-button" disabled={busy || saved || Boolean(canvasProblem)} onClick={() => void saveCanvas()}>{saved ? t.savedBoard : t.saveBoard}</button>

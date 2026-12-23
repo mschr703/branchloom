@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { Mutate } from './shared';
+import type { SketchRequest } from '../chat-sketch-layout';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
 
@@ -9,9 +10,11 @@ type Hosted = { workspaceId: string; memberId: string; canEdit: boolean; canProp
 type Route = { kind: 'loading' } | { kind: 'local' } | { kind: 'hosted'; value: Hosted } | { kind: 'error'; message: string };
 
 /** A hosted project must never enter the local-only Whiteboard editor. */
-export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openNodeId, registerLeaveGuard }: {
+export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openNodeId, registerLeaveGuard, sketch, onSketchClosed }: {
   snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; openNodeId?: string | null;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
+  /** Only a local whiteboard shows a sketch from the private chat. */
+  sketch?: SketchRequest | null; onSketchClosed?: () => void;
 }) {
   const projectId = snapshot.project.id;
   const [route, setRoute] = useState<Route>({ kind: 'loading' });
@@ -47,6 +50,6 @@ export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea
     projectId={projectId} memberId={route.value.memberId} board={route.value.board} canEdit={route.value.canEdit} canProposePlan={route.value.canProposePlan} canAcceptPlan={route.value.canAcceptPlan}
     onOpenCard={onOpenCard} openNodeId={openNodeId} registerLeaveGuard={registerLeaveGuard} />;
   return <Suspense fallback={<p className="content-message" role="status">Whiteboard wird geladen…</p>}>
-    <LocalWhiteboardView snapshot={snapshot} mutate={mutate} onOpenCard={onOpenCard} onOpenIdea={onOpenIdea} openNodeId={openNodeId} registerLeaveGuard={registerLeaveGuard} />
+    <LocalWhiteboardView snapshot={snapshot} mutate={mutate} onOpenCard={onOpenCard} onOpenIdea={onOpenIdea} openNodeId={openNodeId} registerLeaveGuard={registerLeaveGuard} sketch={sketch} onSketchClosed={onSketchClosed} />
   </Suspense>;
 }

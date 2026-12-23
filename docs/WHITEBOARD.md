@@ -36,6 +36,8 @@ Der Vorschlag erscheint direkt auf der Fläche. Jede betroffene Box trägt ein W
 
 **Übernehmen** speichert die gewählten Änderungen gemeinsam als Entwurf, **Rückgängig** nimmt sie in einem Schritt zurück. Wurde eine betroffene Stelle inzwischen geändert, speichert Branchloom nichts davon und sagt es dir. Dasselbe gilt, wenn ein Vorschlag eine Änderung enthält, die hier nicht möglich ist. Verknüpfte Aufgaben lassen sich so nur verschieben und verbinden, Boxen in einer Spalte behalten ihren Platz. Bekommt ein übernommenes Planelement neuen Inhalt, ist es wieder ein Entwurf.
 
+Auch das Projektgespräch kann eine Skizze aus mehreren verbundenen Boxen entwerfen. **Auf dem Whiteboard ansehen** zeigt sie auf dieselbe Weise unter den vorhandenen Boxen. Solange du sie prüfst, sind die Werkzeuge der Fläche gesperrt.
+
 Ist das Fenster breit genug, rückt ein offener Chat während des Vergleichs neben die Fläche. Sonst führt **Auf der Fläche ansehen** dorthin.
 
 ## Boxen lokal und im Team verbinden

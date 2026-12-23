@@ -41,13 +41,14 @@ describe('project conversation', () => {
       add.run('unsure', project.id, cardId, sessionId, 'uncertain', 'Unknown KIWI', '2026-03-23');
       add.run('wrong', project.id, other.id, sessionId, 'started', 'Unrelated CHERRY', '2026-03-24');
       const input = { projectId: project.id, run: { cardId, sessionId },
+        sketch: { title: 'Open drawing GUAVA', boxes: ['Start', 'Ende'].map(title => ({ title, text: '', shape: 'step' as const })), lines: [] },
         turns: [{ role: 'user' as const, text: 'Previous draft MANGO' },
           { role: 'assistant' as const, text: 'Earlier answer COCONUT' + 'x'.repeat(4_200) },
           { role: 'user' as const, text: 'Warum wurde das so umgesetzt?' }] };
       let calls = 0;
       const ask = async (call: PlannerInvocation) => {
         calls++;
-        expect(call.stdin).not.toMatch(/PINEAPPLE|BANANA|MANGO|COCONUT|PEACH|LEMON|KIWI|CHERRY/);
+        expect(call.stdin).not.toMatch(/PINEAPPLE|BANANA|MANGO|COCONUT|PEACH|LEMON|KIWI|CHERRY|GUAVA/);
         expect(call.stdin).toContain('Ändere das Getränk in Birnensaft.');
         expect(call.stdin).toContain('requestAtLaunch');
         expect(call.stdin).toContain('Warum wurde das so umgesetzt?');

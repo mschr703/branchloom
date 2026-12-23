@@ -1,3 +1,4 @@
+import type { ChatSketch } from './chat-sketch';
 import type { DraftTurn } from './task-draft';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus } from './project-memory-index';
 
@@ -15,12 +16,16 @@ export interface ProjectChatInput {
   projectId: string; turns: (DraftTurn & { basis?: ProjectChatBasis })[]; run?: ProjectChatRun;
   recipientKey?: string;
   language?: 'de' | 'en' | 'fr' | 'zh-CN' | 'ru';
+  /** The drawing that is still a draft in this conversation. */
+  sketch?: ChatSketch & { title: string };
 }
 export interface ProjectChatSuggestion {
   kind: 'task' | 'canvas';
   title: string;
   body: string;
   steps: string[];
+  /** Several connected boxes. `steps` names them again for a place that takes only one note. */
+  sketch?: ChatSketch;
 }
 /** Kept with an answer, so a reopened conversation shows the same. */
 export interface ProjectChatFinding {

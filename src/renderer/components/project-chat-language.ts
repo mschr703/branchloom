@@ -301,6 +301,16 @@ const labels = {
   },
   savedBoard: { de: 'Im Whiteboard gespeichert', en: 'Saved on whiteboard', fr: 'Enregistré sur le tableau blanc', 'zh-CN': '已保存到白板', ru: 'Сохранено на холсте' },
   saveBoard: { de: 'Im Whiteboard speichern', en: 'Save to whiteboard', fr: 'Enregistrer sur le tableau blanc', 'zh-CN': '保存到白板', ru: 'Сохранить на холсте' },
+  sketchBoxes: { de: 'Boxen', en: 'Boxes', fr: 'Blocs', 'zh-CN': '文本框', ru: 'Блоки' },
+  sketchHint: {
+    de: 'Auf dem Whiteboard siehst du die Skizze als Vorschau. Gespeichert wird erst, wenn du sie dort übernimmst.',
+    en: 'The whiteboard shows the sketch as a preview. It is saved only when you apply it there.',
+    fr: 'Le tableau blanc affiche l’esquisse en aperçu. Elle n’est enregistrée que lorsque vous l’appliquez.',
+    'zh-CN': '白板会以预览方式显示草图。只有在那里应用后才会保存。',
+    ru: 'На холсте эскиз показан для просмотра. Он сохранится, только когда вы его там примените.',
+  },
+  showSketch: { de: 'Auf dem Whiteboard ansehen', en: 'View on the whiteboard', fr: 'Voir sur le tableau blanc', 'zh-CN': '在白板上查看', ru: 'Посмотреть на холсте' },
+  oneNote: { de: 'Als eine Notiz speichern', en: 'Save as one note', fr: 'Enregistrer comme une seule note', 'zh-CN': '保存为一条笔记', ru: 'Сохранить одной заметкой' },
   lastSources: { de: 'Quellen zur letzten Antwort', en: 'Sources for the last reply', fr: 'Sources de la dernière réponse', 'zh-CN': '上次回复的来源', ru: 'Источники последнего ответа' },
   noSources: {
     de: 'Für diese Antwort wurden keine Projektquellen verwendet.',

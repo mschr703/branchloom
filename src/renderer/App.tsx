@@ -75,6 +75,7 @@ import { sharedViewName, viewName, type View, type ProjectViews } from './projec
 import { useTeamProjects, type SharedProjectTarget } from './use-team-projects';
 import { projectProfileUpdates } from './project-profile-events';
 import './project-collaboration.css';
+import type { SketchRequest } from './chat-sketch-layout';
 import { savePreparedChatCanvasNode } from './project-chat-canvas';
 import './theme.css';
 import './brand.css';
@@ -201,6 +202,7 @@ export function App() {
     setChatScope(scope); setChatDockOpen(true);
   }
   const [whiteboardOpenNodeId, setWhiteboardOpenNodeId] = useState<string | null>(null);
+  const [chatSketch, setChatSketch] = useState<SketchRequest | null>(null);
   const [ideaOpenId, setIdeaOpenId] = useState<string | null>(null);
   const [ideaPlacementDraft, setIdeaPlacementDraft] = useState<{ projectId: string; ideaId: string;
     placement: NonNullable<IdeaReply['suggestedPlacement']> } | null>(null);
@@ -1102,7 +1104,7 @@ export function App() {
         onOpenCard={(id) => navigateToEntity('card', id)} onOpenQaReport={navigateToQaReport} onOpenSession={(id) => void openSessionFromMemory(id)} />,
       workflows: () => <WorkflowView snapshot={snapshot} mutate={mutate} onOpenWorktree={navigateToWorktree} registerLeaveGuard={register.workflows} openWorkflow={navigationTarget?.kind === 'workflow' ? navigationTarget : null} openPlan={openPlan} queueCommand={queueCommand?.projectId === snapshot.project.id ? queueCommand : null} onQueueCommandHandled={() => setQueueCommand(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenSession={(id) => void openSessionFromMemory(id)} onNavigate={setView} language={language} />,
       decisions: () => <DecisionInbox focusQuestion={feedQuestion?.projectId === snapshot.project.id ? feedQuestion.id : undefined} onFocusConsumed={() => setFeedQuestion(undefined)} teamReviews={selectedWorkspace && collaboration('reviews')} snapshot={snapshot} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onOpenQueue={navigateToQueue} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenDiffComment={navigateToDiffComment} onOpenQaReport={navigateToQaReport} onOpenPlan={(id) => { if (setView('workflows')) setOpenPlan((old) => ({ id, token: (old?.token ?? 0) + 1 })); }} onAcknowledgeSession={(id) => void acknowledgeInterruptedSession(id)} onOpenGlobalItem={openGlobalItem} onOpenTeamPlanRequest={async (target) => { if (await openTeamTarget(target, 'decisions')) setTeamFocusRequest(target); }} />,
-      whiteboard: () => <WhiteboardView snapshot={snapshot} mutate={mutate} openNodeId={whiteboardOpenNodeId} onOpenCard={(id) => navigateToEntity('card', id)} onOpenIdea={(id) => { if (setView('ideas')) setIdeaOpenId(id); }} registerLeaveGuard={register.whiteboard} />,
+      whiteboard: () => <WhiteboardView snapshot={snapshot} mutate={mutate} openNodeId={whiteboardOpenNodeId} sketch={chatSketch} onSketchClosed={() => setChatSketch(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenIdea={(id) => { if (setView('ideas')) setIdeaOpenId(id); }} registerLeaveGuard={register.whiteboard} />,
       memory: () => <MemoryView key={snapshot.project.id} workspaceId={localLink?.workspaceId} registerLeaveGuard={register.memory} snapshot={snapshot} mutate={mutate} openNote={navigationTarget?.kind === 'note' ? navigationTarget : null} onOpenSession={(id) => void openSessionFromMemory(id)} onOpenCard={(id) => navigateToEntity('card', id)} />,
       milestones: () => <MilestonesView key={snapshot.project.id} projectId={snapshot.project.id} />,
       agents: () => <>{taskDraftReturn?.projectId === snapshot.project.id ? <div className="first-run-settings-back"><button className="secondary-button" type="button" onClick={() => setView('board')}>{text.backToDraft}</button></div> : null}<AgentView libraryTarget={libraryTarget} snapshot={snapshot} mutate={mutate} onOpenConversation={target => {
@@ -1346,6 +1348,15 @@ export function App() {
             () => activeProjectId.current === sourceProjectId);
           if (activeProjectId.current !== sourceProjectId) return;
           if (showWhiteboard(node.id)) setChatDockOpen(false);
+        }} onShowSketch={async (sketch) => {
+          const sourceProjectId = snapshot.project.id;
+          if (await window.studio.teamProjectLink(sourceProjectId)) throw new Error(text.becameShared);
+          if (activeProjectId.current !== sourceProjectId) return;
+          // An open whiteboard can hold text that is not saved. Changing the page asks by itself.
+          if (currentView.current === 'whiteboard' && !(guards.current.whiteboard?.() ?? true)) return;
+          if (!showWhiteboard()) return;
+          setChatSketch({ projectId: sourceProjectId, ...sketch });
+          if (!chatWindow.side) setChatDockOpen(false);
         }} /></Suspense></div>}
         {remoteBoard && (privateShown || (cloudChat && privatePage === pageKey)) && <div hidden={selectionChat.active || !privateShown}>
           {cloudChat && remoteMemberId ? <Suspense fallback={<p role="status">{text.loadingChat}</p>}>
