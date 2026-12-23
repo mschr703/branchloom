@@ -36,6 +36,8 @@ export type PlanningCard = {
   /** Local notes that can be divided, only in a read with descriptions. Never sent to a renderer. */
   passages?: IdeaPassage[];
 };
+/** `purpose` is what people wrote about the column. It helps to choose one and gives no permission. */
+export type PlanningColumn = { id: string; name: string; purpose?: string };
 export type PlanningInventory = {
   digest: string;
   cards: PlanningCard[];
@@ -48,7 +50,7 @@ export type PlanningInventory = {
   /** A confirmed area is stored with the card. Missing with an older coordinator. */
   areas?: true;
   /** Columns that never start an agent. Cards may move between them, and a single idea may go to one. Missing with an older coordinator. */
-  boardColumns?: { id: string; name: string }[];
+  boardColumns?: PlanningColumn[];
   /** Ideas only: the new cards can go to the start of the column, and the answer names them. */
   placement?: true;
   /** A new or existing card can be kept as a reference that no agent can start. Missing with an older coordinator. */

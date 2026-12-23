@@ -324,13 +324,14 @@ function checkedPlanningInventory(value: unknown, command: PlanningChange): Plan
     if ((creating && data.created !== command.edits.length) ||
         (placed && (!Array.isArray(data.cardIds) || data.cardIds.length !== data.created || !data.cardIds.every(coordinationId) ||
           new Set(data.cardIds).size !== data.created))) throw Error(TEAM_ORDER_INVALID);
-    for (const columns of [...(ideas ? [data.ideaColumns] : []), ...(sorting ? [data.boardColumns] : [])]) {
+    for (const [columns, described] of [...(ideas ? [[data.ideaColumns, false]] : []), ...(sorting ? [[data.boardColumns, true]] : [])]) {
       const targets = new Set<string>();
       if (!Array.isArray(columns) || columns.length > PLANNING_LIMIT) throw Error(TEAM_ORDER_INVALID);
       for (const raw of columns) {
         const col = record(raw);
-        if (!col || Object.keys(col).length !== 2 || !coordinationId(col.id) || targets.has(col.id) ||
-            !validPlanningText(col.name, 200, true)) throw Error(TEAM_ORDER_INVALID);
+        const purpose = !!(described && col && 'purpose' in col);
+        if (!col || Object.keys(col).length !== 2 + Number(purpose) || !coordinationId(col.id) || targets.has(col.id) ||
+            !validPlanningText(col.name, 200, true) || purpose && !(col.purpose && validColumnPurpose(col.purpose))) throw Error(TEAM_ORDER_INVALID);
         targets.add(col.id);
       }
     }

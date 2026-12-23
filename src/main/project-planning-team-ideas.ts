@@ -5,6 +5,7 @@ import { markCardReferences } from './card-reference';
 import { ideaDestinations, ideaPlaces, settleIdeaCards } from './idea-columns';
 import type { TransferredCard } from './idea-transfer';
 import { insertManualRunDependency } from './parallel-runs';
+import { withPurpose } from './planning-board-columns';
 import { planningDescription } from './planning-description';
 import { projectPauseRequested } from './project-pause';
 import { sharedTeamTitle } from './sensitive-content';
@@ -93,7 +94,7 @@ export function teamIdeaPlanning(store: StudioStore, projectId: string, change: 
   const { result: before, trello, actorId, boardColumns } = inventory(store, projectId, credential,
     change.action === 'read' ? change.includeDescriptions : change.edits.some(edit => edit.passage));
   // An older app expects exactly the fields it knows.
-  if (change.action === 'read') return { ...before, ...(change.sorting && { boardColumns }) };
+  if (change.action === 'read') return { ...before, ...(change.sorting && { boardColumns: withPurpose(store.db, projectId, boardColumns) }) };
   if (!before.canApply) throw Error(TEAM_ORDER_LOCKED);
   if (change.digest !== before.digest) throw Error(changed);
   const eligible = new Set(before.cards.map(c => c.id));

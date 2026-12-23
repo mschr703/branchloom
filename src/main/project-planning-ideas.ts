@@ -9,6 +9,7 @@ import { arrangedIdeas } from './idea-order';
 import { ideaSplitRoles } from './idea-split';
 import { linkSynthesisSourcesToCard } from './ideas';
 import { insertManualRunDependency } from './parallel-runs';
+import { withPurpose } from './planning-board-columns';
 import { projectPauseRequested } from './project-pause';
 import { knownChoices } from './project-planning-held';
 import type { StudioStore } from './store';
@@ -82,7 +83,7 @@ function inventory(store: StudioStore, projectId: string, includeDescriptions = 
   // The digest above ignores the place. Arranging the list must not void a reviewed proposal.
   const places = new Map(arrangedIdeas(db, projectId).map((row, index) => [row.id, index]));
   if (places.size) cards.sort((a, b) => places.get(a.id)! - places.get(b.id)!);
-  return { open, result: { cards, ideaColumns, boardColumns, areas: true as const, placement: true as const, cardReferences: true as const,
+  return { open, result: { cards, ideaColumns, boardColumns: withPurpose(db, projectId, boardColumns), areas: true as const, placement: true as const, cardReferences: true as const,
     digest: digest.digest('hex'), excluded, canPlan: canApply, canApply } };
 }
 

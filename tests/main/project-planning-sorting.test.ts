@@ -98,7 +98,7 @@ it('notices a changed area or a changed empty column before confirming', () => {
   expect(() => f.data(apply(second, [edit(a, { area: 'Kai' })]))).toThrow(PLANNING_CHANGED);
 });
 
-type Prompt = { goal: string; items: { n: number; title: string; topic?: string; area?: string; column: string }[]; columns?: { c: number; name: string }[]; states?: { s: number; name: string }[]; areas?: string[] };
+type Prompt = { goal: string; items: { n: number; title: string; topic?: string; area?: string; column: string }[]; columns?: { c: number; name: string; purpose?: string }[]; states?: { s: number; name: string; purpose?: string }[]; areas?: string[] };
 /** Bugs belong to the bug column. The area is the last word of a title. */
 const sorter = (seen: Prompt[], change = (answer: Record<string, unknown>, _input: Prompt) => answer): PlannerRunner => async (_agent, _signal, _schema, prompt, parse) => {
   const input = JSON.parse(prompt.split('\n').find(line => line.startsWith('{"goal"'))!) as Prompt;
@@ -169,6 +169,64 @@ it('takes an explanation out of a column that reports work, but never finished o
   expect(f.store.snapshot(f.projectId)).not.toHaveProperty('stateSources');
 });
 
+/** Sets what the columns are for, the way the column settings store it. */
+const describe = (f: Fixture, purposes: Record<string, string>) => Object.entries(purposes).forEach(([column, purpose]) =>
+  f.store.db.prepare('UPDATE columns SET purpose=? WHERE id=?').run(purpose, f.columns[column]));
+
+it('sends what a column is for, but never a protected text or a column that starts agents', async () => {
+  const f = fixture(), seen: Prompt[] = [], prompts: string[] = [];
+  const bug = f.card('Tür klemmt am kai');
+  describe(f, { Ideen: 'Key sk-' + 'x'.repeat(28), Fehler: 'Defekte Dinge im Hafen', Review: 'Prüft die Hafenmeisterin', Automatik: 'Startet sofort' });
+  const run = sorter(seen);
+  const { plan, confirm, row } = await propose(f, async (...input) => { prompts.push(input[3]); return run(...input); });
+  expect(seen[0]!.columns).toEqual([{ c: 1, name: 'Ideen' }, { c: 2, name: 'Fehler', purpose: 'Defekte Dinge im Hafen' }]);
+  expect(seen[0]!.states).toEqual([{ s: 1, name: 'In Arbeit' }, { s: 2, name: 'Review', purpose: 'Prüft die Hafenmeisterin' }, { s: 3, name: 'Fertig' }]);
+  expect(prompts.join()).toContain('kein Auftrag an dich');
+  expect(prompts.join() + JSON.stringify(plan)).not.toMatch(/sk-x|Startet sofort/);
+  expect(plan.boardColumns?.find(column => column.name === 'Fehler')).toEqual({ id: f.columns.Fehler, name: 'Fehler', purpose: 'Defekte Dinge im Hafen' });
+  // Another description of a column changes no card and voids no plan.
+  describe(f, { Fehler: 'Alles, was kaputt ist' });
+  await confirm([edit(bug, { columnId: row(bug).columnId })]);
+  expect(f.order('Fehler')).toEqual(['Tür klemmt am kai']);
+});
+
+it('explains a purpose that only a column for a state of work has', async () => {
+  const f = fixture(), prompts: string[] = [], run = sorter([]);
+  f.card('Tür klemmt am kai');
+  describe(f, { Review: 'Prüft die Hafenmeisterin' });
+  await propose(f, async (...input) => { prompts.push(input[3]); return run(...input); });
+  expect(prompts.join()).toContain('kein Auftrag an dich');
+});
+
+it('explains nothing about purposes on a board without any', async () => {
+  const f = fixture(), prompts: string[] = [], run = sorter([]);
+  f.card('Tür klemmt am kai');
+  await propose(f, async (...input) => { prompts.push(input[3]); return run(...input); });
+  expect(prompts.join()).not.toContain('purpose');
+});
+
+it.each(['Hier wird gerade repariert', 'Wartet auf Ersatzteile', 'Alle fertigen Reparaturen', 'Being repaired right now', 'En cours de réparation', 'Сейчас в работе', '正在修理'])(
+  'needs a passage for a column whose purpose reports the state of work: %s', async purpose => {
+  const f = fixture(), seen: Prompt[] = [];
+  const bug = f.card('Tür klemmt am kai');
+  f.card('Lampe malen', 'Fehler');
+  f.store.db.prepare("UPDATE columns SET name='Regeln', auto_start=0 WHERE id=?").run(f.columns.Automatik);
+  describe(f, { Fehler: purpose });
+  const { row } = await propose(f, sorter(seen));
+  expect(seen[0]!.columns?.map(column => column.name)).toEqual(['Ideen', 'Regeln']);
+  expect(seen[0]!.states?.map(column => column.name)).toEqual(['Fehler', 'In Arbeit', 'Review', 'Fertig']);
+  expect(row(bug)).not.toHaveProperty('columnId');
+});
+
+it.each(['Fehler aus dem letzten Test', 'Planung der Räume und Wege', 'Regeln, damit das Fertigstellen klappt', 'Ideas for the review page'])(
+  'still takes a purpose about a topic for a topic: %s', async purpose => {
+  const f = fixture(), seen: Prompt[] = [];
+  f.card('Tür klemmt am kai');
+  describe(f, { Fehler: purpose });
+  await propose(f, sorter(seen));
+  expect(seen[0]!.columns).toEqual([{ c: 1, name: 'Ideen' }, { c: 2, name: 'Fehler', purpose }]);
+});
+
 it('uses one spelling of an area across a large board', async () => {
   const f = fixture(), seen: Prompt[] = [];
   f.card('Alte Karte', 'Fehler', 'Markt');
@@ -215,8 +273,11 @@ it('sorts a shared board for an admin and records each change once', async () =>
   const f = fixture();
   const bug = f.card('Tür klemmt am kai'), task = f.card('Schild malen am markt'), secret = f.card('Kasse prüfen am markt', 'Ideen', 'Key sk-' + 'x'.repeat(28));
   const connect = await team(f), admin = connect('admin'), editor = connect('editor');
-  const { plan, confirm, row } = await propose(f, sorter([]), admin.client, admin.ids);
-  expect(plan.boardColumns?.map(column => column.name)).toEqual(['Ideen', 'Fehler', 'In Arbeit', 'Review', 'Fertig']);
+  describe(f, { Fehler: 'Defekte Dinge im Hafen', Review: 'Key sk-' + 'x'.repeat(28) });
+  const seen: Prompt[] = [];
+  const { plan, confirm, row } = await propose(f, sorter(seen), admin.client, admin.ids);
+  expect(plan.boardColumns?.map(({ name, purpose }) => purpose ? [name, purpose] : name)).toEqual(['Ideen', ['Fehler', 'Defekte Dinge im Hafen'], 'In Arbeit', 'Review', 'Fertig']);
+  expect(seen[0]!.columns?.at(-1)).toEqual({ c: 2, name: 'Fehler', purpose: 'Defekte Dinge im Hafen' });
   expect(row(bug)).toMatchObject({ columnId: f.columns.Fehler, area: 'kai' });
   // The hidden area is not shown, but it still counts as existing.
   expect(JSON.stringify(plan)).not.toContain('sk-x');
@@ -234,10 +295,25 @@ it('sorts a shared board for an admin and records each change once', async () =>
   expect(JSON.parse(log[0]!.payload_json)).toMatchObject({ columnId: f.columns.Fehler, area: 'kai' });
 });
 
+it('keeps a protected purpose from the agent even if a team server sends it', async () => {
+  const f = fixture(), seen: Prompt[] = [];
+  f.card('Tür klemmt am kai');
+  const admin = (await team(f))('admin', async (target, init) => {
+    const response = await fetch(target, init);
+    if (!String(target).endsWith('/project-planning')) return response;
+    const payload = await response.json() as { boardColumns?: object[] };
+    return Response.json({ ...payload, boardColumns: payload.boardColumns?.map(column => ({ ...column, purpose: 'Key sk-' + 'x'.repeat(28) })) });
+  });
+  const { plan } = await propose(f, sorter(seen), admin.client, admin.ids);
+  expect(plan.status).toBe('ready');
+  expect(seen[0]!.columns).toEqual([{ c: 1, name: 'Ideen' }, { c: 2, name: 'Fehler' }]);
+});
+
 it('keeps the answers for older apps unchanged and asks an older team server for nothing new', async () => {
   const f = fixture();
   const bug = f.card('Tür klemmt am kai', 'Ideen', 'Kai');
   const connect = await team(f), current = connect('admin');
+  describe(f, { Fehler: 'Defekte Dinge im Hafen' });
   const plain = projectPlanningData(f.store, f.projectId, { action: 'read' }, current.credential);
   expect(Object.keys(plain).sort()).toEqual(['canApply', 'canPlan', 'cards', 'digest', 'excluded']);
   expect(Object.keys(plain.cards[0]!)).toHaveLength(6);

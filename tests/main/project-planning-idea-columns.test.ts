@@ -109,7 +109,7 @@ it('refuses a wrong column or an invented passage and creates no card at all', (
 });
 
 type Item = { n: number; title: string; topic?: string; column: string };
-type Prompt = { goal: string; items: Item[]; columns?: { c: number; name: string }[]; states?: { s: number; name: string }[]; areas?: string[] };
+type Prompt = { goal: string; items: Item[]; columns?: { c: number; name: string; purpose?: string }[]; states?: { s: number; name: string; purpose?: string }[]; areas?: string[] };
 type Report = { kind?: string; move?: string; state?: string; quote?: string };
 /** Answers for the entries by the first word of their title. Everything else is an ordinary task for now. */
 const planner = (seen: { input: Prompt; prompt: string; schema: string }[], reports: Record<string, Report> = {}): PlannerRunner => async (_agent, _signal, schema, prompt, parse) => {
@@ -141,9 +141,9 @@ it('proposes a column for each idea from its list, its text or its topic', async
   const f = fixture(), seen: Parameters<typeof planner>[0] = [];
   f.collect([{ title: 'Steg bauen', list: 'Roadmap' }, { title: 'Tür klemmt', list: 'Roadmap' }, { title: 'Boje streichen', list: 'Zur Abnahme' }, { title: 'Kran drehen', list: 'fertig' },
     { title: 'Netz flicken', list: 'Roadmap', text: 'Vorarbeit liegt bereit. Wird gerade geflickt.' }, { title: 'Seil knoten', list: 'Fehler' }, { title: 'Regel Münzen', list: 'Review', text: 'Ist fertig beschrieben.' },
-    { title: 'Anker werfen', list: 'Review', text: 'Ist fertig.' }, { title: 'Lampe hängen', list: 'Roadmap', text: 'Bitte aufhängen.' }]);
+    { title: 'Anker werfen', list: 'Review', text: 'Ist fertig.' }, { title: 'Lampe hängen', list: 'Roadmap', text: 'Bitte aufhängen.' }, { title: 'Tabelle Preise', list: 'Review' }]);
   const { plan, row, confirm } = await propose(f, planner(seen, { Tür: { move: 'Fehler' }, Boje: { state: 'Review', quote: 'Zur Abnahme' }, Netz: { state: 'In Arbeit', quote: 'wird gerade geflickt' },
-    Regel: { kind: 'concept', state: 'Fertig', quote: 'Ist fertig beschrieben', move: 'Fehler' }, Anker: { state: 'Fertig', quote: 'Ist fertig' }, Lampe: { state: 'Fertig', quote: 'hängt schon' } }));
+    Regel: { kind: 'concept', state: 'Fertig', quote: 'Ist fertig beschrieben', move: 'Fehler' }, Anker: { state: 'Fertig', quote: 'Ist fertig' }, Lampe: { state: 'Fertig', quote: 'hängt schon' }, Tabelle: { kind: 'reference' } }));
   expect(plan.status).toBe('ready');
   expect(plan.boardColumns?.map(column => column.name)).toEqual(['Ideen', 'Fehler', 'In Arbeit', 'Review', 'Fertig']);
   expect([seen[0]!.input.columns, seen[0]!.input.states].map(list => list!.map(column => column.name))).toEqual([['Ideen', 'Fehler'], ['In Arbeit', 'Review', 'Fertig']]);
@@ -157,7 +157,7 @@ it('proposes a column for each idea from its list, its text or its topic', async
   expect(place('Anker werfen')).toEqual([Fertig, 'Ist fertig.']);
   // An explanation has no state of work, and an invented one is dropped.
   expect(place('Regel Münzen')).toEqual([Fehler, undefined]);
-  for (const title of ['Steg bauen', 'Lampe hängen']) expect(place(title)).toEqual([undefined, undefined]);
+  for (const title of ['Steg bauen', 'Lampe hängen', 'Tabelle Preise']) expect(place(title)).toEqual([undefined, undefined]);
   // Finished work is no first task and gets no urgency from the plan.
   expect(row('Kran drehen')).toMatchObject({ timing: 'later', priority: 'none' });
   expect(row('Steg bauen')).toMatchObject({ timing: 'now', priority: 'high' });
@@ -224,6 +224,34 @@ async function team(f: Fixture) {
   return { owner, box, connect };
 }
 
+it('needs no judgement for a list with the name of a column, also if only the purpose reports the state of work', async () => {
+  const f = fixture();
+  f.store.db.prepare('UPDATE columns SET purpose=? WHERE id=?').run('Wartet auf Ersatzteile', f.columns.Fehler);
+  f.collect([{ title: 'Tür klemmt', list: 'Fehler' }, { title: 'Seil reißt', list: 'Roadmap' }]);
+  const { row } = await propose(f, planner([], { Seil: { state: 'Fehler', quote: 'wartet auf ein Seil' } }));
+  expect(row('Tür klemmt')).toMatchObject({ columnId: f.columns.Fehler, passage: 'Trello-Liste: Fehler' });
+  expect(row('Seil reißt')).not.toHaveProperty('columnId');
+});
+
+it.each([false, true])('sends what a column is for along with the ideas, on a team server: %s', async shared => {
+  const f = fixture(), purpose = 'Defekte Dinge im Hafen', seen: Parameters<typeof planner>[0] = [];
+  const describe = (column: string, text: string) => f.store.db.prepare('UPDATE columns SET purpose=? WHERE id=?').run(text, f.columns[column]);
+  describe('Fehler', purpose);
+  describe('Review', 'Key sk-' + 'x'.repeat(28));
+  const admin = shared ? (await team(f)).connect() : undefined;
+  if (!shared) f.collect([{ title: 'Tür klemmt', list: 'Roadmap' }]);
+  const { plan, row, confirm } = await propose(f, planner(seen, { Tür: { move: 'Fehler' } }), admin?.client, admin?.ids);
+  expect(seen[0]!.input.columns).toEqual([{ c: 1, name: 'Ideen' }, { c: 2, name: 'Fehler', purpose }]);
+  expect(JSON.stringify([seen, plan])).not.toContain('sk-x');
+  // The list of common destinations keeps the form that an older app checks.
+  expect(plan.ideaColumns?.map(column => Object.keys(column))).toEqual(Array(4).fill(['id', 'name']));
+  const { id, columnId } = row('Tür klemmt');
+  expect(columnId).toBe(f.columns.Fehler);
+  describe('Fehler', 'Alles, was kaputt ist');
+  await confirm([edit(id, { columnId })]);
+  expect(f.order('Fehler')).toEqual(['Tür klemmt']);
+});
+
 it('gives shared ideas their own columns and takes them back on the team server', async () => {
   const f = fixture(), { box, connect } = await team(f), admin = connect();
   const { plan, row, confirm } = await propose(f, planner([], { Boje: { state: 'Review', quote: 'Zur Abnahme' }, Tür: { move: 'Fehler' }, Steg: { state: 'In Arbeit', quote: 'Wird gerade gebaut' } }), admin.client, admin.ids);
@@ -267,11 +295,19 @@ it('keeps the answers for older apps unchanged and asks an older team server for
   await confirm([edit(id)]);
   expect(f.order('Ideen')).toEqual(['Kran drehen']);
   // The answer of a newer server is checked like every other list of columns.
-  for (const boardColumns of [undefined, [{ id: 'Review', name: 'Review' }], [{ id: f.columns.Review, name: '' }]]) {
+  for (const boardColumns of [undefined, [{ id: 'Review', name: 'Review' }], [{ id: f.columns.Review, name: '' }],
+    ...['', 5, 'x'.repeat(161), 'a\nb'].map(purpose => [{ id: f.columns.Review, name: 'Review', purpose }]), [{ id: f.columns.Review, name: 'Review', symbol: 'bug' }]]) {
     const broken = connect(async (target, init) => {
       const response = await fetch(target, init);
       return String(target).endsWith('/project-planning') ? Response.json({ ...await response.json() as object, boardColumns }) : response;
     });
     await expect(broken.client.projectPlanning(broken.scope, { action: 'read', source: 'ideas' })).rejects.toThrow(TEAM_ORDER_INVALID);
   }
+  const described = connect(async (target, init) => {
+    const response = await fetch(target, init);
+    if (!String(target).endsWith('/project-planning')) return response;
+    const payload = await response.json() as { ideaColumns: object[] };
+    return Response.json({ ...payload, ideaColumns: payload.ideaColumns.map(column => ({ ...column, purpose: 'Defekte Dinge' })) });
+  });
+  await expect(described.client.projectPlanning(described.scope, { action: 'read', source: 'ideas' })).rejects.toThrow(TEAM_ORDER_INVALID);
 });

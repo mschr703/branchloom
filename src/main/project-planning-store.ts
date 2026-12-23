@@ -13,6 +13,7 @@ import { referenceIds } from './card-reference-lock';
 import { recordStateSource } from './card-state-source';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { insertManualRunDependency, runDependencyRows } from './parallel-runs';
+import { withPurpose } from './planning-board-columns';
 import { projectPauseRequested } from './project-pause';
 import { scanModelContext, sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -166,8 +167,8 @@ function snapshot(store: StudioStore, projectId: string, actor: ReturnType<typeo
   const canPlan = canApply && (!actor || actor.start);
   const columns = db.prepare('SELECT id, name, auto_start FROM columns WHERE project_id=? ORDER BY position, id').all(projectId) as
     { id: string; name: string; auto_start: number }[];
-  const boardColumns = columns.filter(column => !column.auto_start)
-    .map(({ id, name }) => ({ id, name: actor ? teamLabel(name) : name }));
+  const boardColumns = withPurpose(db, projectId, columns.filter(column => !column.auto_start)
+    .map(({ id, name }) => ({ id, name: actor ? teamLabel(name) : name })));
   const digest = createHash('sha256').update(JSON.stringify([projectId, actor, columns, rows, edges, routes, runs,
     queue.state, queue.updatedAt, canApply, ...references])).digest('hex');
   const cards = Array.from(active.values(), ({ id, title, columnId, column, priority, area }) => ({
