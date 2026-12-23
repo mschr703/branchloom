@@ -25,6 +25,7 @@ import { checkWorkerStep, installWorkerSteps, prepareWorkerStep } from './team-w
 import { installTeamMemberReviewRoute } from './team-member-review-route';
 import type { TeamMemberReviewMove } from '../shared/team-member-review-route';
 import { captureRunHandoff } from './team-run-handoff';
+import { runEvidence, saveRunEvidence } from './team-run-evidence';
 import { teamRunGate, TEAM_RUN_BLOCKED } from './team-run-gate';
 import { isCardReference, REFERENCE_LOCKED } from './card-reference-lock';
 import { teamRepositories } from './project-repository-store';
@@ -106,6 +107,8 @@ export type TeamMemberRunSummary = Omit<TeamMemberRun, 'cardBrief' | 'cardPlanni
   reviewMove?: TeamMemberReviewMove;
   /** The reader may not see code. An empty path list then says nothing about the result. */
   codeHidden?: true;
+  /** Released project knowledge the device handed over with this start. */
+  knowledge?: import('../shared/run-knowledge').RunEvidence[];
 };
 
 export type TeamMemberRunEventKind = 'reserved' | 'dispatching' | 'running' | 'succeeded' |
@@ -776,7 +779,7 @@ function ownedMemberRun(db: Database.Database, input: { credential: string; proj
 
 /** Claim before local process launch. A lost claim response is uncertain and is never replayed as a new launch. */
 export function claimTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
-  runId: string; deviceId: string; coordination?: TeamCoordinationRef; supplementDigest?: string; repository?: RunRepository },
+  runId: string; deviceId: string; coordination?: TeamCoordinationRef; supplementDigest?: string; repository?: RunRepository; knowledge?: unknown },
   hosted = false): { run: TeamMemberRun; claimed: boolean; stepDigest?: string; repository?: RunRepository;
     handoff?: import('../shared/team-run-handoff').TeamRunHandoff } {
   return store.db.transaction(() => {
@@ -821,6 +824,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
         throw Error('Invalid team member run request.');
       store.db.prepare('INSERT INTO team_run_supplements (run_id,channel_hash) VALUES (?,?)').run(row.id, input.supplementDigest);
     }
+    if (input.knowledge !== undefined) saveRunEvidence(store, row.project_id, row.id, input.knowledge);
     if (group) bindManagerRun(store.db, group, 'member', row.id, row.card_id);
     return { run: withMemberDesign(store, memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow)),
       claimed: true, ...step, ...(repository ? { repository } : captureRunHandoff(store, row.id, gate, group)) };
@@ -971,7 +975,8 @@ export function teamMemberRunForCard(db: Database.Database, credential: string, 
   const row = db.prepare('SELECT * FROM team_member_runs WHERE project_id = ? AND card_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
     .get(projectId, cardId) as TeamMemberRunRow | undefined;
   if (!row) return null;
-  const { cardBrief: _privateBrief, cardPlanningContext: _privatePlan, ...visible } = memberRun(row);
+  const { cardBrief: _privateBrief, cardPlanningContext: _privatePlan, ...run } = memberRun(row);
+  const visible = { ...run, ...runEvidence(db, row.id) };
   if (!permits(db, actor, projectId, 'read_code')) return { ...visible, changedPaths: [], codeHidden: true };
   const reviewMove = row.state === 'succeeded' && reviewMoves(db, projectId, [row.id]).get(row.id);
   return reviewMove ? { ...visible, reviewMove } : visible;

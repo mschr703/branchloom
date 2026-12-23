@@ -36,7 +36,7 @@ import { findRunKnowledge } from './team-run-knowledge';
 import { teamCardReferences } from './team-card-references';
 import { REFERENCE_LOCKED } from './card-reference-lock';
 import { checkedKnowledgeRequest, isKnowledgeRequest } from '../shared/card-knowledge';
-import { checkedRunKnowledgeRequest, isRunKnowledgeRequest } from '../shared/run-knowledge';
+import { checkedRunKnowledgeRequest, isRunKnowledgeRequest, RUN_KNOWLEDGE_STALE } from '../shared/run-knowledge';
 import { checkedReferenceRequest, REFERENCE_INVALID } from '../shared/card-reference';
 import { changeTeamCardArchive, readTeamCardArchive, reviewTeamCardArchive } from './team-card-archive';
 import { hasArchiveRequests } from './team-archive-requests';
@@ -1390,7 +1390,7 @@ export class TeamCoordinatorHttp {
         if (memberRunAction[3] === 'claim') return reply(response, 200, claimTeamMemberRun(this.store, {
           ...input, coordination: value.coordination as import('../shared/team-coordination').TeamCoordinationRef | undefined,
           repository: value.repository as RunRepository | undefined,
-          supplementDigest: value.supplementDigest as string | undefined },
+          supplementDigest: value.supplementDigest as string | undefined, knowledge: value.knowledge },
           this.hostedAccountsRequired));
         if (memberRunAction[3] === 'cancel') return reply(response, 200, { run: cancelTeamMemberRun(this.store, input) });
         return reply(response, 200, { run: reportTeamMemberRun(this.store, { ...input,
@@ -1645,7 +1645,7 @@ export class TeamCoordinatorHttp {
         message === TEAM_ORDER_CHANGED || message === TEAM_ORDER_LOCKED) {
         reply(response, message === TEAM_ORDER_DENIED ? 403 : message === TEAM_ORDER_CYCLE ? 422
           : message === TEAM_ORDER_CHANGED ? 409 : message === TEAM_ORDER_LOCKED ? 423 : 400, { error: message });
-      } else if (message === AREA_CHANGED || message === TEAM_RUN_BLOCKED || message === REFERENCE_LOCKED || message === 'Team coordination changed. Reload before retrying.' ||
+      } else if (message === AREA_CHANGED || message === TEAM_RUN_BLOCKED || message === REFERENCE_LOCKED || message === RUN_KNOWLEDGE_STALE || message === 'Team coordination changed. Reload before retrying.' ||
         message === 'Team coordination is locked by an active run.' ||
         message === 'Team coordination message limit reached.') {
         reply(response, 409, { error: message });

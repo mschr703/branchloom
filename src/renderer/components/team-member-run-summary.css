@@ -3,7 +3,7 @@
 .team-member-run-summary-line>span:last-child{color:var(--muted)}
 .team-member-run-signal{flex:none;width:7px;height:7px;border-radius:50%;background:var(--muted)}
 .team-member-run-signal.is-active{background:var(--focus)}
-.team-member-run-summary p{margin:7px 0;color:var(--muted);line-height:1.5}
+.team-member-run-summary p{margin:7px 0;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
 .team-member-run-summary small{color:var(--muted);font-size:12px}
 .team-member-run-paths{margin-top:10px}
 .team-member-run-paths summary{width:max-content;max-width:100%;cursor:pointer;color:var(--text);font-weight:600}

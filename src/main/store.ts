@@ -79,6 +79,7 @@ import { TEAM_SPLIT_SOURCES } from './team-idea-split';
 import { installTeamTrelloIdeas } from './team-trello-ideas';
 import { installTeamRunHandoff } from './team-run-handoff';
 import { installTeamFollowStarts } from './team-follow-start';
+import { installRunEvidence } from './team-run-evidence';
 import { installTeamRunGate } from './team-run-gate';
 import { installRunSupplements } from './team-run-supplement-store';
 import { installTeamRepairs } from './team-repair';
@@ -396,6 +397,7 @@ export class StudioStore {
     installWorkflowRounds(this.db);
     installTeamWorkflowPlans(this.db);
     installTeamRunGate(this.db);
+    installRunEvidence(this.db);
     installRunSupplements(this.db);
     installTeamRunHandoff(this.db);
     installProjectRunPause(this.db);

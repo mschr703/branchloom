@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { CARD_MEMORY_MAX_CHARACTERS } from '../shared/card-memory';
 import type { ReferenceChoice } from '../shared/card-reference';
 import { checkedRunChoice, RUN_KNOWLEDGE_OFFERS, RUN_KNOWLEDGE_STALE, runKnowledgeText, type RunKnowledge, type RunKnowledgeItem,
@@ -12,6 +11,7 @@ import { safeArchiveTitle } from './team-archive-requests';
 import { READ_DESCRIPTION } from './team-card-brief';
 import { withheldKnowledge } from './team-card-knowledge';
 import type { TeamRemoteClient } from './team-remote-client';
+import { releaseStamp } from './team-run-evidence';
 import { requireTeamProjectCapability } from './team-workspace';
 
 /** The team server suggests released references for one open task. Only people who may read card texts get an answer. */
@@ -29,8 +29,7 @@ export function findRunKnowledge(store: StudioStore, credential: string, { proje
     return { projectId, cardId, total: items.length, blocked: items.filter(withheldKnowledge).length,
       limited: limited || open.length > chosen.length + RUN_KNOWLEDGE_OFFERS,
       items: open.slice(0, chosen.length + RUN_KNOWLEDGE_OFFERS).map(({ item, reason }): RunKnowledgeItem => ({ id: item.id,
-        stamp: createHash('sha256').update(JSON.stringify([projectId, item.id, item.stamp])).digest('hex'),
-        title: safeArchiveTitle(item.title), ...knowledgePassage(item), releasedAt: item.released, reason })) };
+        stamp: releaseStamp(projectId, item), title: safeArchiveTitle(item.title), ...knowledgePassage(item), releasedAt: item.released, reason })) };
   })();
 }
 

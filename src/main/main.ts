@@ -978,7 +978,7 @@ function installIpc(): void {
         !input.workflowStep) : '';
       const knowledge = input.knowledge && !correction && !follow
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, roleContext, knowledge,
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, roleContext, knowledge, knowledgeSources: input.knowledge,
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
         workflowStep: input.workflowStep,

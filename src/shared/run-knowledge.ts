@@ -27,6 +27,9 @@ export interface RunKnowledge {
   total: number; blocked: number; limited: boolean;
 }
 
+/** What the evidence of a claimed run says about its project knowledge. The text stays out. */
+export type RunEvidence = Pick<RunKnowledgeItem, 'id' | 'title' | 'releasedAt'>;
+
 /** Exactly the lines a run receives beside its task. */
 export const runKnowledgeText = (items: readonly RunKnowledgeItem[]) => formatCardMemory(items.map(({ id, title, text, truncated, releasedAt, reason, stamp }) =>
   ({ id, kind: 'reference', title, excerpt: text, truncated, updatedAt: releasedAt, reason, warning: RUN_KNOWLEDGE_HINT, fingerprint: stamp })));
@@ -50,6 +53,8 @@ function stamp(value: unknown) {
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw Error(RUN_KNOWLEDGE_INVALID);
   return value;
 }
+const title = (value: unknown): value is string => typeof value === 'string' && !!value && value.length <= 200 && !/[\x00-\x1f\x7f]/.test(value);
+const date = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
 export const checkedRunChoice = (value: unknown): ReferenceChoice[] => list(value, RUN_KNOWLEDGE_LIMIT, item => {
@@ -74,11 +79,21 @@ export function checkedRunKnowledge(value: unknown, request: RunKnowledgeRequest
     throw Error(RUN_KNOWLEDGE_INVALID);
   const items = list(row.items, RUN_KNOWLEDGE_LIMIT + RUN_KNOWLEDGE_OFFERS, (item): RunKnowledgeItem => {
     const entry = fields(item, ['id', 'stamp', 'title', 'text', 'truncated', 'releasedAt', 'reason']);
-    const { title, text, truncated, releasedAt } = entry, reason = reasons.find(known => known === entry.reason);
-    if (typeof title !== 'string' || !title || title.length > 200 || /[\x00-\x1f\x7f]/.test(title) || typeof text !== 'string' || !text ||
-        text.length > KNOWLEDGE_TEXT || typeof truncated !== 'boolean' || typeof releasedAt !== 'string' ||
-        !Number.isFinite(Date.parse(releasedAt)) || !reason) throw Error(RUN_KNOWLEDGE_INVALID);
-    return { id: id(entry.id), stamp: stamp(entry.stamp), title, text, truncated, releasedAt, reason };
+    const { text, truncated } = entry, reason = reasons.find(known => known === entry.reason);
+    if (!title(entry.title) || typeof text !== 'string' || !text || text.length > KNOWLEDGE_TEXT || typeof truncated !== 'boolean' ||
+        !date(entry.releasedAt) || !reason) throw Error(RUN_KNOWLEDGE_INVALID);
+    return { id: id(entry.id), stamp: stamp(entry.stamp), title: entry.title, text, truncated, releasedAt: entry.releasedAt, reason };
   }, item => item.id);
   return { projectId: request.projectId, cardId: request.cardId, items, total, blocked, limited };
+}
+
+/** A run without project knowledge has no list at all. */
+export function checkedRunEvidence(value: unknown): RunEvidence[] {
+  const items = list(value, RUN_KNOWLEDGE_LIMIT, item => {
+    const entry = fields(item, ['id', 'title', 'releasedAt']);
+    if (!title(entry.title) || !date(entry.releasedAt)) throw Error(RUN_KNOWLEDGE_INVALID);
+    return { id: id(entry.id), title: entry.title, releasedAt: entry.releasedAt };
+  }, item => item.id);
+  if (!items.length) throw Error(RUN_KNOWLEDGE_INVALID);
+  return items;
 }

@@ -91,10 +91,17 @@ it('hands the chosen project knowledge to the local agent and keeps it out of ev
   const f = fixture(), received = join(f.root, 'received.txt');
   writeFileSync(join(f.root, 'synthetic-agent.cjs'), `require('node:fs').writeFileSync(${JSON.stringify(received)}, process.argv[2]);`);
   const spies = (['reserveMemberRun', 'claimMemberRun', 'reportMemberRun'] as const).map(name => vi.spyOn(f.remote, name));
-  const result = await runTeamMemberWorker({ ...f.input, remote: f.remote, knowledge: 'Projektwissen: Eine Münze ist die kleinste Währung.' });
+  const knowledgeSources = [{ id: randomUUID(), stamp: 'a'.repeat(64) }];
+  const result = await runTeamMemberWorker({ ...f.input, remote: f.remote, knowledge: 'Projektwissen: Eine Münze ist die kleinste Währung.', knowledgeSources });
   expect(result.state).toBe('succeeded');
   expect(readFileSync(received, 'utf8')).toContain('Use sample data.\n\nProjektwissen: Eine Münze ist die kleinste Währung.');
   expect(JSON.stringify(spies.map(spy => spy.mock.calls))).not.toContain('Münze');
+  // The team server learns which releases were used, and only when the run is claimed.
+  expect(spies.map(spy => spy.mock.calls.filter(([call]) => 'knowledge' in call).length)).toEqual([0, 1, 0]);
+  expect(spies[1]!.mock.calls[0]![0]).toMatchObject({ knowledge: knowledgeSources });
+  const plain = fixture(), claim = vi.spyOn(plain.remote, 'claimMemberRun');
+  await runTeamMemberWorker({ ...plain.input, remote: plain.remote, knowledge: '', knowledgeSources: [] });
+  expect(claim.mock.calls[0]![0]).not.toHaveProperty('knowledge');
   // A credential never reaches a process, even if it slipped through every earlier check.
   const blocked = fixture();
   await expect(runTeamMemberWorker({ ...blocked.input, remote: blocked.remote, knowledge: 'Token ghp_' + 'a1B2'.repeat(9) })).rejects.toThrow('Project knowledge');

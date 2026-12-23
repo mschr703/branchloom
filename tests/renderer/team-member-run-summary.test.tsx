@@ -91,3 +91,21 @@ it('never presents a withheld file list as a run without changes', async () => {
     expect(host.textContent).toContain('Keine geänderten Dateien gemeldet');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
+
+it('names the project knowledge a run received, with its release, and nothing for other runs', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const knowledge = [{ id: uuid('000000000011'), title: 'Münze', releasedAt: '2026-12-20T09:00:00.000Z' },
+    { id: uuid('000000000012'), title: '{0} & <Farben>', releasedAt: '2026-12-21T09:00:00.000Z' }];
+  try {
+    await act(async () => { root.render(<TeamMemberRunSummary run={run} />); });
+    expect(host.textContent).not.toContain('Projektwissen');
+    await act(async () => { root.render(<TeamMemberRunSummary run={{ ...run, state: 'running', knowledge }} />); });
+    expect(host.textContent).toContain('Mitgegebenes Projektwissen: Münze (Freigabe vom 20.12.2026), {0} & <Farben> (Freigabe vom 21.12.2026)');
+    expect([...host.querySelectorAll('bdi')].map(item => item.textContent)).toEqual(['Münze', '{0} & <Farben>']);
+    // A member without code access still sees which explanations were used.
+    await act(async () => { root.render(<TeamMemberRunSummary run={{ ...run, changedPaths: [], codeHidden: true, knowledge }} />); });
+    expect(host.textContent).toContain('Mitgegebenes Projektwissen: Münze');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});

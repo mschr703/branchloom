@@ -5,6 +5,7 @@ import { dirname, isAbsolute, relative } from 'node:path';
 import { memberWorktreeDestination } from './team-member-device';
 import { StringDecoder } from 'node:string_decoder';
 import type { CodexTokenUsage, RunContextCounts } from '../shared/usage';
+import type { ReferenceChoice } from '../shared/card-reference';
 import type { AgentPreset } from '../shared/types';
 import type { TeamCoordinationPost, TeamCoordinationRef, TeamCoordinationSnapshot,
   TeamCoordinationTarget, TeamRunCoordinationTarget } from '../shared/team-coordination';
@@ -39,7 +40,8 @@ export interface TeamMemberRunRemote {
   teamRunSupplementWorker?: import('./team-remote-client').TeamRemoteClient['teamRunSupplementWorker'];
   reserveMemberRun(input: Omit<WorkerTarget, 'runId'> & { cardId: string; expectedRevision: number; expectedMemberId?: string;
     mutationId: string; coordinationVersion?: number; stepDigest?: string; repository?: RunRepository }): Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string }>;
-  claimMemberRun(input: WorkerTarget & { coordination?: TeamCoordinationRef; supplementDigest?: string; repository?: RunRepository }): Promise<{ run: TeamMemberRun; claimed: boolean; stepDigest?: string;
+  claimMemberRun(input: WorkerTarget & { coordination?: TeamCoordinationRef; supplementDigest?: string; repository?: RunRepository;
+    knowledge?: ReferenceChoice[] }): Promise<{ run: TeamMemberRun; claimed: boolean; stepDigest?: string;
     handoff?: import('../shared/team-run-handoff').TeamRunHandoff }>;
   teamCoordination?(input: TeamCoordinationTarget): Promise<TeamCoordinationSnapshot>;
   readTeamRunCoordination?(input: TeamRunCoordinationTarget): Promise<TeamCoordinationSnapshot>;
@@ -73,6 +75,8 @@ export interface TeamMemberWorkerInput {
   roleContext?: string;
   /** Released project knowledge the person chose for this run, read again from the team right before the start. */
   knowledge?: string;
+  /** The releases behind this text. The team server confirms them with the claim and names them in the evidence. */
+  knowledgeSources?: ReferenceChoice[];
   /** Resolved by the device from the signed-in project, never a renderer-supplied path. */
   repository?: ProjectRepository;
   workflowStep?: WorkerStep;
@@ -422,7 +426,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const channel = receive ? newSupplementProof() : undefined;
     const response = await input.remote.claimMemberRun({ ...target, ...(binding && { coordination: binding }),
       ...(repository && { repository }),
-      ...(channel && { supplementDigest: channel.digest }) });
+      ...(channel && { supplementDigest: channel.digest }),
+      ...(input.knowledge && { knowledge: input.knowledgeSources }) });
     confirmedRun(response.run, input);
     if (!response.claimed || response.run.id !== run.id || response.run.state !== 'dispatching') {
       throw new Error('Member run claim is uncertain or already used. Inspect it before starting another process.');

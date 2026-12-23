@@ -9,8 +9,8 @@ import { checkedBoardReviewData, type BoardReviewChange } from '../shared/board-
 import { checkedPlanningChange, planningDigest, PLANNING_CHANGED, PLANNING_LIMIT } from './project-planning-store';
 import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
 import { checkedCardKnowledge, checkedKnowledgeRequest, type CardKnowledge, type KnowledgeRequest } from '../shared/card-knowledge';
-import { checkedRunKnowledge, checkedRunKnowledgeRequest, type RunKnowledge, type RunKnowledgeRequest } from '../shared/run-knowledge';
-import { checkedCardReferences, checkedReferenceRequest, type CardReferences, type ReferenceRequest } from '../shared/card-reference';
+import { checkedRunChoice, checkedRunEvidence, checkedRunKnowledge, checkedRunKnowledgeRequest, RUN_KNOWLEDGE_STALE, type RunKnowledge, type RunKnowledgeRequest } from '../shared/run-knowledge';
+import { checkedCardReferences, checkedReferenceRequest, type CardReferences, type ReferenceChoice, type ReferenceRequest } from '../shared/card-reference';
 import { REFERENCE_LOCKED } from './card-reference-lock';
 import { checkedData, type Change as RepoChange } from './project-repository-data';
 import { checkedRunRepository, repositoryChanged, requireRunRepository, type RunRepository } from './project-repository-run';
@@ -1068,6 +1068,7 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
     throw new Error('Coordinator returned an invalid team member run.');
   }
   item.stopRequestedAt ??= null;
+  if (item.knowledge !== undefined) item.knowledge = checkedRunEvidence(item.knowledge);
   if (includeBrief) {
     item.cardPlanningContext ??= '';
     return item as unknown as TeamMemberRun;
@@ -2300,13 +2301,14 @@ export class TeamRemoteClient {
   }
 
   async claimMemberRun(input: { workspaceId: string; projectId: string; runId: string; deviceId: string; coordination?: TeamCoordinationRef;
-    supplementDigest?: string; repository?: RunRepository }):
+    supplementDigest?: string; repository?: RunRepository; knowledge?: ReferenceChoice[] }):
     Promise<{ run: TeamMemberRun; claimed: boolean; stepDigest?: string; handoff?: TeamRunHandoff; repository?: RunRepository }> {
     if (![input.projectId, input.runId, input.deviceId].every((value) => UUID.test(value))) throw new Error('Invalid member run claim.');
     const repository = checkedRunRepository(input.repository);
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/member-runs/${input.runId}/claim`, { deviceId: input.deviceId,
-        coordination: input.coordination, supplementDigest: input.supplementDigest, repository }));
+        coordination: input.coordination, supplementDigest: input.supplementDigest, repository,
+        knowledge: input.knowledge && checkedRunChoice(input.knowledge) }));
     if (!value || typeof value.claimed !== 'boolean' || (repository && (value.handoff !== undefined || value.stepDigest !== undefined)))
       throw new Error('Coordinator returned an invalid member run claim.');
     const run = checkedMemberRun(value.run, input.projectId, true);
@@ -3723,7 +3725,7 @@ export class TeamRemoteClient {
       if (detail?.error === repositoryChanged)
         throw new Error('Prüfe das ausgewählte Repository, den freigegebenen Stand und deinen Zugriff.');
       if (detail?.error === STEP_CHANGED) throw Error(STEP_CHANGED);
-      if (detail?.error === REFERENCE_LOCKED) throw Error(REFERENCE_LOCKED);
+      if (detail?.error === REFERENCE_LOCKED || detail?.error === RUN_KNOWLEDGE_STALE) throw Error(detail.error);
       if (detail?.error === 'Team coordination needs review.')
         throw new Error('Bitte die Absprache im Team-Memory prüfen und Branchloom bei Bedarf aktualisieren.');
     }
