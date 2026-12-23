@@ -5,6 +5,7 @@ import { agentLabels } from './components/agent-language';
 import { answerPauseCopy } from './components/answer-pause-language';
 import { questionJumpCopy } from './components/QuestionJumpSetting';
 import { deviceRunCopy } from './components/device-runs-language';
+import { eventNoticeCopy } from './components/event-notice-language';
 import { notificationCopy } from './components/notification-language';
 import { projectSettingsCopy } from './components/project-settings-language';
 import type { SettingsSection } from './components/ProjectSettingsView';
@@ -68,13 +69,14 @@ function entries(source: SettingsSource): Entry[] {
       add('columns', own('columns'), w.columns, 'team', { view: 'board' }),
     ] : [],
     add('notifications', own('notifications'), w.notifications, 'device', { notifications: true }),
+    add('sounds', language => eventNoticeCopy[language].heading, w.sounds, 'device', { notifications: true }),
     add('version', own('version'), w.version, 'device', { section: 'updates' }),
     add('account', own('account'), w.account, 'account', { account: true }),
   ];
 }
 
 /** Known gaps. Naming them is more honest than an empty list or a loosely related hit. */
-const gaps = ['columnWidth', 'pushToTalk', 'sounds'] as const;
+const gaps = ['columnWidth', 'pushToTalk'] as const;
 
 function normalize(value: string): string {
   return value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[-_’']/g, '');

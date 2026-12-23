@@ -115,6 +115,7 @@ import { previewTaskRevisionCleanup } from './task-revision-cleanup';
 import { CommandTerminalRunner } from './command-terminal';
 import { TeamTerminalService } from './team-terminal';
 import { GraphicsAcceleration } from './graphics-acceleration';
+import { createEventNotices } from './event-notice-app';
 import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, verifiedCardWorktreePath } from './git-worktree';
 import { gitDefaults, saveGitDefaults, startsInOwnFolder } from './git-defaults';
 import { folderExtras, previewFolderExtra, saveFolderExtras } from './worktree-extras';
@@ -499,8 +500,11 @@ function installIpc(): void {
   };
   const designProofCollector = new DesignProofCollector(db, boundedPng);
   agentBrowserBridge?.setProofCollector(designProofCollector);
+  const eventNotices = createEventNotices(db, userDataDirectory, () => window);
+  app.once('before-quit', () => eventNotices.dispose());
   runner = new SessionRunner(db, (event: SessionEvent) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
+    if (event.type === 'state') eventNotices.changed();
     if (event.type === 'state' && event.state !== 'running') leftoverMonitor?.look();
   }, (session, finalMessage) => {
     workflowEngine.onSessionFinished(session, finalMessage);
@@ -626,6 +630,8 @@ function installIpc(): void {
   bind('setTeamCapabilityGrant', (input: Parameters<StudioAPI['setTeamCapabilityGrant']>[0]) => teamLocalService!.setCapabilityGrant(input.projectId, input.memberId, input.capability, input.grant));
   bind('teamConnections', () => teamConnections.list());
   bind('graphicsAcceleration', (enabled?: boolean) => graphics.change(enabled));
+  bind('eventNotices', () => eventNotices.status());
+  bind('saveEventNotices', (input: Parameters<StudioAPI['saveEventNotices']>[0]) => eventNotices.save(input));
   bind('pendingTeamJoin', () => teamRemoteClient.pendingJoin());
   bind('cloudAccountOrigin', (scope?: 'distribution') => scope === 'distribution' ? distributionOrigin : cloudOrigin);
   bind('windowsDisplayLanguage', () => process.platform === 'win32' ? app.getPreferredSystemLanguages()[0] ?? null : null);
@@ -1753,7 +1759,11 @@ function installIpc(): void {
   bind('suggestWorkflowPlan', (input: Parameters<StudioAPI['suggestWorkflowPlan']>[0]) => suggestions.suggest(input));
   bind('cancelWorkflowPlanSuggestion', (requestId: string) => suggestions.cancel(requestId));
   bind('proposeWorkflow', (input: { projectId: string; request: string }) => proposeWorkflow(db, input));
-  bind('proposeReviewedWorkflow', async (input: { projectId: string; request: string }) => saveReviewedPlan(db, { ...input, proposal: await proposeWorkflow(db, input) }));
+  bind('proposeReviewedWorkflow', async (input: { projectId: string; request: string }) => {
+    const plan = saveReviewedPlan(db, { ...input, proposal: await proposeWorkflow(db, input) });
+    eventNotices.planned(plan.id);
+    return plan;
+  });
   bind('reviseReviewedPlan', (input: Parameters<StudioAPI['reviseReviewedPlan']>[0]) => reviseReviewedPlan(db, input));
   bind('reviewedPlans', (projectId: string) => listReviewedPlans(db, projectId));
   bind('planComments', (planId: string) => listPlanComments(db, planId));

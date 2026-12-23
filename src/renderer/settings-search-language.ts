@@ -16,7 +16,6 @@ export const settingTitles = {
   account: line('Profil, Bild und Teams', 'Profile, picture and teams', 'Profil, photo et équipes', '个人资料、头像和团队', 'Профиль, фото и команды'),
   columnWidth: line('Spaltenbreite', 'Column width', 'Largeur des colonnes', '列宽', 'Ширина столбцов'),
   pushToTalk: line('Push-to-Talk', 'Push to talk', 'Appuyer pour parler', '按键说话', 'Нажми и говори'),
-  sounds: line('Töne', 'Sounds', 'Sons', '提示音', 'Звуки'),
 };
 
 /** Everyday words people type for a setting. Titles are searched as well. */
@@ -46,14 +45,13 @@ export const settingWords = {
   account: line('Konto Profilbild Avatar Anzeigename Anmeldung Abmelden Geräte', 'account avatar display name sign in sign out devices', 'compte avatar nom affiché connexion déconnexion appareils', '账户 头像 显示名称 登录 退出 设备', 'аккаунт аватар имя вход выход устройства'),
   columnWidth: line('Spalten breiter schmaler', 'wider narrower columns', 'colonnes plus larges étroites', '更宽 更窄', 'столбцы шире уже'),
   pushToTalk: line('Sprechtaste gedrückt halten', 'hold to speak talk key', 'maintenir pour parler touche', '按住说话', 'удерживать клавишу говорить'),
-  sounds: line('Ton Klang Lautstärke Signalton stumm', 'sound volume mute chime', 'son volume muet', '声音 音量 静音', 'звук громкость без звука'),
+  sounds: line('Ton Klang Lautstärke Signalton stumm Rückfrage Absturz abgestürzt wartet fertig fehlgeschlagen Systemhinweis', 'sound volume mute chime question crash waiting finished failed desktop notification', 'son volume muet question plantage attente terminé échec notification système', '声音 音量 静音 提问 崩溃 等待 完成 失败 系统通知', 'звук громкость без звука вопрос сбой ожидание готово ошибка системное уведомление'),
 };
 
 /** Asked for often, but not adjustable yet. */
 export const missingNotes = {
   columnWidth: line('Noch nicht einstellbar. Alle Spalten im Board sind gleich breit.', 'Not adjustable yet. All board columns have the same width.', 'Pas encore réglable. Toutes les colonnes du tableau ont la même largeur.', '尚不可调整。看板中所有列的宽度相同。', 'Пока не настраивается. Все столбцы доски одинаковой ширины.'),
   pushToTalk: line('Noch nicht verfügbar. Du startest und beendest eine Aufnahme mit einem Klick.', 'Not available yet. Start and stop a recording with a click.', 'Pas encore disponible. Un clic lance puis arrête l’enregistrement.', '尚不可用。点击即可开始和结束录音。', 'Пока недоступно. Запись начинается и заканчивается щелчком.'),
-  sounds: line('Branchloom hat keine eigenen Töne und dafür noch keinen Schalter.', 'Branchloom has no sounds of its own and no switch for them yet.', 'Branchloom n’a pas de sons propres ni de réglage pour cela.', 'Branchloom 没有自带提示音，也没有相应开关。', 'В Branchloom нет собственных звуков и настройки для них.'),
 };
 
 const strings = {

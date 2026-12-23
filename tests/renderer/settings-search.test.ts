@@ -92,8 +92,14 @@ describe('settings search', () => {
     expect(findSettings('Denkstufe', 'linked', 'de')[0]).toMatchObject({ id: 'effort', scope: 'project' });
   });
 
+  it('finds sounds and single events in every kind of project', () => {
+    for (const source of ['none', 'local', 'linked', 'shared'] as const) for (const word of ['Töne', 'Lautstärke', 'Rückfrage', 'Absturz'])
+      expect(findSettings(word, source, 'de')[0]).toMatchObject({ id: 'sounds', scope: 'device', go: { notifications: true }, place: 'Mitteilungen' });
+    expect(findSettings('volume', 'local', 'en')[0]).toMatchObject({ id: 'sounds' });
+  });
+
   it('says plainly when Branchloom has no such setting instead of pointing somewhere else', () => {
-    for (const [query, id] of [['Spaltenbreite', 'columnWidth'], ['Push-to-Talk', 'pushToTalk'], ['Töne', 'sounds']]) {
+    for (const [query, id] of [['Spaltenbreite', 'columnWidth'], ['Push-to-Talk', 'pushToTalk']]) {
       const [hit, ...rest] = findSettings(query!, 'local', 'de');
       expect(hit).toMatchObject({ id, go: null, scope: null });
       expect(hit!.note).toMatch(/noch nicht|keine/i);

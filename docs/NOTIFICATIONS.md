@@ -1,0 +1,40 @@
+# Notifications and sounds
+
+The bell lists open work of this device. On top of that, a person can choose a desktop notification, a sound, or both for single events. After an update every event is off, so nobody gets more notices than before.
+
+| Event | Announced when |
+| --- | --- |
+| Question from an agent | A running card session saved a question that has no answer yet. |
+| Agent run failed | A run of this device ended with an error. A run stopped by a person is not announced. |
+| Check failed | A browser check of a card failed or broke off, or its automatic npm test failed. |
+| A workflow is waiting for you | A workflow needs an approval, a manual step or a review, reached a stop point, or could not start. A queue stopped by itself. Pauses chosen by a person are not announced. |
+| Agent without new output | A running agent printed nothing for 10 minutes and has no open question. It may be thinking or waiting for input, Branchloom cannot tell which. |
+| Plan is ready | An agent finished a workflow plan for review. Edits by a person are not announced. |
+| Agent run finished | A run ended without an error. This does not say that the task is done or correct. |
+
+## One notice for each event
+
+- Events that existed before the switch was turned on, or before Branchloom started, are not announced.
+- A failed run also pauses its workflow. Within one minute, a less urgent event of the same card is left out. The table starts with the most urgent event.
+- Several events of one kind at the same moment share one notification with a number. A click on it opens the list in the bell. A click on a single one opens the card, workflow, queue, plan or check.
+- One moment plays one sound. The notification itself is silent.
+- While Branchloom has the focus, only the sound plays.
+- Work that the bell already lists as open is not listed a second time under "New events".
+
+## Quiet hours
+
+Quiet hours suppress notifications and sounds of these events. The events still appear in the bell and are not announced later. Reminders for team meetings keep their own quiet hours, see [Calendar](CALENDAR.md).
+
+## Privacy
+
+A notification can appear on a lock screen. It names the kind of event only, never a project, card, question or file. The settings are stored in `event-notices.json` in the app data folder of this device and contain no work.
+
+Sounds are made in the app. There is no sound file and no request to a server.
+
+## Limits
+
+- Notices need a running Branchloom. A run interrupted by closing the app appears in the bell after the next start.
+- The list of new events starts empty with every start of the app.
+- Only runs on this device are covered. Runs of other team members appear under team messages.
+- A finished board plan of the team manager is not announced yet.
+- If the operating system refuses a notification, the settings say so after the attempt.

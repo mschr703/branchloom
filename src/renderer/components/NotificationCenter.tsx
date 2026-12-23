@@ -5,12 +5,17 @@ import { currentReview, sameReview } from '../team-review-followup';
 import { PublishReviewFollowups, type ReviewFeed } from './ReviewFollowups';
 import { reviewText } from './review-followup-language';
 import { ArrowRight, Bell, SlidersHorizontal, X } from 'lucide-react';
+import { eventNoticeText } from '../../shared/event-notice-text';
+import type { EventNoticeTarget } from '../../shared/event-notices';
 import type { GlobalInboxItem, GlobalInboxPage } from '../../shared/global-inbox';
 import type { ReleaseUpdateState } from '../../shared/release-update';
 import type { TeamProjectMessage } from '../../shared/team-project-discussion';
 import type { AgentPreset } from '../../shared/types';
 import { languageLocale, russianCountForm, type LanguagePreference } from '../language';
 import { notificationCopy } from './notification-language';
+import { eventNoticeCopy } from './event-notice-language';
+import { EventNoticeSettings } from './EventNoticeSettings';
+import { eventNoticeItem, useEventNotices } from '../event-notices';
 import { INBOX_CHANGED_EVENT } from '../decision-navigation';
 import { scheduleVisibleInboxRefresh } from '../inbox-refresh';
 import { loadTeamCalendarNotices, type TeamCalendarNotice } from '../team-calendar-notices';
@@ -141,7 +146,7 @@ export function readSeenNotifications(storage: Pick<Storage, 'getItem'> | null):
   } catch { return []; }
 }
 
-export function recordSeenNotifications(storage: Pick<Storage, 'setItem'> | null, current: string[], items: GlobalInboxItem[]): string[] {
+export function recordSeenNotifications(storage: Pick<Storage, 'setItem'> | null, current: string[], items: Array<Pick<GlobalInboxItem, 'id' | 'recordedAt'>>): string[] {
   const next = [...new Set([...current, ...items.map(notificationFingerprint)])].slice(-MAX_SEEN);
   try { storage?.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* Keep current-session state when storage is unavailable. */ }
   return next;
@@ -167,7 +172,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   /** False while the shared projects of this device are still loading. */
   teamsReady?: boolean;
   reminderAccount?: TeamReminderAccount | null;
-  onOpenItem: (item: GlobalInboxItem) => void;
+  onOpenItem: (item: GlobalInboxItem | EventNoticeTarget) => void;
   onOpenInbox: () => void;
   onOpenTeamDiscussion?: (target: { workspaceId: string; projectId: string; topicCardId: string | null;
     runId?: string }) => void;
@@ -222,6 +227,14 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   const [dueCardsLimited, setDueCardsLimited] = useState(false);
   const [dueCardsError, setDueCardsError] = useState<'' | 'load' | 'stale' | 'access'>('');
   const [dueCardOpening, setDueCardOpening] = useState('');
+  const eventText = eventNoticeCopy[language];
+  const eventNotices = useEventNotices(language, preferences.mutedAgentIds, (target) => {
+    if (!target) { setSettingsOpen(false); setOpen(true); return; }
+    const known = eventNotices.status?.recent.find((item) => item.open.id === target.id);
+    if (known) markSeen([eventNoticeItem(known)]);
+    setOpen(false);
+    onOpenItem(target);
+  });
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const request = useRef(0);
@@ -481,7 +494,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     return () => window.removeEventListener(OPEN_NOTIFICATION_SETTINGS, show);
   }, []);
 
-  function markSeen(items: GlobalInboxItem[]) {
+  function markSeen(items: Array<Pick<GlobalInboxItem, 'id' | 'recordedAt'>>) {
     setSeen((current) => recordSeenNotifications(availableStorage(), current, items));
   }
 
@@ -495,7 +508,10 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   const unreadRuns = runNotices.filter((item) => item.projectId === activeProjectId &&
     preferences.teamMessages && runBaselines.includes(teamRunNoticeScopeKey(item)) &&
     !runSeen.includes(teamRunNoticeFingerprint(item)));
-  const badge = unseen + unreadTeam.length + unreadRuns.length + calendarNotices.length + dueCards.length + updateCount;
+  // The inbox below already lists some of the same work. One event appears once.
+  const newEvents = (eventNotices.status?.recent ?? []).filter((item) => !shownPage?.items.some((other) => other.id === item.open.id) &&
+    !seen.includes(notificationFingerprint(eventNoticeItem(item))));
+  const badge = unseen + newEvents.length + unreadTeam.length + unreadRuns.length + calendarNotices.length + dueCards.length + updateCount;
   const label = t.notifications;
   function changePreference(key: Exclude<keyof NotificationPreferences, 'mutedAgentIds'>, value: boolean) {
     setPreferences((current) => {
@@ -583,7 +599,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
     <button ref={trigger} className="icon-button notification-trigger" type="button" title={label}
       aria-label={`${label}${badge ? `: ${newCount(badge)}` : ''}`}
       aria-expanded={open} aria-haspopup="dialog" onClick={() => {
-        if (!open) { teamRefresh.current?.(); runRefresh.current?.(); calendarRefresh.current?.(); dueCardRefresh.current?.(); }
+        if (!open) { teamRefresh.current?.(); runRefresh.current?.(); calendarRefresh.current?.(); dueCardRefresh.current?.(); void eventNotices.refresh(); }
         setOpen((value) => !value);
       }}>
       <Bell size={17} aria-hidden="true" />{badge ? <span className="notification-count" aria-hidden="true">{badge > 99 ? '99+' : badge}</span> : null}
@@ -595,6 +611,8 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
           {agentsError ? <p role="status">{t.agentError}</p> : agents.map((agent) =>
             <label key={agent.id}><input type="checkbox" checked={!preferences.mutedAgentIds.includes(agent.id)} onChange={(event) => changeAgentPreference(agent.id, event.target.checked)} /><AgentIdentity agent={agent} /></label>)}
           <p>{t.agentHint}</p></div> : null}
+        {eventNotices.status ? <EventNoticeSettings status={eventNotices.status} failed={eventNotices.failed} language={language}
+          onSave={(change) => { void eventNotices.save(change); }} /> : null}
         <div className="notification-calendar-settings"><strong>{t.calendarReminders}</strong>
           <label><input type="checkbox" checked={reminderPreferences.enabled} onChange={(event) =>
             changeReminderPreferences({ enabled: event.currentTarget.checked })} />
@@ -837,6 +855,17 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
             ? t.teamsLimited
             : runTruncated ? t.olderEvents
               : t.moreRuns}</p> : null}
+      </> : null}
+      {newEvents.length ? <>
+        <div className="notification-list-heading event-notice-heading"><strong>{eventText.list}</strong>
+          <button type="button" onClick={() => markSeen(newEvents.map(eventNoticeItem))}>{eventText.markRead}</button></div>
+        {newEvents.slice(0, 5).map((item) => <button key={item.key} type="button" className="notification-item event-notice-item"
+          onClick={() => { markSeen([eventNoticeItem(item)]); setOpen(false); onOpenItem(item.open); }}>
+          <span className="notification-item-meta"><span>{eventNoticeText[language][item.kind]} · {item.projectName}</span><span className="notification-new">{t.fresh}</span></span>
+          <strong>{item.title}</strong><span className="notification-item-detail">{runNoticeTime(item.at, language)}</span>
+          <ArrowRight size={14} aria-hidden="true" />
+        </button>)}
+        {newEvents.length > 5 ? <p className="notification-more">{eventText.more}</p> : null}
       </> : null}
       <div className="notification-list-heading"><strong>{t.openWork}</strong>{unseen > 0 && shownPage ? <button type="button" onClick={() => markSeen(shownPage.items)}>{t.markRead}</button> : null}</div>
       {error ? <p className="notification-error" role="alert">{t.inboxError}</p> : null}

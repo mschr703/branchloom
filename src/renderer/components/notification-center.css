@@ -53,6 +53,7 @@
 .notification-item-meta { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 11px; }
 .notification-item-meta > span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .notification-new { color: #a34e42; font-weight: 650; }
+[data-theme='dark'] .notification-new { color: #e8a196; }
 .notification-all { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; margin-top: 9px; }
 .notification-panel .release-update-notice { width: auto; margin: 12px 0 4px; padding: 10px 0 14px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; box-shadow: none; }
 .notification-panel .release-update-actions { margin-top: 8px; }

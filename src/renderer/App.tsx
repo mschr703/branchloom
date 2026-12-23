@@ -48,6 +48,7 @@ import { failureText } from './failure-text';
 import { FailureBanner } from './components/FailureBanner';
 import { decisionNavigationStatus, useDecisionInboxIndicator } from './decision-navigation';
 import type { GlobalInboxItem } from '../shared/global-inbox';
+import type { EventNoticeTarget } from '../shared/event-notices';
 import { useVisibleTeamPresence } from './use-visible-team-presence';
 import { ProjectConflictMonitor } from './components/ProjectConflictBanner';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
@@ -265,7 +266,7 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [navigationTarget, setNavigationTarget] = useState<NavigationTarget | null>(null);
   const [openPlan, setOpenPlan] = useState<{ id: string; token: number } | null>(null);
-  const [pendingGlobalItem, setPendingGlobalItem] = useState<GlobalInboxItem | DeviceRunTarget | null>(null);
+  const [pendingGlobalItem, setPendingGlobalItem] = useState<GlobalInboxItem | DeviceRunTarget | EventNoticeTarget | null>(null);
   const decisionIndicator = useDecisionInboxIndicator(projectId);
   const [queueNavigationToken, setQueueNavigationToken] = useState(0);
   const [queueCommand, setQueueCommand] = useState<{ projectId: string; text: string; token: number } | null>(null);
@@ -642,7 +643,7 @@ export function App() {
     setQueueNavigationToken((value) => value + 1);
   }
 
-  function openGlobalItem(item: GlobalInboxItem | DeviceRunTarget) {
+  function openGlobalItem(item: GlobalInboxItem | DeviceRunTarget | EventNoticeTarget) {
     if (!projects.some((project) => project.id === item.projectId)) {
       setError(text.missingProject);
       return false;

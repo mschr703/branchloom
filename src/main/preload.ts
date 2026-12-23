@@ -70,6 +70,18 @@ const studio: StudioAPI = {
   setTeamCapabilityGrant: (input) => invoke('setTeamCapabilityGrant', input),
   teamConnections: () => invoke('teamConnections'),
   graphicsAcceleration: (enabled) => invoke('graphicsAcceleration', enabled),
+  eventNotices: () => invoke('eventNotices'),
+  saveEventNotices: (input) => invoke('saveEventNotices', input),
+  onEventNotice: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, signal: Parameters<typeof callback>[0]): void => callback(signal);
+    ipcRenderer.on('studio:event-notice', listener);
+    return () => ipcRenderer.removeListener('studio:event-notice', listener);
+  },
+  onOpenEventNotice: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, target: Parameters<typeof callback>[0]): void => callback(target);
+    ipcRenderer.on('studio:open-event-notice', listener);
+    return () => ipcRenderer.removeListener('studio:open-event-notice', listener);
+  },
   pendingTeamJoin: () => invoke('pendingTeamJoin'),
   personalAccountSupported: () => invoke('personalAccountSupported'),
   personalDeviceSessions: accountId => invoke('personalDeviceSessions', accountId),

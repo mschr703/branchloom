@@ -247,6 +247,11 @@ export interface StudioAPI {
   teamConnections(): Promise<import('../main/team-connection-store').SavedTeamConnection[]>;
   /** Reports, or changes for the next start of the app. */
   graphicsAcceleration(enabled?: boolean): Promise<import('./graphics').GraphicsState>;
+  eventNotices(): Promise<import('./event-notices').EventNoticeStatus>;
+  saveEventNotices(input: import('./event-notices').EventNoticeChange): Promise<import('./event-notices').EventNoticeStatus>;
+  onEventNotice(callback: (signal: import('./event-notices').EventNoticeSignal) => void): () => void;
+  /** Null when the clicked notification stood for several events. */
+  onOpenEventNotice(callback: (target: import('./event-notices').EventNoticeTarget | null) => void): () => void;
   pendingTeamJoin(): Promise<{ coordinatorUrl: string; displayName: string } | null>;
   personalAccountSupported(): Promise<boolean>;
   personalDeviceSessions(accountId: string): Promise<import('./cloud-account').CloudSession[]>;

@@ -129,11 +129,11 @@ it('hides hits it cannot open', async () => {
 
 it('explains a missing setting without offering a jump', async () => {
   await render({ project });
-  await search('Töne');
+  await search('Push-to-Talk');
   expect(options()[0]?.getAttribute('aria-disabled')).toBe('true');
   await key('Enter');
   await act(async () => options()[0]!.click());
-  expect(input().value).toBe('Töne');
+  expect(input().value).toBe('Push-to-Talk');
   expect(panel().id).toBe('settings-panel-app');
 });
 
