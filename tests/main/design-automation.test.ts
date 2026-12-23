@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DesignCheckSettings } from '../../src/shared/design-check';
-import type { ReviewAnswer } from '../../src/shared/design-review';
+import type { PageProblem, ReviewAnswer } from '../../src/shared/design-review';
 import type { CardStart } from '../../src/main/cli';
 import { boardReviewData } from '../../src/main/board-reviews';
 import { DesignAutomation, POINTS_GONE } from '../../src/main/design-automation';
 import { DesignChecks } from '../../src/main/design-check';
+import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
 import type { DesignReviewInput } from '../../src/main/design-review-cli';
 import { DesignReviews } from '../../src/main/design-reviews';
 import { deviceRunCount, setDeviceRunLimit } from '../../src/main/device-runs';
@@ -26,6 +27,9 @@ let card: ReturnType<typeof finishedCard>;
 let calls: { input: DesignReviewInput; answer: (value: ReviewAnswer) => void; fail: (reason: unknown) => void }[];
 let starts: CardStart[];
 let refuses: string;
+/** Cards whose page was called, and when the calls end. */
+let pages: string[];
+let paged: Promise<PageProblem | null | void> | undefined;
 let reviews: DesignReviews;
 let automation: DesignAutomation;
 let checks: DesignChecks;
@@ -34,7 +38,8 @@ const build = () => {
     calls.push({ input, answer, fail: reject });
     input.signal.addEventListener('abort', () => reject(new ReviewFailure('stopped')), { once: true });
   });
-  reviews = new DesignReviews(card.store, { run, every: 5, onFree: () => automation.advance() });
+  reviews = new DesignReviews(card.store, { run, every: 5, onFree: () => automation.advance(), pages: { wanted: (_project, approved) => approved !== null,
+    take: async work => { pages.push(work.cardId); return await paged ?? null; } } });
   automation = new DesignAutomation(card.store, reviews, input => {
     if (refuses) throw new Error(refuses);
     starts.push(input);
@@ -60,7 +65,7 @@ const assign = () => {
   boardReviewData(card.store.db, card.projectId, { action: 'assign', revision, role: 'design', cardIds: [card.cardId], required: false }, true, null);
 };
 
-beforeEach(async () => { card = finishedCard(); calls = []; starts = []; refuses = ''; build(); await settings(); });
+beforeEach(async () => { card = finishedCard(); calls = []; starts = []; refuses = ''; pages = []; paged = undefined; build(); await settings(); });
 afterEach(() => { reviews.dispose(); card.remove(); });
 
 describe('a design review that starts by itself', () => {
@@ -117,6 +122,33 @@ describe('a design review that starts by itself', () => {
     await prepare();
     await work(small);
     await started(1);
+  });
+
+  it('only calls the page after small work, and asks no agent about it', async () => {
+    const { fingerprint } = saveDevEnvironmentProfile(card.store, { projectId: card.projectId, executable: 'node', args: ['server.js', '--host=127.0.0.1', '--port={port}'], healthPath: '/', healthMarker: 'Shop ready' });
+    await settings({ pages: fingerprint });
+    let done!: () => void;
+    paged = new Promise(resolve => { done = resolve; });
+    await work(small);
+    await vi.waitFor(() => expect(pages).toEqual([card.cardId]));
+    expect(await view()).toMatchObject({ pages: 'running', review: null });
+    expect(pending()).toBe('review');
+    done();
+    await quiet();
+    expect(await view()).toMatchObject({ pages: null, review: null, next: null });
+    // Nobody gets a review that could name the reason, so the card does.
+    paged = Promise.resolve('preview');
+    await work(cwd => put(cwd, 'page.css', lines(7)));
+    await vi.waitFor(async () => expect(await view()).toMatchObject({ pages: 'preview', review: null }));
+    paged = Promise.resolve(null);
+    await work(cwd => put(cwd, 'page.css', lines(9)));
+    await vi.waitFor(async () => expect(await view()).toMatchObject({ pages: null, review: null, next: null }));
+    expect(pages).toHaveLength(3);
+    // Work without anything visible needs no picture either.
+    await work(cwd => put(cwd, 'notes.txt', lines(3)), { card: another() });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(pages).toHaveLength(3);
+    expect(calls).toHaveLength(0);
   });
 
   it('checks a card once by itself, and again only where every change counts', async () => {

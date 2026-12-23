@@ -31,7 +31,7 @@ beforeEach(() => {
     projectCodexWorkflowAccess: vi.fn().mockResolvedValue({ mode: 'workspace' }),
     directReviewRoute: vi.fn().mockResolvedValue({ enabled: false, targetColumnId: null, revision: 0 }),
     designCheck: vi.fn().mockResolvedValue({ projectId: 'p', revision: 0, mode: 'suggest', reviewer: null, reviewers: [],
-      settings: { mode: null, rules: { also: [], except: [] }, limits: { files: 3, lines: 120 } } }),
+      settings: { mode: null, rules: { also: [], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10, pages: null }, pages: { state: 'none', preview: null } }),
     gitDefaults: vi.fn().mockResolvedValue({ projectId: 'p', repositoryId: 'r', repositoryPath: 'C:\\Samples\\project', checkedOut: 'main', baseMissing: false,
       defaults: { baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false }, branches: [{ ref: 'refs/heads/main', name: 'main', remote: false }],
       fetch: { remote: null, lastSuccessAt: null, lastAttemptAt: null, problem: null, nextAt: null } }),

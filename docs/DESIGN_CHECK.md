@@ -21,7 +21,7 @@ Arbeit gilt als größer, sobald sie beide Grenzen des Projekts erreicht, am Anf
 | Fall | Ergebnis |
 | --- | --- |
 | Keine Designdatei geändert | Nichts |
-| Kleine Änderung | Nur die Zahlen |
+| Kleine Änderung | Kein Agent, nur die Zahlen. Startet die Prüfung sonst von selbst und ist die Vorschau freigegeben, auch Bilder der Seite |
 | Größere Änderung | Die Prüfung startet von selbst. Bei „Nur vorschlagen“ oder ohne gewählten Prüfer steht an der Karte ein Vorschlag |
 | Prüfer für Design vorgemerkt oder Label „Design“ | Die Prüfung startet von selbst, auch bei „Nur vorschlagen“ |
 | „Hier nicht nötig“ an der Karte | Nichts, bis es zurückgenommen wird |
@@ -42,6 +42,14 @@ Bei „Erst fragen“ bleiben die Punkte an der Karte stehen, bis jemand **Nachb
 
 Hält jemand die Warteschlange an, enden Prüfung und Nachbessern mit ihr. Die Prüfung beginnt beim Fortsetzen neu, das Nachbessern nicht. Scheitert das Nachbessern, legt die Warteschlange die Karte mit diesem Grund zur Seite. Nach einem Neustart von Branchloom startet nichts nach, die Karte bietet dann den Knopf an. Während einer freigegebenen Arbeitsrunde startet ebenfalls nichts von selbst.
 
+## Bilder der Seite
+
+Hat das Projekt eine **Karten-Vorschau**, kann Branchloom die Seite vor der Prüfung selbst aufrufen. Das ist am Anfang aus, denn dabei läuft der Code der Karte auf diesem Gerät. Freigegeben wird es in den Projekteinstellungen unter **Designprüfung**, zusammen mit genau dem Befehl, der dort steht. Ändert jemand Befehl, Prüfpfad oder Erkennungstext, wird bis zu einer neuen Freigabe keine Seite aufgerufen.
+
+Branchloom startet die Vorschau im Arbeitsordner der Karte, nimmt die Seite in 1280 × 800, 768 × 1024 und 390 × 844 auf und beendet die Vorschau wieder. Lief sie schon, bleibt sie offen. Ein Modell ist nicht beteiligt. Der Prüfer bekommt diese neuen Bilder, und an der Karte stehen sie unter der Änderung. Dort zeigt ein Klick eines davon größer. Es sind nur Bilder von nach der letzten Arbeit zu sehen.
+
+Karten ohne eigenen Arbeitsordner bekommen keine Bilder, weil im Projektordner auch andere Arbeit liegen kann. Startet die Vorschau nicht oder fehlt eine Größe, prüft der Prüfer mit dem, was da ist, und der Grund steht am Ergebnis. Gibt es weder eine geänderte Designdatei noch ein Bild, wird niemand gefragt.
+
 ## Der Prüflauf
 
 Prüfen können Codex und Claude Code, sofern ihr Profil unter **Agenten** keine eigenen Startoptionen hat. Wer prüft, mit welchem Modell und welcher Denkstufe, steht in den Projekteinstellungen unter **Designprüfung**. Ohne Wahl fragt die Karte beim ersten Start.
@@ -51,7 +59,7 @@ Der Prüfer beginnt neu und bekommt nur:
 - Titel, Beschreibung und Abnahmekriterien der Karte und den letzten Bericht des Agenten,
 - die Gestaltungsregeln des Projekts,
 - die Änderung an den Designdateien, höchstens 100.000 Zeichen. Lange Dateien werden gekürzt, von anderen Dateien nur die Namen genannt,
-- bis zu drei vorhandene Bilder der Seite.
+- bis zu drei Bilder der Seite, neue oder schon vorhandene.
 
 Gespräche, andere Karten und übriger Code gehen nicht mit. Dateien, in denen Zugangsdaten oder private Pfade stehen könnten, werden zurückgehalten. Unter **Was der Prüfer bekommen hat** steht das Ergebnis Datei für Datei.
 
@@ -71,6 +79,6 @@ Alles bleibt auf diesem Gerät. Teamkarten zeigen die Prüfung noch nicht.
 
 ## Im Code
 
-`src/shared/design-surface.ts` enthält die Regeln, `src/main/finished-work.ts` liest Git, und `src/main/design-check.ts` führt beides zusammen. `src/main/design-review-material.ts` stellt die Unterlagen zusammen, `src/main/design-review-cli.ts` ruft das Programm auf und prüft die Antwort, `src/main/design-reviews.ts` hält Platz, Stopp und Ergebnis. `src/main/design-automation.ts` entscheidet, was von selbst folgt. `src/main/pending-reviews.ts` sagt anderen Karten, dass sie noch warten.
+`src/shared/design-surface.ts` enthält die Regeln, `src/main/finished-work.ts` liest Git, und `src/main/design-check.ts` führt beides zusammen. `src/main/design-review-material.ts` stellt die Unterlagen zusammen, `src/main/design-review-cli.ts` ruft das Programm auf und prüft die Antwort, `src/main/design-reviews.ts` hält Platz, Stopp und Ergebnis. `src/main/page-pictures.ts` startet die Vorschau und nimmt die Bilder mit der Browserprüfung aus `src/main/card-qa.ts` auf. `src/main/design-automation.ts` entscheidet, was von selbst folgt. `src/main/pending-reviews.ts` sagt anderen Karten, dass sie noch warten.
 
 Die Tests arbeiten mit nachgebauten Programmen. Claude Code braucht eine Version mit `--safe-mode`, ältere enden mit „Der Prüfer hat nicht geantwortet“.

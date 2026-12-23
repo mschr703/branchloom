@@ -6,6 +6,7 @@ export const designCheckMessages = {
   'Designprüfung: Zwischen 1 und {0} Dateien und zwischen 1 und {1} Zeilen angeben.': ['Design review: enter between 1 and {0} files and between 1 and {1} lines.', 'Vérification du design : indiquez entre 1 et {0} fichiers et entre 1 et {1} lignes.', '设计检查：请填写 1 到 {0} 个文件和 1 到 {1} 行。', 'Проверка дизайна: укажите от 1 до {0} файлов и от 1 до {1} строк.'],
   'Designprüfung: Zwischen 1 und {0} Prüfungen am Tag angeben.': ['Design review: enter between 1 and {0} reviews a day.', 'Vérification du design : indiquez entre 1 et {0} vérifications par jour.', '设计检查：请填写每天 1 到 {0} 次检查。', 'Проверка дизайна: укажите от 1 до {0} проверок в день.'],
   'Die Einstellung zur Designprüfung wurde inzwischen geändert. Bitte neu laden.': ['The design review setting has changed in the meantime. Please reload.', 'Le réglage de la vérification du design a changé entre-temps. Veuillez recharger.', '设计检查的设置已被更改。请重新加载。', 'Настройка проверки дизайна уже изменилась. Загрузите её заново.'],
+  'Die Vorschau wurde inzwischen geändert. Sieh sie dir noch einmal an.': ['The preview has changed in the meantime. Take another look at it.', 'L’aperçu a changé entre-temps. Regardez-le à nouveau.', '预览在此期间已更改。请重新查看。', 'Предпросмотр за это время изменился. Посмотрите его ещё раз.'],
   'Diese Karte gehört zu einem anderen Projekt.': ['This card belongs to another project.', 'Cette carte appartient à un autre projet.', '该卡片属于另一个项目。', 'Эта карточка относится к другому проекту.'],
 } as const satisfies Phrases;
 

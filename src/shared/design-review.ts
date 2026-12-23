@@ -8,10 +8,16 @@ export interface ReviewAnswer { verdict: ReviewVerdict; reason: string; points: 
 
 /** How much of a changed design file went to the reviewer. A withheld file looks like it holds a key or a private path. */
 export interface ReviewedFile { path: string; seen: 'whole' | 'part' | 'name' | 'withheld' }
-export interface ReviewedImage { name: string; from: 'page' | 'agent'; width: number; height: number; takenAt: string }
+/** `report` is the saved page call the picture belongs to. */
+export interface ReviewedImage { name: string; from: 'page' | 'agent'; width: number; height: number; takenAt: string; report?: string }
 
-/** Why a review has no answer. `lingering` means that the reviewer or its files could not be cleaned up for sure. */
-export type ReviewProblem = 'failed' | 'timeout' | 'stopped' | 'answer' | 'lingering' | 'interrupted' | 'changed';
+/** Why the page of a card was not called in every size: its preview was changed since the approval, it has no folder of its own, or the preview did not start or answer. */
+export type PageProblem = 'approval' | 'folder' | 'preview';
+/** Whether the preview of a project may be started for pictures. 'changed' means that the approval was for another command. */
+export interface PreviewApproval { state: 'none' | 'off' | 'on' | 'changed'; preview: { command: string; fingerprint: string } | null }
+
+/** Why a review has no answer. `lingering` means that the reviewer or its files could not be cleaned up for sure, `nothing` that there was neither a file nor a picture to judge. */
+export type ReviewProblem = 'failed' | 'timeout' | 'stopped' | 'answer' | 'lingering' | 'interrupted' | 'changed' | 'nothing';
 
 /** Model and level null follow the profile. */
 export interface ReviewerLevel { model: string | null; effort: DeviceManagerEffort | null }
@@ -31,10 +37,14 @@ export interface DesignReview {
   reviewer: DesignReviewer;
   files: ReviewedFile[];
   images: ReviewedImage[];
+  /** Why pictures of the page are missing although they were wanted. */
+  page: PageProblem | null;
   answer: ReviewAnswer | null;
   problem: ReviewProblem | null;
   /** False once a reviewed design file looks different. Null when that cannot be read. */
   current: boolean | null;
 }
 /** Enough for a mark on the board. Reviews of work that has gone on since are left out. */
-export interface DesignReviewMark { cardId: string; state: DesignReview['state']; verdict: ReviewVerdict | null; points: number }
+export interface DesignReviewMark { cardId: string; state: DesignReview['state']; verdict: ReviewVerdict | null; points: number;
+  /** The page is being called, the reviewer has not begun yet. */
+  pages?: true }

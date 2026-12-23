@@ -379,8 +379,8 @@ it('reads what the reviewers below are waiting for as soon as a design review ha
   vi.useFakeTimers();
   try {
     const seen = { id: 'r', origin: 'auto', follows: false, rework: null, state: 'running', startedAt: '2026-12-23T10:00:00.000Z', finishedAt: null, reviewer: { id: 'claude', name: 'Claude Code', kind: 'claude', model: null, effort: null },
-      files: [], images: [], answer: null, problem: null, current: true };
-    let next: object = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: seen, next: null, canRework: false, reviewer: null, reviewers: [],
+      files: [], images: [], page: null, answer: null, problem: null, current: true };
+    let next: object = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: seen, next: null, pages: null, images: [], canRework: false, reviewer: null, reviewers: [],
       decision: { action: 'review', reason: 'larger' }, surface: { size: 'larger', files: 3, lines: 200, models: 0, paths: ['a.css'] } };
     Object.assign(window.studio, { designCheck: vi.fn(async ({ action }: { action: string }) => action === 'reviews' ? [] : next) });
     await click('.review-mark');
@@ -395,7 +395,7 @@ it('reads what the reviewers below are waiting for as soon as a design review ha
 
 it('replaces the guess from the title by what the finished work really changed', async () => {
   await mount();
-  const answer = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a',
+  const answer = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', pages: null, images: [],
     decision: { action: 'none', reason: 'no-surface' }, surface: { size: 'none', files: 0, lines: 0, models: 0, paths: [] as string[] } };
   let next = answer;
   const designCheck = vi.fn(async ({ action }: { action: string }) => action === 'reviews' ? [] : next);

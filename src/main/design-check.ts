@@ -4,8 +4,10 @@ import type { DesignReviewMark, ReviewerLevel } from '../shared/design-review';
 import type { Card } from '../shared/types';
 import { deviceManagerEfforts } from '../shared/device-manager';
 import { boardReviewProfiles, chooseBoardReviewer } from './board-review-service';
+import { previewApproval } from './page-pictures';
 import type { DesignAutomation } from './design-automation';
 import { canReviewDesign } from './design-review-cli';
+import { plainImages, reviewImages } from './design-review-material';
 import { DesignReviews, latestReview, reviewMarks } from './design-reviews';
 import { finishedWork, type FinishedWork } from './finished-work';
 import type { StudioStore } from './store';
@@ -15,13 +17,15 @@ const MAX_NAMED_FILES = 8;
 const modes: readonly DesignMode[] = ['off', 'suggest', 'larger', 'any'];
 const designLabel = /^(?:design|gestaltung|oberfläche|ui|ux|ui\/ux|interface|дизайн|设计|界面)$/iu;
 
+const PREVIEW_CHANGED = 'Die Vorschau wurde inzwischen geändert. Sieh sie dir noch einmal an.';
 function checkedSettings(value: DesignCheckSettings): DesignCheckSettings {
-  const { mode, limits, rework, perDay } = value ?? {};
+  const { mode, limits, rework, perDay, pages } = value ?? {};
   const whole = (number: unknown, most: number) => Number.isInteger(number) && (number as number) >= 1 && (number as number) <= most;
   if ((mode !== null && !modes.includes(mode)) || !whole(limits?.files, MAX_SURFACE_FILES) || !whole(limits?.lines, MAX_SURFACE_LINES))
     throw new Error(`Designprüfung: Zwischen 1 und ${MAX_SURFACE_FILES} Dateien und zwischen 1 und ${MAX_SURFACE_LINES} Zeilen angeben.`);
   if (!['once', 'ask'].includes(rework) || !whole(perDay, MAX_REVIEWS_PER_DAY)) throw new Error(`Designprüfung: Zwischen 1 und ${MAX_REVIEWS_PER_DAY} Prüfungen am Tag angeben.`);
-  return { mode, rules: checkedSurfaceRules(value.rules), limits: { files: limits.files, lines: limits.lines }, rework, perDay };
+  if (pages !== null && !/^[0-9a-f]{64}$/.test(pages)) throw new Error(PREVIEW_CHANGED);
+  return { mode, rules: checkedSurfaceRules(value.rules), limits: { files: limits.files, lines: limits.lines }, rework, perDay, pages };
 }
 
 export function designCheckSettings(store: StudioStore, projectId: string): DesignCheckSettingsView {
@@ -35,7 +39,7 @@ export function designCheckSettings(store: StudioStore, projectId: string): Desi
   const agent = able.find(item => item.id === chosen);
   // A choice made for somebody else says nothing about this one.
   const level = agent && store.db.prepare('SELECT model, effort FROM design_reviewer_levels WHERE project_id = ? AND agent_id = ?').get(projectId, agent.id) as ReviewerLevel | undefined;
-  return { projectId, revision: row?.revision ?? 0, settings, mode: settings.mode ?? (agent ? 'larger' : 'suggest'),
+  return { projectId, revision: row?.revision ?? 0, settings, mode: settings.mode ?? (agent ? 'larger' : 'suggest'), pages: previewApproval(store, projectId, settings.pages),
     reviewer: agent ? { id: agent.id, name: agent.name, kind: agent.kind, model: null, effort: null, ...level } : null,
     reviewers: able.map(({ id, name, kind, model }) => ({ id, name, kind, model })) };
 }
@@ -73,7 +77,7 @@ export class DesignChecks {
     const { projectId } = request;
     if (request.action === 'settings') return designCheckSettings(this.store, projectId);
     if (request.action === 'save') return this.save(request);
-    if (request.action === 'reviews') return reviewMarks(this.store.db, this.store.project(projectId).id);
+    if (request.action === 'reviews') return reviewMarks(this.store.db, this.store.project(projectId).id).map(mark => this.reviews.pageCall(mark.cardId) === 'running' ? { ...mark, pages: true } : mark);
     if (this.store.card(request.cardId).projectId !== projectId) throw new Error('Diese Karte gehört zu einem anderen Projekt.');
     if (request.action === 'decline') {
       if (request.declined) this.store.db.prepare('INSERT OR IGNORE INTO card_design_choices (card_id, declined_at) VALUES (?, ?)').run(request.cardId, new Date().toISOString());
@@ -90,15 +94,18 @@ export class DesignChecks {
       this.store.db.transaction(() => saveReviewer(this.store, projectId, { agentId, model: null, effort: null })).immediate();
     const { reviewer, settings } = designCheckSettings(this.store, projectId);
     if (!reviewer) throw new Error('Wähle in den Projekteinstellungen, wer das Design prüft.');
-    await this.reviews.start({ projectId, cardId, reviewer, rules: settings.rules, language });
+    await this.reviews.start({ projectId, cardId, reviewer, rules: settings.rules, pages: settings.pages, language });
   }
 
   private save({ projectId, revision, settings: input, reviewer }: Extract<DesignCheckRequest, { action: 'save' }>): DesignCheckSettingsView {
-    const settings = JSON.stringify(checkedSettings(input));
+    const checked = checkedSettings(input);
     return this.store.db.transaction(() => {
-      if (designCheckSettings(this.store, projectId).revision !== revision) throw new Error('Die Einstellung zur Designprüfung wurde inzwischen geändert. Bitte neu laden.');
+      const saved = designCheckSettings(this.store, projectId);
+      if (saved.revision !== revision) throw new Error('Die Einstellung zur Designprüfung wurde inzwischen geändert. Bitte neu laden.');
+      // Only the preview somebody has just seen can be approved.
+      if (checked.pages && checked.pages !== saved.settings.pages && checked.pages !== saved.pages.preview?.fingerprint) throw new Error(PREVIEW_CHANGED);
       this.store.db.prepare(`INSERT INTO project_design_checks (project_id, revision, settings_json) VALUES (?, ?, ?)
-        ON CONFLICT(project_id) DO UPDATE SET revision = excluded.revision, settings_json = excluded.settings_json`).run(projectId, revision + 1, settings);
+        ON CONFLICT(project_id) DO UPDATE SET revision = excluded.revision, settings_json = excluded.settings_json`).run(projectId, revision + 1, JSON.stringify(checked));
       if (reviewer !== undefined) saveReviewer(this.store, projectId, reviewer);
       return designCheckSettings(this.store, projectId);
     }).immediate();
@@ -117,6 +124,6 @@ export class DesignChecks {
     return { cardId, projectId, missing: 'missing' in found ? found.missing : null, declined, decision,
       surface: surface && { ...surface, paths: surface.paths.slice(0, MAX_NAMED_FILES) },
       mixed: work?.mixed ?? false, earlier: work?.earlier ?? false, fingerprint: work?.fingerprint ?? null, review, reviewer, reviewers,
-      next: automation?.next(cardId) ?? (usedUp ? 'limit' : null), canRework: automation?.canRework(cardId, review) ?? false };
+      pages: this.reviews.pageCall(cardId), images: work ? plainImages(reviewImages(this.store, cardId)) : [], next: automation?.next(cardId) ?? (usedUp ? 'limit' : null), canRework: automation?.canRework(cardId, review) ?? false };
   }
 }

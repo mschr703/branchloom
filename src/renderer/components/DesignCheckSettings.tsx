@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { MAX_REVIEWS_PER_DAY, MAX_SURFACE_FILES, MAX_SURFACE_LINES, type DesignCheckSettings as Settings, type DesignCheckRequest, type DesignCheckSettingsView } from '../../shared/design-check';
+import type { PreviewApproval } from '../../shared/design-review';
 import type { DesignMode } from '../../shared/design-surface';
 import type { DeviceManagerEffort } from '../../shared/device-manager';
 import type { AgentPreset, ColumnEffort } from '../../shared/types';
@@ -43,6 +44,23 @@ function ReviewerForm({ view, busy, onEdit, save }: { view: DesignCheckSettingsV
     {dirty && <div className="design-check-actions"><button type="submit" className="primary-button small" disabled={busy || unproven}>{t('Speichern')}</button>
       <button type="button" className="text-button" disabled={busy} onClick={() => setDraft(undefined)}>{t('Verwerfen')}</button></div>}
   </form>;
+}
+
+/** Calling the page runs a command of the project. What is shown here is exactly what gets approved. */
+function PageCall({ pages: { state, preview }, busy, save }: { pages: PreviewApproval; busy: boolean; save: (pages: string | null) => void }) {
+  const r = useDesignReviewText();
+  const command = preview && <p>{r.rich('Branchloom startet dafür die Vorschau der Karte und beendet sie danach: {0}', <code>{preview.command}</code>)}</p>;
+  if (state === 'changed') return <div className="design-check-pages">
+    <p>{r('Die Vorschau wurde seit deiner Freigabe geändert. Bis zu einer neuen Freigabe wird keine Seite aufgerufen.')}</p>{command}
+    <div className="design-check-actions"><button type="button" className="secondary-button small" disabled={busy} onClick={() => save(preview!.fingerprint)}>{r('Neu freigeben')}</button>
+      <button type="button" className="text-button" disabled={busy} onClick={() => save(null)}>{r('Nicht mehr aufrufen')}</button></div>
+  </div>;
+  return <div className="design-check-pages">
+    <label><input type="checkbox" name="pages" checked={state === 'on'} disabled={busy || !preview} onChange={event => save(event.currentTarget.checked ? preview!.fingerprint : null)} />
+      {r('Vorher die Seite in drei Fenstergrößen aufrufen')}</label>
+    {command ?? <p>{r('Dafür braucht das Projekt eine Vorschau. Richte sie im Kartenfenster unter „Karten-Vorschau“ ein.')}</p>}
+    {preview && <p>{r('Dabei läuft der Code der Karte auf diesem Gerät. Ein KI-Modell ist nicht beteiligt.')}</p>}
+  </div>;
 }
 
 /** What counts as design is a fact about the project, so it is set once and not on every card. */
@@ -105,6 +123,7 @@ export function DesignCheckSettings({ projectId }: { projectId: string }) {
           <option value="once">{t('Der Agent bessert einmal von selbst nach')}</option>
           <option value="ask">{t('Erst fragen')}</option>
         </select></label>}
+      {view.reviewer && <PageCall pages={view.pages} busy={busy} save={pages => void save({ pages })} />}
       {view.mode !== 'off' && <form onSubmit={event => {
         event.preventDefault();
         void save({ rules: { also: list(shown.also), except: list(shown.except) }, limits: { files: Number(shown.files), lines: Number(shown.lines) }, perDay: Number(shown.perDay) }, () => setDraft(undefined));

@@ -199,20 +199,22 @@ export class DesignAutomation {
     }
     const { reviewer, settings } = designCheckSettings(this.store, projectId);
     const drop = () => { if (this.open.get(cardId) === stage) this.open.delete(cardId); };
-    void this.reviews.start({ projectId, cardId, reviewer: reviewer!, rules: settings.rules, ...(stage.review && { follows: stage.review }),
+    void this.reviews.start({ projectId, cardId, reviewer: reviewer!, rules: settings.rules, pages: settings.pages, ...(stage.review && { follows: stage.review }),
       wanted: (work, surface) => this.wanted(cardId, stage, work, surface), ended: id => this.reviewed(cardId, stage, id) })
       // An older review of this card is just ending. The place it frees brings this one back.
       .then(own => { if (!own) stage.running = false; }, drop);
   }
 
-  private wanted(cardId: string, stage: Stage, work: FinishedWork, surface: string | null): boolean {
-    if (this.open.get(cardId) !== stage) return false;
+  private wanted(cardId: string, stage: Stage, work: FinishedWork, surface: string | null): 'review' | 'pages' | null {
+    if (this.open.get(cardId) !== stage) return null;
     const last = this.store.db.prepare("SELECT surface FROM design_reviews WHERE card_id = ? AND state = 'done' ORDER BY started_at DESC, rowid DESC LIMIT 1").pluck().get(cardId) as string | null | undefined;
-    if (surface !== null && surface === last) return false;
-    if (stage.review) return true;
+    if (surface !== null && surface === last) return null;
+    if (stage.review) return 'review';
     stage.mixed = work.mixed;
     const { action, reason } = designDecisionFor(this.store, this.store.card(cardId), work).decision;
-    return action === 'review' && (!work.mixed || reason === 'assigned' || reason === 'label');
+    // Small work gets pictures for the person, but no agent.
+    if (action === 'image') return 'pages';
+    return action === 'review' && (!work.mixed || reason === 'assigned' || reason === 'label') ? 'review' : null;
   }
 
   private reviewed(cardId: string, stage: Stage, id: string | null): void {

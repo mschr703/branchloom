@@ -26,6 +26,8 @@ const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_DESCRIPTION = 6_000;
 
 export interface ReviewImage extends ReviewedImage { png: Buffer }
+/** Without the bytes, to keep or to send to the window. */
+export const plainImages = (images: ReviewImage[]): ReviewedImage[] => images.map(({ png, ...image }) => image);
 interface Shown extends ReviewedFile { note: string; text: string }
 export interface ReviewMaterial {
   files: ReviewedFile[];
@@ -98,17 +100,17 @@ function picture(png: Buffer | null): { png: Buffer; width: number; height: numb
 }
 
 /** Only pictures from after the last run show the finished work. */
-function images(store: StudioStore, cardId: string): ReviewImage[] {
+export function reviewImages(store: StudioStore, cardId: string): ReviewImage[] {
   const session = store.latestSession(cardId);
   if (!session?.endedAt) return [];
-  const rows = store.db.prepare(`SELECT screenshot_png png, viewport_width width, viewport_height height, ended_at takenAt FROM card_qa_reports
+  const rows = store.db.prepare(`SELECT id, screenshot_png png, viewport_width width, viewport_height height, ended_at takenAt FROM card_qa_reports
     WHERE card_id = ? AND screenshot_png IS NOT NULL AND started_at >= ? ORDER BY ended_at DESC, rowid DESC`)
-    .all(cardId, session.endedAt) as { png: Buffer; width: number; height: number; takenAt: string }[];
+    .all(cardId, session.endedAt) as { id: string; png: Buffer; width: number; height: number; takenAt: string }[];
   const found = new Map<string, ReviewImage>();
   for (const row of rows) {
     const image = picture(row.png);
     const name = `page-${row.width}x${row.height}.png`;
-    if (image && !found.has(name) && found.size < MAX_IMAGES) found.set(name, { ...image, name, from: 'page', takenAt: row.takenAt });
+    if (image && !found.has(name) && found.size < MAX_IMAGES) found.set(name, { ...image, name, from: 'page', takenAt: row.takenAt, report: row.id });
   }
   if (found.size) return [...found.values()];
   const own = store.db.prepare('SELECT png, captured_at takenAt FROM design_card_proofs WHERE session_id = ? AND card_id = ?')
@@ -127,7 +129,7 @@ export async function designReviewMaterial(store: StudioStore, work: FinishedWor
   assertSafeModelContext([{ field: 'Titel', text: task.title }, { field: 'Beschreibung', text: task.description },
     { field: 'Abnahmekriterien', text: task.criteria.join('\n') }, { field: 'Übergabe', text: report }]);
   const change = await shownFiles(work, rules);
-  return { files: change.map(({ path, seen }) => ({ path, seen })), images: images(store, card.id), task, report, change,
+  return { files: change.map(({ path, seen }) => ({ path, seen })), images: reviewImages(store, card.id), task, report, change,
     rules: approved && approved.workspaceId === workspaceId ? checkedRules(approved).text : '' };
 }
 

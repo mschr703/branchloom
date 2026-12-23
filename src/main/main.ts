@@ -49,6 +49,7 @@ import { conversationAgent, standardCodexStatus } from './conversation-agent';
 import { codexModels } from './codex-manager-efforts';
 import { CardCheckDeliveryService } from './card-check-delivery';
 import { VisualCheckService } from './visual-check-service';
+import { PagePictures } from './page-pictures';
 import { cardQaReports, cardQaScreenshot, listProjectQaCaptures, runCardQa, runCardQaBatch } from './card-qa';
 import { closeTeamReviewRoom, createTeamReviewInvite, createTeamReviewRoom, resolveTeamReviewInvite, revokeTeamReviewInvite, teamReviewComments, teamReviewImage, teamReviewInvites, teamReviewRevision, teamReviewRooms } from './team-review';
 import { TeamReviewHttp } from './team-review-http';
@@ -577,7 +578,7 @@ function installIpc(): void {
   const pages = cardPages = joinCardPages(new CardPages(db, devRunner, previewPorts, () => browser), teamPages);
   teamConnections.watch(workspaceId => { void teamPages.connectionChanged(workspaceId); });
   const previewControls = installPreviewControls(db, agentBrowserBridge, devRunner, id => runner?.hasLiveProcess(id) === true);
-  const designReviews = new DesignReviews(db, { onFree: projectId => { queueEngine.resumeWaiting(); queueEngine.onBoardChanged(projectId); } });
+  const designReviews = new DesignReviews(db, { pages: new PagePictures(db, devRunner), onFree: projectId => { queueEngine.resumeWaiting(); queueEngine.onBoardChanged(projectId); } });
   app.once('before-quit', () => designReviews.dispose());
   const designAutomation = new DesignAutomation(db, designReviews, input => runner!.start(input));
   queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,

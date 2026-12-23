@@ -1,4 +1,4 @@
-import type { ReviewProblem, ReviewVerdict } from '../../shared/design-review';
+import type { PageProblem, ReviewProblem, ReviewVerdict } from '../../shared/design-review';
 import { phraseBook, type Phrases } from '../phrase-book';
 import { designCheckMessages } from './design-check-language';
 
@@ -50,6 +50,20 @@ export const designReviewText = phraseBook({
   'nur der Name': ['only the name', 'nom seulement', '仅名称', 'только имя'],
   'zurückgehalten, enthält vermutlich Zugangsdaten oder einen privaten Pfad': ['held back, probably contains credentials or a private path', 'retenu, contient sans doute des identifiants ou un chemin privé', '已保留，可能包含凭据或私人路径', 'не передан: похоже, содержит данные доступа или личный путь'],
   'Bild der Seite, {0} × {1}': ['Picture of the page, {0} × {1}', 'Image de la page, {0} × {1}', '页面图片，{0} × {1}', 'Изображение страницы, {0} × {1}'],
+  'Bilder der Seite': ['Pictures of the page', 'Images de la page', '页面图片', 'Изображения страницы'],
+  'Nicht mehr gespeichert': ['No longer saved', 'Plus enregistrée', '已不再保存', 'Больше не хранится'],
+  'Die Seite wird in drei Fenstergrößen aufgerufen …': ['Calling up the page in three window sizes …', 'Ouverture de la page dans trois tailles de fenêtre …', '正在以三种窗口尺寸打开页面……', 'Страница открывается в трёх размерах окна …'],
+  'Die Vorschau wurde seit deiner Freigabe geändert. Gib sie in den Projekteinstellungen unter „Designprüfung“ neu frei.': ['The preview has changed since you approved it. Approve it again in the project settings under “Design review”.', 'L’aperçu a changé depuis votre autorisation. Autorisez-le à nouveau dans les réglages du projet, sous « Vérification du design ».', '预览在您批准之后已更改。请在项目设置的“设计检查”中重新批准。', 'Предпросмотр изменился после вашего разрешения. Разрешите его заново в настройках проекта в разделе «Проверка дизайна».'],
+  'Die Seite wird nur für Karten mit eigenem Arbeitsordner aufgerufen.': ['The page is only called up for cards with their own working folder.', 'La page n’est ouverte que pour les cartes qui ont leur propre dossier de travail.', '仅对拥有独立工作文件夹的卡片打开页面。', 'Страница открывается только для карточек со своей рабочей папкой.'],
+  'Die Seite ließ sich nicht in jeder Fenstergröße aufrufen. Prüfe an der Karte, ob die Karten-Vorschau startet.': ['The page could not be called up in every window size. Check at the card whether the card preview starts.', 'La page n’a pas pu être ouverte dans toutes les tailles de fenêtre. Vérifiez sur la carte si l’aperçu de la carte démarre.', '无法以每种窗口尺寸打开页面。请在卡片中检查卡片预览能否启动。', 'Страницу не удалось открыть во всех размерах окна. Проверьте в карточке, запускается ли предпросмотр карточки.'],
+  'Es gab nichts zu sehen: keine Designdatei geändert und kein Bild der Seite.': ['There was nothing to look at: no design file changed and no picture of the page.', 'Il n’y avait rien à voir : aucun fichier de design modifié et aucune image de la page.', '没有可查看的内容：未更改设计文件，也没有页面图片。', 'Смотреть было не на что: файлы дизайна не изменены, изображения страницы нет.'],
+  'Vorher die Seite in drei Fenstergrößen aufrufen': ['Call up the page in three window sizes first', 'Ouvrir d’abord la page dans trois tailles de fenêtre', '先以三种窗口尺寸打开页面', 'Сначала открыть страницу в трёх размерах окна'],
+  'Branchloom startet dafür die Vorschau der Karte und beendet sie danach: {0}': ['For this, Branchloom starts the preview of the card and ends it afterwards: {0}', 'Pour cela, Branchloom démarre l’aperçu de la carte et l’arrête ensuite : {0}', '为此，Branchloom 会启动卡片的预览，之后再将其关闭：{0}', 'Для этого Branchloom запускает предпросмотр карточки и потом закрывает его: {0}'],
+  'Dabei läuft der Code der Karte auf diesem Gerät. Ein KI-Modell ist nicht beteiligt.': ['This runs the code of the card on this device. No AI model is involved.', 'Le code de la carte s’exécute alors sur cet appareil. Aucun modèle d’IA n’intervient.', '此过程会在本设备上运行卡片的代码，不涉及 AI 模型。', 'При этом код карточки выполняется на этом устройстве. Модель ИИ не участвует.'],
+  'Dafür braucht das Projekt eine Vorschau. Richte sie im Kartenfenster unter „Karten-Vorschau“ ein.': ['The project needs a preview for this. Set it up in the card window under “Card preview”.', 'Le projet a besoin d’un aperçu pour cela. Configurez-le dans la fenêtre d’une carte, sous « Aperçu de la carte ».', '为此，项目需要一个预览。请在卡片窗口的“卡片预览”中进行设置。', 'Для этого проекту нужен предпросмотр. Настройте его в окне карточки в разделе «Предпросмотр карточки».'],
+  'Die Vorschau wurde seit deiner Freigabe geändert. Bis zu einer neuen Freigabe wird keine Seite aufgerufen.': ['The preview has changed since you approved it. No page is called up until you approve it again.', 'L’aperçu a changé depuis votre autorisation. Aucune page n’est ouverte tant que vous ne l’autorisez pas à nouveau.', '预览在您批准之后已更改。在您重新批准之前，不会打开任何页面。', 'Предпросмотр изменился после вашего разрешения. Пока вы не разрешите его заново, страница не открывается.'],
+  'Neu freigeben': ['Approve again', 'Autoriser à nouveau', '重新批准', 'Разрешить заново'],
+  'Nicht mehr aufrufen': ['Stop calling up the page', 'Ne plus ouvrir la page', '不再打开页面', 'Больше не открывать'],
   'Bild vom Agenten, {0} × {1}': ['Picture by the agent, {0} × {1}', 'Image de l’agent, {0} × {1}', '智能体提供的图片，{0} × {1}', 'Изображение от агента, {0} × {1}'],
   'Der Prüfer hat nicht geantwortet. Prüfe unter „Agenten“ Anmeldung und Modell und ob das Programm aktuell ist.': ['The reviewer did not answer. Check the sign-in and the model in “Agents”, and whether the program is up to date.', 'Le vérificateur n’a pas répondu. Vérifiez dans « Agents » la connexion et le modèle, et que le programme est à jour.', '审核员没有回应。请在“智能体”中检查登录状态和模型，并确认程序是最新版本。', 'Проверяющий не ответил. Проверьте в разделе «Агенты» вход и модель, а также версию программы.'],
   'Der Prüfer war nach fünf Minuten noch nicht fertig.': ['The reviewer had not finished after five minutes.', 'Le vérificateur n’avait pas terminé après cinq minutes.', '审核员在五分钟后仍未完成。', 'Проверяющий не закончил за пять минут.'],
@@ -77,4 +91,10 @@ export const problemText = {
   lingering: 'Der Prüfer ließ sich nicht sauber beenden. Sein Prozess oder seine Hilfsdateien können noch auf diesem Gerät sein.',
   interrupted: 'Branchloom wurde während der Prüfung beendet.',
   changed: 'Abgebrochen, weil an der Karte weitergearbeitet wird.',
+  nothing: 'Es gab nichts zu sehen: keine Designdatei geändert und kein Bild der Seite.',
 } as const satisfies Record<ReviewProblem, string>;
+export const pageProblemText = {
+  approval: 'Die Vorschau wurde seit deiner Freigabe geändert. Gib sie in den Projekteinstellungen unter „Designprüfung“ neu frei.',
+  folder: 'Die Seite wird nur für Karten mit eigenem Arbeitsordner aufgerufen.',
+  preview: 'Die Seite ließ sich nicht in jeder Fenstergröße aufrufen. Prüfe an der Karte, ob die Karten-Vorschau startet.',
+} as const satisfies Record<PageProblem, string>;

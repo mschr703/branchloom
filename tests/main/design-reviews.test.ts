@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReviewAnswer } from '../../src/shared/design-review';
+import type { PageProblem, ReviewAnswer } from '../../src/shared/design-review';
 import { cardLinks } from '../../src/main/card-links';
+import { PagePictures } from '../../src/main/page-pictures';
+import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
 import { DesignChecks } from '../../src/main/design-check';
 import type { DesignReviewInput } from '../../src/main/design-review-cli';
 import { DesignReviews } from '../../src/main/design-reviews';
@@ -222,6 +224,101 @@ describe('a design review on a finished card', () => {
     expect(cardLinks(card.store.db, card.projectId, idle, true).other).toBe(false);
     card.store.db.prepare('DELETE FROM cards WHERE id = ?').run(idle);
     expect(card.store.db.prepare('SELECT count(*) FROM design_reviews').pluck().get()).toBe(0);
+  });
+});
+
+describe('the page before a review', () => {
+  const profile = (marker = 'Shop ready') => saveDevEnvironmentProfile(card.store, { projectId: card.projectId, executable: 'node', args: ['server.js', '--host=127.0.0.1', '--port={port}'], healthPath: '/', healthMarker: marker }).fingerprint;
+  let taken: { done: (problem?: PageProblem | null) => void; signal: AbortSignal }[];
+  const approve = async (pages: string | null) => {
+    const { revision, settings } = await checks.handle({ action: 'settings', projectId: card.projectId });
+    return checks.handle({ action: 'save', projectId: card.projectId, revision, settings: { ...settings, pages } });
+  };
+  const called = (count = 1) => vi.waitFor(() => expect(calls).toHaveLength(count), { timeout: 5_000 });
+  beforeEach(() => {
+    taken = [];
+    reviews.dispose();
+    reviews = new DesignReviews(card.store, { run, every: 5, pages: { wanted: (projectId, approved) => new PagePictures(card.store, {} as never).wanted(projectId, approved),
+      take: (_work, _approved, signal) => new Promise(resolve => {
+        taken.push({ signal, done: (problem = null) => resolve(problem) });
+        signal.addEventListener('abort', () => resolve(null), { once: true });
+      }) } });
+    checks = new DesignChecks(card.store, reviews);
+  });
+
+  it('calls it in three sizes, says so and shows the reviewer the new pictures', async () => {
+    const view = await approve(profile());
+    expect(view.pages).toMatchObject({ state: 'on', preview: { command: 'node server.js --host=127.0.0.1 --port={port}' } });
+    await card.run(changed);
+    const started = await start();
+    expect(started).toMatchObject({ pages: 'running', images: [], review: { state: 'running', images: [] } });
+    expect(calls).toHaveLength(0);
+    expect(await checks.handle({ action: 'reviews', projectId: card.projectId })).toMatchObject([{ cardId: card.cardId, state: 'running', pages: true }]);
+    card.page(1280, 800, { minutes: 0 }); card.page(390, 844, { minutes: 0 });
+    taken[0]!.done();
+    await called();
+    expect(calls[0]!.input.images.map(image => image.name)).toEqual(['page-390x844.png', 'page-1280x800.png']);
+    expect(calls[0]!.input.prompt).toContain('page-390x844.png');
+    expect(calls[0]!.input.places).toEqual(['page.css', 'page-390x844.png', 'page-1280x800.png']);
+    const now = await read();
+    expect(now).toMatchObject({ pages: null, review: { page: null, images: [{ width: 390, report: expect.any(String) }, { width: 1280 }] } });
+    expect(now.images).toEqual(now.review!.images);
+    expect((await checks.handle({ action: 'reviews', projectId: card.projectId }))[0]).not.toHaveProperty('pages');
+    calls[0]!.answer(improve);
+    await settled();
+    // Pictures from before the latest work would show something else than what is there now.
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await card.run(cwd => put(cwd, 'page.css', lines(4)));
+    expect(await read()).toMatchObject({ images: [], review: { images: [{ width: 390 }, { width: 1280 }] } });
+  });
+
+  it('goes on without a picture and keeps the reason', async () => {
+    await approve(profile());
+    await card.run(changed);
+    await start();
+    taken[0]!.done('preview');
+    await called();
+    expect(calls[0]!.input.prompt).toContain('There is no picture');
+    calls[0]!.answer(improve);
+    expect(await settled()).toMatchObject({ page: 'preview', images: [], answer: improve });
+  });
+
+  it('asks nobody when neither a file nor a picture is there', async () => {
+    await approve(profile());
+    await card.run(cwd => put(cwd, 'server.js', lines(5)));
+    await start();
+    taken[0]!.done('preview');
+    expect(await settled()).toMatchObject({ state: 'failed', problem: 'nothing', page: 'preview' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('can be stopped, and new work on the card ends it', async () => {
+    await approve(profile());
+    await card.run(changed);
+    await start();
+    await checks.handle({ action: 'stop', projectId: card.projectId, cardId: card.cardId });
+    expect(await settled()).toMatchObject({ problem: 'stopped' });
+    await start();
+    card.begin();
+    await vi.waitFor(() => expect(taken[1]!.signal.aborted).toBe(true));
+    expect(calls).toHaveLength(0);
+    expect(deviceRunCount(card.store.db)).toBe(1);
+  });
+
+  it('calls nothing without an approval of this preview', async () => {
+    const first = profile();
+    await approve(first);
+    const other = profile('Other marker');
+    expect((await checks.handle({ action: 'settings', projectId: card.projectId })).pages.state).toBe('changed');
+    // An old approval may stay while something else is saved. A made up one is refused.
+    expect((await approve(first)).pages.state).toBe('changed');
+    await expect(approve('f'.repeat(64))).rejects.toThrow('Die Vorschau wurde inzwischen geändert.');
+    expect((await approve(other)).pages.state).toBe('on');
+    await approve(null);
+    await card.run(changed);
+    await start();
+    await called();
+    expect(taken).toHaveLength(0);
   });
 });
 

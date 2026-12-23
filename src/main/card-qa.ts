@@ -29,20 +29,24 @@ type ReportRow = { id: string; card_id: string; project_id: string; requested_ur
 const reportFromRow = (row: ReportRow): CardQaReport => ({ id: row.id, cardId: row.card_id, projectId: row.project_id, requestedUrl: row.requested_url, finalUrl: row.final_url, startedAt: row.started_at, endedAt: row.ended_at, status: row.status, diagnostics: JSON.parse(row.diagnostics_json) as BrowserDiagnostic[], pageCheck: row.page_check, pageObservations: JSON.parse(row.page_observations_json) as CardQaPageObservation[], note: row.note, screenshotAvailable: row.screenshot_available === 1, viewportWidth: row.viewport_width, viewportHeight: row.viewport_height, gitEvidence: JSON.parse(row.git_evidence_json) as QaGitEvidence | null });
 const reportColumns = 'id, card_id, project_id, requested_url, final_url, started_at, ended_at, status, diagnostics_json, page_check, page_observations_json, note, viewport_width, viewport_height, git_evidence_json, CASE WHEN screenshot_png IS NOT NULL THEN 1 ELSE 0 END AS screenshot_available';
 
-export async function captureBounded(contents: Electron.WebContents): Promise<Buffer> {
+const SMALL = { width: SCREENSHOT_WIDTH, height: SCREENSHOT_HEIGHT };
+
+/** A picture up to `size`. A heavy one is made smaller before it is given up. */
+export async function captureBounded(contents: Electron.WebContents, size = SMALL): Promise<Buffer> {
   let timeout: NodeJS.Timeout | null = null;
   try {
     const capture = await Promise.race([
       contents.capturePage(),
       new Promise<never>((_resolve, reject) => { timeout = setTimeout(() => reject(new Error('capture timeout')), SCREENSHOT_TIMEOUT_MS); }),
     ]);
-    const size = capture.getSize();
-    if (size.width < 1 || size.height < 1) throw new Error('empty');
-    const scale = Math.min(1, SCREENSHOT_WIDTH / size.width, SCREENSHOT_HEIGHT / size.height);
-    const image = scale < 1 ? capture.resize({ width: Math.max(1, Math.floor(size.width * scale)), height: Math.max(1, Math.floor(size.height * scale)) }) : capture;
-    const bytes = image.toPNG();
-    if (!bytes.length || bytes.length > MAX_SCREENSHOT_BYTES) throw new Error('size');
-    return bytes;
+    const taken = capture.getSize();
+    if (taken.width < 1 || taken.height < 1) throw new Error('empty');
+    for (const { width, height } of size === SMALL ? [SMALL] : [size, SMALL]) {
+      const scale = Math.min(1, width / taken.width, height / taken.height);
+      const bytes = (scale < 1 ? capture.resize({ width: Math.max(1, Math.floor(taken.width * scale)), height: Math.max(1, Math.floor(taken.height * scale)) }) : capture).toPNG();
+      if (bytes.length && bytes.length <= MAX_SCREENSHOT_BYTES) return bytes;
+    }
+    throw new Error('size');
   } finally {
     if (timeout) clearTimeout(timeout);
   }
@@ -110,6 +114,9 @@ function persist(store: StudioStore, report: CardQaReport, screenshot: Buffer | 
   const saved = store.db.prepare(`SELECT ${reportColumns} FROM card_qa_reports WHERE id = ? AND card_id = ?`).get(report.id, report.cardId) as ReportRow;
   return reportFromRow(saved);
 }
+
+/** Whether a page call for this card can begin right now. */
+export function cardQaFree(cardId: string): boolean { return !activeCards.has(cardId) && activeCards.size < MAX_ACTIVE_QA; }
 
 function reserveCard(cardId: string): void {
   if (activeCards.has(cardId)) throw new Error('Für diese Karte läuft bereits eine QA-Prüfung.');
@@ -203,7 +210,7 @@ async function runReservedCardQa(store: StudioStore, card: Card, url: string, re
         pageCheck = 'unavailable';
       }
       try {
-        screenshot = await captureBounded(contents);
+        screenshot = await captureBounded(contents, requestedViewport);
       } catch {
         note = 'Screenshot konnte nicht aufgenommen oder innerhalb des 1-MB-Limits gespeichert werden.';
       }

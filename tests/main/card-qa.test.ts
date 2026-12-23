@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 
-const fake = vi.hoisted(() => ({ windows: [] as Array<{ options: { show: boolean; width: number; height: number; useContentSize: boolean; webPreferences: { partition: string; sandbox: boolean; nodeIntegration: boolean; webSecurity: boolean } }; destroyed: boolean; webContents: unknown }>, mode: 'clean' as 'clean' | 'console' | 'remote' | 'load-error' | 'capture-error' | 'capture-large' | 'capture-empty' | 'slow' | 'clamped' | 'page-issues' | 'page-partial' | 'page-error', releases: [] as Array<() => void> }));
+const fake = vi.hoisted(() => ({ windows: [] as Array<{ options: { show: boolean; width: number; height: number; useContentSize: boolean; webPreferences: { partition: string; sandbox: boolean; nodeIntegration: boolean; webSecurity: boolean } }; destroyed: boolean; webContents: unknown }>, mode: 'clean' as 'clean' | 'console' | 'remote' | 'load-error' | 'capture-error' | 'capture-large' | 'capture-empty' | 'slow' | 'clamped' | 'page-issues' | 'page-partial' | 'page-error', releases: [] as Array<() => void>, resized: [] as Array<{ width: number; height: number }> }));
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events');
   class Contents extends EventEmitter {
@@ -36,7 +36,7 @@ vi.mock('electron', async () => {
     async capturePage() {
       if (fake.mode === 'capture-error') throw new Error('Synthetic capture failure');
       const bytes = fake.mode === 'capture-large' ? Buffer.alloc(1_000_001) : fake.mode === 'capture-empty' ? Buffer.alloc(0) : Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl4bPgAAAAASUVORK5CYII=', 'base64');
-      const image = { getSize: () => ({ width: 1280, height: 800 }), resize: (_size: { width: number; height: number }) => image, toPNG: () => bytes };
+      const image = { getSize: () => ({ width: 1280, height: 800 }), resize: (size: { width: number; height: number }) => { fake.resized.push(size); return image; }, toPNG: () => bytes };
       return image;
     }
   }
@@ -60,6 +60,7 @@ afterEach(() => {
   for (const release of fake.releases.splice(0)) release();
   fake.mode = 'clean';
   fake.windows.length = 0;
+  fake.resized.length = 0;
   for (const store of stores.splice(0)) if (store.db.open) store.close();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
 });
@@ -232,6 +233,8 @@ describe('explicit local card QA', () => {
       const report = await runCardQa(store, { cardId: card.id, url: 'http://127.0.0.1:5173/', viewport });
       expect(fake.windows.at(-1)?.options).toMatchObject({ width, height, useContentSize: true });
       expect(report).toMatchObject({ viewportWidth: width, viewportHeight: height, screenshotAvailable: true });
+      // The window of this test always gives 1280 × 800. That is what a desktop call asked for, so its picture stays as it is.
+      if (viewport === 'desktop') expect(fake.resized).toEqual([]);
       expect(cardQaReports(store, card.id)[0]).toMatchObject({ id: report.id, viewportWidth: width, viewportHeight: height });
     }
     store.close();

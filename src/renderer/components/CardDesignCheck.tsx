@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PenTool } from 'lucide-react';
+import { LoaderCircle, PenTool } from 'lucide-react';
 import type { CardDesignCheck as Check, DesignCheckRequest } from '../../shared/design-check';
 import { useUiLanguage } from '../ui-language';
+import { DesignPagePictures } from './DesignPagePictures';
 import { DesignReviewResult } from './DesignReviewResult';
 import { useDesignCheckText } from './design-check-language';
-import { useDesignReviewText } from './design-review-language';
+import { pageProblemText, useDesignReviewText } from './design-review-language';
 import './design-check.css';
 
 /** Reads from Git what the finished work changed on the surface, and shows what a reviewer said about it and what follows from that. */
@@ -55,7 +56,8 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, 
 
   /** A free place starts the next step without a click. */
   const due = check?.next === 'review' || check?.next === 'rework';
-  const waiting = due || check?.missing === 'running';
+  const calling = check?.pages === 'running';
+  const waiting = due || calling || check?.missing === 'running';
   useEffect(() => {
     if (!waiting) return;
     const timer = setInterval(() => { if (!document.hidden) void ask({ action: 'card', projectId, cardId }); }, 12_000);
@@ -72,10 +74,11 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, 
       // The short list tells the end. Reading Git every few seconds would be wasteful.
       const marks = await window.studio.designCheck({ action: 'reviews', projectId }).catch(() => undefined);
       asking = false;
-      if (marks && !marks.some(mark => mark.cardId === cardId && mark.state === 'running')) void ask({ action: 'card', projectId, cardId });
+      const mark = marks?.find(item => item.cardId === cardId && item.state === 'running');
+      if (marks && (!mark || (calling && !mark.pages))) void ask({ action: 'card', projectId, cardId });
     }, 3_000);
     return () => clearInterval(timer);
-  }, [ask, reviewing, projectId, cardId]);
+  }, [ask, reviewing, calling, projectId, cardId]);
 
   if (check?.missing === 'no-run') return null;
   const { surface, missing, decision, review, reviewers = [] } = check ?? {};
@@ -106,9 +109,12 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, 
     {check?.declined && <p>{t('Für diese Karte ist keine Designprüfung gewünscht.')}</p>}
     {!!surface?.paths.length && <details><summary>{t('Geänderte Designdateien ansehen')}</summary>
       <ul>{surface.paths.map(path => <li key={path}>{path}</li>)}{rest > 0 && <li>{t('und {0} weitere', rest)}</li>}</ul></details>}
-    {review && <DesignReviewResult review={review} stopping={stopped === review.id}
+    {check && <DesignPagePictures cardId={cardId} images={check.images} />}
+    {check?.pages && !reviewing && (check.pages === 'running' ? <p className="design-review-running" role="status"><LoaderCircle size={16} aria-hidden="true" />{r('Die Seite wird in drei Fenstergrößen aufgerufen …')}</p>
+      : <p>{r(pageProblemText[check.pages])}</p>)}
+    {review && <DesignReviewResult review={review} calling={calling} stopping={stopped === review.id}
       onStop={writable ? () => { setStopped(review.id); void ask({ action: 'stop', projectId, cardId }); } : undefined} />}
-    {check?.next && check.review?.rework !== 'running' && <p>{r(check.next === 'limit' ? 'Für heute ist die Zahl der Prüfungen erreicht, die von selbst starten.'
+    {check?.next && !calling && check.review?.rework !== 'running' && <p>{r(check.next === 'limit' ? 'Für heute ist die Zahl der Prüfungen erreicht, die von selbst starten.'
       : check.next === 'rework' ? 'Das Nachbessern startet von selbst, sobald ein Platz frei ist.' : 'Die Prüfung startet von selbst, sobald ein Platz frei ist.')}</p>}
     {possible && !check?.reviewer && reviewers.length > 1 && <label className="design-review-who">{r('Wer prüft?')}
       <select value={chosen} disabled={busy} onChange={event => setChosen(event.currentTarget.value)}><option value="">{r('Bitte wählen')}</option>
