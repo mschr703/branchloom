@@ -1,0 +1,46 @@
+.usage-history { container: usage-history / inline-size; margin-bottom: 30px; }
+.usage-measure { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.usage-measure button { padding: 4px 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }
+.usage-measure button:hover { color: var(--text); }
+.usage-measure button[aria-pressed='true'] { color: var(--text); font-weight: 650; box-shadow: 0 2px 0 0 var(--text); }
+.usage-measure button:focus-visible, .usage-day:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.usage-chart { position: relative; margin-top: 20px; padding-left: 52px; --plot: 168px; }
+.usage-axis { position: absolute; left: 0; width: 44px; color: var(--muted); font-size: 11px; line-height: 1; text-align: right; font-variant-numeric: tabular-nums; transform: translateY(-50%); }
+.usage-axis::after { content: ''; position: absolute; top: 50%; left: 52px; width: calc(100cqw - 52px); border-top: 1px solid var(--border); }
+.usage-axis.is-top { top: 12px; }
+.usage-axis.is-half { top: calc(12px + (var(--plot) - 12px) / 2); }
+.usage-axis.is-base { top: var(--plot); }
+.usage-bars { position: relative; display: flex; }
+.usage-day { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; height: calc(var(--plot) + 28px); padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.usage-day:disabled { cursor: default; opacity: 1; }
+.usage-day:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.usage-day[aria-pressed='true'] { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
+.usage-day small { font-size: 11px; line-height: 1.3; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.usage-day[aria-pressed='true'] small { font-weight: 650; }
+.usage-bars[data-period='30'] .usage-day:last-child small { align-self: flex-end; }
+.usage-bar-track { display: flex; flex: none; flex-direction: column; justify-content: end; gap: 2px; width: min(24px, 100% - 2px); height: var(--plot); }
+.usage-bar { flex: none; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--accent); }
+.usage-bar.is-missing { height: 9px; border-radius: 2px; background: repeating-linear-gradient(135deg, var(--muted) 0 1.5px, transparent 1.5px 4px); }
+
+.usage-selection { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; min-height: 34px; margin-top: 10px; }
+.usage-readout { margin: 0; font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.usage-chart-note { margin: 4px 0 0; max-width: 88ch; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.usage-legend { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; color: var(--soft); }
+.usage-legend .usage-bar { display: inline-block; width: 16px; }
+
+@container usage-history (max-width: 560px) {
+  .usage-chart { padding-left: 38px; --plot: 140px; }
+  .usage-axis { width: 32px; }
+  .usage-axis::after { left: 38px; width: calc(100cqw - 38px); }
+  .usage-measure button { min-height: 36px; }
+  .usage-selection { min-height: 56px; align-items: flex-start; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .usage-bar { transition: height .18s ease-out; }
+}
+@media (forced-colors: active) {
+  .usage-bar { background: CanvasText; }
+  .usage-bar.is-missing { border: 1px dashed CanvasText; background: none; }
+  .usage-day[aria-pressed='true'] { outline: 2px solid Highlight; }
+}

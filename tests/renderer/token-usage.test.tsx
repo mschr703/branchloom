@@ -7,7 +7,7 @@ import type { LocalTeamUsagePage, UsageSession } from '../../src/shared/usage';
 import type { ProjectSnapshot } from '../../src/shared/types';
 import { projectUsage } from '../../src/renderer/usage-data';
 import { LocalTeamUsage } from '../../src/renderer/components/LocalTeamUsage';
-import { UsagePanel, UsageTelemetry } from '../../src/renderer/components/UsagePanel';
+import { UsageConsumption, UsagePanel } from '../../src/renderer/components/UsagePanel';
 
 const now = Date.parse('2026-01-15T12:00:00Z');
 const tokens = { inputTokens: 1400, cachedInputTokens: 1250, outputTokens: 18 };
@@ -45,15 +45,20 @@ describe('reported tokens in Activity and team views', () => {
       cacheReportedRuns: 1, cachedInputTokens: 1250, uncachedInputTokens: 150 });
     expect(usage.cards.find(item => item.id === 'card')?.tokens).toEqual(usage.tokens);
     expect(usage.cards.find(item => item.id === 'other')?.tokens).toBeUndefined();
-    const markup = renderToStaticMarkup(<UsageTelemetry usage={usage} />);
-    expect(markup).toContain('1.480 Token');
-    expect(markup).toContain('2 von 3 Läufen');
-    expect(markup).toContain('Cache für 1 von 2 Messungen bekannt');
-    expect(markup).toContain('150 ohne Cache');
-    expect(markup).toContain('Kosten sind unbekannt');
-    const unknown = renderToStaticMarkup(<UsageTelemetry usage={projectUsage({ ...page, sessions: [other] }, [], now, 7)} />);
-    expect(unknown).toContain('Kein verifizierter Wert');
-    expect(unknown).not.toContain('0 Token');
+    const figures = (value: typeof usage) => {
+      const box = document.createElement('div');
+      box.innerHTML = renderToStaticMarkup(<UsageConsumption usage={value} />);
+      return { text: box.textContent!, values: [...box.querySelectorAll('dl > div')].map(item =>
+        [item.querySelector('dt')!.textContent, item.querySelector('dd')!.textContent]) };
+    };
+    // 150 + 1,250 + 60 + 20 = 1,480
+    expect(figures(usage).values).toEqual([['Token gesamt', '1.480'], ['Neue Eingabe', '150'], ['Aus Cache gelesen', '1.250'],
+      ['In Cache geschrieben', 'Nicht erfasst'], ['Eingabe ohne Cache-Angabe', '60'], ['Ausgabe', '20'],
+      ['Token pro Stunde', 'Nicht erfasst'], ['Kosten', 'Nicht erfasst']]);
+    expect(figures(usage).text).toContain('Läufe mit Messwert: 2 von 3');
+    const unknown = figures(projectUsage({ ...page, sessions: [other] }, [], now, 7));
+    expect(unknown.text).toContain('Kein verifizierter Wert');
+    expect(unknown.values).toEqual([['Token gesamt', 'Nicht erfasst'], ['Kosten', 'Nicht erfasst']]);
   });
 
   it('links local token measurements and separate memory excerpt lengths to their own card only', async () => {
@@ -66,7 +71,7 @@ describe('reported tokens in Activity and team views', () => {
     try {
       await act(async () => root.render(<UsagePanel snapshot={snapshot} now={now} onOpenCard={onOpenCard}
         onOpenWorkflow={vi.fn()} onShowAgent={vi.fn()} />));
-      expect(host.querySelector('.usage-token-summary')?.textContent).toContain('1.418 Token');
+      expect(host.querySelector('.usage-consumption dd')?.textContent).toBe('1.418');
       const rows = [...host.querySelectorAll<HTMLButtonElement>('.usage-card-row')];
       const measured = rows.find(row => row.textContent?.includes('Synthetic'))!;
       expect(measured.textContent).toContain('1.250 aus Cache');

@@ -12,25 +12,25 @@
 .usage-numbers strong { font-size: 22px; font-weight: 650; letter-spacing: -.025em; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .usage-numbers .usage-primary strong { font-size: 34px; }
 .usage-numbers span { color: var(--muted); font-size: 11px; line-height: 1.35; }
-.usage-telemetry { display: flex; align-items: baseline; gap: 16px; max-width: 88ch; margin: -14px 0 30px; color: var(--muted); font-size: 12px; line-height: 1.5; }
-.usage-telemetry strong { flex: none; color: var(--text); font-size: 12px; font-weight: 650; }
-.usage-token-summary { display: grid; gap: 4px; max-width: 100%; }
-.usage-token-summary strong, .usage-run-tokens { font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.usage-token-summary span { max-width: 75ch; }
+.usage-run-tokens { font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .usage-run-tokens { line-height: 1.5; color: var(--soft); }
 .usage-outcomes { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 18px; margin: -12px 0 28px; color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
 .usage-outcomes strong { color: var(--text); font-size: 12px; font-weight: 650; }
 .usage-outcomes small { color: var(--muted); font-size: 11px; }
+.usage-consumption { margin-bottom: 32px; }
+.usage-consumption dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 18px 20px; margin: 16px 0 14px; }
+.usage-consumption dl > div { min-width: 0; }
+.usage-consumption dt { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.usage-consumption dd { margin: 4px 0 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.usage-consumption dd.is-missing { color: var(--muted); font-size: 13px; font-weight: 400; }
+.usage-consumption dd.usage-basis { margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; }
+.usage-consumption > p { max-width: 88ch; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.usage-sources > .usage-origin { margin-top: 0; }
 .usage-analysis { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); gap: 32px; }
 .usage-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
 .usage-section-head h3 { margin: 0; font-size: 15px; font-weight: 650; }
 .usage-section-head span { color: var(--muted); font-size: 11px; }
-.usage-history, .usage-agents { min-width: 0; }
-.usage-bars { display: flex; padding-inline: 14px; align-items: end; gap: 4px; height: 190px; margin-top: 18px; overflow-x: auto; }
-.usage-day { flex: 1 1 0; min-width: 5px; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: end; gap: 8px; color: var(--muted); }
-.usage-bar-track { display: flex; align-items: end; width: min(100%, 28px); height: 145px; background: var(--surface-2); border-radius: 3px 3px 0 0; }
-.usage-bar-track > span { display: block; width: 100%; background: var(--accent); border-radius: 3px 3px 0 0; }
-.usage-day small { display: block; height: 20px; font-size: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.usage-history, .usage-agents, .usage-sources { min-width: 0; }
 .usage-agent-list { display: grid; }
 .usage-agent { display: grid; grid-template-columns: minmax(90px, 1fr) auto; align-items: center; gap: 5px 12px; text-align: left; color: var(--text); background: transparent; border: 0; border-bottom: 1px solid var(--border); padding: 14px 2px; cursor: pointer; font: inherit; }
 .usage-agent:hover { background: var(--surface-2); }

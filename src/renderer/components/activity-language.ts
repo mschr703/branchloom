@@ -172,7 +172,6 @@ const labels = {
     ru: 'За этот период нет запусков связанных процессов.',
   },
   moreWorkflows: { de: 'weitere Workflows im Zeitraum.', en: 'more workflows in this period.', fr: 'autres flux sur cette période.', 'zh-CN': '个其他工作流。', ru: 'других процессов за период.' },
-  costs: { de: 'Token und Kosten', en: 'Tokens and costs', fr: 'Jetons et coûts', 'zh-CN': '令牌与费用', ru: 'Токены и расходы' },
   noMeasurement: {
     de: 'Kein verifizierter Wert verfügbar. Terminaltext und Kontextlänge zählen nicht als Verbrauchsbeleg.',
     en: 'No verified value available. Terminal text and context length do not establish usage.',
@@ -188,7 +187,6 @@ const labels = {
     'zh-CN': 'Codex CLI 在单次运行结束时报告用量。输入包含缓存令牌。',
     ru: 'Codex CLI сообщает расход по завершении запуска. Входные токены включают кешированные.',
   },
-  costUnknown: { de: 'Kosten sind unbekannt.', en: 'Costs are unknown.', fr: 'Coûts inconnus.', 'zh-CN': '费用未知。', ru: 'Стоимость неизвестна.' },
   usagePanel: { de: 'Projektnutzung', en: 'Project usage', fr: 'Utilisation du projet', 'zh-CN': '项目用量', ru: 'Использование проекта' },
   summary: {
     de: 'Gespeicherte lokale Agentenläufe dieses Projekts',
@@ -235,9 +233,7 @@ const labels = {
     'zh-CN': '仅退出码为 0 的运行视为成功完成。',
     ru: 'Успешными считаются только запуски с кодом выхода 0.',
   },
-  byDay: { de: 'Läufe nach Tag', en: 'Runs by day', fr: 'Exécutions par jour', 'zh-CN': '按天统计运行', ru: 'Запуски по дням' },
   history: { de: 'Verlauf', en: 'History', fr: 'Historique', 'zh-CN': '历史记录', ru: 'История' },
-  starts: { de: 'Starts pro Tag', en: 'Starts per day', fr: 'Lancements par jour', 'zh-CN': '每日启动次数', ru: 'Запусков в день' },
   byAgent: { de: 'Nutzung nach Agent', en: 'Usage by agent', fr: 'Utilisation par agent', 'zh-CN': '按智能体统计用量', ru: 'Использование по агентам' },
   during: { de: 'im Zeitraum', en: 'in this period', fr: 'sur cette période', 'zh-CN': '此时段', ru: 'за период' },
   noAgents: {
@@ -332,7 +328,6 @@ const labels = {
   uncached: { de: 'ohne Cache', en: 'uncached', fr: 'hors cache', 'zh-CN': '未缓存', ru: 'без кеша' },
   cacheKnown: { de: 'Cache bekannt', en: 'Cache reported', fr: 'Cache mesuré', 'zh-CN': '已报告缓存', ru: 'Известны данные кеша' },
   measured: { de: 'Messungen', en: 'measurements', fr: 'mesures', 'zh-CN': '次测量', ru: 'измерений' },
-  missingTokens: { de: 'Läufe ohne Verbrauchsbeleg', en: 'Runs without usage data', fr: 'Exécutions sans mesure', 'zh-CN': '无用量数据的运行', ru: 'Запуски без данных о расходе' },
 } satisfies Record<string, Record<LanguagePreference, string>>;
 
 type Labels = { [K in keyof typeof labels]: string };

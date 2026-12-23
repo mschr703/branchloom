@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { ProjectSnapshot } from '../../src/shared/types';
 import { ActivityView } from '../../src/renderer/components/ActivityView';
-import { UsageTelemetry } from '../../src/renderer/components/UsagePanel';
+import { UsageConsumption } from '../../src/renderer/components/UsagePanel';
 import { projectUsage } from '../../src/renderer/usage-data';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 
@@ -81,8 +81,8 @@ it('keeps reported token and cache figures intact across languages without infer
   ] }, [], now, 7);
   const before = JSON.stringify(usage);
   for (const [language] of choices) {
-    const html = renderToStaticMarkup(<UiLanguageContext.Provider value={language}><UsageTelemetry usage={usage} /></UiLanguageContext.Provider>);
-    for (const value of ['83', '71', '12', '29', '42']) expect(html).toContain(value);
+    const html = renderToStaticMarkup(<UiLanguageContext.Provider value={language}><UsageConsumption usage={usage} /></UiLanguageContext.Provider>);
+    for (const value of ['83', '12', '29', '42']) expect(html).toContain(value);
     expect(JSON.stringify(usage)).toBe(before);
   }
 });

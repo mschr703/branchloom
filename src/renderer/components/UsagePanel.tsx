@@ -7,7 +7,9 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { UsageSession, UsageSessionPage } from '../../shared/usage';
 import { includeTokens } from '../token-usage';
-import { formatUsageDuration, projectUsage, recentUsageSessions, usageOrigin, usageOutcome, usageRunDurationMs, usageStart, type AgentUsage, type CardUsage, type ProjectUsage, type UsagePeriod } from '../usage-data';
+import { formatUsageDuration, projectUsage, recentUsageSessions, tokensPerHour, usageOrigin, usageOutcome, usagePageOnDay, usageRunDurationMs, usageStart, type AgentUsage, type CardUsage, type ProjectUsage, type UsagePeriod } from '../usage-data';
+import { UsageHistory, type UsageMeasure } from './UsageHistory';
+import { usageText, type UsageTextKey } from './usage-language';
 import '../usage.css';
 
 interface Props { snapshot: ProjectSnapshot; now: number; initialPeriod?: UsagePeriod; onShowAgent: (id: string, period: UsagePeriod) => void; onOpenWorkflow: (id: string) => void; onOpenCard: (id: string) => void }
@@ -52,12 +54,13 @@ export function UsageAgentList({ agents, onShowAgent }: { agents: AgentUsage[]; 
   </button>)}</div>;
 }
 
-export function UsageRecentRuns({ sessions, agents, availableCardIds, now, onOpenCard }: {
+export function UsageRecentRuns({ sessions, agents, availableCardIds, now, onOpenCard, more }: {
   sessions: UsageSession[];
   agents: ProjectSnapshot['agents'];
   availableCardIds: ReadonlySet<string>;
   now: number;
   onOpenCard: (id: string) => void;
+  more?: () => void;
 }) {
   const language = useUiLanguage();
   const t = activityText[language];
@@ -83,6 +86,7 @@ export function UsageRecentRuns({ sessions, agents, availableCardIds, now, onOpe
         ? <button type="button" className="usage-recent-row" key={session.id} onClick={() => onOpenCard(session.cardId)} aria-label={`${session.cardTitle}, ${outcomeLabel[outcome]}, ${details} ${memory}, ${t.openCard}`}>{content}</button>
         : <div className="usage-recent-row is-missing" key={session.id} title={t.noCard}>{content}</div>;
     })}</div> : <p className="usage-empty">{t.noRuns}</p>}
+    {more && <button type="button" className="usage-card-toggle" onClick={more}>{usageText(language, 'moreRuns')}</button>}
   </section>;
 }
 
@@ -111,17 +115,36 @@ export function UsageSourceBreakdown({ usage, availableWorkflowIds, onOpenWorkfl
   </>;
 }
 
-export function UsageTelemetry({ usage }: { usage: ProjectUsage }) {
+/** Every kind of token on its own. The parts add up to the total, and a missing reading is never shown as zero. */
+export function UsageConsumption({ usage }: { usage: ProjectUsage }) {
   const language = useUiLanguage();
   const t = activityText[language];
-  const tokens = usage.tokens;
-  if (!tokens) return <p className="usage-telemetry"><strong>{t.costs}</strong>
-    <span>{t.noMeasurement}</span></p>;
-  const missing = usage.runs - tokens.measuredRuns;
-  return <section className="usage-telemetry usage-token-summary" aria-label={t.reported}>
-    <strong>{displayTokens(tokens, usage.runs, language)}</strong>
-    <span>{t.tokenHint}
-      {missing > 0 && (language === 'de' ? ` Für ${missing} ${missing === 1 ? 'Lauf fehlt' : 'Läufe fehlt'} ein Verbrauchsbeleg.` : ` ${t.missingTokens}: ${missing}.`)} {t.costUnknown}</span>
+  const format = (value: number) => activityFormats[language].numbers.format(value);
+  const { tokens, rate } = usage;
+  const hourly = tokensPerHour(rate);
+  const unsplit = tokens ? tokens.inputTokens - tokens.cachedInputTokens - tokens.uncachedInputTokens : 0;
+  const figures: [UsageTextKey, number | null, string?][] = [
+    ['total', tokens ? tokens.inputTokens + tokens.outputTokens : null],
+    ...(tokens ? [
+      ['freshInput', tokens.cacheReportedRuns ? tokens.uncachedInputTokens : null],
+      ['cacheRead', tokens.cacheReportedRuns ? tokens.cachedInputTokens : null],
+      ['cacheWritten', null],
+      ...(unsplit ? [['unsplitInput', unsplit]] : []),
+      ['output', tokens.outputTokens],
+      ['rate', hourly, hourly === null ? undefined
+        : `${runCount(rate!.runs, language)} · ${displayDuration(formatUsageDuration(rate!.durationMs), language)}`],
+    ] as [UsageTextKey, number | null, string?][] : []),
+    ['costs', null],
+  ];
+  return <section className="usage-consumption" aria-label={usageText(language, 'consumption')}>
+    <div className="usage-section-head"><h3>{usageText(language, 'consumption')}</h3>
+      {usage.runs > 0 && <span>{usageText(language, 'measured', { a: tokens?.measuredRuns ?? 0, b: usage.runs })}</span>}</div>
+    <dl>{figures.map(([key, value, basis]) => <div key={key}>
+      <dt>{usageText(language, key)}</dt>
+      <dd className={value === null ? 'is-missing' : undefined}>{value === null ? usageText(language, 'notRecorded') : format(value)}</dd>
+      {basis && <dd className="usage-basis">{basis}</dd>}
+    </div>)}</dl>
+    <p>{tokens ? usageText(language, 'readingNote') : t.noMeasurement} {usageText(language, 'costNote')}</p>
   </section>;
 }
 
@@ -130,6 +153,9 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
   const t = activityText[language];
   const [period, setPeriod] = useState<UsagePeriod>(initialPeriod);
   const [visibleCards, setVisibleCards] = useState(8);
+  const [visibleRuns, setVisibleRuns] = useState(6);
+  const [measure, setMeasure] = useState<UsageMeasure>('runs');
+  const [chosenDay, setChosenDay] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<{ scope: string; page: UsageSessionPage } | null>(null);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -139,7 +165,6 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
   const sessionRevision = snapshot.sessions.map((item) => `${item.id}:${item.state}:${item.endedAt ?? ''}`).join('|');
   useEffect(() => {
     let active = true;
-    setLoaded(null);
     setError(false);
     void window.studio.usageSessions({ projectId: snapshot.project.id, since: usageStart(Date.now(), period).toISOString() })
       .then((result) => { if (active) setLoaded({ scope, page: result }); })
@@ -147,48 +172,50 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
     return () => { active = false; };
   }, [snapshot.project.id, period, scope, sessionRevision, retry]);
   const usage = useMemo(() => page ? projectUsage(page, snapshot.agents, now, period) : null, [page, snapshot.agents, now, period]);
-  const recent = useMemo(() => page ? recentUsageSessions(page, now, period) : [], [page, now, period]);
+  // A day can leave the period at midnight or lose its last run. Then the whole period counts again.
+  const day = usage?.days.some(item => item.key === chosenDay && item.runs) ? chosenDay : null;
+  const shownPage = useMemo(() => page && day ? usagePageOnDay(page, day) : page, [page, day]);
+  const shown = useMemo(() => shownPage && day ? projectUsage(shownPage, snapshot.agents, now, period) : usage,
+    [shownPage, day, usage, snapshot.agents, now, period]);
+  const recent = useMemo(() => shownPage ? recentUsageSessions(shownPage, now, period, visibleRuns) : [], [shownPage, now, period, visibleRuns]);
   const availableCardIds = useMemo(() => new Set(snapshot.cards.map((card) => card.id)), [snapshot.cards]);
-  const days = usage?.days.map(day => ({
-    ...day, label: activityFormats[language].shortDay.format(new Date(day.key + 'T12:00:00')),
-  })) ?? [];
-  const maxRuns = Math.max(1, ...(usage?.days.map((day) => day.runs) ?? []));
+  const show = (next: { period?: UsagePeriod; day?: string | null }) => {
+    if (next.period) setPeriod(next.period);
+    setChosenDay(next.day ?? null);
+    setVisibleCards(8);
+    setVisibleRuns(6);
+  };
   return <section className="usage-panel" aria-label={t.usagePanel}>
     <div className="usage-toolbar"><p>{t.summary}</p><div className="usage-period" role="group" aria-label={t.period}>
-      <button type="button" aria-pressed={period === 7} onClick={() => { setPeriod(7); setVisibleCards(8); }}>{t.week}</button>
-      <button type="button" aria-pressed={period === 30} onClick={() => { setPeriod(30); setVisibleCards(8); }}>{t.month}</button>
+      <button type="button" aria-pressed={period === 7} onClick={() => show({ period: 7 })}>{t.week}</button>
+      <button type="button" aria-pressed={period === 30} onClick={() => show({ period: 30 })}>{t.month}</button>
     </div></div>
     {error ? <div className="usage-load-state" role="alert">{t.usageError} <button type="button" className="secondary-button small" onClick={() => setRetry((value) => value + 1)}>{t.retry}</button></div>
-      : !usage ? <p className="usage-load-state" role="status">{t.loadingUsage}</p> : <>
+      : !usage || !shown ? <p className="usage-load-state" role="status">{t.loadingUsage}</p> : <>
     {usage.truncated ? <p className="usage-limit" role="status">{t.limit}</p> : null}
+    <UsageHistory usage={usage} period={period} measure={measure} onMeasure={setMeasure} selected={day} onSelect={next => show({ day: next })} />
     <div className="usage-numbers" aria-label={t.numbers}>
-      <div className="usage-primary"><strong>{usage.runs}</strong><span>{t.startedRuns}{usage.truncated ? ' ' + t.subset : ''}</span></div>
-      <div><strong>{usage.agents.length}</strong><span>{t.usedAgents}</span></div>
-      <div><strong>{usage.active}</strong><span>{t.activeRuns}</span></div>
-      <div><strong>{usage.failed}</strong><span>{t.failedRuns}</span></div>
-      <div><strong>{usage.runs > 0 && usage.unknownDurationCount === usage.runs ? '–' : displayDuration(formatUsageDuration(usage.knownDurationMs), language)}</strong><span>{t.totalTime}{usage.unknownDurationCount ? ` · ${usage.unknownDurationCount} ${t.missingTime}` : ''}</span></div>
+      <div className="usage-primary"><strong>{shown.runs}</strong><span>{t.startedRuns}{shown.truncated ? ' ' + t.subset : ''}</span></div>
+      <div><strong>{shown.agents.length}</strong><span>{t.usedAgents}</span></div>
+      <div><strong>{shown.active}</strong><span>{t.activeRuns}</span></div>
+      <div><strong>{shown.failed}</strong><span>{t.failedRuns}</span></div>
+      <div><strong>{shown.runs > 0 && shown.unknownDurationCount === shown.runs ? '–' : displayDuration(formatUsageDuration(shown.knownDurationMs), language)}</strong><span>{t.totalTime}{shown.unknownDurationCount ? ` · ${shown.unknownDurationCount} ${t.missingTime}` : ''}</span></div>
     </div>
-    <UsageTelemetry usage={usage} />
-    <div className="usage-outcomes" aria-label={t.moreOutcomes}><strong>{t.outcomes}</strong><span>{usage.completed} {t.completed}</span><span>{usage.stopped} {t.halted}</span><span>{usage.unknownOutcome} {t.unknown}</span><small>{t.exitHint}</small></div>
+    <UsageConsumption usage={shown} />
+    <div className="usage-outcomes" aria-label={t.moreOutcomes}><strong>{t.outcomes}</strong><span>{shown.completed} {t.completed}</span><span>{shown.stopped} {t.halted}</span><span>{shown.unknownOutcome} {t.unknown}</span><small>{t.exitHint}</small></div>
     <div className="usage-analysis">
-      <section className="usage-history" aria-label={t.byDay}><div className="usage-section-head"><h3>{t.history}</h3><span>{t.starts}</span></div>
-        <div className="usage-bars" role="img" aria-label={[runCount(usage.runs, language), ...days.filter(day => day.runs).map(day => `${day.label} ${runCount(day.runs, language)}`)].join(', ')}>
-          {days.map((day, index) => <div className="usage-day" key={day.key} title={`${day.label}: ${runCount(day.runs, language)}`}>
-            <span className="usage-bar-track"><span style={{ height: `${day.runs ? Math.max(8, day.runs / maxRuns * 100) : 0}%` }} /></span>
-            {period === 7 || index % 6 === 0 || index === period - 1 ? <small>{day.label}</small> : <small aria-hidden="true">·</small>}
-          </div>)}
-        </div>
-      </section>
-      <section className="usage-agents" aria-label={t.byAgent}><div className="usage-section-head"><h3>{t.agents}</h3><span>{usage.agents.length} {t.during}</span></div>
-        {usage.agents.length ? <UsageAgentList agents={usage.agents.map(agent => snapshot.agents.some(profile => profile.id === agent.id)
+      <section className="usage-agents" aria-label={t.byAgent}><div className="usage-section-head"><h3>{t.agents}</h3><span>{shown.agents.length} {t.during}</span></div>
+        {shown.agents.length ? <UsageAgentList agents={shown.agents.map(agent => snapshot.agents.some(profile => profile.id === agent.id)
           ? agent : { ...agent, name: t.removedAgent })} onShowAgent={(id) => onShowAgent(id, period)} /> : <p className="usage-empty">{t.noAgents}</p>}
-        <UsageSourceBreakdown usage={usage} availableWorkflowIds={new Set(snapshot.workflows.map((workflow) => workflow.id))} onOpenWorkflow={onOpenWorkflow} />
       </section>
+      <div className="usage-sources">
+        <UsageSourceBreakdown usage={shown} availableWorkflowIds={new Set(snapshot.workflows.map((workflow) => workflow.id))} onOpenWorkflow={onOpenWorkflow} />
+      </div>
     </div>
-    <UsageRecentRuns sessions={recent} agents={snapshot.agents} availableCardIds={availableCardIds} now={now} onOpenCard={onOpenCard} />
+    <UsageRecentRuns sessions={recent} more={shown.runs > recent.length ? () => setVisibleRuns(count => count + 40) : undefined} agents={snapshot.agents} availableCardIds={availableCardIds} now={now} onOpenCard={onOpenCard} />
     <section className="usage-cards" aria-label={t.byTask}>
-      <div className="usage-section-head"><h3>{t.tasks}</h3><span>{usage.cards.length} {t.withSession}</span></div>
-      {usage.cards.length ? <div className="usage-card-list">{usage.cards.slice(0, visibleCards).map((card) => {
+      <div className="usage-section-head"><h3>{t.tasks}</h3><span>{shown.cards.length} {t.withSession}</span></div>
+      {shown.cards.length ? <div className="usage-card-list">{shown.cards.slice(0, visibleCards).map((card) => {
         const details = cardDetails(card, language);
         const tokens = displayTokens(card.tokens, card.runs, language);
         const content = <><span className="usage-card-title">{card.title}</span><span className="usage-card-details">{details}</span>
@@ -197,8 +224,8 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
           ? <button type="button" key={card.id} className="usage-card-row" onClick={() => onOpenCard(card.id)} aria-label={`${card.title}, ${details}, ${tokens}, ${t.openTask}`}>{content}</button>
           : <div key={card.id} className="usage-card-row is-missing">{content}<span>{t.noTask}</span></div>;
       })}</div> : <p className="usage-empty">{t.noTasks}</p>}
-      {usage.cards.length > visibleCards ? <button type="button" className="usage-card-toggle" onClick={() => setVisibleCards((value) => value + 40)}>
-        {t.show} {Math.min(40, usage.cards.length - visibleCards)} {t.moreTasks}
+      {shown.cards.length > visibleCards ? <button type="button" className="usage-card-toggle" onClick={() => setVisibleCards((value) => value + 40)}>
+        {t.show} {Math.min(40, shown.cards.length - visibleCards)} {t.moreTasks}
       </button> : null}
     </section>
     <p className="usage-provenance">{t.provenance}</p>

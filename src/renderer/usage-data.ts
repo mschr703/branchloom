@@ -4,7 +4,17 @@ import { includeTokens, type TokenTotals } from './token-usage';
 
 export type UsagePeriod = 7 | 30;
 
-export interface UsageDay { key: string; label: string; runs: number }
+/** Tokens and running time of the same runs. A run without a reading or without a known end is in neither. */
+export interface TokenRate { runs: number; tokens: number; durationMs: number }
+export interface UsageDay {
+  key: string;
+  label: string;
+  runs: number;
+  tokens?: TokenTotals;
+  rate?: TokenRate;
+  /** A shortened page ends inside a day. Earlier days were never read, which is not the same as an empty day. */
+  loaded: 'all' | 'part' | 'none';
+}
 export interface AgentUsage { id: string; name: string; runs: number; durationMs: number; unknownDurationCount: number; active: number; failed: number; completed: number; stopped: number; unknownOutcome: number }
 export interface WorkflowUsage { id: string; name: string; origin: 'workflow' | 'queue'; runs: number; durationMs: number; failed: number }
 export interface CardUsage { id: string; title: string; runs: number; durationMs: number; unknownDurationCount: number; active: number; failed: number; agents: number; tokens?: TokenTotals }
@@ -24,6 +34,7 @@ export interface ProjectUsage {
   cards: CardUsage[];
   days: UsageDay[];
   tokens?: TokenTotals;
+  rate?: TokenRate;
 }
 
 export type UsageOutcome = 'running' | 'failed' | 'stopped' | 'completed' | 'unknown';
@@ -66,14 +77,50 @@ export function usageStart(now: number, period: UsagePeriod): Date {
   return first;
 }
 
+const startDay = (session: UsageSession) => localDay(new Date(session.startedAt));
+
+/** The day on which a shortened page ends. Null when nothing was left out. */
+function cutDay(page: UsageSessionPage): string | null {
+  if (!page.truncated) return null;
+  return page.sessions.map(startDay).reduce((oldest, day) => !oldest || day < oldest ? day : oldest, '');
+}
+
+/** The runs that started on one local calendar day, given as in UsageDay.key. */
+export function usagePageOnDay(page: UsageSessionPage, key: string): UsageSessionPage {
+  return { truncated: cutDay(page) === key, sessions: page.sessions.filter(session => startDay(session) === key) };
+}
+
+function includeRate(previous: TokenRate | undefined, session: UsageSession, duration: number | null): TokenRate | undefined {
+  if (!session.tokens || duration === null) return previous;
+  const rate = previous ?? { runs: 0, tokens: 0, durationMs: 0 };
+  rate.runs += 1;
+  rate.tokens += session.tokens.inputTokens + session.tokens.outputTokens;
+  rate.durationMs += duration;
+  return rate;
+}
+
+/** Null when there is no basis. Under a minute of running time the hourly figure would mostly be noise. */
+export function tokensPerHour(rate: TokenRate | undefined): number | null {
+  return rate && rate.durationMs >= 60_000 ? Math.round(rate.tokens / (rate.durationMs / 3_600_000)) : null;
+}
+
+/** The next round number at or above the highest value. From 2 up, half of it is round as well. */
+export function axisTop(highest: number): number {
+  if (highest <= 1) return 1;
+  const scale = 10 ** Math.floor(Math.log10(highest));
+  return [1, 2, 4, 6, 8, 10].find(step => step * scale >= highest)! * scale;
+}
+
 /** Only locally stored session facts are aggregated. Terminal text is never treated as provider telemetry. */
 export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now: number, period: UsagePeriod): ProjectUsage {
   const first = usageStart(now, period);
   const days: UsageDay[] = Array.from({ length: period }, (_, index) => {
     const date = new Date(first);
     date.setDate(first.getDate() + index);
-    return { key: localDay(date), label: date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }), runs: 0 };
+    return { key: localDay(date), label: date.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }), runs: 0, loaded: 'all' };
   });
+  const cut = cutDay(page);
+  if (cut !== null) for (const day of days) if (day.key <= cut) day.loaded = day.key === cut ? 'part' : 'none';
   const byDay = new Map(days.map((day) => [day.key, day]));
   const byAgent = new Map<string, AgentUsage>();
   const byWorkflow = new Map<string, WorkflowUsage>();
@@ -88,6 +135,7 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
   let unknownDurationCount = 0;
   let runs = 0;
   let tokens: TokenTotals | undefined;
+  let rate: TokenRate | undefined;
   const seen = new Set<string>();
   const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
   for (const session of page.sessions) {
@@ -135,6 +183,9 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
     card.runs += 1;
     if (session.tokens) {
       tokens = includeTokens(tokens, session.tokens);
+      day.tokens = includeTokens(day.tokens, session.tokens);
+      rate = includeRate(rate, session, duration);
+      day.rate = includeRate(day.rate, session, duration);
       card.tokens = includeTokens(card.tokens, session.tokens);
     }
     card.agentIds.add(session.agentId);
@@ -160,7 +211,7 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
     origins, workflows: [...byWorkflow.values()].sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name, 'de')),
     cards: [...byCard.values()].map(({ agentIds: _agentIds, ...card }) => card)
       .sort((a, b) => b.runs - a.runs || a.title.localeCompare(b.title, 'de')),
-    days, ...(tokens ? { tokens } : {}) };
+    days, ...(tokens ? { tokens } : {}), ...(rate ? { rate } : {}) };
 }
 
 export function formatUsageDuration(ms: number): string {

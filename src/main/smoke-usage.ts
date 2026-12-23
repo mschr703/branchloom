@@ -72,10 +72,21 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
     if (!rows.includes('Projektwarteschlange1') || !rows.includes('Workflow1')
       || !rows.includes('Ohne Workflow1') || !rows.includes('Historisch ungeklärt1'))
       throw new Error('Usage source counts differ from stored run origins: ' + JSON.stringify(rows));
-    const tokens = document.querySelector('.usage-telemetry')?.textContent ?? '';
-    if (!tokens.includes('1.235 Token') || !tokens.includes('1 von 4') || !tokens.includes('960 aus Cache')
-      || !tokens.includes('240 ohne Cache') || !tokens.includes('Kosten sind unbekannt'))
+    const consumption = document.querySelector('.usage-consumption');
+    const figure = (name) => [...(consumption?.querySelectorAll('dl > div') ?? [])]
+      .find((item) => item.querySelector('dt')?.textContent === name)?.querySelector('dd')?.textContent;
+    if (figure('Token gesamt') !== '1.235' || figure('Aus Cache gelesen') !== '960' || figure('Neue Eingabe') !== '240'
+      || figure('Ausgabe') !== '35' || figure('Kosten') !== 'Nicht erfasst' || !consumption.textContent.includes('1 von 4'))
       throw new Error('Missing provider usage, coverage or cache details.');
+    const measure = [...document.querySelectorAll('.usage-measure button')].find((item) => item.textContent === 'Token');
+    measure.click();
+    const today = await wait(() => [...document.querySelectorAll('.usage-day')]
+      .find((item) => item.getAttribute('aria-label')?.includes('1.235 Token') && item.getAttribute('aria-label').includes('1 von 4')), 'token history');
+    if (!today.querySelector('.is-missing')) throw new Error('Runs without a reading are not marked in the token history.');
+    today.click();
+    await wait(() => today.getAttribute('aria-pressed') === 'true', 'day selection');
+    document.querySelector('.usage-selection button').click();
+    await wait(() => today.getAttribute('aria-pressed') === 'false', 'whole period');
     const outcomes = document.querySelector('.usage-outcomes')?.textContent ?? '';
     if (!outcomes.includes('2 erfolgreich beendet') || !outcomes.includes('1 gestoppt') || !outcomes.includes('0 ungeklärt'))
       throw new Error('Stored run outcomes are not shown accurately.');
