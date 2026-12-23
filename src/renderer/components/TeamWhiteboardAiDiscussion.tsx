@@ -12,14 +12,18 @@ import { recipientChanged, type ProjectChatRecipient } from '../../shared/projec
 import type { TeamWhiteboardAiReply, TeamWhiteboardAiTurn, TeamWhiteboardManager, WhiteboardManagerMissing, WhiteboardManagerState } from '../../shared/team-whiteboard-ai';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX, whiteboardManagerChanged } from '../../shared/team-whiteboard-ai';
 import type { TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
+import { failureText } from '../failure-text';
+import { useTeamWhiteboardPhrases, type TeamWhiteboardPhrase } from './team-whiteboard-phrases-language';
+import { inWords, type Trouble } from './team-whiteboard-trouble';
 
-function errorText(reason: unknown): string {
-  const message = reason instanceof Error ? reason.message : String(reason);
-  if (message.includes('Local Ollama rejected the question (HTTP 404)'))
-    return 'Dieses Modell ist in Ollama nicht installiert. Wähle ein installiertes Modell.';
-  if (message.includes('Local Ollama is unavailable or the question timed out'))
-    return 'Ollama ist auf diesem Gerät nicht erreichbar oder die Antwort dauerte zu lange. Prüfe Ollama und versuche es erneut.';
-  return message.replace(/^Error invoking remote method '[^']+': Error: /u, '');
+/** Two refusals of Ollama say here what to do about them. */
+function refusal(reason: unknown): string {
+  const own = failureText(reason);
+  if (own.includes('Local Ollama rejected the question (HTTP 404)'))
+    return 'Dieses Modell ist in Ollama nicht installiert. Wähle ein installiertes Modell.' satisfies TeamWhiteboardPhrase;
+  if (own.includes('Local Ollama is unavailable or the question timed out'))
+    return 'Ollama ist auf diesem Gerät nicht erreichbar oder die Antwort dauerte zu lange. Prüfe Ollama und versuche es erneut.' satisfies TeamWhiteboardPhrase;
+  return own;
 }
 
 export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, snapshot, nodeIds, unavailable, canShare, proposal }: {
@@ -30,7 +34,8 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
 }) {
   const [question, setQuestion] = useState('');
   const chat = useSelectionChat();
-  const t = useSelectionLabels();
+  const labels = useSelectionLabels();
+  const t = useTeamWhiteboardPhrases();
   const [provider, setProvider] = useState<'' | 'manager' | 'ollama' | 'codex'>('');
   const [manager, setManager] = useState<TeamWhiteboardManager | null>(null);
   const text = useWhiteboardManagerText();
@@ -52,7 +57,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   const [mutationId, setMutationId] = useState('');
   const [asking, setAsking] = useState(false);
   const [sharing, setSharing] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Trouble>('');
   const [notice, setNotice] = useState('');
   const generation = useRef(0);
   const modelRequest = useRef(0);
@@ -152,7 +157,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
       // The person changed these boxes by applying the proposal.
       if (applied) return;
       setQuestion((current) => current || turns[turns.length - 1]?.question || '');
-      setError('Die ausgewählten Quellen wurden geändert. Bitte erneut fragen.');
+      setError('Die ausgewählten Quellen wurden geändert. Bitte erneut fragen.' satisfies TeamWhiteboardPhrase);
     }
   }, [snapshot, turns, applying, applied]);
 
@@ -187,15 +192,16 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
       if (result.workspaceId !== workspaceId || result.projectId !== projectId || result.memberId !== memberId ||
         (result.provider ?? 'ollama') !== (codex ? 'codex' : 'ollama') || result.managerKey !== selectedManager?.key || (!codex && result.model !== model.trim()) ||
         result.sources.map((source) => source.id).sort().join(':') !== idsKey)
-        throw new Error('Die Antwort gehört zu einer anderen Team-Auswahl.');
+        throw new Error('Die Antwort gehört zu einer anderen Team-Auswahl.' satisfies TeamWhiteboardPhrase);
       setReply(result);
       proposal?.review.offer(result.proposal ?? []);
       setTurns([...history.slice(-3), { question: asked, reply: result }]);
       setQuestion('');
-      if (result.citedNodeIds.length) setShareBody(`Zu ${result.sources.map((source) => source.title).join(' / ')}:\n${result.answer}\nQuellen: ${result.sources.filter((source) => result.citedNodeIds.includes(source.id)).map((source) => `${source.title} (Revision ${source.revision})`).join(', ')}`);
+      if (result.citedNodeIds.length) setShareBody([t('Zu {0}:', result.sources.map((source) => source.title).join(' / ')), result.answer,
+        t('Quellen:') + ' ' + result.sources.filter((source) => result.citedNodeIds.includes(source.id)).map((source) => `${source.title} (${t('Revision {0}', source.revision)})`).join(', ')].join('\n'));
     } catch (reason) {
       if (generation.current !== scope) return;
-      const message = errorText(reason);
+      const message = refusal(reason);
       setError(message === recipientChanged ? projectChatText[text.language].changedRecipient : message);
       if (message === recipientChanged || message === whiteboardManagerChanged) checkAgain();
     } finally { if (generation.current === scope) setAsking(false); }
@@ -214,10 +220,11 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
       if (generation.current !== scope) return;
       if (result.message.authorId !== memberId || result.message.projectId !== projectId ||
         result.message.mutationId !== id || result.message.body !== TEAM_WHITEBOARD_AI_MESSAGE_PREFIX + shareBody.trim())
-        throw new Error('Der Host bestätigte eine andere Nachricht.');
-      setMutationId(''); setNotice('Im Teamgespräch als dein AI-Entwurf geteilt. Keine Planfreigabe.');
+        throw new Error('Der Host bestätigte eine andere Nachricht.' satisfies TeamWhiteboardPhrase);
+      setMutationId(''); setNotice('Im Teamgespräch als dein AI-Entwurf geteilt. Keine Planfreigabe.' satisfies TeamWhiteboardPhrase);
     } catch (reason) {
-      if (generation.current === scope) setError(`${errorText(reason)} Prüfe das Teamgespräch und die lokale Warteliste. Ein erneuter Klick verwendet dieselbe Nachrichten-ID.`);
+      if (generation.current === scope) setError({ reason: refusal(reason),
+        wording: '{0} Prüfe das Teamgespräch und die lokale Warteliste. Ein erneuter Klick verwendet dieselbe Nachrichten-ID.' });
     } finally { if (generation.current === scope) setSharing(false); }
   }
 
@@ -227,81 +234,88 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     {applied && !asking && !reply && <p className="team-wb-ai-notice" role="status">{applied}</p>}</>;
   const recipient = provider === 'manager' ? selectedManager : workflow;
   const again = <button type="button" data-team-wb-ai="recheck" onClick={checkAgain}>{agentSetupText(text.language)('recheck')}</button>;
+  const boxes = nodeIds.length, compact = boxes > 12;
+  const sending = proposal
+    ? compact ? t('Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen, Planstatus und Lage von {0} Boxen als kompakte Übersicht und bis zu 24 Verbindungen an OpenAI.', boxes)
+      : t('Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen, Planstatus und Lage von {0} {0|Box|Boxen} und bis zu 24 Verbindungen an OpenAI.', boxes)
+    : compact ? t('Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen und Planstatus von {0} Boxen als kompakte Übersicht und bis zu 24 Verbindungen an OpenAI.', boxes)
+      : t('Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen und Planstatus von {0} {0|Box|Boxen} und bis zu 24 Verbindungen an OpenAI.', boxes);
   const content = <>
-    <label>{t[3]}<select data-team-wb-ai="provider" value={provider} disabled={checking || asking || sharing}
+    <label>{labels[3]}<select data-team-wb-ai="provider" value={provider} disabled={checking || asking || sharing}
       onChange={event => chooseProvider(event.currentTarget.value as typeof provider)}>
-      <option value="" disabled>{checking ? t[6] : t[3]}</option>
-      {manager && <option value="manager">{t[4]} · {manager.name}</option>}
-      <option value="ollama">Ollama auf diesem Gerät</option>
-      <option value="codex">Codex · Workflow-Agent</option>
+      <option value="" disabled>{checking ? labels[6] : labels[3]}</option>
+      {manager && <option value="manager">{labels[4]} · {manager.name}</option>}
+      <option value="ollama">{t('Ollama auf diesem Gerät')}</option>
+      <option value="codex">Codex · {t('Workflow-Agent')}</option>
     </select></label>
     {missing && (!provider || provider === 'manager') && <div data-team-wb-ai="missing" className="team-wb-ai-missing" role="status">
       <p>{text.missing(missing)}{!provider && ' ' + text.choose}</p>{again}</div>}
     {codex ? <>
       {recipient ? <p data-team-wb-ai="recipient">{projectChatText[text.language].recipient} · {agentSetup({ ...recipient, kind: 'codex' }, text.language)}.
-        {' '}Codex nutzt OpenAI. Die Antwort bleibt privat, bis du sie teilst.</p>
+        {' '}{t('Codex nutzt OpenAI. Die Antwort bleibt privat, bis du sie teilst.')}</p>
         : <div data-team-wb-ai="recipient" className="team-wb-ai-missing" role="status">
           <p>{workflow === null ? text.workflowMissing : chatAgentText[text.language].checking}</p>{workflow === null && again}</div>}
-      {protectedSource && <p role="alert">Entferne lokale Anhänge aus der Auswahl für Codex.</p>}
+      {protectedSource && <p role="alert">{t('Entferne lokale Anhänge aus der Auswahl für Codex.')}</p>}
     </> : provider === 'ollama' ? <>
-    <p>Ollama auf diesem Gerät erhält den Projektnamen, deine Frage, {nodeIds.length} {nodeIds.length === 1 ? 'gespeicherte Box' : 'gespeicherte Boxen'}{nodeIds.length > 12 ? ' als kompakte Übersicht' : ''} und bis zu 24 Verbindungen. Nur du siehst die Antwort, bis du sie teilst.</p>
-    <label>Lokales Ollama-Modell<input value={model} list={modelListId} maxLength={100} disabled={asking || sharing} spellCheck={false}
+    <p>{compact
+      ? t('Ollama auf diesem Gerät erhält den Projektnamen, deine Frage, {0} gespeicherte Boxen als kompakte Übersicht und bis zu 24 Verbindungen. Nur du siehst die Antwort, bis du sie teilst.', boxes)
+      : t('Ollama auf diesem Gerät erhält den Projektnamen, deine Frage, {0} {0|gespeicherte Box|gespeicherte Boxen} und bis zu 24 Verbindungen. Nur du siehst die Antwort, bis du sie teilst.', boxes)}</p>
+    <label>{t('Lokales Ollama-Modell')}<input value={model} list={modelListId} maxLength={100} disabled={asking || sharing} spellCheck={false}
       onChange={(event) => { modelTouched.current = true; setModel(event.currentTarget.value); generation.current += 1;
         setReply(null); setTurns([]); setShareBody(''); setMutationId(''); }} />
       <datalist id={modelListId}>{models.map((name) => <option key={name} value={name} />)}</datalist>
-      <small role="status">{modelStatus === 'loading' ? 'Installierte Modelle werden geladen…'
-        : modelStatus === 'ready' ? models.length ? `${models.length} installierte Modelle zur Auswahl` : 'Noch kein Modell installiert. Ein Modell in Ollama laden.'
-          : modelStatus === 'error' ? 'Ollama derzeit nicht erreichbar. Modellname kann manuell eingegeben werden.'
-            : 'Beim Öffnen werden installierte Modelle angezeigt.'}</small>
+      <small role="status">{modelStatus === 'loading' ? t('Installierte Modelle werden geladen…')
+        : modelStatus === 'ready' ? models.length ? t('{0} installierte Modelle zur Auswahl', models.length) : t('Noch kein Modell installiert. Ein Modell in Ollama laden.')
+          : modelStatus === 'error' ? t('Ollama derzeit nicht erreichbar. Modellname kann manuell eingegeben werden.')
+            : t('Beim Öffnen werden installierte Modelle angezeigt.')}</small>
     </label>
-    <label className="team-wb-ai-mode">Antwortmodus<select value={thinkingMode} disabled={asking || sharing}
+    <label className="team-wb-ai-mode">{t('Antwortmodus')}<select value={thinkingMode} disabled={asking || sharing}
       onChange={(event) => { setThinkingMode(event.currentTarget.value as 'fast' | 'standard'); generation.current += 1;
         setReply(null); setTurns([]); setShareBody(''); setMutationId(''); setError(''); setNotice(''); }}>
-      <option value="fast">Schnell · ohne Denkphase</option>
-      <option value="standard">Modellstandard</option>
-    </select><small>Der Modellstandard kann länger dauern.</small></label>
+      <option value="fast">{t('Schnell')} · {t('ohne Denkphase')}</option>
+      <option value="standard">{t('Modellstandard')}</option>
+    </select><small>{t('Der Modellstandard kann länger dauern.')}</small></label>
     </> : null}
-    {earlierTurns.length ? <ol className="team-wb-ai-history" aria-label="Lokaler Gesprächsverlauf">
+    {earlierTurns.length ? <ol className="team-wb-ai-history" aria-label={t('Lokaler Gesprächsverlauf')}>
       {earlierTurns.map((turn, index) => <li key={`${turn.reply.sourceFingerprint}-${index}`}>
-        <p><strong>Du</strong> {turn.question}</p><p><strong>AI</strong> {turn.reply.answer}</p>
+        <p><strong>{t('Du')}</strong> {turn.question}</p><p><strong>{t('AI')}</strong> {turn.reply.answer}</p>
       </li>)}
     </ol> : null}
     {reply && turns.length > 0 && <div className="wb-conversation"><p className="is-user">{turns[turns.length - 1]?.question}</p></div>}
-    {reply ? <div className="team-wb-ai-answer" aria-label="AI-Planantwort">
-      <strong>AI-Entwurf · {reply.model} · keine Freigabe</strong><p>{reply.answer}</p>
-      <small>Quellen: {reply.citedNodeIds.length ? reply.sources.filter((source) => reply.citedNodeIds.includes(source.id))
-        .map((source) => `${source.title} · Revision ${source.revision} · ${source.planState === 'draft' ? 'Entwurf' : 'freigegeben'}`).join('; ') : 'keine belegte Antwort'}</small>
+    {reply ? <div className="team-wb-ai-answer" aria-label={t('AI-Planantwort')}>
+      <strong>{t('AI-Entwurf')} · {reply.model} · {t('keine Freigabe')}</strong><p>{reply.answer}</p>
+      <small>{t('Quellen:')} {reply.citedNodeIds.length ? reply.sources.filter((source) => reply.citedNodeIds.includes(source.id))
+        .map((source) => `${source.title} · ${t('Revision {0}', source.revision)} · ${source.planState === 'draft' ? t('Entwurf') : t('freigegeben')}`).join('; ') : t('keine belegte Antwort')}</small>
       {canShare && reply.citedNodeIds.length ? <details className="team-wb-ai-share">
-        <summary>Im Team teilen…</summary>
-        <label>Dein AI-Entwurf im Teamgespräch <small>Fester Vorspann: AI-Entwurf · Team-Whiteboard</small><textarea value={shareBody} maxLength={2_000 - TEAM_WHITEBOARD_AI_MESSAGE_PREFIX.length} rows={5} disabled={sharing || Boolean(mutationId && !error)}
+        <summary>{t('Im Team teilen…')}</summary>
+        <label>{t('Dein AI-Entwurf im Teamgespräch')} <small>{t('Fester Vorspann: {0}', TEAM_WHITEBOARD_AI_MESSAGE_PREFIX.trim())}</small><textarea value={shareBody} maxLength={2_000 - TEAM_WHITEBOARD_AI_MESSAGE_PREFIX.length} rows={5} disabled={sharing || Boolean(mutationId && !error)}
           onChange={(event) => { setShareBody(event.currentTarget.value); setMutationId(''); setError(''); }} /></label>
         <button type="button" disabled={unavailable || sharing || !shareBody.trim() || shareBody.trim().length + TEAM_WHITEBOARD_AI_MESSAGE_PREFIX.length > 2_000 || Boolean(notice)}
-          onClick={() => void share()}>{sharing ? 'Teilt…' : mutationId ? 'Dieselbe Nachricht erneut senden' : 'Als meinen Entwurf teilen'}</button>
-        <small>Erst dieser Klick sendet eine Nachricht. Die AI kann weder Nachrichten senden noch Pläne freigeben.</small>
+          onClick={() => void share()}>{sharing ? t('Teilt…') : mutationId ? t('Dieselbe Nachricht erneut senden') : t('Als meinen Entwurf teilen')}</button>
+        <small>{t('Erst dieser Klick sendet eine Nachricht. Die AI kann weder Nachrichten senden noch Pläne freigeben.')}</small>
       </details> : null}
     </div> : null}
     {reply?.proposalRefused && <p className="team-wb-ai-error">{proposalText.refused}</p>}
     {(!chat.hosted || chat.active) && comparison}
-    {error ? <p className="team-wb-ai-error" role="alert">{error}</p> : null}
-    {notice ? <p className="team-wb-ai-notice" role="status">{notice}</p> : null}
-    <label>{turns.length ? 'Rückfrage an die AI' : 'Frage an die AI'}<textarea data-team-wb-ai="question" value={question} maxLength={2_000} rows={3} disabled={!provider || checking || asking || sharing}
-      onChange={(event) => { setQuestion(event.currentTarget.value); setReviewRevision(null); }} placeholder={proposal && codex ? 'Was sollen wir klären oder umstellen?' : 'Was sollten wir an diesem Plan klären?'} /></label>
-    {reviewing ? <div role="group" aria-label="Anfrage an Codex prüfen" className="team-wb-ai-share">
-      <p>Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen{proposal ? ', Planstatus und Lage' : ' und Planstatus'} von {nodeIds.length} {nodeIds.length === 1 ? 'Box' : 'Boxen'}
-        {nodeIds.length > 12 ? ' als kompakte Übersicht' : ''} und bis zu 24 Verbindungen an OpenAI.
-        {turns.length > 0 ? ' Die letzten Fragen und Antworten dieses Gesprächs werden mitgesendet (maximal vier).' : ''}{comparing ? ' Der offene Vorschlag wird mitgesendet.' : ''}</p>
-      <button type="button" data-team-wb-ai="confirm" disabled={askDisabled} onClick={() => void ask()}>Einmal an Codex senden</button>{' '}
-      <button type="button" onClick={() => setReviewRevision(null)}>Abbrechen</button>
+    {error ? <p className="team-wb-ai-error" role="alert">{inWords(t, error)}</p> : null}
+    {notice ? <p className="team-wb-ai-notice" role="status">{t.message(notice)}</p> : null}
+    <label>{turns.length ? t('Rückfrage an die AI') : t('Frage an die AI')}<textarea data-team-wb-ai="question" value={question} maxLength={2_000} rows={3} disabled={!provider || checking || asking || sharing}
+      onChange={(event) => { setQuestion(event.currentTarget.value); setReviewRevision(null); }} placeholder={proposal && codex ? t('Was sollen wir klären oder umstellen?') : t('Was sollten wir an diesem Plan klären?')} /></label>
+    {reviewing ? <div role="group" aria-label={t('Anfrage an Codex prüfen')} className="team-wb-ai-share">
+      <p>{sending}
+        {turns.length > 0 ? ' ' + t('Die letzten Fragen und Antworten dieses Gesprächs werden mitgesendet (maximal vier).') : ''}{comparing ? ' ' + t('Der offene Vorschlag wird mitgesendet.') : ''}</p>
+      <button type="button" data-team-wb-ai="confirm" disabled={askDisabled} onClick={() => void ask()}>{t('Einmal an Codex senden')}</button>{' '}
+      <button type="button" onClick={() => setReviewRevision(null)}>{t('Abbrechen')}</button>
     </div> : codex ? <button type="button" data-team-wb-ai="review" disabled={askDisabled}
       onClick={() => { setReviewRevision(snapshot.revision); setError(''); }}>
-      {asking ? 'Prüft Quellen…' : 'Anfrage an Codex prüfen'}
+      {asking ? t('Prüft Quellen…') : t('Anfrage an Codex prüfen')}
     </button> : <button type="button" disabled={askDisabled} onClick={() => void ask()}>
-      {asking ? 'Prüft Quellen…' : turns.length ? 'Rückfrage aus Quellen' : 'Antwort aus Quellen'}
+      {asking ? t('Prüft Quellen…') : turns.length ? t('Rückfrage aus Quellen') : t('Antwort aus Quellen')}
     </button>}
   </>;
   return <><WhiteboardChatPanel chat={chat} titles={nodeIds.map(id => snapshot.nodes.find(n => n.id === id)?.title ?? '…')}
     inline={<details className="team-wb-ai-discussion" onToggle={event => setInlineOpen(event.currentTarget.open)}>
-      <summary>Auswahl mit AI besprechen</summary>{content}</details>}>
+      <summary>{t('Auswahl mit AI besprechen')}</summary>{content}</details>}>
     <div className="team-wb-ai-discussion">{content}</div>
   </WhiteboardChatPanel>{chat.hosted && !chat.active && comparison}</>;
 }

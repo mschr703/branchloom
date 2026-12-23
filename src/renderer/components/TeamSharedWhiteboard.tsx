@@ -42,14 +42,16 @@ import { TeamWhiteboardAiDiscussion } from './TeamWhiteboardAiDiscussion';
 import { useProposalView, useWhiteboardProposal } from './WhiteboardProposal';
 import { useProposalText } from './whiteboard-proposal-language';
 import type { ProposedLook } from '../whiteboard-proposal-parts';
+import { failureText as message } from '../failure-text';
+import { useTeamWhiteboardPhrases, type TeamWhiteboardPhrase, type TeamWhiteboardPhrases } from './team-whiteboard-phrases-language';
+import { inWords, type Trouble } from './team-whiteboard-trouble';
 import '@xyflow/react/dist/style.css';
 import './team-shared-whiteboard.css';
 import './team-member-color.css';
-
-const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
-const shapes: Array<{ id: WhiteboardNodeShape; label: string }> = [
-  { id: 'card', label: 'Bereich' }, { id: 'step', label: 'Schritt' }, { id: 'decision', label: 'Entscheidung' },
-  { id: 'document', label: 'Dokument' }, { id: 'note', label: 'Notiz' }, { id: 'text', label: 'Text' },
+const shapes: Array<{ id: WhiteboardNodeShape; label: TeamWhiteboardPhrase; write: TeamWhiteboardPhrase }> = [
+  { id: 'card', label: 'Bereich', write: 'Bereich beschriften' }, { id: 'step', label: 'Schritt', write: 'Schritt beschriften' },
+  { id: 'decision', label: 'Entscheidung', write: 'Entscheidung beschriften' }, { id: 'document', label: 'Dokument', write: 'Dokument beschriften' },
+  { id: 'note', label: 'Notiz', write: 'Notiz schreiben' }, { id: 'text', label: 'Text', write: 'Text schreiben' },
 ];
 const shapeDragType = 'application/x-branchloom-team-whiteboard-shape';
 const draftNodeId = 'team-whiteboard-new-draft';
@@ -68,45 +70,47 @@ function matchesSubmission(request: TeamPlanRequest, memberId: string, mutationI
 }
 
 function RequestFeedback({ request, onOpenCard }: { request: TeamPlanRequest; onOpenCard?: (cardId: string) => void }) {
+  const t = useTeamWhiteboardPhrases();
   const { status, reason, cardId, existingCardId } = request;
   if (status === 'pending') return <p className="team-wb-notice team-wb-request-feedback" role="status">
-    {existingCardId ? 'Verknüpfung beantragt. Die Prüfung steht noch aus.'
-      : 'Antrag eingereicht. Die Prüfung steht aus – noch keine Karte und kein Agentenstart.'}
+    {existingCardId ? t('Verknüpfung beantragt. Die Prüfung steht noch aus.')
+      : t('Antrag eingereicht. Die Prüfung steht aus – noch keine Karte und kein Agentenstart.')}
   </p>;
   return <div className="team-wb-notice team-wb-request-feedback" role="status">
-    <strong>{status === 'approved' ? 'Dein Antrag wurde freigegeben.' : 'Dein Antrag wurde abgelehnt.'}</strong>
+    <strong>{status === 'approved' ? t('Dein Antrag wurde freigegeben.') : t('Dein Antrag wurde abgelehnt.')}</strong>
     {reason?.trim() && <bdi tabIndex={0}>{reason}</bdi>}
     {status === 'approved' && cardId && (!existingCardId || existingCardId === cardId) && onOpenCard &&
-      <button type="button" className="text-button" onClick={() => onOpenCard(cardId)}>Freigegebene Karte öffnen</button>}
+      <button type="button" className="text-button" onClick={() => onOpenCard(cardId)}>{t('Freigegebene Karte öffnen')}</button>}
   </div>;
 }
 
-function outboxSummary(operation: TeamWhiteboardOperation): string {
+function outboxSummary(t: TeamWhiteboardPhrases, operation: TeamWhiteboardOperation): string {
+  const known = 'id' in operation ? operation.id.slice(0, 8) : '';
   switch (operation.kind) {
-    case 'set-board-auto-fill': return 'Automatik für Board-Karten';
-    case 'sync-board-cards': return `Board-Karten verknüpfen · ${operation.cardIds.length}`;
-    case 'create-node': return `${operation.subBoard ? 'Neues Unterboard' : 'Neue Box'}: ${operation.title}`;
-    case 'update-node': return `Box ändern: ${operation.title ?? operation.id.slice(0, 8)}`;
-    case 'delete-node': return `Box löschen: ${operation.id.slice(0, 8)}`;
-    case 'delete-board': return `Unterboard löschen: ${operation.id.slice(0, 8)}`;
-    case 'move-items': return `Auf eine andere Ebene verschieben · ${operation.nodeIds.length}`;
-    case 'take-back': return 'Schritt auf dem Whiteboard zurücknehmen';
-    case 'create-column': return `Neue Spalte: ${operation.title}`;
-    case 'update-column': return `Spalte ändern: ${operation.title ?? operation.id.slice(0, 8)}`;
-    case 'delete-column': return `Spalte entfernen: ${operation.id.slice(0, 8)}`;
-    case 'place-node': return operation.sectionId ? `Box in Spalte verschieben: ${operation.id.slice(0, 8)}`
-      : `Box aus Spalte lösen: ${operation.id.slice(0, 8)}`;
-    case 'create-edge': return 'Neue Verbindung';
-    case 'update-edge': return `Verbindung ändern: ${operation.id.slice(0, 8)}`;
-    case 'delete-edge': return `Verbindung löschen: ${operation.id.slice(0, 8)}`;
-    case 'change-set': return `Gemeinsame Änderung · ${operation.changes.length}`;
+    case 'set-board-auto-fill': return t('Automatik für Board-Karten');
+    case 'sync-board-cards': return `${t('Board-Karten verknüpfen')} · ${operation.cardIds.length}`;
+    case 'create-node': return operation.subBoard ? t('Neues Unterboard: {0}', operation.title) : t('Neue Box: {0}', operation.title);
+    case 'update-node': return t('Box ändern: {0}', operation.title ?? known);
+    case 'delete-node': return t('Box löschen: {0}', known);
+    case 'delete-board': return t('Unterboard löschen: {0}', known);
+    case 'move-items': return `${t('Auf eine andere Ebene verschieben')} · ${operation.nodeIds.length}`;
+    case 'take-back': return t('Schritt auf dem Whiteboard zurücknehmen');
+    case 'create-column': return t('Neue Spalte: {0}', operation.title);
+    case 'update-column': return t('Spalte ändern: {0}', operation.title ?? known);
+    case 'delete-column': return t('Spalte entfernen: {0}', known);
+    case 'place-node': return operation.sectionId ? t('Box in Spalte verschieben: {0}', known) : t('Box aus Spalte lösen: {0}', known);
+    case 'create-edge': return t('Neue Verbindung');
+    case 'update-edge': return t('Verbindung ändern: {0}', known);
+    case 'delete-edge': return t('Verbindung löschen: {0}', known);
+    case 'change-set': return `${t('Gemeinsame Änderung')} · ${operation.changes.length}`;
   }
 }
 
-const SAVED = 'Host hat die Änderung bestätigt.';
-const UNCONFIRMED = 'Host-Bestätigung offen. Die Änderung liegt in der geschützten lokalen Warteliste. Prüfe den aktuellen Stand und sende sie bewusst erneut.';
+const SAVED = 'Host hat die Änderung bestätigt.' satisfies TeamWhiteboardPhrase;
+const UNCONFIRMED = 'Host-Bestätigung offen. Die Änderung liegt in der geschützten lokalen Warteliste. Prüfe den aktuellen Stand und sende sie bewusst erneut.' satisfies TeamWhiteboardPhrase;
 
 function ConfirmRemoval({ label, short, about, disabled, onRemove }: { label: string; short?: string; about?: string; disabled: boolean; onRemove: () => void }) {
+  const t = useTeamWhiteboardPhrases();
   const [confirm, setConfirm] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (disabled) setConfirm(false); }, [disabled]);
@@ -114,17 +118,17 @@ function ConfirmRemoval({ label, short, about, disabled, onRemove }: { label: st
     setConfirm(false);
     requestAnimationFrame(() => trigger.current?.focus());
   }
-  if (!confirm) return short ? <button ref={trigger} type="button" className="is-danger" disabled={disabled} title={label + ' löschen'}
+  if (!confirm) return short ? <button ref={trigger} type="button" className="is-danger" disabled={disabled} title={label}
     onClick={() => setConfirm(true)}><Trash2 size={18} aria-hidden /><span>{short}</span></button>
     : <button ref={trigger} type="button" className="team-wb-danger" disabled={disabled}
-    onClick={() => setConfirm(true)}><Trash2 size={15} aria-hidden />{label} löschen</button>;
-  return <div className="team-wb-remove" role="group" aria-label={label + ' löschen'} onKeyDown={event => {
+    onClick={() => setConfirm(true)}><Trash2 size={15} aria-hidden />{label}</button>;
+  return <div className="team-wb-remove" role="group" aria-label={label} onKeyDown={event => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); }
   }}>
     {about && <p>{about}</p>}
-    <button type="button" autoFocus onClick={cancel}>Abbrechen</button>
+    <button type="button" autoFocus onClick={cancel}>{t('Abbrechen')}</button>
     <button type="button" className="team-wb-danger" disabled={disabled}
-      onClick={() => { setConfirm(false); onRemove(); }}>Für alle löschen</button>
+      onClick={() => { setConfirm(false); onRemove(); }}>{t('Für alle löschen')}</button>
   </div>;
 }
 
@@ -207,6 +211,7 @@ export function TeamSharedWhiteboard(props: TeamSharedWhiteboardProps) {
 
 function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, canProposePlan = false,
   canAcceptPlan = false, onOpenCard, openNodeId, openRequest = 0, registerLeaveGuard, projectMembers }: TeamSharedWhiteboardProps) {
+  const t = useTeamWhiteboardPhrases();
   const tx = useWorkspaceText();
   const hints = useWhiteboardHints();
   const { hint, aria } = useKeyHints();
@@ -268,13 +273,13 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const [promotionPreview, setPromotionPreview] = useState<TeamWhiteboardPromotionPreview | null>(null);
   const [promotionMutationId, setPromotionMutationId] = useState('');
   const [promotionBusy, setPromotionBusy] = useState(false);
-  const [promotionError, setPromotionError] = useState('');
+  const [promotionError, setPromotionError] = useState<Trouble>('');
   const [planRequests, setPlanRequests] = useState<TeamPlanRequest[] | null>(null);
   const planGeneration = useRef(0);
   const submissionVersion = useRef(0);
   const [requestMutationId, setRequestMutationId] = useState('');
   const [requestBusy, setRequestBusy] = useState(false);
-  const [requestError, setRequestError] = useState('');
+  const [requestError, setRequestError] = useState<Trouble>('');
   const [requestPreview, setRequestPreview] = useState<TeamWhiteboardPromotionPreview | null>(null);
   const [bundlePending, setBundlePending] = useState(false);
   const promotionContextRef = useRef('');
@@ -282,14 +287,14 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const [unsentText, setUnsentText] = useState<{ title: string; description: string } | null>(null);
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [outboxLoading, setOutboxLoading] = useState(true);
-  const [outboxError, setOutboxError] = useState('');
+  const [outboxError, setOutboxError] = useState<Trouble>('');
   const [outboxBusyId, setOutboxBusyId] = useState('');
   const [discardConfirmId, setDiscardConfirmId] = useState('');
   const outboxPoll = useRef(false);
   const outboxRequest = useRef(0);
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Trouble>('');
   const [notice, setNotice] = useState<string | RequestNotice>('');
   const [connection, setConnection] = useState<'connecting' | 'live' | 'offline'>('connecting');
   const [selections, setSelections] = useState<TeamWhiteboardSelectionMember[]>([]);
@@ -379,7 +384,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         openedNode.current = openNodeId + openRequest;
         const target = next.nodes.find((node) => node.id === openNodeId);
         if (target) choose(target);
-        else setNotice('Die verknüpfte Box ist auf diesem Whiteboard nicht mehr verfügbar.');
+        else setNotice('Die verknüpfte Box ist auf diesem Whiteboard nicht mehr verfügbar.' satisfies TeamWhiteboardPhrase);
       }
       const returned = next.nodes.find(node => node.id === returnedNode.current);
       if (returned) {
@@ -407,12 +412,12 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     } catch (reason) {
       if (currentGeneration !== generation.current) return;
       if (verification) setPolicyError(true);
-      setError(`${messageOf(reason)} · Angezeigter Stand ist möglicherweise veraltet.`); setLoading(false); setStale(true);
+      setError({ reason: message(reason), wording: '{0} · Angezeigter Stand ist möglicherweise veraltet.' }); setLoading(false); setStale(true);
       // A stale or revoked snapshot must not leave a previously selected AI
       // source (and any answer based on it) shareable during reconnect.
       setSelections([]);
       // A proposal can be corrected or applied once the host answers again, unless it said no.
-      if (!comparingRef.current || !messageOf(reason).includes('Coordinator is unavailable')) {
+      if (!comparingRef.current || !message(reason).includes('Coordinator is unavailable')) {
         selectedIdsRef.current = []; setSelectedIds([]);
         setNodes((current) => current.map((node) => ({ ...node, selected: false })));
       }
@@ -442,7 +447,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       return items;
     } catch (reason) {
       if (currentGeneration === generation.current && request === outboxRequest.current) {
-        setOutboxError(`Lokale ausstehende Änderungen können nicht gelesen werden: ${messageOf(reason)}`); setOutboxLoading(false);
+        setOutboxError({ reason: message(reason), wording: 'Lokale ausstehende Änderungen können nicht gelesen werden: {0}' }); setOutboxLoading(false);
       }
       return null;
     }
@@ -482,7 +487,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       }
     });
     void window.studio.startTeamWhiteboardWatch({ workspaceId, projectId, clientId: clientId.current, watchId })
-      .catch((reason: unknown) => { if (active) { setConnection('offline'); setError(messageOf(reason)); } });
+      .catch((reason: unknown) => { if (active) { setConnection('offline'); setError(message(reason)); } });
     const timer = setInterval(() => { if (active && !document.hidden) void refresh(); }, 5_000);
     return () => { active = false; generation.current++; clearInterval(timer); unsubscribe();
       clearTimeout(selectionExpiry); document.removeEventListener('visibilitychange', clearSelections);
@@ -560,7 +565,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   /** The box that is open for editing. It stays open when someone puts it on another level. */
   const selected = here ?? (draft?.id === selectedId ? whole?.nodes.find(node => node.id === selectedId) : undefined);
   /** The name of the level where that box lies now. */
-  const movedTo = selected && !here ? (selected.boardId && whole?.nodes.find(node => node.id === selected.boardId)?.title) || 'Whiteboard' : '';
+  const movedTo = selected && !here ? (selected.boardId && whole?.nodes.find(node => node.id === selected.boardId)?.title) || t('Whiteboard') : '';
   const columns = useMemo(() => snapshot?.sections?.filter(section => section.layout === 'column') ?? [], [snapshot]);
   const lockedColumns = useMemo(() => new Set(snapshot?.nodes.flatMap(node =>
     node.sectionId && protectedMember(node, canAcceptPlan) ? [node.sectionId] : [])), [snapshot, canAcceptPlan]);
@@ -591,6 +596,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const ownRequests = canProposePlan && !canAcceptPlan && !stale && snapshot?.projectId === projectId ? planRequests : null;
   const existingRequest = ownRequests?.find(request =>
     selected?.planState === 'draft' && request.nodeId === selected.id && request.status === 'pending');
+  const requestedColumn = board?.columns.find(column => column.id === existingRequest?.targetColumnId)?.name ?? t('unbekannter Spalte');
   // A bounded list may omit an older request. Only the matching row can establish its decision.
   const feedback = typeof notice === 'string' ? undefined : ownRequests?.find(request =>
     request.nodeId === selected?.id && request.id === notice.id &&
@@ -630,8 +636,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       return false;
     }
     if (busy) return false;
-    if (pending) { setNotice('Änderung nicht bestätigt. Erneut senden oder den Entwurf bewusst verwerfen.'); return false; }
-    setNotice('Es gibt einen nicht gespeicherten Entwurf. Speichern oder „Entwurf verwerfen“ wählen.');
+    if (pending) { setNotice('Änderung nicht bestätigt. Erneut senden oder den Entwurf bewusst verwerfen.' satisfies TeamWhiteboardPhrase); return false; }
+    setNotice('Es gibt einen nicht gespeicherten Entwurf. Speichern oder „Entwurf verwerfen“ wählen.' satisfies TeamWhiteboardPhrase);
     return false;
   }, [batchOpen, unsaved, unsentText, newShape, newTitle, newDescription, newPosition, writable, busy, pending, dirtyDraft, draft, selectedEditable, draftTargetLost]);
   const { hold, notice: leaveNotice } = useWhiteboardLeaveNotice(busy || (!pending && Boolean(dirtyDraft || (newShape && newTitle.trim()))), Boolean(error));
@@ -671,7 +677,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       setToolPaletteOpen(false); setNotice('');
     },
     cancelDraft: edgeDraft && !busy && !pending ? () => {
-      if ((!edgeAppearance.label.trim() && edgeAppearance.lineStyle === 'solid' && edgeAppearance.endMarker === 'arrow') || window.confirm('Verbindungsentwurf verwerfen?')) cancelConnection();
+      if ((!edgeAppearance.label.trim() && edgeAppearance.lineStyle === 'solid' && edgeAppearance.endMarker === 'arrow') || window.confirm(t('Verbindungsentwurf verwerfen?'))) cancelConnection();
     } : undefined,
   });
   const flowEdges = useMemo<Edge[]>(() => {
@@ -695,21 +701,22 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           onChange={(fields) => setDraft((current) => current?.id === node.id ? { ...current, ...fields } : current)}
           onFinish={() => setEditing('')} /> } });
   }, [selectedEditable, linkedCardId, draft, selectedId, editing, highlightedNodes, pending, busy, focusEditor, typed]);
+  const writing = t(shapes.find(item => item.id === newShape)?.write ?? 'Notiz schreiben');
   const boxes = useMemo<Node[]>(() => newShape ? [...highlightedNodes, { id: draftNodeId, type: 'sharedBox', measured,
     position: moving ?? (snapshot && draftColumn ? columnAppend(snapshot, draftColumn) : newPosition),
     ...(draftColumn && whiteboardColumnNodeSize({})),
     className: `team-wb-node team-wb-new-draft shape-${newShape}` + (draftColumn ? ' team-wb-column-member has-width has-height' : ''),
     selectable: false, connectable: false, draggable: writable && !busy && !pending,
     data: { label: newTitle, description: '', shape: newShape, editor: newShape === 'note' || newShape === 'text'
-      ? <NoteText ref={focusEditor} className="team-wb-inline-input nodrag nopan" readOnly={!writable || (!!pending && !busy)} aria-label={`${shapes.find((item) => item.id === newShape)?.label} schreiben`}
-          placeholder="Hier schreiben…" rows={3} value={{ title: newTitle, description: newDescription }}
+      ? <NoteText ref={focusEditor} className="team-wb-inline-input nodrag nopan" readOnly={!writable || (!!pending && !busy)} aria-label={writing}
+          placeholder={t('Hier schreiben…')} rows={3} value={{ title: newTitle, description: newDescription }}
           onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
           onChange={(fields) => { setNewTitle(fields.title); setNewDescription(fields.description); }} />
-      : <input ref={focusEditor} className="team-wb-inline-input nodrag nopan" readOnly={!writable || (!!pending && !busy)} aria-label={`${shapes.find((item) => item.id === newShape)?.label} beschriften`}
-          placeholder={`${shapes.find((item) => item.id === newShape)?.label} beschriften…`} maxLength={120} value={newTitle}
+      : <input ref={focusEditor} className="team-wb-inline-input nodrag nopan" readOnly={!writable || (!!pending && !busy)} aria-label={writing}
+          placeholder={writing + '…'} maxLength={120} value={newTitle}
           onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
           onChange={(event) => setNewTitle(event.currentTarget.value)} /> } }] : editableNodes,
-    [highlightedNodes, editableNodes, focusEditor, measured, moving, newShape, newPosition, newTitle, newDescription, writable, busy, pending, draftColumn, snapshot]);
+    [highlightedNodes, editableNodes, focusEditor, measured, moving, newShape, newPosition, newTitle, newDescription, writable, busy, pending, draftColumn, snapshot, t, writing]);
   const canChangeColumns = !!snapshot?.columnsEnabled && writable && !unsaved && !busy && !connector.picking && !outboxBusyId;
   const geometry = snapshot ? sharedGeometry(snapshot, {
     label: tx('Spalte'), selectedId: selectedColumnId, locked: lockedColumns, disabled: !canChangeColumns,
@@ -899,7 +906,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     if (!snapshot || !canChangeColumns || pendingRef.current || !editable(source)) return;
     const position = { x: Math.round(point.x), y: Math.round(point.y), sectionId };
     if (shiftsProtectedMember(snapshot, source, position, canAcceptPlan)) {
-      setError('Dabei würde sich eine geschützte Box verschieben. Wähle eine andere Position.');
+      setError('Dabei würde sich eine geschützte Box verschieben. Wähle eine andere Position.' satisfies TeamWhiteboardPhrase);
       return;
     }
     if (sectionId && source.sectionId === sectionId) {
@@ -979,16 +986,16 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       // stack positions, including any shifts of siblings, even after a retry.
       const send = () => {
         if (!canChangeColumns || pendingRef.current) return;
-        if (dragged?.length > 1) { setError('Ziehe jeweils eine Box oder verschiebe die ganze Spalte am Titel.'); return; }
+        if (dragged?.length > 1) { setError('Ziehe jeweils eine Box oder verschiebe die ganze Spalte am Titel.' satisfies TeamWhiteboardPhrase); return; }
         if (column) {
           if (!columns.some(item => item.id === column.id && item.updatedAt === column.updatedAt)) {
-            setError('Die Spalte hat sich inzwischen geändert. Prüfe den neuen Stand und verschiebe sie erneut.'); return;
+            setError('Die Spalte hat sich inzwischen geändert. Prüfe den neuen Stand und verschiebe sie erneut.' satisfies TeamWhiteboardPhrase); return;
           }
           moveColumn(column, node.position);
         } else if (snapshot.revision !== start.revision || !source) {
-          setError('Das Whiteboard hat sich inzwischen geändert. Prüfe die Reihenfolge und ziehe die Box erneut.');
+          setError('Das Whiteboard hat sich inzwischen geändert. Prüfe die Reihenfolge und ziehe die Box erneut.' satisfies TeamWhiteboardPhrase);
         } else if (source.sectionId && !inColumn) {
-          setError('Boxen aus schreibgeschützten Bereichen können nicht in eine Spalte wechseln.');
+          setError('Boxen aus schreibgeschützten Bereichen können nicht in eine Spalte wechseln.' satisfies TeamWhiteboardPhrase);
         } else return placeNode(source, target?.id ?? null, target ?? node.position);
       };
       // A box on its way to the host waits where it was released.
@@ -1046,7 +1053,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         setNotice(levelText.moveAgain);
       }
       else if (state === 'waiting') { levelMove.close(); setSteps(NO_TEAM_STEPS); setError(UNCONFIRMED); }
-      else if (state) setError(messageOf(reason));
+      else if (state) setError(message(reason));
     } finally { if (generation.current === scope) setBusy(false); }
   }
 
@@ -1080,7 +1087,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         existingCardId: requestPreview.cardId });
       if (planGeneration.current !== scope) return;
       const { request } = result;
-      if (!matchesSubmission(request, memberId, mutationId, requestPreview)) throw new Error('Die Antwort gehört zu einem anderen Entwurf.');
+      if (!matchesSubmission(request, memberId, mutationId, requestPreview)) throw new Error('Die Antwort gehört zu einem anderen Entwurf.' satisfies TeamWhiteboardPhrase);
       submissionVersion.current++;
       setRequestMutationId(''); setRequestPreview(null);
       setPlanRequests(current => {
@@ -1092,9 +1099,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       setNotice({ id: request.id, mutationId, preview: requestPreview });
     } catch (reason) {
       if (planGeneration.current !== scope) return;
-      const message = messageOf(reason);
-      setRequestError(`${message} ${/changed|stale|409|revision/i.test(message) ? 'Stand neu laden und Antrag erneut prüfen.' : 'Bei unklarer Antwort denselben Antrag erneut senden.'}`);
-      if (/changed|stale|409|revision/i.test(message)) { setRequestMutationId(''); setRequestPreview(null); }
+      const own = message(reason);
+      const outdated = /changed|stale|409|revision/i.test(own);
+      setRequestError({ reason: own, wording: outdated ? '{0} Stand neu laden und Antrag erneut prüfen.' : '{0} Bei unklarer Antwort denselben Antrag erneut senden.' });
+      if (outdated) { setRequestMutationId(''); setRequestPreview(null); }
     } finally { if (planGeneration.current === scope) setRequestBusy(false); }
   }
 
@@ -1114,11 +1122,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       if (preview.projectId !== projectId || preview.nodeId !== nodeId ||
         preview.targetColumnId !== targetColumnId || preview.sourceRevision !== sourceRevision ||
         preview.cardId !== existingCardId)
-        throw new Error('Die Skizze wurde geändert. Bitte neu laden und erneut prüfen.');
+        throw new Error('Die Skizze wurde geändert. Bitte neu laden und erneut prüfen.' satisfies TeamWhiteboardPhrase);
       setRequestPreview(preview);
     } catch (reason) {
       if (planGeneration.current === scope && promotionContextRef.current === expectedContext)
-        setRequestError(`${messageOf(reason)} Stand neu laden und Vorschau erneut prüfen.`);
+        setRequestError({ reason: message(reason), wording: '{0} Stand neu laden und Vorschau erneut prüfen.' });
     } finally { if (planGeneration.current === scope) setRequestBusy(false); }
   }
 
@@ -1137,9 +1145,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       if (generation.current !== currentGeneration || promotionContextRef.current !== expectedContext) return;
       if (preview.sourceRevision !== sourceRevision || preview.cardId !== existingCardId ||
         preview.targetColumnId !== targetColumnId)
-        throw new Error('Die Skizze oder Karte wurde geändert. Bitte neu laden und erneut prüfen.');
+        throw new Error('Die Skizze oder Karte wurde geändert. Bitte neu laden und erneut prüfen.' satisfies TeamWhiteboardPhrase);
       setPromotionPreview(preview);
-    } catch (reason) { if (generation.current === currentGeneration) setPromotionError(messageOf(reason)); }
+    } catch (reason) { if (generation.current === currentGeneration) setPromotionError(message(reason)); }
     finally { if (generation.current === currentGeneration) setPromotionBusy(false); }
   }
 
@@ -1155,32 +1163,34 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         existingCardId: promotionPreview.cardId });
       if (generation.current !== currentGeneration) return;
       setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setSteps(NO_TEAM_STEPS);
-      setNotice(`${promotionPreview.mode === 'link' ? 'Bestehende Karte verknüpft' : 'Karte erstellt'} (#${result.cardId.slice(0, 8)}). Kein Agent wurde gestartet.`);
+      const card = result.cardId.slice(0, 8);
+      setNotice(promotionPreview.mode === 'link' ? t('Bestehende Karte verknüpft (#{0}). Kein Agent wurde gestartet.', card) : t('Karte erstellt (#{0}). Kein Agent wurde gestartet.', card));
       await refresh();
     } catch (reason) {
       if (generation.current !== currentGeneration) return;
-      const message = messageOf(reason);
-      setPromotionError(`${message} ${/changed|reload|409/i.test(message) ? 'Stand neu laden und Vorschau erneut prüfen.' : 'Bei unklarer Antwort kann dieselbe Freigabe erneut gesendet werden.'}`);
-      if (/changed|reload|409/i.test(message)) { setPromotionPreview(null); setPromotionMutationId(''); }
+      const own = message(reason);
+      const outdated = /changed|reload|409/i.test(own);
+      setPromotionError({ reason: own, wording: outdated ? '{0} Stand neu laden und Vorschau erneut prüfen.' : '{0} Bei unklarer Antwort kann dieselbe Freigabe erneut gesendet werden.' });
+      if (outdated) { setPromotionPreview(null); setPromotionMutationId(''); }
     } finally { if (generation.current === currentGeneration) setPromotionBusy(false); }
   }
 
   function promotionTargetFields(disabled: boolean) {
     const invalidate = () => { setPromotionPreview(null); setPromotionMutationId(''); setPromotionError('');
       setRequestPreview(null); setRequestMutationId(''); setRequestError(''); };
-    return <><label>Board-Ziel<select value={promotionMode} disabled={disabled} onChange={(event) => {
+    return <><label>{t('Board-Ziel')}<select value={promotionMode} disabled={disabled} onChange={(event) => {
       setPromotionMode(event.currentTarget.value as 'create' | 'link'); invalidate(); }}>
-      <option value="create">Neue Karte anlegen</option><option value="link">Bestehende Karte verknüpfen</option>
+      <option value="create">{t('Neue Karte anlegen')}</option><option value="link">{t('Bestehende Karte verknüpfen')}</option>
     </select></label>
-      {promotionMode === 'create' ? <label>Zielspalte<select value={promotionColumnId} disabled={disabled}
-        onChange={(event) => { setPromotionColumnId(event.currentTarget.value); invalidate(); }}><option value="">Spalte wählen</option>
+      {promotionMode === 'create' ? <label>{t('Zielspalte')}<select value={promotionColumnId} disabled={disabled}
+        onChange={(event) => { setPromotionColumnId(event.currentTarget.value); invalidate(); }}><option value="">{t('Spalte wählen')}</option>
         {board?.columns.filter((column) => !column.startsAgent).map((column) =>
           <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
-        : <label>Vorhandene Karte<select value={promotionExistingCardId} disabled={disabled}
+        : <label>{t('Vorhandene Karte')}<select value={promotionExistingCardId} disabled={disabled}
           onChange={(event) => { setPromotionExistingCardId(event.currentTarget.value); invalidate(); }}>
-          <option value="">Karte wählen</option>{board?.cards.map((card) => <option key={card.id} value={card.id}>
+          <option value="">{t('Karte wählen')}</option>{board?.cards.map((card) => <option key={card.id} value={card.id}>
             {card.title} · #{card.id.slice(0, 8)}</option>)}</select></label>}
-      {promotionMode === 'link' && board?.truncated ? <small>Der Board-Ausschnitt ist begrenzt. Weitere Karten können hier fehlen.</small> : null}
+      {promotionMode === 'link' && board?.truncated ? <small>{t('Der Board-Ausschnitt ist begrenzt. Weitere Karten können hier fehlen.')}</small> : null}
     </>;
   }
 
@@ -1222,7 +1232,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     } catch (reason) {
       if (request === boardRequest.current) {
         setReviewBoard(null);
-        setMapError(tx('Team-Board konnte nicht geprüft werden.') + ' ' + messageOf(reason));
+        setMapError(message(reason));
       }
       return null;
     } finally { if (!background && request === boardRequest.current) setCheckingBoard(false); }
@@ -1243,7 +1253,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     } catch (reason) {
       if (generation.current !== currentGeneration) return;
       await refreshOutbox();
-      if (generation.current === currentGeneration) setOutboxError(`${messageOf(reason)} · Die Änderung bleibt lokal ausstehend. Bei Konflikt zuerst den Host-Stand prüfen.`);
+      if (generation.current === currentGeneration) setOutboxError({ reason: message(reason), wording: '{0} · Die Änderung bleibt lokal ausstehend. Bei Konflikt zuerst den Host-Stand prüfen.' });
     } finally { if (generation.current === currentGeneration) setOutboxBusyId(''); }
   }
 
@@ -1254,9 +1264,9 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     try {
       await window.studio.discardTeamWhiteboardMutation({ workspaceId, projectId, mutationId: item.mutationId });
       if (generation.current !== currentGeneration) return;
-      setDiscardConfirmId(''); setNotice('Nur die lokale ausstehende Änderung wurde verworfen. Der bestätigte Whiteboard-Stand bleibt erhalten.');
+      setDiscardConfirmId(''); setNotice('Nur die lokale ausstehende Änderung wurde verworfen. Der bestätigte Whiteboard-Stand bleibt erhalten.' satisfies TeamWhiteboardPhrase);
       await Promise.all([refreshOutbox(), refresh()]);
-    } catch (reason) { if (generation.current === currentGeneration) setOutboxError(`Lokale Änderung konnte nicht verworfen werden: ${messageOf(reason)}`); }
+    } catch (reason) { if (generation.current === currentGeneration) setOutboxError({ reason: message(reason), wording: 'Lokale Änderung konnte nicht verworfen werden: {0}' }); }
     finally { if (generation.current === currentGeneration) setOutboxBusyId(''); }
   }
 
@@ -1313,7 +1323,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       if (operation.kind === 'sync-board-cards') {
         if (!automatic) {
           if (result.added) setMapRevision(result.revision);
-          setNotice(result.added ? tx('Neue Entwürfe') + ' · ' + result.added : 'Diese Karten sind schon verknüpft.');
+          setNotice(result.added ? tx('Neue Entwürfe') + ' · ' + result.added : t('Diese Karten sind schon verknüpft.'));
         }
       } else setNotice(automatic ? '' : SAVED);
       await Promise.all([refreshOutbox(), refresh()]);
@@ -1333,7 +1343,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         setPending(null); pendingRef.current = null; setDraft(null); setNewShape(null); setEdgeDraft(null);
         clearColumnSelection(); setSelectedId(''); setSelectedIds([]); setSelectedEdgeId('');
         setError(UNCONFIRMED);
-      } else setError(`${messageOf(reason)} Eine geschützte lokale Kopie ist nicht bestätigt. Der Entwurf bleibt hier; erneut senden oder bewusst verwerfen.`);
+      } else setError({ reason: message(reason), wording: '{0} Eine geschützte lokale Kopie ist nicht bestätigt. Der Entwurf bleibt hier; erneut senden oder bewusst verwerfen.' });
     }
     finally { if (generation.current === scope) setBusy(false); }
   }
@@ -1386,7 +1396,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       else if (state === 'waiting') {
         review.discard(); setSteps(NO_TEAM_STEPS);
         setError(UNCONFIRMED);
-      } else if (state) setError(messageOf(reason));
+      } else if (state) setError(message(reason));
     } finally { if (generation.current === scope) { setBusy(false); setApplying(false); } }
   }
 
@@ -1419,7 +1429,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       const state = await unconfirmed(mutationId);
       if (state) setSteps(NO_TEAM_STEPS);
       if (state === 'refused') setNotice(hints.stepConflict);
-      else if (state) setError(state === 'waiting' ? UNCONFIRMED : messageOf(reason));
+      else if (state) setError(state === 'waiting' ? UNCONFIRMED : message(reason));
     } finally { if (generation.current === scope) setBusy(false); }
   }
 
@@ -1480,7 +1490,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const removeSelected = () => { if (selected) void submit({ kind: 'delete-node', id: selected.id, expectedRevision: selected.revision }); };
   const boardRemovable = whole && selected && inside && selectedEditable && teamBoardRemovable(whole, selected.id, inside, canAcceptPlan);
   const removeBoard = (short?: string) => selected && inside && <ConfirmRemoval key={[selected.id, selected.revision, inside.total].join('/')}
-    label={levelText.board} short={short} about={levelText.teamRemoval(inside)} disabled={busy || unsaved}
+    label={t('Unterboard löschen')} short={short} about={levelText.teamRemoval(inside)} disabled={busy || unsaved}
     onRemove={() => void submit({ kind: 'delete-board', id: selected.id, expectedRevision: selected.revision, contents: inside.total })} />;
   function clearSelection() {
     if (!mayLeave()) return;
@@ -1504,19 +1514,19 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           {linkedCardId && onOpenCard && <button type="button" onClick={() => onOpenCard(linkedCardId)}>
             <ArrowRight size={18} aria-hidden="true" /><span>{tx('Karte')}</span></button>}
           {movable && moveButton}
-          {removable && <ConfirmRemoval key={selected.id + '/' + selected.revision} label="Entwurf" short={tx('Entfernen')}
+          {removable && <ConfirmRemoval key={selected.id + '/' + selected.revision} label={t('Entwurf löschen')} short={tx('Entfernen')}
             disabled={busy || unsaved} onRemove={removeSelected} />}
           {boardRemovable && removeBoard(tx('Entfernen'))}
-        </> : <ConfirmRemoval key={selectedEdge!.id + '/' + selectedEdge!.revision} label="Verbindung" short={tx('Entfernen')} disabled={busy || unsaved}
+        </> : <ConfirmRemoval key={selectedEdge!.id + '/' + selectedEdge!.revision} label={t('Verbindung löschen')} short={tx('Entfernen')} disabled={busy || unsaved}
           onRemove={() => void submit({ kind: 'delete-edge', id: selectedEdge!.id, expectedRevision: selectedEdge!.revision })} />}
     </WhiteboardSelectionBar> : null;
   const status = whiteboardStatus({ connection, stale, conflicts, pending: outbox.length - conflicts });
   const statusText = status.parts.map(part => part === 'conflict' ? hints.conflict + ': ' + conflicts
     : part === 'pending' ? hints.pending + ': ' + (outbox.length - conflicts) : hints[part]).join(' · ');
-  return <section className="team-shared-whiteboard" aria-label="Gemeinsames Whiteboard" {...keys}>
+  return <section className="team-shared-whiteboard" aria-label={t('Gemeinsames Whiteboard')} {...keys}>
     <div className="team-wb-heading">{boardId && whole ? <WhiteboardPath heading="h3" path={levels.path} inside={whiteboardInside(whole, boardId)} onOpen={next => goToLevel(next)} />
-      : <div><h3>Whiteboard</h3><p>Entwürfe fließen erst nach separater Freigabe in Aufgaben und Agentenarbeit.</p></div>}
-      {!stale && !boardId && (projectPolicy || (cardPreview && canEdit)) && <BoardMapPanel preview={cardPreview} error={mapError}
+      : <div><h3>{t('Whiteboard')}</h3><p>{t('Entwürfe fließen erst nach separater Freigabe in Aufgaben und Agentenarbeit.')}</p></div>}
+      {!stale && !boardId && (projectPolicy || (cardPreview && canEdit)) && <BoardMapPanel preview={cardPreview} error={mapError && tx('Team-Board konnte nicht geprüft werden.') + ' ' + t.message(mapError)}
         team={{ truncated: !!mapBoard?.truncated, checking: checkingBoard, onOpen: checkBoard, canEdit,
           project: projectPolicy && { ...projectPolicy, saving: savingPolicy, error: policyError,
             canChange: canEdit && canAcceptPlan, change: changeProjectAutoFill },
@@ -1533,58 +1543,58 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           <span className={status.tone === 'live' ? 'sr-only' : undefined}>{statusText}</span>
         </span>
         <button type="button" onClick={() => void refresh()} aria-label={hints.refresh} title={hints.refresh}><RefreshCw size={16} /></button></div></div>
-    {error ? <p className="team-wb-error" role="alert">{error}</p> : null}
-    {outboxError ? <p className="team-wb-error" role="alert">{outboxError}</p> : null}
+    {error ? <p className="team-wb-error" role="alert">{inWords(t, error)}</p> : null}
+    {outboxError ? <p className="team-wb-error" role="alert">{inWords(t, outboxError)}</p> : null}
     {leaveNotice}
-    {typeof notice === 'string' && notice ? <p className={notice === SAVED ? 'sr-only' : 'team-wb-notice is-note'} role="status">{notice}</p> : null}
+    {typeof notice === 'string' && notice ? <p className={notice === SAVED ? 'sr-only' : 'team-wb-notice is-note'} role="status">{t.message(notice)}</p> : null}
     <p className="sr-only" aria-live="polite">{boardId ? levelText.opened(levels.path.at(-1)!.title) : ''}</p>
     {feedback && <RequestFeedback request={feedback} onOpenCard={onOpenCard} />}
-    {outboxLoading ? <p className="team-wb-outbox-loading" role="status">Lokale Änderungen werden geprüft…</p> : outbox.length ?
-      <section className="team-wb-outbox" aria-label="Ausstehende lokale Whiteboard-Änderungen"><header><h4>Ausstehende Änderungen</h4><p>Diese Entwürfe sind geschützt lokal gespeichert, aber noch nicht vom Host bestätigt. Ein erneuter Versand erfolgt nur nach deinem Klick.</p></header>
-        <ul>{outbox.map((item) => <li key={item.mutationId}><div><strong>{outboxSummary(item.operation)}</strong>
-          <span className={`team-wb-outbox-state state-${item.state}`}>{item.state === 'conflict' ? 'Konflikt mit Host-Stand' : item.state === 'uncertain' ? 'Antwort unklar' : 'Host-Bestätigung offen'}</span>
-          <small>{unsupported(item.operation) ? 'Der Host unterstützt diese Änderung gerade nicht.'
+    {outboxLoading ? <p className="team-wb-outbox-loading" role="status">{t('Lokale Änderungen werden geprüft…')}</p> : outbox.length ?
+      <section className="team-wb-outbox" aria-label={t('Ausstehende lokale Whiteboard-Änderungen')}><header><h4>{t('Ausstehende Änderungen')}</h4><p>{t('Diese Entwürfe sind geschützt lokal gespeichert, aber noch nicht vom Host bestätigt. Ein erneuter Versand erfolgt nur nach deinem Klick.')}</p></header>
+        <ul>{outbox.map((item) => <li key={item.mutationId}><div><strong>{outboxSummary(t, item.operation)}</strong>
+          <span className={`team-wb-outbox-state state-${item.state}`}>{item.state === 'conflict' ? t('Konflikt mit Host-Stand') : item.state === 'uncertain' ? t('Antwort unklar') : t('Host-Bestätigung offen')}</span>
+          <small>{unsupported(item.operation) ? t('Der Host unterstützt diese Änderung gerade nicht.')
             : item.operation.kind === 'sync-board-cards' && item.state === 'conflict'
-              ? 'Die Kartenauswahl ist nicht mehr aktuell. Prüfe das Board vor einer neuen Übernahme.'
+              ? t('Die Kartenauswahl ist nicht mehr aktuell. Prüfe das Board vor einer neuen Übernahme.')
             : item.operation.kind === 'delete-board' && item.state === 'conflict' ? levelText.teamChanged
             : item.operation.kind === 'move-items' && item.state === 'conflict' ? levelText.moveAgain
             : item.operation.kind === 'take-back' && item.state === 'conflict' ? hints.stepConflict
             : item.state === 'conflict' ? usesTeamColumns(item.operation)
-              ? 'Die Spalte oder Reihenfolge hat sich geändert. Prüfe den Host-Stand und wiederhole die Änderung bei Bedarf auf der Fläche.'
-              : 'Prüfe zuerst die aktuelle Box oder Verbindung. Derselbe Versuch kann erneut abgewiesen werden.'
-            : 'Die Original-ID bleibt für eine sichere Wiederholung erhalten.'}</small>
+              ? t('Die Spalte oder Reihenfolge hat sich geändert. Prüfe den Host-Stand und wiederhole die Änderung bei Bedarf auf der Fläche.')
+              : t('Prüfe zuerst die aktuelle Box oder Verbindung. Derselbe Versuch kann erneut abgewiesen werden.')
+            : t('Die Original-ID bleibt für eine sichere Wiederholung erhalten.')}</small>
           {(item.operation.kind === 'create-node' || item.operation.kind === 'update-node') &&
             (item.operation.title !== undefined || item.operation.description !== undefined) ?
-            <details className="team-wb-outbox-review"><summary>Lokale Fassung ansehen</summary>
-              <p>Diese Werte liegen nur in deiner geschützten lokalen Warteliste. Du kannst sie zum Abgleich mit dem Host-Stand kopieren.</p>
-              {item.operation.title !== undefined ? <label>Titel<input readOnly value={item.operation.title} /></label> : null}
-              {item.operation.description !== undefined ? <label>Beschreibung<textarea readOnly value={item.operation.description} rows={4} /></label> : null}
+            <details className="team-wb-outbox-review"><summary>{t('Lokale Fassung ansehen')}</summary>
+              <p>{t('Diese Werte liegen nur in deiner geschützten lokalen Warteliste. Du kannst sie zum Abgleich mit dem Host-Stand kopieren.')}</p>
+              {item.operation.title !== undefined ? <label>{t('Titel')}<input readOnly value={item.operation.title} /></label> : null}
+              {item.operation.description !== undefined ? <label>{t('Beschreibung')}<textarea readOnly value={item.operation.description} rows={4} /></label> : null}
             </details> : null}</div>
           <div className="team-wb-outbox-actions"><button type="button" disabled={!canEdit || stale || connection !== 'live' || busy || Boolean(outboxBusyId)
             || unsupported(item.operation)} onClick={() => void retryOutbox(item)}>
-            {outboxBusyId === item.mutationId ? 'Prüft…' : item.state === 'conflict' ? 'Mit Original-ID erneut prüfen' : 'Erneut senden'}</button>
-            {discardConfirmId === item.mutationId ? <><button type="button" className="team-wb-danger" disabled={busy || Boolean(outboxBusyId)} onClick={() => void discardOutbox(item)}>Lokal endgültig verwerfen</button>
-              <button type="button" disabled={busy || Boolean(outboxBusyId)} onClick={() => setDiscardConfirmId('')}>Abbrechen</button></>
-              : <button type="button" disabled={busy || Boolean(outboxBusyId)} onClick={() => setDiscardConfirmId(item.mutationId)}>Lokal verwerfen…</button>}</div>
+            {outboxBusyId === item.mutationId ? t('Prüft…') : item.state === 'conflict' ? t('Mit Original-ID erneut prüfen') : t('Erneut senden')}</button>
+            {discardConfirmId === item.mutationId ? <><button type="button" className="team-wb-danger" disabled={busy || Boolean(outboxBusyId)} onClick={() => void discardOutbox(item)}>{t('Lokal endgültig verwerfen')}</button>
+              <button type="button" disabled={busy || Boolean(outboxBusyId)} onClick={() => setDiscardConfirmId('')}>{t('Abbrechen')}</button></>
+              : <button type="button" disabled={busy || Boolean(outboxBusyId)} onClick={() => setDiscardConfirmId(item.mutationId)}>{t('Lokal verwerfen…')}</button>}</div>
         </li>)}</ul></section> : null}
     {unsentText && <div className="team-wb-unsent" role="alert">
-      <strong>Neuere Eingabe noch nicht gesichert</strong>
-      <p>Die lokale Warteliste enthält den früheren Stand. Kopiere deine neuere Eingabe vor dem Verlassen.</p>
-      <label>Titel<input readOnly value={unsentText.title} /></label>
-      <label>Beschreibung<textarea readOnly value={unsentText.description} /></label>
+      <strong>{t('Neuere Eingabe noch nicht gesichert')}</strong>
+      <p>{t('Die lokale Warteliste enthält den früheren Stand. Kopiere deine neuere Eingabe vor dem Verlassen.')}</p>
+      <label>{t('Titel')}<input readOnly value={unsentText.title} /></label>
+      <label>{t('Beschreibung')}<textarea readOnly value={unsentText.description} /></label>
       <button type="button" className="secondary-button" onClick={() => {
-        if (window.confirm('Neuere Eingabe verwerfen?')) setUnsentText(null);
-      }}>Neuere Eingabe verwerfen</button>
+        if (window.confirm(t('Neuere Eingabe verwerfen?'))) setUnsentText(null);
+      }}>{t('Neuere Eingabe verwerfen')}</button>
     </div>}
-    {pending && !busy ? <div className="team-wb-unsaved" role="status">Änderung nicht bestätigt.
-      {(usesTeamColumns(pending.operation) || pending.operation.kind === 'sync-board-cards') && <span>{outboxSummary(pending.operation)}</span>}
+    {pending && !busy ? <div className="team-wb-unsaved" role="status">{t('Änderung nicht bestätigt.')}
+      {(usesTeamColumns(pending.operation) || pending.operation.kind === 'sync-board-cards') && <span>{outboxSummary(t, pending.operation)}</span>}
       <button type="button" disabled={busy || !writable || unsupported(pending.operation)}
-        onClick={() => void submit(pending.operation, pending.operation.kind === 'create-node' || pending.operation.kind === 'update-node')}>Erneut senden</button>
-      <button type="button" disabled={busy} onClick={discardAndReload}>Entwurf verwerfen und Stand laden</button></div> : promotionMutationId ? <div className="team-wb-unsaved" role="status">Kartenfreigabe noch ungeklärt.
-        <button type="button" disabled={promotionBusy} onClick={discardAndReload}>Unklare Freigabe verwerfen und Stand laden</button></div> : requestMutationId ? <div className="team-wb-unsaved" role="status">Antrag noch ungeklärt.
-        <button type="button" disabled={requestBusy} onClick={discardAndReload}>Antragsstatus neu laden</button></div> : bundlePending ?
-          <div className="team-wb-unsaved" role="status">Planungsantrag noch ungeklärt. Prüfe den aktuellen Antrag, bevor du die Auswahl verlässt.
-            <button type="button" onClick={discardAndReload}>Auswahl verwerfen und Stand laden</button></div> : null}
+        onClick={() => void submit(pending.operation, pending.operation.kind === 'create-node' || pending.operation.kind === 'update-node')}>{t('Erneut senden')}</button>
+      <button type="button" disabled={busy} onClick={discardAndReload}>{t('Entwurf verwerfen und Stand laden')}</button></div> : promotionMutationId ? <div className="team-wb-unsaved" role="status">{t('Kartenfreigabe noch ungeklärt.')}
+        <button type="button" disabled={promotionBusy} onClick={discardAndReload}>{t('Unklare Freigabe verwerfen und Stand laden')}</button></div> : requestMutationId ? <div className="team-wb-unsaved" role="status">{t('Antrag noch ungeklärt.')}
+        <button type="button" disabled={requestBusy} onClick={discardAndReload}>{t('Antragsstatus neu laden')}</button></div> : bundlePending ?
+          <div className="team-wb-unsaved" role="status">{t('Planungsantrag noch ungeklärt. Prüfe den aktuellen Antrag, bevor du die Auswahl verlässt.')}
+            <button type="button" onClick={discardAndReload}>{t('Auswahl verwerfen und Stand laden')}</button></div> : null}
     <div className="team-wb-workspace">
       <WhiteboardTools team open={toolPaletteOpen} onOpenChange={setToolPaletteOpen} dragType={shapeDragType}
         onColumn={snapshot?.columnsEnabled ? () => createColumn() : undefined}
@@ -1594,7 +1604,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         connecting={connector.picking} connectDisabled={!connector.available} onConnect={toggleConnector}>
         {shapes.map((item) => <button key={item.id} type="button" data-shape={item.id} disabled={!writable || busy}
           draggable={writable && !busy} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, item.id); event.dataTransfer.effectAllowed = 'copy'; }}
-          onClick={() => placeShape(item.id)}><span className={`team-wb-tool-icon shape-${item.id}`} aria-hidden="true" />{item.label}</button>)}
+          onClick={() => placeShape(item.id)}><span className={`team-wb-tool-icon shape-${item.id}`} aria-hidden="true" />{t(item.label)}</button>)}
         {snapshot?.columnsEnabled && <button type="button" data-shape="column" disabled={!canChangeColumns} draggable={canChangeColumns}
           onDragStart={event => { event.dataTransfer.setData(shapeDragType, 'column'); event.dataTransfer.effectAllowed = 'copy'; }}
           onClick={() => createColumn()}><Columns2 size={17} aria-hidden="true" />{tx('Spalte')}</button>}
@@ -1602,7 +1612,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           onDragStart={event => { event.dataTransfer.setData(shapeDragType, 'board'); event.dataTransfer.effectAllowed = 'copy'; }}
           onClick={() => createSubBoard()}><Layers2 size={17} aria-hidden="true" />{levelText.board}</button>}
       </WhiteboardTools>
-      <div className="team-wb-canvas" tabIndex={0} ref={canvasRef} {...connector.canvasProps} aria-label="Whiteboard-Zeichenfläche"
+      <div className="team-wb-canvas" tabIndex={0} ref={canvasRef} {...connector.canvasProps} aria-label={t('Whiteboard-Zeichenfläche')}
         onKeyDownCapture={event => {
           if (!(event.target instanceof HTMLElement) || !event.target.matches('.react-flow__node') || event.nativeEvent.isComposing) return;
           const id = event.target.dataset.id;
@@ -1637,7 +1647,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           else if (shapes.some(item => item.id === shape)) placeShape(shape as WhiteboardNodeShape, point);
         }}>
         {connector.preview}{connector.chooser}{connector.navigation}
-        {loading ? <p className="team-wb-canvas-message">Whiteboard wird geladen…</p> : snapshot ? <ReactFlow nodes={shownFlow.nodes} edges={shownFlow.edges} nodeTypes={nodeTypes} edgeTypes={whiteboardEdgeTypes} elementsSelectable={!comparing}
+        {loading ? <p className="team-wb-canvas-message">{t('Whiteboard wird geladen…')}</p> : snapshot ? <ReactFlow nodes={shownFlow.nodes} edges={shownFlow.edges} nodeTypes={nodeTypes} edgeTypes={whiteboardEdgeTypes} elementsSelectable={!comparing}
           onNodesChange={changes => {
             // While edits are compared, a click on the canvas must not change the selection they belong to.
             if (comparing) review.measure(changes);
@@ -1687,36 +1697,35 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           minZoom={0.1} maxZoom={2} attributionPosition="bottom-left">{selectionActions}<Background gap={22} size={1} />
           {snapshot.lines?.length ? <WhiteboardFreeLineLayer lines={snapshot.lines} /> : null}
           <Controls showInteractive={false} fitViewOptions={whiteboardFit}>{canCompare && <WhiteboardUndo undo={shortcuts.undo} redo={shortcuts.redo} />}</Controls></ReactFlow>
-          : <p className="team-wb-canvas-message">Whiteboard nicht verfügbar. Lade den vollständigen Stand erneut.</p>}
+          : <p className="team-wb-canvas-message">{t('Whiteboard nicht verfügbar. Lade den vollständigen Stand erneut.')}</p>}
         {boardId && snapshot && !canvasNodes.length && !newShape && <div className="team-wb-canvas-message team-wb-empty-level">
           <strong>{levelText.emptyTitle(levels.path.at(-1)!.title)}</strong><p>{levelText.emptyText}</p></div>}
-        {peers.length > 0 && <div className="team-wb-presence" role="group" aria-label="Andere Mitglieder am Whiteboard">
+        {peers.length > 0 && <div className="team-wb-presence" role="group" aria-label={t('Andere Mitglieder am Whiteboard')}>
           {peers.map(({ memberId, displayName, nodeIds, elsewhere }) => {
             const color = projectMemberColor(memberId, colorMembers);
             if (!nodeIds.size && elsewhere.size) {
               const [[id, level]] = elsewhere as unknown as [[string, string | null]];
-              const place = whole?.nodes.find(node => node.id === level)?.title ?? 'Whiteboard';
-              const label = `Zu ${displayName} · ${place}`;
+              const place = whole?.nodes.find(node => node.id === level)?.title ?? t('Whiteboard');
+              const label = `${t('Zu {0}', displayName)} · ${place}`;
               return <button key={memberId} type="button" className="team-wb-presence-person" data-color={color}
                 title={label} aria-label={label} onClick={() => goToLevel(level, id)}><bdi>{displayName}</bdi> · <bdi>{place}</bdi> <Layers2 size={14} aria-hidden="true" /></button>;
             }
             if (!nodeIds.size) return <span key={memberId} className="team-wb-presence-person" data-color={color}>
-              <bdi>{displayName}</bdi> am Whiteboard</span>;
-            const count = `${nodeIds.size} Box${nodeIds.size === 1 ? '' : 'en'}`;
-            const label = `Auswahl von ${displayName} anzeigen · ${count}`;
+              {t.rich('{0} am Whiteboard', <bdi>{displayName}</bdi>)}</span>;
+            const label = `${t('Auswahl von {0} anzeigen', displayName)} · ${t('{0} {0|Box|Boxen}', nodeIds.size)}`;
             return <button key={memberId} type="button" className="team-wb-presence-person" data-color={color}
               title={label} aria-label={label} onClick={() => {
                 void flowApi.current?.fitView({ nodes: [...nodeIds].map((id) => ({ id })), ...whiteboardFocus });
-              }}><bdi>{displayName}</bdi> · {count} ausgewählt <Focus size={14} aria-hidden="true" /></button>;
+              }}><bdi>{displayName}</bdi> · {t('{0} {0|Box|Boxen} ausgewählt', nodeIds.size)} <Focus size={14} aria-hidden="true" /></button>;
           })}
         </div>}
       </div>
-      <aside ref={inspectorRef} className="team-wb-inspector" aria-label="Whiteboard-Details">
+      <aside ref={inspectorRef} className="team-wb-inspector" aria-label={t('Whiteboard-Details')}>
         {levelMove.open && snapshot && whole ? <WhiteboardMove key={levelMove.open.fresh} move={levelMove} nodes={whole.nodes} busy={!canMove}
           refused={moveRefused ? levelText.moveProtected : undefined} onMove={() => void moveMarked()}
           onCancel={() => { levelMove.close(); setNotice(''); requestAnimationFrame(() => document.querySelector<HTMLElement>('.team-shared-whiteboard [data-wb-move]')?.focus()); }}
           boards={snapshot.nodes.filter(node => node.subBoard && !marked.includes(node.id)).map(({ id, title }) => ({ id, title, holds: levelText.count(whiteboardInside(whole, id)) }))}
-          above={boardId ? { id: levels.path.at(-2)?.id ?? null, title: levels.path.at(-2)?.title ?? 'Whiteboard' } : undefined} /> : <>
+          above={boardId ? { id: levels.path.at(-2)?.id ?? null, title: levels.path.at(-2)?.title ?? t('Whiteboard') } : undefined} /> : <>
         {!comparing && snapshot && selectedIds.length > 1 && (canAcceptPlan || canProposePlan) &&
           <button type="button" className="secondary-button wb-batch-trigger" data-wb-batch="open"
             disabled={batchDisabled}
@@ -1726,40 +1735,40 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             snapshot={snapshot} ids={selectedIds} accept={canAcceptPlan} disabled={stale || connection !== 'live' || busy}
             onClose={() => setBatchOpen(false)} onBusyChange={setBatchBusy} refresh={planned} />}
         {comparing && !dirtyDraft && !bundlePending ? null : edgeConflict ? <div role="alert">
-          <h4>Verbindung nicht mehr aktuell</h4>
-          <p>Die Verbindung oder deine Rechte haben sich geändert. Deine Beschriftung ist zum Kopieren verfügbar.</p>
+          <h4>{t('Verbindung nicht mehr aktuell')}</h4>
+          <p>{t('Die Verbindung oder deine Rechte haben sich geändert. Deine Beschriftung ist zum Kopieren verfügbar.')}</p>
           <label>{wbLabels.label}<input readOnly value={edgeAppearance.label} /></label>
           <EdgeAppearancePicker value={edgeAppearance} disabled onChange={() => {}} />
-          <button type="button" disabled={busy || Boolean(pending)} onClick={discardAndReload}>Entwurf verwerfen und Stand laden</button>
+          <button type="button" disabled={busy || Boolean(pending)} onClick={discardAndReload}>{t('Entwurf verwerfen und Stand laden')}</button>
         </div> : draft && dirtyDraft && (!selected || !selectedEditable) && !pending ? <div role="alert">
-          <h4>Diese Box lässt sich gerade nicht bearbeiten.</h4><p>Deine Änderungen sind hier noch zum Kopieren verfügbar.</p>
-          <label>Titel<input readOnly value={draft.title} /></label>
-          <label>Beschreibung<textarea readOnly value={draft.description} /></label>
-          <button type="button" disabled={busy} onClick={discardAndReload}>Entwurf verwerfen</button>
+          <h4>{t('Diese Box lässt sich gerade nicht bearbeiten.')}</h4><p>{t('Deine Änderungen sind hier noch zum Kopieren verfügbar.')}</p>
+          <label>{t('Titel')}<input readOnly value={draft.title} /></label>
+          <label>{t('Beschreibung')}<textarea readOnly value={draft.description} /></label>
+          <button type="button" disabled={busy} onClick={discardAndReload}>{t('Entwurf verwerfen')}</button>
         </div> : newShape ? <form onSubmit={(event) => { event.preventDefault(); if (writable && !draftTargetLost && newTitle.trim()) void submit({ kind: 'create-node', shape: newShape,
           title: newTitle.trim(), description: newDescription.trim(), ...newPosition }, true); }}>
-          <h4>Neue {shapes.find((item) => item.id === newShape)?.label}</h4>
+          <h4>{t('Neue {0}', t(shapes.find((item) => item.id === newShape)?.label ?? 'Notiz'))}</h4>
           {draftTargetLost ? <div role="alert">
-            <p>{draftLevelLost ? levelText.teamGone : 'Diese Spalte ist nicht mehr verfügbar. Dein Entwurf ist noch hier.'}</p>
+            <p>{draftLevelLost ? levelText.teamGone : t('Diese Spalte ist nicht mehr verfügbar. Dein Entwurf ist noch hier.')}</p>
             <div className="team-wb-actions"><button type="button" disabled={!writable || busy || !!pending}
-              onClick={() => setNewPosition({ x: newPosition.x, y: newPosition.y, ...onLevel })}>{draftLevelLost ? levelText.teamStay : 'Auf der freien Fläche behalten'}</button></div>
+              onClick={() => setNewPosition({ x: newPosition.x, y: newPosition.y, ...onLevel })}>{draftLevelLost ? levelText.teamStay : t('Auf der freien Fläche behalten')}</button></div>
           </div> : draftColumn ? <p>{tx('Spalte')} · <bdi>{draftColumn.title}</bdi></p>
-            : <p>Direkt auf der Fläche schreiben. Der Inhalt wird automatisch als Entwurf gespeichert.</p>}
-          <label>Titel<input value={newTitle} maxLength={120} disabled={!writable || Boolean(pending)} onChange={(event) => setNewTitle(event.currentTarget.value)} /></label>
-          <label>Beschreibung<textarea value={newDescription} maxLength={2000} disabled={!writable || Boolean(pending)} onChange={(event) => setNewDescription(event.currentTarget.value)} /></label>
-          <p className="team-wb-save-status" role="status">{busy ? 'Speichert…' : pending ? 'Änderung nicht bestätigt' : draftTargetLost ? 'Speichern pausiert' : newTitle.trim() ? 'Speichert automatisch…' : newDescription.trim() ? wbLabels.needTitle : 'Noch leer · verschwindet beim Wegklicken'}</p>
-          <div className="team-wb-actions"><button type="button" disabled={busy || Boolean(pending)} onClick={discardAndReload}>Verwerfen</button></div>
-        </form> : edgeDraft ? <div className="team-wb-connector"><h4>Verbindung · Entwurf</h4>
+            : <p>{t('Direkt auf der Fläche schreiben. Der Inhalt wird automatisch als Entwurf gespeichert.')}</p>}
+          <label>{t('Titel')}<input value={newTitle} maxLength={120} disabled={!writable || Boolean(pending)} onChange={(event) => setNewTitle(event.currentTarget.value)} /></label>
+          <label>{t('Beschreibung')}<textarea value={newDescription} maxLength={2000} disabled={!writable || Boolean(pending)} onChange={(event) => setNewDescription(event.currentTarget.value)} /></label>
+          <p className="team-wb-save-status" role="status">{busy ? t('Speichert…') : pending ? t('Änderung nicht bestätigt') : draftTargetLost ? t('Speichern pausiert') : newTitle.trim() ? t('Speichert automatisch…') : newDescription.trim() ? wbLabels.needTitle : `${t('Noch leer')} · ${t('verschwindet beim Wegklicken')}`}</p>
+          <div className="team-wb-actions"><button type="button" disabled={busy || Boolean(pending)} onClick={discardAndReload}>{t('Verwerfen')}</button></div>
+        </form> : edgeDraft ? <div className="team-wb-connector"><h4>{t('Verbindung')} · {t('Entwurf')}</h4>
           <p>{firstEndpoint?.title} → {lastEndpoint?.title}</p>
-          {!currentLink && <p role="alert">Eine Box oder Verbindung hat sich geändert. Prüfe den aktuellen Stand und wähle die Boxen erneut.</p>}
+          {!currentLink && <p role="alert">{t('Eine Box oder Verbindung hat sich geändert. Prüfe den aktuellen Stand und wähle die Boxen erneut.')}</p>}
           <label>{wbLabels.label}<input ref={connectionLabel} value={edgeAppearance.label} maxLength={120} disabled={busy || Boolean(pending)}
             onChange={event => setEdgeAppearance({ ...edgeAppearance, label: event.currentTarget.value })} /></label>
           <EdgeAppearancePicker value={edgeAppearance} disabled={busy || Boolean(pending)}
             onChange={patch => setEdgeAppearance({ ...edgeAppearance, ...patch })} />
-          <p>Nur die Skizze wird gespeichert. Aufgaben und Agentenstarts bleiben unverändert.</p>
+          <p>{t('Nur die Skizze wird gespeichert. Aufgaben und Agentenstarts bleiben unverändert.')}</p>
           <div className="team-wb-actions"><button type="button" disabled={!writable || busy || Boolean(pending) || !currentLink}
             onClick={() => void submit({ kind: 'create-edge', sourceId: edgeDraft.sourceId, targetId: edgeDraft.targetId, ...edgeAppearance })}>
-            Verbindung speichern</button>
+            {t('Verbindung speichern')}</button>
             <button type="button" disabled={busy || Boolean(pending)} onClick={cancelConnection}>{wbLabels.cancel}</button>
           </div></div>
           : selectedIds.length > 2 && snapshot ? <div className="team-wb-multi-selection">
@@ -1775,30 +1784,30 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             <h4>{tx('Spalte')} · <bdi>{selectedColumn.title}</bdi></h4>
             {writable && snapshot?.columnsEnabled ? <>
               {lockedColumns.has(selectedColumn.id)
-                ? <p>Geschützte Inhalte verhindern das Verschieben oder Entfernen dieser Spalte.</p>
-                : <p>Am Titel ziehen oder mit den Pfeiltasten verschieben.</p>}
+                ? <p>{t('Geschützte Inhalte verhindern das Verschieben oder Entfernen dieser Spalte.')}</p>
+                : <p>{t('Am Titel ziehen oder mit den Pfeiltasten verschieben.')}</p>}
               <p>{tx('Die Inhalte bleiben auf der Fläche.')}</p>
               <div className="team-wb-actions">
                 {snapshot.levelsEnabled && moveButton}
-                <ConfirmRemoval key={selectedColumn.id + '/' + selectedColumn.updatedAt} label={tx('Spalte')}
+                <ConfirmRemoval key={selectedColumn.id + '/' + selectedColumn.updatedAt} label={t('Spalte löschen')}
                   disabled={!canChangeColumns || lockedColumns.has(selectedColumn.id)}
                   onRemove={() => void submit({ kind: 'delete-column', id: selectedColumn.id, expectedUpdatedAt: selectedColumn.updatedAt })} />
               </div>
-            </> : <p>Diese Spalte ist schreibgeschützt.</p>}
+            </> : <p>{t('Diese Spalte ist schreibgeschützt.')}</p>}
           </div>
           : selected?.localAttachment ? <h4><LocalAttachmentLabel /></h4>
           : selected && draft ? <form onSubmit={(event) => { event.preventDefault(); if (!selectedEditable) return; void submit(nodeDraftOperation(draft)); }}>
             {selected.subBoard ? <h4>{levelText.board} {inside && <small>{levelText.count(inside)}</small>}</h4>
-              : <h4>{selected.reference?.kind === 'card' ? 'Verknüpfte Aufgabe' : 'Box bearbeiten'} <small>{selected.planState === 'draft' ? 'Entwurf' : 'Freigegeben'}</small></h4>}
+              : <h4>{selected.reference?.kind === 'card' ? t('Verknüpfte Aufgabe') : t('Box bearbeiten')} <small>{selected.planState === 'draft' ? t('Entwurf') : t('Freigegeben')}</small></h4>}
             {movedTo && <><p role="status">{levelText.teamMoved(movedTo)}</p>
               <button type="button" className="secondary-button team-wb-open-level" disabled={busy || !!pending} onClick={followDraft}><Layers2 size={15} aria-hidden="true" />{levelText.openNamed(movedTo)}</button></>}
             {inside && <button type="button" className="secondary-button team-wb-open-level" onClick={() => goToLevel(selected.id)}><Layers2 size={15} aria-hidden="true" />{levelText.open}</button>}
             {selected.contentKind === 'checklist' && <TeamWhiteboardChecklist items={selected.checklistItems} error={selected.checklistError} />}
-            {remoteForSelected.length ? <p className="team-wb-editing">Auch ausgewählt von {remoteForSelected.map((member) => member.displayName).join(', ')}</p> : null}
-            <label>Titel<input value={linkedCardId ? board?.cards.find((card) => card.id === linkedCardId)?.title ?? selected.title : draft.title}
+            {remoteForSelected.length ? <p className="team-wb-editing">{t('Auch ausgewählt von {0}', remoteForSelected.map((member) => member.displayName).join(', '))}</p> : null}
+            <label>{t('Titel')}<input value={linkedCardId ? board?.cards.find((card) => card.id === linkedCardId)?.title ?? selected.title : draft.title}
               disabled={!selectedEditable || Boolean(pending) || selected.reference?.kind === 'card'} maxLength={120} onChange={(event) => { const title = event.currentTarget.value;
                 setDraft((current) => current?.id === draft.id ? { ...current, title } : current); }} /></label>
-            <label>{selected.reference?.kind === 'card' ? 'Whiteboard-Plantext' : 'Beschreibung'}<textarea value={draft.description} disabled={!selectedEditable || Boolean(pending) || selected.reference?.kind === 'card'} maxLength={2000}
+            <label>{selected.reference?.kind === 'card' ? t('Whiteboard-Plantext') : t('Beschreibung')}<textarea value={draft.description} disabled={!selectedEditable || Boolean(pending) || selected.reference?.kind === 'card'} maxLength={2000}
               onChange={(event) => { const description = event.currentTarget.value;
                 setDraft((current) => current?.id === draft.id ? { ...current, description } : current); }} /></label>
             {here && snapshot?.columnsEnabled && columns.length > 0 && selectedEditable && (!selected.sectionId || memberColumn) ?
@@ -1809,7 +1818,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
                     if (target) placeNode(selected, target.id, columnAppend(snapshot, target));
                     else if (memberColumn) placeNode(selected, null, { x: memberColumn.x + memberColumn.width + 32, y: selected.y });
                   }}>
-                  <option value="">Freie Fläche</option>
+                  <option value="">{t('Freie Fläche')}</option>
                   {columns.map(column => <option value={column.id} key={column.id}>{column.title}</option>)}
                 </select></label>
                 {memberColumn && <div className="team-wb-actions">
@@ -1823,55 +1832,57 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
               setDraft((current) => current?.id === draft.id ? { ...current, x } : current); }} /></label>
               <label>Y<input type="number" value={draft.y} disabled={!selectedEditable || Boolean(pending)} onChange={(event) => { const y = Number(event.currentTarget.value);
                 setDraft((current) => current?.id === draft.id ? { ...current, y } : current); }} /></label></div>}
-            {selectedEditable ? <p className="team-wb-save-status" role="status">{busy ? 'Speichert…' : pending ? 'Änderung nicht bestätigt' : !draft.title.trim() ? wbLabels.needTitle : dirtyDraft ? 'Speichert automatisch…' : 'Alle Änderungen gespeichert'}</p> : null}
+            {selectedEditable ? <p className="team-wb-save-status" role="status">{busy ? t('Speichert…') : pending ? t('Änderung nicht bestätigt') : !draft.title.trim() ? wbLabels.needTitle : dirtyDraft ? t('Speichert automatisch…') : t('Alle Änderungen gespeichert')}</p> : null}
             <div className="team-wb-actions">
-              {dirtyDraft && !pending && <button type="button" disabled={busy} onClick={discardAndReload}>Entwurf verwerfen</button>}
-              {linkedCardId && onOpenCard ? <button type="button" onClick={() => onOpenCard(linkedCardId)}>Karte öffnen</button> : null}
+              {dirtyDraft && !pending && <button type="button" disabled={busy} onClick={discardAndReload}>{t('Entwurf verwerfen')}</button>}
+              {linkedCardId && onOpenCard ? <button type="button" onClick={() => onOpenCard(linkedCardId)}>{t('Karte öffnen')}</button> : null}
               {removable ? <ConfirmRemoval key={selected.id + '/' + selected.revision} disabled={busy || unsaved}
-                  label="Entwurf" onRemove={removeSelected} /> : null}
+                  label={t('Entwurf löschen')} onRemove={removeSelected} /> : null}
               {boardRemovable ? removeBoard() : null}</div>
             {inside && selectedEditable && !boardRemovable && <p>{levelText.teamKept}</p>}
-            {canPromote ? <section className="team-wb-promotion" aria-label="Skizze als Aufgabe freigeben"><h5>Als Aufgabe übernehmen</h5>
-              <p>Prüfe, ob eine neue Aufgabe entsteht oder diese Skizze mit einer bestehenden Karte verbunden wird. Es startet kein Agent.</p>
+            {canPromote ? <section className="team-wb-promotion" aria-label={t('Skizze als Aufgabe freigeben')}><h5>{t('Als Aufgabe übernehmen')}</h5>
+              <p>{t('Prüfe, ob eine neue Aufgabe entsteht oder diese Skizze mit einer bestehenden Karte verbunden wird. Es startet kein Agent.')}</p>
               {promotionTargetFields(promotionBusy || Boolean(promotionMutationId))}
-              <button type="button" className="team-wb-preview-button" disabled={!selectedTargetColumnId || promotionBusy || Boolean(pending) || dirtyDraft} onClick={() => void previewPromotion()}>Vorschau prüfen</button>
+              <button type="button" className="team-wb-preview-button" disabled={!selectedTargetColumnId || promotionBusy || Boolean(pending) || dirtyDraft} onClick={() => void previewPromotion()}>{t('Vorschau prüfen')}</button>
               {promotionPreview && promotionCurrent ? <div className="team-wb-promotion-preview">
-                <strong>{promotionPreview.mode === 'link' ? `Bestehende Karte · #${promotionPreview.cardId?.slice(0, 8)}` : 'Neue Karte'}</strong>
+                <strong>{promotionPreview.mode === 'link' ? `${t('Bestehende Karte')} · #${promotionPreview.cardId?.slice(0, 8)}` : t('Neue Karte')}</strong>
                 <p>{promotionPreview.cardTitle}</p>
-                <small>Spalte: {promotionPreview.columnName}{promotionPreview.archived ? ' · archiviert' : ''}</small>
-                <p tabIndex={0}>Whiteboard-Plantext bleibt getrennt: {promotionPreview.description || 'Kein Plantext'}</p>
-                <button type="button" disabled={promotionBusy} onClick={() => void acceptPromotion()}>{promotionBusy ? 'Übernimmt…' : promotionMutationId ? 'Dieselbe Freigabe erneut senden' : promotionPreview.mode === 'link' ? 'Mit Karte verbinden' : 'Als Karte übernehmen'}</button></div> : null}
-              {promotionError ? <p className="team-wb-promotion-error" role="alert">{promotionError}</p> : null}
+                <small>{t('Spalte: {0}', promotionPreview.columnName)}{promotionPreview.archived ? ` · ${t('archiviert')}` : ''}</small>
+                <p tabIndex={0}>{t('Whiteboard-Plantext bleibt getrennt: {0}', promotionPreview.description || t('Kein Plantext'))}</p>
+                <button type="button" disabled={promotionBusy} onClick={() => void acceptPromotion()}>{promotionBusy ? t('Übernimmt…') : promotionMutationId ? t('Dieselbe Freigabe erneut senden') : promotionPreview.mode === 'link' ? t('Mit Karte verbinden') : t('Als Karte übernehmen')}</button></div> : null}
+              {promotionError ? <p className="team-wb-promotion-error" role="alert">{inWords(t, promotionError)}</p> : null}
             </section> : null}
-            {existingRequest && !canAcceptPlan ? <section className="team-wb-promotion" aria-label="Eingereichter Planungsantrag">
-              <h5>Zur Entscheidung eingereicht</h5><p>{existingRequest.requesterName} hat diese Box {existingRequest.existingCardId ? `zur Verknüpfung mit Karte #${existingRequest.existingCardId.slice(0, 8)}` : 'als neue Karte'} in „{board?.columns.find((column) => column.id === existingRequest.targetColumnId)?.name ?? 'unbekannter Spalte'}“ vorgeschlagen. Ein Admin muss den aktuellen Stand prüfen.</p>
+            {existingRequest && !canAcceptPlan ? <section className="team-wb-promotion" aria-label={t('Eingereichter Planungsantrag')}>
+              <h5>{t('Zur Entscheidung eingereicht')}</h5><p>{existingRequest.existingCardId
+                ? t('{0} hat diese Box zur Verknüpfung mit Karte #{1} in „{2}“ vorgeschlagen. Ein Admin muss den aktuellen Stand prüfen.', existingRequest.requesterName, existingRequest.existingCardId.slice(0, 8), requestedColumn)
+                : t('{0} hat diese Box als neue Karte in „{1}“ vorgeschlagen. Ein Admin muss den aktuellen Stand prüfen.', existingRequest.requesterName, requestedColumn)}</p>
             </section> : null}
-            {canRequestPlan ? <section className="team-wb-promotion" aria-label="Skizze zur Freigabe einreichen"><h5>Als Aufgabe vorschlagen</h5>
-              <p>Ein Projekt-Admin prüft den Antrag. Bis dahin bleibt die Box ein Entwurf; es entsteht keine Karte.</p>
+            {canRequestPlan ? <section className="team-wb-promotion" aria-label={t('Skizze zur Freigabe einreichen')}><h5>{t('Als Aufgabe vorschlagen')}</h5>
+              <p>{t('Ein Projekt-Admin prüft den Antrag. Bis dahin bleibt die Box ein Entwurf; es entsteht keine Karte.')}</p>
               {promotionTargetFields(requestBusy || Boolean(requestMutationId))}
               <button type="button" className="team-wb-preview-button" disabled={!selectedTargetColumnId || requestBusy || Boolean(requestMutationId) || Boolean(pending) || dirtyDraft}
-                onClick={() => void previewPlanRequest()}>{requestBusy ? 'Prüft…' : 'Antrag prüfen'}</button>
+                onClick={() => void previewPlanRequest()}>{requestBusy ? t('Prüft…') : t('Antrag prüfen')}</button>
               {requestPreview && requestPreviewCurrent ? <div className="team-wb-promotion-preview">
-                <strong>{requestPreview.mode === 'link' ? `Bestehende Karte · #${requestPreview.cardId?.slice(0, 8)}` : 'Neue Karte'}</strong>
+                <strong>{requestPreview.mode === 'link' ? `${t('Bestehende Karte')} · #${requestPreview.cardId?.slice(0, 8)}` : t('Neue Karte')}</strong>
                 <p>{requestPreview.cardTitle}</p>
-                <small>Host-Stand · Box-Revision {requestPreview.sourceRevision} · {requestPreview.columnName}{requestPreview.archived ? ' · archiviert' : ''}</small>
-                <p tabIndex={0}>Whiteboard-Plantext bleibt getrennt: {requestPreview.description || 'Kein Plantext'}</p>
+                <small>{t('Host-Stand')} · {t('Box-Revision {0}', requestPreview.sourceRevision)} · {requestPreview.columnName}{requestPreview.archived ? ` · ${t('archiviert')}` : ''}</small>
+                <p tabIndex={0}>{t('Whiteboard-Plantext bleibt getrennt: {0}', requestPreview.description || t('Kein Plantext'))}</p>
                 <button type="button" disabled={requestBusy} onClick={() => void submitPlanRequest()}>
-                  {requestBusy ? 'Reicht ein…' : requestMutationId ? 'Denselben Antrag erneut senden' : 'Zur Admin-Prüfung einreichen'}</button></div> : null}
-              {requestError ? <p className="team-wb-promotion-error" role="alert">{requestError}</p> : null}
+                  {requestBusy ? t('Reicht ein…') : requestMutationId ? t('Denselben Antrag erneut senden') : t('Zur Admin-Prüfung einreichen')}</button></div> : null}
+              {requestError ? <p className="team-wb-promotion-error" role="alert">{inWords(t, requestError)}</p> : null}
             </section> : null}
-          </form> : selectedEdge ? <div><h4>Verbindung <small>{selectedEdge.planState === 'draft' ? 'Entwurf' : 'Freigegeben'}</small></h4><p>{snapshot?.nodes.find((node) => node.id === selectedEdge.sourceId)?.title} → {snapshot?.nodes.find((node) => node.id === selectedEdge.targetId)?.title}</p>
-            {selectedEdge.cardId || selectedEdge.planState === 'accepted' ? <p>Diese freigegebene Verbindung ist hier schreibgeschützt.</p> : writable ? <>
-              <label>Beschriftung<input disabled={busy || Boolean(pending)} value={edgeAppearance.label} maxLength={120} onChange={(event) => setEdgeAppearance({ ...edgeAppearance, label: event.currentTarget.value })} /></label>
+          </form> : selectedEdge ? <div><h4>{t('Verbindung')} <small>{selectedEdge.planState === 'draft' ? t('Entwurf') : t('Freigegeben')}</small></h4><p>{snapshot?.nodes.find((node) => node.id === selectedEdge.sourceId)?.title} → {snapshot?.nodes.find((node) => node.id === selectedEdge.targetId)?.title}</p>
+            {selectedEdge.cardId || selectedEdge.planState === 'accepted' ? <p>{t('Diese freigegebene Verbindung ist hier schreibgeschützt.')}</p> : writable ? <>
+              <label>{t('Beschriftung')}<input disabled={busy || Boolean(pending)} value={edgeAppearance.label} maxLength={120} onChange={(event) => setEdgeAppearance({ ...edgeAppearance, label: event.currentTarget.value })} /></label>
               <EdgeAppearancePicker value={edgeAppearance} disabled={busy || Boolean(pending)}
                 onChange={patch => setEdgeAppearance({ ...edgeAppearance, ...patch })} />
-              <div className="team-wb-actions"><button type="button" disabled={busy || Boolean(pending) || !edgeAppearanceDirty || edgeConflict} onClick={() => void submit({ kind: 'update-edge', id: selectedEdge.id, expectedRevision: edgeBase!.revision, ...edgeAppearance })}>Verbindung speichern</button>
-                {edgeAppearanceDirty && <button type="button" disabled={busy || Boolean(pending)} onClick={discardAndReload}>Entwurf verwerfen</button>}
+              <div className="team-wb-actions"><button type="button" disabled={busy || Boolean(pending) || !edgeAppearanceDirty || edgeConflict} onClick={() => void submit({ kind: 'update-edge', id: selectedEdge.id, expectedRevision: edgeBase!.revision, ...edgeAppearance })}>{t('Verbindung speichern')}</button>
+                {edgeAppearanceDirty && <button type="button" disabled={busy || Boolean(pending)} onClick={discardAndReload}>{t('Entwurf verwerfen')}</button>}
                 <ConfirmRemoval key={selectedEdge.id + '/' + selectedEdge.revision} disabled={busy || unsaved}
-                  label="Verbindung" onRemove={() => void submit({ kind: 'delete-edge', id: selectedEdge.id, expectedRevision: selectedEdge.revision })} /></div>
+                  label={t('Verbindung löschen')} onRemove={() => void submit({ kind: 'delete-edge', id: selectedEdge.id, expectedRevision: selectedEdge.revision })} /></div>
             </> : null}</div>
-          : <div className="team-wb-empty"><h4>Gemeinsam skizzieren</h4><p>Wähle eine Box. Neue Boxen und Linien sind Entwürfe; Agenten nutzen sie erst nach einer separaten Freigabe. Freie Notizen erzeugen keine Aufgaben.</p>
-            <p>{canEdit ? 'Jedes Mitglied mit Entwurfsrecht kann hier mitarbeiten.' : 'Für dieses Projekt hast du Leserechte.'}</p></div>}
+          : <div className="team-wb-empty"><h4>{t('Gemeinsam skizzieren')}</h4><p>{t('Wähle eine Box. Neue Boxen und Linien sind Entwürfe; Agenten nutzen sie erst nach einer separaten Freigabe. Freie Notizen erzeugen keine Aufgaben.')}</p>
+            <p>{canEdit ? t('Jedes Mitglied mit Entwurfsrecht kann hier mitarbeiten.') : t('Für dieses Projekt hast du Leserechte.')}</p></div>}
         </>}
         {snapshot && selectedIds.length >= 1 ? <TeamWhiteboardAiDiscussion
           key={`${workspaceId}:${projectId}:${memberId}:${talkKey}`}
