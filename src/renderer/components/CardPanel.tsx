@@ -47,6 +47,7 @@ import { CardQaPanel } from './CardQaPanel';
 import { CardBugReplayPanel } from './CardBugReplayPanel';
 import { roleCopy } from './role-copy';
 import { PrDraftPanel } from './PrDraftPanel';
+import { CardScriptRun } from './CardScriptRun';
 import { OutputErrorPanel } from './OutputErrorPanel';
 import { ConflictRadarNotice } from './ConflictRadarNotice';
 import { WorktreeBasis } from './WorktreeBasis';
@@ -617,6 +618,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           : <CardMemoryPicker key={memoryKey} request={request} onChange={chooseMemory} />)}
         {memoryNotice && !hasRunningSession && <p className="inline-note" role="status">{t[memoryNotice]}</p>}
         <div className="agent-actions"><button className="primary-button" type="button" disabled={starting || Boolean(card.archivedAt) || !chosenAgent || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : t.start}</button><button type="button" className={recording ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || transcribing} onClick={() => recording ? recorderRef.current?.stop() : void startRecording()} title={recording ? t.stopRecording : t.voice}>{recording ? <MicOff size={17} /> : <Mic size={17} />}{transcribing ? t.transcribing : recording ? t.stopRecording : t.speak}</button></div>
+        {starting && useWorktree ? <CardScriptRun cardId={card.id} /> : null}
         <AgentHandoffPanel key={`handoff-${card.id}`} card={card} sourceSession={session} targetAgentId={chosenAgentId} useWorktree={useWorktree} queueRunning={snapshot.queue?.state === 'running'} mutate={mutate} />
         {voiceError ? <p className="inline-error" role="alert">{diagnostic(voiceError)}</p> : null}
         {enabledAgents.length === 0 ? <p className="inline-note">{t.noProfiles}</p> : null}

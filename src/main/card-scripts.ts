@@ -2,7 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, posix } from 'node:path';
-import type { ApproveCardScript, CardScriptsView, ReviewCardScript, ScriptFile, ScriptKind, ScriptReview, WaitingCard } from '../shared/card-scripts';
+import type { ApproveCardScript, CardScriptsView, ReviewCardScript, RunningCardScript, ScriptFile, ScriptKind, ScriptReview, WaitingCard } from '../shared/card-scripts';
 import { cardBase, readSetting, repositoryOf, writeSetting, type Repository } from './git-defaults';
 import type { StudioStore } from './store';
 import { gitEnvironment, gitOptions } from './worktree-inspection';
@@ -162,10 +162,14 @@ export function removeCardScript(store: StudioStore, input: { projectId: string;
 
 // Running
 
-const running = new Map<string, () => void>();
+type Ending = 'app' | 'person' | 'late';
+const running = new Map<string, { now: RunningCardScript; end(why: Ending): void }>();
 export const scriptRuns = (cardId: string) => running.has(cardId);
+export const runningCardScript = (cardId: string): RunningCardScript | null => running.get(cardId)?.now ?? null;
+/** On request of the person. The next start begins with the first command again. */
+export function endCardScript(cardId: string): void { running.get(cardId)?.end('person'); }
 /** Before the app closes. A script that is not finished starts over next time. */
-export function endCardScripts(): void { for (const end of running.values()) end(); }
+export function endCardScripts(): void { for (const { end } of running.values()) end('app'); }
 
 function endTree(child: ChildProcess): void {
   if (!child.pid || child.exitCode !== null) return;
@@ -184,15 +188,16 @@ function start(step: string, cwd: string): ChildProcess {
   return spawn(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'), ['/d', '/s', '/c', `"${step}"`], { ...options, windowsVerbatimArguments: true });
 }
 
-async function runSteps(cardId: string, steps: string[], cwd: string): Promise<void> {
+async function runSteps(cardId: string, kind: ScriptKind, steps: string[], cwd: string): Promise<void> {
   if (running.has(cardId)) throw new Error('Für diese Karte läuft schon ein Skript.');
-  let ended: 'ended' | 'late' | null = null, child: ChildProcess | null = null;
-  const end = (why: 'ended' | 'late') => { ended ??= why; if (child) endTree(child); };
-  running.set(cardId, () => end('ended'));
+  let ended: Ending | null = null, child: ChildProcess | null = null;
+  const end = (why: Ending) => { ended ??= why; if (child) endTree(child); }, now = { kind, step: steps[0]! };
+  running.set(cardId, { now, end });
   const limit = setTimeout(() => end('late'), LIMIT_MINUTES * 60_000);
   try {
     for (const step of steps) {
       let output = '';
+      now.step = step;
       const code = await new Promise<number | null>(resolve => {
         child = start(step, cwd);
         const collect = (data: Buffer) => { output = (output + data.toString('utf8')).slice(-MAX_OUTPUT); };
@@ -200,7 +205,7 @@ async function runSteps(cardId: string, steps: string[], cwd: string): Promise<v
         child.on('error', error => { output += error.message; resolve(null); }).on('close', resolve);
         if (ended) endTree(child);
       });
-      if (ended) throw new Error(ended === 'late' ? `„${step}“ wurde nach ${LIMIT_MINUTES} Minuten beendet.` : `„${step}“ wurde beendet, weil Branchloom schließt.`);
+      if (ended) throw new Error(`„${step}“ wurde ${ended === 'late' ? `nach ${LIMIT_MINUTES} Minuten beendet` : ended === 'person' ? 'von dir beendet' : 'beendet, weil Branchloom schließt'}.`);
       // eslint-disable-next-line no-control-regex
       if (code !== 0) throw new Error(`Der Befehl „${step}“ ist fehlgeschlagen${code === null ? '' : ` (Code ${code})`}.\n${output.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').trim()}`.trim());
     }
@@ -217,7 +222,7 @@ export async function runCardScript(store: StudioStore, cardId: string, kind: Sc
     throw new Error(`Das ${kind === 'prepare' ? 'Vorbereitungsskript' : 'Stoppskript'} wurde nicht gestartet. ${files.join(', ')} ist in dieser Karte anders als in der freigegebenen Fassung. Prüfe sie in den Git-Vorgaben des Projekts.`);
   }
   store.db.prepare('DELETE FROM settings WHERE key=?').run(waitingKey(cardId));
-  await runSteps(cardId, stepsOf(script.text), join(record.path, prefixOf(project.path)));
+  await runSteps(cardId, kind, stepsOf(script.text), join(record.path, prefixOf(project.path)));
 }
 export const runStopScript = (store: StudioStore, cardId: string) => runCardScript(store, cardId, 'stop');
 

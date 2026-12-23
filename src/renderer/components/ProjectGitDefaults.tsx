@@ -49,7 +49,7 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
   const time = (value: string) => new Date(value).toLocaleString(languageLocale(language), { dateStyle: 'long', timeStyle: 'short' });
   const branches = (remote: boolean) => view!.branches.filter(item => item.remote === remote).map(item => <option key={item.ref} value={item.ref}>{item.name}</option>);
 
-  const check = (key: 'ownFolder' | 'autoFetch' | 'autoCleanup', label: 'own' | 'auto' | 'cleanup', hint: 'ownHint' | 'autoHint' | 'cleanupHint') => <label className="project-git-defaults-check">
+  const check = (key: 'ownFolder' | 'autoFetch' | 'autoCleanup' | 'prRefresh' | 'prException', label: 'own' | 'auto' | 'cleanup' | 'pulls' | 'exception', hint: 'ownHint' | 'autoHint' | 'cleanupHint' | 'pullsHint' | 'exceptionHint') => <label className="project-git-defaults-check">
     <input type="checkbox" checked={view!.defaults[key]} disabled={busy === 'save'} onChange={event => change({ [key]: event.target.checked })} />
     <span><strong>{t(label)}</strong><small>{t(hint)}</small></span></label>;
 
@@ -80,6 +80,8 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
           {fetch.problem && fetch.lastAttemptAt ? <p className="project-git-defaults-problem">{t('failed', time(fetch.lastAttemptAt), t(problems[fetch.problem]))}{autoFetch && fetch.nextAt ? ` ${t('next', time(fetch.nextAt))}` : ''}</p> : null}</div>
         <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void run('fetch', () => window.studio.fetchGitRemote(projectId))}>{t(busy === 'fetch' ? 'fetching' : 'now')}</button>
       </div>
+      {check('prRefresh', 'pulls', 'pullsHint')}
+      {check('prException', 'exception', 'exceptionHint')}
       <ProjectFolderExtras key={view.repositoryId} projectId={projectId} language={language} />
       <ProjectCardScripts key={`scripts-${view.repositoryId}`} projectId={projectId} language={language} />
       <ProjectCardFolders projectId={projectId} language={language}>{check('autoCleanup', 'cleanup', 'cleanupHint')}</ProjectCardFolders>

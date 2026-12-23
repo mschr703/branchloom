@@ -44,7 +44,7 @@ Nicht geprüft werden Dateien, die eine genannte Datei selbst aufruft, von Git i
 
 **Start.** Das Vorbereitungsskript startet nur, wenn du die Karte selbst mit eigenem Arbeitsordner startest. Warteschlange, Abläufe, Automatik und Teammitglieder starten kein Skript. Der Ordner, den sie anlegen, gilt danach als benutzt und wird nicht nachträglich vorbereitet. Vorhandene Arbeitsordner bleiben, wie sie sind.
 
-**Fehler und Abbruch.** Schlägt ein Befehl fehl, folgt keiner mehr, der Agent startet nicht und die Meldung zeigt das Ende der Ausgabe. Der nächste Start führt das Skript von vorn aus. Nach 15 Minuten oder beim Schließen der App beendet Branchloom den Befehl samt seinen Unterprozessen. Scheitert ein Stoppskript, bleibt der Ordner. Danach lässt er sich auch **ohne Stoppskript entfernen**.
+**Fehler und Abbruch.** Schlägt ein Befehl fehl, folgt keiner mehr, der Agent startet nicht und die Meldung zeigt das Ende der Ausgabe. Der nächste Start führt das Skript von vorn aus. Solange es läuft, nennt die Karte unter **Agent starten** den laufenden Befehl. **Skript beenden** bricht es ab. Nach 15 Minuten oder beim Schließen der App beendet Branchloom den Befehl samt seinen Unterprozessen. Scheitert ein Stoppskript, bleibt der Ordner. Danach lässt er sich auch **ohne Stoppskript entfernen**.
 
 Solange es ein Stoppskript gibt, entfernt das automatische Aufräumen in diesem Repository keine Ordner. Eine abgeschlossene Karte kann aus dem Team kommen und darf hier kein Skript auslösen.
 
@@ -79,6 +79,10 @@ Branchloom fragt dabei nicht nach Zugangsdaten und öffnet kein Fenster. Eigene 
 
 Bei mehreren Servern gilt der Server des Basisbranches, sonst `origin`. Ist beides nicht eindeutig, ruft Branchloom nichts ab und sagt das.
 
+## Pull Requests
+
+Zwei Schalter gelten für den [Stand eines Pull Requests an der Karte](PULL_REQUEST_STATE.md): ob Branchloom ihn alle zwei Minuten selbst erneuert, und ob es zusätzlich zeigt, dass für dein Konto eine Ausnahme möglich ist. Beide sind aus. An den Regeln auf GitHub ändern sie nichts.
+
 ## Prüfung
 
-`npx vitest run tests/main/git-defaults.test.ts tests/main/git-fetch.test.ts tests/renderer/project-git-defaults.test.tsx tests/main/worktree-extras.test.ts tests/renderer/project-folder-extras.test.tsx tests/main/worktree-removal.test.ts tests/renderer/project-card-folders.test.tsx tests/main/card-scripts.test.ts tests/renderer/project-card-scripts.test.tsx` verwendet künstliche lokale Repositories ohne Netzwerk und ohne echtes Konto.
+`npx vitest run tests/main/git-defaults.test.ts tests/main/git-fetch.test.ts tests/renderer/project-git-defaults.test.tsx tests/main/worktree-extras.test.ts tests/renderer/project-folder-extras.test.tsx tests/main/worktree-removal.test.ts tests/renderer/project-card-folders.test.tsx tests/main/card-scripts.test.ts tests/renderer/project-card-scripts.test.tsx tests/renderer/card-script-run.test.tsx` verwendet künstliche lokale Repositories ohne Netzwerk und ohne echtes Konto.

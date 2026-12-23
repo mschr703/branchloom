@@ -1,5 +1,7 @@
 /** `prepare` runs once in a new card folder before the first run, `stop` right before the folder is removed. */
 export type ScriptKind = 'prepare' | 'stop';
+/** The command that runs right now for a card. */
+export interface RunningCardScript { kind: ScriptKind; step: string }
 /** A file of the repository that belongs to the approved version. Of a package.json only its scripts count. */
 export interface ScriptFile { path: string; part: 'file' | 'scripts'; content: string }
 

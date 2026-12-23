@@ -857,10 +857,16 @@ export interface StudioAPI {
   setCardWorkspace(input: { projectId: string; cardId: string; choice: import('./card-workspace').CardWorkspaceChoice }): Promise<import('./card-workspace').CardWorkspaceView>;
   cardFolders(projectId: string): Promise<import('./worktree-removal').CardFoldersView>;
   removeCardFolder(input: import('./worktree-removal').RemoveCardFolder): Promise<import('./worktree-removal').RemovalOutcome>;
+  cardPullRequest(cardId: string): Promise<import('./card-pull-request').CardPullRequest>;
+  readCardPullRequest(cardId: string): Promise<import('./card-pull-request').CardPullRequestReading>;
+  linkCardPullRequest(input: import('./card-pull-request').LinkCardPullRequest): Promise<import('./card-pull-request').CardPullRequestReading>;
+  openCardPullRequest(input: import('./card-pull-request').OpenCardPullRequest): Promise<void>;
   cardScripts(projectId: string): Promise<import('./card-scripts').CardScriptsView>;
   reviewCardScript(input: import('./card-scripts').ReviewCardScript): Promise<import('./card-scripts').ScriptReview>;
   approveCardScript(input: import('./card-scripts').ApproveCardScript): Promise<import('./card-scripts').CardScriptsView>;
   removeCardScript(input: { projectId: string; repositoryId: string; kind: import('./card-scripts').ScriptKind }): Promise<import('./card-scripts').CardScriptsView>;
+  runningCardScript(cardId: string): Promise<import('./card-scripts').RunningCardScript | null>;
+  endCardScript(cardId: string): Promise<void>;
   folderExtras(projectId: string): Promise<import('./worktree-extras').FolderExtrasView>;
   previewFolderExtra(input: { projectId: string; path: string }): Promise<import('./worktree-extras').ExtraPreview>;
   saveFolderExtras(input: import('./worktree-extras').SaveFolderExtras): Promise<import('./worktree-extras').FolderExtrasView>;

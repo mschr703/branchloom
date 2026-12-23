@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CardFolder, CardFoldersView } from '../../shared/worktree-removal';
 import { languageLocale, type LanguagePreference } from '../language';
+import { CardScriptRun } from './CardScriptRun';
 import { cardFoldersText } from './card-folders-language';
 import { messageOf } from './git-defaults-language';
 
@@ -50,6 +51,7 @@ export function ProjectCardFolders({ projectId, language = 'de', children }: { p
           <p><b>{t('question')}</b> <bdi>{item.path}</bdi></p><p>{t('stays', item.branch)}</p>
           {item.ignored.length ? <><p>{t('lost')}</p><ul className="project-card-folders-lost">{item.ignored.map(path => <li key={path}><bdi>{path}</bdi></li>)}</ul></> : null}
           {view.stopScript ? <p>{t('script')}</p> : null}
+          {busy === 'remove' ? <CardScriptRun cardId={item.cardId} /> : null}
           <div><button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void remove(item)}>{t(busy === 'remove' ? 'removing' : item.ignored.length ? 'confirmLost' : 'confirm')}</button>
             {failed === item.cardId && busy === null ? <button type="button" className="secondary-button" onClick={() => void remove(item, true)}>{t('withoutScript')}</button> : null}
             <button type="button" className="secondary-button" autoFocus disabled={busy !== null} onClick={() => setAsked(null)}>{t('keep')}</button></div>

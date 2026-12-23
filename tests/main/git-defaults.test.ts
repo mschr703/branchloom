@@ -62,7 +62,7 @@ describe('Git defaults of a repository', () => {
   it('changes nothing until somebody chooses', () => {
     const { store, project, path, card } = fixture();
     const view = gitDefaults(store, project.id);
-    expect(view.defaults).toEqual({ baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false });
+    expect(view.defaults).toEqual({ baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false });
     expect(view).toMatchObject({ projectId: project.id, checkedOut: 'main', baseMissing: false });
     expect(view.branches).toEqual([{ ref: 'refs/heads/develop', name: 'develop', remote: false }, { ref: 'refs/heads/main', name: 'main', remote: false }]);
     expect(git(ensureCardWorktree(store, card().id).path, 'rev-parse', 'HEAD')).toBe(git(path, 'rev-parse', 'main'));
@@ -125,10 +125,10 @@ describe('Git defaults of a repository', () => {
 
   it('survives a restart', () => {
     const { store, project, save, file } = fixture();
-    save({ baseRef: 'refs/heads/develop', autoFetch: true, fetchMinutes: 60, ownFolder: false, autoCleanup: false });
+    save({ baseRef: 'refs/heads/develop', autoFetch: true, fetchMinutes: 60, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false });
     store.close();
     const again = new StudioStore(file); stores.push(again);
-    expect(gitDefaults(again, project.id).defaults).toEqual({ baseRef: 'refs/heads/develop', autoFetch: true, fetchMinutes: 60, ownFolder: false, autoCleanup: false });
+    expect(gitDefaults(again, project.id).defaults).toEqual({ baseRef: 'refs/heads/develop', autoFetch: true, fetchMinutes: 60, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false });
   });
 
   it('belongs to one repository, not to the project or the folder name', () => {
@@ -169,11 +169,18 @@ describe('Git defaults of a repository', () => {
     expect(() => save({ autoFetch: 'yes' as unknown as boolean })).toThrow();
   });
 
+  it('keeps what was saved before newer switches existed', () => {
+    const { store, project, save } = fixture();
+    save({ ownFolder: true });
+    store.db.prepare("UPDATE settings SET value_json = json_remove(value_json, '$.prRefresh', '$.prException') WHERE key LIKE 'git_defaults:%'").run();
+    expect(gitDefaults(store, project.id).defaults).toMatchObject({ ownFolder: true, prRefresh: false, prException: false });
+  });
+
   it('ignores unreadable saved values', () => {
     const { store, project, save } = fixture();
     save({ autoFetch: true });
     store.db.prepare("UPDATE settings SET value_json = '{\"autoFetch\":1,\"baseRef\":7}' WHERE key LIKE 'git_defaults:%'").run();
-    expect(gitDefaults(store, project.id).defaults).toEqual({ baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false });
+    expect(gitDefaults(store, project.id).defaults).toEqual({ baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false });
   });
 
   it('lists remote branches with their remote but not the remote default pointer', () => {

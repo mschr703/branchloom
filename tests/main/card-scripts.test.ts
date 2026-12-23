@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { prepareCardFolder } from '../../src/main/card-folder-preparation';
-import { approveCardScript, cardScripts, endCardScripts, removeCardScript, reviewCardScript, runStopScript } from '../../src/main/card-scripts';
+import { approveCardScript, cardScripts, endCardScript, endCardScripts, removeCardScript, reviewCardScript, runningCardScript, runStopScript } from '../../src/main/card-scripts';
 import { gitDefaults, saveGitDefaults } from '../../src/main/git-defaults';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { StudioStore } from '../../src/main/store';
@@ -185,10 +185,18 @@ describe('preparing a new card folder', () => {
     await expect.poll(() => lines().length, { timeout: 15_000 }).toBe(1);
     await expect(prepareCardFolder(store, one)).rejects.toThrow('läuft');
     expect((await cardFolders(store, project.id)).folders[0]!.keep).toBe('busy');
+    expect(runningCardScript(one)).toEqual({ kind: 'prepare', step: 'node tools/wait.cjs' });
+    endCardScript('another card');
+    expect(runningCardScript(one)).not.toBeNull();
     endCardScripts();
     await ended;
+    expect(runningCardScript(one)).toBeNull();
+    const second = expect(prepareCardFolder(store, one)).rejects.toThrow('von dir beendet');
+    await expect.poll(() => lines().length, { timeout: 15_000 }).toBe(2);
+    endCardScript(one);
+    await second;
     await new Promise(resolve => setTimeout(resolve, 3000));
-    expect(lines()).toHaveLength(1);
+    expect(lines().map(line => line.split(' ')[0])).toEqual(['wait', 'wait']);
   });
 });
 
@@ -241,4 +249,12 @@ describe('stopping before a card folder is removed', () => {
     await runStopScript(store, one);
     expect(lines()).toEqual([]);
   });
+});
+
+// main.ts only runs inside Electron. Without this line everything else stays green, and an approved script never starts.
+it('is asked for before the agent starts in an own folder, and after leftover processes were looked for', () => {
+  const main = readFileSync(new URL('../../src/main/main.ts', import.meta.url), 'utf8'), start = main.slice(main.indexOf("bind('startSession'"));
+  const order = ['leftoverMonitor?.refresh(cardId)', 'if (useWorktree === true) await prepareCardFolder(db, cardId)', 'inspectSelectedCardMemory(', 'runner?.start('].map(part => start.slice(0, start.indexOf("bind('", 5)).indexOf(part));
+  expect(order).not.toContain(-1);
+  expect(order).toEqual([...order].sort((left, right) => left - right));
 });

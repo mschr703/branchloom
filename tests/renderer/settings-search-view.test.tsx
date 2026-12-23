@@ -31,7 +31,7 @@ beforeEach(() => {
     projectCodexWorkflowAccess: vi.fn().mockResolvedValue({ mode: 'workspace' }),
     directReviewRoute: vi.fn().mockResolvedValue({ enabled: false, targetColumnId: null, revision: 0 }),
     gitDefaults: vi.fn().mockResolvedValue({ projectId: 'p', repositoryId: 'r', repositoryPath: 'C:\\Samples\\project', checkedOut: 'main', baseMissing: false,
-      defaults: { baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false }, branches: [{ ref: 'refs/heads/main', name: 'main', remote: false }],
+      defaults: { baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false }, branches: [{ ref: 'refs/heads/main', name: 'main', remote: false }],
       fetch: { remote: null, lastSuccessAt: null, lastAttemptAt: null, problem: null, nextAt: null } }),
     snapshot: vi.fn().mockResolvedValue({ columns: [], agents: [], workflows: [] }),
     agentBrowserPolicy: vi.fn().mockResolvedValue({ projectId: 'p', enabled: false, origin: '' }),

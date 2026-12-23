@@ -7,7 +7,7 @@ import type { StudioStore } from './store';
 import { gitEnvironment, gitOptions, oid } from './worktree-inspection';
 
 const MAX_BRANCHES = 500;
-const standard: GitDefaults = { baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false };
+const standard: GitDefaults = { baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false };
 const never: GitFetchState = { remote: null, lastSuccessAt: null, lastAttemptAt: null, problem: null, nextAt: null };
 
 export function git(cwd: string, ...args: string[]): string {
@@ -44,8 +44,8 @@ export const branchName = (ref: string) => ref.replace(/^refs\/(?:heads|remotes)
 function checked(value: unknown): GitDefaults | null {
   const input = value as GitDefaults | null;
   return input && (input.baseRef === null || isBranch(input.baseRef)) && typeof input.autoFetch === 'boolean' && FETCH_MINUTES.includes(input.fetchMinutes)
-    && typeof input.ownFolder === 'boolean' && typeof input.autoCleanup === 'boolean'
-    ? { baseRef: input.baseRef, autoFetch: input.autoFetch, fetchMinutes: input.fetchMinutes, ownFolder: input.ownFolder, autoCleanup: input.autoCleanup } : null;
+    && typeof input.ownFolder === 'boolean' && typeof input.autoCleanup === 'boolean' && typeof input.prRefresh === 'boolean' && typeof input.prException === 'boolean'
+    ? { baseRef: input.baseRef, autoFetch: input.autoFetch, fetchMinutes: input.fetchMinutes, ownFolder: input.ownFolder, autoCleanup: input.autoCleanup, prRefresh: input.prRefresh, prException: input.prException } : null;
 }
 
 export const defaultsOf = (store: StudioStore, repositoryId: string): GitDefaults => checked({ ...standard, ...readSetting(store, `git_defaults:${repositoryId}`) as Partial<GitDefaults> | null }) ?? standard;

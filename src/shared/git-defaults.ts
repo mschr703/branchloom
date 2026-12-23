@@ -10,6 +10,10 @@ export interface GitDefaults {
   ownFolder: boolean;
   /** Removes folders of finished cards that hold nothing of their own any more. */
   autoCleanup: boolean;
+  /** Reads the pull request of an open card again every few minutes. */
+  prRefresh: boolean;
+  /** Also says whether this person could pass over a missing review. Never changes the state itself. */
+  prException: boolean;
 }
 
 export interface GitBranch { ref: string; name: string; remote: boolean }

@@ -37,6 +37,9 @@ const copy = {
   scripts: ['{0}, nur die Skripte', '{0}, scripts only', '{0}, scripts uniquement', '{0}，仅脚本部分', '{0}, только скрипты'],
   approve: ['Genau diese Fassung freigeben', 'Approve exactly this version', 'Approuver exactement cette version', '仅批准此版本', 'Одобрить именно эту версию'],
   approved: ['Freigegeben am {0}', 'Approved on {0}', 'Approuvé le {0}', '批准于 {0}', 'Одобрено {0}'],
+  prepareRuns: ['Das Vorbereitungsskript läuft:', 'The preparation script is running:', 'Le script de préparation est en cours :', '准备脚本正在运行：', 'Выполняется скрипт подготовки:'],
+  stopRuns: ['Das Stoppskript läuft:', 'The stop script is running:', 'Le script d’arrêt est en cours :', '停止脚本正在运行：', 'Выполняется скрипт остановки:'],
+  end: ['Skript beenden', 'End script', 'Terminer le script', '结束脚本', 'Завершить скрипт'],
   waiting: ['In „{0}“ ist {1} anders als in der freigegebenen Fassung. Das Skript startet dort nicht.', 'In “{0}”, {1} differs from the approved version. The script does not start there.', 'Dans « {0} », {1} diffère de la version approuvée. Le script n’y démarre pas.', '在“{0}”中，{1} 与已批准的版本不同。脚本不会在那里启动。', 'В «{0}» {1} отличается от одобренной версии. Скрипт там не запускается.'],
 } satisfies Record<string, Copy> & Record<ScriptKind, Copy>;
 
