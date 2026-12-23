@@ -1,5 +1,5 @@
 // Preserve the full selection for freshness checks and citations, but bound text sent to the model.
-type Box = { id: string; title: string; description: string; planState: string; cardStatus?: string | null; place?: number[] };
+type Box = { id: string; title: string; description: string; planState: string; cardStatus?: string | null; place?: number[]; subBoard?: true };
 type Link = { sourceId: string; targetId: string; label: string };
 export function selectionContext(sources: Box[], connections: Link[]) {
   const overview = sources.length > 12;
@@ -16,8 +16,9 @@ export function selectionContext(sources: Box[], connections: Link[]) {
     const remaining = perBox - title.length;
     return [ids.get(item.id), item.planState, title,
       ...(remaining > 8 && item.description ? [clip(item.description, remaining)] : []),
-      ...(item.cardStatus ? [{ column: clip(item.cardStatus, 60) }] : []), ...(item.place ? [item.place] : [])];
+      ...(item.cardStatus ? [{ column: clip(item.cardStatus, 60) }] : []), ...(item.place ? [item.place] : []),
+      ...(item.subBoard ? ['subBoard'] : [])];
   });
   const links = connections.map(edge => [ids.get(edge.sourceId), ids.get(edge.targetId), edge.label]);
-  return { boxes, links, resolve, alias: (id: string) => ids.get(id) ?? id, guide: 'Compact overview. Rows are [box ID, planState, title, optional excerpt, optional card status, optional place]. Use B1, B2, etc. as IDs. Ellipses indicate truncation. Links are [from, to, label], at most 24. Never infer missing detail or dependencies.' };
+  return { boxes, links, resolve, alias: (id: string) => ids.get(id) ?? id, guide: 'Compact overview. Rows are [box ID, planState, title, optional excerpt, optional card status, optional place, optional "subBoard"]. Use B1, B2, etc. as IDs. Ellipses indicate truncation. Links are [from, to, label], at most 24. Never infer missing detail or dependencies.' };
 }

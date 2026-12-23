@@ -56,7 +56,7 @@ function savedImageNode(store: StudioStore, projectId: string, nodeId: string): 
 
 /** The PNG is already resized and re-encoded in the Electron main process. */
 export function createWhiteboardImage(store: StudioStore, input: {
-  projectId: string; title: string; x: number; y: number; sectionId?: string | null; png: Buffer;
+  projectId: string; title: string; x: number; y: number; sectionId?: string | null; boardId?: string | null; png: Buffer;
 }): WhiteboardNode {
   checkedWhiteboardPng(input.png, MAX_WHITEBOARD_IMAGE_BYTES);
   return store.db.transaction(() => {
@@ -65,7 +65,7 @@ export function createWhiteboardImage(store: StudioStore, input: {
     if (count.count >= MAX_WHITEBOARD_IMAGES_PER_PROJECT) throw new Error('This project has reached its limit of 20 Whiteboard images.');
     // Join the section once the real image dimensions apply, still inside this transaction.
     const draft = createWhiteboardNode(store, { projectId: input.projectId, title: input.title, x: input.x, y: input.y,
-      shape: 'note', planState: 'draft' });
+      shape: 'note', planState: 'draft', boardId: input.boardId });
     const stamp = new Date(Math.max(Date.now(), Date.parse(draft.updatedAt) + 1)).toISOString();
     store.db.prepare('INSERT INTO whiteboard_images (node_id, project_id, png_data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
       .run(draft.id, input.projectId, input.png, stamp, stamp);

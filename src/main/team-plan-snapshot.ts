@@ -166,6 +166,8 @@ function readPlan(store: StudioStore, projectId: string, selection?: DraftSelect
   // A team would receive an ordinary task that anyone could start.
   if (referenceIds(db, projectId).length) throw new Error('PLAN_REFERENCES');
   if (db.prepare(linkedTrash).get(projectId)) throw new Error('PLAN_TRASH');
+  // A plan has one flat board. Without the levels, everything would lie on top of each other.
+  if (db.prepare('SELECT 1 FROM whiteboard_nodes WHERE project_id = ? AND is_board = 1').get(projectId)) throw new Error('PLAN_SUBBOARDS');
   const ids = new Set<string>();
   let blockedAt: TeamPlanSnapshot['blockedAt'];
   const selected = selection && new Set(selection.includeIds);
@@ -417,6 +419,6 @@ export function snapshotTeamPlan(store: StudioStore, projectId: string, selectio
     return store.db.transaction(() => readPlan(store, projectId, selection)).deferred();
   } catch (reason) {
     // Parsing and storage errors can quote local data. Only stable, public error codes cross this boundary.
-    throw new Error(reason instanceof Error && ['PLAN_ACTIVE', 'PLAN_REFERENCES', 'PLAN_TRASH'].includes(reason.message) ? reason.message : 'PLAN_INVALID');
+    throw new Error(reason instanceof Error && ['PLAN_ACTIVE', 'PLAN_REFERENCES', 'PLAN_TRASH', 'PLAN_SUBBOARDS'].includes(reason.message) ? reason.message : 'PLAN_INVALID');
   }
 }

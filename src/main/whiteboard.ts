@@ -13,9 +13,12 @@ import type { StudioStore } from './store';
 import { cardRunGate, validateCardRunDependencyAddition } from './parallel-runs';
 import { linkSynthesisSourcesToCard, reviewedSynthesisSources } from './ideas';
 import { MAX_WHITEBOARD_NODES } from '../shared/whiteboard-board-map';
+import { whiteboardInside } from '../shared/whiteboard-levels';
+import { acrossLevels, checkedBoardId, checkSubBoardPlace, installWhiteboardLevel } from './whiteboard-levels';
+import { whiteboardFreeLines } from './whiteboard-lines';
 
-type NodeRow = { id: string; project_id: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: 'card' | 'step' | 'decision'; visual_kind: string | null; plan_state: 'draft' | 'accepted'; reference_kind: 'card' | 'idea' | 'folder' | 'file' | null; card_id: string | null; idea_id: string | null; folder_path: string | null; material_url: string | null; content_kind: 'plain' | 'checklist' | 'image'; checklist_json: string; section_id: string | null; created_at: string; updated_at: string; linked_title?: string | null; linked_column_id?: string | null; linked_column_name?: string | null; linked_archived_at?: string | null };
-type SectionRow = { id: string; project_id: string; title: string; x: number; y: number; width: number; height: number; layout: 'column' | null; shared: number; created_at: string; updated_at: string };
+type NodeRow = { id: string; project_id: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: 'card' | 'step' | 'decision'; visual_kind: string | null; plan_state: 'draft' | 'accepted'; reference_kind: 'card' | 'idea' | 'folder' | 'file' | null; card_id: string | null; idea_id: string | null; folder_path: string | null; material_url: string | null; content_kind: 'plain' | 'checklist' | 'image'; checklist_json: string; section_id: string | null; board_id: string | null; is_board: 0 | 1; created_at: string; updated_at: string; linked_title?: string | null; linked_column_id?: string | null; linked_column_name?: string | null; linked_archived_at?: string | null };
+type SectionRow = { id: string; project_id: string; title: string; x: number; y: number; width: number; height: number; layout: 'column' | null; shared: number; board_id: string | null; created_at: string; updated_at: string };
 type EdgeRow = { id: string; project_id: string; source_id: string; target_id: string; label: string; line_style: WhiteboardLineStyle; end_marker: WhiteboardEndMarker; plan_state: 'draft' | 'accepted'; created_at: string; updated_at: string; linked_card_id?: string | null; dependency_child_id?: string | null; dependency_prerequisite_id?: string | null };
 export { MAX_WHITEBOARD_NODES };
 export const MAX_WHITEBOARD_EDGES = 1000;
@@ -32,6 +35,7 @@ const node = (row: NodeRow): WhiteboardNode => {
     ? { cardId: row.card_id, columnId: row.linked_column_id, columnName: row.linked_column_name, archived: Boolean(row.linked_archived_at) } : null,
   contentKind: row.content_kind === 'checklist' ? 'checklist' : row.content_kind === 'image' ? 'image' : 'plain', checklistItems: checklist.items, checklistError: checklist.error,
   planState: row.plan_state === 'draft' ? 'draft' : 'accepted', sectionId: row.section_id ?? null,
+  ...(row.board_id && { boardId: row.board_id }), ...(row.is_board && { subBoard: true as const }),
   createdAt: row.created_at, updatedAt: row.updated_at };
 };
 
@@ -43,7 +47,7 @@ function preserveDraftNoteOnCardLink(noteTitle: string, cardTitle: string, descr
 const SECTION_SELECT = `SELECT s.*, (s.team_column = 0 AND EXISTS (SELECT 1 FROM team_projects t WHERE t.project_id = s.project_id)) AS shared
   FROM whiteboard_sections s`;
 const section = (row: SectionRow): WhiteboardSection => ({ id: row.id, projectId: row.project_id, title: row.title,
-  ...(!row.shared && row.layout === 'column' ? { layout: row.layout } : {}),
+  ...(!row.shared && row.layout === 'column' ? { layout: row.layout } : {}), ...(row.board_id && { boardId: row.board_id }),
   x: row.x, y: row.y, width: row.width, height: row.height, createdAt: row.created_at, updatedAt: row.updated_at });
 const edge = (row: EdgeRow): WhiteboardEdge => ({ id: row.id, projectId: row.project_id, sourceId: row.source_id, targetId: row.target_id, label: row.label,
   lineStyle: row.line_style === 'dashed' ? 'dashed' : 'solid', endMarker: row.end_marker === 'arrow' ? 'arrow' : 'none',
@@ -141,6 +145,8 @@ export function installWhiteboard(db: Database.Database): void {
     db.exec("ALTER TABLE whiteboard_nodes ADD COLUMN checklist_json TEXT NOT NULL DEFAULT '[]'");
   if (!columns.some((column) => column.name === 'section_id'))
     db.exec('ALTER TABLE whiteboard_nodes ADD COLUMN section_id TEXT REFERENCES whiteboard_sections(id) ON DELETE SET NULL');
+  installWhiteboardLevel(db, 'whiteboard_nodes');
+  installWhiteboardLevel(db, 'whiteboard_sections');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS whiteboard_idea_origin ON whiteboard_nodes(project_id, idea_id) WHERE idea_id IS NOT NULL');
   const edgeColumns = db.prepare('PRAGMA table_info(whiteboard_edges)').all() as Array<{ name: string }>;
   if (!edgeColumns.some((column) => column.name === 'line_style'))
@@ -257,11 +263,12 @@ function sectionDimension(value: unknown, min: number, max: number): number {
   return value;
 }
 
-function checkedSectionId(store: StudioStore, projectId: string, value: unknown): string | null {
+function checkedSectionId(store: StudioStore, projectId: string, value: unknown, boardId: string | null): string | null {
   if (value === null) return null;
   if (typeof value !== 'string') throw new Error('Whiteboard section is invalid.');
-  const row = store.db.prepare('SELECT project_id FROM whiteboard_sections WHERE id = ?').get(value) as { project_id: string } | undefined;
+  const row = store.db.prepare('SELECT project_id, board_id FROM whiteboard_sections WHERE id = ?').get(value) as { project_id: string; board_id: string | null } | undefined;
   if (!row || row.project_id !== projectId) throw new Error('Whiteboard section does not belong to this project.');
+  if (row.board_id !== boardId) throw acrossLevels();
   return value;
 }
 
@@ -389,7 +396,7 @@ function checkColumnSize(input: { width?: number; height?: number }, width: numb
     throw new Error('Die Größe der Whiteboard-Spalte ergibt sich aus ihrem Inhalt.');
 }
 
-export function createWhiteboardSection(store: StudioStore, input: { projectId: string; title: string; x: number; y: number; width?: number; height?: number; layout?: 'column' },
+export function createWhiteboardSection(store: StudioStore, input: { projectId: string; title: string; x: number; y: number; width?: number; height?: number; layout?: 'column'; boardId?: string | null },
   origin: 'local' | 'team' = 'local'): WhiteboardSection {
   store.project(input.projectId);
   if (input.layout !== undefined && input.layout !== 'column') throw new Error('Invalid Whiteboard section layout.');
@@ -403,11 +410,11 @@ export function createWhiteboardSection(store: StudioStore, input: { projectId: 
   if (count.count >= MAX_WHITEBOARD_SECTIONS) throw new Error(`At most ${MAX_WHITEBOARD_SECTIONS} Whiteboard sections per project.`);
   const id = randomUUID();
   const stamp = new Date().toISOString();
-  store.db.prepare('INSERT INTO whiteboard_sections (id, project_id, title, x, y, width, height, layout, team_column, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+  store.db.prepare('INSERT INTO whiteboard_sections (id, project_id, title, x, y, width, height, layout, team_column, board_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(id, input.projectId, label(input.title, 'Section title', 120), position(input.x), position(input.y),
       column ? WHITEBOARD_COLUMN_WIDTH : sectionDimension(input.width ?? 340, 260, 1400),
       column ? WHITEBOARD_COLUMN_MIN_HEIGHT : sectionDimension(input.height ?? 400, 180, MAX_WHITEBOARD_SECTION_HEIGHT),
-      input.layout ?? null, column && origin === 'team' ? 1 : 0, stamp, stamp);
+      input.layout ?? null, column && origin === 'team' ? 1 : 0, checkedBoardId(store, input.projectId, input.boardId), stamp, stamp);
   return requiredSection(store, input.projectId, id);
 }
 
@@ -463,21 +470,30 @@ function nextNodeTime(store: StudioStore, projectId: string, stamp: string): str
   return Number.isNaN(time) ? stamp : new Date(time + 1).toISOString();
 }
 
-export function createWhiteboardNode(store: StudioStore, input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted' },
+/** The box shows what lies behind it, so it stays one plain box with a name. */
+function checkSubBoard(box: { shape: WhiteboardNodeShape; contentKind: string; reference: WhiteboardReference | null; materialUrl: string | null }): void {
+  if (box.shape !== 'card' || box.contentKind !== 'plain' || box.reference || box.materialUrl) throw new Error('Ein Unterboard hat nur Titel und Beschreibung.');
+}
+
+export function createWhiteboardNode(store: StudioStore, input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted'; boardId?: string | null; subBoard?: boolean },
   write?: ColumnWrite, id: string = randomUUID()): WhiteboardNode {
   store.project(input.projectId);
   const title = label(input.title, 'Titel', 120);
   const description = label(input.description ?? '', 'Beschreibung', 2000, true);
   const reference = checkedReference(store, input.projectId, input.reference ?? null);
   const materialUrl = checkedMaterialUrl(input.materialUrl ?? null);
-  const planState = checkedPlanState(input.planState ?? 'accepted');
+  const boardId = checkedBoardId(store, input.projectId, input.boardId);
+  // A sub-board is a place like a section. There is nothing in the box itself to approve.
+  const planState = input.subBoard ? 'accepted' : checkedPlanState(input.planState ?? 'accepted');
   const contentKind = checkedContentKind(input.contentKind ?? 'plain');
+  if (input.subBoard) checkSubBoard({ shape: input.shape ?? 'card', contentKind, reference, materialUrl });
   if (contentKind === 'image') throw new Error('An image block requires an explicit local PNG selection.');
   const checklistItems = checkedChecklistItems(input.checklistItems ?? []);
   if (contentKind === 'plain' && checklistItems.length) throw new Error('A plain Whiteboard item cannot contain checklist tasks.');
   if (contentKind === 'checklist' && (input.shape !== 'note' || planState !== 'draft'))
     throw new Error('A new Whiteboard checklist must be a draft note.');
-  const sectionId = checkedSectionId(store, input.projectId, input.sectionId ?? null);
+  const sectionId = checkedSectionId(store, input.projectId, input.sectionId ?? null, boardId);
+  if (input.subBoard) checkSubBoardPlace(store, input.projectId, boardId);
   if (reference?.kind === 'idea') {
     const placed = store.db.prepare('SELECT * FROM whiteboard_nodes WHERE project_id = ? AND idea_id = ?')
       .get(input.projectId, reference.ideaId) as NodeRow | undefined;
@@ -497,8 +513,8 @@ export function createWhiteboardNode(store: StudioStore, input: { projectId: str
   const shape = checkedShape(input.shape ?? 'card');
   return store.db.transaction(() => {
     const y = position(input.y);
-    store.db.prepare('INSERT INTO whiteboard_nodes (id, project_id, title, description, x, y, width, height, shape, visual_kind, plan_state, reference_kind, card_id, idea_id, folder_path, material_url, content_kind, checklist_json, section_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, input.projectId, canonicalTitle, keptDescription, position(input.x), y, dimension(input.width ?? null, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH), dimension(input.height ?? null, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape, planState, effectiveReference?.kind ?? null, effectiveReference?.kind === 'card' ? effectiveReference.cardId : null, reference?.kind === 'idea' ? reference.ideaId : null, effectiveReference?.kind === 'folder' || effectiveReference?.kind === 'file' ? effectiveReference.path : null, materialUrl, contentKind, JSON.stringify(checklistItems), sectionId, nextNodeTime(store, input.projectId, stamp), stamp);
+    store.db.prepare('INSERT INTO whiteboard_nodes (id, project_id, title, description, x, y, width, height, shape, visual_kind, plan_state, reference_kind, card_id, idea_id, folder_path, material_url, content_kind, checklist_json, section_id, board_id, is_board, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, input.projectId, canonicalTitle, keptDescription, position(input.x), y, dimension(input.width ?? null, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH), dimension(input.height ?? null, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT), legacyShape(shape), shape, planState, effectiveReference?.kind ?? null, effectiveReference?.kind === 'card' ? effectiveReference.cardId : null, reference?.kind === 'idea' ? reference.ideaId : null, effectiveReference?.kind === 'folder' || effectiveReference?.kind === 'file' ? effectiveReference.path : null, materialUrl, contentKind, JSON.stringify(checklistItems), sectionId, boardId, input.subBoard ? 1 : 0, nextNodeTime(store, input.projectId, stamp), stamp);
     arrangeWhiteboardColumn(store, input.projectId, sectionId, { id, y: write?.append ? undefined : y }, write);
     return requiredNode(store, id);
   })();
@@ -513,7 +529,7 @@ export function updateWhiteboardNode(store: StudioStore, input: { projectId: str
   if (existing.sourceIdeaId && input.reference !== undefined && JSON.stringify(reference) !== JSON.stringify(existing.reference))
     throw new Error('Promote the idea-sourced Whiteboard item to a card instead of changing its source reference.');
   const materialUrl = input.materialUrl === undefined ? existing.materialUrl ?? null : checkedMaterialUrl(input.materialUrl);
-  const sectionId = input.sectionId === undefined ? existing.sectionId ?? null : checkedSectionId(store, existing.projectId, input.sectionId);
+  const sectionId = input.sectionId === undefined ? existing.sectionId ?? null : checkedSectionId(store, existing.projectId, input.sectionId, existing.boardId ?? null);
   const shape = checkedShape(input.shape ?? existing.shape);
   const contentKind = checkedContentKind(input.contentKind ?? existing.contentKind ?? 'plain');
   const checklistItems = checkedChecklistItems(input.checklistItems ?? existing.checklistItems ?? []);
@@ -526,6 +542,7 @@ export function updateWhiteboardNode(store: StudioStore, input: { projectId: str
     throw new Error('An image block can only be created or replaced with the image picker.');
   if (contentKind === 'image' && (shape !== 'note' || checklistItems.length || materialUrl))
     throw new Error('An image block cannot contain checklist tasks or a remote image URL.');
+  if (existing.subBoard) checkSubBoard({ shape, contentKind, reference, materialUrl });
   const requestedTitle = input.title === undefined ? existing.title : label(input.title, 'Titel', 120);
   if (existing.reference?.kind === 'card' && requestedTitle !== existing.title)
     throw new Error('Edit the linked task title on the Board.');
@@ -539,7 +556,7 @@ export function updateWhiteboardNode(store: StudioStore, input: { projectId: str
   const contentChanged = title !== existing.title || description !== existing.description || shape !== existing.shape
     || contentKind !== existing.contentKind || JSON.stringify(checklistItems) !== JSON.stringify(existing.checklistItems ?? [])
     || JSON.stringify(reference) !== JSON.stringify(existing.reference) || materialUrl !== (existing.materialUrl ?? null);
-  const planState = existing.planState === 'accepted' && contentChanged
+  const planState = existing.planState === 'accepted' && contentChanged && !existing.subBoard
     ? 'draft' : existing.planState;
   if ((JSON.stringify(reference) !== JSON.stringify(existing.reference) || planState === 'draft') &&
     store.db.prepare(`SELECT 1 FROM whiteboard_edges edge JOIN whiteboard_edge_dependencies dependency ON dependency.edge_id = edge.id
@@ -597,6 +614,7 @@ export function previewWhiteboardTaskPromotion(store: StudioStore, input: Whiteb
   store.project(input.projectId);
   const saved = requiredNode(store, input.nodeId);
   if (saved.projectId !== input.projectId) throw new Error('Whiteboard item does not belong to this project.');
+  if (saved.subBoard) throw new Error('Ein Unterboard kann keine Karte werden.');
   if (input.acceptDraft === true) {
     if (store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(input.projectId))
       throw new Error('Review team drafts on the shared Whiteboard.');
@@ -670,14 +688,23 @@ export function promoteWhiteboardNodeToCard(store: StudioStore, input: Whiteboar
   }).immediate();
 }
 
-export function deleteWhiteboardNode(store: StudioStore, input: { projectId: string; id: string }, write?: ColumnWrite): void {
+/** A filled sub-board goes with all its contents. `contents` is the number the person was shown before. */
+export function deleteWhiteboardNode(store: StudioStore, input: { projectId: string; id: string; contents?: number }, write?: ColumnWrite): void {
   store.db.transaction(() => {
     const existing = requiredNode(store, input.id);
     if (existing.projectId !== input.projectId) throw new Error('Whiteboard-Box gehört nicht zu diesem Projekt.');
+    const inside = existing.subBoard
+      ? whiteboardInside({ ...whiteboardSnapshot(store, input.projectId), lines: whiteboardFreeLines(store, input.projectId) }, input.id) : null;
+    const ids = JSON.stringify([input.id, ...inside?.ids ?? []]);
     if (store.db.prepare(`SELECT 1 FROM whiteboard_edges edge JOIN whiteboard_edge_dependencies dependency ON dependency.edge_id = edge.id
-      WHERE edge.source_id = ? OR edge.target_id = ? LIMIT 1`).get(input.id, input.id))
+      WHERE edge.source_id IN (SELECT value FROM json_each(@ids)) OR edge.target_id IN (SELECT value FROM json_each(@ids)) LIMIT 1`).get({ ids }))
       throw new Error('Bestätigte Whiteboard-Abhängigkeit zuerst durch bewusstes Entfernen der Verbindung lösen.');
-    store.db.prepare('DELETE FROM whiteboard_nodes WHERE id = ? AND project_id = ?').run(input.id, input.projectId);
+    if (inside && inside.total !== (input.contents ?? 0))
+      throw new Error(inside.total === 1 ? 'In diesem Unterboard liegt 1 Element. Prüfe es noch einmal, bevor du es entfernst.'
+        : `In diesem Unterboard liegen ${inside.total} Elemente. Prüfe es noch einmal, bevor du es entfernst.`);
+    for (const table of ['whiteboard_free_lines', 'whiteboard_sections'])
+      if (inside) store.db.prepare(`DELETE FROM ${table} WHERE project_id = ? AND board_id IN (SELECT value FROM json_each(?))`).run(input.projectId, ids);
+    store.db.prepare('DELETE FROM whiteboard_nodes WHERE project_id = ? AND id IN (SELECT value FROM json_each(?))').run(input.projectId, ids);
     arrangeWhiteboardColumn(store, input.projectId, existing.sectionId, undefined, write);
   })();
 }
@@ -689,6 +716,7 @@ export function createWhiteboardEdge(store: StudioStore, input: { projectId: str
   const source = requiredNode(store, input.sourceId);
   const target = requiredNode(store, input.targetId);
   if (source.projectId !== input.projectId || target.projectId !== input.projectId) throw new Error('Verbindung überschreitet die Projektgrenze.');
+  if (source.boardId !== target.boardId) throw acrossLevels();
   const planState = checkedPlanState(input.planState ?? 'accepted');
   if (planState === 'accepted') {
     const accepted = store.db.prepare("SELECT COUNT(*) AS count FROM whiteboard_nodes WHERE project_id = ? AND id IN (?, ?) AND plan_state = 'accepted'")

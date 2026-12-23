@@ -95,6 +95,11 @@ describe('a proposed set of Whiteboard edits', () => {
     expect(() => readProposal([step('remove', { box: 'B1' }), step('connect', { from: 'B1', to: 'B3' })], scope)).toThrow('not possible');
     expect(() => readProposal([step('edit', { box: 'B2', title: 'Anders' }), step('remove', { box: 'B2' })], scope)).toThrow('not possible');
     const linked = { ...price, reference: { kind: 'card' as const, cardId: randomUUID() } };
+    // A sub-board can be moved and renamed. Its form is fixed, and only a person removes it with its contents.
+    const inner = { ...price, subBoard: true as const };
+    refuse(step('remove', { box: 'B2' }), { nodes: [slot, inner, output, outside], edges: [] });
+    refuse(step('edit', { box: 'B2', shape: 'note' }), { nodes: [slot, inner, output, outside] });
+    expect(readProposal([step('edit', { box: 'B2', title: 'Preise', shape: 'card' })], { ...scope, nodes: [slot, inner, output, outside] })).toMatchObject([{ title: 'Preise' }]);
     refuse(step('remove', { box: 'B2' }), { nodes: [slot, linked, output, outside], edges: [] });
     refuse(step('edit', { box: 'B2', title: 'Anders' }), { nodes: [slot, linked, output, outside] });
     refuse(step('disconnect', { from: 'B1', to: 'B2' }), { edges: [{ ...line, cardId: randomUUID() }] });

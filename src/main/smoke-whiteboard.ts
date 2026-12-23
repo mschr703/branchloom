@@ -1022,6 +1022,53 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
   await runRenderer(`window.studio.stepWhiteboard(${JSON.stringify({ projectId: standaloneProject.id, direction: 'undo' })})`);
   if (places() !== placed) throw new Error('One undo did not take back the whole edit set.');
 
+  // A sub-board is a level of its own: made, named, opened, filled, left at the same place, and still there after a reload.
+  await runRenderer(`(async () => {
+    const wait = async (check, label) => { for (let attempt = 0; attempt < 100; attempt++) { const found = check(); if (found) return found; await new Promise((resolve) => setTimeout(resolve, 50)); } throw new Error('Sub-board: ' + label); };
+    // The project picker hands its focus back one frame after it closed. A window in the background draws about one frame a second.
+    for (let frame = 0; frame < 2; frame++) await new Promise((resolve) => requestAnimationFrame(resolve));
+    (await wait(() => document.querySelector('.wb-tool-add'), 'palette button missing')).click();
+    (await wait(() => document.querySelector('[data-wb-tool="board"]:not(:disabled)'), 'palette entry missing')).click();
+    await wait(() => document.activeElement?.closest('.wb-node-board') && document.activeElement.selectionEnd > 0, 'name is not ready to be overwritten');
+    return true;
+  })()`);
+  await window.webContents.insertText('Ticket machine');
+  const subBoard = () => whiteboardSnapshot(store, standaloneProject.id).nodes.find((item) => item.subBoard);
+  for (let attempt = 0; attempt < 80 && subBoard()?.title !== 'Ticket machine'; attempt++) await pause(50);
+  if (subBoard()?.title !== 'Ticket machine') throw new Error('The sub-board or its name was not saved: ' + JSON.stringify(subBoard()));
+  const camera = () => runRenderer(`document.querySelector('.react-flow__viewport')?.style.transform`);
+  const openLevel = (selector: string, heading: string) => runRenderer(`(async () => {
+    const wait = async (check, label) => { for (let attempt = 0; attempt < 100; attempt++) { const found = check(); if (found) return found; await new Promise((resolve) => setTimeout(resolve, 50)); } throw new Error('Sub-board: ' + label); };
+    (await wait(() => document.querySelector(${JSON.stringify(selector)}), 'way to ${heading} missing')).click();
+    await wait(() => document.querySelector('.wb-heading h2')?.textContent === ${JSON.stringify(heading)} && !document.querySelector('[data-level-change]'), '${heading} did not open');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return true;
+  })()`);
+  const cameraBefore = await camera();
+  await openLevel('.wb-sub-board-open', 'Ticket machine');
+  if (await runRenderer(`document.querySelectorAll('.react-flow__node').length`) !== 0) throw new Error('A new sub-board shows boxes of the main board.');
+  await runRenderer(`document.querySelector('.wb-welcome button')?.click()`);
+  await runRenderer(`(async () => { for (let attempt = 0; attempt < 100; attempt++) { if (document.activeElement?.matches('.wb-node textarea')) return true; await new Promise((resolve) => setTimeout(resolve, 50)); } throw new Error('Sub-board: note editor did not open'); })()`);
+  await window.webContents.insertText('Check the coin slot');
+  const inner = () => whiteboardSnapshot(store, standaloneProject.id).nodes.find((item) => item.title === 'Check the coin slot');
+  for (let attempt = 0; attempt < 80 && !inner(); attempt++) await pause(50);
+  if (!inner() || inner()!.boardId !== subBoard()!.id) throw new Error('The note was not saved on the open level.');
+  await openLevel('.wb-path-back', 'Whiteboard');
+  if (await camera() !== cameraBefore) throw new Error(`Leaving the sub-board moved the main board: ${cameraBefore} / ${await camera()}`);
+  if (await runRenderer(`document.querySelector('.wb-canvas, .react-flow')?.textContent?.includes('Check the coin slot')`)) throw new Error('The main board shows a box of the sub-board.');
+  await new Promise<void>((resolve) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.reload(); });
+  await runRenderer(`(async () => {
+    const wait = async (check, label) => { for (let attempt = 0; attempt < 100; attempt++) { const found = check(); if (found) return found; await new Promise((resolve) => setTimeout(resolve, 50)); } throw new Error('Sub-board after reload: ' + label); };
+    (await wait(() => document.querySelector('.sidebar-projects .project-switcher-trigger:not(.is-compact)'), 'project picker')).click();
+    (await wait(() => [...document.querySelectorAll('.project-switcher-panel .project-switcher-project > button:first-child')]
+      .find((button) => button.getAttribute('aria-label') === 'Standalone line board auswählen'), 'project choice')).click();
+    (await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
+      .find((button) => button.querySelector('.nav-label')?.textContent?.trim() === 'Whiteboard'), 'navigation')).click();
+    const box = await wait(() => document.querySelector('.wb-node-board'), 'box missing');
+    if (!box.textContent.includes('Ticket machine') || !box.textContent.includes('1 Element')) throw new Error('Sub-board after reload: ' + box.textContent);
+    return true;
+  })()`);
+
   // Exercise the new free-planning path against the real preload and IPC using
   // a separate synthetic repository. No existing project data is touched.
   const planningRepo = join(root, 'free-planning-repo');

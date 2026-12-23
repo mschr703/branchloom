@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { acceptWhiteboardNodeDraft, createWhiteboardEdge, createWhiteboardNode, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, whiteboardSnapshot } from '../../src/main/whiteboard';
 import { discussWhiteboardSelection as discuss } from '../../src/main/whiteboard-discussion';
+import { applyWhiteboardChanges } from '../../src/main/whiteboard-changes';
 import { projectChatSettings } from '../../src/main/project-chat-recipient';
 import { recipientChanged } from '../../src/shared/project-chat';
 import { savedWhiteboardCardContext, savedWhiteboardProjectContext } from '../../src/main/whiteboard-card-context';
@@ -128,6 +129,31 @@ describe('selected Whiteboard discussion', () => {
         writeFileSync(call.outputPath, answer([change({ box: name(count - 1), x: 0, y: -150 })]));
       });
       expect(next.proposal).toEqual([expect.objectContaining({ kind: 'update-node', id: nodes[count - 1]!.id, y: -150 })]);
+    } finally { store.close(); }
+  });
+
+  it('answers and proposes on the level of the selected boxes', async () => {
+    const { store, project } = fixture();
+    const add = (title: string, extra: object = {}) => createWhiteboardNode(store, { projectId: project.id, title, x: 0, y: 0, ...extra });
+    const inner = add('Automat', { subBoard: true });
+    const box = add('Einwurf', { boardId: inner.id }), deeper = add('Technik', { boardId: inner.id, subBoard: true, x: 400 });
+    // Lies at the wanted place, but on the main board.
+    add('Stadt', { x: 0, y: 200 });
+    const blank = { title: null, text: null, shape: null, x: null, y: null, from: null, to: null, label: null };
+    const input = { projectId: project.id, nodeIds: [box.id, deeper.id], question: 'Add the change' };
+    try {
+      const reply = await discussWhiteboardSelection(store, input, async call => {
+        const boxes = call.stdin!.split('\n').find(text => text.startsWith('Saved selected sources: '))!.slice('Saved selected sources: '.length);
+        expect(JSON.parse(boxes)).toMatchObject([{ id: box.id }, { id: deeper.id, subBoard: true }]);
+        writeFileSync(call.outputPath, JSON.stringify({ ...JSON.parse(modelAnswer([box.id])) as object, suggestedTitle: '', changes: [
+          { ...blank, action: 'add', box: 'N1', title: 'Rückgeld', x: 0, y: 200 }, { ...blank, action: 'connect', from: box.id, to: 'N1' }] }));
+      });
+      expect(reply.proposal).toMatchObject([{ kind: 'create-node', boardId: inner.id, y: 200 }, { kind: 'create-edge', sourceId: box.id }]);
+      applyWhiteboardChanges(store, { projectId: project.id, changes: reply.proposal! });
+      expect(whiteboardSnapshot(store, project.id).nodes.at(-1)).toMatchObject({ title: 'Rückgeld', boardId: inner.id });
+      const execute = vi.fn(async () => {});
+      await expect(discussWhiteboardSelection(store, { ...input, nodeIds: [box.id, inner.id] }, execute)).rejects.toThrow('fehlt');
+      expect(execute).not.toHaveBeenCalled();
     } finally { store.close(); }
   });
 

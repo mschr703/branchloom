@@ -3,10 +3,11 @@ import type Database from 'better-sqlite3';
 import type { WhiteboardEndMarker, WhiteboardFreeLine, WhiteboardLineStyle } from '../shared/types';
 import { MAX_WHITEBOARD_FREE_LINE_LENGTH } from '../shared/whiteboard-free-line';
 import type { StudioStore } from './store';
+import { checkedBoardId, installWhiteboardLevel } from './whiteboard-levels';
 
 export type WhiteboardLineGeometry = Pick<WhiteboardFreeLine, 'x1' | 'y1' | 'x2' | 'y2'>;
 export type CreateWhiteboardFreeLine = { projectId: string } & WhiteboardLineGeometry &
-  Partial<Pick<WhiteboardFreeLine, 'lineStyle' | 'endMarker' | 'label'>>;
+  Partial<Pick<WhiteboardFreeLine, 'lineStyle' | 'endMarker' | 'label'>> & { boardId?: string | null };
 export type UpdateWhiteboardFreeLine = { projectId: string; id: string; expectedUpdatedAt: string } &
   Partial<WhiteboardLineGeometry & Pick<WhiteboardFreeLine, 'lineStyle' | 'endMarker' | 'label'>>;
 
@@ -20,6 +21,7 @@ interface LineRow {
   line_style: WhiteboardLineStyle;
   end_marker: WhiteboardEndMarker;
   label: string;
+  board_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -47,11 +49,12 @@ export function installWhiteboardFreeLines(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS whiteboard_free_lines_project
       ON whiteboard_free_lines(project_id, created_at, id);
   `);
+  installWhiteboardLevel(db, 'whiteboard_free_lines');
 }
 
 const fromRow = (row: LineRow): WhiteboardFreeLine => ({
   id: row.id, projectId: row.project_id, x1: row.x1, y1: row.y1, x2: row.x2, y2: row.y2,
-  lineStyle: row.line_style, endMarker: row.end_marker, label: row.label,
+  lineStyle: row.line_style, endMarker: row.end_marker, label: row.label, ...(row.board_id && { boardId: row.board_id }),
   createdAt: row.created_at, updatedAt: row.updated_at,
 });
 
@@ -110,8 +113,8 @@ export function createWhiteboardFreeLine(store: StudioStore, input: CreateWhiteb
     if (count >= MAX_WHITEBOARD_FREE_LINES) throw new Error(`At most ${MAX_WHITEBOARD_FREE_LINES} Whiteboard lines per project.`);
     const stamp = new Date().toISOString();
     const id = randomUUID();
-    store.db.prepare('INSERT INTO whiteboard_free_lines (id, project_id, x1, y1, x2, y2, line_style, end_marker, label, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, input.projectId, coordinates.x1, coordinates.y1, coordinates.x2, coordinates.y2, style, marker, label, stamp, stamp);
+    store.db.prepare('INSERT INTO whiteboard_free_lines (id, project_id, x1, y1, x2, y2, line_style, end_marker, label, board_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, input.projectId, coordinates.x1, coordinates.y1, coordinates.x2, coordinates.y2, style, marker, label, checkedBoardId(store, input.projectId, input.boardId), stamp, stamp);
     return fromRow(lineForProject(store, input.projectId, id));
   })();
 }

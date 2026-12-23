@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import type { Idea } from '../../shared/ideas';
 import type { WhiteboardFreeLine, WhiteboardNode, WhiteboardSnapshot } from '../../shared/types';
+import { whiteboardLevel, whiteboardPath } from '../../shared/whiteboard-levels';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
 import { backupText } from './local-backup-language';
@@ -56,8 +57,22 @@ export function LocalBackupReader({ projectId, area }: { projectId: string; area
         {idea.turns.map((turn, index) => <p key={index}><strong>{turn.role === 'user' ? b('me') : b('agent')}</strong>
           <br /><bdi>{turn.text}</bdi></p>)}
       </details>}
-    </article>) : <BackupBoard board={entries} />}
+    </article>) : <BackupLevels whole={entries} />}
   </section>;
+}
+
+/** The main board first, then every sub-board under the names that lead to it. */
+function BackupLevels({ whole }: { whole: Board }) {
+  const boards = whole.nodes.filter(node => node.subBoard)
+    .map(node => ({ id: node.id, way: whiteboardPath(whole.nodes, node.id).map(step => step.title).join(' / ') }))
+    .sort((a, b) => a.way.localeCompare(b.way));
+  return [{ id: null, way: '' }, ...boards].map(({ id, way }) => {
+    const board = { ...whiteboardLevel(whole, id), lines: whole.lines.filter(line => (line.boardId ?? null) === id) };
+    return <Fragment key={id ?? ''}>
+      {way && <h4 dir="auto">{way}</h4>}
+      <BackupBoard board={board} />
+    </Fragment>;
+  });
 }
 
 function BackupBoard({ board }: { board: Board }) {

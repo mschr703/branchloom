@@ -11,7 +11,7 @@ export type WhiteboardEdgeValues = Pick<WhiteboardEdge, 'label' | 'lineStyle' | 
 
 /** One edit within a set that is saved as a whole. `base` holds the values the edit was prepared against. */
 export type WhiteboardChange =
-  | ({ kind: 'create-node'; id: string; sectionId?: string | null } & Pick<WhiteboardNodeValues, 'title' | 'x' | 'y'> & Partial<WhiteboardNodeValues>)
+  | ({ kind: 'create-node'; id: string; sectionId?: string | null; boardId?: string | null } & Pick<WhiteboardNodeValues, 'title' | 'x' | 'y'> & Partial<WhiteboardNodeValues>)
   | ({ kind: 'update-node'; id: string; base: Partial<WhiteboardNodeValues> } & Partial<WhiteboardNodeValues>)
   | { kind: 'delete-node'; id: string; expectedUpdatedAt: string }
   | ({ kind: 'create-edge'; id: string; sourceId: string; targetId: string } & Partial<WhiteboardEdgeValues>)

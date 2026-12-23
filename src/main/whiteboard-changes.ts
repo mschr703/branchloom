@@ -11,7 +11,7 @@ const FIELDS: Record<WhiteboardChange['kind'], { required: readonly string[]; op
   'delete-edge': { required: ['expectedUpdatedAt'] },
   'delete-node': { required: ['expectedUpdatedAt'] },
   'update-node': { required: ['base'], edits: NODE },
-  'create-node': { required: ['title', 'x', 'y'], optional: [...NODE, 'sectionId'] },
+  'create-node': { required: ['title', 'x', 'y'], optional: [...NODE, 'sectionId', 'boardId'] },
   'update-edge': { required: ['base'], edits: EDGE },
   'create-edge': { required: ['sourceId', 'targetId'], optional: EDGE },
 };
@@ -75,8 +75,8 @@ export function applyWhiteboardChanges(store: StudioStore, input: { projectId: s
         rules.node?.(change.id);
         const linked = node.reference?.kind === 'card';
         if (change.kind === 'delete-node') {
-          // The card keeps its box until a person takes it off the canvas.
-          if (linked) throw unsupported();
+          // The card keeps its box until a person takes it off the canvas. So does a sub-board with everything in it.
+          if (linked || node.subBoard) throw unsupported();
           if ([...edges.values()].some(edge => edge.sourceId === change.id || edge.targetId === change.id)) throw conflict();
           deleteWhiteboardNode(store, { projectId, id: change.id }, rules.write);
           nodes.delete(change.id);

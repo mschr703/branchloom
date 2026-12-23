@@ -44,6 +44,16 @@ Auch das Projektgespräch kann eine Skizze aus mehreren verbundenen Boxen entwer
 
 Ist das Fenster breit genug, rückt ein offener Chat während des Vergleichs neben die Fläche. Sonst führt **Auf der Fläche ansehen** dorthin.
 
+## Unterboards im lokalen Projekt
+
+Ein **Unterboard** ist eine Box mit einem eigenen Whiteboard darin. Du legst es unter **Mehr › Unterboard** an und gibst ihm gleich einen Namen. **Öffnen** oder ein Doppelklick führt hinein. Oben steht dann der Weg, zum Beispiel „Whiteboard / Automat / Münzprüfer“. Jeder Name darin und der Pfeil davor führen zurück an genau die Stelle, an der du warst, mit demselben Ausschnitt und der markierten Box. Unterboards lassen sich bis zu acht Ebenen tief verschachteln.
+
+Boxen, Bereiche, Linien und Verbindungen gehören zu der Ebene, auf der du sie anlegst. Verbindungen über zwei Ebenen gibt es nicht. **Box finden** sucht auf allen Ebenen und zeigt den Weg dazu. **Board-Karten** und **Git-Struktur ansehen** gibt es auf der obersten Ebene.
+
+Vor dem Entfernen nennt Branchloom, wie viele Boxen, Unterboards, Bereiche, Verbindungen und Linien mit verschwinden. **Rückgängig** bringt das Unterboard mit seinem Inhalt zurück, solange die App offen ist.
+
+Ein Unterboard ist nur eine Ordnung auf der Fläche. Es wird keine Karte und kein Auftrag. Der Agent erhält nur, was du auf der offenen Ebene auswählst. Im Team-Whiteboard gibt es Unterboards noch nicht, und ein Projekt mit Unterboards lässt sich noch nicht mit dem Team teilen. Eine ältere Branchloom-Version zeigt alle Ebenen nebeneinander auf einer Fläche, der Inhalt bleibt erhalten.
+
 ## Boxen lokal und im Team verbinden
 
 - Klicke einen Anschlusspunkt und dann die gewünschte zweite Box an. Du kannst den Punkt auch direkt auf eine Box ziehen. Mit **Verbinden** wählst du Anfang und Ende alternativ aus einer Liste. Während der Auswahl brichst du mit Escape oder einem Klick auf die freie Fläche ab.

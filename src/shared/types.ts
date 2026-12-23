@@ -52,7 +52,7 @@ export type WhiteboardReference = { kind: 'card'; cardId: string } | { kind: 'id
 export type WhiteboardNodeShape = 'card' | 'step' | 'decision' | 'terminator' | 'document' | 'data' | 'note' | 'text';
 export const MAX_WHITEBOARD_IMAGE_SOURCE_BYTES = 4 * 1024 * 1024;
 export interface WhiteboardChecklistItem { id: string; text: string; done: boolean }
-export interface WhiteboardNode { id: string; projectId: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: WhiteboardNodeShape; reference: WhiteboardReference | null; linkedTask?: { cardId: string; columnId: string; columnName: string; archived: boolean } | null; sourceIdeaId?: string | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; checklistError?: boolean; planState?: 'draft' | 'accepted'; sectionId?: string | null; createdAt: string; updatedAt: string }
+export interface WhiteboardNode { id: string; projectId: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: WhiteboardNodeShape; reference: WhiteboardReference | null; linkedTask?: { cardId: string; columnId: string; columnName: string; archived: boolean } | null; sourceIdeaId?: string | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; checklistError?: boolean; planState?: 'draft' | 'accepted'; sectionId?: string | null; /** The sub-board it lies on. Missing on the main board. */ boardId?: string; /** This box opens a level of its own. */ subBoard?: true; createdAt: string; updatedAt: string }
 export interface WhiteboardTaskPromotionInput {
   projectId: string; nodeId: string; columnId: string;
   /** The reviewed selection explicitly includes accepting the local draft with its new card. */
@@ -60,12 +60,12 @@ export interface WhiteboardTaskPromotionInput {
 }
 export interface WhiteboardTaskPromotionPreview { projectId: string; nodeId: string; nodeUpdatedAt: string; mode: 'create' | 'link'; title: string; description: string; cardId: string | null; sourceIdeaId: string | null; columnId: string; columnName: string; synthesisSources?: IdeaCardConversionPreview['synthesisSources']; previewToken: string }
 export interface IdeaCardConversionPreview { projectId: string; ideaId: string; ideaUpdatedAt: string; requestedColumnId: string; afterCardId?: string | null; placementLabel?: string; mode: 'create' | 'link'; title: string; description: string; cardId: string | null; columnId: string; columnName: string; archived: boolean; synthesisSources?: Array<{ id: string; title: string; reviewedUpdatedAt: string; currentUpdatedAt: string | null; currentDisposition: 'open' | 'processed' | 'merged' | 'missing' }>; previewToken: string }
-export interface WhiteboardSection { id: string; projectId: string; title: string; x: number; y: number; width: number; height: number; layout?: 'column'; createdAt: string; updatedAt: string }
+export interface WhiteboardSection { id: string; projectId: string; title: string; x: number; y: number; width: number; height: number; layout?: 'column'; boardId?: string; createdAt: string; updatedAt: string }
 export type WhiteboardLineStyle = 'solid' | 'dashed';
 export type WhiteboardEndMarker = 'none' | 'arrow';
 export interface WhiteboardEdge { id: string; projectId: string; sourceId: string; targetId: string; label: string; lineStyle: WhiteboardLineStyle; endMarker: WhiteboardEndMarker; planState?: 'draft' | 'accepted'; createdAt: string; updatedAt: string; cardId: string | null; runDependency?: { childCardId: string; prerequisiteCardId: string } | null }
 export interface WhiteboardEdgeDependencyPreview { projectId: string; edgeId: string; edgeUpdatedAt: string; direction: 'source-before-target' | 'target-before-source'; sourceCardId: string; sourceTitle: string; targetCardId: string; targetTitle: string; childCardId: string; prerequisiteCardId: string; previewToken: string }
-export interface WhiteboardFreeLine { id: string; projectId: string; x1: number; y1: number; x2: number; y2: number; lineStyle: WhiteboardLineStyle; endMarker: WhiteboardEndMarker; label: string; createdAt: string; updatedAt: string }
+export interface WhiteboardFreeLine { id: string; projectId: string; x1: number; y1: number; x2: number; y2: number; lineStyle: WhiteboardLineStyle; endMarker: WhiteboardEndMarker; label: string; boardId?: string; createdAt: string; updatedAt: string }
 export interface WhiteboardSnapshot { nodes: WhiteboardNode[]; edges: WhiteboardEdge[]; sections?: WhiteboardSection[]; history?: import('./whiteboard-history').WhiteboardHistoryState }
 export interface WhiteboardCardNodeLinks { nodes: Array<{ id: string; planState: 'draft' | 'accepted' }>; total: number }
 export type ColumnTint = 'default' | 'lilac' | 'blue' | 'sand' | 'coral';
@@ -617,7 +617,7 @@ export interface StudioAPI {
   applyWhiteboardChanges(input: { projectId: string; changes: import('./whiteboard-changes').WhiteboardChange[] }): Promise<void>;
   whiteboardCardNodeLinks(cardId: string): Promise<WhiteboardCardNodeLinks>;
   whiteboardFreeLines(projectId: string): Promise<WhiteboardFreeLine[]>;
-  createWhiteboardFreeLine(input: { projectId: string; x1: number; y1: number; x2: number; y2: number; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; label?: string }): Promise<WhiteboardFreeLine>;
+  createWhiteboardFreeLine(input: { projectId: string; x1: number; y1: number; x2: number; y2: number; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; label?: string; boardId?: string | null }): Promise<WhiteboardFreeLine>;
   updateWhiteboardFreeLine(input: { projectId: string; id: string; expectedUpdatedAt: string; x1?: number; y1?: number; x2?: number; y2?: number; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; label?: string }): Promise<WhiteboardFreeLine>;
   deleteWhiteboardFreeLine(input: { projectId: string; id: string; expectedUpdatedAt: string }): Promise<void>;
   discussWhiteboardSelection(input: WhiteboardDiscussionInput): Promise<WhiteboardDiscussionReply>;
@@ -629,19 +629,19 @@ export interface StudioAPI {
   previewRepoMap(projectId: string): Promise<import('./repo-map').RepoMapProposal>;
   acceptRepoMap(input: { projectId: string; fingerprint: string; nodeIds: string[] }): Promise<import('./repo-map').RepoMapImportResult>;
   syncWhiteboardCards(input: { projectId: string; cardIds: string[] }): Promise<{ added: number }>;
-  createWhiteboardNode(input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted' }): Promise<WhiteboardNode>;
-  chooseWhiteboardImage(input: { projectId: string; x: number; y: number; sectionId?: string | null; transferredPng?: Uint8Array }): Promise<WhiteboardNode | null>;
+  createWhiteboardNode(input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted'; boardId?: string | null; subBoard?: boolean }): Promise<WhiteboardNode>;
+  chooseWhiteboardImage(input: { projectId: string; x: number; y: number; sectionId?: string | null; boardId?: string | null; transferredPng?: Uint8Array }): Promise<WhiteboardNode | null>;
   whiteboardImage(input: { projectId: string; nodeId: string }): Promise<string>;
   replaceWhiteboardImage(input: { projectId: string; nodeId: string; expectedUpdatedAt: string }): Promise<WhiteboardNode | null>;
   updateWhiteboardNode(input: { projectId: string; id: string; title?: string; description?: string; x?: number; y?: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; expectedUpdatedAt?: string }): Promise<WhiteboardNode>;
-  createWhiteboardSection(input: { projectId: string; title: string; x: number; y: number; width?: number; height?: number; layout?: 'column' }): Promise<WhiteboardSection>;
+  createWhiteboardSection(input: { projectId: string; title: string; x: number; y: number; width?: number; height?: number; layout?: 'column'; boardId?: string | null }): Promise<WhiteboardSection>;
   updateWhiteboardSection(input: { projectId: string; id: string; title?: string; x?: number; y?: number; width?: number; height?: number; expectedUpdatedAt?: string }): Promise<WhiteboardSection>;
   deleteWhiteboardSection(input: { projectId: string; id: string }): Promise<void>;
   acceptWhiteboardNodeDraft(input: { projectId: string; nodeId: string; expectedUpdatedAt: string }): Promise<WhiteboardNode>;
   previewWhiteboardTaskPromotion(input: WhiteboardTaskPromotionInput): Promise<WhiteboardTaskPromotionPreview>;
   promoteWhiteboardNodeToCard(input: WhiteboardTaskPromotionInput & { expectedUpdatedAt: string; previewToken: string }): Promise<Card>;
   openWhiteboardMaterialUrl(input: { projectId: string; nodeId: string }): Promise<void>;
-  deleteWhiteboardNode(input: { projectId: string; id: string }): Promise<void>;
+  deleteWhiteboardNode(input: { projectId: string; id: string; contents?: number }): Promise<void>;
   createWhiteboardEdge(input: { projectId: string; sourceId: string; targetId: string; label?: string; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; planState?: 'draft' | 'accepted'; expectedSourceUpdatedAt?: string; expectedTargetUpdatedAt?: string }): Promise<WhiteboardEdge>;
   acceptWhiteboardEdgeDraft(input: { projectId: string; edgeId: string; expectedUpdatedAt: string }): Promise<WhiteboardEdge>;
   previewWhiteboardEdgeDependency(input: { projectId: string; edgeId: string; direction: 'source-before-target' | 'target-before-source' }): Promise<WhiteboardEdgeDependencyPreview>;

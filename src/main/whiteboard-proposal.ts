@@ -18,12 +18,14 @@ export const proposalGuide = [
   'Use `changes` only when the person asks you to change the canvas, and leave it empty for a question. It is a proposal: the person compares it on the canvas and decides. Never say that something was changed or saved.',
   'Actions: move {box, x, y}. edit {box, title or null, text or null, shape or null}, where null keeps the current value. add {box: a new ID N1, N2 and so on, title, text, shape, x, y}. remove {box}. connect {from, to, label}, which also renames an existing connection. disconnect {from, to}. Set every unused key to null.',
   'Coordinates are the top left corner in pixels, x to the right and y downwards. Each box lists its place as [x, y, width, height]. Keep boxes at least 40 pixels apart and keep the reading order of the plan.',
-  'Boxes of a Kanban card can be moved and connected, but not edited or removed. Change only supplied boxes and at most 100 of them. Propose the smallest set that does what was asked.',
+  'Boxes of a Kanban card can be moved and connected, but not edited or removed. A box with subBoard opens a board of its own that is not supplied here. It can be moved, renamed and connected, but not removed. Change only supplied boxes and at most 100 of them. Propose the smallest set that does what was asked.',
 ].join('\n');
 
 /** The saved canvas a proposal was made for. Only selected boxes can be changed. */
 export interface ProposalScope {
   nodes: readonly WhiteboardNode[]; edges: readonly WhiteboardEdge[]; sections: readonly WhiteboardSection[]; selected: readonly string[];
+  /** The sub-board all of this lies on. New boxes join it. */
+  boardId?: string | null;
   resolve(id: string): unknown; alias(id: string): string;
   /** Approved team work can be connected to, but not changed. */
   fixed?(item: WhiteboardNode | WhiteboardEdge): boolean;
@@ -107,8 +109,8 @@ export function readProposal(value: unknown, scope: ProposalScope, previous: rea
     } else if (item.action === 'edit') {
       const node = open(box(item.box));
       once(edited, node.id);
-      // Pictures and task lists have their own fixed form.
-      const fixed = node.contentKind !== undefined && node.contentKind !== 'plain';
+      // Pictures, task lists and sub-boards have their own fixed form.
+      const fixed = node.subBoard || (node.contentKind !== undefined && node.contentKind !== 'plain');
       if (node.reference?.kind === 'card' || (item.shape != null && (fixed ? item.shape !== node.shape : !SHAPES.some(shape => shape === item.shape)))) throw refuse();
       update(node, { ...(item.title != null && { title: wording(item.title, 120) }),
         ...(item.text != null && { description: wording(item.text, 2_000, true) }),
@@ -116,11 +118,12 @@ export function readProposal(value: unknown, scope: ProposalScope, previous: rea
     } else if (item.action === 'add') {
       if (item.shape != null && !SHAPES.some(shape => shape === item.shape)) throw refuse();
       changes.push({ kind: 'create-node', id: added.get(item.box as string)!, title: wording(item.title, 120),
-        description: wording(item.text ?? '', 2_000, true), x: coordinate(item.x), y: coordinate(item.y), shape: (item.shape ?? 'card') as WhiteboardNodeShape });
+        description: wording(item.text ?? '', 2_000, true), x: coordinate(item.x), y: coordinate(item.y), shape: (item.shape ?? 'card') as WhiteboardNodeShape,
+        ...(scope.boardId && { boardId: scope.boardId }) });
     } else if (item.action === 'remove') {
       const node = open(box(item.box));
       once(removed, node.id);
-      if (node.reference?.kind === 'card') throw refuse();
+      if (node.reference?.kind === 'card' || node.subBoard) throw refuse();
       for (const edge of scope.edges) if (edge.sourceId === node.id || edge.targetId === node.id) disconnect(edge);
       changes.push({ kind: 'delete-node', id: node.id, expectedUpdatedAt: node.updatedAt });
     } else if (item.action === 'disconnect') {

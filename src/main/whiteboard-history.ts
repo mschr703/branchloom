@@ -54,13 +54,14 @@ export class WhiteboardHistory {
     return { undo: Boolean(stacks?.undo.length), redo: Boolean(stacks?.redo.length) };
   }
 
-  /** Runs one change and remembers it as one step. Name the boxes whose picture the change removes or replaces. */
+  /** Runs one change and remembers it as one step. Name the boxes whose picture the change removes or replaces.
+   * A sub-board stands for everything inside it. */
   record<T>(projectId: string, action: () => T, pictureIds: string[] = []): T {
     // Shared boards keep versions per member on the host. A local step would bypass them.
     if (this.isShared(projectId)) return this.settle(projectId, action);
     const before = this.rows(projectId);
     const pictures = this.pictureVersions(projectId);
-    const removed = new Map(pictureIds.map(id => [id, this.picture(projectId, id)] as const));
+    const removed = new Map(this.withContents(projectId, pictureIds).map(id => [id, this.picture(projectId, id)] as const));
     const links = this.links(projectId);
     const dependencies = this.dependencies(projectId);
     const result = action();
@@ -212,6 +213,12 @@ export class WhiteboardHistory {
 
   private picture(projectId: string, id: string): Picture | null {
     return this.store.db.prepare('SELECT * FROM whiteboard_images WHERE node_id = ? AND project_id = ?').get(id, projectId) as Picture | undefined ?? null;
+  }
+
+  private withContents(projectId: string, ids: string[]): string[] {
+    return this.store.db.prepare(`WITH RECURSIVE inside(id) AS (SELECT value FROM json_each(?)
+      UNION SELECT node.id FROM whiteboard_nodes node JOIN inside ON node.board_id = inside.id WHERE node.project_id = ?) SELECT id FROM inside`)
+      .pluck().all(JSON.stringify(ids), projectId) as string[];
   }
 
   private links(projectId: string): Links {

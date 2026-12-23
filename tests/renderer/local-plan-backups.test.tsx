@@ -79,6 +79,21 @@ it.each(LANGUAGE_OPTIONS)('explains export limits and opens the original project
   expect(host.querySelector('.backup-project')?.textContent).not.toContain(t('saved'));
 });
 
+it('shows every sub-board on its own, with the way to it', async () => {
+  const { local, host, click, open, button } = setup();
+  const box = { ...card, sectionId: null, description: '' };
+  local.whiteboard.mockResolvedValueOnce({ edges: [], sections: [], nodes: [
+    { ...box, id: 'machine', title: 'Machine', subBoard: true }, { ...box, id: 'coin', title: 'Coin slot', boardId: 'tech' },
+    { ...box, id: 'tech', title: 'Tech', subBoard: true, boardId: 'machine' }, { ...box, id: 'town', title: 'Town' } ] });
+  local.whiteboardFreeLines.mockResolvedValueOnce([{ ...lines[0], boardId: 'machine' }]);
+  await open();
+  await click(button('Whiteboard'));
+  const levels = [...host.querySelectorAll('.backup-reader h4, .backup-reader article strong')].map(item => item.textContent);
+  expect(levels).toEqual(['1. Machine', '2. Town', 'Machine', '1. Tech', 'Freie Linien', 'Machine / Tech', '1. Coin slot']);
+  // Boxes of different levels share coordinates. Drawn together they would cover each other.
+  expect([...host.querySelectorAll('.backup-map')].map(map => map.querySelectorAll('g').length)).toEqual([2, 1, 1]);
+});
+
 it('shows the saved drawing, connections, local PNG and inert references without editing anything', async () => {
   const { local, host, click, open, button, b } = setup();
   await open();

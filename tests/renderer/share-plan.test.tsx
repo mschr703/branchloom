@@ -376,6 +376,14 @@ it('names reference cards as the reason and where to find them', async () => {
   expect(button()).toBeNull();
 });
 
+it('says that sub-boards stay on this device for now', async () => {
+  const { api, render, alert, button } = setup();
+  api.previewTeamTransfer.mockRejectedValueOnce(new Error('PLAN_SUBBOARDS'));
+  await render();
+  expect(alert()).toContain('Unterboards');
+  expect(button()).toBeNull();
+});
+
 it('requires a new review after the local plan changes during confirmation', async () => {
   const { api, render, alert, host, click, button, busy, onOpen } = setup();
   api.confirmTeamTransfer.mockRejectedValueOnce(new Error('PLAN_CHANGED'));

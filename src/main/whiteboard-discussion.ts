@@ -8,6 +8,7 @@ import { projectChatSources } from './project-chat';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { selectionContext } from './whiteboard-selection-context';
 import { assertSafeModelContext } from './sensitive-content';
+import { whiteboardLevel } from '../shared/whiteboard-levels';
 import type { StudioStore } from './store';
 import { whiteboardNodePlanningText, whiteboardSnapshot } from './whiteboard';
 import { checkedWhiteboardChanges } from './whiteboard-changes';
@@ -28,7 +29,10 @@ function selectedSources(store: StudioStore, input: WhiteboardDiscussionInput) {
   if (!Array.isArray(input.nodeIds) || input.nodeIds.length < 1 || input.nodeIds.length > 500
     || input.nodeIds.some((id) => typeof id !== 'string' || id.length > 100)
     || new Set(input.nodeIds).size !== input.nodeIds.length) throw new Error('Wähle 1 bis 500 verschiedene gespeicherte Whiteboard-Boxen.');
-  const board = whiteboardSnapshot(store, input.projectId);
+  // One question stays on one level of the Whiteboard. Boxes of another level count as missing.
+  const whole = whiteboardSnapshot(store, input.projectId);
+  const boardId = whole.nodes.find(node => node.id === input.nodeIds[0])?.boardId ?? null;
+  const board = whiteboardLevel(whole, boardId);
   const snapshot = store.snapshot(input.projectId);
   const byId = new Map(board.nodes.map((node) => [node.id, node]));
   const states = new Map((store.db.prepare('SELECT id, plan_state FROM whiteboard_nodes WHERE project_id = ?')
@@ -54,7 +58,7 @@ function selectedSources(store: StudioStore, input: WhiteboardDiscussionInput) {
   const connections = board.edges.filter((edge) => ids.has(edge.sourceId) && ids.has(edge.targetId))
     .map((edge) => ({ id: edge.id, sourceId: edge.sourceId, targetId: edge.targetId, label: edge.label,
       updatedAt: edge.updatedAt, planState: edge.planState ?? 'accepted', runDependency: edge.runDependency ?? null })).slice(0, 24);
-  return { sources, connections, board };
+  return { sources, connections, board, boardId };
 }
 
 function checkedDraft(input: WhiteboardDiscussionInput) {
@@ -87,7 +91,7 @@ export async function discussWhiteboardSelection(store: StudioStore, input: Whit
   const draft = checkedDraft(input);
   const history = checkedHistory(input);
   const previous = input.proposal?.length ? checkedWhiteboardChanges(input.proposal) : [];
-  const { sources, connections, board } = selectedSources(store, input);
+  const { sources, connections, board, boardId } = selectedSources(store, input);
   const { index, sources: indexedHits } = await projectChatSources(store, input.projectId, `${input.question} status`);
   const projectSources = indexedHits.slice(0, 4).map((hit) => ({ id: `${hit.kind}:${hit.sourceId}`, title: hit.title,
     kind: hit.kind, snippet: hit.snippet.slice(0, 360), updatedAt: hit.updatedAt }));
@@ -111,10 +115,11 @@ export async function discussWhiteboardSelection(store: StudioStore, input: Whit
     writeFileSync(schemaPath, JSON.stringify(schema));
     const nodes = new Map(board.nodes.map(node => [node.id, node]));
     const context = selectionContext(sources.map(source => {
-      const { x, y, width, height } = whiteboardPlace(nodes.get(source.id)!);
-      return { ...source, place: [x, y, width, height] };
+      const node = nodes.get(source.id)!;
+      const { x, y, width, height } = whiteboardPlace(node);
+      return { ...source, place: [x, y, width, height], ...(node.subBoard && { subBoard: true }) };
     }), connections);
-    const scope: ProposalScope = { nodes: board.nodes, edges: board.edges, sections: board.sections ?? [], selected: input.nodeIds,
+    const scope: ProposalScope = { nodes: board.nodes, edges: board.edges, sections: board.sections ?? [], selected: input.nodeIds, boardId,
       resolve: context.resolve, alias: context.alias };
     const prompt = [
       context.guide,

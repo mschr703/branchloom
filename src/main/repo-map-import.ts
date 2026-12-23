@@ -26,7 +26,9 @@ export async function acceptRepoMap(store: StudioStore, input: { projectId: stri
     const mapping = new Map<string, string>();
     const existingEdges = new Set(current.edges.map((edge) => `${edge.sourceId}\0${edge.targetId}`));
     let createdNodes = 0; let reusedNodes = 0; let createdEdges = 0; let reusedEdges = 0;
-    const xOffset = Math.max(0, ...current.nodes.map((node) => node.x + 240));
+    // Boxes in a sub-board are reused, but they take no room on the main board and are not joined to it.
+    const inside = new Set(current.nodes.filter((node) => node.boardId).map((node) => node.id));
+    const xOffset = Math.max(0, ...current.nodes.filter((node) => !node.boardId).map((node) => node.x + 240));
     for (const candidate of proposal.nodes) {
       if (!selected.has(candidate.id)) continue;
       const kind = candidate.kind === 'component-candidate' ? 'file' : 'folder';
@@ -47,7 +49,7 @@ export async function acceptRepoMap(store: StudioStore, input: { projectId: stri
     for (const candidate of proposal.edges) {
       const sourceId = mapping.get(candidate.sourceId);
       const targetId = mapping.get(candidate.targetId);
-      if (!sourceId || !targetId) continue;
+      if (!sourceId || !targetId || inside.has(sourceId) || inside.has(targetId)) continue;
       const key = `${sourceId}\0${targetId}`;
       if (existingEdges.has(key)) { reusedEdges += 1; continue; }
       createWhiteboardEdge(store, { projectId: input.projectId, sourceId, targetId, label: 'enthält' });

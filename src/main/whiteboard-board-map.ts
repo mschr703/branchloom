@@ -1,5 +1,6 @@
 import { MAX_WHITEBOARD_NODES, whiteboardCardPreview, type MapCard, type MapColumn } from '../shared/whiteboard-board-map';
 import { WHITEBOARD_MAX_POSITION, whiteboardColumnNodeSize } from '../shared/whiteboard-geometry';
+import { whiteboardLevel } from '../shared/whiteboard-levels';
 import type { StudioStore } from './store';
 import { createWhiteboardNode, whiteboardSnapshot } from './whiteboard';
 import { whiteboardFreeLines } from './whiteboard-lines';
@@ -40,14 +41,16 @@ export function placeWhiteboardCards(store: StudioStore, projectId: string, boar
   if (preview.cardIds.length > preview.available) throw new Error(`Maximal ${MAX_WHITEBOARD_NODES} Whiteboard-Boxen pro Projekt.`);
   if (!preview.cardIds.length) return { added: 0 };
 
+  // New cards go on the main board. What lies in a sub-board takes no room there.
+  const main = whiteboardLevel(board, null);
   const occupied = [
-    ...(board.sections ?? []),
-    ...board.nodes.map(node => {
+    ...(main.sections ?? []),
+    ...main.nodes.map(node => {
       const size = whiteboardColumnNodeSize(node);
       const height = node.reference?.kind === 'card' ? cardHeight(node.title) : Math.max(240, size.height);
       return { x: node.x, y: node.y, width: size.width, height: node.height ?? height };
     }),
-    ...whiteboardFreeLines(store, projectId).map(line => ({
+    ...whiteboardFreeLines(store, projectId).filter(line => !line.boardId).map(line => ({
       x: Math.min(line.x1, line.x2), y: Math.min(line.y1, line.y2),
       width: Math.abs(line.x1 - line.x2), height: Math.abs(line.y1 - line.y2),
     })),

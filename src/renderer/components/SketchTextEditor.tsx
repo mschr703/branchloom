@@ -39,6 +39,8 @@ export function useSketchEditor(flow: RefObject<ReactFlowInstance | null>, draft
     caret.current = [field.selectionStart ?? field.value.length, field.selectionEnd ?? field.value.length];
     setEditing(id);
   };
+  /** The name a new item came with can be typed over. */
+  const editAll = (id: string, text: string) => { caret.current = [0, text.length]; setEditing(id); };
   const focusEditor = useCallback((field: Editor | null) => {
     input.current = field;
     if (!field) return;
@@ -84,7 +86,7 @@ export function useSketchEditor(flow: RefObject<ReactFlowInstance | null>, draft
       if (frame) cancelAnimationFrame(frame);
     };
   }, [flow]);
-  return { editing, setEditing, focusEditor, continueEditing, typed, onNodesChange, measured, moving };
+  return { editing, setEditing, focusEditor, continueEditing, editAll, typed, onNodesChange, measured, moving };
 }
 
 /** What stands in a field while it is being written. The canvas draws a box again a moment after each key, and a saved note
