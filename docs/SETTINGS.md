@@ -15,6 +15,10 @@
 | Gemeinsam im Team | Alle Mitglieder des Teamprojekts |
 | Mein Konto | Dein Profil und deine Teams |
 
+## Boardgröße
+
+Unter **Darstellung & Sprache** stehen Spaltenbreite, leere Spalten und die Leisten rund um das Board. Einzelheiten beschreibt [Boardgröße](BOARD_SIZE.md).
+
 ## Tastenkürzel
 
 Die Rubrik **Tastenkürzel** zeigt alle Kürzel auf diesem Gerät und lässt dich sie ändern. Bereiche, Konflikte und gesperrte Tasten beschreibt [Tastenkürzel](SHORTCUTS.md).

@@ -8,7 +8,7 @@
 :root[data-theme] .board-filters .board-search { flex: 1 1 330px; max-width: 680px; border-radius: 6px; background: var(--surface); color: var(--muted); }
 :root[data-theme] .board-filters .board-search:focus-within { border-color: var(--focus); box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 14%, transparent); }
 :root[data-theme] .board-filters .board-search input { width: 100%; font-size: 13px; }
-:root[data-theme] .board-column { width: 308px; min-width: 308px; max-height: calc(100vh - 197px); overflow: hidden; background: var(--surface-2); border-radius: 7px; box-shadow: none; }
+:root[data-theme] .board-column { max-height: calc(100vh - 197px); overflow: hidden; background: var(--surface-2); border-radius: 7px; box-shadow: none; }
 :root[data-theme] .board-column .column-header { position: relative; min-height: 44px; padding: 7px 9px 7px 14px; background: var(--surface-2); }
 :root[data-theme] .board-column .column-header::before { content: ''; position: absolute; inset: 0 0 auto; height: 2px; background: var(--column-edge, var(--border)); }
 :root[data-theme] .board-column[data-run-mode='manual-agent'] .column-header::before { background: #7c879c; }
@@ -109,7 +109,7 @@
 }
 @media (max-width: 600px) {
   :root[data-theme] .board-page { padding-top: 8px; }
-  :root[data-theme] .board-column { width: min(308px, calc(100vw - 42px)); min-width: min(308px, calc(100vw - 42px)); max-height: calc(100vh - 260px); }
+  :root[data-theme] .board-column { max-height: calc(100vh - 260px); }
   :root[data-theme] .board-filters .board-search { flex-basis: 100%; }
   :root[data-theme] .board-session-dock { margin-right: 16px; }
   :root[data-theme] .board-session-row { grid-template-columns: 8px minmax(0, 1fr) auto; gap: 7px; }
@@ -190,7 +190,7 @@
 /* Card hierarchy: a quiet identity line, readable task, then real work state. */
 :root[data-theme] .board-scroll { padding-bottom: 0; }
 :root[data-theme] .board-columns { height: auto; min-height: 0; align-items: stretch; gap: 10px; padding-bottom: 10px; }
-:root[data-theme] .board-column { width: 276px; min-width: 276px; height: auto; min-height: 250px; max-height: calc(100vh - 225px); }
+:root[data-theme] .board-column { width: var(--column-width, 276px); min-width: var(--column-width, 276px); height: auto; min-height: 250px; max-height: calc(100vh - 225px); }
 :root[data-theme] .board-column .column-body { flex: 1 1 auto; min-height: 0; }
 :root[data-theme] .board-card-wrap > .task-card {
   display: flex;
@@ -227,7 +227,7 @@
 :root[data-theme] .board-session-running.state-stopped { background: var(--warning); }
 :root[data-theme] .board-session-running.state-failed { background: var(--danger); }
 @media (max-width: 600px) {
-  :root[data-theme] .board-column { width: min(276px, calc(100vw - 42px)); min-width: min(276px, calc(100vw - 42px)); }
+  :root[data-theme] .board-column { width: min(var(--column-width, 276px), calc(100vw - 42px)); min-width: min(var(--column-width, 276px), calc(100vw - 42px)); }
 }
 
 /* The board is the primary surface: keep its header quiet and the session rail compact when idle. */

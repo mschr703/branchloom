@@ -103,6 +103,7 @@ it('previews the device path, requires specific shell confirmation and uses only
 it('keeps the running console while another view is open and shows what happened in the meantime', async () => {
   const { api, render, unmount } = await mount();
   await confirm(); await start();
+  expect(document.querySelector('.command-terminal-screen > [role="separator"]')?.getAttribute('aria-label')).toBe('Höhe des Terminals');
   api.emit({ ...target, type: 'output', data: 'before ' });
   const ask = vi.spyOn(window, 'confirm');
   unmount();

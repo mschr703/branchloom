@@ -1,3 +1,4 @@
+import { boardSizeText } from './board-size-language';
 import { languageText, type LanguagePreference } from './language';
 import { viewName, type View } from './project-views';
 import { accountText } from './components/account-language';
@@ -44,13 +45,14 @@ function entries(source: SettingsSource): Entry[] {
     ({ id, title, words, scope, go });
   return [
     add('theme', general('theme'), w.theme, 'device', { section: 'app', target: '[aria-labelledby="app-theme-heading"]' }),
+    add('boardSize', language => boardSizeText(language)('title'), w.boardSize, 'device', { section: 'app', target: '.board-size-settings' }),
+    add('performance', language => performanceCopy[language].title, w.performance, 'device', { section: 'app', target: '[aria-labelledby="app-performance-heading"]' }),
+    add('shortcuts', language => shortcutText(language).title, w.shortcuts, 'device', { section: 'shortcuts' }),
     add('language', language => languageText(language, 'language'), w.language, 'device', { section: 'app', target: '[aria-labelledby="app-language-heading"]' }),
     add('dictation', general('dictation'), w.dictation, 'device', { section: 'app', target: '[aria-labelledby="app-dictation-heading"]' }),
     add('deviceRuns', language => deviceRunCopy(language).title, w.deviceRuns, 'device', { section: 'app', target: '.device-run-settings' }),
     add('answerPause', language => answerPauseCopy(language).title, w.answerPause, 'device', { section: 'app', target: '.answer-pause-settings' }),
     add('questionJump', language => questionJumpCopy(language).title, w.questionJump, 'device', { section: 'app', target: '.question-jump-settings' }),
-    add('performance', language => performanceCopy[language].title, w.performance, 'device', { section: 'app', target: '[aria-labelledby="app-performance-heading"]' }),
-    add('shortcuts', language => shortcutText(language).title, w.shortcuts, 'device', { section: 'shortcuts' }),
     ...local ? [
       add('codexRights', project('codexRights'), w.codexRights, 'project', { section: 'project', target: '.project-agent-rights' }),
       add('reviewRoute', project('reviewLabel'), w.reviewRoute, 'project', { section: 'project', target: '.project-direct-review-route' }),
@@ -78,7 +80,7 @@ function entries(source: SettingsSource): Entry[] {
 }
 
 /** Known gaps. Naming them is more honest than an empty list or a loosely related hit. */
-const gaps = ['columnWidth', 'pushToTalk'] as const;
+const gaps = ['pushToTalk'] as const;
 
 function normalize(value: string): string {
   return value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[-_’']/g, '');

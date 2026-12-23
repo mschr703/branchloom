@@ -15,12 +15,12 @@ const text = {
 
 export const boardNoticesLabel = (language: LanguagePreference) => text[language].hints;
 
-export function BoardTools({ language, team, pendingArchive, pendingTrash, children }: {
-  language: LanguagePreference; team?: boolean; pendingArchive?: boolean; pendingTrash?: boolean; children: ReactNode;
+export function BoardTools({ language, team, status, statusLabel, pendingArchive, pendingTrash, children }: {
+  language: LanguagePreference; team?: boolean; status?: ReactNode; statusLabel?: string; pendingArchive?: boolean; pendingTrash?: boolean; children: ReactNode;
 }) {
   const t = boardLabels(language);
-  const label = team ? t('team') : t('moreActions');
-  return <details className={'board-more-tools' + (team ? ' board-team-tools' : '')}
+  const label = statusLabel ?? (team ? t('team') : t('moreActions'));
+  return <details className={'board-more-tools' + (team ? ' board-team-tools' : status ? ' board-status-tools' : '')}
     onBlur={event => {
       if (event.currentTarget.contains(event.relatedTarget) || event.currentTarget.querySelector('dialog[open]')) return;
       event.currentTarget.open = false;
@@ -34,8 +34,8 @@ export function BoardTools({ language, team, pendingArchive, pendingTrash, child
       event.currentTarget.querySelector('summary')?.focus();
     }}>
     <summary title={label}>
-      {team ? <><UsersRound size={16} aria-hidden />{label}</>
-        : <><MoreHorizontal size={17} aria-hidden /><span className="sr-only">{label}</span></>}
+      {status ?? (team ? <><UsersRound size={16} aria-hidden />{label}</>
+        : <><MoreHorizontal size={17} aria-hidden /><span className="sr-only">{label}</span></>)}
       {(pendingArchive || pendingTrash) && <span className="board-archive-pending">
         {[pendingArchive && t('archive'), pendingTrash && cardTrashText[language].label].filter(Boolean).join(', ')} · {t('reviewNeeded')}</span>}
     </summary>

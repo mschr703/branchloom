@@ -9,6 +9,7 @@ import { currentTeamTerminal, discardTeamTerminal, releaseTerminal, sameTerminal
   takeTeamTerminalEnd, terminalTarget, useTeamTerminalEnd, useTeamTerminalRun, type TeamTerminalEnd } from '../team-terminal-session';
 import { useUiLanguage } from '../ui-language';
 import { useWorkspaceText } from '../workspace-language';
+import { TerminalHeightHandle } from './PanelSizeHandle';
 import { teamProblemText, teamTerminalEnd, teamTerminalProblem, terminalText, type TeamTerminalProblem } from './terminal-language';
 import '../command-terminal.css';
 import './team-terminal.css';
@@ -167,6 +168,7 @@ function Console<Project extends TerminalProject>({ workspaceId, projectId, expe
             if (target?.terminalId === id) await window.studio.resizeTeamTerminal({ ...terminalTarget(target), cols, rows });
           }} />
       </Suspense> : <p role="status">{t(run.phase === 'starting' ? 'checkingAgain' : 'stopping')}</p>}
+      {run.phase === 'running' && <TerminalHeightHandle language={language} />}
     </section> : elsewhere ? <section className="command-terminal-intro team-terminal-elsewhere" aria-label={t('elsewhere')}>
       <TerminalSquare size={22} aria-hidden="true" />
       <div>

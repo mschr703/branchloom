@@ -29,6 +29,8 @@ describe('card dialog accessibility', () => {
     expect(html).toContain('Ziel und gewünschtes Ergebnis beschreiben.');
     expect(html.indexOf('aria-label="Kartenüberblick"')).toBeLessThan(html.indexOf('<label>Titel<input'));
     expect(html).toContain('aria-label="Karte schließen"');
+    // Last, so that opening the card still puts the focus on its content.
+    expect(html).toMatch(/aria-label="Breite der geöffneten Karte"[^>]*><\/div><\/aside>/);
     expect(html).toContain('In den Papierkorb');
     expect(html).not.toContain('Karte löschen');
     expect(html).toContain('<summary>Planung, Kontext und Nachweise</summary>');

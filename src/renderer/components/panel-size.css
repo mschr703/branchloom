@@ -1,0 +1,7 @@
+:root[data-theme] .card-drawer { position: relative; }
+/* The board stays visible beside a wide card, also after moving to a smaller screen. */
+@media (min-width: 651px) {
+  :root[data-theme][data-card-width] :is(.card-drawer, .remote-team-card-detail) { width: min(var(--card-panel-width), 100vw - 96px); }
+}
+.remote-team-card-backdrop > .size-handle.is-left { position: relative; order: -1; margin-right: -9px; }
+:root[data-terminal-height] .command-terminal-screen .session-terminal { min-height: 200px; height: min(var(--terminal-height), 100vh - 200px); }

@@ -22,6 +22,7 @@ import { TeamBoardShare } from './TeamBoardShare';
 import { ThemeSettings } from './ThemeSettings';
 import { PerformanceSettings } from './PerformanceSettings';
 import { ShortcutSettings } from './ShortcutSettings';
+import { BoardSizeSettings } from './BoardSizeSettings';
 import './app-language-settings.css';
 
 export type SettingsSection = 'app' | 'shortcuts' | 'project' | 'agents' | 'browser' | 'team' | 'workflows' | 'updates';
@@ -93,6 +94,7 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
           <div className="app-settings-panel-heading"><h3>{t.appearance}</h3>
             <SettingsScope scope="device" language={language} /></div>
           {onThemeChange ? <ThemeSettings theme={theme} language={language} onChange={onThemeChange} /> : null}
+          <BoardSizeSettings language={language} />
           <PerformanceSettings language={language} />
           <div className="app-language-settings"><div><h4 id="app-language-heading">{languageText(language, 'language')}</h4><p>{languageText(language, 'languageHint')}</p></div>
             <fieldset aria-labelledby="app-language-heading"><legend className="sr-only">{languageText(language, 'language')}</legend>

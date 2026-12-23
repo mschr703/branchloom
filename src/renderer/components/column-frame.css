@@ -1,0 +1,13 @@
+:root[data-theme] .board-columns > .board-column { position: relative; }
+:root[data-theme] .board-columns > .board-column.is-narrow { width: 44px; min-width: 44px; min-height: 180px; }
+.column-narrow-toggle {
+  display: flex; align-items: center; gap: 8px; border: 0; background: none; color: var(--muted);
+  font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.column-narrow-toggle:hover { color: var(--text); }
+.column-narrow-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 6px; }
+.column-narrow-toggle > svg { flex: none; }
+.board-column:not(.is-narrow) > .column-narrow-toggle { min-height: 38px; padding: 6px 13px; border-top: 1px solid var(--border); }
+.board-column.is-narrow > .column-narrow-toggle { flex: 1; flex-direction: column; width: 100%; min-height: 0; padding: 14px 0; border-top: 2px solid var(--column-edge, var(--border)); }
+.board-column.is-narrow bdi { overflow: hidden; max-height: 320px; color: var(--text); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; writing-mode: vertical-rl; }
+:root[data-theme][data-card-text='off'] .board-columns .task-card-description { display: none; }

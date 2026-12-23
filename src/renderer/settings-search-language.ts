@@ -14,7 +14,6 @@ export const settingTitles = {
   notifications: line('Mitteilungen und Erinnerungen', 'Notifications and reminders', 'Notifications et rappels', '通知和提醒', 'Уведомления и напоминания'),
   version: line('Version und Updates', 'Version and updates', 'Version et mises à jour', '版本和更新', 'Версия и обновления'),
   account: line('Profil, Bild und Teams', 'Profile, picture and teams', 'Profil, photo et équipes', '个人资料、头像和团队', 'Профиль, фото и команды'),
-  columnWidth: line('Spaltenbreite', 'Column width', 'Largeur des colonnes', '列宽', 'Ширина столбцов'),
   pushToTalk: line('Push-to-Talk', 'Push to talk', 'Appuyer pour parler', '按键说话', 'Нажми и говори'),
 };
 
@@ -44,14 +43,13 @@ export const settingWords = {
   notifications: line('Benachrichtigungen Hinweise Glocke Ruhezeit Vorlauf Terminerinnerungen Teamkalender nicht stören stumm beendet geschlossen Hintergrund', 'alerts bell quiet hours do not disturb lead time calendar mute closed background', 'alertes cloche heures calmes ne pas déranger calendrier muet fermé arrière-plan', '铃铛 免打扰 日历 日程 静音 关闭 后台', 'оповещения колокольчик тихие часы не беспокоить календарь без звука закрыто фон'),
   version: line('Aktualisierung Revision Commit neue Fassung', 'upgrade revision commit release', 'actualisation révision commit', '升级 修订版本', 'обновить ревизия выпуск'),
   account: line('Konto Profilbild Avatar Anzeigename Anmeldung Abmelden Geräte', 'account avatar display name sign in sign out devices', 'compte avatar nom affiché connexion déconnexion appareils', '账户 头像 显示名称 登录 退出 设备', 'аккаунт аватар имя вход выход устройства'),
-  columnWidth: line('Spalten breiter schmaler', 'wider narrower columns', 'colonnes plus larges étroites', '更宽 更窄', 'столбцы шире уже'),
+  boardSize: line('Spaltenbreite Spalten breiter schmaler leere einklappen Statusleiste ausblenden Agentenläufe Informationsdichte Dichte kompakt Platz', 'column width columns wider narrower empty collapse status bar hide density compact space', 'largeur colonnes plus larges étroites vides réduire barre d’état masquer densité compact', '列宽 更宽 更窄 空列 收起 状态栏 隐藏 紧凑 密度', 'ширина столбцов шире уже пустые свернуть строка состояния скрыть плотность компактно'),
   pushToTalk: line('Sprechtaste gedrückt halten', 'hold to speak talk key', 'maintenir pour parler touche', '按住说话', 'удерживать клавишу говорить'),
   sounds: line('Ton Klang Lautstärke Signalton stumm Rückfrage Absturz abgestürzt wartet fertig fehlgeschlagen Systemhinweis', 'sound volume mute chime question crash waiting finished failed desktop notification', 'son volume muet question plantage attente terminé échec notification système', '声音 音量 静音 提问 崩溃 等待 完成 失败 系统通知', 'звук громкость без звука вопрос сбой ожидание готово ошибка системное уведомление'),
 };
 
 /** Asked for often, but not adjustable yet. */
 export const missingNotes = {
-  columnWidth: line('Noch nicht einstellbar. Alle Spalten im Board sind gleich breit.', 'Not adjustable yet. All board columns have the same width.', 'Pas encore réglable. Toutes les colonnes du tableau ont la même largeur.', '尚不可调整。看板中所有列的宽度相同。', 'Пока не настраивается. Все столбцы доски одинаковой ширины.'),
   pushToTalk: line('Noch nicht verfügbar. Du startest und beendest eine Aufnahme mit einem Klick.', 'Not available yet. Start and stop a recording with a click.', 'Pas encore disponible. Un clic lance puis arrête l’enregistrement.', '尚不可用。点击即可开始和结束录音。', 'Пока недоступно. Запись начинается и заканчивается щелчком.'),
 };
 

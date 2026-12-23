@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, safeStorage, screen, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -115,6 +115,7 @@ import { previewTaskRevisionCleanup } from './task-revision-cleanup';
 import { CommandTerminalRunner } from './command-terminal';
 import { TeamTerminalService } from './team-terminal';
 import { GraphicsAcceleration } from './graphics-acceleration';
+import { WindowPlace } from './window-place';
 import { createEventNotices } from './event-notice-app';
 import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, verifiedCardWorktreePath } from './git-worktree';
 import { gitDefaults, saveGitDefaults, startsInOwnFolder } from './git-defaults';
@@ -1951,7 +1952,8 @@ function installIpc(): void {
     if (state?.state !== 'live' || !url) throw new Error('Diese Projektvorschau ist nicht mehr live.');
     closeProjectStaticPreviewWindow(projectId);
     const source = new URL(url);
-    const preview = new BrowserWindow({ parent: window ?? undefined, show: false, width: 1180, height: 780,
+    const place = new WindowPlace(app.getPath('userData'), 'project-preview', screen);
+    const preview = new BrowserWindow({ parent: window ?? undefined, show: false, ...place.options({ width: 1180, height: 780 }),
       minWidth: 480, minHeight: 420, autoHideMenuBar: true, title: 'Statische Projektvorschau',
       webPreferences: { partition: `branchloom-static-${state.id}`, sandbox: true,
         contextIsolation: true, nodeIntegration: false, javascript: false, webSecurity: true } });
@@ -1967,7 +1969,12 @@ function installIpc(): void {
     preview.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     preview.webContents.on('will-navigate', (event, target) => { if (!ownUrl(target)) event.preventDefault(); });
     preview.webContents.on('will-redirect', (event, target) => { if (!ownUrl(target)) event.preventDefault(); });
-    preview.once('ready-to-show', () => { if (!preview.isDestroyed()) preview.show(); });
+    preview.once('ready-to-show', () => {
+      if (preview.isDestroyed()) return;
+      // Maximizing also shows a window, so this has to wait for the first picture.
+      if (!smoke) place.follow(preview);
+      preview.show();
+    });
     preview.on('closed', () => { if (projectStaticPreviewWindows.get(projectId)?.window === preview) projectStaticPreviewWindows.delete(projectId); });
     projectStaticPreviewWindows.set(projectId, { id: state.id, window: preview });
     try {
@@ -2972,9 +2979,9 @@ async function runBoardDesignPreviewSmoke(previewWindow: BrowserWindow): Promise
 }
 
 function createWindow(): void {
+  const place = new WindowPlace(app.getPath('userData'), 'main', screen);
   window = new BrowserWindow({
-    width: 1500,
-    height: 930,
+    ...place.options({ width: 1500, height: 930 }),
     minWidth: 420,
     minHeight: 650,
     show: !smoke,
@@ -2989,6 +2996,8 @@ function createWindow(): void {
       backgroundThrottling: !(smokeWhiteboard || smokeTeamWorkspace || smokeTeamExternal || boardActualSmoke),
     },
   });
+  // Smoke runs measure fixed sizes and must not depend on an earlier run.
+  if (!smoke) place.follow(window);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('did-finish-load', () => {
     reminderDesktop?.windowReady();

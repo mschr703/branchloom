@@ -1,0 +1,20 @@
+.board-status-live { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #4d78a4; }
+:root[data-theme] .board-project-masthead .board-status-tools > summary { color: var(--text); font-size: 12px; white-space: nowrap; }
+.board-status-entries { display: grid; gap: 2px; }
+:root[data-theme] .board-project-masthead .board-status-entries > button {
+  display: block; width: 100%; min-height: 36px; padding: 6px 9px; border: 0; background: none; color: var(--text);
+  overflow: hidden; font-size: 13px; text-align: left; text-overflow: ellipsis; white-space: nowrap;
+}
+:root[data-theme] .board-project-masthead .board-status-entries > button:hover { background: var(--surface-2); }
+.board-status-short { display: none; }
+@media (max-width: 760px) {
+  :root[data-theme] .board-page .board-project-masthead .board-status-tools > summary { width: auto; min-width: 40px; font-size: 12px; }
+  .board-status-full { display: none; }
+  .board-status-short { display: inline; }
+}
+/* The project chat beside the board leaves as little room as a small window. */
+@container project-work (max-width: 700px) {
+  :root[data-theme] .board-page .board-project-masthead .board-status-tools > summary { width: auto; min-width: 40px; font-size: 12px; }
+  .board-status-full { display: none; }
+  .board-status-short { display: inline; }
+}

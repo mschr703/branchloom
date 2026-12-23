@@ -58,6 +58,7 @@ it('returns to the same running shell after another view and another project', a
   expect(host.textContent).not.toContain('elsewhere');
   await open('island');
   expect(host.querySelector('[data-terminal=one]')?.textContent).toBe('before visible meanwhile elsewhere ');
+  expect(host.querySelector('.command-terminal-screen > [role="separator"]')?.getAttribute('aria-label')).toBe('Höhe des Terminals');
   await act(async () => host.querySelector<HTMLButtonElement>('[data-terminal=one]')!.click());
   expect(studio.writeCommandTerminal).toHaveBeenCalledExactlyOnceWith({ terminalId: 'one', data: 'sample' });
   expect(studio.stopCommandTerminal).not.toHaveBeenCalled();

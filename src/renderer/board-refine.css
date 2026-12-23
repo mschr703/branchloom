@@ -70,7 +70,7 @@
   color: var(--muted);
 }
 :root[data-theme] .board-bulk-actions:not(:has(input:checked)) > strong { display: none; }
-.board-column { width: 336px; min-width: 336px; border-radius: 7px; }
+.board-column { border-radius: 7px; }
 .board-column .column-header { min-height: 50px; }
 .column-settings-trigger {
   display: grid;
@@ -117,5 +117,4 @@
   .board-filters .board-search { min-width: 100%; }
   .board-filter-count { width: auto; margin-left: auto; }
   :root[data-theme] .board-bulk-actions:not(:has(input:checked)) { margin-inline: 16px; }
-  .board-column { width: min(336px, calc(100vw - 42px)); min-width: min(336px, calc(100vw - 42px)); }
 }

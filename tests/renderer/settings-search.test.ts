@@ -104,13 +104,19 @@ describe('settings search', () => {
     expect(findSettings('volume', 'local', 'en')[0]).toMatchObject({ id: 'sounds' });
   });
 
+  it('finds the board size by what people want to change', () => {
+    for (const source of ['none', 'local', 'linked', 'shared'] as const)
+      for (const word of ['Spaltenbreite', 'Boardgröße', 'leere Spalten', 'Statusleiste', 'Informationsdichte', 'kompakt'])
+        expect(findSettings(word, source, 'de')[0], word).toMatchObject({ id: 'boardSize', scope: 'device', go: { section: 'app' } });
+    expect(findSettings('column width', 'shared', 'en')[0]).toMatchObject({ id: 'boardSize' });
+    expect(findSettings('列宽', 'local', 'zh-CN')[0]).toMatchObject({ id: 'boardSize' });
+  });
+
   it('says plainly when Branchloom has no such setting instead of pointing somewhere else', () => {
-    for (const [query, id] of [['Spaltenbreite', 'columnWidth'], ['Push-to-Talk', 'pushToTalk']]) {
-      const [hit, ...rest] = findSettings(query!, 'local', 'de');
-      expect(hit).toMatchObject({ id, go: null, scope: null });
-      expect(hit!.note).toMatch(/noch nicht|keine/i);
-      expect(rest).toEqual([]);
-    }
+    const [hit, ...rest] = findSettings('Push-to-Talk', 'local', 'de');
+    expect(hit).toMatchObject({ id: 'pushToTalk', go: null, scope: null });
+    expect(hit!.note).toMatch(/noch nicht|keine/i);
+    expect(rest).toEqual([]);
   });
 
   it('shows nothing for an empty, unknown or hostile query', () => {

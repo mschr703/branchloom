@@ -270,7 +270,7 @@
 :root[data-theme] .new-card-form,
 :root[data-theme] .proposal-preview,
 :root[data-theme] .workflow-route { background: var(--surface-2); border-color: var(--border); }
-:root[data-theme] .new-column-form { border-color: var(--border); }
+:root[data-theme] .new-column-form { background: transparent; border-color: var(--border); }
 :root[data-theme] .new-column-form > span,
 :root[data-theme] .planner-head p,
 :root[data-theme] .planner-settings label,

@@ -72,6 +72,7 @@ import { CardLabelField } from './CardLabelField';
 import { observedSessionActivity } from '../activity-transcript';
 import { useSessionInputMode, type SessionInputMode } from '../session-input-mode';
 import { useOwnFolder } from '../use-own-folder';
+import { CardWidthHandle } from './PanelSizeHandle';
 import './card-panel.css';
 
 const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then((module) => ({ default: module.ReviewDiffPanel })));
@@ -712,6 +713,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <div className="drawer-divider" />
         <PrDraftPanel key={`pr-${card.id}`} cardId={card.id} />
       </div>
+      <CardWidthHandle language={language} />
     </aside>
   </div>;
 }

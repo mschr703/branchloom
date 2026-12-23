@@ -1,0 +1,16 @@
+.size-handle { position: absolute; z-index: 2; touch-action: none; }
+.size-handle::after { content: ''; position: absolute; border-radius: 1px; background: var(--muted); opacity: 0; }
+.size-handle:hover::after, .size-handle:active::after { opacity: 1; }
+.size-handle:focus-visible { outline: 0; }
+.size-handle:focus-visible::after { background: var(--focus); opacity: 1; }
+.size-handle.is-right { top: 0; right: 0; width: 9px; height: 46px; cursor: col-resize; }
+.size-handle.is-right::after { inset: 9px 2px 9px 5px; }
+.size-handle.is-right:focus-visible::after { inset: 4px 2px 4px 4px; }
+.size-handle.is-left { top: 0; bottom: 0; left: 0; width: 9px; cursor: col-resize; }
+.size-handle.is-left::after { inset: 0 7px 0 0; }
+.size-handle.is-left:focus-visible::after { inset: 0 6px 0 0; }
+.size-handle.is-bottom { position: relative; height: 13px; cursor: row-resize; }
+.size-handle.is-bottom::after { inset: 5px calc(50% - 28px); opacity: .45; }
+.size-handle.is-bottom:focus-visible::after { inset: 4px calc(50% - 28px); }
+@media (max-width: 600px) { .size-handle.is-right { display: none; } }
+@media (max-width: 650px) { .size-handle.is-left { display: none; } }

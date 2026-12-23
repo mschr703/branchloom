@@ -4,6 +4,11 @@ import { boardLabels, boardCount } from '../board-language';
 import { failureText } from '../failure-text';
 import { teamFailure } from '../team-failure';
 import { ColumnCards } from './ColumnCards';
+import { BoardSizeButton } from './BoardSizeSettings';
+import { BoardStatusMenu } from './BoardStatusMenu';
+import { ColumnFrame } from './ColumnFrame';
+import { CardWidthHandle } from './PanelSizeHandle';
+import { useBoardSize } from '../board-size';
 import { requireProjectMember } from '../project-member';
 import { teamCardNumbers } from '../team-card-numbers';
 import { AgentIdentity } from './AgentIdentity';
@@ -688,6 +693,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const presence = boardCardPresence(offline ? undefined : teamPresence, ownMemberId);
   const isRunning = (card: CollaborativeTeamBoard['cards'][number]) => board && reportedCardState(card, board.observedAt, offline) === 'running';
   const running = board?.cards.filter(isRunning) ?? [];
+  const runLabel = (card: CollaborativeTeamBoard['cards'][number]) => (card.memberRun?.actorName ?? t('host')) + ' · ' + card.title;
   const search = query.trim().toLocaleLowerCase();
   const matches = (value: string | undefined) => value?.toLocaleLowerCase().includes(search);
   const filtered = Boolean(query || effectiveAssigneeFilter !== 'all' || metadata.active);
@@ -697,6 +703,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       || presence.get(card.id)?.some((person) => matches(person.displayName)))) ?? [];
   const [moving, setMoving] = useState(false);
   const [labelsOpen, setLabelsOpen] = useState(false);
+  const boardSize = useBoardSize();
   const canManage = editable && !!rights?.canManageTask && board?.queueState !== 'running';
   const showSettings = Boolean(board?.supportsColumnSettings && ownMemberId && canApplyPlanning && rights?.canManageTask && !rights.archived);
   const hasColumnPlan = Boolean(board?.supportsColumnPlan && board.columnOrderRevision && board.columns.length && ownMemberId) &&
@@ -795,6 +802,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       {board && ownMemberId && !offline && !rights?.archived && !rights?.codeLimit && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
           board={board} members={members} key={ownMemberId} onCard={selectCard} />}
       <div className="board-header-tools">
+        <BoardStatusMenu language={language} unit="reported" runs={boardSize.statusBar || offline ? [] : running.map(card => ({ id: card.id,
+          label: runLabel(card), open: () => selectCard(card.id) }))} />
         <BoardTools language={language} team>
           <button type="button" className="secondary-button" onClick={event => {
             event.currentTarget.closest('details')!.open = false; onTeam();
@@ -802,8 +811,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           {board && ownMemberId && presence.size > 0 && <BoardPresenceJump language={language} key={'presence:' + ownMemberId} board={board}
         presence={presence} members={members} onOpenCard={switchDetail} />}
         </BoardTools>
-        {(hasColumnPlan || labels || archiveScope || (editable && ownMemberId && rights && typeof window.studio.projectPlanning === 'function')) &&
-          <BoardTools language={language} pendingArchive={!!archiveScope && board?.pendingArchiveRequests}
+        {board && <BoardTools language={language} pendingArchive={!!archiveScope && board?.pendingArchiveRequests}
             pendingTrash={!!archiveScope && hasTrash && board?.pendingTrashRequests}>
             {hasColumnPlan && <button type="button" className="secondary-button" aria-haspopup="dialog" onClick={event => {
               event.currentTarget.closest('details')!.open = false;
@@ -813,6 +821,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               event.currentTarget.closest('details')!.open = false;
               setLabelsOpen(true);
             }}><Tag size={16} aria-hidden />{projectLabelText(language)('title')}</button>}
+            <BoardSizeButton language={language} />
             {archiveScope && <TeamCardArchive key={'archive:' + archiveScope.expectedMemberId} scope={archiveScope} language={language}
               disabled={!canManage || selection.selecting || positions.busy || moving} pending={board?.pendingArchiveRequests}
               onSaved={() => { void reload().catch(() => undefined); }} />}
@@ -833,9 +842,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           canCreate={rights.canCreateCard && !rights.archived} canPropose={rights.canProposePlan && !rights.archived}
           onOpenWhiteboard={() => onOpenWhiteboard?.()} onCreated={openCreated} onLabelsChanged={reload} /> : null}
     </div>
-    {!offline && running.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{boardCount(language, 'reported', running.length)}</span>
+    {boardSize.statusBar && !offline && running.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{boardCount(language, 'reported', running.length)}</span>
       {running.slice(0, 2).map((card) => {
-        const label = (card.memberRun?.actorName ?? t('host')) + ' · ' + card.title;
+        const label = runLabel(card);
         return <button type="button" key={card.id} title={label} onClick={() => selectCard(card.id)}>{label}</button>;
       })}</div> : null}
     {board && ownMemberId && <TeamFollowNotice key={'follow:' + ownMemberId + projectId} workspaceId={workspaceId}
@@ -917,7 +926,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       const showCreate = editable && rights?.canCreateCard && !column.startsAgent;
       const addHere = () => create.current?.openInColumn(column.id);
       const isTarget = drag.dropTargetColumnId === column.id && allowed(column.id);
-      return <section className={`board-column${isTarget ? ' is-drop-target' : ''}`} data-column-id={column.id} data-tint={column.tint ?? 'default'}
+      return <ColumnFrame column={column} language={language} dropTarget={isTarget} dragging={!!drag.draggingCardId}
+        empty={!full.length && !board.truncated} keepOpen={managedColumn === column.id || (!board.cards.length && column === board.columns[0])} data-column-id={column.id} data-tint={column.tint ?? 'default'}
         data-run-mode={column.startsAgent ? 'automatic' : 'manual'} key={column.id} aria-label={t('columnTitle', column.name)}
         onDragOver={event => {
           if (!drag.allowDrop(column.id) || !event.dataTransfer.types.includes('text/card-id')) return;
@@ -975,7 +985,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           <button type="button" className="column-add-task" aria-label={t('addCardIn', column.name)}
             disabled={!createReady} onClick={addHere}><Plus size={17} aria-hidden /> {t('addTaskFooter')}</button>
         </footer>}
-      </section>;
+      </ColumnFrame>;
     })}</BoardScroll></ColumnOrder>}<TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
       eventsError={runEventsError} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}
       localActivity={workerActivity} onOpenCard={selectCard} />
@@ -1210,6 +1220,6 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       ]} />
       {(notice || moveFeedback) && <div className="remote-card-notice">{moveFeedback}
         {notice && <p className="inline-note" role="status">{notice}</p>}</div>}
-    </aside></dialog> : null}
+    </aside><CardWidthHandle language={language} /></dialog> : null}
   </div></BoardReviews></TeamReferences></ProjectLabelsContext.Provider>;
 }
