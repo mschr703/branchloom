@@ -307,6 +307,26 @@ it('rejects changes beyond the visible excerpt made during model verification or
   expect(embed).toHaveBeenCalledOnce();
 });
 
+it.each(['changed', 'unchanged'])('rechecks the full %s task after reindexing during embedding with the same timestamp and excerpt', async state => {
+  const { service, store, cards, input, embed } = fixture();
+  const card = cards[1]!;
+  const approved = input.sources[1]!;
+  expect(card.description.length).toBeGreaterThan(220);
+  const description = state === 'changed' ? card.description + ' revised' : card.description;
+  embed.mockImplementationOnce(async () => {
+    // Keep updated_at fixed and let the index catch up before /embed returns.
+    store.db.prepare('UPDATE cards SET description = ? WHERE id = ?').run(description, card.id);
+    syncTasks(store, input.projectId);
+    return Response.json({ embeddings: [[1, 0], [1, 0]] });
+  });
+  const ranking = service.search({ ...input, sources: [approved] });
+  if (state === 'changed') await expect(ranking).rejects.toThrow('KNOWLEDGE_STALE');
+  else await expect(ranking).resolves.toEqual({ ids: [card.id] });
+  expect(embed).toHaveBeenCalledOnce();
+  expect(store.card(card.id).description).toBe(description);
+  expect(activeTasks(store, input.projectId)).toContainEqual(approved);
+});
+
 it('accepts a full batch of 24 tasks and refuses a larger approval without silently truncating it', async () => {
   const { service, input, add, store, transport, embed } = fixture();
   for (let i = 0; i < MAX_SEMANTIC_TASKS; i++) add('Extra ' + i, 'Short task');
