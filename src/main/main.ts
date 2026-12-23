@@ -182,6 +182,7 @@ import { apiContractOverview, bindCardApiContract, checkApiContractResponse, pre
 import { ApiContractHttp } from './api-contract-http';
 import { addRequirementClaim, refreshRequirementClaim, removeRequirementClaim, requirementConflictBoard, resolveRequirementConflict } from './requirement-conflicts';
 import { syncWhiteboardCards } from './whiteboard-board-map';
+import { hiddenWhiteboardCards, hideWhiteboardCards } from './whiteboard-hidden-cards';
 import { acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, confirmWhiteboardEdgeDependency, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardEdgeDependency, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardCardNodeLinks, whiteboardMaterialUrl, whiteboardSnapshot } from './whiteboard';
 import { createWhiteboardImage, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, transferredWhiteboardBytes, whiteboardImageDataUrl } from './whiteboard-images';
 import { WhiteboardHistory } from './whiteboard-history';
@@ -1366,7 +1367,8 @@ function installIpc(): void {
   bind('compareTrelloIdea', (input: Parameters<StudioAPI['compareTrelloIdea']>[0]) => compareTrelloIdea(db, input));
   bind('applyTrelloIdeaSource', (input: Parameters<StudioAPI['applyTrelloIdeaSource']>[0]) => applyTrelloIdeaSource(db, input));
   const steps = new WhiteboardHistory(db);
-  bind('whiteboard', (projectId: string) => ({ ...whiteboardSnapshot(db, projectId), history: steps.state(projectId) }));
+  bind('whiteboard', (projectId: string) => ({ ...whiteboardSnapshot(db, projectId), history: steps.state(projectId), hiddenCardIds: hiddenWhiteboardCards(db, projectId) }));
+  bind('hideWhiteboardCards', (input: Parameters<StudioAPI['hideWhiteboardCards']>[0]) => hideWhiteboardCards(db, input));
   bind('stepWhiteboard', (input: Parameters<StudioAPI['stepWhiteboard']>[0]) => steps.step(input));
   bind('applyWhiteboardChanges', (input: Parameters<StudioAPI['applyWhiteboardChanges']>[0]) =>
     steps.record(input.projectId, () => applyWhiteboardChanges(db, input)));

@@ -58,6 +58,16 @@ Vor dem Entfernen nennt Branchloom, wie viele Boxen, Unterboards, Bereiche, Verb
 
 Ein Unterboard ist nur eine Ordnung auf der Fläche. Es wird keine Karte und kein Auftrag. Der Agent erhält nur, was du auf der offenen Ebene auswählst. Wie Unterboards im Team funktionieren, steht unter **Gemeinsames Team-Whiteboard**. Teilst du ein lokales Projekt mit einem Team, kommen Unterboards mit bestätigten Inhalten von selbst mit. Alle anderen Unterboards und Entwürfe bleiben privat, bis du sie auswählst. Dafür muss der Teamserver Unterboards unterstützen, sonst bleibt das Projekt auf diesem Gerät und Branchloom sagt es dir. Eine ältere Branchloom-Version zeigt alle Ebenen nebeneinander auf einer Fläche, der Inhalt bleibt erhalten.
 
+## Karten vom Kanban einsortieren (lokales Projekt)
+
+Neue Karten vom Kanban warten im Whiteboard in der Ablage **Neu vom Board**, die neueste zuerst. Der Knopf oben zeigt, wie viele es sind. Er öffnet und schließt die Ablage, und Branchloom merkt sich das je Projekt auf diesem Gerät. In einem schmalen Fenster bleibt sie zu, bis du sie öffnest.
+
+- Zieh eine Karte an ihren Platz: auf die freie Fläche, in einen Bereich, in eine Spalte oder auf ein Unterboard. Der Knopf mit dem Pfeil legt sie ohne Ziehen auf einen freien Platz in der Mitte des Bildes. Ist ein Bereich oder eine Spalte ausgewählt, kommt sie dort hinein.
+- Auf der Fläche liegt dieselbe Karte, keine Kopie. Titel und Spalte ändern sich mit ihr. **Rückgängig** oder **Entfernen** nimmt nur die Box weg, danach wartet die Karte wieder in der Ablage.
+- Karten, die nicht aufs Whiteboard gehören, zum Beispiel reine Infos, blendest du mit dem durchgestrichenen Auge aus. Auf dem Kanban bleiben sie sichtbar. Unter **Ausgeblendet** holst du sie zurück. Bei vielen Karten hilft die Suche nach Titel oder Spalte. Sie blendet auf Wunsch alle Treffer auf einmal aus.
+- Erledigte und archivierte Karten, Karten in einer Spalte wie „Fertig“ und Referenzkarten warten nicht in der Ablage.
+- **Alle nach Spalten ablegen** legt die Karten auf einmal als Entwürfe auf die Hauptebene, geordnet nach ihrer Kanban-Spalte. Erledigte Karten und Referenzkarten sind dabei, ausgeblendete nicht. Auf Wunsch geschieht das von selbst.
+
 ## Boxen lokal und im Team verbinden
 
 - Klicke einen Anschlusspunkt und dann die gewünschte zweite Box an. Du kannst den Punkt auch direkt auf eine Box ziehen. Mit **Verbinden** wählst du Anfang und Ende alternativ aus einer Liste. Während der Auswahl brichst du mit Escape oder einem Klick auf die freie Fläche ab.

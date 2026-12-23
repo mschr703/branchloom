@@ -68,7 +68,7 @@ export type WhiteboardEndMarker = 'none' | 'arrow';
 export interface WhiteboardEdge { id: string; projectId: string; sourceId: string; targetId: string; label: string; lineStyle: WhiteboardLineStyle; endMarker: WhiteboardEndMarker; planState?: 'draft' | 'accepted'; createdAt: string; updatedAt: string; cardId: string | null; runDependency?: { childCardId: string; prerequisiteCardId: string } | null }
 export interface WhiteboardEdgeDependencyPreview { projectId: string; edgeId: string; edgeUpdatedAt: string; direction: 'source-before-target' | 'target-before-source'; sourceCardId: string; sourceTitle: string; targetCardId: string; targetTitle: string; childCardId: string; prerequisiteCardId: string; previewToken: string }
 export interface WhiteboardFreeLine { id: string; projectId: string; x1: number; y1: number; x2: number; y2: number; lineStyle: WhiteboardLineStyle; endMarker: WhiteboardEndMarker; label: string; boardId?: string; createdAt: string; updatedAt: string }
-export interface WhiteboardSnapshot { nodes: WhiteboardNode[]; edges: WhiteboardEdge[]; sections?: WhiteboardSection[]; history?: import('./whiteboard-history').WhiteboardHistoryState }
+export interface WhiteboardSnapshot { nodes: WhiteboardNode[]; edges: WhiteboardEdge[]; sections?: WhiteboardSection[]; history?: import('./whiteboard-history').WhiteboardHistoryState; /** Cards that do not wait for a place. */ hiddenCardIds?: string[] }
 export interface WhiteboardCardNodeLinks { nodes: Array<{ id: string; planState: 'draft' | 'accepted' }>; total: number }
 export type ColumnTint = 'default' | 'lilac' | 'blue' | 'sand' | 'coral';
 export interface Column { id: string; projectId: string; name: string; position: number; autoStart: boolean; agentId: string | null; model: string | null; effort: ColumnEffort | null; tint?: ColumnTint; purpose?: string; symbol?: import('./column-plan').ColumnSymbol }
@@ -663,6 +663,7 @@ export interface StudioAPI {
   previewRepoMap(projectId: string): Promise<import('./repo-map').RepoMapProposal>;
   acceptRepoMap(input: { projectId: string; fingerprint: string; nodeIds: string[] }): Promise<import('./repo-map').RepoMapImportResult>;
   syncWhiteboardCards(input: { projectId: string; cardIds: string[] }): Promise<{ added: number }>;
+  hideWhiteboardCards(input: { projectId: string; cardIds: string[]; hidden: boolean }): Promise<void>;
   createWhiteboardNode(input: { projectId: string; title: string; description?: string; x: number; y: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; reference?: WhiteboardReference | null; materialUrl?: string | null; contentKind?: 'plain' | 'checklist' | 'image'; checklistItems?: WhiteboardChecklistItem[]; sectionId?: string | null; planState?: 'draft' | 'accepted'; boardId?: string | null; subBoard?: boolean }): Promise<WhiteboardNode>;
   chooseWhiteboardImage(input: { projectId: string; x: number; y: number; sectionId?: string | null; boardId?: string | null; transferredPng?: Uint8Array }): Promise<WhiteboardNode | null>;
   whiteboardImage(input: { projectId: string; nodeId: string }): Promise<string>;

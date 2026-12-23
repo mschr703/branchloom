@@ -435,6 +435,7 @@ const studio: StudioAPI = {
   previewRepoMap: (projectId) => invoke('previewRepoMap', projectId),
   acceptRepoMap: (input) => invoke('acceptRepoMap', input),
   syncWhiteboardCards: (input) => invoke('syncWhiteboardCards', input),
+  hideWhiteboardCards: (input) => invoke('hideWhiteboardCards', input),
   createWhiteboardNode: (input) => invoke('createWhiteboardNode', input),
   chooseWhiteboardImage: (input) => invoke('chooseWhiteboardImage', input),
   whiteboardImage: (input) => invoke('whiteboardImage', input),

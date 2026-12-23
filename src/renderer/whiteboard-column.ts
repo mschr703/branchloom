@@ -1,14 +1,13 @@
 import type { Node } from '@xyflow/react';
-import type { WhiteboardNode, WhiteboardSection, WhiteboardSnapshot } from '../shared/types';
+import type { WhiteboardSnapshot } from '../shared/types';
 import { WHITEBOARD_COLUMN_GAP, WHITEBOARD_COLUMN_PADDING, WHITEBOARD_COLUMN_TOP,
   whiteboardColumnNodeSize } from '../shared/whiteboard-geometry';
+import { columnMembers } from '../shared/whiteboard-places';
+
+export { columnEnd, columnMembers } from '../shared/whiteboard-places';
 
 export type ColumnDrop = { id: string; top: number; y: number; x: number };
 export type ColumnMove = { id: string; x: number; y: number };
-
-export function columnMembers(nodes: WhiteboardNode[], id: string, except?: string) {
-  return nodes.filter(item => item.sectionId === id && item.id !== except).sort((a, b) => a.y - b.y);
-}
 
 /** Translate a pointer in canvas space to the insertion Y understood by the store. */
 export function columnDrop(board: WhiteboardSnapshot, point: { x: number; y: number }, except?: string): ColumnDrop | null {
@@ -22,12 +21,6 @@ export function columnDrop(board: WhiteboardSnapshot, point: { x: number; y: num
     : section.y + WHITEBOARD_COLUMN_TOP);
   return { id: section.id, x: section.x + WHITEBOARD_COLUMN_PADDING, y,
     top: y - section.y - WHITEBOARD_COLUMN_GAP / 2 };
-}
-
-export function columnEnd(board: WhiteboardSnapshot, section: WhiteboardSection) {
-  const last = columnMembers(board.nodes, section.id).at(-1);
-  return { x: section.x + WHITEBOARD_COLUMN_PADDING, y: last
-    ? last.y + whiteboardColumnNodeSize(last).height + WHITEBOARD_COLUMN_GAP : section.y + WHITEBOARD_COLUMN_TOP };
 }
 
 /** Preview a single section drag using absolute offsets from the saved coordinates.

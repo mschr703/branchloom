@@ -1,16 +1,12 @@
 import { MAX_WHITEBOARD_NODES, whiteboardCardPreview, type MapCard, type MapColumn } from '../shared/whiteboard-board-map';
-import { WHITEBOARD_MAX_POSITION, whiteboardColumnNodeSize } from '../shared/whiteboard-geometry';
+import { WHITEBOARD_MAX_POSITION } from '../shared/whiteboard-geometry';
 import { whiteboardLevel } from '../shared/whiteboard-levels';
+import { boxRect, CARD_BOX_GAP as gap, CARD_BOX_WIDTH as width, cardBoxHeight, lineRect } from '../shared/whiteboard-places';
 import type { StudioStore } from './store';
 import { createWhiteboardNode, whiteboardSnapshot } from './whiteboard';
 import { whiteboardFreeLines } from './whiteboard-lines';
 
-const width = 288;
-const gap = 32;
 const stride = width + gap;
-
-// Keep space for the linked title, column and draft label. Actual height stays automatic.
-const cardHeight = (title: string) => 112 + Math.min(20, Math.ceil(title.length / 22)) * 20;
 
 /** Recheck the preview under a write lock, including references created in another window. */
 export function syncWhiteboardCards(store: StudioStore, input: { projectId: string; cardIds: string[] }): { added: number } {
@@ -45,15 +41,8 @@ export function placeWhiteboardCards(store: StudioStore, projectId: string, boar
   const main = whiteboardLevel(board, null);
   const occupied = [
     ...(main.sections ?? []),
-    ...main.nodes.map(node => {
-      const size = whiteboardColumnNodeSize(node);
-      const height = node.reference?.kind === 'card' ? cardHeight(node.title) : Math.max(240, size.height);
-      return { x: node.x, y: node.y, width: size.width, height: node.height ?? height };
-    }),
-    ...whiteboardFreeLines(store, projectId).filter(line => !line.boardId).map(line => ({
-      x: Math.min(line.x1, line.x2), y: Math.min(line.y1, line.y2),
-      width: Math.abs(line.x1 - line.x2), height: Math.abs(line.y1 - line.y2),
-    })),
+    ...main.nodes.map(boxRect),
+    ...whiteboardFreeLines(store, projectId).filter(line => !line.boardId).map(lineRect),
   ];
   for (const group of preview.groups) {
     // Free boxes retain their individual layout even if the source card later changes columns.
@@ -63,7 +52,7 @@ export function placeWhiteboardCards(store: StudioStore, projectId: string, boar
     let obstacles = lane();
     let y = 0;
     for (const card of group.cards) {
-      const height = cardHeight(card.title);
+      const height = cardBoxHeight(card.title);
       for (;;) {
         for (const item of obstacles) {
           if (y + height + gap <= item.y) break;

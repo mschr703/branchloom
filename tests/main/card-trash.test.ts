@@ -12,6 +12,7 @@ import { saveIdea } from '../../src/main/ideas';
 import { linkIdeaMatch, previewIdeaMatches } from '../../src/main/idea-matches';
 import { localCardReferences } from '../../src/main/card-reference';
 import { projectPlanningData } from '../../src/main/project-planning-store';
+import { hideWhiteboardCards } from '../../src/main/whiteboard-hidden-cards';
 import { CardPages } from '../../src/main/card-page';
 import { TeamCardPages } from '../../src/main/team-card-page';
 import { teamCardKey } from '../../src/shared/browser-space';
@@ -176,6 +177,15 @@ it('does not take the last page next to a card for linked work', () => {
   expect(effects()).toMatchObject({ other: false });
   const { stamp } = localCardTrash(store, trashRequest(store.card(card.id))).items[0]!;
   expect(purge(stamp).items).toEqual([]);
+});
+
+it('does not take a card that is hidden beside the whiteboard for linked work', () => {
+  const { store, card, projectId, purge, effects } = fixture();
+  hideWhiteboardCards(store, { projectId, cardIds: [card.id], hidden: true });
+  expect(effects()).toMatchObject({ other: false });
+  const { stamp } = localCardTrash(store, trashRequest(store.card(card.id))).items[0]!;
+  expect(purge(stamp).items).toEqual([]);
+  expect(store.db.prepare('SELECT count(*) FROM whiteboard_hidden_cards').pluck().get()).toBe(0);
 });
 
 it('keeps the marker of a reference card in the trash and forgets it with the card', () => {

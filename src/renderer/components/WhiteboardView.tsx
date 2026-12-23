@@ -12,8 +12,11 @@ import { WhiteboardProposal, useProposalView, useWhiteboardProposal } from './Wh
 import { sketchChanges, type SketchRequest } from '../chat-sketch-layout';
 import { useProposalText } from './whiteboard-proposal-language';
 import { WHITEBOARD_CHANGES_CONFLICT } from '../../shared/whiteboard-changes';
+import { CARD_BOX_WIDTH, cardBoxHeight, cardSpot } from '../../shared/whiteboard-places';
 import { useWhiteboardHints } from './whiteboard-tool-language';
 import { WhiteboardBoardMap } from './WhiteboardBoardMap';
+import { cardDragType, useWhiteboardInbox, WhiteboardInbox, WhiteboardInboxButton } from './WhiteboardInbox';
+import { useWhiteboardInboxText } from './whiteboard-inbox-language';
 import { SubBoardFoot, WhiteboardPath } from './WhiteboardPath';
 import { WhiteboardMove } from './WhiteboardMove';
 import { useWhiteboardLevelText } from './whiteboard-level-language';
@@ -225,6 +228,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const contents = useMemo(() => new Map(whole.nodes.filter(node => node.subBoard && ((node.boardId ?? null) === boardId || node.id === boardId))
     .map(node => [node.id, whiteboardInside({ ...whole, lines: allLines }, node.id)])), [whole, allLines, boardId]);
   const levelText = useWhiteboardLevelText();
+  const inbox = useWhiteboardInbox(snapshot, whole, !loading, canvasRef);
+  const inboxText = useWhiteboardInboxText();
+  const [placedCard, setPlacedCard] = useState<{ title: string; where?: string } | null>(null);
   const onLevel = boardId ? { boardId } : {};
   const [waitingLevel, setWaitingLevel] = useState<{ next: string | null; focus?: string } | null>(null);
   const [lineMode, setLineMode] = useState(false);
@@ -468,6 +474,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   }, [projectId, loading, canvasMode, repoRevision]);
 
   const showRepository = canvasMode === 'repository';
+  const hasInbox = !showRepository && !snapshot.team && !selectArea && !sketching;
   const hasNodeDraft = Boolean(newNodeDraft);
   const overview = useMemo(() => showRepository && automaticProposalProjectId === projectId && automaticProposal ? repoMapOverview(automaticProposal) : null,
     [showRepository, automaticProposalProjectId, projectId, automaticProposal]);
@@ -685,6 +692,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const readyForCanvasAction = !busy && !loading && !autoSaving && !showRepository && !selectArea && !sketching && !lineMode
     && !newNodeDraft && !newEdgeDraft && !freeLineDraft && !contentDirty && !geometryPending
     && !edgeAppearanceDirty && !sectionDirty && !freeLineDirty && !cardDraft && !impactCardDraft;
+  /** Text that is still open is saved or asked about when a card is placed. These edits have to end first. */
+  const inboxBlocked = loading || areaBusy || lineMode || batchOpen || review.open || !!levelMove.open
+    || Boolean(newEdgeDraft || freeLineDraft || cardDraft || impactCardDraft);
+  const overInbox = ({ target }: { target: EventTarget }) => target instanceof Element && target.closest('.wb-inbox') !== null;
   function cancelConnection() {
     if (busy) return;
     setNewEdgeDraft(null); setAreaIds([]); setAreaReply(null); setAreaError(''); setConnectTargetId('');
@@ -917,13 +928,18 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     finally { if (latestProjectId.current === projectId) { setBusy(false); setError(failure); } }
   }
 
-  function placeFor(dropPoint: { x: number; y: number } | undefined, width: number, into?: WhiteboardSection) {
-    const index = board.nodes.length;
+  /** The dropped point, or the middle of what the person sees. */
+  function canvasPoint(dropPoint?: { x: number; y: number }) {
     const canvas = document.querySelector('.wb-canvas .react-flow');
     const rect = canvas?.getBoundingClientRect();
     const workspace = canvas?.closest('.wb-workspace');
     const inspectorWidth = workspace ? parseFloat(getComputedStyle(workspace).getPropertyValue('--inspector-reserve')) || 0 : 0;
-    const center = flowApi.current?.screenToFlowPosition(dropPoint ?? { x: (rect?.left ?? 0) + ((rect?.width ?? 0) - inspectorWidth) / 2, y: (rect?.top ?? 0) + (rect?.height ?? 0) / 2 });
+    return flowApi.current?.screenToFlowPosition(dropPoint ?? { x: (rect?.left ?? 0) + ((rect?.width ?? 0) - inspectorWidth) / 2, y: (rect?.top ?? 0) + (rect?.height ?? 0) / 2 });
+  }
+
+  function placeFor(dropPoint: { x: number; y: number } | undefined, width: number, into?: WhiteboardSection) {
+    const index = board.nodes.length;
+    const center = canvasPoint(dropPoint);
     const section = into ?? (!dropPoint ? board.sections?.find((item) => item.id === selectedSectionId) : undefined);
     const placement = section?.layout === 'column' ? { ...columnEnd(board, section), id: section.id }
       : center && !section ? columnDrop(board, center) : null;
@@ -1033,10 +1049,47 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     importImage(event, event.clipboardData.files);
   }
 
+  /** The box shows the card itself, so nothing is copied. */
+  async function placeCard(cardId: string, dropPoint?: { x: number; y: number }) {
+    const card = inbox.waiting.find(item => item.id === cardId);
+    if (!card || busy || autoSaving || inboxBlocked || !mayLeaveNode() || !leaveNewDraft()) return;
+    const point = canvasPoint(dropPoint);
+    const into = dropPoint && point ? subBoardAt(point) : null;
+    const exact = dropPoint && !into && placeFor(dropPoint, CARD_BOX_WIDTH);
+    const spot = exact ? { ...exact, width: exact.inColumn ? WHITEBOARD_COLUMN_WIDTH - 2 * WHITEBOARD_COLUMN_PADDING : CARD_BOX_WIDTH, ...onLevel }
+      : cardSpot(wholeWithLines, card, { boardId: into ?? boardId, ...(!into && { sectionId: selectedSectionId, near: point }) });
+    setBusy(true); setError(''); setPlacedCard(null);
+    let failure = '', id = '';
+    try {
+      // Another window may have given it a place by now, perhaps on another level.
+      const { nodes } = await window.studio.whiteboard(projectId);
+      if (nodes.some(({ reference }) => reference?.kind === 'card' && reference.cardId === cardId)) throw new Error(WHITEBOARD_CHANGES_CONFLICT);
+      ({ id } = await window.studio.createWhiteboardNode({ projectId, title: card.title.trim().slice(0, 120), reference: { kind: 'card', cardId }, planState: 'draft',
+        x: spot.x, y: spot.y, width: spot.width, sectionId: spot.sectionId, boardId: spot.boardId }));
+    } catch (reason) { failure = message(reason); }
+    try {
+      await reload();
+      if (latestProjectId.current !== projectId || failure) return;
+      setPlacedCard({ title: card.title, where: (into ? board.nodes : board.sections)?.find(item => item.id === (into ?? spot.sectionId))?.title });
+      if (!into) { setNodeFocusId(id); if (!dropPoint) follow({ x: spot.x + spot.width / 2, y: spot.y + cardBoxHeight(card.title) / 2 }); }
+    } catch (reason) { failure ||= message(reason); }
+    finally { if (latestProjectId.current === projectId) { setBusy(false); setError(failure.includes(WHITEBOARD_CHANGES_CONFLICT) ? inboxText.changed : failure); } }
+  }
+
+  /** Moves the view only if the point would be out of sight. */
+  function follow(point: { x: number; y: number }, center = point) {
+    const api = flowApi.current, canvas = document.querySelector('.wb-canvas .react-flow')?.getBoundingClientRect();
+    const p = api?.flowToScreenPosition?.(point);
+    if (api && canvas && p && (p.x < canvas.left + 100 || p.x > canvas.right - 40 || p.y < canvas.top || p.y > canvas.bottom))
+      void api.setCenter(center.x, center.y, { zoom: api.getZoom(), duration: motionTime(180) });
+  }
+
   function dropOnCanvas(event: React.DragEvent<HTMLDivElement>) {
-    setInsertion(null);
+    setInsertion(null); setDropBoardId(null);
     // Never let a URI or a dropped file navigate the Electron window.
     event.preventDefault();
+    if (overInbox(event)) return;
+    if (event.dataTransfer.types?.includes(cardDragType)) { void placeCard(event.dataTransfer.getData(cardDragType), { x: event.clientX, y: event.clientY }); return; }
     if (event.dataTransfer.files?.length && !event.dataTransfer.types.includes(shapeDragType)) {
       importImage(event, event.dataTransfer.files, { x: event.clientX, y: event.clientY });
       return;
@@ -1084,12 +1137,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
       if (latestProjectId.current !== projectId) return;
       if (column) {
         setToolPaletteOpen(false);
-        const api = flowApi.current;
-        if (api && !dropPoint && canvas) {
-          const p = api.flowToScreenPosition?.({ x: location.x + width / 2, y: location.y + 20 });
-          if (p && (p.x < canvas.left + 100 || p.x > canvas.right - 40 || p.y < canvas.top || p.y > canvas.bottom))
-            void api.setCenter(location.x + width / 2, location.y + height / 2, { zoom: api.getZoom(), duration: motionTime(180) });
-        }
+        if (!dropPoint) follow({ x: location.x + width / 2, y: location.y + 20 }, { x: location.x + width / 2, y: location.y + height / 2 });
       }
       setSelectedSectionId(created.id); setSelected(null); setSelectedEdge(null); setCanvasMode('board');
     });
@@ -1130,9 +1178,12 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   /** The sub-board under the pointer while a saved box is dragged. */
   function boardTarget(event: unknown, node: Node): string | null {
     if (snapshot.team || showRepository || !board.nodes.some(item => item.id === node.id)) return null;
-    const { x, y } = dragPoint(event, node);
+    return subBoardAt(dragPoint(event, node), node.id);
+  }
+
+  function subBoardAt({ x, y }: { x: number; y: number }, except?: string): string | null {
     return board.nodes.find(item => {
-      if (!item.subBoard || item.id === node.id) return false;
+      if (!item.subBoard || item.id === except) return false;
       const { width, height } = { ...whiteboardColumnNodeSize(item), ...flowNodes.find(drawn => drawn.id === item.id)?.measured };
       return x >= item.x && x <= item.x + width && y >= item.y && y <= item.y + height;
     })?.id ?? null;
@@ -1933,9 +1984,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
         {selectArea && !snapshot.team && areaIds.length > 0 ? <button className="secondary-button wb-batch-trigger" type="button"
           data-wb-batch="open" disabled={batchDisabled} onClick={() => setBatchOpen(true)}>
           {tx('Sammelvorschau')} · {areaIds.length}</button> : null}
-        {!showRepository && !snapshot.team && !selectArea && !boardId ? <WhiteboardBoardMap key={projectId} snapshot={snapshot} board={whole}
-          disabled={!readyForCanvasAction || unsavedWhiteboardWork || !!areaReply || connector.picking}
-          onBusyChange={setBusy} onReload={async (focus) => { if (focus) fittedCanvas.current = null; await reload(); }} /> : null}
+        {hasInbox ? <WhiteboardInboxButton inbox={inbox} /> : null}
         {!loading && !showRepository && !selectArea && whole.nodes.length > 0 ? <details ref={nodeIndexRef} className="wb-node-index" onKeyDown={(event) => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector<HTMLElement>('summary')?.focus(); } }}>
           <summary>{tx('Box finden')}</summary>
           <div className="wb-node-index-panel">
@@ -1980,11 +2029,21 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
             y: section.y + (event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0) });
         }}
         onDragLeave={event => {
-          if (!(event.relatedTarget instanceof Element) || !event.currentTarget.contains(event.relatedTarget)) setInsertion(null);
+          if (!(event.relatedTarget instanceof Element) || !event.currentTarget.contains(event.relatedTarget)) { setInsertion(null); setDropBoardId(null); }
         }}
-        onDragEnd={() => setInsertion(null)}
+        onDragEnd={() => { setInsertion(null); setDropBoardId(null); }}
         onDragOver={(event) => {
           const types = event.dataTransfer.types;
+          if (overInbox(event)) { setInsertion(null); setDropBoardId(null); return; }
+          if (types.includes(cardDragType)) {
+            event.preventDefault();
+            const point = flowApi.current?.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+            const into = point ? subBoardAt(point) : null, target = point && !into ? columnDrop(board, point) : null;
+            setDropBoardId(into);
+            setInsertion(previous => previous?.id === target?.id && previous?.top === target?.top ? previous : target);
+            event.dataTransfer.dropEffect = busy || inboxBlocked ? 'none' : 'move';
+            return;
+          }
           if (types.includes('Files') || (!showRepository && (types.includes(shapeDragType) || types.includes('text/uri-list') || types.includes('text/plain')))) {
             event.preventDefault();
             if (canImportImage && board.sections?.some(s => s.layout === 'column')) {
@@ -2057,6 +2116,12 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
             <button data-wb-tool="section" type="button" draggable={!busy} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, 'section'); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => void addSection()}><FolderTree size={17} aria-hidden="true" />{tx('Bereich')}</button>
           </div>
         </WhiteboardTools> : null}
+        {hasInbox ? <WhiteboardInbox inbox={inbox} blocked={inboxBlocked || connector.picking} busy={busy || autoSaving} placed={placedCard} onOpenCard={onOpenCard}
+          onPlace={cardId => void placeCard(cardId)} onHide={(cardIds, hidden) => { setPlacedCard(null); void run(() => window.studio.hideWhiteboardCards({ projectId, cardIds, hidden })); }}>
+          {!boardId && <WhiteboardBoardMap key={projectId} snapshot={snapshot} board={whole} label={inboxText.byColumn}
+            disabled={!readyForCanvasAction || unsavedWhiteboardWork || !!areaReply || connector.picking}
+            onBusyChange={setBusy} onReload={async (focus) => { if (focus) fittedCanvas.current = null; await reload(); }} />}
+        </WhiteboardInbox> : null}
         {!loading && overview && overview.nodes.length > 0 ? <div className="wb-source-banner" role="status"><strong>{t('Vorschau aus Git')}</strong><span>{t('{0} von {1} Pfaden', overview.nodes.length, automaticProposal?.nodes.length ?? 0)} · {t('nicht gespeichert')}</span></div> : null}
         {!loading && !showRepository && !board.nodes.length && !(board.sections?.length ?? 0) && !newNodeDraft && !freeLineDraft && !(boardId && (freeLines.length || lineMode)) ? <div className="wb-welcome"><strong>{boardId ? levelText.emptyTitle(levels.path.at(-1)!.title) : tx('Hier beginnt der Plan.')}</strong><p>{boardId ? levelText.emptyText : tx('Eine Notiz reicht. Ordne Gedanken frei an, verbinde sie später oder besprich einen ausgewählten Bereich.')}</p><div><button type="button" className="primary-button" onClick={() => addNode('note')}><Plus size={16} aria-hidden="true" /> {t('Notiz beginnen')}</button>{!boardId && <button type="button" className="text-button" onClick={switchCanvasMode}>{tx('Git-Struktur ansehen')}</button>}</div><small>{t('Doppelklick auf die Fläche fügt ebenfalls eine Notiz hinzu.')}</small></div> : null}
         {!loading && showRepository && !overview?.nodes.length ? <div className="wb-empty"><strong>{automaticMapBusy ? t('Git-Struktur wird gelesen…') : automaticMapError ? t('Git-Struktur nicht verfügbar.') : t('Keine geeigneten Git-Pfade.')}</strong><span>{automaticMapError ? t('Die Arbeitsfläche bleibt erhalten. Du kannst zu ihr zurückkehren oder eigene Boxen anlegen.') : t('Nur versionierte Projektpfade erscheinen in dieser Vorschau. Es wird nichts gespeichert.')}</span></div> : null}

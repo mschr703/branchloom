@@ -94,6 +94,7 @@ import { installTeamManagerSettings } from './team-manager-settings';
 import { installTeamManagerDeputies } from './team-manager-deputy';
 import { installTeamTopicMutes } from './team-topic-mutes';
 import { installWhiteboardFreeLines } from './whiteboard-lines';
+import { installHiddenWhiteboardCards } from './whiteboard-hidden-cards';
 import { installReviewComments } from './diff-review';
 import { installCardAcceptance } from './card-acceptance';
 import { installCardSplits } from './card-split';
@@ -331,6 +332,7 @@ export class StudioStore {
     installWhiteboard(this.db);
     installWhiteboardImages(this.db);
     installWhiteboardFreeLines(this.db);
+    installHiddenWhiteboardCards(this.db);
     installReviewComments(this.db);
     installIdeas(this.db);
     installIdeaMatches(this.db);
