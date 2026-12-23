@@ -95,6 +95,8 @@ import { TeamRunOrderEditor } from './TeamRunOrderEditor';
 import { TeamRepairControl } from './TeamRepairControl';
 import { TeamRunDependencies, TeamRunBlocker } from './TeamRunDependencies';
 import { teamReferenceId, TeamReferenceNotice, TeamReferences, useTeamCardReferences } from './TeamCardReferences';
+import { TeamRunKnowledge } from './TeamRunKnowledge';
+import type { ReferenceChoice } from '../../shared/card-reference';
 import { TeamJointResults } from './TeamJointResults';
 import { TeamMemberActivityDock } from './TeamMemberActivityDock';
 import { TeamPlannerTableView } from './TeamPlannerTableView';
@@ -205,6 +207,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [checkoutPath, setCheckoutPath] = useState<string | null>(null);
   const [modelOverride, setModelOverride] = useState('');
   const supplementOptIn = useRef<HTMLInputElement>(null);
+  const knowledgeChoice = useRef<ReferenceChoice[]>([]);
   const [agentList, setAgentList] = useState<AgentPreset[] | 'error' | null>(null);
   const [preferredAgentId, setPreferredAgentId] = useState<string | null>(null);
   const [memberRun, setMemberRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
@@ -1018,7 +1021,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         {!moving && !positions.busy && !selection.selecting && <TeamCardActions key={'actions:' + selected.id} card={selected} language={language}
           move={movable(selected) ? () => openMove(selected) : undefined} {...cardChanges(selected)} />}
         <button className="icon-button" type="button" onClick={closeDetails} aria-label={t('closeCard')}>×</button></span></header>
-      <TeamReferenceNotice cardId={selected.id} />
+      <TeamReferenceNotice cardId={selected.id} revision={selected.revision} />
       {offline && <p className="inline-note" role="status">{t('draftsOffline')}</p>}
       {!offline && <OpenCardActivity language={language} key={`activity:${selected.id}`} card={selected} observedAt={board.observedAt}
         people={presence.get(selected.id)} members={members} onOpenRun={showExecution} />}
@@ -1137,6 +1140,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                 key={`follow:${ownMemberId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
                 card={selected} cards={board.cards} profile={programBlocked ? undefined : profile} offline={offline} hasCheckout={Boolean(checkoutPath)}
                 paused={board.projectPauseState !== 'active'} modelOverride={modelOverride.trim()} />}
+              {ownMemberId && !offline && !references.ids.has(selected.id) && <TeamRunKnowledge key={`knowledge:${ownMemberId}:${selected.id}:${visibleMemberRun?.id}`}
+                workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId} cardId={selected.id} revision={selected.revision}
+                language={language} disabled={workerBusy} failure={workerError} choice={knowledgeChoice} />}
               <TeamStepStart workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId} cardId={selected.id}
                 revision={selected.revision} language={language} step={selected.workflowStep} profileId={selectedAgentId ?? ''}
                 model={modelOverride} disabled={offline || workerBusy || board.projectPauseState !== 'active'}>
@@ -1152,6 +1158,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                     expectedRevision: selected.revision, expectedMemberId: actorIdAtStart, agentId: selectedAgentId,
                     ...(workflowStep && { workflowStep }),
                     ...(allowSupplements && { allowSupplements: true as const }),
+                    ...(knowledgeChoice.current.length > 0 && { knowledge: knowledgeChoice.current }),
                     ...(profile?.kind === 'codex' && modelOverride.trim() ? { model: modelOverride.trim() } : {}) });
                   setWorkerActivity((current) => {
                     const previous = current[selected.id];

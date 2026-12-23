@@ -71,6 +71,8 @@ export interface MemberFollow {
 export interface TeamMemberWorkerInput {
   /** Device-selected guidance, never provided by the project coordinator. */
   roleContext?: string;
+  /** Released project knowledge the person chose for this run, read again from the team right before the start. */
+  knowledge?: string;
   /** Resolved by the device from the signed-in project, never a renderer-supplied path. */
   repository?: ProjectRepository;
   workflowStep?: WorkerStep;
@@ -374,7 +376,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       throw new Error('Die Absprache für diese Korrektur hat sich geändert.');
     assertSafeModelContext([{ field: 'Team card title', text: run.cardTitle },
       { field: 'Team card brief', text: run.cardBrief },
-      ...(planningContext ? [{ field: 'Saved team card planning', text: planningContext }] : [])]);
+      ...(planningContext ? [{ field: 'Saved team card planning', text: planningContext }] : []),
+      ...(input.knowledge ? [{ field: 'Project knowledge', text: input.knowledge }] : [])]);
     const baseTask = `Work on this shared project card in this isolated Git worktree.\n\nTitle: ${run.cardTitle}\n\n${run.cardBrief}` +
       (planningContext ? `\n\n${planningContext}` : '') +
       (repo ? '\n\nApproved repository target. Work only in this worktree. Do not push, publish, request credentials or change repositories. ' +
@@ -383,6 +386,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           repository:repo.fullName, branch:repo.defaultBranch, visibility:repo.visibility,
           rules:repo.rules, excludedPublicPaths:repo.privatePaths,
         }) : '') +
+      (input.knowledge ? '\n\n' + input.knowledge : '') +
       (input.roleContext ?? '') +
       (step ? '\n\nCurrent shared workflow step ' + step.step + (step.role ? ' (' + step.role + ')' : '') +
         '. Work only on this step. Do not start another task, mark it approved or expand permissions.' +

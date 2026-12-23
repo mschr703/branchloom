@@ -376,6 +376,8 @@ export interface StudioAPI {
   localTeamMemberActivity(input: { workspaceId: string; projectId: string }): Promise<Record<string, import('../main/team-member-activity-buffer').LocalTeamMemberActivity>>;
   startTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string; expectedMemberId: string;
     expectedRevision: number; agentId: string; model?: string; allowSupplements?: true;
+    /** Released references chosen for this run. The device reads their texts again before it starts. */
+    knowledge?: import('./card-reference').ReferenceChoice[];
     workflowStep?: import('./team-worker-step').WorkerStep }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
   teamRunSupplement(input: import('./team-run-supplement').SupplementAction): Promise<import('./team-run-supplement').SupplementReport>;
   stopTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string }): Promise<boolean>;
@@ -719,6 +721,8 @@ export interface StudioAPI {
   teamCardReferences(input: { workspaceId: string; expectedMemberId: string; request: import('./card-reference').ReferenceRequest }): Promise<import('./card-reference').CardReferences | undefined>;
   /** `team` asks the team server. No answer means that it is too old for releases. */
   cardKnowledge(input: { request: import('./card-knowledge').KnowledgeRequest; team?: { workspaceId: string; expectedMemberId: string } }): Promise<import('./card-knowledge').CardKnowledge | undefined>;
+  /** No answer means that this team server offers no project knowledge for a run. */
+  teamRunKnowledge(input: { workspaceId: string; expectedMemberId: string; request: import('./run-knowledge').RunKnowledgeRequest }): Promise<import('./run-knowledge').RunKnowledge | undefined>;
   localCardReferences(input: import('./card-reference').ReferenceRequest): Promise<import('./card-reference').CardReferences>;
   deleteCard(id: string): Promise<void>;
   copyCardId(input: { projectId: string; cardId: string }): Promise<void>;

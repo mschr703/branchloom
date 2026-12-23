@@ -10,8 +10,10 @@ import { mayOpenDescriptions } from './team-manager-descriptions';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { requireTeamProjectCapability } from './team-workspace';
 
-const rules: KnowledgeRules = { changed: TEAM_ORDER_CHANGED,
-  blocked: ({ title, description }) => unsafe([title, description]) || suspiciousTeamPlanText(title) || withheldCardDescription(description) };
+/** A team never shows such a text, even if one device released it before the project was shared. */
+export const withheldKnowledge = ({ title, description }: { title: string; description: string }) =>
+  unsafe([title, description]) || suspiciousTeamPlanText(title) || withheldCardDescription(description);
+const rules: KnowledgeRules = { changed: TEAM_ORDER_CHANGED, blocked: withheldKnowledge };
 
 /** Everyone who can read the project sees which references are released. The text stays with those who may open descriptions,
  * and only an owner or admin among them can confirm it. */

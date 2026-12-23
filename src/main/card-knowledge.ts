@@ -1,7 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { KNOWLEDGE_LIMIT, KNOWLEDGE_TEXT, type CardKnowledge, type KnowledgeCard, type KnowledgeRequest } from '../shared/card-knowledge';
-import { clip, compact, unsafe } from './memory-passage';
+import { noteTitleKey } from '../shared/memory-links';
+import type { RunKnowledgeReason } from '../shared/run-knowledge';
+import type { Card } from '../shared/types';
+import { clip, compact, memoryTopics, unsafe } from './memory-passage';
 import type { StudioStore } from './store';
+import { descriptionSearch } from './team-manager-descriptions';
 
 /** A team server answers with fixed codes and withholds more texts than this device does for itself. */
 export type KnowledgeRules = { changed: string; blocked: (text: { title: string; description: string }) => boolean };
@@ -84,4 +88,31 @@ export function releasedReferences({ db }: StudioStore, projectId: string): { it
     (Omit<ReleasedReference, 'labels'> & { labels: string; hash: string })[];
   return { limited: rows.length > MAX_RELEASED, items: rows.slice(0, MAX_RELEASED).filter(row => row.hash === textHash(row))
     .map(({ hash: _, labels, ...row }) => ({ ...row, labels: JSON.parse(labels) as string[] })) };
+}
+
+export type KnowledgeReason = Exclude<RunKnowledgeReason, 'chosen'>;
+/** Word matches are the weakest reason. Other sources keep their room beside them. */
+const MAX_WORDS = 3;
+
+/** Released references that fit this task, or a search in them. The score puts the strongest reason first. */
+export function knowledgeMatches(store: StudioStore, card: Card, prompt: string, query: string) {
+  const { items, limited } = releasedReferences(store, card.projectId);
+  const { references, labels, terms } = memoryTopics(card, prompt), search = noteTitleKey(compact(query));
+  const named = (key: string) => items.filter(item => noteTitleKey(item.title) === key).length === 1;
+  const byWords = search || !terms.size ? [] : descriptionSearch(items.map(item => store.card(item.id)), [...terms].join(' '), '')
+    .select(null).chosen.slice(0, MAX_WORDS).map(item => item.id);
+  const match = (item: ReleasedReference, text: string): [number, KnowledgeReason] | undefined => {
+    const key = noteTitleKey(item.title), tags = item.labels.map(noteTitleKey), at = byWords.indexOf(item.id);
+    if (search) return key.includes(search) ? [key === search ? 300 : 200, 'title']
+      // Only the reviewed passage is searched, so nobody chooses a text that stays outside of the run.
+      : noteTitleKey(text).includes(search) ? [100, 'text'] : tags.some(tag => tag.includes(search)) ? [100, 'tag'] : undefined;
+    return references.has(key) && !limited && named(key) ? [600, 'link'] : tags.some(tag => labels.has(tag)) ? [300, 'label']
+      : item.area && card.planningArea && noteTitleKey(item.area) === noteTitleKey(card.planningArea) ? [280, 'area']
+      : at >= 0 ? [250 - at, 'words'] : undefined;
+  };
+  const matches = items.flatMap(item => {
+    const passage = knowledgePassage(item), found = match(item, passage.text);
+    return found ? [{ item, score: found[0], reason: found[1], ...passage }] : [];
+  });
+  return { items, matches: matches.sort((a, b) => b.score - a.score), limited };
 }

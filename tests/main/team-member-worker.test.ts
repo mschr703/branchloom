@@ -87,6 +87,19 @@ it.each(['private','public'] as const)('uses the selected %s policy without expo
   expect(existsSync(join(result.worktreePath,'src','member.txt'))).toBe(true);
 },30_000);
 
+it('hands the chosen project knowledge to the local agent and keeps it out of every report', async () => {
+  const f = fixture(), received = join(f.root, 'received.txt');
+  writeFileSync(join(f.root, 'synthetic-agent.cjs'), `require('node:fs').writeFileSync(${JSON.stringify(received)}, process.argv[2]);`);
+  const spies = (['reserveMemberRun', 'claimMemberRun', 'reportMemberRun'] as const).map(name => vi.spyOn(f.remote, name));
+  const result = await runTeamMemberWorker({ ...f.input, remote: f.remote, knowledge: 'Projektwissen: Eine Münze ist die kleinste Währung.' });
+  expect(result.state).toBe('succeeded');
+  expect(readFileSync(received, 'utf8')).toContain('Use sample data.\n\nProjektwissen: Eine Münze ist die kleinste Währung.');
+  expect(JSON.stringify(spies.map(spy => spy.mock.calls))).not.toContain('Münze');
+  // A credential never reaches a process, even if it slipped through every earlier check.
+  const blocked = fixture();
+  await expect(runTeamMemberWorker({ ...blocked.input, remote: blocked.remote, knowledge: 'Token ghp_' + 'a1B2'.repeat(9) })).rejects.toThrow('Project knowledge');
+}, 30_000);
+
 it('rejects another member reservation before creating a worktree', async () => {
   const f = fixture();
   const memberId = randomUUID();

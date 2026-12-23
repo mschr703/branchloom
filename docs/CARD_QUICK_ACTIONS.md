@@ -42,9 +42,11 @@ Danach erscheint die Referenz bei passenden Aufgaben im Kartendialog unter **Age
 
 Die Freigabe gilt für genau diesen Titel und diese Beschreibung. Ändert sich der Text, verschwindet der Vorschlag, und die Karte bittet um eine neue Prüfung. Verschieben oder eine andere Priorität ändern daran nichts. **Freigabe zurücknehmen** beendet sie sofort. Wird die Referenz wieder zur Aufgabe, endet die Freigabe ebenfalls. Im Archiv und im Papierkorb ruht sie. Texte, die nach Zugangsdaten oder privaten Pfaden aussehen, lassen sich nicht freigeben.
 
-Im Teamprojekt gilt die Freigabe für alle im Projekt. Freigeben und zurücknehmen dürfen Besitzer und Admins, die Kartenbeschreibungen lesen dürfen. Der Teamdienst gibt den Text nur an Mitglieder mit diesem Leserecht.
+Im Teamprojekt gilt die Freigabe für alle im Projekt. Freigeben und zurücknehmen dürfen Besitzer und Admins, die Kartenbeschreibungen lesen dürfen. Der Teamdienst gibt den Text nur an Mitglieder mit diesem Leserecht. Im gemeinsamen Board eines beigetretenen Geräts steht die Aktion an der geöffneten Referenz und unter **Karten auswählen**, wenn nur Referenzen ausgewählt sind.
 
-Grenzen der Freigabe: Ein Agent bekommt höchstens 550 Zeichen je Referenz, Absätze werden zu Leerzeichen. Die Auswahl gibt es für einzeln gestartete Läufe auf diesem Gerät, noch nicht für die Warteschlange, Workflows und Läufe auf beigetretenen Geräten. Im Teamboard fehlt die Aktion noch. Freigeben geht dort, wo das Projekt lokal liegt oder dein Gerät das Team hostet. Mehr als 512 freigegebene Referenzen durchsucht Branchloom nicht. Die Erkennung von Zugangsdaten ist begrenzt, prüfe den Text deshalb selbst.
+Startet ein Mitglied im gemeinsamen Board einen eigenen Agenten, stehen passende freigegebene Referenzen über der Schaltfläche **Agent starten** unter **Projektwissen**. Höchstens drei lassen sich auswählen, vorausgewählt ist nichts. Der Agent bekommt genau die angezeigten Texte. Direkt vor dem Start fragt das Gerät den Teamdienst noch einmal. Hat sich ein gewählter Text geändert oder ist die Freigabe beendet, startet nichts, und die Auswahl nennt die weggefallene Referenz. Nach einem Lauf ist die Auswahl wieder leer.
+
+Grenzen der Freigabe: Ein Agent bekommt höchstens 550 Zeichen je Referenz, Absätze werden zu Leerzeichen. Die Auswahl gibt es für einzeln gestartete Läufe, noch nicht für die Warteschlange, automatische Workflows, Folgestarts und Korrekturen. Bei Läufen auf beigetretenen Geräten nennt der Nachweis die gewählten Referenzen noch nicht. Ein älterer Teamdienst bietet dort kein Projektwissen an, der Start geht dann wie bisher ohne. Mehr als 512 freigegebene Referenzen durchsucht Branchloom nicht. Die Erkennung von Zugangsdaten ist begrenzt, prüfe den Text deshalb selbst.
 
 ### Grenzen
 

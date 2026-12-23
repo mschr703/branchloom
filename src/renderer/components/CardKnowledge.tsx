@@ -18,12 +18,17 @@ export type KnowledgeSource = {
   send: (request: KnowledgeRequest) => Promise<CardKnowledge | undefined>;
 };
 
+/** `team` asks the team server of a shared project as this member. */
+export function openKnowledge(projectId: string, team?: { workspaceId: string; expectedMemberId: string }): KnowledgeSource | undefined {
+  if (typeof globalThis.window?.studio?.cardKnowledge !== 'function') return undefined;
+  return { projectId, shared: !!team, send: request => window.studio.cardKnowledge({ request, ...(team && { team }) }) };
+}
+
 /** A shared project asks its team server as the confirmed owner of this device. */
 export function knowledgeSource(snapshot: ProjectSnapshot, ownerMemberId?: string): KnowledgeSource | undefined {
   const scope = hostedTrashScope(snapshot, ownerMemberId);
-  if (snapshot.team && !scope || typeof globalThis.window?.studio?.cardKnowledge !== 'function') return undefined;
-  return { projectId: snapshot.project.id, shared: !!scope, send: request => window.studio.cardKnowledge({ request,
-    ...(scope && { team: { workspaceId: scope.workspaceId, expectedMemberId: scope.expectedMemberId } }) }) };
+  if (snapshot.team && !scope) return undefined;
+  return openKnowledge(snapshot.project.id, scope && { workspaceId: scope.workspaceId, expectedMemberId: scope.expectedMemberId });
 }
 
 const chosen = (cards: KnowledgeCard[]) => cards.map(({ id, stamp }) => ({ id, stamp }));
@@ -36,6 +41,7 @@ export function KnowledgeDialog({ source, cardIds, language, onDone, dismiss }: 
   const dialog = useRef<HTMLDialogElement>(null);
   const [rows, setRows] = useState<KnowledgeCard[]>();
   const [failed, setFailed] = useState(false);
+  const [old, setOld] = useState(false);
   const [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [ids] = useState(cardIds);
@@ -48,13 +54,13 @@ export function KnowledgeDialog({ source, cardIds, language, onDone, dismiss }: 
     let active = true;
     setRows(undefined); setFailed(false);
     void latest.current.send({ action: 'knowledge', projectId, cardIds: ids }).then(result => {
-      if (active) { if (result) setRows(result.cards); else setFailed(true); }
+      if (active) { if (result) setRows(result.cards); else setOld(true); }
     }, () => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [projectId, ids, attempt]);
 
   const releasing = rows?.filter(row => row.text !== null && (row.state === 'open' || row.state === 'changed')) ?? [];
-  const kept = rows?.filter(row => row.state === 'protected') ?? [];
+  const kept = rows?.filter(row => row.state === 'protected' || row.state !== 'released' && row.text === null) ?? [];
   const already = rows?.filter(row => row.state === 'released').length ?? 0;
 
   async function save() {
@@ -78,13 +84,13 @@ export function KnowledgeDialog({ source, cardIds, language, onDone, dismiss }: 
     <p>{t('hint')}{shared && ' ' + common('shared')}</p>
     {!failed && !!(kept.length || already) && <p className="card-reference-summary">{[t('releasing') + ': ' + releasing.length,
       kept.length && t('kept') + ': ' + kept.length, already && t('already') + ': ' + already].filter(Boolean).join(' · ')}</p>}
-    {failed ? <p role="alert">{common('failed')}</p> : !rows ? <p role="status">{common('checking')}</p>
+    {old ? <p role="alert">{t('old')}</p> : failed ? <p role="alert">{common('failed')}</p> : !rows ? <p role="status">{common('checking')}</p>
       : <div className="card-reference-lists" tabIndex={0} role="group" aria-labelledby="card-knowledge-title">
         {!!releasing.length && <ul>{releasing.map(row => <li key={row.id}><bdi>{row.title}</bdi>
           {row.text !== row.title && <p className="card-knowledge-text">{row.text}</p>}
           {row.truncated && <small>{t('shortened')}</small>}</li>)}</ul>}
         {!!kept.length && <section data-kept><h3>{t('kept')} · {kept.length}</h3>
-          <ul>{kept.map(row => <li key={row.id}><bdi>{row.title}</bdi><small>{t('protected')}</small></li>)}</ul></section>}
+          <ul>{kept.map(row => <li key={row.id}><bdi>{row.title}</bdi><small>{t(row.state === 'protected' ? 'protected' : 'unreadable')}</small></li>)}</ul></section>}
       </div>}
     <footer>
       <button className="secondary-button" type="button" disabled={saving} onClick={() => dialog.current?.close()}>{cancel}</button>
@@ -96,8 +102,10 @@ export function KnowledgeDialog({ source, cardIds, language, onDone, dismiss }: 
 }
 
 /** The state of one reference on its opened card. `version` changes with the card. */
-export function CardKnowledgeState({ source, cardId, version, language }: {
-  source: KnowledgeSource; cardId: string; version: string; language: LanguagePreference;
+export function CardKnowledgeState({ source, cardId, version, language, canDecide = true }: {
+  source: KnowledgeSource; cardId: string; version: string | number; language: LanguagePreference;
+  /** Everyone in a team sees the state. Only an owner or admin changes it. */
+  canDecide?: boolean;
 }) {
   const { projectId, shared } = source;
   const [card, setCard] = useState<KnowledgeCard>();
@@ -138,9 +146,9 @@ export function CardKnowledgeState({ source, cardId, version, language }: {
   if (!card) return null;
   const date = card.releasedAt ? new Intl.DateTimeFormat(languageLocale(language), { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(card.releasedAt)) : '';
   return <div className="card-knowledge-state" ref={box}><span role="status">{t(card.state, { date })}</span><div>
-    {(card.state === 'open' || card.state === 'changed') && card.text !== null &&
+    {canDecide && (card.state === 'open' || card.state === 'changed') && card.text !== null &&
       <button type="button" className="secondary-button small" disabled={busy} aria-haspopup="dialog" onClick={() => setOpen(true)}>{t('release')} …</button>}
-    {card.releasedAt !== null && <button type="button" className="secondary-button small" disabled={busy} onClick={() => void withdraw()}>{t('withdraw')}</button>}</div>
+    {canDecide && card.releasedAt !== null && (card.text !== null || card.state === 'protected') && <button type="button" className="secondary-button small" disabled={busy} onClick={() => void withdraw()}>{t('withdraw')}</button>}</div>
     {open && <KnowledgeDialog source={source} cardIds={[cardId]} language={language} dismiss={() => setOpen(false)}
       onDone={cards => { turn.current++; decided.current = true; setCard(cards[0]); }} />}
   </div>;

@@ -89,6 +89,7 @@ import { checkSupplementAction, supplementDenied } from '../shared/team-run-supp
 import { TeamJointService } from './team-joint-service';
 import { previewConnectedTeamResult } from './team-member-result-preview';
 import { runTeamMemberWorker, type MemberCorrection, type MemberFollow } from './team-member-worker';
+import { chosenRunKnowledge } from './team-run-knowledge';
 import { TeamFollowPilot } from './team-follow-pilot';
 import { TeamRepairPilot } from './team-repair-pilot';
 import { TeamMemberActivityBuffer } from './team-member-activity-buffer';
@@ -967,7 +968,9 @@ function installIpc(): void {
       const roleContext = agent && !correction && !follow ? cardRoleContext(db, { projectId: input.projectId,
         team: { workspaceId: input.workspaceId, expectedMemberId: actor.memberId } }, agent.id, input.cardId,
         !input.workflowStep) : '';
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, roleContext,
+      const knowledge = input.knowledge && !correction && !follow
+        ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, roleContext, knowledge,
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
         workflowStep: input.workflowStep,
@@ -1565,6 +1568,8 @@ function installIpc(): void {
     teamRemoteClient.cardReferences({ ...scope, projectId: request?.projectId }, request));
   bind('cardKnowledge', ({ request, team }: Parameters<StudioAPI['cardKnowledge']>[0]) => team
     ? teamRemoteClient.cardKnowledge({ ...team, projectId: request?.projectId }, request) : localCardKnowledge(db, request));
+  bind('teamRunKnowledge', ({ request, ...scope }: Parameters<StudioAPI['teamRunKnowledge']>[0]) =>
+    teamRemoteClient.runKnowledge({ ...scope, projectId: request?.projectId }, request));
   bind('localCardReferences', (input: Parameters<StudioAPI['localCardReferences']>[0]) => {
     const result = localCardReferences(db, input);
     if (input.action === 'convert' || input.action === 'restore') queueEngine.onBoardChanged(result.projectId);

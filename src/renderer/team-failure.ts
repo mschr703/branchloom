@@ -92,6 +92,11 @@ const reasons: [RegExp, string[]][] = [
     'Pour le résumé, le gestionnaire d’équipe a besoin d’un agent Codex activé. Le propriétaire le choisit dans les réglages du gestionnaire.',
     '要生成汇总，团队管理器需要一个已启用的 Codex 智能体。团队所有者可在团队管理器设置中选择。',
     'Для сводки менеджеру команды нужен включённый агент Codex. Владелец выбирает его в настройках менеджера.']],
+  [/^Chosen project knowledge changed\./, [
+    'Das gewählte Projektwissen hat sich geändert. Es wurde nichts gestartet. Prüfe die Auswahl und starte dann erneut.',
+    'The selected project knowledge has changed. Nothing was started. Check the selection, then start again.',
+    'Les connaissances du projet choisies ont changé. Rien n’a été lancé. Vérifiez la sélection, puis relancez.',
+    '所选项目知识已更改，未启动任何内容。请检查选择后重新启动。', 'Выбранные знания о проекте изменились. Ничего не запущено. Проверьте выбор и запустите снова.']],
   [/^Coordinator returned an invalid/, [
     'Der Teamserver hat unerwartet geantwortet. Prüfe, ob Branchloom hier und beim Team-Owner aktuell ist.',
     'The team server gave an unexpected answer. Check that Branchloom is up to date here and at the team owner.',
