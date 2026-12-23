@@ -964,7 +964,11 @@ export interface StudioAPI {
   exportMemoryVault(projectId: string): Promise<MemoryVaultExportResult | null>;
   previewMemoryVaultImport(projectId: string): Promise<MemoryVaultImportPreview | null>;
   acceptMemoryVaultImport(input: { projectId: string; token: string; keys: string[] }): Promise<MemoryVaultImportResult>;
-  transcribe(audio: Uint8Array, language?: import('./dictation-language').DictationLanguage): Promise<string>;
+  /** The id lets `cancelTranscription` end this recognition. */
+  transcribe(audio: Uint8Array, language?: import('./dictation-language').DictationLanguage, id?: string): Promise<string>;
+  cancelTranscription(id: string): Promise<void>;
+  /** The computer was locked or went to sleep. A recording must not go on behind that. */
+  onDeviceLocked(callback: () => void): () => void;
   onSessionEvent(callback: (event: SessionEvent) => void): () => void;
   browserState(): Promise<BrowserState>;
   browserUse(owner: import('./browser-space').BrowserOwner): Promise<BrowserState>;

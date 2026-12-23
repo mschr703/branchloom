@@ -1,0 +1,192 @@
+import { dictationField, insertDictation, type WritingField } from './dictation-field';
+import { dictationLanguage } from './dictation-language';
+import { failureText } from './failure-text';
+import { isMouseShortcut, isShortcut } from './shortcuts';
+import { openMicrophone, VoiceError, type VoiceProblem, type VoiceRecording } from './voice-recorder';
+import { voiceSettings } from './voice-settings';
+
+export type DictationNote = 'short' | 'noField' | 'secret' | 'locked';
+export type DictationPhase = { kind: 'idle' } | { kind: 'opening' }
+  | { kind: 'recording'; microphone: string; startedAt: number }
+  | { kind: 'working'; because: 'limit' | 'lost' | null }
+  | { kind: 'note'; note: DictationNote }
+  | { kind: 'failed'; problem: VoiceProblem | 'recognition'; detail: string };
+export interface DictationView {
+  phase: DictationPhase;
+  /** Words that did not go into a field by themselves. They wait until the person places or discards them. */
+  held: { text: string; reason: 'moved' | 'full' } | null;
+  /** Where waiting words would go. */
+  target: WritingField | null;
+}
+
+/** Marks the panel, so that using it does not count as leaving the field. */
+export const DICTATION_PANEL = 'data-dictation-panel';
+const SHORTEST_MS = 300;
+const NOTE_MS = 4000;
+const inPanel = (element: Element | null) => Boolean(element?.closest(`[${DICTATION_PANEL}]`));
+const writable = (element: Element | null) => { const field = dictationField(element); return field === 'secret' ? null : field; };
+
+/** Records while the talk key is held and puts the words into the field the person is writing in. It never sends anything. */
+export function createDictation() {
+  let view: DictationView = { phase: { kind: 'idle' }, held: null, target: null };
+  const watchers = new Set<() => void>();
+  let field: WritingField | null = null;
+  let recording: VoiceRecording | null = null;
+  let opening: AbortController | null = null;
+  let running: string | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** The key or mouse button that is down. A held key repeats, and none of that may reach the field. */
+  let key: { code: string; name: string; modifiers: string[] } | null = null;
+  let mouse: number | null = null;
+
+  const show = (change: Partial<DictationView>) => { view = { ...view, ...change }; watchers.forEach(notify => notify()); };
+  function phase(next: DictationPhase) {
+    clearTimeout(timer);
+    show({ phase: next });
+    if (next.kind === 'note' && next.note !== 'locked') timer = setTimeout(() => show({ phase: { kind: 'idle' } }), NOTE_MS);
+  }
+
+  /** Whatever is going on ends without a result. */
+  function drop(next: DictationPhase = { kind: 'idle' }) {
+    opening?.abort(); opening = null;
+    recording?.discard(); recording = null;
+    if (running) void window.studio.cancelTranscription(running).catch(() => undefined);
+    running = null;
+    phase(next);
+  }
+
+  async function start() {
+    if (['opening', 'working'].includes(view.phase.kind)) return;
+    // Speaking on within the run-on continues the same recording.
+    if (recording) { clearTimeout(timer); return; }
+    const found = dictationField(document.activeElement);
+    if (!found || found === 'secret') { phase({ kind: 'note', note: found ?? 'noField' }); return; }
+    field = found;
+    if (!inPanel(found)) show({ target: found });
+    const mine = opening = new AbortController();
+    phase({ kind: 'opening' });
+    try {
+      const opened = await openMicrophone({ signal: mine.signal, onEnd: reason => { if (recording === opened) void finish(reason); } });
+      if (!opened) return;
+      opening = null;
+      recording = opened;
+      phase({ kind: 'recording', microphone: opened.microphone, startedAt: opened.startedAt });
+    } catch (reason) {
+      if (mine.signal.aborted) return;
+      opening = null;
+      phase({ kind: 'failed', problem: reason instanceof VoiceError ? reason.problem : 'failed', detail: '' });
+    }
+  }
+
+  function letGo() {
+    if (opening) drop({ kind: 'note', note: 'short' });
+    else if (recording && Date.now() - recording.startedAt < SHORTEST_MS) drop({ kind: 'note', note: 'short' });
+    else if (recording) { clearTimeout(timer); timer = setTimeout(() => void finish(), voiceSettings().tail); }
+  }
+
+  /** The field or the window is no longer the one the person is talking to. */
+  function interrupt() {
+    if (opening) drop(); else if (recording) void finish();
+  }
+
+  async function finish(because: 'limit' | 'lost' | null = null) {
+    const { finish: close } = recording!;
+    recording = null;
+    const id = running = crypto.randomUUID();
+    const clip = close();
+    phase({ kind: 'working', because });
+    let text: string;
+    try { text = (await window.studio.transcribe(await clip, dictationLanguage(), id)).trim(); }
+    catch (reason) {
+      if (running !== id) return;
+      running = null;
+      phase({ kind: 'failed', ...reason instanceof VoiceError ? { problem: reason.problem, detail: '' } : { problem: 'recognition', detail: failureText(reason) } });
+      return;
+    }
+    if (running !== id) return;
+    running = null;
+    const here = field?.isConnected && document.activeElement === field && writable(field);
+    const placed = here && insertDictation(field!, text, dictationLanguage());
+    if (!placed) show({ held: { text: [view.held?.text, text].filter(Boolean).join(' '), reason: here ? 'full' : 'moved' } });
+    phase({ kind: 'idle' });
+  }
+
+  function consume(event: Event) { event.preventDefault(); event.stopImmediatePropagation(); }
+  const isKey = (event: KeyboardEvent) => key !== null && (key.code ? event.code === key.code : event.key === key.name);
+
+  function down(event: KeyboardEvent) {
+    if (key && isKey(event)) { consume(event); return; }
+    if (event.key === 'Escape' && (opening || recording || running)) { consume(event); drop(); return; }
+    if (event.repeat || !isShortcut('dictate', event) || document.activeElement?.closest('.xterm')) return;
+    consume(event);
+    key = { code: event.code, name: event.key, modifiers: [event.ctrlKey && 'Control', event.metaKey && 'Meta', event.altKey && 'Alt', event.shiftKey && 'Shift'].filter(name => name !== false) };
+    void start();
+  }
+  function up(event: KeyboardEvent) {
+    if (!key) return;
+    if (isKey(event)) { consume(event); key = null; letGo(); }
+    // Without its modifier the shortcut is no longer held. Letting go of Alt alone would open the window menu.
+    else if (key.modifiers.includes(event.key)) { event.preventDefault(); key.modifiers = []; letGo(); }
+  }
+  function mouseDown(event: MouseEvent) {
+    if (event.button === mouse) { consume(event); return; }
+    if (mouse !== null || !isMouseShortcut('dictate', event) || document.activeElement?.closest('.xterm')) return;
+    consume(event);
+    mouse = event.button;
+    void start();
+  }
+  function mouseUp(event: MouseEvent) {
+    if (mouse === null || event.button !== mouse) return;
+    consume(event);
+    mouse = null;
+    letGo();
+  }
+  /** A middle click would open links, a side button would go back. */
+  function mouseClick(event: MouseEvent) { if (isMouseShortcut('dictate', event)) consume(event); }
+
+  function focus() {
+    const active = document.activeElement;
+    if (inPanel(active)) return;
+    if ((opening || recording) && active !== field) interrupt();
+    const next = writable(active);
+    if (next && next !== view.target) show({ target: next });
+  }
+  function away() { key = null; mouse = null; interrupt(); }
+  function hidden() { if (document.visibilityState === 'hidden') away(); }
+  function locked() {
+    key = null; mouse = null;
+    if (opening || recording || running) drop({ kind: 'note', note: 'locked' });
+  }
+
+  return {
+    view: () => view,
+    subscribe(notify: () => void) { watchers.add(notify); return () => { watchers.delete(notify); }; },
+    /** Listens before anything else in the window does, because many fields keep their keys to themselves. */
+    attach() {
+      const stop = new AbortController();
+      const options = { capture: true, signal: stop.signal };
+      window.addEventListener('keydown', down, options);
+      window.addEventListener('keyup', up, options);
+      window.addEventListener('mousedown', mouseDown, options);
+      window.addEventListener('mouseup', mouseUp, options);
+      window.addEventListener('auxclick', mouseClick, options);
+      window.addEventListener('focusin', focus, options);
+      window.addEventListener('blur', event => { if (!(event.target instanceof Node)) away(); }, options);
+      document.addEventListener('visibilitychange', hidden, options);
+      const unlock = window.studio.onDeviceLocked?.(locked);
+      return () => { stop.abort(); unlock?.(); key = null; mouse = null; drop(); };
+    },
+    cancel: () => drop(),
+    dismiss() { if (view.phase.kind === 'note' || view.phase.kind === 'failed') phase({ kind: 'idle' }); },
+    edit(text: string) { if (view.held) show({ held: { ...view.held, text } }); },
+    /** Places the waiting words where the person has put the caret. */
+    insert() {
+      const { held, target } = view;
+      if (!held || !target?.isConnected || !writable(target)) return;
+      target.focus();
+      if (insertDictation(target, held.text, dictationLanguage())) show({ held: null }); else show({ held: { ...held, reason: 'full' } });
+    },
+    discard: () => show({ held: null }),
+  };
+}
+export type DictationControl = ReturnType<typeof createDictation>;

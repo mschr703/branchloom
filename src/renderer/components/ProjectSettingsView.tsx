@@ -10,7 +10,6 @@ import type { SharedProjectTarget } from '../use-team-projects';
 import { AccountActions } from './AccountEntry';
 import { AgentBrowserSettings } from './AgentBrowserSettings';
 import { DeviceRunLimitSettings } from './DeviceRunLimit';
-import { DictationLanguageSettings } from './DictationLanguageSettings';
 import { LocalWorkflowSettings } from './LocalWorkflowSettings';
 import { ProjectAgentRights } from './ProjectAgentRights';
 import { ProjectDirectReviewRoute } from './ProjectDirectReviewRoute';
@@ -23,9 +22,10 @@ import { ThemeSettings } from './ThemeSettings';
 import { PerformanceSettings } from './PerformanceSettings';
 import { ShortcutSettings } from './ShortcutSettings';
 import { BoardSizeSettings } from './BoardSizeSettings';
+import { VoiceInputSettings } from './VoiceInputSettings';
 import './app-language-settings.css';
 
-export type SettingsSection = 'app' | 'shortcuts' | 'project' | 'agents' | 'browser' | 'team' | 'workflows' | 'updates';
+export type SettingsSection = 'app' | 'shortcuts' | 'voice' | 'project' | 'agents' | 'browser' | 'team' | 'workflows' | 'updates';
 
 export function ProjectSettingsView({ project, teamLinked, sharedProject, language = 'de', onLanguageChange, onOpenAgents, onOpenTeam,
   onOpenWorkflows, onNavigate, initialSection, theme = 'light', onThemeChange }: {
@@ -46,8 +46,8 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
   const t = settingsCopy[language];
   const first = sharedProject ? 'team' : 'app';
   const [selected, setSelected] = useState<SettingsSection>(initialSection ?? first);
-  const sections: SettingsSection[] = sharedProject ? ['app', 'shortcuts', ...sharedSettingsSections, 'updates']
-    : project ? ['app', 'shortcuts', 'project', 'agents', 'workflows', 'browser', 'team', 'updates'] : ['app', 'shortcuts', 'updates'];
+  const sections: SettingsSection[] = sharedProject ? ['app', 'shortcuts', 'voice', ...sharedSettingsSections, 'updates']
+    : project ? ['app', 'shortcuts', 'voice', 'project', 'agents', 'workflows', 'browser', 'team', 'updates'] : ['app', 'shortcuts', 'voice', 'updates'];
   const active = sections.includes(selected) ? selected : first;
   const destinations = { team: onOpenTeam, agents: onOpenAgents, workflows: onOpenWorkflows };
   const name = sharedProject ? sharedProject.projectName : project?.name;
@@ -106,13 +106,17 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
               </label>)}
             </fieldset>
           </div>
-          <DictationLanguageSettings language={language} />
           <DeviceRunLimitSettings language={language} />
         </section>
         <section id="settings-panel-shortcuts" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-shortcuts" hidden={active !== 'shortcuts'}>
           <div className="app-settings-panel-heading"><h3>{t.shortcuts}</h3>
             <SettingsScope scope="device" language={language} /></div>
           {active === 'shortcuts' && <ShortcutSettings language={language} />}
+        </section>
+        <section id="settings-panel-voice" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-voice" hidden={active !== 'voice'}>
+          <div className="app-settings-panel-heading"><h3>{t.voice}</h3>
+            <SettingsScope scope="device" language={language} /></div>
+          {active === 'voice' && <VoiceInputSettings language={language} />}
         </section>
         {sharedProject ? sharedSettingsSections.map(section =>
           <section key={section} id={`settings-panel-${section}`} className="app-settings-panel" role="tabpanel"

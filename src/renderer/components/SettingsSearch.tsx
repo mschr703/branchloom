@@ -27,12 +27,12 @@ export function SettingsSearch({ source, language, canOpen, onOpen }: {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
-  const hits = findSettings(query, source, language).filter(hit => !hit.go || canOpen(hit.go));
+  const hits = findSettings(query, source, language).filter(hit => canOpen(hit.go));
   const active = Math.min(index, hits.length - 1);
   const shown = open && hits.length > 0;
 
   function reset() { setQuery(''); setIndex(0); setOpen(false); }
-  function choose(place: SettingPlace | null | undefined) {
+  function choose(place: SettingPlace | undefined) {
     if (!place) return;
     reset();
     onOpen(place);
@@ -73,12 +73,11 @@ export function SettingsSearch({ source, language, canOpen, onOpen }: {
     </div>
     <ul id={`${id}-list`} className="settings-search-results" role="listbox" aria-label={t('results')} hidden={!shown}>
       {shown && hits.map((hit, position) => <li key={hit.id} id={`${id}-${position}`} role="option"
-        aria-selected={position === active} aria-disabled={!hit.go || undefined}
+        aria-selected={position === active}
         onMouseDown={event => event.preventDefault()} onMouseMove={() => { if (position !== active) setIndex(position); }}
         onClick={() => choose(hit.go)}>
-        <strong>{hit.title}{hit.go && !('section' in hit.go) && <ArrowUpRight size={14} aria-hidden="true" />}</strong>
-        {hit.scope ? <small><span>{hit.place}</span><SettingsScope scope={hit.scope} language={language} /></small>
-          : <small>{hit.note}</small>}
+        <strong>{hit.title}{!('section' in hit.go) && <ArrowUpRight size={14} aria-hidden="true" />}</strong>
+        <small><span>{hit.place}</span><SettingsScope scope={hit.scope} language={language} /></small>
       </li>)}
     </ul>
     <p className={query && open && !hits.length ? 'settings-search-none' : 'sr-only'} role="status">

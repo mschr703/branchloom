@@ -14,7 +14,8 @@ import { settingsCopy } from './components/settings-language';
 import { gitDefaultsText } from './components/git-defaults-language';
 import { performanceCopy } from './components/performance-language';
 import { shortcutText } from './shortcut-language';
-import { missingNotes, settingsSearchText, settingTitles, settingWords } from './settings-search-language';
+import { voiceText } from './voice-language';
+import { settingsSearchText, settingTitles, settingWords } from './settings-search-language';
 
 /** No project, a local folder, a local folder that serves a team, or a team project opened from its server. */
 export type SettingsSource = 'none' | 'local' | 'linked' | 'shared';
@@ -24,11 +25,9 @@ export type SettingPlace = { section: SettingsSection; target?: string } | { vie
 export interface SettingHit {
   id: string;
   title: string;
-  /** Null when Branchloom does not offer this setting. `note` then says so. */
-  go: SettingPlace | null;
-  scope: SettingScope | null;
+  go: SettingPlace;
+  scope: SettingScope;
   place: string;
-  note?: string;
 }
 type Title = (language: LanguagePreference) => string;
 type Entry = { id: keyof typeof settingWords | 'managerEffort'; title: Title; words: Record<LanguagePreference, string>;
@@ -49,7 +48,8 @@ function entries(source: SettingsSource): Entry[] {
     add('performance', language => performanceCopy[language].title, w.performance, 'device', { section: 'app', target: '[aria-labelledby="app-performance-heading"]' }),
     add('shortcuts', language => shortcutText(language).title, w.shortcuts, 'device', { section: 'shortcuts' }),
     add('language', language => languageText(language, 'language'), w.language, 'device', { section: 'app', target: '[aria-labelledby="app-language-heading"]' }),
-    add('dictation', general('dictation'), w.dictation, 'device', { section: 'app', target: '[aria-labelledby="app-dictation-heading"]' }),
+    add('dictation', general('dictation'), w.dictation, 'device', { section: 'voice', target: '[aria-labelledby="app-dictation-heading"]' }),
+    add('talkKey', language => voiceText(language).key, w.talkKey, 'device', { section: 'voice', target: '.voice-key' }),
     add('deviceRuns', language => deviceRunCopy(language).title, w.deviceRuns, 'device', { section: 'app', target: '.device-run-settings' }),
     add('answerPause', language => answerPauseCopy(language).title, w.answerPause, 'device', { section: 'app', target: '.answer-pause-settings' }),
     add('questionJump', language => questionJumpCopy(language).title, w.questionJump, 'device', { section: 'app', target: '.question-jump-settings' }),
@@ -79,9 +79,6 @@ function entries(source: SettingsSource): Entry[] {
   ];
 }
 
-/** Known gaps. Naming them is more honest than an empty list or a loosely related hit. */
-const gaps = ['pushToTalk'] as const;
-
 function normalize(value: string): string {
   return value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[-_’']/g, '');
 }
@@ -102,7 +99,7 @@ export function findSettings(query: string, source: SettingsSource, language: La
   const consider = (hit: SettingHit, english: string, words: Record<LanguagePreference, string>) => {
     const title = wordsOf(hit.title);
     const synonyms = wordsOf([english, words[language], words.en].join(' '));
-    const where = wordsOf(hit.scope ? hit.place + ' ' + text(hit.scope) : '');
+    const where = wordsOf(hit.place + ' ' + text(hit.scope));
     const scores = terms.map(term => Math.max(rank(term, title, title[0]?.startsWith(term) ? 6 : 5, 4),
       rank(term, synonyms, 3, 2), rank(term, where, 1, 1)));
     if (scores.every(Boolean)) hits.push({ hit, score: scores.reduce((sum, score) => sum + score, 0) });
@@ -113,7 +110,5 @@ export function findSettings(query: string, source: SettingsSource, language: La
         : 'account' in go ? accountText(language)('profileTeams') : notificationCopy[language].notifications;
     consider({ id, title: title(language), scope, go, place }, title('en'), words);
   }
-  for (const id of gaps) consider({ id, title: settingTitles[id][language], scope: null, go: null, place: '',
-    note: missingNotes[id][language] }, settingTitles[id].en, settingWords[id]);
   return hits.sort((left, right) => right.score - left.score).map(({ hit }) => hit);
 }

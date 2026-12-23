@@ -17,7 +17,7 @@ Dieselbe Taste darf in Bereichen, die nie gleichzeitig zuhören, Verschiedenes t
 | --- | --- | --- |
 | Überall | Projektsuche mit Strg+K | Mit Strg oder Alt, oder eine F-Taste |
 | Auf dem Board | Karte verschieben mit M | Auch einzelne Buchstaben, aber nicht Enter, Leertaste und Pfeile |
-| Beim Schreiben | Senden mit Strg+Enter | Mit Strg oder Alt, oder eine F-Taste |
+| Beim Schreiben | Senden mit Strg+Enter | Mit Strg oder Alt, oder eine F-Taste. Zum Diktieren auch die mittlere Maustaste und die beiden seitlichen. |
 | Im Terminal | Terminal verlassen mit F6 | F-Tasten oder Strg mit Umschalt. Alles andere gehört dem laufenden Programm. |
 | Ansichten öffnen | Nichts | Wie „Überall“ |
 | Auf dem Whiteboard | Notiz mit N, Text mit T, Spalte mit C, Liste mit K, Linie mit L, Verbinden mit V, Einpassen mit F, alle auswählen mit Strg+A, Rückgängig mit Strg+Z, Wiederholen mit Strg+Umschalt+Z oder Strg+Y, Übersicht mit ? | Auch einzelne Buchstaben, aber nicht Enter, Leertaste, Pfeile und Entf |
@@ -27,6 +27,7 @@ Dieselbe Taste darf in Bereichen, die nie gleichzeitig zuhören, Verschiedenes t
 - Auf kyrillischen Tastaturen zählt der Platz der Taste, auf lateinischen der aufgedruckte Buchstabe. AltGr und Strg mit Alt sind ausgeschlossen, weil Windows beides nicht unterscheidet.
 - Auf dem Whiteboard gelten die Tasten, solange du auf der Fläche arbeitest, nie beim Schreiben in einer Box oder im Chat. Knöpfe und Hinweise nennen immer die Taste, die gerade gilt.
 - Tasten von Windows, vom Fenstermenü und von der Textbearbeitung sind gesperrt, zum Beispiel Strg+C, Strg+Z, Strg+R und Alt+F4.
+- **Diktieren** wirkt, solange du die Taste gedrückt hältst, und ist anfangs nicht belegt. Mehr dazu unter [Lokale Spracheingabe](VOICE.md#mit-gehaltener-taste-diktieren).
 - Das Terminal behält immer mindestens ein Kürzel zum Verlassen. Sonst käme man mit der Tastatur nicht mehr heraus.
 
 ## Noch nicht einstellbar

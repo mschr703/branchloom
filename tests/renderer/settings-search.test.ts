@@ -76,8 +76,7 @@ describe('settings search', () => {
     for (const source of sources) for (const { value } of LANGUAGE_OPTIONS) {
       for (const hit of findSettings('e', source, value)) {
         expect(hit.title).not.toBe('');
-        expect(hit.go === null).toBe(hit.scope === null);
-        if (hit.go) expect(hit.place).not.toBe('');
+        expect(hit.place).not.toBe('');
       }
     }
     expect(findSettings('Nachtmodus', 'local', 'de')[0]).toMatchObject({ scope: 'device', place: 'App' });
@@ -110,13 +109,6 @@ describe('settings search', () => {
         expect(findSettings(word, source, 'de')[0], word).toMatchObject({ id: 'boardSize', scope: 'device', go: { section: 'app' } });
     expect(findSettings('column width', 'shared', 'en')[0]).toMatchObject({ id: 'boardSize' });
     expect(findSettings('列宽', 'local', 'zh-CN')[0]).toMatchObject({ id: 'boardSize' });
-  });
-
-  it('says plainly when Branchloom has no such setting instead of pointing somewhere else', () => {
-    const [hit, ...rest] = findSettings('Push-to-Talk', 'local', 'de');
-    expect(hit).toMatchObject({ id: 'pushToTalk', go: null, scope: null });
-    expect(hit!.note).toMatch(/noch nicht|keine/i);
-    expect(rest).toEqual([]);
   });
 
   it('shows nothing for an empty, unknown or hostile query', () => {

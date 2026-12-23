@@ -5,7 +5,8 @@ import { AgentIdentity } from './AgentIdentity';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { boardCount, boardLabels } from '../board-language';
 import { viewName } from '../project-views';
-import { dictationLanguage } from '../dictation-language';
+import { useVoiceClip } from '../use-voice-clip';
+import { voiceText } from '../voice-language';
 import { languageLocale } from '../language';
 import { workCopy } from './work-chat-copy';
 import { useUiLanguage } from '../ui-language';
@@ -176,6 +177,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [labels, setLabels] = useState(card.labels);
   const [agentId, setAgentId] = useState('');
   const [prompt, setPrompt] = useState('');
+  const voice = useVoiceClip(text => setPrompt(old => [old.trim(), text].filter(Boolean).join(' ')), language);
   const [includeDescription, setIncludeDescription] = useState(true);
   const promptField = useRef<HTMLTextAreaElement>(null);
   const [checkFocus, setCheckFocus] = useState<{ cardId: string; field: 'prompt' | 'qa' | 'replay' } | null>(null);
@@ -190,9 +192,6 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [message, setMessage] = useState('');
   const [sessionChoice, setSessionChoice] = useState<string | null>(focusSessionId ?? null);
   const [clockNow, setClockNow] = useState(() => Date.now());
-  const [recording, setRecording] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
-  const [voiceError, setVoiceError] = useState('');
   const [archiveError, setArchiveError] = useState('');
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [trash, setTrash] = useState<TrashChange>();
@@ -213,8 +212,6 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const conflictRequest = useRef(0);
   const conflictInFlight = useRef(false);
   const conflictSessionKey = useRef('');
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
   const drawerRef = useRef<HTMLElement | null>(null);
   useKeptFocus(drawerRef);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -265,7 +262,6 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   useEffect(() => { if (focusReviewComment) setShowDiffReview(true); }, [card.id, focusReviewComment?.id, focusReviewComment?.token]);
   useEffect(() => { setCriterionReviewFocus(null); }, [focusReviewComment?.token]);
   useEffect(() => { setCriterionQaFocus(null); }, [focusQaReport?.token]);
-  useEffect(() => () => { recorderRef.current?.stop(); streamRef.current?.getTracks().forEach((track) => track.stop()); }, []);
   useEffect(() => () => { conflictRequest.current += 1; conflictInFlight.current = false; }, []);
 
   const sessions = useMemo(() => snapshot.sessions.filter((item) => item.cardId === card.id).sort((a, b) => b.startedAt.localeCompare(a.startedAt)), [snapshot.sessions, card.id]);
@@ -456,44 +452,6 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     if (sent !== null) setMessage('');
   }
 
-  async function startRecording() {
-    setVoiceError('');
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setVoiceError(cardPanelCopy.de.noMic);
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      const preferred = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find((type) => MediaRecorder.isTypeSupported(type));
-      const recorder = new MediaRecorder(stream, preferred ? { mimeType: preferred } : undefined);
-      recorderRef.current = recorder;
-      const chunks: Blob[] = [];
-      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-      recorder.onerror = () => setVoiceError(cardPanelCopy.de.recordFailed);
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
-        setRecording(false);
-        if (chunks.length === 0) { setVoiceError(cardPanelCopy.de.recordEmpty); return; }
-        setTranscribing(true);
-        try {
-          const audio = new Uint8Array(await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer());
-          const text = await window.studio.transcribe(audio, dictationLanguage());
-          setPrompt((old) => [old.trim(), text.trim()].filter(Boolean).join(' '));
-        } catch (reason) {
-          setVoiceError(reason instanceof Error ? reason.message : String(reason));
-        } finally { setTranscribing(false); }
-      };
-      recorder.start(250);
-      setRecording(true);
-    } catch (reason) {
-      streamRef.current?.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-      setVoiceError(reason instanceof Error ? reason.message : String(reason));
-    }
-  }
-
   return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closePanel(); }}>
     {preview.pane}
     <aside ref={drawerRef} tabIndex={-1} className="card-drawer" role="dialog" aria-modal={besideChat ? undefined : true} aria-labelledby={`card-dialog-title-${card.id}`} onKeyDown={(event) => {
@@ -631,10 +589,11 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           ? <p className="field-help">{t.saveForMemory}</p>
           : <CardMemoryPicker key={memoryKey} request={request} onChange={chooseMemory} />)}
         {memoryNotice && !hasRunningSession && <p className="inline-note" role="status">{t[memoryNotice]}</p>}
-        <div className="agent-actions"><button className="primary-button" type="button" disabled={starting || Boolean(card.archivedAt) || !chosenAgent || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : t.start}</button><button type="button" className={recording ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || transcribing} onClick={() => recording ? recorderRef.current?.stop() : void startRecording()} title={recording ? t.stopRecording : t.voice}>{recording ? <MicOff size={17} /> : <Mic size={17} />}{transcribing ? t.transcribing : recording ? t.stopRecording : t.speak}</button></div>
+        <div className="agent-actions"><button className="primary-button" type="button" disabled={starting || Boolean(card.archivedAt) || !chosenAgent || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : t.start}</button><button type="button" className={voice.state === 'recording' ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || voice.state === 'opening' || voice.state === 'working'} onClick={voice.toggle} title={voice.state === 'recording' ? t.stopRecording : t.voice}>{voice.state === 'recording' ? <MicOff size={17} /> : <Mic size={17} />}{voice.state === 'working' ? t.transcribing : voice.state === 'recording' ? t.stopRecording : t.speak}</button>
+          {voice.state !== 'idle' && <button type="button" className="text-button" aria-label={voiceText(language).cancelRecording} onClick={voice.cancel}>{voiceText(language).cancel}</button>}</div>
         {starting && useWorktree ? <CardScriptRun cardId={card.id} /> : null}
         <AgentHandoffPanel key={`handoff-${card.id}`} card={card} sourceSession={session} targetAgentId={chosenAgentId} useWorktree={useWorktree} queueRunning={snapshot.queue?.state === 'running'} mutate={mutate} />
-        {voiceError ? <p className="inline-error" role="alert">{diagnostic(voiceError)}</p> : null}
+        {voice.error && <p className="inline-error" role="alert">{voice.error}</p>}
         {enabledAgents.length === 0 ? <p className="inline-note">{t.noProfiles}</p> : null}
         <div className="drawer-divider" />
         <div ref={sessionHeadingRef} className="section-heading" tabIndex={-1}><Terminal size={19} /><h3>{t.terminal}</h3><span className={session?.state === 'running' ? 'session-state running' : 'session-state'}>{session?.answerPausedAt ? answerPauseCopy(language).paused : session?.state === 'running' ? t.running : session?.state === 'failed' ? t.failed : session?.state === 'exited' ? t.ended : session?.state === 'stopped' ? t.requested : t.noRun}</span></div>

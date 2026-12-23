@@ -776,7 +776,13 @@ const studio: StudioAPI = {
   exportMemoryVault: (projectId) => invoke('exportMemoryVault', projectId),
   previewMemoryVaultImport: (projectId) => invoke('previewMemoryVaultImport', projectId),
   acceptMemoryVaultImport: (input) => invoke('acceptMemoryVaultImport', input),
-  transcribe: (audio, language) => invoke('transcribe', audio, language),
+  transcribe: (audio, language, id) => invoke('transcribe', audio, language, id),
+  cancelTranscription: (id) => invoke('cancelTranscription', id),
+  onDeviceLocked: (callback) => {
+    const listener = (): void => callback();
+    ipcRenderer.on('studio:device-locked', listener);
+    return () => ipcRenderer.removeListener('studio:device-locked', listener);
+  },
   onSessionEvent: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, payload: SessionEvent): void => callback(payload);
     ipcRenderer.on('studio:session-event', listener);

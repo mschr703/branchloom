@@ -28,8 +28,12 @@ export function comboOf(press: KeyPress): Combo | null {
   return (mod ? 'Mod+' : '') + (press.altKey ? 'Alt+' : '') + (shift ? 'Shift+' : '') + key;
 }
 
+/** The middle button and the two at the side. Left and right keep their meaning. */
+export const mouseCombo = (button: number): Combo | null => ({ 1: 'Mouse3', 3: 'Mouse4', 4: 'Mouse5' } as Record<number, Combo>)[button] ?? null;
+
 export function isCombo(value: unknown): value is Combo {
   if (typeof value !== 'string') return false;
+  if (/^Mouse[345]$/.test(value)) return true;
   const key = value.replace(/^(?:Mod\+|Alt\+)?(?:Shift\+)?/, '');
   return letterOrDigit.test(key) || named.test(key) || [...key].length === 1 && key !== '+' && !/\s|\p{C}/u.test(key) && key === key.toUpperCase();
 }

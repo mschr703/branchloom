@@ -47,6 +47,8 @@ export interface VoiceRuntimeOptions {
   modelDirectory?: string;
   timeoutMs?: number;
   spawnProcess?: typeof spawn;
+  /** Ends the speech model as soon as nobody waits for the words any more. */
+  signal?: AbortSignal;
 }
 
 function defaultModelDirectory(): string {
@@ -99,6 +101,7 @@ export async function transcribeAudio(audio: Uint8Array, options: VoiceRuntimeOp
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      options.signal?.removeEventListener('abort', cancelled);
       if (result instanceof Error) reject(result);
       else resolve(result);
     };
@@ -106,6 +109,9 @@ export async function transcribeAudio(audio: Uint8Array, options: VoiceRuntimeOp
       child.kill();
       finish(new Error('Die lokale Transkription hat das Zeitlimit von zwei Minuten erreicht.'));
     }, timeoutMs);
+
+    const cancelled = (): void => { finish(new Error('Die Erkennung wurde abgebrochen.')); child.kill(); };
+    options.signal?.addEventListener('abort', cancelled, { once: true });
 
     child.on('error', () => finish(new Error('Lokale Spracherkennung konnte Python nicht starten. Siehe docs/VOICE.md.')));
     child.stdout.on('data', (chunk: Buffer) => {

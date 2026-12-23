@@ -109,7 +109,7 @@ it('sends the chosen language with a card dictation and only fills the text fiel
   await act(async () => root.render(createElement(CardPanel, { card: snapshot.cards[0]!, snapshot, mutate,
     onClose: () => undefined, onOpenCard: () => undefined })));
   await click('Sprechen'); await click('Aufnahme beenden');
-  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'en');
+  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'en', expect.any(String));
   expect([...host.querySelectorAll('textarea')].some(item => item.value === 'dictated text')).toBe(true);
   expect(mutate).not.toHaveBeenCalled();
 });
@@ -120,5 +120,5 @@ it('sends the chosen language with a design request and names it next to the but
     queueState: 'off', onOpenCard: () => undefined, onCreated: () => undefined, onCancel: () => undefined })));
   expect(host.textContent).toContain('Diktatsprache: 简体中文');
   await click('Wunsch aufnehmen'); await click('Aufnahme beenden');
-  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'zh-CN');
+  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'zh-CN', expect.any(String));
 });

@@ -1,0 +1,22 @@
+.dictation-panel { position: fixed; inset: auto auto 20px 50%; translate: -50% 0; box-sizing: border-box; width: min(460px, calc(100vw - 24px)); margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 8px 24px #0000002e; color: var(--text); font-size: 14px; line-height: 1.4; text-align: left; }
+.dictation-panel[data-place='top'] { inset: 60px auto auto 50%; }
+.dictation-state { display: flex; align-items: center; gap: 12px; }
+.dictation-state p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.dictation-panel small { display: block; color: var(--muted); font-size: 12px; }
+.dictation-state p small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dictation-dot { flex: none; width: 10px; height: 10px; border: 2px solid var(--muted); border-radius: 50%; }
+.dictation-dot[data-on] { border-color: var(--danger); background: var(--danger); animation: dictation-on 1.6s ease-in-out infinite; }
+@keyframes dictation-on { 50% { opacity: .45; } }
+.dictation-time { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.dictation-time[data-ending] { color: var(--danger); font-weight: 620; }
+.dictation-state button, .dictation-actions button { flex: none; min-height: 34px; font-size: 13px; }
+.dictation-state + .dictation-held { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.dictation-held { display: grid; gap: 8px; }
+.dictation-held p { margin: 0; font-size: 13px; }
+:root[data-theme] .dictation-held textarea { width: 100%; min-height: 72px; resize: vertical; font-size: 14px; }
+.dictation-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.dictation-actions .primary-button { min-width: 0; max-width: 100%; }
+@media (max-width: 600px) {
+  .dictation-panel { bottom: 12px; }
+  .dictation-state button, .dictation-actions button { min-height: 44px; }
+}

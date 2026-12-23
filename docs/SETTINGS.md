@@ -4,7 +4,7 @@
 
 - Pfeiltasten wählen einen Treffer, Enter öffnet ihn, Escape leert die Suche.
 - Ein Treffer in den Einstellungen öffnet die Rubrik und setzt den Fokus auf den Schalter. Ein Treffer mit Pfeil führt ins Board, zu den Agenten, zum Team, zum Konto oder in die Einstellungen der Mitteilungen.
-- Es erscheinen nur Einstellungen, die es im geöffneten Projekt gibt. Für häufig gesuchte, noch fehlende Einstellungen sagt die Suche das ausdrücklich.
+- Es erscheinen nur Einstellungen, die es im geöffneten Projekt gibt.
 
 ## Für wen gilt eine Änderung?
 
@@ -23,8 +23,10 @@ Unter **Darstellung & Sprache** stehen Spaltenbreite, leere Spalten und die Leis
 
 Die Rubrik **Tastenkürzel** zeigt alle Kürzel auf diesem Gerät und lässt dich sie ändern. Bereiche, Konflikte und gesperrte Tasten beschreibt [Tastenkürzel](SHORTCUTS.md).
 
+## Spracheingabe
+
+Die Rubrik **Spracheingabe** enthält die Taste zum Diktieren, das Mikrofon, den Nachlauf und die [Diktatsprache](VOICE.md#diktatsprache). Diese ist von der Sprache der Oberfläche getrennt. Wie das Diktat abläuft, beschreibt [Lokale Spracheingabe](VOICE.md#mit-gehaltener-taste-diktieren).
+
 ## Workflow-Regeln
 
 In einem lokalen Projekt zeigt **Workflows** die Regeln, die auch im Board gelten: Zustand und eingeschaltete Zusatzregeln der Warteschlange sowie Agent, Startart, Modell und Denkstufe jeder Spalte. Beim Modell steht, ob es aus der Spalte oder dem Agentenprofil kommt. Die Rubrik ändert nichts. Spaltenregeln änderst du über den Stift im Board, Warteschlange und Abläufe unter **Workflows**.
-
-Die [Diktatsprache](VOICE.md#diktatsprache) ist von der Sprache der Oberfläche getrennt.

@@ -10,7 +10,6 @@
 .settings-search-results[hidden] { display: none; }
 .settings-search-results li { display: grid; gap: 3px; padding: 9px 10px; border-radius: 5px; color: var(--text); cursor: pointer; }
 .settings-search-results li[aria-selected='true'] { background: var(--surface-2); }
-.settings-search-results li[aria-disabled] { cursor: default; }
 .settings-search-results strong { display: flex; align-items: center; gap: 5px; font-size: 14px; font-weight: 600; line-height: 1.35; }
 .settings-search-results strong svg { flex: none; color: var(--muted); }
 .settings-search-results small { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--muted); font-size: 13px; line-height: 1.4; }

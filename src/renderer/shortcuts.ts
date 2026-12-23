@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { comboOf, isCombo, type Combo, type KeyPress } from '../shared/shortcuts';
+import { comboOf, isCombo, mouseCombo, type Combo, type KeyPress } from '../shared/shortcuts';
 import type { View } from './project-views';
 
 /** Where a shortcut listens. The same key may do different things in areas that never listen together. */
@@ -7,7 +7,7 @@ export type ShortcutArea = 'app' | 'board' | 'text' | 'terminal' | 'whiteboard';
 
 export const shortcutViews = ['board', 'ideas', 'whiteboard', 'workflows', 'calendar', 'chat', 'team', 'decisions', 'memory', 'design',
   'agents', 'terminal', 'browser', 'settings'] as const satisfies readonly View[];
-export type ShortcutId = 'search' | `open:${typeof shortcutViews[number]}` | 'moveCard' | 'send' | 'linkNote' | 'leaveTerminal'
+export type ShortcutId = 'search' | `open:${typeof shortcutViews[number]}` | 'moveCard' | 'send' | 'dictate' | 'linkNote' | 'leaveTerminal'
   | `wb:${'selectAll' | 'fit' | 'note' | 'text' | 'column' | 'list' | 'line' | 'connect' | 'undo' | 'redo' | 'help'}`;
 
 interface Shortcut {
@@ -18,6 +18,8 @@ interface Shortcut {
   local?: true;
   /** Without a key, nobody could reach what comes next. */
   required?: true;
+  /** Works for as long as it is held down, so it may also be a mouse button. */
+  hold?: true;
 }
 const whiteboard = (id: ShortcutId, ...keys: Combo[]): Shortcut => ({ id, area: 'whiteboard', keys });
 
@@ -27,6 +29,7 @@ const table: Shortcut[] = [
   ...shortcutViews.map((view): Shortcut => ({ id: `open:${view}`, area: 'app', keys: [] })),
   { id: 'moveCard', area: 'board', keys: ['M'] },
   { id: 'send', area: 'text', keys: ['Mod+Enter'] },
+  { id: 'dictate', area: 'text', keys: [], hold: true },
   { id: 'linkNote', area: 'text', keys: ['Mod+K'], fixed: true, local: true },
   { id: 'leaveTerminal', area: 'terminal', keys: ['F6'], required: true },
   whiteboard('wb:selectAll', 'Mod+A'), whiteboard('wb:fit', 'F'), whiteboard('wb:note', 'N'), whiteboard('wb:text', 'T'),
@@ -39,6 +42,7 @@ export const shortcutArea = (id: ShortcutId) => byId.get(id)!.area;
 export const shortcutDefaults = (id: ShortcutId): readonly Combo[] => byId.get(id)!.keys;
 export const isFixed = (id: ShortcutId) => byId.get(id)!.fixed === true;
 export const isRequired = (id: ShortcutId) => byId.get(id)!.required === true;
+export const isHold = (id: ShortcutId) => byId.get(id)!.hold === true;
 
 /** One key and one alternative. */
 export const MAX_SHORTCUTS = 2;
@@ -57,7 +61,8 @@ export type ShortcutProblem = { kind: 'taken'; combo: Combo; by: ShortcutId }
   | { kind: 'reserved' | 'modifier' | 'navigation' | 'canvas' | 'shell' | 'required'; combo: Combo };
 type Saved = Partial<Record<ShortcutId, Combo[]>>;
 
-function unsuitable({ area }: Shortcut, combo: Combo): ShortcutProblem | null {
+function unsuitable({ area, hold }: Shortcut, combo: Combo): ShortcutProblem | null {
+  if (combo.startsWith('Mouse')) return hold ? null : { kind: 'reserved', combo };
   if (reserved.has(combo) && !(area === 'whiteboard' && onCanvas.has(combo))) return { kind: 'reserved', combo };
   if (area === 'terminal') return functionKey.test(combo) || combo.startsWith('Mod+Shift+') ? null : { kind: 'shell', combo };
   if (area === 'board') return navigationKey.test(combo) ? { kind: 'navigation', combo } : null;
@@ -160,8 +165,17 @@ export function composing(event: Pick<AnyKeyPress, 'isComposing' | 'keyCode' | '
   return isComposing === true || keyCode === 229;
 }
 
+let recording = false;
+/** While the settings record a key, it belongs to them alone. */
+export const holdShortcuts = (on: boolean) => { recording = on; };
+
 export function isShortcut(id: ShortcutId, event: AnyKeyPress): boolean {
-  const combo = composing(event) ? null : comboOf(event);
+  const combo = recording || composing(event) ? null : comboOf(event);
+  return combo !== null && active[id].includes(combo);
+}
+
+export function isMouseShortcut(id: ShortcutId, event: Pick<MouseEvent, 'button'>): boolean {
+  const combo = recording ? null : mouseCombo(event.button);
   return combo !== null && active[id].includes(combo);
 }
 

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
-import { comboOf, type Combo } from '../../shared/shortcuts';
+import { comboOf, mouseCombo, type Combo } from '../../shared/shortcuts';
 import type { LanguagePreference } from '../language';
 import { comboLabel, comboParts, fill, groupText, problemText, shortcutGroup, shortcutGroups, shortcutText, shortcutTitle } from '../shortcut-language';
-import { changedShortcuts, composing, freeShortcuts, isFixed, isRequired, MAX_SHORTCUTS, resetAllShortcuts, resetShortcut, restoreShortcuts,
+import { changedShortcuts, composing, freeShortcuts, holdShortcuts, isFixed, isHold, isRequired, MAX_SHORTCUTS, resetAllShortcuts, resetShortcut, restoreShortcuts,
   saveShortcut, shortcutDefaults, shortcutIds, useShortcuts, type ShortcutId, type ShortcutProblem } from '../shortcuts';
 import './shortcut-settings.css';
 
@@ -64,7 +64,7 @@ export function ShortcutSettings({ language }: { language: LanguagePreference })
   </div>;
 }
 
-function ShortcutEditor({ id, keys, language, onSaved }: { id: ShortcutId; keys: readonly Combo[]; language: LanguagePreference; onSaved: (text: string) => void }) {
+export function ShortcutEditor({ id, keys, language, onSaved }: { id: ShortcutId; keys: readonly Combo[]; language: LanguagePreference; onSaved: (text: string) => void }) {
   const t = shortcutText(language);
   const recorders = useRef<Array<HTMLButtonElement | null>>([]);
   /** The slot that listens, or the one the last problem belongs to. */
@@ -92,6 +92,7 @@ function ShortcutEditor({ id, keys, language, onSaved }: { id: ShortcutId; keys:
   useEffect(() => {
     if (!recording) return;
     setModifiers('');
+    holdShortcuts(true);
     // Nothing else may act on the keys while they are being recorded. Tab still leads out.
     function down(event: KeyboardEvent) {
       if (event.key === 'Tab') { setRecording(false); return; }
@@ -107,12 +108,24 @@ function ShortcutEditor({ id, keys, language, onSaved }: { id: ShortcutId; keys:
     }
     // Letting go of Alt would open the window menu.
     function up(event: KeyboardEvent) { event.preventDefault(); event.stopImmediatePropagation(); setModifiers(held(event, language)); }
+    function mouse(event: MouseEvent) {
+      const combo = isHold(id) ? mouseCombo(event.button) : null;
+      if (!combo) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      latest.current(combo);
+    }
     window.addEventListener('keydown', down, true);
     window.addEventListener('keyup', up, true);
-    return () => { window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up, true); };
-  }, [recording, language]);
+    window.addEventListener('mousedown', mouse, true);
+    return () => {
+      holdShortcuts(false);
+      window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up, true); window.removeEventListener('mousedown', mouse, true);
+    };
+  }, [recording, language, id]);
 
   const free = typeof problem === 'object' && problem && problem.kind !== 'required' ? freeShortcuts(id, problem.combo) : [];
+  const listen = isHold(id) ? t.recordingHold : t.recording;
   const slots = Array.from({ length: Math.min(keys.length + 1, MAX_SHORTCUTS) }, (_, index) => index);
   return <div className="shortcut-editor">
     {slots.map(index => {
@@ -123,10 +136,10 @@ function ShortcutEditor({ id, keys, language, onSaved }: { id: ShortcutId; keys:
         <span>{name}</span>
         <span className="shortcut-keys">{keys[index] ? <kbd>{comboParts(keys[index], language).join(' ')}</kbd> : <span className="shortcut-unset">{t.unset}</span>}</span>
         <button ref={element => { recorders.current[index] = element; }} type="button" className="secondary-button" aria-pressed={listening}
-          aria-label={name + ': ' + (listening ? t.recording + '. ' + t.escape : t.record)}
+          aria-label={name + ': ' + (listening ? listen + '. ' + t.escape : t.record)}
           onClick={() => { setSlot(index); setProblem(null); setRecording(true); }}
           onBlur={() => { if (listening) setRecording(false); }}>
-          {listening ? modifiers ? <span className="shortcut-held">{modifiers}</span> : t.recording : t.record}</button>
+          {listening ? modifiers ? <span className="shortcut-held">{modifiers}</span> : listen : t.record}</button>
         {keys[index] && <button type="button" className="text-button" aria-label={name + ': ' + t.remove} disabled={last} title={last ? t.required : undefined}
           onClick={() => {
             const next = keys.filter((_, position) => position !== index);

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, safeStorage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, powerMonitor, safeStorage, screen, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -250,7 +250,7 @@ import { ideaTransfer } from './idea-transfer';
 import { sharedIdeas, sharedTransfer } from './team-idea-choices';
 import { splitIdea, undoIdeaSplit } from './idea-split';
 import { acceptTrelloIdeas, applyTrelloIdeaSource, compareTrelloIdea, previewTrelloIdeas } from './trello-ideas';
-import { transcribeAudio } from './voice/transcribe';
+import { DictationService } from './voice/dictation-service';
 import { projectChangelog } from './changelog';
 import { setChangelogReversalIntent } from './changelog-reversals';
 import { scanThemeTokens } from './theme-tokens';
@@ -2140,10 +2140,13 @@ function installIpc(): void {
     previewedVault = null;
     return { count };
   });
-  bind('transcribe', (...[audio, language]: Parameters<StudioAPI['transcribe']>) => {
+  const dictation = new DictationService({ power: powerMonitor, announce: () => { if (window && !window.isDestroyed()) window.webContents.send('studio:device-locked'); } });
+  app.once('will-quit', () => dictation.dispose());
+  bind('transcribe', (...[audio, language, id]: Parameters<StudioAPI['transcribe']>) => {
     if (!(audio instanceof Uint8Array) || audio.byteLength === 0 || audio.byteLength > 8 * 1024 * 1024) throw new Error('Die Audioaufnahme muss zwischen 1 Byte und 8 MiB groß sein.');
-    return transcribeAudio(audio, { language });
+    return dictation.transcribe(audio, language, id);
   });
+  bind('cancelTranscription', (id: string) => dictation.cancel(id));
   bind('browserState', () => browser?.state());
   bind('browserUse', (owner: Parameters<StudioAPI['browserUse']>[0]) => { if (owner?.kind === 'project') db.project(owner.projectId); return browser?.use(owner); });
   bind('browserForget', async (input: Parameters<StudioAPI['browserForget']>[0]) => {

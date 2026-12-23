@@ -16,6 +16,9 @@ const keyNames: Record<string, Record<LanguagePreference, string>> = {
   PageUp: line('Bild ↑', 'Page Up', 'Page préc.', 'Page Up', 'Page Up'), PageDown: line('Bild ↓', 'Page Down', 'Page suiv.', 'Page Down', 'Page Down'),
   Insert: line('Einfg', 'Insert', 'Inser', 'Insert', 'Insert'), Delete: line('Entf', 'Delete', 'Suppr', 'Delete', 'Delete'),
   Plus: line('+', '+', '+', '+', '+'),
+  Mouse3: line('Mittlere Maustaste', 'Middle mouse button', 'Bouton central de la souris', '鼠标中键', 'Средняя кнопка мыши'),
+  Mouse4: line('Maustaste 4 (Zurück)', 'Mouse button 4 (Back)', 'Bouton 4 de la souris (Précédent)', '鼠标按键 4（后退）', 'Кнопка мыши 4 (Назад)'),
+  Mouse5: line('Maustaste 5 (Vor)', 'Mouse button 5 (Forward)', 'Bouton 5 de la souris (Suivant)', '鼠标按键 5（前进）', 'Кнопка мыши 5 (Вперёд)'),
 };
 const macNames: Record<string, string> = { Mod: '⌘', Alt: '⌥', Shift: '⇧' };
 const mac = typeof navigator !== 'undefined' && /^Mac/i.test(navigator.platform);
@@ -29,6 +32,7 @@ const titles: Record<Exclude<ShortcutId, `open:${string}`>, Record<LanguagePrefe
   search: line('Im Projekt suchen', 'Search the project', 'Rechercher dans le projet', '在项目中搜索', 'Поиск по проекту'),
   moveCard: line('Karte in eine andere Spalte verschieben', 'Move card to another column', 'Déplacer la carte vers une autre colonne', '将卡片移到其他列', 'Переместить карточку в другой столбец'),
   send: line('Nachricht senden oder Auswahl bestätigen', 'Send message or confirm selection', 'Envoyer le message ou confirmer la sélection', '发送消息或确认选择', 'Отправить сообщение или подтвердить выбор'),
+  dictate: line('Diktieren, solange die Taste gedrückt ist', 'Dictate while the key is held down', 'Dicter tant que la touche est maintenue', '按住按键时听写', 'Диктовать, пока клавиша нажата'),
   linkNote: line('In einer Notiz eine andere Notiz verknüpfen', 'Link another note inside a note', 'Lier une autre note dans une note', '在笔记中链接另一篇笔记', 'Связать заметку с другой заметкой'),
   leaveTerminal: line('Terminal verlassen', 'Leave the terminal', 'Quitter le terminal', '离开终端', 'Выйти из терминала'),
   'wb:selectAll': line('Alle Boxen auswählen', 'Select all boxes', 'Sélectionner tous les blocs', '选择所有方框', 'Выделить все блоки'),
@@ -80,6 +84,7 @@ const strings = {
   second: line('Alternative', 'Alternative', 'Alternative', '备用快捷键', 'Запасное'),
   record: line('Aufnehmen', 'Record', 'Enregistrer', '录制', 'Записать'),
   recording: line('Tasten drücken', 'Press keys', 'Appuyez sur les touches', '请按键', 'Нажмите клавиши'),
+  recordingHold: line('Taste oder Maustaste drücken', 'Press a key or mouse button', 'Appuyez sur une touche ou un bouton de la souris', '请按按键或鼠标按键', 'Нажмите клавишу или кнопку мыши'),
   escape: line('Esc bricht ab.', 'Esc cancels.', 'Échap annule.', '按 Esc 取消。', 'Esc — отмена.'),
   remove: line('Entfernen', 'Remove', 'Supprimer', '移除', 'Удалить'),
   reset: line('Standard wiederherstellen ({keys})', 'Restore default ({keys})', 'Rétablir la valeur par défaut ({keys})', '恢复默认（{keys}）', 'Вернуть по умолчанию ({keys})'),
