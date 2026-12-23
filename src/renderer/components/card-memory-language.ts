@@ -11,7 +11,7 @@ const review = {
   missing: line('Quellcommit fehlt oder ist nicht lesbar', 'Source commit missing or unreadable', 'Commit source absent ou illisible', '来源提交缺失或不可读取', 'Исходный коммит отсутствует или недоступен'),
   unchecked: line('Dateivergleich nicht möglich', 'File comparison unavailable', 'Comparaison de fichiers impossible', '无法比较文件', 'Невозможно сравнить файлы'),
   'repository-changed': line('Anderes Repository. Prüfe die Quelle in Memory.', 'Different repository. Check the source in Memory.',
-    'Dépôt différent. Vérifiez la source dans Memory.', '仓库已更改。请在 Memory 中检查来源。', 'Другой репозиторий. Проверьте источник в Memory.'),
+    'Dépôt différent. Vérifiez la source dans Mémoire.', '仓库已更改。请在“记忆”中检查来源。', 'Другой репозиторий. Проверьте источник в разделе «Память».'),
   unavailable: line('Git-Stand nicht überprüfbar. Diese Quelle ist gesperrt.', 'Cannot verify the Git revision. This source is unavailable.',
     'État Git invérifiable. Cette source est indisponible.', '无法验证 Git 版本，该来源不可用。', 'Версию Git проверить не удалось. Источник недоступен.'),
 } satisfies Record<GitMemoryReview['state'], Record<LanguagePreference, string>>;

@@ -9,6 +9,9 @@ import type { AgentPreset, Card, CardContextReference, MemoryNote, ProjectSnapsh
 import type { ProjectMemoryHit, ProjectMemoryMapSources, ProjectMemorySourceDetail } from '../../shared/project-memory-index';
 import { knowledgeMapFileForHit, knowledgeMapPageForCard, projectKnowledgeMapPage, visibleKnowledgeCodeFiles, visibleKnowledgeSessionNotes } from '../project-knowledge-map';
 import { defaultKnowledgeFocus, initialKnowledgeNetworkViewport, knowledgeNeighborhood, layoutKnowledgeNetwork } from '../knowledge-network-layout';
+import { failureText } from '../failure-text';
+import { languageLocale } from '../language';
+import { memoryIn, useMemoryText, type MemoryPhrase, type MemoryText } from './memory-phrases-language';
 import '@xyflow/react/dist/style.css';
 import './project-knowledge-map.css';
 
@@ -21,9 +24,11 @@ interface Props {
   onOpenNote?: (noteId: string) => void;
 }
 
-function nodeLabel(kind: 'task' | 'conversation' | 'file' | 'folder' | 'commit' | 'code' | 'note', title: string, detail: string, agent?: AgentPreset) {
-  const label = { task: 'Aufgabe', conversation: 'Agentenlauf', file: 'Kontextdatei', folder: 'Kontextordner', commit: 'Git-Stand', code: 'Indexierte Datei', note: 'Memory-Notiz' }[kind];
-  return <div className="knowledge-map-node-label"><span>{label}</span><strong title={title}>{agent ? <AgentIdentity agent={agent} /> : title}</strong><small>{detail}</small></div>;
+const sessionStates = { running: 'läuft', exited: 'beendet', failed: 'fehlgeschlagen', stopped: 'gestoppt' } as const satisfies Record<Session['state'], MemoryPhrase>;
+const nodeKinds = { task: 'Aufgabe', conversation: 'Agentenlauf', file: 'Kontextdatei', folder: 'Kontextordner', commit: 'Git-Stand', code: 'Indexierte Datei', note: 'Memory-Notiz' } as const;
+
+function nodeLabel(t: MemoryText, kind: keyof typeof nodeKinds, title: string, detail: string, agent?: AgentPreset) {
+  return <div className="knowledge-map-node-label"><span>{t(nodeKinds[kind])}</span><strong title={title}>{agent ? <AgentIdentity agent={agent} /> : title}</strong><small>{detail}</small></div>;
 }
 
 const referenceNodeId = (reference: CardContextReference) => `source:${reference.kind}:${reference.target}`;
@@ -31,7 +36,7 @@ const referenceNodeId = (reference: CardContextReference) => `source:${reference
 export type KnowledgeMapLayer = 'all' | 'work' | 'code';
 export type KnowledgeMapArrangement = 'network' | 'structure';
 
-export type KnowledgeMapRelationship = { id: string; group: 'Agentenläufe' | 'Kartenkontext' | 'Git-Quellen' | 'Memory-Notizen'; reason: string };
+export type KnowledgeMapRelationship = { id: string; group: 'Agentenläufe' | 'Kartenkontext' | 'Git-Quellen' | 'Memory-Notizen'; reason: MemoryPhrase };
 
 /** Describe only edges that the map has built from a saved run, attachment, or indexed Git source. */
 export function knowledgeMapRelationships(selectedId: string, edges: Pick<Edge, 'source' | 'target'>[]): KnowledgeMapRelationship[] {
@@ -53,7 +58,7 @@ export function knowledgeMapRelationships(selectedId: string, edges: Pick<Edge, 
 
 export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPage>['groups'], agents: ProjectSnapshot['agents'], selectedId: string,
   sources: ProjectMemoryMapSources | null = null, layer: KnowledgeMapLayer = 'all', fileQuery = '', arrangement: KnowledgeMapArrangement = 'structure',
-  sessionNotes: ReadonlyArray<{ note: MemoryNote; sessionId: string }> = []): { nodes: Node[]; edges: Edge[]; shownCodeFiles: ProjectMemoryMapSources['codeFiles'] } {
+  sessionNotes: ReadonlyArray<{ note: MemoryNote; sessionId: string }> = [], t: MemoryText = memoryIn('de')): { nodes: Node[]; edges: Edge[]; shownCodeFiles: ProjectMemoryMapSources['codeFiles'] } {
   const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
   const nodes: Node[] = [];
   const edges: Edge[] = [];
@@ -69,18 +74,18 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
     const x = (index % 2) * 560;
     const y = Math.floor(index / 2) * 340;
     const taskId = `task:${group.card.id}`;
-    nodes.push({ id: taskId, position: { x: x + 106, y }, data: { label: nodeLabel('task', group.card.title, `${group.sessions.length} ${group.sessions.length === 1 ? 'Lauf' : 'Läufe'} · ${group.references.length} ${group.references.length === 1 ? 'Quelle' : 'Quellen'}`) },
+    nodes.push({ id: taskId, position: { x: x + 106, y }, data: { label: nodeLabel(t, 'task', group.card.title, `${t('{0} {0|Lauf|Läufe}', group.sessions.length)} · ${t('{0} {0|Quelle|Quellen}', group.references.length)}`) },
       type: 'default', draggable: false, className: `knowledge-map-node task${selectedId === taskId ? ' selected' : ''}` });
     for (const [runIndex, session] of group.sessions.entries()) {
       const runId = `conversation:${session.id}`;
       const agent = agentsById.get(session.agentId);
-      nodes.push({ id: runId, position: { x: x + runIndex * 238, y: y + 112 }, data: { label: nodeLabel('conversation', agent?.name ?? 'Agent', new Date(session.endedAt ?? session.startedAt).toLocaleDateString('de-DE'), arrangement === 'structure' ? agent : undefined) },
+      nodes.push({ id: runId, position: { x: x + runIndex * 238, y: y + 112 }, data: { label: nodeLabel(t, 'conversation', agent?.name ?? t('Agent'), new Date(session.endedAt ?? session.startedAt).toLocaleDateString(languageLocale(t.language)), arrangement === 'structure' ? agent : undefined) },
         type: 'default', draggable: false, className: `knowledge-map-node conversation${selectedId === runId ? ' selected' : ''}` });
       edges.push({ id: `${taskId}-${runId}`, source: taskId, target: runId, type: 'smoothstep', className: 'knowledge-map-link' });
       const note = noteByRun.get(session.id);
       if (note) {
         const noteId = `note:${note.id}`;
-        nodes.push({ id: noteId, position: { x: x + runIndex * 238, y: y + 180 }, data: { label: nodeLabel('note', note.title, 'Verweis im gespeicherten Notizkopf') },
+        nodes.push({ id: noteId, position: { x: x + runIndex * 238, y: y + 180 }, data: { label: nodeLabel(t, 'note', note.title, t('Verweis im gespeicherten Notizkopf')) },
           type: 'default', draggable: false, className: `knowledge-map-node note${selectedId === noteId ? ' selected' : ''}` });
         edges.push({ id: `${runId}-${noteId}`, source: runId, target: noteId, type: 'smoothstep', className: 'knowledge-map-link note' });
       }
@@ -94,8 +99,8 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
       if (!seenSources.has(sourceId)) {
         seenSources.add(sourceId);
         nodes.push({ id: sourceId, position: { x: x + referenceIndex * 238, y: y + 252 },
-          data: { label: nodeLabel(reference.kind as 'file' | 'folder', reference.target,
-            reference.available ? `${sourceCounts.get(sourceId)} ${sourceCounts.get(sourceId) === 1 ? 'Aufgabe' : 'Aufgaben'} verknüpft` : 'Quelle derzeit nicht verfügbar') },
+          data: { label: nodeLabel(t, reference.kind as 'file' | 'folder', reference.target,
+            reference.available ? t('{0} {0|Aufgabe|Aufgaben} verknüpft', sourceCounts.get(sourceId)!) : t('Quelle derzeit nicht verfügbar')) },
           type: 'default', draggable: false, className: `knowledge-map-node source${!reference.available ? ' unavailable' : ''}${selectedId === sourceId ? ' selected' : ''}` });
       }
       edges.push({ id: `${taskId}-${sourceId}`, source: taskId, target: sourceId, type: 'smoothstep', className: `knowledge-map-link source${!reference.available ? ' unavailable' : ''}` });
@@ -118,14 +123,14 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
   const gitY = layer === 'code' ? 20 : Math.ceil(groups.length / 2) * 340 + 48;
   const commitId = sources?.headCommit ? `commit:${sources.headCommit.sourceId}` : null;
   if (commitId && layer !== 'work') nodes.push({ id: commitId, position: { x: 300, y: gitY },
-    data: { label: nodeLabel('commit', sources!.headCommit!.title, sources!.headCommit!.sourceId.slice(0, 12)) },
+    data: { label: nodeLabel(t, 'commit', sources!.headCommit!.title, sources!.headCommit!.sourceId.slice(0, 12)) },
     type: 'default', draggable: false, className: `knowledge-map-node commit${selectedId === commitId ? ' selected' : ''}` });
   for (const [index, file] of shownCodeFiles.entries()) {
     const id = `source:file:${file.path}`;
     const existing = nodes.find((node) => node.id === id);
     if (existing) existing.className = `${existing.className ?? ''} indexed`;
     else nodes.push({ id, position: { x: (index % 3) * 300 + 20, y: gitY + 118 + Math.floor(index / 3) * 94 },
-      data: { label: nodeLabel('code', file.path, `Git ${sources!.gitRef!.slice(0, 12)}`) },
+      data: { label: nodeLabel(t, 'code', file.path, `Git ${sources!.gitRef!.slice(0, 12)}`) },
       type: 'default', draggable: false, className: `knowledge-map-node source indexed${selectedId === id ? ' selected' : ''}` });
     if (commitId) edges.push({ id: `${commitId}-${id}`, source: commitId, target: id, type: 'smoothstep',
       className: 'knowledge-map-link indexed' });
@@ -151,6 +156,7 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
 }
 
 export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCard, onOpenSession, onOpenNote }: Props) {
+  const t = useMemoryText();
   const [viewportWidth, setViewportWidth] = useState(() => typeof window === 'undefined' ? 1440 : window.innerWidth);
   const [page, setPage] = useState(0);
   const [selectedId, setSelectedId] = useState('');
@@ -161,7 +167,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
   const [fileQuery, setFileQuery] = useState('');
   const [listQuery, setListQuery] = useState('');
   const [listOpen, setListOpen] = useState(true);
-  const [revealMessage, setRevealMessage] = useState('');
+  const [revealMessage, setRevealMessage] = useState<MemoryPhrase | ''>('');
   const [indexed, setIndexed] = useState<ProjectMemoryMapSources | null>(null);
   const [indexLoading, setIndexLoading] = useState(true);
   const [indexError, setIndexError] = useState('');
@@ -234,12 +240,12 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
     setIndexed(null); setIndexLoading(true); setIndexError('');
     void window.studio.projectMemoryMapSources(snapshot.project.id)
       .then((value) => { if (active) setIndexed(value); })
-      .catch((reason: unknown) => { if (active) setIndexError(reason instanceof Error ? reason.message : String(reason)); })
+      .catch((reason: unknown) => { if (active) setIndexError(failureText(reason)); })
       .finally(() => { if (active) setIndexLoading(false); });
     return () => { active = false; };
   }, [snapshot.project.id, indexRevision]);
-  const { nodes: allNodes, edges: allEdges, shownCodeFiles } = useMemo(() => knowledgeMapFlow(map.groups, snapshot.agents, selectedId, indexed, layer, fileQuery, arrangement, sessionNotes.links),
-    [map.groups, snapshot.agents, selectedId, indexed, layer, fileQuery, arrangement, sessionNotes.links]);
+  const { nodes: allNodes, edges: allEdges, shownCodeFiles } = useMemo(() => knowledgeMapFlow(map.groups, snapshot.agents, selectedId, indexed, layer, fileQuery, arrangement, sessionNotes.links, t),
+    [map.groups, snapshot.agents, selectedId, indexed, layer, fileQuery, arrangement, sessionNotes.links, t]);
   const focusRoot = allNodes.some((node) => node.id === selectedId) ? selectedId
     : defaultKnowledgeFocus(allNodes, allEdges, layer === 'code' ? 'commit:' : 'task:');
   const neighborhood = useMemo(() => knowledgeNeighborhood(allNodes.map((node) => ({ id: node.id,
@@ -307,7 +313,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
       : selectedCommit ? { projectId: snapshot.project.id, kind: 'commit' as const, sourceId: selectedCommit.sourceId } : null;
     if (input) void window.studio.readProjectMemorySource(input)
       .then((value) => { if (active) { setSourceDetail(value); if (!value) setSourceError('Die indexierte Quelle ist nicht mehr vorhanden. Index bitte aktualisieren.'); } })
-      .catch((reason: unknown) => { if (active) setSourceError(reason instanceof Error ? reason.message : String(reason)); });
+      .catch((reason: unknown) => { if (active) setSourceError(failureText(reason)); });
     return () => { active = false; };
   }, [snapshot.project.id, selectedCode?.sourceId, selectedCommit?.sourceId]);
 
@@ -335,9 +341,9 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
       const agent = snapshot.agents.find((item) => item.id === related?.session.agentId);
       const suffix = related ? ' · ' + related.card.title : '';
       const caption = agent ? agentCaption(agent, '', suffix) : undefined;
-      return { id: node.id, group: 'Agentenläufe', title: caption?.text ?? 'Agent' + suffix, caption };
+      return { id: node.id, group: 'Agentenläufe', title: caption?.text ?? t('Agent') + suffix, caption };
     }
-    if (node.id.startsWith('commit:')) return { id: node.id, group: 'Git-Quellen', title: `Git-Stand · ${indexed?.headCommit?.title ?? node.id}` };
+    if (node.id.startsWith('commit:')) return { id: node.id, group: 'Git-Quellen', title: `${t('Git-Stand')} · ${indexed?.headCommit?.title ?? node.id}` };
     if (node.id.startsWith('source:file:')) return { id: node.id, group: 'Dateien & Ordner', title: node.id.slice('source:file:'.length) };
     return { id: node.id, group: 'Dateien & Ordner', title: node.id.slice('source:folder:'.length) };
   });
@@ -357,21 +363,21 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
   }
 
   return <div className="knowledge-map-view">
-    <div className="knowledge-map-summary"><details><summary>Was zeigen die Linien?</summary><p>Klicke auf eine Quelle für Details. Ziehe die Fläche und zoome mit dem Mausrad. Linien belegen Kartenbezüge, Dateien im indexierten Git-Stand oder einen im Notizkopf genannten Lauf. Sie zeigen keine Themenähnlichkeit.</p></details><span>{map.totalCards} {map.totalCards === 1 ? 'Aufgabe' : 'Aufgaben'} · {map.totalSessions} {map.totalSessions === 1 ? 'Lauf' : 'Läufe'}{sessionNotes.links.length ? ` · ${sessionNotes.links.length} ${sessionNotes.links.length === 1 ? 'Laufnotiz' : 'Laufnotizen'}` : ''}{indexed?.gitRef ? ` · ${indexed.totalCodeFiles} ${indexed.totalCodeFiles === 1 ? 'indexierte Datei' : 'indexierte Dateien'}` : ''}</span></div>
-    <div className="knowledge-map-toolbar"><div className="knowledge-map-layers" role="group" aria-label="Beziehungen filtern">
-      <button type="button" aria-pressed={layer === 'all'} onClick={() => { setLayer('all'); setSelectedId(''); setSelectionHistory([]); }}>Alle</button>
-      <button type="button" aria-pressed={layer === 'work'} onClick={() => { setLayer('work'); setSelectedId(''); setSelectionHistory([]); }}>Arbeit</button>
-      <button type="button" aria-pressed={layer === 'code'} onClick={() => { setLayer('code'); setSelectedId(''); setSelectionHistory([]); }}>Git-Quellen</button>
-    </div><div className="knowledge-map-toolbar-end">{layer !== 'work' ? <label className="knowledge-map-file-search"><Search size={15} aria-hidden="true" /><input aria-label="Indexierte Dateien filtern" value={fileQuery} onChange={(event) => { setFileQuery(event.target.value); setSelectedId(''); setSelectionHistory([]); }} placeholder="Dateipfad suchen" /></label> : null}<div className="knowledge-map-arrangements" role="group" aria-label="Kartenanordnung"><button type="button" aria-pressed={arrangement === 'network'} onClick={() => setArrangement('network')}>Netz</button><button type="button" aria-pressed={arrangement === 'structure'} onClick={() => setArrangement('structure')}>Struktur</button></div></div></div>
-    {arrangement === 'network' && allEdges.length > 0 ? <div className="knowledge-map-scope"><div role="group" aria-label="Netzumfang"><button type="button" aria-pressed={networkScope === 'focus'} onClick={() => setNetworkScope('focus')}>Umgebung</button><button type="button" aria-pressed={networkScope === 'all'} onClick={() => setNetworkScope('all')}>Gesamtbild</button></div>{networkScope === 'focus' ? <label>Verbindungen <select aria-label="Verbindungstiefe" value={focusDepth} onChange={(event) => setFocusDepth(Number(event.target.value) as 1 | 2)}><option value={1}>1 Schritt</option><option value={2}>2 Schritte</option></select></label> : null}<span>{nodes.length}/{allNodes.length} Quellen im Ausschnitt</span></div> : null}
-    {referenceState?.key !== referenceKey ? <p className="knowledge-map-source-status" role="status">Dateibezüge werden gelesen…</p> : referenceState.failed ? <p className="knowledge-map-source-status" role="status">{referenceState.failed} Kartenbezüge konnten nicht gelesen werden; die Karte ist unvollständig.</p> : null}
-    {indexLoading ? <p className="knowledge-map-source-status" role="status">Git-Quellen werden gelesen…</p> : null}
-    {sessionNotes.hidden ? <p className="knowledge-map-source-status">{sessionNotes.hidden} weitere Laufnotiz{sessionNotes.hidden === 1 ? '' : 'en'} in diesem Ausschnitt ausgeblendet; pro Lauf erscheint die neueste.</p> : null}
-    {indexError ? <p className="knowledge-map-source-status error" role="alert">Git-Quellen konnten nicht gelesen werden: {indexError}</p> : null}
-    {revealMessage ? <p className="knowledge-map-source-status" role="status">{revealMessage}</p> : null}
-    {reveal?.kind === 'commit' && !indexLoading && !allNodes.some((node) => node.id === `commit:${reveal.sourceId}`) ? <p className="knowledge-map-source-status" role="status">Dieser Git-Stand ist im aktuellen Graph-Ausschnitt nicht mehr vorhanden. Index bitte aktualisieren.</p> : null}
+    <div className="knowledge-map-summary"><details><summary>{t('Was zeigen die Linien?')}</summary><p>{t('Klicke auf eine Quelle für Details. Ziehe die Fläche und zoome mit dem Mausrad. Linien belegen Kartenbezüge, Dateien im indexierten Git-Stand oder einen im Notizkopf genannten Lauf. Sie zeigen keine Themenähnlichkeit.')}</p></details><span>{t('{0} {0|Aufgabe|Aufgaben}', map.totalCards)} · {t('{0} {0|Lauf|Läufe}', map.totalSessions)}{sessionNotes.links.length ? ` · ${t('{0} {0|Laufnotiz|Laufnotizen}', sessionNotes.links.length)}` : ''}{indexed?.gitRef ? ` · ${t('{0} {0|indexierte Datei|indexierte Dateien}', indexed.totalCodeFiles)}` : ''}</span></div>
+    <div className="knowledge-map-toolbar"><div className="knowledge-map-layers" role="group" aria-label={t('Beziehungen filtern')}>
+      <button type="button" aria-pressed={layer === 'all'} onClick={() => { setLayer('all'); setSelectedId(''); setSelectionHistory([]); }}>{t('Alle')}</button>
+      <button type="button" aria-pressed={layer === 'work'} onClick={() => { setLayer('work'); setSelectedId(''); setSelectionHistory([]); }}>{t('Arbeit')}</button>
+      <button type="button" aria-pressed={layer === 'code'} onClick={() => { setLayer('code'); setSelectedId(''); setSelectionHistory([]); }}>{t('Git-Quellen')}</button>
+    </div><div className="knowledge-map-toolbar-end">{layer !== 'work' ? <label className="knowledge-map-file-search"><Search size={15} aria-hidden="true" /><input aria-label={t('Indexierte Dateien filtern')} value={fileQuery} onChange={(event) => { setFileQuery(event.target.value); setSelectedId(''); setSelectionHistory([]); }} placeholder={t('Dateipfad suchen')} /></label> : null}<div className="knowledge-map-arrangements" role="group" aria-label={t('Kartenanordnung')}><button type="button" aria-pressed={arrangement === 'network'} onClick={() => setArrangement('network')}>{t('Netz')}</button><button type="button" aria-pressed={arrangement === 'structure'} onClick={() => setArrangement('structure')}>{t('Struktur')}</button></div></div></div>
+    {arrangement === 'network' && allEdges.length > 0 ? <div className="knowledge-map-scope"><div role="group" aria-label={t('Netzumfang')}><button type="button" aria-pressed={networkScope === 'focus'} onClick={() => setNetworkScope('focus')}>{t('Umgebung')}</button><button type="button" aria-pressed={networkScope === 'all'} onClick={() => setNetworkScope('all')}>{t('Gesamtbild')}</button></div>{networkScope === 'focus' ? <label>{t('Verbindungen')} <select aria-label={t('Verbindungstiefe')} value={focusDepth} onChange={(event) => setFocusDepth(Number(event.target.value) as 1 | 2)}><option value={1}>{t('1 Schritt')}</option><option value={2}>{t('2 Schritte')}</option></select></label> : null}<span>{t('{0}/{1} Quellen im Ausschnitt', nodes.length, allNodes.length)}</span></div> : null}
+    {referenceState?.key !== referenceKey ? <p className="knowledge-map-source-status" role="status">{t('Dateibezüge werden gelesen…')}</p> : referenceState.failed ? <p className="knowledge-map-source-status" role="status">{t('{0} Kartenbezüge konnten nicht gelesen werden; die Karte ist unvollständig.', referenceState.failed)}</p> : null}
+    {indexLoading ? <p className="knowledge-map-source-status" role="status">{t('Git-Quellen werden gelesen…')}</p> : null}
+    {sessionNotes.hidden ? <p className="knowledge-map-source-status">{t('{0} weitere {0|Laufnotiz|Laufnotizen} in diesem Ausschnitt ausgeblendet; pro Lauf erscheint die neueste.', sessionNotes.hidden)}</p> : null}
+    {indexError ? <p className="knowledge-map-source-status error" role="alert">{t('Git-Quellen konnten nicht gelesen werden: {0}', t.message(indexError))}</p> : null}
+    {revealMessage ? <p className="knowledge-map-source-status" role="status">{t(revealMessage)}</p> : null}
+    {reveal?.kind === 'commit' && !indexLoading && !allNodes.some((node) => node.id === `commit:${reveal.sourceId}`) ? <p className="knowledge-map-source-status" role="status">{t('Dieser Git-Stand ist im aktuellen Graph-Ausschnitt nicht mehr vorhanden. Index bitte aktualisieren.')}</p> : null}
     {nodes.length ? <div className={`knowledge-map-layout ${arrangement}${focusedNetwork ? ' focus-view' : ''}`}>
-      <div ref={canvas} className="knowledge-map-canvas" role="region" aria-label="Beziehungskarte aus Aufgaben, Agentenläufen, Memory-Notizen und Git-Quellen">
+      <div ref={canvas} className="knowledge-map-canvas" role="region" aria-label={t('Beziehungskarte aus Aufgaben, Agentenläufen, Memory-Notizen und Git-Quellen')}>
         <ReactFlow key={layoutKey} nodes={nodes} edges={edges} defaultViewport={initialViewport} fitView={!focusedNetwork || (focusDepth === 1 && nodes.length <= 5)} fitViewOptions={{ padding: .14, maxZoom: 1.1 }}
           onInit={(instance) => { flow.current = instance; }} minZoom={.15} maxZoom={2.5} zoomOnScroll={false} zoomOnDoubleClick={false}
           nodesDraggable={false} nodesConnectable={false} edgesFocusable={false}
@@ -387,31 +393,31 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
           <Controls showInteractive={false} orientation="horizontal" position="top-right" fitViewOptions={{ padding: .16, maxZoom: 1.15 }} />
         </ReactFlow>
       </div>
-      <aside className="knowledge-map-inspector" aria-label="Beziehungsdetails">
-        {selectionHistory.length ? <button className="knowledge-map-back" type="button" onClick={returnToSource}><ArrowLeft size={14} aria-hidden="true" /> Zurück zur Quelle</button> : null}
-        {selected ? selected.kind === 'source' ? <><span>{selected.code ? 'Indexierte Datei' : selected.links[0]?.reference.kind === 'file' ? 'Kontextdatei' : 'Kontextordner'}</span><h3>{selected.code?.path ?? selected.links[0]?.reference.target}</h3>
-          {selected.links.length ? <p>{selected.links[0]!.reference.available ? 'Als Kontext an eine Aufgabe geheftet.' : 'Gespeicherter Kartenbezug; die Arbeitsdatei ist derzeit nicht verfügbar.'} Verknüpft am {new Date(selected.links[0]!.reference.addedAt).toLocaleString('de-DE')}.</p> : null}
-          {selected.code ? <><p>Indexierter Git-Stand {indexed?.gitRef?.slice(0, 12)}. Arbeitsdateien können inzwischen anders aussehen.</p>{sourceDetail ? <pre className="knowledge-map-source-preview">{sourceDetail.body}</pre> : <p role={sourceError ? 'alert' : 'status'}>{sourceError || 'Quellausschnitt wird geladen…'}</p>}</> : null}
-        </> : selected.kind === 'commit' ? <><span>Git-Stand</span><h3>{selected.commit.title}</h3><code>{selected.commit.sourceId.slice(0, 12)}</code><p>Commit vom {new Date(selected.commit.updatedAt).toLocaleString('de-DE')}. Verbundene Dateien wurden aus genau diesem Git-Stand indexiert.</p>{sourceDetail ? <pre className="knowledge-map-source-preview">{sourceDetail.body}</pre> : <p role={sourceError ? 'alert' : 'status'}>{sourceError || 'Committext wird geladen…'}</p>}</> : selected.kind === 'note' ? <><span>Memory-Notiz</span><h3>{selected.note.title}</h3><p>Diese gespeicherte Notiz nennt im Kopf einen vorhandenen Agentenlauf dieses Projekts. Ihr Text kann seit der Übernahme bearbeitet worden sein und ist kein geprüfter Laufbericht.</p><small>Bearbeitet am {new Date(selected.note.updatedAt).toLocaleString('de-DE')}</small>{onOpenNote ? <button className="secondary-button" type="button" onClick={() => onOpenNote(selected.note.id)}>Notiz öffnen <ArrowUpRight size={15} aria-hidden="true" /></button> : null}</> : <><span>{selected.kind === 'task' ? 'Aufgabe' : 'Agentenlauf'}</span><h3>{selected.kind === 'task' ? selected.card.title : selectedAgent ? <AgentIdentity agent={selectedAgent} /> : 'Agentenlauf'}</h3>
-          <p>{selected.kind === 'task' ? selected.card.description || 'Keine Beschreibung gespeichert.' : `Gehört zu „${selected.card.title}“. Beendet am ${new Date(selected.session.endedAt ?? selected.session.startedAt).toLocaleString('de-DE')}. Zustand: ${selected.session.state}.`}</p>
-          {(selected.kind === 'task' ? onOpenCard : onOpenSession) ? <button className="secondary-button" type="button" onClick={() => selected.kind === 'task' ? onOpenCard?.(selected.card.id) : onOpenSession?.(selected.session.id)}>Quelle öffnen <ArrowUpRight size={15} aria-hidden="true" /></button> : null}
-        </> : <><span>Beziehungen</span><h3>Quelle auswählen</h3><p>Wähle einen Knoten oder nutze die Quellenliste. Doppelklick öffnet Aufgaben und Agentenläufe.</p></>}
+      <aside className="knowledge-map-inspector" aria-label={t('Beziehungsdetails')}>
+        {selectionHistory.length ? <button className="knowledge-map-back" type="button" onClick={returnToSource}><ArrowLeft size={14} aria-hidden="true" /> {t('Zurück zur Quelle')}</button> : null}
+        {selected ? selected.kind === 'source' ? <><span>{selected.code ? t('Indexierte Datei') : selected.links[0]?.reference.kind === 'file' ? t('Kontextdatei') : t('Kontextordner')}</span><h3>{selected.code?.path ?? selected.links[0]?.reference.target}</h3>
+          {selected.links.length ? <p>{selected.links[0]!.reference.available ? t('Als Kontext an eine Aufgabe geheftet.') : t('Gespeicherter Kartenbezug; die Arbeitsdatei ist derzeit nicht verfügbar.')} {t('Verknüpft am {0}.', t.date(selected.links[0]!.reference.addedAt))}</p> : null}
+          {selected.code ? <><p>{t('Indexierter Git-Stand {0}. Arbeitsdateien können inzwischen anders aussehen.', indexed?.gitRef?.slice(0, 12) ?? '')}</p>{sourceDetail ? <pre className="knowledge-map-source-preview">{sourceDetail.body}</pre> : <p role={sourceError ? 'alert' : 'status'}>{t.message(sourceError) || t('Quellausschnitt wird geladen…')}</p>}</> : null}
+        </> : selected.kind === 'commit' ? <><span>{t('Git-Stand')}</span><h3>{selected.commit.title}</h3><code>{selected.commit.sourceId.slice(0, 12)}</code><p>{t('Commit vom {0}. Verbundene Dateien wurden aus genau diesem Git-Stand indexiert.', t.date(selected.commit.updatedAt))}</p>{sourceDetail ? <pre className="knowledge-map-source-preview">{sourceDetail.body}</pre> : <p role={sourceError ? 'alert' : 'status'}>{t.message(sourceError) || t('Committext wird geladen…')}</p>}</> : selected.kind === 'note' ? <><span>{t('Memory-Notiz')}</span><h3>{selected.note.title}</h3><p>{t('Diese gespeicherte Notiz nennt im Kopf einen vorhandenen Agentenlauf dieses Projekts. Ihr Text kann seit der Übernahme bearbeitet worden sein und ist kein geprüfter Laufbericht.')}</p><small>{t('Bearbeitet am {0}', t.date(selected.note.updatedAt))}</small>{onOpenNote ? <button className="secondary-button" type="button" onClick={() => onOpenNote(selected.note.id)}>{t('Notiz öffnen')} <ArrowUpRight size={15} aria-hidden="true" /></button> : null}</> : <><span>{selected.kind === 'task' ? t('Aufgabe') : t('Agentenlauf')}</span><h3>{selected.kind === 'task' ? selected.card.title : selectedAgent ? <AgentIdentity agent={selectedAgent} /> : t('Agentenlauf')}</h3>
+          <p>{selected.kind === 'task' ? selected.card.description || t('Keine Beschreibung gespeichert.') : t('Gehört zu „{0}“. Beendet am {1}. Zustand: {2}.', selected.card.title, t.date(selected.session.endedAt ?? selected.session.startedAt), t(sessionStates[selected.session.state]))}</p>
+          {(selected.kind === 'task' ? onOpenCard : onOpenSession) ? <button className="secondary-button" type="button" onClick={() => selected.kind === 'task' ? onOpenCard?.(selected.card.id) : onOpenSession?.(selected.session.id)}>{t('Quelle öffnen')} <ArrowUpRight size={15} aria-hidden="true" /></button> : null}
+        </> : <><span>{t('Beziehungen')}</span><h3>{t('Quelle auswählen')}</h3><p>{t('Wähle einen Knoten oder nutze die Quellenliste. Doppelklick öffnet Aufgaben und Agentenläufe.')}</p></>}
         {selected ? <div className="knowledge-map-related">
-          <div className="knowledge-map-related-heading"><strong>Belegte Verbindungen</strong><span>{relatedItems.length}</span></div>
+          <div className="knowledge-map-related-heading"><strong>{t('Belegte Verbindungen')}</strong><span>{relatedItems.length}</span></div>
           {relatedItems.length ? <ul>{relatedItems.map(({ id, item, group, reason }) => <li key={id}>
             <button type="button" onClick={() => inspectSource(id)}>
-              <span className="knowledge-map-related-copy"><small>{group} · {reason}</small><span>{item.caption ? <AgentCaption caption={item.caption} /> : item.title}</span></span>
+              <span className="knowledge-map-related-copy"><small>{t(group)} · {t(reason)}</small><span>{item.caption ? <AgentCaption caption={item.caption} /> : item.title}</span></span>
               <ArrowRight size={13} aria-hidden="true" />
             </button>
-            {id.startsWith('task:') && onOpenCard ? <button className="knowledge-map-open-related" type="button" aria-label={`${item.title} öffnen`} onClick={() => onOpenCard(id.slice(5))}><ArrowUpRight size={14} aria-hidden="true" /></button>
-              : id.startsWith('conversation:') && onOpenSession ? <button className="knowledge-map-open-related" type="button" aria-label={`${item.title} öffnen`} onClick={() => onOpenSession(id.slice('conversation:'.length))}><ArrowUpRight size={14} aria-hidden="true" /></button>
-                : id.startsWith('note:') && onOpenNote ? <button className="knowledge-map-open-related" type="button" aria-label={`${item.title} öffnen`} onClick={() => onOpenNote(id.slice(5))}><ArrowUpRight size={14} aria-hidden="true" /></button> : null}
-          </li>)}</ul> : <p>Für diese Quelle ist in diesem Ausschnitt keine Beziehung gespeichert.</p>}
-          <button type="button" className="knowledge-map-clear" onClick={() => { setSelectedId(''); setSelectionHistory([]); if (focusedNetwork) setNetworkScope('all'); }}>{focusedNetwork ? 'Gesamtbild zeigen' : 'Auswahl aufheben'}</button>
+            {id.startsWith('task:') && onOpenCard ? <button className="knowledge-map-open-related" type="button" aria-label={t('{0} öffnen', item.title)} onClick={() => onOpenCard(id.slice(5))}><ArrowUpRight size={14} aria-hidden="true" /></button>
+              : id.startsWith('conversation:') && onOpenSession ? <button className="knowledge-map-open-related" type="button" aria-label={t('{0} öffnen', item.title)} onClick={() => onOpenSession(id.slice('conversation:'.length))}><ArrowUpRight size={14} aria-hidden="true" /></button>
+                : id.startsWith('note:') && onOpenNote ? <button className="knowledge-map-open-related" type="button" aria-label={t('{0} öffnen', item.title)} onClick={() => onOpenNote(id.slice(5))}><ArrowUpRight size={14} aria-hidden="true" /></button> : null}
+          </li>)}</ul> : <p>{t('Für diese Quelle ist in diesem Ausschnitt keine Beziehung gespeichert.')}</p>}
+          <button type="button" className="knowledge-map-clear" onClick={() => { setSelectedId(''); setSelectionHistory([]); if (focusedNetwork) setNetworkScope('all'); }}>{focusedNetwork ? t('Gesamtbild zeigen') : t('Auswahl aufheben')}</button>
         </div> : null}
-        <details className="knowledge-map-list" ref={sourceListRef} open={listOpen} onToggle={(event) => setListOpen(event.currentTarget.open)}><summary>Quellen als Liste ({listItems.length})</summary><label className="knowledge-map-list-search"><Search size={14} aria-hidden="true" /><input aria-label="Graphquellen filtern" value={listQuery} onChange={(event) => setListQuery(event.target.value)} placeholder="Quelle finden…" /></label><ul onKeyDown={onListKeyDown}>{listGroups.map((group) => { const items = visibleListItems.filter((item) => item.group === group); return items.length ? <li className="knowledge-map-list-group" key={group}><h4>{group} <small>{items.length}</small></h4><ul>{items.map((item) => <li key={item.id}><button type="button" aria-current={inspectedId === item.id ? 'true' : undefined} onClick={() => inspectSource(item.id)}>{item.caption ? <AgentCaption caption={item.caption} /> : item.title}</button></li>)}</ul></li> : null; })}{visibleListItems.length === 0 ? <li className="knowledge-map-list-none">Keine Quelle in diesem Ausschnitt gefunden.</li> : null}</ul></details>
+        <details className="knowledge-map-list" ref={sourceListRef} open={listOpen} onToggle={(event) => setListOpen(event.currentTarget.open)}><summary>{t('Quellen als Liste ({0})', listItems.length)}</summary><label className="knowledge-map-list-search"><Search size={14} aria-hidden="true" /><input aria-label={t('Graphquellen filtern')} value={listQuery} onChange={(event) => setListQuery(event.target.value)} placeholder={t('Quelle finden…')} /></label><ul onKeyDown={onListKeyDown}>{listGroups.map((group) => { const items = visibleListItems.filter((item) => item.group === group); return items.length ? <li className="knowledge-map-list-group" key={group}><h4>{t(group)} <small>{items.length}</small></h4><ul>{items.map((item) => <li key={item.id}><button type="button" aria-current={inspectedId === item.id ? 'true' : undefined} onClick={() => inspectSource(item.id)}>{item.caption ? <AgentCaption caption={item.caption} /> : item.title}</button></li>)}</ul></li> : null; })}{visibleListItems.length === 0 ? <li className="knowledge-map-list-none">{t('Keine Quelle in diesem Ausschnitt gefunden.')}</li> : null}</ul></details>
       </aside>
-    </div> : !indexLoading ? <p className="knowledge-map-empty">{layer === 'code' ? fileQuery ? 'Keine indexierte Datei passt zu diesem Pfad.' : 'Für dieses Projekt ist noch kein Git-Quellstand indexiert.' : 'Noch keine gespeicherten Aufgaben oder Git-Quellen.'}</p> : null}
-    <div className="knowledge-map-pagination"><span>Aufgaben {map.page + 1}/{map.pages}{map.hiddenSessions ? ` · ${map.hiddenSessions} ältere Läufe ausgeblendet` : ''}{map.hiddenReferences ? ` · ${map.hiddenReferences} weitere Dateibezüge ausgeblendet` : ''}{layer !== 'work' && indexed ? ` · ${shownCodeFiles.length}/${indexed.totalCodeFiles} Dateien im Ausschnitt` : ''}</span><div><button className="icon-button" type="button" aria-label="Neuere Aufgaben zeigen" disabled={map.page === 0} onClick={() => changePage(map.page - 1)}><ArrowLeft size={16} /></button><button className="icon-button" type="button" aria-label="Weitere Aufgaben zeigen" disabled={map.page >= map.pages - 1} onClick={() => changePage(map.page + 1)}><ArrowRight size={16} /></button></div></div>
+    </div> : !indexLoading ? <p className="knowledge-map-empty">{layer === 'code' ? fileQuery ? t('Keine indexierte Datei passt zu diesem Pfad.') : t('Für dieses Projekt ist noch kein Git-Quellstand indexiert.') : t('Noch keine gespeicherten Aufgaben oder Git-Quellen.')}</p> : null}
+    <div className="knowledge-map-pagination"><span>{t('Aufgaben {0}/{1}', map.page + 1, map.pages)}{map.hiddenSessions ? ` · ${t('{0} ältere Läufe ausgeblendet', map.hiddenSessions)}` : ''}{map.hiddenReferences ? ` · ${t('{0} weitere Dateibezüge ausgeblendet', map.hiddenReferences)}` : ''}{layer !== 'work' && indexed ? ` · ${t('{0}/{1} Dateien im Ausschnitt', shownCodeFiles.length, indexed.totalCodeFiles)}` : ''}</span><div><button className="icon-button" type="button" aria-label={t('Neuere Aufgaben zeigen')} disabled={map.page === 0} onClick={() => changePage(map.page - 1)}><ArrowLeft size={16} /></button><button className="icon-button" type="button" aria-label={t('Weitere Aufgaben zeigen')} disabled={map.page >= map.pages - 1} onClick={() => changePage(map.page + 1)}><ArrowRight size={16} /></button></div></div>
   </div>;
 }

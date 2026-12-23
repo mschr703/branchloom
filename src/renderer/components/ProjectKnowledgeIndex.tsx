@@ -4,13 +4,15 @@ import type { ProjectSnapshot } from '../../shared/types';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus, ProjectMemorySourceDetail, ProjectMemorySourceKind } from '../../shared/project-memory-index';
 import { ProjectKnowledgeMap } from './ProjectKnowledgeMap';
 import { LocalKnowledgeSearch } from './LocalKnowledgeSearch';
+import { failureText } from '../failure-text';
+import { languageLocale } from '../language';
+import { useMemoryText, type MemoryPhrase } from './memory-phrases-language';
 import './project-knowledge-index.css';
 
-const kindLabels: Record<ProjectMemorySourceKind, string> = {
+const kindLabels = {
   task: 'Aufgabe', conversation: 'Agentenlauf', commit: 'Commit', code: 'Code',
-};
+} as const satisfies Record<ProjectMemorySourceKind, MemoryPhrase>;
 const filters: Array<ProjectMemorySourceKind | 'all'> = ['all', 'task', 'conversation', 'commit', 'code'];
-const messageOf = (value: unknown): string => value instanceof Error ? value.message : String(value);
 
 interface Props {
   snapshot: ProjectSnapshot;
@@ -20,6 +22,7 @@ interface Props {
 }
 
 export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onOpenNote }: Props) {
+  const t = useMemoryText();
   const projectId = snapshot.project.id;
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<ProjectMemorySourceKind | 'all'>('all');
@@ -49,7 +52,7 @@ export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onO
     if (selected?.kind !== 'code' && selected?.kind !== 'commit') return () => { active = false; };
     void window.studio.readProjectMemorySource({ projectId, kind: selected.kind, sourceId: selected.sourceId })
       .then((value) => { if (active) { setDetail(value); if (!value) setDetailError('Diese Quelle ist im aktuellen Index nicht mehr vorhanden.'); } })
-      .catch((reason: unknown) => { if (active) setDetailError(messageOf(reason)); });
+      .catch((reason: unknown) => { if (active) setDetailError(failureText(reason)); });
     return () => { active = false; };
   }, [projectId, selected?.kind, selected?.sourceId]);
 
@@ -64,7 +67,7 @@ export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onO
     const timer = window.setTimeout(() => {
       void window.studio.searchProjectMemoryIndex({ projectId, query, kind })
         .then((result) => { if (active) { setStatus(result.status); setHits(result.hits); setLoading(false); } })
-        .catch((reason: unknown) => { if (active) { setError(messageOf(reason)); setLoading(false); } });
+        .catch((reason: unknown) => { if (active) { setError(failureText(reason)); setLoading(false); } });
     }, query ? 140 : 0);
     return () => { active = false; window.clearTimeout(timer); };
   }, [projectId, query, kind, refreshing, view]);
@@ -78,7 +81,7 @@ export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onO
         : window.studio.refreshProjectMemoryIndex(projectId));
       if (id === refreshId.current) setStatus(next.projectId === projectId ? next : null);
     } catch (reason) {
-      if (id === refreshId.current) { setStatus(null); setError(messageOf(reason)); }
+      if (id === refreshId.current) { setStatus(null); setError(failureText(reason)); }
     } finally { if (id === refreshId.current) setRefreshing(false); }
   }
 
@@ -87,12 +90,12 @@ export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onO
     else if (hit.kind === 'task' && hit.cardId && onOpenCard) onOpenCard(hit.cardId);
   }
 
-  return <section className="project-knowledge-index" aria-label="Automatischer Projektindex">
-    <div className="knowledge-index-head"><p>Lokale Quellen aus Aufgaben, Agentenläufen und Git{status?.indexedAt && view === 'map' ? <small> · Stand {new Date(status.indexedAt).toLocaleString('de-DE')}</small> : null}</p><div className="knowledge-index-head-actions"><div className="knowledge-index-view-tabs" role="group" aria-label="Projektwissen anzeigen"><button type="button" aria-pressed={view === 'map'} onClick={() => setView('map')}>Beziehungen</button><button type="button" aria-pressed={view === 'sources'} onClick={() => setView('sources')}>Quellen durchsuchen</button></div><button className="text-button" type="button" disabled={refreshing} title="Index aktualisieren" aria-label="Index aktualisieren" onClick={() => void refresh()}><RefreshCw size={16} aria-hidden="true" /> {refreshing ? 'Index wird aktualisiert…' : 'Index aktualisieren'}</button></div></div>
-    {status && view === 'sources' ? <div className="knowledge-index-sources" aria-label="Indexierte Quellen"><span>{status.counts.task} Aufgaben</span><span>{status.counts.conversation} Agentenläufe</span><span>{status.counts.commit} Commits</span><span>{status.counts.code} Codepassagen</span><small>{status.indexedAt ? `Stand ${new Date(status.indexedAt).toLocaleString('de-DE')}` : 'Noch nicht indexiert'}</small></div> : null}
-    {status?.warning ? <p className="knowledge-index-warning" role="status">{status.warning}</p> : null}
-    {status?.state === 'partial' ? <p className="knowledge-index-limit">{status.codeFilesIndexed} von {status.codeFilesSeen} geeigneten Codedateien erfasst. Nicht erfasste Inhalte liefern keine Treffer.</p> : null}
-    {error ? <p className="knowledge-index-warning error" role="alert">{error}</p> : null}
+  return <section className="project-knowledge-index" aria-label={t('Automatischer Projektindex')}>
+    <div className="knowledge-index-head"><p>{t('Lokale Quellen aus Aufgaben, Agentenläufen und Git')}{status?.indexedAt && view === 'map' ? <small> · {t('Stand {0}', t.date(status.indexedAt))}</small> : null}</p><div className="knowledge-index-head-actions"><div className="knowledge-index-view-tabs" role="group" aria-label={t('Projektwissen anzeigen')}><button type="button" aria-pressed={view === 'map'} onClick={() => setView('map')}>{t('Beziehungen')}</button><button type="button" aria-pressed={view === 'sources'} onClick={() => setView('sources')}>{t('Quellen durchsuchen')}</button></div><button className="text-button" type="button" disabled={refreshing} title={t('Index aktualisieren')} aria-label={t('Index aktualisieren')} onClick={() => void refresh()}><RefreshCw size={16} aria-hidden="true" /> {refreshing ? t('Index wird aktualisiert…') : t('Index aktualisieren')}</button></div></div>
+    {status && view === 'sources' ? <div className="knowledge-index-sources" aria-label={t('Indexierte Quellen')}><span>{t('{0} Aufgaben', status.counts.task)}</span><span>{t('{0} Agentenläufe', status.counts.conversation)}</span><span>{t('{0} Commits', status.counts.commit)}</span><span>{t('{0} Codepassagen', status.counts.code)}</span><small>{status.indexedAt ? t('Stand {0}', t.date(status.indexedAt)) : t('Noch nicht indexiert')}</small></div> : null}
+    {status?.warning ? <p className="knowledge-index-warning" role="status">{t.message(status.warning)}</p> : null}
+    {status?.state === 'partial' ? <p className="knowledge-index-limit">{t('{0} von {1} geeigneten Codedateien erfasst. Nicht erfasste Inhalte liefern keine Treffer.', status.codeFilesIndexed, status.codeFilesSeen)}</p> : null}
+    {error ? <p className="knowledge-index-warning error" role="alert">{t.message(error)}</p> : null}
     {view === 'map' ? <>
       <LocalKnowledgeSearch key={projectId} projectId={projectId} revision={JSON.stringify([revision, status?.indexedAt])}
         localTaskComparison={!refreshing && status?.projectId === projectId && status.localTaskComparison === true}
@@ -101,9 +104,9 @@ export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onO
       <ProjectKnowledgeMap snapshot={snapshot} indexRevision={status?.indexedAt} reveal={reveal}
         onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenNote={onOpenNote} />
     </> : <>
-    <div className="knowledge-index-controls"><label><Search size={17} aria-hidden="true" /><input value={query} maxLength={160} onChange={(event) => { setQuery(event.target.value); setSelectedId(''); }} aria-label="Projektwissen durchsuchen" placeholder="Was wurde zu … gemacht?" /></label><div role="group" aria-label="Quelle filtern">{filters.map((item) => <button key={item} type="button" aria-pressed={kind === item} onClick={() => { setKind(item); setSelectedId(''); }}>{item === 'all' ? 'Alle' : kindLabels[item]}</button>)}</div></div>
-    <div className="knowledge-index-body"><div className="knowledge-index-results" aria-label="Quellentreffer">{loading ? <p>Quellen werden geladen…</p> : hits.length ? hits.map((hit) => <button key={`${hit.kind}:${hit.sourceId}`} type="button" className={selectedId === `${hit.kind}:${hit.sourceId}` ? 'knowledge-index-result selected' : 'knowledge-index-result'} aria-current={selectedId === `${hit.kind}:${hit.sourceId}` ? 'true' : undefined} onClick={() => setSelectedId(`${hit.kind}:${hit.sourceId}`)}><span>{kindLabels[hit.kind]} · {new Date(hit.updatedAt).toLocaleDateString('de-DE')}</span><strong>{hit.title}</strong><small>{hit.snippet || 'Kein Textauszug verfügbar.'}</small></button>) : <p>{query ? 'Keine passenden Quellen gefunden.' : 'Noch keine indexierten Quellen. Aufgaben und Agentenläufe erscheinen nach dem ersten gespeicherten Schritt.'}</p>}</div>
-      <aside className="knowledge-index-detail" aria-label="Quellbeleg">{selected ? <><span>{kindLabels[selected.kind]}</span><h3>{selected.title}</h3>{selected.path ? <code>{selected.path}</code> : null}{selected.gitRef ? <small>Commitstand {selected.gitRef.slice(0, 12)} · Arbeitsdateien können inzwischen anders aussehen.</small> : null}{selected.kind === 'code' || selected.kind === 'commit' ? detail ? <pre>{detail.body}</pre> : <p>{detailError || 'Gespeicherter Quellausschnitt wird geladen…'}</p> : <p>{selected.snippet || 'Kein Textauszug verfügbar.'}</p>}{(selected.kind === 'task' && onOpenCard || selected.kind === 'conversation' && onOpenSession) ? <button className="secondary-button" type="button" onClick={() => sourceAction(selected)}>Quelle öffnen <ArrowUpRight size={15} aria-hidden="true" /></button> : null}<button className="secondary-button knowledge-index-reveal" type="button" onClick={() => { setReveal({ ...selected, token: Date.now() }); setView('map'); }}>{selected.kind === 'conversation' ? 'Aufgabenbezug im Graphen zeigen' : 'Im Graphen zeigen'} <ArrowUpRight size={15} aria-hidden="true" /></button></> : <><h3>Quellen statt Vermutungen</h3><p>Wähle einen Treffer. Jede Aussage hier verweist auf eine gespeicherte Aufgabe, einen Agentenlauf oder einen konkreten Git-Stand.</p></>}</aside></div>
-    <p className="knowledge-index-foot">Die Suche läuft lokal und sucht Wörter. Semantische Ähnlichkeit und automatische Zusammenfassungen sind noch nicht aktiv.</p></>}
+    <div className="knowledge-index-controls"><label><Search size={17} aria-hidden="true" /><input value={query} maxLength={160} onChange={(event) => { setQuery(event.target.value); setSelectedId(''); }} aria-label={t('Projektwissen durchsuchen')} placeholder={t('Was wurde zu … gemacht?')} /></label><div role="group" aria-label={t('Quelle filtern')}>{filters.map((item) => <button key={item} type="button" aria-pressed={kind === item} onClick={() => { setKind(item); setSelectedId(''); }}>{item === 'all' ? t('Alle') : t(kindLabels[item])}</button>)}</div></div>
+    <div className="knowledge-index-body"><div className="knowledge-index-results" aria-label={t('Quellentreffer')}>{loading ? <p>{t('Quellen werden geladen…')}</p> : hits.length ? hits.map((hit) => <button key={`${hit.kind}:${hit.sourceId}`} type="button" className={selectedId === `${hit.kind}:${hit.sourceId}` ? 'knowledge-index-result selected' : 'knowledge-index-result'} aria-current={selectedId === `${hit.kind}:${hit.sourceId}` ? 'true' : undefined} onClick={() => setSelectedId(`${hit.kind}:${hit.sourceId}`)}><span>{t(kindLabels[hit.kind])} · {new Date(hit.updatedAt).toLocaleDateString(languageLocale(t.language))}</span><strong>{hit.title}</strong><small>{hit.snippet || t('Kein Textauszug verfügbar.')}</small></button>) : <p>{query ? t('Keine passenden Quellen gefunden.') : t('Noch keine indexierten Quellen. Aufgaben und Agentenläufe erscheinen nach dem ersten gespeicherten Schritt.')}</p>}</div>
+      <aside className="knowledge-index-detail" aria-label={t('Quellbeleg')}>{selected ? <><span>{t(kindLabels[selected.kind])}</span><h3>{selected.title}</h3>{selected.path ? <code>{selected.path}</code> : null}{selected.gitRef ? <small>{t('Commitstand {0}', selected.gitRef.slice(0, 12))} · {t('Arbeitsdateien können inzwischen anders aussehen.')}</small> : null}{selected.kind === 'code' || selected.kind === 'commit' ? detail ? <pre>{detail.body}</pre> : <p>{t.message(detailError) || t('Gespeicherter Quellausschnitt wird geladen…')}</p> : <p>{selected.snippet || t('Kein Textauszug verfügbar.')}</p>}{(selected.kind === 'task' && onOpenCard || selected.kind === 'conversation' && onOpenSession) ? <button className="secondary-button" type="button" onClick={() => sourceAction(selected)}>{t('Quelle öffnen')} <ArrowUpRight size={15} aria-hidden="true" /></button> : null}<button className="secondary-button knowledge-index-reveal" type="button" onClick={() => { setReveal({ ...selected, token: Date.now() }); setView('map'); }}>{selected.kind === 'conversation' ? t('Aufgabenbezug im Graphen zeigen') : t('Im Graphen zeigen')} <ArrowUpRight size={15} aria-hidden="true" /></button></> : <><h3>{t('Quellen statt Vermutungen')}</h3><p>{t('Wähle einen Treffer. Jede Aussage hier verweist auf eine gespeicherte Aufgabe, einen Agentenlauf oder einen konkreten Git-Stand.')}</p></>}</aside></div>
+    <p className="knowledge-index-foot">{t('Die Suche läuft lokal und sucht Wörter. Semantische Ähnlichkeit und automatische Zusammenfassungen sind noch nicht aktiv.')}</p></>}
   </section>;
 }

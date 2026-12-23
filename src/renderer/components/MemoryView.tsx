@@ -1,3 +1,4 @@
+import { failureText } from '../failure-text';
 import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { noteCounts, useWorkspaceText } from '../workspace-language';
@@ -14,6 +15,7 @@ import { sourceSessionIdFromNote } from '../activity-transcript';
 import type { Mutate } from './shared';
 import { MemoryVaultImportDialog } from './MemoryVaultImportDialog';
 import { MemoryGitSourcePanel } from './MemoryGitSourcePanel';
+import { useMemoryText } from './memory-phrases-language';
 import { ProjectKnowledgeIndex } from './ProjectKnowledgeIndex';
 import { TeamMemoryView } from './TeamMemoryView';
 import { UsersRound } from 'lucide-react';
@@ -29,6 +31,7 @@ const draftFor = (note: MemoryNote | null) => note ? { title: note.title, body: 
 
 export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSession, onOpenCard, registerLeaveGuard }: Props & { workspaceId?: string }) {
   const tx = useWorkspaceText();
+  const t = useMemoryText();
   const language = useUiLanguage();
   const locale = languageLocale(language);
   const [area, setArea] = useState<MemoryArea>(() => openNote ? 'notes' : snapshot.notes.length ? 'graph' : 'sources');
@@ -199,7 +202,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
       setDraft({ title: parsed.title, body: parsed.body, tags: parsed.tags.join(', ') });
       setImportError('');
     } catch (reason) {
-      setImportError(reason instanceof Error ? reason.message : String(reason));
+      setImportError(failureText(reason));
     } finally { setSaving(false); }
   }
 
@@ -223,9 +226,9 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
     setExportMessage('');
     try {
       const result = await window.studio.exportMemoryVault(snapshot.project.id);
-      if (result) setExportMessage(`${result.count} Notizen exportiert: ${result.directory}`);
+      if (result) setExportMessage(t('{0} Notizen exportiert: {1}', result.count, result.directory));
     } catch (reason) {
-      setImportError(reason instanceof Error ? reason.message : String(reason));
+      setImportError(failureText(reason));
     } finally {
       setExportPending(false);
     }
@@ -240,7 +243,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
       if (!preview) return;
       setVaultPreview(preview);
       setVaultSelection(new Set(preview.files.filter((file) => file.eligible).map((file) => file.key)));
-    } catch (reason) { setImportError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch (reason) { setImportError(failureText(reason)); }
   }
 
   async function acceptVaultImport() {
@@ -252,9 +255,9 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
       if (result) {
         setVaultPreview(null);
         setVaultSelection(new Set());
-        setExportMessage(`${result.count} Notizen aus dem Vault importiert.`);
+        setExportMessage(t('{0} Notizen aus dem Vault importiert.', result.count));
       }
-    } catch (reason) { setImportError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch (reason) { setImportError(failureText(reason)); }
     finally { setVaultPending(false); }
   }
 
@@ -264,7 +267,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
 
   return <div className="standard-page memory-page">
     <div className="view-header" ref={notesAreaRef}>
-      <div><h2>Memory</h2></div>
+      <div><h2>{t('Memory')}</h2></div>
       {area !== 'team' && <div className="memory-header-actions">
         <details className="memory-transfer"><summary>{tx('Import & Export')}</summary><div>
           <input ref={fileInputRef} className="sr-only" type="file" accept=".md,text/markdown" aria-label={tx('Markdown-Datei auswählen')} onChange={(event) => void importMarkdown(event)} />
@@ -275,7 +278,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
         <button className="primary-button" type="button" disabled={saving} onClick={() => beginNew()}><Plus size={17} /> {tx('Neue Notiz')}</button>
       </div>}
     </div>
-    <nav className="memory-areas" aria-label="Memory">
+    <nav className="memory-areas" aria-label={t('Memory')}>
       {areas.map(([id, name, Icon]) => <button key={id} type="button" data-area={id}
         aria-current={area === id ? 'page' : undefined} onClick={() => { if (mayLeaveTeam()) setArea(id); }}>
         <Icon size={16} aria-hidden="true" />{tx(name)}{id === 'notes' && dirty && <small>{tx('Ungespeichert')}</small>}
@@ -285,7 +288,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
     </nav>
     {linkAt && <NoteLinkPicker notes={notes} source={selectedId} onClose={() => setLinkAt(null)} onInsert={insertLink}
       initial={draft.body.slice(linkAt.start, linkAt.end).replace(/^\[\[/, '').replace(/\]\]$/, '')} />}
-    {importError ? <p className="inline-error" role="alert">{importError}</p> : null}
+    {importError ? <p className="inline-error" role="alert">{t.message(importError)}</p> : null}
     {exportMessage ? <p className="memory-vault-feedback" role="status">{exportMessage}</p> : null}
     {vaultPreview ? <MemoryVaultImportDialog preview={vaultPreview} selected={vaultSelection} busy={vaultPending} onToggle={(key) => setVaultSelection((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; })} onAll={(all) => setVaultSelection(new Set(all ? vaultPreview.files.filter((file) => file.eligible).map((file) => file.key) : []))} onClose={() => setVaultPreview(null)} onImport={() => void acceptVaultImport()} /> : null}
     {area === 'team' ? (workspaceId ? <TeamMemoryView workspaceId={workspaceId} projectId={snapshot.project.id} onOpenCard={onOpenCard} onEditing={setTeamEditing} />
@@ -363,7 +366,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
           <MemoryGitSourcePanel projectId={snapshot.project.id} noteId={selected.id} /></>}
         </> : <div className="feature-empty memory-empty"><BookOpen size={24} /><h3>{notes.length ? tx('Wähle eine Notiz') : tx('Deine erste Notiz')}</h3>
           <p>{notes.length ? tx('Wähle einen Titel, um die Notiz und ihre Verknüpfungen zu öffnen.') : tx('Halte eine Idee fest. Mit [[Notiztitel]] kannst du weitere Notizen verknüpfen.')}</p>
-          <button className="secondary-button" type="button" onClick={() => beginNew()}>Notiz anlegen</button></div>}
+          <button className="secondary-button" type="button" onClick={() => beginNew()}>{t('Notiz anlegen')}</button></div>}
       </div>
     </div>
     </>}
@@ -372,6 +375,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
 
 export function MemoryGraph({ scope, selectedId, onSelect }: { scope: GraphScope; selectedId: string | null; onSelect: (id: string) => void }) {
   const tx = useWorkspaceText();
+  const t = useMemoryText();
   const [viewport, setViewport] = useState<GraphViewport>({ ...DEFAULT_GRAPH_VIEWPORT });
   const [dragging, setDragging] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -454,7 +458,7 @@ export function MemoryGraph({ scope, selectedId, onSelect }: { scope: GraphScope
     occupied.push({ x, y: resolved, half, height: font * .58 });
     labels.set(node.id, { x, y: resolved, text });
   }
-  if (nodes.length === 0) return <div className="graph-empty">Lege eine Notiz an, um den ersten Punkt zu sehen.</div>;
+  if (nodes.length === 0) return <div className="graph-empty">{t('Lege eine Notiz an, um den ersten Punkt zu sehen.')}</div>;
   return <div className="memory-graph-wrap">
     <div className="memory-graph-controls" role="group" aria-label={tx('Notizgraph steuern')}>
       <button type="button" aria-label={tx('Notizgraph vergrößern')} title={tx('Vergrößern')} onClick={() => { wheel.current?.cancel(); setViewport((current) => zoomGraphViewport(current, 1 / 1.25)); }}><ZoomIn size={15} /></button>
