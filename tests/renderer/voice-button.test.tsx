@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useVoiceClip } from '../../src/renderer/use-voice-clip';
-import { getUserMedia, installMicrophone, named, removeMicrophone, track } from './fake-microphone';
+import { getUserMedia, installMicrophone, named, prepareTranscription, removeMicrophone, speechSetup, track } from './fake-microphone';
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -21,7 +21,7 @@ beforeEach(async () => {
   vi.useFakeTimers(); localStorage.clear(); installMicrophone(); onText.mockReset(); cancelTranscription.mockClear();
   transcribe.mockReset().mockResolvedValue('heute testen');
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('studio', { transcribe, cancelTranscription, onDeviceLocked: (callback: () => void) => { lock = callback; return () => undefined; } });
+  vi.stubGlobal('studio', { speechSetup, prepareTranscription, transcribe, cancelTranscription, onDeviceLocked: (callback: () => void) => { lock = callback; return () => undefined; } });
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root.render(<Probe />));
 });

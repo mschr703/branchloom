@@ -25,7 +25,7 @@ Die Rubrik **Tastenkürzel** zeigt alle Kürzel auf diesem Gerät und lässt dic
 
 ## Spracheingabe
 
-Die Rubrik **Spracheingabe** enthält die Taste zum Diktieren, das Mikrofon, den Nachlauf und die [Diktatsprache](VOICE.md#diktatsprache). Diese ist von der Sprache der Oberfläche getrennt. Wie das Diktat abläuft, beschreibt [Lokale Spracheingabe](VOICE.md#mit-gehaltener-taste-diktieren).
+Die Rubrik **Spracheingabe** enthält die [Sprachmodelle](VOICE.md#einmal-ein-sprachmodell-laden), die Taste zum Diktieren, das Mikrofon, den Nachlauf und die [Diktatsprache](VOICE.md#diktatsprache). Diese ist von der Sprache der Oberfläche getrennt. Wie das Diktat abläuft, beschreibt [Lokale Spracheingabe](VOICE.md#mit-gehaltener-taste-diktieren).
 
 ## Workflow-Regeln
 

@@ -51,6 +51,13 @@ try {
   checks.push({ label: 'PTY-Modul', ok: false, required: true });
 }
 
+try {
+  const speech = require('sherpa-onnx-node');
+  checks.push({ label: 'Spracherkennung', ok: typeof speech.OfflineRecognizer === 'function', required: false });
+} catch {
+  checks.push({ label: 'Spracherkennung', ok: false, required: false });
+}
+
 for (const name of ['codex', 'claude', 'gemini']) {
   const probe = spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', [name], {
     timeout: 3_000, encoding: 'utf8', windowsHide: true,
@@ -62,7 +69,7 @@ const voicePython = process.env.JARVIS_STUDIO_PYTHON || join(process.cwd(), '.ve
 const voiceProbe = existsSync(voicePython)
   ? spawnSync(voicePython, ['-c', 'import faster_whisper, av'], { timeout: 8_000, windowsHide: true })
   : null;
-checks.push({ label: 'Lokale Spracheingabe (optional)', ok: voiceProbe?.status === 0, required: false });
+checks.push({ label: 'Frühere Spracheingabe mit Python (optional)', ok: voiceProbe?.status === 0, required: false });
 
 for (const check of checks) console.log(`${check.ok ? 'OK' : check.required ? 'FEHLT' : 'optional'}  ${check.label}`);
 if (checks.some((check) => check.required && !check.ok)) {

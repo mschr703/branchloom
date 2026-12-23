@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { dictationLanguage } from './dictation-language';
 import { failureText } from './failure-text';
 import type { LanguagePreference } from './language';
 import { voiceProblem, voiceText } from './voice-language';
-import { openMicrophone, VoiceError, type VoiceRecording } from './voice-recorder';
+import { openMicrophone, recognize, VoiceError, type VoiceRecording } from './voice-recorder';
 
 /** A button that starts a recording with one click and ends it with the next. The words go to `onText` and nowhere else. */
 export function useVoiceClip(onText: (text: string) => void, language: LanguagePreference) {
@@ -45,7 +44,7 @@ export function useVoiceClip(onText: (text: string) => void, language: LanguageP
     const id = running.current = crypto.randomUUID();
     setState('working');
     try {
-      const text = await window.studio.transcribe(await clip, dictationLanguage(), id);
+      const text = await recognize(await clip, id);
       if (running.current === id) receive.current(text.trim());
     } catch (reason) { if (running.current === id) setProblem(reason); }
     if (running.current === id) { running.current = null; setState('idle'); }

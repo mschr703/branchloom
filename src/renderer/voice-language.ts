@@ -59,6 +59,7 @@ const problems: Record<VoiceProblem | 'recognition', Record<LanguagePreference, 
   failed: line('Die Aufnahme ist fehlgeschlagen.', 'Recording failed.', 'Échec de l’enregistrement.', '录音失败。', 'Не удалось записать звук.'),
   empty: line('Die Aufnahme ist leer.', 'The recording is empty.', 'L’enregistrement est vide.', '录音为空。', 'Запись пуста.'),
   tooLarge: line('Die Aufnahme ist zu groß. Sprich in kürzeren Abschnitten.', 'The recording is too large. Speak in shorter parts.', 'L’enregistrement est trop volumineux. Parlez par passages plus courts.', '录音太大，请分段说。', 'Запись слишком большая. Говорите короче.'),
+  noModel: line('Für diese Diktatsprache ist noch kein Sprachmodell geladen. Du kannst es unter Einstellungen > Spracheingabe laden.', 'No speech model is loaded for this dictation language yet. You can download one under Settings > Voice input.', 'Aucun modèle vocal n’est encore installé pour cette langue de dictée. Vous pouvez en télécharger un dans Paramètres > Saisie vocale.', '此听写语言尚未下载语音模型。可以在“设置 > 语音输入”中下载。', 'Для этого языка диктовки ещё не загружена модель речи. Загрузить её можно в разделе «Настройки > Голосовой ввод».'),
   recognition: line('Der Text ließ sich nicht erkennen.', 'The text could not be recognized.', 'Le texte n’a pas pu être reconnu.', '无法识别文字。', 'Не удалось распознать текст.'),
 };
 export const voiceProblem = (problem: VoiceProblem | 'recognition', language: LanguagePreference) => problems[problem][language];

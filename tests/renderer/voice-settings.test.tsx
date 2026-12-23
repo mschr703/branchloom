@@ -23,7 +23,7 @@ beforeEach(() => {
   devices = [{ kind: 'audioinput', deviceId: 'default', label: 'Default - Synthetic headset' }, { kind: 'audioinput', deviceId: 'communications', label: 'Communications' },
     { kind: 'audioinput', deviceId: 'a', label: 'Synthetic headset' }, { kind: 'videoinput', deviceId: 'v', label: 'Camera' }, { kind: 'audioinput', deviceId: 'b', label: '' }];
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('studio', new Proxy({}, { get: () => () => new Promise(() => undefined) }));
+  vi.stubGlobal('studio', new Proxy({ onSpeechSetup: () => () => undefined } as Record<string, unknown>, { get: (known, key: string) => known[key] ?? (() => new Promise(() => undefined)) }));
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: media });
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });

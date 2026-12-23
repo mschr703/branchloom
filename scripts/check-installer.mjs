@@ -22,6 +22,10 @@ for (const [field, expected] of Object.entries({ provider: 'github', owner: 'msc
 if (!existsSync(join(root, 'latest.yml'))) throw new Error('Installer release metadata is missing.');
 if (!existsSync(join(root, 'win-unpacked', 'resources', 'app', 'LICENSE'))) throw new Error('Installer license is missing.');
 if (!existsSync(join(root, 'win-unpacked', 'resources', 'app', 'docs', 'COMMERCIAL_LICENSING.md'))) throw new Error('Installer commercial licensing notice is missing.');
+if (!existsSync(join(root, 'win-unpacked', 'resources', 'app', 'THIRD_PARTY_NOTICES.md'))) throw new Error('Installer third-party notices are missing.');
+for (const file of ['sherpa-onnx.node', 'sherpa-onnx-c-api.dll', 'onnxruntime.dll']) {
+  if (!existsSync(join(root, 'win-unpacked', 'resources', 'app', 'node_modules', 'sherpa-onnx-win-x64', file))) throw new Error(`Installer speech recognition file ${file} is missing.`);
+}
 const manifest = readFileSync(join(root, 'latest.yml'), 'utf8');
 const version = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')).version;
 if (manifest.match(/^version: (.+)$/m)?.[1] !== version) throw new Error('Installer release version does not match the package.');

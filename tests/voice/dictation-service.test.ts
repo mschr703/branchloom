@@ -2,8 +2,12 @@ import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { DictationService } from '../../src/main/voice/dictation-service';
+import type { SpeechEngine } from '../../src/main/voice/speech-engine';
+import type { SpeechModels } from '../../src/main/voice/speech-models';
+import type { SpeechModelId } from '../../src/shared/speech-models';
+import { encodeWav } from '../../src/shared/speech-wav';
 
 const id = '3f0c7e0a-6a0e-4c1c-9c55-0d5f0f4a1b2c';
 function worker() {
@@ -11,14 +15,18 @@ function worker() {
   child.kill.mockImplementation(() => { child.emit('close', null); return true; });
   return child;
 }
+const native = { ready: [] as SpeechModelId[], recognize: vi.fn(), prepare: vi.fn(), stop: vi.fn() };
+let python = true;
 function service() {
   const children: ReturnType<typeof worker>[] = [];
   const spawnProcess = vi.fn(() => { const child = worker(); children.push(child); return child; });
   const power = new EventEmitter(); const announce = vi.fn();
-  return { children, power, announce, spawnProcess, dictation: new DictationService({ power, announce,
+  return { children, power, announce, spawnProcess, dictation: new DictationService({ power, announce, pythonReady: () => python,
+    models: { ready: () => native.ready, path: (id: SpeechModelId) => '/models/' + id } as SpeechModels, engine: native as unknown as SpeechEngine,
     options: { modelDirectory: join(tmpdir(), 'models'), spawnProcess: spawnProcess as never } }) };
 }
-const clip = new Uint8Array(200);
+const clip = new Uint8Array(200), wav = encodeWav(new Float32Array(16_000));
+afterEach(() => { native.ready = []; native.recognize.mockReset(); native.prepare.mockReset(); native.stop.mockReset(); python = true; });
 
 it('ends the speech model when the person cancels', async () => {
   const { dictation, children } = service();
@@ -76,4 +84,56 @@ it('leaves no speech model behind when the app closes', async () => {
   expect(children[0]!.kill).toHaveBeenCalledTimes(1);
   power.emit('lock-screen');
   expect(announce).not.toHaveBeenCalled();
+});
+
+it('uses a downloaded model, the chosen one first, and hands over the language only where it matters', async () => {
+  const { dictation, spawnProcess } = service();
+  native.ready = ['whisper-base', 'parakeet-v3'];
+  native.recognize.mockResolvedValue('Hallo');
+  await expect(dictation.transcribe(wav, 'ru', id, 'parakeet-v3')).resolves.toBe('Hallo');
+  await dictation.transcribe(wav, 'ru', id);
+  await dictation.transcribe(wav, 'zh-CN', id, 'parakeet-v3');
+  expect(native.recognize.mock.calls.map(call => call[1])).toEqual([
+    { model: 'parakeet-v3', folder: '/models/parakeet-v3', language: '' },
+    { model: 'whisper-base', folder: '/models/whisper-base', language: 'ru' },
+    { model: 'whisper-base', folder: '/models/whisper-base', language: 'zh' }]);
+  expect(native.recognize.mock.calls[0]![0]).toHaveLength(16_000);
+  expect(spawnProcess).not.toHaveBeenCalled();
+});
+
+it('keeps an earlier Python setup working, also for a language the downloaded model does not know', async () => {
+  const { dictation, children } = service();
+  native.ready = ['parakeet-v3'];
+  const text = dictation.transcribe(wav, 'zh-CN', id, 'parakeet-v3');
+  children[0]!.stdout.write(JSON.stringify({ text: '你好' })); await new Promise(done => setTimeout(done, 0)); children[0]!.emit('close', 0);
+  await expect(text).resolves.toBe('你好');
+  expect(native.recognize).not.toHaveBeenCalled();
+});
+
+it('says where to get a model when there is none', async () => {
+  python = false;
+  const { dictation, spawnProcess } = service();
+  await expect(dictation.transcribe(wav, 'de', id)).rejects.toThrow('Einstellungen > Spracheingabe');
+  expect(spawnProcess).not.toHaveBeenCalled();
+});
+
+it('refuses sound in another format or length, a foreign language and an unknown model', async () => {
+  const { dictation } = service();
+  native.ready = ['whisper-base'];
+  await expect(dictation.transcribe(clip, 'de', id)).rejects.toThrow('Format');
+  for (const seconds of [0.1, 61]) await expect(dictation.transcribe(encodeWav(new Float32Array(seconds * 16_000)), 'de', id)).rejects.toThrow('0,2 und 60 Sekunden');
+  await expect(dictation.transcribe(wav, 'es' as never, id)).rejects.toThrow('Diktatsprache');
+  await expect(dictation.transcribe(wav, 'de', id, '../x' as never)).rejects.toThrow('Sprachmodell');
+  expect(native.recognize).not.toHaveBeenCalled();
+});
+
+it('opens the model early, but never for Python', () => {
+  const { dictation } = service();
+  dictation.prepare('de', 'parakeet-v3');
+  expect(native.prepare).not.toHaveBeenCalled();
+  native.ready = ['parakeet-v3'];
+  dictation.prepare('de', 'parakeet-v3');
+  expect(native.prepare).toHaveBeenCalledWith({ model: 'parakeet-v3', folder: '/models/parakeet-v3', language: '' });
+  dictation.dispose();
+  expect(native.stop).toHaveBeenCalled();
 });

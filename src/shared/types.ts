@@ -964,8 +964,17 @@ export interface StudioAPI {
   exportMemoryVault(projectId: string): Promise<MemoryVaultExportResult | null>;
   previewMemoryVaultImport(projectId: string): Promise<MemoryVaultImportPreview | null>;
   acceptMemoryVaultImport(input: { projectId: string; token: string; keys: string[] }): Promise<MemoryVaultImportResult>;
-  /** The id lets `cancelTranscription` end this recognition. */
-  transcribe(audio: Uint8Array, language?: import('./dictation-language').DictationLanguage, id?: string): Promise<string>;
+  /** The speech models on this device. Only `loadSpeechModel` downloads anything. */
+  speechSetup(): Promise<import('./speech-models').SpeechSetup>;
+  loadSpeechModel(id: import('./speech-models').SpeechModelId): Promise<void>;
+  cancelSpeechModel(id: import('./speech-models').SpeechModelId): Promise<void>;
+  removeSpeechModel(id: import('./speech-models').SpeechModelId): Promise<void>;
+  openSpeechModelPage(id: import('./speech-models').SpeechModelId, page: 'origin' | 'license'): Promise<void>;
+  onSpeechSetup(callback: (setup: import('./speech-models').SpeechSetup) => void): () => void;
+  /** Opens the speech model while the person is still speaking. */
+  prepareTranscription(language: import('./dictation-language').DictationLanguage, model?: import('./speech-models').SpeechModelId): Promise<void>;
+  /** The id lets `cancelTranscription` end this recognition. The model is the one the person prefers. */
+  transcribe(audio: Uint8Array, language?: import('./dictation-language').DictationLanguage, id?: string, model?: import('./speech-models').SpeechModelId): Promise<string>;
   cancelTranscription(id: string): Promise<void>;
   /** The computer was locked or went to sleep. A recording must not go on behind that. */
   onDeviceLocked(callback: () => void): () => void;

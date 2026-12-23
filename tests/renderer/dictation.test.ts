@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createDictation } from '../../src/renderer/dictation';
 import { resetAllShortcuts, saveShortcut } from '../../src/renderer/shortcuts';
 import { saveVoiceSettings } from '../../src/renderer/voice-settings';
-import { FakeRecorder, getUserMedia, installMicrophone, named, removeMicrophone, stream, track } from './fake-microphone';
+import { FakeRecorder, getUserMedia, installMicrophone, named, prepareTranscription, removeMicrophone, speechSetup, stream, track } from './fake-microphone';
 
 let dictation: ReturnType<typeof createDictation>;
 let detach: () => void;
@@ -28,7 +28,7 @@ beforeEach(() => {
   vi.useFakeTimers(); localStorage.clear(); resetAllShortcuts(); installMicrophone();
   saveShortcut('dictate', ['F8', 'Mouse4']);
   transcribe.mockReset().mockResolvedValue('heute testen'); cancelTranscription.mockReset().mockResolvedValue(undefined);
-  vi.stubGlobal('studio', { transcribe, cancelTranscription, onDeviceLocked: (callback: () => void) => { lock = callback; return () => { lock = () => undefined; }; } });
+  vi.stubGlobal('studio', { speechSetup, prepareTranscription, transcribe, cancelTranscription, onDeviceLocked: (callback: () => void) => { lock = callback; return () => { lock = () => undefined; }; } });
   document.body.innerHTML = '<label>Nachricht<textarea id="one"></textarea></label><label>Idee<textarea id="two"></textarea></label>'
     + '<input id="pass" type="password"><button id="button">Senden</button><div class="xterm"><textarea id="term"></textarea></div>';
   dictation = createDictation(); detach = dictation.attach();
@@ -48,7 +48,7 @@ it('records while the key is held and puts the words at the caret', async () => 
   expect(track.stop).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(track.stop).toHaveBeenCalledTimes(1);
-  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'de', expect.any(String));
+  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'de', expect.any(String), 'whisper-base');
   expect(field().value).toBe('Bitte heute testen prüfen');
   expect(phase()).toEqual({ kind: 'idle' });
 });
@@ -118,7 +118,7 @@ it('explains a tap that was too short and sends nothing to the speech model', as
 it('closes the microphone when the key is up before it was open', async () => {
   let open!: (value: unknown) => void;
   getUserMedia.mockReturnValue(new Promise(done => { open = done; }));
-  press(); release();
+  press(); await settle(); release();
   expect(phase()).toEqual({ kind: 'note', note: 'short' });
   open(stream); await settle();
   expect(track.stop).toHaveBeenCalledTimes(1);

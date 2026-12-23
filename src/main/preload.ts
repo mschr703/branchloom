@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { SpeechSetup } from '../shared/speech-models';
 import type { StudioAPI, SessionEvent, CommandTerminalEvent, BrowserState, TeamDraftWindowEvent } from '../shared/types';
 import type { ReleaseUpdateState } from '../shared/release-update';
 import type { TeamReminderTarget } from '../shared/background-reminders';
@@ -776,7 +777,18 @@ const studio: StudioAPI = {
   exportMemoryVault: (projectId) => invoke('exportMemoryVault', projectId),
   previewMemoryVaultImport: (projectId) => invoke('previewMemoryVaultImport', projectId),
   acceptMemoryVaultImport: (input) => invoke('acceptMemoryVaultImport', input),
-  transcribe: (audio, language, id) => invoke('transcribe', audio, language, id),
+  speechSetup: () => invoke('speechSetup'),
+  loadSpeechModel: (id) => invoke('loadSpeechModel', id),
+  cancelSpeechModel: (id) => invoke('cancelSpeechModel', id),
+  removeSpeechModel: (id) => invoke('removeSpeechModel', id),
+  openSpeechModelPage: (id, page) => invoke('openSpeechModelPage', id, page),
+  onSpeechSetup: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, setup: SpeechSetup): void => callback(setup);
+    ipcRenderer.on('studio:speech-setup', listener);
+    return () => ipcRenderer.removeListener('studio:speech-setup', listener);
+  },
+  prepareTranscription: (language, model) => invoke('prepareTranscription', language, model),
+  transcribe: (audio, language, id, model) => invoke('transcribe', audio, language, id, model),
   cancelTranscription: (id) => invoke('cancelTranscription', id),
   onDeviceLocked: (callback) => {
     const listener = (): void => callback();

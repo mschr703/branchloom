@@ -2,7 +2,7 @@ import { dictationField, insertDictation, type WritingField } from './dictation-
 import { dictationLanguage } from './dictation-language';
 import { failureText } from './failure-text';
 import { isMouseShortcut, isShortcut } from './shortcuts';
-import { openMicrophone, VoiceError, type VoiceProblem, type VoiceRecording } from './voice-recorder';
+import { openMicrophone, recognize, VoiceError, type VoiceProblem, type VoiceRecording } from './voice-recorder';
 import { voiceSettings } from './voice-settings';
 
 export type DictationNote = 'short' | 'noField' | 'secret' | 'locked';
@@ -96,7 +96,7 @@ export function createDictation() {
     const clip = close();
     phase({ kind: 'working', because });
     let text: string;
-    try { text = (await window.studio.transcribe(await clip, dictationLanguage(), id)).trim(); }
+    try { text = (await recognize(await clip, id)).trim(); }
     catch (reason) {
       if (running !== id) return;
       running = null;

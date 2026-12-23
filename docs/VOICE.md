@@ -1,29 +1,40 @@
 # Lokale Spracheingabe
 
-Branchloom nimmt im Fenster einen kurzen Audioclip auf und gibt ihn über Electron IPC an einen lokalen Python-Prozess. Dieser liest die Bytes aus `stdin`, transkribiert mit Faster-Whisper auf der CPU und gibt nur den Text zurück. Die Aufnahme wird von diesem Pfad nicht als Datei gespeichert. Modell und Bibliothek müssen einmalig eingerichtet werden; ein laufender Modellaufruf lädt nichts aus dem Netz (`local_files_only=True`).
+Branchloom nimmt im Fenster einen kurzen Clip auf und erkennt ihn auf diesem Gerät. Die Erkennung läuft in einem eigenen Prozess neben der App. Sie braucht kein Internet, kein Konto und keine weitere Installation, nur einmal ein Sprachmodell. Die Aufnahme wird nicht als Datei gespeichert und verlässt das Gerät nicht.
 
-## Einrichtung unter Windows
+## Einmal ein Sprachmodell laden
 
-PowerShell im Repository-Ordner öffnen:
+Unter **Einstellungen > Spracheingabe > Spracherkennung** stehen zwei Modelle. Branchloom lädt nichts von allein. Vor dem Klick auf **Laden** siehst du Größe, Speicherbedarf, Sprachen, Lizenz, Quelle und den freien Platz auf dem Laufwerk.
 
-```powershell
-.\scripts\setup-voice.ps1
-npm run dev
-```
+| | Leicht | Ausgewogen |
+| --- | --- | --- |
+| Modell | Whisper base von OpenAI | Parakeet TDT 0.6B v3 von NVIDIA |
+| Sprachen | Deutsch, Englisch, Französisch, Chinesisch, Russisch | Deutsch, Englisch, Französisch, Russisch |
+| Download | 208 MB | 488 MB |
+| Auf dem Gerät | 161 MB | 672 MB |
+| Arbeitsspeicher beim Erkennen | etwa 450 MB | etwa 960 MB |
+| Lizenz | MIT | CC BY 4.0 |
 
-Das Skript verlangt Python 3.13, erstellt bei Bedarf `.venv`, installiert die gepinnten Versionen `faster-whisper==1.2.1` und `av==18.1.0` und prüft das Whisper-base-Modell zunächst vollständig offline. Nur wenn es fehlt, lädt es das Modell nach. Ein erneuter Lauf verwendet die vorhandene Installation. Der einmalige Download braucht Internet; danach funktionieren Transkriptionen offline. Das Modell liegt unter `%LOCALAPPDATA%\JarvisStudio\voice-models`, außerhalb des Git-Repositories. Eine vorhandene `.venv` mit falscher Python-Version wird nicht automatisch gelöscht.
+Beide Modelle hat das Projekt [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) umgewandelt und verkleinert. Geladen werden sie aus dessen Veröffentlichungen auf GitHub.
 
-Für eine andere Python-Installation oder einen anderen Modellordner:
+- **Abbrechen** löscht den angefangenen Download. Bricht die Verbindung ab oder schließt du die App, bleibt er liegen, und **Weiter laden** setzt ihn dort fort.
+- Nach dem Laden prüft Branchloom Größe und Prüfsumme des Archivs und jeder Datei. Passt etwas nicht, wird es gelöscht und nicht benutzt. Fehlt später eine Datei oder hat sie eine falsche Größe, sagt Branchloom das beim nächsten Start.
+- Sind beide geladen, wählst du, welches benutzt wird. Kann das gewählte Modell die Diktatsprache nicht, nimmt Branchloom ein anderes geladenes. Gibt es keines, sagt es das, bevor das Mikrofon angeht.
+- **Entfernen** löscht nur dieses Modell.
+- Die Modelle liegen unter `%LOCALAPPDATA%\JarvisStudio\speech-models`, außerhalb der App. Ein Update von Branchloom lässt sie liegen. Einen anderen Ordner gibst du mit der Umgebungsvariable `BRANCHLOOM_SPEECH_MODELS` und einem absoluten Pfad an.
 
-```powershell
-.\scripts\setup-voice.ps1 -Python 'C:\Pfad\zu\python.exe' -ModelDirectory 'D:\MeineModelle\JarvisStudio'
-```
+Das Modell bleibt nach einem Diktat zwei Minuten im Arbeitsspeicher, damit das nächste schneller geht. Danach beendet Branchloom den Prozess.
 
-Der Modellpfad muss absolut und außerhalb des Repositories liegen. Das Skript setzt `JARVIS_STUDIO_PYTHON` und `JARVIS_STUDIO_WHISPER_MODEL_DIR` für die aktuelle PowerShell und gibt die beiden Befehle für ein späteres Terminal aus. Es liest und speichert keine API-Schlüssel.
+### Wie gut die Modelle erkennen
 
-### Portables Windows-ZIP
+Gemessen unter Linux mit fünf Sätzen je Sprache aus einer **künstlichen Stimme**. Das zeigt den Unterschied zwischen den Modellen, nicht die Güte mit echten Menschen, echtem Mikrofon oder Nebengeräuschen.
 
-Entpacke das ZIP in einen Ordner, in den du schreiben kannst. Öffne PowerShell im Ordner mit `Branchloom.exe` und führe `.\resources\app\scripts\setup-voice.ps1` aus. Das Skript liegt im Paket unter `resources/app/scripts`; seine `.venv` entsteht unter `resources/app/.venv`. Das gepackte Branchloom findet diese Python-Umgebung und den Modellordner beim nächsten Start auch dann, wenn du die EXE aus dem Explorer öffnest. Ein erneutes Entpacken in denselben Ordner kann die lokale `.venv` überschreiben; das Modell bleibt im lokalen App-Datenordner.
+| Falsche Wörter | Deutsch (75) | Englisch (73) | Französisch (79) | Russisch (60) | Chinesisch (117 Zeichen) |
+| --- | --- | --- | --- | --- | --- |
+| Leicht | 17 | 2 | 14 | 13 | 35 |
+| Ausgewogen | 9 | 1 | 3 | 4 | nicht möglich |
+
+Ausgewogen schreibt Zahlen als Wörter. Namen und Fachbegriffe erkennen beide unsicher. Lies den Text deshalb, bevor du ihn verwendest.
 
 ## Mit gehaltener Taste diktieren
 
@@ -45,11 +56,11 @@ In derselben Rubrik wählst du das Mikrofon und den Nachlauf. So lange hört das
 
 ## Mit einem Knopf aufnehmen
 
-In einer Karte und unter **Design** gibt es zusätzlich Knöpfe zum Aufnehmen. Erlaube den Zugriff auf das Mikrofon, starte die Aufnahme, sprich und beende sie. Der Text erscheint zur Prüfung im Eingabefeld. Eine laufende Aufnahme kannst du auch verwerfen. Ein leerer oder unverständlicher Clip führt zu einem sichtbaren Fehler. Aufnahmen enden nach 60 Sekunden, Clips über 8 MiB werden abgelehnt, und der Python-Prozess hat ein Zeitlimit von zwei Minuten.
+In einer Karte und unter **Design** gibt es zusätzlich Knöpfe zum Aufnehmen. Erlaube den Zugriff auf das Mikrofon, starte die Aufnahme, sprich und beende sie. Der Text erscheint zur Prüfung im Eingabefeld. Eine laufende Aufnahme kannst du auch verwerfen. Ein leerer oder unverständlicher Clip führt zu einem sichtbaren Fehler. Aufnahmen enden nach 60 Sekunden, Clips über 8 MiB werden abgelehnt, und eine Erkennung hat ein Zeitlimit von zwei Minuten.
 
 ## Diktatsprache
 
-Unter **Einstellungen > Spracheingabe** wählst du Deutsch, English, Français, 简体中文 oder Русский. Die Wahl gilt für alle Projekte auf diesem Gerät und ab der nächsten Aufnahme. Sie ist unabhängig von der Sprache der Oberfläche. Ohne eigene Wahl bleibt es bei Deutsch. Branchloom gibt die Sprache fest an das lokale Modell weiter und übersetzt nichts. Das eingerichtete Whisper-base-Modell ist mehrsprachig, ein weiterer Download ist nicht nötig. Wie gut es eine Sprache erkennt, hängt von Aufnahme und Sprache ab. Lies den Text deshalb, bevor du ihn verwendest.
+Unter **Einstellungen > Spracheingabe** wählst du Deutsch, English, Français, 简体中文 oder Русский. Die Wahl gilt für alle Projekte auf diesem Gerät und ab der nächsten Aufnahme. Sie ist unabhängig von der Sprache der Oberfläche. Ohne eigene Wahl bleibt es bei Deutsch. Branchloom übersetzt nichts. **Leicht** bekommt die Sprache fest vorgegeben. **Ausgewogen** erkennt sie selbst, die Wahl entscheidet dort nur, ob das Modell passt. Für Chinesisch brauchst du **Leicht**.
 
 Unter **Design** kannst du nach der Auswahl eines gespeicherten lokalen Elements **Wunsch als Karte vorbereiten** öffnen. Die Aufnahme startet erst mit **Wunsch aufnehmen**. Nach **Aufnahme beenden** erscheint die lokale Transkription in einem bearbeitbaren Feld; alternativ kannst du den Wunsch direkt eintippen. Erst der Klick auf **Karte mit Beleg speichern** speichert eine Board-Karte und den zuvor geprüften Design-Beleg. Mikrofonablehnung, leere Aufnahme und fehlendes Modell zeigen einen Fehler; ein ungespeicherter Entwurf kann verworfen werden. Das Aufnehmen allein startet keinen Agenten.
 
@@ -57,6 +68,14 @@ Unter **Design** kannst du nach der Auswahl eines gespeicherten lokalen Elements
 
 - Der Text entsteht nach dem Ende der Aufnahme. Text schon beim Sprechen, Diktat im Terminal, eine Taste außerhalb von Branchloom und Sprachausgabe gibt es noch nicht.
 - Sie verwendet bewusst kein Cloud-Transkriptionsangebot und sendet keine Aufnahme an einen API-Anbieter. Die allgemeine Agent-CLI kann eigene Netzkommunikation ausführen; das ist von diesem Sprachpfad getrennt.
-- Für einen verteilbaren Installer muss die Python-Laufzeit samt Modell-Einrichtung noch als optionales Paket integriert werden. Der Quellcode-Start funktioniert mit obigen Schritten.
+- Offen sind Prüfungen mit echter Stimme, echtem Mikrofon und unter Windows.
 
-Tests: `npm test -- tests/voice` prüft Eingabegrenzen, Prozessargumente ohne Shell, Offline-Modellmodus, Abbruch und Sperren, fehlendes Modell sowie PowerShell-Syntax und frühe Setup-Fehler. Die Tests zu Taste, Aufnahme und Einfügen liegen in `tests/renderer` und verwenden ein künstliches Mikrofon. Ein echter Mikrofon-zu-Text-Test auf einem frischen Laptop ist zusätzlich nötig.
+## Frühere Einrichtung mit Python
+
+Vor den ladbaren Modellen lief die Erkennung über Python 3.13 und Faster-Whisper. Wer das eingerichtet hat, muss nichts tun: Branchloom benutzt es weiter, solange kein passendes Modell geladen ist, und zeigt das in den Einstellungen an. Für eine neue Einrichtung ist Python nicht nötig.
+
+Aus dem Quellcode richtet `.\scripts\setup-voice.ps1` diesen Weg weiterhin ein, im entpackten Windows-ZIP `.\resources\app\scripts\setup-voice.ps1`. Das Skript verlangt Python 3.13, erstellt bei Bedarf `.venv`, installiert `faster-whisper==1.2.1` und `av==18.1.0` und lädt das Modell nur, wenn es fehlt. Es liegt unter `%LOCALAPPDATA%\JarvisStudio\voice-models`. Mit `-Python` und `-ModelDirectory` wählst du eine andere Python-Installation oder einen anderen Ordner. Der Ordner muss absolut und außerhalb des Repositories liegen. Das Skript setzt `JARVIS_STUDIO_PYTHON` und `JARVIS_STUDIO_WHISPER_MODEL_DIR` für die aktuelle PowerShell und zeigt die Befehle für später an. Ein erneutes Entpacken des ZIP kann die `.venv` überschreiben, das Modell bleibt.
+
+## Tests
+
+`npm test -- tests/voice` prüft Download, Fortsetzen, Prüfsummen, Entpacken, Eingabegrenzen, Abbruch und Sperren mit künstlichen Daten sowie den Weg über Python. Die Tests zu Taste, Aufnahme, Einstellungen und Einfügen liegen in `tests/renderer` und verwenden ein künstliches Mikrofon. Mit geladenen Modellen und künstlicher Stimme läuft zusätzlich die echte Erkennung, wenn `BRANCHLOOM_TEST_SPEECH_MODELS` auf einen Ordner mit den Modellen und den Dateien `de.wav`, `ru.wav` und `zh.wav` zeigt.

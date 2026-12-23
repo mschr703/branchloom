@@ -1,3 +1,5 @@
+import { isSpeechModelId, type SpeechModelId } from '../shared/speech-models';
+
 const KEY = 'branchloom:voice';
 
 export interface VoiceSettings {
@@ -5,18 +7,21 @@ export interface VoiceSettings {
   tail: number;
   /** Device id of the chosen microphone, empty for the one the system prefers. */
   microphone: string;
+  /** Which speech model to use when more than one is on this device. */
+  model: SpeechModelId;
 }
 export const VOICE_TAILS = [0, 150, 250, 500, 1000] as const;
-const standard: VoiceSettings = { tail: 250, microphone: '' };
+const standard: VoiceSettings = { tail: 250, microphone: '', model: 'whisper-base' };
 let unsaved: VoiceSettings | undefined;
 
 /** Read when a recording starts, so a change applies to the next one without a restart. */
 export function voiceSettings(): VoiceSettings {
   if (unsaved) return unsaved;
   try {
-    const { tail, microphone } = { ...JSON.parse(window.localStorage.getItem(KEY) ?? 'null') } as Record<string, unknown>;
+    const { tail, microphone, model } = { ...JSON.parse(window.localStorage.getItem(KEY) ?? 'null') } as Record<string, unknown>;
     return { tail: VOICE_TAILS.find(step => step === tail) ?? standard.tail,
-      microphone: typeof microphone === 'string' && microphone.length <= 500 ? microphone : standard.microphone };
+      microphone: typeof microphone === 'string' && microphone.length <= 500 ? microphone : standard.microphone,
+      model: isSpeechModelId(model) ? model : standard.model };
   } catch { return standard; }
 }
 

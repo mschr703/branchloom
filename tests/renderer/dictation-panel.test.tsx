@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Dictation } from '../../src/renderer/components/Dictation';
 import { resetAllShortcuts, saveShortcut } from '../../src/renderer/shortcuts';
-import { getUserMedia, installMicrophone, named, removeMicrophone, track } from './fake-microphone';
+import { getUserMedia, installMicrophone, named, prepareTranscription, removeMicrophone, speechSetup, track } from './fake-microphone';
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -23,7 +23,7 @@ beforeEach(async () => {
   vi.useFakeTimers(); localStorage.clear(); resetAllShortcuts(); installMicrophone(); saveShortcut('dictate', ['F8']);
   transcribe.mockReset().mockResolvedValue('heute testen');
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('studio', { transcribe, cancelTranscription: async () => undefined, onDeviceLocked: () => () => undefined });
+  vi.stubGlobal('studio', { speechSetup, prepareTranscription, transcribe, cancelTranscription: async () => undefined, onDeviceLocked: () => () => undefined });
   document.body.innerHTML = '<label>Nachricht<textarea id="one"></textarea></label><label>Idee<textarea id="two"></textarea></label>'
     + '<dialog id="dialog"><label>Kommentar<textarea id="three"></textarea></label></dialog>';
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);

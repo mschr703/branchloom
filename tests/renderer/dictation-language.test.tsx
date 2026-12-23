@@ -9,6 +9,7 @@ import { dictationLanguage, saveDictationLanguage } from '../../src/renderer/dic
 import { persistLanguage } from '../../src/renderer/language';
 import type { DesignSelection } from '../../src/shared/design-inspection';
 import type { ProjectSnapshot } from '../../src/shared/types';
+import { installMicrophone, prepareTranscription, removeMicrophone, speechSetup } from './fake-microphone';
 
 const date = '2026-01-01T00:00:00.000Z';
 const snapshot: ProjectSnapshot = {
@@ -28,35 +29,19 @@ const button = (name: string) => [...host.querySelectorAll('button')].find(item 
   item.textContent?.includes(name) || item.getAttribute('aria-label')?.includes(name))!;
 const click = (name: string) => act(async () => { button(name).click(); await new Promise(done => setTimeout(done, 0)); });
 
-/** Stands in for the browser recorder: one chunk of synthetic bytes, no microphone. */
-class FakeRecorder {
-  static isTypeSupported = () => true;
-  state = 'inactive'; mimeType = 'audio/webm';
-  ondataavailable?: (event: { data: Blob }) => void; onstop?: () => Promise<void>; onerror?: () => void;
-  start() { this.state = 'recording'; }
-  stop() {
-    this.state = 'inactive';
-    const data = Object.assign(new Blob(['x'.repeat(200)]), { arrayBuffer: async () => new ArrayBuffer(200) });
-    this.ondataavailable?.({ data }); void this.onstop?.();
-  }
-}
-
 beforeEach(() => {
   localStorage.clear(); transcribe.mockReset().mockResolvedValue('dictated text');
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('MediaRecorder', FakeRecorder);
-  Blob.prototype.arrayBuffer ??= async () => new ArrayBuffer(200);
-  Object.defineProperty(navigator, 'mediaDevices', { configurable: true,
-    value: { getUserMedia: async () => ({ getTracks: () => [{ stop: vi.fn() }] }) } });
+  installMicrophone();
   Element.prototype.scrollIntoView = vi.fn();
-  vi.stubGlobal('studio', new Proxy({ transcribe } as Record<string, unknown>, {
+  vi.stubGlobal('studio', new Proxy({ speechSetup, prepareTranscription, transcribe } as Record<string, unknown>, {
     get: (target, key: string) => target[key] ?? (key.startsWith('on') ? () => () => undefined : () => new Promise(() => undefined)) }));
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
-  host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks();
-  Reflect.deleteProperty(navigator, 'mediaDevices'); Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  host.remove(); removeMicrophone();
+  Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
 });
 
 it('stays German until someone chooses, whatever the interface language is', () => {
@@ -109,7 +94,7 @@ it('sends the chosen language with a card dictation and only fills the text fiel
   await act(async () => root.render(createElement(CardPanel, { card: snapshot.cards[0]!, snapshot, mutate,
     onClose: () => undefined, onOpenCard: () => undefined })));
   await click('Sprechen'); await click('Aufnahme beenden');
-  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'en', expect.any(String));
+  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'en', expect.any(String), 'whisper-base');
   expect([...host.querySelectorAll('textarea')].some(item => item.value === 'dictated text')).toBe(true);
   expect(mutate).not.toHaveBeenCalled();
 });
@@ -120,5 +105,5 @@ it('sends the chosen language with a design request and names it next to the but
     queueState: 'off', onOpenCard: () => undefined, onCreated: () => undefined, onCancel: () => undefined })));
   expect(host.textContent).toContain('Diktatsprache: 简体中文');
   await click('Wunsch aufnehmen'); await click('Aufnahme beenden');
-  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'zh-CN', expect.any(String));
+  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'zh-CN', expect.any(String), 'whisper-base');
 });

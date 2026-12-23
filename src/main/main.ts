@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, powerMonitor, safeStorage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, safeStorage, screen, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -250,7 +250,7 @@ import { ideaTransfer } from './idea-transfer';
 import { sharedIdeas, sharedTransfer } from './team-idea-choices';
 import { splitIdea, undoIdeaSplit } from './idea-split';
 import { acceptTrelloIdeas, applyTrelloIdeaSource, compareTrelloIdea, previewTrelloIdeas } from './trello-ideas';
-import { DictationService } from './voice/dictation-service';
+import { startSpeech } from './voice/speech-app';
 import { projectChangelog } from './changelog';
 import { setChangelogReversalIntent } from './changelog-reversals';
 import { scanThemeTokens } from './theme-tokens';
@@ -2140,13 +2140,20 @@ function installIpc(): void {
     previewedVault = null;
     return { count };
   });
-  const dictation = new DictationService({ power: powerMonitor, announce: () => { if (window && !window.isDestroyed()) window.webContents.send('studio:device-locked'); } });
-  app.once('will-quit', () => dictation.dispose());
-  bind('transcribe', (...[audio, language, id]: Parameters<StudioAPI['transcribe']>) => {
+  const tellWindow = (channel: string, ...values: unknown[]) => { if (window && !window.isDestroyed()) window.webContents.send(channel, ...values); };
+  const speech = startSpeech({ locked: () => tellWindow('studio:device-locked'), setup: setup => tellWindow('studio:speech-setup', setup) });
+  app.once('will-quit', () => speech.dispose());
+  bind('speechSetup', () => speech.setup());
+  bind('loadSpeechModel', speech.load);
+  bind('cancelSpeechModel', speech.cancel);
+  bind('removeSpeechModel', speech.remove);
+  bind('openSpeechModelPage', speech.open);
+  bind('prepareTranscription', (...[language, model]: Parameters<StudioAPI['prepareTranscription']>) => speech.dictation.prepare(language, model));
+  bind('transcribe', (...[audio, language, id, model]: Parameters<StudioAPI['transcribe']>) => {
     if (!(audio instanceof Uint8Array) || audio.byteLength === 0 || audio.byteLength > 8 * 1024 * 1024) throw new Error('Die Audioaufnahme muss zwischen 1 Byte und 8 MiB groß sein.');
-    return dictation.transcribe(audio, language, id);
+    return speech.dictation.transcribe(audio, language, id, model);
   });
-  bind('cancelTranscription', (id: string) => dictation.cancel(id));
+  bind('cancelTranscription', (id: string) => speech.dictation.cancel(id));
   bind('browserState', () => browser?.state());
   bind('browserUse', (owner: Parameters<StudioAPI['browserUse']>[0]) => { if (owner?.kind === 'project') db.project(owner.projectId); return browser?.use(owner); });
   bind('browserForget', async (input: Parameters<StudioAPI['browserForget']>[0]) => {

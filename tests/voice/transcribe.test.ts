@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { defaultVoicePython, transcribeAudio } from '../../src/main/voice/transcribe';
+import { defaultVoicePython, earlierVoiceSetup, transcribeAudio } from '../../src/main/voice/transcribe';
 
 const models = join(tmpdir(), 'models');
 const python = [defaultVoicePython(), 'python3'].find(command =>
@@ -94,6 +94,16 @@ describe('local speech transcription', () => {
     const spawnProcess = vi.fn(() => fakeProcess({ error: 'Whisper-Modell fehlt. Bitte die lokale Spracheinrichtung ausführen.' }));
     await expect(transcribeAudio(new Uint8Array(200), { modelDirectory: models, spawnProcess: spawnProcess as never }))
       .rejects.toThrow('Whisper-Modell fehlt');
+  });
+
+  it('recognizes an earlier setup by its model, not by an empty folder', () => {
+    const root = mkdtempSync(join(tmpdir(), 'branchloom-voice-'));
+    try {
+      expect(earlierVoiceSetup(join(root, 'missing'))).toBe(false);
+      expect(earlierVoiceSetup(root)).toBe(false);
+      mkdirSync(join(root, 'models--Systran--faster-whisper-base'));
+      expect(earlierVoiceSetup(root)).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it('refuses a relative model directory', async () => {

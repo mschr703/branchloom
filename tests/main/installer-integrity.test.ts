@@ -20,6 +20,10 @@ function fixture() {
   mkdirSync(join(app, 'docs'), { recursive: true });
   writeFileSync(join(app, 'LICENSE'), 'synthetic license fixture');
   writeFileSync(join(app, 'docs', 'COMMERCIAL_LICENSING.md'), 'synthetic notice fixture');
+  writeFileSync(join(app, 'THIRD_PARTY_NOTICES.md'), 'synthetic notice fixture');
+  const speech = join(app, 'node_modules', 'sherpa-onnx-win-x64');
+  mkdirSync(speech, { recursive: true });
+  for (const file of ['sherpa-onnx.node', 'sherpa-onnx-c-api.dll', 'onnxruntime.dll']) writeFileSync(join(speech, file), 'synthetic native fixture');
   writeFileSync(join(installer, 'win-unpacked', 'resources', 'app-update.yml'), 'provider: github\nowner: mschr703\nrepo: branchloom\nupdaterCacheDirName: branchloom-updater\n');
   writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '0.1.1' }));
   const name = 'Branchloom-Setup-0.1.1.exe';
@@ -52,6 +56,16 @@ describe('Windows installer release integrity gate', () => {
     const damaged = check(root);
     expect(damaged.status).not.toBe(0);
     expect(damaged.stderr).toContain('checksum does not match');
+  });
+
+  it('rejects an installer without its speech recognition or without the notices for it', () => {
+    const { root, installer } = fixture();
+    const app = join(installer, 'win-unpacked', 'resources', 'app');
+    rmSync(join(app, 'THIRD_PARTY_NOTICES.md'));
+    expect(check(root).stderr).toContain('third-party notices are missing');
+    writeFileSync(join(app, 'THIRD_PARTY_NOTICES.md'), 'synthetic notice fixture');
+    rmSync(join(app, 'node_modules', 'sherpa-onnx-win-x64', 'onnxruntime.dll'));
+    expect(check(root).stderr).toContain('speech recognition file onnxruntime.dll is missing');
   });
 
   it('rejects missing update metadata and a mismatched package version', () => {

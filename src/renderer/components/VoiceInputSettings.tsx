@@ -6,6 +6,7 @@ import { voiceText } from '../voice-language';
 import { saveVoiceSettings, VOICE_TAILS, voiceSettings } from '../voice-settings';
 import { DictationLanguageSettings } from './DictationLanguageSettings';
 import { ShortcutEditor } from './ShortcutSettings';
+import { SpeechModelSettings } from './SpeechModelSettings';
 import './shortcut-settings.css';
 import './voice-input-settings.css';
 
@@ -42,6 +43,7 @@ export function VoiceInputSettings({ language }: { language: LanguagePreference 
   const seconds = (ms: number) => ms ? new Intl.NumberFormat(languageLocale(language), { style: 'unit', unit: 'second', unitDisplay: 'long' }).format(ms / 1000) : t.tailNone;
 
   return <>
+    <SpeechModelSettings language={language} />
     <div className="shortcut-settings voice-key" role="group" aria-labelledby="voice-key-heading">
       <h4 id="voice-key-heading">{t.key}</h4>
       <p>{t.keyHint}</p>

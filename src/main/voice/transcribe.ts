@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { DEFAULT_DICTATION_LANGUAGE, isDictationLanguage, speechModelCode, type DictationLanguage } from '../../shared/dictation-language';
@@ -56,6 +56,11 @@ function defaultModelDirectory(): string {
     ? (process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'))
     : join(homedir(), '.local', 'share');
   return join(appData, 'JarvisStudio', 'voice-models');
+}
+
+/** Whether `scripts/setup-voice.ps1` ran on this device. The script puts the model there last. */
+export function earlierVoiceSetup(directory = process.env.JARVIS_STUDIO_WHISPER_MODEL_DIR ?? defaultModelDirectory()): boolean {
+  try { return readdirSync(directory).some(name => name.startsWith('models--')); } catch { return false; }
 }
 
 /** Find the optional setup beside source or inside a portable Forge bundle. */

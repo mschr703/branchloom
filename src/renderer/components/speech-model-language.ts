@@ -1,0 +1,58 @@
+import type { SpeechModelProblem } from '../../shared/speech-models';
+import type { LanguagePreference } from '../language';
+
+const line = (de: string, en: string, fr: string, zh: string, ru: string) => ({ de, en, fr, 'zh-CN': zh, ru });
+
+const strings = {
+  title: line('Spracherkennung', 'Speech recognition', 'Reconnaissance vocale', '语音识别', 'Распознавание речи'),
+  intro: line('Die Erkennung läuft auf diesem Gerät, auch ohne Internet. Dafür brauchst du einmal ein Sprachmodell. Branchloom lädt es erst, wenn du es hier anklickst.',
+    'Recognition runs on this device, also without internet. You need a speech model for it once. Branchloom downloads it only after you click it here.',
+    'La reconnaissance se fait sur cet appareil, même sans Internet. Il faut pour cela un modèle vocal, une seule fois. Branchloom ne le télécharge que si vous cliquez ici.',
+    '识别在此设备上进行，无需联网。为此需要下载一次语音模型。只有您在这里点击后，Branchloom 才会下载。',
+    'Распознавание идёт на этом устройстве, даже без интернета. Для этого один раз нужна модель речи. Branchloom загрузит её, только если нажать здесь.'),
+  free: line('Frei auf diesem Laufwerk: {size}', 'Free on this drive: {size}', 'Libre sur ce disque : {size}', '此磁盘可用空间：{size}', 'Свободно на этом диске: {size}'),
+  light: line('Leicht', 'Light', 'Léger', '轻量', 'Лёгкая'),
+  lightHint: line('Braucht wenig Speicher und reicht für kurze Texte.', 'Needs little memory and is enough for short texts.', 'Demande peu de mémoire et suffit pour les textes courts.', '占用内存少，适合短文字。', 'Требует мало памяти, хватает для коротких текстов.'),
+  balanced: line('Ausgewogen', 'Balanced', 'Équilibré', '均衡', 'Сбалансированная'),
+  balancedHint: line('Versteht Wörter genauer, braucht aber mehr Platz und Speicher. Für Chinesisch ist „Leicht“ nötig.', 'Understands words more accurately but needs more space and memory. Chinese needs “Light”.', 'Comprend mieux les mots, mais demande plus d’espace et de mémoire. Le chinois nécessite « Léger ».', '识别更准确，但占用更多空间和内存。中文需要“轻量”模型。', 'Точнее распознаёт слова, но требует больше места и памяти. Для китайского нужна «Лёгкая».'),
+  model: line('Modell', 'Model', 'Modèle', '模型', 'Модель'),
+  by: line('{name} von {author}', '{name} by {author}', '{name} de {author}', '{author} 的 {name}', '{name}, {author}'),
+  languages: line('Sprachen', 'Languages', 'Langues', '语言', 'Языки'),
+  size: line('Größe', 'Size', 'Taille', '大小', 'Размер'),
+  sizes: line('{download} Download, {disk} auf dem Gerät', '{download} download, {disk} on the device', '{download} à télécharger, {disk} sur l’appareil', '下载 {download}，占用磁盘 {disk}', 'загрузка {download}, на устройстве {disk}'),
+  memory: line('Arbeitsspeicher', 'Memory', 'Mémoire vive', '内存', 'Оперативная память'),
+  about: line('etwa {size} beim Erkennen', 'about {size} while recognizing', 'environ {size} pendant la reconnaissance', '识别时约 {size}', 'около {size} при распознавании'),
+  license: line('Lizenz', 'License', 'Licence', '许可证', 'Лицензия'),
+  source: line('Quelle', 'Source', 'Source', '来源', 'Источник'),
+  converted: line('Umgewandelt und verkleinert von k2-fsa, geladen von github.com', 'Converted and made smaller by k2-fsa, downloaded from github.com', 'Converti et réduit par k2-fsa, téléchargé depuis github.com', '由 k2-fsa 转换并压缩，从 github.com 下载', 'Преобразовано и уменьшено k2-fsa, загрузка с github.com'),
+  original: line('Zum Original', 'View original', 'Voir l’original', '查看原版', 'Открыть оригинал'),
+  load: line('Laden', 'Download', 'Télécharger', '下载', 'Загрузить'),
+  resume: line('Weiter laden', 'Continue download', 'Reprendre', '继续下载', 'Продолжить загрузку'),
+  reload: line('Neu laden', 'Download again', 'Télécharger à nouveau', '重新下载', 'Загрузить заново'),
+  cancel: line('Abbrechen', 'Cancel', 'Annuler', '取消', 'Отменить'),
+  discard: line('Verwerfen', 'Discard', 'Supprimer', '放弃', 'Удалить'),
+  remove: line('Entfernen', 'Remove', 'Supprimer', '移除', 'Удалить'),
+  keep: line('Behalten', 'Keep', 'Conserver', '保留', 'Оставить'),
+  confirm: line('Dieses Modell entfernen? Das macht {size} frei.', 'Remove this model? This frees {size}.', 'Supprimer ce modèle ? Cela libère {size}.', '移除此模型？可释放 {size}。', 'Удалить эту модель? Освободится {size}.'),
+  loading: line('{done} von {total} geladen', '{done} of {total} downloaded', '{done} sur {total} téléchargés', '已下载 {done}，共 {total}', 'Загружено {done} из {total}'),
+  checking: line('Wird geprüft …', 'Checking …', 'Vérification…', '正在检查…', 'Проверяется…'),
+  unpacking: line('Wird entpackt …', 'Unpacking …', 'Décompression…', '正在解压…', 'Распаковывается…'),
+  ready: line('Geladen und geprüft', 'Downloaded and checked', 'Téléchargé et vérifié', '已下载并检查', 'Загружена и проверена'),
+  incomplete: line('Die Dateien auf dem Gerät sind unvollständig.', 'The files on the device are incomplete.', 'Les fichiers sur l’appareil sont incomplets.', '设备上的文件不完整。', 'Файлы на устройстве неполные.'),
+  python: line('Auf diesem Gerät gibt es noch die frühere Einrichtung mit Python. Branchloom benutzt sie, solange kein passendes Modell geladen ist.',
+    'The earlier setup with Python is still on this device. Branchloom uses it as long as no suitable model is downloaded.',
+    'L’ancienne installation avec Python est encore sur cet appareil. Branchloom l’utilise tant qu’aucun modèle adapté n’est téléchargé.',
+    '此设备上仍保留以前的 Python 设置。在下载合适的模型之前，Branchloom 会使用它。',
+    'На этом устройстве ещё есть прежняя настройка с Python. Branchloom использует её, пока не загружена подходящая модель.'),
+};
+export type SpeechModelText = Record<keyof typeof strings, string>;
+export const speechModelText = (language: LanguagePreference) =>
+  Object.fromEntries(Object.entries(strings).map(([key, value]) => [key, value[language]])) as SpeechModelText;
+
+const problems: Record<SpeechModelProblem, Record<LanguagePreference, string>> = {
+  offline: line('Der Download ist abgebrochen. Prüfe die Internetverbindung.', 'The download was interrupted. Check the internet connection.', 'Le téléchargement a été interrompu. Vérifiez la connexion Internet.', '下载中断。请检查网络连接。', 'Загрузка прервалась. Проверьте подключение к интернету.'),
+  space: line('Auf dem Laufwerk ist zu wenig Platz.', 'There is not enough space on the drive.', 'L’espace disque est insuffisant.', '磁盘空间不足。', 'На диске не хватает места.'),
+  damaged: line('Die geladene Datei war beschädigt und wurde gelöscht. Lade sie noch einmal.', 'The downloaded file was damaged and has been deleted. Download it again.', 'Le fichier téléchargé était endommagé et a été supprimé. Téléchargez-le à nouveau.', '下载的文件已损坏并被删除。请重新下载。', 'Загруженный файл повреждён и удалён. Загрузите его ещё раз.'),
+  failed: line('Das Modell ließ sich nicht einrichten.', 'The model could not be set up.', 'Le modèle n’a pas pu être installé.', '无法设置此模型。', 'Не удалось установить модель.'),
+};
+export const speechModelProblem = (problem: SpeechModelProblem, language: LanguagePreference) => problems[problem][language];

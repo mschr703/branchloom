@@ -10,6 +10,7 @@ import { eventNoticeCopy } from './components/event-notice-language';
 import { notificationCopy } from './components/notification-language';
 import { projectSettingsCopy } from './components/project-settings-language';
 import type { SettingsSection } from './components/ProjectSettingsView';
+import { speechModelText } from './components/speech-model-language';
 import { settingsCopy } from './components/settings-language';
 import { gitDefaultsText } from './components/git-defaults-language';
 import { performanceCopy } from './components/performance-language';
@@ -49,6 +50,7 @@ function entries(source: SettingsSource): Entry[] {
     add('shortcuts', language => shortcutText(language).title, w.shortcuts, 'device', { section: 'shortcuts' }),
     add('language', language => languageText(language, 'language'), w.language, 'device', { section: 'app', target: '[aria-labelledby="app-language-heading"]' }),
     add('dictation', general('dictation'), w.dictation, 'device', { section: 'voice', target: '[aria-labelledby="app-dictation-heading"]' }),
+    add('speechModel', language => speechModelText(language).title, w.speechModel, 'device', { section: 'voice', target: '.speech-models' }),
     add('talkKey', language => voiceText(language).key, w.talkKey, 'device', { section: 'voice', target: '.voice-key' }),
     add('deviceRuns', language => deviceRunCopy(language).title, w.deviceRuns, 'device', { section: 'app', target: '.device-run-settings' }),
     add('answerPause', language => answerPauseCopy(language).title, w.answerPause, 'device', { section: 'app', target: '.answer-pause-settings' }),
