@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CardQaReport } from '../../shared/types';
 import { qaGitLabel } from './qa-git-label';
+import { useCheckText } from './check-phrases-language';
 import './card-qa-viewport-matrix.css';
 
 const sizes = [
@@ -29,6 +30,7 @@ export function latestQaViewportSlots(reports: CardQaReport[], route: string): M
 }
 
 export function CardQaViewportMatrix({ cardId, reports }: { cardId: string; reports: CardQaReport[] }) {
+  const t = useCheckText();
   const routes = qaViewportRoutes(reports);
   const [routeChoice, setRouteChoice] = useState('');
   const route = routes.includes(routeChoice) ? routeChoice : routes[0] ?? '';
@@ -54,7 +56,7 @@ export function CardQaViewportMatrix({ cardId, reports }: { cardId: string; repo
       try {
         return { ...slot, image: await window.studio.cardQaScreenshot({ cardId, reportId: slot.report.id }), error: null };
       } catch (reason) {
-        return { ...slot, image: null, error: reason instanceof Error ? reason.message : String(reason) };
+        return { ...slot, image: null, error: t.message(reason) };
       }
     }));
     if (generation.current !== current) return;
@@ -69,27 +71,27 @@ export function CardQaViewportMatrix({ cardId, reports }: { cardId: string; repo
     openButton.current?.focus();
   }
 
-  return <section className="card-qa-viewport-matrix" aria-label="Gespeicherte QA-Prüfgrößen">
-    <h4>Prüfgrößen einer Route</h4>
-    {routes.length === 0 ? <p className="section-copy">Für diese Karte liegt noch kein Screenshot mit erfasster Desktop-, Tablet- oder Mobile-Größe vor.</p> : <>
-      <p className="section-copy">Die jeweils neueste gespeicherte Aufnahme pro Größe dieser Route. Die Läufe können zu verschiedenen Zeiten entstanden sein.</p>
-      <label>Geladene Route<select value={route} disabled={busy} onChange={(event) => {
+  return <section className="card-qa-viewport-matrix" aria-label={t('Gespeicherte QA-Prüfgrößen')}>
+    <h4>{t('Prüfgrößen einer Route')}</h4>
+    {routes.length === 0 ? <p className="section-copy">{t('Für diese Karte liegt noch kein Screenshot mit erfasster Desktop-, Tablet- oder Mobile-Größe vor.')}</p> : <>
+      <p className="section-copy">{t('Die jeweils neueste gespeicherte Aufnahme pro Größe dieser Route. Die Läufe können zu verschiedenen Zeiten entstanden sein.')}</p>
+      <label>{t('Geladene Route')}<select value={route} disabled={busy} onChange={(event) => {
         generation.current += 1;
         setRouteChoice(event.target.value);
         setLoaded(null);
         setBusy(false);
       }}>{routes.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
-      <button ref={openButton} className="secondary-button small" type="button" disabled={busy} onClick={() => void open()}>{busy ? 'Lädt…' : 'Gespeicherte Größen ansehen'}</button>
-      {loaded ? <div className="card-qa-viewport-matrix-view" role="group" aria-label="Gespeicherte Screenshots nach Prüfgröße">
+      <button ref={openButton} className="secondary-button small" type="button" disabled={busy} onClick={() => void open()}>{busy ? t('Lädt…') : t('Gespeicherte Größen ansehen')}</button>
+      {loaded ? <div className="card-qa-viewport-matrix-view" role="group" aria-label={t('Gespeicherte Screenshots nach Prüfgröße')}>
         <div className="card-qa-viewport-matrix-grid">{loaded.map((slot) => <figure key={slot.label}>
-          <figcaption><strong>{slot.label}</strong><span>{slot.width} × {slot.height} px</span></figcaption>
+          <figcaption><strong>{t.message(slot.label)}</strong><span>{slot.width} × {slot.height} px</span></figcaption>
           {slot.image && slot.report ? <>
-            <img src={slot.image} alt={`Gespeicherter QA-Screenshot für ${slot.label}`} />
-            <p><time dateTime={slot.report.endedAt}>{new Date(slot.report.endedAt).toLocaleString('de-DE')}</time><span>Quelle: {slot.report.finalUrl ?? slot.report.requestedUrl}</span><span>{qaGitLabel(slot.report)}</span></p>
-          </> : <p className={slot.error ? 'inline-error' : 'card-qa-viewport-matrix-empty'}>{slot.error ? `Screenshot nicht ladbar: ${slot.error}` : 'Kein Screenshot dieser Größe für die Route gespeichert.'}</p>}
+            <img src={slot.image} alt={t('Gespeicherter QA-Screenshot für {0}', t.message(slot.label))} />
+            <p><time dateTime={slot.report.endedAt}>{t.date(slot.report.endedAt)}</time><span>{t('Quelle: {0}', slot.report.finalUrl ?? slot.report.requestedUrl)}</span><span>{qaGitLabel(slot.report)}</span></p>
+          </> : <p className={slot.error ? 'inline-error' : 'card-qa-viewport-matrix-empty'}>{slot.error ? t('Screenshot nicht ladbar: {0}', slot.error) : t('Kein Screenshot dieser Größe für die Route gespeichert.')}</p>}
         </figure>)}</div>
-        <p className="card-qa-viewport-matrix-limit">Gespeicherte Momentaufnahmen zur manuellen Prüfung. Der Git-Stand belegt nicht die vom Dev-Server ausgelieferte Seite. Keine gleichzeitige Live-Vorschau, Pixelbewertung oder automatische Layoutfreigabe.</p>
-        <button className="secondary-button small" type="button" onClick={close}>Größenansicht schließen</button>
+        <p className="card-qa-viewport-matrix-limit">{t('Gespeicherte Momentaufnahmen zur manuellen Prüfung. Der Git-Stand belegt nicht die vom Dev-Server ausgelieferte Seite. Keine gleichzeitige Live-Vorschau, Pixelbewertung oder automatische Layoutfreigabe.')}</p>
+        <button className="secondary-button small" type="button" onClick={close}>{t('Größenansicht schließen')}</button>
       </div> : null}
     </>}
   </section>;

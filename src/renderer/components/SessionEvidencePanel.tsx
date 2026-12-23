@@ -6,28 +6,29 @@ import { cardMemoryLabels } from '../../shared/card-memory';
 import { includeTokens, tokenDetails } from '../token-usage';
 import { useUiLanguage } from '../ui-language';
 import { cardMemoryLanguage } from './card-memory-language';
+import { useCheckText, type CheckText } from './check-phrases-language';
 import './session-evidence.css';
 
-const sourceLabels = (t: ReturnType<typeof cardMemoryLanguage>): Record<RunSource, string> => ({
-  'card-text': 'Kartentitel und Beschreibung',
-  'saved-card-plan': 'Gespeicherte Kartenplanung',
-  'task-revision': t.label('revision'),
-  'linked-whiteboard': t.label('whiteboard'),
-  'manual-prompt': 'Manuell eingegebener Auftrag',
-  'approved-wireframe': 'Freigegebener Kartenentwurf',
-  'approved-design': 'Freigegebene Designregeln',
-  'api-contract': 'Freigegebener API-Vertrag',
-  'component-reference': 'Ausgewählte Komponentenreferenzen',
-  'card-memory': 'Ausgewähltes Projektwissen',
-  'team-coordination': 'Team-Memory',
-  'codex-resume-id': 'Gespeicherte Codex-Gesprächs-ID',
-  'codex-resume-picker': 'Codex-Gesprächsauswahl im Terminal',
+const sourceLabels = (t: CheckText, memory: ReturnType<typeof cardMemoryLanguage>): Record<RunSource, string> => ({
+  'card-text': t('Kartentitel und Beschreibung'),
+  'saved-card-plan': t('Gespeicherte Kartenplanung'),
+  'task-revision': memory.label('revision'),
+  'linked-whiteboard': memory.label('whiteboard'),
+  'manual-prompt': t('Manuell eingegebener Auftrag'),
+  'approved-wireframe': t('Freigegebener Kartenentwurf'),
+  'approved-design': t('Freigegebene Designregeln'),
+  'api-contract': t('Freigegebener API-Vertrag'),
+  'component-reference': t('Ausgewählte Komponentenreferenzen'),
+  'card-memory': t('Ausgewähltes Projektwissen'),
+  'team-coordination': t('Team-Memory'),
+  'codex-resume-id': t('Gespeicherte Codex-Gesprächs-ID'),
+  'codex-resume-picker': t('Codex-Gesprächsauswahl im Terminal'),
 });
-const errorText = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
 
 export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { sessions: Session[]; archived: boolean; onOpenQa: (reportId: string) => void }) {
-  const t = cardMemoryLanguage(useUiLanguage());
-  const sourceLabel = sourceLabels(t);
+  const t = useCheckText();
+  const memory = cardMemoryLanguage(useUiLanguage());
+  const sourceLabel = sourceLabels(t, memory);
   const [selectedSessionId, setSelectedSessionId] = useState(sessions[0]!.id);
   const session = sessions.find((item) => item.id === selectedSessionId) ?? sessions[0]!;
   const currentSessionId = useRef(session.id);
@@ -55,7 +56,7 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
     setLoading(true); setBusy(false); setError(''); setEvidence(null); setReports([]); setSelected('');
     void Promise.all([window.studio.sessionRunEvidence({ projectId: session.projectId, sessionId: session.id }), window.studio.cardQaReports(session.cardId)])
       .then(([run, qa]) => { if (active) { setEvidence(run); setReports(qa); setLoading(false); } })
-      .catch((reason) => { if (active) { setError(errorText(reason)); setLoading(false); } });
+      .catch((reason) => { if (active) { setError(t.message(reason)); setLoading(false); } });
     return () => { active = false; };
   }, [session.id, session.projectId, session.cardId, session.state]);
 
@@ -64,7 +65,7 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
     const requestSessionId = session.id;
     setBusy(true); setError('');
     try { const result = await action(); if (currentSessionId.current === requestSessionId) { setEvidence(result); setSelected(''); } }
-    catch (reason) { if (currentSessionId.current === requestSessionId) setError(errorText(reason)); }
+    catch (reason) { if (currentSessionId.current === requestSessionId) setError(t.message(reason)); }
     finally { if (currentSessionId.current === requestSessionId) setBusy(false); }
   }
 
@@ -72,32 +73,32 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
   const available = archived ? [] : reports.filter((item) => item.startedAt >= session.startedAt && !linked.has(item.id));
   const launch = evidence?.sessionId === session.id ? evidence.launch : null;
   return <details className="session-evidence">
-    <summary>Laufbeleg <span>{evidence?.linkedQa.length ?? 0} zugeordnete Browser-QA</span></summary>
+    <summary>{t('Laufbeleg')} <span>{t('{0} zugeordnete Browser-QA', evidence?.linkedQa.length ?? 0)}</span></summary>
     <div className="session-evidence-body">
-      <p>Lokale Startdaten und bewusst zugeordnete Prüfberichte. Ein gestarteter Prozess oder QA-Bericht beweist keine Modellantwort und keine abgeschlossene Kartenaufgabe.</p>
-      <label className="session-evidence-select">Agentenlauf<select value={session.id} onChange={(event) => setSelectedSessionId(event.target.value)}>{sessions.map((item) => <option key={item.id} value={item.id}>{new Date(item.startedAt).toLocaleString('de-DE')} · {item.state}</option>)}</select></label>
-      {loading ? <p role="status">Laufbeleg wird geladen…</p> : launch ? <><dl className="session-evidence-facts">
-        <div><dt>Agent beim Start</dt><dd><AgentIdentity sessionId={launch.sessionId} name={launch.agentName} kind={launch.agentKind} role={null} /> · {launch.agentKind}</dd></div>
-        <div><dt>Verbrauch</dt><dd>{tokenDetails(includeTokens(undefined, evidence?.tokens), 1)}</dd></div>
-        <div><dt>CLI-Version</dt><dd>{launch.versionCheck === 'ready' ? launch.version ?? 'Prüfung erfolgreich, keine Versionsangabe' : launch.versionCheck === 'timeout' ? 'Versionsprüfung: Zeitlimit' : launch.versionCheck === 'error' ? 'Versionsprüfung fehlgeschlagen' : 'Nicht geprüft'}</dd></div>
-        <div><dt>Startmodus</dt><dd>{launch.mode === 'one-shot' ? 'Einzelschritt' : launch.mode === 'resume' ? 'Codex fortsetzen' : 'Interaktiv'} · {launch.promptDelivery === 'argv' ? 'Starttext beim Prozessstart als CLI-Argument übergeben' : launch.promptDelivery === 'pty-written' ? 'Starttext ans lokale PTY geschrieben; CLI-Empfang ungeprüft' : launch.promptDelivery === 'pty-delayed' ? 'Verzögerte PTY-Eingabe vorgesehen; Zustellung ungeprüft' : launch.promptDelivery === 'resume' ? 'Alter Auftrag nicht erneut gesendet' : launch.promptDelivery === 'none' ? 'Kein Starttext übergeben' : 'Promptübergabe ungeprüft'}</dd></div>
-        <div><dt>Konfiguration</dt><dd>Modell: {launch.configuredModel ?? 'CLI-/Profilstandard, nicht ermittelt'} · Effort: {launch.configuredEffort ?? 'Standard, nicht ermittelt'} · {launch.profileArgumentCount} Profilargumente (Inhalt hier nicht gespeichert)</dd></div>
-        <div><dt>Eingabequellen</dt><dd>{launch.sources.length ? launch.sources.map((source) => sourceLabel[source] ?? source).join(' · ') : 'Kein Starttext'}. {launch.sources.length ? launch.promptDelivery === 'argv' || launch.promptDelivery === 'pty-written' ? 'An den lokalen Prozess übergeben; dessen Verarbeitung ungeprüft.' : 'Beim Start vorbereitet; Übergabe ungeprüft.' : ''} Weitere CLI-Dateizugriffe wurden nicht erfasst.</dd></div>
+      <p>{t('Lokale Startdaten und bewusst zugeordnete Prüfberichte. Ein gestarteter Prozess oder QA-Bericht beweist keine Modellantwort und keine abgeschlossene Kartenaufgabe.')}</p>
+      <label className="session-evidence-select">{t('Agentenlauf')}<select value={session.id} onChange={(event) => setSelectedSessionId(event.target.value)}>{sessions.map((item) => <option key={item.id} value={item.id}>{t.date(item.startedAt)} · {item.state}</option>)}</select></label>
+      {loading ? <p role="status">{t('Laufbeleg wird geladen…')}</p> : launch ? <><dl className="session-evidence-facts">
+        <div><dt>{t('Agent beim Start')}</dt><dd><AgentIdentity sessionId={launch.sessionId} name={launch.agentName} kind={launch.agentKind} role={null} /> · {launch.agentKind}</dd></div>
+        <div><dt>{t('Verbrauch')}</dt><dd>{tokenDetails(includeTokens(undefined, evidence?.tokens), 1)}</dd></div>
+        <div><dt>{t('CLI-Version')}</dt><dd>{launch.versionCheck === 'ready' ? launch.version ?? t('Prüfung erfolgreich, keine Versionsangabe') : launch.versionCheck === 'timeout' ? t('Versionsprüfung: Zeitlimit') : launch.versionCheck === 'error' ? t('Versionsprüfung fehlgeschlagen') : t('Nicht geprüft')}</dd></div>
+        <div><dt>{t('Startmodus')}</dt><dd>{launch.mode === 'one-shot' ? t('Einzelschritt') : launch.mode === 'resume' ? t('Codex fortsetzen') : t('Interaktiv')} · {launch.promptDelivery === 'argv' ? t('Starttext beim Prozessstart als CLI-Argument übergeben') : launch.promptDelivery === 'pty-written' ? t('Starttext ans lokale PTY geschrieben; CLI-Empfang ungeprüft') : launch.promptDelivery === 'pty-delayed' ? t('Verzögerte PTY-Eingabe vorgesehen; Zustellung ungeprüft') : launch.promptDelivery === 'resume' ? t('Alter Auftrag nicht erneut gesendet') : launch.promptDelivery === 'none' ? t('Kein Starttext übergeben') : t('Promptübergabe ungeprüft')}</dd></div>
+        <div><dt>{t('Konfiguration')}</dt><dd>{t('Modell: {0}', launch.configuredModel ?? t('CLI-/Profilstandard, nicht ermittelt'))} · {t('Effort: {0}', launch.configuredEffort ?? t('Standard, nicht ermittelt'))} · {t('{0} Profilargumente (Inhalt hier nicht gespeichert)', launch.profileArgumentCount)}</dd></div>
+        <div><dt>{t('Eingabequellen')}</dt><dd>{launch.sources.length ? launch.sources.map((source) => sourceLabel[source] ?? source).join(' · ') + '.' : t('Kein Starttext.')} {launch.sources.length ? launch.promptDelivery === 'argv' || launch.promptDelivery === 'pty-written' ? t('An den lokalen Prozess übergeben; dessen Verarbeitung ungeprüft.') : t('Beim Start vorbereitet; Übergabe ungeprüft.') : ''} {t('Weitere CLI-Dateizugriffe wurden nicht erfasst.')}</dd></div>
         {launch.memory?.length ? <div>
-          <dt>{launch.memory.length === 1 ? '1 Auszug' : `${launch.memory.length} Auszüge`} aus dem Projektwissen</dt>
+          <dt>{t('{0} {0|Auszug|Auszüge} aus dem Projektwissen', launch.memory.length)}</dt>
           <dd>{launch.memory.map((item) => <div key={`${item.kind}:${item.id}`}>
-            {cardMemoryLabels[item.kind]} <code title={item.id}>#{item.id.slice(0, 6)}</code> · {item.characters} Zeichen
-            {item.git && <> · Git <code title={item.git.commit}>{item.git.commit.slice(0, 10)}</code> · {t.state(item.git.state)}</>}
+            {cardMemoryLabels[item.kind]} <code title={item.id}>#{item.id.slice(0, 6)}</code> · {t('{0} Zeichen', item.characters)}
+            {item.git && <> · Git <code title={item.git.commit}>{item.git.commit.slice(0, 10)}</code> · {memory.state(item.git.state)}</>}
           </div>)}</dd>
         </div> : null}
-        <div><dt>Git vor Start</dt><dd>{launch.git.head ? <><code title={launch.git.head}>{launch.git.head.slice(0, 12)}</code> · {launch.git.dirty === null ? 'Arbeitsbaumstatus unbekannt' : launch.git.dirty ? 'Änderungen vorhanden' : 'sauber'}</> : 'Kein verifizierter Git-HEAD'} · {launch.git.scope === 'card-worktree' ? 'Karten-Worktree' : 'Projektordner'}</dd></div>
-      </dl><p className="session-evidence-provenance">Herkunft: lokaler Agentenprofil-/Startaufruf vom {new Date(launch.recordedAt).toLocaleString('de-DE')}; Git-Abfrage (`rev-parse`/`status`) vom {new Date(launch.git.checkedAt).toLocaleString('de-DE')}; CLI-Version {launch.versionCheckedAt ? `lokal mit --version geprüft am ${new Date(launch.versionCheckedAt).toLocaleString('de-DE')}` : 'nicht lokal geprüft'}. Änderungen am Profil oder Repository nach dem Start ändern diesen Beleg nicht.</p></> : <p>Für diesen älteren Lauf wurde kein Startbeleg gespeichert.</p>}
+        <div><dt>{t('Git vor Start')}</dt><dd>{launch.git.head ? <><code title={launch.git.head}>{launch.git.head.slice(0, 12)}</code> · {launch.git.dirty === null ? t('Arbeitsbaumstatus unbekannt') : launch.git.dirty ? t('Änderungen vorhanden') : 'sauber'}</> : t('Kein verifizierter Git-HEAD')} · {launch.git.scope === 'card-worktree' ? t('Karten-Worktree') : t('Projektordner')}</dd></div>
+      </dl><p className="session-evidence-provenance">{t('Herkunft: lokaler Agentenprofil-/Startaufruf vom {0}; Git-Abfrage (`rev-parse`/`status`) vom {1}; CLI-Version {2}. Änderungen am Profil oder Repository nach dem Start ändern diesen Beleg nicht.', t.date(launch.recordedAt), t.date(launch.git.checkedAt), launch.versionCheckedAt ? t('lokal mit --version geprüft am {0}', t.date(launch.versionCheckedAt)) : t('nicht lokal geprüft'))}</p></> : <p>{t('Für diesen älteren Lauf wurde kein Startbeleg gespeichert.')}</p>}
       <div className="session-evidence-qa">
-        <div className="session-evidence-qa-head"><strong>Zugeordnete Browser-QA</strong><button type="button" className="text-button" disabled={busy} onClick={() => { setBusy(true); setError(''); void refresh().catch((reason) => setError(errorText(reason))).finally(() => setBusy(false)); }}>Berichte neu laden</button></div>
-        {evidence?.linkedQa.length ? <ul>{evidence.linkedQa.map((item) => <li key={item.reportId}><span><strong>{item.status === 'passed' ? 'Ohne erfasste Fehler' : item.status === 'failed' ? 'Mit Fehlern' : 'Nicht abgeschlossen'}</strong> · {new Date(item.endedAt).toLocaleString('de-DE')} · {item.viewportWidth} × {item.viewportHeight}<small>{item.requestedUrl}</small></span><span className="session-evidence-actions"><button type="button" className="text-button" onClick={() => onOpenQa(item.reportId)}>Bericht öffnen</button><button type="button" className="text-button" disabled={busy || archived} onClick={() => void apply(() => window.studio.unlinkSessionQa({ projectId: session.projectId, sessionId: session.id, reportId: item.reportId }))}>Lösen</button></span></li>)}</ul> : <p>Noch keine Prüfung diesem Lauf zugeordnet.</p>}
-        {archived ? <p>Archivierte Karte: Belege bleiben lesbar; Änderungen sind gesperrt.</p> : null}
-        {available.length ? <form onSubmit={(event) => { event.preventDefault(); if (selected) void apply(() => window.studio.linkSessionQa({ projectId: session.projectId, sessionId: session.id, reportId: selected })); }}><label>Gespeicherter Bericht<select value={selected} disabled={busy} onChange={(event) => setSelected(event.target.value)}><option value="">Bericht wählen</option>{available.map((item) => <option value={item.id} key={item.id}>{new Date(item.endedAt).toLocaleString('de-DE')} · {item.status} · {item.requestedUrl}</option>)}</select></label><button type="submit" className="secondary-button small" disabled={busy || !selected}>Zuordnen</button></form> : null}
-        <small>Nur gespeicherte QA-Berichte dieser Karte ab Laufbeginn. Die Zuordnung ist manuell; sie belegt keinen vom Agenten ausgeführten Test und bindet die geladene Webseite nicht an einen Commit.</small>
+        <div className="session-evidence-qa-head"><strong>{t('Zugeordnete Browser-QA')}</strong><button type="button" className="text-button" disabled={busy} onClick={() => { setBusy(true); setError(''); void refresh().catch((reason) => setError(t.message(reason))).finally(() => setBusy(false)); }}>{t('Berichte neu laden')}</button></div>
+        {evidence?.linkedQa.length ? <ul>{evidence.linkedQa.map((item) => <li key={item.reportId}><span><strong>{item.status === 'passed' ? t('Ohne erfasste Fehler') : item.status === 'failed' ? t('Mit Fehlern') : t('Nicht abgeschlossen')}</strong> · {t.date(item.endedAt)} · {item.viewportWidth} × {item.viewportHeight}<small>{item.requestedUrl}</small></span><span className="session-evidence-actions"><button type="button" className="text-button" onClick={() => onOpenQa(item.reportId)}>{t('Bericht öffnen')}</button><button type="button" className="text-button" disabled={busy || archived} onClick={() => void apply(() => window.studio.unlinkSessionQa({ projectId: session.projectId, sessionId: session.id, reportId: item.reportId }))}>{t('Lösen')}</button></span></li>)}</ul> : <p>{t('Noch keine Prüfung diesem Lauf zugeordnet.')}</p>}
+        {archived ? <p>{t('Archivierte Karte: Belege bleiben lesbar; Änderungen sind gesperrt.')}</p> : null}
+        {available.length ? <form onSubmit={(event) => { event.preventDefault(); if (selected) void apply(() => window.studio.linkSessionQa({ projectId: session.projectId, sessionId: session.id, reportId: selected })); }}><label>{t('Gespeicherter Bericht')}<select value={selected} disabled={busy} onChange={(event) => setSelected(event.target.value)}><option value="">{t('Bericht wählen')}</option>{available.map((item) => <option value={item.id} key={item.id}>{t.date(item.endedAt)} · {item.status} · {item.requestedUrl}</option>)}</select></label><button type="submit" className="secondary-button small" disabled={busy || !selected}>{t('Zuordnen')}</button></form> : null}
+        <small>{t('Nur gespeicherte QA-Berichte dieser Karte ab Laufbeginn. Die Zuordnung ist manuell; sie belegt keinen vom Agenten ausgeführten Test und bindet die geladene Webseite nicht an einen Commit.')}</small>
       </div>
       {error ? <p className="inline-error" role="alert">{error}</p> : null}
     </div>

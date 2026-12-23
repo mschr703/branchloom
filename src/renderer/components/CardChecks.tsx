@@ -12,6 +12,7 @@ import { CardDisclosurePanel } from './CardDisclosurePanel';
 import { DesignReviewNotices } from './DesignReviewNotices';
 import { DesignQuestionDelivery } from './DesignQuestionDelivery';
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
+import { useCheckText } from './check-phrases-language';
 import './card-checks.css';
 
 type Mode = 'proof' | 'design' | 'disclosure' | 'specialists';
@@ -29,8 +30,8 @@ type Props = {
   onOpenQa: () => void;
   onOpenTests?: () => void;
 };
-const labels = { missing: 'Nachweis fehlt', stale: 'Stand prüfen', failed: 'Fehler gemeldet', documented: 'Nachweise verknüpft' };
-const timestamp = (value: string) => new Date(value).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+const labels = { missing: 'Nachweis fehlt', stale: 'Stand prüfen', failed: 'Fehler gemeldet', documented: 'Nachweise verknüpft' } as const;
+const short = { dateStyle: 'short', timeStyle: 'short' } as const;
 const idFor = (id: string) => 'branchloom:card-proof:v1:' + id;
 function automatic(projectId: string) {
   try { return localStorage.getItem(idFor(projectId)) === 'on'; } catch { return false; }
@@ -38,6 +39,7 @@ function automatic(projectId: string) {
 
 /** Only a local, read-only inventory may refresh by itself. Image transfer always needs a separate click. */
 export function CardChecks(props: Props) {
+  const t = useCheckText();
   const { card } = props;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -74,7 +76,7 @@ export function CardChecks(props: Props) {
         const next = await window.studio.cardProofReview(card.id);
         if (live) { setProof(current => current?.fingerprint === next.fingerprint ? current : next); setProblem(''); }
       } catch {
-        if (live) { setProof(undefined); setProblem('Belege konnten nicht geladen werden.'); }
+        if (live) { setProof(undefined); setProblem(t('Belege konnten nicht geladen werden.')); }
       } finally { pending = false; }
     };
     void read();
@@ -88,16 +90,16 @@ export function CardChecks(props: Props) {
     try {
       localStorage.setItem(idFor(card.projectId), value ? 'on' : 'off');
       setAuto(value); setProblem('');
-    } catch { setProblem('Diese Einstellung konnte nicht gespeichert werden.'); }
+    } catch { setProblem(t('Diese Einstellung konnte nicht gespeichert werden.')); }
   }
   return <>
     <button ref={trigger} type="button" className="text-button card-check-trigger" onClick={() => {
       setRequest(null); setProof(undefined); setProblem(''); setOpen(true);
-    }} aria-haspopup="dialog" title="Zweitmeinung und Fachprüfung für dieses Projekt">
+    }} aria-haspopup="dialog" title={t('Zweitmeinung und Fachprüfung für dieses Projekt')}>
       <ShieldCheck size={16} aria-hidden="true" />
-      {specialists.available ? 'Fachprüfung' : auto && proof ? labels[proof.state] : 'Zweitmeinung'}
-      {specialists.pending > 0 ? <span>· {specialists.pending} offen</span>
-        : specialists.available && auto && proof && !specialists.preview?.roles.includes('qa') && <span>· {labels[proof.state]}</span>}
+      {specialists.available ? t('Fachprüfung') : auto && proof ? t(labels[proof.state]) : t('Zweitmeinung')}
+      {specialists.pending > 0 ? <span>· {t('{0} offen', specialists.pending)}</span>
+        : specialists.available && auto && proof && !specialists.preview?.roles.includes('qa') && <span>· {t(labels[proof.state])}</span>}
     </button>
     {open && <CheckDialog key={request ? request.mode + ':' + request.id + ':' + request.token : 'normal'} {...props} request={request}
       auto={auto} proof={proof} problem={problem} specialists={specialists}
@@ -106,12 +108,13 @@ export function CardChecks(props: Props) {
 }
 
 function ImagePreview({ image }: { image: string }) {
+  const t = useCheckText();
   const [zoomed, setZoomed] = useState(false);
-  const label = zoomed ? 'Ganzes Bild anzeigen' : 'Bild vergrößern';
+  const label = zoomed ? t('Ganzes Bild anzeigen') : t('Bild vergrößern');
   return <div className="card-check-image">
     <div className="card-check-image-scroll" tabIndex={zoomed ? 0 : undefined}
-      role="region" aria-label="Gespeicherte Aufnahme" data-zoomed={zoomed}>
-      <img className="card-check-preview" src={image} alt="Gespeicherte Browser-Aufnahme der ausgewählten Karte" />
+      role="region" aria-label={t('Gespeicherte Aufnahme')} data-zoomed={zoomed}>
+      <img className="card-check-preview" src={image} alt={t('Gespeicherte Browser-Aufnahme der ausgewählten Karte')} />
     </div>
     <button type="button" className="icon-button" aria-label={label} title={label} onClick={() => setZoomed(value => !value)}>
       {zoomed ? <ZoomOut size={18} aria-hidden="true" /> : <ZoomIn size={18} aria-hidden="true" />}
@@ -125,6 +128,7 @@ type DialogProps = Props & { auto: boolean; proof?: CardProofCheck; problem: str
 
 function CheckDialog({ card, agents, agentId, paused, focusReportId, request, hasPrompt, onDismiss, onDraft, onOpenQa, auto, onAuto,
   proof, problem, onRefresh, specialists, onOpenTests }: DialogProps) {
+  const t = useCheckText();
   const role = roleCopy(useUiLanguage());
   const ref = useRef<HTMLDialogElement>(null);
   const running = useRef<VisualCheckSource | null>(null);
@@ -200,7 +204,7 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
         const preferred = preferredReport.current;
         if (preferred && list.length && !list.some(item => item.id === preferred)) {
           setReportId('');
-          setError('Die gewählte Aufnahme fehlt in der Browser-QA. Wähle einen anderen Bericht mit Screenshot.');
+          setError(t('Die gewählte Aufnahme fehlt in der Browser-QA. Wähle einen anderen Bericht mit Screenshot.'));
           return;
         }
         selected = list.length ? preferred || list[0]!.id : undefined;
@@ -212,7 +216,7 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
       if (request !== serial.current) return;
       setPreview(image);
       if (image.reviewers.length === 1) setReviewerId(image.reviewers[0]!.id);
-    } catch { if (request === serial.current) setError('Die Browser-QA-Aufnahme ist nicht verfügbar. Lade die Liste neu.'); }
+    } catch { if (request === serial.current) setError(t('Die Browser-QA-Aufnahme ist nicht verfügbar. Lade die Liste neu.')); }
     finally { if (request === serial.current) setLoading(false); }
   }
 
@@ -244,8 +248,8 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
       if (request !== serial.current) return;
       const message = reason instanceof Error ? reason.message : '';
       const known = Object.values(visualCheckErrors).find(text => message.endsWith(text));
-      if (message.endsWith('Prüfung gestoppt.')) setNotice('Bildprüfung gestoppt. Der Versuch zählt zum Tageslimit.');
-      else setError(known ?? 'Keine neue Zweitmeinung gespeichert. Prüfe Aufnahme, Profil und Codex-Anmeldung.');
+      if (message.endsWith('Prüfung gestoppt.')) setNotice(t('Bildprüfung gestoppt. Der Versuch zählt zum Tageslimit.'));
+      else setError(known ?? t('Keine neue Zweitmeinung gespeichert. Prüfe Aufnahme, Profil und Codex-Anmeldung.'));
       try {
         const fresh = await window.studio.previewVisualCheck(source);
         if (request === serial.current) setPreview(fresh);
@@ -260,7 +264,7 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
     if (!running.current || stopping) return;
     setStopping(true);
     try { await window.studio.stopVisualCheck(running.current); }
-    catch { setError('Stopp konnte nicht bestätigt werden.'); setStopping(false); }
+    catch { setError(t('Stopp konnte nicht bestätigt werden.')); setStopping(false); }
   }
 
   async function draft() {
@@ -284,12 +288,12 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
             fresh.result?.question !== question || fresh.linkedAgentId !== preview?.linkedAgentId) throw new Error();
       }
       if (request !== serial.current) return;
-      const source = mode === 'design' ? 'Designfrage zur Aufnahme #' + reportId.slice(0, 8)
-        : finding ? 'Rückfrage · ' + specialistLabels[finding.role] : 'Rückfrage zu den Nachweisen';
+      const source = mode === 'design' ? t('Designfrage zur Aufnahme #{0}', reportId.slice(0, 8))
+        : finding ? `${t('Rückfrage')} · ${t.message(specialistLabels[finding.role])}` : t('Rückfrage zu den Nachweisen');
       onDismiss();
-      onDraft(source + ' · Karte #' + card.id.slice(0, 6) + '\n' + answer.observation + '\n' + question, target.id);
+      onDraft(source + ` · ${t('Karte #{0}', card.id.slice(0, 6))}` + '\n' + t.message(answer.observation) + '\n' + t.message(question), target.id);
     } catch {
-      if (request === serial.current) setError('Der Stand konnte nicht bestätigt werden. Bitte aktualisieren.');
+      if (request === serial.current) setError(t('Der Stand konnte nicht bestätigt werden. Bitte aktualisieren.'));
     } finally { if (request === serial.current) setBusy(false); }
   }
 
@@ -298,19 +302,19 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
     onKeyDown={event => event.stopPropagation()}
     onCancel={event => { event.preventDefault(); if (!busy) onDismiss(); }}>
     <header>
-      <div><h2 id="card-check-title">Zweitmeinung</h2><p>#{card.id.slice(0, 6)} · {card.title}</p></div>
-      <button type="button" className="icon-button" disabled={busy} onClick={onDismiss} aria-label="Zweitmeinung schließen"><X size={18} /></button>
+      <div><h2 id="card-check-title">{t('Zweitmeinung')}</h2><p>#{card.id.slice(0, 6)} · {card.title}</p></div>
+      <button type="button" className="icon-button" disabled={busy} onClick={onDismiss} aria-label={t('Zweitmeinung schließen')}><X size={18} /></button>
     </header>
-    <div className="card-check-tabs" role="group" aria-label="Prüfbereich">
+    <div className="card-check-tabs" role="group" aria-label={t('Prüfbereich')}>
       <button type="button" data-check="proof" aria-pressed={mode === 'proof'} disabled={busy} onClick={() => switchMode('proof')}>
-        <ShieldCheck size={16} aria-hidden="true" />Nachweise</button>
+        <ShieldCheck size={16} aria-hidden="true" />{t('Nachweise')}</button>
       <button type="button" data-check="design" aria-pressed={mode === 'design'} disabled={busy} onClick={() => switchMode('design')}>
-        <Image size={16} aria-hidden="true" />Design</button>
+        <Image size={16} aria-hidden="true" />{t('Design')}</button>
       <button type="button" data-check="disclosure" aria-pressed={mode === 'disclosure'} disabled={busy} onClick={() => switchMode('disclosure')}>
-        <LockKeyhole size={15} aria-hidden="true" />Datenschutz</button>
+        <LockKeyhole size={15} aria-hidden="true" />{t('Datenschutz')}</button>
       {specialists.available && <button type="button" data-check="specialists" aria-pressed={mode === 'specialists'} disabled={busy}
-        onClick={() => switchMode('specialists')}>Fachprüfung</button>}
-      {mode !== 'disclosure' && <button className="icon-button" type="button" title="Aktualisieren" aria-label="Prüfstand aktualisieren"
+        onClick={() => switchMode('specialists')}>{t('Fachprüfung')}</button>}
+      {mode !== 'disclosure' && <button className="icon-button" type="button" title={t('Aktualisieren')} aria-label={t('Prüfstand aktualisieren')}
         disabled={busy || loading} onClick={() => {
           setError('');
           if (mode === 'proof') onRefresh();
@@ -337,73 +341,72 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
       reviewId={request?.mode === 'disclosure' ? request.id : undefined} /> : mode === 'proof' ? <>
       {problem && <p role="alert" className="inline-error">{problem}</p>}
       {proof ? <div className="card-check-answer" role="status">
-        <h3>{proof.state === 'documented' && <Check size={16} />} {labels[proof.state]}</h3>
-        <p>{proof.observation}</p></div> : !problem && <p role="status">Nachweise werden geladen…</p>}
+        <h3>{proof.state === 'documented' && <Check size={16} />} {t(labels[proof.state])}</h3>
+        <p>{t.message(proof.observation)}</p></div> : !problem && <p role="status">{t('Nachweise werden geladen…')}</p>}
       <label className="card-check-option"><input type="checkbox" checked={auto} onChange={event => onAuto(event.currentTarget.checked)} />
-        <span>Beim Öffnen von Karten automatisch prüfen
-          <small>Gilt für dieses Projekt auf deinem Gerät. Vergleicht gespeicherte Abnahmekriterien, Browser-QA und Testberichte lokal. Keine Modellkosten oder Sicherheitsfreigabe.</small>
+        <span>{t('Beim Öffnen von Karten automatisch prüfen')}
+          <small>{t('Gilt für dieses Projekt auf deinem Gerät. Vergleicht gespeicherte Abnahmekriterien, Browser-QA und Testberichte lokal. Keine Modellkosten oder Sicherheitsfreigabe.')}</small>
         </span>
       </label>
     </> : <>
-      {loading && <p role="status">Browser-QA-Aufnahme wird geladen…</p>}
+      {loading && <p role="status">{t('Browser-QA-Aufnahme wird geladen…')}</p>}
       {!loading && !captures.length && !error && <div className="card-check-answer">
-        <h3>Browser-QA-Bericht mit Screenshot erforderlich</h3>
-        {lastQaReport && <p>Der letzte Browser-Test vom {timestamp(lastQaReport.endedAt)} enthält keinen Screenshot.</p>}
-        <p>Erstelle für diese Karte einen Screenshot in der lokalen Browser-QA. Bilder aus Kartenläufen werden im Designbereich separat angezeigt.</p>
+        <h3>{t('Browser-QA-Bericht mit Screenshot erforderlich')}</h3>
+        {lastQaReport && <p>{t('Der letzte Browser-Test vom {0} enthält keinen Screenshot.', t.date(lastQaReport.endedAt, short))}</p>}
+        <p>{t('Erstelle für diese Karte einen Screenshot in der lokalen Browser-QA. Bilder aus Kartenläufen werden im Designbereich separat angezeigt.')}</p>
         <button type="button" className="secondary-button" onClick={() => { onDismiss(); onOpenQa(); }}>
-          Zur Browser-QA <ArrowUpRight size={15} aria-hidden="true" /></button>
+          {t('Zur Browser-QA')} <ArrowUpRight size={15} aria-hidden="true" /></button>
       </div>}
-      {captures.length > 0 && <label className="card-check-field">Screenshot aus der Browser-QA
+      {captures.length > 0 && <label className="card-check-field">{t('Screenshot aus der Browser-QA')}
         <select value={reportId} disabled={busy || loading} onChange={event => void loadCapture(event.target.value)}>
-          {!reportId && <option value="">QA-Bericht wählen</option>}
+          {!reportId && <option value="">{t('QA-Bericht wählen')}</option>}
           {captures.map(item => <option key={item.id} value={item.id}>
-            {timestamp(item.endedAt)} · {item.viewportWidth} × {item.viewportHeight} · #{item.id.slice(0, 8)}
+            {t.date(item.endedAt, short)} · {item.viewportWidth} × {item.viewportHeight} · #{item.id.slice(0, 8)}
           </option>)}
         </select>
       </label>}
       {preview && <>
         {lastQaReport && lastQaReport.id !== reportId && <p role="status">
-          Du siehst einen früheren Browser-Test. Der neueste Bericht vom {timestamp(lastQaReport.endedAt)} enthält
-          {lastQaReport.screenshotAvailable ? ' einen eigenen Screenshot.' : ' keinen Screenshot.'}
+          {lastQaReport.screenshotAvailable ? t('Du siehst einen früheren Browser-Test. Der neueste Bericht vom {0} enthält einen eigenen Screenshot.', t.date(lastQaReport.endedAt, short))
+            : t('Du siehst einen früheren Browser-Test. Der neueste Bericht vom {0} enthält keinen Screenshot.', t.date(lastQaReport.endedAt, short))}
         </p>}
         {preview.stale && <div className="card-check-answer">
-          <p role="status">Diese Browser-QA-Aufnahme ist veraltet oder keinem eindeutigen Kartenstand zugeordnet.
-            Für eine neue Prüfung brauchst du einen neuen Browser-QA-Bericht mit Screenshot.</p>
+          <p role="status">{t('Diese Browser-QA-Aufnahme ist veraltet oder keinem eindeutigen Kartenstand zugeordnet. Für eine neue Prüfung brauchst du einen neuen Browser-QA-Bericht mit Screenshot.')}</p>
           <button type="button" className="secondary-button" disabled={busy} onClick={() => { onDismiss(); onOpenQa(); }}>
-            Zur Browser-QA <ArrowUpRight size={15} aria-hidden="true" /></button>
+            {t('Zur Browser-QA')} <ArrowUpRight size={15} aria-hidden="true" /></button>
         </div>}
         <ImagePreview key={reportId} image={preview.image} />
         {preview.result ? <div className="card-check-answer" role="status">
           <h3><AgentIdentity name={preview.result.reviewerName} kind="codex" role="design" />
-            <small>{preview.result.model && preview.result.model + ' · '}{timestamp(preview.result.finishedAt)}</small></h3>
+            <small>{preview.result.model && preview.result.model + ' · '}{t.date(preview.result.finishedAt, short)}</small></h3>
           <p>{preview.result.observation}</p>
-          <small>Gespeicherte Einschätzung zu diesem Bild. Du entscheidest über die Freigabe.</small>
+          <small>{t('Gespeicherte Einschätzung zu diesem Bild. Du entscheidest über die Freigabe.')}</small>
         </div> : !preview.stale && <>
-          <div className="card-check-balance"><span>Projekt auf diesem Gerät · letzte 24 Std.</span>
-            <strong>{preview.attempts} von {preview.limit}</strong></div>
+          <div className="card-check-balance"><span>{t('Projekt auf diesem Gerät')} · {t('letzte 24 Std.')}</span>
+            <strong>{t('{0} von {1}', preview.attempts, preview.limit)}</strong></div>
           {busy ? <div className="card-check-working">
-            <span role="status">{stopping ? 'Stopp angefordert…' : 'Codex prüft die Aufnahme…'}</span>
+            <span role="status">{stopping ? t('Stopp angefordert…') : t('Codex prüft die Aufnahme…')}</span>
             <button type="button" className="secondary-button" disabled={stopping} onClick={() => void stop()}>
-              <Square size={13} aria-hidden="true" />Stoppen</button>
-          </div> : preview.paused || paused ? <p role="status">Das Projekt ist angehalten.</p>
-            : preview.attempts >= preview.limit ? <p role="status">Das Limit ist erreicht. Auch abgebrochene Versuche zählen.</p>
-            : !reviewers.length ? <p role="status">Aktiviere unter „Agenten“ ein Codex-CLI-Standardprofil ohne eigene Startoptionen.</p>
+              <Square size={13} aria-hidden="true" />{t('Stoppen')}</button>
+          </div> : preview.paused || paused ? <p role="status">{t('Das Projekt ist angehalten.')}</p>
+            : preview.attempts >= preview.limit ? <p role="status">{t('Das Limit ist erreicht. Auch abgebrochene Versuche zählen.')}</p>
+            : !reviewers.length ? <p role="status">{t('Aktiviere unter „Agenten“ ein Codex-CLI-Standardprofil ohne eigene Startoptionen.')}</p>
             : <>
-              <label className="card-check-field">Design prüfen mit
+              <label className="card-check-field">{t('Design prüfen mit')}
                 <select value={reviewer?.id ?? ''} onChange={event => { setReviewerId(event.target.value); setConsent(''); }}>
-                  <option value="">Profil wählen</option>
-                  {reviewers.map(item => <option key={item.id} value={item.id}>{item.name} · {item.model || 'CLI-Standard'}</option>)}
+                  <option value="">{t('Profil wählen')}</option>
+                  {reviewers.map(item => <option key={item.id} value={item.id}>{item.name} · {item.model || t('CLI-Standard')}</option>)}
                 </select>
               </label>
               <label className="card-check-option">
                 <input type="checkbox" checked={!!authorization && consent === authorization} disabled={!authorization}
                   onChange={event => setConsent(event.target.checked ? authorization! : '')} />
-                <span>Dieses Bild darf an das Codex-Modell gehen.
-                  <small>Prüfe das Bild auf private Inhalte. Codex erhält auch die Ansichtsgröße und den Prüfauftrag. Jeder Versuch zählt und kann Kosten verursachen.</small>
+                <span>{t('Dieses Bild darf an das Codex-Modell gehen.')}
+                  <small>{t('Prüfe das Bild auf private Inhalte. Codex erhält auch die Ansichtsgröße und den Prüfauftrag. Jeder Versuch zählt und kann Kosten verursachen.')}</small>
                 </span>
               </label>
               <button type="button" className="primary-button card-check-start" disabled={!authorization || authorization !== consent}
-                onClick={() => void start()}><Eye size={16} aria-hidden="true" />Bild prüfen</button>
+                onClick={() => void start()}><Eye size={16} aria-hidden="true" />{t('Bild prüfen')}</button>
             </>}
         </>}
       </>}
@@ -412,22 +415,22 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
     {notice && <p role="status">{notice}</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
     {question && <div className="card-check-draft">
-      <h3>Rückfrage{finding && ' · ' + specialistLabels[finding.role]}</h3><p>{question}</p>
+      <h3>{t('Rückfrage')}{finding && ` · ${t.message(specialistLabels[finding.role])}`}</h3><p>{t.message(question)}</p>
       {mode === 'design' && preview?.result && <DesignQuestionDelivery
         key={reportId + ':' + preview.result.finishedAt} cardId={card.id} reportId={reportId} question={question}
         finishedAt={preview.result.finishedAt} disabled={busy || paused || preview.paused} />}
-      <label className="card-check-field">Agent für einen neuen Auftrag
+      <label className="card-check-field">{t('Agent für einen neuen Auftrag')}
         <select ref={followUpField} value={target?.id ?? ''} disabled={busy} onChange={event => setRecipient(event.target.value)}>
-          <option value="">Profil wählen</option>{available.map(item =>
-            <option key={item.id} value={item.id}>{agentOptionLabel(item)}{item.id === linked ? ' · Verknüpfter Lauf' : ''}</option>)}
+          <option value="">{t('Profil wählen')}</option>{available.map(item =>
+            <option key={item.id} value={item.id}>{agentOptionLabel(item)}{item.id === linked ? ` · ${t('Verknüpfter Lauf')}` : ''}</option>)}
         </select>
       </label>
-      {!available.length ? <small>Aktiviere unter „Agenten“ ein Profil für die Rückfrage.</small>
+      {!available.length ? <small>{t('Aktiviere unter „Agenten“ ein Profil für die Rückfrage.')}</small>
         : hasPrompt && agentId && target && target.id !== agentId
-          ? <small role="status">Damit wechselst du den Agenten für deinen gesamten Entwurf. Der bisherige Text bleibt erhalten.</small>
-          : <small>Ergänzt den Entwurf auf der Karte. Du prüfst den Text und startest den Agenten selbst.</small>}
+          ? <small role="status">{t('Damit wechselst du den Agenten für deinen gesamten Entwurf. Der bisherige Text bleibt erhalten.')}</small>
+          : <small>{t('Ergänzt den Entwurf auf der Karte. Du prüfst den Text und startest den Agenten selbst.')}</small>}
       <button type="button" className="primary-button" disabled={busy || !target} onClick={() => void draft()}>
-        In Auftrag übernehmen <ArrowUpRight size={16} aria-hidden="true" />
+        {t('In Auftrag übernehmen')} <ArrowUpRight size={16} aria-hidden="true" />
       </button>
     </div>}
   </dialog>;
