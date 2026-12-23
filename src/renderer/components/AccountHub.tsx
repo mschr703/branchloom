@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronRight, Cloud, Folder, Laptop, Plus, RefreshCw, X } from 'lucide-react';
 import type { SavedTeamConnection } from '../../main/team-connection-store';
 import type { AccountAction, PersonalAccount } from '../../shared/personal-account';
@@ -58,6 +58,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const [loading, setLoading] = useState(true);
   const [loginMode, setLoginMode] = useState<'unknown' | 'legacy' | 'personal'>('unknown');
   const [busy, setBusy] = useState(false);
+  const [acceptingAs, setAcceptingAs] = useState<string>();
   const inFlight = useRef(false);
   const [error, setError] = useState('');
   const pendingTrial = useRef<{ accountId: string; workspaceId: string } | null>(null);
@@ -68,6 +69,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   const owners = teams.filter(team => team.role === 'owner' && team.source !== 'remote' &&
     (!connectingDevice || team.source === 'local'));
   const person = personal?.account;
+  const changedDuringJoin = acceptingAs !== undefined && acceptingAs !== person?.id;
   const github = useGithubAccount(person?.id);
   const previousPerson = useRef(person?.id);
   const project = projects.find(p => p.id === projectId);
@@ -114,8 +116,9 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     const previous = previousPerson.current;
     previousPerson.current = person?.id;
     if (previous && previous !== person?.id &&
-        (selected?.source === 'personal' || page === 'security' || page === 'github' || page === 'logout' || page === 'redeemBeta')) go('teams');
-  }, [person?.id, selected, page, go]);
+        (changedDuringJoin || selected?.source === 'personal' || page === 'security' || page === 'github' ||
+          page === 'logout' || page === 'redeemBeta')) go('teams');
+  }, [person?.id, selected, page, go, changedDuringJoin]);
   useLayoutEffect(() => {
     if (page !== 'manage' || !selected || selected.source === 'local') return;
     const current = checked?.get(selected.workspaceId);
@@ -157,6 +160,11 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       setError(localFailed ? t('directoriesError') : a.offline);
     });
   });
+  // Refreshes follow the current page. An abandoned invitation must not restart sign-in.
+  const followAccount = useEffectEvent((current: PersonalAccount | null) => {
+    if (current && (page === 'login' || page === 'register')) go('teams');
+    if (!current && ((page === 'join' && code) || page === 'github')) go('login');
+  });
   useEffect(() => {
     let live = true;
     const read = ++localRead.current;
@@ -171,16 +179,13 @@ export function AccountHub({ target, personal, replace, reload, projects, active
         setLocalFailed(failed);
       }
       if (!localOnly) setAccountOffline(account.status === 'rejected');
-      if (account.status === 'fulfilled') {
-        if (account.value && (target.page === 'login' || target.page === 'register')) go('teams');
-        if (!account.value && (target.code || target.page === 'github')) go('login');
-      }
+      if (!localOnly && account.status === 'fulfilled') followAccount(account.value);
       if (failed) setError(t(account.status === 'rejected' ? 'directoriesError' : 'localDirectoryError'));
       else if (account.status === 'rejected') setError(a.offline);
       setLoading(false);
     });
     return () => { live = false; };
-  }, [attempt, localOnly, reload, a, go, target.code, target.page]);
+  }, [attempt, localOnly, reload, a]);
   // A new account is read on its own. This only follows a requested refresh.
   useEffect(() => { if (attempt && !localOnly) github.reload(); }, [attempt, localOnly]);
 
@@ -231,18 +236,20 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     return run(async () => {
       const generation = accountGeneration.current;
       pendingTrial.current = null;
+      const isInvitation = action.action === 'accept' || action.action === 'activateBeta';
+      if (action.action === 'accept') setAcceptingAs(action.accountId);
       let result;
       try { result = await window.studio.personalAccount(action); }
       catch (reason) {
-        if (action.action === 'activateBeta') {
-          if (generation !== accountGeneration.current) return;
-          if (trialWorkspaceId && String(reason).includes('CLOUD_UNAVAILABLE'))
-            pendingTrial.current = { accountId: action.accountId, workspaceId: trialWorkspaceId };
-        }
+        if (isInvitation && generation !== accountGeneration.current) return;
+        if (action.action === 'activateBeta' && trialWorkspaceId && String(reason).includes('CLOUD_UNAVAILABLE'))
+          pendingTrial.current = { accountId: action.accountId, workspaceId: trialWorkspaceId };
         if (action.action !== 'login' || !challenge || !/\bCLOUD_MFA\b/.test(String(reason))) throw reason;
         challenge(); return;
+      } finally {
+        if (action.action === 'accept') setAcceptingAs(undefined);
       }
-      if (action.action === 'activateBeta' && generation !== accountGeneration.current) return;
+      if (isInvitation && generation !== accountGeneration.current) return;
       replace(result);
       setAccountOffline(false);
       if (action.action === 'logout') {
@@ -419,6 +426,8 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       <button type="button" className="primary-button" onClick={() => void submit({ action: 'share', accountId: person.id,
         workspaceId: selected.workspaceId, expectedRevision: person.revision })}>{t('publish')}</button>
     </div>;
+    // Do not inspect a submitted code again under the replacement account.
+    if (page === 'join' && changedDuringJoin) return null;
     if (page === 'join') return person && code ?
       <PersonalInvite key={person.id + '/' + person.revision} profile={person} code={code} github={github} busy={busy} onBusy={setBusy} submit={submit}
         showTeams={() => { go('teams'); requestDirectory(); }}

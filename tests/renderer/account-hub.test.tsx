@@ -518,6 +518,24 @@ it('returns from sign-in to the pending role preview without joining or showing 
   expect(api.personalAccount).toHaveBeenCalledTimes(1);
 });
 
+it('keeps a dismissed invitation closed after refresh and a later sign-in', async () => {
+  const { host, api, field, render, click } = setup({ page: 'join', code }, null);
+  await render();
+  expect(field('username')).toBeTruthy();
+  await click(t('back'));
+  expect(host.querySelector('h2')?.textContent).toBe(t('profileTeams'));
+  expect(field('username')).toBeNull();
+  await click(a.refresh);
+  expect(host.querySelector('h2')?.textContent).toBe(t('profileTeams'));
+  expect(field('username')).toBeNull();
+  await click(t('login'));
+  field('username').value = signedIn.account.username;
+  field('password').value = password;
+  await click(a.login);
+  expect(host.querySelector('.account-directory')?.textContent).toContain('@alex_1');
+  expect(api.inspectAccountInvitation).not.toHaveBeenCalled();
+});
+
 it.each([
   ['viewer', a.viewer, false], ['editor', a.member, true], ['developer', a.developer, false],
   ['admin', a.admin, true], ['owner', a.owner, false],
@@ -812,6 +830,27 @@ it('rechecks a failed invitation and asks again before sharing a photo with the 
   expect(api.personalAccount).toHaveBeenLastCalledWith({
     action: 'accept', accountId: 'alex-id', previewId: 'refreshed', displayName: 'Alex Doe', sharePicture: false,
   });
+});
+
+it.each(['success', 'failure'] as const)('ignores a late invitation acceptance %s after an account switch', async outcome => {
+  const { api, actions, render, host, click } = setup({ page: 'join', code });
+  let finish!: () => void;
+  api.personalAccount.mockReturnValueOnce(new Promise<PersonalAccount>((resolve, reject) => {
+    finish = outcome === 'success' ? () => resolve(signedIn) : () => reject(new Error('CLOUD_CONFLICT'));
+  }));
+  await render();
+  await click(t('join'));
+  expect(api.personalAccount).toHaveBeenCalledExactlyOnceWith({
+    action: 'accept', accountId: signedIn.account.id, previewId: invite.previewId,
+    displayName: signedIn.account.displayName, sharePicture: false,
+  });
+  await render({ account: { ...signedIn.account, id: 'max-id', username: 'max_2', displayName: 'Max' }, teams: [] });
+  await act(async () => { finish(); });
+  expect(actions.replace).not.toHaveBeenCalled();
+  expect(host.querySelector('.account-directory')?.textContent).toContain('@max_2');
+  expect(host.textContent).not.toContain(a.joined);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(api.inspectAccountInvitation).toHaveBeenCalledExactlyOnceWith(signedIn.account.id, code);
 });
 
 it('discards the previous team name and photo consent when the active account changes in a preview', async () => {
