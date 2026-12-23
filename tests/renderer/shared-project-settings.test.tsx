@@ -83,6 +83,31 @@ it('opens project permissions without mounting private panels, and keeps device 
   expect(api.snapshot).not.toHaveBeenCalled();
 });
 
+const profileName = () => panel().querySelector('.team-project-profile > bdi')?.textContent;
+
+it('shows the confirmed workspace name and follows renames on focus without a profile API', async () => {
+  const { api, props, render } = setup();
+  await render({ sharedProject: { ...props.sharedProject, projectName: 'Old navigation name' } });
+  expect(profileName()).toBe(project.name);
+  api.teamWorkspace.mockResolvedValue({ member, projects: [{ ...project, name: 'Renamed project' }] });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(profileName()).toBe('Renamed project');
+  expect(api.snapshot).not.toHaveBeenCalled();
+});
+
+it('uses the confirmed name when the profile read fails and clears it on loss of access', async () => {
+  const { api, props, render } = setup();
+  const teamProjectProfile = vi.fn().mockRejectedValue(new Error('Profile unavailable'));
+  vi.stubGlobal('studio', { ...api, teamProjectProfile });
+  await render({ sharedProject: { ...props.sharedProject, projectName: 'Old navigation name' } });
+  expect(teamProjectProfile).toHaveBeenCalledWith(scope);
+  expect(profileName()).toBe(project.name);
+  api.teamWorkspace.mockResolvedValue({ ...workspace, member: { ...member, revokedAt: '2026-01-01' } });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(panel().querySelector('.team-project-profile')).toBeNull();
+  expect(api.snapshot).not.toHaveBeenCalled();
+});
+
 it('shows readers the description and only names a confirmed project owner from the current roster', async () => {
   const { api, props, render } = setup();
   const reader = { ...roster, role: 'viewer', projectAccess: 'read' };

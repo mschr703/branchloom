@@ -97,7 +97,7 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
       <button type="button" className="text-button" onClick={refresh}>{t.retry}</button>
     </div> : !data ? <p role="status">{t.checkingAccess}</p>
       : data.section === 'team' ? <>
-        {!data.archived && <TeamProjectProfile scope={data.scope} name={project.projectName}
+        {!data.archived && <TeamProjectProfile scope={data.scope} name={data.projectName} onSaved={refresh}
           editable={data.role === 'owner' && data.edit} showContact ownerName={data.ownerName} />}
         {!data.archived && typeof window.studio.personalPrompts === 'function' &&
           <TeamPersonalPrompts key={data.scope.expectedMemberId} scope={data.scope} name={data.projectName} language={language} />}
