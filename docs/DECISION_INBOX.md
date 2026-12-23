@@ -5,7 +5,8 @@ Die Ansicht **Entscheidungen** startet mit offenen Prüfungen aus dem aktiven Pr
 Im aktiven Projekt stehen außerdem [Fragen laufender Kartenagenten](AGENT_QUESTIONS.md) mit Sitzung und Auftragsrevision. Zwei Fragen verschiedener Karten können nach bewusster Auswahl dieselbe Antwort erhalten. Terminalzustellung und inhaltliche Übernahme werden getrennt ausgewiesen. Die projektübergreifende Sammelansicht enthält diese Fragen noch nicht.
 
 - pausierte Workflows mit Grund **Freigabe**, **manueller Schritt**, **Review** oder **vom Nutzer pausiert**;
-- eine pausierte To-Do-Warteschlange mit ihrem gespeicherten Pausengrund und, falls vorhanden, dem aktiven Workflow.
+- eine pausierte To-Do-Warteschlange mit ihrem gespeicherten Pausengrund und, falls vorhanden, ihren begonnenen Karten.
+- Karten, die die laufende Warteschlange [zur Seite gelegt hat](QUEUE.md#mehrere-karten-gleichzeitig), mit dem Grund. Dazu gehören fertige Karten, deren automatischer Test oder deren Browser-QA nicht bestanden ist.
 - beim App-Neustart unterbrochene Karten-Agentensitzungen mit gespeicherter Ausgabe und noch offener Prüfung.
 
 ## Alle lokalen Projekte
@@ -34,7 +35,7 @@ Fehlgeschlagene oder abgebrochene **lokale Karten-Browser-QA-Berichte** erschein
 
 **Als geprüft markieren** speichert nur eine lokale Inbox-Quittierung. Originalkommentar und QA-Bericht bleiben erhalten; es wird kein Feedback an einen Agenten gesendet, kein Plan angenommen, kein Workflow freigegeben und keine Karte verschoben. Ein ersetzter oder übernommener Plan sowie eine archivierte Karte verlassen die offene Inbox automatisch. Ein erneutes Öffnen des ursprünglichen Plans, Reviews oder Kartenberichts zeigt die Quelle weiterhin. Automatische QA-Ausführung bleibt offen.
 
-Bewusst übersprungene Queue-Workflows erscheinen nicht mehr als offene Freigabe. Laufende, fertige und ungestartete Workflows erzeugen ebenfalls keinen Inbox-Eintrag. Die Anzeige aktualisiert sich mit dem Projekt-Snapshot, auch nach einem Neustart.
+Bewusst übersprungene Queue-Workflows erscheinen nicht mehr als offene Freigabe. Laufende, fertige und ungestartete Workflows erzeugen ebenfalls keinen Inbox-Eintrag. Eine Ausnahme ist eine fertige Queue-Karte, deren Prüfung nicht bestanden ist. Ihr Eintrag entfällt, wenn du die Karte verschiebst, archivierst oder ihr Ergebnis übernimmst. Die Anzeige aktualisiert sich mit dem Projekt-Snapshot, auch nach einem Neustart.
 
 **Zum Workflow** öffnet die betroffene Workflow-Karte; **Zur Warteschlange** führt zur Queue auf der Workflow-Seite. Die Inbox selbst startet keinen Agenten und erteilt keine Freigabe. Vor einem Neustart nach Review zeigt die Workflow-Seite den Verlauf; ein erneuter Start kann externe Aktionen wiederholen. Die vorhandenen Bestätigungs- und Queue-Grenzen bleiben maßgeblich.
 

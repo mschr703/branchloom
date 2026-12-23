@@ -361,6 +361,7 @@ export const historyText = phraseBook({
   vorgemerkt: ['queued', 'prévue', '已排入', 'в очереди'],
   Abgeschlossen: ['Completed', 'Terminé', '已完成', 'Завершено'],
   'Prüfung nötig': ['Needs checking', 'À vérifier', '需要检查', 'Нужна проверка'],
+  'Zur Seite gelegt: {0}': ['Set aside: {0}', 'Mise de côté : {0}', '已搁置：{0}', 'Отложена: {0}'],
   'Zurückgestellt': ['Set aside', 'Mis de côté', '已搁置', 'Отложено'],
   'Noch nicht gestartet': ['Not started yet', 'Pas encore commencé', '尚未开始', 'Ещё не начато'],
   bereit: ['ready', 'prête', '就绪', 'готово'],

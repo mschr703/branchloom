@@ -1,12 +1,12 @@
 import { basisWorkflowBlocker } from './worktree-basis-receipts';
-import type { ProjectQueue, QueueState, Session, Workflow } from '../shared/types';
+import type { AgentPreset, Card, ProjectQueue, QueueState, Session, Workflow } from '../shared/types';
 import { QUEUE_AT_LIMIT, QUEUE_LIMIT_PAUSE } from '../shared/usage-limit';
 import type { IntegrationTestEvidence } from '../shared/integration-evidence';
 import { StudioStore } from './store';
 import { WorkflowEngine } from './workflows';
 import { detectQueueFailureLoop } from './loop-guard';
 import { AgentSpawnError, type SessionRunner } from './cli';
-import { currentDeadlineStop, deadlineStopTarget, newDeadlineStop, type QueueDeadlineStop } from './queue-deadline-stop';
+import { claimedForDeadlineStop, currentDeadlineStop, deadlineStopTarget, newDeadlineStop, type QueueDeadlineStop } from './queue-deadline-stop';
 import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { teamCoordinationBlocker } from './team-coordination';
@@ -17,10 +17,16 @@ import { integrationEvidence, runIntegrationTest } from './integration-evidence'
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON, queueDeadlineMatchesActiveStart } from './queue-activations';
 import { queueAutoQaCurrent, queueAutoQaSuperseded } from './queue-auto-qa';
 import { limitedWorkflows } from './usage-limit-route';
-import { askAboutLimitWait, limitWait } from './usage-limit-wait';
-import { queueCanWaitForAutomaticIntegration, queueUnintegratedDependencies, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
+import { askAboutLimitWait, limitWaits } from './usage-limit-wait';
+import { queueCanWaitForAutomaticIntegration, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
+import { agentForStep } from './card-agent-choice';
+import { goesOnWithQueue, keepsQueuePlace, needsPerson, queueTakesSeveral } from './queue-outlook';
+import { PROJECT_FOLDER_BUSY, PROJECT_FOLDER_NEXT, queueWorkflowIds, WAITING_FOR_APPROVAL, WAITING_FOR_CARDS, WAITING_FOR_LIMIT } from '../shared/queue-cards';
+import { queueWidth, usesProjectFolder, wantsProjectFolder } from './queue-width';
 
 const RETRY_DELAYS_MS = [5_000, 20_000] as const;
+/** So many cards in a row point to a common cause. */
+const FAILED_IN_A_ROW = 3;
 
 /** Automatic receipts belong to this start; manual receipts may follow its preceding pause. */
 export function queueTestMatchesActiveStart(store: StudioStore, projectId: string,
@@ -47,7 +53,7 @@ export async function testCompletedQueueCard(store: StudioStore, projectId: stri
   enqueueIntegration(store, cardId);
   const prepared = prepareIntegration(store, cardId);
   if (prepared.state !== 'ready') throw new Error(prepared.reason ?? 'Git-Stand ist für den Test nicht bereit.');
-  if (store.projectQueue(projectId).state !== 'running' || store.projectQueue(projectId).activeWorkflowId !== workflowId) return;
+  if (store.projectQueue(projectId).state !== 'running' || !queueWorkflowIds(store.projectQueue(projectId)).includes(workflowId)) return;
   const activation = store.db.prepare(`SELECT id FROM queue_activations
     WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`).get(projectId) as { id: string } | undefined;
   if (!activation) throw new Error('The active queue start has no saved provenance.');
@@ -65,11 +71,30 @@ function pauseMessage(workflow: Workflow): string {
   return 'Aktiven Workflow prüfen und ausdrücklich fortsetzen.';
 }
 
-/** Explicit project queue. Restart and any uncertain outcome leave it paused. */
+/** What a card says that the queue left behind. The queue itself goes on. */
+function holdMessage(workflow: Workflow): string {
+  if (workflow.pauseReason === 'wireframe') return 'Wireframe der Karte speichern und freigeben. Danach die Karte fortsetzen.';
+  if (workflow.pauseReason === 'haltpoint') return 'Der Haltepunkt der Karte ist erreicht. Setze sie fort, wenn sie weiterlaufen soll.';
+  if (workflow.pauseReason === 'user') return workflow.startError?.message ?? 'Die Karte ist angehalten. Setze sie fort, wenn sie weiterlaufen soll.';
+  return pauseMessage(workflow);
+}
+
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+/** A finished card whose result cannot be accepted. `pause` stops a queue with one card, `hold` stays at the card. */
+interface Refused { pause: string; hold: string; /** The claim ends with it. */ final?: true }
+
+/**
+ * Explicit project queue. It keeps as many cards running as the project allows, each in its own folder. A card that
+ * needs a person is set aside with its reason. With one card at a time, any uncertain outcome leaves the queue paused.
+ */
 export class ProjectQueueEngine {
   private readonly pumping = new Set<string>();
-  private readonly postChecks = new Set<string>();
-  private readonly qaChecks = new Set<string>();
+  /** Tests and browser checks run one after another in each project. */
+  private readonly checking = new Map<string, { workflowId: string; kind: 'test' | 'qa' }>();
+  /** Finished cards whose automatic test has not started yet. */
+  private readonly due = new Set<string>();
+  private readonly failedInARow = new Map<string, number>();
   private disposed = false;
   private readonly retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly deadlineTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -119,13 +144,12 @@ export class ProjectQueueEngine {
       const template = this.store.workflow(templateWorkflowId);
       if (template.plan) throw new Error('Choose a standalone route for the queue.');
       if (template.projectId !== input.projectId) throw new Error('Workflow-Vorlage gehört zu einem anderen Projekt.');
-      if (current.activeWorkflowId) {
+      const together = queueTakesSeveral(this.store, input.projectId);
+      if (current.activeWorkflowId && !together) {
         const active = this.store.workflow(current.activeWorkflowId);
-        if (this.store.db.prepare(`SELECT 1 FROM (${limitedWorkflows}) WHERE id = ?`).get(active.id))
+        if (this.limited().has(active.id))
           throw new Error('Die aktive Karte wartet auf das Ende des Nutzungslimits. Setze zuerst diese Karte fort.');
-        const canDefer = current.continueBlocked === true && active.state === 'paused'
-          && ['approval', 'manual', 'review', 'wireframe'].includes(active.pauseReason ?? '')
-          && !this.store.activeSessionForProject(input.projectId);
+        const canDefer = current.continueBlocked === true && needsPerson(active) && !this.store.activeSessionForProject(input.projectId);
         if (active.state !== 'done' && active.state !== 'running' && !canDefer) {
           throw new Error(`${pauseMessage(active)} Die Queue setzt diesen Schritt nicht selbst erneut in Gang.`);
         }
@@ -136,7 +160,7 @@ export class ProjectQueueEngine {
       let grant: QueueDeadlineStop | undefined;
       if (input.requestStopAtDeadline !== undefined) {
         if (input.requestStopAtDeadline !== true || !input.runUntil || current.state === 'running' ||
-          current.activeWorkflowId || !this.deadlineRunner || this.disposed)
+          queueWorkflowIds(current).some(id => !together || goesOnWithQueue(this.store, this.store.workflow(id))) || !this.deadlineRunner || this.disposed)
           throw Error('A stop request requires a new time-limited local queue activation.');
         grant = this.store.db.transaction(() => {
           start();
@@ -144,6 +168,8 @@ export class ProjectQueueEngine {
         }).immediate();
       } else start();
       this.scheduleDeadline(input.projectId, grant);
+      this.failedInARow.delete(input.projectId);
+      if (together) this.beginAgain(input.projectId);
       this.pump(input.projectId);
       return this.store.projectQueue(input.projectId);
     }
@@ -152,73 +178,99 @@ export class ProjectQueueEngine {
     this.clearDeadline(input.projectId);
     this.store.saveProjectQueue({ projectId: input.projectId, state: input.state, templateWorkflowId, activeWorkflowId: current.activeWorkflowId,
       pauseReason: input.state === 'paused' ? 'Vom Nutzer pausiert; aktiven Workflow vor Fortsetzung prüfen.' : null, runUntil: input.state === 'off' ? null : undefined });
-    if (current.activeWorkflowId) {
-      const active = this.store.workflow(current.activeWorkflowId);
-      if (active.state === 'running') this.workflows.setState({ id: active.id, state: 'paused' });
-    }
+    for (const id of queueWorkflowIds(current))
+      if (this.store.workflow(id).state === 'running') this.workflows.setState({ id, state: 'paused' });
     return this.store.projectQueue(input.projectId);
   }
 
+  /** A person stops one card. The others go on, unless the queue takes only one card at a time. */
+  pauseCard(workflowId: string): Workflow {
+    const { projectId } = this.store.workflow(workflowId);
+    const queue = this.store.projectQueue(projectId);
+    const taken = queue.state === 'running' && queueWorkflowIds(queue).includes(workflowId);
+    if (taken && !queueTakesSeveral(this.store, projectId)) this.setState({ projectId, state: 'paused' });
+    else {
+      if (this.store.queueLaunchRetry(projectId)?.workflowId === workflowId) this.clearLaunchRetry(projectId);
+      this.workflows.setState({ id: workflowId, state: 'paused' });
+      if (taken) this.store.holdQueuedCard({ projectId, workflowId, reason: 'Von dir angehalten. Setze die Karte fort, wenn sie weiterlaufen soll.', kind: 'route' });
+      this.pump(projectId);
+    }
+    return this.store.workflow(workflowId);
+  }
+
+  private limited(): Set<string> {
+    return new Set(this.store.db.prepare(limitedWorkflows).pluck().all() as string[]);
+  }
+
+  private agentRuns(flow: Workflow): boolean {
+    return this.store.db.prepare(`SELECT 1 FROM workflow_progress p JOIN sessions s ON s.id = p.session_id
+      WHERE p.workflow_id = ? AND s.state = 'running'`).get(flow.id) !== undefined;
+  }
+
+  /** Cards from before the pause go on where nothing would be repeated. An interrupted run waits for the person. */
+  private beginAgain(projectId: string): void {
+    for (const id of queueWorkflowIds(this.store.projectQueue(projectId))) {
+      const flow = this.store.workflow(id);
+      if (flow.state === 'done') this.due.add(id);
+      if (flow.state !== 'paused') continue;
+      if (!goesOnWithQueue(this.store, flow)) { this.store.holdQueuedCard({ projectId, workflowId: id, reason: holdMessage(flow), kind: 'route' }); continue; }
+      if (flow.pauseReason !== 'user') continue;
+      // Only the next step was held back while the agent went on.
+      if (this.agentRuns(flow)) { this.store.setWorkflowState(id, 'running'); continue; }
+      try { this.workflows.setState({ id, state: 'running' }); }
+      catch (error) {
+        if (error instanceof AgentSpawnError) { this.scheduleLaunchRetry(projectId, id, error); if (this.store.projectQueue(projectId).state !== 'running') return; }
+        else this.store.holdQueuedCard({ projectId, workflowId: id, reason: errorText(error), kind: 'route' });
+      }
+    }
+  }
+
   onSessionFinished(session: Session): void {
-    const current = this.store.projectQueue(session.projectId);
+    const { projectId } = session;
+    const current = this.store.projectQueue(projectId);
     const linked = this.store.workflowForSession(session.id);
-    if (current.state === 'running' && current.autoTest && linked && current.activeWorkflowId === linked.id
-      && this.store.workflow(linked.id).state === 'done' && !this.postChecks.has(session.projectId)) {
-      const reason = teamCoordinationBlocker(this.store, linked.cardId, session.id);
-      if (reason) { this.pause(session.projectId, reason, linked.id); return; }
-      const activation = this.store.db.prepare(`SELECT id FROM queue_activations
-        WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
-        .get(session.projectId) as { id: string } | undefined;
-      this.postChecks.add(session.projectId);
-      void this.postCheck(this.store, session.projectId, linked.id, linked.cardId).then(
-        () => { this.postChecks.delete(session.projectId); if (!this.disposed) this.pump(session.projectId); },
-        (error: unknown) => {
-          this.postChecks.delete(session.projectId);
-          if (this.disposed) return;
-          const running = this.store.projectQueue(session.projectId);
-          const active = this.store.db.prepare(`SELECT id FROM queue_activations
-            WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
-            .get(session.projectId) as { id: string } | undefined;
-          if (running.state === 'running' && running.activeWorkflowId === linked.id && active?.id === activation?.id)
-            this.pause(session.projectId, `Automatischer Kartentest angehalten: ${error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300)}. Test- und Git-Stand prüfen; Queue bewusst fortsetzen.`);
-          else this.pump(session.projectId);
-        },
-      );
-      return;
-    }
-    if (current.state === 'running' && linked && current.activeWorkflowId === linked.id
-      && this.store.db.prepare(`SELECT 1 FROM (${limitedWorkflows}) WHERE id = ?`).get(linked.id)) {
-      this.pauseForLimit(current, session.id);
-      return;
-    }
-    if (current.state === 'running' && current.activeWorkflowId === this.store.workflowForSession(session.id)?.id) {
-      const repeated = detectQueueFailureLoop(this.store, session.projectId);
+    if (current.state === 'running' && linked && queueWorkflowIds(current).includes(linked.id)) {
+      if (this.store.workflow(linked.id).state === 'done') this.due.add(linked.id);
+      const repeated = detectQueueFailureLoop(this.store, projectId);
       if (repeated?.sessionIds[0] === session.id) {
-        this.pause(session.projectId, `Drei aufeinanderfolgende Queue-Agentenläufe scheiterten mit demselben Fehler (Exit-Code ${repeated.exitCode}). Letzter Fehler: ${repeated.excerpt}. Prüfe die drei Verläufe und setze die Warteschlange erst bewusst fort.`);
+        this.pause(projectId, `Drei aufeinanderfolgende Queue-Agentenläufe scheiterten mit demselben Fehler (Exit-Code ${repeated.exitCode}). Letzter Fehler: ${repeated.excerpt}. Prüfe die drei Verläufe und setze die Warteschlange erst bewusst fort.`);
         return;
       }
     }
-    this.pump(session.projectId);
+    this.pump(projectId);
   }
 
-  /** The card is neither failed nor blocked. What was agreed about the end of this queue still counts. */
-  private pauseForLimit(current: ProjectQueue, sessionId: string): void {
-    const resumeAt = limitWait(this.store.db, sessionId)?.resumeAt;
-    const reason = current.requestStopAtDeadline
+  /** The cards are neither failed nor blocked. What was agreed about the end of this queue still counts. */
+  private pauseForLimit(projectId: string): void {
+    const queue = this.store.projectQueue(projectId);
+    const cards = new Set(queueWorkflowIds(queue).flatMap(id => this.store.workflow(id).cardIds));
+    const planned = limitWaits(this.store.db).filter(wait => cards.has(wait.cardId) && wait.resumeAt);
+    const first = Math.min(...planned.map(wait => Date.parse(wait.resumeAt!)));
+    const reason = queue.requestStopAtDeadline
       ? 'Die Zusage, den Agenten zur Endzeit zu stoppen, endet mit dieser Pause. Starte die Warteschlange deshalb selbst neu.'
-      : resumeAt && current.runUntil && Date.parse(current.runUntil) <= Date.parse(resumeAt)
+      : planned.length && queue.runUntil && Date.parse(queue.runUntil) <= first
         ? 'Die Endzeit der Warteschlange liegt vor dem Ende des Limits. Starte sie danach selbst neu.' : null;
-    if (reason && resumeAt) askAboutLimitWait(this.store.db, sessionId, 'blocked', reason);
-    this.pause(current.projectId, reason ? QUEUE_AT_LIMIT + reason : QUEUE_LIMIT_PAUSE);
+    if (reason) for (const wait of planned) askAboutLimitWait(this.store.db, wait.sessionId, 'blocked', reason);
+    this.pause(projectId, reason ? QUEUE_AT_LIMIT + reason : QUEUE_LIMIT_PAUSE);
   }
 
-  /** The card of this queue goes on after the usage limit. Any other pause stays the decision of the person. */
+  /** The cards of this queue go on after the usage limit. Any other pause stays the decision of the person. */
   continueAfterLimit(projectId: string): void {
     const queue = this.store.projectQueue(projectId);
-    if (queue.state !== 'paused' || queue.pauseReason !== QUEUE_LIMIT_PAUSE || !queue.activeWorkflowId
-      || this.store.workflow(queue.activeWorkflowId).state !== 'running') return;
+    if (queue.state === 'running') { this.pump(projectId); return; }
+    const flows = queueWorkflowIds(queue).map(id => this.store.workflow(id));
+    const limited = this.limited();
+    if (queue.state !== 'paused' || queue.pauseReason !== QUEUE_LIMIT_PAUSE || !flows.some(flow => flow.state === 'running')
+      || flows.some(flow => flow.state !== 'running' && !limited.has(flow.id))) return;
     try { this.setState({ projectId, state: 'running' }); }
-    catch (error) { this.pause(projectId, `Die Karte arbeitet weiter, die Warteschlange nicht: ${error instanceof Error ? error.message : String(error)}`); }
+    catch (error) { this.pause(projectId, `Die Karte arbeitet weiter, die Warteschlange nicht: ${errorText(error)}`); }
+  }
+
+  /** Some reasons to wait end without any event in this app. Meant for short intervals. */
+  checkWaiting(): void {
+    const projects = this.store.db.prepare("SELECT project_id FROM project_queues WHERE state = 'running' AND pause_reason IN (?, ?)")
+      .pluck().all(WAITING_GIT_INTEGRATION, WAITING_FOR_LIMIT) as string[];
+    for (const projectId of projects) this.pump(projectId);
   }
 
   onBoardChanged(projectId: string): void { this.pump(projectId); }
@@ -329,7 +381,7 @@ export class ProjectQueueEngine {
 
   private pause(projectId: string, message: string, completedWorkflowId?: string): void {
     const queue = this.store.projectQueue(projectId);
-    if (completedWorkflowId && queue.activeWorkflowId !== completedWorkflowId) return;
+    if (completedWorkflowId && !queueWorkflowIds(queue).includes(completedWorkflowId)) return;
     this.clearLaunchRetry(projectId);
     this.clearDeadline(projectId);
     // A completed claim cannot be retried or skipped. Keep its history and require an explicit new start.
@@ -364,24 +416,25 @@ export class ProjectQueueEngine {
     const requiresBoundDeadline = unattended || until !== null || activeStart?.runUntil != null;
     const unbound = requiresBoundDeadline && !queueDeadlineMatchesActiveStart(this.store.db, projectId, until);
     if (!unbound && (deadline === null || deadline > Date.now())) return false;
-    const activeId = current.activeWorkflowId;
-    let sessionId: string | undefined;
-    if (activeId) {
-      const linked = this.store.db.prepare(`SELECT 1 FROM queue_runs q JOIN workflows w ON w.id=q.workflow_id
-        WHERE q.project_id=? AND w.project_id=q.project_id AND q.workflow_id=?`).get(projectId, activeId);
-      if (!linked) {
-        this.pause(projectId, 'Zuordnung des Queue-Workflows fehlt. Kein Agentenstopp angefordert.', activeId);
-        return true;
+    const taken = queueWorkflowIds(current);
+    const linked = this.store.db.prepare(`SELECT 1 FROM queue_runs q JOIN workflows w ON w.id=q.workflow_id
+      WHERE q.project_id=? AND w.project_id=q.project_id AND q.workflow_id=?`);
+    const known = taken.filter(id => linked.get(projectId, id));
+    if (taken.length && !known.length) {
+      this.pause(projectId, 'Zuordnung des Queue-Workflows fehlt. Kein Agentenstopp angefordert.', taken[0]);
+      return true;
+    }
+    if (known.length < taken.length) this.store.saveActiveQueueWorkflows(projectId, known);
+    const targets: string[] = [];
+    for (const id of known) {
+      const workflow = this.store.workflow(id);
+      if (workflow.state !== 'running') continue;
+      if (current.requestStopAtDeadline && !unbound && deadline !== null && Number.isFinite(deadline)) {
+        try { const target = deadlineStopTarget(this.store, projectId, workflow); if (target) targets.push(target); }
+        catch { /* Missing provenance: pause scheduling only. */ }
       }
-      const workflow = this.store.workflow(activeId);
-      if (workflow.state === 'running') {
-        if (current.requestStopAtDeadline && !unbound && deadline !== null && Number.isFinite(deadline)) {
-          try { sessionId = deadlineStopTarget(this.store, projectId, workflow); }
-          catch { /* Missing provenance: pause scheduling only. */ }
-        }
-        // Block advancement before any request to the agent. Do not use the generic workflow stop.
-        this.store.setWorkflowState(activeId, 'paused');
-      }
+      // Block advancement before any request to the agent. Do not use the generic workflow stop.
+      this.store.setWorkflowState(id, 'paused');
     }
     const reason = deadline === null ? 'Freigegebene Queue-Endzeit fehlt.'
       : !Number.isFinite(deadline) ? 'Gespeicherte Queue-Endzeit ist ungültig.'
@@ -389,15 +442,18 @@ export class ProjectQueueEngine {
           : `Queue-Endzeit ${new Date(deadline).toLocaleString('de-DE')} erreicht.`;
     let outcome = this.store.queueDeadlineStops.has(projectId)
       ? 'Kein eindeutig zugeordneter laufender Agent. Kein Stopp angefordert.'
-      : 'Ein bereits laufender Agent darf seinen Schritt beenden.';
+      : known.length > 1 ? 'Bereits laufende Agenten dürfen ihren Schritt beenden.' : 'Ein bereits laufender Agent darf seinen Schritt beenden.';
     this.clearDeadline(projectId);
-    if (sessionId && this.deadlineRunner) {
-      try {
-        if (this.deadlineRunner.hasLiveProcess(sessionId)) {
-          this.deadlineRunner.stop(sessionId);
-          outcome = 'Stopp des Queue-Agenten angefordert. Das Prozessende ist noch nicht bestätigt.';
-        }
-      } catch { outcome = 'Stopp des Queue-Agenten konnte nicht bestätigt werden. Sitzung prüfen.'; }
+    const { deadlineRunner } = this;
+    if (deadlineRunner && targets.length) {
+      let asked = 0, unsure = 0;
+      for (const id of targets) try {
+        if (deadlineRunner.hasLiveProcess(id)) { deadlineRunner.stop(id); asked += 1; }
+      } catch { unsure += 1; }
+      if (unsure) outcome = unsure === 1 && targets.length === 1 ? 'Stopp des Queue-Agenten konnte nicht bestätigt werden. Sitzung prüfen.'
+        : `Stopp konnte bei ${unsure} von ${targets.length} Queue-Agenten nicht bestätigt werden. Sitzungen prüfen.`;
+      else if (asked) outcome = asked === 1 ? 'Stopp des Queue-Agenten angefordert. Das Prozessende ist noch nicht bestätigt.'
+        : `Stopp von ${asked} Queue-Agenten angefordert. Das Prozessende ist noch nicht bestätigt.`;
     }
     this.pause(projectId, `${reason} ${outcome} Es starten keine weiteren Schritte oder Karten. Danach Ergebnis prüfen, Workflow und Queue ausdrücklich fortsetzen.`);
     return true;
@@ -432,189 +488,248 @@ export class ProjectQueueEngine {
     const delay = RETRY_DELAYS_MS[attemptCount - 1]!;
     const retryAt = new Date(Date.now() + delay).toISOString();
     this.store.saveQueueLaunchRetry({ projectId, workflowId, attemptCount, retryAt, lastError: error.message });
-    const queue = this.store.projectQueue(projectId);
-    this.store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: queue.templateWorkflowId, activeWorkflowId: workflowId,
-      pauseReason: `CLI-Start vor Prozessbeginn fehlgeschlagen (${attemptCount}/${RETRY_DELAYS_MS.length} automatische Wiederholungen). Nächster Versuch ${new Date(retryAt).toLocaleTimeString('de-DE')}. ${error.message.slice(0, 240)}` });
+    this.note(projectId, `CLI-Start vor Prozessbeginn fehlgeschlagen (${attemptCount}/${RETRY_DELAYS_MS.length} automatische Wiederholungen). Nächster Versuch ${new Date(retryAt).toLocaleTimeString('de-DE')}. ${error.message.slice(0, 240)}`);
     const old = this.retryTimers.get(projectId);
     if (old) clearTimeout(old);
     this.retryTimers.set(projectId, setTimeout(() => { this.retryTimers.delete(projectId); this.pump(projectId); }, delay));
   }
 
+  /** What a running queue waits for. */
+  private note(projectId: string, text: string | null): void {
+    const queue = this.store.projectQueue(projectId);
+    if (queue.state !== 'running' || queue.pauseReason === text) return;
+    this.store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: queue.templateWorkflowId, activeWorkflowId: queue.activeWorkflowId, pauseReason: text });
+  }
+
   private pump(projectId: string): void {
-    if (this.disposed || this.pumping.has(projectId) || this.postChecks.has(projectId) || this.qaChecks.has(projectId)
-      || this.store.projectQueue(projectId).state !== 'running') return;
-    if (this.deadlineReached(projectId)) return;
-    if (projectPauseRequested(this.store, projectId)) {
-      this.pause(projectId, 'Projektweite sichere Pause angefordert. Queue nach Prüfung bewusst fortsetzen.');
-      return;
-    }
-    if (!this.deviceOnline()) { this.pauseForConnectionLoss(projectId); return; }
+    if (this.disposed || this.pumping.has(projectId) || this.store.projectQueue(projectId).state !== 'running') return;
     this.pumping.add(projectId);
     let waiting = false;
     try {
       for (let pass = 0; pass < 50; pass += 1) {
         if (this.deadlineReached(projectId)) return;
-        if (!this.deviceOnline()) { this.pauseForConnectionLoss(projectId); return; }
         if (projectPauseRequested(this.store, projectId)) {
           this.pause(projectId, 'Projektweite sichere Pause angefordert. Queue nach Prüfung bewusst fortsetzen.');
           return;
         }
+        if (!this.deviceOnline()) { this.pauseForConnectionLoss(projectId); return; }
         const queue = this.store.projectQueue(projectId);
         if (queue.state !== 'running' || !queue.templateWorkflowId) return;
-        if (queue.activeWorkflowId) {
-          let active = this.store.workflow(queue.activeWorkflowId);
-          if (active.state === 'done' && this.store.queueLaunchRetry(projectId)) this.clearLaunchRetry(projectId);
-          if (active.state === 'running') {
-            if (this.store.queueLaunchRetry(projectId)) {
-              this.clearLaunchRetry(projectId);
-              this.store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: queue.templateWorkflowId, activeWorkflowId: active.id, pauseReason: null });
-            }
-            return;
-          }
-          const retry = this.store.queueLaunchRetry(projectId);
-          if (retry?.workflowId === active.id && active.state === 'paused') {
-            const remaining = Date.parse(retry.retryAt) - Date.now();
-            if (remaining > 0) return;
-            if (this.store.activeSessionForProject(projectId)) { this.pause(projectId, 'CLI-Startwiederholung abgebrochen: Im Projekt läuft bereits ein Agent. Ablauf prüfen.'); return; }
-            try { this.workflows.setState({ id: active.id, state: 'running' }); }
-            catch (error) {
-              if (error instanceof AgentSpawnError) this.scheduleLaunchRetry(projectId, active.id, error);
-              else this.pause(projectId, `Workflow-Start fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`);
-              return;
-            }
-            this.clearLaunchRetry(projectId);
-            this.store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: queue.templateWorkflowId, activeWorkflowId: active.id, pauseReason: null });
-            active = this.store.workflow(active.id);
-            if (active.state === 'running') return;
-          }
-          if (active.state === 'paused' || active.state === 'draft') {
-            if (active.state === 'paused' && queue.continueBlocked === true
-              && ['approval', 'manual', 'review', 'wireframe'].includes(active.pauseReason ?? '')
-              && !this.store.activeSessionForProject(projectId)) {
-              this.store.skipBlockedQueueCard({ projectId, workflowId: active.id });
-              continue;
-            }
-            this.pause(projectId, pauseMessage(active)); return;
-          }
-          if (active.currentStep < active.steps.length) { this.pause(projectId, 'Aktiver Workflow wurde vorzeitig als erledigt markiert; bitte prüfen.'); return; }
-          // Recheck the claimed workflow after asynchronous tests or QA, even if a newer direct session exists.
-          const last = this.store.db.prepare(`SELECT card_id, session_id FROM workflow_progress WHERE workflow_id = ?
-            AND state = 'complete' AND session_id IS NOT NULL ORDER BY step_index DESC LIMIT 1`).get(active.id) as
-              { card_id: string; session_id: string } | undefined;
-          const reason = basisWorkflowBlocker(this.store, active.id) ??
-            (last && teamCoordinationBlocker(this.store, last.card_id, last.session_id));
-          if (reason) { this.pause(projectId, reason, active.id); return; }
-          if (queue.autoTest) {
-            const approved = this.store.db.prepare('SELECT auto_test_script_hash AS hash FROM project_queues WHERE project_id = ?')
-              .get(projectId) as { hash: string | null } | undefined;
-            const cardId = active.cardIds[0];
-            const test = cardId ? integrationEvidence(this.store, cardId).test : null;
-            if (!approved?.hash || test?.state !== 'passed' || !test.current || test.scriptHash !== approved.hash
-              || !queueTestMatchesActiveStart(this.store, projectId, test)) {
-              this.pause(projectId, 'Automatischer npm-Test für die abgeschlossene Karte fehlt, ist fehlgeschlagen oder passt nicht mehr zum freigegebenen Skript- und Git-Stand. Karte und Testbeleg prüfen; danach Test erneut ausführen oder die Einstellung bewusst ausschalten.');
-              return;
-            }
-          }
-          if (queue.autoQa) {
-            const cardId = active.cardIds[0];
-            if (!queue.autoTest || !cardId) {
-              this.pause(projectId, 'Automatische Browser-QA braucht einen freigegebenen npm-Test und eine aktive Karte.');
-              return;
-            }
-            if (!queueAutoQaCurrent(this.store, projectId, active.id, cardId)) {
-              if (queueAutoQaSuperseded(this.store, projectId, cardId)) {
-                this.pause(projectId, 'Ein neuerer Browser-QA-Bericht liegt nach dem automatischen Beleg vor. Bericht und Karte prüfen; Queue bewusst erneut freigeben.');
-                return;
-              }
-              const activation = this.store.db.prepare(`SELECT id FROM queue_activations
-                WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
-                .get(projectId) as { id: string } | undefined;
-              if (!activation) { this.pause(projectId, 'Queue-Startbeleg für Browser-QA fehlt.'); return; }
-              this.store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: queue.templateWorkflowId,
-                activeWorkflowId: active.id, pauseReason: 'Automatische Browser-QA prüft die lokale Karten-Vorschau.' });
-              this.qaChecks.add(projectId);
-              void this.autoQaCheck(this.store, projectId, active.id, cardId).then(
-                () => { this.qaChecks.delete(projectId); if (!this.disposed) this.pump(projectId); },
-                (error: unknown) => {
-                  this.qaChecks.delete(projectId);
-                  if (this.disposed) return;
-                  const current = this.store.db.prepare(`SELECT id FROM queue_activations
-                    WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`)
-                    .get(projectId) as { id: string } | undefined;
-                  const running = this.store.projectQueue(projectId);
-                  if (current?.id === activation.id && running.state === 'running' && running.activeWorkflowId === active.id)
-                    this.pause(projectId, `Automatische Browser-QA angehalten: ${error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300)}. Bericht und Vorschau prüfen; Queue bewusst fortsetzen.`);
-                  else this.pump(projectId);
-                },
-              );
-              return;
-            }
-          }
-          this.store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: queue.templateWorkflowId, activeWorkflowId: null, pauseReason: null });
-        }
-        if (this.store.activeSessionForProject(projectId)) return;
-        const next = this.store.nextQueueCard(projectId);
-        if (!next) return; // Running but idle: newly created To-Do cards can be picked up.
-        const gate = cardRunGate(this.store, next.id);
-        if (gate.dependencies.some((item) => item.status === 'blocked')) {
-          this.pause(projectId, gate.blockers.join(' '));
-          return;
-        }
-        const gitBlockers = queueUnintegratedDependencies(this.store, next.id);
-        if (gitBlockers.length) {
-          if (queueCanWaitForAutomaticIntegration(this.store, projectId, next.id)) {
-            this.store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: queue.templateWorkflowId,
-              activeWorkflowId: null, pauseReason: WAITING_GIT_INTEGRATION });
-            return;
-          }
-          this.pause(projectId, `${gitBlockers.join(' ')} Danach Queue bewusst fortsetzen; unabhängige Karten können mit der gesonderten Fortsetzungsoption weiterlaufen.`);
-          return;
-        }
-        const slot = this.store.workflow(queue.templateWorkflowId).steps[0]?.agentId
-          ? waitForSlot(this.store.db, { projectId }, gate) : null;
-        if (slot) {
-          waiting = true;
-          if (queue.pauseReason !== SLOT_WAIT_TEXT[slot]) this.store.saveProjectQueue({ projectId, state: 'running',
-            templateWorkflowId: queue.templateWorkflowId, activeWorkflowId: null, pauseReason: SLOT_WAIT_TEXT[slot] });
-          return;
-        }
-        const flow = this.store.claimQueueCard(projectId, next.id, queue.templateWorkflowId);
-        passSlotTurn(this.store.db, projectId, flow.id);
-        const grant = currentDeadlineStop(this.store, projectId);
-        if (grant) grant.claim = { workflowId: flow.id, cardId: next.id, steps: JSON.stringify(flow.steps) };
-        try { this.workflows.setState({ id: flow.id, state: 'running' }); }
-        catch (error) {
-          if (error instanceof AgentSpawnError) this.scheduleLaunchRetry(projectId, flow.id, error);
-          else this.pause(projectId, `Workflow-Start fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`);
-          return;
-        }
-        const started = this.store.workflow(flow.id);
-        if (started.state === 'paused') {
-          if (queue.continueBlocked === true && ['approval', 'manual', 'review', 'wireframe'].includes(started.pauseReason ?? '')
-            && !this.store.activeSessionForProject(projectId)) {
-            this.store.skipBlockedQueueCard({ projectId, workflowId: started.id });
-            continue;
-          }
-          this.pause(projectId, pauseMessage(started)); return;
-        }
-        if (started.state === 'running') return;
-        // A route can finish synchronously only when it has no agent work.
+        const width = queueWidth(this.store, projectId).cards;
+        if (!this.settle(projectId, width)) return;
+        const next = this.claim(projectId, width);
+        if (next === 'claimed') continue;
+        if (this.store.projectQueue(projectId).state !== 'running') return;
+        waiting = Object.values(SLOT_WAIT_TEXT).includes(next.waitsFor ?? '');
+        const flows = queueWorkflowIds(this.store.projectQueue(projectId)), limited = this.limited();
+        // Only waiting cards are left. They and the queue go on together, also after a restart of the app.
+        if (!waiting && flows.length && flows.every(id => limited.has(id))) this.pauseForLimit(projectId);
+        else if (!this.store.queueLaunchRetry(projectId)) this.note(projectId, next.waitsFor);
+        return;
       }
       this.pause(projectId, 'Queue hat 50 sofortige Übergänge erreicht. Ergebnisse prüfen und bewusst fortsetzen.');
     } catch (error) {
-      this.pause(projectId, `Warteschlange angehalten: ${error instanceof Error ? error.message : String(error)}`);
+      this.pause(projectId, `Warteschlange angehalten: ${errorText(error)}`);
     } finally {
       this.pumping.delete(projectId);
-      if (!waiting) this.leaveLine(projectId);
+      if (!waiting) leaveSlotLine(this.store.db, { projectId });
     }
   }
 
-  private leaveLine(projectId: string): void {
-    leaveSlotLine(this.store.db, { projectId });
-    const queue = this.store.projectQueue(projectId);
-    // Nothing waits any more, for example because the last card was moved away.
-    if (queue.state === 'running' && Object.values(SLOT_WAIT_TEXT).includes(queue.pauseReason ?? ''))
-      this.store.saveProjectQueue({ projectId, state: 'running', templateWorkflowId: queue.templateWorkflowId,
-        activeWorkflowId: queue.activeWorkflowId, pauseReason: null });
+  /** Looks after the cards the queue has already taken. False when the queue stopped. */
+  private settle(projectId: string, width: number): boolean {
+    for (const id of this.store.takeBackHeldQueueCards(projectId)) if (this.store.workflow(id).state === 'done') this.due.add(id);
+    const together = queueTakesSeveral(this.store, projectId, width), limited = this.limited();
+    for (const id of queueWorkflowIds(this.store.projectQueue(projectId))) {
+      let flow = this.store.workflow(id);
+      const retry = this.store.queueLaunchRetry(projectId);
+      if (retry?.workflowId === id) {
+        if (flow.state === 'paused' && Date.parse(retry.retryAt) > Date.now()) continue;
+        if (flow.state === 'paused') {
+          if (!together && this.store.activeSessionForProject(projectId)) { this.pause(projectId, 'CLI-Startwiederholung abgebrochen: Im Projekt läuft bereits ein Agent. Ablauf prüfen.'); return false; }
+          if (!this.launch(projectId, id, together)) return false;
+          if (this.store.queueLaunchRetry(projectId) || !queueWorkflowIds(this.store.projectQueue(projectId)).includes(id)) continue;
+          flow = this.store.workflow(id);
+        } else this.clearLaunchRetry(projectId);
+      }
+      if (flow.state === 'running' || limited.has(id)) continue;
+      if (flow.state === 'paused' || flow.state === 'draft') {
+        if (together && (keepsQueuePlace(this.store, flow) || this.agentRuns(flow))) continue;
+        if (!together && !(this.store.projectQueue(projectId).continueBlocked && needsPerson(flow) && !this.store.activeSessionForProject(projectId))) {
+          this.pause(projectId, pauseMessage(flow));
+          return false;
+        }
+        if (!this.setAside(projectId, flow, holdMessage(flow), 'route', flow.pauseReason === 'review')) return false;
+        continue;
+      }
+      const result = this.check(projectId, flow);
+      if (result === 'busy') continue;
+      if (result === 'passed') {
+        this.failedInARow.delete(projectId);
+        this.store.saveActiveQueueWorkflows(projectId, queueWorkflowIds(this.store.projectQueue(projectId)).filter(item => item !== id));
+      } else if (!this.refuse(projectId, flow, result, together)) return false;
+    }
+    return true;
+  }
+
+  /** False when the queue stopped. */
+  private refuse(projectId: string, flow: Workflow, result: Refused, together: boolean): boolean {
+    this.due.delete(flow.id);
+    if (together) return this.setAside(projectId, flow, result.hold, 'check', true);
+    this.pause(projectId, result.pause, result.final && flow.id);
+    return false;
+  }
+
+  /** Goes on without this card. Several failures in a row stop the queue before every card fails the same way. */
+  private setAside(projectId: string, flow: Workflow, reason: string, kind: 'route' | 'check', failed: boolean): boolean {
+    this.store.holdQueuedCard({ projectId, workflowId: flow.id, reason, kind });
+    if (!failed) return true;
+    const count = (this.failedInARow.get(projectId) ?? 0) + 1;
+    this.failedInARow.set(projectId, count);
+    if (count < FAILED_IN_A_ROW) return true;
+    this.pause(projectId, `Drei Karten nacheinander sind gescheitert, zuletzt „${this.store.card(flow.cardIds[0]!).title}“. Es starten keine neuen Karten. Prüfe die Ursache, bevor du die Warteschlange fortsetzt.`);
+    return false;
+  }
+
+  /** False when the queue stopped. A failed start is tried again or belongs to its card. */
+  private launch(projectId: string, workflowId: string, together: boolean): boolean {
+    try {
+      this.workflows.setState({ id: workflowId, state: 'running' });
+      if (this.store.queueLaunchRetry(projectId)) this.clearLaunchRetry(projectId);
+      return true;
+    } catch (error) {
+      if (error instanceof AgentSpawnError) this.scheduleLaunchRetry(projectId, workflowId, error);
+      else {
+        const message = `Workflow-Start fehlgeschlagen: ${errorText(error)}`;
+        if (this.store.queueLaunchRetry(projectId)) this.clearLaunchRetry(projectId);
+        if (together) return this.setAside(projectId, this.store.workflow(workflowId), message, 'route', true);
+        this.pause(projectId, message);
+      }
+      return this.store.projectQueue(projectId).state === 'running';
+    }
+  }
+
+  /** Rechecks a finished card, also after its test or browser check, even if a newer direct session exists. */
+  private check(projectId: string, active: Workflow): 'passed' | 'busy' | Refused {
+    const same = (text: string, final?: true): Refused => ({ pause: text, hold: text, ...(final && { final }) });
+    if (active.currentStep < active.steps.length) return same('Aktiver Workflow wurde vorzeitig als erledigt markiert; bitte prüfen.');
+    const last = this.store.db.prepare(`SELECT card_id, session_id FROM workflow_progress WHERE workflow_id = ?
+      AND state = 'complete' AND session_id IS NOT NULL ORDER BY step_index DESC LIMIT 1`).get(active.id) as
+        { card_id: string; session_id: string } | undefined;
+    const reason = basisWorkflowBlocker(this.store, active.id) ??
+      (last && teamCoordinationBlocker(this.store, last.card_id, last.session_id));
+    if (reason) return same(reason, true);
+    const queue = this.store.projectQueue(projectId), cardId = active.cardIds[0];
+    if (queue.autoTest && !(cardId && this.testPassed(projectId, cardId))) {
+      if (this.checking.get(projectId)?.workflowId === active.id) return 'busy';
+      if (cardId && this.due.has(active.id)) {
+        if (!this.checking.has(projectId)) this.runCheck(projectId, active, 'test');
+        return 'busy';
+      }
+      return { pause: 'Automatischer npm-Test für die abgeschlossene Karte fehlt, ist fehlgeschlagen oder passt nicht mehr zum freigegebenen Skript- und Git-Stand. Karte und Testbeleg prüfen; danach Test erneut ausführen oder die Einstellung bewusst ausschalten.',
+        hold: 'Der automatische npm-Test fehlt, ist fehlgeschlagen oder passt nicht mehr zum freigegebenen Skript- und Git-Stand. Karte und Testbeleg prüfen.' };
+    }
+    if (queue.autoQa) {
+      if (!queue.autoTest || !cardId) return same('Automatische Browser-QA braucht einen freigegebenen npm-Test und eine aktive Karte.');
+      if (!queueAutoQaCurrent(this.store, projectId, active.id, cardId)) {
+        if (queueAutoQaSuperseded(this.store, projectId, cardId)) return {
+          pause: 'Ein neuerer Browser-QA-Bericht liegt nach dem automatischen Beleg vor. Bericht und Karte prüfen; Queue bewusst erneut freigeben.',
+          hold: 'Ein neuerer Browser-QA-Bericht liegt nach dem automatischen Beleg vor. Bericht und Karte prüfen.' };
+        if (!this.activation(projectId)) return same('Queue-Startbeleg für Browser-QA fehlt.');
+        if (!this.checking.has(projectId)) this.runCheck(projectId, active, 'qa');
+        return 'busy';
+      }
+    }
+    this.due.delete(active.id);
+    return 'passed';
+  }
+
+  private activation(projectId: string): string | undefined {
+    return this.store.db.prepare(`SELECT id FROM queue_activations
+      WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1`).pluck().get(projectId) as string | undefined;
+  }
+
+  private testPassed(projectId: string, cardId: string): boolean {
+    const hash = this.store.db.prepare('SELECT auto_test_script_hash FROM project_queues WHERE project_id = ?').pluck().get(projectId) as string | null | undefined;
+    const { test } = integrationEvidence(this.store, cardId);
+    return Boolean(hash && test?.state === 'passed' && test.current && test.scriptHash === hash && queueTestMatchesActiveStart(this.store, projectId, test));
+  }
+
+  private runCheck(projectId: string, flow: Workflow, kind: 'test' | 'qa'): void {
+    const activation = this.activation(projectId);
+    this.due.delete(flow.id);
+    this.checking.set(projectId, { workflowId: flow.id, kind });
+    void (kind === 'test' ? this.postCheck : this.autoQaCheck)(this.store, projectId, flow.id, flow.cardIds[0]!).then(() => null, (error: unknown) => error ?? new Error('Unbekannter Fehler')).then((error) => {
+      this.checking.delete(projectId);
+      if (this.disposed) return;
+      const queue = this.store.projectQueue(projectId);
+      if (error !== null && queue.state === 'running' && queueWorkflowIds(queue).includes(flow.id) && this.activation(projectId) === activation) {
+        const detail = errorText(error).slice(0, 300);
+        this.refuse(projectId, flow, kind === 'test'
+          ? { pause: `Automatischer Kartentest angehalten: ${detail}. Test- und Git-Stand prüfen; Queue bewusst fortsetzen.`, hold: `Automatischer Kartentest nicht bestanden: ${detail}` }
+          : { pause: `Automatische Browser-QA angehalten: ${detail}. Bericht und Vorschau prüfen; Queue bewusst fortsetzen.`, hold: `Automatische Browser-QA nicht bestanden: ${detail}` },
+        queueTakesSeveral(this.store, projectId));
+      }
+      this.pump(projectId);
+    });
+  }
+
+  /** Takes the next free card while a place is left. Otherwise says what the queue waits for. */
+  private claim(projectId: string, width: number): 'claimed' | { waitsFor: string | null } {
+    const queue = this.store.projectQueue(projectId), { db } = this.store;
+    const flows = queueWorkflowIds(queue).map(id => this.store.workflow(id));
+    const sessions = this.store.runningSessionsForProject(projectId);
+    if (this.store.queueLaunchRetry(projectId)) return { waitsFor: null };
+    const limited = this.limited(), waits = limitWaits(db);
+    const own = new Set(flows.flatMap(flow => flow.cardIds)), open = flows.filter(flow => flow.state !== 'done');
+    // A card at its usage limit lends its place to others, until its time has come and it waits for one itself.
+    const busy = open.filter(flow => !limited.has(flow.id) || waits.some(wait => wait.waitsForSlot && flow.cardIds.includes(wait.cardId)));
+    const taken = busy.length + sessions.filter(session => !own.has(session.cardId)).length;
+    // With one card at a time, a test or browser check still counts, also one from before the last pause.
+    if (taken >= width || width === 1 && (flows.length || this.checking.has(projectId))) {
+      const checking = width === 1 && this.checking.get(projectId)?.kind === 'qa';
+      return { waitsFor: checking ? 'Automatische Browser-QA prüft die lokale Karten-Vorschau.'
+        : busy.length && !sessions.length && busy.every(flow => keepsQueuePlace(this.store, flow)) ? WAITING_FOR_APPROVAL : null };
+    }
+    if (width > 1 && (sessions.some(session => !session.worktreePath) || open.some(flow => usesProjectFolder(this.store, flow)))) return { waitsFor: PROJECT_FOLDER_BUSY };
+    const template = this.store.workflow(queue.templateWorkflowId!);
+    const stopped = new Set(waits.filter(wait => !wait.resetsAt || Date.parse(wait.resetsAt) > Date.now())
+      .map(wait => this.store.agent(this.store.session(wait.sessionId).agentId).kind));
+    let next: Card | undefined, limitReached = false;
+    for (const card of this.store.queueCards(projectId)) {
+      const provider = stopped.size ? this.firstProvider(template, card.id) : null;
+      if (provider && stopped.has(provider)) { limitReached = true; continue; }
+      next = card;
+      break;
+    }
+    if (!next) {
+      if (limitReached) return { waitsFor: WAITING_FOR_LIMIT };
+      let waitsFor: string | null = null;
+      // Running but idle: newly created To-Do cards can be picked up.
+      for (const card of this.store.queueCards(projectId, true)) {
+        waitsFor = WAITING_FOR_CARDS;
+        if (queueCanWaitForAutomaticIntegration(this.store, projectId, card.id)) return { waitsFor: WAITING_GIT_INTEGRATION };
+      }
+      return { waitsFor };
+    }
+    const inProject = wantsProjectFolder(this.store, next.id, template.steps);
+    if (width > 1 && inProject && (open.length || sessions.length)) return { waitsFor: PROJECT_FOLDER_NEXT };
+    const slot = template.steps[0]?.agentId ? waitForSlot(db, { projectId }, cardRunGate(this.store, next.id)) : null;
+    if (slot) return { waitsFor: SLOT_WAIT_TEXT[slot] };
+    const flow = this.store.claimQueueCard(projectId, next.id, template.id, { together: width > 1, ownFolder: width > 1 && !inProject });
+    passSlotTurn(db, projectId, flow.id);
+    const grant = currentDeadlineStop(this.store, projectId);
+    if (grant) claimedForDeadlineStop(grant, flow);
+    this.launch(projectId, flow.id, width > 1);
+    return 'claimed';
+  }
+
+  /** The program that would work on this card first. A choice that cannot start says so when it is its turn. */
+  private firstProvider(template: Workflow, cardId: string): AgentPreset['kind'] | null {
+    const index = template.steps.findIndex(step => step.agentId);
+    try {
+      const agentId = index < 0 ? null : agentForStep(this.store, template, index, cardId).agentId;
+      return agentId ? this.store.agent(agentId).kind : null;
+    } catch { return null; }
   }
 }

@@ -8,19 +8,23 @@ import type { StudioStore } from './store';
 export const WAITING_GIT_INTEGRATION = 'Wartet auf automatische Git-Integration des Vorgängers.';
 
 /** A finished predecessor's worktree is not the code a new card checks out from project HEAD. */
-export function queueUnintegratedDependencies(store: StudioStore, cardId: string): string[] {
-  const blockers: string[] = [];
+export function unintegratedPredecessors(store: StudioStore, cardId: string): Array<{ cardId: string; title: string; verified: boolean }> {
+  const found: Array<{ cardId: string; title: string; verified: boolean }> = [];
   for (const dependency of cardRunGate(store, cardId).dependencies) {
     if (dependency.status === 'blocked' || !store.cardWorktree(dependency.prerequisiteCardId)) continue;
+    const predecessor = { cardId: dependency.prerequisiteCardId, title: dependency.prerequisiteTitle };
     try {
       const review = reviewCardWorktree(store, dependency.prerequisiteCardId);
-      if (review && (review.ahead > 0 || review.sourceStatus.length > 0))
-        blockers.push(`Vorgänger „${dependency.prerequisiteTitle}“ hat Worktree-Änderungen, die noch nicht im Projektbranch liegen. Vor dem Start dieser Queue-Karte prüfen und integrieren.`);
-    } catch {
-      blockers.push(`Der Worktree von Vorgänger „${dependency.prerequisiteTitle}“ lässt sich nicht verifizieren. Vor dem Start dieser Queue-Karte den Git-Stand prüfen.`);
-    }
+      if (review && (review.ahead > 0 || review.sourceStatus.length > 0)) found.push({ ...predecessor, verified: true });
+    } catch { found.push({ ...predecessor, verified: false }); }
   }
-  return blockers;
+  return found;
+}
+
+export function queueUnintegratedDependencies(store: StudioStore, cardId: string): string[] {
+  return unintegratedPredecessors(store, cardId).map(({ title, verified }) => verified
+    ? `Vorgänger „${title}“ hat Worktree-Änderungen, die noch nicht im Projektbranch liegen. Vor dem Start dieser Queue-Karte prüfen und integrieren.`
+    : `Der Worktree von Vorgänger „${title}“ lässt sich nicht verifizieren. Vor dem Start dieser Queue-Karte den Git-Stand prüfen.`);
 }
 
 /** Wait only when every unintegrated predecessor has current evidence for an already approved automatic merge. */

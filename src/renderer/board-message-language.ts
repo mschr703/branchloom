@@ -45,7 +45,8 @@ export const boardMessages = {
   // Queue
   'Für die Warteschlange fehlt eine To-Do-Spalte.': ['The queue needs a to-do column.', 'La file a besoin d’une colonne À faire.', '队列缺少待办列。', 'Очереди нужен столбец с новыми задачами.'],
   'Warteschlange ist nicht bereit.': ['The queue is not ready.', 'La file n’est pas prête.', '队列尚未就绪。', 'Очередь не готова.'],
-  'Karte ist nicht die nächste freie To-Do-Karte.': ['This is not the next free card in the to-do column.', 'Cette carte n’est pas la prochaine carte libre de la colonne À faire.', '该卡片不是待办列中下一张空闲卡片。', 'Это не следующая свободная карточка из новых задач.'],
+  'Karte ist keine freie To-Do-Karte.': ['This is not a free card in the to-do column.', 'Cette carte n’est pas une carte libre de la colonne À faire.', '该卡片不是待办列中的空闲卡片。', 'Это не свободная карточка в столбце задач.'],
+  'Die Karte wartet noch auf eine andere Karte.': ['The card is still waiting for another card.', 'La carte attend encore une autre carte.', '该卡片仍在等待另一张卡片。', 'Карточка ещё ждёт другую карточку.'],
   'Bitte einen Grund mit 3 bis 500 Zeichen angeben.': ['Enter a reason of 3 to 500 characters.', 'Indiquez une raison de 3 à 500 caractères.', '请输入 3 到 500 个字符的原因。', 'Укажите причину длиной от 3 до 500 символов.'],
   'Nur der aktive angehaltene Queue-Workflow kann übersprungen werden.': ['Only the active, stopped workflow of the queue can be skipped.', 'Seul le workflow actif et arrêté de la file peut être ignoré.', '只能跳过队列中当前已停下的工作流。', 'Пропустить можно только текущий остановленный процесс очереди.'],
   'Der Queue-Workflow ist nicht pausiert.': ['The queue’s workflow is not paused.', 'Le workflow de la file n’est pas en pause.', '队列的工作流未暂停。', 'Процесс очереди не приостановлен.'],

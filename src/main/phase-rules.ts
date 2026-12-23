@@ -1,3 +1,4 @@
+import { queueWorkflowIds } from '../shared/queue-cards';
 import type Database from 'better-sqlite3';
 import { canOnlyRead, type PhaseApproval, type PhaseRules, type PhaseWait } from '../shared/phase-rules';
 import type { TeamAgentSetting } from '../shared/team-card-agent';
@@ -129,7 +130,7 @@ export function setPhaseRules(store: StudioStore, input: { projectId: string; co
     const queue = store.projectQueue(column.projectId);
     const goesOn = rules.next !== before.next || rules.nextColumnId !== before.nextColumnId;
     if (queue.state === 'running' && (goesOn && columnNameKey(column.name) === 'to do'
-      || [queue.templateWorkflowId, queue.activeWorkflowId].some(id => id && store.workflow(id).steps.some(step => step.columnId === column.id))))
+      || [queue.templateWorkflowId, ...queueWorkflowIds(queue)].some(id => id && store.workflow(id).steps.some(step => step.columnId === column.id))))
       throw new PhaseRuleRefused('queue', 'Pausiere zuerst die Warteschlange. Ihr Ablauf nutzt diese Spalte.');
     if ((rules.start === 'auto') !== column.autoStart) store.updateColumn({ id: column.id, autoStart: rules.start === 'auto' });
     const since = rules.start !== 'ask' ? null : before.start === 'ask' ? rowOf(store.db, column.id)!.ask_since : afterArrivals(store.db, column.id);

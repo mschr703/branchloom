@@ -1,5 +1,6 @@
 import { basisSessionBlocker, basisWorkflowBlocker } from './worktree-basis-receipts';
 import { stepNeedsApproval } from './phase-rules';
+import { queueWorkflowIds } from '../shared/queue-cards';
 import type { Session, Workflow } from '../shared/types';
 import { planInputBlocker, recordManualPlanResult } from './workflow-manual-review';
 import { WorkflowCardClaim, reviewedWorkflows, staleCardReview } from './workflow-card-review';
@@ -40,7 +41,7 @@ export function hasCompletionMarker(output: string): boolean {
 /** A reviewed, time-bounded queue start may approve only its own configured agent route gates. */
 function queueRouteStepPreapproved(store: StudioStore, workflow: Workflow, stepIndex: number): string | null {
   const queue = store.projectQueue(workflow.projectId);
-  if (queue.state !== 'running' || !queue.autoApproveRouteSteps || queue.activeWorkflowId !== workflow.id
+  if (queue.state !== 'running' || !queue.autoApproveRouteSteps || !queueWorkflowIds(queue).includes(workflow.id)
     || !queue.runUntil || !Number.isFinite(Date.parse(queue.runUntil)) || Date.parse(queue.runUntil) <= Date.now()
     || !queueDeadlineMatchesActiveStart(store.db, workflow.projectId, queue.runUntil)
     || !workflow.steps[stepIndex]?.agentId) return null;

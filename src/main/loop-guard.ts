@@ -20,7 +20,7 @@ export function failureSignature(row: FailureRow): string | null {
 
 export interface QueueFailureLoop { sessionIds: [string, string, string]; exitCode: number; excerpt: string }
 
-/** The three latest queue-linked sessions must all have the exact same structured failure line. */
+/** The three queue-linked sessions that ended last must all have the exact same structured failure line. */
 export function detectQueueFailureLoop(store: StudioStore, projectId: string): QueueFailureLoop | null {
   store.project(projectId);
   const rows = store.db.prepare(`SELECT s.id, s.agent_id AS agentId, s.state, s.exit_code AS exitCode,
@@ -28,7 +28,7 @@ export function detectQueueFailureLoop(store: StudioStore, projectId: string): Q
     FROM sessions s
     JOIN workflow_progress p ON p.session_id = s.id
     JOIN queue_runs q ON q.workflow_id = p.workflow_id AND q.project_id = s.project_id
-    WHERE s.project_id = ?
+    WHERE s.project_id = ? AND s.state <> 'running'
     ORDER BY coalesce(s.ended_at, s.started_at) DESC, s.rowid DESC LIMIT 3`).all(projectId) as FailureRow[];
   if (rows.length !== 3) return null;
   const signatures = rows.map(failureSignature);

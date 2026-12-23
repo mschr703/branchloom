@@ -123,7 +123,8 @@ it('saves a level for a Claude column and blocks a Codex level that the model la
 
 it('keeps a saved step as it is and blocks a new level that its model lacks', async () => {
   const updateDraftWorkflow = vi.fn(async (input: unknown) => input);
-  vi.stubGlobal('studio', new Proxy({ codexModels: async () => models, updateDraftWorkflow } as Record<string, unknown>, {
+  vi.stubGlobal('studio', new Proxy({ codexModels: async () => models, updateDraftWorkflow,
+    queueOutlook: async () => ({ width: { cards: 1, set: 1, reason: null }, deviceLimit: null, next: [], waiting: { cards: [], more: false } }) } as Record<string, unknown>, {
     get: (known, key: string) => known[key] ?? (key.startsWith('on') ? () => () => undefined : async () => []),
   }));
   const step = { id: 's', columnId: 'work', agentId: 'Nora', model: 'model-a', effort: 'max' as ColumnEffort, requireApproval: false };

@@ -1,5 +1,6 @@
 import { TEAM_BASE_OWN_FOLDER } from '../shared/team-card-base';
 import { cardWorkspace } from './card-workspace';
+import { queueWidth } from './queue-width';
 import { cardRoleContext } from './custom-roles';
 import { resultModelHint } from './result-model-hint';
 import { spawn } from 'node:child_process';
@@ -391,7 +392,7 @@ export class SessionRunner {
     // A workflow step with its own agent decides for itself. Any other start uses what this card or its column says.
     const launchOverrides = input.overrides ? stepLaunchOverrides(column, agent, input.overrides) : launchSettings(this.store, card.id, agent);
     if (this.store.latestSession(card.id)?.state === 'running') throw new Error('An agent is already running for this card');
-    if (this.store.projectQueue(project.id).state === 'running' && this.store.activeSessionForProject(project.id)) {
+    if (this.store.projectQueue(project.id).state === 'running' && this.store.activeSessionForProject(project.id) && queueWidth(this.store, project.id).cards === 1) {
       throw new Error('In der aktiven Projektwarteschlange läuft bereits ein Agent.');
     }
     if (input.useWorktree === true && this.store.activeCommandTerminalForCard(card.id)) throw new Error('Im Karten-Worktree läuft noch ein Befehlsterminal. Zuerst stoppen.');

@@ -26,7 +26,7 @@ describe('workflow planner', () => {
     expect(html).toContain('Neuer Workflow');
     expect(html).toContain('Route mit einem Agenten entwerfen');
     expect(html).toContain('Automatische Warteschlange');
-    expect(html).toContain('Branchloom nimmt dann freie To-Do-Karten nacheinander auf');
+    expect(html).toContain('Branchloom nimmt dann freie To-Do-Karten von selbst auf und hält die eingestellte Zahl am Laufen');
   });
 
   it('shows the global agent and requires an actual agent before planning', () => {

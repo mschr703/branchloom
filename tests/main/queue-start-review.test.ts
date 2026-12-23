@@ -167,13 +167,15 @@ describe('reviewed project queue start', () => {
     store.close();
   });
 
-  it('rejects a newly added dependency even when the visible queue order is unchanged', () => {
+  it('rejects a newly added dependency and shows the card among the waiting ones', () => {
     const { store, project, templateCard, queued, template, engine, setState } = fixture();
     const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: template.id, durationHours: 1 as const };
     const before = queueStartPreview(store, input);
     setCardRunDependencies(store, { cardId: queued.id, prerequisiteCardIds: [templateCard.id] });
     const after = queueStartPreview(store, input);
-    expect(after.candidates).toEqual(before.candidates);
+    expect(before.candidates.map(card => card.id)).toEqual([queued.id]);
+    expect(after.candidates).toEqual([]);
+    expect(after.waiting.cards.map(card => card.id)).toEqual([queued.id]);
     expect(after.token).not.toBe(before.token);
     expect(() => startReviewedProjectQueue(store, engine, { ...input, reviewToken: before.token })).toThrow('changed');
     expect(setState).not.toHaveBeenCalled();

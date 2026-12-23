@@ -8,6 +8,7 @@ import { attestIntegrationReview, integrationEvidence, npmScriptApprovalHash, ru
 import { approveIntegration, enqueueIntegration, prepareIntegration } from '../../src/main/integration-queue';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { createCardCriterion } from '../../src/main/card-acceptance';
+import { setProjectRunCapacity } from '../../src/main/parallel-runs';
 import { StudioStore } from '../../src/main/store';
 import { ProjectQueueEngine, testCompletedQueueCard } from '../../src/main/queue';
 import { CustomRoles } from '../../src/main/custom-roles';
@@ -89,6 +90,7 @@ describe('commit-bound integration evidence', () => {
   it('records a passing check for a completed queue card without integrating its commit', async () => {
     const { store, project, card, tree, sourceHead, repo } = fixture(undefined, false);
     try {
+      setProjectRunCapacity(store, { projectId: project.id, capacity: 1 });
       setIntegrationTestScript(store, { projectId: project.id, scriptName: 'verify' });
       store.setQueueAutoTest({ projectId: project.id, enabled: true, confirm: true });
       const columnId = store.snapshot(project.id).columns[0]!.id;

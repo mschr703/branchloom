@@ -6,7 +6,7 @@
 
 **Höchstens gleichzeitig** begrenzt die Agentenläufe dieses Computers auf 1 bis 16. Ohne Auswahl gilt nur die Einstellung des Projekts. Die Grenze liegt in der lokalen Datenbank, bleibt nach einem Neustart erhalten und wird nicht auf andere Geräte oder Teammitglieder übertragen. Sie ist kein Tariflimit eines Anbieters. Die Einstellung steht auch unter **App & Projekt**, Bereich **App**.
 
-- Es gilt immer der kleinere Wert aus Gerät und Projekt. Die Übersicht nennt je Projekt den wirksamen Wert und woher er kommt. Die To-do-Warteschlange bearbeitet weiter eine Karte nach der anderen.
+- Es gilt immer der kleinere Wert aus Gerät und Projekt. Die Übersicht nennt je Projekt den wirksamen Wert und woher er kommt. Die [To-do-Warteschlange](QUEUE.md#mehrere-karten-gleichzeitig) hält so viele Karten am Laufen, wie das Projekt erlaubt, und wartet, wenn dieser Computer keinen Platz mehr hat.
 - Eine niedrigere Zahl bricht keinen laufenden Agenten ab. Neue Arbeit wartet, bis genug Plätze frei sind.
 - Ein angeforderter Stopp belegt seinen Platz bis zum tatsächlichen Prozessende.
 - Teamläufe dieses Computers zählen mit. Liegt ihre Karte nicht auf diesem Gerät, nennt die Übersicht keinen Titel. Gespräche mit dem Projektmanager und Planungsentwürfe zählen nicht mit. Eine lokale Prüfung der Datentypen ohne Agenten belegt keinen Platz.
@@ -45,7 +45,7 @@ Erreicht ein interaktiver Codex-Lauf sein Nutzungslimit, beendet Branchloom den 
 
 ### Workflows und Warteschlange
 
-Ein Codex-Schritt in einem Workflow oder in der Warteschlange geht genauso weiter: im selben Gespräch und mit demselben kurzen Satz. Der Workflow pausiert bis dahin und zeigt die Uhrzeit. Die Warteschlange hält mit ihm an und nimmt danach die nächste Karte. Eine geplante Fortsetzung gilt nicht als Fehler und steht nicht unter Entscheidungen.
+Ein Codex-Schritt in einem Workflow oder in der Warteschlange geht genauso weiter: im selben Gespräch und mit demselben kurzen Satz. Der Workflow pausiert bis dahin und zeigt die Uhrzeit. Die Karte bleibt in der Warteschlange und gibt ihren Platz so lange ab. Neue Karten mit demselben Anbieter beginnen erst nach dem Limit, andere laufen weiter. Warten nur noch Karten am Limit, hält die Warteschlange mit ihnen an und geht danach mit ihnen weiter. Eine geplante Fortsetzung gilt nicht als Fehler und steht nicht unter Entscheidungen.
 
 - Damit ein Schritt weitergehen kann, behält Codex sein Gespräch auf diesem Computer. Ist das automatische Fortsetzen ausgeschaltet, speichern neue Schritte wie bisher kein Gespräch.
 - Hat sich die Beschreibung geändert und du setzt den Schritt fort, bekommt dasselbe Gespräch den neuen Auftrag vollständig. Hat sich der Arbeitsordner geändert, beginnt ein neues Gespräch.

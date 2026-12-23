@@ -88,6 +88,22 @@ it('completes a manual read-only reviewer step without issuing an automatic queu
   } finally { f.store.close(); }
 }, 60_000);
 
+it('issues the receipt for every card of a running queue and not only for the first', async () => {
+  const f = fixture();
+  try {
+    const reviewSession = await reachReview(f);
+    const other = f.store.createCard({ projectId: f.project.id, columnId: f.store.snapshot(f.project.id).columns[1]!.id, title: 'Other card' });
+    const first = f.store.createWorkflow({ projectId: f.project.id, name: 'First route', cardIds: [other.id], steps: [f.route.steps[0]!] });
+    f.store.saveProjectQueue({ projectId: f.project.id, state: 'running', templateWorkflowId: f.route.id, activeWorkflowId: first.id,
+      activeWorkflowIds: [first.id, f.route.id], pauseReason: null });
+    f.store.db.prepare(`INSERT INTO queue_runs (project_id, card_id, workflow_id, activation_id)
+      SELECT project_id, ?, ?, id FROM queue_activations WHERE project_id = ? AND ended_at IS NULL`).run(f.card.id, f.route.id, f.project.id);
+    f.engine.onSessionFinished(f.store.finishSession(reviewSession.id, 'exited', 0),
+      `No blocking findings.\n${REVIEW_PASS_MARKER}\n${DONE_MARKER}`);
+    expect(f.store.db.prepare('SELECT workflow_id FROM queue_agent_reviews').pluck().all()).toEqual([f.route.id]);
+  } finally { f.store.close(); }
+}, 60_000);
+
 it('ignores a review marker echoed in PTY output when the Codex final message has no verdict', async () => {
   const f = fixture();
   try {

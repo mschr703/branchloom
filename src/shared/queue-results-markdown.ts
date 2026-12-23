@@ -9,6 +9,7 @@ function appendCard(lines: string[], item: QueueResultItem): void {
   lines.push(item.lastSession
     ? `  - Sitzung \`${md(item.lastSession.id)}\`: ${item.lastSession.state}; Exit ${item.lastSession.exitCode ?? 'unbekannt'}.`
     : '  - Sitzung: kein gespeicherter Beleg.');
+  if (item.hold) lines.push(`  - Zur Seite gelegt: ${md(item.hold)}`);
   if (item.routeApprovals?.length) lines.push(`  - Vorab freigegebene Agentenschritte: ${item.routeApprovals.map((approval) =>
     `${approval.stepIndex + 1} (${md(approval.approvedAt)}, Start \`${md(approval.activationId)}\`)`).join(', ')}. Gespeicherte Freigaben, keine Aussage über den Erfolg der Schritte.`);
   if (item.test) lines.push(`  - Gespeicherter npm-Test #${item.test.id}: \`npm run ${md(item.test.scriptName)}\` · ${item.test.state}; Quelle \`${md(item.test.sourceHead)}\`, Zielbasis \`${md(item.test.targetHead)}\`; Ende ${item.test.endedAt ? md(item.test.endedAt) : 'nicht gespeichert'}; Queue-Start ${item.test.queueActivationId ? `\`${md(item.test.queueActivationId)}\`` : 'nicht belegt'}.`);

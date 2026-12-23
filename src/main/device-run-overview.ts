@@ -1,4 +1,5 @@
 import type { DeviceLeftover, DevicePaused, DeviceProjectLimit, DeviceRunning, DeviceRunOverview, DeviceWaiting } from '../shared/device-runs';
+import type { QueueWidth } from '../shared/queue-cards';
 import type { Workflow } from '../shared/types';
 import { receivableAgentQuestions } from './agent-questions';
 import { answerPauseMinutes, answerPauses, answerWait } from './answer-pause';
@@ -7,7 +8,8 @@ import { wireframeStartBlockReason } from './card-wireframe-gate';
 import { knownLeftovers, programName } from './leftover-processes';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { cardRunGate, projectRunCapacity } from './parallel-runs';
-import { queueUnintegratedDependencies } from './queue-git-dependencies';
+import { queueUnintegratedDependencies, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
+import { queueWidth } from './queue-width';
 import type { StudioStore } from './store';
 import { limitedQueues, limitedWorkflows } from './usage-limit-route';
 import { limitContinueEnabled, limitWaits, shownLimitWait } from './usage-limit-wait';
@@ -73,7 +75,7 @@ function waitingCards(store: StudioStore, flow: Workflow, projectName: string): 
 }
 
 function waitingQueue(store: StudioStore, projectId: string, projectName: string): DeviceWaiting | null {
-  const next = store.nextQueueCard(projectId);
+  const free = store.nextQueueCard(projectId), next = free ?? store.waitingQueueCandidates(projectId, 1)[0];
   if (!next) return null;
   const queue = store.projectQueue(projectId);
   const wait = slotLine(store.db).get(`queue:${projectId}`);
@@ -82,10 +84,13 @@ function waitingQueue(store: StudioStore, projectId: string, projectName: string
     detail: null, position: null, since: wait?.since ?? null, behind: Math.max(0, store.queueCandidates(projectId, 20).length - 1) };
   if (wait) return { ...entry, reason: wait.reason };
   if (retry) return { ...entry, reason: 'retry', detail: queue.pauseReason };
-  if (!queue.activeWorkflowId && queueUnintegratedDependencies(store, next.id).length)
-    return { ...entry, reason: 'integration', detail: queue.pauseReason };
-  return { ...entry, reason: 'queue' };
+  if (!free) return queue.pauseReason === WAITING_GIT_INTEGRATION ? { ...entry, reason: 'integration', detail: queue.pauseReason }
+    : { ...entry, reason: 'prerequisite', detail: cardRunGate(store, next.id).blockers.join(' ') || queueUnintegratedDependencies(store, next.id).join(' ') };
+  return { ...entry, reason: queueWidth(store, projectId).cards > 1 ? 'project' : 'queue' };
 }
+
+/** The number of the project counts, unless its queue can only take one card at a time. */
+const queueLimit = (width: QueueWidth): DeviceProjectLimit['effective'] => ({ value: width.cards, source: width.cards > 1 ? 'project' : 'queue' });
 
 /** A run whose process has not ended yet is still listed among the active ones. */
 function pausedRows(store: StudioStore, projects: Map<string, string>, leaving: Set<string>): DevicePaused[] {
@@ -157,7 +162,7 @@ export function deviceRunOverview(store: StudioStore): DeviceRunOverview {
     const shown = new Set([...running.filter(run => run.kind === 'session').map(run => run.projectId), ...waiting.map(item => item.projectId)]);
     const limits = [...shown].map((projectId): DeviceProjectLimit => {
       const capacity = projectRunCapacity(store, projectId);
-      const own: DeviceProjectLimit['effective'] = queues.includes(projectId) ? { value: 1, source: 'queue' } : { value: capacity, source: 'project' };
+      const own: DeviceProjectLimit['effective'] = queues.includes(projectId) ? queueLimit(queueWidth(store, projectId)) : { value: capacity, source: 'project' };
       return { projectId, projectName: projects.get(projectId) ?? store.project(projectId).name, capacity,
         running: running.filter(run => run.kind === 'session' && run.projectId === projectId).length,
         effective: limit !== null && limit <= own.value ? { value: limit, source: 'device' } : own };

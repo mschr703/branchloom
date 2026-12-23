@@ -202,7 +202,7 @@ import { analyzeWhiteboardImpact, createCardFromWhiteboardImpact } from './white
 import { acceptRepoMap, previewRepoMap } from './repo-map-import';
 import { parseProjectPackage, PROJECT_PACKAGE_LIMIT } from './project-package';
 import { ProjectQueueEngine } from './queue';
-import { WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
+import { queueWorkflowIds } from '../shared/queue-cards';
 import { runAutomaticQueueQa } from './queue-auto-qa';
 import { queueResults } from './queue-results';
 import { SessionRecoveryMonitor } from './session-recovery';
@@ -244,6 +244,7 @@ import { agentBrowserPolicy, setAgentBrowserPolicy } from './agent-browser-polic
 import { AgentBrowserLive } from './agent-browser-live';
 import { agentBrowserSteps } from './agent-browser-steps';
 import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from './project-agent-rights';
+import { queueOutlook } from './queue-outlook';
 import { queueStartPreview, startReviewedProjectQueue } from './queue-start-review';
 import { AgentBrowserBridge } from './agent-browser-bridge';
 import { installPreviewControls } from './agent-preview-wiring';
@@ -1719,6 +1720,8 @@ function installIpc(): void {
   bind('setProjectRunCapacity', (input: Parameters<StudioAPI['setProjectRunCapacity']>[0]) => {
     const capacity = setProjectRunCapacity(db, input);
     queueEngine.resumeWaiting();
+    // A running queue takes the new number at once. Fewer places never stop a card.
+    queueEngine.onBoardChanged(input.projectId);
     return capacity;
   });
   bind('deviceRuns', () => deviceRunOverview(db));
@@ -1848,12 +1851,8 @@ function installIpc(): void {
   });
   bind('setWorkflowState', (input: Parameters<StudioAPI['setWorkflowState']>[0]) => {
     if (input.state === 'paused') {
-      const before = db.workflow(input.id);
-      const queue = db.projectQueue(before.projectId);
-      if (queue.state === 'running' && queue.activeWorkflowId === before.id) {
-        queueEngine.setState({ projectId: before.projectId, state: 'paused' });
-        return db.workflow(before.id);
-      }
+      const queue = db.projectQueue(db.workflow(input.id).projectId);
+      if (queue.state === 'running' && queueWorkflowIds(queue).includes(input.id)) return queueEngine.pauseCard(input.id);
     }
     const workflow = workflowEngine.setStateFromView(input);
     if (input.state === 'running') queueEngine.continueAfterLimit(workflow.projectId);
@@ -1885,8 +1884,8 @@ function installIpc(): void {
     }
     return state;
   });
-  bind('queueCandidates', (projectId: string) => db.projectQueue(projectId).continueBlocked
-    ? db.runnableQueueCandidates(projectId, 5) : db.queueCandidates(projectId, 5));
+  bind('queueCandidates', (projectId: string) => db.runnableQueueCandidates(projectId, 5));
+  bind('queueOutlook', (projectId: string) => queueOutlook(db, projectId));
   bind('queueResults', (projectId: string) => queueResults(db, projectId));
   bind('skipQueuedCard', (input: Parameters<StudioAPI['skipQueuedCard']>[0]) => db.skipQueuedCard(input));
   bind('workflowAgentSettings', (check?: 'codex' | 'private') => check === 'private' ? projectChatSettings(db) : check === 'codex'
@@ -7108,9 +7107,7 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
     if (!store) return;
     try {
       advanceAutomaticIntegrations(store);
-      const waiting = store.db.prepare(`SELECT project_id AS projectId FROM project_queues
-        WHERE state = 'running' AND pause_reason = ?`).all(WAITING_GIT_INTEGRATION) as Array<{ projectId: string }>;
-      for (const { projectId } of waiting) queueEngine.onBoardChanged(projectId);
+      queueEngine.checkWaiting();
     }
     catch (error) { console.error('[Branchloom] automatic integration scan failed', error); }
   }, 10_000);

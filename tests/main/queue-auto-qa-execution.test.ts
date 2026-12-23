@@ -99,6 +99,10 @@ describe('automatic queue browser QA execution', () => {
         .get(project.id) as { id: string };
       expect((await runIntegrationTest(store, card.id, undefined, undefined, activation.id)).state).toBe('passed');
       const runner = new DevEnvironmentRunner(store); runners.push(runner);
+      // The queue may work on another card at the same time and began that one first.
+      const other = store.createCard({ projectId: project.id, columnId: columns[1]!.id, title: 'Other card' });
+      const first = store.createWorkflow({ projectId: project.id, name: 'First', cardIds: [other.id], steps: workflow.steps });
+      store.saveActiveQueueWorkflows(project.id, [first.id, workflow.id]);
       await runAutomaticQueueQa(store, runner, project.id, workflow.id, card.id);
       expect(browser.urls).toEqual([expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/$/)]);
       expect(runner.card(card.id)?.state).toBe('stopped');

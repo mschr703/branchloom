@@ -1,3 +1,5 @@
+import { queueWorkflowIds } from '../shared/queue-cards';
+import { queueWidth } from './queue-width';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { ConfirmTaskRevisionInput, TaskRevision, TaskRevisionHistory, TaskRevisionDelivery } from '../shared/task-revisions';
@@ -80,7 +82,8 @@ export function confirmTaskRevision(store: StudioStore, input: ConfirmTaskRevisi
       if (linked) {
         if (store.workflow(linked.id).state === 'running') store.setWorkflowState(linked.id, 'paused');
         const queue = store.projectQueue(old.projectId);
-        if (queue.state === 'running' && queue.activeWorkflowId === linked.id) {
+        // With several cards at once only this one waits for the person.
+        if (queue.state === 'running' && queue.activeWorkflowId === linked.id && queueWorkflowIds(queue).length === 1 && queueWidth(store, old.projectId).cards === 1) {
           store.saveProjectQueue({ projectId: old.projectId, state: 'paused', templateWorkflowId: queue.templateWorkflowId,
             activeWorkflowId: queue.activeWorkflowId, pauseReason: 'Auftragsrevision bestätigt: laufenden Kartenstand und Ergebnis vor Fortsetzung prüfen.' });
         }

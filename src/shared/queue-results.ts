@@ -11,6 +11,8 @@ export interface QueueResultItem {
   workflowName: string;
   activationId: string | null;
   status: QueueResultStatus;
+  /** Why the queue went on without this card. */
+  hold?: string;
   updatedAt: string;
   lastSession: { id: string; state: SessionState; exitCode: number | null } | null;
   routeApprovals?: Array<{ stepIndex: number; approvedAt: string; activationId: string }>;

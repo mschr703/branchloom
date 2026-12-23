@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueueStartPreview } from '../../src/renderer/components/QueueStartPreview';
+import type { QueueOutlook } from '../../src/shared/queue-cards';
 import { queueStartReview } from '../../src/shared/queue-start-review';
 import { WorkflowView } from '../../src/renderer/components/WorkflowView';
 import type { ProjectSnapshot, Workflow } from '../../src/shared/types';
@@ -20,6 +21,7 @@ const snapshot: ProjectSnapshot = {
 };
 const candidate = { id: 'card', projectId: 'project', columnId: 'execute', title: 'Build login', description: '',
   priority: 'none' as const, labels: [], position: 0, createdAt: route.createdAt, updatedAt: route.updatedAt, archivedAt: null };
+const outlook: QueueOutlook = { width: { cards: 1, set: 1, reason: null }, deviceLimit: null, next: [], waiting: { cards: [], more: false } };
 
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;
@@ -121,7 +123,7 @@ describe('queue start preview', () => {
     const confirm = vi.fn(() => true);
     vi.stubGlobal('confirm', confirm);
     vi.stubGlobal('studio', {
-      queueCandidates: vi.fn(async () => []), queueResults: vi.fn(async () => ({ projectId: 'project', total: 0,
+      queueOutlook: vi.fn(async () => outlook), queueResults: vi.fn(async () => ({ projectId: 'project', total: 0,
         truncated: false, counts: { done: 0, 'needs-attention': 0, running: 0, skipped: 0, pending: 0 },
         items: [], latestActivation: null, latestItems: [], latestTruncated: false })),
       setQueueAutoApproveRouteSteps: setPolicy,
@@ -183,16 +185,16 @@ describe('queue start preview', () => {
     expect(host?.textContent).toContain('Branchloom pusht nicht');
   });
 
-  it('shows when the next card depends on worktree changes outside the project branch', async () => {
+  it('names the cards whose earlier work is not part of the project yet', async () => {
     const review = queueStartReview(snapshot, route.id, [candidate], { projectId: 'project', mode: 'workspace' },
       { projectId: 'project', mode: 'manual', updatedAt: null }, 1);
-    review.gitDependencyWarning = 'Vorgänger „Parent“ liegt noch nicht im Projektbranch.';
+    review.waiting = { more: false, cards: [{ id: 'child', title: 'Child', waitsFor: [{ title: 'Parent', state: 'result' }] }] };
     vi.stubGlobal('studio', { queueStartPreview: vi.fn(async () => review), setProjectQueue: vi.fn() });
     host = document.createElement('div'); document.body.append(host);
     root = createRoot(host);
     await act(async () => root?.render(<QueueStartPreview projectId="project" templateId="route" hours={1}
       mutate={async <T,>(action: () => Promise<T>) => action()} onClose={() => undefined} />));
-    expect(host?.textContent).toContain('Vor dem nächsten Kartenstart: Vorgänger „Parent“ liegt noch nicht im Projektbranch.');
+    expect(host?.querySelector('[data-queue="waiting"] li')?.textContent).toBe('ChildDas Ergebnis von „Parent“ ist noch nicht übernommen');
   });
 
   it('does not present Codex rights as active for a route without Codex', () => {
@@ -309,7 +311,7 @@ describe('queue start preview', () => {
     const board = { ...snapshot, columns: [todo, ...snapshot.columns], cards: [{ ...candidate, columnId: 'todo' }] };
     const start = vi.fn(async () => snapshot.queue);
     vi.stubGlobal('studio', {
-      snapshot: vi.fn(async () => board), queueCandidates: vi.fn(async () => [{ ...candidate, columnId: 'todo' }]),
+      snapshot: vi.fn(async () => board), queueOutlook: vi.fn(async () => outlook),
       queueStartPreview: vi.fn(async () => queueStartReview(board, route.id, [{ ...candidate, columnId: 'todo' }],
         { projectId: 'project', mode: 'workspace' }, { projectId: 'project', mode: 'manual', updatedAt: null }, 0, 'synthetic-token')),
       setProjectQueue: start, queueResults: vi.fn(async () => ({ projectId: 'project', total: 0, truncated: false,
@@ -342,7 +344,7 @@ describe('queue start preview', () => {
     const preview = vi.fn(async (input: { endAt?: string; durationHours: 0 | 1 | 4 | 8 }) => queueStartReview(board, route.id, board.cards,
       { projectId: 'project', mode: 'workspace' }, { projectId: 'project', mode: 'manual', updatedAt: null }, input.durationHours,
       'synthetic-token', input.endAt));
-    vi.stubGlobal('studio', { queueCandidates: vi.fn(async () => board.cards), queueResults: vi.fn(async () => ({
+    vi.stubGlobal('studio', { queueOutlook: vi.fn(async () => outlook), queueResults: vi.fn(async () => ({
       projectId: 'project', total: 0, truncated: false, counts: { done: 0, 'needs-attention': 0, running: 0, skipped: 0, pending: 0 },
       items: [], latestActivation: null, latestItems: [], latestTruncated: false })), queueStartPreview: preview,
       setProjectQueue: start, workflowAgentSettings: vi.fn(async () => ({ agentId: null, model: null, effort: null })),

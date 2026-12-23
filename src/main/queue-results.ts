@@ -3,14 +3,18 @@ import type { CardQaPageCheck, CardQaReport, SessionState } from '../shared/type
 import type { IntegrationState } from '../shared/integration-queue';
 import type { IntegrationTestState } from '../shared/integration-evidence';
 import type { StudioStore } from './store';
+import { openQueueHolds } from './queue-holds';
 import { plannedWorkflows } from './usage-limit-route';
 
 const STATUS_SQL = `CASE
   WHEN skip.workflow_id IS NOT NULL THEN 'skipped'
+  WHEN hold.workflow_id IS NOT NULL THEN 'needs-attention'
   WHEN w.state = 'done' AND w.current_step >= json_array_length(w.steps_json) THEN 'done'
   WHEN w.state = 'running' THEN 'running'
   WHEN w.state = 'draft' OR w.id IN (${plannedWorkflows}) THEN 'pending'
   ELSE 'needs-attention' END`;
+
+const BESIDE = `LEFT JOIN queue_run_skips skip ON skip.workflow_id = w.id LEFT JOIN (${openQueueHolds}) hold ON hold.workflow_id = w.id`;
 
 function emptyCounts(): QueueResults['counts'] {
   return { done: 0, 'needs-attention': 0, running: 0, skipped: 0, pending: 0 };
@@ -18,12 +22,12 @@ function emptyCounts(): QueueResults['counts'] {
 
 function resultItems(store: StudioStore, projectId: string, activationId: string | null): QueueResultItem[] {
   const rows = store.db.prepare(`SELECT q.card_id AS card_id, q.workflow_id AS workflow_id, q.activation_id AS activation_id, c.title AS card_title,
-    w.name AS workflow_name, w.updated_at AS updated_at, ${STATUS_SQL} AS status
+    w.name AS workflow_name, w.updated_at AS updated_at, ${STATUS_SQL} AS status, hold.reason AS hold
     FROM queue_runs q JOIN workflows w ON w.id = q.workflow_id JOIN cards c ON c.id = q.card_id
-    LEFT JOIN queue_run_skips skip ON skip.workflow_id = w.id
+    ${BESIDE}
     WHERE q.project_id = ? ${activationId === null ? '' : 'AND q.activation_id = ?'}
     ORDER BY w.created_at DESC, w.id DESC LIMIT 100`).all(...(activationId === null ? [projectId] : [projectId, activationId])) as Array<{
-      card_id: string; workflow_id: string; activation_id: string | null; card_title: string; workflow_name: string; updated_at: string; status: QueueResultStatus;
+      card_id: string; workflow_id: string; activation_id: string | null; card_title: string; workflow_name: string; updated_at: string; status: QueueResultStatus; hold: string | null;
     }>;
   const latestSession = store.db.prepare(`SELECT s.id, s.state, s.exit_code FROM session_usage_origins o
     JOIN sessions s ON s.id = o.session_id WHERE o.workflow_id = ? AND s.card_id = ?
@@ -70,7 +74,7 @@ function resultItems(store: StudioStore, projectId: string, activationId: string
       step_index: number; approved_at: string; queue_activation_id: string | null }>).filter(
       (approval) => approval.queue_activation_id === row.activation_id);
     return { cardId: row.card_id, cardTitle: row.card_title, workflowId: row.workflow_id, workflowName: row.workflow_name,
-      activationId: row.activation_id, status: row.status, updatedAt: row.updated_at,
+      activationId: row.activation_id, status: row.status, ...(row.hold && row.status === 'needs-attention' && { hold: row.hold }), updatedAt: row.updated_at,
       lastSession: session ? { id: session.id, state: session.state, exitCode: session.exit_code } : null,
       ...(routeApprovals.length ? { routeApprovals: routeApprovals.map((approval) => ({
         stepIndex: approval.step_index, approvedAt: approval.approved_at,
@@ -101,7 +105,7 @@ export function queueResults(store: StudioStore, projectId: string): QueueResult
   const counts = emptyCounts();
   const grouped = store.db.prepare(`SELECT ${STATUS_SQL} AS status, COUNT(*) AS count
     FROM queue_runs q JOIN workflows w ON w.id = q.workflow_id
-    LEFT JOIN queue_run_skips skip ON skip.workflow_id = w.id
+    ${BESIDE}
     WHERE q.project_id = ? GROUP BY status`).all(projectId) as Array<{ status: QueueResultStatus; count: number }>;
   for (const row of grouped) counts[row.status] = row.count;
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
@@ -119,7 +123,7 @@ export function queueResults(store: StudioStore, projectId: string): QueueResult
     const activationCounts = emptyCounts();
     const activationGroups = store.db.prepare(`SELECT ${STATUS_SQL} AS status, COUNT(*) AS count
       FROM queue_runs q JOIN workflows w ON w.id = q.workflow_id
-      LEFT JOIN queue_run_skips skip ON skip.workflow_id = w.id
+      ${BESIDE}
       WHERE q.project_id = ? AND q.activation_id = ? GROUP BY status`)
       .all(projectId, activation.id) as Array<{ status: QueueResultStatus; count: number }>;
     for (const row of activationGroups) activationCounts[row.status] = row.count;

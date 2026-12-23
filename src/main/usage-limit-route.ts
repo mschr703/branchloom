@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { Session, Workflow } from '../shared/types';
+import { queueWorkflowIds } from '../shared/queue-cards';
 import { QUEUE_AT_LIMIT, QUEUE_LIMIT_PAUSE } from '../shared/usage-limit';
 import { assertCardApiContractResume } from './api-contract';
 import { assertCardComponentChoiceResume } from './card-component-choice';
@@ -24,9 +25,10 @@ export const plannedWorkflows = `SELECT id FROM (${limitedWorkflows}) WHERE id N
   SELECT p.workflow_id FROM workflow_progress p JOIN session_limit_waits l ON l.session_id = p.session_id AND l.ended_at IS NULL
   WHERE l.ask IS NOT NULL OR l.approved = 0 AND EXISTS (SELECT 1 FROM device_limit_continue_settings WHERE enabled = 0))`;
 
-/** Queues that stopped with such a workflow. The card asks first, and the queue is a question of its own only after that. */
+/** Queues that stopped with such workflows. The cards ask first, and the queue is a question of its own only after that. */
 export const limitedQueues = `SELECT project_id FROM project_queues WHERE state = 'paused'
-  AND pause_reason LIKE '${QUEUE_AT_LIMIT}%' AND active_workflow_id IN (${limitedWorkflows})`;
+  AND pause_reason LIKE '${QUEUE_AT_LIMIT}%' AND active_workflow_id IN (${limitedWorkflows})
+  AND NOT EXISTS (SELECT 1 FROM json_each(more_active_json) more WHERE more.value NOT IN (${limitedWorkflows}))`;
 
 type Rows = ReturnType<StudioStore['workflowProgress']>;
 
@@ -99,10 +101,10 @@ export function continueLimitedRun(store: StudioStore, routes: LimitRoutes, sess
   const { workflow, rows } = step;
   assertSameWork(store, session);
   const queue = store.projectQueue(workflow.projectId);
-  const queued = queue.activeWorkflowId === workflow.id;
+  const queued = queueWorkflowIds(queue).includes(workflow.id);
   if (by === 'plan') {
     if (workflow.state !== 'paused' || workflow.pauseReason !== 'review') throw new Error('Der Ablauf wurde inzwischen geändert.');
-    if (store.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ?').get(workflow.id) && !(queued && queue.state === 'paused' && queue.pauseReason === QUEUE_LIMIT_PAUSE))
+    if (store.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ?').get(workflow.id) && !(queued && (queue.state === 'running' || queue.state === 'paused' && queue.pauseReason === QUEUE_LIMIT_PAUSE)))
       throw new Error('Die Warteschlange dieser Karte wurde inzwischen angehalten oder ausgeschaltet.');
   }
   const waiting = rows.filter(row => row.state === 'needs_review').map(row => row.sessionId);

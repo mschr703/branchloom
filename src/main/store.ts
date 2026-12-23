@@ -9,6 +9,7 @@ import { AGENT_ROLES, type AgentRole } from '../shared/types';
 import { linkedIdsForBody, noteTitleKey, wikiLinkResolver } from '../shared/memory-links';
 import { readUsageSessions } from './usage-sessions';
 import type { UsageSessionPage } from '../shared/usage';
+import { queueWorkflowIds } from '../shared/queue-cards';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { validCalendarDate, type CardScheduleEvent } from '../shared/card-schedule';
 import { columnSettings } from '../shared/column-settings';
@@ -28,7 +29,7 @@ import { installSessionRecovery } from './session-recovery';
 import { installLaunchObservations } from './local-launch-observations';
 import { installSessionFinalization } from './session-finalization';
 import { installDirectAutoReview, reconcilePendingDirectAutoReviews } from './direct-auto-review';
-import { cardRunGate, installActiveCardIndex, installParallelRuns } from './parallel-runs';
+import { cardRunGate, installActiveCardIndex, installParallelRuns, runDependencyRows } from './parallel-runs';
 import { installDeviceRuns } from './device-runs';
 import { installAnswerPauses } from './answer-pause';
 import { installLimitWaits } from './usage-limit-wait';
@@ -40,6 +41,7 @@ import { installTeamCardBases } from './team-card-base';
 import { cardWorkspaces, installCardWorkspaces } from './card-workspace';
 import { installPhaseRules, phaseRuns, phaseWaits, projectPhaseRules, requirePhaseApproval, stepNeedsApproval } from './phase-rules';
 import { queueUnintegratedDependencies } from './queue-git-dependencies';
+import { openQueueHolds } from './queue-holds';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
 import { installTaskRevisions } from './task-revisions';
@@ -169,7 +171,7 @@ interface CommandTerminalRow { id: string; project_id: string; shell: CommandShe
 export interface CardWorktree { cardId: string; projectId: string; sourceRoot: string; path: string; branch: string; createdAt: string }
 interface WorktreeRow { card_id: string; project_id: string; source_root: string; path: string; branch: string; created_at: string }
 interface WorkflowRow { id: string; project_id: string; name: string; card_ids_json: string; steps_json: string; state: WorkflowState; current_step: number; created_at: string; updated_at: string }
-interface QueueRow { project_id: string; state: QueueState; template_workflow_id: string | null; active_workflow_id: string | null; pause_reason: string | null; updated_at: string; continue_blocked: number; auto_resume_idle: number; auto_resume_after_restart: number; auto_test: number; auto_qa: number; auto_integrate_unreviewed: number; auto_approve_route_steps: number; run_until: string | null }
+interface QueueRow { project_id: string; state: QueueState; template_workflow_id: string | null; active_workflow_id: string | null; more_active_json: string; pause_reason: string | null; updated_at: string; continue_blocked: number; auto_resume_idle: number; auto_resume_after_restart: number; auto_test: number; auto_qa: number; auto_integrate_unreviewed: number; auto_approve_route_steps: number; run_until: string | null }
 interface QueueLaunchRetryRow { project_id: string; workflow_id: string; attempt_count: number; retry_at: string; last_error: string }
 interface NoteRow { id: string; project_id: string; title: string; body: string; tags_json: string; links_json: string; direct_ids_json: string; created_at: string; updated_at: string }
 interface AttachmentRow { id: string; card_id: string; path: string; name: string; size: number; added_at: string }
@@ -302,6 +304,9 @@ export class StudioStore {
     if (!queueColumns.some((item) => item.name === 'auto_integrate_unreviewed')) this.db.exec('ALTER TABLE project_queues ADD COLUMN auto_integrate_unreviewed INTEGER NOT NULL DEFAULT 0 CHECK (auto_integrate_unreviewed IN (0, 1))');
     if (!queueColumns.some((item) => item.name === 'auto_approve_route_steps')) this.db.exec('ALTER TABLE project_queues ADD COLUMN auto_approve_route_steps INTEGER NOT NULL DEFAULT 0 CHECK (auto_approve_route_steps IN (0, 1))');
     if (!queueColumns.some((item) => item.name === 'run_until')) this.db.exec('ALTER TABLE project_queues ADD COLUMN run_until TEXT');
+    if (!queueColumns.some((item) => item.name === 'more_active_json')) this.db.exec("ALTER TABLE project_queues ADD COLUMN more_active_json TEXT NOT NULL DEFAULT '[]'");
+    this.db.exec(`CREATE TABLE IF NOT EXISTS queue_run_holds (workflow_id TEXT PRIMARY KEY REFERENCES workflows(id) ON DELETE CASCADE,
+      reason TEXT NOT NULL, held_at TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('route', 'check')), column_id TEXT NOT NULL)`);
     installQueueActivations(this.db);
     if (!cardColumns.some((item) => item.name === 'archived_at')) this.db.exec('ALTER TABLE cards ADD COLUMN archived_at TEXT');
     if (!cardColumns.some((item) => item.name === 'priority')) this.db.exec("ALTER TABLE cards ADD COLUMN priority TEXT NOT NULL DEFAULT 'none'");
@@ -663,10 +668,16 @@ export class StudioStore {
   projectQueue(projectId: string): ProjectQueue {
     this.project(projectId);
     const row = this.db.prepare('SELECT * FROM project_queues WHERE project_id = ?').get(projectId) as QueueRow | undefined;
-    const completedCount = (this.db.prepare("SELECT COUNT(*) AS count FROM queue_runs q JOIN workflows w ON w.id = q.workflow_id WHERE q.project_id = ? AND w.state = 'done' AND w.current_step >= json_array_length(w.steps_json)").get(projectId) as { count: number }).count;
-    return row ? { projectId, state: row.state, templateWorkflowId: row.template_workflow_id, activeWorkflowId: row.active_workflow_id, pauseReason: row.pause_reason, completedCount, updatedAt: row.updated_at, continueBlocked: row.continue_blocked === 1, autoResumeIdle: row.auto_resume_idle === 1, autoResumeAfterRestart: row.auto_resume_after_restart === 1, autoTest: row.auto_test === 1, autoQa: row.auto_qa === 1, autoIntegrateUnreviewed: row.auto_integrate_unreviewed === 1, autoApproveRouteSteps: row.auto_approve_route_steps === 1, runUntil: row.run_until,
+    const completedCount = (this.db.prepare(`SELECT COUNT(*) AS count FROM queue_runs q JOIN workflows w ON w.id = q.workflow_id WHERE q.project_id = ? AND w.state = 'done' AND w.current_step >= json_array_length(w.steps_json) AND w.id NOT IN (SELECT workflow_id FROM (${openQueueHolds}))`).get(projectId) as { count: number }).count;
+    const active = row ? this.activeQueueWorkflows(row) : [];
+    return row ? { projectId, state: row.state, templateWorkflowId: row.template_workflow_id, activeWorkflowId: active[0] ?? null, activeWorkflowIds: active, pauseReason: row.pause_reason, completedCount, updatedAt: row.updated_at, continueBlocked: row.continue_blocked === 1, autoResumeIdle: row.auto_resume_idle === 1, autoResumeAfterRestart: row.auto_resume_after_restart === 1, autoTest: row.auto_test === 1, autoQa: row.auto_qa === 1, autoIntegrateUnreviewed: row.auto_integrate_unreviewed === 1, autoApproveRouteSteps: row.auto_approve_route_steps === 1, runUntil: row.run_until,
       ...(currentDeadlineStop(this, projectId) && { requestStopAtDeadline: true }) }
-      : { projectId, state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount, updatedAt: null, continueBlocked: false, autoResumeIdle: false, autoResumeAfterRestart: false, autoTest: false, autoQa: false, autoIntegrateUnreviewed: false, autoApproveRouteSteps: false, runUntil: null };
+      : { projectId, state: 'off', templateWorkflowId: null, activeWorkflowId: null, activeWorkflowIds: [], pauseReason: null, completedCount, updatedAt: null, continueBlocked: false, autoResumeIdle: false, autoResumeAfterRestart: false, autoTest: false, autoQa: false, autoIntegrateUnreviewed: false, autoApproveRouteSteps: false, runUntil: null };
+  }
+  /** An earlier app version only knows the first route and leaves the others as they were. */
+  private activeQueueWorkflows(row: QueueRow): string[] {
+    const ids = [...new Set([row.active_workflow_id, ...parseArray<string>(row.more_active_json)].filter((id): id is string => Boolean(id)))];
+    return ids.length < 2 ? ids : ids.filter(id => this.db.prepare('SELECT 1 FROM workflows WHERE id = ? AND project_id = ?').get(id, row.project_id));
   }
   setQueueContinueBlocked(input: { projectId: string; enabled: boolean }): ProjectQueue {
     if (!input || typeof input.projectId !== 'string' || typeof input.enabled !== 'boolean') throw new Error('Invalid queue continuation policy.');
@@ -775,13 +786,17 @@ export class StudioStore {
       return this.projectQueue(input.projectId);
     }).immediate();
   }
-  saveProjectQueue(input: { projectId: string; state: QueueState; templateWorkflowId: string | null; activeWorkflowId: string | null; pauseReason: string | null; runUntil?: string | null }): ProjectQueue {
+  /** Naming the first active route keeps the others with it. Another one takes the place of all of them. */
+  saveProjectQueue(input: { projectId: string; state: QueueState; templateWorkflowId: string | null; activeWorkflowId: string | null; activeWorkflowIds?: string[]; pauseReason: string | null; runUntil?: string | null }): ProjectQueue {
     this.project(input.projectId);
     if (!['off', 'running', 'paused'].includes(input.state)) throw new Error('Ungültiger Warteschlangen-Status.');
     if (input.templateWorkflowId && this.workflow(input.templateWorkflowId).projectId !== input.projectId) throw new Error('Workflow-Vorlage gehört zu einem anderen Projekt.');
-    if (input.activeWorkflowId && this.workflow(input.activeWorkflowId).projectId !== input.projectId) throw new Error('Aktiver Workflow gehört zu einem anderen Projekt.');
-    const runUntil = input.runUntil === undefined ? this.projectQueue(input.projectId).runUntil ?? null : input.runUntil;
-    this.db.prepare('INSERT INTO project_queues (project_id, state, template_workflow_id, active_workflow_id, pause_reason, updated_at, run_until) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET state=excluded.state, template_workflow_id=excluded.template_workflow_id, active_workflow_id=excluded.active_workflow_id, pause_reason=excluded.pause_reason, updated_at=excluded.updated_at, run_until=excluded.run_until').run(input.projectId, input.state, input.templateWorkflowId, input.activeWorkflowId, input.pauseReason, now(), runUntil);
+    const old = this.projectQueue(input.projectId);
+    const active = input.activeWorkflowIds ?? (input.activeWorkflowId && input.activeWorkflowId === old.activeWorkflowId ? queueWorkflowIds(old)
+      : input.activeWorkflowId ? [input.activeWorkflowId] : []);
+    if (active.some(id => this.workflow(id).projectId !== input.projectId)) throw new Error('Aktiver Workflow gehört zu einem anderen Projekt.');
+    const runUntil = input.runUntil === undefined ? old.runUntil ?? null : input.runUntil;
+    this.db.prepare('INSERT INTO project_queues (project_id, state, template_workflow_id, active_workflow_id, more_active_json, pause_reason, updated_at, run_until) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET state=excluded.state, template_workflow_id=excluded.template_workflow_id, active_workflow_id=excluded.active_workflow_id, more_active_json=excluded.more_active_json, pause_reason=excluded.pause_reason, updated_at=excluded.updated_at, run_until=excluded.run_until').run(input.projectId, input.state, input.templateWorkflowId, active[0] ?? null, json(active.slice(1)), input.pauseReason, now(), runUntil);
     return this.projectQueue(input.projectId);
   }
   queueLaunchRetry(projectId: string): { workflowId: string; attemptCount: number; retryAt: string; lastError: string } | null {
@@ -822,82 +837,115 @@ export class StudioStore {
     const claimed = new Set((this.db.prepare('SELECT card_id FROM queue_runs WHERE project_id = ?').all(projectId) as Array<{ card_id: string }>).map((item) => item.card_id));
     return snapshot.cards.filter((item) => item.columnId === todo.id && !item.archivedAt && !linked.has(item.id) && !claimed.has(item.id)).sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
-  runnableQueueCandidates(projectId: string, limit = 5): Card[] {
+  /** To Do in its order, split by whether a card waits for another one. Only cards with a prerequisite need a closer look. */
+  * queueCards(projectId: string, waiting = false): Generator<Card> {
+    const cards = this.eligibleQueueCards(projectId);
+    const linked = new Set(runDependencyRows(this, cards.map((item) => item.id)).map((row) => row.child_card_id));
+    for (const item of cards) if ((linked.has(item.id) && this.queueCardWaits(item.id)) === waiting) yield item;
+  }
+  private firstQueueCards(projectId: string, limit: number, waiting: boolean): Card[] {
     if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error('Invalid queue preview size.');
-    return this.eligibleQueueCards(projectId)
-      .filter((item) => !cardRunGate(this, item.id).dependencies.some((dependency) => dependency.status === 'blocked')
-        && queueUnintegratedDependencies(this, item.id).length === 0)
-      .slice(0, limit);
+    const found: Card[] = [];
+    for (const item of this.queueCards(projectId, waiting)) if (found.push(item) === limit) break;
+    return found;
   }
+  private queueCardWaits(cardId: string): boolean {
+    return cardRunGate(this, cardId).dependencies.some((dependency) => dependency.status === 'blocked')
+      || queueUnintegratedDependencies(this, cardId).length > 0;
+  }
+  /** What the queue would take next. */
+  runnableQueueCandidates(projectId: string, limit = 5): Card[] { return this.firstQueueCards(projectId, limit, false); }
+  /** What it leaves in To Do until another card is finished and taken over. */
+  waitingQueueCandidates(projectId: string, limit = 5): Card[] { return this.firstQueueCards(projectId, limit, true); }
   nextQueueCard(projectId: string): Card | null {
-    if (this.projectQueue(projectId).continueBlocked) return this.runnableQueueCandidates(projectId, 1)[0] ?? null;
-    return this.queueCandidates(projectId, 1)[0] ?? null;
+    return this.runnableQueueCandidates(projectId, 1)[0] ?? null;
   }
-  claimQueueCard(projectId: string, cardId: string, templateWorkflowId: string): Workflow {
+  /** `together`: the queue may already work on other cards. `ownFolder`: this card gets a folder of its own for it. */
+  claimQueueCard(projectId: string, cardId: string, templateWorkflowId: string, { together = false, ownFolder = false } = {}): Workflow {
     return this.db.transaction(() => {
       const queue = this.projectQueue(projectId);
-      if (queue.state !== 'running' || queue.activeWorkflowId || queue.templateWorkflowId !== templateWorkflowId) throw new Error('Warteschlange ist nicht bereit.');
-      if (this.nextQueueCard(projectId)?.id !== cardId) throw new Error('Karte ist nicht die nächste freie To-Do-Karte.');
+      if (queue.state !== 'running' || (queue.activeWorkflowId && !together) || queue.templateWorkflowId !== templateWorkflowId) throw new Error('Warteschlange ist nicht bereit.');
+      if (!this.eligibleQueueCards(projectId).some((item) => item.id === cardId)) throw new Error('Karte ist keine freie To-Do-Karte.');
+      if (cardRunGate(this, cardId).dependencies.some((item) => item.status === 'blocked')) throw new Error('Die Karte wartet noch auf eine andere Karte.');
       const gitBlockers = queueUnintegratedDependencies(this, cardId);
       if (gitBlockers.length) throw new Error(gitBlockers.join(' '));
       const template = this.workflow(templateWorkflowId);
       if (template.plan) throw new Error('Choose a standalone route for the queue.');
       if (template.projectId !== projectId) throw new Error('Workflow-Vorlage gehört zu einem anderen Projekt.');
       const card = this.card(cardId);
-      const flow = this.createWorkflow({ projectId, name: `${template.name}: ${card.title}`.slice(0, 200), cardIds: [cardId], steps: template.steps.map((step) => ({ ...step, id: randomUUID() })) });
+      const flow = this.createWorkflow({ projectId, name: `${template.name}: ${card.title}`.slice(0, 200), cardIds: [cardId],
+        steps: template.steps.map((step) => ({ ...step, id: randomUUID(), ...(ownFolder && step.agentId && { useWorktree: true }) })) });
       const activation = this.db.prepare('SELECT id FROM queue_activations WHERE project_id = ? AND ended_at IS NULL ORDER BY rowid DESC LIMIT 1')
         .get(projectId) as { id: string } | undefined;
       if (!activation) throw new Error('Queue activation is missing; no card was claimed.');
       this.db.prepare('INSERT INTO queue_runs (project_id, card_id, workflow_id, activation_id) VALUES (?, ?, ?, ?)')
         .run(projectId, cardId, flow.id, activation.id);
-      this.saveProjectQueue({ projectId, state: 'running', templateWorkflowId, activeWorkflowId: flow.id, pauseReason: null });
+      this.saveProjectQueue({ projectId, state: 'running', templateWorkflowId, activeWorkflowId: null,
+        activeWorkflowIds: [...queueWorkflowIds(queue), flow.id], pauseReason: null });
       return flow;
     })();
   }
 
+  /** A card that the queue claimed, waits for a person and has no agent any more. */
+  private idleQueueRoute(projectId: string, workflowId: string): Workflow {
+    const flow = this.workflow(workflowId);
+    const run = this.db.prepare('SELECT card_id FROM queue_runs WHERE project_id = ? AND workflow_id = ?').get(projectId, workflowId) as { card_id: string } | undefined;
+    if (!run || flow.projectId !== projectId || flow.cardIds.length !== 1 || flow.cardIds[0] !== run.card_id) throw new Error('Keine gültige Queue-Zuordnung für diesen Workflow.');
+    if (this.db.prepare("SELECT 1 FROM sessions WHERE card_id = ? AND state = 'running'").get(run.card_id)) throw new Error('Ein Agent läuft noch; zuerst die Sitzung beenden.');
+    if (this.db.prepare("SELECT 1 FROM workflow_progress WHERE workflow_id = ? AND state = 'running' LIMIT 1").get(workflowId)) throw new Error('Der Workflow hat noch einen laufenden Schritt.');
+    return flow;
+  }
+
+  /** Puts the card away for good. Its history stays, its route can no longer be continued. */
   skipQueuedCard(input: { projectId: string; workflowId: string; reason: string }): ProjectQueue {
     const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
     if (reason.length < 3 || reason.length > 500) throw new Error('Bitte einen Grund mit 3 bis 500 Zeichen angeben.');
     return this.db.transaction(() => {
       const queue = this.projectQueue(input.projectId);
-      if (queue.state === 'running' || queue.activeWorkflowId !== input.workflowId) throw new Error('Nur der aktive angehaltene Queue-Workflow kann übersprungen werden.');
-      const active = this.workflow(input.workflowId);
-      if (active.projectId !== input.projectId || active.state !== 'paused') throw new Error('Der Queue-Workflow ist nicht pausiert.');
-      if (this.activeSessionForProject(input.projectId)) throw new Error('Ein Agent läuft noch; zuerst die Sitzung beenden.');
-      const run = this.db.prepare('SELECT card_id FROM queue_runs WHERE project_id = ? AND workflow_id = ?').get(input.projectId, input.workflowId) as { card_id: string } | undefined;
-      if (!run || active.cardIds.length !== 1 || active.cardIds[0] !== run.card_id) throw new Error('Keine gültige Queue-Zuordnung für diesen Workflow.');
-      const runningProgress = this.db.prepare("SELECT 1 FROM workflow_progress WHERE workflow_id = ? AND state = 'running' LIMIT 1").get(input.workflowId);
-      if (runningProgress) throw new Error('Der Workflow hat noch einen laufenden Schritt.');
+      const active = queueWorkflowIds(queue);
+      const held = this.db.prepare("SELECT 1 FROM queue_run_holds WHERE workflow_id = ? AND kind = 'route'").get(input.workflowId);
+      if (!held && (queue.state === 'running' || !active.includes(input.workflowId))) throw new Error('Nur der aktive angehaltene Queue-Workflow kann übersprungen werden.');
+      if (this.idleQueueRoute(input.projectId, input.workflowId).state !== 'paused') throw new Error('Der Queue-Workflow ist nicht pausiert.');
       this.db.prepare('INSERT INTO queue_run_skips (workflow_id, reason, skipped_at) VALUES (?, ?, ?)').run(input.workflowId, reason, now());
-      return this.saveProjectQueue({ projectId: input.projectId, state: queue.state, templateWorkflowId: queue.templateWorkflowId, activeWorkflowId: null, pauseReason: queue.state === 'paused' ? 'Queue-Karte ausdrücklich übersprungen. Verlauf prüfen und Queue für die nächste Karte fortsetzen.' : null });
+      this.db.prepare('DELETE FROM queue_run_holds WHERE workflow_id = ?').run(input.workflowId);
+      if (!active.includes(input.workflowId)) return queue;
+      const rest = active.filter(id => id !== input.workflowId);
+      return this.saveProjectQueue({ projectId: input.projectId, state: queue.state, templateWorkflowId: queue.templateWorkflowId, activeWorkflowId: null, activeWorkflowIds: rest,
+        pauseReason: queue.state !== 'paused' ? null : rest.length ? queue.pauseReason : 'Queue-Karte ausdrücklich übersprungen. Verlauf prüfen und Queue für die nächste Karte fortsetzen.' });
     })();
   }
 
-  /** Advances only an explicitly opted-in queue after an inactive, genuinely blocked workflow. */
-  skipBlockedQueueCard(input: { projectId: string; workflowId: string }): ProjectQueue {
+  /** The queue goes on without this card. 'route': its route waits for a person. 'check': the route is done, but its result did not pass. */
+  holdQueuedCard(input: { projectId: string; workflowId: string; reason: string; kind: 'route' | 'check' }): ProjectQueue {
     return this.db.transaction(() => {
       const queue = this.projectQueue(input.projectId);
-      if (queue.state !== 'running' || queue.continueBlocked !== true || queue.activeWorkflowId !== input.workflowId) {
-        throw new Error('Queue continuation is not active for this workflow.');
-      }
-      const active = this.workflow(input.workflowId);
-      if (active.projectId !== input.projectId || active.state !== 'paused'
-        || !['approval', 'manual', 'review', 'wireframe'].includes(active.pauseReason ?? '')) {
-        throw new Error('This workflow is not an automatically skippable blocker.');
-      }
-      if (this.activeSessionForProject(input.projectId)) throw new Error('An agent is still running in this project.');
-      const run = this.db.prepare('SELECT card_id FROM queue_runs WHERE project_id = ? AND workflow_id = ?')
-        .get(input.projectId, input.workflowId) as { card_id: string } | undefined;
-      if (!run || active.cardIds.length !== 1 || active.cardIds[0] !== run.card_id) throw new Error('Queue workflow binding is invalid.');
-      if (this.db.prepare("SELECT 1 FROM workflow_progress WHERE workflow_id = ? AND state = 'running' LIMIT 1").get(input.workflowId)) {
-        throw new Error('The workflow still has a running step.');
-      }
-      const reason = `Automatisch wegen ${active.pauseReason} zurückgestellt; Workflow und Ergebnis prüfen.`;
-      this.db.prepare('INSERT INTO queue_run_skips (workflow_id, reason, skipped_at) VALUES (?, ?, ?)')
-        .run(input.workflowId, reason, now());
-      return this.saveProjectQueue({ projectId: input.projectId, state: 'running', templateWorkflowId: queue.templateWorkflowId,
-        activeWorkflowId: null, pauseReason: null });
+      if (!queueWorkflowIds(queue).includes(input.workflowId)) throw new Error('Queue continuation is not active for this workflow.');
+      const flow = this.idleQueueRoute(input.projectId, input.workflowId);
+      if (flow.state === 'running') throw new Error('The workflow still has a running step.');
+      this.db.prepare(`INSERT INTO queue_run_holds (workflow_id, reason, held_at, kind, column_id) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(workflow_id) DO UPDATE SET reason = excluded.reason, held_at = excluded.held_at, kind = excluded.kind, column_id = excluded.column_id`)
+        .run(input.workflowId, input.reason.slice(0, 500), now(), input.kind, this.card(flow.cardIds[0]!).columnId);
+      return this.saveActiveQueueWorkflows(input.projectId, queueWorkflowIds(queue).filter(id => id !== input.workflowId));
     }).immediate();
+  }
+
+  /** Cards set aside whose route a person continued. The queue looks after them again. */
+  takeBackHeldQueueCards(projectId: string): string[] {
+    const ids = this.db.prepare(`SELECT h.workflow_id FROM queue_run_holds h JOIN queue_runs q ON q.workflow_id = h.workflow_id
+      JOIN workflows w ON w.id = h.workflow_id WHERE q.project_id = ? AND h.kind = 'route' AND w.state IN ('running', 'done') ORDER BY h.held_at, h.rowid`)
+      .pluck().all(projectId) as string[];
+    if (!ids.length) return [];
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM queue_run_holds WHERE workflow_id IN (SELECT value FROM json_each(?))').run(json(ids));
+      this.saveActiveQueueWorkflows(projectId, [...new Set([...queueWorkflowIds(this.projectQueue(projectId)), ...ids])]);
+    }).immediate();
+    return ids;
+  }
+
+  /** Changes only which routes the queue is working on. */
+  saveActiveQueueWorkflows(projectId: string, activeWorkflowIds: string[]): ProjectQueue {
+    const queue = this.projectQueue(projectId);
+    return this.saveProjectQueue({ projectId, state: queue.state, templateWorkflowId: queue.templateWorkflowId, activeWorkflowId: null, activeWorkflowIds, pauseReason: queue.pauseReason });
   }
 
   column(id: string): Column { return column(required(this.db.prepare('SELECT * FROM columns WHERE id = ?').get(id) as ColumnRow | undefined, 'Column not found')); }
@@ -936,7 +984,7 @@ export class StudioStore {
       if (queue.state === 'running') {
         if (!old.autoStart && value.autoStart)
           throw new Error('Pause the project queue before enabling another automatic column start.');
-        const usedByRoute = [queue.templateWorkflowId, queue.activeWorkflowId].some((workflowId) =>
+        const usedByRoute = [queue.templateWorkflowId, ...queueWorkflowIds(queue)].some((workflowId) =>
           workflowId && this.workflow(workflowId).steps.some((step) => step.columnId === old.id));
         if (usedByRoute && (value.agentId !== old.agentId || value.model !== old.model
           || value.effort !== old.effort || value.autoStart !== old.autoStart))
@@ -1334,7 +1382,7 @@ export class StudioStore {
     }
     if (previous && (launchChanged || previous.enabled !== Number(value.enabled))
       && this.db.prepare(`SELECT 1 FROM project_queues q JOIN workflows w
-        ON w.id IN (q.template_workflow_id, q.active_workflow_id)
+        ON w.id IN (q.template_workflow_id, q.active_workflow_id) OR w.id IN (SELECT value FROM json_each(q.more_active_json))
         JOIN json_each(w.steps_json) step
         WHERE q.state = 'running' AND json_extract(step.value, '$.agentId') = ? LIMIT 1`).get(value.id)) {
       throw new Error('Pause the project queue before changing an agent used by its route.');
@@ -1508,6 +1556,8 @@ export class StudioStore {
     if (startError) value.startError = { message: startError.message, at: startError.failed_at };
     const skip = this.db.prepare('SELECT reason, skipped_at FROM queue_run_skips WHERE workflow_id = ?').get(value.id) as { reason: string; skipped_at: string } | undefined;
     if (skip) value.queueSkip = { reason: skip.reason, at: skip.skipped_at };
+    const hold = this.db.prepare(`SELECT reason, held_at FROM (${openQueueHolds}) WHERE workflow_id = ?`).get(value.id) as { reason: string; held_at: string } | undefined;
+    if (hold) value.queueHold = { reason: hold.reason, at: hold.held_at };
     if (value.state !== 'paused') return value;
     const step = value.steps[value.currentStep];
     const progress = this.workflowProgress(value.id, value.currentStep);
@@ -1582,7 +1632,7 @@ export class StudioStore {
       if (this.db.prepare('SELECT 1 FROM workflow_progress WHERE workflow_id = ? LIMIT 1').get(old.id) || this.db.prepare('SELECT 1 FROM workflow_step_approvals WHERE workflow_id = ? LIMIT 1').get(old.id)) throw new Error('Workflow hat bereits Fortschritt und bleibt unverändert.');
       if (this.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ? LIMIT 1').get(old.id)) throw new Error('Beanspruchte Queue-Workflows bleiben unverändert.');
       const queue = this.projectQueue(old.projectId);
-      if (queue.activeWorkflowId === old.id || (queue.templateWorkflowId === old.id && queue.state !== 'off')) throw new Error('Workflow wird von der Warteschlange verwendet. Zuerst die Queue ausschalten.');
+      if (queueWorkflowIds(queue).includes(old.id) || (queue.templateWorkflowId === old.id && queue.state !== 'off')) throw new Error('Workflow wird von der Warteschlange verwendet. Zuerst die Queue ausschalten.');
       if (!Array.isArray(input.cardIds) || !Array.isArray(input.steps) || input.cardIds.length === 0 || input.steps.length === 0 || input.steps.length > 30) throw new Error('Workflow braucht Karten und 1 bis 30 Schritte.');
       if (new Set(input.cardIds).size !== input.cardIds.length) throw new Error('Workflow enthält doppelte Karten.');
       this.assertLocalWorkflowCards(input.cardIds);
@@ -1607,7 +1657,7 @@ export class StudioStore {
       if (this.db.prepare('SELECT 1 FROM workflow_progress WHERE workflow_id = ? LIMIT 1').get(id) || this.db.prepare('SELECT 1 FROM workflow_step_approvals WHERE workflow_id = ? LIMIT 1').get(id)) throw new Error('Workflow hat bereits Fortschritt und bleibt im Verlauf erhalten.');
       if (this.db.prepare('SELECT 1 FROM queue_runs WHERE workflow_id = ? LIMIT 1').get(id)) throw new Error('Beanspruchte Queue-Workflows bleiben im Verlauf erhalten.');
       const queue = this.projectQueue(workflow.projectId);
-      if (queue.activeWorkflowId === id || (queue.templateWorkflowId === id && queue.state !== 'off')) throw new Error('Workflow wird von der Warteschlange verwendet. Zuerst die Queue ausschalten.');
+      if (queueWorkflowIds(queue).includes(id) || (queue.templateWorkflowId === id && queue.state !== 'off')) throw new Error('Workflow wird von der Warteschlange verwendet. Zuerst die Queue ausschalten.');
       if (queue.templateWorkflowId === id) this.saveProjectQueue({ projectId: workflow.projectId, state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null });
       this.db.prepare('DELETE FROM workflows WHERE id = ?').run(id);
       return workflow.projectId;

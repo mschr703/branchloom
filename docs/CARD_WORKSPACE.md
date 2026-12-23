@@ -14,6 +14,7 @@ Für einen neuen eigenen Ordner lässt sich ein anderer **Basisbranch** wählen.
 
 - Beim Start an der Karte und in Spalten, die beim Verschieben starten. Der Dialog zum Verschieben nennt den Ordner, wenn die Karte ihn selbst gewählt hat.
 - In einem Workflow oder einer Warteschlange für Schritte, die keinen eigenen Ordner verlangen. Hat die Karte **Eigener Ordner** gewählt, arbeiten auch diese Schritte dort. Ein Schritt mit eigenem Ordner behält ihn immer. Ein bestätigter Plan bleibt, wie er bestätigt wurde.
+- Bearbeitet die Warteschlange [mehrere Karten gleichzeitig](QUEUE.md#mehrere-karten-gleichzeitig), bekommt jede einen eigenen Ordner. Hat die Karte **Projektordner** gewählt, arbeitet sie dort allein, sobald keine andere mehr läuft.
 - Die Wahl startet nichts, legt nichts an und löscht nichts. Ein laufender Agent bleibt, wo er ist.
 
 ## Wenn es schon einen Ordner gibt

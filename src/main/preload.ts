@@ -674,6 +674,7 @@ const studio: StudioAPI = {
   setQueueAutoApproveRouteSteps: (input) => invoke('setQueueAutoApproveRouteSteps', input),
   setProjectRunPause: (input) => invoke('setProjectRunPause', input),
   queueCandidates: (projectId) => invoke('queueCandidates', projectId),
+  queueOutlook: (projectId) => invoke('queueOutlook', projectId),
   queueResults: (projectId) => invoke('queueResults', projectId),
   skipQueuedCard: (input) => invoke('skipQueuedCard', input),
   workflowAgentSettings: (...args) => invoke('workflowAgentSettings', ...args),

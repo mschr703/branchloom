@@ -3,7 +3,9 @@ import type { ProjectQueue } from '../shared/types';
 import { queueStartReview, type QueueStartReview } from '../shared/queue-start-review';
 import { integrationPolicy } from './integration-queue';
 import { devEnvironmentProfile } from './dev-environment';
-import { queueUnintegratedDependencies } from './queue-git-dependencies';
+import { deviceRunLimit } from './device-runs';
+import { begunQueueCards, waitingQueueCards } from './queue-outlook';
+import { queueWidth } from './queue-width';
 import { validateQueueDeadline } from '../shared/queue-deadline';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
 import type { ProjectQueueEngine } from './queue';
@@ -42,19 +44,16 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
   const qaProfile = devEnvironmentProfile(store, input.projectId);
   if (snapshot.queue.autoQa && (!snapshot.queue.autoTest || !autoQaPolicy?.hash || qaProfile?.fingerprint !== autoQaPolicy.hash))
     throw new Error('Automatische Browser-QA: npm-Test und freigegebenes Vorschauprofil erneut prüfen.');
-  const candidates = snapshot.queue.continueBlocked
-    ? store.runnableQueueCandidates(input.projectId, 6)
-    : store.queueCandidates(input.projectId, 6);
+  const candidates = store.runnableQueueCandidates(input.projectId, 6);
   const codex = projectCodexWorkflowAccess(store, input.projectId);
   const integration = integrationPolicy(store, input.projectId);
-  const review = queueStartReview(snapshot, input.templateWorkflowId, candidates, codex, integration, input.durationHours, '', input.endAt ?? null);
+  const review = queueStartReview(snapshot, input.templateWorkflowId, candidates, codex, integration, input.durationHours, '', input.endAt ?? null, {
+    width: queueWidth(store, input.projectId), deviceLimit: deviceRunLimit(store.db), waiting: waitingQueueCards(store, input.projectId), begun: begunQueueCards(store, input.projectId) });
   if (input.requestStopAtDeadline !== undefined) {
     if (input.requestStopAtDeadline !== true || !review.canRequestStopAtDeadline)
       throw new Error('A stop request requires a new time-limited local queue activation.');
     review.requestStopAtDeadline = true;
   }
-  review.gitDependencyWarning = !snapshot.queue.continueBlocked && candidates[0]
-    ? queueUnintegratedDependencies(store, candidates[0].id).join(' ') || null : null;
   const dependencies = store.db.prepare(`SELECT d.child_card_id, d.prerequisite_card_id, d.created_at
     FROM card_run_dependencies d JOIN cards c ON c.id = d.child_card_id
     WHERE c.project_id = ? ORDER BY d.child_card_id, d.prerequisite_card_id`).all(input.projectId);

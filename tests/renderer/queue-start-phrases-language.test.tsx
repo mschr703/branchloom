@@ -15,16 +15,17 @@ const members = ['Tomaten', 'Gewächshaus', '/garden'];
 const review: QueueStartReview = {
   project: { id: 'project', name: 'Gewächshaus', path: '/garden' }, route: { id: 'route', name: 'Tomaten ziehen', steps: ['Freigabe · manuell', 'Tomaten · Codex · gpt · high · Freigabe · unabhängiger Review', 'Entfernte Spalte · Entfernter Agent'], usesCodex: true, agentStepsWithoutApproval: 0, agentStepsWithApproval: 0 },
   durationHours: 1, endAt: null, codexMode: 'workspace', integrationMode: 'manual', candidates: [], continueBlocked: false, autoResumeIdle: false,
-  queueState: 'off', pauseReason: null, token: 'token',
+  queueState: 'off', pauseReason: null, token: 'token', width: { cards: 1, set: 1, reason: null }, deviceLimit: null, waiting: { cards: [], more: false }, begun: [],
 } as unknown as QueueStartReview;
 const everything = { ...review, codexMode: 'full', autoIntegrateUnreviewed: true, integrationMode: 'automatic', autoTest: true, autoQa: true, continueBlocked: true, autoResumeIdle: true, autoResumeAfterRestart: true,
   route: { ...review.route, agentStepsWithoutApproval: 1, agentStepsWithApproval: 2 },
   candidates: Array.from({ length: 6 }, (_, index) => ({ id: `card${index}`, title: `Tomaten ${index}`, ...(index === 0 && { fixedAgent: 'Entfernter Agent' }) })),
-  gitDependencyWarning: 'Vorgänger „Tomaten“ hat Worktree-Änderungen, die noch nicht im Projektbranch liegen. Vor dem Start dieser Queue-Karte prüfen und integrieren.',
   queueState: 'paused', pauseReason: 'Gerät meldete offline. Lauf und mögliche Änderungen prüfen; nach Rückkehr nur bewusst fortsetzen.' } as unknown as QueueStartReview;
 const route = (more: Partial<QueueStartReview['route']>, rest: object = {}) => ({ ...review, ...rest, route: { ...review.route, ...more } }) as QueueStartReview;
 const reviews: [string, QueueStartReview][] = [['a careful start', review], ['a start with everything', everything],
   ['a route without Codex', route({ usesCodex: false, steps: [], agentStepsWithApproval: 1 }, { integrationMode: 'automatic' })],
+  ['a start with several cards', { ...everything, width: { cards: 3, set: 3, reason: null }, deviceLimit: 2, begun: [{ id: 'a', title: 'Tomaten', setAside: true }, { id: 'b', title: 'Tomaten', setAside: false }],
+    waiting: { more: true, cards: [{ id: 'c', title: 'Tomaten', waitsFor: [{ title: 'Tomaten', state: 'result' }] }] } }],
   ['steps without a click', route({ agentStepsWithoutApproval: 3 })], ['steps approved in advance', route({}, { autoApproveRouteSteps: true })]];
 
 const open = (language: LanguagePreference, answers: () => Promise<QueueStartReview>, mutate: Mutate = action => action(), start = vi.fn(async () => ({}))) =>
@@ -36,7 +37,7 @@ describe.each(others)('the start of the queue in %s', language => {
 
   it.each(reviews)('explains %s', async (_name, shown) => {
     const host = await open(language, async () => shown);
-    expect(host.querySelectorAll('.queue-start-facts dt').length).toBe(8);
+    expect(host.querySelectorAll('.queue-start-facts dt').length).toBe(9);
     expect(host.textContent).toContain('Gewächshaus');
     // A column can bear the same word as an approval. Its name stays.
     if (shown.route.steps.length) expect(host.textContent).toContain(`Freigabe · ${queueStartText.text(language, 'manuell')} → Tomaten · Codex · gpt · high · ${queueStartText.text(language, 'Freigabe')} · `);

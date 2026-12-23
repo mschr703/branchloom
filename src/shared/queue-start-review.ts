@@ -5,15 +5,20 @@ import type { IntegrationPolicy } from './integration-queue';
 import { cardAgent, stepFollowsColumn } from './card-agent-choice';
 import { stepUsesOwnFolder } from './card-workspace';
 import { wantsApproval } from './phase-rules';
+import type { BegunQueueCard, QueueOutlook } from './queue-cards';
 
-export interface QueueStartReview {
+/** How the queue goes about its cards. The main process looks it up, because Git and the limits of this computer count. */
+export type QueueStartPlan = Omit<QueueOutlook, 'next'> & { begun: BegunQueueCard[] };
+const ONE_CARD: QueueStartPlan = { width: { cards: 1, set: 1, reason: null }, deviceLimit: null, waiting: { cards: [], more: false }, begun: [] };
+
+export interface QueueStartReview extends QueueStartPlan {
   project: { id: string; name: string; path: string };
   route: { id: string; name: string; steps: string[]; usesCodex: boolean; agentStepsWithoutApproval: number; agentStepsWithApproval: number };
   /** `fixedAgent`: this card brings its own agent for the steps that only follow their column. */
   /** `unreleased`: the team fixed it, but this device may not start it yet. The queue stops at this card. */
   /** `ownFolder`: this card works in its own folder although a step does not ask for one. */
-  candidates: Array<{ id: string; title: string; fixedAgent?: string; unreleased?: true; ownFolder?: true }>;
-  gitDependencyWarning: string | null;
+  /** `alone`: it works in the project folder by its own choice, so it waits until no other card runs. */
+  candidates: Array<{ id: string; title: string; fixedAgent?: string; unreleased?: true; ownFolder?: true; alone?: true }>;
   codexMode: ProjectCodexWorkflowAccess['mode'];
   integrationMode: IntegrationPolicy['mode'];
   continueBlocked: boolean;
@@ -33,13 +38,15 @@ export interface QueueStartReview {
 }
 
 export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, candidates: Card[],
-  codex: ProjectCodexWorkflowAccess, integration: IntegrationPolicy, durationHours: 0 | 1 | 4 | 8, token = '', endAt: string | null = null): QueueStartReview {
+  codex: ProjectCodexWorkflowAccess, integration: IntegrationPolicy, durationHours: 0 | 1 | 4 | 8, token = '', endAt: string | null = null, plan = ONE_CARD): QueueStartReview {
   const route = snapshot.workflows.find((item) => item.id === templateId);
   if (!route) throw new Error('Die gewählte Route existiert nicht mehr. Wähle eine aktuelle Vorlage.');
   const follows = route.steps.some(step => stepFollowsColumn(step, snapshot.columns.find(item => item.id === step.columnId)));
   const fixedAgent = (cardId: string) => cardAgent(follows ? snapshot.cardAgents?.[cardId] : null, undefined, snapshot.agents);
   const approved = route.steps.map((step, index) => step.requireApproval || (index ? [route.steps[index - 1]!] : candidates)
     .some(({ columnId }) => wantsApproval(snapshot.phaseRules, snapshot.columns, columnId, step.columnId)));
+  // The stop was agreed for the cards of this start. A card that goes on belongs to an earlier one.
+  const onlyNew = plan.begun.length ? plan.begun.every(card => card.setAside) && (plan.width.cards > 1 || plan.begun.length > 1) : !snapshot.queue.activeWorkflowId;
   return {
     project: { id: snapshot.project.id, name: snapshot.project.name, path: snapshot.project.path },
     route: { id: route.id, name: route.name, usesCodex: route.steps.some((step) => snapshot.agents.find((item) => item.id === step.agentId)?.kind === 'codex')
@@ -58,9 +65,12 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
       const unreleased = fixed?.problem === 'unreleased';
       return { id, title, ...(fixed && { fixedAgent: [fixed.agent?.name ?? (unreleased && fixed.kind && fixed.kind !== 'custom' ? agentPrograms[fixed.kind].name : 'Entfernter Agent'), fixed.model, fixed.effort].filter(Boolean).join(' · ') }),
         ...(unreleased && { unreleased: true as const }),
-        ...(route.steps.some(step => !step.useWorktree && stepUsesOwnFolder(step, false, snapshot.cardWorkspaces?.[id]?.folder)) && { ownFolder: true as const }) };
+        // With several cards at once an own folder is the rule. Then only the exception counts.
+        ...(plan.width.cards > 1
+          ? snapshot.cardWorkspaces?.[id]?.folder === 'project' && route.steps.some(step => step.agentId && !step.useWorktree) && { alone: true as const }
+          : route.steps.some(step => !step.useWorktree && stepUsesOwnFolder(step, false, snapshot.cardWorkspaces?.[id]?.folder)) && { ownFolder: true as const }) };
     }),
-    gitDependencyWarning: null,
+    ...plan,
     codexMode: codex.mode, integrationMode: integration.mode,
     continueBlocked: snapshot.queue.continueBlocked === true,
     autoResumeIdle: snapshot.queue.autoResumeIdle === true,
@@ -71,7 +81,7 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
     autoApproveRouteSteps: snapshot.queue.autoApproveRouteSteps === true,
     queueState: snapshot.queue.state,
     pauseReason: snapshot.queue.pauseReason,
-    ...(!snapshot.team && snapshot.queue.state !== 'running' && !snapshot.queue.activeWorkflowId &&
+    ...(!snapshot.team && snapshot.queue.state !== 'running' && onlyNew &&
       (durationHours || endAt) && route.steps.some(step => step.agentId) && { canRequestStopAtDeadline: true as const }),
     durationHours,
     endAt,

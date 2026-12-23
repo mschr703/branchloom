@@ -451,7 +451,7 @@ describe('explicit durable project queue', () => {
     const { store, queue, dbPath, project, template, first, stopped } = fixture();
     if (reason === 'reconnect') store.setQueueAutoResumeIdle({ projectId: project.id, enabled: true });
     else store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true });
-    const candidates = vi.spyOn(store, 'nextQueueCard').mockReturnValue(null);
+    const candidates = vi.spyOn(store, 'queueCards').mockImplementation(function* () { /* No card is free yet. */ });
     const input = { projectId: project.id, templateWorkflowId: template.id, durationHours: 1 as const,
       requestStopAtDeadline: true as const };
     const approved = queueStartPreview(store, input);
@@ -856,13 +856,12 @@ describe('explicit durable project queue', () => {
     workflows.onSessionFinished(failed, 'Agent could not finish');
     queue.onSessionFinished(failed);
     expect(started.map((session) => session.cardId)).toEqual([first.id, second.id]);
-    expect(store.workflow(firstFlowId)).toMatchObject({ state: 'paused', queueSkip: { reason: expect.stringContaining('Automatisch') } });
+    expect(store.workflow(firstFlowId)).toMatchObject({ state: 'paused', queueHold: { reason: expect.stringContaining('Agentenlauf prüfen') } });
     expect(store.projectQueue(project.id)).toMatchObject({ state: 'running', completedCount: 0, continueBlocked: true });
-    expect(() => workflows.setState({ id: firstFlowId, state: 'running' })).toThrow('übersprungen');
     queue.setState({ projectId: project.id, state: 'paused' });
     store.close();
     const reopened = new StudioStore(dbPath);
-    expect(reopened.workflow(firstFlowId).queueSkip?.reason).toContain('Automatisch');
+    expect(reopened.workflow(firstFlowId).queueHold?.reason).toContain('Agentenlauf prüfen');
     expect(reopened.projectQueue(project.id).continueBlocked).toBe(true);
     expect(reopened.snapshot(project.id).sessions.filter((session) => session.cardId === first.id)).toHaveLength(1);
     reopened.close();
@@ -879,7 +878,7 @@ describe('explicit durable project queue', () => {
     store.setQueueContinueBlocked({ projectId: project.id, enabled: true });
     queue.setState({ projectId: project.id, state: 'running' });
     expect(started.map((session) => session.cardId)).toEqual([first.id, second.id]);
-    expect(store.workflow(blockedFlowId).queueSkip?.reason).toContain('review');
+    expect(store.workflow(blockedFlowId).queueHold?.reason).toContain('Agentenlauf prüfen');
     store.close();
   });
 
@@ -930,7 +929,7 @@ describe('explicit durable project queue', () => {
     expect(store.projectQueue(project.id)).toMatchObject({ state: 'running', completedCount: 0, activeWorkflowId: null });
     const runs = store.snapshot(project.id).workflows.filter((workflow) => workflow.id !== template.id && workflow.id !== approvalTemplate.id);
     expect(new Set(runs.map((workflow) => workflow.cardIds[0]))).toEqual(new Set([first.id, second.id]));
-    expect(runs.every((workflow) => workflow.queueSkip?.reason.includes('approval'))).toBe(true);
+    expect(runs.every((workflow) => workflow.queueHold?.reason.includes('Schrittfreigabe'))).toBe(true);
     store.close();
   });
 
