@@ -52,6 +52,18 @@ export interface LocalTeamUsagePage {
   truncated: boolean;
 }
 
+/** Counted from the structured events of one run. Parts that Codex does not report stay null. */
+export interface RunWorkCounts {
+  commands: number;
+  fileChanges: number;
+  /** MCP calls, web searches, other tools and calls that coordinate sub-agents. */
+  tools: number;
+  subagents: number;
+  cacheWriteTokens: number | null;
+  /** Events were lost, so the real numbers can be higher. */
+  partial: boolean;
+}
+
 /** Small, output-free local record for usage summaries. No provider token data is inferred here. */
 export interface UsageSession {
   id: string;
@@ -67,6 +79,7 @@ export interface UsageSession {
   workflowName: string | null;
   tokens?: CodexTokenUsage;
   memory?: { sources: number; excerptCharacters: number };
+  work?: RunWorkCounts;
 }
 
 export interface UsageSessionPage { sessions: UsageSession[]; truncated: boolean }

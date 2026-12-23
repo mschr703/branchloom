@@ -78,6 +78,20 @@ describe('usage over time', () => {
   });
 });
 
+const work = (commands: number, fileChanges: number, tools: number, subagents: number, cacheWriteTokens: number | null = null, partial = false) =>
+  ({ commands, fileChanges, tools, subagents, cacheWriteTokens, partial });
+
+describe('work per run', () => {
+  it('adds up counted work, keeps a counted zero and says how many runs were counted', () => {
+    const sessions = [{ ...full, work: work(12, 3, 4, 1, 30) }, { ...page.sessions[1]!, work: work(0, 0, 0, 0, 0) },
+      { ...page.sessions[3]!, work: work(5, 1, 0, 2, null, true) }, page.sessions[2]!];
+    const usage = projectUsage({ truncated: false, sessions: [sessions[0]!, ...sessions] }, [], now, 7);
+    expect(usage.work).toEqual({ countedRuns: 3, partialRuns: 1, commands: 17, fileChanges: 4, tools: 4, subagents: 3,
+      cacheWriteRuns: 2, cacheWriteTokens: 30 });
+    expect(projectUsage(page, [], now, 7).work).toBeUndefined();
+  });
+});
+
 describe('usage history in the panel', () => {
   let host: HTMLDivElement;
   let root: Root;
@@ -129,6 +143,23 @@ describe('usage history in the panel', () => {
     expect(text('.usage-consumption')).not.toMatch(/€|\$|USD|EUR/);
   });
 
+  it('shows counted work with its coverage, a lower bound where events were lost, and never guesses compactions', async () => {
+    const sessions = page.sessions.map(item => item.id === 'full' ? { ...item, work: work(12, 3, 4, 1, 30) }
+      : item.id === 'missing' ? { ...item, work: work(5, 0, 0, 0, null, true) } : item);
+    await render('de', snapshot, async () => ({ ...page, sessions }));
+    const figures = () => Object.fromEntries([...host.querySelectorAll('.usage-work dl > div')]
+      .map(item => [item.querySelector('dt')!.textContent, item.querySelector('dd')!.textContent]));
+    expect(figures()).toEqual({ Befehle: 'mindestens 17', Dateiänderungen: 'mindestens 3', Werkzeugaufrufe: 'mindestens 4',
+      Unteragenten: 'mindestens 1', Kontextverdichtungen: 'Nicht erfasst' });
+    expect(text('.usage-work')).toContain('Gezählte Läufe: 2 von 6');
+    expect(text('.usage-consumption')).toContain('In Cache geschrieben30');
+    await click(day('2026-11-24'));
+    expect(figures()).toMatchObject({ Befehle: '12', Unteragenten: '1' });
+    expect(text('.usage-recent')).toContain('Befehle: 12 · Dateiänderungen: 3 · Werkzeugaufrufe: 4 · Unteragenten: 1');
+    await click(day('2026-11-22'));
+    expect(figures()).toMatchObject({ Befehle: 'Nicht erfasst', Werkzeugaufrufe: 'Nicht erfasst' });
+  });
+
   it('filters agents, cards and runs by the chosen day and returns to the whole period', async () => {
     await render();
     await click(day('2026-11-23'));
@@ -138,7 +169,7 @@ describe('usage history in the panel', () => {
     expect(text('.usage-recent')).toContain('Aufgabe missing');
     expect([...host.querySelectorAll('.usage-card-row')]).toHaveLength(1);
     expect([...host.querySelectorAll('.usage-agent')]).toHaveLength(1);
-    expect([...host.querySelectorAll('.usage-consumption dd')].map(item => item.textContent)).toEqual(['Nicht erfasst', 'Nicht erfasst']);
+    expect([...host.querySelectorAll('.usage-consumption:not(.usage-work) dd')].map(item => item.textContent)).toEqual(['Nicht erfasst', 'Nicht erfasst']);
     await click(host.querySelector<HTMLButtonElement>('.usage-selection button')!);
     expect(host.querySelector('.usage-selection button')).toBeNull();
     expect([...host.querySelectorAll('.usage-card-row')]).toHaveLength(6);

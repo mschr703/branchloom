@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { codexTokenUsage, type CodexTokenUsage } from '../shared/usage';
+import { codexTokenUsage, type CodexTokenUsage, type RunWorkCounts } from '../shared/usage';
 import { installLocalTeamUsage } from './local-team-usage';
 import type { StudioStore } from './store';
 
@@ -20,6 +20,8 @@ export interface CodexMachineEvent {
  * in that case. An explicit null marks conflicting measurements, absent means no overflow. */
 export interface CodexEventBatch extends Array<CodexMachineEvent> {
   usageAfterTrim?: CodexTokenUsage | null;
+  /** Totals of the whole process, not of this batch. Absent when nothing changed. */
+  counts?: RunWorkCounts;
 }
 
 const MAX_SAVED_PER_SESSION = 200;
@@ -44,12 +46,17 @@ export function installCodexObservedEvents(db: Database.Database): void {
   CREATE TABLE IF NOT EXISTS session_codex_usage (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     input_tokens INTEGER, cached_input_tokens INTEGER, output_tokens INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS session_codex_work (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    commands INTEGER NOT NULL, file_changes INTEGER NOT NULL, tools INTEGER NOT NULL, subagents INTEGER NOT NULL,
+    cache_write_tokens INTEGER, partial INTEGER NOT NULL
   );`);
 }
 
 /** Keep the latest observed events for this exact stored session; never persist raw JSONL fields. */
 export function recordCodexObservedEvents(store: StudioStore, sessionId: string, events: CodexEventBatch): number {
-  if (!events.length) return 0;
+  if (!events.length && !events.counts) return 0;
   if (!store.db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(sessionId)) throw new Error('Session not found');
   if (events.length > 100) throw new Error('Zu viele Codex-Ereignisse in einem Paket.');
   const insert = store.db.prepare(`INSERT INTO codex_observed_events
@@ -69,6 +76,14 @@ export function recordCodexObservedEvents(store: StudioStore, sessionId: string,
   };
   return store.db.transaction(() => {
     const observedAt = new Date().toISOString();
+    if (events.counts) {
+      const { commands, fileChanges, tools, subagents, cacheWriteTokens, partial } = events.counts;
+      if ([commands, fileChanges, tools, subagents, cacheWriteTokens ?? 0].some(value => !Number.isSafeInteger(value) || value < 0))
+        throw new Error('Ungültige Codex-Zählung.');
+      store.db.prepare(`INSERT OR REPLACE INTO session_codex_work
+        (session_id, commands, file_changes, tools, subagents, cache_write_tokens, partial) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+        .run(sessionId, commands, fileChanges, tools, subagents, cacheWriteTokens, Number(partial));
+    }
     if (events.usageAfterTrim !== undefined) saveReceipt(events.usageAfterTrim);
     for (const event of events) {
       if (!allowedKinds.has(event.kind) || event.result !== undefined && !allowedResults.has(event.result))

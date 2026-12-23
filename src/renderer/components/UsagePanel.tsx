@@ -75,15 +75,16 @@ export function UsageRecentRuns({ sessions, agents, availableCardIds, now, onOpe
       const duration = usageRunDurationMs(session, now);
       const details = displayTokens(includeTokens(undefined, session.tokens), 1, language);
       const memory = session.memory ? `${t.memory} · ${session.memory.sources} ${countLabel(language, session.memory.sources, 'source')} · ${session.memory.excerptCharacters.toLocaleString(languageLocale(language))} ${t.excerpt}` : '';
+      const steps = runWork(session.work, language);
       const content = <>
         <time dateTime={session.startedAt}>{new Date(session.startedAt).toLocaleString(languageLocale(language), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</time>
         <span className="usage-recent-work"><strong>{session.cardTitle}</strong><small>{agent ? <AgentIdentity agent={agent} /> : t.removedAgent} · {originLabel[usageOrigin(session)]}</small>
-          <span className="usage-run-tokens">{details}</span>{memory && <small>{memory}</small>}</span>
+          <span className="usage-run-tokens">{details}</span>{steps && <small>{steps}</small>}{memory && <small>{memory}</small>}</span>
         <span className={`usage-recent-state is-${outcome}`}>{outcomeLabel[outcome]}</span>
         <span className="usage-recent-duration">{duration === null ? t.unknownTime : displayDuration(formatUsageDuration(duration), language)}</span>
       </>;
       return availableCardIds.has(session.cardId)
-        ? <button type="button" className="usage-recent-row" key={session.id} onClick={() => onOpenCard(session.cardId)} aria-label={`${session.cardTitle}, ${outcomeLabel[outcome]}, ${details} ${memory}, ${t.openCard}`}>{content}</button>
+        ? <button type="button" className="usage-recent-row" key={session.id} onClick={() => onOpenCard(session.cardId)} aria-label={`${session.cardTitle}, ${outcomeLabel[outcome]}, ${details} ${steps} ${memory}, ${t.openCard}`}>{content}</button>
         : <div className="usage-recent-row is-missing" key={session.id} title={t.noCard}>{content}</div>;
     })}</div> : <p className="usage-empty">{t.noRuns}</p>}
     {more && <button type="button" className="usage-card-toggle" onClick={more}>{usageText(language, 'moreRuns')}</button>}
@@ -128,7 +129,7 @@ export function UsageConsumption({ usage }: { usage: ProjectUsage }) {
     ...(tokens ? [
       ['freshInput', tokens.cacheReportedRuns ? tokens.uncachedInputTokens : null],
       ['cacheRead', tokens.cacheReportedRuns ? tokens.cachedInputTokens : null],
-      ['cacheWritten', null],
+      ['cacheWritten', usage.work?.cacheWriteRuns ? usage.work.cacheWriteTokens : null],
       ...(unsplit ? [['unsplitInput', unsplit]] : []),
       ['output', tokens.outputTokens],
       ['rate', hourly, hourly === null ? undefined
@@ -146,6 +147,35 @@ export function UsageConsumption({ usage }: { usage: ProjectUsage }) {
     </div>)}</dl>
     <p>{tokens ? usageText(language, 'readingNote') : t.noMeasurement} {usageText(language, 'costNote')}</p>
   </section>;
+}
+
+const workKeys = ['commands', 'fileChanges', 'tools', 'subagents'] as const;
+
+/** Calls that the runs reported themselves. Lost events turn a figure into a lower bound, never into an estimate. */
+export function UsageWork({ usage }: { usage: ProjectUsage }) {
+  const language = useUiLanguage();
+  const { work } = usage;
+  const figure = (value: number) => {
+    const n = activityFormats[language].numbers.format(value);
+    return work!.partialRuns ? usageText(language, 'atLeast', { n }) : n;
+  };
+  return <section className="usage-consumption usage-work" aria-label={usageText(language, 'work')}>
+    <div className="usage-section-head"><h3>{usageText(language, 'work')}</h3>
+      {usage.runs > 0 && <span>{usageText(language, 'counted', { a: work?.countedRuns ?? 0, b: usage.runs })}</span>}</div>
+    <dl>{workKeys.map(key => <div key={key}><dt>{usageText(language, key)}</dt>
+      <dd className={work ? undefined : 'is-missing'}>{work ? figure(work[key]) : usageText(language, 'notRecorded')}</dd></div>)}
+      <div><dt>{usageText(language, 'compactions')}</dt><dd className="is-missing">{usageText(language, 'notRecorded')}</dd></div>
+    </dl>
+    <p>{usageText(language, 'workNote')}</p>
+  </section>;
+}
+
+function runWork(work: UsageSession['work'], language: LanguagePreference): string {
+  if (!work) return '';
+  return workKeys.filter(key => work[key] || key === 'commands' || key === 'fileChanges').map(key => {
+    const n = activityFormats[language].numbers.format(work[key]);
+    return `${usageText(language, key)}: ${work.partial ? usageText(language, 'atLeast', { n }) : n}`;
+  }).join(' · ');
 }
 
 export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOpenWorkflow, onOpenCard }: Props) {
@@ -202,6 +232,7 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
       <div><strong>{shown.runs > 0 && shown.unknownDurationCount === shown.runs ? '–' : displayDuration(formatUsageDuration(shown.knownDurationMs), language)}</strong><span>{t.totalTime}{shown.unknownDurationCount ? ` · ${shown.unknownDurationCount} ${t.missingTime}` : ''}</span></div>
     </div>
     <UsageConsumption usage={shown} />
+    <UsageWork usage={shown} />
     <div className="usage-outcomes" aria-label={t.moreOutcomes}><strong>{t.outcomes}</strong><span>{shown.completed} {t.completed}</span><span>{shown.stopped} {t.halted}</span><span>{shown.unknownOutcome} {t.unknown}</span><small>{t.exitHint}</small></div>
     <div className="usage-analysis">
       <section className="usage-agents" aria-label={t.byAgent}><div className="usage-section-head"><h3>{t.agents}</h3><span>{shown.agents.length} {t.during}</span></div>

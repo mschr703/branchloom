@@ -537,7 +537,7 @@ export class SessionRunner {
     let canPersistObservedEvents = true;
     const persistObservedEvents = () => {
       const events = decoder?.drainEvents() ?? [];
-      if (!events.length || !canPersistObservedEvents) return;
+      if (!events.length && !events.counts || !canPersistObservedEvents) return;
       try { recordCodexObservedEvents(this.store, row.id, events); }
       catch {
         canPersistObservedEvents = false;

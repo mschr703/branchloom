@@ -6,6 +6,17 @@ export type UsagePeriod = 7 | 30;
 
 /** Tokens and running time of the same runs. A run without a reading or without a known end is in neither. */
 export interface TokenRate { runs: number; tokens: number; durationMs: number }
+/** Counted work of the runs that report it. With partial runs every figure is a lower bound. */
+export interface WorkTotals {
+  countedRuns: number;
+  partialRuns: number;
+  commands: number;
+  fileChanges: number;
+  tools: number;
+  subagents: number;
+  cacheWriteRuns: number;
+  cacheWriteTokens: number;
+}
 export interface UsageDay {
   key: string;
   label: string;
@@ -35,6 +46,7 @@ export interface ProjectUsage {
   days: UsageDay[];
   tokens?: TokenTotals;
   rate?: TokenRate;
+  work?: WorkTotals;
 }
 
 export type UsageOutcome = 'running' | 'failed' | 'stopped' | 'completed' | 'unknown';
@@ -99,6 +111,20 @@ function includeRate(previous: TokenRate | undefined, session: UsageSession, dur
   return rate;
 }
 
+function includeWork(previous: WorkTotals | undefined, work: UsageSession['work']): WorkTotals | undefined {
+  if (!work) return previous;
+  const totals = previous ?? { countedRuns: 0, partialRuns: 0, commands: 0, fileChanges: 0, tools: 0, subagents: 0,
+    cacheWriteRuns: 0, cacheWriteTokens: 0 };
+  totals.countedRuns += 1;
+  if (work.partial) totals.partialRuns += 1;
+  for (const key of ['commands', 'fileChanges', 'tools', 'subagents'] as const) totals[key] += work[key];
+  if (work.cacheWriteTokens !== null) {
+    totals.cacheWriteRuns += 1;
+    totals.cacheWriteTokens += work.cacheWriteTokens;
+  }
+  return totals;
+}
+
 /** Null when there is no basis. Under a minute of running time the hourly figure would mostly be noise. */
 export function tokensPerHour(rate: TokenRate | undefined): number | null {
   return rate && rate.durationMs >= 60_000 ? Math.round(rate.tokens / (rate.durationMs / 3_600_000)) : null;
@@ -136,6 +162,7 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
   let runs = 0;
   let tokens: TokenTotals | undefined;
   let rate: TokenRate | undefined;
+  let work: WorkTotals | undefined;
   const seen = new Set<string>();
   const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
   for (const session of page.sessions) {
@@ -181,6 +208,7 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
       byCard.set(session.cardId, card);
     }
     card.runs += 1;
+    work = includeWork(work, session.work);
     if (session.tokens) {
       tokens = includeTokens(tokens, session.tokens);
       day.tokens = includeTokens(day.tokens, session.tokens);
@@ -211,7 +239,7 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
     origins, workflows: [...byWorkflow.values()].sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name, 'de')),
     cards: [...byCard.values()].map(({ agentIds: _agentIds, ...card }) => card)
       .sort((a, b) => b.runs - a.runs || a.title.localeCompare(b.title, 'de')),
-    days, ...(tokens ? { tokens } : {}), ...(rate ? { rate } : {}) };
+    days, ...(tokens ? { tokens } : {}), ...(rate ? { rate } : {}), ...(work ? { work } : {}) };
 }
 
 export function formatUsageDuration(ms: number): string {

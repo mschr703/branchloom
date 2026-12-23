@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { CodexEventBatch, CodexMachineEvent } from './codex-observed-events';
-import { codexTokenUsage, type CodexTokenUsage } from '../shared/usage';
+import { CodexWorkCounter } from './codex-work-counts';
+import { codexTokenUsage, type CodexTokenUsage, type RunWorkCounts } from '../shared/usage';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_PENDING = 64 * 1024;
@@ -81,6 +82,7 @@ export class CodexJsonlOutput {
   private observed: CodexEventBatch = [];
   private trimmedReceipt = false;
   private readonly failedFiles = new Set<string>();
+  private readonly work = new CodexWorkCounter();
   private unscopedFailure = false;
 
   /** A turn can finish normally even when a write was rejected. An unrelated
@@ -118,11 +120,16 @@ export class CodexJsonlOutput {
     return this.usage ? { ...this.usage } : null;
   }
 
+  /** Totals of this process so far, or null before the first structured event. */
+  workCounts(): RunWorkCounts | null { return this.work.counts(); }
+
   /** Drain metadata after feed/flush; the readable transcript API stays unchanged. */
   drainEvents(): CodexEventBatch {
     const events = this.observed;
     if (this.trimmedReceipt) events.usageAfterTrim = this.tokenUsage();
     this.trimmedReceipt = false;
+    const counts = this.work.drain();
+    if (counts) events.counts = counts;
     this.observed = [];
     return events;
   }
@@ -141,6 +148,7 @@ export class CodexJsonlOutput {
     while (newline !== -1) {
       const line = this.pending.slice(0, newline).replace(/\r$/, '');
       this.pending = this.pending.slice(newline + 1);
+      if (line.length > MAX_PENDING) this.work.lost();
       const result = line.length > MAX_PENDING
         ? { display: OVERSIZE_MESSAGE, threadId: null }
         : this.line(line);
@@ -150,6 +158,7 @@ export class CodexJsonlOutput {
     }
     if (this.pending.length > MAX_PENDING) {
       display += OVERSIZE_MESSAGE;
+      this.work.lost();
       this.pending = '';
       this.droppingOversizedLine = true;
     }
@@ -179,10 +188,12 @@ export class CodexJsonlOutput {
     const bracketedDiagnostic = /^\[[A-Z][A-Z0-9 _-]{1,20}\](?:\s|$)/.test(normalized);
     const looksStructured = normalized.startsWith('{') || normalized.startsWith('[') && !bracketedDiagnostic;
     try { event = JSON.parse(normalized); }
-    catch { return { display: this.displayEvent ? '' : looksStructured ? MALFORMED_EVENT_MESSAGE : `${line}\r\n`, threadId: null }; }
+    catch { if (looksStructured) this.work.lost();
+      return { display: this.displayEvent ? '' : looksStructured ? MALFORMED_EVENT_MESSAGE : `${line}\r\n`, threadId: null }; }
     if (!event || typeof event !== 'object' || !('type' in event))
       return { display: MALFORMED_EVENT_MESSAGE, threadId: null };
     const record = event as Record<string, unknown>;
+    this.work.observe(record);
     const observed = observedEvent(record);
     if (observed) {
       if (observed.kind === 'file-change' && (observed.result === 'failed' || observed.result === 'completed'))

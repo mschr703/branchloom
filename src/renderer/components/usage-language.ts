@@ -61,6 +61,24 @@ const texts = {
     'zh-CN': '没有智能体报告金额。标价并不是订阅的账单。',
     ru: 'Ни один агент не сообщил сумму. Цена по прайсу не равна счёту за подписку.',
   },
+  work: { de: 'Arbeitsschritte', en: 'Work steps', fr: 'Étapes de travail', 'zh-CN': '工作步骤', ru: 'Рабочие шаги' },
+  counted: {
+    de: 'Gezählte Läufe: {a} von {b}', en: 'Counted runs: {a} of {b}', fr: 'Exécutions comptées : {a} sur {b}',
+    'zh-CN': '已计数的运行：{a}/{b}', ru: 'Подсчитано запусков: {a} из {b}',
+  },
+  atLeast: { de: 'mindestens {n}', en: 'at least {n}', fr: 'au moins {n}', 'zh-CN': '至少 {n}', ru: 'не менее {n}' },
+  commands: { de: 'Befehle', en: 'Commands', fr: 'Commandes', 'zh-CN': '命令', ru: 'Команды' },
+  fileChanges: { de: 'Dateiänderungen', en: 'File changes', fr: 'Modifications de fichiers', 'zh-CN': '文件更改', ru: 'Изменения файлов' },
+  tools: { de: 'Werkzeugaufrufe', en: 'Tool calls', fr: 'Appels d’outils', 'zh-CN': '工具调用', ru: 'Вызовы инструментов' },
+  subagents: { de: 'Unteragenten', en: 'Sub-agents', fr: 'Sous-agents', 'zh-CN': '子智能体', ru: 'Подагенты' },
+  compactions: { de: 'Kontextverdichtungen', en: 'Context compactions', fr: 'Compactages du contexte', 'zh-CN': '上下文压缩', ru: 'Сжатия контекста' },
+  workNote: {
+    de: 'Gezählt werden Aufrufe, die Codex in einem Einzellauf meldet, auch fehlgeschlagene. Eine Dateiänderung ist ein Änderungsschritt und keine Zahl geänderter Dateien.',
+    en: 'Counts the calls that Codex reports in a single run, including failed ones. A file change is one editing step, not a number of changed files.',
+    fr: 'Compte les appels signalés par Codex dans une exécution unique, échecs compris. Une modification est une étape, pas un nombre de fichiers modifiés.',
+    'zh-CN': '统计 Codex 在单次运行中报告的调用，包括失败的调用。一次文件更改是一个编辑步骤，并不是已更改文件的数量。',
+    ru: 'Учитываются вызовы, о которых Codex сообщает в отдельном запуске, включая неудачные. Изменение файлов — это шаг правки, а не число изменённых файлов.',
+  },
   moreRuns: { de: 'Weitere Läufe anzeigen', en: 'Show more runs', fr: 'Afficher plus d’exécutions', 'zh-CN': '显示更多运行', ru: 'Показать ещё запуски' },
 } satisfies Record<string, Text>;
 

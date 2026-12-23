@@ -83,6 +83,7 @@ describe('real CLI process transports', () => {
       const usage = store.usageSessions({ projectId: card.projectId, since: new Date(Date.now() - 3_600_000).toISOString() });
       expect(usage.sessions[0]?.tokens).toEqual({ inputTokens: 500, cachedInputTokens: 400, outputTokens: 15 });
       expect(sessionRunEvidence(store, { projectId: card.projectId, sessionId: session.id }).tokens).toEqual(usage.sessions[0]?.tokens);
+      expect(usage.sessions[0]?.work).toMatchObject({ commands: 1, tools: 0, partial: false });
       expect(JSON.stringify(usage)).not.toContain('synthetic secret');
       const observed = store.db.prepare('SELECT kind, result, exit_code, file_count FROM codex_observed_events WHERE session_id = ? ORDER BY id').all(session.id);
       expect(observed).toEqual([

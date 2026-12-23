@@ -21,7 +21,7 @@ describe('Codex JSONL output', () => {
     ];
     output.feed(lines.map((line) => JSON.stringify(line)).join('\n') + '\n');
     const observed = output.drainEvents();
-    expect(observed).toEqual([
+    expect([...observed]).toEqual([
       { kind: 'turn-started' }, { kind: 'command-started' },
       { kind: 'command-finished', result: 'completed', exitCode: 0 },
       { kind: 'file-change', result: 'failed', fileCount: 1 },

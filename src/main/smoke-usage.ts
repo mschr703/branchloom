@@ -12,7 +12,9 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
   const direct = store.createSession({ cardId: card('Direct run').id, agentId });
   const decoder = new CodexJsonlOutput();
   const receipt = JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1200, cached_input_tokens: 960, output_tokens: 35 } });
-  decoder.feed(receipt + '\n' + receipt + '\n');
+  const command = JSON.stringify({ type: 'item.completed', item: { id: 'item_1', type: 'command_execution', command: 'synthetic', exit_code: 0, status: 'completed' } });
+  const tool = JSON.stringify({ type: 'item.completed', item: { id: 'item_2', type: 'web_search', query: 'synthetic' } });
+  decoder.feed([command, command, tool, receipt, receipt, ''].join('\n'));
   recordCodexObservedEvents(store, direct.id, decoder.drainEvents());
   store.finishSession(direct.id, 'exited', 0);
   const flowCard = card('Workflow run');
@@ -78,6 +80,9 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
     if (figure('Token gesamt') !== '1.235' || figure('Aus Cache gelesen') !== '960' || figure('Neue Eingabe') !== '240'
       || figure('Ausgabe') !== '35' || figure('Kosten') !== 'Nicht erfasst' || !consumption.textContent.includes('1 von 4'))
       throw new Error('Missing provider usage, coverage or cache details.');
+    const steps = document.querySelector('.usage-work')?.textContent ?? '';
+    if (!steps.includes('Befehle1') || !steps.includes('Werkzeugaufrufe1') || !steps.includes('Gezählte Läufe: 1 von 4')
+      || !steps.includes('KontextverdichtungenNicht erfasst')) throw new Error('Counted work or its coverage is wrong: ' + steps);
     const measure = [...document.querySelectorAll('.usage-measure button')].find((item) => item.textContent === 'Token');
     measure.click();
     const today = await wait(() => [...document.querySelectorAll('.usage-day')]
