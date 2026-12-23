@@ -78,9 +78,11 @@ function useChatPlanningScope(projectId: string, workspaceId: string | undefined
   return team.memberId ? { projectId, team: { workspaceId, expectedMemberId: team.memberId } } : null;
 }
 
+const sourceCount = (turn: ConversationTurn) => (turn.sources?.length ?? 0) + (turn.overview?.length ?? 0);
+
 /** Only what the person cannot see from the answer itself. The honest "not found" says it in words. */
 function basisNote(turn: ConversationTurn, t: typeof projectChatText[keyof typeof projectChatText]) {
-  if (turn.sources?.length) return '';
+  if (turn.sources?.length || turn.overview?.length) return '';
   return turn.basis === 'general' ? t.generalBasis : turn.unproven && turn.basis !== 'missing' ? t.unprovenBasis : '';
 }
 
@@ -89,6 +91,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const t = projectChatText[language];
   const locale = languageLocale(language);
   const kindName = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea } as const;
+  const overviewName = { board: t.boardOverview, ideas: t.ideasOverview, agents: t.agentsOverview } as const;
   const ideaCategories: Record<IdeaCategory, string> = { idea: t.idea, backlog: t.backlog, roadmap: t.roadmap };
   const projectId = snapshot.project.id;
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
@@ -281,7 +284,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       if (epoch !== projectEpoch.current) return;
       const completed: ConversationTurn[] = [...turns, { role: 'user', text: message.trim() },
         { role: 'assistant', text: answer.answer, sources: answer.sources, indexedAt: answer.index.indexedAt,
-          ...(answer.basis && { basis: answer.basis }), ...(answer.unproven && { unproven: true }), ...(answer.organize && { organize: answer.organize }),
+          ...(answer.basis && { basis: answer.basis }), ...(answer.unproven && { unproven: true }), ...(answer.overview && { overview: answer.overview }), ...(answer.organize && { organize: answer.organize }),
           ...(answer.organizeFrom && { organizeFrom: answer.organizeFrom }), ...(answer.organizeIds && { organizeIds: answer.organizeIds }),
           ...(recipient && { recipientKey: recipient.key }) }];
       setTurns(completed);
@@ -474,7 +477,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             </span>}
             <p>{turn.role === 'assistant' ? <ModelAnswerText text={turn.text} /> : turn.text}</p>
             {turn.role === 'assistant' && basisNote(turn, t) && <small className="project-chat-basis">{basisNote(turn, t)}</small>}
-            {turn.role === 'assistant' && turn.sources?.length ? <details className="project-chat-turn-sources"><summary>{turn.sources.length} {turn.sources.length === 1 ? t.source : t.sources} <span className="chat-sr-only">{t.forAnswer}</span></summary><ul>{turn.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}>
+            {turn.role === 'assistant' && sourceCount(turn) ? <details className="project-chat-turn-sources"><summary>{sourceCount(turn)} {sourceCount(turn) === 1 ? t.source : t.sources} <span className="chat-sr-only">{t.forAnswer}</span></summary><ul>{turn.overview?.map(id => <li key={id}>{overviewName[id]}</li>)}{turn.sources?.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}>
               {(hit.kind === 'task' && hit.cardId && onOpenCard) || (hit.kind === 'conversation' && hit.sessionId && onOpenSession) || (hit.kind === 'idea' && onOpenIdea)
                 ? <button type="button" onClick={() => openSource(hit)}>{kindName[hit.kind]} · {hit.title}<ArrowUpRight size={13} aria-hidden="true" /></button>
                 : <span>{kindName[hit.kind]} · {hit.title}</span>}

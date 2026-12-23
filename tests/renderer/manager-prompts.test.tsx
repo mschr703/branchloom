@@ -133,7 +133,9 @@ it('searches the visible team hint and rechecks access before replacing a pristi
   await click('.manager-prompts-toggle');
   await input(search(),'Vorschau');
   expect(button('[aria-selected=true]').dataset.question).toBe('board');
-  // The own ideas never go into a shared conversation.
+  // The own ideas and settings never go into a shared conversation.
+  await input(search(),'Denkstufen pro Spalte fehlen im Chat');
+  expect(button('[aria-selected=true]').dataset.question).toBe('models');
   await input(search(),'Sammlung wird nicht mitgesendet');
   expect(button('[aria-selected=true]').dataset.question).toBe('ideas');
   await input(search(),'Vorschau');
@@ -207,6 +209,8 @@ it.each(['de','en','fr','zh-CN','ru'] as const)('searches localized titles and h
   await input(box,t('models').toLocaleUpperCase(language));
   expect(host.querySelectorAll('[data-question]')).toHaveLength(1);
   expect(button('[data-question=models]').getAttribute('aria-selected')).toBe('true');
+  await input(box,t('ownModels'));
+  expect(button('[aria-selected=true]').dataset.question).toBe('models');
   await input(box,t('ownIdeas'));
   expect(host.querySelectorAll('[data-question]')).toHaveLength(1);
   expect(button('[data-question=ideas]').getAttribute('aria-selected')).toBe('true');

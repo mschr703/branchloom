@@ -34,11 +34,15 @@ export interface ProjectChatSuggestion {
   /** Several connected boxes. `steps` names them again for a place that takes only one note. */
   sketch?: ChatSketch;
 }
+/** The answer rests on a whole list instead of single cards. */
+export const chatOverviews = ['board', 'ideas', 'agents'] as const;
+export type ChatOverview = typeof chatOverviews[number];
 /** Kept with an answer, so a reopened conversation shows the same. */
 export interface ProjectChatFinding {
   basis?: ProjectChatBasis;
   /** The question was about the project, but no source supports this answer. */
   unproven?: true;
+  overview?: ChatOverview[];
   /** The person asked to order existing cards. Goal for a proposal that they still start and approve. */
   organize?: string;
   /** Only with `organize`: the ideas are meant and not the cards. */

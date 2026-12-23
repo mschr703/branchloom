@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowUpRight, Info, X } from 'lucide-react';
-import type { ChatSource, ProjectChatReply } from '../../shared/project-chat';
+import type { ChatOverview, ChatSource, ProjectChatReply } from '../../shared/project-chat';
 import { useUiLanguage } from '../ui-language';
 import { languageLocale } from '../language';
 import { projectChatText } from './project-chat-language';
@@ -8,7 +8,7 @@ import { ProjectChatContext } from './ProjectChatContext';
 
 type Props = {
   reply: ProjectChatReply | null;
-  previous?: { sources?: ChatSource[]; indexedAt?: string | null; restored?: boolean };
+  previous?: { sources?: ChatSource[]; overview?: ChatOverview[]; indexedAt?: string | null; restored?: boolean };
   active: boolean;
   onOpenCard?: (id: string) => void;
   onOpenSession?: (id: string) => void;
@@ -21,12 +21,14 @@ export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSes
   const t = projectChatText[language];
   const locale = languageLocale(language);
   const kinds = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea };
+  const overviews = { board: t.boardOverview, ideas: t.ideasOverview, agents: t.agentsOverview };
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const id = useId();
   const [shown, setShown] = useState(false);
   const open = active && shown;
   const sources = reply?.sources ?? previous?.sources ?? [];
+  const overview = (reply ?? previous)?.overview ?? [], count = sources.length + overview.length;
   const indexedAt = reply?.index.indexedAt ?? previous?.indexedAt;
   const label = reply || previous ? t.lastSources : t.chatInfo;
   function dismiss() {
@@ -65,7 +67,7 @@ export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSes
     <aside ref={panel} id={id} tabIndex={-1} aria-label={label} hidden={!open}
       className="project-chat-evidence project-chat-sources">
       <div className="project-chat-evidence-head">
-        <h3>{label}{sources.length > 0 && <span> · {sources.length}</span>}</h3>
+        <h3>{label}{count > 0 && <span> · {count}</span>}</h3>
         <button type="button" aria-label={t.closeInfo} onClick={dismiss}><X size={16} aria-hidden="true" /></button>
       </div>
       <p className="project-chat-muted">{t.privateHint}</p>
@@ -75,13 +77,13 @@ export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSes
       </details>
       {open && (reply || previous) && <>
         <p className="project-chat-muted">
-          {!sources.length ? t.noSources : [indexedAt && t.sourcesFrom + ' ' + new Date(indexedAt).toLocaleString(locale),
+          {!count ? t.noSources : [indexedAt && t.sourcesFrom + ' ' + new Date(indexedAt).toLocaleString(locale),
             previous?.restored && !reply && t.restored].filter(Boolean).join(' · ')}
         </p>
         {reply?.supplied && <ProjectChatContext language={language} supplied={reply.supplied}
           cited={reply.sources} kinds={kinds} />}
         {reply?.index.warning && <p className="project-chat-warning">{reply.index.warning}</p>}
-        {sources.length > 0 && <ol>{sources.map(hit => {
+        {count > 0 && <ol>{overview.map(id => <li key={id}><strong>{overviews[id]}</strong></li>)}{sources.map(hit => {
           const jump = hit.kind === 'task' && hit.cardId && onOpenCard ? () => onOpenCard(hit.cardId!)
             : hit.kind === 'conversation' && hit.sessionId && onOpenSession ? () => onOpenSession(hit.sessionId!)
             : hit.kind === 'idea' && onOpenIdea ? () => onOpenIdea(hit.sourceId) : null;

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { MAX_CHAT_SOURCES, ORGANIZE_GOAL_LIMIT, ORGANIZE_IDEAS_LIMIT, projectChatBases } from '../shared/project-chat';
-import type { ChatSource, ProjectChatBasis, ProjectChatThread, ProjectChatThreadInput, ProjectChatThreadSummary, ProjectChatTurn, SaveProjectChatThreadInput } from '../shared/project-chat';
+import { MAX_CHAT_SOURCES, ORGANIZE_GOAL_LIMIT, ORGANIZE_IDEAS_LIMIT, chatOverviews, projectChatBases } from '../shared/project-chat';
+import type { ChatOverview, ChatSource, ProjectChatBasis, ProjectChatThread, ProjectChatThreadInput, ProjectChatThreadSummary, ProjectChatTurn, SaveProjectChatThreadInput } from '../shared/project-chat';
 import { scanModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 
@@ -51,6 +51,7 @@ function validatedTurns(value: unknown): ProjectChatTurn[] {
       throw new Error('Invalid project chat recipient');
     if (turn.sources !== undefined && (!Array.isArray(turn.sources) || turn.sources.length > MAX_CHAT_SOURCES)) throw new Error('Invalid project chat sources');
     if (turn.basis !== undefined && !projectChatBases.includes(turn.basis as ProjectChatBasis)) throw new Error('Invalid project chat basis');
+    if (turn.overview !== undefined && (!Array.isArray(turn.overview) || turn.overview.length > chatOverviews.length || !turn.overview.every(id => chatOverviews.includes(id)))) throw new Error('Invalid project chat sources');
     const organize = turn.organize === undefined ? '' : string(turn.organize, ORGANIZE_GOAL_LIMIT, 'project chat goal').trim();
     if (turn.organizeFrom !== undefined && turn.organizeFrom !== 'ideas') throw new Error('Invalid project chat goal');
     if (turn.organizeIds !== undefined && (!Array.isArray(turn.organizeIds) || turn.organizeIds.length > ORGANIZE_IDEAS_LIMIT)) throw new Error('Invalid project chat goal');
@@ -58,6 +59,7 @@ function validatedTurns(value: unknown): ProjectChatTurn[] {
     return { role, text, sources: (turn.sources as unknown[] | undefined)?.map(source) ?? [],
       ...(typeof turn.recipientKey === 'string' && { recipientKey: turn.recipientKey }),
       ...(turn.basis !== undefined && { basis: turn.basis as ProjectChatBasis }), ...(turn.unproven === true && { unproven: true as const }),
+      ...((turn.overview as ChatOverview[] | undefined)?.length && { overview: turn.overview as ChatOverview[] }),
       ...(organize && { organize, ...(turn.organizeFrom && { organizeFrom: 'ideas' as const, ...(organizeIds.length && { organizeIds }) }) }),
       indexedAt: optionalString(turn.indexedAt ?? null, 60, 'project chat index date') };
   });

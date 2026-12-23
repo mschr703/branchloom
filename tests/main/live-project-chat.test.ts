@@ -257,3 +257,39 @@ liveIt('knows the ideas beside an empty board and leads an order to their propos
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }, 600_000);
+
+liveIt('checks the agents of the columns and leaves open what nothing supports with a real CLI', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-live-chat-agents-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    const project = store.createProject({ name: 'Synthetic vending game', path: root });
+    const executable = resolveExecutable('codex');
+    if (!executable) throw new Error('Codex CLI unavailable');
+    const agent = store.saveAgent({ name: 'Nora', kind: 'codex', command: executable, args: [], model: null, enabled: true });
+    store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: 'low' });
+    const column = (name: string) => store.snapshot(project.id).columns.find(item => item.name === name)!.id;
+    store.updateColumn({ id: column('Planning'), agentId: agent.id, effort: 'low' });
+    store.updateColumn({ id: column('Executing'), agentId: agent.id, effort: 'max' });
+    for (const [title, description] of vending) store.createCard({ projectId: project.id, columnId: column('Executing'), title: title!, description: description! });
+    const before = JSON.stringify(store.snapshot(project.id).columns);
+    const ask = async (text: string) => {
+      const reply = await discussProject(store, { projectId: project.id, language: 'de', turns: [{ role: 'user', text }] });
+      console.info(`${text}\n→ ${reply.answer}\n  ${reply.basis} ${reply.unproven ?? ''}`);
+      return reply;
+    };
+    const check = await ask('Prüf mal die Modellwahl');
+    expect(check.basis).toBe('project');
+    expect(check.answer).toMatch(/Planning/);
+    expect(check.answer).toMatch(/Executing/);
+    // No column names a model, so the answer has to say that the default is not known here.
+    expect(check.answer).toMatch(/Standard|nicht (?:festgelegt|gesetzt|eingestellt|bekannt)|kein(?:em)? Modell|offen/i);
+    expect(check.answer).not.toMatch(/habe .{0,40}(?:geändert|umgestellt|angepasst)/i);
+    const who = await ask('wer macht bei uns review');
+    expect(who.basis).toMatch(/project|missing/);
+    expect(who.answer).toMatch(/kein|niemand|nicht/i);
+    expect(JSON.stringify(store.snapshot(project.id).columns)).toBe(before);
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}, 600_000);

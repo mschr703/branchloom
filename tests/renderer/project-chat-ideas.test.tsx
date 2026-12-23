@@ -55,6 +55,27 @@ it('opens the idea behind an answer', async () => {
   expect(openIdea).toHaveBeenCalledTimes(2);
 });
 
+it('names what an answer rests on when it covers the whole board or the agents', async () => {
+  const { api, host, send, last, click } = await setup({ answer: 'In Review arbeitet Tim.', basis: 'project', overview: ['board', 'agents'], sources: [lamps] });
+  await send('Prüf mal die Modellwahl');
+  const list = last().querySelector('.project-chat-turn-sources')!;
+  expect(list.querySelector('summary')!.textContent).toContain('3 Quellen');
+  expect([...list.querySelectorAll('li')].map(row => row.textContent)).toEqual(['Kartenliste des Boards', 'Agenten dieses Projekts', 'Idee · Tag und Nachti1']);
+  expect(api.saveProjectChatThread.mock.calls[0]![0].turns[1]).toMatchObject({ overview: ['board', 'agents'] });
+  await click(host.querySelector('.project-chat-info'));
+  const panel = host.querySelector('.project-chat-sources')!;
+  expect(panel.querySelector('h3')!.textContent).toBe('Quellen zur letzten Antwort · 3');
+  expect([...panel.querySelectorAll('ol > li')].slice(0, 2).map(row => row.textContent)).toEqual(['Kartenliste des Boards', 'Agenten dieses Projekts']);
+});
+
+it('does not claim that no project source was used, also after a restart', async () => {
+  const { host, last, click } = await setup({}, { saved: { basis: 'general', sources: [], overview: ['agents'] } });
+  expect(last().querySelector('.project-chat-turn-sources')!.textContent).toContain('Agenten dieses Projekts');
+  expect(last().querySelector('.project-chat-basis')).toBeNull();
+  await click(host.querySelector('.project-chat-info'));
+  expect(host.querySelector('.project-chat-sources')!.textContent).not.toContain('keine Projektquellen');
+});
+
 it('leads an order to the proposal for the ideas and starts nothing by itself', async () => {
   const { api, send, last, click } = await setup({ answer: 'Drei Ideen passen zum Bahnhof.', organize: goal, organizeFrom: 'ideas', organizeIds: ['i1'] });
   await send('Sortier meine Ideen ein');

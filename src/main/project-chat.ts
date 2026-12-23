@@ -5,7 +5,7 @@ import { localRunEvidence } from './local-session-report';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { localProject } from './worktree-basis';
 import { MAX_CHAT_SOURCES, projectChatBases } from '../shared/project-chat';
-import type { ChatSource, ProjectChatBasis, ProjectChatRun, ProjectChatInput, ProjectChatReply, ProjectChatSuggestion } from '../shared/project-chat';
+import type { ChatOverview, ChatSource, ProjectChatBasis, ProjectChatRun, ProjectChatInput, ProjectChatReply, ProjectChatSuggestion } from '../shared/project-chat';
 import type { ProjectMemoryHit } from '../shared/project-memory-index';
 import type { Card } from '../shared/types';
 import { describeSketch, MAX_SKETCH_BOXES, readSketch, SKETCH_SHAPES, type ChatSketch } from '../shared/chat-sketch';
@@ -21,6 +21,7 @@ import { descriptionSearch } from './team-manager-descriptions';
 import { BOARD_SOURCE, boardContext, type BoardContext } from './project-board-context';
 import { IDEAS_SOURCE, ideaContext, ideasPrompt, mentionsIdeas, NO_IDEAS, orderedIdeas, organizeFields, type IdeaContext } from './project-idea-context';
 import { listIdeas } from './ideas';
+import { AGENTS_SOURCE, agentContext, agentsPrompt, mentionsAgents, type AgentContext } from './project-agent-context';
 import { boardPrompt, correctionFor, HOW_TO_TALK, INFO_OR_TASK, NO_ACTION, organizeGoal, organizeRule, replyLanguage, sourceKey, withTitles } from './manager-prompt';
 import { changeFields, changeFrom, changeRule, NO_CHANGE, openChange, openChangeRule, readCardChange } from './chat-card-change';
 import { conversationScope, unprovenText, withoutGeneralLabel, type ChatScope } from './project-chat-scope';
@@ -128,12 +129,12 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
   return { index, compact: undefined, sources: [...found.values()].slice(0, 8) };
 }
 
-type Answer = Pick<ProjectChatReply, 'answer' | 'basis' | 'unproven' | 'organize' | 'organizeFrom' | 'organizeIds' | 'sources' | 'suggestion'>;
-type Evidence = { sources: ProjectMemoryHit[]; board?: BoardContext; ideas?: IdeaContext; scope: ChatScope; run?: boolean;
+type Answer = Pick<ProjectChatReply, 'answer' | 'basis' | 'unproven' | 'overview' | 'organize' | 'organizeFrom' | 'organizeIds' | 'sources' | 'suggestion'>;
+type Evidence = { sources: ProjectMemoryHit[]; board?: BoardContext; ideas?: IdeaContext; agents?: AgentContext; scope: ChatScope; run?: boolean;
   /** Absent where a card is not the person's alone to change. */ changeable?: { cards: readonly Card[]; references: readonly string[] } };
 
 /** `problem` tells the agent what to repair. The answer beside it is what remains if it cannot. */
-function parseReply(raw: string, { sources, board, ideas, scope, run, changeable }: Evidence, unproven: string): { reply: Answer; problem?: string } {
+function parseReply(raw: string, { sources, board, ideas, agents, scope, run, changeable }: Evidence, unproven: string): { reply: Answer; problem?: string } {
   let value: unknown;
   try { value = JSON.parse(raw); } catch { throw new Error('The project agent returned invalid JSON'); }
   if (!value || typeof value !== 'object') throw new Error('The project agent returned invalid JSON');
@@ -153,8 +154,8 @@ function parseReply(raw: string, { sources, board, ideas, scope, run, changeable
   // The same card can stand on the board and among the detailed sources. The detailed text wins.
   const byKey = new Map([...listed, ...[...listed.map(([, hit]) => hit), ...sources].map(hit => [sourceKey(hit), hit] as const)]);
   const ids = [...new Set(item.citedSourceIds as string[])];
-  const whole = [board && BOARD_SOURCE, ideas && IDEAS_SOURCE];
-  const unknown = ids.filter(id => !byKey.has(id) && !whole.includes(id));
+  const whole: (ChatOverview | undefined)[] = [board && BOARD_SOURCE, ideas && IDEAS_SOURCE, agents && AGENTS_SOURCE];
+  const unknown = ids.filter(id => !byKey.has(id) && !whole.some(item => item === id));
   const cited = new Map(ids.flatMap(id => byKey.get(id) ?? []).map(hit => [sourceKey(hit), byKey.get(sourceKey(hit))!] as const));
   const fields = item.suggestionKind === 'change' ? changeFrom(item) : undefined;
   if (item.suggestionKind === 'change' && !fields) throw new Error('The project agent returned an invalid answer');
@@ -168,7 +169,8 @@ function parseReply(raw: string, { sources, board, ideas, scope, run, changeable
   const order = orderedIdeas(item, ideas, activeCards);
   const organize = organizeGoal(item.organizeGoal, order.meant ? Infinity : activeCards);
   if (organize) for (const id of order.ids) cited.set(sourceKey(byKey.get(id)!), byKey.get(id)!);
-  const proven = cited.size > 0 || ids.some(id => whole.includes(id));
+  const overview = whole.flatMap(id => id && ids.includes(id) ? [id] : []);
+  const proven = cited.size > 0 || overview.length > 0;
   if (basis === 'project' && !proven) return { reply: { answer: unproven, basis: 'missing', unproven: true, sources: [], suggestion: null },
     // Without the board there is nothing to cite. The next request brings it.
     problem: scope === 'general' ? undefined : unknown.length ? `cited IDs that were not supplied (${JSON.stringify(unknown.slice(0, 5))})`
@@ -182,7 +184,7 @@ function parseReply(raw: string, { sources, board, ideas, scope, run, changeable
     : null;
   return { reply: { answer: withTitles(withoutGeneralLabel(item.answer.trim()), cited, board, ideas), basis,
     // Nothing is hidden, but the person sees that no card supports this answer to a project question.
-    ...(!proven && scope === 'project' && basis !== 'missing' && !organize && !suggestion && { unproven: true as const }),
+    ...(!proven && scope === 'project' && basis !== 'missing' && !organize && !suggestion && { unproven: true as const }), ...(overview.length && { overview }),
     ...(organize && { organize, ...(order.meant && { organizeFrom: 'ideas' as const, ...(order.ids.length && { organizeIds: order.ids.map(id => byKey.get(id)!.sourceId) }) }) }), sources: [...cited.values()].slice(0, MAX_CHAT_SOURCES), suggestion },
   ...(unknown.length ? { problem: `cited IDs that were not supplied (${JSON.stringify(unknown.slice(0, 5))})` } : change?.problem && { problem: change.problem }) };
 }
@@ -291,8 +293,9 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   const board = snapshot && boardContext(snapshot.cards, snapshot.columns, question.text, { references: snapshot.references,
     archived: asksForProjectPlan(question.text), keep: [...detailed.flatMap(hit => hit.kind === 'task' && hit.cardId ? [hit.cardId] : []), ...(Array.isArray(input.change?.cardIds) ? input.change.cardIds : [])] });
   const own = !!snapshot && localProject(store, input.projectId);
-  const ideas = own ? ideaContext(listIdeas(store, input.projectId), question.text, conversation.questions.slice(-2),
-    mentionsIdeas([question.text, ...conversation.questions.slice(-2)])) : undefined;
+  const recent = [question.text, ...conversation.questions.slice(-2)];
+  const ideas = own ? ideaContext(listIdeas(store, input.projectId), question.text, conversation.questions.slice(-2), mentionsIdeas(recent)) : undefined;
+  const agents = snapshot && agentContext(store, snapshot, mentionsAgents(recent));
   const changeable = own ? { cards: snapshot.cards, references: snapshot.references ?? [] } : undefined;
   const numbers = new Map([...board?.hits ?? []].map(([id, hit]) => [hit.sourceId, id]));
   const change = changeable && openChange(input.change, numbers);
@@ -308,6 +311,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     ...context.map((source, index) => ({ field: `Indexed source ${index + 1}`, text: JSON.stringify(source) })),
     ...(board ? [{ field: 'Board', text: JSON.stringify([board.columns, board.rows]) }] : []),
     ...(ideas ? [{ field: 'Ideas', text: JSON.stringify(ideas.rows) }] : []),
+    ...(agents ? [{ field: 'Agents', text: JSON.stringify(agents) }] : []),
     ...(sketch ? [{ field: 'Sketch', text: JSON.stringify(sketch) }] : []),
     ...(change ? [{ field: 'Change', text: JSON.stringify(change) }] : []),
   ]);
@@ -325,6 +329,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     ...(board ? [
       organizeRule('that a proposal can be started below'), INFO_OR_TASK,
       ...(ideas ? ideasPrompt(ideas) : [NO_IDEAS]),
+      ...(agents ? agentsPrompt(agents) : []),
       'When the person asks for a new card, note or plan, fill suggestionKind task or canvas with a finished draft they can edit. Do not claim that it was saved or started, and do not suggest a new card when an existing one already covers it. Use suggestionKind none when no useful suggestion follows.',
       ...(change ? [openChangeRule] : []),
       changeable ? changeRule : 'A single card of this shared project is changed on the card itself, not here. ' + NO_CHANGE,
@@ -340,7 +345,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     ...(sketch ? [`Current sketch: ${JSON.stringify({ suggestionTitle: sketch.title, ...describeSketch(sketch) })}`] : []),
     `Conversation: ${JSON.stringify(turns.map(({ role, text }) => ({ role, text })))}`,
   ].join('\n\n');
-  const reply = await answered(prompt, { sources: detailed, board, ideas, scope, run: input.run !== undefined, changeable });
+  const reply = await answered(prompt, { sources: detailed, board, ideas, agents, scope, run: input.run !== undefined, changeable });
   if (input.run !== undefined) {
     const current = projectRunSources(store, input.projectId, input.run).sources[0];
     if (!current || current.cardId !== sources[0]?.cardId || current.sessionId !== sources[0]?.sessionId)

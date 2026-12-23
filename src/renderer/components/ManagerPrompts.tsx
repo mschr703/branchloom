@@ -34,7 +34,8 @@ export function ManagerPrompts({scope, project, hasCards, partial, disabled, tex
   const occupied = !!text && !pristine;
   useEffect(() => { if (!text) setChosen(undefined); }, [text]);
   function hint(key: ManagerPrompt) {
-    if (key === 'ideas' && !scope.team) return t('ownIdeas');
+    if (!scope.team && key === 'ideas') return t('ownIdeas');
+    if (!scope.team && key === 'models') return t('ownModels');
     if (key !== 'board') return t(`${key}Hint`);
     if (!hasCards) return t('empty');
     return (partial ? t('partial') + ' ' : '') + t(scope.team ? 'preview' : 'boardHint');
