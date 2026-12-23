@@ -10,7 +10,7 @@ import type { PlanningKind } from '../../src/shared/project-planning';
 import { gameCards, statedCards, type GameCard } from './synthetic-game-board';
 
 const goal = 'Sortier mal die Karten. Einige erklären nur das Spiel und sind keine Aufgaben. Fehler zuerst, dann eine erste spielbare Fassung.';
-const bugColumn = 'Fehler';
+const bugColumn = 'Fehler', ruleColumn = 'Regeln und Konzepte';
 const isInfo = (kind?: PlanningKind) => kind === 'concept' || kind === 'reference';
 const fits: Record<GameCard['kind'], (kind?: PlanningKind) => boolean> = {
   info: isInfo, task: kind => kind === 'task', bug: kind => kind === 'task', mixed: kind => kind === 'mixed', unclear: kind => kind === 'unclear',
@@ -51,7 +51,7 @@ async function order(count: number, run?: PlannerRunner) {
   const chosen = Array.from({ length: count }, (_, i) => all[count === all.length ? i : i * step + i % step]!)
     .map(card => ({ ...card, home: card.column, column: ['Ideen', 'To Do', 'In Arbeit'].indexOf(card.column) }));
   // Two columns that name a topic. The planner may propose them, all others report the state of work.
-  const { state, rows, seconds } = await propose(chosen, [bugColumn, 'Regeln und Konzepte'], run);
+  const { state, rows, seconds } = await propose(chosen, [bugColumn, ruleColumn], run);
   // How often each proposed area stands for each invented area.
   const areas: Record<string, Record<string, number>> = {};
   for (const { card, area } of rows) if (area) (areas[area] ??= {})[card.area] = (areas[area]![card.area] ?? 0) + 1;
@@ -121,6 +121,9 @@ it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1').each([25, 275])('orders %
   expect(areas.count).toBeLessThanOrEqual(30);
   expect(rows.filter(row => row.target === bugColumn && row.card.kind !== 'bug').length).toBeLessThanOrEqual(count * 0.04);
   if (count > 100) expect(rows.some(row => row.target === bugColumn)).toBe(true);
+  // Explanations report no work, so they find their column from everywhere on the board.
+  expect(share(['info'], row => row.target === ruleColumn)).toBeGreaterThanOrEqual(0.7);
+  expect(rows.filter(row => row.target === ruleColumn && row.card.kind !== 'info').length).toBeLessThanOrEqual(count * 0.04);
 }, 1_800_000);
 
 const stated = statedCards.map(card => ({ ...card, column: 0 }));

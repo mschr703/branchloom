@@ -149,6 +149,26 @@ it('proposes a column and an area only where the board leaves room for it', asyn
   expect([f.order('Fehler'), f.order('Review')]).toEqual([['Tür klemmt am kai'], ['Schild malen am markt']]);
 });
 
+it('takes an explanation out of a column that reports work, but never finished or protected cards', async () => {
+  const f = fixture(), seen: Prompt[] = [];
+  for (const [name, column] of [['Regeln', 'Fehler'], ['Closed', 'Review']]) f.store.db.prepare('UPDATE columns SET name=? WHERE id=?').run(name, f.columns[column!]);
+  const rule = f.card('Regel Münzen', 'In Arbeit'), task = f.card('Kasse bauen', 'In Arbeit'), old = f.card('Regel Ebbe', 'Review'), automatic = f.card('Regel Netz', 'Automatik'), checked = f.card('Regel Waage', 'In Arbeit');
+  const open = f.card('Regel Tausch'), unclear = f.card('Regel oder Kran?', 'In Arbeit');
+  f.reviewed(checked);
+  const { row, confirm, plan } = await propose(f, sorter(seen, (answer, input) => {
+    const all = input.items.map(item => item.n), unsure = input.items.filter(item => item.title.endsWith('?')).map(item => item.n);
+    const rules = input.items.filter(item => item.title.startsWith('Regel') && !unsure.includes(item.n)).map(item => item.n);
+    return { ...answer, moves: [{ column: 2, items: all }], triage: { task: all.filter(n => !rules.includes(n) && !unsure.includes(n)), concept: rules, reference: [], mixed: [], unclear: unsure, now: [] } };
+  }));
+  expect(seen[0]!.columns?.map(column => column.name)).toEqual(['Ideen', 'Regeln']);
+  for (const id of [rule, open]) expect(row(id)).toMatchObject({ kind: 'concept', columnId: f.columns.Fehler });
+  for (const id of [task, old, automatic, checked, unclear]) expect(row(id)).not.toHaveProperty('columnId');
+  const choices = plan.suggestions.map(({ id, kind, timing, priority }) => ({ id, kind: kind!, timing: timing!, priority }));
+  await confirm([edit(rule, { columnId: f.columns.Fehler, reference: true })], choices);
+  expect([f.order('Fehler'), f.store.snapshot(f.projectId).references]).toEqual([['Regel Münzen'], [rule]]);
+  expect(f.store.snapshot(f.projectId)).not.toHaveProperty('stateSources');
+});
+
 it('uses one spelling of an area across a large board', async () => {
   const f = fixture(), seen: Prompt[] = [];
   f.card('Alte Karte', 'Fehler', 'Markt');

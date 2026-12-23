@@ -170,7 +170,8 @@ const instructions = [
 const areaRule = 'areas: fachliche Bereiche des Projekts, zum Beispiel ein Spielsystem, ein Ort oder die Technik. Nie Arbeitsstand, Reihenfolge oder Kartentyp. ' +
   'Höchstens ' + areaLimit + ' kurze Namen. Übernimm passende Namen aus der Liste areas in den Daten wörtlich. Karten ohne klaren Bereich weglassen.\n';
 const columnRule = 'moves: nur Karten, die inhaltlich eindeutig in eine andere der Spalten unter columns gehören, zum Beispiel ein Fehler in eine Spalte für Fehler. ' +
-  'column ist deren c. Sonst bleibt die Karte, wo sie ist. Leere Liste ist erlaubt.\n';
+  'column ist deren c. Eine Erklärung darf dafür auch eine Spalte mit Arbeitsstand verlassen. Allgemeine Eingangsspalten wie To Do sind kein Ziel. ' +
+  'Sonst bleibt die Karte, wo sie ist. Leere Liste ist erlaubt.\n';
 /** Ideas go to one column unless a plan names another. A general entry column would only repeat that choice. */
 const ideaColumnRule = 'moves: nur Einträge, die inhaltlich eindeutig in eine der Spalten unter columns gehören, zum Beispiel ein Fehler in eine Spalte für Fehler. ' +
   'column ist deren c. Allgemeine Eingangsspalten wie To Do nie nennen. Leere Liste ist erlaubt.\n';
@@ -372,7 +373,8 @@ export async function designProjectPlan(input: {
         (additions.get(n)??[]).every(parent=>firstTasks.has(parent))) firstTasks.add(n);
     const area=areas.get(n), target=targets.get(n), from=cards[n-1]!.columnId;
     // Whatever already reports a state was put there by work or by a person. That is newer than any text.
-    const free=ideas || topical.some(column=>column.id===from), list=ideas && listed(cards[n-1]!) || undefined;
+    // An explanation has no state of its own, so it may leave such a column. A finished one stays as a record.
+    const free=ideas || topical.some(column=>column.id===from) || explains(n) && named.some(column=>column.id===from && !finishesWork(column.name)), list=ideas && listed(cards[n-1]!) || undefined;
     const state=free && !explains(n) && (stated.get(n) ?? (list?.passage && reports(list.column.name) && list)) || undefined;
     const topic=target ?? (list && !reports(list.column.name) && list.column.id);
     const move=state ? state.column.id : free && columns.length && topic && topic!==from && (kind==='task' || explains(n)) && topic;
