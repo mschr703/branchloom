@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { TASK_REASONS, type TeamCardTask } from '../shared/team-card-task';
+import { fixedTask, TASK_REASONS, type TeamCardTask } from '../shared/team-card-task';
 import { cardCriteria } from './card-acceptance';
 import { approvedDesignContext } from './design-guide';
 import { assertSafeModelContext, sharedTeamTitle } from './sensitive-content';
@@ -7,23 +7,25 @@ import { largerCard } from './start-package';
 import type { StudioStore } from './store';
 import { coordinationForCard } from './team-coordination';
 import { finishedTeamCards } from './team-finished-cards';
-import { earlierTeamRun } from './team-run-notes';
+import { teamReferences, teamRules } from './team-project-context';
+import { earlierTeamRun } from './team-shared-runs';
 import { taskChangeReasons } from './task-revisions';
 
 export function teamCardTask(store: StudioStore, cardId: string, hosted: boolean): TeamCardTask {
   const card = store.card(cardId);
-  const larger = largerCard(store, cardId);
+  const larger = largerCard(store, cardId), rules = teamRules(store, card.projectId), references = teamReferences(store, cardId, hosted);
   return { area: card.planningArea ?? '', labels: card.labels, nextStep: card.nextStep ?? '',
     criteria: cardCriteria(store, cardId).map((item) => item.text),
     // The board shows the same titles in the same way.
     larger: larger && { title: sharedTeamTitle(larger.title), parts: larger.parts.map(sharedTeamTitle) },
     reasons: taskChangeReasons(store, cardId).slice(-TASK_REASONS), design: approvedDesignContext(store, card.projectId),
     // Cards of a team agreement already pass their notes on through it.
-    ...(!coordinationForCard(store, cardId) && { previous: earlierTeamRun(store.db, cardId) }), predecessors: finishedTeamCards(store, cardId, hosted) };
+    ...(!coordinationForCard(store, cardId) && { previous: earlierTeamRun(store, cardId) }), ...(rules && { rules }),
+    ...(references && { references }), predecessors: finishedTeamCards(store, cardId, hosted) };
 }
 
-/** The design rules have a revision of their own that is fixed with the reservation. An earlier card may still get a newer result. */
-const digest = ({ design: _design, predecessors: _predecessors, ...task }: TeamCardTask) => createHash('sha256').update(JSON.stringify(task)).digest('hex');
+/** The design rules have a revision of their own that is fixed with the reservation. */
+const digest = (task: TeamCardTask) => createHash('sha256').update(JSON.stringify({ ...fixedTask(task), design: undefined })).digest('hex');
 
 /** Fix the task with the reservation, so that no device starts with words that have changed since. */
 export function reserveCardTask(store: StudioStore, cardId: string, hosted: boolean): string {

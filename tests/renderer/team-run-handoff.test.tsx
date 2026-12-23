@@ -74,6 +74,14 @@ it('keeps the words and says why if they could not be deleted', async () => {
   expect(host.querySelector('[role="alert"]')!.textContent).toBeTruthy();
 });
 
+it('says when the run was one of the device with the project, which nobody deletes from here', async () => {
+  saved = left({ onHost: true });
+  await show();
+  expect(host.querySelector('summary')!.textContent).toContain('Gerät mit dem Projekt');
+  expect(host.textContent).toContain('Beds show their harvest day');
+  expect(button('Löschen')).toBeUndefined();
+});
+
 it('names a run that did not finish and words that a person changed, in the language of the app', async () => {
   saved = left({ finished: false, edited: true });
   await show({}, 'en');

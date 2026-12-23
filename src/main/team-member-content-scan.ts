@@ -51,7 +51,7 @@ function safePath(path: string): string {
   return path;
 }
 
-function sensitivePath(path: string): boolean {
+export function sensitivePath(path: string): boolean {
   return path.split('/').some((part) =>
     /^(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.git-credentials|id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|jks|keystore)|credentials(?:\..*)?|secrets?(?:\..*)?)$/i.test(part));
 }

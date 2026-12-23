@@ -2,6 +2,9 @@ import { DESIGN_RULE_LIMIT } from './design-guide';
 import { checkedEarlierRun, type TeamEarlierRun } from './team-earlier-run';
 import { checkedFinishedCards, type TeamFinishedCard } from './team-finished-card';
 
+/** At most the first entries of a longer list. */
+export interface TeamTaskList { entries: string[]; total: number }
+
 /** What a team card says about its task besides title and description. The team server sends it only to people
  * who may start agents in the project, before a start and with it. Never store it in a report or on the board. */
 export interface TeamCardTask {
@@ -18,11 +21,17 @@ export interface TeamCardTask {
   /** What the last run of the card left, null if there is none. Missing where runs pass their notes on in another way:
    * within a team agreement, or if the team server is older. Then nobody asks for them either. */
   previous?: TeamEarlierRun | null;
+  /** Rules of the project that are switched on. */
+  rules?: TeamTaskList;
+  /** Files and folders of the project, as paths. A folder ends with a slash. */
+  references?: TeamTaskList;
   /** The finished cards this one builds on, newest first. Missing if the team server is older. */
   predecessors?: TeamFinishedCard[];
 }
 
 export const TASK_REASONS = 10;
+export const TASK_RULES = 10;
+export const TASK_REFERENCES = 20;
 
 /** Read only known fields. A newer team server may say more. */
 export function checkedCardTask(value: unknown): TeamCardTask {
@@ -34,12 +43,22 @@ export function checkedCardTask(value: unknown): TeamCardTask {
     if (!Array.isArray(input) || input.length > count) throw Error('Team card task is invalid.');
     return input.map((item) => text(item, most, 1));
   };
+  const part = ({ entries, total }: Partial<TeamTaskList>, count: number, most: number): TeamTaskList => {
+    const shown = list(entries, count, most);
+    if (!Number.isSafeInteger(total) || total! < shown.length) throw Error('Team card task is invalid.');
+    return { entries: shown, total: total! };
+  };
   if (!value || typeof value !== 'object') throw Error('Team card task is invalid.');
-  const { area, labels, nextStep, criteria, larger, reasons, design, previous, predecessors } = value as Partial<TeamCardTask>;
+  const { area, labels, nextStep, criteria, larger, reasons, design, previous, rules, references, predecessors } = value as Partial<TeamCardTask>;
   if (larger === undefined) throw Error('Team card task is invalid.');
   return { area: text(area, 80), labels: list(labels, 12, 32), nextStep: text(nextStep, 240), criteria: list(criteria, 30, 500),
     larger: larger && { title: text(larger.title, 200, 1), parts: list(larger.parts, 30, 200) },
     reasons: list(reasons, TASK_REASONS, 1_000), design: text(design, DESIGN_RULE_LIMIT + 1_000),
     ...(previous !== undefined && { previous: previous && checkedEarlierRun(previous) }),
+    ...(rules !== undefined && { rules: part(rules ?? {}, TASK_RULES, 2_000) }),
+    ...(references !== undefined && { references: part(references ?? {}, TASK_REFERENCES, 1_000) }),
     ...(predecessors !== undefined && { predecessors: checkedFinishedCards(predecessors) }) };
 }
+
+/** What a reservation fixes. An earlier card may still get a newer result until the run starts. */
+export const fixedTask = ({ predecessors: _predecessors, ...task }: TeamCardTask) => task;

@@ -36,6 +36,8 @@ export interface RunHandoff {
   finished: boolean;
   /** Null when the agent left none. */
   notes: HandoffNotes | null;
+  /** The notes are the whole last message of the agent. Nobody wrote it for others to read. */
+  bare?: true;
   editedAt: string | null;
   /** A member's agent worked on this team card, in a worktree of another device. */
   elsewhere?: true;

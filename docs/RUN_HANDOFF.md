@@ -42,7 +42,7 @@ Bei einer Teamkarte gilt dasselbe, egal ob die Vorgängerkarte auf dem Gerät mi
 
 - Wer im Projekt Agenten starten darf, bekommt die Ergebnisse vom Teamserver, in der Vorschau und beim Start. Andere Mitglieder sehen sie nicht.
 - Startet die Person, auf deren Gerät das Projekt liegt, bekommt ihr Agent auch die Ergebnisse aus Läufen der Mitglieder.
-- Berichte und Dateinamen aus Läufen auf dem Gerät mit dem Projekt gehen nicht an Mitglieder. Ihr Agent erfährt nur, dass die Karte fertig ist und ob ihr Code im Startstand liegt.
+- Auch Berichte aus Läufen auf dem Gerät mit dem Projekt gehen mit, siehe [Eigene Läufe im Team](#eigene-läufe-im-team).
 - Haben zwei Karten dieselbe Team-Absprache, kommt das Ergebnis nur über die Absprache. Wartet die Karte zusätzlich auf eine Karte außerhalb davon, geht deren Ergebnis wie oben mit.
 - Fehlt der Code einer Vorgängerkarte im Startstand oder ist das nicht sicher, steht das beim Mitglied über dem Startknopf. Der Start bleibt möglich, und der Agent erfährt es. Übernehmen kann das Ergebnis nur, wer das Projekt auf dem eigenen Gerät hat, siehe [Ergebnis eines Mitglieds](TEAM_MEMBER_HANDOFF.md).
 - Ein älterer Teamserver kennt das nicht. Dann fehlt dieser Teil.
@@ -58,8 +58,17 @@ Startet ein Mitglied eine Teamkarte mit dem eigenen Agenten, hängt der Agent di
 - Nicht gefragt wird bei eigenen Programmen, bei Läufen in einem eigenen Repository, bei Läufen mit **Ergänzungen** und bei Karten mit einer Team-Absprache, die ihre Ergebnisse selbst weitergibt.
 - Ein älterer Teamserver kennt Übergaben nicht. Dann wird keine erbeten und keine geschickt.
 
+## Eigene Läufe im Team
+
+In einem Teamprojekt bekommen Agenten der Mitglieder auch die Berichte aus Läufen auf dem Gerät mit dem Projekt: für den nächsten Lauf derselben Karte und als Ergebnis einer Vorgängerkarte. Lesen können sie nur Mitglieder, die im Projekt Agenten starten dürfen. An der Karte steht das unter **Übergabe**.
+
+- Es geht nur mit, was der Agent als Übergabe geschrieben hat. Hat er keine geschrieben und Branchloom zeigt stattdessen seine letzte Nachricht, bleibt sie auf diesem Gerät. Änderst du sie, geht dein Text mit.
+- Ein Text mit erkannten Zugangsdaten oder privaten Pfaden fällt weg, ebenso Dateinamen, die nach Zugangsdaten aussehen. Lagen vor dem Lauf schon Änderungen im Ordner, gehen keine Dateinamen mit, weil sie zu etwas anderem gehören können.
+- **Löschen** und **Ändern** gehen nur auf dem Gerät mit dem Projekt. Danach bekommen neue Läufe der Mitglieder den alten Text nicht mehr. Laufende haben ihn schon.
+- Terminalausgabe, Kartengespräche und deine Antworten auf Fragen von Agenten gehen nicht mit.
+
 ## Grenzen
 
 - **Geprüft, laut Agent** ist seine eigene Aussage. Sie belegt keinen Test, erfüllt kein [Abnahmekriterium](CARD_ACCEPTANCE.md) und gibt keine Karte frei.
 - Die Dateiliste stammt aus dem Stand am Ende des Laufs. Lagen vorher schon Änderungen im Ordner, steht das dabei, denn sie lassen sich dann nicht sicher trennen. Gespeichert werden höchstens acht Dateinamen und die Gesamtzahl.
-- Übergaben von Läufen auf diesem Gerät bleiben in seiner lokalen Datenbank und gehen nicht ins Team, auch nicht an Agenten der Mitglieder. Übergaben von Mitgliedern liegen beim Teamserver. Beide gehen nicht in ein [Projektpaket](PROJECT_PACKAGE.md) und verschwinden mit der Karte.
+- Übergaben von Läufen auf diesem Gerät liegen in seiner lokalen Datenbank. Mitglieder bekommen sie nur, solange dieses Gerät selbst der Teamserver ist. Läuft das Team über einen Cloud-Dienst, kommen sie dort nicht an. Übergaben von Mitgliedern liegen beim Teamserver. Beide gehen nicht in ein [Projektpaket](PROJECT_PACKAGE.md) und verschwinden mit der Karte.

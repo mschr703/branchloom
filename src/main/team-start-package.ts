@@ -10,7 +10,7 @@ import { readOnlyNote } from './phase-access';
 import { resultModelHint } from './result-model-hint';
 import { earlierRunText, handoffRequests, includes } from './run-handoff';
 import type { ModelContextField } from './sensitive-content';
-import { areaPart, changePart, criteriaPart, nextStepPart, PREVIOUS_LIMIT, resultParts, splitPart, type StartPart } from './start-package';
+import { areaPart, changePart, criteriaPart, nextStepPart, PREVIOUS_LIMIT, referencesPart, resultParts, rulesPart, splitPart, type StartPart } from './start-package';
 
 /** Everything one run of a team card gets on this device. */
 export interface MemberStart {
@@ -37,8 +37,8 @@ export interface MemberStart {
 const leavesHandoff = ({ task, repository, receive, agentKind }: MemberStart) =>
   task?.previous !== undefined && !repository && !receive && agentKind !== undefined && agentKind !== 'custom';
 
-const earlierRun = ({ runId, edited, ...run }: TeamEarlierRun, folder: NonNullable<MemberStart['folder']>) => earlierRunText({ ...run, sessionId: runId, projectId: '', cardId: '',
-  agentName: '', state: 'exited', editedAt: edited ? run.endedAt : null, elsewhere: true, git: run.git && { ...run.git, preexisting: false, lines: null } }, { ...folder, room: PREVIOUS_LIMIT });
+const earlierRun = ({ runId, onHost, edited, ...run }: TeamEarlierRun, folder: NonNullable<MemberStart['folder']>) => earlierRunText({ ...run, sessionId: runId, projectId: '', cardId: '',
+  agentName: '', state: 'exited', editedAt: edited ? run.endedAt : null, elsewhere: true, git: run.git && { ...run.git, preexisting: false, lines: null } }, { ...folder, room: PREVIOUS_LIMIT, team: { onHost: onHost === true } });
 
 /** The same text as for cards of this device. The team server may not have the Git history, this folder does: what came in there counts as included. */
 function finishedCards(cards: readonly TeamFinishedCard[], folder: MemberStart['folder'], elsewhere: boolean): StartPart[] {
@@ -47,7 +47,7 @@ function finishedCards(cards: readonly TeamFinishedCard[], folder: MemberStart['
     const here = code.reason === 'unknown' && folder && card.git?.committed && !card.git.dirty && includes(folder.path, card.git.head, folder.at) === true;
     return { ...card, code: here ? { commit: card.git!.head, reason: null } : code };
   });
-  return resultParts(known.map(({ withheld, git, ...card }) => ({ ...card, team: { withheld }, git: git && { ...git, preexisting: false, lines: null } })),
+  return resultParts(known.map(({ git, ...card }) => ({ ...card, team: true, git: git && { ...git, preexisting: false, lines: null } })),
     known.flatMap(({ cardId, title, code }) => code?.reason ? [{ cardId, title, reason: code.reason, accepted: false }] : []));
 }
 
@@ -79,6 +79,8 @@ export function memberStartParts(input: MemberStart): StartPart[] {
     if (task.predecessors) parts.push(...finishedCards(task.predecessors, input.folder, repository !== undefined));
     if (task.previous && input.folder) add('previous', earlierRun(task.previous, input.folder));
     if (task.reasons.length) parts.push(changePart(task.reasons));
+    if (task.references && !repository) parts.push(referencesPart(task.references.entries, task.references.total));
+    if (task.rules) parts.push(rulesPart(task.rules.entries, task.rules.total, 'from its owner'));
     add('design', task.design, [{ field: 'Designregeln', text: task.design }]);
   } else if (input.planning) add('next-step', input.planning, [{ field: 'Saved team card planning', text: input.planning }]);
   if (step) add('stage', `Current shared workflow step ${step.step}${step.role ? ` (${step.role})` : ''}`

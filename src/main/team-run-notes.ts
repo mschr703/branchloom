@@ -1,22 +1,27 @@
 import type Database from 'better-sqlite3';
 import { handoffFields, type HandoffNotes, type RunHandoff } from '../shared/run-handoff';
-import { checkedRunNotes, type TeamEarlierRun, type TeamRunNotes } from '../shared/team-earlier-run';
+import { checkedRunNotes, type TeamRunNotes } from '../shared/team-earlier-run';
 import { safeReportText } from './local-session-report';
 import { requireTeamProjectCapability } from './team-workspace';
 
 /** What the team server keeps with a run: the report of its agent and what Git said on the device. */
 interface Kept extends TeamRunNotes { editedAt?: string }
 
+/** A text that may name credentials or private paths stays out, the others remain. */
+export function safeNotes(notes: HandoffNotes | null): HandoffNotes | null {
+  const safe = notes && Object.fromEntries(handoffFields.map((field) => {
+    const text = notes[field].trim();
+    return [field, safeReportText(text) === text ? text : ''];
+  })) as HandoffNotes | null;
+  return safe && handoffFields.some((field) => safe[field]) ? safe : null;
+}
+
 /** The end of a run counts more than its notes. Anything that must not be stored stays out, the report itself still arrives. */
 export function keptRunNotes(value: unknown): string | null {
   if (value === undefined) return null;
   let left: TeamRunNotes;
   try { left = checkedRunNotes(value); } catch { return null; }
-  const notes = left.notes && Object.fromEntries(handoffFields.map((field) => {
-    const text = left.notes![field].trim();
-    return [field, safeReportText(text) === text ? text : ''];
-  })) as HandoffNotes | null;
-  return JSON.stringify({ notes: notes && handoffFields.some((field) => notes[field]) ? notes : null, git: left.git } satisfies Kept);
+  return JSON.stringify({ notes: safeNotes(left.notes), git: left.git } satisfies Kept);
 }
 
 interface Row {
@@ -33,13 +38,6 @@ function rows(db: Database.Database, cardId: string, limit: number, also: string
       OR json_extract(r.handoff_json, '$.git.committed') = 1)
     ORDER BY r.updated_at DESC, r.rowid DESC LIMIT ?`).all(cardId, also, limit) as Row[])
     .map((row) => ({ ...row, kept: row.handoff_json === null ? null : JSON.parse(row.handoff_json) as Kept, files: JSON.parse(row.changed_paths_json) as string[] }));
-}
-
-/** For the next run of the card, wherever it starts. */
-export function earlierTeamRun(db: Database.Database, cardId: string): TeamEarlierRun | null {
-  const [run] = rows(db, cardId, 1);
-  return run ? { runId: run.id, startedAt: run.created_at, endedAt: run.updated_at, finished: run.state === 'succeeded', notes: run.kept?.notes ?? null,
-    edited: Boolean(run.kept?.editedAt), git: run.kept?.git ? { ...run.kept.git, files: run.files.slice(0, 8), fileCount: run.files.length } : null } : null;
 }
 
 /** The same runs next to those of the device that holds the project. */

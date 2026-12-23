@@ -10,7 +10,7 @@ const at = '2026-01-01T00:00:00.000Z';
 const card = { id: 'price', projectId: 'project', columnId: 'todo', title: 'Preis anzeigen', description: '', priority: 'none' as const, labels: [], position: 0, createdAt: at, updatedAt: at, archivedAt: null };
 const snapshot = { project: { id: 'project', name: 'Beispielprojekt', path: '/synthetic', createdAt: at },
   columns: [{ id: 'todo', projectId: 'project', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
-  cards: [card], agents: [], sessions: [], workflows: [], notes: [],
+  cards: [card], agents: [], sessions: [], workflows: [], notes: [], team: { workspaceId: 'w', revisions: { price: 0 } },
   queue: { projectId: 'project', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null } } as ProjectSnapshot;
 const left: RunHandoff = { sessionId: 'run', projectId: 'project', cardId: 'price', agentName: 'Mia', startedAt: at, endedAt: at, state: 'exited', finished: true, elsewhere: true,
   notes: { new: 'Der Preis steht am Getränk', use: '', checked: '', open: '' }, editedAt: null, git: null };
@@ -41,5 +41,5 @@ it('shows the owner what a member run left as soon as it ends, without a run of 
   runHandoffs.mockResolvedValue([left]);
   hostedTeamMemberRunForCard.mockResolvedValue({ ...run, state: 'succeeded' });
   await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
-  expect(host.querySelector('.run-handoff')!.textContent).toMatch(/Mia.*Der Preis steht am Getränk/);
+  expect(host.querySelector('.run-handoff')!.textContent).toMatch(/Mia.*Der Preis steht am Getränk.*Berichte dieser Karte können im Team alle lesen/);
 });

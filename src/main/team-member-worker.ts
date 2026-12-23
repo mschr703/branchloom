@@ -26,6 +26,7 @@ import { composeStart } from './start-package';
 import { memberCardText, memberStartParts } from './team-start-package';
 import { requestedHandoff } from './run-handoff';
 import type { TeamRunNotes } from '../shared/team-earlier-run';
+import { fixedTask } from '../shared/team-card-task';
 import { collectTeamMemberChangedPaths } from './team-member-changes';
 import { collectManagerProof } from './team-manager-check';
 import type { TeamManagerCheck, TeamManagerProof } from '../shared/team-manager-coordination';
@@ -338,9 +339,6 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   });
 }
 
-/** The task itself is fixed with the reservation. An earlier card may still get a newer result until the claim. */
-const ownTask = (task: TeamMemberRun['task']) => JSON.stringify({ ...task, predecessors: undefined });
-
 /** One deliberate run on a member's machine. An uncertain claim is never retried into a second process. */
 export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise<TeamMemberWorkerResult> {
   if (!input || ![input.workspaceId, input.projectId, input.cardId, input.mutationId, input.deviceId]
@@ -463,7 +461,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (response.run.actorId !== run.actorId || response.run.baseCommit !== run.baseCommit ||
       response.run.cardTitle !== run.cardTitle || response.run.cardBrief !== run.cardBrief ||
       response.run.designProofRevision !== run.designProofRevision ||
-      ownTask(response.run.task) !== ownTask(run.task) ||
+      JSON.stringify(response.run.task && fixedTask(response.run.task)) !== JSON.stringify(run.task && fixedTask(run.task)) ||
       (response.run.cardPlanningContext ?? '') !== planningContext) {
       throw new Error('Member run changed between reservation and claim. Inspect it before starting another process.');
     }

@@ -7,6 +7,8 @@
 
 5. Auch jeder neue [Kartenstart](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt) und der unabhängige Review-Schritt bekommen aktivierte Regeln mit, höchstens zehn und zusammen 2.000 Zeichen, die zuletzt bearbeiteten zuerst. Sind es mehr, nennt der Auftrag die Zahl der fehlenden. Im Kartenfenster lassen sie sich für einen Start abwählen.
 
+6. In einem Teamprojekt, das dieses Gerät selbst bereitstellt, bekommen auch Agenten der Mitglieder die aktivierten Regeln, mit denselben Grenzen. Lesen können sie nur Mitglieder, die im Projekt Agenten starten dürfen, in der Vorschau vor dem Start. Woher eine Regel stammt, geht nicht mit. Eine Regel mit erkannten Zugangsdaten oder privaten Pfaden bleibt auf diesem Gerät. Wer eine Regel nicht teilen will, schaltet **Bei Planung und Start nutzen** aus.
+
 Regeln sind durch den Nutzer bestätigter Projektkontext. Sie ändern keine CLI-Berechtigungen und werden nicht an bereits laufende Agenten gesendet. Ein Kommentar aus einem anderen Projekt lässt sich nicht übernehmen. Der Kommentar bleibt unverändert, wenn die Regel später bearbeitet oder entfernt wird. Diff- oder Plan-Kommentare werden nicht automatisch zu Regeln.
 
-Eine automatische Wiederholungserkennung ist offen. Läufe von Teammitgliedern erhalten die lokalen Regeln nicht. Die Regeln sind nicht Teil des reduzierten Projektpakets; für eine vollständige Sicherung muss der lokale Branchloom-Datenordner gesichert werden.
+Eine automatische Wiederholungserkennung ist offen. Läuft das Team über einen Cloud-Dienst, gehen die Regeln noch nicht an Mitglieder. Die Regeln sind nicht Teil des reduzierten Projektpakets; für eine vollständige Sicherung muss der lokale Branchloom-Datenordner gesichert werden.

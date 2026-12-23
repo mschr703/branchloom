@@ -129,7 +129,7 @@ it('looks into its own folder when the team server has no Git history', async ()
   const f = await fixture();
   const head = f.git('rev-parse', 'HEAD');
   const start = (git: object, at = head) => composeStart(memberStartParts({ title: 'Tarife', description: '', folder: { path: f.checkoutPath, at }, task: { area: '', labels: [], nextStep: '', criteria: [], larger: null, reasons: [], design: '',
-    predecessors: [{ cardId: f.card.id, title: 'Route', done: 'run', at: '2026-12-01T10:00:00.000Z', changed: false, corrected: false, withheld: false, notes: null,
+    predecessors: [{ cardId: f.card.id, title: 'Route', done: 'run', at: '2026-12-01T10:00:00.000Z', changed: false, corrected: false, notes: null,
       git: { head, committed: true, dirty: false, files: ['stops.ts'], fileCount: 1, ...git }, code: { commit: head, reason: 'unknown' } }] } }));
   expect(start({})).toMatchObject({ missingCode: [], text: expect.stringContaining(`commit ${head.slice(0, 10)}, included in this folder.`) });
   for (const open of [{ dirty: true }, { committed: false }, { head: 'c'.repeat(40) }]) expect(start(open).missingCode).toMatchObject([{ reason: 'unknown' }]);

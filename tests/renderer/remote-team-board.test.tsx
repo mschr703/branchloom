@@ -1795,7 +1795,7 @@ it('shows the handoff of the last run only to members who may start agents and l
   const run = { id: left.runId, workspaceId, projectId, cardId, actorId: uuid('000000000097'), deviceId: uuid('000000000096'), mutationId: uuid('000000000095'),
     cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'succeeded', createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(), exitCode: 0, changedPaths: [] };
-  const open = async (memberId: string, canStartAgent: boolean, shown: object = run) => {
+  const open = async (memberId: string, canStartAgent: boolean, shown: object | null = run) => {
     const view = setup(false, canStartAgent, false, 'developer');
     const teamRunHandoff = vi.fn(async (_input: object) => left);
     Object.assign(window.studio, { teamRunHandoff });
@@ -1814,6 +1814,8 @@ it('shows the handoff of the last run only to members who may start agents and l
   expect(await open(uuid('000000000092'), true)).toMatchObject({ text: expect.stringContaining('Anmeldung steht'), deletes: false });
   expect(await open(run.actorId, false)).toEqual({ asked: [], text: null, deletes: false });
   expect(await open(run.actorId, true, { ...run, state: 'running' })).toEqual({ asked: [], text: null, deletes: false });
+  // The last run may have been one on the device with the project, of which the member runs say nothing.
+  expect(await open(run.actorId, true, null)).toEqual({ asked: own.asked, text: expect.stringContaining('Anmeldung steht'), deletes: false });
 });
 
 it('shows reported member-run state and changed files to a read-only teammate without exposing local controls', async () => {

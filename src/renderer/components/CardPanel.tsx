@@ -460,7 +460,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   }
 
   const runHandoff = <RunHandoffPanel key={`run-handoff-${card.id}`} projectId={card.projectId} cardId={card.id} archived={Boolean(card.archivedAt)}
-    revision={`${sessions[0]?.id}:${sessions[0]?.state}:${memberRun}`} />;
+    revision={`${sessions[0]?.id}:${sessions[0]?.state}:${memberRun}`} team={Boolean(snapshot.team)} />;
   return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closePanel(); }}>
     {preview.pane}
     <aside ref={drawerRef} tabIndex={-1} className="card-drawer" role="dialog" aria-modal={besideChat ? undefined : true} aria-labelledby={`card-dialog-title-${card.id}`} onKeyDown={(event) => {

@@ -20,8 +20,8 @@ const edit = vi.fn(async ({ sessionId, notes }: EditRunHandoff) =>
 const remove = vi.fn(async ({ sessionId }: { projectId: string; sessionId: string }) =>
   saved = saved.map((item) => item.sessionId === sessionId ? { ...item, notes: null } : item));
 
-const show = (archived = false, revision = '1', language: LanguagePreference = 'de') => act(async () => root.render(
-  <UiLanguageContext.Provider value={language}><RunHandoffPanel projectId="garden" cardId="bed" archived={archived} revision={revision} /></UiLanguageContext.Provider>));
+const show = (archived = false, revision = '1', language: LanguagePreference = 'de', team = false) => act(async () => root.render(
+  <UiLanguageContext.Provider value={language}><RunHandoffPanel projectId="garden" cardId="bed" archived={archived} revision={revision} team={team} /></UiLanguageContext.Provider>));
 const button = (name: string) => [...host.querySelectorAll('button')].find((item) => item.textContent === name);
 const press = (name: string) => act(async () => button(name)!.click());
 const fields = () => [...host.querySelectorAll('textarea')];
@@ -134,6 +134,22 @@ describe('handoff of a run on its card', () => {
     expect(host.textContent).toContain('Lauf ist noch nicht beendet');
     expect(host.textContent).not.toContain('Nicht abgeschlossen');
     expect(button('Ändern')).toBeUndefined();
+  });
+
+  it('says in a team project who else can read the reports of the card', async () => {
+    const others = 'Berichte dieser Karte können im Team alle lesen, die im Projekt Agenten starten dürfen.', kept = 'Das ist die letzte Nachricht des Agenten. Sie bleibt auf diesem Gerät, solange du sie nicht änderst.';
+    await show(false, '1', 'de', true);
+    expect(host.textContent).toContain(others);
+    expect(host.textContent).not.toContain(kept);
+    saved = [run('last', { bare: true })];
+    await show(false, '2', 'de', true);
+    expect(host.textContent).toContain(kept);
+    expect(host.textContent).not.toContain(others);
+    await show(false, '3');
+    expect(host.textContent).not.toMatch(/im Team|auf diesem Gerät/);
+    saved = [run('last', { notes: null })];
+    await show(false, '4', 'de', true);
+    expect(host.textContent).not.toContain(others);
   });
 
   it('stays readable on an archived card', async () => {

@@ -23,7 +23,7 @@ export function HandoffFacts({ notes, git }: { notes: HandoffNotes | null; git: 
 }
 
 /** What the last runs of a card left: notes of the agent, facts from Git. `revision` changes with the runs of the card. */
-export function RunHandoffPanel({ projectId, cardId, archived, revision }: { projectId: string; cardId: string; archived: boolean; revision: string }) {
+export function RunHandoffPanel({ projectId, cardId, archived, revision, team = false }: { projectId: string; cardId: string; archived: boolean; revision: string; team?: boolean }) {
   const t = useHandoffText();
   const [runs, setRuns] = useState<RunHandoff[]>([]);
   const [choice, setChoice] = useState('');
@@ -83,6 +83,8 @@ export function RunHandoffPanel({ projectId, cardId, archived, revision }: { pro
       </form> : <>
         <HandoffFacts notes={notes} git={git} />
         {!archived && run === runs[0] && run.state !== 'running' && <p>{t('Der nächste Lauf dieser Karte bekommt diese Übergabe als ungeprüfte Angabe mit.')}</p>}
+        {team && notes && <p>{t(run.bare ? 'Das ist die letzte Nachricht des Agenten. Sie bleibt auf diesem Gerät, solange du sie nicht änderst.'
+          : 'Berichte dieser Karte können im Team alle lesen, die im Projekt Agenten starten dürfen.')}</p>}
         {!archived && notes && run.state !== 'running' && <div className="agent-actions">
           <button type="button" className="secondary-button" disabled={busy} onClick={() => { setDraft({ sessionId: run.sessionId, notes }); setError(''); }}>{t('Ändern')}</button>
           <button type="button" className="text-button" disabled={busy} onClick={remove}>{t('Löschen')}</button></div>}

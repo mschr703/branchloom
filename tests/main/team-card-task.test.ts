@@ -131,7 +131,7 @@ it('takes nothing but complete, bounded data from a team server', () => {
 });
 
 it('takes the results of earlier cards only complete and bounded, and does without them from an older server', () => {
-  const card = { cardId: randomUUID(), title: 'Münzen prüfen', done: 'run', at: '2026-12-01T10:00:00.000Z', changed: false, corrected: false, withheld: false,
+  const card = { cardId: randomUUID(), title: 'Münzen prüfen', done: 'run', at: '2026-12-01T10:00:00.000Z', changed: false, corrected: false,
     notes: { new: 'Münzen zählen.', use: '', checked: '', open: '' }, git: { head: 'a'.repeat(40), committed: true, dirty: false, files: ['coins.ts'], fileCount: 1 }, code: { commit: 'a'.repeat(40), reason: 'apart' } };
   const read = (value: unknown) => checkedCardTask({ ...task, predecessors: value }).predecessors;
   expect(read([{ ...card, later: 1, code: { ...card.code, later: 1 } }])).toEqual([card]);
@@ -139,6 +139,6 @@ it('takes the results of earlier cards only complete and bounded, and does witho
   const { predecessors: _, ...older } = task;
   expect(checkedCardTask(older)).toEqual(older);
   for (const wrong of [null, {}, Array(9).fill(card), [null], [{ ...card, cardId: 'x' }], [{ ...card, title: ' ' }], [{ ...card, title: 'x'.repeat(201) }], [{ ...card, done: 'maybe' }], [{ ...card, at: 'gestern' }],
-    [{ ...card, withheld: undefined }], [{ ...card, notes: { new: 'x' } }], [{ ...card, notes: { ...card.notes, new: 'x'.repeat(1_601) } }], [{ ...card, git: { ...card.git, files: [''] } }],
+    [{ ...card, corrected: undefined }], [{ ...card, notes: { new: 'x' } }], [{ ...card, notes: { ...card.notes, new: 'x'.repeat(1_601) } }], [{ ...card, git: { ...card.git, files: [''] } }],
     [{ ...card, code: undefined }], [{ ...card, code: { commit: 'HEAD', reason: null } }], [{ ...card, code: { commit: null, reason: 'project' } }]]) expect(() => read(wrong)).toThrow('invalid');
 });

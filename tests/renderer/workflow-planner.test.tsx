@@ -45,6 +45,12 @@ describe('workflow planner', () => {
     expect(html).toMatch(/<button[^>]+disabled=""[^>]*>.*Ablauf vorschlagen/s);
   });
 
+  it('says in a team project that members can read the active rules', () => {
+    const shown = (project: ProjectSnapshot) => renderToStaticMarkup(createElement(WorkflowPlanner, { snapshot: project, mutate: async <T,>(action: () => Promise<T>) => action() }));
+    expect(shown({ ...snapshot, team: { workspaceId: 'w', revisions: {} } })).toContain('können aktivierte Regeln lesen');
+    expect(shown(snapshot)).not.toContain('können aktivierte Regeln lesen');
+  });
+
   it('renders a proposed route and cards safely before acceptance', () => {
     const proposal: WorkflowProposal = {
       title: '<script>bad()</script>', explanation: 'Zuerst planen, danach testen.',

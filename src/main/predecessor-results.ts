@@ -26,8 +26,8 @@ export interface PredecessorFacts {
   corrected: boolean;
   notes: HandoffNotes | null;
   git: RunHandoff['git'];
-  /** The team server names it. Its report stays on the device that holds the project, or somebody else finished it. */
-  team?: { withheld: boolean };
+  /** The team server names it, so the user of this device may not be the one who finished it. */
+  team?: true;
 }
 
 /** What ran on this card, here or on the device of a member, newest first. */
@@ -69,7 +69,7 @@ export function predecessorText({ code, ...card }: PredecessorFacts): string {
   const loose = !code?.loose ? '' : place ? ', with more changes without a commit' : ', changes in this folder without a commit';
   const head = `${title}: ${card.done === 'run' ? `finished ${day}` : `stopped ${day} and confirmed by ${person}`}${place}${loose}.`
     + (card.changed ? ' Its task changed after that.' : '') + (card.corrected ? ` Report corrected by ${person}.` : '')
-    + (card.notes ? '' : card.team?.withheld ? '\n  Its report stays on the device it ran on.' : '\n  No report from the agent.');
+    + (card.notes ? '' : '\n  No report from the agent.');
   return head + reportLines(card, ROOM - head.length, '  ');
 }
 

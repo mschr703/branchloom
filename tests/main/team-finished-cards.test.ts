@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 import { changeCardWait } from '../../src/main/card-waits';
 import { reserveCardSession } from '../../src/main/parallel-runs';
 import { missingPredecessorCode } from '../../src/main/predecessor-code';
-import { recordAgentHandoff } from '../../src/main/run-handoff';
+import { editRunHandoff, recordAgentHandoff, recordFinalHandoff } from '../../src/main/run-handoff';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { cardStartParts, composeStart } from '../../src/main/start-package';
 import { saveTeamCoordination } from '../../src/main/team-coordination';
@@ -50,19 +50,20 @@ async function fixture() {
   };
   const commit = (file: string) => { writeFileSync(join(path, file), file); git('add', file); git('commit', '-qm', file); return git('rev-parse', 'HEAD'); };
   /** A run on the device that holds the project. */
-  const own = async (cardId: string, file: string) => {
+  const own = async (cardId: string, file: string, says: string | HandoffNotes = notes) => {
     const agent = f.store.saveAgent({ name: 'Simulated agent', kind: 'custom', command: process.execPath, args: [], model: null, enabled: true });
     const { id } = reserveCardSession(f.store, { cardId, agentId: agent.id });
     recordSessionLaunch(f.store, { sessionId: id, agentName: agent.name, agentKind: agent.kind, mode: 'one-shot', configuredModel: null, configuredEffort: null,
       profileArgumentCount: 0, sources: [], promptDelivery: 'none', git: captureRunGit(path, 'project') });
-    recordAgentHandoff(f.store, id, { new: 'Nur auf dem eigenen Gerät.' });
-    const made = commit(file);
-    f.store.finishSession(id, 'exited', 0);
+    if (typeof says !== 'string') recordAgentHandoff(f.store, id, says);
+    const made = file && commit(file);
+    const ended = f.store.finishSession(id, 'exited', 0);
+    if (typeof says === 'string') recordFinalHandoff(f.store, ended, says);
     await recordSessionGitResult(f.store, id, path);
     f.store.db.prepare('DELETE FROM session_finalizations WHERE session_id = ?').run(id);
     return made;
   };
-  return { ...f, get store() { return f.store; }, path, git, next, waits, run, reserve, act, before, release, commit, own, head: () => git('rev-parse', 'HEAD') };
+  return { ...f, get store() { return f.store; }, path, git, next, waits, run, reserve, act, target, before, release, commit, own, head: () => git('rev-parse', 'HEAD') };
 }
 
 it('gives the next card what the card before left, before the start and with it', async () => {
@@ -71,7 +72,7 @@ it('gives the next card what the card before left, before the start and with it'
   await f.run(f.editor, { notes, git: { head: f.head(), committed: false, dirty: true } });
   const [found, ...more] = (await f.before())!;
   expect(more).toEqual([]);
-  expect(found).toEqual({ cardId: f.card.id, title: 'Route', done: 'run', at: expect.stringMatching(/^\d{4}-/), changed: false, corrected: false, withheld: false, notes,
+  expect(found).toEqual({ cardId: f.card.id, title: 'Route', done: 'run', at: expect.stringMatching(/^\d{4}-/), changed: false, corrected: false, notes,
     git: { head: f.head(), committed: false, dirty: true, files: ['src/stops.ts'], fileCount: 1 }, code: { commit: null, reason: 'apart' } });
   const { run } = await f.reserve(f.admin);
   expect(run.task!.predecessors).toEqual([found]);
@@ -127,7 +128,7 @@ it('leaves the cards of one agreement to the agreement and still names one from 
 it('names a card a person finished without a run and keeps the report of a failed one to itself', async () => {
   const f = await fixture();
   await f.release();
-  const empty = { cardId: f.card.id, title: 'Route', done: 'user', at: '', changed: false, corrected: false, withheld: false, notes: null, git: null, code: null };
+  const empty = { cardId: f.card.id, title: 'Route', done: 'user', at: '', changed: false, corrected: false, notes: null, git: null, code: null };
   expect(await f.before()).toEqual([empty]);
   const other = await fixture();
   await other.run(other.editor, { notes, git: { head: other.head(), committed: false, dirty: true } }, { state: 'failed' });
@@ -135,24 +136,82 @@ it('names a card a person finished without a run and keeps the report of a faile
   expect(await other.before()).toEqual([{ ...empty, cardId: other.card.id, at: expect.stringMatching(/^\d{4}-/), code: { commit: null, reason: 'apart' } }]);
 });
 
-it('keeps the report of a run on the device that holds the project there, and says whether its code is in the project', async () => {
+it('hands on what a run on the device with the project left, and says whether its code is in the project', async () => {
   const f = await fixture();
   const made = await f.own(f.card.id, 'stops.ts');
   await f.release();
-  const [found] = (await f.before())!;
-  expect(found).toEqual({ cardId: f.card.id, title: 'Route', done: 'run', at: expect.stringMatching(/^\d{4}-/), changed: false, corrected: false, withheld: true, notes: null, git: null,
-    code: { commit: made, reason: null } });
-  // The project went back to an older commit. The device learns only that something is missing.
+  const git = { head: made, committed: true, dirty: false, files: ['stops.ts'], fileCount: 1 };
+  expect(await f.before()).toEqual([{ cardId: f.card.id, title: 'Route', done: 'run', at: expect.stringMatching(/^\d{4}-/), changed: false, corrected: false, notes, git,
+    code: { commit: made, reason: null } }]);
+  // The project went back to an older commit.
   f.git('reset', '-q', '--hard', 'HEAD~1');
-  expect((await f.before())![0]!.code).toEqual({ commit: null, reason: 'apart' });
+  expect((await f.before())![0]!.code).toEqual({ commit: made, reason: 'apart' });
 });
 
-it('keeps an earlier report of that device there too when a member ran the card last', async () => {
+it('gives the next run of the same card the last report, wherever that run was', async () => {
+  const f = await fixture();
+  const previous = async () => (await f.client(f.admin).cardBrief({ ...f.target(f.admin, f.card.id), withTask: true }))!.task!.previous;
+  await f.run(f.editor, { notes: { ...notes, new: 'Vom Mitglied.' }, git: null });
+  const made = await f.own(f.card.id, 'stops.ts');
+  expect(await previous()).toMatchObject({ onHost: true, finished: true, edited: false, notes, git: { head: made, committed: true, dirty: false, files: ['stops.ts'], fileCount: 1 } });
+  await f.run(f.editor, { notes: { ...notes, new: 'Wieder vom Mitglied.' }, git: null });
+  const again = await previous();
+  expect(again!.notes!.new).toBe('Wieder vom Mitglied.');
+  expect(again).not.toHaveProperty('onHost');
+});
+
+it('keeps an answer on its device that nobody wrote as a handoff, until the person makes it one', async () => {
+  const f = await fixture();
+  await f.own(f.card.id, 'stops.ts', 'Nein, das Budget reicht dafür nicht.');
+  await f.release();
+  expect(await f.before()).toMatchObject([{ notes: null, git: { files: ['stops.ts'] } }]);
+  const session = f.store.db.prepare('SELECT id FROM sessions WHERE card_id = ?').pluck().get(f.card.id) as string;
+  editRunHandoff(f.store, { projectId: f.projectId, sessionId: session, notes });
+  expect(await f.before()).toMatchObject([{ notes, corrected: true }]);
+});
+
+it('hands on what the agent marked as a handoff in its last message, and nothing around it', async () => {
+  const f = await fixture();
+  await f.own(f.card.id, 'stops.ts', 'Fertig, das Budget reicht.\n\n## Handoff\nNew: Die Route zeigt Haltestellen.\nOpen: Umlaute in Namen.');
+  await f.release();
+  expect(await f.before()).toMatchObject([{ notes: { new: notes.new, use: '', checked: '', open: notes.open }, corrected: false }]);
+});
+
+it('names no file that may have nothing to do with the run or that is meant to stay secret', async () => {
+  const f = await fixture();
+  await f.own(f.card.id, '.env.local');
+  await f.release();
+  expect((await f.before())![0]!.git).toMatchObject({ committed: true, files: [], fileCount: 0 });
+  const other = await fixture();
+  for (let index = 1; index <= 9; index++) writeFileSync(join(other.path, `Notizen ${index}.txt`), 'x');
+  await other.own(other.card.id, 'stops.ts');
+  await other.release();
+  expect((await other.before())![0]!.git).toMatchObject({ committed: true, dirty: true, files: [], fileCount: 0 });
+  // Without a commit nobody can tell what of it the run did.
+  await other.own(other.card.id, '');
+  const last = (await other.client(other.admin).cardBrief({ ...other.target(other.admin, other.card.id), withTask: true }))!.task!.previous;
+  expect(last).toMatchObject({ onHost: true, notes, git: null });
+});
+
+it('checks a stored text again before it leaves the device', async () => {
+  const f = await fixture();
+  const text = JSON.stringify({ ...notes, use: `Liegt in ${'/ho'}me/maria/stops.ts` });
+  const { id } = await f.run(f.editor, { notes, git: null });
+  await f.release();
+  f.store.db.prepare("UPDATE team_member_runs SET handoff_json = json_set(handoff_json, '$.notes', json(?)) WHERE id = ?").run(text, id);
+  expect(await f.before()).toMatchObject([{ notes: { ...notes, use: '' } }]);
+  await f.own(f.card.id, 'stops.ts');
+  f.store.db.prepare('UPDATE run_handoffs SET notes_json = ?').run(text);
+  await f.release();
+  expect(await f.before()).toMatchObject([{ notes: { ...notes, use: '' }, git: { files: ['stops.ts'] } }]);
+});
+
+it('puts the reports of both devices together when the last run changed nothing', async () => {
   const f = await fixture();
   await f.own(f.card.id, 'stops.ts');
-  await f.run(f.editor, { notes: null, git: { head: f.head(), committed: false, dirty: false } }, { changedPaths: [] });
+  await f.run(f.editor, { notes: { new: '', use: '', checked: 'Alles noch einmal geprüft.', open: '' }, git: { head: f.head(), committed: false, dirty: false } }, { changedPaths: [] });
   await f.release();
-  expect(await f.before()).toMatchObject([{ title: 'Route', done: 'run', withheld: false, notes: null, git: { files: [], fileCount: 0 } }]);
+  expect(await f.before()).toMatchObject([{ title: 'Route', done: 'run', notes: { ...notes, checked: 'Alles noch einmal geprüft.' }, git: { files: ['stops.ts'] } }]);
 });
 
 it('asks the last device that changed something where its code is', async () => {
@@ -160,7 +219,7 @@ it('asks the last device that changed something where its code is', async () => 
   await f.run(f.editor, { notes, git: { head: f.head(), committed: false, dirty: true } });
   const made = await f.own(f.card.id, 'stops.ts');
   await f.release();
-  expect(await f.before()).toMatchObject([{ withheld: true, notes: null, code: { commit: made, reason: null } }]);
+  expect(await f.before()).toMatchObject([{ notes, code: { commit: made, reason: null } }]);
 });
 
 it('does not call a commit complete that left changes behind', async () => {

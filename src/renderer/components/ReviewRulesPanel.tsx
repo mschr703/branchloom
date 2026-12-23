@@ -5,7 +5,7 @@ import { languageLocale } from '../language';
 import { useTaskToolText } from './task-tool-phrases-language';
 import './review-rules.css';
 
-export function ReviewRulesPanel({ projectId, refreshKey = 0 }: { projectId: string; refreshKey?: number }) {
+export function ReviewRulesPanel({ projectId, refreshKey = 0, team = false }: { projectId: string; refreshKey?: number; team?: boolean }) {
   const t = useTaskToolText();
   const [rules, setRules] = useState<ReviewRule[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
@@ -45,12 +45,13 @@ export function ReviewRulesPanel({ projectId, refreshKey = 0 }: { projectId: str
   }
 
   return <section className="review-rules" aria-label={t('Projektregeln aus Reviews')}>
-    <div className="review-rules-head"><div><h4>{t('Projektregeln aus Reviews')}</h4><p>{t('Nur ausdrücklich übernommene Kommentare. Aktivierte Regeln werden bei der nächsten Codex-Workflow-Planung als Projektkontext mitgesendet: maximal 10 Regeln und 4.000 Zeichen. Sie geben keine zusätzlichen Dateirechte.')}</p></div><span>{rules.length} / 30</span></div>
+    <div className="review-rules-head"><div><h4>{t('Projektregeln aus Reviews')}</h4><p>{t('Nur ausdrücklich übernommene Kommentare. Aktivierte Regeln gehen als Projektkontext an die Workflow-Planung mit Codex und an jeden neuen Kartenstart, jeweils höchstens 10. Sie geben keine zusätzlichen Dateirechte.')}</p>
+      {team && <p>{t('Mitglieder, die im Projekt Agenten starten dürfen, können aktivierte Regeln lesen, und ihre Agenten bekommen sie. Eine Regel mit erkannten Zugangsdaten oder privaten Pfaden bleibt auf diesem Gerät.')}</p>}</div><span>{rules.length} / 30</span></div>
     {error ? <p className="inline-error" role="alert">{t.message(error)}</p> : null}
     {rules.length === 0 ? <p className="inline-note">{t('Noch keine Review-Regel übernommen. Bei einem Plan- oder Diff-Kommentar kannst du eine Regel anlegen.')}</p> : <ul className="review-rules-list">{rules.map((rule) => <li key={rule.id}>
       <div className="review-rules-source"><span>{rule.sourceKind === 'plan' ? `${t('Plan-Review')} · ${t.message(rule.sourceLabel)}` : `${t('Code-Review')} · ${rule.sourceLabel}`}</span><span>{new Date(rule.updatedAt).toLocaleDateString(languageLocale(t.language))}</span></div>
       {editing === rule.id ? <form onSubmit={(event) => { event.preventDefault(); void save(rule); }}><label>{t('Regeltext')}<textarea rows={3} maxLength={2000} value={draft} disabled={busy} onChange={(event) => setDraft(event.target.value)} /></label><div><button type="button" className="secondary-button" onClick={() => setEditing(null)}>{t('Abbrechen')}</button><button type="submit" className="primary-button" disabled={busy || !draft.trim()}>{t('Speichern')}</button></div></form> : <p>{rule.body}</p>}
-      <div className="review-rules-actions"><label><input type="checkbox" checked={rule.enabled} disabled={busy} onChange={() => void toggle(rule)} /> {t('Bei Planung nutzen')}</label><button type="button" className="secondary-button" disabled={busy} onClick={() => { setEditing(rule.id); setDraft(rule.body); setConfirmDelete(null); }}>{t('Bearbeiten')}</button>
+      <div className="review-rules-actions"><label><input type="checkbox" checked={rule.enabled} disabled={busy} onChange={() => void toggle(rule)} /> {t('Bei Planung und Start nutzen')}</label><button type="button" className="secondary-button" disabled={busy} onClick={() => { setEditing(rule.id); setDraft(rule.body); setConfirmDelete(null); }}>{t('Bearbeiten')}</button>
         {confirmDelete === rule.id ? <><button type="button" className="secondary-button" onClick={() => setConfirmDelete(null)}>{t('Abbrechen')}</button><button type="button" className="secondary-button" disabled={busy} onClick={() => void remove(rule)}>{t('Endgültig entfernen')}</button></> : <button type="button" className="secondary-button" disabled={busy} onClick={() => { setConfirmDelete(rule.id); setEditing(null); }}>{t('Entfernen')}</button>}</div>
     </li>)}</ul>}
   </section>;

@@ -14,8 +14,6 @@ export interface TeamFinishedCard {
   changed: boolean;
   /** A person corrected the report. */
   corrected: boolean;
-  /** It ran on the device that holds the project. What it left stays there. */
-  withheld: boolean;
   notes: HandoffNotes | null;
   git: TeamEarlierRun['git'];
   /** Whether its code is in the commit the next run starts from, and in which commit. Null if it left no code. */
@@ -30,13 +28,13 @@ const invalid = (): never => { throw Error('Team card results are invalid.'); };
 export function checkedFinishedCards(value: unknown): TeamFinishedCard[] {
   if (!Array.isArray(value) || value.length > MOST) return invalid();
   return value.map((item) => {
-    const { cardId, title, done, at, changed, corrected, withheld, notes, git, code } = (item && typeof item === 'object' ? item : invalid()) as Partial<TeamFinishedCard>;
+    const { cardId, title, done, at, changed, corrected, notes, git, code } = (item && typeof item === 'object' ? item : invalid()) as Partial<TeamFinishedCard>;
     if (!validManagerId(cardId) || typeof title !== 'string' || !title.trim() || title.length > 200 || done !== 'run' && done !== 'confirmed' && done !== 'user'
       || typeof at !== 'string' || at.length > 40 || at !== '' && Number.isNaN(Date.parse(at))
-      || typeof changed !== 'boolean' || typeof corrected !== 'boolean' || typeof withheld !== 'boolean') return invalid();
+      || typeof changed !== 'boolean' || typeof corrected !== 'boolean') return invalid();
     if (code !== null && (!code || typeof code !== 'object' || code.commit !== null && (typeof code.commit !== 'string' || !/^[0-9a-f]{40,64}$/i.test(code.commit))
       || code.reason !== null && code.reason !== 'apart' && code.reason !== 'unknown')) return invalid();
-    return { cardId, title, done, at, changed, corrected, withheld, notes: checkedRunNotes({ notes }).notes, git: checkedRunGit(git ?? null),
+    return { cardId, title, done, at, changed, corrected, notes: checkedRunNotes({ notes }).notes, git: checkedRunGit(git ?? null),
       code: code && { commit: code.commit, reason: code.reason } };
   });
 }
