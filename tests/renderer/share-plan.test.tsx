@@ -98,6 +98,39 @@ it.each(LANGUAGE_OPTIONS)('requires a new review after selecting a private sketc
   });
 });
 
+it.each(LANGUAGE_OPTIONS)('asks for a sub-board before what lies in it in $value', async ({ value }) => {
+  const nested: NonNullable<TransferPreview['choices']> = [
+    { id: 'outer', kind: 'board', title: 'Machine', selected: false },
+    { id: 'inner', kind: 'board', title: 'Purse', selected: false, path: ['Machine'], requires: ['outer'] },
+    { id: 'box', kind: 'node', title: 'Coin slot', selected: false, path: ['Machine', 'Purse'], requires: ['inner'] },
+    { id: 'edge', kind: 'edge', title: 'Cable', selected: false, path: ['Machine', ''], requires: ['box'], endpoints: ['Coin slot', 'Accepted'] },
+  ];
+  const { host, render, click } = setup({ choices: nested, boards: 2 });
+  const t = transferChoiceText(value);
+  await render(source, value);
+  expect(host.textContent).toContain(accountText(value)('boards') + '2');
+  expect(host.querySelector('.transfer-choices')?.textContent).toContain(t('boardHint'));
+  const fields = await expandChoices(host);
+  const rows = [...host.querySelectorAll('.transfer-choice-list label')].map(row => row.textContent);
+  expect(rows[1]).toContain(t('board') + ' · 2');
+  expect(rows[1]).toContain(t('requiresBoard'));
+  expect(rows[2]).toContain('Machine › Purse');
+  expect(rows[3]).toContain('Machine › …');
+  expect(rows[3]).toContain(t('requires'));
+  expect(fields.map(item => item.disabled)).toEqual([false, true, true, true]);
+  for (const field of fields) await click(field);
+  expect(fields.every(item => item.checked)).toBe(true);
+  // Without the outer board nothing below it can come along.
+  await click(fields[0]!);
+  expect(fields.map(item => [item.checked, item.disabled])).toEqual([[false, false], [false, true], [false, true], [false, true]]);
+});
+
+it('does not mention sub-boards in a project without them', async () => {
+  const { host, render } = setup({ choices });
+  await render();
+  expect(host.textContent).not.toContain('Unterboard');
+});
+
 it('does not let a pending request pick other entries or carry its choices to another team', async () => {
   const { api, host, render } = setup({ choices: choices.map(item => ({ ...item, selected: item.id === 'idea' })), canCancel: true });
   await render();
@@ -376,11 +409,12 @@ it('names reference cards as the reason and where to find them', async () => {
   expect(button()).toBeNull();
 });
 
-it('says that sub-boards stay on this device for now', async () => {
+it('says that the team server does not know sub-boards yet', async () => {
   const { api, render, alert, button } = setup();
   api.previewTeamTransfer.mockRejectedValueOnce(new Error('PLAN_SUBBOARDS'));
   await render();
-  expect(alert()).toContain('Unterboards');
+  expect(alert()).toBe(de('subBoards'));
+  expect(alert()).toContain('unterstützt Unterboards noch nicht');
   expect(button()).toBeNull();
 });
 

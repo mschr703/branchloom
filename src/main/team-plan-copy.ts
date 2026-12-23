@@ -5,6 +5,7 @@ import { TEAM_PLAN_SNAPSHOT_LIMIT, type TeamPlanOmission, type TeamPlanSnapshot,
   type TeamPlanSnapshotTarget } from '../shared/team-plan-snapshot';
 import { MAX_FULL_TEAM_BOARD_CARDS } from '../shared/whiteboard-board-map';
 import { MAX_WHITEBOARD_FREE_LINE_LENGTH } from '../shared/whiteboard-free-line';
+import { whiteboardLevelsFit } from '../shared/whiteboard-levels';
 import { WHITEBOARD_MAX_POSITION, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH,
   WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT } from '../shared/whiteboard-geometry';
 import type { StudioStore } from './store';
@@ -54,7 +55,7 @@ function bytes(json: string): void {
 function checkedSnapshot(value: unknown): TeamPlanSnapshot {
   fields(value, 'format version exportedAt workspaceId projectId projectName columns cards whiteboard agreements omissions');
   const doc = value as TeamPlanSnapshot;
-  valid(doc.format === 'branchloom-team-snapshot' && doc.version === 1 && stamp(doc.exportedAt) &&
+  valid(doc.format === 'branchloom-team-snapshot' && (doc.version === 1 || doc.version === 2) && stamp(doc.exportedAt) &&
     id(doc.workspaceId) && id(doc.projectId) && text(doc.projectName, 160));
   const seen = new Set([doc.workspaceId, doc.projectId]);
   function unique(key: string) {
@@ -103,23 +104,25 @@ function checkedSnapshot(value: unknown): TeamPlanSnapshot {
   limit(board.nodes, 500);
   limit(board.edges, 1000);
   limit(board.lines, 500);
+  const level = doc.version === 2 ? ' boardId' : '';
   const sections = new Set<string>(), nodes = new Set<string>();
   for (const section of board.sections) {
-    fields(section, 'id title x y width height');
+    fields(section, 'id title x y width height' + level);
     unique(section.id);
     valid(text(section.title, 120) && position(section.x) && position(section.y) &&
       size(section.width, 260, 1400) && size(section.height, 180, 1800));
     sections.add(section.id);
   }
   for (const node of board.nodes) {
-    fields(node, 'id title description x y width height shape contentKind checklistItems planState sectionId cardId localAttachment');
+    fields(node, 'id title description x y width height shape contentKind checklistItems planState sectionId cardId localAttachment' +
+      (level && level + ' subBoard'));
     unique(node.id);
     valid(position(node.x) && position(node.y) &&
       (node.width === null || size(node.width, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH)) &&
       (node.height === null || size(node.height, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT)) &&
       ['card','step','decision','terminator','document','data','note','text'].includes(node.shape) &&
       state(node.planState) && (node.sectionId === null || sections.has(node.sectionId)) &&
-      text(node.title, 160) && text(node.description, 2000, true) &&
+      (!level || typeof node.subBoard === 'boolean') && text(node.title, 160) && text(node.description, 2000, true) &&
       (node.cardId === null || cards.get(node.cardId) === node.title) && typeof node.localAttachment === 'boolean');
     limit(node.checklistItems, 50);
     valid(node.contentKind === 'plain' ? node.checklistItems.length === 0 :
@@ -143,12 +146,15 @@ function checkedSnapshot(value: unknown): TeamPlanSnapshot {
     valid(nodes.has(edge.sourceId) && nodes.has(edge.targetId) && edge.sourceId !== edge.targetId && state(edge.planState));
   }
   for (const line of board.lines) {
-    fields(line, 'id x1 y1 x2 y2 label lineStyle endMarker');
+    fields(line, 'id x1 y1 x2 y2 label lineStyle endMarker' + level);
     stroke(line);
     valid([line.x1, line.x2, line.y1, line.y2].every(position));
     const length = Math.hypot(line.x1 - line.x2, line.y1 - line.y2);
     valid(length >= 8 && length <= MAX_WHITEBOARD_FREE_LINE_LENGTH);
   }
+  // A reading copy is version 2 only for its sub-boards.
+  if (level) valid(whiteboardLevelsFit(board) && board.nodes.some(node => node.subBoard) &&
+    board.nodes.every(node => !node.subBoard || !node.localAttachment));
   bytes(JSON.stringify(doc));
   return doc;
 }
@@ -180,9 +186,10 @@ export function checkedSnapshotReply(value: unknown, target: TeamPlanSnapshotTar
 type SharedLabels = (projectId: string, ids: readonly string[]) => ReadonlyMap<string, unknown>;
 
 /** Project only authenticated team views, all at the same database revision.
- * The local plan transfer has a wider scope and must never be used here. */
+ * The local plan transfer has a wider scope and must never be used here.
+ * An app that does not ask for levels gets the main board, where a sub-board names what lies in it. */
 export function readTeamPlanSnapshot(store: StudioStore, credential: string, projectId: string,
-  now: number, sharedLabels?: SharedLabels): { memberId: string; snapshot: TeamPlanSnapshot } {
+  now: number, sharedLabels?: SharedLabels, levels = false): { memberId: string; snapshot: TeamPlanSnapshot } {
   valid(id(projectId));
   const { db } = store;
   return db.transaction(() => {
@@ -234,10 +241,12 @@ export function readTeamPlanSnapshot(store: StudioStore, credential: string, pro
         stale: group.stale, updatedAt: group.updatedAt });
     }
 
-    const canvas = readTeamWhiteboard(store, { credential, projectId });
+    const canvas = readTeamWhiteboard(store, { credential, projectId, levels });
+    const nested = levels && canvas.nodes.some(node => node.subBoard);
+    const level = (item: { boardId?: string | null }) => nested ? { boardId: item.boardId ?? null } : {};
     const whiteboard: TeamPlanSnapshot['whiteboard'] = {
-      sections: (canvas.sections ?? []).map(({ id, title, x, y, width, height }) =>
-        ({ id, title: safe(title), x, y, width, height })),
+      sections: (canvas.sections ?? []).map(({ id, title, x, y, width, height, boardId }) =>
+        ({ id, title: safe(title), x, y, width, height, ...level({ boardId }) })),
       nodes: canvas.nodes.map(node => {
         const { id, x, y, width, height, shape, planState } = node;
         const localAttachment = !!node.localAttachment;
@@ -252,17 +261,18 @@ export function readTeamPlanSnapshot(store: StudioStore, credential: string, pro
           title: localAttachment ? placeholder : unavailable ? '[Unavailable]' : cardId ? titles.get(cardId)! : safe(node.title),
           description: localAttachment || unavailable ? '' : safe(node.description),
           contentKind: checklist ? 'checklist' : 'plain',
-          checklistItems: checklist ? (node.checklistItems ?? []).map(({ text, done }) => ({ text: safe(text), done })) : [] };
+          checklistItems: checklist ? (node.checklistItems ?? []).map(({ text, done }) => ({ text: safe(text), done })) : [],
+          ...level(node), ...(nested && { subBoard: !!node.subBoard }) };
       }),
       edges: canvas.edges.map(edge => {
         valid(edge.projectId === projectId);
         const { id, sourceId, targetId, label, lineStyle, endMarker, planState } = edge;
         return { id, sourceId, targetId, label: safe(label), lineStyle, endMarker, planState };
       }),
-      lines: (canvas.lines ?? []).map(({ id, x1, y1, x2, y2, label, lineStyle, endMarker }) =>
-        ({ id, x1, y1, x2, y2, label: safe(label), lineStyle, endMarker })),
+      lines: (canvas.lines ?? []).map(({ id, x1, y1, x2, y2, label, lineStyle, endMarker, boardId }) =>
+        ({ id, x1, y1, x2, y2, label: safe(label), lineStyle, endMarker, ...level({ boardId }) })),
     };
-    const snapshot: TeamPlanSnapshot = { format: 'branchloom-team-snapshot', version: 1,
+    const snapshot: TeamPlanSnapshot = { format: 'branchloom-team-snapshot', version: nested ? 2 : 1,
       workspaceId, projectId, exportedAt: new Date(now).toISOString(), projectName: safe(board.projectName),
       columns: board.columns.map(({ id, name }) => ({ id, name: safe(name) })),
       cards, whiteboard, agreements, omissions: [...skipped] };

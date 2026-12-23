@@ -685,3 +685,73 @@ it('does not pin a local project to a full team after a definitive allocation co
   expect(f.manager.localProjects()).toHaveLength(1);
   expect(f.store.db.prepare('SELECT count(*) FROM project_team_transfers').pluck().get()).toBe(0);
 });
+
+/** Machine holds an approved box. Private sketches holds a draft. */
+function levels(version?: 1) {
+  const f = fixture();
+  if (version) f.directory.levelImportVersion = version;
+  const { projectId } = f.scope;
+  const machine = createWhiteboardNode(f.store, { projectId, title: 'Machine', x: 0, y: 0, subBoard: true });
+  createWhiteboardNode(f.store, { projectId, title: 'Coin slot', x: 0, y: 0, boardId: machine.id });
+  const sketches = createWhiteboardNode(f.store, { projectId, title: 'Private sketches', x: 300, y: 0, subBoard: true });
+  const lamp = createWhiteboardNode(f.store, { projectId, title: 'Private lamp', x: 0, y: 0, boardId: sketches.id, planState: 'draft' });
+  const ready = (previewId: string) => ({ ...f.scope, previewId, confirmed: true as const });
+  return { ...f, machine, sketches, lamp, ready };
+}
+
+it('keeps a project with sub-boards on this device until the server declares levels', async () => {
+  const f = levels();
+  await expect(f.manager.preview(f.scope)).rejects.toThrow('PLAN_SUBBOARDS');
+  f.directory.levelImportVersion = 1;
+  const preview = await f.manager.preview(f.scope);
+  expect(preview).toMatchObject({ nodes: 2, boards: 1, blocked: false });
+  expect(preview.choices?.map(choice => choice.kind)).toEqual(['board', 'node']);
+  delete f.directory.levelImportVersion;
+  await expect(f.manager.confirm(f.ready(preview.previewId))).rejects.toThrow('PLAN_SUBBOARDS');
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+  expect(f.manager.pending()).toEqual([]);
+});
+
+it('sends approved levels and a private one only after it was chosen', async () => {
+  const f = levels(1);
+  const { choices, review } = await f.manager.preview(f.scope);
+  expect(JSON.stringify(review)).not.toContain('Private');
+  expect(choices).toMatchObject([{ id: f.sketches.id }, { id: f.lamp.id, requires: [f.sketches.id] }]);
+  await expect(f.manager.preview({ ...f.scope, includeIds: [f.lamp.id] })).rejects.toThrow('PLAN_INVALID');
+  const chosen = await f.manager.preview({ ...f.scope, includeIds: [f.sketches.id] });
+  expect(chosen).toMatchObject({ nodes: 3, boards: 2 });
+  await f.manager.confirm(f.ready(chosen.previewId));
+  const { plan } = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  expect(plan.version).toBe(2);
+  expect(plan.nodes.map(node => [node.title, node.boardId, node.subBoard])).toEqual([
+    ['Machine', null, true], ['Coin slot', f.machine.id, false], ['Private sketches', null, true]]);
+  expect(JSON.stringify(plan)).not.toContain('Private lamp');
+});
+
+it('sends the same request to a server with levels while a project has no sub-board', async () => {
+  const f = fixture();
+  createWhiteboardNode(f.store, { projectId: f.scope.projectId, title: 'Entrance', x: 0, y: 0 });
+  await f.manager.preview(f.scope);
+  const before = JSON.stringify(snapshotTeamPlan(f.store, f.scope.projectId, { includeIds: [] }).plan);
+  f.directory.levelImportVersion = 1;
+  const preview = await f.manager.preview(f.scope);
+  expect(preview).not.toHaveProperty('boards');
+  await f.manager.confirm({ ...f.scope, previewId: preview.previewId, confirmed: true });
+  expect(JSON.stringify((f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan).plan)).toBe(before);
+});
+
+it.each(['server without levels', 'first sub-board'])('can still release an interrupted transfer after a change (%s)', async change => {
+  const f = change === 'first sub-board' ? fixture() : levels(1);
+  f.cloud.importPlan.mockRejectedValueOnce(Error('CLOUD_UNAVAILABLE'));
+  const first = await f.manager.preview(f.scope);
+  const ready = (previewId: string) => ({ ...f.scope, previewId, confirmed: true as const });
+  await expect(f.manager.confirm(ready(first.previewId))).rejects.toThrow('CLOUD_UNAVAILABLE');
+  if (change === 'first sub-board') createWhiteboardNode(f.store, { projectId: f.scope.projectId, title: 'Machine', x: 0, y: 0, subBoard: true });
+  else delete f.directory.levelImportVersion;
+  const manager = f.restart();
+  const again = await manager.preview(f.scope);
+  // An empty sub-board stays on this device, so the earlier plan is unchanged and can be sent again.
+  expect(again).toMatchObject({ canCancel: true, pendingChanges: change !== 'first sub-board' });
+  await manager.cancel(ready(again.previewId));
+  expect(manager.pending()).toEqual([]);
+});

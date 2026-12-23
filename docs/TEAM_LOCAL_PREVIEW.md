@@ -48,6 +48,8 @@ While the project is accessible, open your profile, manage a team you own, then 
 
 **Open reading copy** in the profile works without a sign-in. It displays the selected document as searchable text. The copy includes visible card titles, planning fields, labels, shared whiteboard items and current team agreements. It preserves IDs so that the reader can identify related items. It does not import content into a project or run any actions.
 
+A plan with sub-boards is saved with all its levels, and the reader lists them one below the other with their path. Such a file has format version 2, which an older app refuses to open. A plan without sub-boards keeps version 1. If the coordinator does not know levels yet, the copy holds the main board, where each sub-board says how much lies in it.
+
 The file is unencrypted. Store it privately. Text may contain confidential information even after automated filtering. Local attachments, sensitive passages recognized by the filter and unavailable references can be omitted. The reader lists the types of omissions. Code, local files, private conversations, credentials, full card descriptions, archived cards and run history are outside its scope. Keep a separate backup for project recovery.
 
 Limits are 1,000 active cards, 50 columns, the shared whiteboard size limit and 4 MiB for the document. An oversized plan is rejected instead of being silently truncated.
@@ -55,6 +57,8 @@ Limits are 1,000 active cards, 50 columns, the shared whiteboard size limit and 
 ## Move a local plan to a hosted team
 
 On a compatible server, open **Team → Share project with a team**, choose a team you own, then review the destination, available space, text, draft counts and Git status. A new hosted project starts with owner access only. Review all shared text yourself. The built-in check can block common credential formats and local paths, but it cannot recognize every private detail.
+
+Sub-boards with accepted content come along on their own. A sub-board that holds only drafts or nothing yet stays private until you select it, and so does everything inside it. A server that does not support sub-boards cannot receive such a project. Branchloom then keeps it on this device and says so.
 
 Confirmation transfers the board, ideas and supported whiteboard content. The project picker opens the shared plan once the server confirms the operation. If the connection drops, retry in the **same team** to check for a receipt. The previous version is kept locally. In **Profile and teams → Local backups**, the optional project package export includes private notes in plain text and covers only the portable package fields.
 

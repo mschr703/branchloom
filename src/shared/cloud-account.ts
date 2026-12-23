@@ -74,6 +74,8 @@ export interface TeamProjectDirectory {
   archiving?: true;
   importVersion?: 1;
   workflowImportVersion?: 1;
+  /** The import takes a version 2 plan, which holds sub-boards. */
+  levelImportVersion?: 1;
   limit: number;
   projects: Array<{
     id: string;

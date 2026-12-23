@@ -8,6 +8,7 @@ import { validCalendarDate } from '../shared/card-schedule';
 import { IDEA_NOTES_LIMIT } from '../shared/ideas';
 import { WHITEBOARD_MAX_POSITION, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MAX_HEIGHT } from '../shared/whiteboard-geometry';
 import { MAX_WHITEBOARD_FREE_LINE_LENGTH } from '../shared/whiteboard-free-line';
+import { whiteboardLevelsFit } from '../shared/whiteboard-levels';
 import { containsKnownCredential } from './team-member-content-scan';
 import { scanModelContext } from './sensitive-content';
 
@@ -136,6 +137,7 @@ function checkLinks(plan: TeamPlan, cards: Map<string, TeamPlan['cards'][number]
     }
   }
   checkDependencyGraph(cards, dependencies);
+  valid(plan.version === 1 || whiteboardLevelsFit(plan));
 }
 
 type PlanCard = TeamPlan['cards'][number];
@@ -159,15 +161,24 @@ const linkedTrash = `WITH trashed AS (SELECT t.card_id FROM local_card_trash t J
     WHERE m.card_id IN trashed AND w.state NOT IN ('done','cancelled')
   LIMIT 1`;
 
-function readPlan(store: StudioStore, projectId: string, selection?: DraftSelection): TeamPlanSnapshot {
+/** The sub-boards that belong to the approved plan: they hold accepted work on some level or take part in an accepted connection. */
+const fixedBoardsSql = `WITH RECURSIVE held(id) AS (
+  SELECT board_id FROM whiteboard_nodes WHERE project_id = @projectId AND plan_state = 'accepted' AND is_board = 0 AND board_id IS NOT NULL
+  UNION SELECT n.id FROM whiteboard_edges e JOIN whiteboard_nodes n ON n.id IN (e.source_id, e.target_id)
+    WHERE e.project_id = @projectId AND e.plan_state = 'accepted' AND n.is_board = 1
+  UNION SELECT n.board_id FROM held JOIN whiteboard_nodes n ON n.id = held.id WHERE n.board_id IS NOT NULL)`;
+
+function readPlan(store: StudioStore, projectId: string, selection: DraftSelection | undefined, levels: boolean): TeamPlanSnapshot {
   const { db } = store;
   valid(typeof projectId === 'string' && uuid.test(projectId));
   if (hasPendingWork(store, projectId)) throw new Error('PLAN_ACTIVE');
   // A team would receive an ordinary task that anyone could start.
   if (referenceIds(db, projectId).length) throw new Error('PLAN_REFERENCES');
   if (db.prepare(linkedTrash).get(projectId)) throw new Error('PLAN_TRASH');
-  // A plan has one flat board. Without the levels, everything would lie on top of each other.
-  if (db.prepare('SELECT 1 FROM whiteboard_nodes WHERE project_id = ? AND is_board = 1').get(projectId)) throw new Error('PLAN_SUBBOARDS');
+  // A server without levels has one flat board, where everything would lie on top of each other.
+  const nested = !!db.prepare('SELECT 1 FROM whiteboard_nodes WHERE project_id = ? AND is_board = 1').get(projectId);
+  if (nested && !levels) throw new Error('PLAN_SUBBOARDS');
+  const level = nested ? ', board_id AS boardId' : '';
   const ids = new Set<string>();
   let blockedAt: TeamPlanSnapshot['blockedAt'];
   const selected = selection && new Set(selection.includeIds);
@@ -279,10 +290,11 @@ function readPlan(store: StudioStore, projectId: string, selection?: DraftSelect
     valid(['idea','backlog','roadmap'].includes(idea.category) && (idea.cardId === null || cardMap.has(idea.cardId)));
   });
 
-  const sections = rows<TeamPlan['sections'][number]>(`SELECT id, title, x, y, width, height FROM whiteboard_sections
+  const sections = rows<TeamPlan['sections'][number]>(`SELECT id, title, x, y, width, height${level} FROM whiteboard_sections
     WHERE project_id = @projectId ORDER BY created_at, id`, 100);
-  const fixedSections = new Set(rows<{ id: string }>(`SELECT DISTINCT section_id id FROM whiteboard_nodes
-    WHERE project_id = @projectId AND plan_state='accepted' AND section_id IS NOT NULL`, 100).map(row => row.id));
+  const fixedBoards = new Set(nested ? rows<{ id: string }>(`${fixedBoardsSql} SELECT id FROM held`, 500).map(row => row.id) : []);
+  const fixedSections = new Set(rows<{ id: string }>(`${fixedBoardsSql} SELECT DISTINCT section_id id FROM whiteboard_nodes
+    WHERE project_id = @projectId AND section_id IS NOT NULL AND CASE WHEN is_board THEN id IN held ELSE plan_state='accepted' END`, 100).map(row => row.id));
   const sectionIds = new Set<string>();
   sections.forEach((section, index) => {
     id(section.id);
@@ -298,11 +310,17 @@ function readPlan(store: StudioStore, projectId: string, selection?: DraftSelect
     CASE WHEN ${local} THEN '[Local attachment]' ELSE title END AS title,
     CASE WHEN ${local} THEN '' ELSE description END AS description, x, y, width, height,
     COALESCE(visual_kind, shape) AS shape, content_kind AS contentKind, checklist_json AS checklistJson, plan_state AS planState,
-    reference_kind AS referenceKind, section_id AS sectionId, card_id AS cardId, idea_id AS ideaId
+    reference_kind AS referenceKind, section_id AS sectionId, card_id AS cardId, idea_id AS ideaId${level}${nested ? ', is_board AS subBoard' : ''}
     FROM whiteboard_nodes WHERE project_id = @projectId ORDER BY created_at, id`, 500)
     .map(({ contentKind, checklistJson, referenceKind, attachment, ...node }, index): TeamPlan['nodes'][number] => {
       if (attachment) attachments.add(node.id);
-      const choiceId = node.planState === 'draft' ? node.id : undefined;
+      if (nested) {
+        node.subBoard = !!node.subBoard;
+        // An app without levels turns the box into a draft when it renames it. It stays a sub-board.
+        if (node.subBoard) node.planState = 'accepted';
+        valid(!node.subBoard || (!attachment && node.ideaId === null));
+      }
+      const choiceId = node.planState === 'draft' || (node.subBoard && !fixedBoards.has(node.id)) ? node.id : undefined;
       id(node.id);
       valid(planState(node.planState) && coordinate(node.x) && coordinate(node.y) &&
         (node.width === null || integer(node.width, WHITEBOARD_MIN_WIDTH, WHITEBOARD_MAX_WIDTH)) &&
@@ -357,7 +375,7 @@ function readPlan(store: StudioStore, projectId: string, selection?: DraftSelect
       valid((childCardId === null) === (prerequisiteCardId === null));
       return { ...edge, runDependency: childCardId === null ? null : { childCardId, prerequisiteCardId: prerequisiteCardId! } };
     });
-  const lines = rows<TeamPlan['lines'][number]>(`SELECT id, x1, y1, x2, y2, line_style AS lineStyle, end_marker AS endMarker, label
+  const lines = rows<TeamPlan['lines'][number]>(`SELECT id, x1, y1, x2, y2, line_style AS lineStyle, end_marker AS endMarker, label${level}
     FROM whiteboard_free_lines WHERE project_id = @projectId ORDER BY created_at, id`, 500);
   lines.forEach((line, index) => {
     stroke(line, 'line', index, true);
@@ -375,9 +393,9 @@ function readPlan(store: StudioStore, projectId: string, selection?: DraftSelect
     for (const pair of order) if (!existing.has(key(pair))) dependencies.push(pair);
     dependencies.sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
   }
-  const full: TeamPlan = { version: 1, name, columns, cards, dependencies, ideas, sections, nodes, edges, lines };
+  const full: TeamPlan = { version: nested ? 2 : 1, name, columns, cards, dependencies, ideas, sections, nodes, edges, lines };
   checkLinks(full, cardMap);
-  const { plan, choices } = selection ? chooseTeamPlan(full, selection, unsafe, attachments, fixedSections)
+  const { plan, choices } = selection ? chooseTeamPlan(full, selection, unsafe, attachments, fixedSections, fixedBoards)
     : { plan: full, choices: undefined };
   if (selection) checkLinks(plan, cardMap);
   valid(Buffer.byteLength(JSON.stringify(plan)) + envelopeBytes <= maxBytes);
@@ -414,9 +432,9 @@ function readPlan(store: StudioStore, projectId: string, selection?: DraftSelect
 }
 
 /** One read transaction pins both the activity check and every projected relation to the same revision. */
-export function snapshotTeamPlan(store: StudioStore, projectId: string, selection?: DraftSelection): TeamPlanSnapshot {
+export function snapshotTeamPlan(store: StudioStore, projectId: string, selection?: DraftSelection, levels = false): TeamPlanSnapshot {
   try {
-    return store.db.transaction(() => readPlan(store, projectId, selection)).deferred();
+    return store.db.transaction(() => readPlan(store, projectId, selection, levels)).deferred();
   } catch (reason) {
     // Parsing and storage errors can quote local data. Only stable, public error codes cross this boundary.
     throw new Error(reason instanceof Error && ['PLAN_ACTIVE', 'PLAN_REFERENCES', 'PLAN_TRASH', 'PLAN_SUBBOARDS'].includes(reason.message) ? reason.message : 'PLAN_INVALID');

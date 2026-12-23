@@ -332,6 +332,16 @@ it('requires explicit v1 template support and the exact template receipt count o
   expect(JSON.parse(String(request.mock.lastCall?.[1].body))).toEqual(data);
 });
 
+it('takes levels only from a server that declares exactly their first version', async () => {
+  const { client, request, scope, directory } = await projectOwner();
+  for (const version of [undefined, true, '1', 2, 1]) {
+    request.mockResolvedValueOnce(Response.json({ ...directory, importVersion: 1, levelImportVersion: version }));
+    expect((await client.teamProjectDirectory(scope)).levelImportVersion).toBe(version === 1 ? 1 : undefined);
+  }
+  request.mockResolvedValueOnce(Response.json({ ...directory, levelImportVersion: 1 }));
+  expect((await client.teamProjectDirectory(scope)).levelImportVersion).toBeUndefined();
+});
+
 it('rejects mismatched project directories and incomplete or ambiguous access lists', async () => {
   const { client, request, scope, directory, editor, first, second, issued } = await projectOwner();
   for (const patch of [

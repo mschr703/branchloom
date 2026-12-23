@@ -9,10 +9,11 @@ export interface TeamPlanSnapshotTarget {
 
 export type TeamPlanOmission = 'local-attachments' | 'sensitive-text' | 'unavailable-links' | 'invalid-checklists';
 
-/** A static reading copy. IDs link items inside the document only. */
+/** A static reading copy. IDs link items inside the document only.
+ * Version 2 holds sub-boards. Without them the document stays version 1, which every app can read. */
 export interface TeamPlanSnapshot {
   format: 'branchloom-team-snapshot';
-  version: 1;
+  version: 1 | 2;
   exportedAt: string;
   workspaceId: string;
   projectId: string;
@@ -23,7 +24,8 @@ export interface TeamPlanSnapshot {
   whiteboard: {
     sections: TeamPlan['sections'];
     nodes: Array<Pick<TeamPlan['nodes'][number], 'id' | 'title' | 'description' | 'x' | 'y' | 'width' |
-      'height' | 'shape' | 'contentKind' | 'planState' | 'sectionId' | 'cardId'> & {
+      'height' | 'shape' | 'contentKind' | 'planState' | 'sectionId' | 'cardId' |
+      'boardId' | 'subBoard'> & {
       localAttachment: boolean;
       checklistItems: Array<{ text: string; done: boolean }>;
     }>;

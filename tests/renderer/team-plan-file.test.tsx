@@ -25,6 +25,20 @@ function setup() {
   } };
 }
 
+/** The simulated page has no modal dialogs. */
+function stubDialog() {
+  const proto = HTMLDialogElement.prototype;
+  const prev = Object.getOwnPropertyDescriptors(proto);
+  proto.showModal = function () { this.open = true; };
+  proto.close = function () { this.open = false; };
+  return () => {
+    for (const key of ['showModal', 'close'] as const) {
+      if (prev[key]) Object.defineProperty(proto, key, prev[key]);
+      else Reflect.deleteProperty(proto, key);
+    }
+  };
+}
+
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it('saves only on request, pins the selected project and distinguishes existing files', async () => {
@@ -73,12 +87,44 @@ it.each(['archived', 'missing', 'revoked', 'member', 'role', 'team'])('does not 
   } finally { await f.unmount(); }
 });
 
+it('shows every level of a copied Whiteboard under the path that leads to it', async () => {
+  const f = setup();
+  const restore = stubDialog();
+  const node = (id: string, title: string, boardId: string | null = null, extra: object = {}) =>
+    ({ id, title, boardId, description: '', checklistItems: [], sectionId: null, cardId: null, planState: 'draft', subBoard: false, localAttachment: false, ...extra });
+  const board = { subBoard: true, planState: 'accepted' };
+  try {
+    f.api.openTeamPlanCopy.mockResolvedValue({
+      projectName: 'Pier', exportedAt: new Date().toISOString(), version: 2, columns: [{ id: 'a', name: 'Now' }], omissions: [], cards: [], agreements: [],
+      whiteboard: {
+        sections: [{ id: 's', title: 'Parts', boardId: 'm' }],
+        nodes: [node('p', 'Purse', 'm', board), node('c', 'Coin', 'p'), node('t', 'City'), node('m', 'Machine', null, board), node('e', 'Slot', 'm'), node('f', 'Spring', 'm', { sectionId: 's' }), node('x', 'Attic', null, board)],
+        edges: [{ id: '1', sourceId: 't', targetId: 'm', label: 'has', endMarker: 'arrow' }, { id: '2', sourceId: 'e', targetId: 'p', label: 'into', endMarker: 'arrow' }],
+        lines: [{ id: 'l', label: 'Rim', boardId: 'p' }] },
+    });
+    await f.render();
+    await f.click('main button');
+    await f.click('dialog nav button:nth-child(2)');
+    const parts = () => [...document.querySelectorAll('.team-copy-body > section')].map(part =>
+      [part.querySelector('h3')?.textContent ?? '', ...[...part.querySelectorAll('article')].map(item => item.querySelector('strong')?.textContent ?? item.textContent)]);
+    expect(parts()).toEqual([
+      ['', 'City', 'Machine', 'Attic', 'City → Machine'],
+      ['Machine › Parts', 'Spring'],
+      ['Machine', 'Purse', 'Slot', 'Slot → Purse'],
+      ['Machine › Purse', 'Coin', 'Rim'],
+    ]);
+    const label = (name: string) => [...document.querySelectorAll('.team-copy-body article')].find(item => item.querySelector('strong')?.textContent === name)!.querySelector('small')!.textContent;
+    expect(label('Machine')).toBe('Unterboard');
+    expect(label('Coin')).toBe('Entwurf');
+    const search = document.querySelector<HTMLInputElement>('dialog input')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'purse'); search.dispatchEvent(new Event('input', { bubbles: true })); });
+    expect(parts()).toEqual([['Machine', 'Purse', 'Slot → Purse'], ['Machine › Purse', 'Coin', 'Rim']]);
+  } finally { await f.unmount(); restore(); }
+});
+
 it('reads literal text with no team connection, navigates the plan and forgets it on close', async () => {
   const f = setup();
-  const proto = HTMLDialogElement.prototype;
-  const prev = Object.getOwnPropertyDescriptors(proto);
-  proto.showModal = function () { this.open = true; };
-  proto.close = function () { this.open = false; };
+  const restore = stubDialog();
   try {
     const when = new Date().toISOString();
     f.api.openTeamPlanCopy.mockResolvedValue({
@@ -103,9 +149,6 @@ it('reads literal text with no team connection, navigates the plan and forgets i
     expect(f.api.saveTeamPlanCopy).not.toHaveBeenCalled();
   } finally {
     await f.unmount();
-    for (const key of ['showModal', 'close'] as const) {
-      if (prev[key]) Object.defineProperty(proto, key, prev[key]);
-      else Reflect.deleteProperty(proto, key);
-    }
+    restore();
   }
 });

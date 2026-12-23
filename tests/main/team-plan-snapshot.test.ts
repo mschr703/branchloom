@@ -432,3 +432,142 @@ it('counts UTF-8 bytes including the receipt envelope and rejects oversized plan
   store.updateCard({ id: primary.id, description: 'x'.repeat(remaining + 1) });
   expect(read).toThrowError(/^PLAN_INVALID$/);
 });
+
+function boxes() {
+  const f = fixture();
+  const { store, projectId } = f;
+  const box = (title: string, extra: object = {}) => createWhiteboardNode(store, { projectId, title, x: 10, y: 20, planState: 'draft', ...extra });
+  const board = (title: string, boardId: string | null = null, extra: object = {}) =>
+    createWhiteboardNode(store, { projectId, title, x: 300, y: 20, subBoard: true, boardId, ...extra });
+  return { ...f, box, board };
+}
+
+/** Machine > Purse holds an approved box. Private sketches > Private corner holds drafts only. */
+function nested() {
+  const f = boxes();
+  const { store, projectId, box, board } = f;
+  const place = box('Entrance', { planState: 'accepted' });
+  const machine = board('Machine'), purse = board('Purse', machine.id);
+  const area = createWhiteboardSection(store, { projectId, title: 'Coins', x: 0, y: 0, boardId: purse.id });
+  const slot = box('Coin slot', { planState: 'accepted', boardId: purse.id, sectionId: area.id });
+  const sketches = board('Private sketches'), inner = board('Private corner', sketches.id);
+  const idea = box('Private lamp', { boardId: inner.id }), other = box('Private lid', { boardId: inner.id });
+  const edge = createWhiteboardEdge(store, { projectId, sourceId: idea.id, targetId: other.id, planState: 'draft', label: 'Private cable' });
+  const section = createWhiteboardSection(store, { projectId, title: 'Private area', x: 0, y: 0, boardId: sketches.id });
+  const line = createWhiteboardFreeLine(store, { projectId, x1: 0, y1: 0, x2: 90, y2: 0, label: 'Private line', boardId: sketches.id });
+  const read = (includeIds: string[] = [], recovering = false) => snapshotTeamPlan(store, projectId, { includeIds, recovering }, true);
+  return { ...f, place, machine, purse, area, slot, sketches, inner, idea, other, edge, section, line, read };
+}
+
+it('refuses sub-boards for a server that does not know levels, and keeps the v1 bytes without them', () => {
+  const { store, db, projectId } = nested();
+  for (const selection of [undefined, { includeIds: [] }]) expect(() => snapshotTeamPlan(store, projectId, selection)).toThrow('PLAN_SUBBOARDS');
+  db.prepare('DELETE FROM whiteboard_nodes WHERE is_board = 1').run();
+  for (const selection of [undefined, { includeIds: [] }]) {
+    const flat = snapshotTeamPlan(store, projectId, selection), same = snapshotTeamPlan(store, projectId, selection, true);
+    expect(JSON.stringify(same)).toBe(JSON.stringify(flat));
+    expect(flat.plan.version).toBe(1);
+    expect(JSON.stringify(flat)).not.toMatch(/boardId|subBoard/);
+  }
+});
+
+it('carries every level of the complete plan', () => {
+  const { store, projectId, place, machine, purse, area, slot, sketches, inner, idea, other, section, line, edge } = nested();
+  const { plan } = snapshotTeamPlan(store, projectId, undefined, true);
+  expect(plan.version).toBe(2);
+  expect(Object.fromEntries(plan.nodes.map(node => [node.id, [node.boardId, node.subBoard]]))).toEqual({
+    [place.id]: [null, false], [machine.id]: [null, true], [purse.id]: [machine.id, true], [slot.id]: [purse.id, false],
+    [sketches.id]: [null, true], [inner.id]: [sketches.id, true], [idea.id]: [inner.id, false], [other.id]: [inner.id, false] });
+  expect(plan.sections).toMatchObject([{ id: area.id, boardId: purse.id }, { id: section.id, boardId: sketches.id }]);
+  expect(plan.lines).toMatchObject([{ id: line.id, boardId: sketches.id }]);
+  expect(plan.edges).toMatchObject([{ id: edge.id }]);
+});
+
+it('takes a sub-board along for the approved work in it and asks about every other one', () => {
+  const f = nested();
+  const { plan, choices } = f.read();
+  expect(plan.nodes.map(node => node.title)).toEqual(['Entrance', 'Machine', 'Purse', 'Coin slot']);
+  expect(plan.sections.map(section => section.title)).toEqual(['Coins']);
+  expect([plan.edges, plan.lines]).toEqual([[], []]);
+  expect(JSON.stringify(plan)).not.toContain('Private');
+  const outer = ['Private sketches'], both = ['Private sketches', 'Private corner'];
+  expect(choices).toEqual([
+    { id: f.sketches.id, kind: 'board', title: 'Private sketches', selected: false },
+    { id: f.inner.id, kind: 'board', title: 'Private corner', selected: false, path: outer, requires: [f.sketches.id] },
+    { id: f.section.id, kind: 'section', title: 'Private area', selected: false, path: outer, requires: [f.sketches.id] },
+    { id: f.idea.id, kind: 'node', title: 'Private lamp', selected: false, path: both, requires: [f.inner.id] },
+    { id: f.other.id, kind: 'node', title: 'Private lid', selected: false, path: both, requires: [f.inner.id] },
+    { id: f.edge.id, kind: 'edge', title: 'Private cable', selected: false, path: both, requires: [f.idea.id, f.other.id], endpoints: ['Private lamp', 'Private lid'] },
+    { id: f.line.id, kind: 'line', title: 'Private line', selected: false, path: outer, requires: [f.sketches.id] },
+  ]);
+});
+
+it('lets a draft into the plan only together with the sub-boards above it', () => {
+  const f = nested();
+  for (const ids of [[f.idea.id], [f.inner.id], [f.inner.id, f.idea.id], [f.sketches.id, f.idea.id], [f.section.id], [f.line.id]])
+    expect(() => f.read(ids)).toThrow('PLAN_INVALID');
+  const { plan } = f.read([f.sketches.id, f.inner.id, f.idea.id, f.line.id]);
+  expect(plan.nodes.map(node => node.title)).toEqual(['Entrance', 'Machine', 'Purse', 'Coin slot', 'Private sketches', 'Private corner', 'Private lamp']);
+  expect(plan.lines).toMatchObject([{ boardId: f.sketches.id }]);
+  expect(f.read([f.sketches.id]).plan.nodes.at(-1)).toMatchObject({ title: 'Private sketches', boardId: null, subBoard: true });
+  // A transfer that is still open must stay readable after the person changed the board.
+  expect(f.read([f.inner.id, f.idea.id, f.line.id], true).plan.nodes.map(node => node.title)).toEqual(['Entrance', 'Machine', 'Purse', 'Coin slot']);
+});
+
+it('stays a flat v1 plan while every sub-board stays on this device', () => {
+  const { store, projectId, box, board } = boxes();
+  const place = box('Entrance', { planState: 'accepted' });
+  const flat = snapshotTeamPlan(store, projectId, { includeIds: [] }, true).plan;
+  const area = createWhiteboardSection(store, { projectId, title: 'Private area', x: 0, y: 0 });
+  // An accepted box fixes its area. A sub-board that stays on this device does not.
+  board('Private sketches', null, { sectionId: area.id });
+  const { plan, choices } = snapshotTeamPlan(store, projectId, { includeIds: [] }, true);
+  expect(JSON.stringify(plan)).toBe(JSON.stringify(flat));
+  expect(plan.nodes.map(node => node.id)).toEqual([place.id]);
+  expect(choices?.map(choice => choice.kind)).toEqual(['board', 'section']);
+});
+
+it('counts a connected sub-board as part of the approved plan', () => {
+  const { store, projectId, box, board } = boxes();
+  const place = box('Entrance', { planState: 'accepted' }), machine = board('Machine');
+  const edge = createWhiteboardEdge(store, { projectId, sourceId: place.id, targetId: machine.id });
+  const { plan, choices } = snapshotTeamPlan(store, projectId, { includeIds: [] }, true);
+  expect(plan.nodes.map(node => node.title)).toEqual(['Entrance', 'Machine']);
+  expect(plan.edges.map(item => item.id)).toEqual([edge.id]);
+  expect(choices).toEqual([]);
+});
+
+it('never names a sensitive sub-board that stays on this device', () => {
+  const f = nested();
+  f.db.prepare("UPDATE whiteboard_nodes SET title = 'password=synthetic-fixture' WHERE id = ?").run(f.sketches.id);
+  const open = f.read();
+  expect(open.blocked).toBe(false);
+  expect(JSON.stringify(open)).not.toContain('synthetic-fixture');
+  expect(open.choices?.slice(0, 2)).toMatchObject([{ id: f.sketches.id, title: '', withheld: true }, { id: f.inner.id, path: [''] }]);
+  const chosen = f.read([f.sketches.id]);
+  expect(chosen).toMatchObject({ blocked: true, blockedAt: { area: 'node' } });
+  expect(JSON.stringify(chosen)).not.toMatch(/synthetic-fixture|Private/);
+});
+
+it('refuses levels that do not lead back to the main board or are crossed', () => {
+  for (const change of [
+    (f: ReturnType<typeof nested>) => f.db.prepare('UPDATE whiteboard_nodes SET board_id = ? WHERE id = ?').run(f.purse.id, f.machine.id),
+    (f: ReturnType<typeof nested>) => f.db.prepare('UPDATE whiteboard_nodes SET board_id = ? WHERE id = ?').run(f.slot.id, f.idea.id),
+    (f: ReturnType<typeof nested>) => f.db.prepare('UPDATE whiteboard_nodes SET board_id = NULL WHERE id = ?').run(f.idea.id),
+    (f: ReturnType<typeof nested>) => f.db.prepare('UPDATE whiteboard_sections SET board_id = NULL WHERE id = ?').run(f.area.id),
+    (f: ReturnType<typeof nested>) => f.db.prepare("UPDATE whiteboard_nodes SET shape = 'step', visual_kind = NULL WHERE id = ?").run(f.machine.id),
+  ]) {
+    const f = nested();
+    change(f);
+    expect(() => f.read()).toThrow('PLAN_INVALID');
+  }
+});
+
+it('keeps a sub-board that an app without levels has renamed', () => {
+  const f = nested();
+  f.db.prepare("UPDATE whiteboard_nodes SET title = title || ' 2', plan_state = 'draft' WHERE is_board = 1").run();
+  const { plan, choices } = f.read();
+  expect(plan.nodes.map(node => [node.title, node.planState])).toEqual([['Entrance', 'accepted'], ['Machine 2', 'accepted'],
+    ['Purse 2', 'accepted'], ['Coin slot', 'accepted']]);
+  expect(choices?.filter(choice => choice.kind === 'board').map(choice => choice.title)).toEqual(['Private sketches 2', 'Private corner 2']);
+});

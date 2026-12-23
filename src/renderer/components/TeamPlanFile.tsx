@@ -9,6 +9,7 @@ import { teamAccessText } from './team-access-language';
 import { teamProjectText } from './team-project-language';
 import { choiceLabels, currentOwnerProject } from '../project-choice';
 import { copyText } from './team-plan-file-language';
+import { useWhiteboardLevelText } from './whiteboard-level-language';
 import './team-plan-file.css';
 
 function Omissions({ values }: { values: TeamPlanOmission[] }) {
@@ -92,6 +93,54 @@ function ExportForm({ team, busy, projectId, onSelect }: SaveProps) {
 const includes = (query: string, ...parts: (string | null | undefined)[]) =>
   parts.some(part => part?.toLowerCase().includes(query));
 
+type Board = TeamPlanSnapshot['whiteboard'];
+
+/** The main board first, then every sub-board right after the one that holds it. */
+function levelsOf(nodes: Board['nodes']) {
+  const levels: { id: string | null; path: string[] }[] = [];
+  const visit = (id: string | null, path: string[]) => {
+    levels.push({ id, path });
+    for (const node of nodes) if (node.subBoard && (node.boardId ?? null) === id) visit(node.id, [...path, node.title]);
+  };
+  visit(null, []);
+  return levels;
+}
+
+/** Everything on the copied Whiteboard as a list, one level after the other. */
+function Sketch({ board, query, cardNames }: { board: Board; query: string; cardNames: ReadonlyMap<string, string> }) {
+  const t = copyText(useUiLanguage());
+  const levelText = useWhiteboardLevelText();
+  const names = new Map(board.nodes.map(item => [item.id, item.title || '#' + item.id.slice(0, 6)]));
+  return levelsOf(board.nodes).flatMap(({ id, path }) => {
+    const here = (item: { boardId?: string | null }) => (item.boardId ?? null) === id;
+    const own = board.nodes.filter(here), ids = new Set(own.map(node => node.id));
+    const found = (nodes: Board['nodes'], title: string) => nodes.filter(node => includes(query, title, node.title, node.description,
+      node.cardId && cardNames.get(node.cardId), ...node.checklistItems.map(item => item.text)));
+    const parts = [
+      ...board.sections.filter(here).map(section => {
+        const title = [...path, section.title].join(' › ');
+        return { key: section.id, title, nodes: found(own.filter(node => node.sectionId === section.id), title), edges: [], lines: [] };
+      }),
+      { key: id ?? 'main', title: path.join(' › '), nodes: found(own.filter(node => !node.sectionId), path.join(' › ')),
+        edges: board.edges.filter(edge => ids.has(edge.sourceId) && includes(query, edge.label, names.get(edge.sourceId), names.get(edge.targetId), ...path)),
+        lines: board.lines.filter(line => here(line) && line.label && includes(query, line.label, ...path)) },
+    ];
+    return parts.map(({ key, title, nodes, edges, lines }) => !!(nodes.length || edges.length || lines.length) && <section key={key}>
+      {title && <h3><bdi>{title}</bdi></h3>}
+      {nodes.map(node => <article key={node.id}>
+        <strong>{names.get(node.id)}</strong>
+        <small>{[node.subBoard ? levelText.board : node.planState === 'draft' ? t('draft') : null, node.cardId && cardNames.get(node.cardId),
+          node.localAttachment && t('local-attachments')].filter(Boolean).join(' · ')}</small>
+        {node.description && <p>{node.description}</p>}
+        {node.checklistItems.map((item, i) => <p key={i}>{item.done ? '☑' : '☐'} {item.text}</p>)}
+      </article>)}
+      {edges.map(edge => <article key={edge.id}><strong>{names.get(edge.sourceId)} {edge.endMarker === 'arrow' ? '→' : '—'} {names.get(edge.targetId)}</strong>
+        {edge.label && <p>{edge.label}</p>}</article>)}
+      {lines.map(line => <article key={line.id}>{line.label}</article>)}
+    </section>);
+  });
+}
+
 function CopyReader({ copy, onClose }: { copy: TeamPlanSnapshot; onClose: () => void }) {
   const language = useUiLanguage();
   const t = copyText(language);
@@ -106,11 +155,6 @@ function CopyReader({ copy, onClose }: { copy: TeamPlanSnapshot; onClose: () => 
   }, []);
   const { columns, cards, agreements, whiteboard: board } = copy;
   const cardNames = new Map(cards.map(item => [item.id, item.title + ' · #' + item.id.slice(0, 6)]));
-  const names = new Map(board.nodes.map(item => [item.id, item.title || '#' + item.id.slice(0, 6)]));
-  const chunks = [
-    ...board.sections.map(section => ({ key: section.id, title: section.title, nodes: board.nodes.filter(item => item.sectionId === section.id) })),
-    { key: 'others', title: '', nodes: board.nodes.filter(item => !item.sectionId) },
-  ];
   const date = new Intl.DateTimeFormat(languageLocale(language), { dateStyle: 'medium', timeStyle: 'short' });
   const when = (value: string) => <time dateTime={value}>{date.format(new Date(value))}</time>;
   return <dialog className="team-copy-reader" aria-labelledby="team-copy-title" ref={modal}
@@ -153,27 +197,7 @@ function CopyReader({ copy, onClose }: { copy: TeamPlanSnapshot; onClose: () => 
           <p>{item.agreement}</p>
         </article>;
       })}
-      {page === 'sketch' && <>
-        {chunks.map(group => {
-          const nodes = group.nodes.filter(node => includes(query, group.title, node.title, node.description,
-            node.cardId && cardNames.get(node.cardId), ...node.checklistItems.map(item => item.text)));
-          if (!nodes.length) return null;
-          return <section key={group.key}>
-            {group.title && <h3>{group.title}</h3>}
-            {nodes.map(node => <article key={node.id}>
-              <strong>{names.get(node.id)}</strong>
-              <small>{[node.planState === 'draft' ? t('draft') : null, node.cardId && cardNames.get(node.cardId),
-                node.localAttachment && t('local-attachments')].filter(Boolean).join(' · ')}</small>
-              {node.description && <p>{node.description}</p>}
-              {node.checklistItems.map((item, i) => <p key={i}>{item.done ? '☑' : '☐'} {item.text}</p>)}
-            </article>)}
-          </section>;
-        })}
-        {board.edges.map(edge => includes(query, edge.label, names.get(edge.sourceId), names.get(edge.targetId)) &&
-          <article key={edge.id}><strong>{names.get(edge.sourceId)} {edge.endMarker === 'arrow' ? '→' : '—'} {names.get(edge.targetId)}</strong>
-            {edge.label && <p>{edge.label}</p>}</article>)}
-        {board.lines.map(line => line.label && includes(query, line.label) && <article key={line.id}>{line.label}</article>)}
-      </>}
+      {page === 'sketch' && <Sketch board={board} query={query} cardNames={cardNames} />}
       <p className="team-copy-empty">{t('none')}</p>
     </div>
     <footer><small>{t('scope')}</small><Omissions values={copy.omissions} /></footer>

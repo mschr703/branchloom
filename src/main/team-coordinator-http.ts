@@ -493,9 +493,10 @@ export class TeamCoordinatorHttp {
       }
       const planSnapshot = /^\/v1\/projects\/([0-9a-f-]{36})\/plan-snapshot$/.exec(path);
       if (planSnapshot && request.method === 'GET') {
-        if (!UUID.test(planSnapshot[1]!) || request.url !== path || request.headers['transfer-encoding'] ||
+        const levels = request.url === path + '?levels=1';
+        if (!UUID.test(planSnapshot[1]!) || (request.url !== path && !levels) || request.headers['transfer-encoding'] ||
           Number(request.headers['content-length'] ?? 0) !== 0) throw Error('Invalid request body');
-        return reply(response, 200, readTeamPlanSnapshot(this.store, actorCredential, planSnapshot[1]!, this.now(), this.labelSource));
+        return reply(response, 200, readTeamPlanSnapshot(this.store, actorCredential, planSnapshot[1]!, this.now(), this.labelSource, levels));
       }
       const deputy = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/deputy$/.exec(path);
       if (deputy && (request.method === 'GET' || request.method === 'POST')) {

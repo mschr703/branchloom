@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { saveIdea } from '../../src/main/ideas';
 import { StudioStore } from '../../src/main/store';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
@@ -11,10 +11,12 @@ import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { parseTeamPlanSnapshot, readTeamPlanSnapshot, SNAPSHOT_TOO_LARGE } from '../../src/main/team-plan-copy';
 import { TeamRemoteAccessDeniedError, TeamRemoteClient } from '../../src/main/team-remote-client';
+import { applyTeamWhiteboardMutation } from '../../src/main/team-whiteboard';
 import { acceptTeamMemberInvite, addTeamProject, createTeamMemberInvite, createTeamWorkspace } from '../../src/main/team-workspace';
 import { createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection } from '../../src/main/whiteboard';
 import { createWhiteboardFreeLine } from '../../src/main/whiteboard-lines';
-import { TEAM_PLAN_SNAPSHOT_LIMIT } from '../../src/shared/team-plan-snapshot';
+import { TEAM_PLAN_SNAPSHOT_LIMIT, type TeamPlanSnapshot } from '../../src/shared/team-plan-snapshot';
+import type { TeamWhiteboardOperation } from '../../src/shared/team-whiteboard';
 
 async function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-copy-'));
@@ -236,4 +238,111 @@ it('never accepts a different card title, extra attachments or links outside the
   }
   whiteboard.edges[0]!.targetId = randomUUID();
   expect(() => parseTeamPlanSnapshot(JSON.stringify(snapshot))).toThrow();
+});
+
+describe('sub-boards', () => {
+  async function levels() {
+    const f = await fixture();
+    const { store, projectId, credential, card } = f;
+    const send = (operation: TeamWhiteboardOperation) => applyTeamWhiteboardMutation(store, { credential, projectId, operation, mutationId: randomUUID() });
+    const add = (title: string, extra: object = {}) => send({ kind: 'create-node', title, x: 0, y: 0, ...extra }).node!;
+    const city = add('City'), machine = add('Machine', { subBoard: true, x: 600 });
+    const slot = add('Slot', { boardId: machine.id }), purse = add('Purse', { boardId: machine.id, subBoard: true, x: 300 });
+    const coin = add('Coin', { boardId: purse.id });
+    send({ kind: 'create-edge', sourceId: city.id, targetId: machine.id, label: 'has' });
+    send({ kind: 'create-edge', sourceId: slot.id, targetId: purse.id, label: 'into' });
+    const parts = send({ kind: 'create-column', title: 'Parts', x: 0, y: 400, boardId: machine.id }).section!;
+    const spring = add('Spring', { boardId: machine.id, sectionId: parts.id });
+    createWhiteboardFreeLine(store, { projectId, x1: 0, y1: 0, x2: 90, y2: 0, label: 'Edge of the coin', boardId: purse.id });
+    createWhiteboardNode(store, { projectId, title: 'Linked', x: 40, y: 300, boardId: purse.id, reference: { kind: 'card', cardId: card.id } });
+    return { ...f, send, add, city, machine, slot, purse, coin, parts, spring };
+  }
+
+  it('copies every level of the Whiteboard with its connections, columns and lines', async () => {
+    const { client, target, city, machine, slot, purse, coin, parts, spring, card, projectId } = await levels();
+    const copy = await client().teamPlanSnapshot(target);
+    expect(copy.version).toBe(2);
+    const at = (id: string) => copy.whiteboard.nodes.find(node => node.id === id);
+    expect(at(city.id)).toMatchObject({ boardId: null, subBoard: false });
+    expect(at(machine.id)).toMatchObject({ title: 'Machine', boardId: null, subBoard: true, description: '' });
+    expect(at(slot.id)).toMatchObject({ boardId: machine.id, subBoard: false });
+    expect(at(purse.id)).toMatchObject({ boardId: machine.id, subBoard: true });
+    expect(at(coin.id)).toMatchObject({ boardId: purse.id });
+    expect(at(spring.id)).toMatchObject({ boardId: machine.id, sectionId: parts.id });
+    expect(copy.whiteboard.nodes.find(node => node.cardId === card.id)).toMatchObject({ boardId: purse.id });
+    expect(copy.whiteboard.sections).toMatchObject([{ title: 'Parts', boardId: machine.id }]);
+    expect(copy.whiteboard.lines).toMatchObject([{ label: 'Edge of the coin', boardId: purse.id }]);
+    expect(copy.whiteboard.edges.map(edge => edge.label).sort()).toEqual(['has', 'into']);
+    expect(parseTeamPlanSnapshot(JSON.stringify(copy))).toEqual(copy);
+    expect(copy.projectId).toBe(projectId);
+  });
+
+  it('gives an older app the copy it can read, where a box names what lies in it', async () => {
+    const { request, target, client, machine, slot } = await levels();
+    const { snapshot } = await (await request()).json() as { snapshot: TeamPlanSnapshot };
+    expect(snapshot.version).toBe(1);
+    expect(snapshot.whiteboard.nodes.map(node => node.title).sort()).toEqual(['City', 'Machine']);
+    expect(snapshot.whiteboard.nodes.find(node => node.id === machine.id)!.description).toContain('Slot');
+    expect(snapshot.whiteboard).toMatchObject({ sections: [], lines: [], edges: [{ label: 'has' }] });
+    for (const node of snapshot.whiteboard.nodes) expect(Object.keys(node)).not.toEqual(expect.arrayContaining(['boardId']));
+    expect(JSON.stringify(snapshot)).not.toContain(slot.id);
+    expect(parseTeamPlanSnapshot(JSON.stringify(snapshot))).toEqual(snapshot);
+    for (const query of ['?levels=0', '?levels=1&x=1', '?levels=1&levels=1', '?Levels=1']) expect((await request(undefined, query)).status).toBe(400);
+    expect((await client().teamPlanSnapshot(target)).version).toBe(2);
+  });
+
+  it('keeps the same file for a Whiteboard without sub-boards', async () => {
+    const f = await fixture();
+    createWhiteboardNode(f.store, { projectId: f.projectId, title: 'City', x: 0, y: 0 });
+    const [plain, asked] = await Promise.all(['', '?levels=1'].map(async query => (await (await f.request(undefined, query)).json() as { snapshot: TeamPlanSnapshot }).snapshot));
+    expect({ ...asked, exportedAt: '' }).toEqual({ ...plain, exportedAt: '' });
+    expect(asked!.version).toBe(1);
+  });
+
+  it('still reads from a host that refuses the question for levels', async () => {
+    const f = await fixture(), asked: string[] = [];
+    const client = f.client(async (url, init) => {
+      asked.push(String(url).split('/plan-snapshot')[1]!);
+      return String(url).endsWith('?levels=1') ? Response.json({ error: 'Invalid request body' }, { status: 400 }) : fetch(url, init);
+    });
+    expect((await client.teamPlanSnapshot(f.target)).version).toBe(1);
+    expect(asked).toEqual(['?levels=1', '']);
+    const refused = f.client(async () => Response.json({}, { status: 403 }));
+    await expect(refused.teamPlanSnapshot(f.target)).rejects.toThrow(TeamRemoteAccessDeniedError);
+    const without = f.client(async () => Response.json({}, { status: 404 }));
+    await expect(without.teamPlanSnapshot(f.target)).rejects.toThrow('noch keine Lesekopie');
+  });
+
+  it('rejects a file whose levels do not hold together', async () => {
+    const { client, target, city, machine, slot, purse, coin, parts } = await levels();
+    const copy = await client().teamPlanSnapshot(target);
+    const wrong = (change: (board: TeamPlanSnapshot['whiteboard'], doc: TeamPlanSnapshot) => void) => {
+      const doc = structuredClone(copy);
+      change(doc.whiteboard, doc);
+      expect(() => parseTeamPlanSnapshot(JSON.stringify(doc)), change.toString()).toThrow('Invalid team plan snapshot');
+    };
+    const node = (board: TeamPlanSnapshot['whiteboard'], id: string) => board.nodes.find(item => item.id === id)!;
+    wrong(board => { node(board, coin.id).boardId = randomUUID(); });
+    wrong(board => { node(board, coin.id).boardId = slot.id; });
+    wrong(board => { node(board, machine.id).boardId = purse.id; });
+    wrong(board => { node(board, machine.id).boardId = machine.id; });
+    wrong(board => { node(board, slot.id).boardId = null; });
+    wrong(board => { node(board, city.id).sectionId = parts.id; });
+    wrong(board => { board.sections[0]!.boardId = coin.id; });
+    wrong(board => { board.lines[0]!.boardId = parts.id; });
+    wrong(board => { delete board.lines[0]!.boardId; });
+    wrong(board => { delete node(board, city.id).subBoard; });
+    wrong(board => { Object.assign(node(board, city.id), { subBoard: 'yes' }); });
+    wrong(board => { Object.assign(node(board, purse.id), { planState: 'draft' }); });
+    wrong(board => { Object.assign(node(board, purse.id), { shape: 'note', contentKind: 'checklist' }); });
+    wrong((board, doc) => { doc.omissions = ['local-attachments'];
+      Object.assign(node(board, purse.id), { title: '[Local attachment]', description: '', localAttachment: true }); });
+    wrong((_, doc) => { doc.version = 1; });
+    wrong((_, doc) => { Object.assign(doc, { version: 3 }); });
+    // Deeper than the app itself allows.
+    wrong(board => {
+      let above = purse.id;
+      for (let depth = 0; depth < 7; depth++) { const id = randomUUID(); board.nodes.push({ ...node(board, purse.id), id, boardId: above }); above = id; }
+    });
+  });
 });

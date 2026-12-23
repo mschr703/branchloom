@@ -59,6 +59,7 @@ function Summary({ data }: { data: TransferPreview }) {
       <WorkflowOrder data={data} />
       <div className="transfer-stat">{t('ideas')}<b>{data.ideas}</b></div>
       <div className="transfer-stat">Whiteboard · {t('elements')}<b>{data.nodes + data.lines + data.sections}</b></div>
+      {!!data.boards && <div className="transfer-stat">{t('boards')}<b>{data.boards}</b></div>}
       <div className="transfer-stat">{t('graph')}<b>{data.edges}</b></div>
       <div className="transfer-stat">{t('drafts')}<b>{data.drafts}</b></div>
       {data.blocked ? <p className="inline-error" role="alert">{t('secret')} {at && <strong>

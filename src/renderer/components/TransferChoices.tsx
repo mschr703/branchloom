@@ -21,9 +21,10 @@ export function TransferChoices({ choices, selected, locked, dirty, onChange, on
   const [page, setPage] = useState(0);
   const label = (item: TransferChoice) => item.withheld ? t('restricted') : item.attachment ? t('placeholder')
     : [item.title, item.endpoints?.map(name => name || '…').join(' → ')].filter(Boolean).join(' · ');
+  const place = (item: TransferChoice) => item.path ? ['Whiteboard', ...item.path.map(name => name || '…')].join(' › ') : '';
   const needle = search.trim().toLocaleLowerCase(language);
   const filtered = !needle ? choices : choices.filter(item =>
-    (t(item.kind) + ' ' + label(item)).toLocaleLowerCase(language).includes(needle));
+    [t(item.kind), label(item), place(item)].join(' ').toLocaleLowerCase(language).includes(needle));
   const missing = (item: TransferChoice) => item.requires?.some(id => !selected.has(id)) === true;
   function toggle(item: TransferChoice) {
     if (locked) return;
@@ -32,7 +33,10 @@ export function TransferChoices({ choices, selected, locked, dirty, onChange, on
       if (item.withheld || missing(item)) return;
       next.add(item.id);
     } else {
-      for (const edge of choices) if (edge.requires?.includes(item.id)) next.delete(edge.id);
+      // Leaving out a sub-board leaves out everything below it. A Set also visits what is added on the way.
+      const gone = new Set([item.id]);
+      for (const id of gone) for (const other of choices) if (other.requires?.includes(id)) gone.add(other.id);
+      for (const id of gone) next.delete(id);
     }
     onChange(next);
   }
@@ -49,7 +53,8 @@ export function TransferChoices({ choices, selected, locked, dirty, onChange, on
               <input type="checkbox" checked={checked} disabled={locked || !checked && (item.withheld || missing(item))}
                 onChange={() => toggle(item)} />
               <span><small>{t(item.kind)} · {page * pageSize + index + 1}</small> <bdi>{label(item)}</bdi>
-                {missing(item) && <small> · {t('requires')}</small>}</span>
+                {item.path && <small> <bdi>{place(item)}</bdi></small>}
+                {missing(item) && <small> {t(item.kind === 'edge' ? 'requires' : 'requiresBoard')}</small>}</span>
             </label>;
           })}
         </div>
@@ -61,7 +66,7 @@ export function TransferChoices({ choices, selected, locked, dirty, onChange, on
         </div>}
       </>}
     </details>
-    <p>{locked ? t('locked') : t('hint')}</p>
+    <p>{locked ? t('locked') : t('hint')}{!locked && choices.some(item => item.kind === 'board') && ' ' + t('boardHint')}</p>
     {!locked && (dirty || selected.size > 0) && <div className="account-line">
       {dirty && <><p role="status">{t('changed')}</p><button type="button" className="secondary-button" onClick={onReview}>{t('check')}</button></>}
       {selected.size > 0 && <button type="button" className="text-button" onClick={() => onChange(new Set())}>{t('clear')}</button>}

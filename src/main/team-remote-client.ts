@@ -241,6 +241,7 @@ function checkedAgentBase(projectId: string, value: unknown): TeamAgentBase {
 }
 
 /** An authenticated coordinator response, distinct from an unavailable transport. */
+const levelsUnsupported = 'This team host does not know sub-boards.';
 export class TeamRemoteAccessDeniedError extends Error {
   constructor(readonly status: 401 | 403) {
     super(status === 401 ? 'Team access was revoked or is unavailable.'
@@ -2575,8 +2576,13 @@ export class TeamRemoteClient {
     const { workspaceId, projectId, expectedMemberId } = target;
     const session = await this.checkoutSession(workspaceId, expectedSession);
     if (expectedMemberId !== session.memberId) throw new TeamRemoteAccessDeniedError(403);
-    const response = await this.authenticated(workspaceId, '/v1/projects/' + projectId + '/plan-snapshot',
+    const read = (query = '') => this.authenticated(workspaceId, '/v1/projects/' + projectId + '/plan-snapshot' + query,
       undefined, TEAM_PLAN_SNAPSHOT_LIMIT + 128, expectedMemberId, 15_000, session);
+    // A host that refuses the question does not store sub-boards.
+    const response = await read('?levels=1').catch(error => {
+      if ((error as Error).message !== levelsUnsupported) throw error;
+      return read();
+    });
     await this.checkoutSession(workspaceId, session);
     return checkedSnapshotReply(response, target);
   }
@@ -3607,7 +3613,11 @@ export class TeamRemoteClient {
       await response.body?.cancel().catch(() => undefined);
       return unsupportedCardBrief;
     }
-    if (!response.ok && path.endsWith('/plan-snapshot')) {
+    if (!response.ok && /\/plan-snapshot(?:\?levels=1)?$/.test(path)) {
+      if (path.endsWith('?levels=1') && [400, 404, 405, 501].includes(response.status)) {
+        await response.body?.cancel().catch(() => undefined);
+        throw Error(levelsUnsupported);
+      }
       if ([404, 405, 501].includes(response.status)) throw Error('Dieser Teamserver unterstützt noch keine Lesekopie.');
       if (response.status === 413) throw Error(SNAPSHOT_TOO_LARGE);
     }
