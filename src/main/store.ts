@@ -95,6 +95,7 @@ import { installTeamCoordination } from './team-coordination';
 import { installTeamReviewBase } from './team-review-base';
 import { installTeamProjectDiscussion } from './team-project-discussion';
 import { installTeamManagerReplies } from './team-manager-replies';
+import { installTeamCardChanges } from './team-card-change-requests';
 import { installTeamManagerSettings } from './team-manager-settings';
 import { installTeamManagerDeputies } from './team-manager-deputy';
 import { installTeamTopicMutes } from './team-topic-mutes';
@@ -369,6 +370,7 @@ export class StudioStore {
     installTeamTrelloIdeas(this.db);
     installTeamProjectDiscussion(this.db);
     installTeamManagerReplies(this.db);
+    installTeamCardChanges(this.db);
     installTeamTopicMutes(this.db);
     installBugReplay(this.db);
     installQaCoverage(this.db);

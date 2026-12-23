@@ -23,7 +23,7 @@ import { authenticateTeamMember, claimTeamMemberInvite, createTeamMemberInvite, 
   changeTeamMemberColor, type TeamMemberColor, readTeamAgentBase, changeTeamAgentBase, changeTeamAgentStart,
   reserveTeamMemberRun, claimTeamMemberRun, reportTeamMemberRun, cancelTeamMemberRun, requestTeamMemberRunStop, teamMemberRunForCard,
   listTeamMemberRunEvents, listTeamCardRunEvents, listTeamActiveMemberRunReports,
-  type AssignableTeamRole, runAgent } from './team-workspace';
+  type AssignableTeamRole, runAgent, type TeamAgentLaunch } from './team-workspace';
 import { codeAccess } from './team-code-access';
 import { applyTeamBoardChange } from './team-board-change';
 import { changeTeamColumn, columnOrderRevision, reorderTeamColumn, teamBoardColumns } from './team-board-column';
@@ -84,6 +84,8 @@ import { readTeamMemberReviewRoute, saveTeamMemberReviewRoute } from './team-mem
 import { checkedBriefRequest, readTeamCardBrief } from './team-card-brief';
 import { deleteTeamRunNotes } from './team-run-notes';
 import { handleTeamCardDescription } from './team-card-description';
+import { handleTeamCardChange } from './team-card-change-requests';
+import { checkedChangeCommand, TEAM_CHANGE_DECIDED, TEAM_CHANGE_GONE, TEAM_CHANGE_LIMIT, TEAM_CHANGE_SENSITIVE } from '../shared/team-card-change';
 import { TEAM_CARD_CREATE_BYTES } from '../shared/new-card';
 import { checkedDescriptionRequest, DESCRIPTION_VERSION } from '../shared/team-card-description';
 import { applyTeamCardDraftUpdate, readTeamCardDraft } from './team-card-draft';
@@ -1493,6 +1495,21 @@ export class TeamCoordinatorHttp {
         }
         return;
       }
+      const cardChanges = /^\/v1\/projects\/([0-9a-f-]{36})\/card-changes$/.exec(path);
+      if (cardChanges && request.method === 'POST') {
+        const id = cardChanges[1]!;
+        if (!UUID.test(id) || request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        const input = checkedChangeCommand(await body(request, 128 * 1024));
+        if (input.projectId !== id) throw Error('Invalid request body');
+        if (input.action !== 'list' && this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        const result = handleTeamCardChange(this.store, actorCredential, input, Boolean(this.startAgent));
+        if (input.action === 'list' || 'items' in result || result.repeated || result.revision === null) return reply(response, 200, result);
+        const { cardId } = result.item, { agentLaunch } = result;
+        reply(response, 200, { ...result, agentLaunch: agentLaunch &&
+          this.startMovedCard(input.workspaceId, input.mutationId, cardId, agentLaunch) });
+        return this.broadcastCard(id, cardId, result.revision);
+      }
       const draft = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/draft$/.exec(path);
       const draftEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/draft\/events$/.exec(path);
       if (draftEvents && request.method === 'GET') {
@@ -1697,16 +1714,8 @@ export class TeamCoordinatorHttp {
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
           expectedAutoStart: value.expectedAutoStart as boolean | undefined, approval: value.approval as { runId: string | null } | undefined, agentStarterAvailable: Boolean(this.startAgent) });
         let launch = result.agentLaunch;
-        if (!result.repeated && launch) {
-          const actor = authenticateTeamMember(this.store.db, actorCredential);
-          if (claimTeamAgentLaunch(this.store.db, actor.workspaceId, value.mutationId as string)) {
-            let sessionId: string | null = null;
-            try { sessionId = this.startAgent!(result.cardId, launch.agentId).id; }
-            catch { /* The card move remains committed; the failed launch is explicit and not replayed. */ }
-            finishTeamAgentLaunch(this.store.db, actor.workspaceId, value.mutationId as string, sessionId);
-          }
-          launch = teamAgentLaunch(this.store.db, actor.workspaceId, value.mutationId as string);
-        }
+        if (!result.repeated && launch) launch = this.startMovedCard(authenticateTeamMember(this.store.db, actorCredential).workspaceId,
+          value.mutationId as string, result.cardId, launch);
         reply(response, 200, { ...result, agentLaunch: launch });
         if (!result.repeated) this.broadcastCard(move[1]!, move[2]!, result.revision);
         return;
@@ -1852,6 +1861,8 @@ export class TeamCoordinatorHttp {
         reply(response, 503, { error: 'Selected team manager CLI is unavailable or failed.' });
       } else if (/^Team manager (?:returned|cited|did not cite) /.test(message)) {
         reply(response, 502, { error: 'Team manager returned an invalid answer.' });
+      } else if (message === TEAM_CHANGE_GONE || message === TEAM_CHANGE_DECIDED || message === TEAM_CHANGE_LIMIT || message === TEAM_CHANGE_SENSITIVE) {
+        reply(response, message === TEAM_CHANGE_LIMIT ? 429 : message === TEAM_CHANGE_SENSITIVE ? 400 : 409, { error: message });
       } else if (message === ARCHIVE_LIMIT) {
         reply(response, 429, { error: message });
       } else if (message === TRASH_PROTECTED) {
@@ -1919,6 +1930,16 @@ export class TeamCoordinatorHttp {
         reply(response, 400, { error: 'Team command was not accepted' });
       }
     }
+  }
+
+  private startMovedCard(workspaceId: string, mutationId: string, cardId: string, { agentId }: TeamAgentLaunch): TeamAgentLaunch | null {
+    if (claimTeamAgentLaunch(this.store.db, workspaceId, mutationId)) {
+      let sessionId: string | null = null;
+      try { sessionId = this.startAgent!(cardId, agentId).id; }
+      catch { /* The card move remains committed; the failed launch is explicit and not replayed. */ }
+      finishTeamAgentLaunch(this.store.db, workspaceId, mutationId, sessionId);
+    }
+    return teamAgentLaunch(this.store.db, workspaceId, mutationId);
   }
 
   private send(subscriber: DraftSubscriber, event: string, value: unknown): void {

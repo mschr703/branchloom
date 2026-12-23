@@ -441,6 +441,8 @@ export interface StudioAPI {
   teamCardDescription(input: import('./team-card-description').DescriptionTarget): Promise<import('./team-card-description').DescriptionReview>;
   teamCardDescriptionVersion(input: import('./team-card-description').DescriptionVersionQuery): Promise<import('./team-card-description').DescriptionVersionText>;
   acceptTeamCardDescription(input: import('./team-card-description').DescriptionAccept): Promise<import('./team-card-description').DescriptionReceipt>;
+  teamCardChanges(input: import('./team-card-archive').ArchiveScope): Promise<import('./team-card-change').TeamCardChanges>;
+  changeTeamCard(input: import('./team-card-change').TeamCardChangeDecision): Promise<import('./team-card-change').TeamCardChangeResult>;
   changeTeamCardTrash(input: import('./team-card-trash').TeamTrashCommand): Promise<import('./team-card-trash').TeamTrashReceipt>;
   moveTeamCard(input: { workspaceId: string; projectId: string; cardId: string; columnId: string; expectedAutoStart?: boolean;
     expectedRevision: number; mutationId: string; approval?: { runId: string | null } }): Promise<{ cardId: string; columnId: string; revision: number;

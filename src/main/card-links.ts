@@ -5,7 +5,7 @@ type Counted = Exclude<keyof TrashLinks, 'other'>;
 /** Only data the team can already read is counted. Everything else merely reports that something is there. */
 const counted: Record<Counted, readonly string[]> = {
   discussions: ['team_project_messages', 'team_manager_replies', 'team_board_comments', 'team_review_comments', 'team_coordination_messages'],
-  drafts: ['team_card_drafts', 'team_card_planning_requests', 'team_plan_requests', 'team_plan_bundles', 'team_work_area_requests'],
+  drafts: ['team_card_drafts', 'team_card_planning_requests', 'team_card_change_requests', 'team_plan_requests', 'team_plan_bundles', 'team_work_area_requests'],
   dependencies: ['card_run_dependencies', 'whiteboard_edge_dependencies', 'card_splits', 'team_coordination_cards', 'team_workflow_bindings'],
   proofs: ['team_member_runs', 'design_card_proofs', 'team_review_rooms'],
 };

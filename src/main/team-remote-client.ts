@@ -128,10 +128,12 @@ import { checkedTeamLabelCommand, checkedTeamLabelList, checkedTeamLabelReceipt,
 import { PROJECT_LABEL_REFUSED } from '../shared/project-labels';
 import { checkedReviewCommand, checkedReviewReceipt, checkedReviewSource, type ReviewSource,
   type ReviewTaskCommand } from '../shared/manager-review-task';
-import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validArchiveStamp,
+import { checkedChangeCommand, checkedChangeList, checkedChangeResult, TEAM_CHANGE_INVALID, TEAM_CHANGE_REFUSED,
+  type TeamCardChangeCommand, type TeamCardChangeDecision, type TeamCardChangeResult, type TeamCardChanges } from '../shared/team-card-change';
+import { ARCHIVE_CHANGED, ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validArchiveStamp,
   checkedArchiveChange, checkedArchivePage, checkedArchiveQuery,
   checkedArchiveReceipt, checkedArchiveReview, type ArchiveQuery, type TeamArchiveChange, type TeamArchivePage,
-  type TeamArchiveReceipt, type TeamArchiveReview } from '../shared/team-card-archive';
+  type ArchiveScope, type TeamArchiveReceipt, type TeamArchiveReview } from '../shared/team-card-archive';
 import { checkedTrashCommand, checkedTrashEffects, checkedTrashEffectsQuery, checkedTrashPage, checkedTrashReceipt, TRASH_PROTECTED,
   TRASH_VERSION, type TeamTrashCommand, type TeamTrashEffects, type TeamTrashPage, type TeamTrashReceipt,
   type TrashEffectsQuery } from '../shared/team-card-trash';
@@ -1473,6 +1475,21 @@ export class TeamRemoteClient {
   private cardDescriptionRequest(input: DescriptionRequest) {
     const request = checkedDescriptionRequest(input);
     return this.projectRead(request, '/v1/projects/' + request.projectId + '/cards/' + request.cardId + '/description', { ...request });
+  }
+
+  private cardChangeRequest(command: TeamCardChangeCommand): Promise<unknown> {
+    return this.projectRead(command, '/v1/projects/' + command.projectId + '/card-changes', { ...command }, 30_000, 8 * 1024 * 1024);
+  }
+
+  async cardChanges({ workspaceId, projectId, expectedMemberId }: ArchiveScope): Promise<TeamCardChanges> {
+    const command = checkedChangeCommand({ workspaceId, projectId, expectedMemberId, action: 'list' });
+    return checkedChangeList(await this.cardChangeRequest(command), command);
+  }
+
+  async cardChange(input: TeamCardChangeDecision): Promise<TeamCardChangeResult> {
+    const command = checkedChangeCommand(input);
+    if (command.action === 'list') throw Error(TEAM_CHANGE_INVALID);
+    return checkedChangeResult(await this.cardChangeRequest(command), command);
   }
 
   async cardDescription(input: DescriptionTarget): Promise<DescriptionReview> {
@@ -3902,6 +3919,13 @@ export class TeamRemoteClient {
       const reason = record(await limitedJson(response, 2_048).catch(() => null))?.error;
       throw Error(TEAM_RELEASE_ANSWERS.includes(reason) ? reason as string
         : [400, 409, 423].includes(response.status) ? 'Team data changed. Reload before retrying.' : TEAM_RELEASE_UNSUPPORTED);
+    }
+    if (path.endsWith('/card-changes')) {
+      if ([404, 405, 501].includes(response.status)) throw Error('Bitte den Teamserver aktualisieren.');
+      if ([400, 409, 429].includes(response.status)) {
+        const reason = record(await limitedJson(response, 2_048).catch(() => null))?.error;
+        throw Error(TEAM_CHANGE_REFUSED.find(message => message === reason) ?? (response.status === 409 ? ARCHIVE_CHANGED : TEAM_CHANGE_INVALID));
+      }
     }
     if (!response.ok && /\/coordination(?:\/(?:read|messages|ordered))?$/.test(path)) {
       if ([404, 405, 501].includes(response.status))

@@ -12,11 +12,11 @@ import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace } f
 import type { TeamArchiveChange, TeamArchiveReview } from '../../src/shared/team-card-archive';
 
 /** One shared card with an owner, an admin, a normal member and a reader on a real local coordinator. */
-export async function teamCardFixture() {
+export async function teamCardFixture(startAgent?: (cardId: string, agentId: string) => { id: string }) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-card-archive-'));
   const file = join(root, 'team.sqlite');
   let store = new StudioStore(file);
-  let service = new TeamCoordinatorHttp(store);
+  let service = new TeamCoordinatorHttp(store, startAgent);
   onTestFinished(async () => {
     await service.close();
     store.close();
@@ -53,7 +53,7 @@ export async function teamCardFixture() {
       await service.close();
       store.close();
       store = new StudioStore(file);
-      service = new TeamCoordinatorHttp(store);
+      service = new TeamCoordinatorHttp(store, startAgent);
       coordinatorUrl = await service.start();
     } };
 }
