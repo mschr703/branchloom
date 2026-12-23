@@ -1,4 +1,3 @@
-.task-draft-backdrop { z-index: 30; }
 .task-draft-panel { width: min(640px, calc(100vw - 2rem)); max-height: min(900px, calc(100vh - 2rem)); overflow: auto; margin: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 24px 65px rgb(30 28 23 / 22%); }
 .task-draft-content { display: grid; gap: 1rem; padding: 1.25rem; }
 .task-draft-turns { display: grid; gap: .65rem; max-height: 260px; overflow: auto; }

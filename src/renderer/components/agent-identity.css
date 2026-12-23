@@ -10,8 +10,6 @@
   font: inherit;
   color: inherit;
 }
-/* The global search sits above ordinary editing surfaces. */
-.modal-backdrop:has(.agent-profile-fields) { z-index: 50; }
 .agent-identity__name {
   min-width: 0;
   white-space: nowrap;

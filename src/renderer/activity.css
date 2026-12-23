@@ -278,7 +278,6 @@
   .activity-tools .activity-query { flex-basis: 170px; }
   :root[data-theme] .activity-page .activity-tools select { flex: 1 1 130px; }
 }
-.activity-page > .modal-backdrop { z-index: 50; }
 .dialog.wide.activity-transcript-dialog {
   width: min(840px, 100%);
   max-height: min(900px, calc(100vh - 32px));
