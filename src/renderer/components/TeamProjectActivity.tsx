@@ -28,6 +28,7 @@ type Props = {
   boardReadAt?: number;
   offline?: boolean;
   canStartAgent?: boolean;
+  members?: ReadonlyArray<{ id: string; displayName: string }> | null;
   /** Set while the coordinator keeps code evidence from this person. Nothing protected is asked for then. */
   codeLimit?: CodeLimit;
   results?: ReactNode;
@@ -345,6 +346,7 @@ function ActivityBody(props: Current) {
     setHours(0); setGitOnly(false); setStatus('all'); setWorkerId(''); setQuery(''); select([]);
     search.current?.focus();
   };
+  const log = useRef<HTMLHeadingElement>(null);
   const loadedFrom = useRef<HTMLDivElement>(null);
   const olderLoaded = useRef(false);
   const hasOlder = Boolean(history?.hasMore);
@@ -372,6 +374,10 @@ function ActivityBody(props: Current) {
   const first = rows[0];
   const selection = selected.size && first ? clusterTitle(first.actor?.name ??
     (first.tone === 'base' ? t.base : first.commit ? t.checks : t.coordinator), [...rows].reverse(), t) : '';
+  const showReports = (runId: string) => {
+    select(period.points.filter(entry => entry.runId === runId));
+    log.current?.focus();
+  };
   const numbers = teamCardNumbers(board.cards);
   const current = period.points.filter(entry => entry.current);
   const stopping = current.filter(entry => entry.current === 'stopping').length;
@@ -439,10 +445,11 @@ function ActivityBody(props: Current) {
     </div>}
     {attention?.(overview)}
     {!narrowed && <TeamRunPeople runs={counted.runs.filter(inPeriod)} unstarted={counted.unstarted.filter(inPeriod).length}
-      person={worker} choose={chooseWorker} cards={board.cards} numbers={numbers} onOpenCard={props.onOpenCard} />}
+      person={worker} choose={chooseWorker} cards={board.cards} numbers={numbers} onOpenCard={props.onOpenCard} members={props.members}
+      reported={new Set(period.points.flatMap(entry => entry.runId ?? []))} onShowReports={showReports} />}
     {period.points.length > 0 && <section className="tpa-log" aria-label={t.events}>
       <div className="tpa-log-heading">
-        <h3 aria-live="polite">{selection ? t.selection : t.events} <span>{rows.length}</span></h3>
+        <h3 aria-live="polite" ref={log} tabIndex={-1}>{selection ? t.selection : t.events} <span>{rows.length}</span></h3>
         {selection && <>
           <span className="tpa-selection">{selection}</span>
           <button type="button" className="tpa-reset" onClick={() => select([])}>

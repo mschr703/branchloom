@@ -7,21 +7,32 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { UsageSession, UsageSessionPage } from '../../shared/usage';
 import { includeTokens } from '../token-usage';
-import { formatUsageDuration, modelCallTotals, projectUsage, recentUsageSessions, tokensPerHour, usageOrigin, usageOutcome, usagePageOnDay, usageRunDurationMs, usageStart, type AgentUsage, type CardUsage, type ModelCallTotals, type ProjectUsage, type UsagePeriod } from '../usage-data';
+import { formatUsageDuration, modelCallTotals, projectUsage, recentUsageSessions, tokensPerHour, usageOrigin, usageOutcome, usagePageOnDay, usageRunDurationMs, usageStart, type AgentUsage, type UsagePage, type CardUsage, type ModelCallTotals, type ProjectUsage, type UsagePeriod } from '../usage-data';
 import { UsageHistory, type UsageMeasure } from './UsageHistory';
-import { UsageFilterBar, UsageRuns } from './UsageRuns';
-import { filterUsagePage, sortUsageRuns, type UsageFilters, type UsageSort } from '../usage-filter';
+import { everyone, teamColumns, UsageFilterBar, UsageRunnerSelect, UsageRuns } from './UsageRuns';
+import { filterUsagePage, sortUsageRuns, usageFilterKeys, usageFilterOptions, type UsageFilters, type UsageSort } from '../usage-filter';
+import { projectActivityText } from '../team-project-language';
+import { runCoverage, runWorkers } from '../team-run-usage';
+import { teamUsageRuns } from '../team-usage';
+import { useTeamUsage } from '../use-team-usage';
+import { RunCoverageLine } from './RunCoverageLine';
 import { usageText, type UsageTextKey } from './usage-language';
 import '../usage.css';
 
-interface Props { snapshot: ProjectSnapshot; now: number; initialPeriod?: UsagePeriod; onShowAgent: (id: string, period: UsagePeriod) => void; onOpenWorkflow: (id: string) => void; onOpenCard: (id: string) => void; onOpenSession: (id: string, opener: HTMLElement) => void }
+interface Props { snapshot: ProjectSnapshot; now: number; initialPeriod?: UsagePeriod; onShowAgent: (id: string, period: UsagePeriod) => void; onOpenWorkflow: (id: string) => void; onOpenCard: (id: string) => void; onOpenSession: (id: string, opener: HTMLElement) => void;
+  /** Set for a project that is shared with a team. */
+  workspaceId?: string;
+  onOpenTeamRun?: OpenTeamRun }
+/** Shows the reports of one run of a member. The viewer is named, so that another account never answers for them. */
+export type OpenTeamRun = (run: { cardId: string; runId: string; memberId: string }) => void;
 
-function cardDetails(card: CardUsage, language: LanguagePreference): string {
+/** The runners behind a card are left out where the view shows a single person anyway. */
+function cardDetails(card: CardUsage, language: LanguagePreference, runner: 'agent' | 'person' | null): string {
   const t = activityText[language];
   const duration = card.unknownDurationCount === card.runs ? t.noDuration : displayDuration(formatUsageDuration(card.durationMs), language);
   const missing = card.unknownDurationCount && card.unknownDurationCount < card.runs
     ? ` · ${card.unknownDurationCount} ${t.missingTime}` : '';
-  return `${card.runs} ${countLabel(language, card.runs, 'run')} · ${card.agents} ${countLabel(language, card.agents, 'agent')} · ${duration}${missing}${card.failed ? ` · ${card.failed} ${t.errorCount}` : ''}${card.active ? ` · ${card.active} ${t.active}` : ''}`;
+  return `${card.runs} ${countLabel(language, card.runs, 'run')}${runner ? ` · ${card.agents} ${countLabel(language, card.agents, runner)}` : ''} · ${duration}${missing}${card.failed ? ` · ${card.failed} ${t.errorCount}` : ''}${card.active ? ` · ${card.active} ${t.active}` : ''}`;
 }
 
 function runCount(count: number, language: LanguagePreference) {
@@ -34,24 +45,30 @@ function agentDuration(agent: AgentUsage, language: LanguagePreference): string 
   return `${displayDuration(formatUsageDuration(agent.durationMs), language)} ${t.knownDuration}${agent.unknownDurationCount ? ` · ${agent.unknownDurationCount} ${t.missingTime}` : ''}`;
 }
 
-function agentOutcomes(agent: AgentUsage, language: LanguagePreference): string {
+/** The team only hears of a success or a failure. A stopped run of someone else is one of those. */
+function agentOutcomes(agent: AgentUsage, language: LanguagePreference, people: boolean): string {
   const t = activityText[language];
-  return `${agent.completed} ${t.successCount} · ${agent.failed} ${t.errorCount} · ${agent.stopped} ${t.halted} · ${agent.unknownOutcome} ${t.unknown} · ${agent.active} ${t.active}`;
+  return `${agent.completed} ${t.successCount} · ${agent.failed} ${t.errorCount}${people && !agent.stopped ? '' : ` · ${agent.stopped} ${t.halted}`} · ${agent.unknownOutcome} ${t.unknown} · ${agent.active} ${t.active}`;
 }
 
-export function UsageAgentList({ agents, onShowAgent }: { agents: AgentUsage[]; onShowAgent: (id: string) => void }) {
+export function UsageAgentList({ agents, onShowAgent, people = false }: {
+  agents: AgentUsage[]; onShowAgent: (id: string) => void;
+  /** Rows are members of the team. Which agent they used is not known here. */
+  people?: boolean;
+}) {
   const language = useUiLanguage();
   const t = activityText[language];
+  const action = people ? usageText(language, 'onlyPerson') : t.showInActivity;
   return <div className="usage-agent-list">{agents.map((agent) => <button type="button" className="usage-agent" key={agent.id}
-    onClick={() => onShowAgent(agent.id)} title={t.showInActivity}>
-    <span className="sr-only">{t.showInActivity} </span>
-    <AgentIdentity className="usage-agent-name" agentId={agent.id} name={agent.name} />
-    <span className="usage-agent-count">{runCount(agent.runs, language)} <ArrowUpRight size={14} aria-hidden="true" /></span>
+    onClick={() => onShowAgent(agent.id)} title={action}>
+    <span className="sr-only">{action} </span>
+    {people ? <bdi className="usage-agent-name">{agent.name}</bdi> : <AgentIdentity className="usage-agent-name" agentId={agent.id} name={agent.name} />}
+    <span className="usage-agent-count">{runCount(agent.runs, language)} {!people && <ArrowUpRight size={14} aria-hidden="true" />}</span>
     <span className="usage-agent-outcome-meter" aria-hidden="true">
       {(['completed', 'failed', 'stopped', 'unknownOutcome', 'active'] as const).map((outcome) =>
         agent[outcome] ? <span key={outcome} className={`is-${outcome}`} style={{ width: `${agent[outcome] / agent.runs * 100}%` }} /> : null)}
     </span>
-    <small className="usage-agent-outcomes">{agentOutcomes(agent, language)}</small>
+    <small className="usage-agent-outcomes">{agentOutcomes(agent, language, people)}</small>
     <small>{agentDuration(agent, language)}</small>
   </button>)}</div>;
 }
@@ -197,14 +214,19 @@ export function UsageCalls({ totals, filtered }: { totals: ModelCallTotals[]; fi
   </section>;
 }
 
-export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOpenWorkflow, onOpenCard, onOpenSession }: Props) {
+const noRuns: UsagePage = { sessions: [], truncated: false };
+
+export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOpenWorkflow, onOpenCard, onOpenSession, workspaceId, onOpenTeamRun }: Props) {
   const language = useUiLanguage();
   const t = activityText[language];
+  const teamText = projectActivityText[language];
   const [period, setPeriod] = useState<UsagePeriod>(initialPeriod);
   const [visibleCards, setVisibleCards] = useState(8);
   const [visibleRuns, setVisibleRuns] = useState(6);
   const [measure, setMeasure] = useState<UsageMeasure>('runs');
   const [filters, setFilters] = useState<UsageFilters>({});
+  /** Empty for the own device, one member, or everyone. */
+  const [runner, setRunner] = useState('');
   const [sort, setSort] = useState<UsageSort>({ key: 'start', down: true });
   const [chosenDay, setChosenDay] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<{ scope: string; page: UsageSessionPage } | null>(null);
@@ -222,14 +244,39 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
       .catch(() => { if (active) setError(true); });
     return () => { active = false; };
   }, [snapshot.project.id, period, scope, sessionRevision, retry]);
-  const filtered = useMemo(() => page && filterUsagePage(page, filters), [page, filters]);
-  const usage = useMemo(() => filtered ? projectUsage(filtered, snapshot.agents, now, period) : null, [filtered, snapshot.agents, now, period]);
+  const { team, missing, retry: retryTeam, loadOlder } = useTeamUsage(workspaceId, snapshot.project.id, runner !== '', usageStart(now, period).getTime());
+  // The own device is the default and stays the fallback. It never waits for the team.
+  const person = team && !missing ? runner : '';
+  const history = person ? team!.history : null;
+  /** Local runs of this device and the reports of all members, each under the person who ran it. */
+  const teamPage = useMemo<UsagePage | null>(() => {
+    if (!page || !history || !team) return null;
+    const loadedFrom = history.complete ? undefined : history.events[0]?.occurredAt;
+    const sessions = [...page.sessions.map(session => ({ ...session, agentId: team.me })), ...teamUsageRuns(history, snapshot.cards)];
+    const recent = recentUsageSessions({ sessions, truncated: false }, now, period, Infinity);
+    return { sessions: loadedFrom ? recent.filter(run => run.startedAt >= loadedFrom) : recent,
+      truncated: page.truncated || !history.complete, ...(loadedFrom ? { loadedFrom } : {}) };
+  }, [page, history, team?.me, snapshot.cards, now, period]);
+  const people = useMemo(() => {
+    const names = new Map(history ? [...runWorkers(history).values()].map(({ id, name }) => [id, name]) : []);
+    const ran = new Set(teamPage?.sessions.map(run => run.agentId));
+    const former = [...names].filter(([id]) => ran.has(id) && !team?.members.some(member => member.id === id)).map(([id, name]) => ({ id, name }));
+    return [...team?.members.map(({ id, displayName }) => ({ id, name: displayName })) ?? [], ...former]
+      .sort((a, b) => a.name.localeCompare(b.name, languageLocale(language)) || a.id.localeCompare(b.id));
+  }, [team?.members, history, teamPage, language]);
+  const names = useMemo(() => new Map(people.map(({ id, name }) => [id, name])), [people]);
+  const source = useMemo(() => !person ? page : !teamPage ? page && noRuns
+    : person === everyone ? teamPage : filterUsagePage(teamPage, { agent: person }), [person, page, teamPage]);
+  const runners = person ? people : snapshot.agents;
+  const filtered = useMemo(() => source && filterUsagePage(source, filters), [source, filters]);
+  const usage = useMemo(() => filtered ? projectUsage(filtered, runners, now, period) : null, [filtered, runners, now, period]);
   // A day can leave the period at midnight or lose its last run. Then the whole period counts again.
   const day = usage?.days.some(item => item.key === chosenDay && item.runs) ? chosenDay : null;
   const shownPage = useMemo(() => filtered && day ? usagePageOnDay(filtered, day) : filtered, [filtered, day]);
-  const shown = useMemo(() => shownPage && day ? projectUsage(shownPage, snapshot.agents, now, period) : usage,
-    [shownPage, day, usage, snapshot.agents, now, period]);
-  const runs = useMemo(() => shownPage ? sortUsageRuns(recentUsageSessions(shownPage, now, period, Infinity), sort, now) : [], [shownPage, now, period, sort]);
+  const shown = useMemo(() => shownPage && day ? projectUsage(shownPage, runners, now, period) : usage,
+    [shownPage, day, usage, runners, now, period]);
+  const runs = useMemo(() => shownPage ? sortUsageRuns(recentUsageSessions(shownPage, now, period, Infinity), sort, now, names) : [], [shownPage, now, period, sort, names]);
+  const ownRuns = useMemo(() => new Set(page?.sessions.map(session => session.id)), [page]);
   const availableCardIds = useMemo(() => new Set(snapshot.cards.map((card) => card.id)), [snapshot.cards]);
   const show = (next: { period?: UsagePeriod; day?: string | null }) => {
     if (next.period) setPeriod(next.period);
@@ -237,29 +284,54 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
     setVisibleCards(8);
     setVisibleRuns(6);
   };
+  const chooseRunner = (next: string) => {
+    if (missing) retryTeam();
+    setRunner(next);
+    // Provider, agent, model, level and workflow of other people are not known to the team.
+    setFilters(({ card, outcome }) => ({ ...(card === undefined ? {} : { card }), ...(outcome === undefined ? {} : { outcome }) }));
+    if (next ? !teamColumns(next).includes(sort.key) : sort.key === 'person') setSort({ key: 'start', down: true });
+    show({});
+  };
+  const chooseFilters = (next: UsageFilters) => { setFilters(next); setVisibleCards(8); setVisibleRuns(6); };
+  const coverage = person && teamPage && team ? runCoverage(team.members, teamPage.sessions
+    .filter(run => person === everyone || run.agentId === person).map(run => ({ id: run.agentId, name: names.get(run.agentId) ?? '' })), languageLocale(language)) : null;
   return <section className="usage-panel" aria-label={t.usagePanel}>
-    <div className="usage-toolbar"><p>{t.summary}</p><div className="usage-period" role="group" aria-label={t.period}>
+    <div className="usage-toolbar"><p>{person ? usageText(language, 'teamSummary') : t.summary}</p><div className="usage-period" role="group" aria-label={t.period}>
       <button type="button" aria-pressed={period === 7} onClick={() => show({ period: 7 })}>{t.week}</button>
       <button type="button" aria-pressed={period === 30} onClick={() => show({ period: 30 })}>{t.month}</button>
     </div></div>
     {error ? <div className="usage-load-state" role="alert">{t.usageError} <button type="button" className="secondary-button small" onClick={() => setRetry((value) => value + 1)}>{t.retry}</button></div>
       : !usage || !shown ? <p className="usage-load-state" role="status">{t.loadingUsage}</p> : <>
-    {page && <UsageFilterBar page={page} filters={filters} agents={snapshot.agents} onChange={next => { setFilters(next); setVisibleCards(8); setVisibleRuns(6); }} />}
-    {usage.truncated ? <p className="usage-limit" role="status">{t.limit}</p> : null}
-    <UsageHistory usage={usage} period={period} measure={measure} onMeasure={setMeasure} selected={day} onSelect={next => show({ day: next })} />
+    {source && <UsageFilterBar page={source} filters={filters} agents={snapshot.agents} onChange={chooseFilters} keys={person ? ['card', 'outcome'] : usageFilterKeys}
+      runner={team && people.length > 1 && <UsageRunnerSelect value={person} people={people} me={team.me} onChange={chooseRunner}
+        counts={teamPage && new Map(usageFilterOptions(teamPage, filters, 'agent').map(({ value, runs }) => [value, runs]))} />}
+      onClear={person ? () => { chooseRunner(''); setFilters({}); } : Object.keys(filters).length ? () => chooseFilters({}) : undefined} />}
+    {missing && <p className="usage-team-missing" role="status">{usageText(language, 'teamMissing')} <button type="button" className="secondary-button small" onClick={retryTeam}>{t.retry}</button></p>}
+    {person && !teamPage ? <p className="usage-load-state" role="status">{teamText.reading}</p> : <>
+    {coverage && <RunCoverageLine coverage={coverage} everyone={person === everyone} />}
+    {teamPage?.loadedFrom ? <p className="usage-limit" role="status">{teamText.since} {teamText.shortDate.format(new Date(teamPage.loadedFrom))} {activityFormats[language].shortTime.format(new Date(teamPage.loadedFrom))} <button
+      type="button" className="secondary-button small" aria-disabled={team?.loading} onClick={() => { if (!team?.loading) loadOlder(); }}>{team?.loading ? teamText.olderLoading : teamText.older}</button></p>
+      : usage.truncated ? <p className="usage-limit" role="status">{t.limit}</p> : null}
+    <UsageHistory usage={usage} period={period} measure={person ? 'runs' : measure} onMeasure={person ? undefined : setMeasure} selected={day} onSelect={next => show({ day: next })} />
     <div className="usage-numbers" aria-label={t.numbers}>
       <div className="usage-primary"><strong>{shown.runs}</strong><span>{t.startedRuns}{shown.truncated ? ' ' + t.subset : ''}</span></div>
-      <div><strong>{shown.agents.length}</strong><span>{t.usedAgents}</span></div>
+      {person && person !== everyone ? <div><strong>{shown.cards.length}</strong><span>{t.tasks}</span></div>
+        : <div><strong>{shown.agents.length}</strong><span>{person ? usageText(language, 'peopleWithRuns') : t.usedAgents}</span></div>}
       <div><strong>{shown.active}</strong><span>{t.activeRuns}</span></div>
       <div><strong>{shown.failed}</strong><span>{t.failedRuns}</span></div>
       <div><strong>{shown.runs > 0 && shown.unknownDurationCount === shown.runs ? '–' : displayDuration(formatUsageDuration(shown.knownDurationMs), language)}</strong><span>{t.totalTime}{shown.unknownDurationCount ? ` · ${shown.unknownDurationCount} ${t.missingTime}` : ''}</span></div>
     </div>
-    <UsageTime usage={shown} />
-    <UsageConsumption usage={shown} />
-    <UsageWork usage={shown} />
-    <UsageChanges usage={shown} />
-    <div className="usage-outcomes" aria-label={t.moreOutcomes}><strong>{t.outcomes}</strong><span>{shown.completed} {t.completed}</span><span>{shown.stopped} {t.halted}</span><span>{shown.unknownOutcome} {t.unknown}</span><small>{t.exitHint}</small></div>
-    <div className="usage-analysis">
+    {!person && <>
+      <UsageTime usage={shown} />
+      <UsageConsumption usage={shown} />
+      <UsageWork usage={shown} />
+      <UsageChanges usage={shown} />
+    </>}
+    <div className="usage-outcomes" aria-label={t.moreOutcomes}><strong>{t.outcomes}</strong><span>{shown.completed} {t.completed}</span>{(!person || shown.stopped > 0) && <span>{shown.stopped} {t.halted}</span>}<span>{shown.unknownOutcome} {t.unknown}</span>{!person && <small>{t.exitHint}</small>}</div>
+    {person ? person === everyone && shown.agents.length > 0 && <section className="usage-agents usage-people" aria-label={teamText.byPerson}>
+      <div className="usage-section-head"><h3>{teamText.byPerson}</h3></div>
+      <UsageAgentList agents={shown.agents} people onShowAgent={chooseRunner} />
+    </section> : <div className="usage-analysis">
       <section className="usage-agents" aria-label={t.byAgent}><div className="usage-section-head"><h3>{t.agents}</h3><span>{shown.agents.length} {t.during}</span></div>
         {shown.agents.length ? <UsageAgentList agents={shown.agents.map(agent => snapshot.agents.some(profile => profile.id === agent.id)
           ? agent : { ...agent, name: t.removedAgent })} onShowAgent={(id) => onShowAgent(id, period)} /> : <p className="usage-empty">{t.noAgents}</p>}
@@ -267,27 +339,29 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
       <div className="usage-sources">
         <UsageSourceBreakdown usage={shown} availableWorkflowIds={new Set(snapshot.workflows.map((workflow) => workflow.id))} onOpenWorkflow={onOpenWorkflow} />
       </div>
-    </div>
+    </div>}
     <UsageRuns sessions={runs.slice(0, visibleRuns)} total={runs.length} sort={sort} onSort={setSort} agents={snapshot.agents}
       availableCardIds={availableCardIds} now={now} onOpenSession={onOpenSession} onOpenCard={onOpenCard}
-      more={runs.length > visibleRuns ? () => setVisibleRuns(count => count + 40) : undefined} />
+      more={runs.length > visibleRuns ? () => setVisibleRuns(count => count + 40) : undefined}
+      team={person && team ? { person, names, local: ownRuns, onOpenReports: run => onOpenTeamRun
+        ? onOpenTeamRun({ cardId: run.cardId, runId: run.id, memberId: team.me }) : onOpenCard(run.cardId) } : undefined} />
     <section className="usage-cards" aria-label={t.byTask}>
-      <div className="usage-section-head"><h3>{t.tasks}</h3><span>{shown.cards.length} {t.withSession}</span></div>
+      <div className="usage-section-head"><h3>{t.tasks}</h3><span>{shown.cards.length} {person ? t.during : t.withSession}</span></div>
       {shown.cards.length ? <div className="usage-card-list">{shown.cards.slice(0, visibleCards).map((card) => {
-        const details = cardDetails(card, language);
-        const tokens = displayTokens(card.tokens, card.runs, language);
+        const details = cardDetails(card, language, !person ? 'agent' : person === everyone ? 'person' : null);
+        const tokens = person ? '' : displayTokens(card.tokens, card.runs, language);
         const content = <><span className="usage-card-title">{card.title}</span><span className="usage-card-details">{details}</span>
-          <span className="usage-run-tokens">{tokens}</span></>;
+          {tokens && <span className="usage-run-tokens">{tokens}</span>}</>;
         return availableCardIds.has(card.id)
-          ? <button type="button" key={card.id} className="usage-card-row" onClick={() => onOpenCard(card.id)} aria-label={`${card.title}, ${details}, ${tokens}, ${t.openTask}`}>{content}</button>
+          ? <button type="button" key={card.id} className="usage-card-row" onClick={() => onOpenCard(card.id)} aria-label={[card.title, details, tokens, t.openTask].filter(Boolean).join(', ')}>{content}</button>
           : <div key={card.id} className="usage-card-row is-missing">{content}<span>{t.noTask}</span></div>;
       })}</div> : <p className="usage-empty">{t.noTasks}</p>}
       {shown.cards.length > visibleCards ? <button type="button" className="usage-card-toggle" onClick={() => setVisibleCards((value) => value + 40)}>
         {t.show} {Math.min(40, shown.cards.length - visibleCards)} {t.moreTasks}
       </button> : null}
     </section>
-    {page?.calls && <UsageCalls totals={modelCallTotals(page.calls, now, period, day)} filtered={Object.keys(filters).length > 0} />}
-    <p className="usage-provenance">{t.provenance}</p>
-    </>}
+    {!person && page?.calls && <UsageCalls totals={modelCallTotals(page.calls, now, period, day)} filtered={Object.keys(filters).length > 0} />}
+    <p className="usage-provenance">{!person ? t.provenance : [usageText(language, 'teamNote'), (person === everyone || person === team?.me) && usageText(language, 'ownIncluded')].filter(Boolean).join(' ')}</p>
+    </>}</>}
   </section>;
 }

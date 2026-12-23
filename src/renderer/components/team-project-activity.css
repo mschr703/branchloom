@@ -244,6 +244,9 @@
 .tpa-person-runs tbody th { width: 46%; }
 .team-project-activity .tpa-table button { margin-left: -8px; font-size: 14px; font-weight: 510; }
 .team-project-activity .tpa-person-runs button { font-weight: 450; }
+.team-project-activity .tpa-person-runs thead button { gap: 4px; min-height: 28px; color: var(--muted); font-size: 13px; font-weight: 400; }
+.team-project-activity .tpa-person-runs th[aria-sort] button { color: var(--text); font-weight: 530; }
+.team-project-activity .tpa-person-runs td:last-child button { color: var(--focus); font-size: 13px; }
 .team-project-activity .tpa-table button[aria-pressed="true"] {
   color: var(--focus);
   background: color-mix(in srgb, var(--focus) 12%, var(--surface));
@@ -348,6 +351,13 @@
   .tpa-table tbody :is(th, td) { width: auto; padding: 0; border: none; }
   .tpa-table tbody th { flex: 1 0 100%; order: -1; }
   .tpa-table td::before { content: attr(data-label) ' '; color: var(--muted); }
+  /* The headings stay visible here, they sort the runs. The way to the reports sits next to the card. */
+  .tpa-person-runs thead { position: static; display: block; width: auto; height: auto; clip-path: none; }
+  .tpa-person-runs thead tr { display: flex; flex-wrap: wrap; gap: 0 14px; }
+  .tpa-person-runs thead th { padding: 0; }
+  .tpa-person-runs tbody th { flex: 1 0 calc(100% - 116px); }
+  .tpa-person-runs tbody td:last-child { flex: 0 0 auto; max-width: 100px; margin-left: auto; order: -1; }
+  .team-project-activity .tpa-person-runs td:last-child button { margin: 0 -8px 0 0; }
 }
 @container project-history (max-width: 520px) {
   .tpa-header h2 { font-size: 20px; }

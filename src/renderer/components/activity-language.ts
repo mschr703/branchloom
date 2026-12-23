@@ -136,6 +136,8 @@ const labels = {
   run: { de: 'Lauf', en: 'run', fr: 'exécution', 'zh-CN': '次运行', ru: 'запуск' },
   runs: { de: 'Läufe', en: 'runs', fr: 'exécutions', 'zh-CN': '次运行', ru: 'запусков' },
   agent: { de: 'Agent', en: 'agent', fr: 'agent', 'zh-CN': '个智能体', ru: 'агент' },
+  person: { de: 'Person', en: 'person', fr: 'personne', 'zh-CN': '名成员', ru: 'участник' },
+  people: { de: 'Personen', en: 'people', fr: 'personnes', 'zh-CN': '名成员', ru: 'участники' },
   agents: { de: 'Agenten', en: 'Agents', fr: 'Agents', 'zh-CN': '智能体', ru: 'Агенты' },
   direct: { de: 'Direkt', en: 'Direct', fr: 'Direct', 'zh-CN': '直接启动', ru: 'Напрямую' },
   workflow: { de: 'Workflow', en: 'Workflow', fr: 'Flux de travail', 'zh-CN': '工作流', ru: 'Процесс' },
@@ -376,18 +378,19 @@ export function groupTitle(language: LanguagePreference, generated: string, firs
   return activityFormats[language].day.format(new Date(first.timestamp));
 }
 
-export function countLabel(language: LanguagePreference, count: number, noun: 'entry' | 'card' | 'run' | 'agent' | 'source') {
+export function countLabel(language: LanguagePreference, count: number, noun: 'entry' | 'card' | 'run' | 'agent' | 'person' | 'source') {
   const t = activityText[language];
   if (language === 'ru') {
     const forms = {
       entry: ['запись', 'записи', 'записей'], card: ['карточка', 'карточки', 'карточек'],
-      run: ['запуск', 'запуска', 'запусков'], agent: ['агент', 'агента', 'агентов'], source: ['источник', 'источника', 'источников'],
+      run: ['запуск', 'запуска', 'запусков'], agent: ['агент', 'агента', 'агентов'],
+      person: ['участник', 'участника', 'участников'], source: ['источник', 'источника', 'источников'],
     } as const;
     const [one, few, many] = forms[noun];
     return russianCountForm(count, one, few, many);
   }
   if (language === 'zh-CN' && noun === 'card') return '张卡片';
-  const many = { entry: t.entries, card: t.cards, run: t.runs, agent: t.agents, source: t.sources };
+  const many = { entry: t.entries, card: t.cards, run: t.runs, agent: t.agents, person: t.people, source: t.sources };
   const label = count === 1 || (count === 0 && language === 'fr') ? t[noun] : many[noun];
   return language === 'en' || language === 'fr' ? label.toLocaleLowerCase(language) : label;
 }

@@ -1,5 +1,5 @@
 import type { UsageSession, UsageSessionPage } from '../shared/usage';
-import { usageOutcome, usageRunDurationMs } from './usage-data';
+import { usageOutcome, usageRunDurationMs, type UsagePage, type UsageRun } from './usage-data';
 
 export const usageFilterKeys = ['provider', 'agent', 'model', 'effort', 'card', 'workflow', 'outcome'] as const;
 export type UsageFilterKey = typeof usageFilterKeys[number];
@@ -14,7 +14,7 @@ function filterValue(session: UsageSession, key: UsageFilterKey): string {
   return session.launch?.[key] ?? '';
 }
 
-export function filterUsagePage(page: UsageSessionPage, filters: UsageFilters): UsageSessionPage {
+export function filterUsagePage(page: UsagePage, filters: UsageFilters): UsagePage {
   const active = usageFilterKeys.filter(key => filters[key] !== undefined);
   return active.length ? { ...page, sessions: page.sessions.filter(session => active.every(key => filterValue(session, key) === filters[key])) } : page;
 }
@@ -32,7 +32,7 @@ export function usageFilterOptions(page: UsageSessionPage, filters: UsageFilters
     .sort((a, b) => b.runs - a.runs || Number(!a.value) - Number(!b.value) || a.value.localeCompare(b.value));
 }
 
-export type UsageSortKey = 'start' | 'task' | 'outcome' | 'duration' | 'tokens' | 'steps' | 'lines';
+export type UsageSortKey = 'start' | 'task' | 'person' | 'outcome' | 'duration' | 'tokens' | 'steps' | 'lines';
 export interface UsageSort { key: UsageSortKey; down: boolean }
 
 /** Commands, file changes and tool calls together. Null when the run was not counted. */
@@ -46,15 +46,17 @@ export function usageLines(session: UsageSession): number | null {
   return added === null || removed === null ? null : added + removed;
 }
 
-export function sortUsageRuns(sessions: readonly UsageSession[], sort: UsageSort, now: number): UsageSession[] {
-  const value = (session: UsageSession): number | string | null => {
+/** In the team view the agent of a run is the person who ran it. Their names are only needed to sort by them. */
+export function sortUsageRuns(sessions: readonly UsageRun[], sort: UsageSort, now: number, people?: ReadonlyMap<string, string>): UsageRun[] {
+  const value = (session: UsageRun): number | string | null => {
+    if (sort.key === 'person') return people?.get(session.agentId) ?? null;
     if (sort.key === 'task') return session.cardTitle;
     if (sort.key === 'outcome') return usageOutcome(session);
     if (sort.key === 'duration') return usageRunDurationMs(session, now);
     if (sort.key === 'tokens') return session.tokens ? session.tokens.inputTokens + session.tokens.outputTokens : null;
     if (sort.key === 'steps') return usageSteps(session);
     if (sort.key === 'lines') return usageLines(session);
-    return Date.parse(session.startedAt);
+    return session.startMissing ? null : Date.parse(session.startedAt);
   };
   return sessions.map(session => ({ session, value: value(session) })).sort((a, b) => {
     if (a.value === null || b.value === null) return Number(a.value === null) - Number(b.value === null);

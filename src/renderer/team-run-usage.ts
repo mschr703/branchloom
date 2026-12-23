@@ -1,5 +1,4 @@
 import type { TeamMemberRunEvent } from '../main/team-workspace';
-import type { CollaborativeTeamBoard } from '../main/team-remote-client';
 import type { ProjectEvent, ProjectHistory, TeamGitEvent } from './team-project-activity';
 
 export interface RunPerson { id: string; name: string }
@@ -22,7 +21,7 @@ export interface PersonRuns {
   measured: number; durationMs: number;
 }
 type EventPage = Pick<ProjectHistory, 'events' | 'hasMore'>;
-type Board = Pick<CollaborativeTeamBoard, 'cards' | 'observedAt'>;
+type Board = { cards: ReadonlyArray<{ id: string }>; observedAt: string };
 
 /** A stop request or a resolution names the person taking that action, not the one whose agent worked. */
 const fromWorker = (event: TeamMemberRunEvent) => event.kind !== 'stop_requested' && event.kind !== 'owner_resolved';
@@ -107,4 +106,39 @@ export function mergeRunEvents<T extends EventPage>(kept: EventPage | null, late
   if (!kept?.events.length || !latest.hasMore || first === undefined || first > kept.events.at(-1)!.sequence) return latest;
   const older = kept.events.filter(event => event.sequence < first);
   return older.length ? { ...latest, events: [...older, ...latest.events], hasMore: kept.hasMore } : latest;
+}
+
+export interface RunCoverage {
+  /** Current members with at least one of the runs, out of all current members. */
+  included: number; total: number;
+  /** Names of the other members, and of people with a run who are no longer in the project. */
+  without: string[]; former: string[];
+}
+/** A team figure always says whose runs it holds. No reported run is not the same as no work. */
+export function runCoverage(members: ReadonlyArray<{ id: string; displayName: string }>, ran: Iterable<RunPerson>, locale: string): RunCoverage {
+  const people = new Map([...ran].map(person => [person.id, person.name]));
+  const without = members.filter(member => !people.has(member.id)).map(member => member.displayName);
+  const former = [...people].filter(([id]) => !members.some(member => member.id === id)).map(([, name]) => name);
+  const byName = (a: string, b: string) => a.localeCompare(b, locale);
+  return { included: members.length - without.length, total: members.length, without: without.sort(byName), former: former.sort(byName) };
+}
+
+export type TeamRunSortKey = 'start' | 'card' | 'person' | 'result' | 'duration';
+export interface TeamRunSort { key: TeamRunSortKey; down: boolean }
+const resultOrder = ['succeeded', 'failed', 'resolved', 'open'] as const;
+
+/** Runs without the value stay at the end in both directions. Equal values keep the newest run first. */
+export function sortTeamRuns(runs: readonly TeamRun[], { key, down }: TeamRunSort, titles: ReadonlyMap<string, string>, locale: string): TeamRun[] {
+  const value = (run: TeamRun): string | number | null => {
+    if (key === 'start') return run.startedAt;
+    if (key === 'card') return titles.get(run.cardId) ?? null;
+    if (key === 'person') return run.person.name;
+    if (key === 'result') return resultOrder.indexOf(run.result);
+    return run.durationMs;
+  };
+  return runs.map(run => ({ run, value: value(run) })).sort((a, b) => {
+    if (a.value === null || b.value === null) return Number(a.value === null) - Number(b.value === null) || b.run.at - a.run.at;
+    const order = typeof a.value === 'string' ? a.value.localeCompare(String(b.value), locale) : a.value - Number(b.value);
+    return (down ? -order : order) || b.run.at - a.run.at;
+  }).map(item => item.run);
 }

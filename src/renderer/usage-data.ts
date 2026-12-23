@@ -73,6 +73,18 @@ export interface ProjectUsage {
   time?: TimeTotals;
 }
 
+/** A run as this view counts it. Runs of other members come from reports to the team. */
+export interface UsageRun extends UsageSession {
+  /** The start was never reported. The time given is the one of the latest report. */
+  startMissing?: true;
+}
+
+export interface UsagePage extends UsageSessionPage {
+  sessions: UsageRun[];
+  /** Everything from this moment on is loaded, also where a filter leaves no run. */
+  loadedFrom?: string;
+}
+
 export type UsageOutcome = 'running' | 'failed' | 'stopped' | 'completed' | 'unknown';
 
 /** A clean exit is the only outcome this view calls completed. */
@@ -83,7 +95,7 @@ export function usageOutcome(session: UsageSession): UsageOutcome {
   return session.exitCode === 0 ? 'completed' : 'unknown';
 }
 
-export function recentUsageSessions(page: UsageSessionPage, now: number, period: UsagePeriod, limit = 6): UsageSession[] {
+export function recentUsageSessions(page: UsagePage, now: number, period: UsagePeriod, limit = 6): UsageRun[] {
   const first = usageStart(now, period).getTime();
   return page.sessions.filter((session) => {
     const started = Date.parse(session.startedAt);
@@ -91,7 +103,8 @@ export function recentUsageSessions(page: UsageSessionPage, now: number, period:
   }).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || a.id.localeCompare(b.id)).slice(0, limit);
 }
 
-export function usageRunDurationMs(session: UsageSession, now: number): number | null {
+export function usageRunDurationMs(session: UsageRun, now: number): number | null {
+  if (session.startMissing) return null;
   const start = Date.parse(session.startedAt);
   const end = session.endedAt ? Date.parse(session.endedAt) : session.state === 'running' ? now : NaN;
   return Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : null;
@@ -116,13 +129,14 @@ export function usageStart(now: number, period: UsagePeriod): Date {
 const startDay = (session: UsageSession) => localDay(new Date(session.startedAt));
 
 /** The day on which a shortened page ends. Null when nothing was left out. */
-function cutDay(page: UsageSessionPage): string | null {
+function cutDay(page: UsagePage): string | null {
   if (!page.truncated) return null;
+  if (page.loadedFrom) return localDay(new Date(page.loadedFrom));
   return page.sessions.map(startDay).reduce((oldest, day) => !oldest || day < oldest ? day : oldest, '');
 }
 
 /** The runs that started on one local calendar day, given as in UsageDay.key. */
-export function usagePageOnDay(page: UsageSessionPage, key: string): UsageSessionPage {
+export function usagePageOnDay(page: UsagePage, key: string): UsagePage {
   return { truncated: cutDay(page) === key, sessions: page.sessions.filter(session => startDay(session) === key) };
 }
 
@@ -202,7 +216,7 @@ export function modelCallTotals(calls: readonly ModelCall[], now: number, period
 }
 
 /** Only locally stored session facts are aggregated. Terminal text is never treated as provider telemetry. */
-export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now: number, period: UsagePeriod): ProjectUsage {
+export function projectUsage(page: UsagePage, agents: readonly Pick<AgentPreset, 'id' | 'name'>[], now: number, period: UsagePeriod): ProjectUsage {
   const first = usageStart(now, period);
   const days: UsageDay[] = Array.from({ length: period }, (_, index) => {
     const date = new Date(first);

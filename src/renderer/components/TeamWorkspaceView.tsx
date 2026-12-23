@@ -647,7 +647,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
     {status}
     {selectedProject && memberId && board && <TeamProjectActivity key={memberId} {...scoped}
       memberId={memberId} board={board} boardReadAt={readStartedAt} offline={Boolean(error)}
-      onOpenCard={openCard} onReload={refreshMembers} canStartAgent={selectedProject.canStartAgent} codeLimit={codeLimit}
+      onOpenCard={openCard} onReload={refreshMembers} canStartAgent={selectedProject.canStartAgent} codeLimit={codeLimit} members={members}
       results={!managerOffline && !codeLimit && board.cards.some(c => c.coordination) && <TeamJointResults {...scoped}
         board={board} memberId={memberId} members={members} onCard={openCard} />}
       attention={overview => <TeamManagerAttention {...scoped} memberId={memberId} members={members} board={board}

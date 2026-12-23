@@ -43,7 +43,8 @@ const choose = (selector: string, value: string) => act(async () => {
 });
 const rows = () => all('.tpa-table:not(.tpa-person-runs) tbody tr').map(row => [...row.children].map(cell => cell.textContent));
 
-async function mount(reports = vi.fn().mockResolvedValue({ events, hasMore: false }), language: LanguagePreference = 'de', shown = board) {
+async function mount(reports = vi.fn().mockResolvedValue({ events, hasMore: false }), language: LanguagePreference = 'de', shown = board,
+  members: Array<{ id: string; displayName: string }> | null = null) {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2029-01-01T10:00:00Z'));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -59,7 +60,7 @@ async function mount(reports = vi.fn().mockResolvedValue({ events, hasMore: fals
   const onOpenCard = vi.fn();
   const render = (next = shown) => act(async () => {
     root.render(<UiLanguageContext.Provider value={language}>
-      <TeamProjectActivity {...scope} memberId="ada" board={next} onOpenCard={onOpenCard} canStartAgent onReload={() => undefined} />
+      <TeamProjectActivity {...scope} memberId="ada" board={next} onOpenCard={onOpenCard} canStartAgent members={members} onReload={() => undefined} />
     </UiLanguageContext.Provider>);
   });
   onTestFinished(async () => {
@@ -90,7 +91,7 @@ it('filters timeline, reports and runs by the person who ran the agent and retur
   expect(rows()).toEqual([['Bo', '1', '0', '1', '0', '10 min']]);
   expect(find('.tpa-person-runs')?.getAttribute('aria-label')).toBe('Läufe · Bo');
   expect(all('.tpa-person-runs tbody tr').map(row => [...row.children].map(cell => cell.textContent)))
-    .toEqual([[expect.stringContaining('10.'), expect.stringMatching(/^\S+ Paths$/), 'Fehler', '10 min']]);
+    .toEqual([[expect.stringContaining('10.'), expect.stringMatching(/^\S+ Paths$/), 'Fehler', '10 min', 'Meldungen']]);
   await click(find('.tpa-person-runs tbody button'));
   expect(onOpenCard).toHaveBeenCalledWith('paths');
   await click(find('.tpa-results .tpa-reset'));
@@ -106,10 +107,64 @@ it('chooses a person in the table and takes the choice back with the same button
   expect(document.activeElement).toBe(find('.tpa-people tbody button'));
   expect((find('.tpa-worker') as HTMLSelectElement).value).toBe('ada');
   expect(find('.tpa-people tbody button')?.getAttribute('aria-pressed')).toBe('true');
-  // The end without a reported start has no run time.
-  expect(all('.tpa-person-runs tbody tr').map(row => row.children[3]?.textContent)).toEqual(['nicht erfasst', '15 min']);
+  // The end without a reported start has no run time, and nothing to sort by.
+  expect(all('.tpa-person-runs tbody tr').map(row => row.children[3]?.textContent)).toEqual(['15 min', 'nicht erfasst']);
   await click(find('.tpa-people tbody button'));
   expect(rows()).toHaveLength(2);
+});
+
+it('says whose runs the figures hold, only when the members are known', async () => {
+  const known = vi.fn().mockResolvedValue({ events, hasMore: false });
+  await mount(known, 'de', board, [{ id: 'ada', displayName: 'Ada' }, { id: 'bo', displayName: 'Bo' }, { id: 'cem', displayName: 'Cem' }]);
+  expect(find('.run-coverage')?.textContent).toBe('Läufe von 2 von 3 Mitgliedern · Ohne gemeldeten Lauf: Cem');
+  await choose('.tpa-worker', 'bo');
+  expect(find('.run-coverage')?.textContent).toBe('Läufe von 1 von 3 Mitgliedern');
+});
+
+it('shows no coverage while the members cannot be read', async () => {
+  await mount();
+  expect(rows()).toHaveLength(2);
+  expect(find('.run-coverage')).toBeNull();
+});
+
+it('lists the runs of everyone on request and sorts them by each column', async () => {
+  await mount();
+  expect(find('.tpa-person-runs')).toBeNull();
+  const toggle = () => find('.tpa-all-runs')!;
+  expect([toggle().textContent, toggle().getAttribute('aria-expanded')]).toEqual(['Alle Läufe zeigen (3)', 'false']);
+  await click(toggle());
+  expect([toggle().textContent, toggle().getAttribute('aria-expanded')]).toEqual(['Läufe ausblenden', 'true']);
+  const names = () => all('.tpa-person-runs tbody tr').map(row => row.children[2]!.textContent + ' ' + row.children[4]!.textContent);
+  const head = (label: string) => all('.tpa-person-runs thead button').find(button => button.textContent === label)!;
+  expect(all('.tpa-person-runs thead th').map(cell => cell.textContent)).toEqual(['Start', 'Karte', 'Person', 'Ergebnis', 'Laufzeit', 'Meldungen']);
+  // A run without a reported start comes last, however new its result is.
+  expect(names()).toEqual(['Bo 10 min', 'Ada 15 min', 'Ada nicht erfasst']);
+  expect(find('.tpa-person-runs th[aria-sort]')!.textContent).toBe('Start');
+  await click(head('Laufzeit'));
+  expect(names()).toEqual(['Ada 15 min', 'Bo 10 min', 'Ada nicht erfasst']);
+  await click(head('Laufzeit'));
+  expect(names()).toEqual(['Bo 10 min', 'Ada 15 min', 'Ada nicht erfasst']);
+  expect(find('.tpa-person-runs th[aria-sort]')!.getAttribute('aria-sort')).toBe('ascending');
+  await click(head('Person'));
+  expect(names()[2]).toBe('Bo 10 min');
+  await click(head('Ergebnis'));
+  expect(names()[2]).toBe('Bo 10 min');
+});
+
+it('leads from a run to exactly its reports', async () => {
+  await mount();
+  await choose('.tpa-worker', 'bo');
+  const button = all('.tpa-person-runs tbody button').find(item => item.textContent === 'Meldungen')!;
+  expect(button.getAttribute('aria-label')).toMatch(/^Meldungen · \S+ Paths · /);
+  await choose('.tpa-worker', '');
+  await click(find('.tpa-all-runs'));
+  await click(all('.tpa-person-runs tbody tr').find(row => row.textContent!.includes('Paths'))!.querySelector<HTMLElement>('td:last-child button'));
+  // Three reports belong to the run, also the stop by Ada. The rest of the history steps back.
+  expect(all('.tpa-event')).toHaveLength(3);
+  expect(find('.tpa-log-heading h3')?.textContent).toBe('Auswahl 3');
+  expect(document.activeElement).toBe(find('.tpa-log-heading h3'));
+  await click(find('.tpa-log-heading .tpa-reset'));
+  expect(all('.tpa-event')).toHaveLength(6);
 });
 
 it('lists eight runs of a person first and starts over for the next person', async () => {
@@ -118,9 +173,9 @@ it('lists eight runs of a person first and starts over for the next person', asy
   await mount(vi.fn().mockResolvedValue({ events: many, hasMore: false }));
   await choose('.tpa-worker', 'ada');
   expect(all('.tpa-person-runs tbody tr')).toHaveLength(8);
-  await click(find('.tpa-people .tpa-more'));
+  await click(find('.tpa-people .tpa-more:not(.tpa-all-runs)'));
   expect(all('.tpa-person-runs tbody tr')).toHaveLength(10);
-  expect(find('.tpa-people .tpa-more')).toBeNull();
+  expect(find('.tpa-people .tpa-more:not(.tpa-all-runs)')).toBeNull();
   await choose('.tpa-worker', 'bo');
   expect(all('.tpa-person-runs tbody tr')).toHaveLength(8);
 });
