@@ -61,6 +61,7 @@ jobs:
       - run: npm run bundle:ios --prefix mobile
       - run: node node_modules/electron/cli.js scripts/smoke-bug-replay.cjs
       - run: node node_modules/electron/cli.js scripts/smoke-agent-preview.cjs
+      - run: node node_modules/electron/cli.js scripts/smoke-agent-steps.cjs
       - run: node scripts/run-team-review-smoke.cjs
       - run: node scripts/smoke-electron.mjs --team-workspace --timeout-ms 300000
       - run: node scripts/smoke-team-secret-migration.cjs

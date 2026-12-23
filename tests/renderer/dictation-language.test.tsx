@@ -50,7 +50,7 @@ beforeEach(() => {
     value: { getUserMedia: async () => ({ getTracks: () => [{ stop: vi.fn() }] }) } });
   Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal('studio', new Proxy({ transcribe } as Record<string, unknown>, {
-    get: (target, key: string) => target[key] ?? (() => new Promise(() => undefined)) }));
+    get: (target, key: string) => target[key] ?? (key.startsWith('on') ? () => () => undefined : () => new Promise(() => undefined)) }));
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => {

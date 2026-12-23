@@ -8,6 +8,7 @@ import { AgentBrowserBridge } from '../../src/main/agent-browser-bridge';
 import { agentBrowserPolicy, checkedAgentBrowserOrigin, checkedAgentBrowserPath, setAgentBrowserPolicy } from '../../src/main/agent-browser-policy';
 import { SessionRunner } from '../../src/main/cli';
 import { StudioStore } from '../../src/main/store';
+import { NO_BROWSER_RIGHTS } from '../../src/shared/agent-browser';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); });
@@ -55,7 +56,7 @@ describe('local browser agent policy', () => {
 
   it('persists a disabled default and a deliberate per-project grant', () => {
     const { root, store, project } = fixture();
-    expect(agentBrowserPolicy(store, project.id)).toEqual({ projectId: project.id, enabled: false, origin: '' });
+    expect(agentBrowserPolicy(store, project.id)).toEqual({ projectId: project.id, enabled: false, origin: '', rights: NO_BROWSER_RIGHTS });
     expect(() => setAgentBrowserPolicy(store, { projectId: project.id, enabled: true, origin: '' })).toThrow();
     const enabled = setAgentBrowserPolicy(store, { projectId: project.id, enabled: true, origin: 'http://127.0.0.1:5173' });
     expect(enabled.enabled).toBe(true);

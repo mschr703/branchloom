@@ -467,6 +467,7 @@ const studio: StudioAPI = {
   setAgentCardMetadataEnabled: (input) => invoke('setAgentCardMetadataEnabled', input),
   agentCardMetadataAudit: (projectId) => invoke('agentCardMetadataAudit', projectId),
   agentBrowserPolicy: (projectId) => invoke('agentBrowserPolicy', projectId),
+  agentBrowserSteps: (cardId) => invoke('agentBrowserSteps', cardId),
   projectCodexWorkflowAccess: (projectId) => invoke('projectCodexWorkflowAccess', projectId),
   setProjectCodexWorkflowAccess: (input) => invoke('setProjectCodexWorkflowAccess', input),
   agentBrowserAvailable: () => invoke('agentBrowserAvailable'),

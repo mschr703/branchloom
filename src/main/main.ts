@@ -218,6 +218,8 @@ import { inspectSelectedCardMemory, previewCardMemoryForCheckout } from './card-
 import { agentCardMetadataAudit, agentCardMetadataEnabled, setAgentCardMetadataEnabled } from './agent-card-metadata';
 import { AgentCardMetadataBridge } from './agent-card-metadata-bridge';
 import { agentBrowserPolicy, setAgentBrowserPolicy } from './agent-browser-policy';
+import { AgentBrowserLive } from './agent-browser-live';
+import { agentBrowserSteps } from './agent-browser-steps';
 import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from './project-agent-rights';
 import { queueStartPreview, startReviewedProjectQueue } from './queue-start-review';
 import { AgentBrowserBridge } from './agent-browser-bridge';
@@ -524,6 +526,7 @@ function installIpc(): void {
   app.prependOnceListener('before-quit', () => workflowEngine.rounds.dispose());
   const devRunner = new DevEnvironmentRunner(db);
   devEnvironmentRunner = devRunner;
+  agentBrowserBridge?.setPreviewPorts(cardPreviewPorts(db, devRunner).cardOn);
   const previewControls = installPreviewControls(db, agentBrowserBridge, devRunner, id => runner?.hasLiveProcess(id) === true);
   queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,
     (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId), runner);
@@ -1442,6 +1445,7 @@ function installIpc(): void {
   });
   bind('agentCardMetadataAudit', (projectId: string) => agentCardMetadataAudit(db, projectId));
   bind('agentBrowserPolicy', (projectId: string) => agentBrowserPolicy(db, projectId));
+  bind('agentBrowserSteps', (cardId: string) => agentBrowserSteps(db, cardId));
   bind('projectCodexWorkflowAccess', (projectId: string) => projectCodexWorkflowAccess(db, projectId));
   bind('setProjectCodexWorkflowAccess', (input: Parameters<StudioAPI['setProjectCodexWorkflowAccess']>[0]) => setProjectCodexWorkflowAccess(db, input));
   bind('agentBrowserAvailable', () => agentBrowserBridge?.available === true);
@@ -6946,6 +6950,7 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
   }, 0, (error) => console.error('[Branchloom] optional agent card metadata bridge unavailable', error));
   void agentCardMetadataBridge.start().catch(() => undefined);
   agentBrowserBridge = new AgentBrowserBridge(store, inspectAgentBrowserPage);
+  agentBrowserBridge.setLiveBrowser(new AgentBrowserLive());
   teamAgentBridge = new TeamAgentBridge();
   await teamAgentBridge.start().catch(() => console.error('[Branchloom] team coordination bridge unavailable'));
   void agentBrowserBridge.start().catch((error) => console.error('[Branchloom] optional agent browser bridge unavailable', error));

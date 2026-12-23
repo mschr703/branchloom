@@ -511,6 +511,7 @@ export interface StudioAPI {
   setAgentCardMetadataEnabled(input: { projectId: string; enabled: boolean }): Promise<boolean>;
   agentCardMetadataAudit(projectId: string): Promise<import('./agent-card-metadata').AgentCardMetadataAudit[]>;
   agentBrowserPolicy(projectId: string): Promise<import('./agent-browser').AgentBrowserPolicy>;
+  agentBrowserSteps(cardId: string): Promise<import('./agent-browser').AgentBrowserStepRecord[]>;
   projectCodexWorkflowAccess(projectId: string): Promise<import('./project-agent-rights').ProjectCodexWorkflowAccess>;
   setProjectCodexWorkflowAccess(input: import('./project-agent-rights').SetProjectCodexWorkflowAccessInput): Promise<import('./project-agent-rights').ProjectCodexWorkflowAccess>;
   agentBrowserAvailable(): Promise<boolean>;

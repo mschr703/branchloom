@@ -3,6 +3,7 @@ import { ArrowUpRight, Square, Play } from 'lucide-react';
 import type { DevEnvironmentProfile, CardDevEnvironment, DevEnvironmentInspection, GuidedDevEnvironmentAdvice, DevEnvironmentAuditEvent } from '../../shared/dev-environment';
 import { openCurrentCardPreview } from '../card-preview-open';
 import { useCheckText } from './check-phrases-language';
+import { AgentBrowserSteps } from './AgentBrowserSteps';
 import './card-dev-environment.css';
 
 interface Props { cardId: string; projectId: string; archived: boolean; onOpenBrowser?: () => void }
@@ -165,6 +166,7 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, onOpenBro
       {!run.managed && (run.state === 'starting' || run.state === 'ready' || run.state === 'interrupted') ? <button className="text-button" type="button" disabled={busy} onClick={() => void refreshRun()}>{t('Status erneut prüfen')}</button> : null}
       {run.output ? <details><summary>{t('Prozessausgabe')}</summary><pre>{run.output}</pre></details> : null}</div> : null}
     {audit.length ? <details className="card-dev-env-audit"><summary>{t('Einrichtungsbelege')}</summary><ol>{audit.map((entry) => <li key={entry.id}>{t.date(entry.at)} · {entry.kind === 'profile' ? t('Profil gespeichert') : entry.outcome === 'started' ? t('Start freigegeben') : entry.outcome === 'rejected' ? t('Start abgewiesen') : t('Start angefordert')} · {entry.source === 'guided' ? t('Agentenvorschlag bestätigt') : entry.source === 'manual' ? t('manuell') : t('Kartenklick')} · {entry.profileFingerprint.slice(0, 10)}</li>)}</ol></details> : null}
+    <AgentBrowserSteps cardId={cardId} />
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
   </section>;
 }

@@ -2,13 +2,45 @@
 
 ## Seiten lesen
 
-Unter **Einstellungen → Browser-Automation** kann ein Projekt eine einzige Entwicklungsadresse wie `http://127.0.0.1:5173` freigeben. Aus **Agenten** und der manuellen **Webvorschau** führt ein Link zu dieser Einstellung. Der verfügbare Agentenadapter ist ein isolierter, lesender Branchloom-Browser; Chrome, Edge und persönliche Profile sind nicht verbunden. Standardmäßig ist diese Fähigkeit gesperrt. Nur neu gestartete Kartenläufe des Projekts erhalten bei aktiviertem und erreichbarem lokalen Dienst einen zufälligen Token. Die Freigabe überlebt einen Neustart, der Token nicht. Eine Änderung oder Sperre der Freigabe entzieht laufenden Sitzungen die Fähigkeit sofort.
+Unter **Einstellungen → Browser-Automation** kann ein Projekt eine einzige Entwicklungsadresse wie `http://127.0.0.1:5173` freigeben. Aus **Agenten** und der manuellen **Webvorschau** führt ein Link zu dieser Einstellung. Agenten nutzen dafür einen eigenen, leeren Browser von Branchloom; Chrome, Edge und persönliche Profile sind nicht verbunden. Standardmäßig ist alles aus. Nur neu gestartete Kartenläufe des Projekts erhalten bei aktiviertem und erreichbarem lokalen Dienst einen zufälligen Token. Die Freigabe überlebt einen Neustart, der Token nicht. Eine Änderung oder Sperre der Freigabe entzieht laufenden Sitzungen die Fähigkeit sofort.
 
 Ein Agent kann einen Pfad unter dem gespeicherten Ursprung öffnen und Seitentitel sowie bis zu 12.000 Zeichen sichtbaren Text lesen. Pro Kartenlauf sind höchstens 20 Aufrufe möglich, nur einer gleichzeitig; jede Seite hat 15 Sekunden Ladezeit. Die CLI bekommt Endpunkt und Token nur als Prozess-Umgebungsvariablen. Der Startauftrag erklärt die Bedienung ohne Token. Die App kann nicht erzwingen, dass ein Modell den Aufruf tatsächlich macht, und andere CLI-Sandboxen können lokalen HTTP-Zugriff sperren.
 
-Jede Prüfung verwendet eine neue nicht persistente Electron-Sitzung. Sie teilt keine Cookies, Logins, Tabs oder Profile mit der menschlichen **Webvorschau**. Nur GET/HEAD an den exakt freigegebenen `127.0.0.1`-Ursprung sind erlaubt. POST, andere Domains, Pop-ups, Downloads und Browser-Berechtigungen sind gesperrt. Der normale Seitenleser erlaubt keine Klicks, Formulare, Uploads, Submits, Login-Übernahme oder Interaktion mit menschlichen Tabs. Eine eigene lokale Seite kann bereits bei GET einen Seiteneffekt auslösen; freigegeben werden sollte deshalb nur ein vertrauenswürdiger Dev-Server. Ausgelesener Seiteninhalt gilt als unvertrauenswürdige Quelle.
+Jede Prüfung verwendet eine neue nicht persistente Electron-Sitzung. Sie teilt keine Cookies, Logins, Tabs oder Profile mit der menschlichen **Webvorschau**. Nur GET/HEAD an den exakt freigegebenen `127.0.0.1`-Ursprung sind erlaubt. POST, andere Domains, Pop-ups, Downloads und Browser-Berechtigungen sind gesperrt. Der Seitenleser klickt nicht, füllt nichts aus und sendet nichts. Mehr geht nur mit den einzelnen Rechten im nächsten Abschnitt. Eine eigene lokale Seite kann bereits bei GET einen Seiteneffekt auslösen; freigegeben werden sollte deshalb nur ein vertrauenswürdiger Dev-Server. Ausgelesener Seiteninhalt gilt als unvertrauenswürdige Quelle.
 
 Die UI zeigt klar, ob eine Änderung nur vorbereitet oder gespeichert ist. Ein nicht verfügbarer Dienst macht die gespeicherte Freigabe nicht wirksam. Fehlende Seiten und Entzug während des Ladens melden Fehler statt eines angeblich erfolgreichen Ergebnisses. Beim Codex-Resume wird der Token erneut vergeben, aber die Bedienanleitung nicht automatisch als neue Nachricht wiederholt.
+
+## Schritte einzeln erlauben
+
+Lesen ist die Grundlage. Darüber hinaus schaltest du jedes Recht für sich ein. Alles ist aus, bis du es ankreuzt und speicherst, und gilt nur für dieses Projekt und genau diese Adresse.
+
+| Recht | Was der Agent damit kann |
+|---|---|
+| Lesen | Eine Seite der Adresse frisch öffnen und Titel, sichtbaren Text und Bedienelemente sehen. |
+| Zu anderen Seiten gehen | In derselben offenen Seite zu einem anderen Pfad wechseln, auch über Links und Formulare. |
+| Neu laden | Die offene Seite noch einmal laden. |
+| Klicken | Ein sichtbares Element anklicken. Die Seite darf dabei Daten an diesen lokalen Server senden. |
+| Felder ausfüllen | Den Inhalt eines Feldes ersetzen oder eine Option wählen. Auch dabei darf die Seite Daten an den lokalen Server senden. |
+| Weitere Adressen | Die Seite darf zusätzlich von genau genannten Adressen laden. Leer heißt nur lokal. Daten sendet sie nie an Adressen außerhalb dieses Geräts. |
+
+Eigenes JavaScript kann ein Agent nicht ausführen, dafür gibt es keinen Schalter. Passwort- und Dateifelder sieht er nur dem Namen nach, ihr Inhalt wird nicht gelesen und sie lassen sich weder anklicken noch ausfüllen.
+
+Die Seite darf nicht mehr als der Agent. Führt ein Klick ohne das Recht „Zu anderen Seiten gehen“ auf eine andere Seite, bleibt die alte stehen und der Agent erfährt, dass der Wechsel gesperrt ist. Neue Fenster, Downloads, Dialoge und Browser-Berechtigungen sind immer gesperrt. Wechselt eine Seite ihren Inhalt nur per Skript, ohne zu laden, gehört das zum Klick.
+
+**Wann Rechte enden:**
+
+- Eine andere Adresse oder ein anderer Port schaltet alles wieder aus. Die alten Rechte kommen auch mit der alten Adresse nicht zurück.
+- Ohne Lesen gilt keines der anderen Rechte, und sie bleiben aus, wenn du Lesen später wieder erlaubst.
+- Jedes Speichern beendet den Zugriff laufender Agenten sofort und schließt ihre Seite. Neu gestartete Kartenläufe bekommen die neuen Rechte.
+- Gehört der Port inzwischen zur Vorschau einer anderen Karte, bleibt er gesperrt, auch beim Lesen.
+
+Jeder Lauf hat höchstens eine offene Seite mit einer neuen Sitzung im Arbeitsspeicher. Sie schließt mit dem Lauf und nach fünf Minuten ohne Schritt. Pro Lauf sind 60 Schritte möglich, einer nach dem anderen.
+
+An der Karte zeigt **Browserschritte des Agenten** unter der Karten-Vorschau, was der Agent im neuesten Lauf wirklich getan hat und was gesperrt war. Die Liste schreibt Branchloom selbst. Eingegebener Text steht nicht darin, nur seine Länge. Gespeichert werden die letzten 500 Schritte auf diesem Gerät.
+
+### Für Entwickler
+
+Der Agent sendet `POST` an `$BRANCHLOOM_AGENT_BROWSER_URL/step` mit einem JSON-Objekt: `open` und `navigate` mit `path`, `reload`, `click` mit `state` und `element`, `type` zusätzlich mit `text`. Jede Antwort enthält Titel, Text, `state` und nummerierte `elements`. Eine Nummer gilt nur zusammen mit dem neuesten `state`. `blocked` nennt, was die Seite wollte und nicht durfte. Ein nicht erlaubter Schritt endet mit 403, ein veralteter oder unmöglicher mit 409.
 
 ## Offline-Kopie gemeinsam bedienen
 
@@ -34,6 +66,6 @@ Nach erfolgreichem Nachspielen ergänzt **Schritte in die Notiz übernehmen** au
 
 `npx vitest run --maxWorkers=1 tests/main/agent-preview.test.ts tests/renderer/agent-preview.test.tsx tests/main/agent-browser.test.ts tests/renderer/agent-browser-settings.test.tsx` prüft die getrennten Berechtigungen, den lokalen Rückkanal, SQLite-Belege und die Bedienelemente. Nach dem Hauptprozess-Build verwendet `npx electron scripts/smoke-agent-preview.cjs` ein verstecktes Testfenster mit synthetischer Seite und temporärem Profil. Der Test umfasst keine Anmeldung oder echte Modellnutzung.
 
-## Nachweis und Grenzen des Seitenlesers
+## Nachweis und Grenzen
 
-`npx vitest run tests/main/agent-browser.test.ts tests/renderer/agent-browser-settings.test.tsx tests/renderer/browser-view.test.tsx` prüft Ursprung/Pfad, gesperrten Standard, Persistenz, HTTP-Grenzen, Entzug, einen echten synthetischen Node-CLI-Aufruf und die UI-Texte. Ein zusätzlicher echter Electron-Lauf mit synthetischem lokalen HTTP-Server las Titel/Text und blockierte einen von der Seite gestarteten POST. Der allgemeine Quell-Electron-Smoke bestand. Ein echter Modellaufruf an einem bestehenden Dev-Projekt und eine verpackte Windows-App sind für diese Erweiterung noch nicht separat geprüft.
+`npx vitest run tests/main/agent-browser.test.ts tests/renderer/agent-browser-settings.test.tsx tests/renderer/browser-view.test.tsx` prüft Ursprung/Pfad, gesperrten Standard, Persistenz, HTTP-Grenzen, Entzug, einen echten synthetischen Node-CLI-Aufruf und die UI-Texte. Ein zusätzlicher echter Electron-Lauf mit synthetischem lokalen HTTP-Server las Titel/Text und blockierte einen von der Seite gestarteten POST. Der allgemeine Quell-Electron-Smoke bestand. Die einzelnen Rechte prüfen `tests/main/agent-browser-rights.test.ts`, `tests/main/agent-browser-steps.test.ts`, `tests/renderer/agent-browser-rights.test.tsx` und `tests/renderer/agent-browser-step-list.test.tsx`. Nach dem Hauptprozess-Build bedient `npx electron scripts/smoke-agent-steps.cjs` eine künstliche Seite in echtem Electron, ohne ein Fenster zu zeigen. Ein echter Modellaufruf an einem bestehenden Dev-Projekt und eine verpackte Windows-App sind für diese Erweiterung noch nicht separat geprüft.

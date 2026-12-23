@@ -24,7 +24,7 @@ export async function inspectAgentBrowserPage(originInput: string, pathInput: st
     callback({ cancel: !safe });
   });
   const browser = new BrowserWindow({ show: false, width: 1024, height: 768,
-    webPreferences: { session: isolatedSession, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false } });
+    webPreferences: { session: isolatedSession, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, backgroundThrottling: false, disableDialogs: true } });
   browser.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   const denyOtherOrigin = (event: Electron.Event, url: string) => {
     try { if (new URL(url).origin === origin) return; } catch { /* Deny malformed navigation. */ }

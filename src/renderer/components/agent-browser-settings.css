@@ -6,10 +6,19 @@
 .agent-browser-settings form { display: grid; gap: 12px; max-width: 720px; margin-top: 18px; }
 .agent-browser-settings form > label:first-child { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
 .agent-browser-settings input[type="url"] { width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; }
-.agent-browser-settings input:focus-visible, .agent-browser-settings button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.agent-browser-settings :is(input, textarea, summary, button):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .agent-browser-settings form > p { margin: -5px 0 1px; color: var(--muted); font-size: 12px; line-height: 1.45; }
-.agent-browser-settings form > label.agent-browser-choice { display: flex; flex-direction: row; align-items: center; gap: 9px; color: var(--text); font-size: 13px; font-weight: 400; }
-.agent-browser-settings .agent-browser-choice input[type="checkbox"] { flex: 0 0 16px; width: 16px; height: 16px; min-height: 16px; margin: 0; padding: 0; accent-color: var(--accent); }
+.agent-browser-settings fieldset { display: grid; gap: 10px; margin: 6px 0 2px; padding: 0; border: 0; min-width: 0; }
+.agent-browser-settings legend { margin-bottom: 10px; padding: 0; font-size: 13px; font-weight: 600; }
+.agent-browser-settings .agent-browser-choice { display: flex; flex-direction: row; align-items: flex-start; gap: 9px; color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.45; }
+.agent-browser-settings .agent-browser-choice strong { font-weight: 600; }
+.agent-browser-settings .agent-browser-choice small { display: block; color: var(--muted); font-size: 12px; }
+.agent-browser-settings .agent-browser-choice:has(input:disabled) { color: var(--muted); }
+.agent-browser-settings summary { width: fit-content; cursor: pointer; font-size: 13px; font-weight: 600; }
+.agent-browser-settings details label { display: grid; gap: 6px; margin-top: 10px; font-size: 12px; color: var(--soft); }
+.agent-browser-settings textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
+.agent-browser-settings details p { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+.agent-browser-settings .agent-browser-choice input[type="checkbox"] { flex: 0 0 16px; width: 16px; height: 16px; min-height: 16px; margin: 1px 0 0; padding: 0; accent-color: var(--accent); }
 .agent-browser-actions { display: flex; align-items: center; gap: 14px; }
 .agent-browser-actions small { color: var(--muted); font-size: 12px; }
 .agent-browser-unavailable, .agent-browser-notice { margin: 12px 0 0; color: var(--soft); font-size: 12px; }
