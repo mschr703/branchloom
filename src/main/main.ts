@@ -107,6 +107,8 @@ import { createOutputErrorCard, previewOutputErrors } from './output-errors';
 import { BrowserSessionPersistence } from './browser-persistence';
 import { cardPreviewPorts, openCardPreview } from './card-preview-browser';
 import { CardPages } from './card-page';
+import { markCardPage } from './page-mark';
+import { qaGitPoint } from './qa-git-evidence';
 import { detectAgents, SessionRunner } from './cli';
 import { agentProgramActions, checkedProgramPath } from './agent-program';
 import { passiveAgentLookup } from './agent-availability';
@@ -1474,6 +1476,11 @@ function installIpc(): void {
     devRunner.verifyCurrentPreview(input.cardId, input.expectedRunId));
   bind('cardPage', (cardId: string) => pages.state(cardId));
   bind('openCardPage', (input: Parameters<StudioAPI['openCardPage']>[0]) => pages.open(input));
+  bind('markCardPage', (input: Parameters<StudioAPI['markCardPage']>[0]) => {
+    if (!browser) throw new Error('Die Webvorschau ist nicht verfügbar.');
+    return markCardPage({ card: id => db.card(id), worktree: id => db.cardWorktree(id)?.path ?? null, run: id => devRunner.card(id), point: id => qaGitPoint(db, db.card(id)), browser }, input);
+  });
+  bind('cancelPageMark', () => browser?.cancelMark());
   bind('setProjectStartPage', (input: Parameters<StudioAPI['setProjectStartPage']>[0]) => pages.setHome(input));
   bind('openCardPreview', (input: Parameters<StudioAPI['openCardPreview']>[0]) => openCardPreview(db, devRunner, browser, input));
   bind('startCardDevEnvironment', async (input: Parameters<StudioAPI['startCardDevEnvironment']>[0]) => {
@@ -2136,6 +2143,11 @@ function installIpc(): void {
   });
   bind('browserState', () => browser?.state());
   bind('browserUse', (owner: Parameters<StudioAPI['browserUse']>[0]) => { if (owner?.kind === 'project') db.project(owner.projectId); return browser?.use(owner); });
+  bind('browserForget', async (input: Parameters<StudioAPI['browserForget']>[0]) => {
+    const state = await browser?.forget(input);
+    if (input.owner.kind === 'project') cardPages?.forget(input.owner.projectId);
+    return state;
+  });
   bind('browserEarlier', (input: Parameters<StudioAPI['browserEarlier']>[0]) => browser?.earlier(input));
   bind('browserNavigate', (address: string) => browser?.navigate(address));
   bind('browserBack', () => browser?.back());

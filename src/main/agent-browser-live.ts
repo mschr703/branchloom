@@ -2,21 +2,16 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { BrowserWindow, session } from 'electron';
 import type { AgentBrowserElement, AgentBrowserLivePage, AgentBrowserStep } from '../shared/agent-browser';
 import { diagnosticSource } from './browser-policy';
+import { ELEMENT_NAMES } from './page-element';
 import { pageMayAsk, pageMayGo, type LiveBrowser, type LiveRun } from './agent-browser-steps';
 
 const WORLD = 1021;
 const LOAD_TIMEOUT_MS = 15_000, ANSWER_TIMEOUT_MS = 5_000, IDLE_MS = 5 * 60_000, MAX_PAGES = 4;
 
 /** Lists what a person could use right now and remembers it out of reach of the page. Fields that hold secrets are named, never read. */
-const look = (state: string): string => `(() => {
-  const short = (value, length) => String(value ?? '').replace(/\\s+/g, ' ').trim().slice(0, length);
+const look = (state: string): string => `(() => {${ELEMENT_NAMES}
   const shown = (element) => { const box = element.getBoundingClientRect(), style = getComputedStyle(element);
     return box.width > 0 && box.height > 0 && style.visibility !== 'hidden' && !element.matches(':disabled, [aria-disabled="true"]') && !element.closest('[inert]'); };
-  const label = (element) => [...element.labels?.[0]?.childNodes ?? []].filter((part) => !part.contains(element)).map((part) => part.textContent).join(' ').trim();
-  const kind = (element) => { const tag = element.localName; return element.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? element.type : element.isContentEditable ? 'text' : tag); };
-  const name = (element) => { const by = element.getAttribute('aria-labelledby'), named = by && by.split(/\\s+/).map((id) => document.getElementById(id)?.innerText).join(' ');
-    const field = /^(input|textarea|select)$/.test(element.localName), button = /^(button|submit|reset)$/.test(element.type);
-    return short(element.getAttribute('aria-label') || named || (field ? label(element) || (button ? element.value : '') || element.placeholder || element.name : element.innerText || element.querySelector('img')?.alt) || element.title, 80); };
   const elements = [...document.querySelectorAll('a[href], button, input:not([type="hidden"]), textarea, select, summary, [contenteditable=""], [contenteditable="true"], [role="button"], [role="link"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="menuitem"], [role="option"], [role="combobox"]')].filter(shown).slice(0, 80);
   globalThis.__branchloomAgentSteps = { state: ${JSON.stringify(state)}, elements };
   const text = document.body?.innerText || '';

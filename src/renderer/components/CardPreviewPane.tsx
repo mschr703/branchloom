@@ -8,25 +8,27 @@ import { failureText } from '../failure-text';
 import { useUiLanguage } from '../ui-language';
 import { useBrowserViewport } from '../use-browser-viewport';
 import { browserSpaceCopy } from './browser-space-language';
+import { PageMarkButton, PageMarkNote, usePageMarks, type MarkTarget, type PageMarks } from './CardPageMark';
 import { cardPageCopy } from './card-page-language';
 import './card-preview-pane.css';
 
-type PreviewCard = Pick<Card, 'id' | 'projectId' | 'title'>;
+export type { MarkTarget } from './CardPageMark';
+type PreviewCard = Pick<Card, 'id' | 'projectId' | 'title'> & { archivedAt?: string | null };
 const SILENT = /ERR_(?:CONNECTION|NAME_NOT_RESOLVED|ADDRESS|TIMED_OUT|EMPTY_RESPONSE|INTERNET_DISCONNECTED)/u;
 
 /** The page next to a card. It opens on request only, belongs to this one card and closes with it. */
-export function useCardPreview(card: PreviewCard, onFull?: () => void): { open: boolean; runId: string | null; show: () => void; button: ReactNode; pane: ReactNode } {
+export function useCardPreview(card: PreviewCard, { onFull, target }: { onFull?: (() => void) | undefined; /** Asked anew each time, because runs start and end. */ target?: (() => MarkTarget) | undefined } = {}): { open: boolean; /** A note on a marked spot waits to be sent. */ unsent: boolean; runId: string | null; show: () => void; button: ReactNode; pane: ReactNode } {
   const t = cardPageCopy(useUiLanguage()), [openFor, setOpenFor] = useState<string | null>(null), [runId, setRunId] = useState<string | null>(null);
-  const button = useRef<HTMLButtonElement>(null), open = openFor === card.id;
+  const marks = usePageMarks(card.id), button = useRef<HTMLButtonElement>(null), open = openFor === card.id;
   const show = useCallback(() => setOpenFor(card.id), [card.id]);
-  const close = useCallback(() => { setOpenFor(null); button.current?.focus(); }, []);
+  const close = useCallback(() => { marks.cancel(); setOpenFor(null); button.current?.focus(); }, [marks.cancel]);
   useEffect(() => () => { setOpenFor(null); setRunId(null); }, [card.id]);
-  return { open, runId, show,
+  return { open, unsent: Boolean(marks.mark && marks.note.trim()), runId, show,
     button: <button ref={button} type="button" className="text-button card-preview-toggle" aria-pressed={open} onClick={open ? close : show}><MonitorPlay size={15} aria-hidden="true" /> {t('preview')}</button>,
-    pane: open ? <CardPreviewPane key={card.id} card={card} onClose={close} onStarted={setRunId} onFull={onFull} /> : null };
+    pane: open ? <CardPreviewPane key={card.id} card={card} onClose={close} onStarted={setRunId} onFull={onFull} marks={marks} target={card.archivedAt ? undefined : target} /> : null };
 }
 
-function CardPreviewPane({ card, onClose, onStarted, onFull }: { card: PreviewCard; onClose: () => void; onStarted: (runId: string) => void; onFull: (() => void) | undefined }) {
+function CardPreviewPane({ card, onClose, onStarted, onFull, marks, target }: { marks: PageMarks; target: (() => MarkTarget) | undefined; card: PreviewCard; onClose: () => void; onStarted: (runId: string) => void; onFull: (() => void) | undefined }) {
   const language = useUiLanguage(), t = cardPageCopy(language);
   const [latest, setLatest] = useState<BrowserState | null>(null), [page, setPage] = useState<CardPageState | null>(null), [profile, setProfile] = useState<DevEnvironmentProfile | null>(null);
   const [address, setAddress] = useState(''), [error, setError] = useState(''), [starting, setStarting] = useState<'asked' | 'runs' | null>(null), [enlarged, setEnlarged] = useState(false);
@@ -90,6 +92,8 @@ function CardPreviewPane({ card, onClose, onStarted, onFull }: { card: PreviewCa
     catch (reason) { fail(reason); }
   }
 
+  // Over the card, the page would hide the instructions the note has just moved to.
+  const showCard = () => { const drawer = pane.current?.nextElementSibling; if (drawer && getComputedStyle(drawer).visibility === 'hidden') onClose(); };
   const act = (action: () => Promise<BrowserState>) => { setError(''); void action().then(next => { if (live.current) setLatest(next); }).catch(fail); };
   const submit = (event: FormEvent) => { event.preventDefault(); if (address.trim()) void visit(address); };
   const starter = profile ? <div className="card-preview-start"><p>{t('runs')} <code>{[profile.executable, ...profile.args].join(' ')}</code></p>
@@ -99,7 +103,7 @@ function CardPreviewPane({ card, onClose, onStarted, onFull }: { card: PreviewCa
   return <section ref={pane} tabIndex={-1} className={enlarged ? 'card-preview-pane enlarged' : 'card-preview-pane'} aria-label={t('label', card.title)} onKeyDown={event => {
     if (event.key !== 'Escape') return;
     event.stopPropagation();
-    if (enlarged) setEnlarged(false); else onClose();
+    if (marks.waiting) marks.cancel(); else if (enlarged) setEnlarged(false); else onClose();
   }}>
     <div className="card-preview-bar">
       <button type="button" className="icon-button" aria-label={t('back')} title={t('back')} disabled={!tab?.canGoBack} onClick={() => act(() => window.studio.browserBack())}><ArrowLeft size={17} /></button>
@@ -108,10 +112,12 @@ function CardPreviewPane({ card, onClose, onStarted, onFull }: { card: PreviewCa
       <form onSubmit={submit}><label className="sr-only" htmlFor="card-preview-address">{t('address')}</label>
         <input ref={field} id="card-preview-address" type="text" inputMode="url" autoComplete="off" spellCheck={false} placeholder="localhost:5173" value={address} onChange={event => setAddress(event.target.value)} />
         <button type="submit" className="secondary-button">{t('open')}</button></form>
+      {target ? <PageMarkButton marks={marks} disabled={!tab?.url || Boolean(tab.error)} /> : null}
       <button type="button" className="icon-button card-preview-enlarge" aria-label={t(enlarged ? 'shrink' : 'enlarge')} title={t(enlarged ? 'shrink' : 'enlarge')} onClick={() => setEnlarged(!enlarged)}>{enlarged ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</button>
       <button type="button" className="icon-button" aria-label={t('close')} title={t('close')} onClick={onClose}><X size={17} /></button>
     </div>
     {error ? <p className="card-preview-error" role="alert">{error}</p> : null}
+    {target ? <PageMarkNote marks={marks} target={target()} onDrafted={showCard} /> : null}
     <div className="card-preview-viewport" ref={viewport}>
       {starting ? <p role="status">{t('starting')}</p>
         : tab?.error ? <div><p role="alert">{tab.error === CARD_PREVIEW_ENDED ? browserSpaceCopy(language)('ended') : t(SILENT.test(tab.error) ? 'silent' : 'failed', SILENT.test(tab.error) ? tab.url : tab.error)}</p>

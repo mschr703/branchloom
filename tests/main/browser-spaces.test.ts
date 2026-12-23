@@ -127,6 +127,80 @@ describe('tabs and logins stay with their project', () => {
   });
 });
 
+describe('marking a spot for a card', () => {
+  const page = () => mocked.views.at(-1)!.webContents as unknown as EventEmitter & { executeJavaScriptInIsolatedWorld: unknown; getZoomFactor: unknown };
+  const answers = (value: unknown) => Object.assign(page(), { getZoomFactor: () => 1, executeJavaScriptInIsolatedWorld: vi.fn(async (_world: number, [{ code }]: Array<{ code: string }>) => code.includes('innerWidth') ? value : undefined) });
+  const click = () => page().emit('before-mouse-event', { preventDefault: () => undefined }, { type: 'mouseUp', button: 'left', x: 1, y: 1 });
+  const spot = { element: { kind: 'button', name: 'Kaufen', selector: 'button' }, width: 800, height: 600 };
+  const shown = async () => { const browser = start(); await browser.openCard(shop, { cardId: 'a', runId: null, title: 'Suche', url: 'https://shop.example/' }); browser.setBounds({ x: 0, y: 0, width: 800, height: 600 }); browser.setVisible(true); answers(spot); return browser; };
+
+  it('only works on the visible page of this card', async () => {
+    const browser = await shown();
+    await expect(browser.mark('b', false)).rejects.toThrow('Öffne zuerst');
+    const marked = browser.mark('a', false); click();
+    expect(await marked).toEqual({ spot, url: 'https://shop.example/' });
+    expect(await browser.mark('a', true)).toEqual({ spot, url: 'https://shop.example/' });
+    browser.setVisible(false); await expect(browser.mark('a', false)).rejects.toThrow('Öffne zuerst');
+    browser.setVisible(true); await browser.navigate('https://shop.example/2'); await browser.newTab();
+    await expect(browser.mark('a', false)).rejects.toThrow('Öffne zuerst');
+  });
+
+  it.each([['hiding the page', (browser: StudioBrowser) => browser.setVisible(false)], ['another project', (browser: StudioBrowser) => browser.use(club)], ['another tab', (browser: StudioBrowser) => browser.newTab()], ['closing the tab', (browser: StudioBrowser) => browser.closeTab(browser.state().activeTabId!)], ['the person', (browser: StudioBrowser) => browser.cancelMark()], ['the end of the app', (browser: StudioBrowser) => browser.dispose()]])('is cancelled by %s', async (_name, end) => {
+    const browser = await shown(), marked = browser.mark('a', false);
+    void end(browser);
+    expect(await marked).toBeNull();
+  });
+});
+
+describe('removing the browser data of one project', () => {
+  const cleared = () => [...mocked.sessions.values()].filter(own => own.cleared).map(own => own.partition);
+
+  it('closes its tabs and clears its logins and the sessions of its cards, and leaves everything else alone', async () => {
+    let browser = start();
+    await browser.use(club); await browser.navigate('https://club.example/');
+    await browser.openCard(club, { cardId: 'c', runId: null, title: 'Verein', url: 'https://club.example/karte' });
+    await browser.use(shop); await browser.navigate('https://shop.example/');
+    await browser.openCard(shop, { cardId: 'a', runId: null, title: 'Suche', url: 'https://shop.example/karte' });
+    const [, , own, card] = mocked.views.map(view => view.partition) as [string, string, string, string];
+    await browser.closeTab(browser.state().activeTabId!);
+    expect((await browser.forget({ owner: shop, confirmed: true })).tabs).toEqual([]);
+    expect(cleared().sort()).toEqual([own, card].sort());
+    // The card starts over. Nothing of the removed session comes back.
+    await browser.openCard(shop, { cardId: 'a', runId: null, title: 'Suche', url: 'https://shop.example/karte' });
+    expect(mocked.views.at(-1)!.partition).not.toBe(card);
+    browser.dispose(); browser = start();
+    await browser.use(shop); expect(urls(browser)).toEqual([]);
+    await browser.use(club); expect(urls(browser)).toEqual(['https://club.example/']);
+  });
+
+  it('takes the earlier tabs along that this project had taken over', async () => {
+    before('https://mail.example/');
+    const browser = start();
+    await browser.use(shop); await browser.earlier({ action: 'assign' });
+    const state = await browser.forget({ owner: shop, confirmed: true });
+    expect(cleared()).toContain(EARLIER); expect(existsSync(oldFile())).toBe(false);
+    expect(state.tabs).toEqual([]); expect(state.space.earlier).toBeNull();
+    await browser.navigate('https://shop.example/'); expect(mocked.views.at(-1)!.partition).not.toBe(EARLIER);
+  });
+
+  it('works for a project that is not open, without touching the page in front', async () => {
+    const browser = start();
+    await browser.use(club); await browser.navigate('https://club.example/');
+    await browser.use(shop); await browser.navigate('https://shop.example/');
+    await browser.forget({ owner: club, confirmed: true });
+    expect(urls(browser)).toEqual(['https://shop.example/']); expect(window.attached).toHaveLength(1);
+    await browser.use(club); expect(urls(browser)).toEqual([]);
+  });
+
+  it('needs the confirmation and a project', async () => {
+    const browser = start();
+    await browser.use(shop); await browser.navigate('https://shop.example/');
+    await expect(browser.forget({ owner: shop } as never)).rejects.toThrow('nicht bestätigt');
+    await expect(browser.forget({ owner: { kind: 'none' }, confirmed: true })).rejects.toThrow('Projekt');
+    expect(cleared()).toEqual([]); expect(urls(browser)).toEqual(['https://shop.example/']);
+  });
+});
+
 describe('what was open before projects were kept apart', () => {
   it('stays complete, is offered in every project and moves nowhere by itself', async () => {
     before('https://mail.example/', 'https://docs.example/');

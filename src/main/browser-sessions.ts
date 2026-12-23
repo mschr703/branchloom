@@ -15,7 +15,7 @@ export interface CardPreviewPorts {
 /** Hands out one Electron session per owner and per card, all with the same locks. */
 export class BrowserSessions {
   private readonly known = new Map<string, Session>();
-  private readonly cards = new Map<string, { partition: string; run: { runId: string; port: number } | null }>();
+  private readonly cards = new Map<string, { owner: string; partition: string; run: { runId: string; port: number } | null }>();
   private readonly preventDownload = (event: Electron.Event): void => event.preventDefault();
   constructor(private readonly ports: CardPreviewPorts | null) {}
 
@@ -25,8 +25,8 @@ export class BrowserSessions {
   }
 
   /** Kept in memory only. Local ports are given to other cards later, a stored login would travel along. */
-  card(cardId: string, run: { runId: string; port: number } | null): string {
-    const entry = this.cards.get(cardId) ?? { partition: `branchloom-card-preview-${randomUUID()}`, run };
+  card(owner: string, cardId: string, run: { runId: string; port: number } | null): string {
+    const entry = this.cards.get(cardId) ?? { owner, partition: `branchloom-card-preview-${randomUUID()}`, run };
     const fresh = !this.cards.has(cardId);
     if (run) entry.run = run;
     this.cards.set(cardId, entry);
@@ -50,6 +50,11 @@ export class BrowserSessions {
   async clear(partition: string): Promise<void> {
     const own = this.session(partition);
     await own.clearStorageData(); await own.clearCache(); await own.clearAuthCache();
+  }
+
+  /** Its cards start over with a new session. */
+  async clearCards(owner: string): Promise<void> {
+    for (const [cardId, entry] of [...this.cards]) if (entry.owner === owner) { this.cards.delete(cardId); await this.clear(entry.partition); }
   }
 
   dispose(): void {

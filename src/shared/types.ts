@@ -530,6 +530,8 @@ export interface StudioAPI {
   openCardPreview(input: { cardId: string; expectedRunId: string }): Promise<import('./dev-environment').CardDevEnvironment>;
   cardPage(cardId: string): Promise<import('./card-page').CardPageState>;
   openCardPage(input: { cardId: string; address: string | null }): Promise<import('./card-page').CardPageState>;
+  markCardPage(input: import('./page-mark').PageMarkInput): Promise<import('./page-mark').PageMark | null>;
+  cancelPageMark(): Promise<void>;
   setProjectStartPage(input: { projectId: string; address: string | null }): Promise<string | null>;
   startCardDevEnvironment(input: { cardId: string; expectedProfileFingerprint: string }): Promise<import('./dev-environment').CardDevEnvironment>;
   stopCardDevEnvironment(runId: string): Promise<import('./dev-environment').CardDevEnvironment>;
@@ -965,6 +967,7 @@ export interface StudioAPI {
   onSessionEvent(callback: (event: SessionEvent) => void): () => void;
   browserState(): Promise<BrowserState>;
   browserUse(owner: import('./browser-space').BrowserOwner): Promise<BrowserState>;
+  browserForget(input: import('./browser-space').ForgetBrowserInput): Promise<BrowserState>;
   browserEarlier(input: import('./browser-space').EarlierBrowserInput): Promise<BrowserState>;
   browserNavigate(address: string): Promise<BrowserState>;
   browserBack(): Promise<BrowserState>;

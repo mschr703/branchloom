@@ -5,8 +5,9 @@ import type { BugCaptureDraft, BugDiagnosticReference, BugReplayAction } from '.
 import { comboOf, isCombo, type Combo } from '../shared/shortcuts';
 import { clampBrowserBounds, diagnosticSource, isLocalDevUrl, isSafeBrowserUrl, normalizeBrowserAddress } from './browser-policy';
 import { BrowserSessionPersistence, MAX_BROWSER_TABS, type SavedBrowserSession } from './browser-persistence';
+import { PagePicker, type PickedSpot } from './page-mark';
 import { BrowserSessions, EARLIER_PARTITION, type CardPreviewPorts } from './browser-sessions';
-import { browserOwnerKey, CARD_PREVIEW_ENDED, type BrowserOwner, type CardPreviewTab, type EarlierBrowser, type EarlierBrowserInput } from '../shared/browser-space';
+import { browserOwnerKey, CARD_PREVIEW_ENDED, type BrowserOwner, type CardPreviewTab, type EarlierBrowser, type EarlierBrowserInput, type ForgetBrowserInput } from '../shared/browser-space';
 
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
 const BUG_CAPTURE_WORLD = 1017;
@@ -78,6 +79,7 @@ export class StudioBrowser {
   private completedBugCapture: BugCaptureDraft | null = null;
   private searchShortcuts: Combo[] = ['Mod+K'];
 
+  private readonly picker = new PagePicker();
   constructor(private readonly window: BrowserWindow, private readonly emit: (state: BrowserState) => void, private readonly onSearchShortcut: () => void = () => undefined, private readonly persistence: BrowserSessionPersistence | null = null, private readonly ports: CardPreviewPorts | null = null) {
     this.sessions = new BrowserSessions(ports);
     const saved = this.persistence?.load();
@@ -129,6 +131,35 @@ export class StudioBrowser {
     return this.state();
   }
 
+  /** Waits for the person to click a spot on the visible page of this card. Null if they did something else instead. */
+  async mark(cardId: string, whole: boolean): Promise<{ spot: PickedSpot; url: string } | null> {
+    const tab = this.tabs.find(item => item.id === this.activeTabId && item.card?.id === cardId);
+    if (!tab || !this.visible || tab.error || !tab.view.webContents.getURL()) throw new Error('Öffne zuerst die Vorschau dieser Karte.');
+    this.cancelBugCapture();
+    const { webContents } = tab.view, spot = await (whole ? this.picker.whole(webContents) : this.picker.pick(webContents));
+    return spot && { spot, url: webContents.getURL() };
+  }
+
+  cancelMark(): void { this.picker.clear(); }
+
+  /** Removes the tabs, logins and stored data of one project for good, those of its card previews included. */
+  async forget({ owner, confirmed }: ForgetBrowserInput): Promise<BrowserState> {
+    if (confirmed !== true) throw new Error('Das Löschen der Browserdaten ist nicht bestätigt.');
+    const key = browserOwnerKey(owner);
+    if (key === 'none') throw new Error('Wähle zuerst ein Projekt.');
+    const space = this.openSpace(key);
+    this.cancelBugCapture();
+    this.closeAll(space);
+    this.flushPersist();
+    await this.sessions.clear(this.sessions.partition(key, this.assignedTo));
+    await this.sessions.clearCards(key);
+    if (this.assignedTo === key) { this.assignedTo = null; this.persistence?.forgetEarlier(); }
+    if (this.space === space) this.layout();
+    this.flushPersist();
+    await this.readLogins();
+    return this.state();
+  }
+
   /** Opens a page for a card in the project it belongs to, with a session for this card alone. */
   async openCard(owner: BrowserOwner, preview: CardPreviewTab): Promise<BrowserState> {
     const url = normalizeBrowserAddress(preview.url);
@@ -137,7 +168,7 @@ export class StudioBrowser {
     const key = browserOwnerKey(owner);
     if (key !== this.owner) { this.owner = key; this.ownLogins = false; }
     this.show(this.openSpace(key));
-    const partition = this.sessions.card(preview.cardId, preview.runId ? { runId: preview.runId, port: Number(new URL(url).port) } : null);
+    const partition = this.sessions.card(key, preview.cardId, preview.runId ? { runId: preview.runId, port: Number(new URL(url).port) } : null);
     const tab = this.tabs.find(item => item.card?.id === preview.cardId) ?? this.newCardTab(partition);
     tab.card = { id: preview.cardId, title: preview.title };
     this.activeTabId = tab.id;
@@ -442,7 +473,9 @@ export class StudioBrowser {
     this.completedBugCapture = null;
   }
 
+  /** Every step that leaves the page also ends a mark on it. */
   private cancelBugCapture(): void {
+    this.picker.clear();
     if (!this.activeBugCapture) return;
     const tab = this.tabs.find((item) => item.id === this.activeBugCapture?.tabId);
     this.activeBugCapture = null;

@@ -15,16 +15,20 @@ const snapshot = { project: { id: 'project', name: 'Beispielprojekt', path: '/sy
 const url = 'http://127.0.0.1:4310/';
 const run = { id: 'run-1', cardId: card.id, state: 'ready', managed: true, url, port: 4310, error: null, output: '' };
 const browser = { tabs: [{ id: 'tab', url, title: 'Kasse', loading: false, canGoBack: false, canGoForward: false, error: null, card: { id: card.id, title: card.title } }], activeTabId: 'tab', url, title: 'Kasse', loading: false, canGoBack: false, canGoForward: false, error: null, diagnostics: [], space: { key: 'project:project', showsEarlier: false, earlier: null } };
-const close = vi.fn(), openBrowser = vi.fn(), cardRun = vi.fn();
+let mode = 'interactive';
+const sendSession = vi.fn(), close = vi.fn(), openBrowser = vi.fn(), cardRun = vi.fn();
 let mount: HTMLDivElement, root: ReturnType<typeof createRoot>;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  for (const call of [close, openBrowser, cardRun]) call.mockReset();
+  for (const call of [close, openBrowser, cardRun, sendSession]) call.mockReset();
   cardRun.mockResolvedValue(null);
   const known: Record<string, unknown> = { cardPage: async () => ({ next: { source: 'preview', url }, run, canStart: false, home: null }), browserState: async () => browser, cardDevEnvironment: cardRun,
+    markCardPage: async () => ({ cardId: card.id, url, element: { kind: 'button', name: 'Kaufen', selector: 'button' }, width: 800, height: 600, version: null }), sendSession, sessionRunEvidence: async () => ({ launch: { mode, agentKind: 'claude' } }),
     devEnvironmentProfile: async () => null, devEnvironmentAudit: async () => [] };
   vi.stubGlobal('studio', new Proxy({}, { get: (_target, name) => known[String(name)] ?? (String(name).startsWith('on') ? () => () => undefined : () => new Promise(() => undefined)) }));
+  // The terminal of the running agent asks for the screen density.
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addListener: () => undefined, removeListener: () => undefined, addEventListener: () => undefined, removeEventListener: () => undefined }));
   document.elementFromPoint = () => null;
   mount = document.body.appendChild(document.createElement('div')); root = createRoot(mount);
 });
@@ -44,6 +48,28 @@ it('shows the page next to the open card, reachable for keyboard and screen read
   expect(close).not.toHaveBeenCalled();
   await click('In der Webvorschau öffnen');
   expect(close).toHaveBeenCalledOnce(); expect(openBrowser).toHaveBeenCalledOnce();
+});
+
+it('hands a note on a marked spot to the running agent or to the instructions, and asks before an unsent one is lost', async () => {
+  const agent = { id: 'worker', kind: 'claude' as const, name: 'Beispielagent', command: 'claude', args: [], model: null, enabled: true };
+  const session = { id: 'session', projectId: 'project', cardId: card.id, agentId: 'worker', command: 'claude', cwd: '/synthetic', worktreePath: null, state: 'running', output: '', exitCode: null, startedAt: at, endedAt: null };
+  const show = (sessions: unknown[]) => act(async () => { root.render(<CardPanel card={card} snapshot={{ ...snapshot, agents: [agent], sessions } as unknown as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onClose={close} onOpenCard={() => undefined} />); });
+  const mark = async (note: string) => {
+    await click('Stelle markieren');
+    const field = mount.querySelector<HTMLTextAreaElement>('.card-mark textarea')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, note); field.dispatchEvent(new Event('input', { bubbles: true })); });
+  };
+  // A one-shot run takes no messages, so nobody is offered as recipient.
+  mode = 'one-shot'; await show([session]); await click('Vorschau'); await mark('Zu früh.'); expect(button('An Beispielagent senden')).toBeUndefined(); await click('Verwerfen'); mode = 'interactive';
+  await show([]); await mark('Zu klein.');
+  const asked = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  await click('Karte schließen'); expect(asked).toHaveBeenCalledOnce(); expect(close).not.toHaveBeenCalled();
+  await click('In den Auftrag übernehmen');
+  const prompt = [...mount.querySelectorAll<HTMLTextAreaElement>('label.field-label > textarea')].find(item => item.value.includes('Zu klein.'))!;
+  expect(prompt.value).toContain('Rückmeldung zur Vorschau dieser Karte:\nZu klein.'); expect(document.activeElement).toBe(prompt); expect(sendSession).not.toHaveBeenCalled();
+  await show([session]); await act(async () => { await Promise.resolve(); }); await mark('Zu groß.'); await click('An Beispielagent senden');
+  expect(sendSession.mock.calls).toEqual([[{ sessionId: 'session', text: expect.stringContaining('Zu groß.') as string }]]);
+  await click('Karte schließen'); expect(close).toHaveBeenCalledOnce(); expect(asked).toHaveBeenCalledOnce();
 });
 
 it('notices a preview that was started next to the card', async () => {

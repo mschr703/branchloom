@@ -89,6 +89,15 @@ describe('opening a page next to the card', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it('is forgotten with the browser data of its project, but the chosen start page stays', () => {
+    const other = store.createProject({ name: 'Zweites Projekt', path: join(root, '..') }).id;
+    const far = store.createCard({ projectId: other, columnId: store.snapshot(other).columns[0]!.id, title: 'Fern' }).id;
+    for (const id of [a, far]) pages.visited(id, 'https://other.example/seite');
+    pages.setHome({ projectId, address: 'https://start.example/' });
+    pages.forget(projectId);
+    expect(next()).toEqual(['project', 'https://start.example/']); expect(next(far)).toEqual(['card', 'https://other.example/seite']);
+  });
+
   it('offers no start for an archived card', () => {
     expect(pages.state(a).canStart).toBe(false);
     saveDevEnvironmentProfile(store, { projectId, executable: process.execPath, args: ['server.js', '--host', '127.0.0.1', '--port', '{port}'], healthPath: '/', healthMarker: 'READY:' });

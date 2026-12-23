@@ -58,6 +58,7 @@ import { basisCopy } from '../worktree-basis-language';
 import { IntegrationQueuePanel } from './IntegrationQueuePanel';
 import { CardDevEnvironmentPanel } from './CardDevEnvironmentPanel';
 import { useCardPreview } from './CardPreviewPane';
+import { pageMarkCopy } from './page-mark-language';
 import { AgentPreviewPanel, usePreviewChoice } from './AgentPreviewPanel';
 import { CardTeamDraftSection, type TeamReviewFocus } from './CardTeamDraftSection';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
@@ -136,7 +137,11 @@ export function CardConversationActions({ card, onOpenWorkChat, onOpenPrivateCha
 export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged, ownerMemberId }: Props) {
   const language = useUiLanguage();
   const t = cardPanelCopy[language];
-  const preview = useCardPreview(card, onOpenBrowser && (() => { if (closePanel()) onOpenBrowser(); }));
+  const preview = useCardPreview(card, { onFull: onOpenBrowser && (() => { if (closePanel()) onOpenBrowser(); }), target: () => ({
+    running: session?.state === 'running' && sessionInputMode === 'interactive' ? { name: sessionAgent?.name ?? t.unknownAgent,
+      send: async (text) => await mutate(() => window.studio.sendSession({ sessionId: session.id, text })) !== null } : null,
+    next: chosenAgent?.name ?? null,
+    draft: (text) => { setPrompt((old) => [old.trim(), text].filter(Boolean).join('\n\n')); setCheckFocus({ cardId: card.id, field: 'prompt' }); } }) });
   const besideChat = useChatBesideCard(true) || preview.open;
   const board = boardLabels(language);
   const locale = languageLocale(language);
@@ -160,6 +165,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [teamEditing, setTeamEditing] = useState(false);
   function closePanel() {
     if (teamEditing && !window.confirm(t.discardTeam)) return false;
+    if (preview.unsent && !window.confirm(pageMarkCopy(language)('leave'))) return false;
     onClose();
     return true;
   }

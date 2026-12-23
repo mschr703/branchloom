@@ -9,3 +9,4 @@ details.browser-earlier[open] > .browser-earlier-actions { margin-top: 8px; }
 .browser-card-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 /* The rows above the page vary. The page takes what is left instead of running out of the window. */
 .browser-page .browser-viewport { min-height: min(280px, 45vh); }
+.browser-tabbar .browser-forget { margin-left: auto; flex: none; }

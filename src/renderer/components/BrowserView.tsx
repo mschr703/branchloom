@@ -1,7 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { previewLabels } from './design-preview-language';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Camera, ExternalLink, Globe2, Plus, RotateCw, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Camera, ExternalLink, Globe2, Plus, RotateCw, Trash2, X } from 'lucide-react';
 import type { BrowserDiagnostic, BrowserState, ProjectSnapshot } from '../../shared/types';
 import type { BugCaptureDraft, BugReplayTarget } from '../../shared/bug-replay';
 import { browserOwnerKey, CARD_PREVIEW_ENDED, type BrowserOwner } from '../../shared/browser-space';
@@ -22,6 +22,8 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
   // Until the main process has switched, the page of the previous project stays out of sight.
   const state = ready ? latest : EMPTY, active = visible && ready;
   const card = state.tabs.find(tab => tab.id === state.activeTabId)?.card;
+  const canForget = ready && owner?.kind !== 'none' && !state.space.showsEarlier;
+  const [forgetting, setForgetting] = useState(false), [removing, setRemoving] = useState(false), forgetButton = useRef<HTMLButtonElement>(null);
   const [address, setAddress] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -50,7 +52,7 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
   useEffect(() => {
     if (!window.studio || !owner) return;
     let mounted = true;
-    setError(''); setNotice('');
+    setError(''); setNotice(''); setForgetting(false);
     void window.studio.browserUse(owner).then((next) => { if (mounted) setState(next); }).catch((reason: unknown) => {
       if (mounted) setError(messageOf(reason));
     });
@@ -91,6 +93,15 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
     setNotice('');
     try { setState(await action()); }
     catch (reason) { setError(messageOf(reason)); }
+  }
+
+  function leaveForgetting() { setForgetting(false); forgetButton.current?.focus(); }
+
+  async function forget() {
+    if (!owner || removing) return;
+    setRemoving(true);
+    await command(async () => { const next = await window.studio.browserForget({ owner, confirmed: true }); setNotice(s('forgotten')); return next; });
+    setRemoving(false); leaveForgetting();
   }
 
   async function capture() {
@@ -171,6 +182,7 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
         <button type="button" className="browser-tab-close" title={t('closeTab')} aria-label={t('closeNamed', tab.title || tab.url || t('tab') + ' ' + (index + 1))} onClick={() => void command(() => window.studio.browserCloseTab(tab.id))}><X size={13} /></button>
       </div>)}
       <button type="button" className="browser-tab-add" aria-label={t('newTab')} title={t('newTab')} disabled={!ready} onClick={() => void command(() => window.studio.browserNewTab())}><Plus size={17} /></button>
+      {canForget ? <button ref={forgetButton} type="button" className="icon-button browser-forget" aria-label={s('forget')} title={s('forget')} aria-expanded={forgetting} onClick={() => setForgetting(true)}><Trash2 size={16} /></button> : null}
     </div>
     <div className="browser-toolbar">
       <div className="browser-nav-buttons">
@@ -188,6 +200,9 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
       </form>
     </div>
     {ready ? <EarlierBrowserTabs key={`${ownerKey}:${state.space.showsEarlier}`} space={state.space} empty={!state.tabs.length} onDecide={input => command(() => window.studio.browserEarlier(input))} /> : null}
+    {canForget && forgetting ? <div className="browser-earlier shown" role="group" aria-label={s('forget')}><p>{s('forgetConfirm')} {s('forgetHint')}</p><div className="browser-earlier-actions">
+      <button type="button" className="danger-button small" disabled={removing} onClick={() => void forget()}>{s('confirmRemove')}</button>
+      <button type="button" className="secondary-button small" autoFocus disabled={removing} onClick={leaveForgetting}>{s('cancel')}</button></div></div> : null}
     {error || state.error ? <div className="browser-error" role="alert">{error || (state.error === CARD_PREVIEW_ENDED ? s('ended') : state.error)}</div> : null}
     {card ? <p className="browser-card-note">{s('card', card.title)}</p> : null}
     {notice ? <div className="browser-notice" role="status">{notice}</div> : null}

@@ -17,6 +17,9 @@ function route(url: URL): string {
   return url.pathname + fragment;
 }
 
+/** An address fit for notes and lists. */
+export function pageAddress(address: string): string { const url = new URL(address); return url.origin + route(url); }
+
 /** Decides what a card shows next to its work. Every answer is worked out anew, because ports move on to other cards. */
 export class CardPages {
   constructor(private readonly store: StudioStore, private readonly runner: Pick<DevEnvironmentRunner, 'card'>, private readonly ports: Pick<CardPreviewPorts, 'cardOn'>, private readonly browser: () => Pick<StudioBrowser, 'openCard'> | null) {}
@@ -51,8 +54,11 @@ export class CardPages {
     if (address.length > 2048 || !isSafeBrowserUrl(address) || !this.free(cardId, address)) return;
     const url = new URL(address), run = this.runner.card(cardId), own = run !== null && url.origin === new URL(run.url).origin;
     this.store.db.prepare('INSERT INTO card_pages (card_id, own, address) SELECT id, ?, ? FROM cards WHERE id = ? ON CONFLICT(card_id) DO UPDATE SET own = excluded.own, address = excluded.address')
-      .run(own ? 1 : 0, own ? route(url) : url.origin + route(url), cardId);
+      .run(own ? 1 : 0, own ? route(url) : pageAddress(address), cardId);
   }
+
+  /** The addresses its cards showed last. The start page is a choice of the person and stays. */
+  forget(projectId: string): void { this.store.db.prepare('DELETE FROM card_pages WHERE card_id IN (SELECT id FROM cards WHERE project_id = ?)').run(projectId); }
 
   setHome({ projectId, address }: { projectId: string; address: string | null }): string | null {
     this.store.project(projectId);

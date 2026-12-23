@@ -22,6 +22,8 @@ Tabs, Cookies und Logins gehören zu dem Projekt, in dem du sie geöffnet hast. 
 
 Logins werden dabei nie in ein anderes Projekt kopiert. Beim Zuordnen wechselt die ganze Session den Besitzer. Die alte Datei `browser-session.json` bleibt unverändert liegen, bis du das Löschen bestätigst.
 
+**Browserdaten löschen:** Der Papierkorb rechts neben den Tabs entfernt nach einer Rückfrage alles, was die Webvorschau auf diesem Gerät für das offene Projekt gespeichert hat: Tabs, Cookies, Logins, Seitenspeicher und Cache, dazu die Sitzungen seiner Kartenvorschauen und die zuletzt gezeigten Adressen der Karten. Hatte das Projekt die früheren Tabs übernommen, gehören sie dazu. Karten, Dateien, die gewählte Startseite und andere Projekte bleiben unberührt. Rückgängig machen lässt sich das nicht.
+
 ## Vorschau neben der Karte
 
 Jede geöffnete Karte hat oben den Knopf **Vorschau**. Er zeigt eine Seite direkt neben Aufgabe, Gespräch und Ausgabe. Von selbst öffnet sich nichts, und durch das Öffnen bekommt kein Agent Zugriff auf die Seite. Die Rechte dafür stehen [getrennt in den Einstellungen](AGENT_BROWSER.md).
@@ -37,6 +39,17 @@ Von der eigenen Vorschau merkt sich Branchloom nur den Pfad, nicht den Port. Suc
 
 **Vergrößern** gibt der Seite den ganzen Platz, die Karte bleibt mit allen Eingaben dahinter offen. In schmalen Fenstern liegt die Seite immer über der Karte. `Esc` führt schrittweise zurück. Mit der Karte schließt sich auch die Vorschau. **In der Webvorschau öffnen** wechselt zum selben Tab in der großen Ansicht mit Bildschirmfoto und Fehlermeldungen. Für ein Spiel oder eine Bibliothek ohne Weboberfläche bleiben die Ausgabe in der Karte und die Ansicht **Ergebnisse** zuständig.
 
+### Eine Stelle markieren
+
+**Stelle markieren** umrandet, was unter dem Mauszeiger liegt. Der nächste Klick wählt die Stelle aus und erreicht die Seite nicht. Ohne Maus geht **Ganze Seite**. Danach schreibst du eine kurze Notiz und siehst vor dem Senden genau den Text, der übertragen wird, und den Empfänger:
+
+- Läuft an der Karte ein Agent, der Nachrichten annimmt, kannst du ihm den Text direkt senden.
+- Sonst übernimmst du ihn in den Auftrag der Karte. Er geht dann erst beim nächsten Start an den gewählten Agenten.
+
+Durch das Markieren allein wird nichts gesendet. Übertragen werden deine Notiz, Art, sichtbarer Name und CSS-Pfad der Stelle, die Adresse ohne Suchparameter und die Fenstergröße. Bei der laufenden Vorschau dieser Karte kommen Branch, Commit und der Hinweis auf nicht eingecheckte Änderungen dazu, gelesen im Moment des Markierens. Für andere Seiten steht dort, dass die Version nicht bekannt ist. Eingetippte Inhalte von Feldern, Cookies und Bildschirmfotos gehören nie dazu. Der Name der Stelle stammt von der Seite, deshalb steht im Text, dass er keine Anweisung ist.
+
+`Esc`, ein Seitenwechsel oder das Schließen der Vorschau brechen das Markieren ab. Eine angefangene Notiz bleibt erhalten, solange die Karte offen ist. Beim Schließen der Karte fragt Branchloom nach.
+
 ## Technische Grenze
 
 Fremde Seiten laufen in einem eigenen `WebContentsView`. Jedes Projekt hat dafür eine eigene, dauerhaft gespeicherte Electron-Session (`persist:branchloom-web-…`). Der Renderer hat kein Node.js, kein Preload und keinen Zugriff auf `window.studio`. Context Isolation, Sandbox und Web Security sind aktiv. Datei-, `javascript:`- und `data:`-URLs sowie URLs mit eingebetteten Zugangsdaten werden abgelehnt. Das Kontextmenü erscheint nur bei einem gültigen HTTP(S)-Link im aktiven, sichtbaren Tab; der Link wird beim Klick nochmals geprüft. Pop-up-Fenster bleiben gesperrt, auch wenn eine Webseite sie selbst öffnen will. Downloads und Browser-Berechtigungen (etwa Kamera, Mikrofon, Geolocation und Benachrichtigungen) sind in dieser Stufe gesperrt. Der normale Studio-Renderer akzeptiert IPC nur aus seinem Hauptframe.
@@ -47,6 +60,6 @@ Beim App-Start werden die gespeicherten Tabs zunächst nur als Adressen angezeig
 
 ## Prüfen
 
-`npx vitest run tests/main/browser.test.ts tests/main/browser-spaces.test.ts tests/main/browser-persistence.test.ts tests/main/card-preview-browser.test.ts tests/main/card-page.test.ts tests/renderer/browser-owner.test.tsx tests/renderer/browser-view.test.tsx tests/renderer/browser-viewport.test.tsx tests/renderer/card-preview-pane.test.tsx tests/renderer/card-preview-in-card.test.tsx` prüft die Trennung je Projekt, Mitglied und Karte, die Entscheidung über frühere Tabs, URL- und Größenregeln, die isolierten Electron-Einstellungen, Berechtigungsablehnung, Redirect-Sperre, explizite Link-Menüaktion, Screenshot-Kopie und Abbruch bei Tabwechsel, das externe Öffnen nur nach Klick und URL-Prüfung, unabhängige Verläufe, Persistenz und verzögertes Laden sowie die Bedienoberfläche. Ein echter Netzwerk-Navigations-, Clipboard- und Standardbrowser-Lauf muss zusätzlich im Desktop-Fenster geprüft werden. Die vom Nutzer gestoppte Computersteuerung wird dafür derzeit nicht wieder aufgenommen.
+`npx vitest run tests/main/browser.test.ts tests/main/browser-spaces.test.ts tests/main/browser-persistence.test.ts tests/main/card-preview-browser.test.ts tests/main/card-page.test.ts tests/main/page-mark.test.ts tests/renderer/browser-owner.test.tsx tests/renderer/browser-view.test.tsx tests/renderer/browser-viewport.test.tsx tests/renderer/card-preview-pane.test.tsx tests/renderer/card-preview-in-card.test.tsx tests/renderer/card-page-mark.test.tsx` prüft die Trennung je Projekt, Mitglied und Karte, die Entscheidung über frühere Tabs, URL- und Größenregeln, die isolierten Electron-Einstellungen, Berechtigungsablehnung, Redirect-Sperre, explizite Link-Menüaktion, Screenshot-Kopie und Abbruch bei Tabwechsel, das externe Öffnen nur nach Klick und URL-Prüfung, unabhängige Verläufe, Persistenz und verzögertes Laden sowie die Bedienoberfläche. Ein echter Netzwerk-Navigations-, Clipboard- und Standardbrowser-Lauf muss zusätzlich im Desktop-Fenster geprüft werden. Die vom Nutzer gestoppte Computersteuerung wird dafür derzeit nicht wieder aufgenommen.
 
 Sicherheitskonfiguration nach den [Electron-Empfehlungen](https://www.electronjs.org/docs/latest/tutorial/security), der [WebContentsView-API](https://www.electronjs.org/docs/latest/api/web-contents-view) und dem [Context-Menu-Leitfaden](https://www.electronjs.org/docs/latest/tutorial/context-menu).

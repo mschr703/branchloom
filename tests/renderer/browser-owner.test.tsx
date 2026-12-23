@@ -12,13 +12,14 @@ const tab = (id: string, change: object = {}) => ({ id, url: `https://${id}.exam
 const state = (owner: BrowserOwner, space: Partial<BrowserSpaceState> = {}, change: Partial<BrowserState> = {}): BrowserState => ({ tabs: [], activeTabId: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false,
   error: null, diagnostics: [], space: { key: browserOwnerKey(owner), showsEarlier: false, earlier: null, ...space }, ...change });
 let mount: HTMLDivElement, root: ReturnType<typeof createRoot>, emit: (next: BrowserState) => void, current: BrowserState;
-const api = { browserUse: vi.fn(), browserEarlier: vi.fn(), browserSetVisible: vi.fn(async (_visible: boolean) => undefined), browserSetBounds: vi.fn(async () => undefined), browserNavigate: vi.fn() };
+const api = { browserUse: vi.fn(), browserEarlier: vi.fn(), browserForget: vi.fn(), browserSetVisible: vi.fn(async (_visible: boolean) => undefined), browserSetBounds: vi.fn(async () => undefined), browserNavigate: vi.fn() };
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   for (const call of Object.values(api)) call.mockClear();
   api.browserUse.mockImplementation(async (owner: BrowserOwner) => current = state(owner));
   api.browserEarlier.mockImplementation(async () => current);
+  api.browserForget.mockImplementation(async ({ owner }: { owner: BrowserOwner }) => current = state(owner));
   vi.stubGlobal('studio', { ...api, browserState: async () => current, onBrowserState: (callback: typeof emit) => { emit = callback; return () => undefined; }, discardBugCapture: async () => undefined });
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, width: 400, height: 300 } as DOMRect);
   document.elementFromPoint = () => null;
@@ -112,4 +113,26 @@ it('names the card of a preview, its separate session and a preview that has end
   expect(text()).toContain('Vorschau der Karte „Suche“ mit eigener Sitzung. Anmeldungen darin enden mit Branchloom.');
   await push(state(shop, {}, { ...open, error: CARD_PREVIEW_ENDED }));
   expect(mount.querySelector('[role=alert]')!.textContent).toBe('Unter dieser Adresse läuft die Vorschau dieser Karte nicht. Öffne sie an der Karte neu.');
+});
+
+it('removes the browser data of the open project only after a clear question', async () => {
+  current = state(shop, {}, { tabs: [tab('cart')], activeTabId: 'cart', url: 'https://cart.example/' });
+  api.browserUse.mockImplementationOnce(async () => current);
+  await render(shop);
+  await click('Browserdaten dieses Projekts löschen');
+  expect(api.browserForget).not.toHaveBeenCalled();
+  expect(text()).toContain('Karten und Dateien bleiben'); expect(document.activeElement).toBe(button('Abbrechen'));
+  // The page must not hide the question.
+  await click('Abbrechen');
+  expect(button('Endgültig löschen')).toBeUndefined(); expect(document.activeElement).toBe(button('Browserdaten dieses Projekts löschen'));
+  await click('Browserdaten dieses Projekts löschen'); await click('Endgültig löschen');
+  expect(api.browserForget.mock.calls).toEqual([[{ owner: shop, confirmed: true }]]);
+  expect(text()).toContain('Die Browserdaten dieses Projekts sind gelöscht.'); expect(text()).not.toContain('cart');
+});
+
+it('offers no removal without a project or while the earlier tabs are shown, and drops the question with the project', async () => {
+  await render({ kind: 'none' }); expect(button('Browserdaten dieses Projekts löschen')).toBeUndefined();
+  await render(shop); await click('Browserdaten dieses Projekts löschen'); await render(club);
+  expect(button('Endgültig löschen')).toBeUndefined();
+  await push(state(club, { showsEarlier: true, earlier })); expect(button('Browserdaten dieses Projekts löschen')).toBeUndefined();
 });
