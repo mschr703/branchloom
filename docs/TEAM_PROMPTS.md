@@ -27,4 +27,8 @@ In **Team templates**, expand a pending entry and read its text. Project owners 
 
 Everyone in the project can now see the template. **Open private copy** opens a new personal draft. Review it and save it if you want to keep it. Publication and copying never send a chat message or start an agent. Removing a published template stops further use from the team list. People keep their own saved copies.
 
+### When another window changes the library
+
+If a save reports a change, choose **Reload**. Review your draft and press **Save** again. If another window edited or removed the original, saving creates a separate private copy. Changes to other prompts leave your original selected for editing. Opening a team template as a private copy also checks the latest local library. A project or account change clears the editor.
+
 There is room for 50 published templates and 50 pending suggestions per project, with up to 8 pending per author. The coordinator stores shared copies in its project database and keeps a request receipt without the message after removal. Your personal library continues to use protected storage on this device. Both the desktop client and the team host must support team templates. An older host may still support personal prompts while the team list is unavailable.
