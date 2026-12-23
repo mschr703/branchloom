@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { reducedMotion } from './motion';
 
 interface TouchCardDrag { pointerId: number; cardId: string; sourceColumnId: string; startX: number; startY: number; x: number; y: number; active: boolean }
 
@@ -31,7 +32,7 @@ export function useBoardCardDrag<T extends BoardItem>(
     landingFrom.current = null;
     const buttons = boardScroll.current?.querySelectorAll<HTMLButtonElement>('.board-card-wrap[data-card-id] > .task-card');
     const landed = Array.from(buttons ?? []).find(button => button.parentElement?.dataset.cardId === landing.cardId);
-    if (!landed || !landed.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (!landed || !landed.animate || reducedMotion()) return;
     const rect = landed.getBoundingClientRect();
     landed.animate([
       { transform: `translate(${landing.left - rect.left}px, ${landing.top - rect.top}px) rotate(-2deg) scale(1.025)`, opacity: 0.78 },

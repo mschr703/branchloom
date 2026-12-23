@@ -20,6 +20,7 @@ import { ReleaseBuildInfo } from './ReleaseBuildInfo';
 import { revealSetting, SettingsScope, SettingsSearch } from './SettingsSearch';
 import { TeamBoardShare } from './TeamBoardShare';
 import { ThemeSettings } from './ThemeSettings';
+import { PerformanceSettings } from './PerformanceSettings';
 import './app-language-settings.css';
 
 export type SettingsSection = 'app' | 'project' | 'agents' | 'browser' | 'team' | 'workflows' | 'updates';
@@ -91,6 +92,7 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
           <div className="app-settings-panel-heading"><h3>{t.appearance}</h3>
             <SettingsScope scope="device" language={language} /></div>
           {onThemeChange ? <ThemeSettings theme={theme} language={language} onChange={onThemeChange} /> : null}
+          <PerformanceSettings language={language} />
           <div className="app-language-settings"><div><h4 id="app-language-heading">{languageText(language, 'language')}</h4><p>{languageText(language, 'languageHint')}</p></div>
             <fieldset aria-labelledby="app-language-heading"><legend className="sr-only">{languageText(language, 'language')}</legend>
               {LANGUAGE_OPTIONS.map(({ value, label }) => <label key={value} lang={value}>

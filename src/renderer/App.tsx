@@ -40,6 +40,7 @@ import { accountText } from './components/account-language';
 import { sessionMemoryDraft } from './activity-transcript';
 import { viewForSearchKind, type ProjectSearchResult, type SearchKind } from './project-search';
 import { themeColorScheme, useTheme } from './theme';
+import './motion';
 import { UiLanguageContext } from './ui-language';
 import { currentLanguage, languageText, persistLanguage, shellText, type LanguageKey, type LanguagePreference } from './language';
 import { failureMessage } from './failure-message';

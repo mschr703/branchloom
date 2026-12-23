@@ -69,6 +69,7 @@ const studio: StudioAPI = {
   setTeamProjectAccess: (input) => invoke('setTeamProjectAccess', input),
   setTeamCapabilityGrant: (input) => invoke('setTeamCapabilityGrant', input),
   teamConnections: () => invoke('teamConnections'),
+  graphicsAcceleration: (enabled) => invoke('graphicsAcceleration', enabled),
   pendingTeamJoin: () => invoke('pendingTeamJoin'),
   personalAccountSupported: () => invoke('personalAccountSupported'),
   personalDeviceSessions: accountId => invoke('personalDeviceSessions', accountId),

@@ -1,3 +1,5 @@
+import { reducedMotion } from './motion';
+
 /** Convert mouse notches, precision trackpads and pinch gestures to a
  * common logarithmic scale. A pixel of travel must never equal a notch. */
 export function graphWheelDelta(event: Pick<WheelEvent, 'deltaMode' | 'deltaY' | 'ctrlKey'>) {
@@ -16,7 +18,6 @@ export function graphWheel(surface: Element, apply: (factor: number, anchor: Poi
   let frame = 0;
   let last = 0;
   let anchor: Point = { x: 0, y: 0 };
-  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   function cancel() {
     if (frame) cancelAnimationFrame(frame);
     frame = pending = 0;
@@ -25,7 +26,7 @@ export function graphWheel(surface: Element, apply: (factor: number, anchor: Poi
     frame = 0;
     const elapsed = Math.max(1, Math.min(60, now - last));
     last = now;
-    const delta = Math.abs(pending) < .001 || reduce?.matches ? pending : pending * (1 - Math.exp(-elapsed / 34));
+    const delta = Math.abs(pending) < .001 || reducedMotion() ? pending : pending * (1 - Math.exp(-elapsed / 34));
     pending -= delta;
     apply(Math.exp(delta), anchor);
     if (pending) frame = requestAnimationFrame(tick);

@@ -245,6 +245,8 @@ export interface StudioAPI {
   setTeamProjectAccess(input: { projectId: string; memberId: string; access: 'none' | 'read' | 'edit' | null }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
   setTeamCapabilityGrant(input: { projectId: string; memberId: string; capability: import('../main/team-workspace').TeamCapability; grant: boolean }): Promise<import('../main/team-local-service').HostedTeamWorkspace>;
   teamConnections(): Promise<import('../main/team-connection-store').SavedTeamConnection[]>;
+  /** Reports, or changes for the next start of the app. */
+  graphicsAcceleration(enabled?: boolean): Promise<import('./graphics').GraphicsState>;
   pendingTeamJoin(): Promise<{ coordinatorUrl: string; displayName: string } | null>;
   personalAccountSupported(): Promise<boolean>;
   personalDeviceSessions(accountId: string): Promise<import('./cloud-account').CloudSession[]>;

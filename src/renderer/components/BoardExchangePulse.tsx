@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { TeamCoordinationGroup } from '../../shared/team-coordination';
 import { enqueuePulses, readExchangePulses, type ExchangeCursor, type ExchangePulse } from '../board-agent-exchange';
+import { reducedMotion, watchMotion } from '../motion';
 
 const duration = 850;
 
@@ -60,15 +61,12 @@ export function BoardExchangePulse({ anchor, groups, observedAt, incomplete }: P
   const [line, setLine] = useState<{ id: string; path: string }>();
   const active = queue[0];
   useLayoutEffect(() => {
-    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    const reset = () => { cursor.current = undefined; setQueue([]); };
-    motion?.addEventListener?.('change', reset);
-    return () => motion?.removeEventListener?.('change', reset);
+    return watchMotion(() => { cursor.current = undefined; setQueue([]); });
   }, []);
 
   useLayoutEffect(() => {
     if (incomplete === undefined) return;
-    if (incomplete || document.hidden || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (incomplete || document.hidden || reducedMotion()) {
       cursor.current = undefined;
       setQueue([]);
       return;

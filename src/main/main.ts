@@ -114,6 +114,7 @@ import { cardConversation, createConversationCard, sendCardMessage } from './car
 import { previewTaskRevisionCleanup } from './task-revision-cleanup';
 import { CommandTerminalRunner } from './command-terminal';
 import { TeamTerminalService } from './team-terminal';
+import { GraphicsAcceleration } from './graphics-acceleration';
 import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, verifiedCardWorktreePath } from './git-worktree';
 import { gitDefaults, saveGitDefaults, startsInOwnFolder } from './git-defaults';
 import { folderExtras, previewFolderExtra, saveFolderExtras } from './worktree-extras';
@@ -346,6 +347,9 @@ if (smokeDataDirectory) {
   app.setPath('userData', dataDirectory);
   if (app.isPackaged && distributionOrigin) app.setPath('sessionData', dataDirectory);
 }
+
+// Electron accepts this only before it is ready.
+const graphics = new GraphicsAcceleration(app.getPath('userData'), () => app.disableHardwareAcceleration());
 
 // A second normal app process must not reopen the live SQLite profile and
 // mistake its running PTYs for sessions interrupted by a restart. Isolated
@@ -621,6 +625,7 @@ function installIpc(): void {
   bind('setTeamProjectAccess', (input: Parameters<StudioAPI['setTeamProjectAccess']>[0]) => teamLocalService!.setProjectAccess(input.projectId, input.memberId, input.access));
   bind('setTeamCapabilityGrant', (input: Parameters<StudioAPI['setTeamCapabilityGrant']>[0]) => teamLocalService!.setCapabilityGrant(input.projectId, input.memberId, input.capability, input.grant));
   bind('teamConnections', () => teamConnections.list());
+  bind('graphicsAcceleration', (enabled?: boolean) => graphics.change(enabled));
   bind('pendingTeamJoin', () => teamRemoteClient.pendingJoin());
   bind('cloudAccountOrigin', (scope?: 'distribution') => scope === 'distribution' ? distributionOrigin : cloudOrigin);
   bind('windowsDisplayLanguage', () => process.platform === 'win32' ? app.getPreferredSystemLanguages()[0] ?? null : null);

@@ -10,6 +10,7 @@ import { projectSettingsCopy } from './components/project-settings-language';
 import type { SettingsSection } from './components/ProjectSettingsView';
 import { settingsCopy } from './components/settings-language';
 import { gitDefaultsText } from './components/git-defaults-language';
+import { performanceCopy } from './components/performance-language';
 import { missingNotes, settingsSearchText, settingTitles, settingWords } from './settings-search-language';
 
 /** No project, a local folder, a local folder that serves a team, or a team project opened from its server. */
@@ -46,6 +47,7 @@ function entries(source: SettingsSource): Entry[] {
     add('deviceRuns', language => deviceRunCopy(language).title, w.deviceRuns, 'device', { section: 'app', target: '.device-run-settings' }),
     add('answerPause', language => answerPauseCopy(language).title, w.answerPause, 'device', { section: 'app', target: '.answer-pause-settings' }),
     add('questionJump', language => questionJumpCopy(language).title, w.questionJump, 'device', { section: 'app', target: '.question-jump-settings' }),
+    add('performance', language => performanceCopy[language].title, w.performance, 'device', { section: 'app', target: '[aria-labelledby="app-performance-heading"]' }),
     ...local ? [
       add('codexRights', project('codexRights'), w.codexRights, 'project', { section: 'project', target: '.project-agent-rights' }),
       add('reviewRoute', project('reviewLabel'), w.reviewRoute, 'project', { section: 'project', target: '.project-direct-review-route' }),
