@@ -17,14 +17,14 @@
 .usage-outcomes { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 18px; margin: -12px 0 28px; color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
 .usage-outcomes strong { color: var(--text); font-size: 12px; font-weight: 650; }
 .usage-outcomes small { color: var(--muted); font-size: 11px; }
-.usage-consumption { margin-bottom: 32px; }
-.usage-consumption dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 18px 20px; margin: 16px 0 14px; }
-.usage-consumption dl > div { min-width: 0; }
-.usage-consumption dt { color: var(--muted); font-size: 12px; line-height: 1.4; }
-.usage-consumption dd { margin: 4px 0 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
-.usage-consumption dd.is-missing { color: var(--muted); font-size: 13px; font-weight: 400; }
-.usage-consumption dd.usage-basis { margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; }
-.usage-consumption > p { max-width: 88ch; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.usage-figures { margin-bottom: 32px; }
+.usage-figures dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 18px 20px; margin: 16px 0 14px; }
+.usage-figures dl > div { min-width: 0; }
+.usage-figures dt { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.usage-figures dd { margin: 4px 0 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.usage-figures dd.is-missing { color: var(--muted); font-size: 13px; font-weight: 400; }
+.usage-figures dd.usage-basis { margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; }
+.usage-figures > p { max-width: 88ch; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .usage-sources > .usage-origin { margin-top: 0; }
 .usage-analysis { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); gap: 32px; }
 .usage-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }

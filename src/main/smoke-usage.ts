@@ -52,6 +52,11 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
   gitLines.run(direct.id, 1200, 30, '["one","two"]');
   gitResult.run(queued.id, 'c'.repeat(40), recordedAt, 1);
   gitLines.run(queued.id, 10, 5, '["one"]');
+  const minute = (count: number) => new Date(Date.parse(store.session(direct.id).startedAt) + count * 60_000).toISOString();
+  store.db.prepare('UPDATE sessions SET ended_at = ? WHERE id = ?').run(minute(20), direct.id);
+  store.db.prepare("INSERT INTO agent_question_answers (id, project_id, answer, created_at) VALUES ('usage-answer', ?, 'Synthetic', ?)").run(project.id, minute(10));
+  store.db.prepare(`INSERT INTO agent_questions (id, project_id, card_id, session_id, request_id, card_revision, question, asked_at, answer_id)
+    VALUES ('usage-question', ?, ?, ?, 'usage-request', 1, 'Synthetic', ?, 'usage-answer')`).run(project.id, direct.cardId, direct.id, minute(5));
   const source = store.usageSessions({ projectId: project.id, since: new Date(Date.now() - 86_400_000).toISOString() });
   if (source.sessions.length !== 4 || source.sessions.find((item) => item.id === old.id)?.origin !== 'unknown'
     || source.sessions.find((item) => item.id === queued.id)?.origin !== 'queue'
@@ -97,6 +102,10 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
     const steps = document.querySelector('.usage-work')?.textContent ?? '';
     if (!steps.includes('Befehle1') || !steps.includes('Werkzeugaufrufe1') || !steps.includes('Gezählte Läufe: 1 von 4')
       || !steps.includes('KontextverdichtungenNicht erfasst')) throw new Error('Counted work or its coverage is wrong: ' + steps);
+    const time = document.querySelector('.usage-time')?.textContent ?? '';
+    // One run was active for 15 of its 20 minutes, the other single run ended at once.
+    if (!time.includes('Durchschnittlich aktiv7 minEinzelläufe: 2') || !time.includes('gewartet5 minLäufe mit Fragen: 1') || !time.includes('Messbare Läufe: 2 von 4')
+      || !document.querySelector('.usage-runs').textContent.includes('davon 5 min gewartet')) throw new Error('Working or waiting time is wrong: ' + time);
     const changed = document.querySelector('.usage-changes')?.textContent ?? '';
     if (!changed.includes('Geänderte Dateien2') || !changed.includes('Davon in mehreren Läufen: 1') || !changed.includes('Hinzugefügte Zeilen1.210')
       || !changed.includes('Entfernte Zeilen35') || !changed.includes('Verglichene Läufe: 2 von 4')) throw new Error('Git comparison or its coverage is wrong: ' + changed);

@@ -85,7 +85,7 @@ export function UsageRuns({ sessions, total, sort, onSort, agents, availableCard
         const duration = usageRunDurationMs(session, now);
         const started = new Date(session.startedAt);
         const steps = usageSteps(session);
-        const { work, tokens, launch, memory, changes } = session;
+        const { work, tokens, launch, memory, changes, time } = session;
         const parts = work && (['commands', 'fileChanges', 'tools', 'subagents'] as const)
           .map(key => `${usageText(language, key)}: ${numbers.format(work[key])}`).join(' · ');
         const comparison = changes && [`${usageText(language, 'changedFiles')}: ${numbers.format(changes.files)}`,
@@ -102,7 +102,8 @@ export function UsageRuns({ sessions, total, sort, onSort, agents, availableCard
               .filter(Boolean).map(part => ` · ${part}`)}</small>
             {memory && <small>{t.memory} · {memory.sources} {memory.sources === 1 ? t.source : t.sources} · {numbers.format(memory.excerptCharacters)} {t.excerpt}</small>}</td>
           <td className={`is-outcome usage-recent-state is-${outcome}`}>{outcomeText(outcome, language)}</td>
-          <td className="is-duration" data-label={usageText(language, 'duration')}>{duration === null ? t.unknownTime : displayDuration(formatUsageDuration(duration), language)}</td>
+          <td className="is-duration" data-label={usageText(language, 'duration')}>{duration === null ? t.unknownTime : displayDuration(formatUsageDuration(duration), language)}
+            {time && time.waitingMs > 0 && <small>{usageText(language, 'waited', { d: displayDuration(formatUsageDuration(time.waitingMs), language) })}</small>}</td>
           <td className="is-tokens" data-label={usageText(language, 'tokens')} title={tokens && displayTokens(includeTokens(undefined, tokens), 1, language)}>
             {tokens ? numbers.format(tokens.inputTokens + tokens.outputTokens) : missing}</td>
           <td className="is-steps" data-label={usageText(language, 'steps')} title={parts}>

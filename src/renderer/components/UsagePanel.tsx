@@ -81,6 +81,25 @@ export function UsageSourceBreakdown({ usage, availableWorkflowIds, onOpenWorkfl
   </>;
 }
 
+/** Averages of the runs that prove them. The total running time stays above as a figure of its own. */
+export function UsageTime({ usage }: { usage: ProjectUsage }) {
+  const language = useUiLanguage();
+  const { time } = usage;
+  const average = (ms: number, runs: number) => displayDuration(formatUsageDuration(ms / runs), language);
+  const figures = [
+    { label: 'averageActive', runs: time?.activeRuns ?? 0, ms: time?.activeMs ?? 0, basis: 'singleRuns', none: 'notRecorded' },
+    { label: 'averageWaiting', runs: time?.waitingRuns ?? 0, ms: time?.waitingMs ?? 0, basis: 'runsWithQuestions', none: 'noQuestion' },
+  ] as const;
+  return <section className="usage-figures usage-time" aria-label={usageText(language, 'time')}>
+    <div className="usage-section-head"><h3>{usageText(language, 'time')}</h3>
+      {usage.runs > 0 && <span>{usageText(language, 'measurable', { a: time?.measuredRuns ?? 0, b: usage.runs })}</span>}</div>
+    <dl>{figures.map(({ label, runs, ms, basis, none }) => <div key={label}><dt>{usageText(language, label)}</dt>
+      <dd className={runs ? undefined : 'is-missing'}>{runs ? average(ms, runs) : usageText(language, none)}</dd>
+      {runs > 0 && <dd className="usage-basis">{usageText(language, basis, { n: activityFormats[language].numbers.format(runs) })}</dd>}</div>)}</dl>
+    <p>{usageText(language, 'timeNote')}</p>
+  </section>;
+}
+
 /** Every kind of token on its own. The parts add up to the total, and a missing reading is never shown as zero. */
 export function UsageConsumption({ usage }: { usage: ProjectUsage }) {
   const language = useUiLanguage();
@@ -102,7 +121,7 @@ export function UsageConsumption({ usage }: { usage: ProjectUsage }) {
     ] as [UsageTextKey, number | null, string?][] : []),
     ['costs', null],
   ];
-  return <section className="usage-consumption" aria-label={usageText(language, 'consumption')}>
+  return <section className="usage-figures usage-consumption" aria-label={usageText(language, 'consumption')}>
     <div className="usage-section-head"><h3>{usageText(language, 'consumption')}</h3>
       {usage.runs > 0 && <span>{usageText(language, 'measured', { a: tokens?.measuredRuns ?? 0, b: usage.runs })}</span>}</div>
     <dl>{figures.map(([key, value, basis]) => <div key={key}>
@@ -124,7 +143,7 @@ export function UsageWork({ usage }: { usage: ProjectUsage }) {
     const n = activityFormats[language].numbers.format(value);
     return work!.partialRuns ? usageText(language, 'atLeast', { n }) : n;
   };
-  return <section className="usage-consumption usage-work" aria-label={usageText(language, 'work')}>
+  return <section className="usage-figures usage-work" aria-label={usageText(language, 'work')}>
     <div className="usage-section-head"><h3>{usageText(language, 'work')}</h3>
       {usage.runs > 0 && <span>{usageText(language, 'counted', { a: work?.countedRuns ?? 0, b: usage.runs })}</span>}</div>
     <dl>{workKeys.map(key => <div key={key}><dt>{usageText(language, key)}</dt>
@@ -143,7 +162,7 @@ export function UsageChanges({ usage }: { usage: ProjectUsage }) {
   const figure = (value: number, partial = false) => !changes?.comparedRuns ? usageText(language, 'notRecorded')
     : partial ? usageText(language, 'atLeast', { n: format(value) }) : format(value);
   const missing = changes?.comparedRuns ? undefined : 'is-missing';
-  return <section className="usage-consumption usage-changes" aria-label={usageText(language, 'changes')}>
+  return <section className="usage-figures usage-changes" aria-label={usageText(language, 'changes')}>
     <div className="usage-section-head"><h3>{usageText(language, 'changes')}</h3>
       {usage.runs > 0 && <span>{usageText(language, 'compared', { a: changes?.comparedRuns ?? 0, b: usage.runs })}</span>}</div>
     <dl>
@@ -214,6 +233,7 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
       <div><strong>{shown.failed}</strong><span>{t.failedRuns}</span></div>
       <div><strong>{shown.runs > 0 && shown.unknownDurationCount === shown.runs ? '–' : displayDuration(formatUsageDuration(shown.knownDurationMs), language)}</strong><span>{t.totalTime}{shown.unknownDurationCount ? ` · ${shown.unknownDurationCount} ${t.missingTime}` : ''}</span></div>
     </div>
+    <UsageTime usage={shown} />
     <UsageConsumption usage={shown} />
     <UsageWork usage={shown} />
     <UsageChanges usage={shown} />

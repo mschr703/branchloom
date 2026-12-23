@@ -82,6 +82,15 @@ export interface RunGitChanges {
   keys: string[];
 }
 
+/** Only for a finished run with a known end. A terminal that stays open does not show when its agent worked. */
+export interface RunTime {
+  /** From start to end without the time below. Null when the run was not a single run. */
+  activeMs: number | null;
+  /** At least one question to a person was open. */
+  waitingMs: number;
+  questions: number;
+}
+
 /** Small, output-free local record for usage summaries. No provider token data is inferred here. */
 export interface UsageSession {
   id: string;
@@ -99,6 +108,7 @@ export interface UsageSession {
   memory?: { sources: number; excerptCharacters: number };
   work?: RunWorkCounts;
   changes?: RunGitChanges;
+  time?: RunTime;
   /** Recorded at the start. Runs from older versions have none. Null means that the profile left the choice to the CLI. */
   launch?: { provider: string; model: string | null; effort: string | null };
 }

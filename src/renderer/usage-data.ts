@@ -30,6 +30,14 @@ export interface ChangeTotals {
   /** Not every file could be told apart, so the number of files can be higher. */
   partial: boolean;
 }
+/** Working time of single runs and waiting time of runs with a question. Neither is the total running time. */
+export interface TimeTotals {
+  measuredRuns: number;
+  activeRuns: number;
+  activeMs: number;
+  waitingRuns: number;
+  waitingMs: number;
+}
 export interface UsageDay {
   key: string;
   label: string;
@@ -61,6 +69,7 @@ export interface ProjectUsage {
   rate?: TokenRate;
   work?: WorkTotals;
   changes?: ChangeTotals;
+  time?: TimeTotals;
 }
 
 export type UsageOutcome = 'running' | 'failed' | 'stopped' | 'completed' | 'unknown';
@@ -152,6 +161,15 @@ function changeTotals(sessions: readonly UsageSession[]): ChangeTotals | undefin
     sharedFiles: [...runsPerFile.values()].filter(runs => runs > 1).length,
     added: sum('added'), removed: sum('removed'), uncounted: sum('uncounted'),
     partial: own.some(change => change.files > change.keys.length) };
+}
+
+function timeTotals(sessions: readonly UsageSession[]): TimeTotals | undefined {
+  const measured = sessions.flatMap(session => session.time ?? []);
+  if (!measured.length) return undefined;
+  const active = measured.flatMap(time => time.activeMs ?? []);
+  const waiting = measured.filter(time => time.questions > 0);
+  return { measuredRuns: measured.length, activeRuns: active.length, activeMs: active.reduce((sum, ms) => sum + ms, 0),
+    waitingRuns: waiting.length, waitingMs: waiting.reduce((sum, time) => sum + time.waitingMs, 0) };
 }
 
 /** Null when there is no basis. Under a minute of running time the hourly figure would mostly be noise. */
@@ -266,12 +284,13 @@ export function projectUsage(page: UsageSessionPage, agents: AgentPreset[], now:
     }
   }
   const changes = changeTotals(counted);
+  const time = timeTotals(counted);
   return { truncated: page.truncated, runs, active, failed: failures, stopped, completed, unknownOutcome, knownDurationMs, unknownDurationCount,
     agents: [...byAgent.values()].sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name, 'de')),
     origins, workflows: [...byWorkflow.values()].sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name, 'de')),
     cards: [...byCard.values()].map(({ agentIds: _agentIds, ...card }) => card)
       .sort((a, b) => b.runs - a.runs || a.title.localeCompare(b.title, 'de')),
-    days, ...(tokens ? { tokens } : {}), ...(rate ? { rate } : {}), ...(work ? { work } : {}), ...(changes ? { changes } : {}) };
+    days, ...(tokens ? { tokens } : {}), ...(rate ? { rate } : {}), ...(work ? { work } : {}), ...(changes ? { changes } : {}), ...(time ? { time } : {}) };
 }
 
 export function formatUsageDuration(ms: number): string {
