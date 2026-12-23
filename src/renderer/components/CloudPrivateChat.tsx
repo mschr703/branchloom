@@ -12,6 +12,7 @@ import { ModelAnswerText } from './ModelAnswerText';
 import { ProjectPlanningButton } from './ProjectPlanning';
 import { projectChatText } from './project-chat-language';
 import { ManagerGap } from './ManagerGap';
+import { ManagerPrompts } from './ManagerPrompts';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import './cloud-private-chat.css';
 
@@ -53,7 +54,7 @@ const coverage = {
 } as const;
 
 const maxQuestion = 1200;
-type Props = DeviceManagerScope & { initialQuestion?: string; onPrivateWork: (busy: boolean) => void;
+type Props = DeviceManagerScope & { projectName?: string; initialQuestion?: string; onPrivateWork: (busy: boolean) => void;
   onOpenCard?: (cardId: string) => void; onPlanApplied?: () => void;
   /** The conversation waits behind the other tabs or a closed chat. Its text needs a fresh check on return. */ active?: boolean };
 type Pair = { question: string; answer: string; agent: string; card?: string; finding?: PrivateChatFinding };
@@ -62,7 +63,7 @@ export function CloudPrivateChat(props: Props) {
   return <Conversation key={JSON.stringify([props.workspaceId, props.projectId, props.memberId])} {...props} />;
 }
 
-function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPrivateWork, onOpenCard, onPlanApplied, active = true }: Props) {
+function Conversation({ workspaceId, projectId, memberId, projectName, initialQuestion, onPrivateWork, onOpenCard, onPlanApplied, active = true }: Props) {
   const language = useUiLanguage();
   const [privateLabel, choose, none, placeholder, context, privacy, unavailable, attempts, offline, unanswered] = copy[language];
   const t = teamManagerText[language], chat = projectChatText[language], replyText = managerReplyLabel(language);
@@ -87,6 +88,7 @@ function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPri
   const card = view?.cards.find(c => c.id === cardId);
   const limit = !!view && view.attempts >= view.limit;
   const maySend = !!agent && !busy && !paused && !limit && !!question.trim() && question.length <= maxQuestion && (!cardId || !!card);
+  const promptScope = [workspaceId, projectId, memberId].every(id => id && id.trim() === id);
   const held = !!question.trim() || !!history.length || busy === 'ask' || busy === 'stop';
   useLayoutEffect(() => { onPrivateWork(held); return () => onPrivateWork(false); }, [held, onPrivateWork]);
   useLayoutEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [history, busy, paused, active]);
@@ -241,11 +243,17 @@ function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPri
         disabled={!!busy} onChanged={() => void open()} />}
       {view.truncated && <small>{t.partial}</small>}
       <small>{[context, phrase(descriptionNote[view.descriptions]), t.warning].join(language === 'zh-CN' ? '' : ' ')}</small>
+      {active && !paused && agent && promptScope && projectName?.trim() && <ManagerPrompts mode="cloud" key={JSON.stringify([agent.id, cardId])}
+        scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }} project={projectName}
+        hasCards={view.cards.length > 0} partial={view.truncated} mayPlanIdeas={view.mayOrder === true}
+        disabled={!!busy || limit || (!!cardId && !card)} text={question} onPlanApplied={onPlanApplied}
+        onDraft={draft => { setQuestion(draft); input.current?.focus(); }} />}
       <textarea id="cloud-private-message" ref={input} rows={3} value={question} maxLength={maxQuestion}
         disabled={!!busy} aria-label={privateLabel} placeholder={placeholder} onChange={event => setQuestion(event.currentTarget.value)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-          event.preventDefault(); event.stopPropagation(); ask();
+          event.preventDefault(); event.stopPropagation();
+          if (!event.repeat) ask();
         }} />
       <div><small>{question.length > maxQuestion ? `${question.length} / ${maxQuestion}` : limit ? t.limit : `${view.attempts} / ${view.limit} ${attempts}`}</small>
         {busy === 'ask' || busy === 'stop' ? <button className="secondary-button" type="button" disabled={busy === 'stop'}
