@@ -21,7 +21,7 @@ export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSes
   const t = projectChatText[language];
   const locale = languageLocale(language);
   const kinds = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea };
-  const overviews = { board: t.boardOverview, ideas: t.ideasOverview, agents: t.agentsOverview };
+  const overviews = { board: t.boardOverview, ideas: t.ideasOverview, agents: t.agentsOverview, history: t.historyOverview };
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const id = useId();

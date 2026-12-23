@@ -38,6 +38,12 @@ The conversation knows which agent, model and reasoning effort each column uses.
 
 “Prüf mal die Modellwahl” should lead to one paragraph per column: what is set, whether to keep or change it, why, and how sure the suggestion is. A run that finished only shows that the program ended normally, not that the result was good. When the project shows nothing that supports a choice, the answer leaves it open. The conversation changes no setting. The pencil at a column on the board does that.
 
+### Asking what happened
+
+“Was ist seit gestern passiert?” is answered from what Branchloom recorded on this device in the last 30 days: cards that were created, moved, finished, reopened, given another day, reworded or archived, agent runs with their end, and the commits of the current branch. The agent receives at most 60 entries when the question is about what happened, otherwise 12 and none of archived cards. Changes made in one go are one entry. The list names the moment from which it is complete, so an answer does not take a cut list for the whole month.
+
+Nobody recorded who moved a card, so an answer names no person. A run that finished only shows that the program ended normally. Work outside of Branchloom and commits on other branches do not appear. An answer may cite the list as a whole as **Verlauf dieses Projekts**, also when nothing was recorded. General questions and a question about one agent run never carry it, and the team conversation does not receive it.
+
 ### Changing an existing card
 
 A wish such as “the price should be visible at the cola machine” leads to a draft for the card it belongs to. The draft shows the passage it replaces and the new wording, or the text that is added at the end. The rest of the description stays as it is. The person can edit the new wording and the reason, which starts with their own message. **Änderung übernehmen** saves it as a confirmed change of the task and keeps the earlier wording in its history. Until then the card stays untouched. **Rückgängig** restores the earlier text as long as no agent has received the change.
@@ -74,7 +80,7 @@ The detailed sources come from a bounded word search, not from semantic retrieva
 
 ### Checking the answers with a fixed list
 
-`tests/main/manager-question-list.ts` holds 49 everyday requests to the manager in an invented project: questions about cards, follow-ups, general knowledge, typing errors, English questions, days and deadlines, questions nothing supports, orders to sort, corrections, another column, day or priority for one card, drafts, limits and an empty project. Most are asked in the private and in the team conversation, 82 calls in all, each in a fresh project so that no answer leans on the one before. The same list makes two versions of the instructions, two models or two levels comparable.
+`tests/main/manager-question-list.ts` holds 52 everyday requests to the manager in an invented project: questions about cards, follow-ups, general knowledge, typing errors, English questions, days and deadlines, what happened lately, questions nothing supports, orders to sort, corrections, another column, day or priority for one card, drafts, limits and an empty project. Most are asked in the private and in the team conversation, 85 calls in all, each in a fresh project so that no answer leans on the one before. The same list makes two versions of the instructions, two models or two levels comparable.
 
 The normal test suite sends a prepared good answer through the real path of the app for each of them. That checks the app and the rules of the list, not a model. To ask a real Codex CLI, which uses the quota of its account:
 

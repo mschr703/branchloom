@@ -87,7 +87,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const t = projectChatText[language];
   const locale = languageLocale(language);
   const kindName = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea } as const;
-  const overviewName = { board: t.boardOverview, ideas: t.ideasOverview, agents: t.agentsOverview } as const;
+  const overviewName = { board: t.boardOverview, ideas: t.ideasOverview, agents: t.agentsOverview, history: t.historyOverview } as const;
   const ideaCategories: Record<IdeaCategory, string> = { idea: t.idea, backlog: t.backlog, roadmap: t.roadmap };
   const projectId = snapshot.project.id;
   const [turns, setTurns] = useState<ConversationTurn[]>([]);

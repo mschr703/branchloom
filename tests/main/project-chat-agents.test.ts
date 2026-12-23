@@ -33,7 +33,7 @@ function fixture() {
   function run(on: { id: string }, by: AgentPreset, model: string | null, effort: ColumnEffort | null, minutes: number, end: 'exited' | 'failed' | 'stopped' | 'running' | 'broke' = 'exited', mode: 'one-shot' | 'interactive' = 'one-shot') {
     const session = store.createSession({ cardId: on.id, agentId: by.id });
     recordSessionLaunch(store, { sessionId: session.id, agentName: by.name, agentKind: by.kind, mode, configuredModel: model, configuredEffort: effort, profileArgumentCount: 2,
-      sources: [], promptDelivery: 'argument', git: { scope: 'project', head: null, dirty: null, checkedAt: new Date().toISOString() } } as Parameters<typeof recordSessionLaunch>[1]);
+      sources: [], promptDelivery: 'argv', git: { scope: 'project', head: null, dirty: null, checkedAt: new Date().toISOString() } } as Parameters<typeof recordSessionLaunch>[1]);
     if (end === 'running') return;
     store.finishSession(session.id, end === 'broke' ? 'exited' : end, end === 'exited' ? 0 : 1);
     const start = Date.UTC(2027, 0, 2, 8, minute++);
@@ -144,7 +144,7 @@ describe('a question about agents and models', () => {
     const turns = [{ role: 'user' as const, text: question }, { role: 'assistant' as const, text: reply.answer, basis: reply.basis, sources: [], overview: reply.overview }];
     const { id } = saveProjectChatThread(f.store, { projectId: f.project.id, id: null, turns });
     expect(getProjectChatThread(f.store, { projectId: f.project.id, id }).turns[1]!.overview).toEqual(['board', 'ideas', 'agents']);
-    for (const overview of [['files'], 'board', ['board', 'board', 'board', 'board']])
+    for (const overview of [['files'], 'board', ['board', 'board', 'board', 'board', 'board']])
       expect(() => saveProjectChatThread(f.store, { projectId: f.project.id, id: null, turns: [turns[0]!, { ...turns[1]!, overview } as never] })).toThrow();
     expect(Object.keys(await f.ask('Danke', { basis: 'talk', answer: 'Gern.' }))).not.toContain('overview');
   });

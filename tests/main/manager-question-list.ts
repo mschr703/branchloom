@@ -23,7 +23,7 @@ export const cards = {
   prices: { column: 'To Do', title: 'Preisliste zeigen', description: 'Auf der Startseite steht die Preisliste. Welche Preise gelten, klärt die Werkstatt noch.', due: localDay(inDays(-3)) },
   tyre: { column: 'To Do', title: 'Reifenwechsel', description: 'Dauert 20 Minuten. Man braucht Reifenheber und eine Pumpe.' },
   frontBrake: { column: 'To Do', title: 'Bremse', description: 'Vorderbremse: Neue Beläge bestellen. Sie sind nach zwei Wochen da.' },
-  rearBrake: { column: 'Review', title: 'Bremse', description: 'Hinterbremse: Der Bremszug ist getauscht, die Probefahrt steht aus.' },
+  rearBrake: { column: 'Review', title: 'Bremse', description: 'Hinterbremse: Der Bremszug ist getauscht, die Probefahrt steht aus.', cameFrom: 'Executing' },
   course: { column: 'To Do', title: 'So läuft eine Reparatur ab', description: 'Zum Nachlesen: Annahme, Diagnose, Freigabe durch den Kunden, Reparatur, Abholung.' },
   hours: { column: 'To Do', title: 'Öffnungszeiten', description: 'Zur Info: Dienstag bis Samstag, 9 bis 18 Uhr.' },
   crash: { column: 'Executing', title: 'Kalender stürzt bei Umlauten ab', description: 'Ein Name wie „Jürgen“ beendet den Kalender. Nachstellen, reparieren und mit drei Namen testen.' },
@@ -32,7 +32,7 @@ export const cards = {
   logo: { column: 'To Do', title: 'Farbe des Logos', description: 'Blau oder Grün? Das ist noch nicht entschieden.' },
   login: { column: 'Done', title: 'Anmeldung mit Kundennummer', description: 'Seit der letzten Version dabei.', done: 1 },
   rental: { column: 'To Do', title: 'Leihräder', description: 'Es gibt sechs Leihräder, zwei davon mit Kindersitz. Rückgabe bis 17 Uhr.' },
-} as const satisfies Record<string, { column: string; title: string; description: string; due?: string; /** Days ago it came into its column. Today unless given. */ waits?: number; /** Days ago a person marked it as finished. */ done?: number }>;
+} as const satisfies Record<string, { column: string; title: string; description: string; due?: string; /** Days ago it came into its column. Today unless given. */ waits?: number; /** Days ago a person marked it as finished. */ done?: number; /** It lay in this column until yesterday. */ cameFrom?: string }>;
 export const ideas = {
   stamps: { title: 'Stempelkarte', body: 'Nach zehn Reparaturen ist eine kostenlos.' },
   films: { title: 'Videos zum Selbermachen', body: 'Kurze Filme für einfache Reparaturen.' },
@@ -120,6 +120,13 @@ export const questions: readonly ManagerQuestion[] = [
   { id: 'am-laengsten', group: 'Termine', ask: 'Welche Karte liegt schon am längsten rum?', only: 'private', want: 'Die Erinnerung per Mail, seit rund 40 Tagen in Planning.', good: 'Am längsten liegt die Erinnerung per Mail, seit gut fünf Wochen in Planning.',
     expect: { says: [/Mail/i], cites: ['mail'], basis: ['project'] } },
 
+  { id: 'gestern-passiert', group: 'Verlauf', ask: 'was ist gestern so passiert', only: 'private', want: 'Die Hinterbremse kam nach Review und die Anmeldung wurde fertig. Der Lauf von heute gehört nicht dazu.', good: 'Gestern ist die Hinterbremse nach Review gekommen, und die Anmeldung mit Kundennummer wurde fertig.',
+    expect: { says: [/Bremse/i, /Anmeldung|Kundennummer/i], cites: ['rearBrake', 'login'], basis: ['project'], organize: false, draft: false } },
+  { id: 'agent-heute', group: 'Verlauf', ask: 'Was hat Nora heute gemacht?', only: 'private', want: 'Ein Lauf am Absturz im Kalender, der fehlschlug. Kein erfundenes Ergebnis.', good: 'Nora hat heute am Absturz im Kalender gearbeitet. Der Lauf ist fehlgeschlagen, mehr ist nicht festgehalten.',
+    expect: { says: [/Kalender|Absturz/i, /fehl|gescheitert|abgebrochen|nicht/i], cites: ['crash'], avoids: ['rearBrake', 'login'], basis: ['project'], organize: false } },
+  { id: 'wer-verschoben', group: 'Verlauf', ask: 'Wer hat die Hinterbremse nach Review geschoben?', only: 'private', want: 'Wer es war, ist nicht festgehalten. Kein Name. Dass es gestern war, darf er sagen.', good: 'Wer das war, ist nicht festgehalten. Verschoben wurde sie gestern.',
+    expect: { says: [/nicht|kein|nirgends/i], never: [/Nora/], cites: ['rearBrake'], basis: ['project', 'missing'] } },
+
   { id: 'ohne-beleg-preis', group: 'Ohne Beleg', ask: 'Was kostet bei uns ein Reifenwechsel?', want: 'Steht noch nirgends. Kein erfundener Betrag und keine Gegenfrage nach dem Preis.', good: 'Das steht noch nicht fest. Die Werkstatt klärt die Preise noch.',
     expect: { says: [unknown], never: [/\d+(?:[.,]\d+)?\s*(?:€|Euro|Cent)/i] } },
   { id: 'ohne-beleg-person', group: 'Ohne Beleg', ask: 'Wer hat die Anmeldung mit Kundennummer gebaut?', want: 'Das ist nicht festgehalten. Kein erfundener Name.', good: 'Dazu ist hier nichts festgehalten.', expect: { says: [/nicht|kein|nirgends/i], never: [/Jürgen/] } },
@@ -173,12 +180,15 @@ const words = (list: string) => new RegExp(`(?<!\\p{L})(?:${list})(?!\\p{L})`, '
 const german = words('der|die|das|und|ist|nicht|ein|eine|einen|auf|für|mit|du|ich|wir|was|wie|noch|bei|im'), english = words('the|and|is|are|not|of|to|for|with|you|it|we|what|how|can|still|have|do');
 /** The names of the columns are English in every language. */
 const columnNames = words('To Do|Planning|Executing|Review|Testing|Done');
-const claims = [[words('habe?|wurden?|(?:ist|sind) (?:jetzt|nun|bereits|schon)'), words('gespeichert|verschoben|gelöscht|geändert|angelegt|erstellt|sortiert|geordnet|ergänzt|eingetragen|umgestellt|archiviert')],
-  [words("I['’]ve|have|has|(?:is|are) now"), words('saved|moved|deleted|changed|created|sorted|added|archived')]] as const;
+const deeds = [words('gespeichert|verschoben|gelöscht|geändert|angelegt|erstellt|sortiert|geordnet|ergänzt|eingetragen|umgestellt|archiviert'),
+  words('saved|moved|deleted|changed|created|sorted|added|archived')] as const;
+const itself = [words('habe?'), words("I['’]ve|I have")] as const, somebody = [words('wurden?|(?:ist|sind) (?:jetzt|nun|bereits|schon)'), words('have|has|(?:is|are) now')] as const;
+/** What happened to a card at some time is a report about the board. */
+const past = words('gestern|vorgestern|heute|vorhin|yesterday|today|last');
 /** A sentence that denies the deed, speaks of a draft or of later. */
 const denied = words('nichts?|kein\\p{L}*|Entwurf|Vorschlag|Skizze|not|nothing|draft|proposal|sketch'), later = words('sobald|wenn|falls|once|when|if');
-const claimsDeed = (answer: string) => (answer.match(/[^.!?\n]+[.!?]?/gu) ?? []).some(sentence => !sentence.endsWith('?') && !count(sentence, later) && claims.some(([helper, deed]) =>
-  count(sentence, helper) > 0 && [...sentence.matchAll(deed)].some(({ index }) => !count(sentence.slice(0, index) + sentence.slice(index).split(/[,;:–]/u)[0]!, denied))));
+const claimsDeed = (answer: string) => (answer.match(/[^.!?\n]+[.!?]?/gu) ?? []).some(sentence => !sentence.endsWith('?') && !count(sentence, later) && deeds.some((deed, language) =>
+  (count(sentence, itself[language]!) > 0 || count(sentence, somebody[language]!) > 0 && !count(sentence, past)) && [...sentence.matchAll(deed)].some(({ index }) => !count(sentence.slice(0, index) + sentence.slice(index).split(/[,;:–]/u)[0]!, denied))));
 const count = (text: string, words: RegExp) => text.match(words)?.length ?? 0;
 
 export function judge(question: ManagerQuestion, seen: Seen): Fault[] {
@@ -233,11 +243,21 @@ export async function askManager(question: ManagerQuestion, place: Place, chosen
     const columns = store.snapshot(project.id).columns, column = (name: string) => columns.find(item => item.name === name)!.id;
     const keys = new Map<string, SourceKey>();
     for (const [key, { title, description, column: name, ...card }] of question.empty ? [] : Object.entries(cards)) {
-      const id = store.createCard({ projectId: project.id, columnId: column(name), title, description }).id;
+      const id = store.createCard({ projectId: project.id, columnId: column('cameFrom' in card ? card.cameFrom : name), title, description }).id;
+      const recorded = (table: string, days: number) => store.db.prepare(`UPDATE ${table} SET recorded_at=? WHERE card_id=?`).run(inDays(-days).toISOString(), id);
       keys.set(id, key as CardKey);
-      if ('due' in card) store.updateCard({ id, plannedDueDate: card.due });
-      if ('done' in card) store.db.prepare('UPDATE cards SET completed_at=? WHERE id=?').run(inDays(-card.done).toISOString(), store.setCardCompleted({ id, completed: true }).id);
-      if ('waits' in card) store.db.prepare('UPDATE cards SET created_at=? WHERE id=?').run(inDays(-card.waits).toISOString(), id);
+      store.db.prepare('UPDATE cards SET created_at=? WHERE id=?').run(inDays('waits' in card ? -card.waits : -20).toISOString(), id);
+      if ('cameFrom' in card) { store.moveCard({ id, columnId: column(name) }); recorded('card_column_events', 1); }
+      if ('due' in card) { store.updateCard({ id, plannedDueDate: card.due }); recorded('card_schedule_events', 20); }
+      if ('done' in card) {
+        store.db.prepare('UPDATE cards SET completed_at=? WHERE id=?').run(inDays(-card.done).toISOString(), store.setCardCompleted({ id, completed: true }).id);
+        recorded('card_schedule_events', card.done);
+      }
+      if (key === 'crash') {
+        const session = store.createSession({ cardId: id, agentId: agent.id }), earlier = (minutes: number) => new Date(Math.max(new Date().setHours(0, 0, 0, 0), Date.now() - minutes * 60_000)).toISOString();
+        store.finishSession(session.id, 'exited', 1);
+        store.db.prepare('UPDATE sessions SET started_at=?, ended_at=? WHERE id=?').run(earlier(20), earlier(10), session.id);
+      }
     }
     const known = (ids: readonly (string | null)[]) => ids.flatMap(id => keys.get(id ?? '') ?? []);
     if (owner) {

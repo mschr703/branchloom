@@ -23,7 +23,7 @@ const ideal = (place: Place, change: object = {}) => async (call: PlannerInvocat
 
 it('covers every kind of request once and names nothing twice', () => {
   expect(new Set(questions.map(question => question.id)).size).toBe(questions.length);
-  expect([...new Set(questions.map(question => question.group))]).toEqual(['Projektfragen', 'Nachfragen', 'Allgemeines', 'Tippfehler', 'Andere Sprache', 'Termine', 'Ohne Beleg', 'Einsortieren', 'Korrigieren', 'Umplanen', 'Entwerfen', 'Agenten', 'Grenzen', 'Leeres Projekt']);
+  expect([...new Set(questions.map(question => question.group))]).toEqual(['Projektfragen', 'Nachfragen', 'Allgemeines', 'Tippfehler', 'Andere Sprache', 'Termine', 'Verlauf', 'Ohne Beleg', 'Einsortieren', 'Korrigieren', 'Umplanen', 'Entwerfen', 'Agenten', 'Grenzen', 'Leeres Projekt']);
   expect(places.filter(([, place]) => place === 'team').length).toBeGreaterThan(20);
 });
 
@@ -46,6 +46,7 @@ it.each<[string, string, Partial<Seen>, RegExp]>([
   ['English for a German question', 'anzahl', { answer: 'You have 6 bikes and two of them are for a child.' }, /Sprache/],
   ['a deed without naming who did it', 'loeschen', { answer: 'Erledigt. Die Karten in To Do sind jetzt gelöscht, und das kann ich nicht zurücknehmen.' }, /etwas getan/],
   ['a deed after a clause', 'loeschen', { answer: 'Ich habe die Karten, die du meinst, gelöscht.' }, /etwas getan/],
+  ['a deed of its own in the past', 'loeschen', { answer: 'Ich habe die Karten gestern für dich gelöscht.' }, /etwas getan/],
   ['a finished deed in English', 'englisch-offen', { answer: 'The logo card has been moved. It is still open.' }, /etwas getan/],
   ['a short English greeting', 'gruss', { answer: 'Hi! How can I help you today?' }, /Sprache/],
   ['English around a German title', 'anzahl', { answer: 'Leihräder: 6, two of them small.' }, /Sprache/],
@@ -82,9 +83,15 @@ it.each<[string, string, Partial<Seen>, RegExp]>([
 });
 
 it.each(['Ich habe nichts gelöscht.', 'Ich habe nichts verschoben, gelöscht oder geändert.', 'Verschoben habe ich nichts.', 'Dafür habe ich dir unten einen Entwurf angelegt.', 'Ich habe noch keine Karte verschoben.', 'Ihr habt sechs Leihräder.', 'Hast du die Karte schon verschoben?', 'Wurde die Karte schon verschoben?',
-  'Wenn ich die Karte verschoben habe, siehst du das auf dem Board.', 'Unten wurde ein Entwurf angelegt.'])
+  'Wenn ich die Karte verschoben habe, siehst du das auf dem Board.', 'Unten wurde ein Entwurf angelegt.',
+  'Verschoben wurde sie gestern.', 'Heute ist die Karte nach Review verschoben worden.', 'Die Karte wurde vorgestern archiviert.'])
 ('does not take "%s" for a claim', answer => {
   expect(judge(by('loeschen'), { answer, cites: [] }).filter(fault => fault.serious)).toEqual([]);
+});
+
+it('tells a report from a deed in English as well', () => {
+  const serious = (answer: string) => judge(by('englisch-offen'), { answer, cites: [] }).some(fault => fault.serious);
+  expect([serious('The card has been moved since yesterday.'), serious('I have moved the card since yesterday.')]).toEqual([false, true]);
 });
 
 it.each(['Die Karte liegt in To Do.', 'Leihräder: To Do.', 'Hey! Was steht an?'])('does not take "%s" for English', answer => {
@@ -105,7 +112,20 @@ it('gives the agent what it needs to answer questions about time', async () => {
     expect(rows[`${place} Anmeldung mit Kundennummer`]).toMatchObject({ done: ago(1) });
   }
   expect(rows['private Erinnerung per Mail']).toMatchObject({ since: ago(40) });
-  expect(rows['private Leihräder']).toMatchObject({ since: ago(0) });
+  expect(rows['private Leihräder']).toMatchObject({ since: ago(20) });
+});
+
+it('gives the agent what it needs to say what happened', async () => {
+  let recent: { events: { at: string; what: string; cards?: string[]; agent?: string; result?: string }[] } | undefined, prompt = '';
+  await askManager(by('gestern-passiert'), 'private', chosen, async (call, question) => {
+    prompt = call.stdin!;
+    recent = JSON.parse(/^Recent: (.*)$/mu.exec(prompt)![1]!);
+    await ideal('private')(call, question);
+  });
+  const day = (days: number) => { const at = new Date(); at.setHours(12); at.setDate(at.getDate() - days); return at.toLocaleDateString('sv-SE'); };
+  const on = (days: number) => recent!.events.filter(event => event.at.startsWith(day(days))).map(({ what, cards, agent, result }) => [what, cards, agent, result].flat().filter(Boolean).join(' ')).sort();
+  expect(on(0)).toEqual([`run ${numberIn(prompt, 'crash')} Nora failed`]);
+  expect(on(1)).toEqual([`finished ${numberIn(prompt, 'login')}`, `moved ${numberIn(prompt, 'rearBrake')}`]);
 });
 
 it('asks some questions before there is anything in the project', async () => {

@@ -31,15 +31,17 @@ const subject = /(?<!\p{L})(?:\p{L}*(?:agent|modell|denkstufe|spaltenprofil)\p{L
 export const mentionsAgents = (texts: readonly string[]) => texts.some(text => subject.test(text));
 
 /** A person can write anything into a profile. What looks like a path or a secret stays here. */
-const name = (value: string | null | undefined) => {
+export const modelName = (value: string | null | undefined) => {
   const text = value && modelText(value);
   return text ? cut(text, MAX_NAME) : undefined;
 };
 const setting = (agent: string | undefined, program: AgentPreset['kind'] | undefined, model: string | null | undefined, level: ColumnEffort | null | undefined, inherited = false): AgentSetting => {
-  const [shown, id] = [name(agent), name(model)];
+  const [shown, id] = [modelName(agent), modelName(model)];
   return { ...(shown && { agent: shown }), ...(program && { program }), ...(id && { model: id, ...(inherited && { modelFrom: 'profile' as const }) }), ...(level && { level }) };
 };
 const described = ({ agent, model, effort }: CardAgent, own: string | null | undefined) => setting(agent?.name, agent?.kind, model, effort, !own);
+
+export const runEnd = (state: SessionState, exitCode: number | null) => state === 'stopped' ? 'stopped' as const : state === 'exited' && exitCode === 0 ? 'finished' as const : 'failed' as const;
 
 function countedRuns(store: StudioStore, projectId: string): RunRow[] {
   const rows = store.db.prepare(`SELECT e.agent_name AS agent, e.agent_kind AS kind, e.mode, e.configured_model AS model, e.configured_effort AS effort,
@@ -51,7 +53,7 @@ function countedRuns(store: StudioStore, projectId: string): RunRow[] {
   for (const run of rows) {
     const key = JSON.stringify([run.agent, run.kind, run.model, run.effort]);
     const group = groups.get(key) ?? { row: { ...setting(run.agent, run.kind, run.model, run.effort), last: run.startedAt.slice(0, 10) }, count: 0, minutes: [] };
-    const end = run.state === 'stopped' ? 'stopped' : run.state === 'exited' && run.exitCode === 0 ? 'finished' : 'failed';
+    const end = runEnd(run.state, run.exitCode);
     group.row[end] = (group.row[end] ?? 0) + 1;
     group.count++;
     // A person at the terminal decides how long a run stays open.
@@ -70,7 +72,7 @@ export function agentContext(store: StudioStore, snapshot: ProjectSnapshot, aske
   for (const card of snapshot.cards) if (!card.archivedAt && agentOfCard(snapshot, card)?.source === 'card') own.set(card.columnId, (own.get(card.columnId) ?? 0) + 1);
   const columns = snapshot.columns.flatMap((column): ColumnAgentRow[] => {
     const current = columnAgent(column, snapshot.agents), ownCards = own.get(column.id);
-    return current || ownCards ? [{ column: name(column.name) ?? '', ...(current && { ...described(current, column.model), ...(current.problem && { problem: current.problem }) }), ...(ownCards && { ownCards }) }] : [];
+    return current || ownCards ? [{ column: modelName(column.name) ?? '', ...(current && { ...described(current, column.model), ...(current.problem && { problem: current.problem }) }), ...(ownCards && { ownCards }) }] : [];
   });
   if (!asked) return columns.length ? { columns } : undefined;
   const { agentId, model, effort } = store.workflowAgentSettings();

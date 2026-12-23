@@ -35,7 +35,7 @@ export interface ProjectChatSuggestion {
   sketch?: ChatSketch;
 }
 /** The answer rests on a whole list instead of single cards. */
-export const chatOverviews = ['board', 'ideas', 'agents'] as const;
+export const chatOverviews = ['board', 'ideas', 'agents', 'history'] as const;
 export type ChatOverview = typeof chatOverviews[number];
 /** Kept with an answer, so a reopened conversation shows the same. */
 export interface ProjectChatFinding {

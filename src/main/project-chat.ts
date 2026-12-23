@@ -23,6 +23,7 @@ import { BOARD_SOURCE, boardContext, type BoardContext } from './project-board-c
 import { IDEAS_SOURCE, ideaContext, ideasPrompt, mentionsIdeas, NO_IDEAS, orderedIdeas, organizeFields, type IdeaContext } from './project-idea-context';
 import { listIdeas } from './ideas';
 import { AGENTS_SOURCE, agentContext, agentsPrompt, mentionsAgents, type AgentContext } from './project-agent-context';
+import { HISTORY_SOURCE, mentionsHistory, recentContext, recentPrompt, type RecentContext } from './project-recent-context';
 import { boardPrompt, correctionFor, HOW_TO_TALK, INFO_OR_TASK, NO_ACTION, organizeGoal, organizeRule, replyLanguage, sourceKey, today, withTitles } from './manager-prompt';
 import { changeFields, changeFrom, changeRule, NO_CHANGE, openChange, openChangeRule, readCardChange } from './chat-card-change';
 import { conversationScope, unprovenText, withoutGeneralLabel, type ChatScope } from './project-chat-scope';
@@ -131,11 +132,11 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
 }
 
 type Answer = Pick<ProjectChatReply, 'answer' | 'basis' | 'unproven' | 'overview' | 'organize' | 'organizeFrom' | 'organizeIds' | 'sources' | 'suggestion'>;
-type Evidence = { sources: ProjectMemoryHit[]; board?: BoardContext; ideas?: IdeaContext; agents?: AgentContext; scope: ChatScope; run?: boolean;
+type Evidence = { sources: ProjectMemoryHit[]; board?: BoardContext; ideas?: IdeaContext; agents?: AgentContext; happened?: RecentContext; scope: ChatScope; run?: boolean;
   /** Absent where a card is not the person's alone to change. */ changeable?: { cards: readonly Card[]; references: readonly string[]; columns: readonly Column[] } };
 
 /** `problem` tells the agent what to repair. The answer beside it is what remains if it cannot. */
-function parseReply(raw: string, { sources, board, ideas, agents, scope, run, changeable }: Evidence, unproven: string): { reply: Answer; problem?: string } {
+function parseReply(raw: string, { sources, board, ideas, agents, happened, scope, run, changeable }: Evidence, unproven: string): { reply: Answer; problem?: string } {
   let value: unknown;
   try { value = JSON.parse(raw); } catch { throw new Error('The project agent returned invalid JSON'); }
   if (!value || typeof value !== 'object') throw new Error('The project agent returned invalid JSON');
@@ -155,7 +156,7 @@ function parseReply(raw: string, { sources, board, ideas, agents, scope, run, ch
   // The same card can stand on the board and among the detailed sources. The detailed text wins.
   const byKey = new Map([...listed, ...[...listed.map(([, hit]) => hit), ...sources].map(hit => [sourceKey(hit), hit] as const)]);
   const ids = [...new Set(item.citedSourceIds as string[])];
-  const whole: (ChatOverview | undefined)[] = [board && BOARD_SOURCE, ideas && IDEAS_SOURCE, agents && AGENTS_SOURCE];
+  const whole: (ChatOverview | undefined)[] = [board && BOARD_SOURCE, ideas && IDEAS_SOURCE, agents && AGENTS_SOURCE, happened && HISTORY_SOURCE];
   const unknown = ids.filter(id => !byKey.has(id) && !whole.some(item => item === id));
   const cited = new Map(ids.flatMap(id => byKey.get(id) ?? []).map(hit => [sourceKey(hit), byKey.get(sourceKey(hit))!] as const));
   const fields = item.suggestionKind === 'change' ? changeFrom(item) : undefined;
@@ -299,6 +300,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   const agents = snapshot && agentContext(store, snapshot, mentionsAgents(recent));
   const changeable = own ? { cards: snapshot.cards, references: snapshot.references ?? [], columns: snapshot.columns } : undefined;
   const numbers = new Map([...board?.hits ?? []].map(([id, hit]) => [hit.sourceId, id]));
+  const happened = snapshot && recentContext(store, input.projectId, numbers, mentionsHistory(recent));
   const change = changeable && openChange(input.change, numbers, changeable.columns);
   const context = detailed.map(hit => {
     const card = hit.kind === 'task' ? snapshot?.cards.find(item => item.id === hit.cardId) : null;
@@ -313,6 +315,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     ...(board ? [{ field: 'Board', text: JSON.stringify([board.columns, board.rows]) }] : []),
     ...(ideas ? [{ field: 'Ideas', text: JSON.stringify(ideas.rows) }] : []),
     ...(agents ? [{ field: 'Agents', text: JSON.stringify(agents) }] : []),
+    ...(happened ? [{ field: 'Recent', text: JSON.stringify(happened) }] : []),
     ...(sketch ? [{ field: 'Sketch', text: JSON.stringify(sketch) }] : []),
     ...(change ? [{ field: 'Change', text: JSON.stringify(change) }] : []),
   ]);
@@ -331,6 +334,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
       organizeRule('that a proposal can be started below'), INFO_OR_TASK,
       ...(ideas ? ideasPrompt(ideas) : [NO_IDEAS]),
       ...(agents ? agentsPrompt(agents) : []),
+      ...(happened ? recentPrompt(happened) : []),
       'When the person asks for a new card, note or plan, fill suggestionKind task or canvas with a finished draft they can edit. Do not claim that it was saved or started, and do not suggest a new card when an existing one already covers it. Use suggestionKind none when no useful suggestion follows.',
       ...(change ? [openChangeRule] : []),
       changeable ? changeRule : 'A single card of this shared project is changed on the card itself, not here. ' + NO_CHANGE,
@@ -346,7 +350,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     ...(sketch ? [`Current sketch: ${JSON.stringify({ suggestionTitle: sketch.title, ...describeSketch(sketch) })}`] : []),
     `Conversation: ${JSON.stringify(turns.map(({ role, text }) => ({ role, text })))}`,
   ].join('\n\n');
-  const reply = await answered(prompt, { sources: detailed, board, ideas, agents, scope, run: input.run !== undefined, changeable });
+  const reply = await answered(prompt, { sources: detailed, board, ideas, agents, happened, scope, run: input.run !== undefined, changeable });
   if (input.run !== undefined) {
     const current = projectRunSources(store, input.projectId, input.run).sources[0];
     if (!current || current.cardId !== sources[0]?.cardId || current.sessionId !== sources[0]?.sessionId)
