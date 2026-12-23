@@ -20,7 +20,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   workspaceId: string; projectId: string; memberId: string; snapshot: TeamWhiteboardSnapshot;
   nodeIds: string[]; unavailable: boolean; canShare: boolean;
   /** Edits this member can compare on the canvas. Missing where the host or the rights do not allow it. */
-  proposal?: { review: ProposalReview; busy: boolean; applied: boolean; onAsk(): void; onApply(): void; onShow(boxes: string[]): void };
+  proposal?: { review: ProposalReview; busy: boolean; applied: string; onAsk(): void; onApply(): void; onShow(boxes: string[]): void };
 }) {
   const [question, setQuestion] = useState('');
   const chat = useSelectionChat();
@@ -87,7 +87,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   const [comparedInChat, setComparedInChat] = useState(false);
   useEffect(() => { setComparedInChat(old => chat.active && (old || comparing)); }, [chat.active, comparing]);
   const chatCovers = !useChatBesideCard(comparedInChat) && chat.active;
-  const applying = !!proposal?.busy, applied = !!proposal?.applied;
+  const applying = !!proposal?.busy, applied = proposal?.applied;
   const visible = chat.hosted ? chat.active : inlineOpen;
   useEffect(() => {
     if (!visible || unavailable) { setReviewRevision(null); setChecking(false); return; }
@@ -190,7 +190,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   const comparison = proposal && <>
     <WhiteboardProposal team review={proposal.review} busy={applying} blocked={unavailable || asking}
       onReveal={chatCovers ? chat.finish : undefined} onApply={proposal.onApply} onShow={proposal.onShow} />
-    {applied && !asking && !reply && <p className="team-wb-ai-notice" role="status">{proposalText.teamApplied}</p>}</>;
+    {applied && !asking && !reply && <p className="team-wb-ai-notice" role="status">{applied}</p>}</>;
   const content = <>
     <label>{t[3]}<select data-team-wb-ai="provider" value={provider} disabled={checking || asking || sharing}
       onChange={event => chooseProvider(event.currentTarget.value as typeof provider)}>

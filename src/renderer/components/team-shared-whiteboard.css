@@ -38,6 +38,7 @@
 .team-wb-error, .team-wb-notice, .team-wb-unsaved { margin: 0 0 8px; padding: 8px 10px; font-size: 13px; border-radius: 6px; }
 .team-wb-error { color: var(--danger, #963e38); background: var(--danger-bg, #fff2ef); }
 .team-wb-notice { color: var(--positive, #42644b); background: transparent; padding: 0; }
+.team-wb-notice.is-note { color: var(--text); }
 .team-wb-request-feedback { color: var(--text); line-height: 1.5; }
 .team-wb-request-feedback bdi { display: block; max-height: 6em; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 .team-wb-request-feedback button { display: block; padding-inline: 0; min-height: 32px; text-decoration: underline; text-underline-offset: 3px; }

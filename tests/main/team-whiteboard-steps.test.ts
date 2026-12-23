@@ -1,0 +1,193 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { StudioStore } from '../../src/main/store';
+import { applyTeamWhiteboardMutation, readTeamWhiteboard } from '../../src/main/team-whiteboard';
+import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace } from '../../src/main/team-workspace';
+import { createWhiteboardNode } from '../../src/main/whiteboard';
+import type { TeamWhiteboardMutationResult, TeamWhiteboardOperation, TeamWhiteboardSnapshot } from '../../src/shared/team-whiteboard';
+import { NO_TEAM_STEPS, rememberTeamStep, teamStepOperation, teamWhiteboardStep, tookTeamStep, type TeamStepDirection } from '../../src/shared/team-whiteboard-steps';
+
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-team-steps-'));
+  const store = new StudioStore(join(root, 'test.sqlite'));
+  onTestFinished(() => { store.close(); rmSync(root, { recursive: true, force: true }); });
+  const projectId = store.createProject({ name: 'Automat', path: root }).id;
+  const owner = createTeamWorkspace(store.db, { workspaceName: 'Team', projectId, ownerName: 'Owner' });
+  const member = (name: string) => acceptTeamMemberInvite(store.db,
+    createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor', projectId).secret, name).credential;
+  const me = member('Ada'), other = member('Ben');
+  const board = () => readTeamWhiteboard(store, { projectId, credential: me });
+  const send = (operation: unknown, credential = other) =>
+    applyTeamWhiteboardMutation(store, { credential, projectId, operation, mutationId: randomUUID() });
+  let steps = NO_TEAM_STEPS, clock = 0;
+  const act = (operation: TeamWhiteboardOperation): TeamWhiteboardMutationResult => {
+    const before = board(), result = send(operation, me);
+    clock += 60_000;
+    steps = rememberTeamStep(steps, teamWhiteboardStep(operation, before, result), clock);
+    return result;
+  };
+  const take = (direction: TeamStepDirection): boolean => {
+    const step = steps[direction].at(-1);
+    const operation = step && teamStepOperation(step, direction, board());
+    if (!operation) return false;
+    send(operation, me);
+    steps = tookTeamStep(steps, direction);
+    return true;
+  };
+  const picture = ({ nodes, edges, sections }: TeamWhiteboardSnapshot = board()) => ({
+    nodes: nodes.map(({ id, title, description, x, y, width, height, shape, sectionId }) => ({ id, title, description, x, y, width, height, shape, sectionId }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+    edges: edges.map(({ id, sourceId, targetId, label, lineStyle, endMarker }) => ({ id, sourceId, targetId, label, lineStyle, endMarker }))
+      .sort((a, b) => a.id.localeCompare(b.id)),
+    columns: sections!.map(({ id, title, x, y, width, height }) => ({ id, title, x, y, width, height })),
+  });
+  const node = (id: string) => board().nodes.find(item => item.id === id)!;
+  const add = (title: string, x = 0, sectionId?: string) => send({ kind: 'create-node', title, x, y: 0, ...(sectionId && { sectionId }) }).node!;
+  return { store, projectId, board, send, act, take, picture, node, add, steps: () => steps };
+}
+
+describe('taking back own edits on the team Whiteboard', () => {
+  it('restores each earlier picture in turn and repeats it', () => {
+    const { act, take, picture, node, add, board, steps } = fixture();
+    const price = add('Preis'), output = add('Ausgabe', 300);
+    const pictures = [picture()];
+    const act2 = (operation: TeamWhiteboardOperation) => { const result = act(operation); pictures.push(picture()); return result; };
+    const slot = act2({ kind: 'create-node', title: ' Einwurf ', description: 'Nur Münzen', x: 0, y: 200, shape: 'step' }).node!;
+    act2({ kind: 'update-node', id: price.id, expectedRevision: 0, title: 'Preis prüfen', base: { title: 'Preis' } });
+    act2({ kind: 'update-node', id: price.id, expectedRevision: 1, x: -40, y: 8, width: 300, height: 120 });
+    const edge = act2({ kind: 'create-edge', sourceId: slot.id, targetId: price.id, label: 'dann' }).edge!;
+    act2({ kind: 'update-edge', id: edge.id, expectedRevision: 0, label: 'danach', lineStyle: 'dashed' });
+    const second = act2({ kind: 'create-edge', sourceId: price.id, targetId: output.id }).edge!;
+    act2({ kind: 'delete-edge', id: second.id, expectedRevision: 0 });
+    act2({ kind: 'delete-node', id: slot.id, expectedRevision: node(slot.id).revision });
+    const extra = randomUUID();
+    act2({ kind: 'change-set', changes: [
+      { kind: 'update-node', id: price.id, base: { x: -40, description: '' }, x: 60, description: 'Wechselgeld' },
+      { kind: 'create-node', id: extra, title: 'Rückgeld', x: 0, y: 300 },
+      { kind: 'create-edge', id: randomUUID(), sourceId: price.id, targetId: extra, label: 'zu viel' },
+      { kind: 'delete-node', id: output.id, expectedUpdatedAt: node(output.id).updatedAt }] });
+    expect(board().edges).toHaveLength(1);
+    for (let round = 0; round < 2; round++) {
+      for (const expected of pictures.slice(0, -1).reverse()) { expect(take('undo')).toBe(true); expect(picture()).toEqual(expected); }
+      expect(take('undo')).toBe(false);
+      for (const expected of pictures.slice(1)) { expect(take('redo')).toBe(true); expect(picture()).toEqual(expected); }
+      expect(steps().redo).toHaveLength(0);
+    }
+  });
+
+  it('puts boxes back into the same place of a column, whichever way they went', () => {
+    const { act, take, picture, node, add, board, send } = fixture();
+    const [first, second] = ['Offen', 'Fertig'].map((title, i) => send({ kind: 'create-column', title, x: i * 500, y: 0 }).section!) as [{ id: string }, { id: string }];
+    const [a, b, c] = ['A', 'B', 'C'].map(title => add(title, 0, first.id)) as [{ id: string }, { id: string }, { id: string }];
+    const free = add('Frei', -400);
+    send({ kind: 'update-node', id: b.id, expectedRevision: node(b.id).revision, height: 200 });
+    const place = (id: string, sectionId: string | null, x: number, y: number) => act({ kind: 'place-node', id, sectionId, x, y,
+      expectedRevision: node(id).revision, expectedBoardRevision: board().revision });
+    const moves: Array<() => unknown> = [
+      () => place(c.id, first.id, 0, node(a.id).y), () => place(c.id, first.id, 0, node(b.id).y + 1), () => place(a.id, first.id, 0, node(b.id).y + 1),
+      () => place(b.id, second.id, 500, 60), () => place(b.id, null, 40, 900), () => place(free.id, first.id, 0, 0),
+      () => act({ kind: 'create-node', title: 'Neu', x: 0, y: 0, sectionId: first.id }),
+      () => act({ kind: 'delete-node', id: a.id, expectedRevision: node(a.id).revision }),
+      () => act({ kind: 'update-column', id: first.id, expectedUpdatedAt: board().sections!.find(item => item.id === first.id)!.updatedAt, x: 90, y: 40, title: 'Später' }),
+    ];
+    const pictures = [picture()];
+    for (const move of moves) { move(); pictures.push(picture()); }
+    for (const expected of pictures.slice(0, -1).reverse()) { expect(take('undo')).toBe(true); expect(picture()).toEqual(expected); }
+    for (const expected of pictures.slice(1)) { expect(take('redo')).toBe(true); expect(picture()).toEqual(expected); }
+  });
+
+  it('leaves the newer work of others alone', () => {
+    const { act, take, picture, node, add, send, board } = fixture();
+    const price = add('Preis'), output = add('Ausgabe', 300);
+    act({ kind: 'update-node', id: price.id, expectedRevision: 0, title: 'Preis prüfen' });
+    // Another field and another box do not matter, the same words do.
+    send({ kind: 'update-node', id: price.id, expectedRevision: 1, x: 80 });
+    send({ kind: 'update-node', id: output.id, expectedRevision: 0, title: 'Ware' });
+    expect(take('undo')).toBe(true);
+    expect(node(price.id)).toMatchObject({ title: 'Preis', x: 80 });
+    send({ kind: 'update-node', id: price.id, expectedRevision: node(price.id).revision, title: 'Betrag' });
+    expect(take('redo')).toBe(false);
+
+    const slot = act({ kind: 'create-node', title: 'Einwurf', x: 0, y: 200 }).node!;
+    send({ kind: 'create-edge', sourceId: slot.id, targetId: price.id });
+    const connected = picture();
+    expect(take('undo')).toBe(false);
+    expect(picture()).toEqual(connected);
+
+    act({ kind: 'delete-node', id: slot.id, expectedRevision: 0 });
+    send({ kind: 'delete-node', id: price.id, expectedRevision: node(price.id).revision });
+    // The box could return, the connection to the box that is gone could not.
+    expect(take('undo')).toBe(false);
+    expect(board().nodes.map(item => item.title)).toEqual(['Ware']);
+  });
+
+  it('is checked again by the host when the picture on this device is older', () => {
+    const { act, add, send, board, steps, picture } = fixture();
+    const price = add('Preis');
+    act({ kind: 'update-node', id: price.id, expectedRevision: 0, title: 'Preis prüfen' });
+    const old = board();
+    send({ kind: 'update-node', id: price.id, expectedRevision: 1, title: 'Betrag' });
+    const expected = picture();
+    const operation = teamStepOperation(steps().undo.at(-1)!, 'undo', old)!;
+    expect(() => send(operation)).toThrow('changed');
+    expect(picture()).toEqual(expected);
+  });
+
+  it('ends with an edit that it cannot restore and keeps a typed text together', () => {
+    const { store, projectId, act, take, add, send, steps, board, node } = fixture();
+    const price = add('Preis');
+    act({ kind: 'update-node', id: price.id, expectedRevision: 0, x: 10 });
+    const list = createWhiteboardNode(store, { projectId, title: 'Liste', x: 300, y: 0, shape: 'note', planState: 'draft', contentKind: 'checklist',
+      checklistItems: [{ id: randomUUID(), text: 'Münzen', done: false }] });
+    expect(node(list.id).checklistItems).toHaveLength(1);
+    expect(steps().undo).toHaveLength(1);
+    act({ kind: 'delete-node', id: list.id, expectedRevision: node(list.id).revision });
+    expect(steps()).toEqual(NO_TEAM_STEPS);
+
+    const column = act({ kind: 'create-column', title: 'Offen', x: 0, y: 0 }).section!;
+    expect(take('undo')).toBe(true);
+    expect(board().sections).toEqual([]);
+    // It would return under another identity, so later steps could not find it.
+    expect(take('redo')).toBe(false);
+    const kept = act({ kind: 'create-column', title: 'Offen', x: 0, y: 0 }).section!;
+    expect(kept.id).not.toBe(column.id);
+    act({ kind: 'create-node', title: 'Neu', x: 0, y: 0, sectionId: kept.id });
+    act({ kind: 'delete-column', id: kept.id, expectedUpdatedAt: board().sections![0]!.updatedAt });
+    expect(steps()).toEqual(NO_TEAM_STEPS);
+
+    const typed = (title: string, base: string, at: number, now = steps()) => {
+      const before = board(), operation: TeamWhiteboardOperation = { kind: 'update-node', id: price.id, expectedRevision: node(price.id).revision, title, base: { title: base } };
+      return rememberTeamStep(now, teamWhiteboardStep(operation, before, send(operation)), at);
+    };
+    let now = typed('Preis p', 'Preis', 0);
+    now = typed('Preis prüfen', 'Preis p', 1_500, now);
+    expect(now.undo).toHaveLength(1);
+    expect(typed('Preis prüfen.', 'Preis prüfen', 5_000, now).undo).toHaveLength(2);
+    expect(teamStepOperation(now.undo[0]!, 'redo', { ...board(), nodes: board().nodes.map(item => item.id === price.id ? { ...item, title: 'Preis' } : item) }))
+      .toMatchObject({ kind: 'change-set', changes: [{ base: { title: 'Preis' }, title: 'Preis prüfen' }] });
+  });
+
+  it('keeps nothing for an edit that changed nothing, and no more than fifty steps', () => {
+    const { act, add, steps, board } = fixture();
+    const price = add('Preis');
+    act({ kind: 'update-node', id: price.id, expectedRevision: 0, title: 'Preis' });
+    expect(steps()).toEqual(NO_TEAM_STEPS);
+    let now = steps();
+    const step = teamWhiteboardStep({ kind: 'update-node', id: price.id, expectedRevision: 1, x: 5 }, board(),
+      { projectId: price.projectId, revision: 9, repeated: false, node: { ...price, x: 5 } });
+    for (let i = 0; i < 60; i++) now = rememberTeamStep(now, step, i * 60_000);
+    expect(now.undo).toHaveLength(50);
+    expect(rememberTeamStep(tookTeamStep(now, 'undo'), step, 0).redo).toEqual([]);
+  });
+
+  it('is not offered for a set that would no longer fit into one request', () => {
+    const { board, add } = fixture();
+    const boxes = Array.from({ length: 30 }, (_, i) => ({ ...add('Box ' + i), description: 'x'.repeat(2_000) }));
+    const before = { ...board(), nodes: boxes };
+    expect(teamWhiteboardStep({ kind: 'change-set', changes: boxes.map(item => ({ kind: 'delete-node', id: item.id, expectedUpdatedAt: item.updatedAt })) },
+      before, { projectId: before.projectId, revision: 9, repeated: false, changed: 30 })).toBeNull();
+  });
+});

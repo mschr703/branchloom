@@ -67,7 +67,7 @@ export function useWhiteboardKeys(actions: Actions, enabled = true) {
   };
 }
 
-export function WhiteboardShortcuts({ actions, team = false }: { actions: Actions; team?: boolean }) {
+export function WhiteboardShortcuts({ actions, team = false, steps = !team }: { actions: Actions; team?: boolean; steps?: boolean }) {
   const tx = useWorkspaceText();
   const hints = useWhiteboardHints();
   const root = useRef<HTMLDivElement>(null);
@@ -100,7 +100,7 @@ export function WhiteboardShortcuts({ actions, team = false }: { actions: Action
       }}><Keyboard size={18}/></button>
     <div hidden={!open} className="wb-key-list" role="group" aria-label={tx('Tastenkürzel')}>
       <strong>{tx('Tastenkürzel')}</strong>
-      {rows.filter(([id]) => !team || !['list', 'line', 'undo', 'redo'].includes(id)).map(([id, key, label]) =>
+      {rows.filter(([id]) => (!team || !['list', 'line'].includes(id)) && (steps || !['undo', 'redo'].includes(id))).map(([id, key, label]) =>
         <button type="button" key={id} disabled={!actions[id]} onClick={() => {
           hide(); trigger.current?.focus({ preventScroll: true }); actions[id]?.();
         }}>{id === 'fit' ? <Scan size={15}/> : id === 'selectAll' ? <SquareDashedMousePointer size={15}/>

@@ -21,10 +21,12 @@ import { whiteboardStatus } from '../whiteboard-surface';
 import { columnMembers, previewColumns, type ColumnDrop, type ColumnMove } from '../whiteboard-column';
 import { columnAppend, columnPosition, dragPoint, protectedMember, shiftsProtectedMember,
   teamColumnDrop, usesTeamColumns } from '../team-whiteboard-columns';
-import type { TeamPlanRequest, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardPromotionPreview, TeamWhiteboardSelectionMember, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
+import type { TeamPlanRequest, TeamWhiteboardMutationResult, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardPromotionPreview, TeamWhiteboardSelectionMember, TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
+import { NO_TEAM_STEPS, rememberTeamStep, teamStepOperation, teamWhiteboardStep, tookTeamStep, type TeamStepDirection } from '../../shared/team-whiteboard-steps';
 import { TeamWhiteboardBatch } from './TeamWhiteboardBatch';
 import { TeamPlanBundleComposer } from './TeamPlanBundleComposer';
 import { whiteboardFit, WhiteboardShortcuts, useWhiteboardKeys } from './WhiteboardShortcuts';
+import { WhiteboardUndo } from './WhiteboardUndo';
 import { TeamWhiteboardAiDiscussion } from './TeamWhiteboardAiDiscussion';
 import { useProposalView, useWhiteboardProposal } from './WhiteboardProposal';
 import { useProposalText } from './whiteboard-proposal-language';
@@ -86,6 +88,9 @@ function outboxSummary(operation: TeamWhiteboardOperation): string {
     case 'change-set': return `Gemeinsame Änderung · ${operation.changes.length}`;
   }
 }
+
+const SAVED = 'Host hat die Änderung bestätigt.';
+const UNCONFIRMED = 'Host-Bestätigung offen. Die Änderung liegt in der geschützten lokalen Warteliste. Prüfe den aktuellen Stand und sende sie bewusst erneut.';
 
 function ConfirmRemoval({ label, short, disabled, onRemove }: { label: string; short?: string; disabled: boolean; onRemove: () => void }) {
   const [confirm, setConfirm] = useState(false);
@@ -277,8 +282,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   // Applying a proposal can add and remove boxes. The conversation that led to it goes on with the result.
   const [followed, setFollowed] = useState<{ selection: string; talk: string; created: string[] } | null>(null);
   const talkKey = followed?.selection === selectionKey ? followed.talk : selectionKey;
-  const [proposalApplied, setProposalApplied] = useState(false);
+  const [proposalApplied, setProposalApplied] = useState('');
   const [applying, setApplying] = useState(false);
+  const [steps, setSteps] = useState(NO_TEAM_STEPS);
+  const returnedNode = useRef('');
   const proposalText = useProposalText();
   const canCompare = canEdit && !!snapshot?.changeSetsEnabled;
   const review = useWhiteboardProposal(canCompare ? selectionKey : '', snapshot ?? noBoard,
@@ -312,6 +319,14 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           draftRef.current = nodeDraft(target);
           setDraft(draftRef.current);
         } else setNotice('Die verknüpfte Box ist auf diesem Whiteboard nicht mehr verfügbar.');
+      }
+      const returned = next.nodes.find(node => node.id === returnedNode.current);
+      if (returned) {
+        returnedNode.current = '';
+        selectedNow = [returned.id];
+        setSelectedId(returned.id);
+        draftRef.current = nodeDraft(returned);
+        setDraft(draftRef.current);
       }
       if (selectedNow.length !== selectedIdsRef.current.length || selectedNow.some((id, i) => id !== selectedIdsRef.current[i])) {
         selectedIdsRef.current = selectedNow;
@@ -386,8 +401,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     generation.current++;
     queuedRefresh.current = false;
     policyWrite.current = null; setSavingPolicy(false); setPolicyError(false);
-    openedNode.current = '';
-    selectedIdsRef.current = [];
+    openedNode.current = ''; returnedNode.current = '';
+    selectedIdsRef.current = []; setSteps(NO_TEAM_STEPS);
     setSnapshot(null); setNodes([]); setSelectedId(''); setSelectedIds([]); setSelectedEdgeId(''); setDraft(null);
     setSelectedColumnId(''); setMovingColumn(null); setInsertion(null); dragStart.current = null;
     setNewShape(null); setEdgeDraft(null); setPending(null); setSelections([]); setError(''); setNotice('');
@@ -932,7 +947,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         previewToken: promotionPreview.previewToken, mutationId,
         existingCardId: promotionPreview.cardId });
       if (generation.current !== currentGeneration) return;
-      setPromotionPreview(null); setPromotionMutationId(''); setPromotionError('');
+      setPromotionPreview(null); setPromotionMutationId(''); setPromotionError(''); setSteps(NO_TEAM_STEPS);
       setNotice(`${promotionPreview.mode === 'link' ? 'Bestehende Karte verknüpft' : 'Karte erstellt'} (#${result.cardId.slice(0, 8)}). Kein Agent wurde gestartet.`);
       await refresh();
     } catch (reason) {
@@ -1015,7 +1030,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         mutationId: item.mutationId, operation: item.operation });
       if (generation.current !== currentGeneration) return;
       if (item.operation.kind === 'sync-board-cards' && result.added) setMapRevision(result.revision);
-      setNotice('Host hat die Änderung bestätigt.');
+      setNotice(SAVED); setSteps(NO_TEAM_STEPS);
       await Promise.all([refreshOutbox(), refresh()]);
     } catch (reason) {
       if (generation.current !== currentGeneration) return;
@@ -1048,6 +1063,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       const result = await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId,
         mutationId: next.mutationId, operation: next.operation });
       if (generation.current !== scope) return;
+      if (operation.kind !== 'sync-board-cards' || result.added) keepStep(operation, result);
       setPending(null); pendingRef.current = null; setNewShape(null); setEdgeDraft(null);
       if (operation.kind === 'update-edge' || operation.kind === 'delete-edge') setSelectedEdgeId('');
       if (operation.kind === 'delete-column') clearColumnSelection();
@@ -1086,13 +1102,14 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           if (result.added) setMapRevision(result.revision);
           setNotice(result.added ? tx('Neue Entwürfe') + ' · ' + result.added : 'Diese Karten sind schon verknüpft.');
         }
-      } else setNotice(automatic ? '' : 'Host hat die Änderung bestätigt.');
+      } else setNotice(automatic ? '' : SAVED);
       await Promise.all([refreshOutbox(), refresh()]);
     } catch (reason) {
       if (generation.current !== scope) return;
       const items = await refreshOutbox();
       if (generation.current !== scope) return;
       if (items?.some((item) => item.mutationId === next.mutationId)) {
+        setSteps(NO_TEAM_STEPS);
         const latest = operation.kind === 'create-node' ? newDraftRef.current : draftRef.current;
         if ((operation.kind === 'create-node' || operation.kind === 'update-node') && submittedText && latest
           && (latest.title !== submittedText.title || latest.description !== submittedText.description)) {
@@ -1102,45 +1119,87 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         }
         setPending(null); pendingRef.current = null; setDraft(null); setNewShape(null); setEdgeDraft(null);
         clearColumnSelection(); setSelectedId(''); setSelectedIds([]); setSelectedEdgeId('');
-        setError('Host-Bestätigung offen. Die Änderung liegt in der geschützten lokalen Warteliste. Prüfe den aktuellen Stand und sende sie bewusst erneut.');
+        setError(UNCONFIRMED);
       } else setError(`${messageOf(reason)} Eine geschützte lokale Kopie ist nicht bestätigt. Der Entwurf bleibt hier; erneut senden oder bewusst verwerfen.`);
     }
     finally { if (generation.current === scope) setBusy(false); }
   }
   const scope = generation.current;
 
+  /** The plan and its cards are part of this edit. An earlier step must not go past it. */
+  function planned() { setSteps(NO_TEAM_STEPS); return refresh(); }
+
+  /** Steps are only kept where the host can save the way back as a whole. */
+  function keepStep(operation: TeamWhiteboardOperation, result: TeamWhiteboardMutationResult) {
+    if (!snapshot?.changeSetsEnabled) return false;
+    const step = teamWhiteboardStep(operation, snapshot, result);
+    setSteps(current => rememberTeamStep(current, step, Date.now()));
+    return !!step;
+  }
+
+  /** What became of a request without a confirmation. The host saved nothing of a refused one, so its copy would only get in the way. */
+  async function unconfirmed(mutationId: string): Promise<'refused' | 'waiting' | 'unsent' | null> {
+    const item = (await refreshOutbox())?.find(entry => entry.mutationId === mutationId);
+    if (generation.current !== scope) return null;
+    if (item?.state !== 'conflict') return item ? 'waiting' : 'unsent';
+    await window.studio.discardTeamWhiteboardMutation({ workspaceId, projectId, mutationId }).catch(() => undefined);
+    await Promise.all([refreshOutbox(), refresh()]);
+    return generation.current === scope ? 'refused' : null;
+  }
+
   async function applyProposal() {
     const changes = review.chosen;
     if (!comparing || stale || connection !== 'live' || busy || pendingRef.current || review.outdated.size || !changes.length) return;
     const mutationId = crypto.randomUUID();
+    const operation: TeamWhiteboardOperation = { kind: 'change-set', changes };
     setBusy(true); setApplying(true); setError(''); setNotice('');
     try {
-      await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId, mutationId,
-        operation: { kind: 'change-set', changes } });
+      const result = await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId, mutationId, operation });
       if (generation.current !== scope) return;
+      const applied = proposalText.teamApplied + (keepStep(operation, result) ? ' ' + proposalText.teamUndo : '');
       const removed = new Set(changes.filter(change => change.kind === 'delete-node').map(change => change.id));
       const created = changes.filter(change => change.kind === 'create-node').map(change => change.id);
       const ids = [...selectedIdsRef.current.filter(id => !removed.has(id)), ...created].sort();
       setFollowed({ selection: ids.join(':'), talk: talkKey, created });
-      setProposalApplied(true); review.discard();
+      setProposalApplied(applied); review.discard();
       selectedIdsRef.current = ids; setSelectedIds(ids);
       if (removed.has(selectedId) || ids.length > 1) { setSelectedId(''); draftRef.current = null; setDraft(null); }
       await Promise.all([refreshOutbox(), refresh()]);
-      if (generation.current === scope && !ids.length) setNotice(proposalText.teamApplied);
+      if (generation.current === scope && !ids.length) setNotice(applied);
     } catch (reason) {
       if (generation.current !== scope) return;
-      const item = (await refreshOutbox())?.find(entry => entry.mutationId === mutationId);
-      if (generation.current !== scope) return;
-      if (item?.state === 'conflict') {
-        // The host saved nothing and the proposal is still open here, so a second copy would only get in the way.
-        await window.studio.discardTeamWhiteboardMutation({ workspaceId, projectId, mutationId }).catch(() => undefined);
-        await Promise.all([refreshOutbox(), refresh()]);
-        if (generation.current === scope) setError(proposalText.conflict);
-      } else if (item) {
-        review.discard();
-        setError('Host-Bestätigung offen. Die Änderung liegt in der geschützten lokalen Warteliste. Prüfe den aktuellen Stand und sende sie bewusst erneut.');
-      } else setError(messageOf(reason));
+      const state = await unconfirmed(mutationId);
+      if (state === 'refused') setError(proposalText.conflict);
+      else if (state === 'waiting') {
+        review.discard(); setSteps(NO_TEAM_STEPS);
+        setError(UNCONFIRMED);
+      } else if (state) setError(messageOf(reason));
     } finally { if (generation.current === scope) { setBusy(false); setApplying(false); } }
+  }
+
+  async function takeStep(direction: TeamStepDirection) {
+    const step = steps[direction].at(-1);
+    if (!step || !snapshot || !canStep || pendingRef.current) return;
+    const operation = teamStepOperation(step, direction, snapshot);
+    if (!operation) { setSteps(NO_TEAM_STEPS); setNotice(hints.stepConflict); return; }
+    const mutationId = crypto.randomUUID();
+    setBusy(true); setError(''); setNotice(''); setEditing(''); setSelectedEdgeId(''); setProposalApplied('');
+    try {
+      await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId, mutationId, operation });
+      if (generation.current !== scope) return;
+      setSteps(current => tookTeamStep(current, direction));
+      const changes = operation.kind === 'change-set' ? operation.changes : [];
+      if (changes.some(change => change.kind === 'delete-node' && change.id === selectedId)) { setSelectedId(''); draftRef.current = null; setDraft(null); }
+      const returned = changes.filter(change => change.kind === 'create-node');
+      if (returned.length === 1 && selectedIdsRef.current.length < 2) { clearColumnSelection(); returnedNode.current = returned[0]!.id; }
+      await Promise.all([refreshOutbox(), refresh()]);
+    } catch (reason) {
+      if (generation.current !== scope) return;
+      const state = await unconfirmed(mutationId);
+      if (state) setSteps(NO_TEAM_STEPS);
+      if (state === 'refused') setNotice(hints.stepConflict);
+      else if (state) setError(state === 'waiting' ? UNCONFIRMED : messageOf(reason));
+    } finally { if (generation.current === scope) setBusy(false); }
   }
 
   function discardAndReload() {
@@ -1161,6 +1220,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     setNodes(current => current.map(node => ({ ...node, selected: ids.includes(node.id) })));
   }
   const shortcutsEnabled = !comparing && !unsaved && !busy && !connector.picking && !newShape && !edgeDraft && !toolPaletteOpen && !!snapshot;
+  const canStep = shortcutsEnabled && canCompare && writable && !stale && connection === 'live' && !batchOpen && !outboxBusyId && !outboxLoading;
   const batchDisabled = !shortcutsEnabled || stale || connection !== 'live' || !!editing || !!outboxBusyId;
   const mapPaused = batchOpen || checkingBoard || savingPolicy || !writable || !shortcutsEnabled || !!outboxBusyId || !!editing || outboxLoading || !!outboxError ||
     outbox.some(item => item.operation.kind === 'sync-board-cards');
@@ -1188,6 +1248,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     column: shortcutsEnabled && canChangeColumns ? () => createColumn() : undefined,
     connect: connector.available && !toolPaletteOpen ? toggleConnector : undefined,
     escape: shortcutsEnabled && selectedIds.length ? () => selectBoxes(false) : undefined,
+    undo: canStep && steps.undo.length ? () => void takeStep('undo') : undefined,
+    redo: canStep && steps.redo.length ? () => void takeStep('redo') : undefined,
   };
   const keys = useWhiteboardKeys(shortcuts);
   const conflicts = outbox.filter(item => item.state === 'conflict').length;
@@ -1232,7 +1294,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           void submit({ kind: 'sync-board-cards', cardIds: cardPreview.cardIds });
         }} />}
       <div className="team-wb-status">
-        <WhiteboardShortcuts team actions={shortcuts} />
+        <WhiteboardShortcuts team steps={canCompare} actions={shortcuts} />
         <span className={'team-wb-connection is-' + status.tone} role="status" title={statusText}>
           <span className={'team-wb-status-dot is-' + status.tone} aria-hidden="true" />
           <span className={status.tone === 'live' ? 'sr-only' : undefined}>{statusText}</span>
@@ -1241,7 +1303,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     {error ? <p className="team-wb-error" role="alert">{error}</p> : null}
     {outboxError ? <p className="team-wb-error" role="alert">{outboxError}</p> : null}
     {leaveNotice}
-    {typeof notice === 'string' && notice ? <p className="team-wb-notice" role="status">{notice}</p> : null}
+    {typeof notice === 'string' && notice ? <p className={notice === SAVED ? 'sr-only' : 'team-wb-notice is-note'} role="status">{notice}</p> : null}
     {feedback && <RequestFeedback request={feedback} onOpenCard={onOpenCard} />}
     {outboxLoading ? <p className="team-wb-outbox-loading" role="status">Lokale Änderungen werden geprüft…</p> : outbox.length ?
       <section className="team-wb-outbox" aria-label="Ausstehende lokale Whiteboard-Änderungen"><header><h4>Ausstehende Änderungen</h4><p>Diese Entwürfe sind geschützt lokal gespeichert, aber noch nicht vom Host bestätigt. Ein erneuter Versand erfolgt nur nach deinem Klick.</p></header>
@@ -1377,7 +1439,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             ? { nodes: [{ id: openNodeId }], padding: 0.25, maxZoom: 1.15 } : { maxZoom: 1 }}
           minZoom={0.1} maxZoom={2} attributionPosition="bottom-left">{selectionActions}<Background gap={22} size={1} />
           {snapshot.lines?.length ? <WhiteboardFreeLineLayer lines={snapshot.lines} /> : null}
-          <Controls showInteractive={false} fitViewOptions={whiteboardFit} /></ReactFlow>
+          <Controls showInteractive={false} fitViewOptions={whiteboardFit}>{canCompare && <WhiteboardUndo undo={shortcuts.undo} redo={shortcuts.redo} />}</Controls></ReactFlow>
           : <p className="team-wb-canvas-message">Whiteboard nicht verfügbar. Lade den vollständigen Stand erneut.</p>}
         {peers.length > 0 && <div className="team-wb-presence" role="group" aria-label="Andere Mitglieder am Whiteboard">
           {peers.map(({ memberId, displayName, nodeIds }) => {
@@ -1401,7 +1463,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         {batchOpen && snapshot && (canAcceptPlan || canProposePlan) &&
           <TeamWhiteboardBatch workspaceId={workspaceId} projectId={projectId} memberId={memberId}
             snapshot={snapshot} ids={selectedIds} accept={canAcceptPlan} disabled={stale || connection !== 'live' || busy}
-            onClose={() => setBatchOpen(false)} onBusyChange={setBatchBusy} refresh={refresh} />}
+            onClose={() => setBatchOpen(false)} onBusyChange={setBatchBusy} refresh={planned} />}
         {comparing && !dirtyDraft && !bundlePending ? null : edgeConflict ? <div role="alert">
           <h4>Verbindung nicht mehr aktuell</h4>
           <p>Die Verbindung oder deine Rechte haben sich geändert. Deine Beschriftung ist zum Kopieren verfügbar.</p>
@@ -1447,7 +1509,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           : selectedIds.length === 2 && snapshot ? <TeamPlanBundleComposer key={`${workspaceId}:${projectId}:${selectedIds.join(':')}`}
             workspaceId={workspaceId} projectId={projectId} snapshot={snapshot} board={board} selectedIds={selectedIds}
             canPropose={canProposePlan} canAccept={canAcceptPlan} unavailable={stale || Boolean(pending) || dirtyDraft || connection !== 'live'}
-            onPendingChange={setBundlePending} onApplied={refresh} />
+            onPendingChange={setBundlePending} onApplied={planned} />
           : selectedColumn ? <div className="team-wb-column-details">
             <h4>{tx('Spalte')} · <bdi>{selectedColumn.title}</bdi></h4>
             {writable && snapshot?.columnsEnabled ? <>
@@ -1546,7 +1608,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           key={`${workspaceId}:${projectId}:${memberId}:${talkKey}`}
           workspaceId={workspaceId} projectId={projectId} memberId={memberId} snapshot={snapshot} nodeIds={selectedIds}
           canShare={canEdit} unavailable={stale || Boolean(pending) || dirtyDraft || connection !== 'live'}
-          proposal={canCompare ? { review, busy: applying, applied: proposalApplied && followed?.selection === selectionKey, onAsk: () => setProposalApplied(false),
+          proposal={canCompare ? { review, busy: applying, applied: followed?.selection === selectionKey ? proposalApplied : '', onAsk: () => setProposalApplied(''),
             onApply: () => void applyProposal(),
             onShow: boxes => { void flowApi.current?.fitView({ nodes: boxes.map(id => ({ id })), padding: 0.9, maxZoom: 1.15, duration: 280 }); } } : undefined} /> : null}
       </aside>
