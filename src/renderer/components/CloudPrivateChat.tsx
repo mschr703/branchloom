@@ -5,6 +5,7 @@ import { deviceManagerErrors as codes, type DeviceManagerScope } from '../../sha
 import { useUiLanguage } from '../ui-language';
 import { teamManagerText } from './team-manager-language';
 import { teamPeopleText } from './team-people-language';
+import { descriptionNote, privateChatText } from './cloud-private-chat-language';
 import { managerEntry } from './ManagerNavigation';
 import { managerReplyLabel } from './manager-reply-language';
 import { ModelAnswerText } from './ModelAnswerText';
@@ -16,27 +17,27 @@ import './cloud-private-chat.css';
 
 const copy = {
   de: ['Nur für dich', 'Agent auswählen', 'Ohne Karte', 'Was möchtest du wissen?',
-    'Codex erhält deine Frage und bis zu sechs vorherige Fragen und Antworten. Bei Fragen zum Projekt kommen Titel, Spalte, Priorität, Bereich und Termin von bis zu 300 offenen Karten dazu. Beschreibungen sind nicht dabei.',
+    'Codex erhält deine Frage und bis zu sechs vorherige Fragen und Antworten. Bei Fragen zum Projekt kommen Titel, Spalte, Priorität, Bereich und Termin von bis zu 300 offenen Karten dazu.',
     'Das Gespräch bleibt außerhalb des Teamchats und endet, wenn du das Projekt verlässt.', 'Privater Chat derzeit nicht verfügbar. Prüfe Verbindung, Projektzugriff und Projektpause.', 'Anfragen in 24 Std.',
     'Verbindung unterbrochen. Das Gespräch erscheint wieder, sobald dein Zugriff geprüft ist.',
     'Keine bestätigte Antwort erhalten. Deine Frage steht noch im Eingabefeld.'],
   en: ['Only you', 'Choose agent', 'No card', 'What would you like to know?',
-    'Codex receives your question and up to six previous exchanges. For questions about the project it also receives the title, column, priority, area and date of up to 300 open cards. Descriptions are not included.',
+    'Codex receives your question and up to six previous exchanges. For questions about the project it also receives the title, column, priority, area and date of up to 300 open cards.',
     'This chat stays outside the team chat and ends when you leave the project.', 'Private chat is unavailable. Check your connection, project access and pauses.', 'requests in 24 h',
     'Connection lost. The conversation returns once your access is checked.',
     'No confirmed answer arrived. Your question is still in the input field.'],
   fr: ['Vous seul', 'Choisir un agent', 'Sans carte', 'Quelle est votre question ?',
-    'Codex reçoit votre question et jusqu’à six échanges précédents. Pour les questions sur le projet s’ajoutent le titre, la colonne, la priorité, le domaine et la date de 300 cartes ouvertes au maximum. Les descriptions ne sont pas transmises.',
+    'Codex reçoit votre question et jusqu’à six échanges précédents. Pour les questions sur le projet s’ajoutent le titre, la colonne, la priorité, le domaine et la date de 300 cartes ouvertes au maximum.',
     'La discussion reste privée et se termine quand vous quittez le projet.', 'Discussion privée indisponible. Vérifiez la connexion, les droits et la pause du projet.', 'demandes en 24 h',
     'Connexion interrompue. La discussion revient dès que votre accès est vérifié.',
     'Aucune réponse confirmée. Votre question est toujours dans le champ de saisie.'],
   'zh-CN': ['仅自己可见', '选择智能体', '不附带卡片', '想了解什么？',
-    'Codex 将收到你的问题和最近六轮问答。涉及项目的问题还会附带最多 300 张未归档卡片的标题、列、优先级、范围和日期，不包括描述。',
+    'Codex 将收到你的问题和最近六轮问答。涉及项目的问题还会附带最多 300 张未归档卡片的标题、列、优先级、范围和日期。',
     '对话不会发布到团队，离开项目后结束。', '私聊暂不可用。请检查连接、项目权限和暂停状态。', '次请求（24 小时内）',
     '连接已中断。确认访问权限后，对话会重新显示。',
     '未收到已确认的回答。你的问题仍在输入框中。'],
   ru: ['Только для вас', 'Выбрать агента', 'Без карточки', 'Что вы хотите узнать?',
-    'Codex получит ваш вопрос и до шести предыдущих вопросов и ответов. К вопросам о проекте добавляются название, столбец, приоритет, область и срок не более 300 открытых карточек. Описания не передаются.',
+    'Codex получит ваш вопрос и до шести предыдущих вопросов и ответов. К вопросам о проекте добавляются название, столбец, приоритет, область и срок не более 300 открытых карточек.',
     'Беседа не попадает в командный чат и завершается, когда вы покидаете проект.', 'Личный чат недоступен. Проверьте подключение, доступ и паузу проекта.', 'запросов за 24 часа',
     'Соединение прервано. Беседа вернётся, как только доступ будет проверен.',
     'Подтверждённый ответ не получен. Ваш вопрос остался в поле ввода.'],
@@ -65,6 +66,7 @@ function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPri
   const language = useUiLanguage();
   const [privateLabel, choose, none, placeholder, context, privacy, unavailable, attempts, offline, unanswered] = copy[language];
   const t = teamManagerText[language], chat = projectChatText[language], replyText = managerReplyLabel(language);
+  const phrase = privateChatText.useText();
   const scope = useMemo(() => ({ workspaceId, projectId, memberId }), [workspaceId, projectId, memberId]);
   const [view, setView] = useState<PrivateChatView>();
   const [question, setQuestion] = useState(initialQuestion ?? '');
@@ -186,7 +188,7 @@ function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPri
     void send({ ...scope, action: 'ask', ticket: view.ticket, agentId: agent.id, question: question.trim(),
       ...(card && { cardId: card.id }), confirmed: true, language });
   }
-  function evidence({ basis, unproven, cards, evaluated, organize }: PrivateChatFinding, newest: boolean) {
+  function evidence({ basis, unproven, cards, evaluated, opened, organize }: PrivateChatFinding, newest: boolean) {
     const [counted, partly] = coverage[language];
     return <>
       {!!cards.length && <ul aria-label={replyText('cards')}>{cards.map(entry => {
@@ -196,6 +198,7 @@ function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPri
           : <strong>{entry.title}</strong>}<small>{entry.column} · {number}</small></li>;
       })}</ul>}
       {basis === 'general' ? <small>{chat.generalBasis}</small> : unproven && basis !== 'missing' && !cards.length && <small>{chat.unprovenBasis}</small>}
+      {!!opened && <small>{phrase('{0} {0|Beschreibung|Beschreibungen} gelesen', opened)}</small>}
       {evaluated && <small>{(evaluated.total === undefined ? partly : counted).replace('{cards}', String(evaluated.cards)).replace('{total}', String(evaluated.total))}</small>}
       {organize && newest && (view?.mayOrder ? <ProjectPlanningButton organize className="secondary-button small" chatGoal={organize} disabled={!!busy}
         scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }} onApplied={onPlanApplied} onOpenCard={onOpenCard} />
@@ -237,7 +240,7 @@ function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPri
       {!paused && <ManagerGap agentId={agent?.id ?? view.missingAgentId} usable={view.profiles.map(profile => profile.id)}
         disabled={!!busy} onChanged={() => void open()} />}
       {view.truncated && <small>{t.partial}</small>}
-      <small>{context} {t.warning}</small>
+      <small>{[context, phrase(descriptionNote[view.descriptions]), t.warning].join(language === 'zh-CN' ? '' : ' ')}</small>
       <textarea id="cloud-private-message" ref={input} rows={3} value={question} maxLength={maxQuestion}
         disabled={!!busy} aria-label={privateLabel} placeholder={placeholder} onChange={event => setQuestion(event.currentTarget.value)}
         onKeyDown={event => {

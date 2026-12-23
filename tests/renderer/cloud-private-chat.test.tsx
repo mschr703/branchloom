@@ -3,14 +3,16 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { CloudPrivateChat } from '../../src/renderer/components/CloudPrivateChat';
+import type { LanguagePreference } from '../../src/renderer/language';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { PrivateChatRequest, PrivateChatView } from '../../src/shared/cloud-private-chat';
 import { deviceManagerErrors as codes } from '../../src/shared/device-manager';
 
-async function fixture(initialQuestion = '', selected = false, onOpenCard?: (id: string) => void) {
+async function fixture(initialQuestion = '', selected = false, onOpenCard?: (id: string) => void, language: LanguagePreference = 'de') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const scope = { projectId: 'project', workspaceId: 'workspace', memberId: 'member' };
   const profile: PrivateChatView = { ...scope, ticket: 'ticket', agentId: selected ? 'agent' : null,
-    profiles: [{ id: 'agent', name: 'Lou', model: 'synthetic' }], attempts: 0, limit: 5, truncated: false,
+    profiles: [{ id: 'agent', name: 'Lou', model: 'synthetic' }], attempts: 0, limit: 5, truncated: false, descriptions: 'included',
     cards: [{ id: 'card', title: 'Waterwheel', column: 'Review' }] };
   const api = vi.fn(async (command: PrivateChatRequest): Promise<PrivateChatView | null> => {
     if (command.action === 'check' || command.action === 'close' || command.action === 'stop') return null;
@@ -25,7 +27,9 @@ async function fixture(initialQuestion = '', selected = false, onOpenCard?: (id:
   document.body.append(host);
   const root = createRoot(host);
   const show = (memberId = scope.memberId, question = initialQuestion, active = true) => act(async () => root.render(
-    <CloudPrivateChat {...scope} memberId={memberId} initialQuestion={question} active={active} onPrivateWork={onPrivateWork} onOpenCard={onOpenCard} />));
+    <UiLanguageContext.Provider value={language}>
+      <CloudPrivateChat {...scope} memberId={memberId} initialQuestion={question} active={active} onPrivateWork={onPrivateWork} onOpenCard={onOpenCard} />
+    </UiLanguageContext.Provider>));
   onTestFinished(async () => {
     await act(async () => root.unmount());
     host.remove(); vi.unstubAllGlobals();
@@ -264,9 +268,31 @@ it.each([true, false])('opens the ordering proposal only for an admin and only b
   expect(open()).toBeUndefined();
 });
 
-it('tells before sending what leaves the device', async () => {
+it.each([['included', /bis zu 300 offenen Karten.*bis zu zehn passenden Karten ist auch die Beschreibung dabei/u],
+  ['right', /bis zu 300 offenen Karten.*Beschreibungen sind nicht dabei.*nur Mitglieder, die Agenten starten dürfen/u],
+  ['service', /bis zu 300 offenen Karten.*Beschreibungen sind nicht dabei.*Teamserver/u]] as const)('tells before sending what leaves the device (%s)', async (descriptions, text) => {
   const f = await fixture();
-  expect(f.host.querySelector('.cloud-private-compose')!.textContent).toMatch(/bis zu 300 offenen Karten.*Beschreibungen/u);
+  f.profile.descriptions = descriptions;
+  await f.show('other');
+  await f.show();
+  expect(f.host.querySelector('.cloud-private-compose')!.textContent).toMatch(text);
+});
+
+it('corrects what leaves the device as soon as an answer shows that the service hands no descriptions over', async () => {
+  const f = await fixture('Was kostet die Limo?', true);
+  f.api.mockResolvedValueOnce({ ...f.profile, ticket: 'answered', descriptions: 'service', answer: 'Das steht nicht im Titel.', finding: { basis: 'missing', cards: [] } });
+  await f.enter();
+  expect(f.host.querySelector('.cloud-private-compose')!.textContent).toMatch(/Beschreibungen sind nicht dabei/u);
+  expect(f.host.querySelector('.cloud-private-log')!.textContent).not.toContain('gelesen');
+});
+
+it.each([['de', 1, '1 Beschreibung gelesen'], ['de', 3, '3 Beschreibungen gelesen'], ['en', 1, 'Read 1 description'], ['en', 3, 'Read 3 descriptions'],
+  ['fr', 3, '3 descriptions lues'], ['zh-CN', 3, '已读取 3 张卡片的描述'], ['ru', 3, 'Прочитано описаний: 3']] as const)('shows under the answer how many descriptions were read (%s, %i)', async (language, opened, text) => {
+  const f = await fixture('Was kostet die Limo?', true, undefined, language);
+  f.api.mockResolvedValueOnce({ ...f.profile, ticket: 'answered', answer: 'Drei Münzen.', finding: { basis: 'project', cards: [{ id: 'card', title: 'Waterwheel', column: 'Review' }], opened } });
+  await f.enter();
+  expect(f.host.querySelector('.cloud-private-log')!.textContent).toContain(text);
+  expect(f.host.querySelector('.cloud-private-log')!.textContent).not.toMatch(/\{|undefined/u);
 });
 
 it('says that the chosen agent is off, switches it on only on request and then opens again', async () => {

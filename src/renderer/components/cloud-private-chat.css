@@ -9,7 +9,7 @@
 .cloud-private-chat header div { margin-bottom: 4px; }
 .cloud-private-chat small { font-size: 13px; line-height: 1.45; color: var(--muted); }
 .cloud-private-log { flex: 1; min-height: 64px; overflow: auto; overflow-wrap: anywhere; }
-.cloud-private-log strong { font-size: 13px; }
+.cloud-private-log :is(div, li) > strong { font-size: 13px; }
 .cloud-private-log p { white-space: pre-wrap; line-height: 1.55; margin: 4px 0 16px; }
 .cloud-private-log > div { margin-bottom: 20px; }
 .cloud-private-log > div > p:last-of-type { margin-bottom: 0; }

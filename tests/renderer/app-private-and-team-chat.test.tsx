@@ -17,7 +17,7 @@ async function setup(projects = [{ id: 'project', name: 'Plan' }]) {
   vi.stubGlobal('confirm', confirm);
   const origin = 'https://teams.example.test';
   const scope = { workspaceId: 'team', projectId: 'project', memberId: 'me' };
-  const view: PrivateChatView = { ...scope, ticket: 'ticket', agentId: 'agent', attempts: 0, limit: 5, truncated: false,
+  const view: PrivateChatView = { ...scope, ticket: 'ticket', agentId: 'agent', attempts: 0, limit: 5, truncated: false, descriptions: 'included',
     profiles: [{ id: 'agent', name: 'Lou', model: 'synthetic' }], cards: [] };
   const waiting = Promise.withResolvers<PrivateChatView>();
   const cloudPrivateChat = vi.fn(async (command: PrivateChatRequest): Promise<PrivateChatView | null> =>

@@ -8,7 +8,7 @@ import type { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { deviceManagerErrors as errors } from '../../src/shared/device-manager';
 import { gameCards } from './synthetic-game-board';
 
-const reply = (answer: string, more: Partial<PrivateAnswer> = {}): PrivateAnswer => ({ answer, basis: 'project', citedCards: [], organizeGoal: '', ...more });
+const reply = (answer: string, more: Partial<PrivateAnswer> = {}): PrivateAnswer => ({ answer, basis: 'project', citedCards: [], organizeGoal: '', openCards: [], ...more });
 /** The numbers of the board list as the agent sees them. */
 const listed = (prompt: string) => JSON.parse(/^Board: (.*)$/mu.exec(prompt)![1]!) as
   { cards: { id: string; title: string; column: string }[]; notSupplied?: number | 'unknown' };
@@ -217,7 +217,7 @@ it('counts private questions apart from requests to the project manager', async 
 it('rejects an answer of the wrong shape', () => {
   expect(privateChatAnswer(reply('Text', { basis: 'general' }))).toEqual(reply('Text', { basis: 'general' }));
   for (const value of [null, {}, { answer: 'Text', basis: 'general' }, { ...reply('Text'), post: true }, reply(''), reply('x'.repeat(1801)),
-    { ...reply('Text'), basis: 'card' }, { ...reply('Text'), citedCards: [1] }, { ...reply('Text'), organizeGoal: null }, reply('-----BEGIN ' + 'PRIVATE KEY-----')])
+    { ...reply('Text'), basis: 'card' }, { ...reply('Text'), citedCards: [1] }, { ...reply('Text'), organizeGoal: null }, { ...reply('Text'), openCards: [1] }, { ...reply('Text'), openCards: undefined }, reply('-----BEGIN ' + 'PRIVATE KEY-----')])
     expect(() => privateChatAnswer(value)).toThrow(errors.invalidAnswer);
 });
 

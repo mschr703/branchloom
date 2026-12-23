@@ -7,7 +7,7 @@ import type { TeamRemoteClient } from '../../src/main/team-remote-client';
 import type { TeamConnectionSecret } from '../../src/main/team-connection-store';
 import { deviceManagerErrors as errors } from '../../src/shared/device-manager';
 
-const talk = (answer: string): PrivateAnswer => ({ answer, basis: 'general', citedCards: [], organizeGoal: '' });
+const talk = (answer: string): PrivateAnswer => ({ answer, basis: 'general', citedCards: [], organizeGoal: '', openCards: [] });
 
 function fixture(live = false) {
   const store = new StudioStore(':memory:');

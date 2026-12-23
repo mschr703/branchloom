@@ -42,7 +42,7 @@ import { ManagerDelegations, type AdviceRequest } from './manager-delegation';
 import { reviewTaskNotSent, type ManagerReviewTaskRequest } from '../shared/manager-review-task';
 
 type Remote = Pick<TeamRemoteClient, 'workspace' | 'projectMembers' | 'board' | 'teamManagerCoordination' | 'teamManagerSettings'>
-  & Partial<Pick<TeamRemoteClient, 'teamManagerDeputy' | 'memberRunEvents' | 'cardRunEvents' | 'listTeamTopicMutes' | 'managerReviewTask' | 'checkoutSession' | 'teamCoordination'>>;
+  & Partial<Pick<TeamRemoteClient, 'teamManagerDeputy' | 'memberRunEvents' | 'cardRunEvents' | 'listTeamTopicMutes' | 'managerReviewTask' | 'checkoutSession' | 'teamCoordination' | 'cardBrief'>>;
 type Code = typeof errors[keyof typeof errors];
 type Target = { id: string; revision: number; available: boolean };
 type Pending = { scope: DeviceManagerScope; agentId: string; digest: string; approval: string; expires: number;
@@ -715,7 +715,8 @@ export class DeviceManagerService {
       } finally { probing = false; }
     }, 6_000);
     // The CLI has its own deadline. Retain the lock until process cleanup or a reported unconfirmed stop.
-    const deadline = answerTime(effort) + 5_000;
+    // A private question may need the board, further cards and one correction. Each call keeps its own limit.
+    const deadline = answerTime(effort) * (active.personal ? 2 : 1) + 5_000;
     const timeout = setTimeout(() => controller.abort(errors.timeout), deadline);
     const expiry = active.deputy?.assignment ? setTimeout(() => controller.abort(errors.denied),
       Math.min(deadline, Math.max(0, active.deputy.assignment.expiresAt - Date.now()))) : undefined;

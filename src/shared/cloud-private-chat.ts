@@ -11,7 +11,11 @@ export type PrivateChatRequest = DeviceManagerScope & (
 
 export interface PrivateChatCard { id: string; title: string; column: string }
 /** What the answer rests on. */
-export interface PrivateChatFinding extends ProjectChatFinding { cards: PrivateChatCard[]; evaluated?: EvaluatedCards }
+export interface PrivateChatFinding extends ProjectChatFinding { cards: PrivateChatCard[]; evaluated?: EvaluatedCards;
+  /** Card descriptions that the agent could read for this answer. */ opened?: number }
+
+/** `right`: this person may not open descriptions in this project. `service`: the team service does not hand them over. */
+export type DescriptionAccess = 'included' | 'right' | 'service';
 
 export interface PrivateChatView extends DeviceManagerScope {
   ticket: string;
@@ -21,6 +25,7 @@ export interface PrivateChatView extends DeviceManagerScope {
   missingAgentId?: string;
   cards: PrivateChatCard[];
   truncated: boolean;
+  descriptions: DescriptionAccess;
   /** May open and approve an ordering proposal for this project. */
   mayOrder?: boolean;
   attempts: number;

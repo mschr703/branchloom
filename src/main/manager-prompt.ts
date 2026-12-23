@@ -21,11 +21,12 @@ export function organizeGoal(value: string, activeCards: number): string | undef
   return goal && activeCards > 1 ? goal : undefined;
 }
 
-export function boardPrompt(board: BoardContext, texts = true, without = 'this question was asked without them') {
+export function boardPrompt(board: BoardContext, texts: boolean | 'opened' = true, without = 'this question was asked without them') {
   const left = board.uncounted ? 'unknown' : board.total - board.rows.length;
   return [
     `Board is the list of ${left ? 'the most relevant' : 'all'} active cards with short IDs. ` +
-      (texts ? 'text is the beginning of a description. withheld means that the text was kept back because it looks like it contains a secret.'
+      (texts === 'opened' ? 'It holds no descriptions. Those of single cards follow in Opened.'
+        : texts ? 'text is the beginning of a description. withheld means that the text was kept back because it looks like it contains a secret.'
         : `Descriptions are not supplied, because ${without}. When a good answer needs them, say so.`) +
       ' info marks a card that the person keeps as information and not as work.' +
       (left ? `${left === 'unknown' ? ' More cards exist, their number is not known.' : ' notSupplied counts further cards.'} Say so when the answer needs all cards.` : ' No other active card exists.') + (board.rows.length || left ? '' : ' This project has no cards yet. Say so in your own words and offer a first step.'),
