@@ -9,7 +9,8 @@ import type { StudioAPI } from '../../src/shared/types';
 
 type Camera = { x: number; y: number; zoom: number };
 type FlowNode = { id: string; className?: string; selected?: boolean; data: { label?: React.ReactNode } };
-const flow = vi.hoisted(() => ({ camera: { x: 0, y: 0, zoom: 1 } as Camera, fits: [] as unknown[] }));
+type Drag = (event: { clientX: number; clientY: number }, node: object) => void;
+const flow = vi.hoisted(() => ({ camera: { x: 0, y: 0, zoom: 1 } as Camera, fits: [] as unknown[], drag: null as unknown as { over: Drag; drop: Drag; nodes: FlowNode[] } }));
 
 vi.mock('@xyflow/react', async importOriginal => {
   const React = await import('react');
@@ -18,8 +19,9 @@ vi.mock('@xyflow/react', async importOriginal => {
     Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' },
     MarkerType: { ArrowClosed: 'arrowclosed' }, SelectionMode: { Partial: 'partial' },
     useNodesState, NodeChangeset, useNodesStore: () => '', useViewportStore: () => '',
-    ReactFlow: ({ children, nodes, onInit, onNodeClick, onPaneClick }: { children: React.ReactNode; nodes: FlowNode[]; onInit: (api: unknown) => void;
+    ReactFlow: ({ children, nodes, onInit, onNodeClick, onPaneClick, onNodeDrag, onNodeDragStop }: { children: React.ReactNode; nodes: FlowNode[]; onInit: (api: unknown) => void; onNodeDrag: Drag; onNodeDragStop: Drag;
       onNodeClick: (event: unknown, node: FlowNode) => void; onPaneClick: (event: unknown) => void }) => {
+      flow.drag = { over: onNodeDrag, drop: onNodeDragStop, nodes };
       React.useEffect(() => { onInit({
         fitView: async (options: unknown) => { flow.fits.push(options); flow.camera = { x: -1, y: -1, zoom: .5 }; return true; },
         getViewport: () => flow.camera, setViewport: async (next: Camera) => { flow.camera = { x: next.x, y: next.y, zoom: next.zoom }; return true; },
@@ -36,9 +38,11 @@ vi.mock('@xyflow/react', async importOriginal => {
 });
 
 import { StudioStore } from '../../src/main/store';
-import { createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardNode, updateWhiteboardNode, whiteboardSnapshot } from '../../src/main/whiteboard';
+import { confirmWhiteboardEdgeDependency, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardNode, previewWhiteboardEdgeDependency,
+  updateWhiteboardNode, whiteboardSnapshot } from '../../src/main/whiteboard';
 import { WhiteboardHistory } from '../../src/main/whiteboard-history';
 import { createWhiteboardFreeLine, whiteboardFreeLines } from '../../src/main/whiteboard-lines';
+import { moveWhiteboardItems } from '../../src/main/whiteboard-move';
 import { WhiteboardView } from '../../src/renderer/components/WhiteboardView';
 import { setReduceMotion } from '../../src/renderer/motion';
 import type { SketchRequest } from '../../src/renderer/chat-sketch-layout';
@@ -74,6 +78,7 @@ async function open(fill: (add: (title: string, extra?: object) => string, proje
     deleteWhiteboardNode: vi.fn(async input => steps.record(projectId, () => deleteWhiteboardNode(store, input), [input.id])),
     createWhiteboardSection: async input => steps.record(projectId, () => createWhiteboardSection(store, input)),
     createWhiteboardFreeLine: async input => steps.record(projectId, () => createWhiteboardFreeLine(store, input)),
+    moveWhiteboardItems: vi.fn(async input => steps.record(projectId, () => moveWhiteboardItems(store, input))),
     stepWhiteboard: async input => steps.step(input),
   };
   const prior = Object.getOwnPropertyDescriptor(window, 'studio');
@@ -287,5 +292,146 @@ describe('sub-boards on the local Whiteboard', () => {
     await press(button('Öffnen: Automat'));
     expect(moves).toHaveLength(2);
     expect(document.querySelector('[data-level-change]')).toBeNull();
+  });
+});
+
+describe('moving boxes to another level', () => {
+  const city = (join: (from: string, to: string, label?: string) => void, add: (title: string, extra?: object) => string) => {
+    const [town, slot, price, machine] = [add('Stadt'), add('Einwurf', { x: 300 }), add('Preis', { x: 600 }), add('Automat', { subBoard: true, planState: 'accepted', x: 900 })] as const;
+    join(town, slot, 'führt zu'); join(slot, price);
+    return { town, slot, price, machine };
+  };
+  const openCity = async (more: (projectId: string, store: StudioStore) => void = () => undefined) => {
+    let ids!: ReturnType<typeof city>;
+    const view = await open((add, projectId, store) => { ids = city((sourceId, targetId, label) => { createWhiteboardEdge(store, { projectId, sourceId, targetId, label, planState: 'draft' }); }, add); more(projectId, store); });
+    const panel = () => view.host.querySelector<HTMLElement>('.wb-move');
+    const choose = async (name: string) => {
+      const option = [...panel()!.querySelectorAll('label')].find(item => item.textContent?.includes(name))!.querySelector('input')!;
+      await act(async () => { option.click(); });
+    };
+    const at = (title: string) => view.nodes().find(node => node.title === title)!;
+    const level = (title: string) => view.nodes().find(node => node.id === at(title).boardId)?.title ?? null;
+    return { ...view, ids, panel, choose, at, level };
+  };
+
+  it('shows what happens to the connections before a box goes into a sub-board', async () => {
+    const { host, studio, box, button, press, panel, choose, level, titles, ids } = await openCity();
+    await press(box('Einwurf'));
+    await press(button('Verschieben', host.querySelector('.wb-selection-bar')!));
+    expect(panel()).not.toBeNull();
+    await choose('Automat');
+    // Both connections would end in the sub-board. The person sees where they lead instead.
+    const listed = [...panel()!.querySelectorAll('li')].map(item => item.textContent).sort();
+    expect(listed).toEqual([expect.stringMatching(/Einwurf → Preis.*Automat → Preis/), expect.stringMatching(/Stadt → Einwurf.*Stadt → Automat/)]);
+    expect(level('Einwurf')).toBeNull();
+    expect(studio.moveWhiteboardItems).not.toHaveBeenCalled();
+    await press(button('Verschieben', panel()!));
+    expect(level('Einwurf')).toBe('Automat');
+    expect(titles()).not.toContain('Einwurf');
+    expect(panel()).toBeNull();
+    // The sub-board is marked, so that opening it is one step away.
+    expect(box('Automat')!.classList.contains('selected')).toBe(true);
+    expect(box('Automat')!.textContent).toContain('1 Element');
+    await press(button('Rückgängig'));
+    expect(level('Einwurf')).toBeNull();
+    expect(titles()).toContain('Einwurf');
+    expect(ids.slot).toBe(box('Einwurf')!.dataset.id);
+  });
+
+  it('turns a marked group into a new sub-board', async () => {
+    const { host, button, press, panel, level, box, titles } = await openCity();
+    await press(button('Alle auswählen'));
+    expect(host.querySelector('.wb-selection-bar')).not.toBeNull();
+    await press(button('Verschieben', host.querySelector('.wb-selection-bar')!));
+    // Everything is marked, so nothing is left to lie beside: a new sub-board is the only place.
+    const name = panel()!.querySelector<HTMLInputElement>('input:not([type="radio"])')!;
+    expect(name.value).toBe('Unterboard');
+    expect(panel()!.textContent).toContain('Kommt mit: Boxen 3 · Unterboards 1 · Verbindungen 2');
+    await act(async () => { setText(name, ''); });
+    expect(button('Verschieben', panel()!).disabled).toBe(true);
+    await act(async () => { setText(name, 'Straße'); });
+    await press(button('Verschieben', panel()!));
+    expect(titles()).toEqual(['Straße']);
+    expect(['Stadt', 'Einwurf', 'Preis', 'Automat'].map(level)).toEqual(['Straße', 'Straße', 'Straße', 'Straße']);
+    expect(box('Straße')!.textContent).toContain('4 Elemente');
+  });
+
+  it('brings a box back one level up', async () => {
+    const { host, box, button, press, panel, choose, level, path, titles } = await openCity();
+    await press(box('Preis')); await press(button('Verschieben', host.querySelector('.wb-selection-bar')!)); await choose('Automat');
+    await press(button('Verschieben', panel()!));
+    await press(button('Öffnen: Automat'));
+    await press(box('Preis')); await press(button('Verschieben', host.querySelector('.wb-selection-bar')!));
+    await choose('Whiteboard');
+    await press(button('Verschieben', panel()!));
+    expect(level('Preis')).toBeNull();
+    expect(path()).toBe('Whiteboard/Automat');
+    expect(titles()).toEqual([]);
+  });
+
+  it('explains why a binding start order keeps a box where it is', async () => {
+    const { host, button, press, panel, choose, box, level } = await openCity((projectId, store) => {
+      const columnId = store.snapshot(projectId).columns[0]!.id;
+      const [first, second] = ['Zuerst', 'Danach'].map(title => { const card = store.createCard({ projectId, columnId, title });
+        return createWhiteboardNode(store, { projectId, title, x: 0, y: 500, reference: { kind: 'card', cardId: card.id } }); });
+      const edge = createWhiteboardEdge(store, { projectId, sourceId: first!.id, targetId: second!.id });
+      const preview = previewWhiteboardEdgeDependency(store, { projectId, edgeId: edge.id, direction: 'source-before-target' });
+      confirmWhiteboardEdgeDependency(store, { projectId, edgeId: edge.id, direction: 'source-before-target', previewToken: preview.previewToken });
+    });
+    await press(box('Einwurf')); await press(box('Zuerst'));
+    await press(button('Verschieben', host.querySelector('.wb-selection-bar')!)); await choose('Automat');
+    expect(panel()!.querySelector('[role="alert"]')!.textContent).toContain('Zuerst → Danach');
+    expect(button('Verschieben', panel()!).disabled).toBe(true);
+    await press(button('Abbrechen', panel()!));
+    expect(panel()).toBeNull();
+    expect(level('Zuerst')).toBeNull();
+  });
+
+  it('shows the new preview when the board changed in the meantime', async () => {
+    const { host, store, projectId, ids, button, press, panel, choose, box, level } = await openCity();
+    await press(box('Preis')); await press(button('Verschieben', host.querySelector('.wb-selection-bar')!)); await choose('Automat');
+    expect(panel()!.querySelectorAll('li')).toHaveLength(1);
+    createWhiteboardEdge(store, { projectId, sourceId: ids.town, targetId: ids.price, planState: 'draft' });
+    await press(button('Verschieben', panel()!));
+    expect(level('Preis')).toBeNull();
+    expect(host.textContent).toContain('inzwischen geändert');
+    expect(panel()!.querySelectorAll('li')).toHaveLength(2);
+    await press(button('Verschieben', panel()!));
+    expect(level('Preis')).toBe('Automat');
+  });
+
+  const drag = async (id: string, to: { x: number; y: number }, drop = true) => {
+    const node = { ...flow.drag.nodes.find(item => item.id === id)!, position: to }, event = { clientX: to.x + 10, clientY: to.y + 10 };
+    await act(async () => { flow.drag.over(event, node); });
+    if (drop) { await act(async () => { flow.drag.drop(event, node); }); await wait(); }
+  };
+
+  it('takes a box that is dropped on a sub-board', async () => {
+    const { button, box, level, panel, projectId, store, nodes } = await openCity((projectId, store) => { createWhiteboardNode(store, { projectId, title: 'Zettel', x: 40, y: 400, planState: 'draft' }); });
+    const note = nodes().find(node => node.title === 'Zettel')!.id;
+    await drag(note, { x: 920, y: 60 }, false);
+    expect(box('Automat')!.className).toContain('wb-board-drop');
+    await drag(note, { x: 500, y: 600 }, false);
+    expect(box('Automat')!.className).not.toContain('wb-board-drop');
+    await drag(note, { x: 920, y: 60 });
+    // Nothing about it needs a decision, so it is simply inside. One step brings it back.
+    expect(panel()).toBeNull();
+    expect(level('Zettel')).toBe('Automat');
+    await act(async () => { button('Rückgängig').click(); }); await wait();
+    expect(whiteboardSnapshot(store, projectId).nodes.find(node => node.id === note)).toMatchObject({ x: 40, y: 400 });
+    expect(level('Zettel')).toBeNull();
+  });
+
+  it('asks first when connections of the dropped box would change', async () => {
+    const { button, press, box, level, panel, ids, at } = await openCity();
+    await drag(ids.slot, { x: 920, y: 60 });
+    expect(level('Einwurf')).toBeNull();
+    expect(at('Einwurf')).toMatchObject({ x: 300, y: 40 });
+    expect(flow.drag.nodes.find(node => node.id === ids.slot)).toMatchObject({ position: { x: 300, y: 40 } });
+    expect(panel()!.querySelector<HTMLInputElement>('input:checked')!.closest('label')!.textContent).toContain('Automat');
+    expect(panel()!.querySelectorAll('li')).toHaveLength(2);
+    expect(box('Automat')!.className).not.toContain('wb-board-drop');
+    await press(button('Verschieben', panel()!));
+    expect(level('Einwurf')).toBe('Automat');
   });
 });

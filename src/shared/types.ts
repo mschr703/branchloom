@@ -658,6 +658,7 @@ export interface StudioAPI {
   promoteWhiteboardNodeToCard(input: WhiteboardTaskPromotionInput & { expectedUpdatedAt: string; previewToken: string }): Promise<Card>;
   openWhiteboardMaterialUrl(input: { projectId: string; nodeId: string }): Promise<void>;
   deleteWhiteboardNode(input: { projectId: string; id: string; contents?: number }): Promise<void>;
+  moveWhiteboardItems(input: import('./whiteboard-move').WhiteboardMoveInput): Promise<void>;
   createWhiteboardEdge(input: { projectId: string; sourceId: string; targetId: string; label?: string; lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker; planState?: 'draft' | 'accepted'; expectedSourceUpdatedAt?: string; expectedTargetUpdatedAt?: string }): Promise<WhiteboardEdge>;
   acceptWhiteboardEdgeDraft(input: { projectId: string; edgeId: string; expectedUpdatedAt: string }): Promise<WhiteboardEdge>;
   previewWhiteboardEdgeDependency(input: { projectId: string; edgeId: string; direction: 'source-before-target' | 'target-before-source' }): Promise<WhiteboardEdgeDependencyPreview>;

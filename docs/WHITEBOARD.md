@@ -50,6 +50,10 @@ Ein **Unterboard** ist eine Box mit einem eigenen Whiteboard darin. Du legst es 
 
 Boxen, Bereiche, Linien und Verbindungen gehören zu der Ebene, auf der du sie anlegst. Verbindungen über zwei Ebenen gibt es nicht. **Box finden** sucht auf allen Ebenen und zeigt den Weg dazu. **Board-Karten** und **Git-Struktur ansehen** gibt es auf der obersten Ebene.
 
+**Verschieben** in der Leiste über deiner Auswahl legt Boxen, Bereiche und freie Linien in ein Unterboard dieser Ebene, in ein neues Unterboard oder eine Ebene höher. Branchloom zeigt vorher, was mitkommt und welche Verbindungen sich ändern. Verbindungen innerhalb der Auswahl bleiben. Führt eine Verbindung nach draußen, zeigt sie danach auf das Unterboard. Führen mehrere danach zur selben Box, werden sie zu einer mit allen Beschriftungen. Eine Verbindung zu dem Unterboard, in das die Box kommt, entfällt. Die Anordnung der Auswahl bleibt erhalten, vorhandener Inhalt wird nicht überdeckt. Ein Bereich kommt mit, wenn alle seine Boxen mitkommen.
+
+Du kannst eine einzelne Box auch auf ein Unterboard ziehen. Ändert sich keine Verbindung, liegt sie sofort darin. Sonst bleibt sie an ihrem Platz, bis du die Vorschau bestätigst. Eine bestätigte Startreihenfolge oder eine Verbindung mit eigener Karte, die nach draußen führt, sperrt das Verschieben. Löse sie zuerst oder nimm beide Boxen mit. **Rückgängig** nimmt das ganze Verschieben in einem Schritt zurück.
+
 Vor dem Entfernen nennt Branchloom, wie viele Boxen, Unterboards, Bereiche, Verbindungen und Linien mit verschwinden. **Rückgängig** bringt das Unterboard mit seinem Inhalt zurück, solange die App offen ist.
 
 Ein Unterboard ist nur eine Ordnung auf der Fläche. Es wird keine Karte und kein Auftrag. Der Agent erhält nur, was du auf der offenen Ebene auswählst. Im Team-Whiteboard gibt es Unterboards noch nicht, und ein Projekt mit Unterboards lässt sich noch nicht mit dem Team teilen. Eine ältere Branchloom-Version zeigt alle Ebenen nebeneinander auf einer Fläche, der Inhalt bleibt erhalten.

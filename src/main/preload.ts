@@ -438,6 +438,7 @@ const studio: StudioAPI = {
   updateWhiteboardSection: (input) => invoke('updateWhiteboardSection', input),
   deleteWhiteboardSection: (input) => invoke('deleteWhiteboardSection', input),
   deleteWhiteboardNode: (input) => invoke('deleteWhiteboardNode', input),
+  moveWhiteboardItems: (input) => invoke('moveWhiteboardItems', input),
   createWhiteboardEdge: (input) => invoke('createWhiteboardEdge', input),
   acceptWhiteboardEdgeDraft: (input) => invoke('acceptWhiteboardEdgeDraft', input),
   previewWhiteboardEdgeDependency: (input) => invoke('previewWhiteboardEdgeDependency', input),

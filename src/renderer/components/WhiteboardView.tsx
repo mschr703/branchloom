@@ -15,16 +15,19 @@ import { WHITEBOARD_CHANGES_CONFLICT } from '../../shared/whiteboard-changes';
 import { useWhiteboardHints } from './whiteboard-tool-language';
 import { WhiteboardBoardMap } from './WhiteboardBoardMap';
 import { WhiteboardPath } from './WhiteboardPath';
+import { WhiteboardMove } from './WhiteboardMove';
 import { useWhiteboardLevelText } from './whiteboard-level-language';
 import { changedLevels, useLevelArrival, useWhiteboardLevels } from '../whiteboard-levels';
+import { useWhiteboardMove, type MarkedItems } from '../whiteboard-move';
 import { whiteboardInside, whiteboardLevel, whiteboardPath } from '../../shared/whiteboard-levels';
+import { whiteboardMoveKey, whiteboardMovePlan } from '../../shared/whiteboard-move';
 import { WhiteboardLocalBatch } from './WhiteboardLocalBatch';
 import { useKeyHints } from './ShortcutKeys';
 import { whiteboardFit, whiteboardFocus, WhiteboardShortcuts, useWhiteboardKeys } from './WhiteboardShortcuts';
 import { whiteboardEdgeTypes } from './WhiteboardLine';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlow, Background, Controls, MiniMap, MarkerType, NodeChangeset, NodeResizer, Position, SelectionMode, useNodesState, type Connection, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
-import { ArrowLeft, ArrowRight, CheckSquare2, Columns2, ExternalLink, FileText, Folder, FolderTree, Image as ImageIcon, Layers2, LayoutList, Link2, Minus, MousePointer2, Plus, Ruler, StickyNote, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckSquare2, Columns2, ExternalLink, FileText, Folder, FolderInput, FolderTree, Image as ImageIcon, Layers2, LayoutList, Link2, Minus, MousePointer2, Plus, Ruler, StickyNote, Trash2 } from 'lucide-react';
 import type { ProjectSnapshot, WhiteboardEdge, WhiteboardEdgeDependencyPreview, WhiteboardFreeLine, WhiteboardNode, WhiteboardNodeShape, WhiteboardReference, WhiteboardSection, WhiteboardSnapshot, WhiteboardTaskPromotionPreview } from '../../shared/types';
 import { MAX_WHITEBOARD_IMAGE_SOURCE_BYTES } from '../../shared/types';
 import type { RepoMapProposal, RepoMapImportResult } from '../../shared/repo-map';
@@ -226,6 +229,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const [flowNodes, setFlowNodes, changeSaved] = useNodesState<Node>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [insertion, setInsertion] = useState<ColumnDrop | null>(null);
+  /** The sub-board a dragged box would go into. */
+  const [dropBoardId, setDropBoardId] = useState<string | null>(null);
   const [movingColumn, setMovingColumn] = useState<ColumnMove | null>(null);
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
   const [sectionFields, setSectionFields] = useState({ title: '', width: '', height: '' });
@@ -270,6 +275,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const [selectArea, setSelectArea] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
   const [areaIds, setAreaIds] = useState<string[]>([]);
+  const markedItems: MarkedItems = selectArea ? { nodeIds: areaIds, sectionIds: [], lineIds: [] }
+    : { nodeIds: selected ? [selected] : [], sectionIds: selectedSectionId ? [selectedSectionId] : [], lineIds: selectedFreeLineId ? [selectedFreeLineId] : [] };
+  const wholeWithLines = useMemo(() => ({ ...whole, lines: allLines }), [whole, allLines]);
+  const levelMove = useWhiteboardMove({ whole: wholeWithLines, from: boardId, marked: markedItems });
   const selectionChat = useSelectionChat(selectArea && areaIds.length > 0);
   const [areaFilter, setAreaFilter] = useState('');
   const [nodeQuery, setNodeQuery] = useState('');
@@ -578,8 +587,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     return () => { window.removeEventListener('resize', revealBoard); cancelAnimationFrame(frame); };
   }, [flowReady, showRepository, board.sections]);
 
-  const positionedNodes = useMemo(() => showRepository ? flowNodes : previewColumns(flowNodes, board, movingColumn, insertion),
-    [flowNodes, board, movingColumn, insertion, showRepository]);
+  const positionedNodes = useMemo(() => showRepository ? flowNodes : previewColumns(flowNodes, board, movingColumn, insertion)
+    .map(node => node.id === dropBoardId ? { ...node, className: node.className + ' wb-board-drop' } : node),
+    [flowNodes, board, movingColumn, insertion, dropBoardId, showRepository]);
   const canvasNodes = useMemo<Node[]>(() => newNodeDraft && !showRepository ? [...positionedNodes, { id: 'whiteboard-unsaved-draft', measured, position: moving ?? { x: newNodeDraft.x, y: newNodeDraft.y },
     style: draftSizeStyle(newNodeDraft.widthText, newNodeDraft.heightText),
     sourcePosition: Position.Right, targetPosition: Position.Left, data: { label: <div className="wb-node-content">
@@ -597,10 +607,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     type: 'straight', className: 'wb-proposal-edge' })) ?? [] : [...board.edges.map((item) => ({ id: item.id, source: item.sourceId, target: item.targetId, label: item.label || undefined,
     type: 'boxLine', style: { strokeDasharray: item.lineStyle === 'dashed' ? '6 4' : 'none' },
     markerEnd: item.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--muted)' } : undefined,
-    className: `wb-edge${item.planState === 'draft' ? ' wb-edge-draft' : ''}${areaIds.includes(item.sourceId) && areaIds.includes(item.targetId) ? ' wb-edge-selection' : ''}` })), ...(newEdgeDraft ? [{ id: 'whiteboard-unsaved-edge', source: newEdgeDraft.sourceId, target: newEdgeDraft.targetId,
+    className: `wb-edge${item.planState === 'draft' ? ' wb-edge-draft' : ''}${areaIds.includes(item.sourceId) && areaIds.includes(item.targetId) ? ' wb-edge-selection' : ''}${levelMove.changing.has(item.id) ? ' wb-edge-changing' : ''}` })), ...(newEdgeDraft ? [{ id: 'whiteboard-unsaved-edge', source: newEdgeDraft.sourceId, target: newEdgeDraft.targetId,
     label: newEdgeDraft.label || undefined, type: 'boxLine', style: { strokeDasharray: newEdgeDraft.lineStyle === 'dashed' ? '6 4' : 'none' },
     markerEnd: newEdgeDraft.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--accent)' } : undefined,
-    className: 'wb-unsaved-edge' }] : [])], [board.edges, overview, showRepository, newEdgeDraft, areaIds]);
+    className: 'wb-unsaved-edge' }] : [])], [board.edges, overview, showRepository, newEdgeDraft, areaIds, levelMove.changing]);
   const { open: comparing, preview: previewReview } = review;
   // A floating chat would hide what is being compared. It moves beside the canvas and stays there for the rest of this conversation.
   const [comparedInChat, setComparedInChat] = useState(false);
@@ -657,13 +667,15 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const memberColumn = board.sections?.find(section => section.layout === 'column' && section.id === selectedNode?.sectionId);
   const stack = memberColumn ? columnMembers(board.nodes, memberColumn.id) : [];
   const stackIndex = stack.findIndex(node => node.id === selectedNode?.id);
-  const inspectorVisible = showRepository || Boolean(sketching || newNodeDraft || newEdgeDraft || selectedNode || (selectedSection && !selectedColumn) || edge || selectArea || lineMode || freeLineDraft || selectedFreeLine);
+  const inspectorVisible = showRepository || Boolean(sketching || newNodeDraft || newEdgeDraft || selectedNode || (selectedSection && !selectedColumn) || edge || selectArea || lineMode || freeLineDraft || selectedFreeLine || levelMove.open);
   const sectionDirty = Boolean(selectedSection && (sectionFields.title !== selectedSection.title
     || sectionFields.width !== String(selectedSection.width) || sectionFields.height !== String(selectedSection.height)));
   const freeLineDirty = Boolean(selectedFreeLine && freeLineEdit && (freeLineEdit.x1 !== selectedFreeLine.x1
     || freeLineEdit.y1 !== selectedFreeLine.y1 || freeLineEdit.x2 !== selectedFreeLine.x2 || freeLineEdit.y2 !== selectedFreeLine.y2
     || freeLineEdit.label !== selectedFreeLine.label || freeLineEdit.lineStyle !== selectedFreeLine.lineStyle
     || freeLineEdit.endMarker !== selectedFreeLine.endMarker));
+  const canMove = !snapshot.team && !busy && !loading && !areaBusy && !autoSaving && !contentDirty && !geometryPending && !sectionDirty && !freeLineDirty
+    && !newNodeDraft && !newEdgeDraft && !freeLineDraft && !review.open && !showRepository;
   const wbLabels = useWhiteboardLabels();
   const extraDraft = Boolean(newNodeDraft && (newNodeDraft.description.trim() || newNodeDraft.materialUrl.trim()
     || newNodeDraft.checklistItems.some(item => item.text.trim()) || newNodeDraft.referenceKind !== 'none'));
@@ -872,6 +884,36 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     finally { if (latestProjectId.current === projectId) { setBusy(false); setError(failure.includes(WHITEBOARD_STEP_CONFLICT) ? hints.stepConflict : failure); } }
   }
 
+  /** Opens the preview. Nothing moves before the person confirms it. */
+  function beginMove(items = markedItems, to?: string) {
+    if (!canMove) return;
+    const area = board.sections?.find(item => item.id === items.sectionIds[0]);
+    setToolPaletteOpen(false); setEditing('');
+    levelMove.begin(items, area && !items.nodeIds.length ? area.title : levelText.board, to);
+  }
+
+  async function moveMarked(input = levelMove.input): Promise<void> {
+    if (!input || !canMove) return;
+    connector.stop(); setBusy(true); setError('');
+    let failure = '';
+    try { await window.studio.moveWhiteboardItems({ projectId, ...input }); }
+    catch (reason) { failure = message(reason); }
+    try {
+      const [next, lines] = await Promise.all([window.studio.whiteboard(projectId), window.studio.whiteboardFreeLines(projectId)]);
+      if (latestProjectId.current !== projectId) return;
+      setBoard(next); setFreeLines(lines);
+      if (!failure) {
+        levelMove.close(); setSelectArea(false); clearAreaSelection();
+        // The sub-board that took the items is marked. Opening it or taking the step back is close by.
+        const door = next.nodes.find(node => node.id === input.boardId && (node.boardId ?? null) === boardId);
+        setSelected(door?.id ?? null); setDraft(door ? draftOf(door) : emptyDraft());
+        setSizeFields({ width: dimensionText(door?.width ?? null), height: dimensionText(door?.height ?? null) });
+        setSelectedSectionId(null); setSelectedFreeLineId(null);
+      }
+    } catch (reason) { failure ||= message(reason); }
+    finally { if (latestProjectId.current === projectId) { setBusy(false); setError(failure); } }
+  }
+
   function placeFor(dropPoint: { x: number; y: number } | undefined, width: number, into?: WhiteboardSection) {
     const index = board.nodes.length;
     const canvas = document.querySelector('.wb-canvas .react-flow');
@@ -1069,14 +1111,28 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     return [...(board.sections ?? [])].reverse().find((item) => item.layout !== 'column' && centerX >= item.x && centerX <= item.x + item.width && centerY >= item.y && centerY <= item.y + item.height)?.id ?? null;
   }
 
-  function columnTarget(event: unknown, node: Node) {
-    if (!board.sections?.some(section => section.layout === 'column')) return null;
+  function dragPoint(event: unknown, node: Node) {
     const mouse = event as { clientX?: number; clientY?: number; changedTouches?: TouchList } | null;
     const source = mouse?.changedTouches?.[0] ?? mouse;
     const point = typeof source?.clientX === 'number' && typeof source.clientY === 'number'
       ? flowApi.current?.screenToFlowPosition({ x: source.clientX, y: source.clientY }) : null;
-    return columnDrop(board, point ?? { x: node.position.x + (node.measured?.width ?? 220) / 2,
-      y: node.position.y + (node.measured?.height ?? 100) / 2 }, node.id);
+    return point ?? { x: node.position.x + (node.measured?.width ?? 220) / 2, y: node.position.y + (node.measured?.height ?? 100) / 2 };
+  }
+
+  function columnTarget(event: unknown, node: Node) {
+    if (!board.sections?.some(section => section.layout === 'column')) return null;
+    return columnDrop(board, dragPoint(event, node), node.id);
+  }
+
+  /** The sub-board under the pointer while a saved box is dragged. */
+  function boardTarget(event: unknown, node: Node): string | null {
+    if (snapshot.team || showRepository || !board.nodes.some(item => item.id === node.id)) return null;
+    const { x, y } = dragPoint(event, node);
+    return board.nodes.find(item => {
+      if (!item.subBoard || item.id === node.id) return false;
+      const { width, height } = { ...whiteboardColumnNodeSize(item), ...flowNodes.find(drawn => drawn.id === item.id)?.measured };
+      return x >= item.x && x <= item.x + width && y >= item.y && y <= item.y + height;
+    })?.id ?? null;
   }
 
   async function moveSection(section: WhiteboardSection, point: { x: number; y: number }) {
@@ -1087,7 +1143,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   }
 
   function finishDrag(event: unknown, node: Node) {
-    setInsertion(null);
+    setInsertion(null); setDropBoardId(null);
     const section = board.sections?.find(item => 'whiteboard-section:' + item.id === node.id);
     const original = board.nodes.find(item => item.id === node.id);
     if (!mayLeaveNode(node.id)) {
@@ -1099,6 +1155,17 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     }
     if (section) { void moveSection(section, node.position); return; }
     if (showRepository) return;
+    const into = canMove ? boardTarget(event, node) : null;
+    if (into && original) {
+      // Until it is certain, the box stays where it was.
+      setFlowNodes(nodes => nodes.map(item => item.id === node.id ? { ...item, position: { x: original.x, y: original.y } } : item));
+      setSelected(node.id); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null); setMoveDraft(null);
+      const items = { nodeIds: [node.id], sectionIds: [], lineIds: [], boardId: into };
+      const plan = whiteboardMovePlan(wholeWithLines, items);
+      if (typeof plan === 'string' || plan.joined.length || plan.removed.length || plan.blocked.length) beginMove(items, into);
+      else void moveMarked({ ...items, expected: whiteboardMoveKey(plan) });
+      return;
+    }
     const target = columnTarget(event, node);
     const { x, y } = target ?? node.position;
     const sectionId = target?.id ?? sectionAt(x, y, node.measured?.width);
@@ -1823,13 +1890,15 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const selectionKind = selectedNode?.subBoard && !newNodeDraft ? levelText.board : newNodeDraft?.contentKind === 'checklist' || selectedNode?.contentKind === 'checklist' ? tx('Aufgabenliste') : selectedNode?.contentKind === 'image' ? tx('Bild') : newNodeDraft ? tx('Entwurf') : selectedColumn ? tx('Spalte') : selectedSection ? tx('Bereich') : edge ? tx('Verbindung') : selectedFreeLine ? tx('Linie') : selectedNode?.materialUrl ? tx('Weblink') : selectedNode?.shape === 'note' ? tx('Notiz') : tx('Element');
   const markedIds = selectArea ? areaIds : newNodeDraft ? ['whiteboard-unsaved-draft'] : selectedNode ? [selectedNode.id]
     : selectedSection ? ['whiteboard-section:' + selectedSection.id] : edge ? [edge.sourceId, edge.targetId] : [];
+  const moveAction = !snapshot.team && <button type="button" data-wb-move="open" aria-pressed={Boolean(levelMove.open)} disabled={!canMove}
+    onClick={() => levelMove.open ? levelMove.close() : beginMove()}><FolderInput size={18} aria-hidden="true" /><span>{levelText.move}</span></button>;
   const selectionActions = selectionVisible && <WhiteboardSelectionBar ids={markedIds} count={selectArea ? areaIds.length : 0}
     label={selectArea ? tx('Auswahl') : selectionKind}
     box={selectedFreeLine ? { x: Math.min(selectedFreeLine.x1, selectedFreeLine.x2), y: Math.min(selectedFreeLine.y1, selectedFreeLine.y2),
       width: Math.abs(selectedFreeLine.x2 - selectedFreeLine.x1), height: Math.abs(selectedFreeLine.y2 - selectedFreeLine.y1) } : undefined}
     onClear={selectArea ? clearAreaSelection : backToLibrary}>
-    {selectArea ? !snapshot.team && <button type="button" disabled={batchDisabled} onClick={() => setBatchOpen(true)}>
-      <LayoutList size={18} aria-hidden="true" /><span>{tx('Sammelvorschau')}</span></button> : <>
+    {selectArea ? !snapshot.team && <><button type="button" disabled={batchDisabled} onClick={() => setBatchOpen(true)}>
+      <LayoutList size={18} aria-hidden="true" /><span>{tx('Sammelvorschau')}</span></button>{moveAction}</> : <>
             {(newNodeDraft?.contentKind === 'checklist' || selectedNode?.contentKind === 'checklist') ? <>
               <button type="button" onClick={focusChecklistTitle}><StickyNote size={18} aria-hidden="true" /><span>{tx('Titel')}</span></button>
               <button type="button" disabled={busy || Boolean(selectedNode?.checklistError) || (newNodeDraft?.checklistItems.length ?? draft.checklistItems.length) >= 50} onClick={addContextTask}><Plus size={18} aria-hidden="true" /><span>{tx('Aufgabe')}</span></button>
@@ -1851,6 +1920,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
             {selectedNode?.reference?.kind === 'card' ? <button type="button" onClick={() => { if (selectedNode.reference?.kind === 'card') onOpenCard(selectedNode.reference.cardId); }}><ArrowRight size={18} aria-hidden="true" /><span>{tx('Karte')}</span></button> : canPromoteSelectedNode ? <button type="button" onClick={() => { setPromoteOpen(true); setTimeout(() => focusDetail('promote'), 0); }}><ArrowRight size={18} aria-hidden="true" /><span>Board</span></button> : null}
             {edge ? <><button type="button" onClick={() => focusDetail('line-style')}><Minus size={18} aria-hidden="true" /><span>{tx('Stil')}</span></button>{edge.cardId ? <button type="button" onClick={() => onOpenCard(edge.cardId!)}><ArrowRight size={18} aria-hidden="true" /><span>{tx('Karte')}</span></button> : null}</> : null}
             {selectedFreeLine ? <button type="button" onClick={() => focusDetail('line-style')}><Minus size={18} aria-hidden="true" /><span>{tx('Stil')}</span></button> : null}
+            {(selectedNode || selectedSection || selectedFreeLine) && !newNodeDraft && moveAction}
             {selectedNode ? <button type="button" className="is-danger" disabled={busy} onClick={deleteNode}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : selectedSection ? <button type="button" className="is-danger" disabled={busy} onClick={deleteSection}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : edge ? <button type="button" className="is-danger" disabled={busy} onClick={() => void run(async () => { await window.studio.deleteWhiteboardEdge({ projectId, id: edge.id }); setSelectedEdge(null); setCardDraft(null); })}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : selectedFreeLine ? <button type="button" className="is-danger" disabled={busy} onClick={() => void deleteFreeLine()}><Trash2 size={18} aria-hidden="true" /><span>{tx('Entfernen')}</span></button> : null}
     </>}
   </WhiteboardSelectionBar>;
@@ -1933,7 +2003,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           onInit={(instance) => { flowApi.current = instance; setFlowReady(true); }}
           onNodeDrag={(event, node) => {
             if (node.type === 'whiteboardSection') return;
-            const target = columnTarget(event, node);
+            const inside = canMove ? boardTarget(event, node) : null;
+            setDropBoardId(inside);
+            const target = inside ? null : columnTarget(event, node);
             setInsertion(previous => previous?.id === target?.id && previous?.top === target?.top ? previous : target);
           }}
           onNodeDragStop={finishDrag}
@@ -1999,6 +2071,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
             <button className="primary-button" type="button" disabled={mapBusy} onClick={() => setMapProposal(automaticProposal)}>Struktur prüfen und übernehmen</button></> : null}
           <button className="secondary-button" type="button" disabled={automaticMapBusy} onClick={() => { setAutomaticProposal(null); setAutomaticProposalProjectId(null); setAutomaticMapError(''); setSelectedProposal(null); setRepoRevision((value) => value + 1); }}>Git-Stand neu lesen</button>
           <p>Erst nach deiner Auswahl wird ein Vorschlag lokal gespeichert.</p></section>
+        : levelMove.open ? <WhiteboardMove key={levelMove.open.fresh} move={levelMove} nodes={whole.nodes} busy={!canMove} onMove={() => void moveMarked()}
+          onCancel={() => { levelMove.close(); canvasRef.current?.querySelector<HTMLElement>('[data-wb-move]')?.focus(); }}
+          boards={board.nodes.filter(node => node.subBoard && !markedItems.nodeIds.includes(node.id)).map(({ id, title }) => ({ id, title, holds: levelText.count(contents.get(id)!) }))}
+          above={boardId ? { id: levels.path.at(-2)?.id ?? null, title: levels.path.at(-2)?.title ?? 'Whiteboard' } : undefined} />
         : lineMode ? <><h3>{tx('Linie zeichnen')}</h3><p>Ziehe eine gerade Linie auf der Arbeitsfläche. Die Linie bleibt Entwurf, bis du sie übernimmst. Für die Tastatur kannst du eine Linie in der Mitte anlegen und ihre Koordinaten anpassen.</p><button type="button" className="secondary-button" onClick={startKeyboardLine}>Linie in der Mitte entwerfen</button><button type="button" className="text-button" onClick={() => { setLineMode(false); setFreeLineDraft(null); }}>Zeichnen beenden</button></>
         : freeLineDraft ? <><h3>Freie Linie · Entwurf</h3><p>Nur auf dieser Arbeitsfläche sichtbar, noch nicht gespeichert. Eine freie Linie erzeugt keine Aufgabenabhängigkeit.</p>
           {freeLineCoordinates(freeLineDraft, setFreeLineDraft)}

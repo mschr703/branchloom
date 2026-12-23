@@ -1068,6 +1068,26 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
     if (!box.textContent.includes('Ticket machine') || !box.textContent.includes('1 Element')) throw new Error('Sub-board after reload: ' + box.textContent);
     return true;
   })()`);
+  // The note goes one level up through its own bar and preview, and one undo puts it back.
+  const levelBefore = JSON.stringify([inner()!.boardId, inner()!.x, inner()!.y]);
+  await openLevel('.wb-sub-board-open', 'Ticket machine');
+  await runRenderer(`(async () => {
+    const wait = async (check, label) => { for (let attempt = 0; attempt < 100; attempt++) { const found = check(); if (found) return found; await new Promise((resolve) => setTimeout(resolve, 50)); } throw new Error('Moving a box up: ' + label); };
+    (await wait(() => document.querySelector('.react-flow__node.wb-node'), 'note missing')).click();
+    (await wait(() => document.querySelector('[data-wb-move="open"]:not(:disabled)'), 'button missing')).click();
+    const form = await wait(() => document.querySelector('.wb-move'), 'preview missing');
+    [...form.querySelectorAll('input[type=radio]')].at(-1).click();
+    (await wait(() => document.querySelector('.wb-move .primary-button:not(:disabled)'), 'confirmation missing')).click();
+    return true;
+  })()`);
+  for (let attempt = 0; attempt < 80 && inner()!.boardId; attempt++) await pause(50);
+  if (inner()!.boardId) throw new Error('The note did not move to the main board.');
+  await runRenderer(`(async () => {
+    for (let attempt = 0; attempt < 100 && document.querySelector('.wb-move'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+    await window.studio.stepWhiteboard(${JSON.stringify({ projectId: standaloneProject.id, direction: 'undo' })});
+    return true;
+  })()`);
+  if (JSON.stringify([inner()!.boardId, inner()!.x, inner()!.y]) !== levelBefore) throw new Error('One undo did not put the note back.');
 
   // Exercise the new free-planning path against the real preload and IPC using
   // a separate synthetic repository. No existing project data is touched.

@@ -347,7 +347,7 @@ type ColumnMember = Pick<WhiteboardNode, 'id' | 'x' | 'y' | 'width' | 'height' |
 export type ColumnWrite = { beforeMove: (id: string) => void; append?: boolean };
 
 /** Call inside the membership write transaction. The saved y coordinates are also the stack order. */
-function arrangeWhiteboardColumn(store: StudioStore, projectId: string, sectionId: string | null | undefined,
+export function arrangeWhiteboardColumn(store: StudioStore, projectId: string, sectionId: string | null | undefined,
   placement?: { id: string; y?: number }, write?: ColumnWrite): void {
   if (!sectionId) return;
   const column = requiredSection(store, projectId, sectionId);

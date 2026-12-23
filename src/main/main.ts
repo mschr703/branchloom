@@ -180,6 +180,7 @@ import { syncWhiteboardCards } from './whiteboard-board-map';
 import { acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, confirmWhiteboardEdgeDependency, createCardFromWhiteboardEdge, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardEdgeDependency, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardCardNodeLinks, whiteboardMaterialUrl, whiteboardSnapshot } from './whiteboard';
 import { createWhiteboardImage, MAX_WHITEBOARD_IMAGE_SOURCE_BYTES, replaceWhiteboardImage, transferredWhiteboardBytes, whiteboardImageDataUrl } from './whiteboard-images';
 import { WhiteboardHistory } from './whiteboard-history';
+import { moveWhiteboardItems } from './whiteboard-move';
 import { applyWhiteboardChanges } from './whiteboard-changes';
 import { createWhiteboardFreeLine, deleteWhiteboardFreeLine, updateWhiteboardFreeLine, whiteboardFreeLines } from './whiteboard-lines';
 import { discussWhiteboardSelection } from './whiteboard-discussion';
@@ -1405,6 +1406,7 @@ function installIpc(): void {
   bind('updateWhiteboardSection', (input: Parameters<StudioAPI['updateWhiteboardSection']>[0]) => steps.record(input.projectId, () => updateWhiteboardSection(db, input)));
   bind('deleteWhiteboardSection', (input: Parameters<StudioAPI['deleteWhiteboardSection']>[0]) => steps.record(input.projectId, () => deleteWhiteboardSection(db, input)));
   bind('deleteWhiteboardNode', (input: Parameters<StudioAPI['deleteWhiteboardNode']>[0]) => steps.record(input.projectId, () => deleteWhiteboardNode(db, input), [input.id]));
+  bind('moveWhiteboardItems', (input: Parameters<StudioAPI['moveWhiteboardItems']>[0]) => steps.record(input.projectId, () => moveWhiteboardItems(db, input)));
   bind('createWhiteboardEdge', (input: Parameters<StudioAPI['createWhiteboardEdge']>[0]) => steps.record(input.projectId, () => createWhiteboardEdge(db, input)));
   bind('acceptWhiteboardEdgeDraft', (input: Parameters<StudioAPI['acceptWhiteboardEdgeDraft']>[0]) => steps.record(input.projectId, () => acceptWhiteboardEdgeDraft(db, input)));
   bind('previewWhiteboardEdgeDependency', (input: Parameters<StudioAPI['previewWhiteboardEdgeDependency']>[0]) => previewWhiteboardEdgeDependency(db, input));

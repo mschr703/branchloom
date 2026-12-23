@@ -1,0 +1,25 @@
+.wb-move { display: grid; gap: 14px; min-width: 0; }
+.wb-move h3, .wb-move p { margin: 0; }
+.wb-move fieldset { display: grid; min-width: 0; margin: 0; padding: 0; border: 0; }
+.wb-move legend, .wb-move h4 { margin: 0 0 4px; padding: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+.wb-inspector .wb-move label { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 0 9px; min-height: 34px; margin: 0; color: var(--text); font-size: 13px; font-weight: 400; cursor: pointer; }
+.wb-move label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-move label small { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.wb-move input[type='radio'] { width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
+:root[data-theme='dark'] .wb-move input[type='radio'] { color-scheme: dark; }
+.wb-inspector .wb-move-name { width: auto; margin: 0 0 6px 25px; }
+.wb-move p { color: var(--muted); font-size: 13px; line-height: 1.45; }
+.wb-move p[role='alert'] { color: var(--danger); overflow-wrap: anywhere; }
+.wb-move-lines ul { display: grid; gap: 8px; max-height: min(30vh, 260px); margin: 0; padding: 0; overflow-y: auto; overscroll-behavior: contain; list-style: none; font-size: 13px; line-height: 1.4; }
+.wb-move-lines li { overflow-wrap: anywhere; }
+.wb-move-lines small { display: block; color: var(--muted); font-size: 12px; }
+.wb-move :is(input, button):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Connections that would cross the levels, while the person decides. The line's own style is set inline. */
+.react-flow .wb-edge-changing.wb-edge-changing .react-flow__edge-path { stroke: var(--accent); stroke-dasharray: 4 5 !important; stroke-width: 2px; opacity: 1; }
+
+@container whiteboard (max-width: 920px) {
+  .wb-inspector .wb-move label { min-height: 44px; }
+}
+
+/* A box over a sub-board: letting go puts it inside. */
+.wb-view .react-flow__node-default.wb-node.wb-node-board.wb-board-drop { outline: 2px solid var(--wb-node-tone); outline-offset: 3px; background: color-mix(in srgb, var(--wb-node-tone) 10%, var(--surface)) !important; }
