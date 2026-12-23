@@ -49,6 +49,7 @@ const studio: StudioAPI = {
   saveTeamCoordination: (input) => invoke('saveTeamCoordination', input),
   hostedTeamMemberReceipts: (projectId) => invoke('hostedTeamMemberReceipts', projectId),
   previewHostedTeamMemberReviewDiff: (input) => invoke('previewHostedTeamMemberReviewDiff', input),
+  expandHostedTeamMemberReviewDiff: (input) => invoke('expandHostedTeamMemberReviewDiff', input),
   openHostedTeamMemberReview: (input) => invoke('openHostedTeamMemberReview', input),
   hostedTeamMemberRunForCard: (input) => invoke('hostedTeamMemberRunForCard', input),
   hostedTeamMemberRunCollisions: (input) => invoke('hostedTeamMemberRunCollisions', input),

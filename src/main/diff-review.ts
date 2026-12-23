@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { FULL_CARD_DIFF, type CardDiffFile, type CardDiffPreview, type CardDiffView, type CreateReviewComment, type DiffFile, type DiffLine,
+import { FULL_CARD_DIFF, type CardDiffFile, type CardDiffPreview, type CardDiffView, type CreateReviewComment, type DiffFile, type DiffLine, type DiffPreview, type DiffScope,
   type ExpandCardDiff, type ExpandedCardDiff, type ReviewComment } from '../shared/diff-review';
 import type { StudioStore } from './store';
 import { cardBase } from './git-defaults';
@@ -17,6 +17,10 @@ const MAX_EXPANDED_FILE_LINES = 5_000;
 const MAX_EXPANDED_LINES = 12_000;
 const TOO_LARGE = 'Diff ist für die erste Review-Vorschau zu groß (maximal 256 KiB). Bitte direkt in Git prüfen.';
 const CHANGED = 'Der Diff hat sich seit der Vorschau geändert. Bitte neu laden.';
+
+/** Runs Git in the folder of a comparison and throws `DiffTooLarge` once the answer exceeds `maxBuffer`. */
+export type DiffGit = (args: string[], maxBuffer: number) => string;
+export class DiffTooLarge extends Error {}
 
 type CommentRow = { id: string; card_id: string; fingerprint: string; file_path: string; side: 'old' | 'new'; line: number; body: string; created_at: string };
 
@@ -42,7 +46,7 @@ function git(cwd: string, args: string[], maxBuffer = 32_000, input?: string): s
     cwd, encoding: 'utf8', timeout: 10_000, maxBuffer, windowsHide: true, shell: false, input,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
   });
-  if (result.error && (result.error as NodeJS.ErrnoException).code === 'ENOBUFS') throw new Error(TOO_LARGE);
+  if (result.error && (result.error as NodeJS.ErrnoException).code === 'ENOBUFS') throw new DiffTooLarge(TOO_LARGE);
   if (result.error || result.status !== 0) throw new Error(`Git-Diff konnte nicht gelesen werden: ${String(result.stderr || result.error?.message || 'Git-Fehler').trim().slice(0, 300)}`);
   return result.stdout;
 }
@@ -99,8 +103,8 @@ export function parseCardDiff(raw: string, maxLines = MAX_DIFF_LINES): DiffFile[
 
 const changed = (lines: DiffLine[]) => lines.filter((line) => line.kind === 'added' || line.kind === 'removed');
 
-function checkedView(view: CardDiffView): CardDiffView {
-  if (!view || !['base', 'working', 'commit'].includes(view.scope) || typeof view.ignoreWhitespace !== 'boolean') throw new Error('Dieser Vergleich ist unbekannt.');
+export function checkedDiffView(view: CardDiffView, scopes: readonly DiffScope[] = ['base', 'working', 'commit']): CardDiffView {
+  if (!view || !scopes.includes(view.scope) || typeof view.ignoreWhitespace !== 'boolean') throw new Error('Dieser Vergleich ist unbekannt.');
   return { scope: view.scope, ignoreWhitespace: view.ignoreWhitespace };
 }
 
@@ -111,11 +115,11 @@ const patch = (range: string[], ignoreWhitespace: boolean, context: number, path
 const statusOf = { A: 'added', D: 'deleted', U: 'conflict' } as const;
 
 /** Every changed path, also those without a single changed line, such as new permissions. */
-function changedFiles(cwd: string, range: string[], raw: string, shown: string | null): CardDiffFile[] {
+function changedFiles(git: DiffGit, range: string[], raw: string, shown: string | null): CardDiffFile[] {
   const complete = new Map(parseCardDiff(raw).map((file) => [file.path, file.lines]));
   const visible = shown === null ? complete : new Map(parseCardDiff(shown).map((file) => [file.path, file.lines]));
   const files = new Map<string, CardDiffFile>();
-  const records = git(cwd, ['diff', '--no-ext-diff', '--no-renames', '--raw', '--no-abbrev', '-z', ...range, '--'], MAX_DIFF_BYTES).split('\0');
+  const records = git(['diff', '--no-ext-diff', '--no-renames', '--raw', '--no-abbrev', '-z', ...range, '--'], MAX_DIFF_BYTES).split('\0');
   for (let index = 0; index + 1 < records.length; index += 2) {
     const [oldMode, newMode, , , letter = ''] = records[index]!.slice(1).split(' ');
     const path = safePath(records[index + 1]!);
@@ -134,56 +138,34 @@ function changedFiles(cwd: string, range: string[], raw: string, shown: string |
   return [...files.values()];
 }
 
-function readCardDiff(store: StudioStore, cardId: string, input: CardDiffView): { preview: CardDiffPreview; path: string; range: string[] } | null {
-  const view = checkedView(input);
-  const review = reviewCardWorktree(store, cardId);
-  if (!review) return null;
-  const { path, sourceHead } = review;
-  const base = cardBase(store, store.card(cardId).projectId, cardId);
-  const targetBranch = base?.name ?? review.targetBranch, targetHead = base?.commit ?? review.targetHead;
-  const baseHead = git(path, ['merge-base', targetHead, sourceHead]).trim();
-  if (!/^[a-f0-9]{40,64}$/.test(baseHead)) throw new Error('Gemeinsamer Git-Ausgangspunkt nicht gefunden. Bitte direkt in Git prüfen.');
-  const [at = '', subject = '', parents = ''] = git(path, ['show', '--no-patch', '--no-show-signature', '--format=%cI%n%s%n%P', sourceHead]).split('\n');
-  const from = view.scope === 'base' ? baseHead : view.scope === 'working' ? sourceHead : parents.split(' ')[0] || null;
-  const start = from ?? git(path, ['hash-object', '-t', 'tree', '--stdin'], undefined, '').trim();
-  const range = view.scope === 'commit' ? [start, sourceHead] : [start];
-
-  const raw = git(path, patch(range, false, 3), MAX_DIFF_BYTES + 1);
-  if (Buffer.byteLength(raw, 'utf8') > MAX_DIFF_BYTES) throw new Error(TOO_LARGE);
-  const files = changedFiles(path, range, raw, view.ignoreWhitespace ? git(path, patch(range, true, 3), MAX_DIFF_BYTES + 1) : null);
-  // A commit cannot contain them. Everywhere else the reader could miss a new file.
-  const untracked = view.scope === 'commit' ? [] : git(path, ['ls-files', '--others', '--exclude-standard', '-z'], MAX_DIFF_BYTES * 8).split('\0').filter(Boolean);
-  // White space only changes the display, so both displays share their comments.
-  // A chosen base branch moves with every fetch. Only the common base decides about the comparison then.
-  const fingerprint = createHash('sha256').update(JSON.stringify([cardId, sourceHead, base ? baseHead : targetHead, baseHead, raw,
-    ...(view.scope === 'base' ? [] : [view.scope])])).digest('hex');
-  return { path, range, preview: { ...view, cardId, sourceHead, targetHead, targetBranch, baseHead, from, head: { commit: sourceHead, subject: subject.slice(0, 200), at },
-    fingerprint, files, untracked: { count: untracked.length, paths: untracked.slice(0, MAX_UNTRACKED_NAMES) } } };
+/** `raw` is the complete change, also when white space is left out of the files. */
+export function readChanges(git: DiffGit, range: string[], ignoreWhitespace: boolean): { raw: string; files: CardDiffFile[]; complete: boolean } {
+  const raw = git(patch(range, false, 3), MAX_DIFF_BYTES);
+  const shown = ignoreWhitespace ? git(patch(range, true, 3), MAX_DIFF_BYTES) : null;
+  return { raw, files: changedFiles(git, range, raw, shown), complete: shown === null || shown === raw };
 }
 
-/** Read-only comparison of the card checkout. By default all committed and tracked changes since the common base. */
-export function previewCardDiff(store: StudioStore, cardId: string, view: CardDiffView = FULL_CARD_DIFF): CardDiffPreview | null {
-  return readCardDiff(store, cardId, view)?.preview ?? null;
+/** Left side of the last commit, which is an empty tree for the very first one. */
+export function readCommit(git: DiffGit, commit: string): { head: DiffPreview['head']; parent: string | null } {
+  const [at = '', subject = '', parents = ''] = git(['show', '--no-patch', '--no-show-signature', '--format=%cI%n%<(200,trunc)%s%n%P', commit], 32_000).split('\n');
+  return { head: { commit, subject: subject.trim().slice(0, 200), at }, parent: parents.split(' ')[0] || null };
 }
 
 /** The unchanged lines around the changes of an unaltered preview, read on request because files can be long. */
-export function expandCardDiff(store: StudioStore, input: ExpandCardDiff): ExpandedCardDiff {
-  if (!input || typeof input.cardId !== 'string' || !Array.isArray(input.paths) || !input.paths.length || input.paths.length > MAX_DIFF_FILES) throw new Error('Dieser Vergleich ist unbekannt.');
-  const read = readCardDiff(store, input.cardId, input);
-  if (!read) throw new Error('Für diese Karte gibt es keinen Git-Worktree.');
-  if (input.paths.some((path) => !read.preview.files.some((file) => file.path === path))) throw new Error('Diese Datei ist nicht Teil des Vergleichs.');
-  if (read.preview.fingerprint !== input.fingerprint) throw new Error(CHANGED);
-  const full = (paths: string[]) => parseCardDiff(git(read.path, patch(read.range, input.ignoreWhitespace, 1_000_000, paths), MAX_EXPANDED_BYTES), Infinity);
+export function expandChanges(git: DiffGit, range: string[], preview: DiffPreview, input: Pick<ExpandCardDiff, 'fingerprint' | 'paths'>): ExpandedCardDiff {
+  if (input.paths.some((path) => !preview.files.some((file) => file.path === path))) throw new Error('Diese Datei ist nicht Teil des Vergleichs.');
+  if (preview.fingerprint !== input.fingerprint) throw new Error(CHANGED);
+  const full = (paths: string[]) => parseCardDiff(git(patch(range, preview.ignoreWhitespace, 1_000_000, paths), MAX_EXPANDED_BYTES), Infinity);
   const result: ExpandedCardDiff = { files: [], tooLarge: [] };
   const paths = [...new Set(input.paths)];
   let files: DiffFile[];
   try { files = full(paths); }
   catch (error) {
-    if (!(error instanceof Error) || error.message !== TOO_LARGE) throw error;
+    if (!(error instanceof DiffTooLarge)) throw error;
     if (paths.length === 1) return { files: [], tooLarge: paths };
     files = paths.flatMap((path) => {
       try { return full([path]); }
-      catch (reason) { if (reason instanceof Error && reason.message === TOO_LARGE) { result.tooLarge.push(path); return []; } throw reason; }
+      catch (reason) { if (reason instanceof DiffTooLarge) { result.tooLarge.push(path); return []; } throw reason; }
     });
   }
   let total = 0;
@@ -192,6 +174,49 @@ export function expandCardDiff(store: StudioStore, input: ExpandCardDiff): Expan
     else { total += file.lines.length; result.files.push(file); }
   }
   return result;
+}
+
+export function checkedDiffPaths(paths: string[]): void {
+  if (!Array.isArray(paths) || !paths.length || paths.length > MAX_DIFF_FILES) throw new Error('Dieser Vergleich ist unbekannt.');
+}
+
+function readCardDiff(store: StudioStore, cardId: string, input: CardDiffView): { preview: CardDiffPreview; run: DiffGit; range: string[] } | null {
+  const view = checkedDiffView(input);
+  const review = reviewCardWorktree(store, cardId);
+  if (!review) return null;
+  const { path, sourceHead } = review;
+  const run: DiffGit = (args, maxBuffer) => git(path, args, maxBuffer);
+  const base = cardBase(store, store.card(cardId).projectId, cardId);
+  const targetBranch = base?.name ?? review.targetBranch, targetHead = base?.commit ?? review.targetHead;
+  const baseHead = git(path, ['merge-base', targetHead, sourceHead]).trim();
+  if (!/^[a-f0-9]{40,64}$/.test(baseHead)) throw new Error('Gemeinsamer Git-Ausgangspunkt nicht gefunden. Bitte direkt in Git prüfen.');
+  const { head, parent } = readCommit(run, sourceHead);
+  const from = view.scope === 'base' ? baseHead : view.scope === 'working' ? sourceHead : parent;
+  const start = from ?? git(path, ['hash-object', '-t', 'tree', '--stdin'], undefined, '').trim();
+  const range = view.scope === 'commit' ? [start, sourceHead] : [start];
+
+  const { raw, files } = readChanges(run, range, view.ignoreWhitespace);
+  // A commit cannot contain them. Everywhere else the reader could miss a new file.
+  const untracked = view.scope === 'commit' ? [] : git(path, ['ls-files', '--others', '--exclude-standard', '-z'], MAX_DIFF_BYTES * 8).split('\0').filter(Boolean);
+  // White space only changes the display, so both displays share their comments.
+  // A chosen base branch moves with every fetch. Only the common base decides about the comparison then.
+  const fingerprint = createHash('sha256').update(JSON.stringify([cardId, sourceHead, base ? baseHead : targetHead, baseHead, raw,
+    ...(view.scope === 'base' ? [] : [view.scope])])).digest('hex');
+  return { run, range, preview: { ...view, cardId, sourceHead, targetHead, targetBranch, baseHead, from, head,
+    fingerprint, files, untracked: { count: untracked.length, paths: untracked.slice(0, MAX_UNTRACKED_NAMES) } } };
+}
+
+/** Read-only comparison of the card checkout. By default all committed and tracked changes since the common base. */
+export function previewCardDiff(store: StudioStore, cardId: string, view: CardDiffView = FULL_CARD_DIFF): CardDiffPreview | null {
+  return readCardDiff(store, cardId, view)?.preview ?? null;
+}
+
+export function expandCardDiff(store: StudioStore, input: ExpandCardDiff): ExpandedCardDiff {
+  if (!input || typeof input.cardId !== 'string') throw new Error('Dieser Vergleich ist unbekannt.');
+  checkedDiffPaths(input.paths);
+  const read = readCardDiff(store, input.cardId, input);
+  if (!read) throw new Error('Für diese Karte gibt es keinen Git-Worktree.');
+  return expandChanges(read.run, read.range, read.preview, input);
 }
 
 const comment = (row: CommentRow): ReviewComment => ({ id: row.id, cardId: row.card_id, fingerprint: row.fingerprint,

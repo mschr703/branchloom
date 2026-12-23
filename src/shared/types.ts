@@ -223,7 +223,8 @@ export interface StudioAPI {
   teamCoordination(input: import('./team-coordination').TeamCoordinationTarget): Promise<import('./team-coordination').TeamCoordinationSnapshot>;
   saveTeamCoordination(input: import('./team-coordination').TeamCoordinationSave): Promise<import('./team-coordination').TeamCoordinationSnapshot>;
   hostedTeamMemberReceipts(projectId: string): Promise<import('../main/team-member-transfer-store').MemberTransferReceipt[]>;
-  previewHostedTeamMemberReviewDiff(input: { projectId: string; transferId: string }): Promise<import('../main/team-member-review-diff').TeamMemberReviewDiff>;
+  previewHostedTeamMemberReviewDiff(input: { projectId: string; transferId: string; view?: CardDiffView }): Promise<import('../main/team-member-review-diff').TeamMemberReviewDiff>;
+  expandHostedTeamMemberReviewDiff(input: { projectId: string; transferId: string } & Omit<ExpandCardDiff, 'cardId'>): Promise<ExpandedCardDiff>;
   openHostedTeamMemberReview(input: { projectId: string; transferId: string }): Promise<import('../main/team-member-review-import').TeamMemberReviewImport>;
   hostedTeamMemberRunForCard(input: { projectId: string; cardId: string }): Promise<import('../main/team-workspace').TeamMemberRunSummary | null>;
   hostedTeamMemberRunCollisions(input: { projectId: string; runId: string }): Promise<import('../main/team-member-collisions').TeamMemberCollisionAssessment>;

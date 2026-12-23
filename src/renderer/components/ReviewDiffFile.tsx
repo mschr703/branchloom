@@ -64,7 +64,8 @@ interface Props {
   actions: {
     toggle: (path: string, open: boolean) => void;
     unfold: (path: string, id: string) => void;
-    select: (anchor: DiffAnchor | null) => void;
+    /** Missing where nobody can comment. */
+    select?: (anchor: DiffAnchor | null) => void;
     save: (body: string) => void;
     promote?: (comment: ReviewComment) => void;
   };
@@ -78,16 +79,19 @@ export const ReviewDiffFile = memo(function ReviewDiffFile({ file, rows, split, 
   function gutter(line: DiffLine, numbers: (number | null)[], commentable: boolean) {
     const anchor = anchorOf(file.path, line);
     const content = numbers.map((value, index) => <span key={index}>{value ?? ''}</span>);
+    const { select } = actions;
     if (!anchor || !commentable) return <span className="review-diff-gutter">{content}</span>;
+    // The focus moves here when the lines open.
+    if (!select) return <span className="review-diff-gutter" data-anchor={anchorKey(anchor)} tabIndex={-1}>{content}</span>;
     return <button type="button" className="review-diff-gutter" data-anchor={anchorKey(anchor)} aria-pressed={selected !== null && anchorKey(selected) === anchorKey(anchor)}
       aria-label={t(anchor.side === 'new' ? 'commentNew' : 'commentOld', file.path, String(anchor.line))}
-      onClick={event => { event.stopPropagation(); actions.select(anchor); }}>{content}<MessageSquarePlus size={13} aria-hidden="true" /></button>;
+      onClick={event => { event.stopPropagation(); select(anchor); }}>{content}<MessageSquarePlus size={13} aria-hidden="true" /></button>;
   }
 
   function code(row: DiffLineRow, numbers: (number | null)[], commentable = true) {
-    const anchor = commentable ? anchorOf(file.path, row.line) : null;
+    const { select } = actions, anchor = commentable && select ? anchorOf(file.path, row.line) : null;
     // Marking text to copy it must not open the comment field.
-    return <div className={`review-diff-line ${row.line.kind}`} onClick={anchor ? () => { if (!window.getSelection()?.toString()) actions.select(anchor); } : undefined}>
+    return <div className={`review-diff-line ${row.line.kind}`} onClick={anchor ? () => { if (!window.getSelection()?.toString()) select!(anchor); } : undefined}>
       {gutter(row.line, numbers, commentable)}<span className="review-diff-sign">{signs[row.line.kind] ?? ''}</span>
       <code><span>{row.line.text}</span></code>{row.noEnd ? <small>{t('noEnd')}</small> : null}
     </div>;
@@ -97,7 +101,7 @@ export const ReviewDiffFile = memo(function ReviewDiffFile({ file, rows, split, 
     const keys = new Set(lines.flatMap(row => { const anchor = row && anchorOf(file.path, row.line); return anchor ? [anchorKey(anchor)] : []; }));
     const attached = comments.filter(item => keys.has(anchorKey(item)));
     return <>{attached.length ? <ReviewComments comments={attached} locale={locale} t={t} onPromote={actions.promote} /> : null}
-      {selected && keys.has(anchorKey(selected)) ? <ReviewCommentForm anchor={selected} draft={draft} busy={busy} t={t} onSave={actions.save} onCancel={() => actions.select(null)} /> : null}</>;
+      {selected && keys.has(anchorKey(selected)) ? <ReviewCommentForm anchor={selected} draft={draft} busy={busy} t={t} onSave={actions.save} onCancel={() => actions.select?.(null)} /> : null}</>;
   }
 
   function fold(row: DiffFoldRow) {

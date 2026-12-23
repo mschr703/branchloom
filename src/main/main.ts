@@ -69,7 +69,7 @@ import { TeamMemberResultSharing } from './team-member-result-sharing';
 import { TeamMemberTransferStore } from './team-member-transfer-store';
 import { importTeamMemberResultForReview } from './team-member-review-import';
 import { hostedMemberReceiptForReview, hostedMemberReceipts, openHostedMemberReview } from './team-member-review-access';
-import { previewImportedTeamMemberReviewDiff } from './team-member-review-diff';
+import { expandImportedTeamMemberReviewDiff, previewImportedTeamMemberReviewDiff } from './team-member-review-diff';
 import { recoverTeamMemberReports } from './team-member-report-recovery';
 import { TeamSecretStorage } from './team-secret-storage';
 import { TeamLocalService } from './team-local-service';
@@ -624,7 +624,15 @@ function installIpc(): void {
       (id) => teamLocalService!.hostedProjectOwner(id), memberTransferStore);
     return previewImportedTeamMemberReviewDiff({ receipt,
       hostCheckoutPath: db.project(input.projectId).path,
-      appDataDirectory: userDataDirectory });
+      appDataDirectory: userDataDirectory, view: input.view });
+  });
+  bind('expandHostedTeamMemberReviewDiff', async (input: Parameters<StudioAPI['expandHostedTeamMemberReviewDiff']>[0]) => {
+    const receipt = await hostedMemberReceiptForReview(input,
+      (id) => teamLocalService!.hostedProjectOwner(id), memberTransferStore);
+    return expandImportedTeamMemberReviewDiff({ receipt,
+      hostCheckoutPath: db.project(input.projectId).path,
+      appDataDirectory: userDataDirectory, scope: input.scope, ignoreWhitespace: input.ignoreWhitespace,
+      fingerprint: input.fingerprint, paths: input.paths });
   });
   // A last read from the board can arrive after before-quit has disposed the service.
   bind('hostedTeamMemberRunForCard', async (input: Parameters<StudioAPI['hostedTeamMemberRunForCard']>[0]) =>

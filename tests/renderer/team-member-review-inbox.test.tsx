@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TeamMemberReviewInbox } from '../../src/renderer/components/TeamMemberReviewInbox';
 import type { HostedTeamWorkspace } from '../../src/main/team-local-service';
 import type { MemberTransferReceipt } from '../../src/main/team-member-transfer-store';
+import type { CardDiffView } from '../../src/shared/diff-review';
 
 const workspaceId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const projectId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -27,11 +28,17 @@ const receipt: MemberTransferReceipt = {
 
 const diff = { transferId, cardId, baseCommit: 'a'.repeat(40), headCommit: 'b'.repeat(40),
   hostHeadNow: 'a'.repeat(40), hostRelation: 'at-base' as const, fingerprint: 'd'.repeat(64),
-  files: [{ path: 'src/example.ts', lines: [
-    { kind: 'hunk' as const, text: '@@ -1 +1 @@', oldLine: null, newLine: null },
-    { kind: 'removed' as const, text: 'old', oldLine: 1, newLine: null },
-    { kind: 'added' as const, text: 'new', oldLine: null, newLine: 1 },
+  scope: 'base' as const, ignoreWhitespace: false, from: 'a'.repeat(40), commits: 1, complete: true,
+  head: { commit: 'b'.repeat(40), subject: 'Water the beds', at: '2026-11-29T00:00:00.000Z' },
+  files: [{ path: 'src/example.ts', status: 'modified' as const, added: 1, removed: 1, hidden: 0, lines: [
+    { kind: 'hunk' as const, text: '@@ -10 +10 @@', oldLine: null, newLine: null },
+    { kind: 'removed' as const, text: 'old', oldLine: 10, newLine: null },
+    { kind: 'added' as const, text: 'new', oldLine: null, newLine: 10 },
   ] }] };
+/** Answers like the app: only the whole result with all white space is complete. */
+const views = (commits = 2, hidden = 1) => vi.fn(async ({ view }: { view: CardDiffView }) => ({ ...diff, ...view, commits,
+  from: view.scope === 'base' ? diff.from : '9'.repeat(40), complete: view.scope === 'base' && !(view.ignoreWhitespace && hidden),
+  files: diff.files.map((file) => ({ ...file, hidden: view.ignoreWhitespace ? hidden : 0 })) }));
 
 const readyItem = { id: 8, projectId, cardId, sourceKind: 'member-transfer', transferId,
   manifestSha256: 'e'.repeat(64), targetBranch: 'main', sourceHead: 'b'.repeat(40),
@@ -67,7 +74,14 @@ async function render(fetchReceipts = vi.fn().mockResolvedValue([receipt]),
   return { host, root, fetchReceipts, openReview, previewDiff, integrationQueue, queueIntegration };
 }
 
-afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
+const button = (host: HTMLElement, label: string) => [...host.querySelectorAll('button')].find((candidate) => candidate.textContent?.trim() === label);
+const press = (host: HTMLElement, label: string) => { button(host, label)!.click(); };
+async function choose(host: HTMLElement, scope: string) {
+  const select = host.querySelector<HTMLSelectElement>('.review-diff-scope select')!;
+  await act(async () => { select.value = scope; select.dispatchEvent(new Event('change', { bubbles: true })); });
+}
+
+afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
 describe('host member result inbox', () => {
   it('shows quarantined results and only imports after an explicit click', async () => {
@@ -79,14 +93,12 @@ describe('host member result inbox', () => {
       expect(openReview).not.toHaveBeenCalled();
       await act(async () => { (host.querySelector('button.secondary-button') as HTMLButtonElement).click(); });
       expect(openReview).toHaveBeenCalledWith({ projectId, transferId });
-      expect(previewDiff).toHaveBeenCalledWith({ projectId, transferId });
+      expect(previewDiff).toHaveBeenCalledExactlyOnceWith({ projectId, transferId, view: { scope: 'base', ignoreWhitespace: false } });
       expect(host.textContent).toContain('Der Projektstand wurde nicht geändert');
       expect(host.textContent).toContain('Änderungen im isolierten Checkout');
       expect(host.textContent).toContain('Der Diff allein ist kein Testnachweis oder eine Freigabe');
-      const file = host.querySelector('.team-member-review-diff-file') as HTMLDetailsElement;
-      expect(file.textContent).not.toContain('new');
-      await act(async () => { file.open = true; file.dispatchEvent(new Event('toggle')); });
-      expect(file.textContent).toContain('+new');
+      expect(host.querySelector('.review-diff-file')?.textContent).toContain('src/example.ts');
+      expect(host.querySelector('.review-diff-line.added')?.textContent).toContain('new');
     } finally { await act(async () => root.unmount()); }
   });
 
@@ -110,7 +122,7 @@ describe('host member result inbox', () => {
       expect(host.textContent).toContain('Review-Checkout geprüft');
       expect(host.textContent).toContain('256 KiB preview limit');
       expect(host.textContent).toContain('C:\\reviews\\example');
-      expect(host.querySelector('.team-member-review-diff-file')).toBeNull();
+      expect(host.querySelector('.review-diff-file')).toBeNull();
     } finally { await act(async () => root.unmount()); }
   });
 
@@ -230,6 +242,115 @@ describe('host member result inbox', () => {
       expect(host.textContent).toContain('Für diese Karte ist bereits ein anderes Ergebnis');
       expect(button('Geprüft übernehmen')).toBeUndefined();
       expect(approve).not.toHaveBeenCalled();
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('reads a result with the same choices as the own card, but without comments', async () => {
+    const expand = vi.fn().mockResolvedValue({ files: [{ path: 'src/example.ts', lines: [
+      ...Array.from({ length: 9 }, (_, index) => ({ kind: 'context', text: `line ${index + 1}`, oldLine: index + 1, newLine: index + 1 })),
+      ...diff.files[0]!.lines.slice(1)] }], tooLarge: [] });
+    const previewDiff = views(3);
+    const { host, root } = await render(undefined, undefined, previewDiff, undefined, undefined, { expandHostedTeamMemberReviewDiff: expand });
+    try {
+      await act(async () => { press(host, 'Isoliert prüfen'); });
+      expect(host.textContent).toContain('Von der Basis aaaaaaaa bis zum Ergebnis bbbbbbbb, 3 Commits');
+      expect(host.querySelector('.review-diff-status')?.textContent).toBe('Geändert');
+      expect(host.querySelector('button.review-diff-gutter')).toBeNull();
+      await act(async () => { (host.querySelector('button.review-diff-fold') as HTMLButtonElement).click(); });
+      expect(expand).toHaveBeenCalledExactlyOnceWith({ projectId, transferId, scope: 'base', ignoreWhitespace: false,
+        fingerprint: diff.fingerprint, paths: ['src/example.ts'] });
+      expect(host.querySelector('.review-diff-lines')?.textContent).toContain('line 9');
+      expect(document.activeElement?.className).toBe('review-diff-gutter');
+      await act(async () => { host.querySelector<HTMLElement>('.review-diff-line.added code')!.click(); });
+      expect(host.querySelector('textarea')).toBeNull();
+      await choose(host, 'commit');
+      expect(previewDiff).toHaveBeenLastCalledWith({ projectId, transferId, view: { scope: 'commit', ignoreWhitespace: false } });
+      expect(host.textContent).toContain('Water the beds');
+      expect(host.textContent).toContain('Nur ein Teil des Ergebnisses');
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('shows both versions side by side as soon as there is room', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1000 } as DOMRect);
+    const { host, root } = await render();
+    try {
+      await act(async () => { press(host, 'Isoliert prüfen'); });
+      expect(host.querySelector('.review-diff-lines')?.hasAttribute('data-split')).toBe(true);
+      await act(async () => { press(host, 'Im Text'); });
+      expect(host.querySelector('.review-diff-lines')?.hasAttribute('data-split')).toBe(false);
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('offers no other comparison when the result is a single commit', async () => {
+    const { host, root } = await render();
+    try {
+      await act(async () => { press(host, 'Isoliert prüfen'); });
+      expect(host.querySelector('.review-diff')).not.toBeNull();
+      expect(host.querySelector('.review-diff-scope')).toBeNull();
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it.each(['the last commit', 'white space left out'])('takes a confirmation only while every change is shown: %s', async (part) => {
+    const attest = vi.fn().mockResolvedValue({ configuredScript: null, review: { current: true }, test: null });
+    vi.stubGlobal('confirm', vi.fn().mockReturnValue(true));
+    const { host, root } = await render(undefined, undefined, views(), vi.fn().mockResolvedValue([readyItem]), undefined, { attestIntegrationReview: attest });
+    const scroll = Element.prototype.scrollIntoView = vi.fn();
+    try {
+      await act(async () => { press(host, 'Isoliert prüfen'); });
+      expect(button(host, 'Diff geprüft bestätigen')?.disabled).toBe(false);
+      expect(button(host, 'Alle Änderungen zeigen')).toBeUndefined();
+      if (part === 'the last commit') await choose(host, 'commit');
+      else await act(async () => { host.querySelector<HTMLInputElement>('.review-diff-check input')!.click(); });
+      expect(button(host, 'Diff geprüft bestätigen')?.disabled).toBe(true);
+      expect(host.textContent).toContain('Oben fehlt gerade ein Teil der Änderungen.');
+      await act(async () => { press(host, 'Diff geprüft bestätigen'); });
+      expect(attest).not.toHaveBeenCalled();
+      await act(async () => { press(host, 'Alle Änderungen zeigen'); });
+      expect(document.activeElement).toBe(host.querySelector('.review-diff h4'));
+      expect(scroll).toHaveBeenCalledOnce();
+      expect(host.textContent).not.toContain('Oben fehlt gerade ein Teil der Änderungen.');
+      await act(async () => { press(host, 'Diff geprüft bestätigen'); });
+      expect(attest).toHaveBeenCalledOnce();
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('takes a confirmation while white space is left out but nothing is missing', async () => {
+    localStorage.setItem('branchloom:diff-view:v1', JSON.stringify({ ignoreWhitespace: true }));
+    const previewDiff = views(1, 0);
+    const { host, root } = await render(undefined, undefined, previewDiff, vi.fn().mockResolvedValue([readyItem]));
+    try {
+      await act(async () => { press(host, 'Isoliert prüfen'); });
+      expect(previewDiff).toHaveBeenCalledWith({ projectId, transferId, view: { scope: 'base', ignoreWhitespace: true } });
+      expect(button(host, 'Diff geprüft bestätigen')?.disabled).toBe(false);
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('keeps a finished review while only a part of the result is shown', async () => {
+    const { host, root } = await render(undefined, undefined, views(), vi.fn().mockResolvedValue([readyItem]), undefined, {
+      integrationEvidence: vi.fn().mockResolvedValue({ configuredScript: 'test', review: { current: true }, test: null }),
+      previewIntegrationTestScript: vi.fn().mockResolvedValue(script) });
+    try {
+      await act(async () => { press(host, 'Isoliert prüfen'); });
+      await choose(host, 'commit');
+      expect(host.textContent).toContain('2 · Test prüfen');
+      expect(button(host, 'npm run test starten')?.disabled).toBe(false);
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('takes no step after a comparison that can no longer be read, and recovers', async () => {
+    const previewDiff = views();
+    const { host, root } = await render(undefined, undefined, previewDiff, vi.fn().mockResolvedValue([readyItem]));
+    try {
+      await act(async () => { press(host, 'Isoliert prüfen'); });
+      previewDiff.mockRejectedValueOnce(new Error("Error invoking remote method 'previewHostedTeamMemberReviewDiff': Error: The isolated review checkout changed after review import."));
+      await choose(host, 'commit');
+      expect(host.querySelector('[role=alert]')?.textContent).toContain('Diff-Vorschau nicht verfügbar: ');
+      expect(host.textContent).not.toContain('Error invoking');
+      expect(host.querySelector('.review-diff-file')).toBeNull();
+      expect(button(host, 'Diff geprüft bestätigen')).toBeUndefined();
+      await choose(host, 'base');
+      expect(host.querySelector('[role=alert]')).toBeNull();
+      expect(button(host, 'Diff geprüft bestätigen')?.disabled).toBe(false);
     } finally { await act(async () => root.unmount()); }
   });
 

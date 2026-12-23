@@ -1,9 +1,12 @@
 .review-diff { display: grid; gap: 12px; min-width: 0; color: var(--text); }
 .review-diff-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; align-content: start; }
 .review-diff-head { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
-.review-diff-head h4 { margin: 0 0 5px; font-size: 14px; }
+.review-diff-head h4 { width: fit-content; margin: 0 0 5px; font-size: 14px; scroll-margin-top: 12px; }
+.review-diff-head h4:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .review-diff-head p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .review-diff-head button { flex: none; }
+/* The box around hidden words keeps them from making the page behind longer. */
+.review-diff-counts { position: relative; }
 .review-diff .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .review-diff-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
@@ -111,5 +114,6 @@ button.review-diff-fold:hover { background: var(--surface-3); color: var(--text)
   .review-diff-window { width: 100vw; max-width: none; height: 100dvh; border: 0; border-radius: 0; }
   .review-diff-window-body { padding-inline: 12px; }
   :is(.review-diff-choice button, .review-diff-list li > button, .review-diff-check, .review-diff-fold) { min-height: 40px; }
+  .review-diff-file > summary { padding-block: 13px; }
 }
 @media (forced-colors: active) { .review-diff-line.added .review-diff-sign, .review-diff-line.removed .review-diff-sign { color: CanvasText; font-weight: 700; } }

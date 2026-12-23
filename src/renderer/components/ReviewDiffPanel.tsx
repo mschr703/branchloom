@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { Maximize2, RefreshCw } from 'lucide-react';
-import type { CardDiffPreview, DiffLine, DiffScope, ReviewComment } from '../../shared/diff-review';
+import type { CardDiffPreview, CardDiffView, CreateReviewComment, DiffLine, DiffPreview, DiffScope, ExpandCardDiff, ExpandedCardDiff, ReviewComment } from '../../shared/diff-review';
 import { boardPreferenceStorage } from '../board-view-preference';
 import { diffRows, fileTree, orderFiles, readDiffPreferences, saveDiffPreferences, treeOrder, type DiffPreferences } from '../diff-view-model';
 import { languageLocale } from '../language';
@@ -43,12 +43,30 @@ function LargeView({ title, close, onClose, children }: { title: string; close: 
   </dialog>, document.body);
 }
 
-export function ReviewDiffPanel({ cardId, projectId, focusComment }: { cardId: string; projectId?: string; focusComment?: { id: string; token: number } | null }) {
+interface Comparison<P extends DiffPreview> {
+  title: string;
+  hint: string;
+  /** Both stay the same for the same work. A new one is read at once. */
+  source: { read: (view: CardDiffView) => Promise<P | null>; expand: (input: Omit<ExpandCardDiff, 'cardId'>) => Promise<ExpandedCardDiff> };
+  /** What can be compared, with its name. There is no choice for a single one. */
+  scopes: (readonly [DiffScope, string])[];
+  describe: (preview: P) => { summary: string; warning: string | null; empty: string; missing?: ReactNode };
+  /** Words for a failure this view does not know. */
+  explain?: (reason: unknown) => string;
+  /** The comparison on screen, or `null` once it can no longer be read. */
+  onShown?: (preview: P | null) => void;
+  comments?: { list: () => Promise<ReviewComment[]>; create: (input: Omit<CreateReviewComment, 'cardId'>) => Promise<unknown>;
+    promote?: (comment: ReviewComment) => Promise<unknown>; focus?: { id: string; token: number } | null };
+  ref?: Ref<{ showAll: () => void }>;
+}
+
+/** Reads and shows a comparison, whether it belongs to a card or to a result from the team. */
+export function DiffComparison<P extends DiffPreview>({ title, hint, source, scopes, describe, explain, onShown, comments: notes, ref }: Comparison<P>) {
   const language = useUiLanguage(), locale = languageLocale(language);
   const t = useMemo(() => reviewDiffText(language), [language]);
   const [scope, setScope] = useState<DiffScope>('base');
   const [preferences, setPreferences] = useState(() => readDiffPreferences(boardPreferenceStorage()));
-  const [preview, setPreview] = useState<CardDiffPreview | null | undefined>(undefined);
+  const [preview, setPreview] = useState<P | null | undefined>(undefined);
   const [comments, setComments] = useState<ReviewComment[]>([]);
   const [selected, setSelected] = useState<DiffAnchor | null>(null);
   const [contexts, setContexts] = useState<ReadonlyMap<string, DiffLine[] | 'loading' | 'tooLarge'>>(new Map());
@@ -67,9 +85,17 @@ export function ReviewDiffPanel({ cardId, projectId, focusComment }: { cardId: s
   const enlarge = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement | null>(null);
   const reveal = useRef<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusComment = notes?.focus;
   const { ignoreWhitespace, fold, wrap } = preferences;
 
-  useEffect(() => { void load(); return () => { request.current += 1; }; }, [cardId, scope, ignoreWhitespace]);
+  useEffect(() => { void load(); return () => { request.current += 1; }; }, [source, scope, ignoreWhitespace]);
+
+  useImperativeHandle(ref, () => ({ showAll: () => {
+    setScope('base'); change({ ignoreWhitespace: false });
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: 'start' });
+  } }));
 
   useLayoutEffect(() => {
     if (!focusComment || !comments.some(item => item.id === focusComment.id)) return;
@@ -81,7 +107,7 @@ export function ReviewDiffPanel({ cardId, projectId, focusComment }: { cardId: s
   async function load() {
     const id = ++request.current;
     setBusy(true); setError('');
-    const [diff, saved] = await Promise.allSettled([window.studio.previewCardDiff(cardId, { scope, ignoreWhitespace }), window.studio.listReviewComments(cardId)]);
+    const [diff, saved] = await Promise.allSettled([source.read({ scope, ignoreWhitespace }), notes?.list() ?? []]);
     if (id !== request.current) return;
     if (diff.status === 'fulfilled') {
       const next = diff.value, before = seen.current.get(scope);
@@ -91,8 +117,8 @@ export function ReviewDiffPanel({ cardId, projectId, focusComment }: { cardId: s
       }
       if (preview?.fingerprint !== next?.fingerprint) { setSelected(null); setUnfolded(new Map()); }
       setContexts(new Map());
-      setPreview(next);
-    } else { setPreview(null); setError(readable(diff.reason, t) ?? t('failed', errorText(diff.reason))); }
+      setPreview(next); onShown?.(next);
+    } else { setPreview(null); onShown?.(null); setError(readable(diff.reason, t) ?? explain?.(diff.reason) ?? t('failed', errorText(diff.reason))); }
     if (saved.status === 'fulfilled') setComments(saved.value);
     else setError(t('commentsFailed', errorText(saved.reason)));
     setBusy(false);
@@ -114,12 +140,12 @@ export function ReviewDiffPanel({ cardId, projectId, focusComment }: { cardId: s
     });
     mark(() => 'loading'); setError('');
     try {
-      const result = await window.studio.expandCardDiff({ cardId, scope: preview.scope, ignoreWhitespace: preview.ignoreWhitespace, fingerprint: preview.fingerprint, paths });
+      const result = await source.expand({ scope: preview.scope, ignoreWhitespace: preview.ignoreWhitespace, fingerprint: preview.fingerprint, paths });
       if (id === request.current) mark(path => result.files.find(file => file.path === path)?.lines ?? 'tooLarge');
     } catch (reason) {
       if (id !== request.current) return;
       mark(() => undefined);
-      setError(readable(reason, t) ?? t('failed', errorText(reason)));
+      setError(readable(reason, t) ?? explain?.(reason) ?? t('failed', errorText(reason)));
     }
   }
 
@@ -131,22 +157,21 @@ export function ReviewDiffPanel({ cardId, projectId, focusComment }: { cardId: s
   useEffect(() => { if (preview && !fold) void expand(preview.files.map(file => file.path).filter(incomplete)); }, [preview, fold]);
 
   async function save(text: string) {
-    if (saving || !preview || !selected) return;
+    if (saving || !notes || !preview || !selected) return;
     setSaving(true); setError('');
     try {
-      await window.studio.createReviewComment({ cardId, fingerprint: preview.fingerprint, ...selected, body: text,
+      await notes.create({ fingerprint: preview.fingerprint, ...selected, body: text,
         view: { scope: preview.scope, ignoreWhitespace: preview.ignoreWhitespace } });
-      setComments(await window.studio.listReviewComments(cardId));
+      setComments(await notes.list());
       draft.current = ''; setSelected(null);
     } catch (reason) { setError(readable(reason, t) ?? errorText(reason)); }
     finally { setSaving(false); }
   }
 
   async function promote(comment: ReviewComment) {
-    if (!projectId) return;
     setError(''); setNotice('');
     try {
-      await window.studio.createReviewRuleFromComment({ projectId, sourceKind: 'diff', sourceId: comment.id });
+      await notes!.promote!(comment);
       setNotice(t('promoted'));
     } catch (reason) { setError(errorText(reason)); }
   }
@@ -165,16 +190,16 @@ export function ReviewDiffPanel({ cardId, projectId, focusComment }: { cardId: s
     },
     select: (anchor: DiffAnchor | null) => { if (!anchor) draft.current = ''; setSelected(anchor); },
     save: (text: string) => void save(text),
-    promote: projectId ? (comment: ReviewComment) => void promote(comment) : undefined,
+    promote: notes?.promote ? (comment: ReviewComment) => void promote(comment) : undefined,
   };
   // Stable functions keep files without a change from being drawn again.
   const latest = useRef(actions); latest.current = actions;
-  const canPromote = Boolean(projectId);
-  const stable = useMemo<typeof actions>(() => ({
-    toggle: (path, open) => latest.current.toggle(path, open), unfold: (path, id) => latest.current.unfold(path, id),
-    select: anchor => latest.current.select(anchor), save: text => latest.current.save(text),
-    promote: canPromote ? comment => latest.current.promote?.(comment) : undefined,
-  }), [canPromote]);
+  const canComment = Boolean(notes), canPromote = Boolean(notes?.promote);
+  const stable = useMemo(() => ({
+    toggle: (path: string, open: boolean) => latest.current.toggle(path, open), unfold: (path: string, id: string) => latest.current.unfold(path, id),
+    select: canComment ? (anchor: DiffAnchor | null) => latest.current.select(anchor) : undefined, save: (text: string) => latest.current.save(text),
+    promote: canPromote ? (comment: ReviewComment) => latest.current.promote?.(comment) : undefined,
+  }), [canComment, canPromote]);
 
   const watchWidth = useCallback((node: HTMLDivElement | null) => {
     body.current = node;
@@ -220,21 +245,18 @@ export function ReviewDiffPanel({ cardId, projectId, focusComment }: { cardId: s
     details.querySelector('summary')?.focus({ preventScroll: true });
   }
 
-  const canSplit = large && width >= SPLIT_WIDTH, split = canSplit && preferences.layout === 'split';
+  const canSplit = width >= SPLIT_WIDTH, split = canSplit && preferences.layout === 'split';
   const selectedVisible = selected && !closed.has(selected.filePath)
     && rows.get(selected.filePath)?.some(row => row.kind === 'line' && anchorKey(anchorOf(selected.filePath, row.line) ?? { ...selected, line: 0 }) === anchorKey(selected));
   const hidden = preview?.files.reduce((sum, file) => sum + file.hidden, 0) ?? 0;
-  const subject = preview ? preview.head.subject : '';
-  const summary = !preview ? '' : preview.scope === 'base' ? t('fromBase', preview.targetBranch ?? t('baseBranch'), preview.baseHead.slice(0, 8))
-    : preview.scope === 'working' ? t('fromWorking', preview.sourceHead.slice(0, 8), subject)
-      : t('fromCommit', preview.sourceHead.slice(0, 8), subject, new Date(preview.head.at).toLocaleString(locale));
+  const words = preview ? describe(preview) : null;
   const check = (key: 'ignoreWhitespace' | 'fold' | 'wrap', label: string, title?: string) => <label className="review-diff-check" title={title}>
     <input type="checkbox" checked={preferences[key]} onChange={event => change({ [key]: event.target.checked })} />{label}</label>;
 
   const content = <div className="review-diff-content" ref={watchWidth} data-side={large && width >= SIDE_LIST_WIDTH && files.length > 1 || undefined} aria-busy={busy}>
     <div className="review-diff-tools">
-      <label className="review-diff-scope">{t('scope')}<select value={scope} onChange={event => setScope(event.target.value as DiffScope)}>
-        {(['base', 'working', 'commit'] as const).map(item => <option key={item} value={item}>{t(item)}</option>)}</select></label>
+      {scopes.length > 1 ? <label className="review-diff-scope">{t('scope')}<select value={scope} onChange={event => setScope(event.target.value as DiffScope)}>
+        {scopes.map(([item, name]) => <option key={item} value={item}>{name}</option>)}</select></label> : null}
       <button type="button" className="secondary-button" disabled={busy} onClick={() => void load()}><RefreshCw size={14} aria-hidden="true" /> {t('refresh')}</button>
       {canSplit ? <div className="review-diff-choice" role="group" aria-label={t('layout')}>{(['split', 'unified'] as const).map(layout => <button type="button" key={layout}
         aria-pressed={preferences.layout === layout} onClick={() => change({ layout })}>{t(layout)}</button>)}</div> : null}
@@ -243,18 +265,16 @@ export function ReviewDiffPanel({ cardId, projectId, focusComment }: { cardId: s
     {busy ? <p className="review-diff-meta" role="status">{t('loading')}</p> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
     {notice ? <p className="inline-note" role="status">{notice}</p> : null}
-    {changed && preview ? <p className="review-diff-warning" role="status">{t('changed')}</p> : null}
-    {preview === null && !busy ? <p className="inline-note">{t('none')}</p> : null}
-    {preview ? <>
-      <p className="review-diff-meta">{summary}</p>
-      {preview.scope !== 'base' ? <p className="review-diff-warning">{preview.scope === 'commit' && preview.sourceHead === preview.baseHead ? `${t('noOwnCommit')} ` : ''}{t('part')}</p> : null}
+    {changed && preview && notes ? <p className="review-diff-warning" role="status">{t('changed')}</p> : null}
+    {preview === null && !busy && notes ? <p className="inline-note">{t('none')}</p> : null}
+    {preview && words ? <>
+      <p className="review-diff-meta">{words.summary}</p>
+      {words.warning ? <p className="review-diff-warning">{words.warning}</p> : null}
       {preview.ignoreWhitespace ? <p className="review-diff-hidden">{hidden ? t('hidden', hidden) : t('hiddenNone')}
         {hidden ? <button type="button" className="text-button" onClick={() => change({ ignoreWhitespace: false })}>{t('showAgain')}</button> : null}</p> : null}
-      {preview.untracked.count ? <details className="review-diff-untracked"><summary>{t('untracked', preview.untracked.count)}</summary>
-        <ul>{preview.untracked.paths.map(path => <li key={path}><bdi>{path}</bdi></li>)}
-          {preview.untracked.count > preview.untracked.paths.length ? <li>{t('further', preview.untracked.count - preview.untracked.paths.length)}</li> : null}</ul></details> : null}
+      {words.missing}
       {files.length ? <p className="review-diff-total"><strong>{t('files', files.length)}</strong> <span>{t('counts', files.reduce((sum, file) => sum + file.added, 0), files.reduce((sum, file) => sum + file.removed, 0))}</span></p>
-        : <p className="inline-note">{t(preview.scope === 'base' ? 'emptyBase' : preview.scope === 'working' ? 'emptyWorking' : 'emptyCommit')}</p>}
+        : <p className="inline-note">{words.empty}</p>}
       {files.length > 1 ? <ReviewDiffFileList files={files} tree={tree} preferences={preferences} t={t} onChange={change} onOpen={openFile} /> : null}
       <div className="review-diff-files-body" data-wrap={wrap || undefined}>{files.map(file => {
         const context = contexts.get(file.path);
@@ -262,14 +282,36 @@ export function ReviewDiffPanel({ cardId, projectId, focusComment }: { cardId: s
           context={Array.isArray(context) ? 'ready' : context ?? null} comments={attached.get(file.path)} selected={selected?.filePath === file.path ? selected : null}
           draft={draft} busy={saving} locale={locale} t={t} actions={stable} />;
       })}</div>
-      {selected && !selectedVisible ? <ReviewCommentForm anchor={selected} draft={draft} busy={saving} t={t} onSave={stable.save} onCancel={() => stable.select(null)} /> : null}
+      {selected && !selectedVisible ? <ReviewCommentForm anchor={selected} draft={draft} busy={saving} t={t} onSave={stable.save} onCancel={() => actions.select(null)} /> : null}
     </> : null}
     <ReviewCommentHistory comments={others} focusCommentId={focusComment?.id} previewAvailable={Boolean(preview)} onPromote={stable.promote} />
   </div>;
 
-  return <section className="review-diff" aria-label={t('title')}>
-    <div className="review-diff-head"><div><h4>{t('title')}</h4><p>{t('hint')}</p></div>
+  return <section className="review-diff" aria-label={title}>
+    <div className="review-diff-head"><div><h4 ref={heading} tabIndex={-1}>{title}</h4><p>{hint}</p></div>
       <button ref={enlarge} type="button" className="secondary-button" onClick={() => setLarge(true)}><Maximize2 size={14} aria-hidden="true" /> {t('enlarge')}</button></div>
-    {large ? <LargeView title={t('title')} close={t('close')} onClose={() => { setLarge(false); enlarge.current?.focus(); }}>{content}</LargeView> : content}
+    {large ? <LargeView title={title} close={t('close')} onClose={() => { setLarge(false); enlarge.current?.focus(); }}>{content}</LargeView> : content}
   </section>;
+}
+
+export function ReviewDiffPanel({ cardId, projectId, focusComment }: { cardId: string; projectId?: string; focusComment?: { id: string; token: number } | null }) {
+  const language = useUiLanguage(), t = reviewDiffText(language);
+  const source = useMemo(() => ({
+    read: (view: CardDiffView) => window.studio.previewCardDiff(cardId, view),
+    expand: (input: Omit<ExpandCardDiff, 'cardId'>) => window.studio.expandCardDiff({ cardId, ...input }),
+  }), [cardId]);
+  const describe = ({ scope, sourceHead, baseHead, targetBranch, head, untracked }: CardDiffPreview) => ({
+    summary: scope === 'base' ? t('fromBase', targetBranch ?? t('baseBranch'), baseHead.slice(0, 8))
+      : scope === 'working' ? t('fromWorking', sourceHead.slice(0, 8), head.subject)
+        : t('fromCommit', sourceHead.slice(0, 8), head.subject, new Date(head.at).toLocaleString(languageLocale(language))),
+    warning: scope === 'base' ? null : `${scope === 'commit' && sourceHead === baseHead ? `${t('noOwnCommit')} ` : ''}${t('part')}`,
+    empty: t(scope === 'base' ? 'emptyBase' : scope === 'working' ? 'emptyWorking' : 'emptyCommit'),
+    missing: untracked.count ? <details className="review-diff-untracked"><summary>{t('untracked', untracked.count)}</summary>
+      <ul>{untracked.paths.map(path => <li key={path}><bdi>{path}</bdi></li>)}
+        {untracked.count > untracked.paths.length ? <li>{t('further', untracked.count - untracked.paths.length)}</li> : null}</ul></details> : null,
+  });
+  return <DiffComparison title={t('title')} hint={t('hint')} source={source} describe={describe}
+    scopes={(['base', 'working', 'commit'] as const).map(item => [item, t(item)] as const)}
+    comments={{ list: () => window.studio.listReviewComments(cardId), create: input => window.studio.createReviewComment({ cardId, ...input }), focus: focusComment,
+      promote: projectId ? comment => window.studio.createReviewRuleFromComment({ projectId, sourceKind: 'diff', sourceId: comment.id }) : undefined }} />;
 }

@@ -35,19 +35,23 @@ export interface CardDiffFile extends DiffFile {
   hidden: number;
 }
 
-export interface CardDiffPreview extends CardDiffView {
+/** What a comparison needs to be shown, whether it belongs to a card or to a result from the team. */
+export interface DiffPreview extends CardDiffView {
+  /** Commit on the left side, null for the very first commit. */
+  from: string | null;
+  /** Last commit of the compared work. */
+  head: { commit: string; subject: string; at: string };
+  fingerprint: string;
+  files: CardDiffFile[];
+}
+
+export interface CardDiffPreview extends DiffPreview {
   cardId: string;
   sourceHead: string;
   targetHead: string;
   targetBranch: string | null;
   /** Common ancestor of card and base branch. Equal to `sourceHead` without a commit of its own. */
   baseHead: string;
-  /** Commit on the left side, null for the very first commit. */
-  from: string | null;
-  /** Last commit of the card checkout. */
-  head: { commit: string; subject: string; at: string };
-  fingerprint: string;
-  files: CardDiffFile[];
   /** New files unknown to Git. They are never part of the comparison. */
   untracked: { count: number; paths: string[] };
 }

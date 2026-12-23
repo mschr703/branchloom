@@ -5,30 +5,17 @@ import { useEffect, useRef, useState } from 'react';
 import type { MemberTransferReceipt } from '../../main/team-member-transfer-store';
 import type { TeamMemberReviewImport } from '../../main/team-member-review-import';
 import type { TeamMemberReviewDiff } from '../../main/team-member-review-diff';
-import type { DiffFile } from '../../shared/diff-review';
 import type { IntegrationItem } from '../../shared/integration-queue';
 import type { IntegrationEvidence } from '../../shared/integration-evidence';
 import type { StudioAPI } from '../../shared/types';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { failureText } from '../failure-text';
+import { reviewDiffText } from './review-diff-language';
+import { TeamMemberReviewChanges } from './TeamMemberReviewChanges';
 import { useTeamWorkText } from './team-work-phrases-language';
 import './team-member-review-inbox.css';
 type TestScriptPreview = Awaited<ReturnType<StudioAPI['previewIntegrationTestScript']>>;
-
-function ReviewDiffFile({ file }: { file: DiffFile }) {
-  const t = useTeamWorkText();
-  const [expanded, setExpanded] = useState(false);
-  return <details className="team-member-review-diff-file" onToggle={(event) => setExpanded(event.currentTarget.open)}>
-    <summary><span>{file.path}</span><small>{t('{0} Zeilen', file.lines.length)}</small></summary>
-    {expanded ? <div className="team-member-review-diff-lines">{file.lines.map((line, index) =>
-      <div className={`team-member-review-diff-line ${line.kind}`} key={`${index}:${line.oldLine}:${line.newLine}`}>
-        <span className="team-member-review-diff-number" aria-hidden="true">{line.oldLine ?? ''}</span>
-        <span className="team-member-review-diff-number" aria-hidden="true">{line.newLine ?? ''}</span>
-        <code>{line.kind === 'added' ? '+' : line.kind === 'removed' ? '-' : line.kind === 'context' ? ' ' : ''}{line.text}</code>
-      </div>)}</div> : null}
-  </details>;
-}
 
 /** Host-only discovery. Quarantined bytes are not opened or integrated until the owner clicks. */
 export function TeamMemberReviewInbox({ hosted, board }: {
@@ -37,15 +24,16 @@ export function TeamMemberReviewInbox({ hosted, board }: {
 }) {
   const language = useUiLanguage();
   const t = decisionCopy[language];
-  const work = useTeamWorkText();
+  const work = useTeamWorkText(), view = reviewDiffText(language);
   const locale = languageLocale(language);
   const [receipts, setReceipts] = useState<MemberTransferReceipt[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [opened, setOpened] = useState<TeamMemberReviewImport | null>(null);
+  /** The comparison on screen. Without one there is nothing to decide about. */
   const [diff, setDiff] = useState<TeamMemberReviewDiff | null>(null);
-  const [diffError, setDiffError] = useState('');
+  const changes = useRef<{ showAll: () => void }>(null);
   const [integrationItems, setIntegrationItems] = useState<IntegrationItem[]>([]);
   const [integrationLoaded, setIntegrationLoaded] = useState(false);
   const [integrationError, setIntegrationError] = useState('');
@@ -100,7 +88,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
     const generation = ++receiptGeneration.current;
     request.current += 1;
     focusTestStep.current = false;
-    setReceipts([]); setLoading(true); setError(''); setOpened(null); setDiff(null); setDiffError('');
+    setReceipts([]); setLoading(true); setError(''); setOpened(null); setDiff(null);
     setIntegrationItems([]); setIntegrationLoaded(false); setIntegrationError(''); setIntegrationBusy(false);
     setIntegrationEvidence(null); setScriptPreview(null); setScriptError(''); setScriptDraft('');
     const load = async () => {
@@ -125,7 +113,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
     if (busyId) return;
     const currentRequest = ++request.current;
     focusTestStep.current = false;
-    setBusyId(receipt.manifest.transferId); setOpened(null); setDiff(null); setDiffError(''); setError('');
+    setBusyId(receipt.manifest.transferId); setOpened(null); setDiff(null); setError('');
     setIntegrationItems([]); setIntegrationLoaded(false); setIntegrationError('');
     setIntegrationEvidence(null); setScriptPreview(null); setScriptError(''); setScriptDraft('');
     try {
@@ -133,13 +121,6 @@ export function TeamMemberReviewInbox({ hosted, board }: {
         transferId: receipt.manifest.transferId });
       if (request.current !== currentRequest) return;
       setOpened(result);
-      try {
-        const preview = await window.studio.previewHostedTeamMemberReviewDiff({ projectId,
-          transferId: receipt.manifest.transferId });
-        if (request.current === currentRequest) setDiff(preview);
-      } catch (reason) {
-        if (request.current === currentRequest) setDiffError(failureText(reason));
-      }
       try {
         await loadIntegrationState(receipt, currentRequest);
       } catch (reason) {
@@ -191,7 +172,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
   }
 
   async function reviewIntegrationDiff(receipt: MemberTransferReceipt, row: IntegrationItem) {
-    if (integrationBusy || busyId || !diff || diff.transferId !== receipt.manifest.transferId
+    if (integrationBusy || busyId || !diff?.complete || diff.transferId !== receipt.manifest.transferId
       || diff.headCommit !== row.sourceHead || diff.hostHeadNow !== row.targetHead
       || diff.hostRelation !== 'at-base' || row.state !== 'ready' || !row.previewToken) return;
     if (!window.confirm(work('Hast du den angezeigten Diff für {0} gegen {1} geprüft? Die Bestätigung gilt nur für diese Karte und dieses Teamergebnis.', row.sourceHead.slice(0, 12), row.targetHead.slice(0, 12)))) return;
@@ -285,10 +266,10 @@ export function TeamMemberReviewInbox({ hosted, board }: {
       const item = receipt.manifest;
       const integration = integrationItems.find((entry) => entry.sourceKind === 'member-transfer' && entry.transferId === item.transferId);
       const otherIntegration = integrationItems.find((entry) => entry.cardId === item.cardId && entry.id !== integration?.id && entry.state !== 'integrated');
+      const comparison = diff?.transferId === item.transferId ? diff : null;
       const readyForEvidence = !integrationError && integration?.state === 'ready' && Boolean(integration.previewToken)
-        && diff?.transferId === item.transferId
-        && diff.headCommit === integration.sourceHead && diff.hostHeadNow === integration.targetHead
-        && diff.hostRelation === 'at-base';
+        && comparison?.headCommit === integration.sourceHead && comparison.hostHeadNow === integration.targetHead
+        && comparison.hostRelation === 'at-base';
       const reviewCurrent = readyForEvidence && integrationEvidence?.review?.current === true;
       const testCurrent = readyForEvidence && integrationEvidence?.test?.current === true
         && integrationEvidence.test.state === 'passed' && integrationEvidence.test.exitCode === 0
@@ -310,20 +291,15 @@ export function TeamMemberReviewInbox({ hosted, board }: {
           <p className="team-member-review-opened" role="status">{integration?.state === 'integrated'
             ? work('Ergebnis in {0} übernommen.', integration.targetBranch) : work('Review-Checkout geprüft. Der Projektstand wurde nicht geändert.')}</p>
           {opened.hostAdvancedSinceBase && !diff ? <p className="team-member-review-warning" role="status">{work('Der Host ist seit der reservierten Basis weitergelaufen. Änderungen müssen vor einer Übernahme erneut verglichen werden.')}</p> : null}
-          {busyId === item.transferId ? <p role="status">{work('Diff wird gelesen…')}</p> : null}
-          {diffError ? <p className="inline-error" role="alert">{work('Diff-Vorschau nicht verfügbar: {0}', work.message(diffError))}</p> : null}
-          {diff?.transferId === item.transferId ? <>
-            <div className="team-member-review-preview-head"><strong>{work('Änderungen im isolierten Checkout')}</strong><span>{work('{0} Dateien', diff.files.length)} · {diff.baseCommit.slice(0, 8)} → {diff.headCommit.slice(0, 8)}</span></div>
-            {integration?.state !== 'integrated' && diff.hostRelation === 'diverged' ? <p className="team-member-review-warning" role="status">{work('Der Host hat sich von der reservierten Git-Basis entfernt. Diese Vorschau kann nicht direkt übernommen werden.')}</p>
-              : integration?.state !== 'integrated' && diff.hostRelation === 'advanced' ? <p className="team-member-review-warning" role="status">{work('Der Host hat seit der reservierten Basis weitere Commits. Vor einer Übernahme ist ein neuer Vergleich nötig.')}</p> : null}
-            {diff.files.length ? diff.files.map((file) => <ReviewDiffFile key={`${diff.fingerprint}:${file.path}`} file={file} />)
-              : <p>{work('Keine textuellen Änderungen zwischen Basis und Ergebnis.')}</p>}
-          </> : null}
-          <p className="team-member-review-limit">{integration?.state === 'integrated'
-            ? work('Lesende Diff-Vorschau bis 256 KiB. Die Übernahme wurde getrennt bestätigt und geprüft.')
-            : work('Lesende Diff-Vorschau bis 256 KiB. Der Diff allein ist kein Testnachweis oder eine Freigabe.')}</p>
+          {comparison && integration?.state !== 'integrated' && comparison.hostRelation !== 'at-base' ? <p className="team-member-review-warning" role="status">{comparison.hostRelation === 'diverged'
+            ? work('Der Host hat sich von der reservierten Git-Basis entfernt. Diese Vorschau kann nicht direkt übernommen werden.')
+            : work('Der Host hat seit der reservierten Basis weitere Commits. Vor einer Übernahme ist ein neuer Vergleich nötig.')}</p> : null}
+          <TeamMemberReviewChanges ref={changes} projectId={projectId} transferId={item.transferId} onShown={setDiff}
+            hint={integration?.state === 'integrated'
+              ? work('Lesende Diff-Vorschau bis 256 KiB. Die Übernahme wurde getrennt bestätigt und geprüft.')
+              : work('Lesende Diff-Vorschau bis 256 KiB. Der Diff allein ist kein Testnachweis oder eine Freigabe.')} />
           <details className="team-member-review-path"><summary>{work('Review-Checkout-Pfad')}</summary><code>{opened.reviewPath}</code></details>
-          {diff?.transferId === item.transferId ? <div className="team-member-review-integration" aria-label={work('Übernahme vorbereiten')}>
+          {comparison ? <div className="team-member-review-integration" aria-label={work('Übernahme vorbereiten')}>
             <div><strong>{work('Übernahme')}</strong><span>{integration ? `${work('Warteschlange')} · ${integration.targetBranch}` : work('Projektstand bleibt bis zur Freigabe unverändert')}</span></div>
             {!integrationLoaded ? integrationError ? null : <p role="status">{work('Integrationsstand wird geladen…')}</p> : integration ? <>
               <p role="status">{integration.state === 'integrated' ? work('In den Zielbranch übernommen.')
@@ -337,8 +313,10 @@ export function TeamMemberReviewInbox({ hosted, board }: {
                 <p>{integrationEvidence?.review ? integrationEvidence.review.current ? work('Diff-Prüfung: aktuell') : work('Diff-Prüfung: veraltet') : work('Diff-Prüfung: offen')} · {integrationEvidence?.test ? integrationEvidence.test.state === 'passed' && integrationEvidence.test.current ? work('Integrationstest: bestanden')
                     : integrationEvidence.test.state === 'running' ? work('Integrationstest: läuft') : integrationEvidence.test.state === 'failed' ? work('Integrationstest: fehlgeschlagen') : work('Integrationstest: veraltet') : work('Integrationstest: offen')}</p>
                  {!reviewCurrent ? <div className="team-member-review-step">
-                   <strong>1 · {work('Diff prüfen')}</strong><p>{work('Sieh dir die Änderungen oben an. Erst deine Bestätigung öffnet den Testschritt.')}</p>
-                   <button type="button" className="secondary-button" disabled={integrationBusy || !readyForEvidence}
+                   <strong>1 · {work('Diff prüfen')}</strong><p>{comparison.complete
+                     ? work('Sieh dir die Änderungen oben an. Erst deine Bestätigung öffnet den Testschritt.') : view('incomplete')}</p>
+                   {comparison.complete ? null : <button type="button" className="secondary-button" onClick={() => changes.current?.showAll()}>{view('showAll')}</button>}
+                   <button type="button" className="secondary-button" disabled={integrationBusy || !readyForEvidence || !comparison.complete}
                      onClick={() => void reviewIntegrationDiff(receipt, integration)}>{work('Diff geprüft bestätigen')}</button>
                  </div> : <div className="team-member-review-step"><strong ref={testStepHeading} tabIndex={-1}>2 · {work('Test prüfen')}</strong>
                 <div className="team-member-review-script-config">
@@ -373,7 +351,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
                  </div> : null}
               </div> : null}
             </> : otherIntegration ? <p role="status">{work('Für diese Karte ist bereits ein anderes Ergebnis in der Warteschlange.')}</p>
-              : diff.hostRelation !== 'at-base' ? <p role="status">{work('Der Host steht nicht mehr auf der reservierten Basis. Dieses Ergebnis kann derzeit nicht vorgemerkt werden.')}</p>
+              : comparison.hostRelation !== 'at-base' ? <p role="status">{work('Der Host steht nicht mehr auf der reservierten Basis. Dieses Ergebnis kann derzeit nicht vorgemerkt werden.')}</p>
                 : <button type="button" className="secondary-button" disabled={integrationBusy}
                   onClick={() => void queueForIntegration(receipt)}>{integrationBusy ? work('Merke vor…') : work('Zur Übernahme vormerken')}</button>}
             {integrationError ? <p className="inline-error" role="alert">{work('Integrationsstand nicht verfügbar: {0}', work.message(integrationError))}</p> : null}

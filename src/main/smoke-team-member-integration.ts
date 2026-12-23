@@ -32,7 +32,8 @@ export async function runTeamMemberIntegrationVisibleSmoke(window: BrowserWindow
     git(projectPath, 'init', '-q');
     writeFileSync(join(projectPath, 'package.json'), JSON.stringify({ name: 'synthetic-member-review',
       version: '1.0.0', scripts: { 'test:review': 'node -e "process.exit(0)"' } }));
-    writeFileSync(join(projectPath, 'base.txt'), 'base\n');
+    const baseLines = Array.from({ length: 40 }, (_, index) => `line ${index + 1}`);
+    writeFileSync(join(projectPath, 'base.txt'), `${baseLines.join('\n')}\n`);
     git(projectPath, 'add', '-A');
     git(projectPath, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
       'commit', '-qm', 'synthetic base');
@@ -47,10 +48,15 @@ export async function runTeamMemberIntegrationVisibleSmoke(window: BrowserWindow
     const transferId = randomUUID();
     const branch = `branchloom/member-${runId}`;
     git(memberPath, 'checkout', '-q', '-b', branch);
+    const share = (message: string) => {
+      git(memberPath, 'add', '-A');
+      git(memberPath, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', 'commit', '-qm', message);
+    };
+    // One changed line, one line that is only indented, and a new file in a commit of its own.
+    writeFileSync(join(memberPath, 'base.txt'), `${baseLines.join('\n').replace('line 20\n', 'changed line 20\n').replace('line 24\n', '  line 24\n')}\n`);
+    share('synthetic teammate change');
     writeFileSync(join(memberPath, 'feature.txt'), 'synthetic teammate result\n');
-    git(memberPath, 'add', '-A');
-    git(memberPath, '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
-      'commit', '-qm', 'synthetic teammate result');
+    share('synthetic teammate result');
     const headCommit = git(memberPath, 'rev-parse', 'HEAD');
     const bundlePath = join(root, 'result.bundle');
     git(memberPath, 'bundle', 'create', bundlePath, `refs/heads/${branch}`, `^${baseCommit}`);
@@ -59,7 +65,7 @@ export async function runTeamMemberIntegrationVisibleSmoke(window: BrowserWindow
     transferStore.receive({ protocolVersion: 1, transferId, workspaceId, projectId: project.id,
       cardId: card.id, runId, memberId, deviceId: randomUUID(), baseCommit, headCommit,
       bundleBytes: bundle.length, bundleSha256: createHash('sha256').update(bundle).digest('hex'),
-      changedPaths: ['feature.txt'], createdAt: new Date().toISOString() }, bundle);
+      changedPaths: ['base.txt', 'feature.txt'], createdAt: new Date().toISOString() }, bundle);
     await new Promise<void>((resolve, reject) => {
       window.webContents.once('did-finish-load', () => resolve());
       window.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));
@@ -91,17 +97,32 @@ export async function runTeamMemberIntegrationVisibleSmoke(window: BrowserWindow
       }, 'received owner inbox');
       const action = (name) => [...inbox.querySelectorAll('button')].find((button) => button.textContent?.trim() === name);
       action('Isoliert prüfen')?.click();
-      await wait(() => inbox.querySelector('.team-member-review-diff-file') && action('Zur Übernahme vormerken'), 'imported diff', 1200)
+      const diffText = () => [...inbox.querySelectorAll('.review-diff-lines')].map((lines) => lines.textContent).join('\\n');
+      const option = (label) => [...inbox.querySelectorAll('.review-diff-check')].find((item) => item.textContent === label)?.querySelector('input');
+      await wait(() => inbox.querySelectorAll('.review-diff-file').length === 2 && diffText().includes('synthetic teammate result')
+        && diffText().includes('changed line 20') && action('Zur Übernahme vormerken'), 'imported diff', 1200)
         .catch((error) => { throw new Error(error.message + ': ' + inbox.textContent.slice(-1000)); });
-      inbox.querySelector('.team-member-review-diff-file summary')?.click();
-      await wait(() => inbox.querySelector('.team-member-review-diff-lines')?.textContent
-        ?.includes('synthetic teammate result'), 'imported source line');
+      if (diffText().includes('line 12')) throw new Error('Unchanged lines were not folded.');
+      if (document.documentElement.scrollHeight > innerHeight) throw new Error('The imported diff makes the window itself scroll.');
+      inbox.querySelector('button.review-diff-fold').click();
+      await wait(() => diffText().includes('line 12'), 'unchanged lines of an imported file');
+      option('Leerraum ausblenden').click();
+      await wait(() => inbox.textContent.includes('Leerraum ausgeblendet. 2 geänderte Zeilen fehlen hier.')
+        && diffText().includes('changed line 20'), 'imported diff without white space');
+      option('Leerraum ausblenden').click();
+      await wait(() => !inbox.textContent.includes('Leerraum ausgeblendet.'), 'imported diff with white space');
       action('Zur Übernahme vormerken').click();
       await wait(() => action('Git-Stand prüfen'), 'member integration queue');
       action('Git-Stand prüfen').click();
       await wait(() => action('Diff geprüft bestätigen') && !action('Diff geprüft bestätigen').disabled,
         'ready Git diff', 1200)
         .catch((error) => { throw new Error(error.message + ': ' + inbox.textContent.slice(-1600)); });
+      selectValue(inbox.querySelector('.review-diff-scope select'), 'commit');
+      await wait(() => inbox.querySelectorAll('.review-diff-file').length === 1 && !diffText().includes('changed line 20')
+        && action('Diff geprüft bestätigen')?.disabled, 'last commit without a confirmation');
+      action('Alle Änderungen zeigen').click();
+      await wait(() => inbox.querySelectorAll('.review-diff-file').length === 2 && action('Diff geprüft bestätigen')
+        && !action('Diff geprüft bestätigen').disabled, 'the whole result again');
       if (inbox.querySelector('.team-member-review-script') || action('Geprüft übernehmen')) {
         throw new Error('Later integration steps appeared before the diff review.');
       }

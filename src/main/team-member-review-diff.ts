@@ -2,14 +2,13 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
-import type { DiffFile } from '../shared/diff-review';
-import { parseCardDiff } from './diff-review';
+import { FULL_CARD_DIFF, type CardDiffView, type DiffPreview, type ExpandCardDiff, type ExpandedCardDiff } from '../shared/diff-review';
+import { checkedDiffPaths, checkedDiffView, DiffTooLarge, expandChanges, readChanges, readCommit, type DiffGit } from './diff-review';
 import type { TeamMemberReviewImport } from './team-member-review-import';
 import type { MemberTransferReceipt } from './team-member-transfer-store';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
-const MAX_DIFF_BYTES = 256 * 1024;
 const REVIEW_UNAVAILABLE = 'The imported member result is unavailable or unsafe.';
 
 function checkedReviewFile<T>(read: () => T): T {
@@ -23,15 +22,24 @@ function checkedReviewFile<T>(read: () => T): T {
   }
 }
 
-export interface TeamMemberReviewDiff {
+/** `base` covers the whole result, `commit` only its last commit. The checkout is clean, so there is no uncommitted work. */
+export interface TeamMemberReviewDiff extends DiffPreview {
   transferId: string;
   cardId: string;
   baseCommit: string;
   headCommit: string;
   hostHeadNow: string;
   hostRelation: 'at-base' | 'advanced' | 'diverged';
-  fingerprint: string;
-  files: DiffFile[];
+  /** Number of commits between base and result. */
+  commits: number;
+  /** Whether the files hold every change of the result. An owner must not confirm less. */
+  complete: boolean;
+}
+
+interface ImportedReviewTarget {
+  receipt: MemberTransferReceipt;
+  hostCheckoutPath: string;
+  appDataDirectory: string;
 }
 
 interface SavedReviewImport {
@@ -44,11 +52,7 @@ interface SavedReviewImport {
 }
 
 /** Reading the saved import never creates a checkout or fetches a bundle. */
-export function previewImportedTeamMemberReviewDiff(input: {
-  receipt: MemberTransferReceipt;
-  hostCheckoutPath: string;
-  appDataDirectory: string;
-}): TeamMemberReviewDiff {
+function savedImport(input: ImportedReviewTarget): TeamMemberReviewImport {
   const transferId = input?.receipt?.manifest?.transferId;
   if (typeof transferId !== 'string' || !UUID.test(transferId) ||
     !isAbsolute(input.appDataDirectory) || !isAbsolute(input.hostCheckoutPath)) {
@@ -82,7 +86,7 @@ export function previewImportedTeamMemberReviewDiff(input: {
     !Number.isFinite(Date.parse(saved.importedAt))) {
     throw new Error('The saved review import does not match its receipt.');
   }
-  const imported: TeamMemberReviewImport = {
+  return {
     transferId, cardId: manifest.cardId, runId: manifest.runId,
     baseCommit: manifest.baseCommit, headCommit: manifest.headCommit,
     reviewPath: join(folder, 'checkout'), hostHeadAtImport: saved.hostHeadAtImport,
@@ -90,7 +94,21 @@ export function previewImportedTeamMemberReviewDiff(input: {
     hostAdvancedSinceBase: saved.hostHeadAtImport !== manifest.baseCommit,
     importedAt: saved.importedAt,
   };
+}
+
+export function previewImportedTeamMemberReviewDiff(input: ImportedReviewTarget & { view?: CardDiffView }): TeamMemberReviewDiff {
+  const imported = savedImport(input);
   return checkedReviewFile(() => previewTeamMemberReviewDiff({ ...input, imported }));
+}
+
+/** The unchanged lines around the changes, after the same checks as the preview. */
+export function expandImportedTeamMemberReviewDiff(input: ImportedReviewTarget & Omit<ExpandCardDiff, 'cardId'>): ExpandedCardDiff {
+  checkedDiffPaths(input?.paths);
+  const imported = savedImport(input);
+  return checkedReviewFile(() => {
+    const read = readTeamMemberReviewDiff({ ...input, imported, view: input });
+    return expandChanges(read.run, read.range, read.preview, input);
+  });
 }
 
 const canonical = (path: string): string => process.platform === 'win32' ? path.toLowerCase() : path;
@@ -105,9 +123,8 @@ function git(cwd: string, hooks: string, args: string[], maxBuffer = 4096,
       GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' },
   });
   if (result.error && (result.error as NodeJS.ErrnoException).code === 'ENOBUFS') {
-    throw new Error(maxBuffer > 4096
-      ? 'Member result diff exceeds the 256 KiB preview limit. Open its review checkout directly.'
-      : 'The imported member result has too much Git metadata to preview.');
+    if (maxBuffer > 4096) throw new DiffTooLarge('Member result diff exceeds the 256 KiB preview limit. Open its review checkout directly.');
+    throw new Error('The imported member result has too much Git metadata to preview.');
   }
   if (result.error || result.status === null || !Number.isInteger(result.status) ||
     (!allowNonzero && result.status !== 0)) {
@@ -121,16 +138,17 @@ function git(cwd: string, hooks: string, args: string[], maxBuffer = 4096,
  * authorize the local owner and fetch the exact receipt before invoking this.
  * No bundle is imported, branch changed, test run or merge started here.
  */
-export function previewTeamMemberReviewDiff(input: {
-  receipt: MemberTransferReceipt;
-  imported: TeamMemberReviewImport;
-  hostCheckoutPath: string;
-  appDataDirectory: string;
-}): TeamMemberReviewDiff {
+export function previewTeamMemberReviewDiff(input: ImportedReviewTarget & { imported: TeamMemberReviewImport; view?: CardDiffView }): TeamMemberReviewDiff {
+  return readTeamMemberReviewDiff(input).preview;
+}
+
+function readTeamMemberReviewDiff(input: ImportedReviewTarget & { imported: TeamMemberReviewImport; view?: CardDiffView }):
+{ preview: TeamMemberReviewDiff; run: DiffGit; range: string[] } {
   if (!input || !input.receipt || !input.imported ||
     !isAbsolute(input.hostCheckoutPath) || !isAbsolute(input.appDataDirectory)) {
     throw new Error('Invalid imported member result diff target.');
   }
+  const view = checkedDiffView(input.view ?? FULL_CARD_DIFF, ['base', 'commit']);
   const { manifest } = input.receipt;
   if (input.receipt.state !== 'quarantined' || !UUID.test(manifest.transferId) ||
     !COMMIT.test(manifest.baseCommit) || !COMMIT.test(manifest.headCommit) ||
@@ -183,16 +201,18 @@ export function previewTeamMemberReviewDiff(input: {
   const hostRelation = hostHeadNow === manifest.baseCommit ? 'at-base'
     : git(host, hooks, ['merge-base', '--is-ancestor', manifest.baseCommit, hostHeadNow], 4096, true).status === 0
       ? 'advanced' : 'diverged';
-  const raw = git(checkout, hooks, ['diff', '--no-ext-diff', '--no-textconv', '--no-color',
-    '--no-renames', '--unified=3', manifest.baseCommit, manifest.headCommit, '--'], MAX_DIFF_BYTES + 1).output;
-  if (Buffer.byteLength(raw, 'utf8') > MAX_DIFF_BYTES) {
-    throw new Error('Member result diff exceeds the 256 KiB preview limit. Open its review checkout directly.');
-  }
-  const files = parseCardDiff(raw);
+  const run: DiffGit = (args, maxBuffer) => git(checkout, hooks, args, maxBuffer).output;
+  const { head, parent } = readCommit(run, manifest.headCommit);
+  // A result always has a base, so its last commit has a parent as well.
+  const from = view.scope === 'commit' && parent ? parent : manifest.baseCommit;
+  const range = [from, manifest.headCommit];
+  const { raw, files, complete } = readChanges(run, range, view.ignoreWhitespace);
   const fingerprint = createHash('sha256').update(JSON.stringify([
     manifest.transferId, manifest.baseCommit, manifest.headCommit, hostHeadNow, raw,
+    ...(view.scope === 'base' ? [] : [view.scope]),
   ])).digest('hex');
-  return { transferId: manifest.transferId, cardId: manifest.cardId,
+  return { run, range, preview: { ...view, transferId: manifest.transferId, cardId: manifest.cardId,
     baseCommit: manifest.baseCommit, headCommit: manifest.headCommit, hostHeadNow,
-    hostRelation, fingerprint, files };
+    hostRelation, from, head, fingerprint, files, complete: complete && from === manifest.baseCommit,
+    commits: Number(git(checkout, hooks, ['rev-list', '--count', `${manifest.baseCommit}..${manifest.headCommit}`]).output) } };
 }

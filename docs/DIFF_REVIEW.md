@@ -14,13 +14,19 @@ Unter der Auswahl steht immer, von welchem Stand der Vergleich ausgeht. Die beid
 
 ## Darstellung
 
-- **Groß öffnen** zeigt den Vergleich im ganzen Fenster. Dort stehen alte und neue Fassung **Nebeneinander** oder gemeinsam **Im Text**. In der Karte und in schmalen Fenstern bleibt es bei einer Spalte.
+- Alte und neue Fassung stehen **Nebeneinander** oder gemeinsam **Im Text**, sobald genug Platz ist. In der Karte und in schmalen Fenstern bleibt es bei einer Spalte. **Groß öffnen** zeigt den Vergleich im ganzen Fenster.
 - **Leerraum ausblenden** lässt Änderungen weg, die nur Leerzeichen, Tabs oder Einrückung betreffen. Branchloom nennt, wie viele geänderte Zeilen dadurch fehlen, und kann sie wieder zeigen. Unveränderte Zeilen stehen dann auf beiden Seiten in der neuen Fassung.
 - **Unverändertes falten** fasst gleiche Stellen zusammen. Jede gefaltete Stelle nennt die Zahl der Zeilen, sobald sie bekannt ist, und lässt sich einzeln öffnen.
 - **Zeilen umbrechen** zeigt lange Zeilen vollständig. Ohne Umbruch bewegt eine Leiste am Ende der Datei beide Spalten zusammen.
 - Die Dateiliste steht flach oder nach Ordnern. Sie sortiert nach Name, Status, Größe der Änderung (meiste geänderte Zeilen zuerst) oder Dateiendung.
 
 Diese Einstellungen gelten für dieses Gerät und bleiben nach einem Neustart erhalten. Sie ändern nichts an Git, am Projekt oder für andere Teammitglieder.
+
+## Ergebnisse aus dem Team
+
+Unter **Entscheidungen → Eingegangene Ergebnisse** zeigt **Isoliert prüfen** die Änderungen eines Teammitglieds in derselben Ansicht mit denselben Einstellungen. Zur Auswahl stehen **Alles aus diesem Ergebnis** und, bei mehreren Commits, **Letzter Commit**. Der Vergleich ist nur zum Lesen, Kommentare gibt es dort nicht.
+
+**Diff geprüft bestätigen** geht nur, solange alle Änderungen des Ergebnisses zu sehen sind. Zeigt die Ansicht nur den letzten Commit oder fehlen Zeilen, weil Leerraum ausgeblendet ist, sagt Branchloom das und bietet **Alle Änderungen zeigen** an. Vor jedem Lesen prüft der Hauptprozess das Ergebnis und seinen Review-Checkout erneut. Wurde dort etwas geändert, gibt es keinen Vergleich und keine Bestätigung.
 
 ## Grenzen
 
@@ -34,4 +40,4 @@ Eine Zeile oder ihre Zeilennummer anklicken, einen Kommentar eingeben und **Komm
 
 ## Prüfung
 
-`npx vitest run tests/main/diff-review.test.ts tests/main/card-diff-views.test.ts tests/renderer/diff-view-model.test.ts tests/renderer/review-diff-panel.test.tsx` prüft Vergleich, Darstellung und Fehlerfälle mit künstlichen Git-Repositories. Zusätzlich wurde eine künstliche Karte in der Desktop-App mit eigenem Profil geöffnet: große und schmale Ansicht, hell und dunkel, Kommentar, Neustart, fremde Änderung am Arbeitsordner und fehlender Arbeitsordner. Echte Projektdaten wurden dabei nicht verwendet.
+`npx vitest run tests/main/diff-review.test.ts tests/main/card-diff-views.test.ts tests/renderer/diff-view-model.test.ts tests/renderer/review-diff-panel.test.tsx tests/main/team-member-review-diff.test.ts tests/renderer/team-member-review-inbox.test.tsx` prüft Vergleich, Darstellung und Fehlerfälle mit künstlichen Git-Repositories. Zusätzlich wurde eine künstliche Karte in der Desktop-App mit eigenem Profil geöffnet: große und schmale Ansicht, hell und dunkel, Kommentar, Neustart, fremde Änderung am Arbeitsordner und fehlender Arbeitsordner. Echte Projektdaten wurden dabei nicht verwendet.

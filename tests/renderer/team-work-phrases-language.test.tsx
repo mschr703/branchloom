@@ -92,7 +92,8 @@ const hosted = { ...scope, name: 'Garden', coordinatorUrl: 'http://127.0.0.1:500
   role: 'developer', roleRevision: 0, projectAccess: 'edit', extraCapabilities: [], revokedAt: null }] } as unknown as ComponentProps<typeof TeamMemberReviewInbox>['hosted'];
 const manifest = { protocolVersion: 1 as const, ...scope, cardId, runId, memberId: id(3), deviceId: id(4), transferId, baseCommit: base, headCommit: head, bundleBytes: 2048, bundleSha256: print, changedPaths: ['src/beds.ts'], createdAt: stamp };
 const received = { state: 'quarantined' as const, receivedAt: stamp, manifest };
-const diff = { transferId, cardId, baseCommit: base, headCommit: head, hostHeadNow: base, hostRelation: 'at-base', fingerprint: print, files: [{ path: 'src/beds.ts', lines: [{ kind: 'added', text: 'new', oldLine: null, newLine: 1 }] }] };
+const diff = { transferId, cardId, baseCommit: base, headCommit: head, hostHeadNow: base, hostRelation: 'at-base', fingerprint: print, scope: 'base', ignoreWhitespace: false, from: base, commits: 2, complete: true,
+  head: { commit: head, subject: 'Water the beds', at: stamp }, files: [{ path: 'src/beds.ts', status: 'modified', added: 1, removed: 0, hidden: 0, lines: [{ kind: 'added', text: 'new', oldLine: null, newLine: 1 }] }] };
 const queued = { id: 8, projectId: scope.projectId, cardId, sourceKind: 'member-transfer', transferId, manifestSha256: print, targetBranch: 'main', sourceHead: head, targetHead: base, cardFingerprint: print, previewToken: print,
   state: 'ready', reason: null, createdAt: stamp, updatedAt: stamp, integratedHead: null, approvalMode: null };
 const test = { state: 'passed', current: true, exitCode: 0, sourceHead: head, targetHead: base, scriptHash: print, outputTail: '1 passed' };
