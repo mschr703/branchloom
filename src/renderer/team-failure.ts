@@ -82,6 +82,30 @@ const reasons: [RegExp, string[]][] = [
     'L’agent du gestionnaire d’équipe n’a pas répondu. Sur l’appareil du propriétaire, vérifiez sa connexion et le modèle choisi.',
     '团队管理器的智能体没有回应。请在团队所有者的设备上检查其登录状态和所选模型。',
     'Агент менеджера команды не ответил. Проверьте на устройстве владельца вход в аккаунт агента и выбранную модель.']],
+  [/^A team manager reply is already running for this project\.$/, [
+    'Der Team-Manager beantwortet in diesem Projekt gerade eine andere Frage. Warte kurz und frag dann noch einmal.',
+    'The team manager is answering another question in this project right now. Wait a moment, then ask again.',
+    'Le gestionnaire d’équipe répond déjà à une autre question dans ce projet. Attendez un instant, puis reposez la vôtre.',
+    '团队管理器正在回答此项目中的另一个问题。请稍等片刻后再提问。',
+    'Менеджер команды сейчас отвечает на другой вопрос в этом проекте. Подождите немного и спросите ещё раз.']],
+  [/^Daily team manager reply limit reached for this member\.$/, [
+    'Du hast dem Team-Manager in den letzten 24 Stunden schon 20 Fragen gestellt. Mehr sind nicht vorgesehen. Frag später noch einmal.',
+    'You have already asked the team manager 20 questions in the last 24 hours. That is the limit. Ask again later.',
+    'Vous avez déjà posé 20 questions au gestionnaire d’équipe ces dernières 24 heures. C’est la limite. Réessayez plus tard.',
+    '你在过去 24 小时内已向团队管理器提出 20 个问题，已达上限。请稍后再提问。',
+    'За последние 24 часа вы уже задали менеджеру команды 20 вопросов. Это предел. Спросите позже.']],
+  [/^The team manager reply limit is reached\.$/, [
+    'In diesem Projekt sind schon 500 Antworten des Team-Managers gespeichert. Mehr passen nicht hinein.',
+    'This project already holds 500 replies from the team manager. There is no room for more.',
+    'Ce projet contient déjà 500 réponses du gestionnaire d’équipe. Il n’y a plus de place.',
+    '此项目已保存 500 条团队管理器回复，无法再添加。',
+    'В этом проекте уже сохранено 500 ответов менеджера команды. Больше не помещается.']],
+  [/^Model request contains sensitive content\.$/, [
+    'In der Frage, im Gespräch oder auf einer Karte stehen vermutlich Zugangsdaten oder ein privater Dateipfad. Es wurde deshalb nichts gespeichert. Entferne die Stelle und versuch es noch einmal.',
+    'The question, the conversation or a card probably contains access data or a private file path. That is why nothing was saved. Remove it and try again.',
+    'La question, la conversation ou une carte contient probablement des identifiants ou un chemin de fichier privé. Rien n’a donc été enregistré. Retirez ce passage et réessayez.',
+    '问题、对话或某张卡片中可能包含访问凭据或私人文件路径，因此未保存任何内容。请将其删除后重试。',
+    'В вопросе, переписке или карточке, вероятно, есть данные для входа или личный путь к файлу. Поэтому ничего не сохранено. Удалите это место и повторите попытку.']],
   [/^Team manager is already preparing a brief\.$/, [
     'Der Team-Manager schreibt schon eine Zusammenfassung. Warte, bis sie fertig ist.',
     'The team manager is already writing a summary. Wait until it is ready.',

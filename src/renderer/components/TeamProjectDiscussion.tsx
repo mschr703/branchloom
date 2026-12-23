@@ -3,6 +3,7 @@ import { withShortcut } from '../shortcut-language';
 import { isShortcut } from '../shortcuts';
 import { TeamTyping, useTypingSignals, type TypingSnapshot } from './TeamTyping';
 import { visibleActivity } from '../../shared/team-typing';
+import { endedWithoutAnswer } from '../../shared/team-manager-failures';
 import { teamManagerText } from './team-manager-language';
 import { teamPeopleText } from './team-people-language';
 import { languageLocale } from '../language';
@@ -681,6 +682,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         } else if (detail.includes('member manager request already started')) {
           managerAttempt.current = null;
           setManagerError(t.managerAttemptStarted);
+        } else if (endedWithoutAnswer(detail)) {
+          managerAttempt.current = null;
+          setManagerError(shownFailure(language, detail));
         } else setManagerError(`${shownFailure(language, detail)} ${t.managerCheckHistory}`);
       }
     } finally { if (scope === generation.current) setManagerBusy(false); }

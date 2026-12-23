@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamConnectionStore } from '../../src/main/team-connection-store';
@@ -243,6 +243,23 @@ it('returns a fresh-request conflict when the selected manager agent is deleted 
     });
     expect(result.status).toBe(409);
     expect(await result.json()).toMatchObject({ error: expect.stringContaining('Request a fresh brief') });
+  } finally { await coordinator.close(); f.dispose(); }
+});
+
+it('names access data in the shared content as the reason, instead of asking for another agent', async () => {
+  const f = fixture(), execute = vi.fn();
+  const coordinator = new TeamCoordinatorHttp(f.store, undefined, Date.now, undefined, execute);
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    reserveTeamMemberRun(f.store, { credential: f.member.credential, projectId: f.project.id,
+      cardId: f.card.id, expectedRevision: 0, deviceId: randomUUID(), mutationId: randomUUID() });
+    f.store.db.prepare('UPDATE projects SET name = ? WHERE id = ?').run('Replace ghp_' + 'a1B2'.repeat(9), f.project.id);
+    const coordinatorUrl = await coordinator.start();
+    const contact = { workspaceId: f.owner.workspaceId, memberId: f.owner.owner.id, credential: f.owner.credential, coordinatorUrl };
+    const remote = new TeamRemoteClient({ get: async () => contact } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore);
+    await expect(remote.teamManagerBrief({ workspaceId: contact.workspaceId, projectId: f.project.id, expectedMemberId: contact.memberId, language: 'de' }))
+      .rejects.toThrow('Model request contains sensitive content.');
+    expect(execute).not.toHaveBeenCalled();
   } finally { await coordinator.close(); f.dispose(); }
 });
 

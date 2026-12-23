@@ -99,6 +99,7 @@ import { listTeamCalendarEvents, saveTeamCalendarEvent } from './team-calendar';
 import { readTeamManagerSettings, saveTeamManagerSettings } from './team-manager-settings';
 import { readTeamDeputy, changeTeamDeputy } from './team-manager-deputy';
 import { deputyChanged, deputyDenied } from '../shared/team-manager-deputy';
+import { teamManagerFailures } from '../shared/team-manager-failures';
 import { teamDesign } from './team-design';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { setTeamCardAgent, sharedCardAgents, sharedColumnAgents } from './team-card-agent';
@@ -1786,6 +1787,13 @@ export class TeamCoordinatorHttp {
         message === 'The team manager reply limit is reached.' ||
         message === 'Daily team manager reply limit reached for this member.') {
         reply(response, 429, { error: message });
+      } else if (message.startsWith('Daily team manager request limit reached')) {
+        reply(response, 429, { error: teamManagerFailures.day });
+      } else if (message.startsWith('This member manager request already started.') || message.startsWith('Team cards changed while the manager answered.')) {
+        reply(response, 409, { error: message });
+      } else if (message.startsWith('Modellübergabe gesperrt: ')) {
+        // The full text names places in the shared content. It stays on this side.
+        reply(response, 400, { error: teamManagerFailures.sensitive });
       } else if (message === 'Choose a team manager agent first.') {
         reply(response, 400, { error: message });
       } else if (message === 'Choose a human team message for the manager.') {
@@ -1796,7 +1804,7 @@ export class TeamCoordinatorHttp {
         message === 'The selected team manager CLI is unavailable.' ||
         message.startsWith('Workflow agent failed or timed out')) {
         reply(response, 503, { error: 'Selected team manager CLI is unavailable or failed.' });
-      } else if (message.startsWith('Team manager returned')) {
+      } else if (/^Team manager (?:returned|cited|did not cite) /.test(message)) {
         reply(response, 502, { error: 'Team manager returned an invalid answer.' });
       } else if (message === ARCHIVE_LIMIT) {
         reply(response, 429, { error: message });

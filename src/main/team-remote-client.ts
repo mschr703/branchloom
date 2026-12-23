@@ -85,6 +85,7 @@ import { validReviewColumns, type SaveTeamMemberReviewRoute, type TeamMemberRevi
   type TeamMemberReviewScope } from '../shared/team-member-review-route';
 import { validManagerExpectation, type TeamManagerSettings, type TeamManagerInitiative } from './team-manager-settings';
 import { answerLanguage } from '../shared/answer-language';
+import { endedWithoutAnswer } from '../shared/team-manager-failures';
 import type { TeamManagerBrief } from './team-manager-brief';
 import type { TeamManagerReply, TeamManagerReplyResult, TeamManagerReplySource } from './team-manager-replies';
 import type { ColumnEffort, StudioAPI } from '../shared/types';
@@ -3864,10 +3865,13 @@ export class TeamRemoteClient {
     }
     if ([404, 405, 501].includes(response.status) && /^\/v1\/projects\/[^/]+\/invitations$/.test(path))
       throw new Error('Dieser Teamserver unterstützt keine Projekteinladungen. Bitte den Teamserver aktualisieren.');
-    if (response.status === 409 && path.endsWith('/discussion/manager-replies')) {
-      const detail = record(await limitedJson(response, 2_048));
+    if ([400, 409, 429, 502, 503].includes(response.status) && /\/(?:discussion\/manager-replies|manager\/brief)$/.test(path)) {
+      // A proxy in between answers without these words. Then only the status counts.
+      const detail = record(await limitedJson(response, 2_048).catch(() => undefined));
       if (detail?.error === 'Team manager selection changed before start.')
         throw new Error('Die Manager-Auswahl hat sich geändert. Prüfe den aktuellen Team-Manager und frage erneut.');
+      if (typeof detail?.error === 'string' && (endedWithoutAnswer(detail.error) || detail.error.startsWith('This member manager request already started.')))
+        throw new Error(detail.error);
     }
     if (response.status === 409 && /\/member-runs(?:\/[^/]+\/(?:claim|report))?$/.test(path)) {
       const detail = record(await limitedJson(response, 2_048));

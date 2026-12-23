@@ -661,6 +661,26 @@ it('explains a manager that did not answer in the language of the reader', async
   } finally { await view.unmount(); }
 });
 
+it('starts afresh after a definite failure, and keeps the request while an answer may still arrive', async () => {
+  const requestTeamManagerReply = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'requestTeamManagerReply': Error: A team manager reply is already running for this project."));
+  const view = mount({ listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]), requestTeamManagerReply }, true, [], true);
+  const ask = () => act(async () => { view.host.querySelector<HTMLButtonElement>('.team-manager-ask-actions button:last-child')!.click(); });
+  const alert = () => view.host.querySelector('.team-manager-ask [role="alert"]')!.textContent;
+  const used = () => requestTeamManagerReply.mock.calls.map(([input]) => input.mutationId as string);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.team-manager-ask-link')!.click(); });
+    await ask();
+    expect(alert()).toBe('Der Team-Manager beantwortet in diesem Projekt gerade eine andere Frage. Warte kurz und frag dann noch einmal.');
+    requestTeamManagerReply.mockRejectedValue(new Error('Coordinator is unavailable.'));
+    await ask();
+    expect(alert()).toContain('Prüfe den Verlauf.');
+    await ask();
+    expect(new Set(used())).toHaveLength(2);
+    expect(used()[2]).toBe(used()[1]);
+  } finally { await view.unmount(); }
+});
+
 it('shows members the provider, model and level that will answer, with the origin of an inherited model', async () => {
   for (const [settings, text] of [
     [{ model: null, profileModel: 'model-a', effort: 'xhigh' }, 'Codex · model-a (Profil) · Extra High'],
