@@ -4,15 +4,29 @@ import type { PersonalAccount } from '../../shared/personal-account';
 const maxDelay = 2_147_483_647;
 
 export function useAccountExpiry(account: PersonalAccount | null, onExpiry: () => void): void {
-  const [, rerender] = useReducer((version: number) => version + 1, 0);
-  const notify = useEffectEvent(onExpiry);
   const deadlines = useMemo(() => {
     // Keep deadlines that can pass between rendering the directory and starting the timer.
     const now = Date.now();
     return (account?.teams ?? []).map(team => Date.parse(team.access?.endsAt ?? ''))
       .filter(end => end > now).sort((a, b) => a - b);
   }, [account]);
+  useDeadlines(deadlines, onExpiry);
+}
 
+/** Check on submit as well. A window can resume before the overdue timer has fired. */
+export function usePreviewExpiry(until: string | undefined, onExpiry: () => void) {
+  const deadlines = useMemo(() => until ? [Date.parse(until) || 0] : [], [until]);
+  useDeadlines(deadlines, onExpiry);
+  return () => {
+    if (until && Date.parse(until) > Date.now()) return true;
+    onExpiry();
+    return false;
+  };
+}
+
+function useDeadlines(deadlines: number[], onExpiry: () => void) {
+  const [, rerender] = useReducer((version: number) => version + 1, 0);
+  const notify = useEffectEvent(onExpiry);
   useLayoutEffect(() => {
     if (!deadlines.length) return;
     let timer: number;

@@ -12,6 +12,7 @@ import { AccountGithub, type GithubAccount } from './AccountGithub';
 import { githubText } from './account-github-language';
 import { readCloudCredentials, TeamCloudAccountFields, useCloudOrigin } from './TeamCloudAccount';
 import { InvitationSummary } from './TeamInvitationCheck';
+import { usePreviewExpiry } from './useAccountExpiry';
 import { makePortrait, memberMonogram, Portrait } from './TeamProfile';
 
 type Action = { busy: boolean; submit: (action: AccountAction, challenge?: () => void) => Promise<boolean> };
@@ -124,7 +125,8 @@ export function PersonalInvite({ profile, code, github, back, busy, onBusy, subm
   const t = accountText(language);
   const a = teamAccessText[language];
   const [preview, setPreview] = useState<Exclude<AccountInvitation, { kind:'beta' }> | null>(null);
-  const [error, setError] = useState<'' | 'inviteFull' | 'inviteMember' | 'inviteConflict' | 'invalidCode' | 'checkFailed'>('');
+  const [error, setError] = useState<'' | 'inviteFull' | 'inviteMember' | 'inviteConflict' | 'invalidCode' | 'checkFailed' | 'inviteExpired'>('');
+  const withinDeadline = usePreviewExpiry(preview?.expiresAt, () => setError('inviteExpired'));
   const [name, setName] = useState(profile.displayName);
   const [picture, setPicture] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -157,7 +159,7 @@ export function PersonalInvite({ profile, code, github, back, busy, onBusy, subm
     return () => { live = false; };
   }, [code, profile.id, retry, a, clearError]);
   if (error) return <div className="account-form">
-    <p role="alert">{error === 'invalidCode' || error === 'checkFailed' ? a[error] : t(error)}</p>
+    <p role="alert">{error === 'invalidCode' || error === 'checkFailed' || error === 'inviteExpired' ? a[error] : t(error)}</p>
     {error === 'inviteMember' && <button className="secondary-button" type="button" onClick={showTeams}>{t('profileTeams')}</button>}
     {(error === 'inviteConflict' || error === 'checkFailed') &&
       <button className="secondary-button" type="button" onClick={() => setRetry(v => v + 1)}>{a.retry}</button>}
@@ -169,7 +171,7 @@ export function PersonalInvite({ profile, code, github, back, busy, onBusy, subm
   const [joining, end] = githubText(language)('joinAs').split('{login}');
   return <form className="account-form" onSubmit={event => {
     event.preventDefault();
-    if (busy || !validProfileName(name.trim())) return;
+    if (busy || !withinDeadline() || !validProfileName(name.trim())) return;
     void submit({ action: 'accept', accountId: profile.id, previewId: preview.previewId,
       displayName: name.trim(), sharePicture: picture }).then(success => {
       if (success) return;

@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AccountHub } from '../../src/renderer/components/AccountHub';
+import { teamAccessText } from '../../src/renderer/components/team-access-language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { LanguagePreference } from '../../src/renderer/language';
 import type { AccountInvitation, Membership, PersonalAccount } from '../../src/shared/personal-account';
@@ -94,6 +95,33 @@ it('goes straight to the name when the account is already confirmed', async () =
   expect(host.textContent).toContain('Du trittst mit dem GitHub-Konto octo-tester bei.');
   expect(f.button(join)).toBeTruthy();
   expect(f.button('GitHub verbinden')).toBeUndefined();
+});
+
+it.each(['timer', 'visibilitychange', 'click'] as const)('blocks an open invitation when its expiry is detected by %s', async trigger => {
+  const deadline = Date.now() + 5000;
+  const f = setup({ connection: octo, invitation: { ...invite, expiresAt: new Date(deadline).toISOString() } });
+  await f.render();
+  await f.wait(4.999);
+  expect(f.button(join)?.disabled).toBe(false);
+  expect(host.textContent).not.toContain(teamAccessText.de.inviteExpired);
+
+  if (trigger === 'timer') {
+    await f.wait(0.001);
+  } else {
+    // A suspended window can resume after the deadline before its timer runs.
+    vi.setSystemTime(deadline + 1000);
+    if (trigger === 'visibilitychange') {
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    } else {
+      await f.click(join);
+    }
+  }
+
+  expect(f.api.personalAccount).not.toHaveBeenCalled();
+  expect(host.textContent).toContain(teamAccessText.de.inviteExpired);
+  expect(f.button(join)?.disabled).not.toBe(false);
+  await f.click(teamAccessText.de.changeCode);
+  expect(host.textContent).not.toContain(teamAccessText.de.inviteExpired);
 });
 
 it('lets a planning code without the condition join without GitHub and names the limits', async () => {
