@@ -3,11 +3,18 @@
   display: inline-flex; gap: 6px; align-items: center; min-height: 36px;
   max-width: 100%; padding-inline: 0; white-space: normal; text-align: start;
 }
-.knowledge-map-return:focus-visible, .knowledge-map-toolbar:focus-visible {
+.knowledge-map-view .knowledge-map-reset {
+  min-height: 36px;
+  max-width: 100%;
+  margin-bottom: 4px;
+  white-space: normal;
+  text-align: start;
+}
+.knowledge-map-return:focus-visible, .knowledge-map-toolbar:focus-visible, .knowledge-map-reset:focus-visible {
   outline: 2px solid var(--focus); outline-offset: 2px;
 }
 @media (max-width: 700px), (pointer: coarse) {
-  .knowledge-map-view .knowledge-map-return { min-height: 44px; }
+  .knowledge-map-view .knowledge-map-return, .knowledge-map-view .knowledge-map-reset { min-height: 44px; }
 }
 .knowledge-map-summary { display: flex; justify-content: space-between; align-items: baseline; gap: 24px; margin-bottom: 5px; }
 .knowledge-map-summary details { max-width: 65ch; color: var(--soft); font-size: 12px; line-height: 1.5; }

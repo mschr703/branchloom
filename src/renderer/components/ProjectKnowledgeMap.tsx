@@ -1,7 +1,10 @@
 import { graphWheel } from '../graph-wheel';
 import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { previousKnowledgeView, type KnowledgeView } from '../knowledge-view-history';
+import { emptyKnowledgeFilter, type KnowledgeFilter } from '../knowledge-filter';
+import { KnowledgeMapFilters } from './KnowledgeMapFilters';
+import { useKnowledgeFilterText } from './knowledge-filter-language';
+import { knowledgeScope, knowledgeWorkPage, previousKnowledgeView, type KnowledgeView } from '../knowledge-view-history';
 import { KnowledgeTopics } from './KnowledgeTopics';
 import { useKnowledgeNavigationText } from './knowledge-navigation-language';
 import { Controls, Position, ReactFlow, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
@@ -30,6 +33,7 @@ interface Props {
 }
 
 const sessionStates = { running: 'läuft', exited: 'beendet', failed: 'fehlgeschlagen', stopped: 'gestoppt' } as const satisfies Record<Session['state'], MemoryPhrase>;
+const topicOverviewZoom = 0.48;
 const unavailableSource = 'Die Quelle ist nicht mehr verfügbar. Wähle einen aktuellen Treffer.';
 const nodeKinds = { task: 'Aufgabe', conversation: 'Agentenlauf', file: 'Kontextdatei', folder: 'Kontextordner', commit: 'Git-Stand', code: 'Indexierte Datei', note: 'Memory-Notiz' } as const;
 
@@ -165,7 +169,7 @@ export function ProjectKnowledgeMap(props: Props) {
   return <ProjectMap key={JSON.stringify([props.snapshot.project.id, props.snapshot.team?.workspaceId])} {...props} />;
 }
 
-function ProjectMap({ snapshot, indexRevision, visible = true, reveal, onOpenCard, onOpenSession, onOpenNote }: Props) {
+function ProjectMap({ snapshot: project, indexRevision, visible = true, reveal, onOpenCard, onOpenSession, onOpenNote }: Props) {
   const t = useMemoryText();
   const [viewportWidth, setViewportWidth] = useState(() => typeof window === 'undefined' ? 1440 : window.innerWidth);
   const [page, setPage] = useState(0);
@@ -184,6 +188,14 @@ function ProjectMap({ snapshot, indexRevision, visible = true, reveal, onOpenCar
   const [sourceDetail, setSourceDetail] = useState<ProjectMemorySourceDetail | null>(null);
   const [sourceError, setSourceError] = useState('');
   const [selectionHistory, setSelectionHistory] = useState<string[]>([]);
+  const [filter, setFilter] = useState(emptyKnowledgeFilter);
+  const [topicId, setTopicId] = useState('');
+  const [overview, setOverview] = useState(false);
+  const [canvasVersion, setCanvasVersion] = useState(0);
+  const filterText = useKnowledgeFilterText();
+  const { snapshot, topics } = useMemo(() => knowledgeScope(project, filter, topicId), [project, filter, topicId]);
+  const filtered = !!(topicId || filter.from || filter.to || filter.kind !== 'all' || filter.state !== 'all');
+  const includeReferences = filter.kind === 'all';
   const [referenceState, setReferenceState] = useState<{ key: string; references: CardContextReference[]; failed: number } | null>(null);
   const sourceListRef = useRef<HTMLDetailsElement>(null);
   const [history, setHistory] = useState<KnowledgeView[]>([]);
@@ -202,11 +214,24 @@ function ProjectMap({ snapshot, indexRevision, visible = true, reveal, onOpenCar
     if (window.matchMedia?.('(max-width: 860px)')?.matches && sourceListRef.current) sourceListRef.current.open = true;
   }, []);
   const baseMap = useMemo(() => projectKnowledgeMapPage(snapshot, page), [snapshot, page]);
-  const referenceKey = JSON.stringify([snapshot.project.id, baseMap.page, indexRevision,
+  useLayoutEffect(() => {
+    if (!selectedId || !visible) return;
+    if (baseMap.groups.some(({ card }) => selectedId === 'task:' + card.id)) return;
+    const updatedPage = knowledgeWorkPage(snapshot, selectedId);
+    if (updatedPage === null) {
+      setSelectedId(''); setSelectionHistory([]);
+      setRevealMessage(unavailableSource);
+    } else if (updatedPage !== undefined && updatedPage !== page) setPage(updatedPage);
+  }, [baseMap, snapshot, selectedId, visible, page]);
+  const referenceKey = JSON.stringify([snapshot.project.id, baseMap.page, indexRevision, includeReferences,
     baseMap.groups.map(({ card }) => [card.id, card.updatedAt])]);
   useLayoutEffect(() => {
     if (!visible) return;
     let active = true;
+    if (!includeReferences) {
+      setReferenceState({ key: referenceKey, references: [], failed: 0 });
+      return;
+    }
     setReferenceState(null);
     void Promise.all(baseMap.groups.map(async ({ card }) => {
       try { return { references: await window.studio.cardContextReferences(card.id), failed: false }; }
@@ -262,6 +287,7 @@ function ProjectMap({ snapshot, indexRevision, visible = true, reveal, onOpenCar
       const rect = surface.getBoundingClientRect();
       const before = api.getViewport();
       const zoom = Math.min(2.5, Math.max(.15, before.zoom / factor));
+      setOverview(zoom <= topicOverviewZoom);
       const x = pointer.x - rect.left;
       const y = pointer.y - rect.top;
       void api.setViewport({ zoom, x: x - (x - before.x) * zoom / before.zoom, y: y - (y - before.y) * zoom / before.zoom });
@@ -308,19 +334,27 @@ function ProjectMap({ snapshot, indexRevision, visible = true, reveal, onOpenCar
     return () => { active = false; };
   }, [snapshot.project.id, selectedCode?.sourceId, selectedCommit?.sourceId, visible, indexed?.gitRef]);
 
-  const target = useMemo(() => previousKnowledgeView(history, snapshot, indexed, indexLoading),
-    [history, snapshot, indexed, indexLoading]);
+  const target = useMemo(() => previousKnowledgeView(history, project, indexed, indexLoading),
+    [history, project, indexed, indexLoading]);
   useLayoutEffect(() => () => { returnRequest.current++; },
-    [target, visible, reveal, page, layer, selectedId, fileQuery, listQuery, arrangement, networkScope, focusDepth]);
+    [target, visible, reveal, page, layer, selectedId, fileQuery, listQuery, arrangement, networkScope, focusDepth,
+      filter, topicId, canvasVersion]);
   const savedViewport = restored?.layout === layoutKey ? restored.viewport : undefined;
   function rememberView() {
+    // A snapshot update can arrive with the jump. Keep the previous card IDs for revalidation, never their text.
+    const referenceCards = selectedSources.length ? selectedSources.map(item => item.card.id)
+      : referenceState?.references.filter(ref => ref.projectId === snapshot.project.id &&
+        referenceNodeId(ref) === inspectedId).map(ref => ref.cardId);
     const view: KnowledgeView = {
-      page: map.page, selectedId: inspectedId, layer, arrangement, networkScope, focusDepth,
+      page: map.page, selectedId: inspectedId, layer, arrangement, networkScope, focusDepth, filter, topicId,
       gitRef: selectedCommit || (layer !== 'work' && selectedCode) ? indexed?.gitRef ?? undefined : undefined,
-      referenceCards: layer !== 'code' ? selectedSources.map(item => item.card.id) : undefined,
+      referenceCards: layer !== 'code' ? referenceCards : undefined,
       fileQuery, listQuery, listOpen, selectionHistory, layout: layoutKey, viewport: flow.current?.getViewport(),
     };
-    if (nodes.length) setHistory(items => [...items, view].slice(-20));
+    if (nodes.length || filtered) setHistory(items => [...items, view].slice(-20));
+    setFilter(emptyKnowledgeFilter);
+    setTopicId('');
+    setOverview(false);
     setRestored(undefined);
     setPendingIndex(undefined);
     setArrangement('network');
@@ -334,28 +368,35 @@ function ProjectMap({ snapshot, indexRevision, visible = true, reveal, onOpenCar
   async function restoreView() {
     if (!target) return;
     const previous = target.view;
+    let destination = target.page;
     if (previous.referenceCards?.length) {
       // Validate before moving the canvas. A detached file must not replace the current selection.
       const id = ++returnRequest.current;
-      const cards = projectKnowledgeMapPage(snapshot, target.page).groups
-        .filter(group => previous.referenceCards?.includes(group.card.id));
-      const refs = await Promise.all(cards.map(async ({ card }) => {
+      const cards = target.snapshot.cards.filter(card => previous.referenceCards?.includes(card.id));
+      const refs = await Promise.all(cards.map(async card => {
         try { return await window.studio.cardContextReferences(card.id); }
         catch { return []; }
       }));
       if (returnRequest.current !== id) return;
-      const current = projectKnowledgeMapPage(snapshot, target.page, refs.flat());
-      if (!current.groups.some(group => group.references.some(ref => referenceNodeId(ref) === previous.selectedId))) {
+      // A file can be attached to several cards which now fall on different pages.
+      const pages = new Set(cards.map(card => knowledgeMapPageForCard(target.snapshot, card.id)));
+      const match = [...pages].find(page => page !== null && projectKnowledgeMapPage(target.snapshot, page, refs.flat())
+        .groups.some(group => group.references.some(ref => referenceNodeId(ref) === previous.selectedId)));
+      if (match == null) {
         setHistory(items => items.slice(0, target.position));
         setRevealMessage(unavailableSource);
         toolbar.current?.focus();
         return;
       }
+      destination = match;
     }
     setHistory(items => items.slice(0, target.position));
     setRestored(previous);
     setPendingIndex(undefined);
-    setPage(target.page);
+    setFilter(previous.filter);
+    setTopicId(previous.topicId);
+    setOverview((previous.viewport?.zoom ?? 1) <= topicOverviewZoom);
+    setPage(destination);
     setLayer(previous.layer);
     setArrangement(previous.arrangement);
     setNetworkScope(previous.networkScope);
@@ -372,9 +413,9 @@ function ProjectMap({ snapshot, indexRevision, visible = true, reveal, onOpenCar
   }
 
   function showTask(cardId: string, run?: string | null) {
-    const targetPage = knowledgeMapPageForCard(snapshot, cardId);
+    const targetPage = knowledgeMapPageForCard(project, cardId);
     if (targetPage === null) { setRevealMessage('Die Aufgabe ist im aktuellen Projekt nicht mehr vorhanden. Index bitte aktualisieren.'); return; }
-    const target = projectKnowledgeMapPage(snapshot, targetPage).groups.find(group => group.card.id === cardId)!;
+    const target = projectKnowledgeMapPage(project, targetPage).groups.find(group => group.card.id === cardId)!;
     const runVisible = run && target.sessions.some(session => session.id === run);
     rememberView();
     setPage(targetPage);
@@ -415,7 +456,24 @@ function ProjectMap({ snapshot, indexRevision, visible = true, reveal, onOpenCar
     setSelectedId(file ? `source:file:${file.path}` : `commit:${pendingIndex.sourceId}`);
   }, [pendingIndex, visible, indexed, indexLoading, reveal?.token]);
 
-  function changePage(next: number) { setPage(next); setSelectedId(''); setSelectionHistory([]); }
+  function changePage(next: number) {
+    setPage(next); setSelectedId(''); setSelectionHistory([]);
+    setRestored(undefined); setPendingIndex(undefined); setRevealMessage(''); setOverview(false);
+  }
+  function applyFilters(next: KnowledgeFilter, topic: string) {
+    changePage(0);
+    setFilter(next);
+    setTopicId(topic);
+    setListQuery('');
+    setCanvasVersion(value => value + 1);
+  }
+  function resetView() {
+    applyFilters(emptyKnowledgeFilter, '');
+    setFileQuery(''); setLayer('work'); setArrangement('network');
+    setNetworkScope('focus'); setFocusDepth(1); setListOpen(true);
+    setHistory([]);
+    toolbar.current?.focus();
+  }
   function inspectSource(id: string) {
     if (id === inspectedId) return;
     if (inspectedId) setSelectionHistory((history) => [...history, inspectedId].slice(-20));
@@ -471,6 +529,9 @@ function ProjectMap({ snapshot, indexRevision, visible = true, reveal, onOpenCar
       <button type="button" aria-pressed={layer === 'code'} onClick={() => { setLayer('code'); setSelectedId(''); setSelectionHistory([]); }}>{t('Git-Quellen')}</button>
     </div><div className="knowledge-map-toolbar-end">{layer !== 'work' ? <label className="knowledge-map-file-search"><Search size={15} aria-hidden="true" /><input aria-label={t('Indexierte Dateien filtern')} value={fileQuery} onChange={(event) => { setFileQuery(event.target.value); setSelectedId(''); setSelectionHistory([]); }} placeholder={t('Dateipfad suchen')} /></label> : null}<div className="knowledge-map-arrangements" role="group" aria-label={t('Kartenanordnung')}><button type="button" aria-pressed={arrangement === 'network'} onClick={() => setArrangement('network')}>{t('Netz')}</button><button type="button" aria-pressed={arrangement === 'structure'} onClick={() => setArrangement('structure')}>{t('Struktur')}</button></div></div></div>
     {arrangement === 'network' && allEdges.length > 0 ? <div className="knowledge-map-scope"><div role="group" aria-label={t('Netzumfang')}><button type="button" aria-pressed={networkScope === 'focus'} onClick={() => setNetworkScope('focus')}>{t('Umgebung')}</button><button type="button" aria-pressed={networkScope === 'all'} onClick={() => setNetworkScope('all')}>{t('Gesamtbild')}</button></div>{networkScope === 'focus' ? <label>{t('Verbindungen')} <select aria-label={t('Verbindungstiefe')} value={focusDepth} onChange={(event) => setFocusDepth(Number(event.target.value) as 1 | 2)}><option value={1}>{t('1 Schritt')}</option><option value={2}>{t('2 Schritte')}</option></select></label> : null}<span>{t('{0}/{1} Quellen im Ausschnitt', nodes.length, allNodes.length)}</span></div> : null}
+    {layer !== 'code' ? <KnowledgeMapFilters filter={filter} topics={topics} topicId={topicId} overview={overview}
+      onChange={value => applyFilters(value, topicId)} onTopic={id => applyFilters(filter, id)} onReset={resetView} />
+      : <button type="button" className="text-button knowledge-map-reset" onClick={resetView}>{filterText('Ansicht zurücksetzen')}</button>}
     {referenceState?.key !== referenceKey ? <p className="knowledge-map-source-status" role="status">{t('Dateibezüge werden gelesen…')}</p> : referenceState.failed ? <p className="knowledge-map-source-status" role="status">{t('{0} Kartenbezüge konnten nicht gelesen werden; die Karte ist unvollständig.', referenceState.failed)}</p> : null}
     {indexLoading ? <p className="knowledge-map-source-status" role="status">{t('Git-Quellen werden gelesen…')}</p> : null}
     {sessionNotes.hidden ? <p className="knowledge-map-source-status">{t('{0} weitere {0|Laufnotiz|Laufnotizen} in diesem Ausschnitt ausgeblendet; pro Lauf erscheint die neueste.', sessionNotes.hidden)}</p> : null}
@@ -479,8 +540,9 @@ function ProjectMap({ snapshot, indexRevision, visible = true, reveal, onOpenCar
     {selectedId.startsWith('commit:') && !indexLoading && !selectedCommit ? <p className="knowledge-map-source-status" role="status">{t('Dieser Git-Stand ist im aktuellen Graph-Ausschnitt nicht mehr vorhanden. Index bitte aktualisieren.')}</p> : null}
     {nodes.length ? <div className={`knowledge-map-layout ${arrangement}${focusedNetwork ? ' focus-view' : ''}`}>
       <div ref={canvas} className="knowledge-map-canvas" role="region" aria-label={t('Beziehungskarte aus Aufgaben, Agentenläufen, Memory-Notizen und Git-Quellen')}>
-        <ReactFlow key={layoutKey} ariaLabelConfig={canvasLabels(t.language)} nodes={nodes} edges={edges} defaultViewport={savedViewport ?? initialViewport}
+        <ReactFlow key={canvasVersion + ':' + layoutKey} ariaLabelConfig={canvasLabels(t.language)} nodes={nodes} edges={edges} defaultViewport={savedViewport ?? initialViewport}
           fitView={!savedViewport && (!focusedNetwork || (focusDepth === 1 && nodes.length <= 5))} fitViewOptions={{ padding: '7%', maxZoom: 1.1 }}
+          onMoveEnd={(_, viewport) => setOverview(viewport.zoom <= topicOverviewZoom)}
           onInit={(instance) => { flow.current = instance; }} minZoom={.15} maxZoom={2.5} zoomOnScroll={false} zoomOnDoubleClick={false}
           nodesDraggable={false} nodesConnectable={false} edgesFocusable={false}
           onNodeClick={(_, node) => inspectSource(node.id)} onNodeDoubleClick={(_, node) => {
@@ -521,7 +583,7 @@ function ProjectMap({ snapshot, indexRevision, visible = true, reveal, onOpenCar
           cardId={(selectedCard ?? selectedRun!.card).id} onInspect={id => { showTask(id); toolbar.current?.focus(); }} />}
         <details className="knowledge-map-list" ref={sourceListRef} open={listOpen} onToggle={(event) => setListOpen(event.currentTarget.open)}><summary>{t('Quellen als Liste ({0})', listItems.length)}</summary><label className="knowledge-map-list-search"><Search size={14} aria-hidden="true" /><input aria-label={t('Graphquellen filtern')} value={listQuery} onChange={(event) => setListQuery(event.target.value)} placeholder={t('Quelle finden…')} /></label><ul onKeyDown={onListKeyDown}>{listGroups.map((group) => { const items = visibleListItems.filter((item) => item.group === group); return items.length ? <li className="knowledge-map-list-group" key={group}><h4>{t(group)} <small>{items.length}</small></h4><ul>{items.map((item) => <li key={item.id}><button type="button" aria-current={inspectedId === item.id ? 'true' : undefined} onClick={() => inspectSource(item.id)}>{item.caption ? <AgentCaption caption={item.caption} /> : item.title}</button></li>)}</ul></li> : null; })}{visibleListItems.length === 0 ? <li className="knowledge-map-list-none">{t('Keine Quelle in diesem Ausschnitt gefunden.')}</li> : null}</ul></details>
       </aside>
-    </div> : !indexLoading ? <p className="knowledge-map-empty">{layer === 'code' ? fileQuery ? t('Keine indexierte Datei passt zu diesem Pfad.') : t('Für dieses Projekt ist noch kein Git-Quellstand indexiert.') : t('Noch keine gespeicherten Aufgaben oder Git-Quellen.')}</p> : null}
+    </div> : !indexLoading ? <p className="knowledge-map-empty">{layer === 'code' ? fileQuery ? t('Keine indexierte Datei passt zu diesem Pfad.') : t('Für dieses Projekt ist noch kein Git-Quellstand indexiert.') : filtered ? filterText('Keine Arbeitsquellen passen zu diesen Filtern.') : t('Noch keine gespeicherten Aufgaben oder Git-Quellen.')}</p> : null}
     <div className="knowledge-map-pagination"><span>{t('Aufgaben {0}/{1}', map.page + 1, map.pages)}{map.hiddenSessions ? ` · ${t('{0} ältere Läufe ausgeblendet', map.hiddenSessions)}` : ''}{map.hiddenReferences ? ` · ${t('{0} weitere Dateibezüge ausgeblendet', map.hiddenReferences)}` : ''}{layer !== 'work' && indexed ? ` · ${t('{0}/{1} Dateien im Ausschnitt', shownCodeFiles.length, indexed.totalCodeFiles)}` : ''}</span><div><button className="icon-button" type="button" aria-label={t('Neuere Aufgaben zeigen')} disabled={map.page === 0} onClick={() => changePage(map.page - 1)}><ArrowLeft size={16} /></button><button className="icon-button" type="button" aria-label={t('Weitere Aufgaben zeigen')} disabled={map.page >= map.pages - 1} onClick={() => changePage(map.page + 1)}><ArrowRight size={16} /></button></div></div>
   </div>;
 }
