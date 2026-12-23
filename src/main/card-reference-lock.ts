@@ -7,7 +7,7 @@ const teamStarts = ['team_member_runs', 'team_agent_launches', 'team_follow_star
 /**
  * The marker is enforced in SQLite, so every start path and an older desktop on the same file meet the same lock.
  * It is deliberately not a foreign key: previewCardDeletion treats each linked row as history, and a reference
- * without any other history may still go to the trash.
+ * without any other history may still go to the trash. The release as project knowledge ends with the marker.
  */
 export function installCardReferences(db: Database.Database) {
   const locked = (list: string) => `EXISTS (SELECT 1 FROM card_references WHERE id IN (${list}))
@@ -23,6 +23,9 @@ export function installCardReferences(db: Database.Database) {
     CREATE TRIGGER IF NOT EXISTS reference_before_route_change BEFORE UPDATE OF card_ids_json ON workflows WHEN ${route}
     ${teamStarts.map(table => `CREATE TRIGGER IF NOT EXISTS reference_before_${table} BEFORE INSERT ON ${table} WHEN ${locked('NEW.card_id')}`).join('\n')}
     DROP TRIGGER IF EXISTS reference_before_team_share;
+    CREATE TABLE IF NOT EXISTS card_knowledge (id TEXT PRIMARY KEY NOT NULL, text_hash TEXT NOT NULL, stamp TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS reference_knowledge_ends AFTER DELETE ON card_references
+      BEGIN DELETE FROM card_knowledge WHERE id=OLD.id; END;
   `);
 }
 

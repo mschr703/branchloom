@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
+import { localCardKnowledge } from '../../src/main/card-knowledge';
 import { localCardTrash } from '../../src/main/card-trash';
 import { ideaTransfer } from '../../src/main/idea-transfer';
 import { listIdeas, saveIdea } from '../../src/main/ideas';
@@ -110,4 +111,16 @@ it('offers only the last transfer', () => {
   f.undo();
   expect(f.titles()).toEqual(['A']);
   expect(f.read()).toBeNull();
+});
+
+it('keeps a reference whose text was released as project knowledge', () => {
+  const f = fixture(), { projectId } = f;
+  const [coin, free] = f.transfer([{ id: f.add('Münzen'), reference: true }, { id: f.add('Frei') }]);
+  const { cards } = localCardKnowledge(f.store, { projectId, action: 'knowledge', cardIds: [coin!] });
+  const release = (action: 'release' | 'withdraw', { id, stamp } = cards[0]!) =>
+    localCardKnowledge(f.store, { projectId, action, confirmed: true, cards: [{ id, stamp }] }).cards[0]!;
+  const released = release('release');
+  expect(f.read()).toMatchObject({ back: [{ cardId: free }], stay: [{ cardId: coin, reason: 'used' }] });
+  release('withdraw', released);
+  expect(f.read()).toMatchObject({ back: [{ cardId: coin }, { cardId: free }], stay: [] });
 });

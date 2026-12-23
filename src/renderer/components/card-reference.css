@@ -24,3 +24,9 @@
 .card-reference-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px;
   border: 1px solid var(--border); border-radius: 8px; font-size: 14px; }
 .card-reference-notice button { margin-inline-start: auto; }
+.card-knowledge-state { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-top: 10px;
+  border-top: 1px solid var(--border); line-height: 1.45; }
+.card-knowledge-state > span { flex: 1 1 260px; min-width: 0; }
+.card-knowledge-state > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-inline-start: auto; }
+.card-knowledge-state > div button { margin: 0; }
+.card-reference li .card-knowledge-text { margin-top: 4px; }

@@ -1,5 +1,7 @@
 import { ProjectPlanningButton } from './ProjectPlanning';
 import { canChangeReferences, CardReferenceDialog, ReferenceMark, type ReferenceAction } from './CardReference';
+import { KnowledgeDialog, knowledgeSource } from './CardKnowledge';
+import { knowledgeText } from './card-knowledge-language';
 import { referenceText } from './card-reference-language';
 import { hostedTrashScope, localTrash, sharedTrash } from '../card-trash-source';
 import { CardTrashButton } from './CardTrash';
@@ -155,6 +157,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
   const [bulkDestinationId, setBulkDestinationId] = useState('');
   const [bulkPriority, setBulkPriority] = useState<CardPriority | ''>('');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkKnowledge, setBulkKnowledge] = useState<string[]>();
   const [bulkReference, setBulkReference] = useState<{ action: ReferenceAction; cardIds: string[] }>();
   const [confirmBulkArchive, setConfirmBulkArchive] = useState(false);
   const [confirmBulkPriority, setConfirmBulkPriority] = useState<{ cardIds: string[]; priority: CardPriority; changeCount: number } | null>(null);
@@ -216,6 +219,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
   const selectableCards = visibleCards.filter((card) => !card.archivedAt).sort((a, b) => (columnOrder.get(a.columnId) ?? 0) - (columnOrder.get(b.columnId) ?? 0) || compareCardOrder(a, b));
   const selectedBulkCards = selectableCards.filter((card) => bulkIds.has(card.id));
   const bulkDestination = columns.find((column) => column.id === bulkDestinationId);
+  const knowledge = knowledgeSource(snapshot, memberActivity?.ownerMemberId);
   const bulkReferenceAction = selectedBulkCards.length && selectedBulkCards.every(card => references.has(card.id)) ? 'restore' : 'convert';
   const bulkMoveCount = selectedBulkCards.filter((card) => card.columnId !== bulkDestinationId).length;
   const bulkPriorityCount = bulkPriority ? selectedBulkCards.filter((card) => card.priority !== bulkPriority).length : 0;
@@ -602,6 +606,10 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
               setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice('');
               setBulkReference({ action: bulkReferenceAction, cardIds: selectedBulkCards.map(card => card.id) });
             }}>{referenceText(language)(bulkReferenceAction)} …</button>}
+            {bulkReferenceAction === 'restore' && !!knowledge && <button className="secondary-button small" type="button" disabled={bulkBusy} aria-haspopup="dialog" onClick={() => {
+              setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice('');
+              setBulkKnowledge(selectedBulkCards.map(card => card.id));
+            }}>{knowledgeText(language)('release')} …</button>}
           </div>
         </details>
       </> : null}
@@ -611,6 +619,8 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     </div> : null}
     {confirmBulkArchive && selectedBulkCards.length ? <BulkArchiveConfirmation language={language} count={selectedBulkCards.length} busy={bulkBusy} onConfirm={() => void applyBulk('archive')} onCancel={() => setConfirmBulkArchive(false)} /> : null}
     {confirmBulkPriority ? <BulkPriorityConfirmation language={language} selectedCount={confirmBulkPriority.cardIds.length} changeCount={confirmBulkPriority.changeCount} priorityLabel={t(confirmBulkPriority.priority)} busy={bulkBusy} onConfirm={() => void applyBulkPriority()} onCancel={() => setConfirmBulkPriority(null)} /> : null}
+    {bulkKnowledge && knowledge && <KnowledgeDialog source={knowledge} cardIds={bulkKnowledge} language={language}
+      onDone={(_, notice) => { setBulkIds(new Set()); setBulkNotice(notice); }} dismiss={() => setBulkKnowledge(undefined)} />}
     {bulkReference && <CardReferenceDialog snapshot={snapshot} {...bulkReference} language={language} mutate={mutate}
       ownerMemberId={memberActivity?.ownerMemberId} onTeamChange={refreshTeam}
       onDone={notice => { setBulkIds(new Set()); setBulkNotice(notice); }} dismiss={() => setBulkReference(undefined)} />}

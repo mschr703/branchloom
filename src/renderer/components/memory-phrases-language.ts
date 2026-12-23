@@ -201,6 +201,7 @@ export const memoryText = phraseBook({
   'Notiz „{0}“ anlegen': ['Create note “{0}”', 'Créer la note « {0} »', '创建笔记“{0}”', 'Создать заметку «{0}»'],
   'Diese Notiz hat noch keinen Text.': ['This note has no text yet.', 'Cette note ne contient pas encore de texte.', '此笔记还没有内容。', 'В этой заметке ещё нет текста.'],
   Notiz: ['Note', 'Note', '笔记', 'Заметка'],
+  Referenz: ['Reference', 'Référence', '参考资料', 'Справка'],
   Memory: ['Memory', 'Mémoire', '记忆', 'Память'],
   Voraussetzung: ['Prerequisite', 'Prérequis', '前置任务', 'Предшественник'],
   Entscheidung: ['Decision', 'Décision', '决定', 'Решение'],

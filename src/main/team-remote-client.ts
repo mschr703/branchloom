@@ -8,6 +8,7 @@ import type { IdeaTransfer, ReturnedIdea } from '../shared/idea-transfer';
 import { checkedBoardReviewData, type BoardReviewChange } from '../shared/board-reviews';
 import { checkedPlanningChange, planningDigest, PLANNING_CHANGED, PLANNING_LIMIT } from './project-planning-store';
 import type { PlanningChange, PlanningInventory } from '../shared/project-planning';
+import { checkedCardKnowledge, checkedKnowledgeRequest, type CardKnowledge, type KnowledgeRequest } from '../shared/card-knowledge';
 import { checkedCardReferences, checkedReferenceRequest, type CardReferences, type ReferenceRequest } from '../shared/card-reference';
 import { REFERENCE_LOCKED } from './card-reference-lock';
 import { checkedData, type Change as RepoChange } from './project-repository-data';
@@ -2389,6 +2390,18 @@ export class TeamRemoteClient {
     }
     return checkedCardReferences(await this.projectRead(input, '/v1/projects/' + input.projectId + '/card-references',
       { ...command }, 30_000, 8 * 1024 * 1024), command);
+  }
+
+  /** No answer to a question means that this team server cannot release references yet. */
+  async cardKnowledge(input: PlanningScope, request: KnowledgeRequest): Promise<CardKnowledge | undefined> {
+    const command = checkedKnowledgeRequest(request);
+    if (![input.workspaceId, input.expectedMemberId].every(coordinationId) || command.projectId !== input.projectId) throw Error(TEAM_ORDER_INVALID);
+    if (record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities)?.cardKnowledge !== 1) {
+      if (command.action === 'knowledge') return undefined;
+      throw Error('Dieser Teamserver kann Referenzen noch nicht freigeben. Bitte den Teamserver aktualisieren.');
+    }
+    return checkedCardKnowledge(await this.projectRead(input, '/v1/projects/' + input.projectId + '/card-references',
+      { ...command }, 30_000, 1024 * 1024), command);
   }
 
   async checkProjectPlanning(input: PlanningScope, digest: string, source?: 'ideas'): Promise<void> {

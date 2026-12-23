@@ -31,8 +31,10 @@ import { applyTeamColumnPlan } from './column-plan';
 import { TEAM_LABEL_BYTES } from '../shared/team-labels';
 import { PROJECT_LABEL_REFUSED } from '../shared/project-labels';
 import { changeTeamLabels, sharedCardLabels, teamLabelCatalog } from './team-labels';
+import { teamCardKnowledge } from './team-card-knowledge';
 import { teamCardReferences } from './team-card-references';
 import { REFERENCE_LOCKED } from './card-reference-lock';
+import { checkedKnowledgeRequest, isKnowledgeRequest } from '../shared/card-knowledge';
 import { checkedReferenceRequest, REFERENCE_INVALID } from '../shared/card-reference';
 import { changeTeamCardArchive, readTeamCardArchive, reviewTeamCardArchive } from './team-card-archive';
 import { hasArchiveRequests } from './team-archive-requests';
@@ -477,9 +479,11 @@ export class TeamCoordinatorHttp {
       if (cardReferences && request.method === 'POST') {
         const id = cardReferences[1]!;
         if (!UUID.test(id) || request.url !== path) throw Error('Invalid request body');
-        const change = checkedReferenceRequest(await body(request, 64 * 1024));
+        const input = await body(request, 64 * 1024);
+        const change = isKnowledgeRequest(input) ? checkedKnowledgeRequest(input) : checkedReferenceRequest(input);
         if (change.projectId !== id) throw Error('Invalid request body');
-        reply(response, 200, teamCardReferences(this.store, actorCredential, change));
+        reply(response, 200, isKnowledgeRequest(change) ? teamCardKnowledge(this.store, actorCredential, change)
+          : teamCardReferences(this.store, actorCredential, change));
         if ('cards' in change) for (const card of change.cards)
           this.broadcastCard(id, card.id, this.store.db.prepare('SELECT content_revision FROM cards WHERE id=?').pluck().get(card.id) as number);
         return;
@@ -738,7 +742,7 @@ export class TeamCoordinatorHttp {
         return reply(response, 200, { member: { ...actor, ...(access === 'planning' ? { planningOnly: true } : {}),
             ...(access === 'paused' ? { codePaused: true } : {}) }, workspaceName: workspace.name,
           ...(hostedAccount ? { accountId: hostedAccount.accountId } : {}),
-          protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1, boardSorting: 1, ideaSorting: 1 },
+          protocolCapabilities: { cardPlanningDueDate: 1, planningRole: 1, ideaAreas: 1, ideaPlacement: 1, cardReferences: 1, boardReferences: 1, ideaList: 1, ideaTransfer: 1, boardSorting: 1, cardKnowledge: 1, ideaSorting: 1 },
           projects: projects.map((project) => {
           let canEditDraft = true;
           let canManageTask = true;

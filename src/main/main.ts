@@ -26,6 +26,7 @@ import { LocalKnowledge } from './local-knowledge';
 import { createDiagnosticCard } from './error-catcher';
 import { localCardTrash, localTrashCount, localTrashEffects } from './card-trash';
 import { CardFiles } from './card-files';
+import { localCardKnowledge } from './card-knowledge';
 import { localCardReferences } from './card-reference';
 import { cardProofReview } from './card-proof-review';
 import { CardSpecialistService } from './card-specialist-service';
@@ -1562,6 +1563,8 @@ function installIpc(): void {
   });
   bind('teamCardReferences', ({ request, ...scope }: Parameters<StudioAPI['teamCardReferences']>[0]) =>
     teamRemoteClient.cardReferences({ ...scope, projectId: request?.projectId }, request));
+  bind('cardKnowledge', ({ request, team }: Parameters<StudioAPI['cardKnowledge']>[0]) => team
+    ? teamRemoteClient.cardKnowledge({ ...team, projectId: request?.projectId }, request) : localCardKnowledge(db, request));
   bind('localCardReferences', (input: Parameters<StudioAPI['localCardReferences']>[0]) => {
     const result = localCardReferences(db, input);
     if (input.action === 'convert' || input.action === 'restore') queueEngine.onBoardChanged(result.projectId);

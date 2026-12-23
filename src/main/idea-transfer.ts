@@ -28,6 +28,7 @@ function usedCards(db: Database.Database, projectId: string, rows: TransferredCa
     ...embeddedCards.map(([table, column]) => `SELECT value FROM json_each(@ids) WHERE EXISTS
       (SELECT 1 FROM ${table} WHERE project_id=@projectId AND instr(${column},value))`),
     `SELECT source_id FROM idea_match_links WHERE project_id=@projectId AND source_kind='card' AND source_id IN ${chosenCards}`,
+    `SELECT id FROM card_knowledge WHERE id IN ${chosenCards}`,
     `SELECT prerequisite_card_id FROM card_run_dependencies WHERE prerequisite_card_id IN ${chosenCards} AND child_card_id NOT IN ${chosenCards}`,
     ...source.queries,
   ];

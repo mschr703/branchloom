@@ -6,6 +6,7 @@ import type { Card, ProjectSnapshot } from '../../shared/types';
 import { boardLabels } from '../board-language';
 import { hostedTrashScope } from '../card-trash-source';
 import type { LanguagePreference } from '../language';
+import { CardKnowledgeState, knowledgeSource } from './CardKnowledge';
 import { referenceText } from './card-reference-language';
 import type { Mutate } from './shared';
 import './card-reference.css';
@@ -122,10 +123,12 @@ export function CardReferenceNotice({ card, snapshot, language, mutate, ...host 
   const [open, setOpen] = useState(false);
   const t = referenceText(language);
   if (!snapshot.references?.includes(card.id)) return null;
+  const knowledge = !card.archivedAt && knowledgeSource(snapshot, host.ownerMemberId);
   return <div className="card-reference-notice" role="note">
     <ReferenceMark language={language} /><span>{t('locked')}</span>
     {canChangeReferences(snapshot, host.ownerMemberId) && <button className="secondary-button small" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>{t('restore')} …</button>}
     {open && <CardReferenceDialog {...host} snapshot={snapshot} cardIds={[card.id]} action="restore" language={language} mutate={mutate}
       onDone={() => undefined} dismiss={() => setOpen(false)} />}
+    {knowledge && <CardKnowledgeState source={knowledge} cardId={card.id} version={card.updatedAt} language={language} />}
   </div>;
 }

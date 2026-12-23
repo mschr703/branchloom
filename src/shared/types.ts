@@ -717,6 +717,8 @@ export interface StudioAPI {
   localCardTrashEffects(input: import('./card-trash').TrashEffectsRequest): Promise<import('./card-trash').LocalTrashEffects>;
   /** Undefined means that this team server cannot keep references yet. */
   teamCardReferences(input: { workspaceId: string; expectedMemberId: string; request: import('./card-reference').ReferenceRequest }): Promise<import('./card-reference').CardReferences | undefined>;
+  /** `team` asks the team server. No answer means that it is too old for releases. */
+  cardKnowledge(input: { request: import('./card-knowledge').KnowledgeRequest; team?: { workspaceId: string; expectedMemberId: string } }): Promise<import('./card-knowledge').CardKnowledge | undefined>;
   localCardReferences(input: import('./card-reference').ReferenceRequest): Promise<import('./card-reference').CardReferences>;
   deleteCard(id: string): Promise<void>;
   copyCardId(input: { projectId: string; cardId: string }): Promise<void>;

@@ -2,8 +2,11 @@ import { createHash } from 'node:crypto';
 import { CARD_MEMORY_DECISION_LIMIT, type CardMemoryItem } from '../shared/card-memory';
 import { noteTitleKey, wikiLinkTitles } from '../shared/memory-links';
 import type { Card } from '../shared/types';
-import { scanModelContext } from './sensitive-content';
+import { knowledgePassage, releasedReferences } from './card-knowledge';
+import { isCardReference } from './card-reference-lock';
+import { clip, compact, unsafe } from './memory-passage';
 import type { StudioStore } from './store';
+import { descriptionSearch } from './team-manager-descriptions';
 
 export interface CardMemoryCandidate {
   id: string;
@@ -21,27 +24,13 @@ export interface CardMemoryCandidate {
 const MAX_NOTES = 512;
 const MAX_BYTES = 2_000_000;
 const MAX_ITEMS = 6;
+/** Word matches are the weakest reason. Notes keep their room beside them. */
+const MAX_WORD_REFERENCES = 3;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const generic = new Set(`aber alle auch aufgabe aufgaben bauen bitte branchloom brauchen damit dass diese dieser dieses durch eine einem einen einer erstellen genau haben jetzt kann karte karten machen mehr muss neue neuen noch oder ohne projekt prüfen soll sollen sowie über umsetzen werden wird wurde nicht
   about agent also build card cards change create from have into make must only please project should task that their this what when which with work would`.split(/\s+/));
 
-function unsafe(fields: string[]): boolean {
-  return fields.some((text) => /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(text)
-    || /(?:passw(?:ord|ort|d)|kennwort|\bpwd|api[_-]?key|token|secret)["']?\s*(?:[:=]|ist\b|is\b)\s*\S|\bbearer\s+\S/i.test(text))
-    || scanModelContext(fields.map((text) => ({ field: 'Memory', text }))).length > 0;
-}
-
-const compact = (value: string) => value.replace(/\s+/gu, ' ').trim();
 const revision = (source: unknown) => createHash('sha256').update(JSON.stringify(source)).digest('hex');
-
-function clip(text: string, limit: number, focus = 0): string {
-  if (text.length <= limit) return text;
-  const start = Math.max(0, Math.min(focus - 120, text.length - limit + 1));
-  const end = start + limit - (start ? 1 : 0);
-  const cut = end < text.length;
-  const part = text.slice(start, cut ? end - 1 : end).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, '').trim();
-  return (start ? '…' : '') + part + (cut ? '…' : '');
-}
 
 interface NoteHeader { id: string; title: string; bytes: number; linked: number }
 interface GitSource { repository: string; commit_hash: string; subject: string; committed_at: string; attached_at: string }
@@ -126,6 +115,8 @@ export function cardMemoryCandidates(store: StudioStore, card: Card, prompt: str
     for (const relation of relations) {
       if (seen.has(relation.id)) continue;
       seen.add(relation.id);
+      // An explanation reaches an agent only through its release.
+      if (isCardReference(store.db, relation.id)) continue;
       const source = store.card(relation.id);
       const fields = [source.title, source.description, ...source.labels, source.planningArea ?? '', source.nextStep ?? '',
         relation.stage, source.updatedAt];
@@ -142,6 +133,31 @@ export function cardMemoryCandidates(store: StudioStore, card: Card, prompt: str
         truncated: title.length > 120 || text.length > 550, reason: 'Direkte Voraussetzung dieser Karte',
         warning, updatedAt: source.updatedAt, revision: revision([relation, source, qa]) } });
     }
+  }
+
+  const released = releasedReferences(store, card.projectId);
+  if (released.limited) limited = true;
+  const named = (key: string) => released.items.filter(item => noteTitleKey(item.title) === key).length === 1;
+  const byWords = search || !terms.size ? [] : descriptionSearch(released.items.map(item => store.card(item.id)), [...terms].join(' '), '')
+    .select(null).chosen.slice(0, MAX_WORD_REFERENCES).map(item => item.id);
+  for (const item of released.items) {
+    const key = noteTitleKey(item.title), { text, truncated } = knowledgePassage(item), at = byWords.indexOf(item.id);
+    const tags = item.labels.map(noteTitleKey);
+    const [score, reason] = search
+      ? key.includes(search) ? [key === search ? 300 : 200, 'Suchbegriff im Titel']
+        // Only the reviewed passage is searched, so nobody chooses a text that stays outside of the run.
+        : noteTitleKey(text).includes(search) ? [100, 'Suchbegriff im Text']
+        : tags.some(tag => tag.includes(search)) ? [100, 'Suchbegriff im Schlagwort'] : [0, '']
+      : references.has(key) && !released.limited && named(key) ? [600, 'Über [[Titel]] verknüpft']
+      : tags.some(tag => labels.has(tag)) ? [300, 'Referenz und Karte haben ein gemeinsames Schlagwort']
+      : item.area && card.planningArea && noteTitleKey(item.area) === noteTitleKey(card.planningArea) ? [280, 'Gleicher Planungsbereich']
+      : at >= 0 ? [250 - at, 'Gemeinsame Begriffe mit Karte oder Auftrag'] : [0, ''];
+    if (!score) continue;
+    const title = compact(item.title);
+    if (!uuid.test(item.id) || unsafe([item.title, item.description])) { blocked++; continue; }
+    ranked.push({ score: score as number, item: { id: item.id, kind: 'reference', title: clip(title, 120), excerpt: text,
+      reason: reason as string, warning: 'Für das Projekt freigegebene Erklärung. Kein Auftrag.', updatedAt: item.released,
+      truncated: truncated || title.length > 120, revision: revision(item) } });
   }
 
   // The project index bounds the metadata pass. Prioritize direct links before spending the body budget.

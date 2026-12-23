@@ -2,7 +2,7 @@
 export const CARD_MEMORY_MAX_SOURCES = 3;
 export const CARD_MEMORY_MAX_CHARACTERS = 3600;
 export const CARD_MEMORY_DECISION_LIMIT = 20;
-export const cardMemoryLabels = { note: 'Notiz', dependency: 'Voraussetzung', decision: 'Entscheidung' } as const;
+export const cardMemoryLabels = { note: 'Notiz', dependency: 'Voraussetzung', decision: 'Entscheidung', reference: 'Referenz' } as const;
 export const CARD_MEMORY_STALE = 'Die Memory-Auswahl passt nicht mehr zum aktuellen Auftrag. Bitte Quellen erneut prüfen und auswählen.';
 
 export interface CardMemoryRequest {
