@@ -2,7 +2,9 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Split } from 'lucide-react';
 import { ideaPassages, joinPassages, passageTitle } from '../../shared/idea-split';
 import { ideaText, type Idea } from '../../shared/ideas';
+import { failureText } from '../failure-text';
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { ideaSplitText } from './idea-split-language';
 import './idea-split.css';
 
@@ -14,8 +16,6 @@ type Props = {
   onOpen(idea: Idea): void;
   onChanged(): Promise<void>;
 };
-
-const messageOf = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason)).replace(/^Error invoking remote method .*?Error: /, '');
 
 /** Divide one mixed note into a rule and a task. Nothing is guessed, and nothing is saved before the last button. */
 export function IdeaSplitPanel({ idea, ideas, language, disabled, onBusy, onOpen, onChanged }: Props) {
@@ -34,7 +34,7 @@ export function IdeaSplitPanel({ idea, ideas, language, disabled, onBusy, onOpen
   async function run(action: () => Promise<unknown>) {
     onBusy(true); setError('');
     try { await action(); await onChanged(); setEditing(false); }
-    catch (reason) { setError(messageOf(reason)); }
+    catch (reason) { setError(failureText(reason)); }
     finally { onBusy(false); }
   }
   const link = (id: string, label: string) => {
@@ -51,7 +51,7 @@ export function IdeaSplitPanel({ idea, ideas, language, disabled, onBusy, onOpen
       {source && split.undo && <div className="idea-split-foot"><p>{t('undoHint')}</p>
         <button className="secondary-button" type="button" disabled={disabled}
           onClick={() => void run(() => window.studio.undoIdeaSplit({ projectId: idea.projectId, ideaId: idea.id }))}>{t('undo')}</button></div>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{shownFailure(language, error)}</p>}
     </section>;
   }
   if (idea.cardId || idea.mergedIntoIdeaId || idea.acceptedPlanNodeId || idea.synthesisSources?.length || passages.length < 2 ||
@@ -60,7 +60,7 @@ export function IdeaSplitPanel({ idea, ideas, language, disabled, onBusy, onOpen
     <div className="idea-split-head"><div><h3>{t('heading')}</h3><p>{t(editing ? 'pick' : 'intro')}</p></div>
       {!editing && <button className="secondary-button" type="button" ref={start} disabled={disabled} onClick={() => { setError(''); setEditing(true); }}>
         <Split size={16} aria-hidden="true" /> {t('split')}</button>}</div>
-    {editing && <SplitEditor title={idea.title} passages={passages} language={language} disabled={disabled} error={error} onCancel={() => { setError(''); setEditing(false); }}
+    {editing && <SplitEditor title={idea.title} passages={passages} language={language} disabled={disabled} error={error && shownFailure(language, error)} onCancel={() => { setError(''); setEditing(false); }}
       onSave={parts => void run(() => window.studio.splitIdea({ projectId: idea.projectId, ideaId: idea.id, expectedUpdatedAt: idea.updatedAt, confirmed: true, ...parts }))} />}
   </section>;
 }

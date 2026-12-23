@@ -1,4 +1,5 @@
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 
 function line(en: string, fr: string, zh: string, ru: string) {
   return { en, fr, 'zh-CN': zh, ru };
@@ -94,10 +95,10 @@ export function coreMessage(reason: unknown): string {
 
 export function ideaToolProblem(reason: unknown, language: LanguagePreference): string {
   const message = coreMessage(reason);
-  if (language === 'de') return message;
-  for (const [pattern, texts] of known) {
+  if (language !== 'de') for (const [pattern, texts] of known) {
     const match = pattern.exec(message);
     if (match) return texts[language].replace('{1}', () => match[1] ?? '');
   }
-  return unknown[language].replace('{1}', () => message);
+  const shown = shownFailure(language, message);
+  return language === 'de' || shown !== message ? shown : unknown[language].replace('{1}', () => message);
 }

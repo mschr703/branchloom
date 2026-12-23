@@ -2,6 +2,8 @@ import { boardCount, boardLabels } from '../board-language';
 import { knownFilters, matchesKnown, type KnownFilter } from '../idea-filters';
 import { useUiLanguage } from '../ui-language';
 import { ideasCopy } from './ideas-language';
+import { ideaPlacement, ideaRoomPhrases } from './idea-room-phrases-language';
+import { failureText } from '../failure-text';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowDownToLine, ArrowRight, ArrowUp, GripVertical, MessageCircle, Plus, Send } from 'lucide-react';
 import type { DraftTurn } from '../../shared/task-draft';
@@ -30,12 +32,6 @@ type Draft = Pick<Idea, 'id' | 'title' | 'body' | 'category' | 'turns' | 'cardId
 const emptyDraft = (): Draft => ({ id: '', title: '', body: '', category: 'idea', turns: [], cardId: null });
 const categories: IdeaCategory[] = ['idea', 'backlog', 'roadmap'];
 const signature = (value: Draft): string => JSON.stringify(value);
-const messageOf = (error: unknown): string => error instanceof Error ? error.message : String(error);
-const ideaCallError = (reason: unknown): string => {
-  const detail = messageOf(reason);
-  return detail.startsWith('Error invoking remote method') && detail.includes('Error: ')
-    ? detail.slice(detail.lastIndexOf('Error: ') + 7) : detail;
-};
 const IDEA_DRAG_TYPE = 'application/x-branchloom-idea';
 const NOTES_PER_PAGE = 24;
 const lowerHalf = ({ currentTarget, clientY }: React.DragEvent): boolean => {
@@ -74,6 +70,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
   const uiLanguage = useUiLanguage();
   const language = explicitLanguage ?? uiLanguage;
   const t = ideasCopy[language];
+  const told = (reason: unknown) => ideaRoomPhrases.message(language, reason);
   const locale = languageLocale(language);
   const p = planningText(language, true);
   const knownText = ({ review, labels }: Idea) => [review?.kind && p(review.kind), review?.area, review?.priority && boardLabels(language)(review.priority), labels].filter(Boolean).join(' · ');
@@ -197,7 +194,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     setDraft(blank); setBaseline(signature(blank)); setDiscussionIdeaId(null); setSelectedIdeaIds([]); setMessage(''); setSuggestion(null); setLoading(true); setIdeasLoadFailed(false); setConversionPreview(null); setPlacement('end');
     setStage('open'); setFilter('all'); setSource('all'); setKnown('all'); setSort(undefined); setPlaced(''); setQuery(''); setPage(1); setWriting(false);
     window.studio.ideas(projectId).then((items) => { if (active) setIdeas(items); })
-      .catch((reason: unknown) => { if (active) { setIdeasLoadFailed(true); setError(messageOf(reason)); } })
+      .catch((reason: unknown) => { if (active) { setIdeasLoadFailed(true); setError(failureText(reason)); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; activeProject.current = false; };
   }, [projectId]);
@@ -303,7 +300,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       if (step) { focusMoved.current = { id: item.id, step }; if (index >= 0) setPage(Math.floor(index / NOTES_PER_PAGE) + 1); }
       setIdeas(next);
       setPlaced(t.placed.replace(/\{(title|n|total)\}/g, (_, name) => name === 'title' ? item.title : String(name === 'n' ? index + 1 : visible.length)));
-    } catch (reason) { setPlaced(''); setMoveProblem({ id: item.id, text: ideaCallError(reason) }); }
+    } catch (reason) { setPlaced(''); setMoveProblem({ id: item.id, text: failureText(reason) }); }
     finally { moving.current = false; }
   }
 
@@ -353,7 +350,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       setNotice(t.savedLocal);
       setIdeas(await window.studio.ideas(projectId));
       setSelectedIdeaIds([]);
-    } catch (reason) { setError(messageOf(reason)); }
+    } catch (reason) { setError(failureText(reason)); }
     finally { setBusy(false); }
   }
 
@@ -373,7 +370,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       setDraft((old) => ({ ...old, turns: [...next, { role: 'assistant', text: answer.reply }] }));
       setSuggestion(answer);
       setMessage('');
-    } catch (reason) { setError(ideaCallError(reason)); }
+    } catch (reason) { setError(failureText(reason)); }
     finally { setBusy(false); }
   }
 
@@ -381,7 +378,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     if (busy || !draft.id || dirty || draft.cardId || acceptedPlanNodeId) return;
     setBusy(true); setError(''); setNotice(''); setConversionPreview(null);
     try { setConversionPreview(await window.studio.previewIdeaCardConversion({ projectId, ideaId: draft.id, columnId: selectedColumnId, ...placementInput })); }
-    catch (reason) { setError(messageOf(reason)); }
+    catch (reason) { setError(failureText(reason)); }
     finally { setBusy(false); }
   }
 
@@ -404,7 +401,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       setNotice(conversionPreview.mode === 'link' ? t.linkedCard.replace('{id}', () => card.id)
         : t.created);
       setStage('processed'); setPage(1);
-    } catch (reason) { setError(messageOf(reason)); }
+    } catch (reason) { setError(failureText(reason)); }
     finally { setConversionPreview(null); setBusy(false); }
   }
 
@@ -421,7 +418,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       const placed = await placeIdeaOnWhiteboard(window.studio, projectId, item, () => activeProject.current);
       if (!activeProject.current) return;
       onOpenWhiteboard(placed.id);
-    } catch (reason) { if (activeProject.current) setError(messageOf(reason)); }
+    } catch (reason) { if (activeProject.current) setError(failureText(reason)); }
     finally { if (activeProject.current) setBusy(false); }
   }
 
@@ -441,7 +438,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       category: saved.category, turns: saved.turns, cardId: saved.cardId };
     setDraft(next); setBaseline(signature(next)); setSelectedIdeaIds([]); setDiscussionIdeaId(null);
     setStage('open'); setPage(1); setError(''); setNotice(t.savedRef);
-    void window.studio.ideas(projectId).then(setIdeas).catch((reason: unknown) => setError(`${t.refreshError}: ${messageOf(reason)}`));
+    void window.studio.ideas(projectId).then(setIdeas).catch((reason: unknown) => setError(`${t.refreshError}: ${told(reason)}`));
     requestAnimationFrame(() => { editor.current?.scrollIntoView?.({ block: 'start' }); noteField.current?.focus(); });
   }
 
@@ -533,7 +530,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
               onClick={() => void moveIdea(item, visible[visible.indexOf(item) + 1], true, 'down')}><ArrowDown size={16} aria-hidden="true" /></button></div> : null}
           <div className="ideas-note-foot"><small>{[item.trelloList, t[item.category], item.cardId ? t.inBoard : item.mergedIntoIdeaId ? t.linked : item.acceptedPlanNodeId ? t.inPlan : new Date(item.updatedAt).toLocaleDateString(locale)].filter(Boolean).join(' · ')}</small><div className="ideas-note-actions">
           {item.cardId && snapshot.cards.some(card => card.id === item.cardId) ? <button className="text-button" type="button" disabled={busy} aria-label={t.cardLink.replace('{title}', () => item.title)} onClick={() => onOpenCard(item.cardId!)}>{t.openCard} <ArrowRight size={14} /></button> : null}{stageOf(item) === 'open' ? <button className="text-button" type="button" disabled={busy} onClick={() => openDiscussion(item)}>{t.explore} <ArrowRight size={14} /></button> : null}{onOpenWhiteboard && item.acceptedPlanNodeId && !item.cardId ? <button className="text-button" type="button" disabled={busy || dirty && item.id === draft.id} title={dirty && item.id === draft.id ? t.saveHintFirst : undefined} aria-label={t.planLink.replace('{title}', () => item.title)} onClick={() => openAcceptedPlanSource(item)}>{t.openPlan} <ArrowRight size={14} /></button> : onOpenWhiteboard ? <button className="text-button" type="button" disabled={busy || dirty && item.id === draft.id} title={dirty && item.id === draft.id ? t.saveHintFirst : undefined} aria-label={workspaceId ? t.verifyTeam.replace('{title}', () => item.title) : t.placeNote.replace('{title}', () => item.title)} onClick={() => void placeOnWhiteboard(item)}>{workspaceId ? t.reviewTeam : t.whiteboard} <ArrowRight size={14} /></button> : null}</div></div>
-          {moveProblem?.id === item.id ? <p role="alert" className="ideas-note-problem">{moveProblem.text}</p> : null}</article>)}</div>{totalPages > 1 ? <nav className="ideas-pagination" aria-label={t.pages}><button className="text-button" type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>{t.back}</button><span>{t.page.replace('{page}', String(currentPage)).replace('{total}', String(totalPages))}</span><button className="text-button" type="button" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>{t.next}</button></nav> : null}</>}
+          {moveProblem?.id === item.id ? <p role="alert" className="ideas-note-problem">{told(moveProblem.text)}</p> : null}</article>)}</div>{totalPages > 1 ? <nav className="ideas-pagination" aria-label={t.pages}><button className="text-button" type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>{t.back}</button><span>{t.page.replace('{page}', String(currentPage)).replace('{total}', String(totalPages))}</span><button className="text-button" type="button" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>{t.next}</button></nav> : null}</>}
       </section>
       <section className={`ideas-conversation ${dropActive ? 'drop-active' : ''}`} aria-label={t.discussion} onDragOver={(event) => { if (event.dataTransfer.types.includes(IDEA_DRAG_TYPE)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropActive(true); } }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropActive(false); }} onDrop={dropIdea}>
         <div className="ideas-conversation-head"><MessageCircle size={20} aria-hidden="true" /><h3>{t.explore}</h3></div>
@@ -578,9 +575,9 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
           setColumnId(savedPlacementDraft.columnId); setPlacement(`after:${savedPlacementDraft.afterCardId}`);
           setConversionPreview(null); setNotice(t.chosen);
         }}>{t.choose}</button> : null}</div> : null}
-      {conversionPreview && !acceptedPlanNodeId && conversionPreview.ideaId === draft.id && conversionPreview.requestedColumnId === selectedColumnId && (conversionPreview.mode === 'link' || conversionPreview.afterCardId === afterCardId) && !dirty ? <section className="ideas-conversion-preview" aria-label={t.previewTitle} ref={conversionPreviewField} tabIndex={-1}><div><strong>{conversionPreview.mode === 'link' ? t.converted : t.newCard}</strong><p>{conversionPreview.title}</p>{conversionPreview.description ? <div className="ideas-conversion-description"><span>{t.description}</span><p tabIndex={0}>{conversionPreview.description}</p></div> : null}<span>{t.column}: {conversionPreview.columnName}{conversionPreview.archived ? ` · ${t.archived}` : ''}</span>{conversionPreview.placementLabel ? <span>{t.position}: {conversionPreview.placementLabel}</span> : null}{conversionPreview.cardId ? <span>{t.cardId}: {conversionPreview.cardId}</span> : null}{conversionPreview.synthesisSources?.length ? <div className="ideas-conversion-sources"><strong>{t.synthesis}</strong><ul>{conversionPreview.synthesisSources.map((source) => <li key={source.id}>{source.title} · {synthesisSourceOutcome(source, t)}</li>)}</ul><small>{t.synthesisHint}</small></div> : null}{conversionPreview.mode === 'link' ? <small>{t.existing}</small> : <small>{t.createHint}</small>}</div><div className="ideas-conversion-actions"><button className="secondary-button" type="button" disabled={busy} onClick={() => setConversionPreview(null)}>{t.back}</button><button className="primary-button" type="button" disabled={busy} onClick={() => void convert()}>{conversionPreview.mode === 'link' ? t.confirmCard : t.createCard}</button></div></section> : null}
+      {conversionPreview && !acceptedPlanNodeId && conversionPreview.ideaId === draft.id && conversionPreview.requestedColumnId === selectedColumnId && (conversionPreview.mode === 'link' || conversionPreview.afterCardId === afterCardId) && !dirty ? <section className="ideas-conversion-preview" aria-label={t.previewTitle} ref={conversionPreviewField} tabIndex={-1}><div><strong>{conversionPreview.mode === 'link' ? t.converted : t.newCard}</strong><p>{conversionPreview.title}</p>{conversionPreview.description ? <div className="ideas-conversion-description"><span>{t.description}</span><p tabIndex={0}>{conversionPreview.description}</p></div> : null}<span>{t.column}: {conversionPreview.columnName}{conversionPreview.archived ? ` · ${t.archived}` : ''}</span>{conversionPreview.placementLabel ? <span>{t.position}: {ideaPlacement(language, conversionPreview.placementLabel)}</span> : null}{conversionPreview.cardId ? <span>{t.cardId}: {conversionPreview.cardId}</span> : null}{conversionPreview.synthesisSources?.length ? <div className="ideas-conversion-sources"><strong>{t.synthesis}</strong><ul>{conversionPreview.synthesisSources.map((source) => <li key={source.id}>{source.title} · {synthesisSourceOutcome(source, t)}</li>)}</ul><small>{t.synthesisHint}</small></div> : null}{conversionPreview.mode === 'link' ? <small>{t.existing}</small> : <small>{t.createHint}</small>}</div><div className="ideas-conversion-actions"><button className="secondary-button" type="button" disabled={busy} onClick={() => setConversionPreview(null)}>{t.back}</button><button className="primary-button" type="button" disabled={busy} onClick={() => void convert()}>{conversionPreview.mode === 'link' ? t.confirmCard : t.createCard}</button></div></section> : null}
       <details className="ideas-similar"><summary>{t.similar}</summary><IdeaMatchPanel key={`matches-${draft.id}-${ideas.find((item) => item.id === draft.id)?.updatedAt ?? ''}`} projectId={projectId} ideaId={draft.id} dirty={dirty} onOpenIdea={(id) => { const item = ideas.find((entry) => entry.id === id); if (item) switchTo(item); }} onOpenCard={onOpenCard} onLinksChanged={async () => setIdeas(await window.studio.ideas(projectId))} /></details></> : null}
-    {error ? <p role="alert" className="ideas-feedback error">{error}</p> : null}
+    {error ? <p role="alert" className="ideas-feedback error">{told(error)}</p> : null}
     {notice ? <p role="status" className="ideas-feedback">{notice}</p> : null}
     {showTrelloImport ? <TrelloImportPanel key={`ideas-${projectId}`} projectId={projectId} columns={snapshot.columns} mutate={mutate} destination="ideas" onBoardImported={() => { setShowTrelloImport(false); onNavigate?.('board'); }} onIdeasImported={reloadIdeas} onClose={() => setShowTrelloImport(false)} /> : null}
   </section>;

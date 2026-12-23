@@ -1,4 +1,5 @@
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { coreMessage } from './idea-tools-problem';
 
 function line(de: string, en: string, fr: string, zh: string, ru: string) {
@@ -46,5 +47,5 @@ export function ideaTransferProblem(reason: unknown, language: LanguagePreferenc
   const message = coreMessage(reason), t = ideaTransferText(language);
   if (/^An den Karten|^Team data changed/.test(message)) return t('changed');
   if (shared) return t(/locked by an active run/.test(message) ? 'locked' : /not permitted|access was revoked/.test(message) ? 'denied' : 'unanswered');
-  return language !== 'de' && /^Warteschlange|angehalten/.test(message) ? t('locked') : message;
+  return language !== 'de' && /^Warteschlange|angehalten/.test(message) ? t('locked') : shownFailure(language, message);
 }

@@ -319,7 +319,7 @@ it('keeps a stale conversion review from being reused after rejection', async ()
     expect(convertIdeaToCard).not.toHaveBeenCalled();
     await act(async () => { flow.host.querySelector<HTMLButtonElement>('.ideas-conversion-actions .primary-button')!.click(); });
     expect(flow.host.querySelector('.ideas-conversion-preview')).toBeNull();
-    expect(flow.host.querySelector('[role="alert"]')?.textContent).toContain('changed since preview');
+    expect(flow.host.querySelector('[role="alert"]')?.textContent).toBe('Die Idee oder Karte hat sich seit der Vorschau geändert. Lade neu und prüfe noch einmal.');
     expect(convertIdeaToCard).toHaveBeenCalledOnce();
   } finally {
     await act(async () => { flow.root.unmount(); });
