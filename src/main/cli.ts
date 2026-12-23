@@ -49,6 +49,7 @@ import type { AgentCardMetadataBridge } from './agent-card-metadata-bridge';
 import type { AgentBrowserBridge } from './agent-browser-bridge';
 import { removeFolder } from './remove-folder';
 import { NO_TEAM_AGENT_ACCESS, teamAgentLaunch, teamCodexArgs, type TeamAgentBridge } from './team-agent-bridge';
+import { commandLineSurplus } from './windows-command-line';
 import { coordinationForCard, postLocalCoordination, readLocalCoordination, recordTeamCoordinationLaunch } from './team-coordination';
 
 export { DONE_MARKER } from './run-markers';
@@ -169,6 +170,10 @@ export function stepLaunchOverrides(
 ) {
   const inherited = columnLaunchOverrides(column, agent);
   return { model: step?.model ?? inherited.model, effort: step?.effort ?? inherited.effort };
+}
+
+function refuseSurplus(surplus: number): void {
+  if (surplus) throw new Error(`Der Startauftrag ist um ${surplus} Zeichen zu lang. Kürze Beschreibung, eigenen Auftrag, Kriterien oder ausgewähltes Wissen.`);
 }
 
 /** A synchronous PTY spawn exception before a process handle exists. */
@@ -364,7 +369,7 @@ export class SessionRunner {
     if (!launcher) throw new Error(`Agent executable or supported Node shim not found: ${agent.command}`);
     const { text: prompt, characters, parts, left, surplus, memory, shared, sharedLaunch, directTask, designContext, componentContext }
       = this.compose(input, card, agent, onlyReads);
-    if (surplus) throw new Error(`Der Startauftrag ist um ${surplus} Zeichen zu lang. Kürze Beschreibung, eigenen Auftrag, Kriterien oder ausgewähltes Wissen.`);
+    refuseSurplus(surplus);
     const taskRevision = prompt && !input.readOnly && !left.some((part) => part.id === 'description') ? currentTaskRevision(this.store, card.id) : null;
     const preflight = cardRunGate(this.store, card.id, input.useWorktree === true ? undefined : null);
     if (!preflight.canStart) throw new Error(preflight.blockers[0]!);
@@ -421,6 +426,8 @@ export class SessionRunner {
         ...(onlyReads && !finalFile
           ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides)
           : buildAgentArgs(agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers))];
+      // A terminal on Windows would only end with the number 206.
+      refuseSurplus(commandLineSurplus(launcher.executable, args));
     } catch (error) {
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);

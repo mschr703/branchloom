@@ -188,4 +188,16 @@ describe('one text for every way to start a card', () => {
     expect(f.store.snapshot(f.project.id).sessions).toHaveLength(0);
     expect(f.store.cardWorktree(f.card.id)).toBeNull();
   });
+
+  it('starts nothing on Windows when task and settings of the agent together are too long', () => {
+    const f = fixture();
+    const agent = f.store.saveAgent({ ...f.codex, args: Array.from({ length: 4 }, () => ['-c', `note=${'n'.repeat(900)}`]).flat() });
+    f.store.updateCard({ id: f.card.id, description: 'd'.repeat(29_000) });
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    expect(() => f.runner.start({ cardId: f.card.id, agentId: agent.id, mode: 'interactive' })).toThrow(/^Der Startauftrag ist um \d+ Zeichen zu lang\./);
+    const [session] = f.store.snapshot(f.project.id).sessions;
+    expect(session).toMatchObject({ state: 'failed', exitCode: null });
+    expect(f.store.db.prepare('SELECT session_id FROM local_unstarted_sessions').pluck().all()).toEqual([session!.id]);
+    expect(f.delivered()).toEqual([]);
+  });
 });

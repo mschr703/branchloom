@@ -12,6 +12,7 @@ export type OptionalStartPart = typeof optionalStartParts[number];
 /** The saved description only steps back when the person wrote a task of their own. */
 export type StartPartChoice = OptionalStartPart | 'description';
 
+/** Quotation marks count twice here, as Windows does when it starts a program. */
 export const START_TEXT_LIMIT = 30_000;
 
 export interface StartPartInfo {
@@ -38,7 +39,7 @@ export interface StartPackageReceipt {
 
 export interface StartPackagePreview extends StartPackageReceipt {
   text: string;
-  /** Characters above the limit. The start is refused until they are gone. */
+  /** Characters above the limit, counted the same way. The start is refused until they are gone. */
   surplus: number;
   /** Files attached to the card. They lie outside the project and never go along. */
   attachments: number;

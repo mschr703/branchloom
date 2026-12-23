@@ -347,6 +347,21 @@ describe('room and credentials', () => {
     expect(surplus).toBeGreaterThan(0);
   });
 
+  it('counts a quotation mark twice, as Windows does', () => {
+    const f = fixture();
+    const checkout = f.worktree();
+    for (let index = 1; index <= 8; index++) f.rule(`Regel ${index} ${'r'.repeat(150)}`);
+    const room = START_TEXT_LIMIT - f.start({ checkout }).text.length;
+    const plain = f.start({ checkout, ownTask: 'o'.repeat(room - 200) });
+    expect(plain.parts.find((part) => part.id === 'rules')?.count).toBe(8);
+    const quotes = f.start({ checkout, ownTask: '"'.repeat(room - 200) });
+    expect(quotes.parts.map((part) => part.id)).not.toContain('rules');
+    expect(quotes.characters).toBe(quotes.text.length);
+    expect(quotes.surplus).toBeGreaterThan(START_TEXT_LIMIT / 2);
+    // Half as many fit, with everything else still in place.
+    expect(f.start({ checkout, ownTask: '"'.repeat(room / 2 - 200) }).surplus).toBe(0);
+  });
+
   it('drops only an optional part with credentials and stops for the task itself', () => {
     const f = fixture();
     const checkout = f.worktree();

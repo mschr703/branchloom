@@ -13,6 +13,9 @@ describe('what a person reads after something did not work', () => {
     ['Cannot create process, error code: 2', 'Das Programm oder der Projektordner fehlt. Prüfe den Pfad unter „Agenten“ und ob der Projektordner noch da ist.'],
     ['File not found: ', 'Das Programm oder der Projektordner fehlt. Prüfe den Pfad unter „Agenten“ und ob der Projektordner noch da ist.'],
     ['spawn EACCES', 'Dieses Gerät lässt das Programm des Agenten nicht starten. Prüfe die Rechte an der Datei und den Virenschutz.'],
+    ['spawn ENAMETOOLONG', 'Der Auftrag ist für den Start auf diesem Gerät zu lang. Kürze Beschreibung, eigenen Text oder Kriterien.'],
+    ['spawn E2BIG', 'Der Auftrag ist für den Start auf diesem Gerät zu lang. Kürze Beschreibung, eigenen Text oder Kriterien.'],
+    ['Cannot create process, error code: 206', 'Der Auftrag ist für den Start auf diesem Gerät zu lang. Kürze Beschreibung, eigenen Text oder Kriterien.'],
     ['Cannot create process, error code: 740', 'Dieses Gerät lässt das Programm des Agenten nicht starten. Prüfe die Rechte an der Datei und den Virenschutz.'],
   ])('explains why an agent did not start: %s', (reason, expected) => {
     expect(failureMessage(failed('startSession', reason), 'de')).toBe(`Der Agent ist nicht gestartet. ${expected}`);
@@ -51,7 +54,7 @@ describe('what a person reads after something did not work', () => {
   });
 
   it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('says it in %s', language => {
-    for (const reason of ['Choose an agent for this card or column', 'X is disabled', 'An agent is already running for this card', 'Agent executable or supported Node shim not found: x', 'spawn x ENOENT', 'spawn EPERM']) {
+    for (const reason of ['Choose an agent for this card or column', 'X is disabled', 'An agent is already running for this card', 'Agent executable or supported Node shim not found: x', 'spawn ENAMETOOLONG', 'spawn x ENOENT', 'spawn EPERM']) {
       const text = failureMessage(failed('startSession', reason), language);
       expect(text).not.toMatch(/\b(?:Der|Das|Agenten|wurde|nicht|ist)\b|\{\d\}|undefined|studio:/);
       expect(text).not.toContain(reason);

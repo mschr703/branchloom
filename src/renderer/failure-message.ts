@@ -11,6 +11,7 @@ const texts = {
     program: 'Das Programm „{0}“ wurde auf diesem Gerät nicht gefunden. Installiere es oder trage unter „Agenten“ den richtigen Pfad ein.',
     missing: 'Das Programm oder der Projektordner fehlt. Prüfe den Pfad unter „Agenten“ und ob der Projektordner noch da ist.',
     refused: 'Dieses Gerät lässt das Programm des Agenten nicht starten. Prüfe die Rechte an der Datei und den Virenschutz.',
+    long: 'Der Auftrag ist für den Start auf diesem Gerät zu lang. Kürze Beschreibung, eigenen Text oder Kriterien.',
   },
   en: {
     start: 'The agent did not start.', resume: 'The run did not continue.', join: ' ',
@@ -20,6 +21,7 @@ const texts = {
     program: 'The program “{0}” was not found on this device. Install it or enter the correct path under “Agents”.',
     missing: 'The program or the project folder is missing. Check the path under “Agents” and whether the project folder is still there.',
     refused: 'This device does not let the agent’s program start. Check the permissions of the file and your virus protection.',
+    long: 'The task is too long to start on this device. Shorten the description, your own text or the criteria.',
   },
   fr: {
     start: 'L’agent n’a pas démarré.', resume: 'L’exécution n’a pas repris.', join: ' ',
@@ -29,6 +31,7 @@ const texts = {
     program: 'Le programme « {0} » est introuvable sur cet appareil. Installez-le ou indiquez le bon chemin sous « Agents ».',
     missing: 'Le programme ou le dossier du projet est introuvable. Vérifiez le chemin sous « Agents » et la présence du dossier du projet.',
     refused: 'Cet appareil empêche le programme de l’agent de démarrer. Vérifiez les droits du fichier et votre antivirus.',
+    long: 'Les consignes sont trop longues pour un lancement sur cet appareil. Raccourcissez la description, votre propre texte ou les critères.',
   },
   'zh-CN': {
     start: '智能体未启动。', resume: '运行未能继续。', join: '',
@@ -38,6 +41,7 @@ const texts = {
     program: '在此设备上找不到程序“{0}”。请安装该程序，或在“智能体”中填写正确的路径。',
     missing: '找不到程序或项目文件夹。请检查“智能体”中的路径，并确认项目文件夹仍然存在。',
     refused: '此设备不允许启动智能体程序。请检查文件权限和杀毒软件。',
+    long: '任务内容过长，无法在此设备上启动。请缩短描述、你自己写的内容或验收标准。',
   },
   ru: {
     start: 'Агент не запустился.', resume: 'Запуск не продолжился.', join: ' ',
@@ -47,6 +51,7 @@ const texts = {
     program: 'Программа «{0}» не найдена на этом устройстве. Установите её или укажите правильный путь в разделе «Агенты».',
     missing: 'Не найдена программа или папка проекта. Проверьте путь в разделе «Агенты» и наличие папки проекта.',
     refused: 'Устройство не даёт запустить программу агента. Проверьте права на файл и антивирус.',
+    long: 'Задание слишком длинное для запуска на этом устройстве. Сократите описание, ваш текст или критерии.',
   },
 } satisfies Record<LanguagePreference, Record<string, string>>;
 
@@ -58,6 +63,7 @@ const known: [RegExp, Known][] = [
   [/^An agent is already running for this card$/u, 'running'],
   [/^Agent executable or supported Node shim not found: (.+)$/u, 'program'],
   [/\bENOENT\b|^File not found: |^Cannot create process, error code: (?:2|3|267)$/u, 'missing'],
+  [/\b(?:E2BIG|ENAMETOOLONG)\b|^Cannot create process, error code: 206$/u, 'long'],
   [/\b(?:EACCES|EPERM)\b|^Cannot create process, error code: (?:5|225|740|1260)$/u, 'refused'],
 ];
 const titles: Record<string, 'start' | 'resume'> = { startSession: 'start', startAgentHandoff: 'start', resumeCodexSession: 'resume' };

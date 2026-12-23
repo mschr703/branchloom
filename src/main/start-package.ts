@@ -14,6 +14,7 @@ import { captureRunGit } from './session-evidence';
 import type { StudioStore } from './store';
 import { taskChangeReasons } from './task-revisions';
 import { whiteboardCardNotes } from './whiteboard-card-context';
+import { quotedLength } from './windows-command-line';
 
 export interface StartPart {
   id: StartPartId;
@@ -243,7 +244,7 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
   };
   let text = write();
   for (const [id, entries] of shortening) {
-    if (text.length <= START_TEXT_LIMIT) break;
+    if (quotedLength(text) <= START_TEXT_LIMIT) break;
     const part = parts.find((item) => item.id === id);
     if (!part || (!part.shorter && !isOptional(id)) || (entries > 0 && (part.count ?? 0) <= entries)) continue;
     const next = part.shorter?.(entries);
@@ -253,7 +254,7 @@ export function composeStart(drafts: readonly StartPart[], leaveOut: readonly St
     text = write();
   }
   for (const part of parts) if (part.missing) left.set(part.id, { id: part.id, reason: 'size', count: part.missing });
-  return { text, characters: text.length, surplus: Math.max(0, text.length - START_TEXT_LIMIT),
+  return { text, characters: text.length, surplus: Math.max(0, quotedLength(text) - START_TEXT_LIMIT),
     parts: parts.map(({ id, count, text: { length } }) => ({ id, characters: length, ...(count !== undefined && { count }) })),
     left: [...left.values()].sort((a, b) => order(a.id) - order(b.id)) };
 }
