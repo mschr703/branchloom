@@ -80,6 +80,40 @@ it('waits for the project name and agent, then keeps Enter auto-repeat from send
   expect(f.personalPrompts).not.toHaveBeenCalled();
 });
 
+it('keeps the repeats draft and selected card when access is restored after an interruption', async () => {
+  const f = fixture();
+  await f.show();
+  await f.select(1, 'card');
+  await f.click(toggle);
+  const search = f.host.querySelector('[role=combobox]')!;
+  const press = (key: string) => act(async () => {
+    search.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  });
+  await press('ArrowUp');
+  expect(f.host.querySelector('[data-question=repeats]')?.getAttribute('aria-selected')).toBe('true');
+  await press('Enter');
+  const draft = managerPromptText('de')('repeatsQuestion');
+  expect(f.field().value).toBe(draft);
+  expect(document.activeElement).toBe(f.field());
+
+  await f.show({ active: false });
+  f.cloudPrivateChat.mockRejectedValueOnce(Error(codes.unavailable));
+  await f.show();
+  expect(f.host.querySelector(toggle)).toBeNull();
+  expect(f.field().value).toBe(draft);
+  const access = Promise.withResolvers<null>();
+  f.cloudPrivateChat.mockReturnValueOnce(access.promise);
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(f.cloudPrivateChat).toHaveBeenLastCalledWith({ ...scope, action: 'check', ticket: 'ticket' });
+  expect(f.host.querySelector(toggle)).toBeNull();
+  expect(f.host.querySelector<HTMLButtonElement>('[data-dictation-send=private]')!.disabled).toBe(true);
+  await act(async () => { access.resolve(null); });
+  expect(f.host.querySelectorAll('select')[1]!.value).toBe('card');
+  await f.click(toggle);
+  await f.click('[data-question=board]');
+  expect(f.field().value).toBe(draft);
+});
+
 it('reads and prepares a personal prompt only for the current member and inserts it privately', async () => {
   const f = fixture();
   await f.show();
