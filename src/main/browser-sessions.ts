@@ -5,16 +5,17 @@ import { isLocalDevUrl } from './browser-policy';
 /** The one session that all projects shared before. Its data stays where it is. */
 export const EARLIER_PARTITION = 'persist:jarvis-studio-browser';
 
-/** Which card runs which local preview right now. */
+/** Which card runs which local preview right now, and who wants to know what a card showed. */
 export interface CardPreviewPorts {
   isCurrent(cardId: string, runId: string): boolean;
   cardOn(port: number): string | null;
+  visited(cardId: string, address: string): void;
 }
 
 /** Hands out one Electron session per owner and per card, all with the same locks. */
 export class BrowserSessions {
   private readonly known = new Map<string, Session>();
-  private readonly cards = new Map<string, { partition: string; runId: string; port: number }>();
+  private readonly cards = new Map<string, { partition: string; run: { runId: string; port: number } | null }>();
   private readonly preventDownload = (event: Electron.Event): void => event.preventDefault();
   constructor(private readonly ports: CardPreviewPorts | null) {}
 
@@ -24,10 +25,10 @@ export class BrowserSessions {
   }
 
   /** Kept in memory only. Local ports are given to other cards later, a stored login would travel along. */
-  card(cardId: string, runId: string, port: number): string {
-    const entry = this.cards.get(cardId) ?? { partition: `branchloom-card-preview-${randomUUID()}`, runId, port };
+  card(cardId: string, run: { runId: string; port: number } | null): string {
+    const entry = this.cards.get(cardId) ?? { partition: `branchloom-card-preview-${randomUUID()}`, run };
     const fresh = !this.cards.has(cardId);
-    Object.assign(entry, { runId, port });
+    if (run) entry.run = run;
     this.cards.set(cardId, entry);
     if (fresh) this.session(entry.partition).webRequest.onBeforeRequest((details, answer) => answer({ cancel: !this.cardMayAsk(cardId, details.url) }));
     return entry.partition;
@@ -64,7 +65,7 @@ export class BrowserSessions {
     if (!local) return true;
     const port = Number(url.port || (/^(?:https|wss):$/u.test(url.protocol) ? 443 : 80));
     if (!own || !this.ports) return false;
-    if (port === own.port) return this.ports.isCurrent(cardId, own.runId);
+    if (port === own.run?.port) return this.ports.isCurrent(cardId, own.run.runId);
     const other = this.ports.cardOn(port);
     return other === null || other === cardId;
   }

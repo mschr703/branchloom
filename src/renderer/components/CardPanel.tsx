@@ -57,6 +57,7 @@ import { BASIS_PICKER_UNAVAILABLE, BASIS_RESUME_STALE, BASIS_RESUME_UNCERTAIN } 
 import { basisCopy } from '../worktree-basis-language';
 import { IntegrationQueuePanel } from './IntegrationQueuePanel';
 import { CardDevEnvironmentPanel } from './CardDevEnvironmentPanel';
+import { useCardPreview } from './CardPreviewPane';
 import { AgentPreviewPanel, usePreviewChoice } from './AgentPreviewPanel';
 import { CardTeamDraftSection, type TeamReviewFocus } from './CardTeamDraftSection';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
@@ -135,7 +136,8 @@ export function CardConversationActions({ card, onOpenWorkChat, onOpenPrivateCha
 export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged, ownerMemberId }: Props) {
   const language = useUiLanguage();
   const t = cardPanelCopy[language];
-  const besideChat = useChatBesideCard(true);
+  const preview = useCardPreview(card, onOpenBrowser && (() => { if (closePanel()) onOpenBrowser(); }));
+  const besideChat = useChatBesideCard(true) || preview.open;
   const board = boardLabels(language);
   const locale = languageLocale(language);
   const diagnostic = (message: string) => cardDiagnostic(language, message);
@@ -487,6 +489,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   }
 
   return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closePanel(); }}>
+    {preview.pane}
     <aside ref={drawerRef} tabIndex={-1} className="card-drawer" role="dialog" aria-modal={besideChat ? undefined : true} aria-labelledby={`card-dialog-title-${card.id}`} onKeyDown={(event) => {
       if (event.key === 'Escape') { event.stopPropagation(); closePanel(); return; }
       if (event.key !== 'Tab' || besideChat) return;
@@ -516,6 +519,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
               setPrompt(old => old.includes(question) ? old : [old, question].filter(Boolean).join('\n\n'));
               setCheckFocus({ cardId: card.id, field: 'prompt' });
             }} />
+          {preview.button}
           <button className="text-button card-replay-jump" type="button" onClick={() => { bugReplayRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); bugReplayRef.current?.focus({ preventScroll: true }); }}>{workspaceId === null ? roleCopy(language)('user') : t.replays}</button></div></div><button ref={closeButtonRef} className="icon-button" type="button" aria-label={t.close} onClick={closePanel}><X size={19} /></button></header>
       <div className="drawer-content">
         <CardReferenceNotice key={'reference-' + card.id} card={card} snapshot={snapshot} language={language} mutate={mutate}
@@ -661,7 +665,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           {session.state !== 'running' ? <OutputErrorPanel key={session.id} projectId={card.projectId} sourceKind="session" sourceId={session.id} columns={snapshot.columns} onCreated={async (created) => { await mutate(async () => created); onOpenCard(created.id); }} /> : null}
         </> : <div className="terminal-empty">{t.noRuns}</div>}
         <div className="drawer-divider" />
-        <CardDevEnvironmentPanel key={`dev-env-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} onOpenBrowser={() => { if (closePanel()) onOpenBrowser?.(); }} />
+        <CardDevEnvironmentPanel key={`dev-env-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} startedRunId={preview.runId} onOpenBrowser={preview.show} />
         {session && workspaceId === null && !card.archivedAt && session.worktreePath &&
           <AgentPreviewPanel key={session.id} cardId={card.id} cardTitle={card.title} sessionId={session.id}
             language={language} initiallyOpen={previewChoice.opened === session.id} />}

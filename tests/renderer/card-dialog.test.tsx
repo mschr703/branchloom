@@ -103,7 +103,7 @@ describe('card dialog accessibility', () => {
     { chats: ['Privat besprechen'] },
     { chats: ['Im Team besprechen'] },
     { chats: ['Privat besprechen', 'Im Team besprechen'] },
-  ])('keeps chat, review, replay and close in keyboard order with $chats', ({ chats }) => {
+  ])('keeps chat, review, preview, replay and close in keyboard order with $chats', ({ chats }) => {
     const review = vi.fn();
     vi.stubGlobal('studio', { cardProofReview: review });
     try {
@@ -114,7 +114,7 @@ describe('card dialog accessibility', () => {
         onOpenTeamChat: chats.includes('Im Team besprechen') ? vi.fn() : undefined,
       }));
       const controls = [...area.querySelectorAll<HTMLButtonElement>('.drawer-header button')];
-      expect(controls).toHaveLength(chats.length + 3);
+      expect(controls).toHaveLength(chats.length + 4);
       for (const button of controls) {
         expect(button.disabled).toBe(false);
         expect(button.type).toBe('button');
@@ -122,8 +122,9 @@ describe('card dialog accessibility', () => {
       }
       expect(controls.slice(0, chats.length).map(button => button.textContent?.trim())).toEqual(chats);
       expect(controls[chats.length]?.matches('.card-check-trigger[aria-haspopup="dialog"]')).toBe(true);
-      expect(controls[chats.length + 1]?.matches('.card-replay-jump')).toBe(true);
-      expect(controls[chats.length + 2]?.getAttribute('aria-label')).toBe('Karte schließen');
+      expect(controls[chats.length + 1]?.matches('.card-preview-toggle[aria-pressed="false"]')).toBe(true);
+      expect(controls[chats.length + 2]?.matches('.card-replay-jump')).toBe(true);
+      expect(controls[chats.length + 3]?.getAttribute('aria-label')).toBe('Karte schließen');
       expect(review).not.toHaveBeenCalled();
     } finally { vi.unstubAllGlobals(); }
   });

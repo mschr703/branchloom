@@ -528,6 +528,9 @@ export interface StudioAPI {
   cardDevEnvironment(cardId: string): Promise<import('./dev-environment').CardDevEnvironment | null>;
   verifyCardDevEnvironment(input: { cardId: string; expectedRunId: string }): Promise<import('./dev-environment').CardDevEnvironment>;
   openCardPreview(input: { cardId: string; expectedRunId: string }): Promise<import('./dev-environment').CardDevEnvironment>;
+  cardPage(cardId: string): Promise<import('./card-page').CardPageState>;
+  openCardPage(input: { cardId: string; address: string | null }): Promise<import('./card-page').CardPageState>;
+  setProjectStartPage(input: { projectId: string; address: string | null }): Promise<string | null>;
   startCardDevEnvironment(input: { cardId: string; expectedProfileFingerprint: string }): Promise<import('./dev-environment').CardDevEnvironment>;
   stopCardDevEnvironment(runId: string): Promise<import('./dev-environment').CardDevEnvironment>;
   devAccountOverview(input: { projectId: string; cardId: string }): Promise<import('./dev-account').DevAccountOverview>;

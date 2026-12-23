@@ -106,6 +106,8 @@ describe('browser URL and bounds policy', () => {
   it('accepts only web URLs without embedded credentials', () => {
     expect(normalizeBrowserAddress('example.com/path')).toBe('https://example.com/path');
     expect(normalizeBrowserAddress('http://localhost:3000')).toBe('http://localhost:3000/');
+    for (const [typed, opened] of [['localhost:3000', 'http://localhost:3000/'], ['LOCALHOST:5173/shop', 'http://localhost:5173/shop'], ['127.0.0.1:5173/?a=1', 'http://127.0.0.1:5173/?a=1'], ['[::1]:8080', 'http://[::1]:8080/'], ['localhost', 'http://localhost/'], ['example.com:8443/a', 'https://example.com:8443/a'], ['localhost.example.com', 'https://localhost.example.com/'], ['localhostile:80', 'https://localhostile:80/']] as const)
+      expect(normalizeBrowserAddress(typed)).toBe(opened);
     for (const address of ['javascript:alert(1)', 'file:///C:/secret', 'data:text/html,x', 'https://user:pass@example.com', 'example.com/path with space', '']) {
       expect(() => normalizeBrowserAddress(address)).toThrow();
     }

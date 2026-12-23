@@ -106,6 +106,7 @@ import { addCardContextReference, addCardContextReferenceFromDesignSelection, ad
 import { createOutputErrorCard, previewOutputErrors } from './output-errors';
 import { BrowserSessionPersistence } from './browser-persistence';
 import { cardPreviewPorts, openCardPreview } from './card-preview-browser';
+import { CardPages } from './card-page';
 import { detectAgents, SessionRunner } from './cli';
 import { agentProgramActions, checkedProgramPath } from './agent-program';
 import { passiveAgentLookup } from './agent-availability';
@@ -294,6 +295,7 @@ let designInspector: DesignInspector | null = null;
 let trelloSignIn: TrelloSignIn | null = null;
 let agentCardMetadataBridge: AgentCardMetadataBridge | null = null;
 let agentBrowserBridge: AgentBrowserBridge | null = null;
+let cardPages: CardPages | null = null;
 let teamAgentBridge: TeamAgentBridge | null = null;
 let releaseUpdater: ReleaseUpdateController;
 let releaseCheckTimer: NodeJS.Timeout | null = null;
@@ -526,7 +528,9 @@ function installIpc(): void {
   app.prependOnceListener('before-quit', () => workflowEngine.rounds.dispose());
   const devRunner = new DevEnvironmentRunner(db);
   devEnvironmentRunner = devRunner;
-  agentBrowserBridge?.setPreviewPorts(cardPreviewPorts(db, devRunner).cardOn);
+  const previewPorts = cardPreviewPorts(db, devRunner);
+  agentBrowserBridge?.setPreviewPorts(previewPorts.cardOn);
+  const pages = cardPages = new CardPages(db, devRunner, previewPorts, () => browser);
   const previewControls = installPreviewControls(db, agentBrowserBridge, devRunner, id => runner?.hasLiveProcess(id) === true);
   queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,
     (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId), runner);
@@ -1468,6 +1472,9 @@ function installIpc(): void {
   bind('cardDevEnvironment', (cardId: string) => devEnvironmentRunner?.card(cardId) ?? null);
   bind('verifyCardDevEnvironment', (input: Parameters<StudioAPI['verifyCardDevEnvironment']>[0]) =>
     devRunner.verifyCurrentPreview(input.cardId, input.expectedRunId));
+  bind('cardPage', (cardId: string) => pages.state(cardId));
+  bind('openCardPage', (input: Parameters<StudioAPI['openCardPage']>[0]) => pages.open(input));
+  bind('setProjectStartPage', (input: Parameters<StudioAPI['setProjectStartPage']>[0]) => pages.setHome(input));
   bind('openCardPreview', (input: Parameters<StudioAPI['openCardPreview']>[0]) => openCardPreview(db, devRunner, browser, input));
   bind('startCardDevEnvironment', async (input: Parameters<StudioAPI['startCardDevEnvironment']>[0]) => {
     const run = await startApprovedDevEnvironment(db, devRunner, input);
@@ -3045,7 +3052,7 @@ function createWindow(): void {
     if (window && !window.isDestroyed()) window.webContents.send('studio:browser-state', state);
   }, () => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:browser-search-shortcut');
-  }, new BrowserSessionPersistence(app.getPath('userData')), devEnvironmentRunner && cardPreviewPorts(mustStore(), devEnvironmentRunner));
+  }, new BrowserSessionPersistence(app.getPath('userData')), cardPages && { ...cardPreviewPorts(mustStore(), devEnvironmentRunner!), visited: (cardId, address) => cardPages?.visited(cardId, address) });
   designInspector = new DesignInspector(window, mustStore(), (selection) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:design-selection', selection);
   });
@@ -3595,12 +3602,13 @@ function createWindow(): void {
                 .find(button => button.textContent.trim() === 'Kartengespräch');
               const historyJump = [...keyboardDialog.querySelectorAll('.card-header-tools button')]
                 .find(button => button.textContent.trim() === 'Verlauf');
-              const expectedHeader = [workChat, privateChat, historyJump, reviewTrigger, replayJump, keyboardClose];
+              const previewToggle = keyboardDialog.querySelector('.card-header-tools .card-preview-toggle');
+              const expectedHeader = [workChat, privateChat, historyJump, reviewTrigger, previewToggle, replayJump, keyboardClose];
               const headerControls = keyboardControls.filter(item => item.closest('.drawer-header'));
               if (!keyboardLast || keyboardFirst === keyboardLast || headerControls.length !== expectedHeader.length ||
                 expectedHeader.some((button, index) => !(button instanceof HTMLButtonElement) || button.type !== 'button' ||
                   button.tabIndex !== 0 || headerControls[index] !== button || keyboardControls[index] !== button))
-                throw new Error('Karten-Tastaturtest: Erwartete Reihenfolge in der Kopfzeile: Kartengespräch, Privat besprechen, Verlauf, Zweitmeinung, Nutzertester, Schließen.');
+                throw new Error('Karten-Tastaturtest: Erwartete Reihenfolge in der Kopfzeile: Kartengespräch, Privat besprechen, Verlauf, Zweitmeinung, Vorschau, Nutzertester, Schließen.');
               for (const button of expectedHeader) {
                 button.focus();
                 if (document.activeElement !== button) throw new Error('Karten-Tastaturtest: Kein Fokus auf ' +
@@ -7024,6 +7032,7 @@ app.on('before-quit', () => {
   commandRunner = null;
   devEnvironmentRunner?.dispose();
   devEnvironmentRunner = null;
+  cardPages = null;
   devAccountBrowser?.dispose();
   devAccountBrowser = null;
   apiContractHttp?.dispose();

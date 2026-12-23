@@ -50,7 +50,7 @@ function fakeWindow() {
   return Object.assign(new EventEmitter(), { attached, getContentSize: () => [900, 700], isDestroyed: () => false, isVisible: () => true,
     contentView: { addChildView: (view: { partition: string }) => { attached.push(view); }, removeChildView: (view: { partition: string }) => { attached.splice(attached.indexOf(view), 1); } } });
 }
-const ports = { live: new Map<string, { runId: string; port: number }>(),
+const ports = { live: new Map<string, { runId: string; port: number }>(), visited: vi.fn(),
   isCurrent: (cardId: string, runId: string) => ports.live.get(cardId)?.runId === runId,
   cardOn: (port: number) => [...ports.live].find(([, run]) => run.port === port)?.[0] ?? null };
 const start = () => { const browser = new StudioBrowser(window as unknown as BrowserWindow, () => undefined, () => undefined, new BrowserSessionPersistence(path), ports);
@@ -269,6 +269,24 @@ describe('the preview of a card', () => {
     expect(asks(a, 'http://127.0.0.1:41001/')).toBe(false);
     ports.live.set('a', { runId: 'run-later', port: 41001 });
     expect(asks(a, 'http://127.0.0.1:41001/')).toBe(false);
+  });
+
+  it('also shows another address in the session of the card, and tells what the card really showed', async () => {
+    const browser = start(); ports.visited.mockClear();
+    await browser.openCard(shop, { cardId: 'a', runId: null, title: 'Suche', url: 'https://club.example/seite' });
+    expect(browser.state().tabs.map(tab => [tab.url, tab.card?.id])).toEqual([['https://club.example/seite', 'a']]);
+    const [own] = [...partitions()]; expect(own).toMatch(/^branchloom-card-preview-/u);
+    expect(ports.visited.mock.calls).toEqual([['a', 'https://club.example/seite']]);
+    ports.live.set('a', { runId: 'run-1', port: 41001 });
+    await browser.openCard(shop, { cardId: 'a', runId: 'run-1', title: 'Suche', url: 'http://127.0.0.1:41001/' });
+    expect([...partitions()]).toEqual([own]);
+    await browser.newTab(); await browser.navigate('https://shop.example/');
+    expect(ports.visited).toHaveBeenCalledTimes(2);
+    // Another address in between neither locks the card out of its running preview nor keeps the port open after it.
+    await browser.openCard(shop, { cardId: 'a', runId: null, title: 'Suche', url: 'https://club.example/seite' });
+    expect(asks(own!, 'http://127.0.0.1:41001/')).toBe(true);
+    ports.live.delete('a'); expect(asks(own!, 'http://127.0.0.1:41001/')).toBe(false);
+    await expect(browser.openCard(shop, { cardId: 'a', runId: 'run-1', title: 'Suche', url: 'https://club.example/' })).rejects.toThrow('läuft nur auf diesem Gerät');
   });
 
   it('says that the preview has ended instead of a network code', async () => {

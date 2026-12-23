@@ -97,7 +97,7 @@ export async function runF01VisibleSmoke(window: BrowserWindow, store: StudioSto
           throw new Error('F01 card does not show its address, branch and worktree.');
         await click('Vorschau öffnen');
         await wait(async () => (await window.studio.browserState()).url === run.url, variant + ' browser tab');
-        await wait(() => document.querySelector('.browser-page'), variant + ' visible browser');
+        await wait(() => document.querySelector('.card-preview-pane'), variant + ' page next to the card');
         return run;
       };
       await open('F01 Variant A');

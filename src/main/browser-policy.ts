@@ -12,7 +12,9 @@ export function isSafeBrowserUrl(value: string): boolean {
 export function normalizeBrowserAddress(address: string): string {
   const value = address.trim();
   if (!value || value.length > 2048 || /[\s\u0000-\u001f\u007f]/u.test(value)) throw new Error('Bitte eine gültige Webadresse eingeben.');
-  const candidate = /^[a-z][a-z\d+.-]*:/i.test(value) ? value : `https://${value}`;
+  // A port after the host is no scheme. Local servers rarely speak https.
+  const scheme = /^[a-z][a-z\d+.-]*:(?!\d+(?:[/?#]|$))/iu.test(value), local = /^(?:localhost|127\.0\.0\.1|\[::1\])(?:[:/?#]|$)/iu.test(value);
+  const candidate = scheme ? value : `${local ? 'http' : 'https'}://${value}`;
   if (!isSafeBrowserUrl(candidate)) throw new Error('Nur http- und https-Webadressen ohne Zugangsdaten sind erlaubt.');
   return new URL(candidate).href;
 }

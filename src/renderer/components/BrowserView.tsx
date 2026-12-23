@@ -1,6 +1,6 @@
 import { useUiLanguage } from '../ui-language';
 import { previewLabels } from './design-preview-language';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Camera, ExternalLink, Globe2, Plus, RotateCw, X } from 'lucide-react';
 import type { BrowserDiagnostic, BrowserState, ProjectSnapshot } from '../../shared/types';
 import type { BugCaptureDraft, BugReplayTarget } from '../../shared/bug-replay';
@@ -8,6 +8,7 @@ import { browserOwnerKey, CARD_PREVIEW_ENDED, type BrowserOwner } from '../../sh
 import { EarlierBrowserTabs } from './EarlierBrowserTabs';
 import { browserSpaceCopy } from './browser-space-language';
 import { failureText } from '../failure-text';
+import { useBrowserViewport } from '../use-browser-viewport';
 import './browser-diagnostics.css';
 import './browser-space.css';
 
@@ -37,11 +38,7 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
   const [bugExpected, setBugExpected] = useState<'visible' | 'hidden'>('visible');
   const viewport = useRef<HTMLDivElement>(null);
   const editing = useRef(false);
-  const syncBounds = useCallback(() => {
-    const rect = viewport.current?.getBoundingClientRect();
-    if (!rect) return;
-    void window.studio.browserSetBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height }).catch((reason: unknown) => setError(messageOf(reason)));
-  }, []);
+  useBrowserViewport(viewport, active, reason => setError(messageOf(reason)));
 
   useEffect(() => {
     if (!window.studio) return;
@@ -77,36 +74,7 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
     void window.studio?.discardBugCapture().catch(() => undefined);
   }, [snapshot?.project.id]);
 
-  useEffect(() => {
-    if (!window.studio) return;
-    if (!active) {
-      setBugRecording(false);
-      void window.studio.browserSetVisible(false).catch(() => undefined);
-      return;
-    }
-    const element = viewport.current;
-    if (!element) return;
-    let scheduled = 0;
-    const updateBounds = () => {
-      cancelAnimationFrame(scheduled);
-      scheduled = requestAnimationFrame(() => {
-        syncBounds();
-      });
-    };
-    const observer = new ResizeObserver(updateBounds);
-    observer.observe(element);
-    window.addEventListener('resize', updateBounds);
-    window.addEventListener('scroll', updateBounds, true);
-    updateBounds();
-    void window.studio.browserSetVisible(true).catch((reason: unknown) => setError(messageOf(reason)));
-    return () => {
-      cancelAnimationFrame(scheduled);
-      observer.disconnect();
-      window.removeEventListener('resize', updateBounds);
-      window.removeEventListener('scroll', updateBounds, true);
-      void window.studio.browserSetVisible(false).catch(() => undefined);
-    };
-  }, [active, syncBounds]);
+  useEffect(() => { if (!active) setBugRecording(false); }, [active]);
 
   async function navigate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -223,7 +191,7 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
     {error || state.error ? <div className="browser-error" role="alert">{error || (state.error === CARD_PREVIEW_ENDED ? s('ended') : state.error)}</div> : null}
     {card ? <p className="browser-card-note">{s('card', card.title)}</p> : null}
     {notice ? <div className="browser-notice" role="status">{notice}</div> : null}
-    {shared ? <small className="browser-device-note">{t('device')}</small> : <details className="browser-bug-recording" onToggle={() => requestAnimationFrame(syncBounds)}>
+    {shared ? <small className="browser-device-note">{t('device')}</small> : <details className="browser-bug-recording">
       <summary>{t('recordBug')}</summary>
       {!bugRecording && !bugDraft ? <p>{t('localOnly')} <code>data-testid</code> {t('recordLimit')}</p> : null}
       <button className="secondary-button small" type="button" disabled={!active || !snapshot || !state.url || bugBusy} onClick={() => void toggleBugRecording()}>{bugBusy ? t('busy') : bugRecording ? t('stop') : t('start')}</button>
@@ -238,20 +206,20 @@ export function BrowserView({ active: visible, owner = { kind: 'none' }, shared 
       </form> : null}
       {!snapshot ? <small>{t('chooseProject')}</small> : null}
     </details>}
-    {state.diagnostics.length ? <BrowserDiagnostics readOnly={shared} diagnostics={state.diagnostics} selectedId={selectedDiagnosticId} snapshot={snapshot} columnId={columnId} reproduction={reproduction} saving={savingDiagnostic} onSelect={setSelectedDiagnosticId} onColumn={setColumnId} onReproduction={setReproduction} onCreate={(event) => void createDiagnosticCard(event)} onToggle={() => requestAnimationFrame(syncBounds)} /> : null}
+    {state.diagnostics.length ? <BrowserDiagnostics readOnly={shared} diagnostics={state.diagnostics} selectedId={selectedDiagnosticId} snapshot={snapshot} columnId={columnId} reproduction={reproduction} saving={savingDiagnostic} onSelect={setSelectedDiagnosticId} onColumn={setColumnId} onReproduction={setReproduction} onCreate={(event) => void createDiagnosticCard(event)} /> : null}
     <div className="browser-viewport" ref={viewport}>
       {!state.url ? <div className="browser-empty"><Globe2 size={30} /><h2>{t('preview')}</h2><p>{owner ? <>{t('manualOpen')}{!shared && t('accessHint')}</> : s('waiting')}</p>{onOpenSettings ? <button className="text-button" type="button" onClick={onOpenSettings}>{t('settings')}</button> : null}</div> : null}
     </div>
   </section>;
 }
 
-export function BrowserDiagnostics({ readOnly = false, diagnostics, selectedId, snapshot, columnId, reproduction, saving, onSelect, onColumn, onReproduction, onCreate, onToggle }: {
+export function BrowserDiagnostics({ readOnly = false, diagnostics, selectedId, snapshot, columnId, reproduction, saving, onSelect, onColumn, onReproduction, onCreate }: {
   readOnly?: boolean;
   diagnostics: BrowserDiagnostic[]; selectedId: string | null; snapshot: ProjectSnapshot | null; columnId: string; reproduction: string; saving: boolean;
-  onSelect: (id: string) => void; onColumn: (id: string) => void; onReproduction: (value: string) => void; onCreate: (event: React.FormEvent<HTMLFormElement>) => void; onToggle?: () => void;
+  onSelect: (id: string) => void; onColumn: (id: string) => void; onReproduction: (value: string) => void; onCreate: (event: React.FormEvent<HTMLFormElement>) => void;
 }) {
   const t = previewLabels(useUiLanguage());
-  return <details className="browser-diagnostics" onToggle={onToggle}><summary>{t('errorCount', diagnostics.length)}</summary>
+  return <details className="browser-diagnostics" ><summary>{t('errorCount', diagnostics.length)}</summary>
       <p>{t('errorScope')}{!readOnly && t('cardConsent')}</p>
       <form onSubmit={readOnly ? (event) => event.preventDefault() : onCreate}>
         <label>{t('pickError')}<select value={selectedId ?? ''} onChange={(event) => onSelect(event.target.value)}>{diagnostics.map((item) => <option key={item.id} value={item.id}>{item.kind === 'console' ? t('console') : t('load')} · {item.message.slice(0, 100)}</option>)}</select></label>

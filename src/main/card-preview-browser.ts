@@ -5,7 +5,7 @@ import type { DevEnvironmentRunner } from './dev-environment';
 import type { StudioStore } from './store';
 
 /** Reads the running previews anew on every question. Ports change hands while a page is still open. */
-export function cardPreviewPorts(store: StudioStore, runner: Pick<DevEnvironmentRunner, 'card'>): CardPreviewPorts {
+export function cardPreviewPorts(store: StudioStore, runner: Pick<DevEnvironmentRunner, 'card'>): Omit<CardPreviewPorts, 'visited'> {
   return {
     isCurrent: (cardId, runId) => store.db.prepare("SELECT 1 FROM dev_environment_runs WHERE id = ? AND card_id = ? AND state = 'ready'").get(runId, cardId) !== undefined,
     cardOn: port => {

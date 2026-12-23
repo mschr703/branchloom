@@ -6,9 +6,9 @@ import { useCheckText } from './check-phrases-language';
 import { AgentBrowserSteps } from './AgentBrowserSteps';
 import './card-dev-environment.css';
 
-interface Props { cardId: string; projectId: string; archived: boolean; onOpenBrowser?: () => void }
+interface Props { cardId: string; projectId: string; archived: boolean; /** Started next to the card, not here. */ startedRunId?: string | null; onOpenBrowser?: () => void }
 
-export function CardDevEnvironmentPanel({ cardId, projectId, archived, onOpenBrowser }: Props) {
+export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRunId = null, onOpenBrowser }: Props) {
   const t = useCheckText();
   const [profile, setProfile] = useState<DevEnvironmentProfile | null>(null);
   const [run, setRun] = useState<CardDevEnvironment | null>(null);
@@ -35,6 +35,13 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, onOpenBro
       }).catch((reason) => { if (live) setError(t.message(reason)); });
     return () => { live = false; };
   }, [cardId, projectId]);
+
+  useEffect(() => {
+    if (!startedRunId) return;
+    let live = true;
+    void window.studio.cardDevEnvironment(cardId).then((next) => { if (live) setRun(next); }).catch((reason) => { if (live) setError(t.message(reason)); });
+    return () => { live = false; };
+  }, [cardId, startedRunId]);
 
   useEffect(() => {
     if (run?.state !== 'starting' && run?.state !== 'ready') return;

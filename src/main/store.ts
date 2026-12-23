@@ -67,6 +67,7 @@ import { installAgentHandoffs } from './agent-handoff';
 import { installAgentCardMetadata } from './agent-card-metadata';
 import { installAgentBrowserPolicy } from './agent-browser-policy';
 import { installAgentBrowserSteps } from './agent-browser-steps';
+import { installCardPages } from './card-page';
 import { installProjectAgentRights } from './project-agent-rights';
 import { devEnvironmentProfile, installDevEnvironments } from './dev-environment';
 import { installDevAccounts } from './dev-account';
@@ -379,6 +380,7 @@ export class StudioStore {
     installAgentCardMetadata(this.db);
     installAgentBrowserPolicy(this.db);
     installAgentBrowserSteps(this.db);
+    installCardPages(this.db);
     installProjectAgentRights(this.db);
     installDevEnvironments(this);
     installDevAccounts(this.db);

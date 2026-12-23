@@ -2,7 +2,7 @@
 
 Die Navigation nennt diesen vom Nutzer bedienten Bereich jetzt **Webvorschau**. Die getrennte, ausdrücklich freizugebende [Agentenprüfung lokaler Dev-Seiten mit optionaler Offline-Kopie](AGENT_BROWSER.md) hat keinen Zugriff auf dessen Tabs oder Profil.
 
-Der Bereich **Webvorschau** öffnet HTTP- und HTTPS-Seiten direkt im Studio-Fenster. Die Adressleiste akzeptiert vollständige URLs oder ergänzt bei einem Hostnamen automatisch `https://`. Über **Neuer Tab** lassen sich weitere Seiten öffnen; ein Klick wechselt den Tab, **×** schließt ihn. Ein Rechtsklick auf einen Weblink in der aktuellen Seite zeigt **Link in neuem Tab öffnen**. Der Link wird erst nach Auswahl dieses Menüpunktes geladen. Jeder Tab hat eine eigene Seitenansicht und einen unabhängigen Zurück-/Vorwärts-Verlauf. Der Browser ist auch ohne angelegtes Projekt erreichbar.
+Der Bereich **Webvorschau** öffnet HTTP- und HTTPS-Seiten direkt im Studio-Fenster. Die Adressleiste akzeptiert vollständige URLs oder ergänzt bei einem Hostnamen automatisch `https://`, bei `localhost`, `127.0.0.1` und `[::1]` dagegen `http://`. Liegt etwas aus der App über der Seite, zum Beispiel ein Dialog, blendet Branchloom die Seite so lange aus. Über **Neuer Tab** lassen sich weitere Seiten öffnen; ein Klick wechselt den Tab, **×** schließt ihn. Ein Rechtsklick auf einen Weblink in der aktuellen Seite zeigt **Link in neuem Tab öffnen**. Der Link wird erst nach Auswahl dieses Menüpunktes geladen. Jeder Tab hat eine eigene Seitenansicht und einen unabhängigen Zurück-/Vorwärts-Verlauf. Der Browser ist auch ohne angelegtes Projekt erreichbar.
 
 Der Kamera-Knopf in der Browserleiste kopiert nach einem ausdrücklichen Klick einen Screenshot des **aktiven, sichtbaren Tabs** als PNG in die Systemzwischenablage. Die App legt dafür keine Bilddatei an und reicht die Bilddaten nicht an CLI-Agenten oder den React-Renderer weiter. Wenn der Tab während der Aufnahme gewechselt oder verborgen wird, bricht der Kopiervorgang ab. Leere oder über 16 MiB große Bilder werden abgelehnt. Andere lokale Programme können Inhalte der Zwischenablage unter Umständen lesen; kopiere deshalb keine sensiblen Seiten, wenn du dies nicht möchtest.
 
@@ -22,6 +22,21 @@ Tabs, Cookies und Logins gehören zu dem Projekt, in dem du sie geöffnet hast. 
 
 Logins werden dabei nie in ein anderes Projekt kopiert. Beim Zuordnen wechselt die ganze Session den Besitzer. Die alte Datei `browser-session.json` bleibt unverändert liegen, bis du das Löschen bestätigst.
 
+## Vorschau neben der Karte
+
+Jede geöffnete Karte hat oben den Knopf **Vorschau**. Er zeigt eine Seite direkt neben Aufgabe, Gespräch und Ausgabe. Von selbst öffnet sich nichts, und durch das Öffnen bekommt kein Agent Zugriff auf die Seite. Die Rechte dafür stehen [getrennt in den Einstellungen](AGENT_BROWSER.md).
+
+Welche Adresse erscheint, entscheidet sich bei jedem Öffnen neu, in dieser Reihenfolge:
+
+1. die Seite, die diese Karte zuletzt gezeigt hat,
+2. die laufende Vorschau dieser Karte,
+3. die Startseite des Projekts,
+4. sonst eine leere Adresswahl. Ist für das Projekt ein Startprofil gespeichert, lässt sich die Karten-Vorschau dort starten. Der Befehl steht dabei.
+
+Von der eigenen Vorschau merkt sich Branchloom nur den Pfad, nicht den Port. Suchparameter und Zugangsteile hinter `#` werden nicht gespeichert. Gehört ein Port inzwischen zur Vorschau einer anderen Karte, wird er übersprungen und beim Eintippen abgelehnt. Die Startseite legst du in der Vorschau mit **Diese Seite als Startseite merken** fest. Sie gilt für alle Karten des Projekts und nur auf diesem Gerät.
+
+**Vergrößern** gibt der Seite den ganzen Platz, die Karte bleibt mit allen Eingaben dahinter offen. In schmalen Fenstern liegt die Seite immer über der Karte. `Esc` führt schrittweise zurück. Mit der Karte schließt sich auch die Vorschau. **In der Webvorschau öffnen** wechselt zum selben Tab in der großen Ansicht mit Bildschirmfoto und Fehlermeldungen. Für ein Spiel oder eine Bibliothek ohne Weboberfläche bleiben die Ausgabe in der Karte und die Ansicht **Ergebnisse** zuständig.
+
 ## Technische Grenze
 
 Fremde Seiten laufen in einem eigenen `WebContentsView`. Jedes Projekt hat dafür eine eigene, dauerhaft gespeicherte Electron-Session (`persist:branchloom-web-…`). Der Renderer hat kein Node.js, kein Preload und keinen Zugriff auf `window.studio`. Context Isolation, Sandbox und Web Security sind aktiv. Datei-, `javascript:`- und `data:`-URLs sowie URLs mit eingebetteten Zugangsdaten werden abgelehnt. Das Kontextmenü erscheint nur bei einem gültigen HTTP(S)-Link im aktiven, sichtbaren Tab; der Link wird beim Klick nochmals geprüft. Pop-up-Fenster bleiben gesperrt, auch wenn eine Webseite sie selbst öffnen will. Downloads und Browser-Berechtigungen (etwa Kamera, Mikrofon, Geolocation und Benachrichtigungen) sind in dieser Stufe gesperrt. Der normale Studio-Renderer akzeptiert IPC nur aus seinem Hauptframe.
@@ -32,6 +47,6 @@ Beim App-Start werden die gespeicherten Tabs zunächst nur als Adressen angezeig
 
 ## Prüfen
 
-`npx vitest run tests/main/browser.test.ts tests/main/browser-spaces.test.ts tests/main/browser-persistence.test.ts tests/main/card-preview-browser.test.ts tests/renderer/browser-owner.test.tsx tests/renderer/browser-view.test.tsx` prüft die Trennung je Projekt, Mitglied und Karte, die Entscheidung über frühere Tabs, URL- und Größenregeln, die isolierten Electron-Einstellungen, Berechtigungsablehnung, Redirect-Sperre, explizite Link-Menüaktion, Screenshot-Kopie und Abbruch bei Tabwechsel, das externe Öffnen nur nach Klick und URL-Prüfung, unabhängige Verläufe, Persistenz und verzögertes Laden sowie die Bedienoberfläche. Ein echter Netzwerk-Navigations-, Clipboard- und Standardbrowser-Lauf muss zusätzlich im Desktop-Fenster geprüft werden. Die vom Nutzer gestoppte Computersteuerung wird dafür derzeit nicht wieder aufgenommen.
+`npx vitest run tests/main/browser.test.ts tests/main/browser-spaces.test.ts tests/main/browser-persistence.test.ts tests/main/card-preview-browser.test.ts tests/main/card-page.test.ts tests/renderer/browser-owner.test.tsx tests/renderer/browser-view.test.tsx tests/renderer/browser-viewport.test.tsx tests/renderer/card-preview-pane.test.tsx tests/renderer/card-preview-in-card.test.tsx` prüft die Trennung je Projekt, Mitglied und Karte, die Entscheidung über frühere Tabs, URL- und Größenregeln, die isolierten Electron-Einstellungen, Berechtigungsablehnung, Redirect-Sperre, explizite Link-Menüaktion, Screenshot-Kopie und Abbruch bei Tabwechsel, das externe Öffnen nur nach Klick und URL-Prüfung, unabhängige Verläufe, Persistenz und verzögertes Laden sowie die Bedienoberfläche. Ein echter Netzwerk-Navigations-, Clipboard- und Standardbrowser-Lauf muss zusätzlich im Desktop-Fenster geprüft werden. Die vom Nutzer gestoppte Computersteuerung wird dafür derzeit nicht wieder aufgenommen.
 
 Sicherheitskonfiguration nach den [Electron-Empfehlungen](https://www.electronjs.org/docs/latest/tutorial/security), der [WebContentsView-API](https://www.electronjs.org/docs/latest/api/web-contents-view) und dem [Context-Menu-Leitfaden](https://www.electronjs.org/docs/latest/tutorial/context-menu).

@@ -78,7 +78,7 @@ export class StudioBrowser {
   private completedBugCapture: BugCaptureDraft | null = null;
   private searchShortcuts: Combo[] = ['Mod+K'];
 
-  constructor(private readonly window: BrowserWindow, private readonly emit: (state: BrowserState) => void, private readonly onSearchShortcut: () => void = () => undefined, private readonly persistence: BrowserSessionPersistence | null = null, ports: CardPreviewPorts | null = null) {
+  constructor(private readonly window: BrowserWindow, private readonly emit: (state: BrowserState) => void, private readonly onSearchShortcut: () => void = () => undefined, private readonly persistence: BrowserSessionPersistence | null = null, private readonly ports: CardPreviewPorts | null = null) {
     this.sessions = new BrowserSessions(ports);
     const saved = this.persistence?.load();
     this.assignedTo = saved?.assignedTo ?? null;
@@ -129,15 +129,15 @@ export class StudioBrowser {
     return this.state();
   }
 
-  /** Opens the checked preview of a card in the project it belongs to, with a session for this card alone. */
+  /** Opens a page for a card in the project it belongs to, with a session for this card alone. */
   async openCard(owner: BrowserOwner, preview: CardPreviewTab): Promise<BrowserState> {
     const url = normalizeBrowserAddress(preview.url);
-    if (!isLocalDevUrl(url)) throw new Error('Eine Kartenvorschau läuft nur auf diesem Gerät.');
+    if (preview.runId && !isLocalDevUrl(url)) throw new Error('Eine Kartenvorschau läuft nur auf diesem Gerät.');
     this.cancelBugCapture();
     const key = browserOwnerKey(owner);
     if (key !== this.owner) { this.owner = key; this.ownLogins = false; }
     this.show(this.openSpace(key));
-    const partition = this.sessions.card(preview.cardId, preview.runId, Number(new URL(url).port));
+    const partition = this.sessions.card(preview.cardId, preview.runId ? { runId: preview.runId, port: Number(new URL(url).port) } : null);
     const tab = this.tabs.find(item => item.card?.id === preview.cardId) ?? this.newCardTab(partition);
     tab.card = { id: preview.cardId, title: preview.title };
     this.activeTabId = tab.id;
@@ -517,8 +517,8 @@ export class StudioBrowser {
     });
     contents.on('will-navigate', (event) => { if (!isSafeBrowserUrl(event.url)) event.preventDefault(); });
     contents.on('will-redirect', (event) => { if (!isSafeBrowserUrl(event.url)) event.preventDefault(); });
-    contents.on('did-navigate', () => { if (this.activeBugCapture?.tabId === tab.id) this.cancelBugCapture(); tab.error = null; tab.diagnostics = []; this.schedulePersist(); this.publish(); });
-    contents.on('did-navigate-in-page', () => { if (this.activeBugCapture?.tabId === tab.id) this.cancelBugCapture(); this.schedulePersist(); this.publish(); });
+    contents.on('did-navigate', () => { if (this.activeBugCapture?.tabId === tab.id) this.cancelBugCapture(); tab.error = null; tab.diagnostics = []; this.visited(tab); this.schedulePersist(); this.publish(); });
+    contents.on('did-navigate-in-page', () => { if (this.activeBugCapture?.tabId === tab.id) this.cancelBugCapture(); this.visited(tab); this.schedulePersist(); this.publish(); });
     contents.on('page-title-updated', () => this.publish());
     contents.on('did-start-loading', () => this.publish());
     contents.on('did-stop-loading', () => this.publish());
@@ -532,6 +532,8 @@ export class StudioBrowser {
     space.tabs.push(tab);
     return tab;
   }
+
+  private visited(tab: Tab): void { if (tab.card) this.ports?.visited(tab.card.id, tab.view.webContents.getURL()); }
 
   private addDiagnostic(tab: Tab, kind: BrowserDiagnostic['kind'], rawMessage: string, sourceUrl: string, line: number | null, failedUrl?: string): void {
     const pageUrl = failedUrl ?? (tab.view.webContents.getURL() || tab.requestedUrl);

@@ -20,9 +20,11 @@ beforeEach(() => {
   api.browserUse.mockImplementation(async (owner: BrowserOwner) => current = state(owner));
   api.browserEarlier.mockImplementation(async () => current);
   vi.stubGlobal('studio', { ...api, browserState: async () => current, onBrowserState: (callback: typeof emit) => { emit = callback; return () => undefined; }, discardBugCapture: async () => undefined });
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, width: 400, height: 300 } as DOMRect);
+  document.elementFromPoint = () => null;
   mount = document.body.appendChild(document.createElement('div')); root = createRoot(mount);
 });
-afterEach(async () => { await act(async () => root.unmount()); vi.unstubAllGlobals(); document.body.replaceChildren(); });
+afterEach(async () => { await act(async () => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
 const render = (owner: BrowserOwner | null) => act(async () => { root.render(<BrowserView active owner={owner} />); });
 const push = (next: BrowserState) => act(async () => { current = next; emit(next); });
 const button = (name: string) => [...mount.querySelectorAll('button')].find(item => (item.getAttribute('aria-label') ?? item.textContent) === name);
