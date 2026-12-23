@@ -279,6 +279,44 @@ describe('sub-boards on the local Whiteboard', () => {
     expect(flow.camera).toEqual({ x: 120, y: -80, zoom: .7 });
   });
 
+  /** A slow window draws late. Until then nothing that waits for a frame has happened. */
+  function holdFrames() {
+    const held = new Map<number, FrameRequestCallback>();
+    let last = 0;
+    const ask = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(run => { held.set(++last, run); return last; });
+    const drop = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => { held.delete(id); });
+    return () => act(async () => { ask.mockRestore(); drop.mockRestore(); for (const run of held.values()) run(0); });
+  }
+
+  it('remembers the main board although a click came before its first frame', async () => {
+    const draw = holdFrames();
+    const { box, button, press } = await open(add => { add('Automat', { subBoard: true }); add('Stadt'); });
+    await press(box('Stadt'));
+    await draw();
+    flow.camera = { x: 120, y: -80, zoom: .7 };
+    await press(button('Öffnen: Automat'));
+    await press(button('Zurück zu Whiteboard'));
+    expect(flow.camera).toEqual({ x: 120, y: -80, zoom: .7 });
+  });
+
+  it('fits the main board on the way back when a link led away before its first frame', async () => {
+    const draw = holdFrames();
+    const { button, press, path } = await open(add => { const inner = add('Automat', { subBoard: true }); add('Münzfach', { boardId: inner }); add('Stadt'); }, (store, projectId) => {
+      const read = window.studio.whiteboard;
+      let asked = 0;
+      // The main board is already there when the answer for the link arrives.
+      window.studio.whiteboard = async id => { const late = asked++ > 0; const next = await read(id); if (late) await new Promise(resolve => setTimeout(resolve, 20)); return next; };
+      return whiteboardSnapshot(store, projectId).nodes.find(node => node.boardId)!.id;
+    });
+    expect(path()).toBe('Whiteboard/Automat');
+    await draw();
+    await wait();
+    flow.fits = [];
+    await press(button('Zurück zu Whiteboard'));
+    expect(flow.fits).toHaveLength(1);
+    expect(flow.camera).toEqual({ x: -1, y: -1, zoom: .5 });
+  });
+
   it('shows the direction of the change, and rests with reduced motion', async () => {
     const { button, press } = await open(add => { add('Automat', { subBoard: true }); add('Stadt'); });
     const scale = () => Number(/scale\(([\d.]+)\)/.exec(moves.at(-1)![0]!.transform!)![1]);

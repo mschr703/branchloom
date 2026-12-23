@@ -544,11 +544,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     fittedCanvas.current = canvas;
     // Another level brings its own camera.
     if (boardId || levels.move.current) return;
-    const frame = requestAnimationFrame(() => {
-      void flowApi.current?.fitView({ ...firstView, duration: 0 });
-      if (!showRepository) levels.seen.current.add(null);
-    });
-    return () => cancelAnimationFrame(frame);
+    const see = () => { if (!showRepository && levels.at() === null) levels.seen.current.add(null); };
+    const frame = requestAnimationFrame(() => { void flowApi.current?.fitView({ ...firstView, duration: 0 }); see(); });
+    // A click can come before the first frame. The person has then seen this board, unless a link led straight into a sub-board.
+    return () => { cancelAnimationFrame(frame); see(); };
   }, [projectId, showRepository, drawn, flowNodes]);
   useLevelArrival({ levels, canvas: canvasRef, flow: flowApi, ready: drawn && flowReady && !loading && !showRepository, ids: expectedIds, lines: freeLines });
 
