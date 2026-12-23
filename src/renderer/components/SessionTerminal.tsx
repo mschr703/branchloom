@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import type { Session } from '../../shared/types';
+import { forgetOutput, rememberOutput, shownOutput } from '../terminal-replay';
 import { useUiLanguage } from '../ui-language';
 import { terminalText } from './terminal-language';
 import '@xterm/xterm/css/xterm.css';
@@ -27,9 +28,6 @@ export function newOutput(previous: string, next: string): string | null {
     if (next.startsWith(previous.slice(at))) return next.slice(previous.length - at);
   return null;
 }
-
-/** What a running session has already shown. Only kept while it runs. */
-const shown = new Map<string, string>();
 
 /** The visible control right before the terminal, for example Stop. From there Tab and Shift+Tab work as usual. */
 function controlBefore(terminal: HTMLElement) {
@@ -123,13 +121,13 @@ export function SessionTerminal({ session, ariaLabel, allowInput = true, autoFoc
     if (written === null) {
       if (!replay.fresh) terminal.reset();
       replay.fresh = false;
-      written = newOutput(shown.get(session.id) ?? '', session.output) ?? session.output;
+      written = newOutput(shownOutput(session.id), session.output) ?? session.output;
       const old = session.output.slice(0, session.output.length - written.length);
       if (old) { replay.active++; terminal.write(old, () => { replay.active--; }); }
     }
     terminal.write(written, () => {
       if (terminalRef.current !== terminal) return;
-      if (session.state === 'running') shown.set(session.id, session.output); else shown.delete(session.id);
+      if (session.state === 'running') rememberOutput(session.id, session.output); else forgetOutput(session.id);
       if (!renderedTextRef.current) return;
       const buffer = terminal.buffer.active;
       const start = Math.max(0, buffer.length - 1_000);

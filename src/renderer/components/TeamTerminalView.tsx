@@ -31,6 +31,8 @@ function Console<Project extends TerminalProject>({ workspaceId, projectId, expe
   const t = terminalText(language), tx = useWorkspaceText();
   const names = { powershell: 'Windows PowerShell', cmd: tx('Eingabeaufforderung (cmd)') };
   const account = useRef(expectedMemberId);
+  /** Whose console may be shown here. Undefined until the project or this device names the account, null if nobody is signed in. */
+  const [member, setMember] = useState<string | null | undefined>(expectedMemberId);
   /** Reserved by the preview. Once started, the session belongs to the window and no longer to this view. */
   const reserved = useRef<TeamTerminalTarget | null>(null);
   const [preview, setPreview] = useState<TeamTerminalPreview | null>(null);
@@ -45,8 +47,9 @@ function Console<Project extends TerminalProject>({ workspaceId, projectId, expe
   const current = useTeamTerminalRun();
   const lastEnd = useTeamTerminalEnd();
   const here = (target: TeamTerminalTarget) => target.workspaceId === workspaceId && target.projectId === projectId;
-  const run = current && here(current.preview) ? current : null;
-  const elsewhere = current && !run ? current : null;
+  const own = current && here(current.preview) ? current : null;
+  const run = own && member === own.preview.expectedMemberId ? own : null;
+  const elsewhere = current && !own ? current : null;
 
   function clear() {
     reserved.current = null;
@@ -63,10 +66,15 @@ function Console<Project extends TerminalProject>({ workspaceId, projectId, expe
   useLayoutEffect(() => {
     let live = true;
     const active = currentTeamTerminal();
-    if (active && here(active.preview) && expectedMemberId !== undefined && active.preview.expectedMemberId !== expectedMemberId)
-      discardTeamTerminal();
-    else if (active) { setPhase('ended'); return; }
+    if (active && (!here(active.preview) || member === active.preview.expectedMemberId)) { setPhase('ended'); return; }
     setPhase('loading'); setProblem(null); setNeedsGrant(false);
+    if (active && member === undefined) {
+      window.studio.teamConnections().then(
+        rows => { if (live) setMember(rows.find(row => row.workspaceId === workspaceId)?.memberId ?? null); },
+        reason => { if (live) { clear(); setProblem(teamTerminalProblem(reason)); } });
+      return () => { live = false; };
+    }
+    if (active) discardTeamTerminal();
     const unsubscribe = window.studio.onTeamTerminalEvent(event => {
       if (!live || event.type !== 'ended' || !reserved.current || !sameTerminal(reserved.current, event)) return;
       clear();
@@ -115,11 +123,12 @@ function Console<Project extends TerminalProject>({ workspaceId, projectId, expe
       if (reserved.current) releaseTerminal(reserved.current);
       reserved.current = null;
     };
-  }, [workspaceId, projectId, refresh, !elsewhere]);
+  }, [workspaceId, projectId, refresh, !elsewhere, member]);
 
   async function start() {
     if (!preview || !confirmed || !reserved.current || currentTeamTerminal()) return;
     clear(); setEnded(null); setProblem(null); setStopFailed(false);
+    setMember(preview.expectedMemberId);
     await startTeamTerminal(preview, shell);
   }
 
@@ -199,7 +208,8 @@ function Console<Project extends TerminalProject>({ workspaceId, projectId, expe
     </> : <div className="team-terminal-actions">
       <button className="secondary-button" type="button" onClick={() => { setEnded(null); setRefresh(count => count + 1); }}>
         <RefreshCw size={15} aria-hidden="true" />{t('recheck')}</button>
-      {needsGrant && onOpenTeam ? <button className="text-button" type="button" onClick={onOpenTeam}>{t('openTeam')}</button>
+      {own ? <button className="text-button" type="button" disabled={own.phase === 'stopping'} onClick={() => void stop()}>{tx('Stoppen')}</button>
+        : needsGrant && onOpenTeam ? <button className="text-button" type="button" onClick={onOpenTeam}>{t('openTeam')}</button>
         : <button className="text-button" type="button" onClick={onOpenAgents}>{t('openAgents')}</button>}
     </div>}
   </section>;

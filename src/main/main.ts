@@ -796,6 +796,8 @@ function installIpc(): void {
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed() && !window.webContents.isCrashed())
       window.webContents.send('studio:team-terminal-event', event);
   });
+  // Also covers an expired account session, a new membership and any later way to change a connection.
+  teamConnections.watch(workspaceId => { void teamTerminal.recheck(workspaceId); });
   app.once('before-quit', () => teamTerminal.dispose());
   bind('previewTeamTerminal', (input: Parameters<StudioAPI['previewTeamTerminal']>[0]) => teamTerminal.preview(input));
   bind('startTeamTerminal', (input: Parameters<StudioAPI['startTeamTerminal']>[0]) => teamTerminal.start(input));

@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { TeamConnectionStore, checkedCoordinatorUrl, teamCoordinatorTransport } from '../../src/main/team-connection-store';
 
 const roots: string[] = [];
@@ -124,4 +124,39 @@ it.each(['list', 'get'])('serializes a legacy %s migration with sign-out and rep
   expect(await afterRemoval).toBeNull();
   expect(await afterSave).toEqual([expect.objectContaining({ workspaceId: row.workspaceId })]);
   expect(await new TeamConnectionStore(root, secure).get(row.workspaceId)).toEqual(replacement);
+});
+
+it('reports each saved, replaced or removed connection once it can be read, and nothing for a refused change', async () => {
+  const store = new TeamConnectionStore(fixture(), secure);
+  const input = { workspaceId: randomUUID(), memberId: randomUUID(), displayName: 'Member', role: 'developer' as const,
+    coordinatorUrl: 'https://team.example.com', credential: randomBytes(32).toString('base64url') };
+  const seen: (string | undefined)[] = [];
+  let reads: Promise<unknown>[] = [];
+  store.watch(workspaceId => { reads.push(store.get(workspaceId).then(row => seen.push(row?.memberId))); });
+  const settled = async () => { await Promise.all(reads); reads = []; return seen.splice(0); };
+  await store.save(input);
+  expect(await settled()).toEqual([input.memberId]);
+  const other = { ...input, memberId: randomUUID(), credential: randomBytes(32).toString('base64url') };
+  await store.save(other);
+  expect(await settled()).toEqual([other.memberId]);
+  await expect(store.save(input, 'outdated')).rejects.toThrow('CLOUD_CONFLICT');
+  await expect(store.remove(input.workspaceId, input.credential)).rejects.toThrow('CLOUD_CONFLICT');
+  await expect(store.save({ ...input, displayName: '' })).rejects.toThrow();
+  await store.list();
+  expect(await settled()).toEqual([]);
+  await store.remove(input.workspaceId);
+  expect(await settled()).toEqual([undefined]);
+});
+
+it('still completes a sign-out when a listener fails', async () => {
+  const store = new TeamConnectionStore(fixture(), secure);
+  const input = { workspaceId: randomUUID(), memberId: randomUUID(), displayName: 'Member', role: 'viewer' as const,
+    coordinatorUrl: 'https://team.example.com', credential: randomBytes(32).toString('base64url') };
+  const next = vi.fn();
+  store.watch(() => { throw new Error('listener'); });
+  store.watch(next);
+  await store.save(input);
+  await store.remove(input.workspaceId);
+  expect(await store.list()).toEqual([]);
+  expect(next.mock.calls).toEqual([[input.workspaceId], [input.workspaceId]]);
 });

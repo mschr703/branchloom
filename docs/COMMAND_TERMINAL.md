@@ -20,4 +20,10 @@ Dies ist eine lokale Windows-Stufe: keine SSH-/WSL-Sitzungen, keine automatische
 
 Ein Teamprojekt nutzt deine lokale Arbeitskopie. Vor dem Start bestätigst du den Ordner. Du brauchst die Freigabe „Agenten starten“. Auf einem Gerät kann nur ein Teamterminal laufen. Öffnest du das Terminal in einem anderen Teamprojekt, nennt die Seite das Projekt mit der laufenden Sitzung und bietet **Zum Projekt** und **Stoppen** an.
 
-Die Sitzung läuft beim Wechsel der Ansicht oder des Projekts weiter. Sie endet mit **Stoppen**, beim Abmelden, wenn der Teamzugriff nicht mehr bestätigt werden kann, beim Neuladen des Fensters und beim Schließen der App. Den Grund zeigt die Seite einmal beim nächsten Öffnen. Die Ausgabe bleibt nur im Arbeitsspeicher, begrenzt auf die letzten 100.000 Zeichen. Branchloom speichert sie nicht und teilt sie nicht im Team.
+Die Sitzung läuft beim Wechsel der Ansicht oder des Projekts weiter. Sie endet mit **Stoppen**, beim Neuladen des Fensters, beim Schließen der App und in diesen Fällen:
+
+- **Sofort**, wenn du dich abmeldest, das Konto wechselst oder deine Anmeldung für dieses Team abläuft oder ersetzt wird. Eine neue Rolle oder ein neuer Name beendet sie nicht.
+- **Nach etwa drei Sekunden**, wenn dir jemand die Freigabe „Agenten starten“ entzieht oder dich aus dem Projekt oder dem Team entfernt. So oft fragt die App den Server.
+- **Nach spätestens zehn Sekunden**, wenn der Server nicht mehr antwortet.
+
+Branchloom beendet dabei die Shell und löscht die Ausgabe aus dem Fenster. Ein anderes Konto sieht sie auch dann nicht, wenn es dasselbe Projekt öffnet. Den Grund zeigt die Seite einmal beim nächsten Öffnen. Die Ausgabe bleibt nur im Arbeitsspeicher, begrenzt auf die letzten 100.000 Zeichen. Branchloom speichert sie nicht und teilt sie nicht im Team.

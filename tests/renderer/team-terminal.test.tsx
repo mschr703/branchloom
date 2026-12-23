@@ -4,16 +4,20 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { TeamTerminalEvent } from '../../src/shared/team-terminal';
 import { TeamTerminalView } from '../../src/renderer/components/TeamTerminalView';
+import { currentTeamTerminal } from '../../src/renderer/team-terminal-session';
+import { forgetOutput, rememberOutput, shownOutput } from '../../src/renderer/terminal-replay';
 import type { LanguagePreference } from '../../src/renderer/language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 
+/** Every console output that was drawn, including a frame that is replaced right away. */
+const drawn = vi.hoisted(() => [] as string[]);
 vi.mock('../../src/renderer/components/SessionTerminal', () => ({
   SessionTerminal: ({ session, onInput, onResize }: {
     session: { id: string; output: string };
     onInput: (id: string, data: string) => Promise<void>;
     onResize: (id: string, cols: number, rows: number) => Promise<void>;
   }) => <div data-terminal={session.id}>
-    <output>{session.output}</output>
+    <output>{drawn.push(session.output) && session.output}</output>
     <button id="input" type="button" onClick={() => void onInput(session.id, 'sample')}>Write</button>
     <button id="resize" type="button" onClick={() => void onResize(session.id, 100, 30)}>Resize</button>
   </div>,
@@ -42,6 +46,7 @@ function studio() {
     resizeTeamTerminal: vi.fn().mockResolvedValue(undefined),
     onTeamTerminalEvent: vi.fn((onEvent: typeof listener) => { listener = onEvent; return unsubscribe; }),
     emit: (event: TeamTerminalEvent) => act(() => listener(event)), unsubscribe,
+    teamConnections: vi.fn().mockResolvedValue([{ workspaceId: 'other-team', memberId: 'member' }, { workspaceId: 'team', memberId: 'member' }]),
     commandTerminals: vi.fn(), startCommandTerminal: vi.fn(), writeSessionInput: vi.fn(), resizeSession: vi.fn(),
   };
 }
@@ -274,4 +279,86 @@ it('releases the exact capability after an ambiguous launch failure', async () =
   expect(api.stopTeamTerminal).toHaveBeenCalledExactlyOnceWith(target);
   expect(text()).not.toContain('unexpected launch details');
   expect(find('output')).toBeNull();
+});
+
+it.each([
+  ['signing out', 'revoked'], ['losing access', 'revoked'], ['the shell closing', 'exited'], ['a crash', 'failed'],
+] as const)('keeps nothing of the output anywhere in the window after %s', async (_cause, reason) => {
+  const { api, render, unmount } = await mount();
+  await confirm(); await start();
+  api.emit({ ...target, type: 'output', data: 'private' });
+  rememberOutput(target.terminalId, 'private');
+  rememberOutput('another-terminal', 'still running');
+  unmount();
+  expect(shownOutput(target.terminalId)).toBe('private');
+  api.emit({ ...target, type: 'ended', reason, exitCode: null });
+  expect(shownOutput(target.terminalId)).toBe('');
+  expect(shownOutput('another-terminal')).toBe('still running');
+  forgetOutput('another-terminal');
+  expect(currentTeamTerminal()).toBeNull();
+  await render();
+  expect(document.body.innerHTML).not.toContain('private');
+});
+
+it('never draws the output of the previous account, not even for one moment', async () => {
+  const { api, render, unmount } = await mount();
+  await confirm(); await start();
+  api.emit({ ...target, type: 'output', data: 'private' });
+  unmount();
+  drawn.length = 0;
+  api.previewTeamTerminal.mockResolvedValue({ ...preview, expectedMemberId: 'other', terminalId: 'next', checkoutPath: 'different' });
+  await render({ expectedMemberId: 'other' });
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(drawn).toEqual([]);
+  expect(api.stopTeamTerminal).toHaveBeenCalledExactlyOnceWith(target);
+  expect(text()).toContain('different');
+});
+
+it('asks this device who is signed in before it shows a running console of an unnamed account', async () => {
+  const { api, render, unmount } = await mount();
+  await confirm(); await start();
+  api.emit({ ...target, type: 'output', data: 'private' });
+  unmount();
+  drawn.length = 0;
+  let answer!: (rows: { workspaceId: string; memberId: string }[]) => void;
+  api.teamConnections.mockReturnValueOnce(new Promise(done => { answer = done; }));
+  await render({ expectedMemberId: undefined });
+  expect(text()).not.toMatch(/private|synthetic\/checkout/);
+  expect(text()).toContain('geprüft');
+  await act(async () => answer([{ workspaceId: 'team', memberId: 'member' }]));
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(find('output').textContent).toBe('private');
+  expect(api.stopTeamTerminal).not.toHaveBeenCalled();
+});
+
+it.each([['another account', [{ workspaceId: 'team', memberId: 'other' }]], ['nobody', []]] as const)(
+  'ends the console instead of showing it when %s is signed in now', async (_who, rows) => {
+    const { api, render, unmount } = await mount();
+    await confirm(); await start();
+    api.emit({ ...target, type: 'output', data: 'private' });
+    unmount();
+    drawn.length = 0;
+    api.teamConnections.mockResolvedValue([...rows]);
+    api.teamWorkspace.mockRejectedValue(Error('denied'));
+    await render({ expectedMemberId: undefined });
+    expect(drawn).toEqual([]);
+    expect(api.stopTeamTerminal).toHaveBeenCalledExactlyOnceWith(target);
+    expect(currentTeamTerminal()).toBeNull();
+    expect(text()).not.toMatch(/private|synthetic\/checkout/);
+  });
+
+it('does not show the console if this device cannot say who is signed in, but still lets the person stop it', async () => {
+  const { api, render, unmount } = await mount();
+  await confirm(); await start();
+  api.emit({ ...target, type: 'output', data: 'private' });
+  unmount();
+  drawn.length = 0;
+  api.teamConnections.mockRejectedValue(Error('locked'));
+  await render({ expectedMemberId: undefined });
+  expect(drawn).toEqual([]);
+  expect(find('[role=alert]')).toBeTruthy();
+  expect(api.stopTeamTerminal).not.toHaveBeenCalled();
+  expect(currentTeamTerminal()).not.toBeNull();
+  await click('.team-terminal-actions .text-button');
+  expect(api.stopTeamTerminal).toHaveBeenCalledExactlyOnceWith(target);
 });

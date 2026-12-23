@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { CommandShell } from '../shared/types';
 import { teamTerminalOutputLimit, type TeamTerminalEvent, type TeamTerminalPreview, type TeamTerminalTarget } from '../shared/team-terminal';
 import { teamTerminalProblem, type TeamTerminalProblem } from './components/terminal-language';
+import { forgetOutput } from './terminal-replay';
 
 /** The one started team console of this device. Its output stays in this window's memory and is never saved.
  * The main process owns the shell. It checks access every few seconds and ends it on sign-out, reload or quit. */
@@ -38,6 +39,7 @@ export function releaseTerminal(target: TeamTerminalTarget) {
 
 function finish(result: TeamTerminalEnd | null) {
   unsubscribe(); unsubscribe = () => {};
+  if (run) forgetOutput(run.preview.terminalId);
   run = null; end = result;
   publish();
 }

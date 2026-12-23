@@ -268,3 +268,27 @@ it('replaces its own revoked grant after re-invitation only when the server conf
   await f.client.account({ action: 'logout', accountId: f.account.id });
   expect(await f.store.list()).toEqual([]);
 });
+
+it('reports every team connection that a sign-out, an expired session or a new membership takes away', async () => {
+  const f = fixture();
+  const changed = vi.fn();
+  await f.client.account(f.login);
+  await f.client.open(f.input(0));
+  await f.client.open(f.input(1));
+  f.store.watch(changed);
+  f.teams[1]!.memberId = randomUUID();
+  f.issued[1] = token();
+  await f.client.open(f.input(1));
+  expect(changed.mock.calls).toEqual([[f.teams[1]!.workspaceId]]);
+  changed.mockClear();
+  f.fetcher.mockResolvedValueOnce(Response.json({}, { status: 401 }));
+  expect(await f.client.account({ action: 'current' })).toBeNull();
+  expect(changed.mock.calls.flat().sort()).toEqual(f.teams.map(team => team.workspaceId).sort());
+  changed.mockClear();
+  await f.client.account(f.login);
+  expect(changed).not.toHaveBeenCalled();
+  await f.client.open(f.input(0));
+  changed.mockClear();
+  await f.client.account({ action: 'logout', accountId: f.account.id });
+  expect(changed.mock.calls).toEqual([[f.teams[0]!.workspaceId]]);
+});

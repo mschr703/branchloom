@@ -269,6 +269,16 @@ export class TeamTerminalService {
     this.emit({ ...session.target, type: 'ended', reason, exitCode });
   }
 
+  /** The saved connection of this team has changed. Without the same account and session the console ends now,
+   * not only with the next check. A new name or role alone keeps it. This reads the local connection only. */
+  async recheck(workspaceId: string) {
+    const session = this.session;
+    if (session?.target.workspaceId !== workspaceId) return;
+    const { connection } = session.binding;
+    const now = await this.remote.checkoutSession(workspaceId, connection).catch(() => null);
+    if (now?.fingerprint !== connection.fingerprint) this.end(session, 'revoked');
+  }
+
   cancel(workspaceId?: string) {
     this.generation++;
     if (this.session && (!workspaceId || workspaceId === this.session.target.workspaceId))

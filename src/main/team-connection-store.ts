@@ -74,9 +74,19 @@ function checked(value: unknown): TeamConnectionSecret {
 export class TeamConnectionStore {
   private readonly file: string;
   private pending: Promise<void> = Promise.resolve();
+  private readonly listeners: ((workspaceId: string) => void)[] = [];
 
   constructor(userDataDirectory: string, private readonly secure: Encryptor) {
     this.file = join(userDataDirectory, 'team-connections.bin');
+  }
+
+  /** Called after a connection was saved, replaced or removed, whatever caused it. */
+  watch(listener: (workspaceId: string) => void) { this.listeners.push(listener); }
+
+  private changed(workspaceId: string) {
+    for (const listener of this.listeners) {
+      try { listener(workspaceId); } catch { /* The change itself is already saved. */ }
+    }
   }
 
   async list(): Promise<SavedTeamConnection[]> {
@@ -97,6 +107,7 @@ export class TeamConnectionStore {
       const entries = [...existing.filter((item) => item.workspaceId !== value.workspaceId), value];
       if (entries.length > MAX_CONNECTIONS) throw new Error('Too many saved team connections.');
       await this.write(entries);
+      this.changed(value.workspaceId);
       const { credential: _credential, ...visible } = value;
       return visible;
     });
@@ -108,6 +119,7 @@ export class TeamConnectionStore {
       if (expectedCredential && existing.find((row) => row.workspaceId === workspaceId)?.credential !== expectedCredential)
         throw new Error('CLOUD_CONFLICT');
       await this.write(existing.filter((item) => item.workspaceId !== workspaceId));
+      this.changed(workspaceId);
     });
   }
 

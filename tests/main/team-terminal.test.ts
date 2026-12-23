@@ -281,3 +281,73 @@ it.skipIf(process.platform !== 'win32')('uses only fixed native shell plans and 
     }
   }
 });
+
+it('ends at once when the saved connection is gone or belongs to someone else, without waiting for the next check', async () => {
+  for (const stage of ['preview', 'running']) for (const now of ['nobody', 'another account']) {
+    const { service, remote, child, emit, output } = fixture();
+    const preview = await service.preview(scope);
+    if (stage === 'running') { await service.start(start(preview)); output('unflushed'); }
+    if (now === 'nobody') remote.checkoutSession.mockRejectedValue(Error('no connection'));
+    else remote.checkoutSession.mockResolvedValue({ memberId: randomUUID(), fingerprint: 'binding-2' });
+    await service.recheck(scope.workspaceId);
+    expect(emit.mock.calls).toEqual([[{ ...ticket(preview), type: 'ended', reason: 'revoked', exitCode: null }]]);
+    expect(child.kill).toHaveBeenCalledTimes(stage === 'running' ? 1 : 0);
+    if (stage === 'running') output('late');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(emit).toHaveBeenCalledOnce();
+    expect(service.busy).toBe(false);
+    service.dispose();
+  }
+});
+
+it('stops a start that is still being checked when the person signs out meanwhile', async () => {
+  const { service, setup, setupResult, remote, launch, emit } = fixture();
+  const preview = await service.preview(scope);
+  let resolve!: (value: typeof setupResult) => void;
+  setup.read.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const pending = service.start(start(preview));
+  await vi.advanceTimersByTimeAsync(1);
+  remote.checkoutSession.mockRejectedValueOnce(Error('no connection'));
+  await service.recheck(scope.workspaceId);
+  expect(emit).toHaveBeenCalledExactlyOnceWith({ ...ticket(preview), type: 'ended', reason: 'revoked', exitCode: null });
+  resolve(setupResult);
+  await expect(pending).rejects.toThrow();
+  expect(launch).not.toHaveBeenCalled();
+  service.dispose();
+});
+
+it('keeps running when another team or only the name or role of the same account changes', async () => {
+  const { service, remote, child, emit } = fixture();
+  await service.recheck(scope.workspaceId);
+  const preview = await service.preview(scope);
+  await service.start(start(preview));
+  remote.checkoutSession.mockClear();
+  await service.recheck(randomUUID());
+  expect(remote.checkoutSession).not.toHaveBeenCalled();
+  await service.recheck(scope.workspaceId);
+  expect(remote.checkoutSession).toHaveBeenCalledExactlyOnceWith(scope.workspaceId, connection);
+  expect(child.kill).not.toHaveBeenCalled();
+  expect(emit).not.toHaveBeenCalled();
+  await service.write({ ...ticket(preview), data: 'ok' });
+  expect(child.write).toHaveBeenCalledExactlyOnceWith('ok');
+  service.dispose();
+});
+
+it('does not end a newer console because of a late answer about the previous one', async () => {
+  const { service, remote, child, emit } = fixture();
+  const first = await service.preview(scope);
+  await service.start(start(first));
+  let reject!: (reason: Error) => void;
+  remote.checkoutSession.mockImplementationOnce(() => new Promise((_done, fail) => { reject = fail; }));
+  const checking = service.recheck(scope.workspaceId);
+  expect(reject).toBeTypeOf('function');
+  service.stop(ticket(first));
+  const next = await service.preview(scope);
+  await service.start(start(next));
+  reject(Error('late'));
+  await checking;
+  expect(child.kill).toHaveBeenCalledOnce();
+  expect(emit).toHaveBeenCalledOnce();
+  await service.write({ ...ticket(next), data: 'ok' });
+  service.dispose();
+});
