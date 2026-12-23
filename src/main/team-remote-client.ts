@@ -1390,10 +1390,11 @@ export class TeamRemoteClient {
     return checkedDraft(value, input.projectId, input.cardId);
   }
 
-  async whiteboard(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<TeamWhiteboardSnapshot> {
+  /** A host without sub-boards ignores `levels` and answers as before. */
+  async whiteboard(input: { workspaceId: string; projectId: string; expectedMemberId?: string; levels?: boolean }): Promise<TeamWhiteboardSnapshot> {
     if (!UUID.test(input.projectId)) throw new Error('Invalid team Whiteboard target.');
     const value = record(await this.projectRead(input,
-      `/v1/projects/${input.projectId}/whiteboard`, undefined, 15_000, 2 * 1024 * 1024 + 1024));
+      `/v1/projects/${input.projectId}/whiteboard${input.levels ? '?levels=1' : ''}`, undefined, 15_000, 2 * 1024 * 1024 + 1024));
     if (!value || value.projectId !== input.projectId || !Number.isSafeInteger(value.revision) ||
       !Array.isArray(value.nodes) || value.nodes.length > 500 ||
       !Array.isArray(value.edges) || value.edges.length > 1000 ||

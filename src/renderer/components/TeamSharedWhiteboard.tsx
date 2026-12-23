@@ -77,9 +77,11 @@ function outboxSummary(operation: TeamWhiteboardOperation): string {
   switch (operation.kind) {
     case 'set-board-auto-fill': return 'Automatik für Board-Karten';
     case 'sync-board-cards': return `Board-Karten verknüpfen · ${operation.cardIds.length}`;
-    case 'create-node': return `Neue Box: ${operation.title}`;
+    case 'create-node': return `${operation.subBoard ? 'Neues Unterboard' : 'Neue Box'}: ${operation.title}`;
     case 'update-node': return `Box ändern: ${operation.title ?? operation.id.slice(0, 8)}`;
     case 'delete-node': return `Box löschen: ${operation.id.slice(0, 8)}`;
+    case 'delete-board': return `Unterboard löschen: ${operation.id.slice(0, 8)}`;
+    case 'move-items': return `Auf eine andere Ebene verschieben · ${operation.nodeIds.length}`;
     case 'create-column': return `Neue Spalte: ${operation.title}`;
     case 'update-column': return `Spalte ändern: ${operation.title ?? operation.id.slice(0, 8)}`;
     case 'delete-column': return `Spalte entfernen: ${operation.id.slice(0, 8)}`;

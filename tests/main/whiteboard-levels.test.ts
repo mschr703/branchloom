@@ -226,6 +226,6 @@ describe('levels of the Whiteboard', () => {
     const { store, projectId } = fixture();
     createTeamWorkspace(store.db, { workspaceName: 'Beispielteam', projectId, ownerName: 'Synthetic Owner' });
     expect(() => createWhiteboardNode(store, { projectId, title: 'Automat', x: 0, y: 0, subBoard: true }))
-      .toThrow('Unterboards gibt es im Team noch nicht.');
+      .toThrow('nur in lokalen Projekten');
   });
 });

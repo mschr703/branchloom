@@ -4,6 +4,7 @@ import type { WhiteboardChecklistItem, WhiteboardNode, WhiteboardSection } from 
 import { WHITEBOARD_COLUMN_WIDTH, WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_POSITION, WHITEBOARD_MAX_WIDTH,
   WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH } from '../shared/whiteboard-geometry';
 import { MAX_WHITEBOARD_FREE_LINE_LENGTH } from '../shared/whiteboard-free-line';
+import { MAX_WHITEBOARD_DEPTH, whiteboardPath } from '../shared/whiteboard-levels';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function valid(condition: unknown): asserts condition {
@@ -41,6 +42,7 @@ export function projectTeamNode(node: TeamWhiteboardNode): TeamWhiteboardNode {
     description: local ? '' : node.description, x: node.x, y: node.y, width: node.width, height: node.height,
     shape: node.shape, revision: node.revision, planState: node.planState,
     createdAt: node.createdAt, updatedAt: node.updatedAt, sectionId: node.sectionId ?? null,
+    ...(node.boardId && { boardId: node.boardId }), ...(node.subBoard && { subBoard: true as const }),
     ...(local ? { localAttachment: true as const } : {}),
     reference: reference?.kind === 'card' ? { kind: 'card', cardId: reference.cardId }
       : reference?.kind === 'idea' ? { kind: 'idea', ideaId: reference.ideaId } : null,
@@ -53,12 +55,32 @@ export function projectTeamNode(node: TeamWhiteboardNode): TeamWhiteboardNode {
   };
 }
 
+type Placed = { boardId?: string | null };
+const lyingOn = (item: Placed) => item.boardId ? { boardId: item.boardId } : {};
+const withoutLevel = <T extends Placed & { subBoard?: true }>({ boardId: _, subBoard: __, ...item }: T) => item;
+
+/** Every level has to be reachable from the main board within the same answer. */
+function checkedLevels(value: TeamWhiteboardSnapshot): void {
+  const boards = new Set<string>();
+  for (const node of value.nodes) {
+    if (node.subBoard === undefined) continue;
+    valid(node.subBoard === true && node.shape === 'card' && !node.reference && (node.contentKind ?? 'plain') === 'plain');
+    boards.add(node.id);
+  }
+  const placed = (item: Placed) => item.boardId === undefined || (typeof item.boardId === 'string' && boards.has(item.boardId));
+  valid([...value.nodes, ...value.sections ?? [], ...value.lines ?? []].every(placed));
+  for (const id of boards) {
+    const path = whiteboardPath(value.nodes, id);
+    valid(path.length <= MAX_WHITEBOARD_DEPTH && !path[0]!.boardId);
+  }
+}
+
 function checkedTeamSection(section: WhiteboardSection, projectId: string, columnsEnabled?: true): WhiteboardSection {
   valid(section && section.projectId === projectId && typeof section.id === 'string' && uuid.test(section.id)
     && text(section.title, 120) && coordinate(section.x) && coordinate(section.y)
     && bounded(section.width, 260, 1400) && bounded(section.height, 180, 1800));
   const { id, title, x, y, width, height, createdAt, updatedAt } = section;
-  const geometry = { id, projectId, title, x, y, width, height, createdAt, updatedAt };
+  const geometry = { id, projectId, title, x, y, width, height, ...lyingOn(section), createdAt, updatedAt };
   if (!columnsEnabled || section.layout === undefined) return geometry;
   valid(section.layout === 'column' && width >= WHITEBOARD_COLUMN_WIDTH && title.trim()
     && [createdAt, updatedAt].every(value => text(value, 32) && Number.isFinite(Date.parse(value))));
@@ -92,18 +114,24 @@ export function checkedTeamWhiteboardReceipt(value: TeamWhiteboardMutationResult
     case 'change-set':
       if (value.changed !== operation.changes.length) throw new Error(invalid);
       return { ...receipt, changed: value.changed };
+    case 'move-items':
+      if (!bounded(value.changed!, 1, 2_000)) throw new Error(invalid);
+      return { ...receipt, changed: value.changed! };
     case 'create-column':
     case 'update-column':
-      if (section?.layout !== 'column' || (operation.kind === 'update-column' && section.id !== operation.id))
+      if (section?.layout !== 'column' || (operation.kind === 'update-column' ? section.id !== operation.id
+        : (section.boardId ?? null) !== (operation.boardId ?? null)))
         throw new Error(invalid);
       return { ...receipt, section: checkedTeamSection(section, projectId, true) };
     case 'create-node':
     case 'update-node':
     case 'place-node':
       if (!node || typeof node.id !== 'string' || !uuid.test(node.id) ||
-        (operation.kind !== 'create-node' && node.id !== operation.id)) throw new Error(invalid);
+        (operation.kind !== 'create-node' && node.id !== operation.id) ||
+        (operation.kind === 'create-node' && ((node.boardId ?? null) !== (operation.boardId ?? null) || node.subBoard !== operation.subBoard)))
+        throw new Error(invalid);
       if (operation.kind === 'place-node' || (operation.kind === 'create-node' && operation.sectionId !== undefined)) {
-        if (node.planState !== 'draft' || node.sectionId !== operation.sectionId ||
+        if (node.planState !== (node.subBoard ? 'accepted' : 'draft') || node.sectionId !== operation.sectionId ||
           node.revision !== (operation.kind === 'place-node' ? operation.expectedRevision + 1 : 0) ||
           (operation.kind === 'place-node' && revision !== operation.expectedBoardRevision + 1)) throw new Error(invalid);
         return { ...receipt, node: checkedTeamNode(node, projectId) };
@@ -116,6 +144,7 @@ export function checkedTeamWhiteboardReceipt(value: TeamWhiteboardMutationResult
       return { ...receipt, edge };
     case 'delete-column':
     case 'delete-node':
+    case 'delete-board':
     case 'delete-edge':
       if (deletedId !== operation.id) throw new Error(invalid);
       return { ...receipt, deletedId };
@@ -124,11 +153,12 @@ export function checkedTeamWhiteboardReceipt(value: TeamWhiteboardMutationResult
 
 /** Optional v1 additions must be bounded and belong to this exact project before reaching React Flow. */
 export function checkedTeamWhiteboardProjection(value: TeamWhiteboardSnapshot): TeamWhiteboardSnapshot {
-  const { projectId, revision, sections, lines, columnsEnabled, boardMapEnabled, changeSetsEnabled, boardAutoFill } = value;
+  const { projectId, revision, sections, lines, columnsEnabled, boardMapEnabled, changeSetsEnabled, levelsEnabled, boardAutoFill } = value;
   const sectionIds = new Set<string>(), lineIds = new Set<string>();
   valid(columnsEnabled === undefined || columnsEnabled === true);
   valid(boardMapEnabled === undefined || boardMapEnabled === true);
   valid(changeSetsEnabled === undefined || changeSetsEnabled === true);
+  valid(levelsEnabled === undefined || levelsEnabled === true);
   if (boardAutoFill !== undefined) {
     valid(boardMapEnabled && boardAutoFill && typeof boardAutoFill === 'object' && !Array.isArray(boardAutoFill));
     const { enabled, version, blocked } = boardAutoFill;
@@ -151,14 +181,17 @@ export function checkedTeamWhiteboardProjection(value: TeamWhiteboardSnapshot): 
     const length = Math.hypot(x2 - x1, y2 - y1);
     valid(length >= 8 && length <= MAX_WHITEBOARD_FREE_LINE_LENGTH);
     lineIds.add(id);
-    return { id, projectId, x1, y1, x2, y2, label, lineStyle, endMarker, createdAt, updatedAt };
+    return { id, projectId, x1, y1, x2, y2, label, lineStyle, endMarker, ...lyingOn(line), createdAt, updatedAt };
   });
   const nodes = value.nodes.map(node => checkedTeamNode(node, projectId, sections && sectionIds));
-  return { projectId, revision, nodes, edges: value.edges,
+  if (levelsEnabled) checkedLevels(value);
+  const level = <T extends Placed>(item: T): T => levelsEnabled ? item : withoutLevel(item) as T;
+  return { projectId, revision, nodes: nodes.map(level), edges: value.edges,
+    ...(levelsEnabled && { levelsEnabled }),
     ...(boardMapEnabled && { boardMapEnabled }),
     ...(changeSetsEnabled && { changeSetsEnabled }),
     ...(boardAutoFill && { boardAutoFill: { enabled: boardAutoFill.enabled, version: boardAutoFill.version,
       ...(boardAutoFill.blocked && { blocked: boardAutoFill.blocked }) } }),
     ...(columnsEnabled && checkedSections && { columnsEnabled }),
-    ...(checkedSections && { sections: checkedSections }), ...(checkedLines && { lines: checkedLines }) };
+    ...(checkedSections && { sections: checkedSections.map(level) }), ...(checkedLines && { lines: checkedLines.map(level) }) };
 }

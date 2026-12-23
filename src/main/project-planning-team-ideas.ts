@@ -28,7 +28,7 @@ function inventory(store: StudioStore, projectId: string, credential: string, in
 
   // SharedIdeaList shows shared Whiteboard text. There is no reliable origin flag
   // for the capture dialog. Never open a local idea or guess matches by title.
-  const board = readTeamWhiteboard(store, { projectId, credential });
+  const board = readTeamWhiteboard(store, { projectId, credential, levels: true });
   const columns = db.prepare('SELECT id, name, auto_start, position FROM columns WHERE project_id=? ORDER BY position, id')
     .all(projectId) as { id: string; name: string; auto_start: number }[];
   const { ideaColumns, boardColumns } = ideaDestinations(columns.filter(c => !c.auto_start && !suspiciousTeamPlanText(c.name))
@@ -47,6 +47,8 @@ function inventory(store: StudioStore, projectId: string, credential: string, in
   const excluded = { archived: 0, completed: 0, locked: 0 };
   const cards: PlanningInventory['cards'] = [];
   for (const node of board.nodes) {
+    // A place for ideas, not one of them.
+    if (node.subBoard) continue;
     if (node.reference?.kind === 'card' || node.linkedTask || accepted.has(node.id)) {
       excluded.completed++;
     } else if (node.planState !== 'draft' || (node.shape !== 'card' && node.shape !== 'step') ||

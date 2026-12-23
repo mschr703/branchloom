@@ -129,9 +129,22 @@ export function whiteboardMovePlan(whole: WholeBoard, items: WhiteboardMoveItems
   return plan;
 }
 
+/** Short enough to travel with the command. It only has to notice a change, so it needs no protection against one made on purpose. */
+function fingerprint(text: string): string {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return [a, b].map(half => (half >>> 0).toString(16).padStart(8, '0')).join('');
+}
+
 /** What the person saw, for comparing it with what would be saved. The place on the canvas is not part of it. */
 export function whiteboardMoveKey({ nodeIds, sectionIds, lineIds, kept, joined, removed, blocked }: WhiteboardMovePlan): string {
   const ids = (edges: readonly WhiteboardEdge[]) => edges.map(edge => edge.id).sort();
-  return JSON.stringify([nodeIds, sectionIds, lineIds, kept, joined.map(({ sourceId, targetId, label, from }) => [sourceId, targetId, label, ids(from)]).sort(),
-    ids(removed), ids(blocked)]);
+  return fingerprint(JSON.stringify([nodeIds, sectionIds, lineIds, kept, joined.map(({ sourceId, targetId, label, from }) => [sourceId, targetId, label, ids(from)]).sort(),
+    ids(removed), ids(blocked)]));
 }

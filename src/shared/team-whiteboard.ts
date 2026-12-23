@@ -1,4 +1,5 @@
 import type { WhiteboardChange } from './whiteboard-changes';
+import type { WhiteboardMoveItems } from './whiteboard-move';
 import type { WhiteboardEdge, WhiteboardEndMarker, WhiteboardFreeLine, WhiteboardLineStyle, WhiteboardNode, WhiteboardNodeShape, WhiteboardSection } from './types';
 
 export type TeamWhiteboardNode = WhiteboardNode & { revision: number; planState: 'draft' | 'accepted'; localAttachment?: true };
@@ -18,6 +19,8 @@ export interface TeamWhiteboardSnapshot {
   columnsEnabled?: true;
   boardMapEnabled?: true;
   changeSetsEnabled?: true;
+  /** Sub-boards. Only for an app that asks for them. Without it, everything in the answer lies on the main board. */
+  levelsEnabled?: true;
   /** Omitted by coordinators that do not manage automatic card placement. */
   boardAutoFill?: TeamBoardAutoFill;
   sections?: WhiteboardSection[];
@@ -27,17 +30,22 @@ export interface TeamWhiteboardSnapshot {
 export type TeamWhiteboardOperation =
   | { kind: 'set-board-auto-fill'; enabled: boolean; expectedVersion: number }
   | { kind: 'sync-board-cards'; cardIds: string[] }
-  | { kind: 'create-column'; title: string; x: number; y: number }
+  | { kind: 'create-column'; title: string; x: number; y: number; boardId?: string | null }
   | { kind: 'update-column'; id: string; expectedUpdatedAt: string; title?: string; x?: number; y?: number }
   | { kind: 'delete-column'; id: string; expectedUpdatedAt: string }
   | { kind: 'place-node'; id: string; expectedRevision: number; expectedBoardRevision: number;
       sectionId: string | null; x: number; y: number }
   | { kind: 'create-node'; title: string; description?: string; x: number; y: number;
-      width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; sectionId?: string }
+      width?: number | null; height?: number | null; shape?: WhiteboardNodeShape; sectionId?: string;
+      boardId?: string | null; subBoard?: true }
   | { kind: 'update-node'; id: string; expectedRevision: number; title?: string; description?: string;
       x?: number; y?: number; width?: number | null; height?: number | null; shape?: WhiteboardNodeShape;
       base?: Partial<Pick<WhiteboardNode, 'title' | 'description' | 'x' | 'y' | 'width' | 'height' | 'shape'>> }
   | { kind: 'delete-node'; id: string; expectedRevision: number }
+  /** A sub-board with everything in it. `contents` is the number the person was shown. */
+  | { kind: 'delete-board'; id: string; expectedRevision: number; contents: number }
+  /** `expected` is what the person saw, from whiteboardMoveKey. */
+  | ({ kind: 'move-items'; expected: string } & WhiteboardMoveItems)
   | { kind: 'create-edge'; sourceId: string; targetId: string; label?: string;
       lineStyle?: WhiteboardLineStyle; endMarker?: WhiteboardEndMarker }
   | { kind: 'update-edge'; id: string; expectedRevision: number; label?: string;

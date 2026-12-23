@@ -25,9 +25,13 @@ export function checkedBoardId(store: StudioStore, projectId: string, value: unk
   return value as string;
 }
 
-export function checkSubBoardPlace(store: StudioStore, projectId: string, boardId: string | null): void {
+/** The canvas of a team project is written through the team's own commands, with its rights and revisions. */
+export function refuseTeamProject(store: StudioStore, projectId: string): void {
   if (store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId))
-    throw new Error('Unterboards gibt es im Team noch nicht.');
+    throw new Error('Diese Aktion ist nur in lokalen Projekten verfügbar. Bearbeite Unterboards im Team im gemeinsamen Whiteboard.');
+}
+
+export function checkSubBoardPlace(store: StudioStore, boardId: string | null): void {
   const { depth } = store.db.prepare(`WITH RECURSIVE above(id, depth) AS (
       SELECT ?, 0 UNION ALL SELECT n.board_id, above.depth + 1 FROM above JOIN whiteboard_nodes n ON n.id = above.id WHERE above.depth <= ${MAX_WHITEBOARD_DEPTH}
     ) SELECT MAX(depth) AS depth FROM above`).get(boardId) as { depth: number };

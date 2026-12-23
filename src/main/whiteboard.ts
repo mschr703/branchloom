@@ -14,7 +14,7 @@ import { cardRunGate, validateCardRunDependencyAddition } from './parallel-runs'
 import { linkSynthesisSourcesToCard, reviewedSynthesisSources } from './ideas';
 import { MAX_WHITEBOARD_NODES } from '../shared/whiteboard-board-map';
 import { whiteboardInside } from '../shared/whiteboard-levels';
-import { acrossLevels, checkedBoardId, checkSubBoardPlace, installWhiteboardLevel } from './whiteboard-levels';
+import { acrossLevels, checkedBoardId, checkSubBoardPlace, installWhiteboardLevel, refuseTeamProject } from './whiteboard-levels';
 import { whiteboardFreeLines } from './whiteboard-lines';
 
 type NodeRow = { id: string; project_id: string; title: string; description: string; x: number; y: number; width: number | null; height: number | null; shape: 'card' | 'step' | 'decision'; visual_kind: string | null; plan_state: 'draft' | 'accepted'; reference_kind: 'card' | 'idea' | 'folder' | 'file' | null; card_id: string | null; idea_id: string | null; folder_path: string | null; material_url: string | null; content_kind: 'plain' | 'checklist' | 'image'; checklist_json: string; section_id: string | null; board_id: string | null; is_board: 0 | 1; created_at: string; updated_at: string; linked_title?: string | null; linked_column_id?: string | null; linked_column_name?: string | null; linked_archived_at?: string | null };
@@ -493,7 +493,10 @@ export function createWhiteboardNode(store: StudioStore, input: { projectId: str
   if (contentKind === 'checklist' && (input.shape !== 'note' || planState !== 'draft'))
     throw new Error('A new Whiteboard checklist must be a draft note.');
   const sectionId = checkedSectionId(store, input.projectId, input.sectionId ?? null, boardId);
-  if (input.subBoard) checkSubBoardPlace(store, input.projectId, boardId);
+  if (input.subBoard) {
+    if (!write) refuseTeamProject(store, input.projectId);
+    checkSubBoardPlace(store, boardId);
+  }
   if (reference?.kind === 'idea') {
     const placed = store.db.prepare('SELECT * FROM whiteboard_nodes WHERE project_id = ? AND idea_id = ?')
       .get(input.projectId, reference.ideaId) as NodeRow | undefined;

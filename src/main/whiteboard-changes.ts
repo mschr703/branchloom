@@ -60,6 +60,8 @@ export function applyWhiteboardChanges(store: StudioStore, input: { projectId: s
     for (const change of changes) {
       if (change.kind === 'create-node') {
         if (store.db.prepare('SELECT 1 FROM whiteboard_nodes WHERE id = ?').get(change.id)) throw conflict();
+        // The sub-board the box was meant for is gone.
+        if (change.boardId && !nodes.get(change.boardId)?.subBoard) throw conflict();
         if (change.sectionId) rules.section?.(change.sectionId);
         const { kind: _, id, ...values } = change;
         nodes.set(id, createWhiteboardNode(store, { projectId, ...values, planState: 'draft' }, rules.write, id));

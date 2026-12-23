@@ -926,7 +926,7 @@ export class TeamCoordinatorHttp {
       }
       if (whiteboard && request.method === 'GET') {
         return reply(response, 200, readTeamWhiteboard(this.store,
-          { credential: actorCredential, projectId: whiteboard[1]! }));
+          { credential: actorCredential, projectId: whiteboard[1]!, levels: requestUrl.searchParams.get('levels') === '1' }));
       }
       if (whiteboardMutations && request.method === 'POST') {
         // A set of edits is saved as a whole, so it also has to arrive as a whole.

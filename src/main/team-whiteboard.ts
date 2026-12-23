@@ -11,6 +11,9 @@ import { installTeamBoardAutoFill, teamBoardAutoFill, setTeamBoardAutoFill, reco
   type TeamBoardMaintenance } from './team-whiteboard-auto-fill';
 import { placeWhiteboardCards } from './whiteboard-board-map';
 import { MAX_WHITEBOARD_FREE_LINES, whiteboardFreeLines } from './whiteboard-lines';
+import { checkedLevel, checkedLevelOperation, deleteTeamBoard, olderTeamWhiteboard } from './team-whiteboard-levels';
+import { checkedBoardId, acrossLevels } from './whiteboard-levels';
+import { moveWhiteboardItems } from './whiteboard-move';
 import { checkedTeamWhiteboardProjection, localWhiteboardAttachment, projectTeamNode } from './team-whiteboard-projection';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 import { createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge,
@@ -24,6 +27,8 @@ const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
 const CHANGED = 'Whiteboard object changed. Reload before retrying.';
 const ACCEPTED = 'Accepted Whiteboard objects cannot be changed through a draft edit.';
 const LOCAL_ATTACHMENT = "reference_kind IN ('file','folder') OR content_kind = 'image' OR material_url IS NOT NULL";
+const LINKED = 'Linked task nodes cannot be deleted through a Whiteboard draft edit.';
+const ACROSS_LEVELS = acrossLevels().message;
 const LOCAL = 'Local attachment placeholders cannot be edited on the team Whiteboard.';
 
 type CommandRow = { actor_id: string; project_id: string; operation_hash: string; result_json: string };
@@ -168,13 +173,14 @@ function revision(store: StudioStore, projectId: string): number {
 }
 
 function objectRevision(store: StudioStore, table: 'whiteboard_nodes' | 'whiteboard_edges',
-  projectId: string, id: string, expected: number, allowLater = false): void {
+  projectId: string, id: string, expected: number, allowLater = false, subBoards = false): void {
   if (typeof id !== 'string' || !UUID.test(id) || !Number.isSafeInteger(expected) || expected < 0)
     throw new Error('Invalid team Whiteboard operation.');
-  const row = store.db.prepare(`SELECT content_revision, plan_state FROM ${table} WHERE id = ? AND project_id = ?`)
-    .get(id, projectId) as { content_revision: number; plan_state: string } | undefined;
+  const row = store.db.prepare(`SELECT content_revision, plan_state, ${table === 'whiteboard_nodes' ? 'is_board' : '0 AS is_board'} FROM ${table} WHERE id = ? AND project_id = ?`)
+    .get(id, projectId) as { content_revision: number; plan_state: string; is_board: number } | undefined;
   if (!row || row.content_revision < expected || (!allowLater && row.content_revision !== expected)) throw new Error(CHANGED);
-  if (row.plan_state !== 'draft') throw new Error(ACCEPTED);
+  // A sub-board is a place and has nothing to accept. An app without levels gets it locked and may not write to it blindly.
+  if (row.plan_state !== 'draft' && !(subBoards && row.is_board)) throw new Error(ACCEPTED);
   if (table === 'whiteboard_nodes' && store.db.prepare(`SELECT 1 FROM whiteboard_nodes WHERE id = ? AND project_id = ?
       AND (${LOCAL_ATTACHMENT})`).get(id, projectId)) throw new Error(LOCAL);
 }
@@ -187,20 +193,25 @@ function requireColumn(store: StudioStore, projectId: string, id: string, expect
   if (!column || (expectedUpdatedAt !== undefined && column.updated_at !== expectedUpdatedAt)) throw new Error(CHANGED);
 }
 
+/** A sub-board that is gone is a newer state, not a wrong command. */
+function requireLevel(store: StudioStore, projectId: string, boardId: string | null | undefined): void {
+  try { checkedBoardId(store, projectId, boardId); } catch { throw new Error(CHANGED); }
+}
+
 // Reflow can move siblings that were not named by the command. Check each affected member
 // inside the transaction, before touching its geometry. Only plan reviewers may shift accepted work.
 function columnWrite(store: StudioStore, projectId: string, actor: { id: string; role: string }) {
-  const member = store.db.prepare(`SELECT plan_state, (${LOCAL_ATTACHMENT}) AS attachment
+  const member = store.db.prepare(`SELECT plan_state, is_board, (${LOCAL_ATTACHMENT}) AS attachment
     FROM whiteboard_nodes WHERE project_id = ? AND id = ?`);
   let reviewer: boolean | undefined;
-  return { beforeMove(id: string) {
-    const row = member.get(projectId, id) as { plan_state: string; attachment: number } | undefined;
+  const reviews = () => reviewer ??= (actor.role === 'owner' || actor.role === 'admin')
+    && teamMemberHasProjectCapability(store.db, actor.id, projectId, 'accept_plan');
+  return { reviews, beforeMove(id: string) {
+    const row = member.get(projectId, id) as { plan_state: string; is_board: number; attachment: number } | undefined;
     if (!row) throw new Error(CHANGED);
     if (row.attachment) throw new Error(LOCAL);
-    if (row.plan_state === 'draft') return;
-    reviewer ??= (actor.role === 'owner' || actor.role === 'admin')
-      && teamMemberHasProjectCapability(store.db, actor.id, projectId, 'accept_plan');
-    if (!reviewer) throw new Error(ACCEPTED);
+    if (row.plan_state === 'draft' || row.is_board) return;
+    if (!reviews()) throw new Error(ACCEPTED);
   } };
 }
 
@@ -223,7 +234,7 @@ function checkedOperation(value: unknown): TeamWhiteboardOperation {
     if (!Array.isArray(item.cardIds) || !item.cardIds.length || item.cardIds.length > MAX_WHITEBOARD_NODES ||
       !item.cardIds.every(id => typeof id === 'string' && UUID.test(id)) || new Set(item.cardIds).size !== item.cardIds.length)
       throw new Error('Invalid team Whiteboard operation.');
-  } else if (item.kind === 'create-column') checkedKeys(item, ['kind', 'title', 'x', 'y'], ['kind', 'title', 'x', 'y']);
+  } else if (item.kind === 'create-column') checkedKeys(item, ['kind', 'title', 'x', 'y', 'boardId'], ['kind', 'title', 'x', 'y']);
   else if (item.kind === 'update-column' || item.kind === 'delete-column') {
     const required = ['kind', 'id', 'expectedUpdatedAt'];
     const fields = ['title', 'x', 'y'];
@@ -237,7 +248,7 @@ function checkedOperation(value: unknown): TeamWhiteboardOperation {
     if (!Number.isSafeInteger(item.expectedBoardRevision) || (item.expectedBoardRevision as number) < 0 ||
       !Number.isFinite(item.x) || !Number.isFinite(item.y)) throw new Error('Invalid team Whiteboard operation.');
   } else if (item.kind === 'create-node') checkedKeys(item,
-    ['kind', 'title', 'description', 'x', 'y', 'width', 'height', 'shape', 'sectionId'], ['kind', 'title', 'x', 'y']);
+    ['kind', 'title', 'description', 'x', 'y', 'width', 'height', 'shape', 'sectionId', 'boardId', 'subBoard'], ['kind', 'title', 'x', 'y']);
   else if (item.kind === 'update-node') {
     const fields = ['title', 'description', 'x', 'y', 'width', 'height', 'shape'];
     checkedKeys(item, ['kind', 'id', 'expectedRevision', ...fields, 'base'], ['kind', 'id', 'expectedRevision']);
@@ -252,7 +263,11 @@ function checkedOperation(value: unknown): TeamWhiteboardOperation {
   }
   else if (item.kind === 'delete-node' || item.kind === 'delete-edge') checkedKeys(item,
     ['kind', 'id', 'expectedRevision'], ['kind', 'id', 'expectedRevision']);
-  else if (item.kind === 'create-edge') checkedKeys(item,
+  else if (item.kind === 'delete-board' || item.kind === 'move-items') {
+    const required = item.kind === 'delete-board' ? ['kind', 'id', 'expectedRevision', 'contents'] : ['kind', 'nodeIds', 'boardId', 'expected'];
+    checkedKeys(item, item.kind === 'delete-board' ? required : [...required, 'sectionIds', 'lineIds', 'newBoard'], required);
+    if (!checkedLevelOperation(item)) throw new Error('Invalid team Whiteboard operation.');
+  } else if (item.kind === 'create-edge') checkedKeys(item,
     ['kind', 'sourceId', 'targetId', 'label', 'lineStyle', 'endMarker'], ['kind', 'sourceId', 'targetId']);
   else if (item.kind === 'update-edge') checkedKeys(item,
     ['kind', 'id', 'expectedRevision', 'label', 'lineStyle', 'endMarker'], ['kind', 'id', 'expectedRevision']);
@@ -261,6 +276,8 @@ function checkedOperation(value: unknown): TeamWhiteboardOperation {
     if (Buffer.byteLength(JSON.stringify(item)) > MAX_WHITEBOARD_CHANGES_BYTES) throw new Error('Invalid team Whiteboard operation.');
     try { checkedWhiteboardChanges(item.changes); } catch { throw new Error('Invalid team Whiteboard operation.'); }
   } else throw new Error('Invalid team Whiteboard operation.');
+  if ((item.kind === 'create-node' || item.kind === 'create-column') && !checkedLevel(item.boardId) || (item.subBoard !== undefined && item.subBoard !== true))
+    throw new Error('Invalid team Whiteboard operation.');
   return item as TeamWhiteboardOperation;
 }
 
@@ -294,11 +311,13 @@ function edgeResult(store: StudioStore, projectId: string, id: string): TeamWhit
   return { ...value, revision: row.content_revision, planState: row.plan_state };
 }
 
+/** `levels` is set by an app that knows sub-boards. */
 export function readTeamWhiteboard(store: StudioStore, input: { credential: string;
-  projectId: string }): TeamWhiteboardSnapshot {
+  projectId: string; levels?: boolean }): TeamWhiteboardSnapshot {
   return store.db.transaction(() => {
     requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
-    return projectWhiteboardSnapshot(store, input);
+    const whole = projectWhiteboardSnapshot(store, input);
+    return input.levels ? whole : olderTeamWhiteboard(whole);
   })();
 }
 
@@ -319,7 +338,7 @@ function projectWhiteboardSnapshot(store: StudioStore, input: { projectId: strin
   if (store.db.prepare('SELECT 1 FROM whiteboard_free_lines WHERE project_id = ? LIMIT 1 OFFSET ?')
     .get(input.projectId, MAX_WHITEBOARD_FREE_LINES)) throw new Error('Whiteboard snapshot is too large for team preview.');
   const result = checkedTeamWhiteboardProjection({ projectId: input.projectId, revision: revision(store, input.projectId),
-    columnsEnabled: true, boardMapEnabled: true, changeSetsEnabled: true, boardAutoFill: teamBoardAutoFill(store.db, input.projectId),
+    columnsEnabled: true, boardMapEnabled: true, changeSetsEnabled: true, levelsEnabled: true, boardAutoFill: teamBoardAutoFill(store.db, input.projectId),
     sections: board.sections ?? [], lines: whiteboardFreeLines(store, input.projectId),
     nodes: board.nodes.map((node) => {
       const linked = node.reference?.kind === 'card' ? sharedCards.get(node.reference.cardId) : null;
@@ -345,7 +364,7 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
   if (!UUID.test(input.projectId) || !UUID.test(input.mutationId)) throw new Error('Invalid team Whiteboard operation.');
   const operation = checkedOperation(input.operation);
   const operationHash = digest(operation);
-  return store.db.transaction(() => {
+  const run = store.db.transaction((): TeamWhiteboardMutationResult => {
     const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'edit_draft');
     if (operation.kind === 'set-board-auto-fill') promotionActor(store, input.credential, input.projectId);
     const old = store.db.prepare(`SELECT actor_id, project_id, operation_hash, result_json
@@ -378,7 +397,7 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
     } else if (operation.kind === 'change-set') {
       try {
         applyWhiteboardChanges(store, { projectId, changes: operation.changes }, { write,
-          node: id => objectRevision(store, 'whiteboard_nodes', projectId, id, 0, true),
+          node: id => objectRevision(store, 'whiteboard_nodes', projectId, id, 0, true, true),
           edge: id => objectRevision(store, 'whiteboard_edges', projectId, id, 0, true),
           section: id => requireColumn(store, projectId, id) });
       } catch (error) {
@@ -390,6 +409,7 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
       result = { changed: operation.changes.length };
       if (operation.changes.some(change => change.kind === 'create-node')) readTeamWhiteboard(store, { credential: input.credential, projectId });
     } else if (operation.kind === 'create-column') {
+      requireLevel(store, projectId, operation.boardId);
       result = { section: createWhiteboardSection(store, { projectId, ...operation, layout: 'column' }, 'team') };
     } else if (operation.kind === 'update-column' || operation.kind === 'delete-column') {
       requireColumn(store, projectId, operation.id, operation.expectedUpdatedAt);
@@ -401,7 +421,7 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
       }
     } else if (operation.kind === 'place-node') {
       if (operation.expectedBoardRevision !== before) throw new Error(CHANGED);
-      objectRevision(store, 'whiteboard_nodes', projectId, operation.id, operation.expectedRevision);
+      objectRevision(store, 'whiteboard_nodes', projectId, operation.id, operation.expectedRevision, false, true);
       const source = store.db.prepare('SELECT section_id FROM whiteboard_nodes WHERE project_id = ? AND id = ?')
         .get(projectId, operation.id) as { section_id: string | null };
       if (source.section_id !== null) requireColumn(store, projectId, source.section_id);
@@ -409,12 +429,13 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
       updateWhiteboardNode(store, { projectId, ...operation }, write);
       result = { node: nodeResult(store, projectId, operation.id) };
     } else if (operation.kind === 'create-node') {
+      requireLevel(store, projectId, operation.boardId);
       if (operation.sectionId !== undefined) requireColumn(store, projectId, operation.sectionId);
       const created = createWhiteboardNode(store, { projectId, ...operation, reference: null, planState: 'draft' },
         { ...write, append: true });
       result = { node: nodeResult(store, input.projectId, created.id) };
     } else if (operation.kind === 'update-node') {
-      objectRevision(store, 'whiteboard_nodes', input.projectId, operation.id, operation.expectedRevision, Boolean(operation.base));
+      objectRevision(store, 'whiteboard_nodes', input.projectId, operation.id, operation.expectedRevision, Boolean(operation.base), Boolean(operation.base));
       if (operation.base) {
         // A stale client may write only fields that still equal the values it read.
         // Untouched fields keep the latest host values inside this transaction.
@@ -442,9 +463,16 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
         AND (link.edge_id IS NOT NULL OR edge.plan_state = 'accepted') LIMIT 1`)
         .get(input.projectId, operation.id, operation.id);
       if (linked.card_id || linkedEdge)
-        throw new Error('Linked task nodes cannot be deleted through a Whiteboard draft edit.');
+        throw new Error(LINKED);
       deleteWhiteboardNode(store, { projectId, id: operation.id }, write);
       result = { deletedId: operation.id };
+    } else if (operation.kind === 'delete-board') {
+      objectRevision(store, 'whiteboard_nodes', projectId, operation.id, operation.expectedRevision, false, true);
+      deleteTeamBoard(store, projectId, operation, { changed: CHANGED, accepted: ACCEPTED, attachment: LOCAL, linked: LINKED, reviewer: write.reviews, write });
+      result = { deletedId: operation.id };
+    } else if (operation.kind === 'move-items') {
+      result = { changed: moveWhiteboardItems(store, { projectId, ...operation }, { changed: CHANGED, write,
+        edge: edge => { if (edge.planState !== 'draft' && !write.reviews()) throw new Error(ACCEPTED); } }) };
     } else if (operation.kind === 'create-edge') {
       const created = createWhiteboardEdge(store, { projectId: input.projectId, ...operation, planState: 'draft' });
       result = { edge: edgeResult(store, input.projectId, created.id) };
@@ -471,7 +499,12 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
       VALUES (?, ?, ?, ?, ?, ?, ?)`).run(actor.workspaceId, input.mutationId, actor.id, input.projectId,
         operationHash, JSON.stringify(saved), new Date().toISOString());
     return saved;
-  }).immediate();
+  });
+  try { return run.immediate(); }
+  catch (error) {
+    // Someone moved one of the boxes to another level in the meantime.
+    throw (error as Error).message === ACROSS_LEVELS ? new Error(CHANGED) : error;
+  }
 }
 
 function promotionActor(store: StudioStore, credential: string, projectId: string) {

@@ -236,10 +236,10 @@ describe('moving items between the levels of the Whiteboard', () => {
     expect(saved()).toEqual(before);
   });
 
-  it('is not offered in a team project yet', () => {
+  it('leaves a team project to the commands of the team', () => {
     const { store, projectId, add } = fixture();
     const slot = add('Einwurf');
     createTeamWorkspace(store.db, { workspaceName: 'Beispielteam', projectId, ownerName: 'Synthetic Owner' });
-    expect(() => moveWhiteboardItems(store, { projectId, nodeIds: [slot.id], boardId: randomUUID(), newBoard: 'Neu', expected: '' })).toThrow('im Team noch nicht');
+    expect(() => moveWhiteboardItems(store, { projectId, nodeIds: [slot.id], boardId: randomUUID(), newBoard: 'Neu', expected: '' })).toThrow('nur in lokalen Projekten');
   });
 });

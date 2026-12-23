@@ -218,3 +218,16 @@ it('retains the source of every promoted draft beyond the team board page', () =
   expect(db.prepare('SELECT COUNT(DISTINCT card_id) FROM team_whiteboard_promotions').pluck().get()).toBe(MAX_WHITEBOARD_NODES);
   expect(db.prepare('SELECT COUNT(*) FROM card_run_dependencies').pluck().get()).toBe(MAX_WHITEBOARD_NODES - 1);
 }, 30_000);
+
+it('plans a draft from a sub-board like any other, and leaves the sub-board itself out', () => {
+  const { store, projectId, mutate, data, todo, owner } = fixture();
+  const board = mutate({ kind: 'create-node', title: 'Pilot board', x: 0, y: 0, subBoard: true }).node!.id;
+  const inner = mutate({ kind: 'create-node', title: 'Pilot inside', x: 0, y: 0, boardId: board }).node!.id;
+  const before = data();
+  expect(before).toMatchObject({ cards: [{ id: inner, title: 'Pilot inside' }], excluded: { locked: 0 } });
+  data(apply(before.digest, todo, [edit(inner)]));
+  expect(store.snapshot(projectId).cards).toMatchObject([{ title: 'Pilot inside' }]);
+  // The box stays on its level and now stands for the card.
+  expect(readTeamWhiteboard(store, { projectId, credential: owner.credential, levels: true }).nodes.find(node => node.id === inner))
+    .toMatchObject({ boardId: board, planState: 'accepted', reference: { kind: 'card' } });
+});
