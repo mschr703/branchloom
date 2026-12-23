@@ -50,6 +50,10 @@
 .pp-dialog .pp-message[role="alert"] { color: var(--danger); }
 .pp-dialog .pp-message button { margin-left: 8px; }
 .pp-dialog .pp-receipt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.pp-dialog .pp-undo { padding-block: 0; }
+.pp-dialog .pp-undo:empty { display: none; }
+.pp-dialog .pp-undo button { margin-left: 0; }
+.pp-undo .idea-transfer { margin-bottom: 0; }
 .pp-receipt > span { display: flex; align-items: center; gap: 8px; font-weight: 550; }
 .pp-dialog .pp-receipt button { margin-left: 0; }
 .pp-receipt p { flex-basis: 100%; }

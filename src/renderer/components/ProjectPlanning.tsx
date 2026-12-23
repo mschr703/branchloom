@@ -10,6 +10,7 @@ import { planningText } from './project-planning-language';
 import { teamManagerText } from './team-manager-language';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { ProjectPlanningDraft } from './ProjectPlanningDraft';
+import { IdeaTransferUndo } from './IdeaTransferUndo';
 import { ManualIdeaTransfer } from './ManualIdeaTransfer';
 import { PlanningInventoryList } from './ProjectPlanningList';
 import './project-planning.css';
@@ -23,6 +24,8 @@ type Props = {
   /** The goal asks to order existing cards, not to plan a project from a message. */
   organize?: boolean;
   disabled?: boolean;
+  /** Ideas that are already chosen when the dialog opens. A person can still change the choice. */
+  chosen?: string[];
   onApplied?: () => unknown;
   /** Offered after a transfer from the ideas, once the new cards are known. */
   onOpenCard?: (id: string) => unknown;
@@ -44,7 +47,7 @@ const boardMenuLabel = {
 const profileSources = { workflow: 'workflowManager', team: 'hostManager', device: 'deviceManager',
   ideas: 'ideaProfile', saved: 'savedProfile' } as const;
 
-export function ProjectPlanningButton({ scope, language, disabled, limitation, className = 'text-button', boardMenu, chatGoal, organize, onApplied, onOpenCard }: Props) {
+export function ProjectPlanningButton({ scope, language, disabled, limitation, className = 'text-button', boardMenu, chatGoal, organize, chosen, onApplied, onOpenCard }: Props) {
   const uiLanguage = useUiLanguage();
   const [opened, setOpened] = useState<{ key: string; goal?: string }>();
   const key = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId, scope.source, limitation]);
@@ -59,11 +62,11 @@ export function ProjectPlanningButton({ scope, language, disabled, limitation, c
         setOpened({ key, goal: chatGoal });
       }}>{!chatGoal && <ListTree size={16} aria-hidden />}{boardMenu ? boardMenuLabel[locale] : title}</button>
     {opened?.key === key && opened.goal === chatGoal && createPortal(<PlanningDialog key={key} scope={scope} limitation={limitation} language={locale}
-      chatGoal={chatGoal} close={() => setOpened(undefined)} onApplied={onApplied} onOpenCard={onOpenCard} />, document.body)}
+      chatGoal={chatGoal} chosen={chosen} close={() => setOpened(undefined)} onApplied={onApplied} onOpenCard={onOpenCard} />, document.body)}
   </>;
 }
 
-function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: access, chatGoal, close }: Props & { language: LanguagePreference; close: () => void }) {
+function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: access, chatGoal, chosen, close }: Props & { language: LanguagePreference; close: () => void }) {
   const ideas = scope.source === 'ideas';
   const manualOnly = ideas && access === 'noStart';
   const limitation = manualOnly ? undefined : access;
@@ -88,12 +91,16 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
   const transferButton = useRef<HTMLButtonElement>(null);
   const [receipt, setReceipt] = useState<{ count: number; column?: string; first?: string; recovered: boolean; heldFailed: boolean }>();
   const receiptButton = useRef<HTMLButtonElement>(null);
+  /** Only the transfer from this dialog. Older ones have their place in the collection. */
+  const [transferred, setTransferred] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  const preset = useRef(chosen);
   /** The answer to a transfer no longer names finished columns. */
   const columnNames = useRef(new Map<string, string>());
   for (const { id, name } of state?.boardColumns ?? []) columnNames.current.set(id, name);
   const [references, setReferences] = useState(0);
-  const busy = !!pending && pending !== 'status';
-  const saving = pending === 'apply' || pending === 'transfer';
+  const busy = undoing || !!pending && pending !== 'status';
+  const saving = undoing || pending === 'apply' || pending === 'transfer';
   const running = state?.status === 'running';
   const jobId = state?.jobId;
   const readOnly = state && !state.canPlan;
@@ -128,6 +135,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
           (currentScope.current.source === 'ideas') !== !!result.ideaColumns) throw Error();
       setError(undefined);
       if (created) {
+        setTransferred(true);
         const columnId = 'columnId' in action ? action.columnId : undefined;
         const first = action.action === 'apply' ? action.edits.findIndex(edit => !edit.reference) :
           action.action === 'transfer' ? action.ideaIds.findIndex(id => !action.references?.includes(id)) : -1;
@@ -163,9 +171,10 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
         if (result.digest !== preserveDigest) {
           // After a rejected or interrupted transfer, keep only chosen ideas that are still open. Never add new ones.
           const open = new Set(result.cards.map(card => card.id));
-          const kept = [...recheck ?? []].filter(id => open.has(id));
+          const kept = [...recheck ?? preset.current ?? []].filter(id => open.has(id));
+          preset.current = undefined;
           setSources(new Set(kept));
-          setTaken((recheck?.size ?? 0) - kept.length);
+          setTaken(recheck ? recheck.size - kept.length : 0);
         }
         selectAgent(result.agents.find(a => a.id === result.preferredAgentId)?.id ?? '');
       }
@@ -279,6 +288,14 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
         onClick={() => { close(); onOpenCard(receipt.first!); }}>{t('openFirst')}<ArrowUpRight size={14} aria-hidden /></button>}
       {receipt.recovered && <p>{t('transferSaved')}</p>}
       {receipt.heldFailed && <p role="alert">{t('heldFailed')}</p>}
+    </div>}
+    {transferred && choosing && !manual && onOpenCard && <div className="pp-message pp-undo">
+      <IdeaTransferUndo projectId={scope.projectId} team={scope.team} language={language} ideas={state.digest} disabled={busy} onBusy={setUndoing}
+        onUndone={async () => {
+          setReceipt(undefined);
+          await request({ action: 'read' }, undefined, undefined, sources);
+          try { await callback.current?.(); } catch { setError('refreshFailed'); }
+        }} onOpenCard={id => { close(); onOpenCard(id); }} />
     </div>}
     {!error && uncertain && <div className="pp-message" role="alert">{t('transferUnknown')}
       <button className="text-button" type="button" disabled={busy} onClick={reload}>{t('checkResult')}</button>

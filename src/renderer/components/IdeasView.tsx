@@ -469,7 +469,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       <div className="ideas-import-actions">
         <button className="text-button ideas-trello-entry" type="button" aria-haspopup="dialog" onClick={() => setShowTrelloImport(true)}
           disabled={busy || dirty} title={dirty ? t.saveTrello : t.importTrello}><ArrowDownToLine size={15} aria-hidden="true" /> {t.trello}</button>
-        {!snapshot.team && <ProjectPlanningButton scope={{ projectId, source: 'ideas' }} language={language} className="secondary-button"
+        {!snapshot.team && <ProjectPlanningButton scope={{ projectId, source: 'ideas' }} language={language} className="secondary-button" chosen={selectedIdeaIds}
           disabled={busy || dirty || loading || selectionMessagePending || !!message.trim()}
           onApplied={async () => {
             setConversionPreview(null); setJustTransferred(true);

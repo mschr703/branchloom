@@ -1302,3 +1302,114 @@ it('lets a person divide a note without a proposal and keeps the division out of
   await click('.pp-dialog > footer .primary-button');
   expect(sent()).toEqual([{ id: 'card2', priority: 'none', after: [] }]);
 });
+
+it('starts with the ideas that were chosen before and leaves everything else open', async () => {
+  state = { ...initial, ideaColumns };
+  await act(async () => root.render(<ProjectPlanningButton scope={ideaScope} language="de" chosen={['card2', 'gone', 'card1']} onApplied={applied} />));
+  await click('.pp-open');
+  const picked = () => [...document.querySelectorAll('.pp-row')].filter(row => row.querySelector('input:checked')).map(row => cards.find(card => row.textContent!.includes(card.title))!.id);
+  expect(picked().sort()).toEqual(['card1', 'card2']);
+  // An idea that cannot be planned is not an idea that somebody took in the meantime.
+  expect(get('.pp-dialog').textContent).not.toContain('nicht mehr offen');
+  await click('.pp-select input:checked');
+  const [left] = picked();
+  await act(async () => root.render(<ProjectPlanningButton scope={ideaScope} language="de" chosen={['card3']} onApplied={applied} />));
+  expect(picked()).toEqual([left]);
+  await click('.pp-dialog footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'start', ideaIds: [left] }));
+});
+
+it('never brings an earlier choice back after a transfer', async () => {
+  state = { ...initial, ideaColumns };
+  await act(async () => root.render(<ProjectPlanningButton scope={ideaScope} language="de" chosen={['card1', 'card2']} onApplied={applied} />));
+  await click('.pp-open');
+  await click('.pp-select input:checked');
+  await click('.pp-transfer-open');
+  await click('.pp-destinations button');
+  await click('.pp-dialog > footer .primary-button');
+  api.mockResolvedValueOnce({ ...initial, digest: 'second', ideaColumns, status: 'applied', created: 1, applied: 1, cardIds: ['a'] });
+  await click('.pp-dialog > footer .primary-button');
+  expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'transfer' }));
+  expect(document.querySelector('.pp-receipt')).not.toBeNull();
+  expect(document.querySelectorAll('.pp-select input:checked')).toHaveLength(0);
+});
+
+const opened = vi.fn();
+async function openForCards() {
+  opened.mockClear();
+  await act(async () => root.render(<ProjectPlanningButton scope={ideaScope} language="de" onApplied={applied} onOpenCard={opened} />));
+  await click('.pp-open');
+}
+
+it('takes the last transfer back from its receipt after showing what will leave the board', async () => {
+  const kept = { at: '2026-12-22T12:00:00.000Z', stamp: 's1', back: [{ ideaId: 'card0', cardId: 'a', title: cards[0]!.title }], stay: [{ cardId: 'b', title: cards[1]!.title, reason: 'edited' }] };
+  const ideaTransfer = vi.fn(async (input: { action: string }) => input.action === 'read' && ideaTransfer.mock.calls.length < 3 ? kept : null);
+  Object.assign(window.studio, { ideaTransfer });
+  state = columnPlan();
+  await openForCards();
+  expect(ideaTransfer).not.toHaveBeenCalled();
+  await click('.pp-scroll > :nth-child(1) .pp-select input');
+  await click('.pp-dialog > footer .primary-button');
+  api.mockResolvedValueOnce({ ...initial, digest: 'second', ideaColumns, status: 'applied', created: 2, applied: 2, cardIds: ['a', 'b'] });
+  await click('.pp-dialog > footer .primary-button');
+  expect(get('.pp-receipt').textContent).toContain('2');
+  applied.mockClear();
+  await click('.idea-transfer-line button');
+  expect(get('.idea-transfer').textContent).toContain(cards[1]!.title);
+  expect(opened).not.toHaveBeenCalled();
+  let finish = (_: null) => {};
+  ideaTransfer.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }) as never);
+  await click('.idea-transfer .primary-button');
+  // The dialog stays open until the answer is there.
+  expect(get<HTMLButtonElement>('.pp-dialog > header button').disabled).toBe(true);
+  state = { ...initial, digest: 'third', ideaColumns };
+  await act(async () => finish(null));
+  expect(ideaTransfer).toHaveBeenCalledWith({ projectId: ideaScope.projectId, action: 'undo', stamp: 's1', confirmed: true });
+  expect(document.querySelector('.pp-receipt')).toBeNull();
+  expect(get('.idea-transfer').textContent).toContain('Wieder offen: 1');
+  expect(applied).toHaveBeenCalledOnce();
+  expect(api).toHaveBeenLastCalledWith({ ...ideaScope, action: 'read' });
+  expect(get<HTMLButtonElement>('.pp-dialog > header button').disabled).toBe(false);
+  // The next choice starts without the old result.
+  await click('.pp-select input');
+  await click('.pp-dialog > footer .primary-button');
+  expect(document.querySelector('.idea-transfer')).toBeNull();
+});
+
+it.each([true, false])('offers no way back where the last transfer cannot be undone or shown', async openable => {
+  const last = { at: '2026-12-22T12:00:00.000Z', stamp: 's1', back: [{ ideaId: 'card0', cardId: 'a', title: cards[0]!.title }], stay: [] };
+  Object.assign(window.studio, { ideaTransfer: vi.fn(async () => openable ? null : last) });
+  state = columnPlan();
+  await (openable ? openForCards() : open(ideaScope));
+  await click('.pp-scroll > :nth-child(1) .pp-select input');
+  await click('.pp-dialog > footer .primary-button');
+  api.mockResolvedValueOnce({ ...initial, digest: 'second', ideaColumns, status: 'applied', created: 1, applied: 1, cardIds: ['a'] });
+  await click('.pp-dialog > footer .primary-button');
+  expect(document.querySelector('.pp-receipt')).not.toBeNull();
+  expect(document.querySelector('.idea-transfer')).toBeNull();
+});
+
+it('opens a card that has to stay on the board and closes the dialog for it', async () => {
+  Object.assign(window.studio, { ideaTransfer: vi.fn(async () => ({ at: '2026-12-22T12:00:00.000Z', stamp: 's1', back: [], stay: [{ cardId: 'b', title: cards[1]!.title, reason: 'used' }] })) });
+  state = columnPlan();
+  await openForCards();
+  await click('.pp-scroll > :nth-child(1) .pp-select input');
+  await click('.pp-dialog > footer .primary-button');
+  api.mockResolvedValueOnce({ ...initial, digest: 'second', ideaColumns, status: 'applied', created: 1, applied: 1, cardIds: ['b'] });
+  await click('.pp-dialog > footer .primary-button');
+  await click('.idea-transfer-line button');
+  await click('.idea-transfer li button');
+  expect(opened).toHaveBeenCalledExactlyOnceWith('b');
+  expect(document.querySelector('.pp-dialog')).toBeNull();
+});
+
+it('opens the plan with the notes that are ticked in the collection', async () => {
+  const notes = cards.map(card => ({ id: card.id, projectId: local.projectId, title: card.title, body: '', category: 'backlog', turns: [], cardId: null, createdAt: '2026-12-22T12:00:00.000Z', updatedAt: '2026-12-22T12:00:00.000Z' }));
+  Object.assign(window.studio, { ideas: vi.fn(async () => notes) });
+  state = { ...initial, ideaColumns };
+  const snapshot = { project: { id: local.projectId }, columns: [], cards: [], agents: [] } as unknown as ProjectSnapshot;
+  await act(async () => root.render(<IdeasView snapshot={snapshot} onOpenCard={vi.fn()} onPlanApplied={applied} mutate={async action => action()} language="de" />));
+  await click('.ideas-note-select input');
+  await click('.ideas-import-actions .pp-open');
+  expect(document.querySelectorAll('.pp-select input:checked')).toHaveLength(1);
+});
