@@ -11,6 +11,7 @@ import { TeamChangelogRuns } from './TeamChangelogRuns';
 import { projectActivityText } from '../team-project-language';
 import { useUiLanguage } from '../ui-language';
 import { viewName } from '../project-views';
+import { codeLimitText } from '../team-code-limit';
 import { ReportedChecks } from './JointCheckSummaryView';
 import './changelog.css';
 import './team-changelog.css';
@@ -50,7 +51,8 @@ function SharedHistory({ history, hours, onOpenCard, cardId }: {
   history: TeamHistory; hours: number; onOpenCard: TeamHistoryProps['onOpenCard']; cardId?: string;
 }) {
   const [selected, setSelected] = useState('');
-  const copy = projectActivityText[useUiLanguage()];
+  const language = useUiLanguage();
+  const copy = projectActivityText[language];
   const milestones = history.view === 'milestones';
   const since = startTime(history.observedAt, hours);
   const entries = history.entries.filter(entry => entry.at >= since && (!cardId || entry.links.some(link => link.cardId === cardId)));
@@ -69,7 +71,7 @@ function SharedHistory({ history, hours, onOpenCard, cardId }: {
       searchable={history.entries.length > 0}
       searchLabel={milestones ? 'Stände suchen' : undefined}
       searchHint="Nach Hash, Karte, Prüfung, Lauf oder Teammitglied suchen"
-      empty={searching => searching ? 'Keine passenden Git-Stände in den geladenen Daten.' :
+      empty={searching => history.codeLimit ? codeLimitText(language, history.codeLimit) : searching ? 'Keine passenden Git-Stände in den geladenen Daten.' :
         cardId ? copy.noResults :
         hours ? 'Keine Git-Stände im gewählten Zeitraum.' :
         milestones ? 'Hier erscheint der erste Prüfstand, den das Team als Projektbasis übernimmt.' :

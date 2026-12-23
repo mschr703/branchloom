@@ -1,5 +1,7 @@
 import type { TeamMemberRunSummary as VisibleRun } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
+import { codeLimitText } from '../team-code-limit';
+import { useUiLanguage } from '../ui-language';
 import './team-member-run-summary.css';
 
 const stateLabel: Record<VisibleRun['state'], string> = {
@@ -18,6 +20,7 @@ export const teamMemberRunStateLabel = (state: VisibleRun['state']): string => s
 export function TeamMemberRunSummary({ run, actorName, collisionAssessment }: {
   run: VisibleRun; actorName?: string; collisionAssessment?: TeamMemberCollisionAssessment | null;
 }) {
+  const language = useUiLanguage();
   const active = run.state === 'reserved' || run.state === 'dispatching' || run.state === 'running';
   const stopPending = (run.state === 'dispatching' || run.state === 'running') && Boolean(run.stopRequestedAt);
   const collisions = collisionAssessment?.runId === run.id ? collisionAssessment : null;
@@ -35,7 +38,7 @@ export function TeamMemberRunSummary({ run, actorName, collisionAssessment }: {
     {run.changedPaths.length > 0 ? <details className="team-member-run-paths"><summary>{run.changedPaths.length} gemeldete {run.changedPaths.length === 1 ? 'Datei' : 'Dateien'} ansehen</summary>
       <p>Relative Pfade vom Mitgliedergerät; Inhalt und Git-Diff liegen weiterhin dort.</p>
       <ul>{run.changedPaths.map((path) => <li key={path}><code>{path}</code></li>)}</ul>
-    </details> : !active ? <small>Keine geänderten Dateien gemeldet.</small> : null}
+    </details> : !active ? <small>{run.codeHidden ? codeLimitText(language, 'files') : 'Keine geänderten Dateien gemeldet.'}</small> : null}
     {collisions?.matches.length ? <aside className="team-member-run-collision" role="note" aria-label="Mögliche Dateikollision">
       <strong>Mögliche Dateikollision</strong>
       <p>Andere Mitgliederläufe meldeten dieselben Pfade. Ob sich der Code widerspricht, lässt sich erst beim Diff-Review beurteilen.</p>

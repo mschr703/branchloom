@@ -15,6 +15,7 @@ import { resultPreviewCopy } from './result-preview-copy';
 import type { LanguagePreference } from '../language';
 import { openCurrentCardPreview } from '../card-preview-open';
 import { readTeamHistory, type TeamHistory } from '../team-changelog';
+import { codeLimitFor, codeLimitText } from '../team-code-limit';
 import { projectActivityText } from '../team-project-language';
 import { readConfirmedProject } from './useTeamProjectRead';
 import { projectResultCopy } from './project-result-copy';
@@ -133,11 +134,12 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
       if (!retain) deadline = window.setTimeout(expire, MEMBER_RUN_STALE_AFTER_MS);
       try {
         const { data } = await readConfirmedProject({ workspaceId, projectId, expectedMemberId: account.current },
-          async (scope, { project }) => {
+          async (scope, { member, project }) => {
             if (request !== generation || project.archived) throw Error();
             account.current = scope.expectedMemberId;
             // Even members with start rights need only shared records here. Setup would inspect a local checkout.
-            const log = await readTeamHistory({ scope, canStartAgent: false }, 'changelog', projectActivityText[language]);
+            const log = await readTeamHistory({ scope, canStartAgent: false, codeLimit: codeLimitFor(member, project) },
+              'changelog', projectActivityText[language]);
             if (!log.jointBoard || !window.studio.teamProjectMembers) return log;
             const people = await window.studio.teamProjectMembers(scope);
             return { ...log, people };
@@ -178,13 +180,13 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
     {!history ? <div className="project-result-content">
       {history === null ? <p role="alert">{t.denied}</p> : <p role="status">{t.loading}</p>}
     </div> : <ResultPreview {...props} remote={history.scope} teamHistory={history}
-      version={version} website={<LiveProject projectId={projectId} language={language} remote={history.scope} />}>
+      version={version} website={!history.codeLimit && <LiveProject projectId={projectId} language={language} remote={history.scope} />}>
       <section>
         <h3>{t.sharedProofs}</h3>
         <div className="project-result-source">
           {t.asOf} {t.longDate.format(Date.parse(history.observedAt))}
         </div>
-        <p>{t.teamHint}</p>
+        <p>{history.codeLimit ? codeLimitText(language, history.codeLimit) : t.teamHint}</p>
         {history.jointBoard && history.people && <TeamJointResults board={history.jointBoard} members={history.people}
           workspaceId={workspaceId} projectId={projectId} memberId={history.scope.expectedMemberId} onCard={onOpenCard} />}
       </section>
@@ -205,7 +207,7 @@ function TeamResults(props: ViewProps & { remote: TeamAgentScope }) {
         </section>;
       })}
       {(history.basesMissing || history.reportsMissing || history.partial) && <p role="status">{t.partial}</p>}
-      {!history.entries.length && !history.basesMissing && !history.reportsMissing && <p>{t.noGit}</p>}
+      {!history.codeLimit && !history.entries.length && !history.basesMissing && !history.reportsMissing && <p>{t.noGit}</p>}
     </ResultPreview>}
   </Dialog>;
 }

@@ -760,3 +760,22 @@ it('limits report lookups, hides a superseded report and clears a denial from an
   expect(text()).toContain('Projektzugriff nicht bestätigt');
   expect(text()).not.toContain('Ada');
 });
+
+it('keeps the activity open without code rights, asks for no protected history and says why once', async () => {
+  const api = { ...studio(), reviewBaseHistory: vi.fn().mockRejectedValue(Error('Team action is not permitted for this project.')) };
+  const { render } = await mount(api, { board: historyLinked, canStartAgent: false, codeLimit: 'planning' });
+  await tick(20_000);
+  expect(text()).toContain('Erfolg gemeldet');
+  expect(text()).not.toContain('Projektzugriff nicht bestätigt');
+  expect(api.reviewBaseHistory).not.toHaveBeenCalled();
+  expect(api.teamJointOverview).not.toHaveBeenCalled();
+  const sources = find('.tpa-sources')!.textContent!;
+  expect(sources.split('Code-Belege sind bei „Nur Planung“ gesperrt').length).toBe(2);
+  expect(sources).not.toMatch(/Bestätigte Übernahmen stehen|Der Owner teilt Prüfberichte|nicht verfügbar|begrenzt/);
+  await render({ codeLimit: 'paused' });
+  expect(find('.tpa-sources')!.textContent).toContain('bis du ein GitHub-Konto bestätigst');
+  api.reviewBaseHistory.mockResolvedValue(basePage);
+  await render({ codeLimit: undefined });
+  expect(text()).toContain('Basisrevision 6');
+  expect(find('.tpa-sources')!.textContent).not.toContain('Code-Belege sind');
+});

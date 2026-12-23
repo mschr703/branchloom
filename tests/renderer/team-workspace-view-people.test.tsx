@@ -21,6 +21,7 @@ const presence = [{ memberId: teammate.id, displayName: teammate.displayName, ob
   view: 'board', cardId: 'design', editing: true }];
 
 let cleanup: () => Promise<void>;
+let mounted: ReturnType<typeof createRoot>;
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); });
 
 async function setup() {
@@ -44,7 +45,7 @@ async function setup() {
   vi.stubGlobal('studio', api);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div'); document.body.append(host);
-  const root = createRoot(host);
+  const root = mounted = createRoot(host);
   const missing = !HTMLDialogElement.prototype.showModal;
   if (missing) {
     HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -249,4 +250,27 @@ it('distinguishes a presence outage from a board outage and restores reports aft
   await refresh();
   expect(host.textContent).toContain('Laufend gemeldet');
   expect(host.textContent).toContain('Entwurf gerade bearbeitet');
+});
+
+it('gives a planning-only member an open activity view and no way into results they cannot see', async () => {
+  const planner = { ...teammate, workspaceId: scope.workspaceId, canStartAgent: false, planningOnly: true };
+  const linked = { ...board, columns: [], cards: [board.cards[0]!, { ...board.cards[0]!, id: 'api', title: 'Build API', memberRun: null }]
+    .map(card => ({ ...card, coordination: { id: 'pair', openQuestions: 0 } })) };
+  const { api, host, click } = await setup();
+  const guarded = { teamJointOverview: vi.fn(),
+    reviewBaseHistory: vi.fn().mockRejectedValue(new Error('Team action is not permitted for this project.')),
+    teamManagerCoordination: vi.fn().mockResolvedValue({ ...scope, canManage: false, canAnalyze: false, groups: [], proposals: [], truncated: false }) };
+  Object.assign(api, guarded);
+  api.teamWorkspace.mockResolvedValue({ ...workspace, member: planner, projects: [{ ...project, canStartAgent: false, canManageTask: false, canReadCode: false }] });
+  api.teamProjectMembers.mockResolvedValue([owner, { ...teammate, canStartAgent: false, planningOnly: true }]);
+  api.teamBoard.mockResolvedValue(linked);
+  await poll();
+  await click('[data-area=manager]');
+  expect(host.querySelector('.joint-trigger')).toBeNull();
+  await act(async () => mounted.render(<TeamWorkspaceView {...scope} area="activity" onOpenCard={vi.fn()} />));
+  await poll();
+  expect(host.querySelector('.team-project-activity')).not.toBeNull();
+  expect(host.textContent).not.toContain('Projektzugriff nicht bestätigt');
+  expect(host.querySelector('.joint-trigger')).toBeNull();
+  for (const call of [guarded.teamJointOverview, guarded.reviewBaseHistory]) expect(call).not.toHaveBeenCalled();
 });

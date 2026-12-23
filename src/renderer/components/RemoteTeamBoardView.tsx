@@ -74,6 +74,7 @@ import { TeamMemberResultPreview } from './TeamMemberResultPreview';
 import { TeamStepStart } from './TeamStepStart';
 import { TeamFollowNotice, TeamFollowStart } from './TeamFollowStart';
 import { TeamManagerAttention } from './TeamManagerAttention';
+import { codeLimitFor, codeLimitText, type CodeLimit } from '../team-code-limit';
 import { TeamAreaPanel, AreaStartNotice, useAreaExpiry } from './TeamWorkAreas';
 import { areasForMember } from '../team-work-areas';
 import type { TeamWorkAreas } from '../../shared/team-work-areas';
@@ -182,7 +183,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [managedColumn, setManagedColumn] = useState<string | null>();
   const [areaRefresh, setAreaRefresh] = useState(0);
   const [rights, setRights] = useState<{ archived?: boolean; canEditDraft: boolean; canManageTask: boolean; canStartAgent: boolean;
-    canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean; canCreateCard: boolean } | null>(null);
+    canShareResult: boolean; canProposePlan: boolean; canAcceptPlan: boolean; canCreateCard: boolean; codeLimit?: CodeLimit } | null>(null);
   const [canRequestStop, setCanRequestStop] = useState(false);
   const [canApplyPlanning, setCanApplyPlanning] = useState(false);
   const [checkoutPath, setCheckoutPath] = useState<string | null>(null);
@@ -476,7 +477,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         }
         setMemberRun(run);
         setPendingReports((current) => ({ ...current, [selectedId]: pending }));
-        if (run) {
+        if (run && !rights?.codeLimit) {
           const assessment = await window.studio.teamMemberRunCollisions({ workspaceId, projectId, runId: run.id })
             .catch(() => null);
           if (live) setCollisionAssessment(assessment);
@@ -493,12 +494,12 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       window.studio.teamMemberRunForCard({ workspaceId, projectId, cardId: selectedId }),
       window.studio.pendingTeamMemberReportForCard({ workspaceId, projectId, cardId: selectedId }).catch(() => null),
     ]).then(async ([run, pending]) => {
-        const assessment = run ? await window.studio.teamMemberRunCollisions({ workspaceId, projectId,
+        const assessment = run && !rights?.codeLimit ? await window.studio.teamMemberRunCollisions({ workspaceId, projectId,
           runId: run.id }).catch(() => null) : null;
         if (live) { setMemberRun(run); setPendingReports((current) => ({ ...current, [selectedId]: pending })); setCollisionAssessment(assessment); }
       }).catch(() => undefined); }, 3_000);
     return () => { live = false; clearInterval(timer); };
-  }, [workspaceId, projectId, selectedId, selected?.id, ownMemberId, rights?.canStartAgent, reloadToken]);
+  }, [workspaceId, projectId, selectedId, selected?.id, ownMemberId, rights?.canStartAgent, rights?.codeLimit, reloadToken]);
 
   useEffect(() => {
     if (!selectedId) return;
@@ -555,6 +556,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               canProposePlan: current.canProposePlan && project.canProposePlan,
               canAcceptPlan: current.canAcceptPlan && project.canAcceptPlan,
               canCreateCard: current.canCreateCard && canCreateCard,
+              codeLimit: codeLimitFor(workspace.member, project) ?? current.codeLimit,
             });
             if (!canManageAsAdmin) { setCanRequestStop(false); setCanApplyPlanning(false); }
           }
@@ -566,7 +568,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       if (access instanceof Error) throw access;
       const { workspace, project, canCreateCard, canManageAsAdmin } = access;
       sessionMember.current = workspace.member.id;
-      setBoard(next); setRights({ ...project, canCreateCard });
+      setBoard(next); setRights({ ...project, canCreateCard, codeLimit: codeLimitFor(workspace.member, project) });
       setCanRequestStop(canManageAsAdmin);
       setCanApplyPlanning(canManageAsAdmin);
       setOwnMemberId(workspace.member.id); setError('');
@@ -778,7 +780,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId} cards={board.cards}
         events={runEventsError ? [] : runEvents} observedAt={board.observedAt}
         animate={boardLayout === 'kanban' && !selected && !drag.draggingCardId} onOpenCard={selectCard} />}
-      {board && ownMemberId && !offline && !rights?.archived && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
+      {board && ownMemberId && !offline && !rights?.archived && !rights?.codeLimit && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
           board={board} members={members} key={ownMemberId} onCard={selectCard} />}
       <div className="board-header-tools">
         <BoardTools language={language} team>
@@ -1165,11 +1167,12 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             focusToken={reviewFocus?.cardId === selected.id ? reviewFocus.token : undefined} />
           <div className="remote-card-evidence">
             <ReviewCardLink id={selected.id} />
-            {onOpenDesignProofs && ownMemberId && !offline && !rights.archived && <TeamCardProofLink key={ownMemberId + selected.id}
+            {onOpenDesignProofs && ownMemberId && !offline && !rights.archived && !rights.codeLimit && <TeamCardProofLink key={ownMemberId + selected.id}
               workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId} cardId={selected.id} revision={selected.revision}
               active={part === 'review'} language={language} onOpen={() => onOpenDesignProofs(selected.id, ownMemberId)} />}
           </div>
-          {selected.coordination && ownMemberId && !offline && !rights.archived && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
+          {rights.codeLimit && (selected.coordination || visibleMemberRun) && <p className="remote-card-code-limit">{codeLimitText(language, rights.codeLimit)}</p>}
+          {selected.coordination && ownMemberId && !offline && !rights.archived && !rights.codeLimit && <TeamJointResults workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
               board={board} members={members} key={`results:${ownMemberId}:${selected.id}`} groupId={selected.coordination.id} onCard={switchDetail} />}
           {visibleMemberRun?.state === 'succeeded' && visibleMemberRun.exitCode === 0 &&
             visibleMemberRun.actorId === ownMemberId ? <TeamMemberResultPreview key={visibleMemberRun.id} workspaceId={workspaceId}

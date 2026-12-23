@@ -2,6 +2,7 @@ import type { CollaborativeTeamBoard } from '../main/team-remote-client';
 import type { TeamAgentScope } from '../shared/team-agent-setup';
 import { reviewBaseMessages } from '../shared/team-review-base';
 import { activityAccessDenied } from './team-activity-timeline';
+import { codeLimitFor } from './team-code-limit';
 import { projectActivityText } from './team-project-language';
 import { teamCardNumbers } from './team-card-numbers';
 import { adoptedBases, combinedTests, reportTargets, sharedGitReport,
@@ -30,7 +31,8 @@ export async function historyAccess({ workspaceId, projectId, expectedMemberId }
   const project = projects.find(item => item.id === projectId);
   if (!project || member.revokedAt !== null || !member.id || member.workspaceId !== workspaceId ||
     (expectedMemberId !== undefined && member.id !== expectedMemberId)) throw Error();
-  return { scope: { workspaceId, projectId, expectedMemberId: member.id }, canStartAgent: project.canStartAgent === true && !project.archived };
+  return { scope: { workspaceId, projectId, expectedMemberId: member.id }, canStartAgent: project.canStartAgent === true && !project.archived,
+    codeLimit: codeLimitFor(member, project) };
 }
 
 async function currentReports(scope: Scope, board: Board, t: typeof projectActivityText.de) {
@@ -69,18 +71,20 @@ function sources(board: Board, events: TeamGitEvent[], memberId: string) {
   return { runs, entries };
 }
 
-export async function readTeamHistory({ scope, canStartAgent }: Awaited<ReturnType<typeof historyAccess>>, view: TeamHistoryView,
+export async function readTeamHistory({ scope, canStartAgent, codeLimit }: Awaited<ReturnType<typeof historyAccess>>, view: TeamHistoryView,
   t = projectActivityText.de) {
   const changelog = view === 'changelog';
   const [board, history, setup] = await Promise.all([
     window.studio.teamBoard(scope),
-    optionalRead(() => window.studio.reviewBaseHistory(scope)),
+    // Without code rights the coordinator refuses every record. Asking anyway would look like lost access.
+    codeLimit ? null : optionalRead(() => window.studio.reviewBaseHistory(scope)),
     // The milestones setup panel owns its own authenticated refresh and any open confirmation.
     changelog && canStartAgent ? optionalRead(() => window.studio.teamAgentSetup(scope)) : null,
   ]);
   if (!Number.isFinite(Date.parse(board.observedAt))) throw Error();
   const bases = history && await optionalRead(() => adoptedBases(history, scope.projectId, board, t));
-  const reports = changelog && board.cards.some(card => card.coordination)
+  const joint = changelog && !codeLimit && board.cards.some(card => card.coordination);
+  const reports = joint
     ? await optionalRead(() => currentReports(scope, board, t)) : { entries: [], partial: false };
   const events = [...(bases ?? []), ...(reports?.entries ?? [])];
   // The adoption history already comes in authoritative descending revision order.
@@ -88,13 +92,13 @@ export async function readTeamHistory({ scope, canStartAgent }: Awaited<ReturnTy
   const { runs, entries } = sources(board, events, scope.expectedMemberId);
   return {
     resultCards: board.cards.map(({ id, title }) => ({ id, title })),
-    jointBoard: changelog && board.cards.some(card => card.coordination) ? board : undefined,
-    view, scope, canStartAgent, observedAt: board.observedAt, entries, runs: changelog && canStartAgent ? runs : [],
+    jointBoard: joint ? board : undefined,
+    codeLimit, view, scope, canStartAgent, observedAt: board.observedAt, entries, runs: changelog && canStartAgent ? runs : [],
     current: setup && setup.kind !== 'unset' && setup.commit && validOid(setup.commit)
       ? { commit: setup.commit, revision: setup.revision } : null,
-    basesMissing: !bases, reportsMissing: !reports,
-    partial: board.truncated || history?.truncated || reports?.partial ||
-      (bases && bases.length !== history?.entries.length) || entries.length !== events.length,
+    basesMissing: !codeLimit && !bases, reportsMissing: !reports,
+    partial: !codeLimit && (board.truncated || history?.truncated || reports?.partial ||
+      (bases && bases.length !== history?.entries.length) || entries.length !== events.length),
   };
 }
 

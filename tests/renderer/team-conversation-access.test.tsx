@@ -86,7 +86,8 @@ it('preserves owner edits across refresh, shows conflicts and hides all private 
       history: [{ question: 'Private question', reply: 'Private answer' }],
       draft: { text: 'Server ' + revision, requestScreenshot: false } } : undefined };
   });
-  const f = fixture({ teamDesignGuide: load });
+  const f = fixture({ teamDesignGuide: load,
+    teamWorkspace: async () => ({ member: { id: data.memberId }, projects: [{ id: data.projectId }] }) });
   const view = (member?: string) => <SharedDesignView {...f.scope} expectedMemberId={member} registerLeaveGuard={f.registerLeaveGuard} />;
   const field = '#design-rule-text';
   try {

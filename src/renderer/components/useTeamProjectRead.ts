@@ -15,7 +15,7 @@ async function confirmMember({ workspaceId, projectId, expectedMemberId }: TeamR
 }
 
 export type TeamProjectAccess = Awaited<ReturnType<typeof confirmMember>>;
-const rights = ['canEditDraft', 'canManageTask', 'canStartAgent', 'canShareResult', 'canProposePlan', 'canAcceptPlan'] as const;
+const rights = ['canEditDraft', 'canManageTask', 'canStartAgent', 'canShareResult', 'canReadCode', 'canProposePlan', 'canAcceptPlan'] as const;
 
 /** Some shared snapshots carry a project ID but no reader ID. Confirm the same reader on both sides of the read. */
 export async function readConfirmedProject<T>(target: TeamReadScope,

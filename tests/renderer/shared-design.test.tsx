@@ -54,6 +54,8 @@ it('shows approved team rules to a reader and a separate explicit decision to th
   vi.stubGlobal('studio', {
     teamDesignGuide: vi.fn().mockResolvedValueOnce({ ...scope, memberId: 'm', approved })
       .mockResolvedValueOnce({ ...scope, memberId: 'o', approved, ownerGuide }),
+    teamWorkspace: vi.fn().mockResolvedValueOnce({ member: { id: 'm' }, projects: [{ id: 'p' }] })
+      .mockResolvedValueOnce({ member: { id: 'o' }, projects: [{ id: 'p' }] }),
     teamDesignProofs: async () => [{ sessionId: 'run', cardId: 'card', cardTitle: 'Market', revision: 1,
       source: 'agent', capturedAt: '2026-03-01T10:00:00Z', image: 'data:image/png;base64,c3ludGhldGlj' }],
     decideTeamDesign,

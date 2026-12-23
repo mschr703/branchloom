@@ -26,6 +26,7 @@ import { memberMonogram, ProfileButton, TeamPortrait } from './TeamProfile';
 import { TeamAgentSetupPanel, TeamAgentStartControl } from './TeamAgentSetupPanel';
 import { TeamMemberReviewInbox } from './TeamMemberReviewInbox';
 import { TeamManagerAttention } from './TeamManagerAttention';
+import { codeLimitFor } from '../team-code-limit';
 import { TeamProjectActivity } from './TeamProjectActivity';
 import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
 import { TeamPlanRequestInbox } from './TeamPlanRequestInbox';
@@ -487,6 +488,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   }, [membersVisible]);
   const [managerRunFocus, setManagerRunFocus] = useState<{ cardId: string; runId: string; token: number } | null>(null);
   const selectedProject = workspace?.projects.find((item) => item.id === projectId);
+  const codeLimit = workspace && selectedProject ? codeLimitFor(workspace.member, selectedProject) : undefined;
   const identity = useContext(AccountActions);
   const a = accountText(useUiLanguage());
   const archived = selectedProject?.archived === true;
@@ -635,8 +637,8 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
     {status}
     {selectedProject && memberId && board && <TeamProjectActivity key={memberId} {...scoped}
       memberId={memberId} board={board} boardReadAt={readStartedAt} offline={Boolean(error)}
-      onOpenCard={openCard} onReload={refreshMembers} canStartAgent={selectedProject.canStartAgent}
-      results={!managerOffline && board.cards.some(c => c.coordination) && <TeamJointResults {...scoped}
+      onOpenCard={openCard} onReload={refreshMembers} canStartAgent={selectedProject.canStartAgent} codeLimit={codeLimit}
+      results={!managerOffline && !codeLimit && board.cards.some(c => c.coordination) && <TeamJointResults {...scoped}
         board={board} memberId={memberId} members={members} onCard={openCard} />}
       attention={overview => <TeamManagerAttention {...scoped} memberId={memberId} members={members} board={board}
         roleRevision={members?.find(member => member.id === memberId)?.roleRevision} canManage={!!admin && selectedProject.canAcceptPlan}
@@ -740,7 +742,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
             : <TeamManagerSettingsPanel workspaceId={workspaceId} expectedMemberId={memberId} isOwner={owner} localOwner={Boolean(localOwner)}
               onQuestion={!managerOffline && !owner && selectedProject.canEditDraft ? () => openDiscussion() : undefined} />}
           {!archived && !managerOffline && <TeamManagerDeputyPanel key={'deputy:' + memberId} state={deputy} owner={owner} members={members ?? []} />}
-          {board && memberId && !managerOffline && !archived && <TeamJointResults key={'joint:' + memberId} {...scoped} memberId={memberId}
+          {board && memberId && !managerOffline && !archived && !codeLimit && <TeamJointResults key={'joint:' + memberId} {...scoped} memberId={memberId}
             board={board} members={members} onCard={managerEditing ? undefined : onOpenCard} />}
           {board && !archived && <ManagerRunOrder key={selectedProject.id} cards={board.cards} offline={managerOffline}
             onOpenCard={!managerEditing && !managerOffline ? onOpenCard : undefined} />}

@@ -4,6 +4,7 @@ import { PROOF_DENIED, PROOF_HEIGHT, PROOF_MAX, PROOF_TTL, PROOF_UNAVAILABLE, PR
 import { DesignProofs, ProofCard } from './DesignProofs';
 import { useUiLanguage } from '../ui-language';
 import { previewLabels } from './design-preview-language';
+import { codeLimitText, type CodeLimit } from '../team-code-limit';
 
 function ReviewImage({ picture, title, onReady }: { picture: string; title: string; onReady?: () => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -40,19 +41,20 @@ function reason(error: unknown) {
 type Pending = ProofPreview & { runId: string };
 type Props = { onOpenCard?: (cardId: string) => void | Promise<void>; refresh?: number } & (
   | { hosted?: false; scope: ProofScope; projectName: string; teamRuleRevision?: number | null;
-      reviewAllowed?: boolean; ownerView?: boolean; cardId?: string }
+      reviewAllowed?: boolean; ownerView?: boolean; cardId?: string; codeLimit?: CodeLimit }
   | { hosted: true; scope: HostedProofScope; projectName?: never; teamRuleRevision?: never;
-      reviewAllowed?: never; ownerView?: never; cardId?: never }
+      reviewAllowed?: never; ownerView?: never; cardId?: never; codeLimit?: never }
 );
 
 export function TeamDesignProofs(props: Props) {
   const identity = [props.scope.workspaceId, props.scope.projectId, props.hosted ? null : props.scope.expectedMemberId,
-    props.teamRuleRevision, props.reviewAllowed, props.ownerView, props.cardId];
+    props.teamRuleRevision, props.reviewAllowed, props.ownerView, props.cardId, props.codeLimit];
   return <ProofSession key={JSON.stringify(identity)} {...props} />;
 }
 
-function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView, reviewAllowed, onOpenCard, refresh, cardId }: Props) {
-  const t = previewLabels(useUiLanguage());
+function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView, reviewAllowed, onOpenCard, refresh, cardId, codeLimit }: Props) {
+  const language = useUiLanguage();
+  const t = previewLabels(language);
   const [list, setList] = useState<ProofList>();
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
@@ -101,7 +103,7 @@ function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView,
   }, [list]);
 
   useEffect(() => {
-    if (busy || reviewAllowed === false) return;
+    if (busy || codeLimit || reviewAllowed === false) return;
     let active = true;
     const load = async () => {
       const request = ++sequence.current;
@@ -123,7 +125,7 @@ function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView,
     const timer = setInterval(load, 20_000);
     window.addEventListener('focus', load);
     return () => { active = false; clearInterval(timer); window.removeEventListener('focus', load); };
-  }, [scope.workspaceId, scope.projectId, hosted, hosted ? null : scope.expectedMemberId, busy, refresh, reviewAllowed]);
+  }, [scope.workspaceId, scope.projectId, hosted, hosted ? null : scope.expectedMemberId, busy, refresh, reviewAllowed, codeLimit]);
 
   async function act(action: () => Promise<void>) {
     if (busy) return;
@@ -167,9 +169,10 @@ function ProofSession({ scope, projectName, hosted, teamRuleRevision, ownerView,
   return <>
     {!ownerView && local}
     {(loadError || error) && <p className="inline-error" role="alert">{cardId && loadError === PROOF_DENIED ? t('proofAccess') : loadError || error}</p>}
-    {(reviewAllowed === false || (reviewAllowed && list?.approvedRevision === null)) &&
-      <p className="design-proof-status">{t('proofRules')}</p>}
-    {reviewAllowed && !list && !loadError && !error && <p className="design-proof-status" role="status">{t('loadingCaptures')}</p>}
+    {codeLimit ? <p className="design-proof-status">{codeLimitText(language, codeLimit)}</p>
+      : (reviewAllowed === false || (reviewAllowed && list?.approvedRevision === null)) &&
+        <p className="design-proof-status">{t('proofRules')}</p>}
+    {reviewAllowed && !codeLimit && !list && !loadError && !error && <p className="design-proof-status" role="status">{t('loadingCaptures')}</p>}
     {list?.approvedRevision && <section className="design-proofs" aria-label="Bildfreigaben">
       <h3>{list.owner ? 'Für dich freigegebene Bilder' : 'Deine Bildfreigaben'}</h3>
       <p>Regeln v{list.approvedRevision} · Maximal {PROOF_MAX} Bilder pro Projekt für bis zu sieben Tage ab Laufende.

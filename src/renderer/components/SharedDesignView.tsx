@@ -10,6 +10,7 @@ import type { DesignGuide } from '../../shared/design-guide';
 import { useTeamConversationAccess, type ConversationAccessProps } from './useTeamConversationAccess';
 import { DesignGuidePanel } from './DesignGuidePanel';
 import { TeamDesignProofs } from './TeamDesignProofs';
+import { codeLimitFor } from '../team-code-limit';
 import './design-inspection.css';
 
 /** A direct route must resolve the original card before mounting either capture list. */
@@ -47,9 +48,11 @@ export function SharedDesignView(props: ConversationAccessProps & {
   const t = previewLabels(language);
   const { workspaceId, projectId, onOpenAgents, onOpenCard, registerLeaveGuard } = props;
   const { value: snapshot, refresh: recheck, error } = useTeamConversationAccess(props, async expectedMemberId => {
-    const value = await window.studio.teamDesignGuide({ workspaceId, projectId, expectedMemberId });
-    if (value.projectId !== projectId || value.workspaceId !== workspaceId) throw new Error();
-    return value;
+    const [value, { member, projects }] = await Promise.all([
+      window.studio.teamDesignGuide({ workspaceId, projectId, expectedMemberId }), window.studio.teamWorkspace(workspaceId)]);
+    const project = projects.find(item => item.id === projectId);
+    if (value.projectId !== projectId || value.workspaceId !== workspaceId || value.memberId !== member.id || !project) throw new Error();
+    return { ...value, codeLimit: codeLimitFor(member, project) };
   });
   const [decision, setDecision] = useState<{ identity: string; revision: number; approved: DesignGuide['approved'] }>();
   const [selection, setSelection] = useState<{ identity: string; view: 'chat' | 'rules' | 'proofs' }>();
@@ -72,7 +75,7 @@ export function SharedDesignView(props: ConversationAccessProps & {
   const approved = snapshot.ownerGuide && decision?.identity === identity && decision.revision > snapshot.ownerGuide.revision
     ? decision.approved : snapshot.approved;
   const proofs = showProofs && <TeamDesignProofs scope={scope} projectName={snapshot.projectName} cardId={cardId}
-    teamRuleRevision={approved?.revision ?? null} ownerView={Boolean(snapshot.ownerGuide)}
+    teamRuleRevision={approved?.revision ?? null} ownerView={Boolean(snapshot.ownerGuide)} codeLimit={snapshot.codeLimit}
     reviewAllowed={Boolean(approved?.requestScreenshot && approved.allowOwnerReview && approved.workspaceId === workspaceId)}
     onOpenCard={onOpenCard} refresh={proofRefresh} />;
   return <section className="shared-design" aria-label={t('team')} data-mode={view}>

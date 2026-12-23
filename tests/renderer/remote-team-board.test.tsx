@@ -3197,3 +3197,35 @@ it('takes a second team reader to the exact source even after the original revie
     expect(ui.createTeamCard).not.toHaveBeenCalled();
   } finally { await ui.cleanup(); }
 });
+
+it.each([['planning', 'Code-Belege sind bei „Nur Planung“ gesperrt'], ['paused', 'bis du ein GitHub-Konto bestätigst']])(
+  'names withheld code evidence on a card once and asks for none of it: %s', async (limit, reason) => {
+  const view = setup(false);
+  const sharedProofs = vi.fn(), teamDesignProofs = vi.fn(), teamJointOverview = vi.fn();
+  Object.assign(window.studio, { sharedProofs, teamDesignProofs, teamJointOverview });
+  view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0]!, coordination: { id: uuid('000000000023'), openQuestions: 0 } }] });
+  const member = { id: uuid('000000000092'), displayName: 'Sam', role: 'developer', ...(limit === 'planning' ? { planningOnly: true } : { codePaused: true }) };
+  const project = { id: projectId, name: 'Synthetic app', canEditDraft: true, canManageTask: false, canStartAgent: false, canShareResult: false, canReadCode: false };
+  view.teamWorkspace.mockResolvedValue({ member, projects: [project] });
+  view.teamMemberRunForCard.mockResolvedValue({ id: uuid('000000000099'), workspaceId, projectId, cardId,
+    actorId: uuid('000000000097'), deviceId: uuid('000000000096'), mutationId: uuid('000000000095'),
+    cardRevision: 0, baseCommit: 'a'.repeat(40), cardTitle: 'Build sign-in', state: 'succeeded',
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), expiresAt: new Date().toISOString(),
+    exitCode: 0, changedPaths: [], codeHidden: true });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app"
+      onTeam={() => undefined} onOpenDesignProofs={() => undefined} />); });
+    expect(view.host.querySelector('.joint-trigger')).toBeNull();
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    expect(view.host.textContent).toContain('Lauf beendet');
+    expect(view.host.textContent).not.toContain('Keine geänderten Dateien gemeldet');
+    expect(view.host.textContent!.split(reason).length).toBe(2);
+    expect(view.host.querySelector('.joint-trigger, .remote-card-proofs')).toBeNull();
+    for (const call of [view.teamMemberRunCollisions, sharedProofs, teamDesignProofs, teamJointOverview]) expect(call).not.toHaveBeenCalled();
+    // The same card shows everything again as soon as the coordinator confirms the right.
+    view.teamWorkspace.mockResolvedValue({ member: { id: member.id, displayName: 'Sam', role: 'developer' }, projects: [{ ...project, canReadCode: true }] });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.textContent).not.toContain('Code-Belege sind');
+    expect(view.host.querySelectorAll('.joint-trigger').length).toBeGreaterThan(0);
+  } finally { await view.cleanup(); }
+});

@@ -694,3 +694,25 @@ it.each([['en', 'Open static preview'], ['fr', 'Ouvrir l’aperçu statique'], [
   await mount(studio(), { language });
   expect(node('.project-result-static')?.textContent).toContain(label);
 });
+
+it('shows a planning-only member the result page without asking for code evidence or a live view', async () => {
+  const livePresentation = vi.fn();
+  const api = Object.assign(studio(), { livePresentation, teamManagerCoordination: vi.fn(), teamJointOverview: vi.fn(), teamProjectMembers: vi.fn() });
+  api.teamBoard.mockResolvedValue({ cards: cards.map(card => ({ ...card, coordination: { id: 'group', openQuestions: 0 } })),
+    recentMemberRuns: [], observedAt: at });
+  api.teamWorkspace.mockResolvedValue({ projects: [{ id: projectId, canStartAgent: false, canReadCode: false }],
+    member: { id: remote.expectedMemberId, workspaceId: remote.workspaceId, revokedAt: null, planningOnly: true } });
+  api.reviewBaseHistory.mockRejectedValue(Error('Team action is not permitted for this project.'));
+  await mount(api, { remote, snapshot: null });
+  expect(node('[role=alert]')).toBeNull();
+  expect(node('footer')).toBeTruthy();
+  expect(text().split('Code-Belege sind bei „Nur Planung“ gesperrt').length).toBe(2);
+  expect(node('.joint-trigger')).toBeNull();
+  for (const call of [api.reviewBaseHistory, api.teamManagerCoordination, api.teamJointOverview, livePresentation]) expect(call).not.toHaveBeenCalled();
+  api.teamWorkspace.mockResolvedValueOnce({ projects: [{ id: projectId, canStartAgent: false, canReadCode: false }],
+    member: { id: remote.expectedMemberId, workspaceId: remote.workspaceId, revokedAt: null, planningOnly: true } })
+    .mockResolvedValue({ projects: [{ id: projectId, canStartAgent: false }],
+      member: { id: remote.expectedMemberId, workspaceId: remote.workspaceId, revokedAt: null } });
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  expect(node('[role=alert]')).toBeTruthy();
+});

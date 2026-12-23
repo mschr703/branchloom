@@ -238,3 +238,16 @@ it('cancels a late preview token and clears the previous reader’s images on an
   expect(draw).not.toHaveBeenCalled();
   expect(host.textContent).not.toContain(local.cardTitle);
 });
+
+it('keeps own captures and explains withheld shared images without asking for them', async () => {
+  const { render, api, onOpenCard } = setup();
+  const member = { workspaceId: target.workspaceId, id: scope.expectedMemberId };
+  api.teamWorkspace.mockResolvedValue({ member: { ...member, planningOnly: true }, projects: [{ id: target.projectId, archived: false, canReadCode: false }] } as never);
+  await render(); await click('Kartenaufnahmen');
+  expect(api.sharedProofs).not.toHaveBeenCalled();
+  expect(host.querySelector('[role=alert]')).toBeNull();
+  expect(host.textContent!.split('Code-Belege sind bei „Nur Planung“ gesperrt').length).toBe(2);
+  await act(async () => source('figcaption').click());
+  expect(onOpenCard).toHaveBeenCalledExactlyOnceWith('local-card');
+  expect(host.textContent).not.toContain('Bild für Owner prüfen');
+});

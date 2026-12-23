@@ -26,6 +26,7 @@ const profile = {
   agents: async () => [{ id: 'planner', enabled: true, name: 'Rae', kind: 'codex' }],
   conversationAgent: async () => ({ settings: { agentId: 'planner' }, overrideId: 'planner', workflowId: null }),
 };
+const access = (projectId: string) => async () => ({ member: { id: scope.expectedMemberId }, projects: [{ id: projectId }] });
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -87,7 +88,7 @@ it('uses the owner’s suggestion in follow-ups, discards it without a write, an
   const decide = vi.fn(), discuss = vi.fn(async ({ question, expectedRevision }) => ({
     ...guide, revision: expectedRevision + 1, history: [{ question, reply: 'A new palette.' }], suggestedText: 'Blue light',
   }));
-  vi.stubGlobal('studio', { ...profile, teamDesignGuide, discussTeamDesign: discuss, decideTeamDesign: decide });
+  vi.stubGlobal('studio', { ...profile, teamWorkspace: access(scope.projectId), teamDesignGuide, discussTeamDesign: discuss, decideTeamDesign: decide });
   await act(async () => root.render(<SharedDesignView {...scope} />));
   expect(get('.design-chat-privacy').textContent).not.toContain('README');
   await click(rules);
@@ -117,7 +118,7 @@ it('blocks stale proposals after an owner refresh and clears all private UI when
   const decide = vi.fn();
   const discuss = vi.fn(async () => ({ ...latest, revision: 2, suggestedText: 'Private proposal',
     history: [{ question: 'Private question', reply: 'Private reply' }] }));
-  vi.stubGlobal('studio', { ...profile, teamDesignGuide: load, discussTeamDesign: discuss, decideTeamDesign: decide });
+  vi.stubGlobal('studio', { ...profile, teamWorkspace: access(originalScope.projectId), teamDesignGuide: load, discussTeamDesign: discuss, decideTeamDesign: decide });
   await act(async () => root.render(<SharedDesignView {...originalScope} />));
   await type('Private question'); await click(send);
   const refresh = () => act(async () => { window.dispatchEvent(new Event('focus')); });

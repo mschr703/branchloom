@@ -78,3 +78,16 @@ it('labels an open result from another Git base without claiming an exact file c
     expect(host.querySelector('[aria-label="Mögliche Dateikollision"]')).toBeNull();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
+
+it('never presents a withheld file list as a run without changes', async () => {
+  const host = document.createElement('div'); document.body.append(host);
+  const root = createRoot(host);
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(async () => { root.render(<TeamMemberRunSummary run={{ ...run, changedPaths: [], codeHidden: true }} />); });
+    expect(host.textContent).not.toContain('Keine geänderten Dateien gemeldet');
+    expect(host.textContent).toContain('Geänderte Dateien siehst du mit deinen Rechten nicht.');
+    await act(async () => { root.render(<TeamMemberRunSummary run={{ ...run, changedPaths: [] }} />); });
+    expect(host.textContent).toContain('Keine geänderten Dateien gemeldet');
+  } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});

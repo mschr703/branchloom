@@ -350,3 +350,17 @@ it('drops an open device confirmation on loss of start permission and keeps only
   expect(rows().map(row => row.dataset.commit)).toEqual([receipt.commit]);
   expect(api.useLocalReviewBase).not.toHaveBeenCalled();
 });
+
+it.each([[TeamChangelogView, true, 'Code-Belege sind bei „Nur Planung“ gesperrt'], [TeamMilestonesView, true, 'Code-Belege sind bei „Nur Planung“ gesperrt'],
+  [TeamChangelogView, undefined, 'bis du ein GitHub-Konto bestätigst']] as const)(
+  'opens the history without code rights and explains the gap instead of reporting lost access', async (View, planningOnly, reason) => {
+  const api = studio();
+  api.teamWorkspace.mockResolvedValue({ member: { ...workspace.member, ...(planningOnly && { planningOnly }) },
+    projects: [{ id: scope.projectId, canStartAgent: false, canReadCode: false }] });
+  for (const call of [api.reviewBaseHistory, api.teamJointOverview]) call.mockRejectedValue(Error('Team action is not permitted for this project.'));
+  await mount(api, {}, View);
+  expect(text().split(reason).length).toBe(2);
+  expect(text()).not.toMatch(/Projektzugriff nicht bestätigt|konnten nicht geladen werden|Der Ausschnitt ist begrenzt|erscheint der erste|erscheinen geteilte/);
+  expect(rows()).toEqual([]);
+  for (const call of [api.reviewBaseHistory, api.teamJointOverview]) expect(call).not.toHaveBeenCalled();
+});

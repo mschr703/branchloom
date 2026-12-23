@@ -3,6 +3,7 @@ import { ArrowUpRight, Check, ChevronDown, Circle, CircleAlert, Clock3, GitCommi
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamManagerCoordinationOverview } from '../../shared/team-manager-coordination';
 import { historyAccessDenied } from '../team-changelog';
+import { codeLimitText, type CodeLimit } from '../team-code-limit';
 import { MEMBER_RUN_STALE_AFTER_MS } from '../../shared/member-run-freshness';
 import { managerReportKey } from '../team-manager-attention';
 import { projectActivityText } from '../team-project-language';
@@ -25,6 +26,8 @@ type Props = {
   boardReadAt?: number;
   offline?: boolean;
   canStartAgent?: boolean;
+  /** Set while the coordinator keeps code evidence from this person. Nothing protected is asked for then. */
+  codeLimit?: CodeLimit;
   results?: ReactNode;
   attention?: (overview: TeamManagerCoordinationOverview | null) => ReactNode;
   onOpenCard: (cardId: string) => void;
@@ -78,7 +81,7 @@ function useProjectRead<T>(key: string, interval: number, read: (guard: Guard) =
 }
 
 function useActivitySources(props: Current, t: Text) {
-  const { board, memberId, onDenied } = props;
+  const { board, memberId, codeLimit, onDenied } = props;
   const now = Date.now();
   const scope = { ...projectScope(props), expectedMemberId: memberId };
   const recent = useProjectRead<ProjectHistory>('latest', 5_000, async guard => {
@@ -92,7 +95,7 @@ function useActivitySources(props: Current, t: Text) {
   const history = recent?.value && currentRead(recent.startedAt, now) ? recent.value : null;
   // Confirmed base changes outlive the file shares. Never reconstruct them from a current commit or a test.
   const canReadBases = typeof window.studio.reviewBaseHistory === 'function';
-  const baseKey = history && canReadBases && board.cards.length > 1 ? JSON.stringify([t.locale, board.cards.map(card => card.id).sort()]) : '';
+  const baseKey = history && canReadBases && !codeLimit && board.cards.length > 1 ? JSON.stringify([t.locale, board.cards.map(card => card.id).sort()]) : '';
   const baseRead = useProjectRead(baseKey, 20_000, async () => {
     const data = await window.studio.reviewBaseHistory(scope);
     return { entries: adoptedBases(data, scope.projectId, board, t), truncated: data.truncated };
@@ -106,7 +109,7 @@ function useActivitySources(props: Current, t: Text) {
     return visibleCoordination(value, board);
   }, onDenied);
   const overview = manager?.value && currentRead(manager.startedAt, now) ? manager.value : null;
-  const groups = overview ? reportTargets(overview, board) : [];
+  const groups = overview && !codeLimit ? reportTargets(overview, board) : [];
   const targets = groups.slice(0, reportLimit);
   const gitKey = targets.length ? t.locale + JSON.stringify(targets.map(({ group, sharedAt }) =>
     [group.groupId, group.revision, sharedAt, group.sharedChecks?.status.revision,
@@ -276,7 +279,8 @@ function useProviderSearch(props: Current, entries: ProjectEvent[], query: strin
 }
 
 function ActivityBody(props: Current) {
-  const t = projectActivityText[useUiLanguage()];
+  const language = useUiLanguage();
+  const t = projectActivityText[language];
   const { board, attention } = props;
   const { history, entries, recent, overview, incomplete, basesMissing } = useActivitySources(props, t);
   const [hours, setHours] = useState(0);
@@ -381,8 +385,10 @@ function ActivityBody(props: Current) {
       <p>{t.freshness}</p>
       {board.truncated && <p>{t.partialBoard}</p>}
       {incomplete && <p>{t.partialGroups}</p>}
-      <p>{t.proofs}</p>
-      <p>{basesMissing ? t.noBases : t.bases}</p>
+      {props.codeLimit ? <p>{codeLimitText(language, props.codeLimit)}</p> : <>
+        <p>{t.proofs}</p>
+        <p>{basesMissing ? t.noBases : t.bases}</p>
+      </>}
       {props.canStartAgent && <p>{t.usage} {t.agentScope}</p>}
     </details>
   </>;
@@ -425,7 +431,7 @@ function ActivitySession(props: Props) {
   </section>;
 }
 
-/** A different project or authenticated member starts with a completely empty view. */
+/** A different project, authenticated member or set of code rights starts with a completely empty view. */
 export function TeamProjectActivity(props: Props) {
-  return <ActivitySession key={JSON.stringify([props.workspaceId, props.projectId, props.memberId, props.canStartAgent])} {...props} />;
+  return <ActivitySession key={JSON.stringify([props.workspaceId, props.projectId, props.memberId, props.canStartAgent, props.codeLimit])} {...props} />;
 }
