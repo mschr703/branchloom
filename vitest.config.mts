@@ -9,6 +9,8 @@ export default defineConfig({
     // busy Windows laptops. Keep worker pressure bounded for native modules.
     maxWorkers: 1,
     testTimeout: 120_000,
+    // The setup before a test starts the same subprocesses.
+    hookTimeout: 120_000,
     ...(process.env.CI_WEIGHTED_SHARD === '1' ? { sequence: { sequencer: CiWeightedSequencer } } : {}),
   },
 });
