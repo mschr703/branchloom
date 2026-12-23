@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { checkedChangeCommand, checkedChangeList, checkedChangeResult, type TeamCardChangeCommand, type TeamCardChangeDecision } from '../../src/shared/team-card-change';
+import { MAX_CHANGE_CARDS } from '../../src/shared/card-change';
+import { changeForCard, checkedChangeCommand, checkedChangeList, checkedChangeResult, checkedManagerChange, type TeamCardChangeCommand, type TeamCardChangeDecision } from '../../src/shared/team-card-change';
 
 const scope = { workspaceId: randomUUID(), projectId: randomUUID(), expectedMemberId: randomUUID() };
 const cardId = randomUUID();
@@ -95,5 +96,47 @@ describe('the answer of a team server', () => {
     const submit = checkedChangeCommand(proposal({ mark: 'info' })) as TeamCardChangeDecision;
     expect(checkedChangeResult({ item, revision: null, repeated: false, agentLaunch: null }, submit).item.status).toBe('pending');
     expect(() => checkedChangeResult({ item: { ...item, cardId: randomUUID(), change: null }, revision: null, repeated: false, agentLaunch: null }, submit)).toThrow();
+  });
+});
+
+describe('a change that the team manager proposes', () => {
+  const other = randomUUID();
+
+  it.each([
+    { cardIds: [cardId], body: 'Der Preis steht am Automaten.' },
+    { cardIds: [cardId, other], body: 'Der Preis steht am Automaten.' },
+    { cardIds: [cardId], body: '', old: 'Preis offen' },
+    { cardIds: [cardId], body: '', title: 'Automat' },
+    { cardIds: [cardId], body: 'Neu', unplaced: true, later: true },
+    { cardIds: [cardId, other], body: '', plan: { columnId: other, due: null } },
+    { cardIds: [cardId], body: '', mark: 'info' },
+  ])('takes %o, so that each card can be submitted', change => {
+    expect(checkedManagerChange(change)).toEqual(change);
+    for (const id of change.cardIds) {
+      const input = proposal(changeForCard(id, checkedManagerChange(change)));
+      expect(checkedChangeCommand(input)).toEqual(input);
+    }
+  });
+
+  it('removes a passage without any new wording', () => {
+    expect(changeForCard(cardId, { cardIds: [cardId], body: '', old: 'Preis offen' })).toEqual({ cardId, old: 'Preis offen', text: '' });
+    expect(changeForCard(cardId, { cardIds: [cardId], body: '', title: 'Automat' })).toEqual({ cardId, title: 'Automat' });
+  });
+
+  it.each([
+    [null, 'nothing'],
+    [{ cardIds: [], body: 'Neu' }, 'no card'],
+    [{ cardIds: 'x', body: 'Neu' }, 'no list of cards'],
+    [{ cardIds: [cardId, cardId], body: 'Neu' }, 'the same card twice'],
+    [{ cardIds: Array.from({ length: MAX_CHANGE_CARDS + 1 }, () => randomUUID()), body: 'Neu' }, 'too many cards'],
+    [{ cardIds: [cardId, 'C2'], body: 'Neu' }, 'a card by number'],
+    [{ cardIds: [cardId], body: 'a'.repeat(8_001) }, 'a text that is too long'],
+    [{ cardIds: [cardId], body: 'a'.repeat(8_001), mark: 'info' }, 'a text that is too long beside a mark'],
+    [{ cardIds: [cardId], body: '' }, 'nothing to change'],
+    [{ cardIds: [cardId], body: 'Neu', title: 'a'.repeat(161) }, 'a title that is too long'],
+    [{ cardIds: [cardId], body: 'Neu', later: 'yes' }, 'a hint of another kind'],
+    [{ cardIds: [cardId], body: 'Neu', agentId: other }, 'an unknown field'],
+  ])('refuses %o, %s', (change, _reason) => {
+    expect(() => checkedManagerChange(change)).toThrow('Invalid team card change.');
   });
 });

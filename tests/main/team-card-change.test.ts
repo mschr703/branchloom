@@ -42,12 +42,14 @@ async function fixture(startAgent?: (cardId: string, agentId: string) => { id: s
   };
   /** An answer of the manager below which a change stands. */
   const reply = (isProtected: boolean) => {
+    const change = { cardIds: [f.card.id], body: 'Neu' };
     const message = randomUUID(), id = randomUUID(), now = new Date().toISOString();
     f.store.db.prepare(`INSERT INTO team_project_messages (id,workspace_id,project_id,mutation_id,author_id,author_name,body,created_at)
       VALUES (?,?,?,?,?,'Owner','Der Preis soll sichtbar sein.',?)`).run(message, f.scope.workspaceId, f.projectId, randomUUID(), host.member.id, now);
     f.store.db.prepare(`INSERT INTO team_manager_replies (id,workspace_id,project_id,mutation_id,requested_by,source_message_id,source_created_at,
-      question,body,cited_message_ids,agent_id,agent_name,created_at,protected_json) VALUES (?,?,?,?,?,?,?,'Frage','Antwort','[]','a','Nora',?,?)`)
-      .run(id, f.scope.workspaceId, f.projectId, randomUUID(), host.member.id, message, now, now, isProtected ? '{"body":"x","citedCards":[]}' : null);
+      question,body,cited_message_ids,agent_id,agent_name,created_at,protected_json,finding_json) VALUES (?,?,?,?,?,?,?,'Frage','Antwort','[]','a','Nora',?,?,?)`)
+      .run(id, f.scope.workspaceId, f.projectId, randomUUID(), host.member.id, message, now, now, isProtected ? JSON.stringify({ body: 'x', citedCards: [], change }) : null,
+        isProtected ? null : JSON.stringify({ change }));
     return id;
   };
   return { ...f, get store() { return f.store; }, host, scope, revision, cardNow: card, proposal, submit, apply, accept, reject, list, grant, second, reply };

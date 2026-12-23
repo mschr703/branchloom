@@ -19,12 +19,22 @@ export const changeFields = {
 };
 export const NO_CHANGE = 'Leave changeCards, changeOld, changeTitle, changeColumn and changeDue empty and use changeMark none and changePriority keep.';
 
-export const changeRule = 'Use suggestionKind change when the person wants something added, corrected or removed on one existing card, wants to keep one card as information or as a task, or wants one card in another column, with another day or priority. A plain wish such as “the price should be visible at the cola machine” is enough. A question is no wish. ' +
-  `Put the board ID of the card that was meant into changeCards. Only when several cards fit equally well, list up to ${MAX_CHANGE_CARDS} of them, the most likely first, and ask in the answer which one is meant. ` +
-  'suggestionBody is the new wording exactly as it should stand on the card, in the language of the card, without an introduction and without what the card already says. changeOld is the passage of that card that it replaces, copied word for word, or empty when the wording is added at the end. To remove a passage, put it into changeOld and leave suggestionBody empty. ' +
-  'changeTitle is a new title only when the person asks for one. changeMark is info or task only when nothing but this mark should change. Leave suggestionTitle and suggestionSteps empty. ' +
-  'changeColumn is the name of a column exactly as Columns lists it when this one card should lie there. Judge by name and purpose, so “the wheel is done” means the column for finished work. changeDue is the new planned day as YYYY-MM-DD, counted from today, or none to remove it. changePriority is the new priority, otherwise keep. These three can change together, but never with new wording, a title or a mark. When the person wants both, propose the new wording first and say that the rest comes after it. When a column with startsAgent would receive the card, say that an agent starts there. ' +
-  'Name the card in the answer, say in a sentence what would be different there, and never say that it has been changed. The person checks the draft and saves it. When the card already says what the person wants, use suggestionKind none and tell them. Several cards at once belong into organizeGoal.';
+const wish = 'when the person wants something added, corrected or removed on one existing card, wants to keep one card as information or as a task, or wants one card in another column, with another day or priority. A plain wish such as “the price should be visible at the cola machine” is enough. A question is no wish. ' +
+  `Put the board ID of the card that was meant into changeCards. Only when several cards fit equally well, list up to ${MAX_CHANGE_CARDS} of them, the most likely first, and ask in the answer which one is meant. `;
+const wording = (body: string) => `${body} is the new wording exactly as it should stand on the card, in the language of the card, without an introduction and without what the card already says. changeOld is the passage of that card that it replaces, copied word for word, or empty when the wording is added at the end. To remove a passage, put it into changeOld and leave ${body} empty. `;
+const titleAndMark = 'changeTitle is a new title only when the person asks for one. changeMark is info or task only when nothing but this mark should change. ';
+const place = 'changeColumn is the name of a column exactly as Columns lists it when this one card should lie there. Judge by name and purpose, so “the wheel is done” means the column for finished work. changeDue is the new planned day as YYYY-MM-DD, counted from today, or none to remove it. changePriority is the new priority, otherwise keep. These three can change together, but never with new wording, a title or a mark. When the person wants both, propose the new wording first and say that the rest comes after it. When a column with startsAgent would receive the card, say that an agent starts there. ' +
+  'Name the card in the answer, say in a sentence what would be different there, and never say that it has been changed. ';
+const several = 'Several cards at once belong into organizeGoal.';
+
+export const changeRule = 'Use suggestionKind change ' + wish + wording('suggestionBody') + titleAndMark + 'Leave suggestionTitle and suggestionSteps empty. ' + place +
+  'The person checks the draft and saves it. When the card already says what the person wants, use suggestionKind none and tell them. ' + several;
+
+/** A shared answer has only this kind of suggestion, so its fields say on their own whether there is one. */
+export const teamChangeFields = { changeBody: { type: 'string' }, ...changeFields };
+export const teamChangeRule = (describes: boolean) => 'Fill changeCards and the fields after it ' + wish + (describes ? wording('changeBody')
+  : 'changeBody is the new wording exactly as it should stand on the card, without an introduction. It joins the end of the description, which you have not read. Leave changeOld empty. When the person wants something there replaced or removed, say that this needs the descriptions. ') +
+  titleAndMark + place + 'The proposal stands below the answer. Whoever may plan this project submits it, and a project admin decides. When the card already says what the person wants, tell them and propose nothing. ' + several + ' Without such a wish, leave changeBody empty as well. ' + NO_CHANGE;
 
 interface Fields { cards: string[]; old: string; title: string; mark: string; body: string; column: string; due: string; priority: string }
 
@@ -71,6 +81,10 @@ function wantedPlan({ column, due, priority }: Fields, columns: readonly ChangeC
 type Reading = { suggestion: ProjectChatSuggestion | null; cards: Card[]; problem?: string };
 const draftFor = (meant: readonly Card[], text: string, change: Omit<CardChange, 'cardIds'> = {}): ProjectChatSuggestion =>
   ({ kind: 'change', title: meant[0]!.title, body: text, steps: [], change: { cardIds: meant.map(({ id }) => id), ...change } });
+
+/** Whether an answer without a kind of its own proposes anything. */
+export const proposesChange = ({ cards, old, title, mark, body, column, due, priority }: Fields) =>
+  cards.length > 0 || [old, title, body, column, due].some(Boolean) || mark !== 'none' || priority !== 'keep';
 
 /** What a person can check and save. Nothing here writes to a card. */
 export function readCardChange(fields: Fields, known: (id: string) => Card | undefined, references: readonly string[], columns: readonly ChangeColumn[]): Reading {

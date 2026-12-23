@@ -14,7 +14,7 @@ import { safeArchiveTitle } from './team-archive-requests';
 import { requireArchiveManager } from './team-card-archive';
 import { withheldCardDescription } from './team-card-brief';
 import { teamCardReferences } from './team-card-references';
-import { mayOpenDescriptions } from './team-manager-descriptions';
+import { mayOpenDescriptions, visibleReply } from './team-manager-descriptions';
 import { assertCardPlanningIdle, moveTeamCard, requireTeamProjectCapability, setTeamCardPlanning, setTeamCardPriority, setTeamCardTitle,
   teamAgentLaunch, teamMemberHasProjectCapability, type TeamMember } from './team-workspace';
 
@@ -112,11 +112,12 @@ function result(db: Database.Database, actor: TeamMember, row: Row, repeated: bo
     agentLaunch: row.status === 'accepted' && row.decided_by === actor.id ? teamAgentLaunch(db, actor.workspaceId, row.decision_mutation_id!) : null };
 }
 
-/** Whether an answer of this project was made from descriptions. */
-function replyProtected(db: Database.Database, actor: TeamMember, projectId: string, replyId: string): boolean {
-  const reply = db.prepare('SELECT protected_json FROM team_manager_replies WHERE id=? AND workspace_id=? AND project_id=?')
-    .get(replyId, actor.workspaceId, projectId) as { protected_json: string | null } | undefined;
-  if (!reply) throw Error(TEAM_CHANGE_GONE);
+/** Whether the answer above this change was made from descriptions. It has to propose something for this card. */
+function replyProtected(db: Database.Database, actor: TeamMember, projectId: string, replyId: string, cardId: string): boolean {
+  const reply = db.prepare('SELECT body,cited_cards_json,protected_json,finding_json FROM team_manager_replies WHERE id=? AND workspace_id=? AND project_id=?')
+    .get(replyId, actor.workspaceId, projectId) as Parameters<typeof visibleReply>[0] | undefined;
+  if (reply?.protected_json && !mayOpenDescriptions(db, actor.id, projectId)) throw Error(DENIED);
+  if (!reply || !visibleReply(reply, true).change?.cardIds.includes(cardId)) throw Error(TEAM_CHANGE_GONE);
   return reply.protected_json !== null;
 }
 
@@ -131,7 +132,7 @@ function submit(store: StudioStore, credential: string, input: Submitted, agentS
     if (prior.author_id !== actor.id || prior.submit_json !== command) throw Error(ARCHIVE_CHANGED);
     return result(db, actor, prior, true);
   }
-  const guarded = replyId !== null && replyProtected(db, actor, projectId, replyId) || change.old !== undefined;
+  const guarded = replyId !== null && replyProtected(db, actor, projectId, replyId, cardId) || change.old !== undefined;
   if (guarded && !mayOpenDescriptions(db, actor.id, projectId)) throw Error(DENIED);
   const { card, revision } = openCard(store, projectId, cardId);
   if (revision !== expectedRevision) throw Error(ARCHIVE_CHANGED);

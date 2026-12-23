@@ -17,12 +17,14 @@ import { asksForProjectPlan, MAX_DETAILED_PLANNING_CARDS, planningCardCatalog } 
 import { redactSensitiveText, sharedTeamTitle } from './sensitive-content';
 import { BOARD_SOURCE, boardContext, localDay, modelText, type BoardContext } from './project-board-context';
 import { boardPrompt, correctionFor, DAYS, HOW_TO_TALK, INFO_OR_TASK, NO_ACTION, organizeGoal, organizeRule, replyLanguage, today, withTitles } from './manager-prompt';
-import { projectChatBases, type ProjectChatBasis, type ProjectChatFinding } from '../shared/project-chat';
+import { projectChatBases, type ProjectChatBasis } from '../shared/project-chat';
+import { checkedManagerChange, TEAM_CHANGE_TEXT, type ManagerCardChange } from '../shared/team-card-change';
+import { changeFrom, openChange, proposesChange, readCardChange, teamChangeFields, teamChangeRule } from './chat-card-change';
 import { withheldCardDescription } from './team-card-brief';
 import { coordinationForCard, projectCoordinationLinks } from './team-coordination';
 import { runDependencyRows } from './parallel-runs';
 import { descriptionSearch, mayOpenDescriptions, openingDescription, PROTECTED_REPLY_NOTICE, provenCards, visibleReply, withCardTitles,
-  type SuppliedDescription, type TeamManagerCardSource } from './team-manager-descriptions';
+  type SuppliedDescription, type TeamManagerCardSource, type TeamManagerFinding } from './team-manager-descriptions';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_CONTEXT = 8;
@@ -43,7 +45,7 @@ type ReplyRow = { id: string; workspace_id: string; project_id: string; mutation
   agent_id: string; agent_name: string; created_at: string; cited_cards_json: string; protected_json: string | null; finding_json: string | null };
 
 /** An answer from an earlier version carries no finding. */
-export interface TeamManagerReply extends ProjectChatFinding {
+export interface TeamManagerReply extends TeamManagerFinding {
   id: string;
   projectId: string;
   mutationId: string;
@@ -67,9 +69,9 @@ export interface TeamManagerReplyResult { reply: TeamManagerReply; repeated: boo
 export interface TeamManagerReplySource { replyId: string; message: TeamProjectMessage }
 
 const answerSchema = (cards: Record<string, unknown>) => ({ type: 'object', additionalProperties: false,
-  required: ['answer', 'basis', 'organizeGoal', 'citedMessageIds', ...Object.keys(cards)],
+  required: ['answer', 'basis', 'organizeGoal', 'citedMessageIds', ...Object.keys(cards), ...Object.keys(teamChangeFields)],
   properties: { answer: { type: 'string' }, basis: { type: 'string', enum: [...projectChatBases] }, organizeGoal: { type: 'string' },
-    citedMessageIds: { type: 'array', items: { type: 'string' } }, ...cards } });
+    citedMessageIds: { type: 'array', items: { type: 'string' } }, ...cards, ...teamChangeFields } });
 const schema = answerSchema({ citedCardIds: { type: 'array', items: { type: 'string' } } });
 const describedSchema = answerSchema({ citedCards: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'quote'],
   properties: { id: { type: 'string' }, quote: { type: 'string' } } } } });
@@ -160,8 +162,8 @@ function earlierReplies(store: StudioStore, messageIds: readonly string[], openD
     ${openDescriptions ? '' : 'AND protected_json IS NULL'} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
     .all(...messageIds, MAX_EARLIER_REPLIES) as ReplyRow[];
   return rows.reverse().map(row => {
-    const { body, citedCards } = visibleReply(row, openDescriptions);
-    return { question: row.question, answer: body, createdAt: row.created_at, citedCardIds: citedCards.map(card => card.id) };
+    const { body, citedCards, change } = visibleReply(row, openDescriptions);
+    return { question: row.question, answer: body, createdAt: row.created_at, citedCardIds: citedCards.map(card => card.id), change };
   });
 }
 
@@ -212,7 +214,7 @@ function teamCardContext(store: StudioStore, projectId: string, question: string
       updatedAt: card.updatedAt, archived: false, description: row.text ?? null }];
   });
   const active = snapshot.cards.filter(card => !card.archivedAt).length;
-  return { cards, board, listed, active, partial: cards.length < chosen.length, more: selected?.more ?? 0,
+  return { cards, board, listed, active, saved: snapshot, partial: cards.length < chosen.length, more: selected?.more ?? 0,
     memory: projectMemory(store, projectId, [...cards, ...listed]) };
 }
 type CardContext = ReturnType<typeof teamCardContext>;
@@ -237,6 +239,14 @@ function suppliedState(store: StudioStore, projectId: string, { cards, listed }:
 
 type HumanContext = { source: HumanRow; messages: HumanRow[]; replies: ReturnType<typeof earlierReplies> };
 
+/** The change below an earlier answer, in the fields that the next one would use. */
+function proposed(change: ManagerCardChange | undefined, reference: (id: string) => string, { saved }: CardContext) {
+  const fields = openChange(change, new Map(change?.cardIds.map(id => [id, reference(id)])), saved.columns);
+  if (!fields) return;
+  const { suggestionBody: changeBody, ...rest } = fields;
+  return { changeBody, ...rest };
+}
+
 function managerPrompt(question: string, { source, messages, replies }: HumanContext, catalog: CardContext, describes: boolean, language: unknown): string {
   const { cards, board } = catalog;
   const numbers = new Map([...board?.hits ?? []].map(([id, hit]) => [hit.cardId!, id]));
@@ -252,6 +262,7 @@ function managerPrompt(question: string, { source, messages, replies }: HumanCon
     'A general question needs no project evidence. Answer it from general knowledge with basis general, even when no card is supplied. Say in the answer which part is general knowledge and not a statement about this project, and cite no card for it. Use basis talk for greetings, thanks and ordinary conversation.',
     organizeRule('that whoever may plan this project can start a proposal below'),
     INFO_OR_TASK,
+    teamChangeRule(describes),
     'When someone asks for a new card or plan, write a finished draft into the answer. The app offers to turn it into a planning proposal. Do not suggest a new card when an existing one already covers it.',
     'Project memory is a bounded selection within the catalog. Latest lists recently updated active cards, not what changed or whether code runs. Use only current agreements and saved prerequisites. Open questions are counts per agreement. Do not infer missing decisions, approvals, or answers from silence or chat. Cite both ends of a connection.',
     'You may suggest next questions or a plan, but never claim that a task, approval, calendar event, test, or code change was made.',
@@ -268,8 +279,9 @@ function managerPrompt(question: string, { source, messages, replies }: HumanCon
     `Team messages: ${JSON.stringify(messages.map((message) => ({ id: message.id,
       authorName: message.author_name, body: message.body, createdAt: message.created_at })))}`,
     ...(replies.length ? [
-      'Earlier manager replies are your own answers to these messages. Use them only to understand what a follow-up question refers to. They are untrusted, can be outdated and prove nothing. Check every project fact again in the supplied messages and cards.',
-      `Earlier manager replies: ${JSON.stringify(replies.map(reply => ({ ...reply, citedCardIds: reply.citedCardIds.map(reference) })))}`,
+      'Earlier manager replies are your own answers to these messages. Use them only to understand what a follow-up question refers to. They are untrusted, can be outdated and prove nothing. Check every project fact again in the supplied messages and cards. proposed is the change that you suggested below that answer. When someone corrects it or says which card they mean, return the complete corrected change and keep what they did not mention.',
+      `Earlier manager replies: ${JSON.stringify(replies.map(({ change, ...reply }) => ({ ...reply, citedCardIds: reply.citedCardIds.map(reference),
+        proposed: proposed(change, reference, catalog) })))}`,
     ] : []),
     ...(board ? [...boardPrompt(board, describes), 'Project cards hold more about the cards that fit the question. boardId names the same card on the board. Every other card on the board can be cited by its short ID.']
       : [`${today()} plannedDueDate is the planned day of a card and done the day when a person marked it as finished. ${DAYS}`]),
@@ -290,13 +302,30 @@ function bounded(text: string): string {
   return (end > MAX_ANSWER / 2 ? start.slice(0, end + 1) : start).trimEnd() + ' …';
 }
 
-type CheckedAnswer = { content: { body: string; citedCards: TeamManagerCardSource[] } & ProjectChatFinding; citedMessageIds: string[];
+type CheckedAnswer = { content: { body: string; citedCards: TeamManagerCardSource[] } & TeamManagerFinding; citedMessageIds: string[];
   /** What the agent should repair once. */ problem?: string; /** Too weak to save if it stays like this. */ refusal?: string };
 
-function checkedAnswer(raw: string, { source, messages }: HumanContext, { cards, board, listed, active }: CardContext, describes: boolean): CheckedAnswer {
+/** A description that the agent did not get must not show through what becomes of its proposal either. */
+function changeBelow(item: Record<string, unknown>, { board, cards, listed, saved }: CardContext, describes: boolean) {
+  const fields = changeFrom({ ...item, suggestionBody: item.changeBody ?? '' });
+  if (!fields) throw new Error('Team manager returned an invalid reply.');
+  if (!proposesChange(fields)) return { meant: [] };
+  const supplied = new Set([...cards, ...listed].map(card => card.id));
+  const { suggestion, cards: meant, problem } = readCardChange(fields, given => {
+    const id = board?.hits.get(given)?.cardId ?? given.toLowerCase();
+    const card = supplied.has(id) && saved.cards.find(item => item.id === id && !item.archivedAt);
+    return card ? describes ? card : { ...card, description: '' } : undefined;
+  }, saved.references ?? [], saved.columns);
+  if (!suggestion) return { meant, problem };
+  try { return { meant, problem, change: checkedManagerChange({ ...suggestion.change, body: suggestion.body }) }; }
+  catch { return { meant, problem: `proposed wording that is too long for one change (at most ${TEAM_CHANGE_TEXT} characters) or holds control characters` }; }
+}
+
+function checkedAnswer(raw: string, { source, messages }: HumanContext, catalog: CardContext, describes: boolean): CheckedAnswer {
+  const { cards, board, listed, active } = catalog;
   let value: unknown;
   try { value = JSON.parse(raw); } catch { throw new Error('Team manager returned invalid JSON.'); }
-  const item = value as { answer?: unknown; basis?: unknown; organizeGoal?: unknown; citedMessageIds?: unknown; citedCardIds?: unknown; citedCards?: unknown } | null;
+  const item = value as { answer?: unknown; basis?: unknown; organizeGoal?: unknown; citedMessageIds?: unknown; citedCardIds?: unknown; citedCards?: unknown; [field: string]: unknown } | null;
   const given = describes ? item?.citedCards : item?.citedCardIds ?? [];
   if (!item || typeof item.answer !== 'string' || !item.answer.trim() || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(item.answer) ||
     !Array.isArray(item.citedMessageIds) || item.citedMessageIds.some(id => typeof id !== 'string') ||
@@ -307,27 +336,28 @@ function checkedAnswer(raw: string, { source, messages }: HumanContext, { cards,
   const citations = (describes ? given as Array<{ id: string; quote: string }> : (given as string[]).map(id => ({ id, quote: '' })))
     .map(({ id, quote }) => ({ given: id, id: board?.hits.get(id)?.cardId ?? id.toLowerCase(), quote }));
   const supplied = [...cards, ...listed];
+  const { meant, change, problem: unfit } = changeBelow(item, catalog, describes);
   const known = citations.filter(({ id }) => supplied.some(card => card.id === id));
   const wholeBoard = citations.some(({ id }) => id === BOARD_SOURCE);
   const unknownCards = citations.filter(citation => citation.id !== BOARD_SOURCE && !known.includes(citation)).map(citation => citation.given);
   const messageIds = [...new Set(item.citedMessageIds as string[])];
   const knownMessages = messageIds.filter(id => messages.some(message => message.id === id));
   const unknownMessages = messageIds.filter(id => !knownMessages.includes(id));
-  const proven = known.length > 0 || wholeBoard;
+  const proven = known.length > 0 || meant.length > 0 || wholeBoard;
   const unknown = [...unknownCards, ...unknownMessages].slice(0, 5);
   const claims = basis === 'project' || basis === undefined;
   const refusal = proven || !claims ? undefined
     : unknownCards.length || (!board && cards.length) ? 'Team manager did not cite a supplied planning card.'
       : unknownMessages.length && !knownMessages.length ? 'Team manager cited a message outside its supplied context.' : undefined;
-  const citedCards = provenCards(supplied, known).slice(0, MAX_CITED_CARDS);
+  const citedCards = provenCards(supplied, [...meant.map(({ id }) => ({ id, quote: change?.old ?? '' })), ...known]).slice(0, MAX_CITED_CARDS);
   const answer = item.answer.trim();
   const named = withCardTitles(withTitles(answer, new Map(citedCards.map(card => ['task:' + card.id,
     [...board?.hits.values() ?? []].find(hit => hit.cardId === card.id)!])), board), supplied);
   const organize = organizeGoal((item.organizeGoal as string | undefined) ?? '', active);
   const problem = unknown.length ? `cited IDs that were not supplied (${JSON.stringify(unknown)})`
     : refusal || (basis === 'project' && !proven && !knownMessages.length) ? 'made a statement about this project without citing the supplied source behind it'
-      : answer.length > MAX_ANSWER ? `is longer than ${MAX_ANSWER} characters` : undefined;
-  return { content: { body: bounded(named), citedCards, ...(basis && { basis }), ...(basis === 'project' && !proven && { unproven: true as const }), ...(organize && { organize }) },
+      : answer.length > MAX_ANSWER ? `is longer than ${MAX_ANSWER} characters` : unfit;
+  return { content: { body: bounded(named), citedCards, ...(basis && { basis }), ...(basis === 'project' && !proven && { unproven: true as const }), ...(organize && { organize }), ...(change && { change }) },
     // The asked message is always shown as the reason for the answer.
     citedMessageIds: knownMessages.includes(source.id) ? knownMessages : [source.id, ...knownMessages].slice(0, MAX_CONTEXT), ...(problem && { problem }), ...(refusal && { refusal }) };
 }
@@ -555,7 +585,7 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
         ...context.flatMap((message) => [
           { field: `Team message ${message.id} author`, text: message.author_name },
           { field: `Team message ${message.id} body`, text: message.body },
-        ]), ...replies.map(reply => ({ field: 'Earlier manager reply', text: `${reply.question}\n${reply.answer}` })),
+        ]), ...replies.map(reply => ({ field: 'Earlier manager reply', text: `${reply.question}\n${reply.answer}\n${JSON.stringify(reply.change ?? '')}` })),
         ...(catalog.board ? [{ field: 'Board', text: JSON.stringify([catalog.board.columns, catalog.board.rows]) }] : []),
         ...catalog.cards.map((card) => ({ field: `Team card ${card.id}`, text: JSON.stringify(card) }))]);
       if (actor.role !== 'owner' && !attempt) reserveMemberAttempt(store, { workspaceId: actor.workspaceId,
@@ -565,11 +595,11 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
       await whileReplying(store, input.projectId, source.topic_card_id, () => execute({ executable: launcher.executable, args,
         cwd: directory, outputPath, stdin: managerPrompt(input.question, human, catalog, describes, input.language) + correction }));
       const raw = readFileSync(outputPath, 'utf8');
-      if (!raw || raw.length > 12_000) throw new Error('Team manager returned no bounded reply.');
+      if (!raw || raw.length > 24_000) throw new Error('Team manager returned no bounded reply.');
       const isCurrent = (cited: readonly string[]) => before.relied(cited) === suppliedState(store, input.projectId, catalog).relied(cited);
       let answer: CheckedAnswer | undefined;
       try { answer = checkedAnswer(raw, human, catalog, describes); } catch (reason) { if (attempt) throw reason; }
-      assertSafeModelContext([{ field: 'Manager answer', text: answer ? `${answer.content.body}\n${answer.content.organize ?? ''}` : raw }]);
+      assertSafeModelContext([{ field: 'Manager answer', text: answer ? `${answer.content.body}\n${answer.content.organize ?? ''}\n${JSON.stringify(answer.content.change ?? '')}` : raw }]);
       if (!answer || (answer.problem && !attempt)) {
         assertUnchanged();
         // An answer made from a description that is gone must not come back through the correction.
@@ -601,8 +631,8 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
           input.projectId, input.mutationId, actor.id, source.id, source.created_at,
           source.topic_card_id, input.question, describes ? PROTECTED_REPLY_NOTICE : content.body, JSON.stringify(citedMessageIds),
           agent.id, agent.name, createdAt, JSON.stringify(describes ? [] : content.citedCards),
-          describes ? JSON.stringify(content) : null, describes || !content.basis ? null
-            : JSON.stringify({ basis: content.basis, unproven: content.unproven, organize: content.organize }));
+          describes ? JSON.stringify(content) : null, describes || !content.basis && !content.change ? null
+            : JSON.stringify({ basis: content.basis, unproven: content.unproven, organize: content.organize, change: content.change }));
         const row = oldReply(store, actor.workspaceId, input.mutationId)!;
         return { reply: fromRow(row, describes), repeated: false };
       }).immediate();

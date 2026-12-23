@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { ProjectChatFinding } from '../shared/project-chat';
+import type { ManagerCardChange } from '../shared/team-card-change';
 import type { Card } from '../shared/types';
 import { titleRelevance } from './project-card-context';
 import { READ_DESCRIPTION, withheldCardDescription } from './team-card-brief';
@@ -14,6 +15,9 @@ const MAX_PASSAGE = 240;
 
 export interface TeamManagerCardSource { id: string; title: string; column: string; updatedAt: string;
   /** Exact passage of the approved description behind this link. */ quote?: string }
+export interface TeamManagerFinding extends ProjectChatFinding {
+  /** A change to an existing card that members submit and an admin decides. */ change?: ManagerCardChange;
+}
 export interface SuppliedDescription { description: string | null;
   descriptionState: 'complete' | 'excerpt' | 'empty' | 'withheld' | 'omitted' }
 type SuppliedCard = Omit<TeamManagerCardSource, 'quote'> & Partial<SuppliedDescription> & { nextStep?: string | null };
@@ -28,9 +32,9 @@ export function mayOpenDescriptions(db: Database.Database, memberId: string, pro
 }
 
 export function visibleReply(row: { body: string; cited_cards_json: string; protected_json: string | null; finding_json?: string | null }, allowed: boolean):
-  { body: string; citedCards: TeamManagerCardSource[]; usesDescriptions?: true; restricted?: true } & ProjectChatFinding {
+  { body: string; citedCards: TeamManagerCardSource[]; usesDescriptions?: true; restricted?: true } & TeamManagerFinding {
   const open = { body: row.body, citedCards: JSON.parse(row.cited_cards_json) as TeamManagerCardSource[],
-    ...JSON.parse(row.finding_json ?? '{}') as ProjectChatFinding };
+    ...JSON.parse(row.finding_json ?? '{}') as TeamManagerFinding };
   if (row.protected_json === null) return open;
   return { ...(allowed ? JSON.parse(row.protected_json) as typeof open : { ...open, restricted: true }), usesDescriptions: true };
 }

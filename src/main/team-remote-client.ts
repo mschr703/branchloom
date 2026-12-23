@@ -128,7 +128,7 @@ import { checkedTeamLabelCommand, checkedTeamLabelList, checkedTeamLabelReceipt,
 import { PROJECT_LABEL_REFUSED } from '../shared/project-labels';
 import { checkedReviewCommand, checkedReviewReceipt, checkedReviewSource, type ReviewSource,
   type ReviewTaskCommand } from '../shared/manager-review-task';
-import { checkedChangeCommand, checkedChangeList, checkedChangeResult, TEAM_CHANGE_INVALID, TEAM_CHANGE_REFUSED,
+import { checkedChangeCommand, checkedChangeList, checkedChangeResult, checkedManagerChange, TEAM_CHANGE_INVALID, TEAM_CHANGE_REFUSED,
   type TeamCardChangeCommand, type TeamCardChangeDecision, type TeamCardChangeResult, type TeamCardChanges } from '../shared/team-card-change';
 import { ARCHIVE_CHANGED, ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validArchiveStamp,
   checkedArchiveChange, checkedArchivePage, checkedArchiveQuery,
@@ -652,8 +652,9 @@ function checkedTeamManagerReply(value: unknown, projectId: string): TeamManager
         !validDate(source.updatedAt); }) ||
       new Set(item.citedCards.map((card) => record(card)?.id)).size !== item.citedCards.length)) ||
     [item.usesDescriptions, item.restricted].some(flag => flag !== undefined && flag !== true) ||
-    (item.restricted && (!item.usesDescriptions || (item.citedCards as unknown[] | undefined)?.length)))
+    (item.restricted && (!item.usesDescriptions || item.change || (item.citedCards as unknown[] | undefined)?.length)))
     throw new Error('Coordinator returned an invalid manager reply.');
+  if (item.change !== undefined) checkedManagerChange(item.change);
   return item as unknown as TeamManagerReply;
 }
 

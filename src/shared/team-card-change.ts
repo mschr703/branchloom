@@ -1,4 +1,4 @@
-import type { CardPlan } from './card-change';
+import { MAX_CHANGE_CARDS, type CardChange, type CardPlan } from './card-change';
 import { CARD_PRIORITIES } from './card-metadata';
 import { validCalendarDate } from './card-schedule';
 import { revision, scopeKeys, time, type ArchiveScope } from './team-card-archive';
@@ -38,6 +38,9 @@ export type TeamCardChangeCommand = ({ action: 'list' } & ArchiveScope) | ({ act
   | ({ action: 'apply'; expectedAutoStart: boolean } & TeamCardChangeProposal)
   | ({ action: 'accept'; requestId: string; expectedRevision: number; expectedAutoStart: boolean; mutationId: string } & ArchiveScope)
   | ({ action: 'reject'; requestId: string; reason: string; mutationId: string } & ArchiveScope);
+/** What the manager proposes below its answer. `body` is the new wording. */
+export type ManagerCardChange = CardChange & { body: string };
+
 /** Everything that writes. */
 export type TeamCardChangeDecision = Exclude<TeamCardChangeCommand, { action: 'list' }>;
 
@@ -99,6 +102,22 @@ export function checkedCardChange(value: unknown): TeamCardChange {
       [wording, mark !== undefined, row.plan !== undefined].filter(Boolean).length !== 1) return refuse();
   return { cardId: id(row.cardId), ...(text !== undefined && { text }), ...(old !== undefined && { old }), ...(title !== undefined && { title }),
     ...(mark && { mark }), ...(row.plan !== undefined && { plan: plan(row.plan) }) };
+}
+
+/** The proposal for the one card that a person chose. Wording that found no place joins the end. */
+export function changeForCard(cardId: string, { body: text, old, title, mark, plan: place }: ManagerCardChange): TeamCardChange {
+  if (mark || place) return { cardId, ...(mark ? { mark } : { plan: place }) };
+  return { cardId, ...((text || old !== undefined) && { text }), ...(old !== undefined && { old }), ...(title !== undefined && { title }) };
+}
+
+/** Everything in it can be submitted for each of its cards. */
+export function checkedManagerChange(value: unknown): ManagerCardChange {
+  const row = fields(value, ['cardIds', 'body'], ['old', 'title', 'mark', 'plan', 'unplaced', 'later']), { cardIds, unplaced, later } = row;
+  if (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > MAX_CHANGE_CARDS || new Set(cardIds).size !== cardIds.length ||
+      [unplaced, later].some(flag => flag !== undefined && flag !== true)) return refuse();
+  const change = { ...row, cardIds: cardIds.map(id), body: body(TEAM_CHANGE_TEXT)(row.body) } as ManagerCardChange;
+  checkedCardChange(changeForCard(change.cardIds[0]!, change));
+  return change;
 }
 
 /** Rebuilt on both sides of a team connection, so nothing travels that the command does not name. */
