@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import type { ProjectSnapshot } from '../../shared/types';
-import { labelSuggestions } from '../card-labels';
 import type { LanguagePreference } from '../language';
 import { AgentIdentity } from './AgentIdentity';
 import { emptyTask, TaskComposer, taskStarted, type TaskDraft } from './TaskComposer';
@@ -51,7 +50,11 @@ export function LocalTaskComposer({ snapshot, language, columnId, title, refresh
     }
   }
   return <TaskComposer project={project.name} columns={columns} draft={draft} change={change} language={language}
-    readers={snapshot.team && t('readersLabels')} labels={labelSuggestions(snapshot.cards, draft.labels)}
+    readers={snapshot.team && t('readersLabels')} labels={{ catalog: snapshot.projectLabels ?? [], create: async (name, color) => {
+      await window.studio.saveProjectLabel({ projectId: project.id, id: null, name, color, revision: null });
+      await refresh();
+      return true;
+    } }}
     files={{ note: t(snapshot.team ? 'filesShared' : 'filesLocal') }}
     warning={snapshot.queue?.state === 'running' && column?.name.trim().toLowerCase() === 'to do' ? t('queueRuns', column.name) : undefined}
     error={error} busy={busy} submit={() => void submit()} onClose={onClose} returnTo={returnTo}

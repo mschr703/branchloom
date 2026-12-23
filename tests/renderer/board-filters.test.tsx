@@ -441,10 +441,9 @@ describe('board filters and archive visibility', () => {
     expect(html).toContain('Schnellaktionen für „Aktive Suche“');
     expect(html).toContain('aria-expanded="false"');
     const activePanel = renderToStaticMarkup(createElement(CardPanel, { card: cards[0]!, snapshot, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined }));
-    expect(activePanel).toContain('aria-label="Neues Label"');
+    expect(activePanel).toContain('placeholder="Suchen oder neu eingeben"');
     expect(activePanel).toContain('aria-label="Label Kundenmail entfernen"');
     expect(activePanel).toContain('aria-label="Label Heute entfernen"');
-    expect(activePanel).toContain('Label anlegen oder auswählen');
     expect(activePanel).toContain('<option value="urgent" selected=""');
     const archived = renderToStaticMarkup(createElement(CardPanel, { card: cards[1]!, snapshot, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined }));
     expect(archived).toContain('Wiederherstellen');

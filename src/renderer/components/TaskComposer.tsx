@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import { CARD_FILE_LIMIT, type CardFileDraft } from '../../shared/new-card';
 import { DESCRIPTION_MAX } from '../../shared/team-card-description';
+import type { LabelColor, ProjectLabel } from '../../shared/project-labels';
 import type { CardPriority } from '../../shared/types';
 import { boardLabels } from '../board-language';
 import { languageLocale, type LanguagePreference } from '../language';
@@ -33,8 +34,8 @@ type Props = {
   /** Who will read the text, or why this person cannot write one. */
   readers?: string;
   describe?: boolean;
-  /** Labels used in the project. Without them the task has no labels yet. */
-  labels?: string[];
+  /** The labels of the project. Without them a new task cannot have any. */
+  labels?: { catalog: readonly ProjectLabel[]; create?: (name: string, color: LabelColor) => Promise<boolean> };
   /** Who will see the files. `refused` says why none can be attached. */
   files: { note: string } | { refused: string };
   /** Shown next to the button. With `blocked` nothing can be created until it is gone. */
@@ -159,7 +160,7 @@ export function TaskComposer({ project, columns, draft, change, language, detail
             {CARD_PRIORITIES.map(item => <option key={item.value} value={item.value}>{board(item.value)}</option>)}</select></label>}
         </div>
         {!column && <p className="task-composer-problem" role="alert">{cardCreateLabels(language)('columnGone')}</p>}
-        {labels && <CardLabelField labels={draft.labels} suggestions={labels} language={language} disabled={off} onChange={next => set({ labels: next })} />}
+        {labels && <CardLabelField labels={draft.labels} catalog={labels.catalog} onCreate={labels.create} language={language} disabled={off} onChange={next => set({ labels: next })} />}
         <details className="task-composer-run"><summary>{t('execution')}</summary>{execution}</details>
         {warning && <p className="task-composer-warning" role="status">{warning}</p>}
         {error && <p className="task-composer-problem" role="alert">{error}</p>}

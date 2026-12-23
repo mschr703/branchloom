@@ -91,7 +91,7 @@ export class TrelloConnection {
     const [boardValue, lists, labels] = await Promise.all([
       this.get(base, { fields: 'name' }, credential),
       this.get(`${base}/lists/all`, { fields: 'name' }, credential),
-      this.get(`${base}/labels`, { fields: 'name', limit: '1000' }, credential),
+      this.get(`${base}/labels`, { fields: 'name,color', limit: '1000' }, credential),
     ]);
     const board = record(boardValue);
     if (!board || board.id !== boardId || typeof board.name !== 'string' || !Array.isArray(lists) || !Array.isArray(labels) || labels.length >= 1000) {

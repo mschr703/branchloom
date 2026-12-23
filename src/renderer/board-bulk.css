@@ -12,3 +12,5 @@
 .board-bulk-more > summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .board-bulk-more-body { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:8px; }
 .board-bulk-result { margin:0 0 12px; color:var(--muted); font-size:.84rem; }
+/* The checkbox stands where the card number begins. */
+:root[data-theme] .board-card-wrap.is-selecting > .task-card .task-card-kicker { padding-left: 20px; }

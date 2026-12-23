@@ -9,6 +9,10 @@ import type { LanguagePreference } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { coreMessage, ideaToolProblem } from './idea-tools-problem';
 import { ideasCopy } from './ideas-language';
+import { PROJECT_LABEL_REFUSED } from '../../shared/project-labels';
+import type { TrelloLabelNames } from '../../shared/trello-labels';
+import { isLabelProblem, labelProblem } from './project-label-language';
+import { sameLabels, trelloLabelNames, TrelloSameLabels } from './TrelloSameLabels';
 import { trelloImportCount, trelloImportText, trelloLabelNote } from './trello-import-language';
 import './trello-connect.css';
 
@@ -68,6 +72,8 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [columnId, setColumnId] = useState(columns.find((column) => column.name.toLowerCase() === 'to do')?.id ?? columns[0]?.id ?? '');
   const [columnByListId, setColumnByListId] = useState<Record<string, string> | null>(null);
+  const [ownLabels, setOwnLabels] = useState<TrelloLabelNames>({});
+  const [labelError, setLabelError] = useState('');
   const [category, setCategory] = useState<IdeaCategory>('idea');
   const [filter, setFilter] = useState('');
   const [page, setPage] = useState(0);
@@ -89,6 +95,8 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
     return selectedIds.filter(id => ids.has(id));
   }, [matching, selectedIds]);
   const sourceLists = useMemo(() => [...new Map(preview?.cards.filter((card) => card.listId).map((card) => [card.listId!, card.listName ?? '']) ?? [])], [preview]);
+
+  const same = useMemo(() => preview && !ideasTarget ? sameLabels(preview, selectedIds) : [], [preview, ideasTarget, selectedIds]);
 
   useEffect(() => { if (cardListRef.current) cardListRef.current.scrollTop = 0; }, [currentPage, filter, preview]);
 
@@ -113,7 +121,7 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
     return () => { current = false; };
   }, []);
 
-  function clearPreview() { setPreview(null); setSelectedIds([]); setPage(0); setColumnByListId(null); setResult(null); setComparison(null); setReconciled(false); setPreviewBoardId(''); setPreviewMode(null); setError(''); }
+  function clearPreview() { setPreview(null); setSelectedIds([]); setPage(0); setColumnByListId(null); setOwnLabels({}); setLabelError(''); setResult(null); setComparison(null); setReconciled(false); setPreviewBoardId(''); setPreviewMode(null); setError(''); }
 
   async function signIn() {
     clearPreview(); setBusy('signin');
@@ -189,31 +197,43 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
       const next = ideasTarget
         ? mode === 'live' ? await window.studio.previewTrelloBoardIdeas({ projectId, boardId: selectedBoard }) : await window.studio.previewTrelloIdeas({ projectId, json })
         : mode === 'live' ? await window.studio.previewTrelloBoard({ projectId, boardId: selectedBoard }) : await window.studio.previewTrelloImport({ projectId, json });
-      setPreview(next); setPreviewMode(mode); setPreviewBoardId(mode === 'live' ? selectedBoard : ''); setSelectedIds(defaultTrelloSelection(next)); setPage(0); setColumnByListId(null);
+      setPreview(next); setPreviewMode(mode); setPreviewBoardId(mode === 'live' ? selectedBoard : ''); setSelectedIds(defaultTrelloSelection(next)); setPage(0); setColumnByListId(null); setOwnLabels({}); setLabelError('');
     } catch (reason) { setError(problem(reason)); }
     finally { setBusy(null); }
   }
 
+  const boardPreview = () => previewMode === 'live' ? window.studio.previewTrelloBoard({ projectId, boardId: previewBoardId }) : window.studio.previewTrelloImport({ projectId, json });
+
   async function accept() {
     if (!preview || !previewMode || previewMode === 'file' && !json || previewMode === 'live' && !previewBoardId || !ideasTarget && !columnId || selectedIds.length === 0) return;
-    setBusy('accept'); setError(''); setResult(null);
+    setBusy('accept'); setError(''); setLabelError(''); setResult(null);
+    const labelNames = preview.labels ? trelloLabelNames(same, ownLabels) : undefined;
     try {
       const accepted = ideasTarget
         ? previewMode === 'live'
           ? await window.studio.acceptTrelloBoardIdeas({ projectId, category, boardId: previewBoardId, fingerprint: preview.fingerprint, sourceIds: selectedIds })
           : await window.studio.acceptTrelloIdeas({ projectId, category, json, fingerprint: preview.fingerprint, sourceIds: selectedIds })
         : previewMode === 'live'
-          ? await window.studio.acceptTrelloBoard({ projectId, columnId, columnByListId: columnByListId ?? undefined, boardId: previewBoardId, fingerprint: preview.fingerprint, sourceIds: selectedIds })
-          : await window.studio.acceptTrelloImport({ projectId, columnId, columnByListId: columnByListId ?? undefined, json, fingerprint: preview.fingerprint, sourceIds: selectedIds });
+          ? await window.studio.acceptTrelloBoard({ projectId, columnId, columnByListId: columnByListId ?? undefined, labelNames, boardId: previewBoardId, fingerprint: preview.fingerprint, sourceIds: selectedIds })
+          : await window.studio.acceptTrelloImport({ projectId, columnId, columnByListId: columnByListId ?? undefined, labelNames, json, fingerprint: preview.fingerprint, sourceIds: selectedIds });
       setResult(accepted); setSelectedIds([]);
       setComparison(null); setReconciled(false);
       if (ideasTarget) await onIdeasImported?.(); else await mutate(async () => accepted);
       const refreshed = ideasTarget
         ? previewMode === 'live' ? await window.studio.previewTrelloBoardIdeas({ projectId, boardId: previewBoardId }) : await window.studio.previewTrelloIdeas({ projectId, json })
-        : previewMode === 'live' ? await window.studio.previewTrelloBoard({ projectId, boardId: previewBoardId }) : await window.studio.previewTrelloImport({ projectId, json });
+        : await boardPreview();
       setPreview(refreshed);
       setColumnByListId((old) => old ? Object.fromEntries(Object.entries(suggestedTrelloListColumns(refreshed, columns, columnId)).map(([listId, suggested]) => [listId, old[listId] ?? suggested])) : null);
-    } catch (reason) { setError(problem(reason)); }
+    } catch (reason) {
+      if (!isLabelProblem(reason)) setError(problem(reason));
+      else {
+        setLabelError(labelProblem(reason, language));
+        if (coreMessage(reason).includes(PROJECT_LABEL_REFUSED.changed)) {
+          try { setPreview(await boardPreview()); }
+          catch (failed) { setError(problem(failed)); }
+        }
+      }
+    }
     finally { setBusy(null); }
   }
 
@@ -286,6 +306,8 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
           {!comparison.eligible ? <p className="inline-error" role="alert">{comparison.reason ? problem(comparison.reason) : t('notNow')}</p> : <div className="trello-compare-actions"><label><input type="checkbox" checked={copyTitle} disabled={busy !== null} onChange={(event) => setCopyTitle(event.target.checked)} /> {t('copyTitle')}</label><label><input type="checkbox" checked={copyBody} disabled={busy !== null} onChange={(event) => setCopyBody(event.target.checked)} /> {t('copyNotes')}</label><button className="primary-button" type="button" disabled={busy !== null || !copyTitle && !copyBody} onClick={() => void applySource()}>{t('copy')}</button></div>}
           {reconciled ? <p role="status">{t('copied')}</p> : null}
         </section> : null}
+        <TrelloSameLabels labels={same} all={preview.labels ?? []} own={ownLabels} error={labelError} disabled={busy !== null}
+          onChange={next => { setOwnLabels(next); setLabelError(''); }} />
         <div className="dialog-actions"><button className="secondary-button" type="button" disabled={busy !== null} onClick={onClose}>{t('cancel')}</button><button className="primary-button" type="button" disabled={busy !== null || !ideasTarget && !columnId || selectedIds.length === 0} onClick={() => void accept()}>{busy === 'accept' ? <LoaderCircle size={15} className="spin" /> : null} {trelloImportCount(language, ideasTarget ? 'collect' : 'import', selectedIds.length)}</button></div>
       </div> : null}
       {result ? <div className="trello-import-result" role="status">{trelloImportCount(language, ideasTarget ? 'collected' : 'importedCards', result.created.length)} {trelloImportCount(language, 'skipped', result.skippedDuplicateIds.length)}{ideasTarget ? <button className="text-button" type="button" onClick={onClose}>{t('viewIdeas')}</button> : <button className="text-button" type="button" onClick={onBoardImported ?? onClose}>{t('viewBoard')}</button>}</div> : null}

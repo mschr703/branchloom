@@ -1,5 +1,6 @@
 import type { CardPriority, ColumnTint } from '../shared/types';
 import { columnLook, validColumnPurpose, type ColumnSymbol } from '../shared/column-plan';
+import { labelKey, labelName, PROJECT_LABEL_LIMIT, validLabelColor, type LabelColor } from '../shared/project-labels';
 import { PLAN_LIMITS, validateWorkflowPlan, type WorkflowPlan } from '../shared/workflow-plan';
 import { cardLabels, cardPriority } from '../shared/card-metadata';
 import { checkDependencyGraph } from './workflow-plan-dependencies';
@@ -18,6 +19,8 @@ export interface ProjectPackage {
   name: string;
   columns: Array<{ id: string; name: string; position: number; tint?: ColumnTint; purpose?: string; symbol?: ColumnSymbol }>;
   cards: Array<{ id: string; columnId: string; title: string; description: string; priority: CardPriority; labels: string[]; position: number; archived: boolean; criteria?: string[] }>;
+  /** Label colors. Older packages only carry the names on their cards. */
+  labels?: Array<{ name: string; color: LabelColor }>;
   notes: Array<{ title: string; body: string; tags: string[]; links: string[] }>;
   workflows: Array<{ name: string; cardIds: string[]; steps: Array<{ columnId: string; requireApproval: boolean }> }>;
 }
@@ -108,6 +111,12 @@ export function parseProjectPackage(json: string): ProjectPackage {
   });
   unique(cards.map((item) => item.id), 'Karten');
   const cardIds = new Set(cards.map((item) => item.id));
+  const labels = root.labels === undefined ? undefined : list(root.labels, 'Labels', PROJECT_LABEL_LIMIT).map((item) => {
+    const row = object(item, 'Label');
+    if (!validLabelColor(row.color)) throw new Error('Labelfarbe ist ungültig.');
+    return { name: labelName(row.name), color: row.color };
+  });
+  if (labels) unique(labels.map((item) => labelKey(item.name)), 'Labels');
   const notes = list(root.notes, 'Notizen', 5_000).map((item) => {
     const row = object(item, 'Notiz');
     const tags = list(row.tags, 'Tags', 50).map((value) => string(value, 'Tag', 80).trim());
@@ -131,7 +140,7 @@ export function parseProjectPackage(json: string): ProjectPackage {
   });
   if (version < 3 && [root.templates, root.links].some(value => value !== undefined && (!Array.isArray(value) || value.length)))
     throw Error('Projektpaket-Version unterstützt keine Workflow-Vorlagen oder Kartenverbindungen.');
-  return { format: 'jarvis-studio-project', version, name, columns, cards, notes, workflows,
+  return { format: 'jarvis-studio-project', version, name, columns, cards, ...(labels ? { labels } : {}), notes, workflows,
     templates: version === 3 ? templates(root.templates, columnIds, cardIds) : [],
     links: version === 3 ? links(root.links, cardIds) : [] };
 }

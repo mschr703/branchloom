@@ -5,10 +5,18 @@
 .card-label-editor-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 4px 3px 8px; border: 1px solid var(--border); border-radius: 4px; color: var(--text); background: var(--surface-2); font-size: 12px; overflow-wrap: anywhere; }
 .card-label-editor-chip button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); cursor: pointer; }
 .card-label-editor-chip button:hover { color: var(--danger); }
-.card-label-editor-add { display: flex; align-items: stretch; gap: 6px; }
-.card-label-editor-add input { flex: 1; min-width: 0; min-height: 37px; }
-.card-label-editor-add button { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 37px; }
+.card-label-editor > label { display: grid; gap: 6px; }
+.card-label-editor > label input { width: 100%; min-width: 0; min-height: 37px; }
+.card-label-editor ul { max-height: 190px; margin: 0; padding: 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); list-style: none; overflow-y: auto; overscroll-behavior: contain; }
+.card-label-editor li { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 8px; border-radius: 4px; color: var(--text); font-size: 13px; cursor: pointer; }
+.card-label-editor li bdi { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.card-label-editor li .label-mark { width: 10px; height: 10px; }
+.card-label-editor li:is(:hover, [data-active]) { background: var(--surface-2); }
+.card-label-editor li[data-active] { outline: 2px solid var(--focus); outline-offset: -2px; }
+.card-label-editor li[aria-selected='true'] bdi { font-weight: 600; }
+.card-label-new { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.card-label-new strong { color: var(--text); font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
 .card-label-editor > small { color: var(--muted); font-size: 11px; line-height: 1.35; }
 .card-label-editor .card-label-error { color: var(--danger); }
 .card-label-editor button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-@media (max-width: 700px) { .card-label-editor-add { flex-wrap: wrap; } .card-label-editor-add input { flex-basis: 100%; } }
+@media (pointer: coarse) { .card-label-editor li { min-height: 42px; } }

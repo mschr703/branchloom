@@ -1394,6 +1394,8 @@ function installIpc(): void {
   bind('updateColumn', (input: Parameters<StudioAPI['updateColumn']>[0]) => db.updateColumn(input));
   bind('reorderColumn', (input: Parameters<StudioAPI['reorderColumn']>[0]) => db.reorderColumn(input));
   bind('applyColumnPlan', (input: Parameters<StudioAPI['applyColumnPlan']>[0]) => db.applyColumnPlan(input));
+  bind('saveProjectLabel', (input: Parameters<StudioAPI['saveProjectLabel']>[0]) => db.saveProjectLabel(input));
+  bind('deleteProjectLabel', (input: Parameters<StudioAPI['deleteProjectLabel']>[0]) => db.deleteProjectLabel(input));
   bind('deleteColumn', (id: string) => db.deleteColumn(id));
   bind('createCard', (input: Parameters<StudioAPI['createCard']>[0]) => {
     const card = cardFiles.createCard(input);
@@ -1806,7 +1808,7 @@ function installIpc(): void {
   bind('disconnectTrello', () => trello.disconnect());
   bind('trelloBoards', () => trello.boards());
   bind('previewTrelloBoard', async (input: { projectId: string; boardId: string }) => db.previewTrelloImport({ projectId: input.projectId, json: await trello.boardJson(input.boardId) }));
-  bind('acceptTrelloBoard', async (input: Parameters<StudioAPI['acceptTrelloBoard']>[0]) => db.acceptTrelloImport({ projectId: input.projectId, columnId: input.columnId, columnByListId: input.columnByListId, fingerprint: input.fingerprint, sourceIds: input.sourceIds, json: await trello.boardJson(input.boardId) }));
+  bind('acceptTrelloBoard', async (input: Parameters<StudioAPI['acceptTrelloBoard']>[0]) => db.acceptTrelloImport({ projectId: input.projectId, columnId: input.columnId, columnByListId: input.columnByListId, labelNames: input.labelNames, fingerprint: input.fingerprint, sourceIds: input.sourceIds, json: await trello.boardJson(input.boardId) }));
   bind('previewTrelloBoardIdeas', async (input: Parameters<StudioAPI['previewTrelloBoardIdeas']>[0]) => previewTrelloIdeas(db, { projectId: input.projectId, json: await trello.boardJson(input.boardId) }));
   bind('acceptTrelloBoardIdeas', async (input: Parameters<StudioAPI['acceptTrelloBoardIdeas']>[0]) => acceptTrelloIdeas(db, { projectId: input.projectId, category: input.category, fingerprint: input.fingerprint, sourceIds: input.sourceIds, json: await trello.boardJson(input.boardId) }));
   bind('compareTrelloBoardIdea', async (input: Parameters<StudioAPI['compareTrelloBoardIdea']>[0]) => compareTrelloIdea(db, { projectId: input.projectId, sourceId: input.sourceId, json: await trello.boardJson(input.boardId) }));

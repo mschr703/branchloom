@@ -39,6 +39,10 @@ import { installTaskRevisions } from './task-revisions';
 import { columnOrderRevision, installTeamColumnRevisions } from './team-board-column';
 import { applyColumnPlan, installColumnLook } from './column-plan';
 import { columnLook } from '../shared/column-plan';
+import { deleteProjectLabel, installProjectLabels, labelAssignment, projectLabelList, rememberLabels, saveProjectLabel } from './project-labels';
+import type { ProjectLabelChange, ProjectLabelRemoval } from '../shared/project-labels';
+import { matchedTrelloLabels, trelloLabelTargets } from './trello-labels';
+import type { TrelloLabelNames } from '../shared/trello-labels';
 import { installCardConversation } from './card-conversation';
 import { installCardComponentChoices } from './card-component-choice';
 import { installIntegrationQueue } from './integration-queue';
@@ -312,6 +316,7 @@ export class StudioStore {
     if (!columnColumns.some((item) => item.name === 'tint')) this.db.exec("ALTER TABLE columns ADD COLUMN tint TEXT NOT NULL DEFAULT 'default'");
     installTeamColumnRevisions(this.db);
     installColumnLook(this.db);
+    installProjectLabels(this.db);
     installWhiteboard(this.db);
     installWhiteboardImages(this.db);
     installWhiteboardFreeLines(this.db);
@@ -529,6 +534,7 @@ export class StudioStore {
       columns: snapshot.columns.map((item) => ({ id: item.id, name: item.name, position: item.position, tint: item.tint ?? 'default', ...columnLook(item) })),
       cards: snapshot.cards.map((item) => ({ id: item.id, columnId: item.columnId, title: item.title, description: item.description, priority: item.priority, labels: item.labels, position: item.position, archived: item.archivedAt !== null, criteria: criteriaByCard.get(item.id) ?? [] })),
       notes: snapshot.notes.map((item) => ({ title: item.title, body: item.body, tags: item.tags, links: item.links })),
+      labels: snapshot.projectLabels?.map(({ name, color }) => ({ name, color })),
       ...exportProjectWorkflows(this, snapshot),
     }));
   }
@@ -553,6 +559,8 @@ export class StudioStore {
         cardIds.set(item.id, id);
         insertCard.run(id, created.id, columnIds.get(item.columnId)!, item.title, item.description, item.position, stamp, stamp, item.archived ? stamp : null, item.priority, json(item.labels));
       }
+      for (const { name, color } of data.labels ?? []) this.saveProjectLabel({ projectId: created.id, id: null, name, color, revision: null });
+      for (const item of data.cards) rememberLabels(this.db, created.id, item.labels);
       const insertCriterion = this.db.prepare('INSERT INTO card_acceptance_criteria (id, card_id, text, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
       for (const item of data.cards) for (const [position, text] of (item.criteria ?? []).entries()) {
         insertCriterion.run(randomUUID(), cardIds.get(item.id)!, text, position + 1, stamp, stamp);
@@ -591,6 +599,7 @@ export class StudioStore {
       columnOrderRevision: columnOrderRevision(this.db, projectId),
       columns: (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(projectId) as ColumnRow[]).map(column),
       cards: rows.map(card),
+      projectLabels: projectLabelList(this.db, projectId),
       ...(team ? { team: { workspaceId: team.workspaceId,
         revisions: Object.fromEntries(rows.map((row) => [row.id, row.content_revision])) } } : {}),
       agents: this.agents(),
@@ -921,6 +930,8 @@ export class StudioStore {
     }).immediate();
   }
   applyColumnPlan(input: import('../shared/column-plan').ColumnPlan) { return applyColumnPlan(this, input); }
+  saveProjectLabel(input: ProjectLabelChange) { this.project(input.projectId); return saveProjectLabel(this.db, input); }
+  deleteProjectLabel(input: ProjectLabelRemoval) { this.project(input.projectId); return deleteProjectLabel(this.db, input); }
   deleteColumn(id: string): void {
     this.db.transaction(() => {
       const target = this.column(id);
@@ -946,6 +957,7 @@ export class StudioStore {
     const stamp = now();
     const value: Card = { id: randomUUID(), projectId: input.projectId, columnId: input.columnId, title: trimmed(input.title, 'Card title'), description: optionalText(input.description ?? '', 'Card description'), priority: cardPriority(input.priority ?? 'none'), labels: cardLabels(input.labels ?? []), wireframeRequired: false, position: (this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE column_id = ?').get(input.columnId) as { next: number }).next, createdAt: stamp, updatedAt: stamp, archivedAt: null, assigneeMemberId: null, plannedDueDate: null, completedAt: null, planningArea: null, nextStep: null };
     this.db.prepare('INSERT INTO cards (id, project_id, column_id, title, description, position, created_at, updated_at, archived_at, priority, labels_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)').run(value.id, value.projectId, value.columnId, value.title, value.description, value.position, value.createdAt, value.updatedAt, value.priority, json(value.labels));
+    rememberLabels(this.db, value.projectId, value.labels);
     return value;
   }
   updateCard(input: { id: string; title?: string; description?: string; priority?: CardPriority; labels?: string[]; wireframeRequired?: boolean; plannedDueDate?: string | null; planningArea?: string | null; nextStep?: string | null }): Card {
@@ -962,6 +974,7 @@ export class StudioStore {
     const value = { ...old, title: input.title === undefined ? old.title : trimmed(input.title, 'Card title'), description: input.description === undefined ? old.description : optionalText(input.description, 'Card description'), priority: input.priority === undefined ? old.priority : cardPriority(input.priority), labels: input.labels === undefined ? old.labels : cardLabels(input.labels), wireframeRequired: input.wireframeRequired ?? old.wireframeRequired, plannedDueDate, planningArea, nextStep, updatedAt: now() };
     this.db.transaction(() => {
       this.db.prepare('UPDATE cards SET title = ?, description = ?, priority = ?, labels_json = ?, wireframe_required = ?, planned_due_date = ?, planning_area = ?, next_step = ?, updated_at = ? WHERE id = ?').run(value.title, value.description, value.priority, json(value.labels), value.wireframeRequired ? 1 : 0, plannedDueDate, planningArea, nextStep, value.updatedAt, input.id);
+      if (input.labels !== undefined) rememberLabels(this.db, value.projectId, value.labels);
       if (plannedDueDate !== (old.plannedDueDate ?? null)) this.db.prepare('INSERT INTO card_schedule_events (id, card_id, kind, before_value, after_value, recorded_at) VALUES (?, ?, ?, ?, ?, ?)')
         .run(randomUUID(), input.id, 'planned-date', old.plannedDueDate ?? null, plannedDueDate, value.updatedAt);
     })();
@@ -1008,7 +1021,7 @@ export class StudioStore {
   }
   bulkUpdateCards(input: BulkCardAction): Card[] {
     if (!input || !Array.isArray(input.cardIds) || input.cardIds.length < 1 || input.cardIds.length > 100 || input.cardIds.some((id) => typeof id !== 'string' || !id.trim()) || new Set(input.cardIds).size !== input.cardIds.length) throw new Error('Wähle 1 bis 100 unterschiedliche Karten.');
-    if (input.action !== 'move' && input.action !== 'archive' && input.action !== 'priority') throw new Error('Ungültige Sammelaktion.');
+    if (input.action !== 'move' && input.action !== 'archive' && input.action !== 'priority' && input.action !== 'labels') throw new Error('Ungültige Sammelaktion.');
     const priority = input.action === 'priority' ? cardPriority(input.priority) : null;
     return this.db.transaction(() => {
       this.project(input.projectId);
@@ -1037,7 +1050,14 @@ export class StudioStore {
       const workflows = this.db.prepare("SELECT card_ids_json FROM workflows WHERE project_id = ? AND state IN ('running', 'paused')").all(input.projectId) as Array<{ card_ids_json: string }>;
       if (workflows.some((row) => parseArray<string>(row.card_ids_json).some((id) => selected.has(id)))) throw new Error('Aktiven Workflow mit ausgewählter Karte zuerst beenden.');
       const stamp = now();
-      if (input.action === 'archive') {
+      if (input.action === 'labels') {
+        const assign = labelAssignment(this.db, input.projectId, input.add, input.remove);
+        const update = this.db.prepare('UPDATE cards SET labels_json = ?, updated_at = ? WHERE id = ?');
+        for (const item of cards) {
+          const labels = assign(item.labels);
+          if (json(labels) !== json(item.labels)) update.run(json(labels), stamp, item.id);
+        }
+      } else if (input.action === 'archive') {
         for (const item of cards) this.writeArchiveState(item, true, stamp, shared);
       } else if (priority !== null) {
         const update = this.db.prepare('UPDATE cards SET priority = ?, updated_at = ? WHERE id = ?');
@@ -1194,6 +1214,7 @@ export class StudioStore {
     return {
       fingerprint: parsed.fingerprint,
       boardName: parsed.boardName,
+      labels: matchedTrelloLabels(this.db, input.projectId, parsed.labels),
       cards,
       total: cards.length,
       eligible: cards.filter((item) => item.eligible && !item.importedCardId && !item.importedIdeaId).length,
@@ -1201,7 +1222,7 @@ export class StudioStore {
     };
   }
 
-  acceptTrelloImport(input: { projectId: string; columnId: string; columnByListId?: Record<string, string>; json: string; fingerprint: string; sourceIds: string[] }): TrelloImportResult {
+  acceptTrelloImport(input: { projectId: string; columnId: string; columnByListId?: Record<string, string>; labelNames?: TrelloLabelNames; json: string; fingerprint: string; sourceIds: string[] }): TrelloImportResult {
     this.project(input.projectId);
     if (this.column(input.columnId).projectId !== input.projectId) throw new Error('Die Zielspalte gehört zu einem anderen Projekt.');
     const parsed = parseTrelloBoard(input.json);
@@ -1227,6 +1248,8 @@ export class StudioStore {
     return this.db.transaction(() => {
       const created: Card[] = [];
       const skippedDuplicateIds: string[] = [];
+      const used = new Set(input.sourceIds.flatMap(sourceId => sourceCards.get(sourceId)!.labelIds));
+      const labels = trelloLabelTargets(this.db, input.projectId, parsed.labels.filter(label => used.has(label.id)), input.labelNames);
       const lookup = this.db.prepare('SELECT card_id FROM trello_imports WHERE project_id = ? AND source_id = ?');
       const ideaLookup = this.db.prepare('SELECT idea_id FROM trello_idea_imports WHERE project_id = ? AND source_id = ?');
       const insert = this.db.prepare('INSERT INTO trello_imports (project_id, source_id, card_id, imported_at) VALUES (?, ?, ?, ?)');
@@ -1236,8 +1259,10 @@ export class StudioStore {
           continue;
         }
         const item = sourceCards.get(sourceId)!;
+        const cardLabelTargets = item.labelIds.map(id => labels.get(id)!);
+        for (const label of cardLabelTargets) rememberLabels(this.db, input.projectId, [label.name], label.color);
         // Direct store insertion intentionally bypasses the IPC move-to-column auto-start path.
-        const added = this.createCard({ projectId: input.projectId, columnId: (item.listId && columnByListId.get(item.listId)) || input.columnId, title: item.title, description: item.description, labels: item.labels });
+        const added = this.createCard({ projectId: input.projectId, columnId: (item.listId && columnByListId.get(item.listId)) || input.columnId, title: item.title, description: item.description, labels: [...new Set(cardLabelTargets.map(label => label.name))] });
         const newCard = item.archived ? this.setCardArchived({ id: added.id, archived: true }) : added;
         insert.run(input.projectId, sourceId, newCard.id, now());
         created.push(newCard);

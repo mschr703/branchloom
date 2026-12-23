@@ -1,0 +1,25 @@
+.label-mark { --mark: transparent; display: inline-block; flex: none; width: 8px; height: 8px; border: 1px solid transparent; border-radius: 50%; background: var(--mark); }
+.label-mark[data-label-color='default'] { border-color: var(--muted); }
+.label-mark[data-label-color='red'] { --mark: #c4524a; }
+.label-mark[data-label-color='orange'] { --mark: #c2702c; }
+.label-mark[data-label-color='yellow'] { --mark: #a58420; }
+.label-mark[data-label-color='green'] { --mark: #4a8a57; }
+.label-mark[data-label-color='blue'] { --mark: #467bb0; }
+.label-mark[data-label-color='lilac'] { --mark: #8568b0; }
+.label-mark[data-label-color='pink'] { --mark: #ba5c8c; }
+:root[data-theme='dark'] .label-mark[data-label-color='red'] { --mark: #e08a80; }
+:root[data-theme='dark'] .label-mark[data-label-color='orange'] { --mark: #dfa068; }
+:root[data-theme='dark'] .label-mark[data-label-color='yellow'] { --mark: #d6bb62; }
+:root[data-theme='dark'] .label-mark[data-label-color='green'] { --mark: #86bd90; }
+:root[data-theme='dark'] .label-mark[data-label-color='blue'] { --mark: #86b1de; }
+:root[data-theme='dark'] .label-mark[data-label-color='lilac'] { --mark: #b59bdc; }
+:root[data-theme='dark'] .label-mark[data-label-color='pink'] { --mark: #dc93ba; }
+.card-label > .label-mark { width: 7px; height: 7px; margin-right: 4px; vertical-align: baseline; }
+.label-colors { display: flex; flex-wrap: wrap; gap: 4px; }
+.label-colors button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; cursor: pointer; }
+.label-colors button .label-mark { width: 16px; height: 16px; }
+.label-colors button:hover:not(:disabled) { background: var(--surface-2); }
+.label-colors button[aria-pressed='true'] { border-color: var(--text); }
+.label-colors button:disabled { opacity: .5; cursor: default; }
+.label-colors button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (pointer: coarse) { .label-colors button { width: 40px; height: 40px; } }

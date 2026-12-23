@@ -71,7 +71,7 @@ export interface WhiteboardCardNodeLinks { nodes: Array<{ id: string; planState:
 export type ColumnTint = 'default' | 'lilac' | 'blue' | 'sand' | 'coral';
 export interface Column { id: string; projectId: string; name: string; position: number; autoStart: boolean; agentId: string | null; model: string | null; effort: ColumnEffort | null; tint?: ColumnTint; purpose?: string; symbol?: import('./column-plan').ColumnSymbol }
 export interface Card { id: string; projectId: string; columnId: string; title: string; description: string; priority: CardPriority; labels: string[]; wireframeRequired: boolean; position: number; createdAt: string; updatedAt: string; archivedAt: string | null; assigneeMemberId: string | null; plannedDueDate?: string | null; completedAt?: string | null; planningArea?: string | null; nextStep?: string | null }
-export type BulkCardAction = ({ projectId: string; cardIds: string[]; action: 'move'; columnId: string } | { projectId: string; cardIds: string[]; action: 'archive' } | { projectId: string; cardIds: string[]; action: 'priority'; priority: CardPriority }) & { expectedRevisions?: Record<string, number> };
+export type BulkCardAction = ({ projectId: string; cardIds: string[]; action: 'move'; columnId: string } | { projectId: string; cardIds: string[]; action: 'archive' } | { projectId: string; cardIds: string[]; action: 'priority'; priority: CardPriority } | { projectId: string; cardIds: string[]; action: 'labels'; /** IDs of project labels. */ add: string[]; remove: string[] }) & { expectedRevisions?: Record<string, number> };
 export interface CardAttachment { id: string; cardId: string; name: string; size: number; addedAt: string; available: boolean; canOpen: boolean }
 export type CardContextKind = 'file' | 'folder' | 'url' | 'design';
 export interface CardDesignContextCandidate { selectionId: string; fingerprint: string; label: string; sourceUrl: string }
@@ -110,7 +110,7 @@ export interface ProjectPackagePreview {
   version?: 1 | 2 | 3; templates?: number; links?: number;
 }
 export interface ProjectPackageExportResult { file: string; columns: number; cards: number; notes: number; workflows: number }
-export interface ProjectSnapshot { columnOrderRevision?: string; references?: string[]; /** Cards whose column a person confirmed with a passage of the card. Neither a run nor a check stands behind it. */ stateSources?: Record<string, { passage: string; at: string }>; trash?: { count: number; columnIds: string[] }; basisRestrictions?: Record<string, import('./worktree-basis').BasisResumeRestriction>; manualIssues?: import('./workflow-plan').WorkflowManualIssue[]; directLinks?: import('./parallel-runs').WorkflowEdge[]; workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
+export interface ProjectSnapshot { projectLabels?: import('./project-labels').ProjectLabel[]; columnOrderRevision?: string; references?: string[]; /** Cards whose column a person confirmed with a passage of the card. Neither a run nor a check stands behind it. */ stateSources?: Record<string, { passage: string; at: string }>; trash?: { count: number; columnIds: string[] }; basisRestrictions?: Record<string, import('./worktree-basis').BasisResumeRestriction>; manualIssues?: import('./workflow-plan').WorkflowManualIssue[]; directLinks?: import('./parallel-runs').WorkflowEdge[]; workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
 export interface SessionEvent { sessionId: string; cardId: string; type: 'output' | 'state' | 'evidence'; data: string; state?: SessionState }
 export interface BrowserBounds { x: number; y: number; width: number; height: number }
 export interface BrowserTabState { id: string; url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; error: string | null }
@@ -128,8 +128,8 @@ export interface ProjectQaCapture { id: string; cardId: string; requestedUrl: st
 export interface ProjectQaCaptureIndex { items: ProjectQaCapture[]; moreAvailable: boolean }
 export type CardQaViewport = 'desktop' | 'tablet' | 'mobile';
 export interface CardQaBatchResult { requested: number; reports: CardQaReport[]; error: string | null }
-export interface TrelloImportCard { sourceId: string; title: string; description: string; labels: string[]; labelNote: string | null; listId: string | null; listName: string | null; archived: boolean; eligible: boolean; reason: string | null; importedCardId: string | null; importedIdeaId: string | null; sourceChange?: 'changed' | 'same' | 'unknown' }
-export interface TrelloImportPreview { fingerprint: string; boardName: string | null; cards: TrelloImportCard[]; total: number; eligible: number; duplicates: number }
+export interface TrelloImportCard { sourceId: string; title: string; description: string; labels: string[]; labelIds?: string[]; labelNote: string | null; listId: string | null; listName: string | null; archived: boolean; eligible: boolean; reason: string | null; importedCardId: string | null; importedIdeaId: string | null; sourceChange?: 'changed' | 'same' | 'unknown' }
+export interface TrelloImportPreview { fingerprint: string; boardName: string | null; cards: TrelloImportCard[]; total: number; eligible: number; duplicates: number; labels?: import('./trello-labels').TrelloImportLabel[] }
 export interface TrelloImportResult { created: Card[]; skippedDuplicateIds: string[] }
 export interface TrelloIdeaImportResult { created: import('./ideas').Idea[]; skippedDuplicateIds: string[] }
 export interface TrelloIdeaComparison {
@@ -652,6 +652,10 @@ export interface StudioAPI {
   updateColumn(input: { id: string; name?: string; autoStart?: boolean; agentId?: string | null; model?: string | null; effort?: ColumnEffort | null; tint?: ColumnTint }): Promise<Column>;
   reorderColumn(input: import('./team-board-column').LocalColumnMove): Promise<Column>;
   applyColumnPlan(input: import('./column-plan').ColumnPlan): Promise<import('./column-plan').ColumnPlanReceipt>;
+  /** Creates a label, or renames and recolors one on all its cards. */
+  saveProjectLabel(input: import('./project-labels').ProjectLabelChange): Promise<import('./project-labels').ProjectLabel>;
+  /** Returns how many cards lost the label. */
+  deleteProjectLabel(input: import('./project-labels').ProjectLabelRemoval): Promise<number>;
   deleteColumn(id: string): Promise<void>;
   createCard(input: { projectId: string; columnId: string; title: string; description?: string; priority?: CardPriority; labels?: string[];
     /** IDs of files chosen with stageCardFile. */ files?: string[] }): Promise<Card>;
@@ -827,7 +831,7 @@ export interface StudioAPI {
   deleteProjectChatThread(input: import('./project-chat').ProjectChatThreadInput): Promise<void>;
   acceptWorkflowProposal(input: { projectId: string; proposal: WorkflowProposal }): Promise<Workflow>;
   previewTrelloImport(input: { projectId: string; json: string }): Promise<TrelloImportPreview>;
-  acceptTrelloImport(input: { projectId: string; columnId: string; columnByListId?: Record<string, string>; json: string; fingerprint: string; sourceIds: string[] }): Promise<TrelloImportResult>;
+  acceptTrelloImport(input: { projectId: string; columnId: string; columnByListId?: Record<string, string>; labelNames?: import('./trello-labels').TrelloLabelNames; json: string; fingerprint: string; sourceIds: string[] }): Promise<TrelloImportResult>;
   trelloConnectionStatus(): Promise<TrelloConnectionStatus>;
   trelloSignInAvailable(): Promise<boolean>;
   signInWithTrello(): Promise<TrelloConnectionStatus>;
@@ -838,7 +842,7 @@ export interface StudioAPI {
   disconnectTrello(): Promise<void>;
   trelloBoards(): Promise<TrelloBoardSummary[]>;
   previewTrelloBoard(input: { projectId: string; boardId: string }): Promise<TrelloImportPreview>;
-  acceptTrelloBoard(input: { projectId: string; columnId: string; columnByListId?: Record<string, string>; boardId: string; fingerprint: string; sourceIds: string[] }): Promise<TrelloImportResult>;
+  acceptTrelloBoard(input: { projectId: string; columnId: string; columnByListId?: Record<string, string>; labelNames?: import('./trello-labels').TrelloLabelNames; boardId: string; fingerprint: string; sourceIds: string[] }): Promise<TrelloImportResult>;
   reviewCardWorktree(cardId: string): Promise<WorktreeReview | null>;
   reviewCardBasis(input: import('./worktree-basis').CardBasisTarget): Promise<import('./worktree-basis').CardBasisPreview | null>;
   advanceCardBasis(input: import('./worktree-basis').CardBasisApproval): Promise<import('./worktree-basis').BasisOutcome>;

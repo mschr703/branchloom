@@ -438,6 +438,8 @@ const studio: StudioAPI = {
   updateColumn: (input) => invoke('updateColumn', input),
   reorderColumn: (input) => invoke('reorderColumn', input),
   applyColumnPlan: (input) => invoke('applyColumnPlan', input),
+  saveProjectLabel: (input) => invoke('saveProjectLabel', input),
+  deleteProjectLabel: (input) => invoke('deleteProjectLabel', input),
   deleteColumn: (id) => invoke('deleteColumn', id),
   createCard: (input) => invoke('createCard', input),
   // The path is read here from the real file. The window never sees it and cannot name one itself.

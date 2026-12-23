@@ -11,7 +11,7 @@ import type { ProjectSnapshot } from '../../src/shared/types';
 const column = (id: string, name: string, extra = {}) => ({ id, name, position: 0, projectId: 'p', autoStart: false, agentId: null, model: null, effort: null, ...extra });
 const base = { project: { id: 'p', name: 'Synthetic garden', path: '/work/garden' },
   columns: [column('todo', 'To Do'), column('code', 'Code', { position: 1, agentId: 'a', autoStart: true })],
-  cards: [{ id: 'c', title: 'Old', labels: ['UI', 'Garten'], archivedAt: null }],
+  cards: [], projectLabels: ['Garten', 'UI'].map(name => ({ id: name, name, color: 'default', revision: 1, cards: 1, stored: 0 })),
   agents: [{ id: 'a', name: 'Garden bot', kind: 'codex', role: 'coding' }],
   sessions: [], workflows: [], queue: { state: 'off' } } as unknown as ProjectSnapshot;
 
@@ -73,7 +73,7 @@ it('starts with title and description and creates everything entered in one step
   await f.enter(f.field('Beschreibung'), 'Ten trees\n');
   await f.enter(f.field('Priorität'), 'high');
   await f.enter(f.field('Labels'), 'garten');
-  await f.click('Hinzufügen');
+  await act(async () => { f.dialog().querySelector<HTMLElement>('[role=option]')!.click(); });
   await f.send('drop', [image('plan.png')]);
   expect(f.text()).toContain('plan.png');
   await f.submit();

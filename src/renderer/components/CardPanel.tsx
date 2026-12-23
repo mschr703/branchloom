@@ -15,7 +15,7 @@ import { cardTrashText } from './card-trash-language';
 import { SessionTerminal } from './LazySessionTerminal';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useChatBesideCard } from './useChatPlacement';
-import { Archive, Bot, CircleStop, LockKeyhole, Mic, MicOff, Play, Plus, RotateCcw, Send, Terminal, Trash2, UsersRound, X } from 'lucide-react';
+import { Archive, Bot, CircleStop, LockKeyhole, Mic, MicOff, Play, RotateCcw, Send, Terminal, Trash2, UsersRound, X } from 'lucide-react';
 import type { Card, CardPriority, ProjectSnapshot, Session, WorktreeReview } from '../../shared/types';
 import type { WorktreeCleanupPreview } from '../../shared/worktree-cleanup';
 import type { ConflictRadarResult } from '../../shared/conflict-radar';
@@ -68,11 +68,10 @@ import { ManualRevisionPanel } from './ManualRevisionPanel';
 import { DevAccountPanel } from './DevAccountPanel';
 import { startConflictRadarRefresh } from '../conflict-radar-schedule';
 import { parallelStartWarning } from '../parallel-run-gate';
-import { addCardLabel, labelSuggestions } from '../card-labels';
+import { CardLabelField } from './CardLabelField';
 import { observedSessionActivity } from '../activity-transcript';
 import { useSessionInputMode, type SessionInputMode } from '../session-input-mode';
 import { useOwnFolder } from '../use-own-folder';
-import '../card-label-editor.css';
 import './card-panel.css';
 
 const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then((module) => ({ default: module.ReviewDiffPanel })));
@@ -161,8 +160,6 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [description, setDescription] = useState(card.description);
   const [priority, setPriority] = useState<CardPriority>(card.priority);
   const [labels, setLabels] = useState(card.labels);
-  const [labelDraft, setLabelDraft] = useState('');
-  const [metadataError, setMetadataError] = useState('');
   const [agentId, setAgentId] = useState('');
   const [prompt, setPrompt] = useState('');
   const [includeDescription, setIncludeDescription] = useState(true);
@@ -222,7 +219,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     if (previous.labels.join('\n') !== card.labels.join('\n'))
       setLabels((value) => value.join('\n') === previous.labels.join('\n') ? card.labels : value);
   }, [card]);
-  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setLabelDraft(''); setMetadataError(''); setAgentId(''); setPrompt(''); setIncludeDescription(true); setCodexStartMode('one-shot'); setMessage(''); setTrash(undefined); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
+  useEffect(() => { cleanupRequest.current += 1; setTitle(card.title); setDescription(card.description); setPriority(card.priority); setLabels(card.labels); setAgentId(''); setPrompt(''); setIncludeDescription(true); setCodexStartMode('one-shot'); setMessage(''); setTrash(undefined); setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false); setWorktreeError(''); setShowDiffReview(false); setCriterionQaFocus(null); setCriterionReviewFocus(null); setConflictRadar(null); setConflictError(''); }, [card.id]);
   // Wait for the native dialog to unmount. An inert drawer cannot accept focus.
   useEffect(() => {
     if (!checkFocus) return;
@@ -294,7 +291,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const lookup = useAgentAvailability(!card.archivedAt && !hasRunningSession ? enabledAgents : [],
     JSON.stringify(['local', card.projectId, card.id]));
   const unsavedCard = title.trim() !== card.title || description !== card.description || priority !== card.priority
-    || Boolean(labelDraft.trim()) || labels.join('\n') !== card.labels.join('\n');
+    || labels.join('\n') !== card.labels.join('\n');
   const task = directCardPrompt(prompt, card.description, includeDescription, t);
   const memoryAvailable = !task.tooLong && chosenAgent && chosenAgent.kind !== 'custom' && !card.archivedAt && !hasRunningSession;
   const request = useMemo(() => ({
@@ -352,23 +349,15 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   async function saveCard(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (card.archivedAt) return;
-    let nextLabels = labels;
-    try { if (labelDraft.trim()) nextLabels = addCardLabel(labels, labelDraft); }
-    catch (reason) { setMetadataError(reason instanceof Error ? reason.message : String(reason)); return; }
-    const saved = await mutate(() => window.studio.updateCard({
+    await mutate(() => window.studio.updateCard({
       id: card.id,
       ...(workspaceId === null && title.trim() !== card.title ? { title: title.trim() } : {}),
       ...(description !== card.description ? { description } : {}),
       ...(workspaceId === null && priority !== card.priority ? { priority } : {}),
-      ...(nextLabels.join('\n') !== card.labels.join('\n') ? { labels: nextLabels } : {}),
+      ...(labels.join('\n') !== card.labels.join('\n') ? { labels } : {}),
     }));
-    if (saved) { setLabels(nextLabels); setLabelDraft(''); setMetadataError(''); }
   }
 
-  function addLabel() {
-    try { setLabels(addCardLabel(labels, labelDraft)); setLabelDraft(''); setMetadataError(''); }
-    catch (reason) { setMetadataError(reason instanceof Error ? reason.message : String(reason)); }
-  }
 
   function openAcceptanceEvidence(kind: CardCriterionEvidenceKind, sourceId: string) {
     if (kind === 'qa') setCriterionQaFocus((old) => ({ id: sourceId, token: (old?.token ?? 0) + 1 }));
@@ -502,7 +491,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           <CardConversationActions card={card} onOpenWorkChat={onOpenWorkChat} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamChat} />
           {onOpenHistory && <button className="text-button" type="button" onClick={() => {
             const dirty = teamEditing || description !== card.description || title !== card.title || priority !== card.priority ||
-              JSON.stringify(labels) !== JSON.stringify(card.labels) || labelDraft.trim() || prompt.trim();
+              JSON.stringify(labels) !== JSON.stringify(card.labels) || prompt.trim();
             if (!dirty || window.confirm(board('discard'))) onOpenHistory(card.id);
           }}>{viewName('changelog', language)}</button>}
           <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
@@ -565,7 +554,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
               </> : null}
               <div className="card-metadata-fields">
                 {!workspaceId ? <label>{board('priority')}<select value={priority} disabled={workspaceId === undefined} onChange={(event) => setPriority(event.target.value as CardPriority)}>{CARD_PRIORITIES.map((item) => <option key={item.value} value={item.value}>{board(item.value)}</option>)}</select></label> : null}
-            <div className="card-label-editor"><label htmlFor={`card-label-input-${card.id}`}>{t.labels}</label><div className="card-label-editor-list">{labels.map((label) => <span className="card-label-editor-chip" key={label}>{label}<button type="button" aria-label={t.removeLabel.replace('{label}', () => label)} onClick={() => setLabels((current) => current.filter((item) => item !== label))}><X size={12} aria-hidden="true" /></button></span>)}</div><div className="card-label-editor-add"><input id={`card-label-input-${card.id}`} aria-label={t.newLabel} list={`card-label-suggestions-${card.id}`} value={labelDraft} maxLength={32} onChange={(event) => { setLabelDraft(event.target.value); setMetadataError(''); }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addLabel(); } }} placeholder={t.addOrSelect} /><button className="secondary-button small" type="button" disabled={!labelDraft.trim() || labels.length >= 12 && !labels.some((item) => item.toLocaleLowerCase('de-DE') === labelDraft.trim().toLocaleLowerCase('de-DE'))} onClick={addLabel}><Plus size={14} /> {t.add}</button></div><datalist id={`card-label-suggestions-${card.id}`}>{labelSuggestions(snapshot.cards, labels).map((label) => <option key={label} value={label} />)}</datalist><small>{t.labelLimit}</small>{metadataError ? <small role="alert" className="card-label-error">{diagnostic(metadataError)}</small> : null}</div>
+            <CardLabelField key={'labels-' + card.id} labels={labels} catalog={snapshot.projectLabels ?? []} language={language} onChange={setLabels}
+              onCreate={async (name, color) => { await window.studio.saveProjectLabel({ projectId: card.projectId, id: null, name, color, revision: null }); await mutate(async () => null); return true; }} />
           </div>
               {!workspaceId ? <label>{board('column')}<select value={card.columnId} disabled={workspaceId === undefined} onChange={(event) => void mutate(() => window.studio.moveCard({ id: card.id, columnId: event.target.value }))}>{[...snapshot.columns].sort((a, b) => a.position - b.position).map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label> : null}
             </div>

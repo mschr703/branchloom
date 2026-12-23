@@ -16,7 +16,7 @@ import { ColumnCards } from './ColumnCards';
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArrowDown, ArrowRight, ArrowUp, Columns3, FileJson2, GripVertical, MessageCircle, Pause, Pencil, Play, Plus, Search, X } from 'lucide-react';
+import { Archive, ArrowDown, ArrowRight, ArrowUp, Columns3, FileJson2, GripVertical, MessageCircle, Pause, Pencil, Play, Plus, Search, Tag, X } from 'lucide-react';
 import { columnNameKey, type ColumnPlanEntry } from '../../shared/column-plan';
 import { LocalCardMenu, type LocalCardCommands } from './LocalCardMenu';
 import type { Card, CardPriority, Column, ColumnEffort, ProjectSnapshot } from '../../shared/types';
@@ -62,7 +62,12 @@ import '../board-refine.css';
 import '../board-card-actions.css';
 import { BoardScroll } from './BoardScroll';
 import { ColumnGrip, ColumnOrder } from './ColumnGrip';
+import type { ProjectLabel } from '../../shared/project-labels';
 import { BoardCardLabels } from './BoardCardLabels';
+import { CardLabelAssignment } from './CardLabelAssignment';
+import { ProjectLabelsContext } from './LabelMark';
+import { projectLabelText } from './project-label-language';
+import { ProjectLabelManager } from './ProjectLabelManager';
 import { BoardLayoutSwitch } from './BoardLayoutSwitch';
 import { ariaShortcut, isShortcut } from '../shortcuts';
 import { ShortcutKeys } from './ShortcutKeys';
@@ -89,6 +94,8 @@ export function boardEmptyMessage(index: number, hasActiveCards: boolean, filter
   return index === 0 ? t('firstTask') : null;
 }
 
+const NO_LABELS: readonly ProjectLabel[] = [];
+
 export function BoardView({ snapshot, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
   const t = boardLabels(language);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -108,6 +115,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
   const [composer, setComposer] = useState<{ columnId: string; title?: string } | null>(null);
   /** Undefined is closed, null shows all columns, an ID starts at that column. */
   const [managedColumn, setManagedColumn] = useState<string | null>();
+  const [labelView, setLabelView] = useState<'list' | { cardIds: string[] }>();
   const [newColumn, setNewColumn] = useState('');
   const [showImport, setShowImport] = useState(false);
   const importedIdeas = useRef(false);
@@ -162,6 +170,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     query, columnId: filterColumnId, visibility, references, priority: filterPriority, label: filterLabel,
     matchesReviewer: reviews.matchesQuery,
   }).filter(card => reviews.matches(card.id) && area.matches(card));
+  const projectLabels = snapshot.projectLabels ?? NO_LABELS;
   const labels = useMemo(() => {
     const unique = new Map<string, string>();
     for (const card of snapshot.cards) for (const label of card.labels) {
@@ -420,6 +429,10 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     });
   }
 
+  /** Shows the current state afterwards, also when the change was refused because of a newer one. */
+  async function changeLabels(action: () => Promise<unknown>) {
+    try { await action(); } finally { await mutate(async () => null); }
+  }
   function bulkRevisions(ids: string[]) {
     const team = snapshot.team;
     return team ? { expectedRevisions: Object.fromEntries(ids.map((id) => [id, team.revisions[id]!])) } : {};
@@ -464,7 +477,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
   const trashPlace = (item: { archived: boolean; columnName: string }) => (item.archived ? t('archive') + ' · ' : '') + item.columnName;
   const cardCommands: LocalCardCommands = { snapshot, language, mutate, activity: memberActivity, bulk: bulkMode || bulkBusy,
     onOpenSession: id => openBoardCard(id, true), onAnnounce: setAnnouncement, onNotice: setBulkNotice, onTeamChange: refreshTeam };
-  return <BoardReviews model={reviews} cards={snapshot.cards} visible={visibleCards} columns={columns}
+  return <ProjectLabelsContext.Provider value={projectLabels}><BoardReviews model={reviews} cards={snapshot.cards} visible={visibleCards} columns={columns}
     preferenceId={snapshot.project.id} blocked={bulkMode || bulkBusy}>
     <div className="board-page">
     <div className="board-project-masthead">
@@ -480,6 +493,10 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
             event.currentTarget.closest('details')!.open = false;
             setManagedColumn(null);
           }}><Columns3 size={16} aria-hidden />{columnManagerText(language)('title')}</button>
+          <button type="button" className="secondary-button" aria-haspopup="dialog" onClick={event => {
+            event.currentTarget.closest('details')!.open = false;
+            setLabelView('list');
+          }}><Tag size={16} aria-hidden />{projectLabelText(language)('title')}</button>
           <button type="button" className="secondary-button" onClick={event => {
             event.currentTarget.closest('details')!.open = false;
             setVisibility(visibility === 'archived' ? 'active' : 'archived');
@@ -549,6 +566,10 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
               setConfirmBulkPriority({ cardIds: selectedBulkCards.map((card) => card.id), priority: bulkPriority, changeCount: bulkPriorityCount });
             }}>{t('reviewPriority')}</button>
             {bulkPriority && !bulkPriorityCount ? <span className="board-bulk-note">{t('samePriority')}</span> : null}
+            <button className="secondary-button small" type="button" disabled={bulkBusy || snapshot.queue?.state === 'running'} aria-haspopup="dialog" onClick={() => {
+              setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice('');
+              setLabelView({ cardIds: selectedBulkCards.map(card => card.id) });
+            }}>{projectLabelText(language)('assign')}</button>
             {canChangeReferences(snapshot, memberActivity?.ownerMemberId) && <button className="secondary-button small" type="button" disabled={bulkBusy} aria-haspopup="dialog" onClick={() => {
               setConfirmBulkArchive(false); setConfirmBulkPriority(null); setBulkNotice('');
               setBulkReference({ action: bulkReferenceAction, cardIds: selectedBulkCards.map(card => card.id) });
@@ -610,11 +631,22 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
         cards: snapshot.cards.filter((card) => card.columnId === column.id && !card.archivedAt).length }))}
       save={saveColumns} details={(columnId, leave) => columnFlow(columnId, (cardId) => leave(() => { setManagedColumn(undefined); openBoardCard(cardId); }))}
       onClose={() => setManagedColumn(undefined)} returnTo={() => columnSettingsButton(managedColumn)} /> : null}
+    {labelView === 'list' && <ProjectLabelManager labels={projectLabels} project={snapshot.project.name} language={language}
+      save={change => changeLabels(() => window.studio.saveProjectLabel({ projectId: snapshot.project.id, ...change }))}
+      remove={({ id, revision, cards }) => changeLabels(() => window.studio.deleteProjectLabel({ projectId: snapshot.project.id, id, revision, cards }))}
+      onClose={() => setLabelView(undefined)} returnTo={() => columnSettingsButton()} />}
+    {typeof labelView === 'object' && <CardLabelAssignment cards={snapshot.cards.filter(card => labelView.cardIds.includes(card.id)).map(card => card.labels)} catalog={projectLabels} language={language}
+      apply={async (add, remove) => {
+        const { cardIds } = labelView;
+        await changeLabels(() => window.studio.bulkUpdateCards({ projectId: snapshot.project.id, cardIds, ...bulkRevisions(cardIds), action: 'labels', add, remove }));
+        setBulkIds(new Set());
+        setBulkNotice(projectLabelText(language)('applied', boardCount(language, 'cards', cardIds.length)));
+      }} onClose={() => setLabelView(undefined)} returnTo={() => document.querySelector<HTMLElement>('.board-bulk-more > summary, .board-selection-toggle')} />}
     {composer && columns.length > 0 ? <LocalTaskComposer key={'new-' + snapshot.project.id} snapshot={snapshot} language={language} columnId={composer.columnId} title={composer.title}
       refresh={() => mutate(async () => null)} onClose={() => setComposer(null)} onCreated={showCreated} /> : null}
     {showTaskDraft ? <TaskDraftAssistant key={snapshot.project.id} snapshot={snapshot} mutate={mutate} initialDraft={resumedTaskDraft.current} onOpenAgents={onTaskDraftOpenAgents} onClose={() => setShowTaskDraft(false)} onCreated={(card) => { setShowTaskDraft(false); openBoardCard(card.id); }} /> : null}
     {showImport ? <TrelloImportPanel key={snapshot.project.id} projectId={snapshot.project.id} columns={columns} mutate={mutate} destination="ideas" onIdeasImported={async () => { importedIdeas.current = true; }} onBoardImported={() => { importedIdeas.current = false; setShowImport(false); }} onClose={() => { setShowImport(false); const goToIdeas = importedIdeas.current; importedIdeas.current = false; if (goToIdeas) onNavigate?.('ideas'); }} /> : null}
-  </div></BoardReviews>;
+  </div></BoardReviews></ProjectLabelsContext.Provider>;
 }
 
 export function BulkArchiveConfirmation({ language = 'de', count, busy, onConfirm, onCancel }: { language?: LanguagePreference; count: number; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
