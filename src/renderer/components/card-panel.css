@@ -5,6 +5,8 @@
 .card-drawer .card-delete-action:disabled { cursor: not-allowed; opacity: .55; }
 .card-drawer .archive-controls .card-delete-reason { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .card-drawer .card-detail-group { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+/* Neighboring sections share one line. */
+.card-drawer :is(.card-overview, .card-planning-editor, .card-waits, .card-detail-group, .team-coordination) + :is(.card-detail-group, .team-coordination) { border-top: 0; }
 .card-drawer .card-detail-group > summary,
 .card-drawer .card-agent-choice > summary { cursor: pointer; color: var(--text); font-size: 13px; font-weight: 600; line-height: 1.4; }
 .card-drawer .card-detail-group > summary { padding: 12px 0; }
