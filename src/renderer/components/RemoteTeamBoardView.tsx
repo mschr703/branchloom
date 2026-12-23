@@ -1089,7 +1089,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             approve={movable(selected) ? to => moveNow(selected, to) : undefined} reachable={allowed}
             start={rights.canStartAgent && !offline ? showExecution : undefined} />}
           {ownMemberId && <TeamCardDescription key={ownMemberId} scope={{ workspaceId, projectId, expectedMemberId: ownMemberId, cardId: selected.id }}
-            revision={selected.revision} language={language} readable={!offline && !rights.archived}
+            revision={selected.revision} language={language} readable={!offline && !rights.archived} mayStart={rights.canStartAgent}
             reviewable={!offline && !!board.supportsDescriptionReview && typeof window.studio.teamCardDescription === 'function'}
             cardTitle={selected.title} canEdit={rights.canEditDraft} projectMembers={members} onPending={setDraftPending}
             onAccepted={() => { setNotice(detailText('accepted')); void reload().catch(() => undefined); }}

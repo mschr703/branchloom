@@ -21,8 +21,8 @@ const compared: DescriptionReview = { ...scope, revision: 3, draftRevision: 7, c
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
 const brief = vi.fn(), review = vi.fn(), accept = vi.fn(), accepted = vi.fn(), pending = vi.fn();
 
-async function render(props: { canEdit?: boolean; reviewable?: boolean; readable?: boolean; revision?: number } = {}) {
-  await act(async () => root.render(<TeamCardDescription scope={scope} revision={3} language="de" readable reviewable canEdit cardTitle="Price"
+async function render(props: { canEdit?: boolean; reviewable?: boolean; readable?: boolean; mayStart?: boolean; revision?: number } = {}) {
+  await act(async () => root.render(<TeamCardDescription scope={scope} revision={3} language="de" readable reviewable canEdit mayStart cardTitle="Price"
     onAccepted={accepted} onPending={pending} {...props} />));
 }
 const draft = (text: string, saved = true) => act(async () => write({ text, ready: true, saved }));
@@ -62,6 +62,23 @@ it('shows the approved text first and opens the draft with it on request', async
   expect(host.textContent).not.toContain('One line');
   await click('Bestätigten Stand ansehen');
   expect(host.querySelector('.team-card-approved')!.textContent).toBe('One line');
+});
+
+it('asks the team server again when the role changes while the card is open', async () => {
+  const refuse = async () => { throw new Error('This action is not permitted for the member.'); };
+  brief.mockImplementation(refuse);
+  await render({ mayStart: false });
+  expect(host.textContent).toContain('sehen nur Mitglieder, die Agenten starten dürfen');
+  brief.mockImplementation(async input => ({ ...scope, memberId: 'm', revision: input.expectedRevision, description: 'One line' }));
+  await render({ mayStart: true });
+  expect(host.textContent).toContain('One line');
+  expect(host.textContent).not.toContain('sehen nur Mitglieder');
+  brief.mockImplementation(refuse);
+  await render({ mayStart: false });
+  expect(host.textContent).not.toContain('One line');
+  expect(host.textContent).toContain('sehen nur Mitglieder, die Agenten starten dürfen');
+  await render({ mayStart: false });
+  expect(brief).toHaveBeenCalledTimes(3);
 });
 
 it('says who can read the draft before it copies the approved text there', async () => {

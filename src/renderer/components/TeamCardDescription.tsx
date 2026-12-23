@@ -12,17 +12,18 @@ import './team-card-description.css';
 type Editor = Pick<ComponentProps<typeof TeamCardDraftEditor>, 'cardTitle' | 'canEdit' | 'projectMembers' | 'onCardChanged'>;
 
 /** One place for the description: the approved text, or the shared draft as soon as someone changes it. */
-export function TeamCardDescription({ scope, revision, readable, reviewable, language, onAccepted, onPending, ...editor }: Editor & {
+export function TeamCardDescription({ scope, revision, readable, mayStart, reviewable, language, onAccepted, onPending, ...editor }: Editor & {
   scope: DescriptionTarget; revision: number; language: LanguagePreference;
   /** False without a connection or in an archived project. Who may read is decided by the team server alone. */
   readable: boolean;
+  mayStart: boolean;
   /** The team server can compare and approve drafts. */
   reviewable: boolean;
   onAccepted: () => void; onPending: (pending: boolean) => void;
 }) {
   const t = cardDetailLabels(language), copy = detailCopy(language);
   const { workspaceId, projectId, expectedMemberId, cardId } = scope;
-  const [brief, reload] = useCardBrief(readable ? { ...scope, expectedRevision: revision } : null);
+  const [brief, reload] = useCardBrief(readable ? { ...scope, expectedRevision: revision } : null, mayStart);
   const [draft, setDraft] = useState<SharedDraftState>({ text: '', ready: false, saved: false });
   const [start, setStart] = useState<{ token: number; text: string }>();
   const [writing, setWriting] = useState(false);
