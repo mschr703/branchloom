@@ -230,6 +230,7 @@ const studio: StudioAPI = {
   pendingTeamMemberReportForCard: (input) => invoke('pendingTeamMemberReportForCard', input),
   teamMemberRunCollisions: (input) => invoke('teamMemberRunCollisions', input),
   localTeamMemberActivity: (input) => invoke('localTeamMemberActivity', input),
+  previewTeamMemberStart: (input) => invoke('previewTeamMemberStart', input),
   startTeamMemberAgent: (input) => invoke('startTeamMemberAgent', input),
   stopTeamMemberAgent: (input) => invoke('stopTeamMemberAgent', input),
   openTeamMemberWorktree: (input) => invoke('openTeamMemberWorktree', input),

@@ -3,8 +3,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useStartPreview } from '../../src/renderer/components/CardStartPreview';
+import { TeamCardStart } from '../../src/renderer/components/TeamCardStart';
 import { startPreviewText } from '../../src/renderer/components/card-start-language';
-import { startPartIds, type CardStartRequest, type StartPackagePreview } from '../../src/shared/start-package';
+import { startPartIds, type CardStartRequest, type MemberStartRequest, type StartPackagePreview, type StartPartChoice } from '../../src/shared/start-package';
 
 const full: StartPackagePreview = {
   text: 'Work on this card.\n\nTask: Erntetag anzeigen', characters: 1_900, surplus: 0, attachments: 2, missingCode: [], left: [{ id: 'rules', reason: 'size', count: 4 }],
@@ -117,5 +118,65 @@ describe('preview of a card start', () => {
       expect(new Set(names).size).toBe(startPartIds.length);
       if (language !== 'de') expect(names.join()).not.toMatch(/Beschreibung|Abnahme|Dateien/);
     }
+  });
+});
+
+describe('preview of a start for a team card', () => {
+  const member: MemberStartRequest = { workspaceId: 'w', projectId: 'p', cardId: 'beet', expectedMemberId: 'm', expectedRevision: 2, agentId: 'worker' };
+  const preview = vi.fn(async (_input: MemberStartRequest): Promise<StartPackagePreview | null> => null);
+  const started = vi.fn((_leaveOut: StartPartChoice[] | undefined) => undefined);
+  const open = async (more: { request?: MemberStartRequest | null; agreement?: boolean } = {}) => {
+    await act(async () => root.render(<TeamCardStart request={member} revision="1" language="de" disabled={false} agreement={false} fallback="Der Agent bekommt die Beschreibung." note="Der Entwurf zählt nicht." {...more}>
+      {({ blocked, leaveOut, reset }) => <button disabled={blocked} onClick={() => { started(leaveOut); reset(); }}>Start</button>}</TeamCardStart>));
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+  };
+  const button = () => host.querySelector<HTMLButtonElement>('button')!;
+  const parts = full.parts.filter((part) => part.id !== 'references').concat({ id: 'split', characters: 90 });
+  beforeEach(() => { vi.stubGlobal('studio', { previewTeamMemberStart: preview }); preview.mockReset(); started.mockClear(); });
+
+  it('shows the exact text and starts with the choice made there, once', async () => {
+    preview.mockResolvedValue({ ...full, attachments: 0, parts });
+    await open();
+    expect(preview).toHaveBeenCalledExactlyOnceWith(member);
+    expect(host.querySelector('summary')!.textContent).toContain('Der Agent bekommt: Auftrag, 3 Kriterien');
+    expect(host.querySelector('pre')!.textContent).toBe(full.text);
+    expect(host.textContent).not.toContain('Der Agent bekommt die Beschreibung.');
+    expect(host.textContent).toContain('Der Entwurf zählt nicht.');
+    await act(async () => boxes()[0]!.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(preview).toHaveBeenLastCalledWith({ ...member, leaveOut: ['split'] });
+    await act(async () => button().click());
+    await act(async () => button().click());
+    expect(started.mock.calls).toEqual([[['split']], [undefined]]);
+  });
+
+  it('keeps the plain sentence for a team server that cannot tell, for an older app and without an agent', async () => {
+    preview.mockResolvedValue(null);
+    await open();
+    expect(host.textContent).toBe('Der Agent bekommt die Beschreibung. Der Entwurf zählt nicht.Start');
+    await open({ request: null });
+    expect(host.textContent).toBe('Der Agent bekommt die Beschreibung. Der Entwurf zählt nicht.Start');
+    vi.stubGlobal('studio', {});
+    await open();
+    expect(host.textContent).toBe('Der Agent bekommt die Beschreibung. Der Entwurf zählt nicht.Start');
+    expect(button().disabled).toBe(false);
+  });
+
+  it('says why there is no preview and that an agreement is added later', async () => {
+    preview.mockRejectedValue(new Error('No preview: the card may name credentials or private paths.'));
+    await open();
+    expect(host.querySelector('[role=alert]')!.textContent).toBe('Keine Vorschau: Die Karte nennt vielleicht Zugangsdaten oder private Pfade.');
+    expect(button().disabled).toBe(false);
+    preview.mockResolvedValue({ ...full, parts, attachments: 0, surplus: 900 });
+    await open({ request: { ...member, expectedRevision: 3 }, agreement: true });
+    expect(host.textContent).toContain('Die Team-Absprache kommt beim Start dazu.');
+    expect(button().disabled).toBe(true);
+  });
+
+  it('does not ask for criteria where nobody can enter them', async () => {
+    preview.mockResolvedValue({ ...full, attachments: 0, parts: [{ id: 'title', characters: 40 }] });
+    await open();
+    expect(host.textContent).toContain('Der Agent bekommt: Auftrag');
+    expect(host.textContent).not.toContain('keine Abnahmekriterien');
   });
 });

@@ -90,6 +90,7 @@ import type { TeamManagerReply, TeamManagerReplyResult, TeamManagerReplySource }
 import type { ColumnEffort, StudioAPI } from '../shared/types';
 import type { MemberTransferManifest, MemberTransferReceipt } from './team-member-transfer-store';
 import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-brief';
+import { checkedCardTask } from '../shared/team-card-task';
 import { checkedBriefRequest, checkedCardBrief, withheldCardDescription } from './team-card-brief';
 import { CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE, checkedCardDetails, emptyCardDetails, type TeamCardDetails } from '../shared/new-card';
 import { checkedDescriptionReceipt, checkedDescriptionRequest, checkedDescriptionReview, checkedDescriptionVersion, DESCRIPTION_VERSION,
@@ -1144,9 +1145,10 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
   if (item.knowledge !== undefined) item.knowledge = checkedRunEvidence(item.knowledge);
   if (includeBrief) {
     item.cardPlanningContext ??= '';
+    if (item.task !== undefined) item.task = checkedCardTask(item.task);
     return item as unknown as TeamMemberRun;
   }
-  const { cardBrief: _ignored, cardPlanningContext: _privatePlan, ...visible } = item;
+  const { cardBrief: _ignored, cardPlanningContext: _privatePlan, task: _privateTask, ...visible } = item;
   return visible as unknown as TeamMemberRunSummary;
 }
 

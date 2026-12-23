@@ -92,10 +92,10 @@ it('runs a member-owned CLI through the real coordinator from a separate checkou
     expect(designProofs(store, project.id, { workspaceId: owner.workspaceId, memberId: owner.owner.id })).toEqual([]);
     expect(designProofs(store, project.id, { workspaceId: owner.workspaceId, memberId: member.member.id }))
       .toEqual([expect.objectContaining({ cardId: card.id, source: 'agent', sessionId: result.runId })]);
-    expect(deliveredPrompt).toContain('Saved card plan (current card data, not completion evidence):');
-    expect(deliveredPrompt).toContain('Planning area: Onboarding');
-    expect(deliveredPrompt).toContain('Next planned step: Check the setup path in the running app');
-    expect(deliveredPrompt).toContain('Planned date: 2026-12-09');
+    expect(deliveredPrompt).toContain('Area: Onboarding');
+    expect(deliveredPrompt).toContain('Next planned step for this card: Check the setup path in the running app');
+    // A date tells an agent nothing about its task.
+    expect(deliveredPrompt).not.toContain('2026-12-09');
     expect((store.db.prepare('SELECT card_plan_context AS plan FROM team_member_runs WHERE id = ?')
       .get(result.runId) as { plan: string }).plan).toContain('Planning area: Onboarding');
     expect(output).toContain('Local agent finished.');

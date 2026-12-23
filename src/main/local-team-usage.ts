@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { codexTokenUsage, USAGE_PAGE_LIMIT, type CodexTokenUsage, type LocalTeamUsagePage,
   type LocalTeamUsageRequest, type RunContextCounts } from '../shared/usage';
+import type { StartPackageReceipt } from '../shared/start-package';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import type { TeamMemberRun } from './team-workspace';
@@ -26,6 +27,7 @@ export function installLocalTeamUsage(db: Database.Database): void {
   const columns = db.pragma('table_info(local_team_usage)') as { name: string }[];
   if (!columns.some(column => column.name === 'prompt_characters'))
     db.exec('ALTER TABLE local_team_usage ADD COLUMN prompt_characters INTEGER');
+  if (!columns.some(column => column.name === 'start_json')) db.exec('ALTER TABLE local_team_usage ADD COLUMN start_json TEXT');
 }
 
 function contextCounts(context: RunContextCounts | undefined): RunContextCounts | null {
@@ -61,10 +63,17 @@ export function recordLocalTeamUsage({ db }: Store, run: Run, usage: CodexTokenU
   })();
 }
 
+/** Which parts went along with the start and how long they were, never their words. Follows the first record of the run. */
+export function recordLocalTeamStart({ db }: Store, run: Run, { characters, parts, left }: StartPackageReceipt): void {
+  db.prepare(`UPDATE local_team_usage SET start_json = ? WHERE workspace_id = ? AND project_id = ? AND actor_id = ? AND device_id = ?
+    AND run_id = ? AND card_id = ? AND start_json IS NULL`)
+    .run(JSON.stringify({ characters, parts, left }), run.workspaceId, run.projectId, run.actorId, run.deviceId, run.id, run.cardId);
+}
+
 type UsageRow = {
   card_id: string; run_id: string; input_tokens: number | null; cached_input_tokens: number | null;
   output_tokens: number | null; conflicted: number; added_characters: number | null;
-  source_count: number | null; omitted_characters: number | null; omitted_sources: number | null; prompt_characters: number | null;
+  source_count: number | null; omitted_characters: number | null; omitted_sources: number | null; prompt_characters: number | null; start_json: string | null;
 };
 
 /** Only revalidate access remotely. No local counters, identifiers of runs or context are sent. */
@@ -83,7 +92,7 @@ export async function readLocalTeamUsage({ db }: Store, remote: Access, deviceId
     throw new Error('Zugriff auf lokale Teamläufe nicht bestätigt.');
   await remote.checkoutSession(workspaceId, actor);
   const rows = db.prepare(`SELECT card_id, run_id, input_tokens, cached_input_tokens, output_tokens, conflicted,
-      added_characters, source_count, omitted_characters, omitted_sources, prompt_characters
+      added_characters, source_count, omitted_characters, omitted_sources, prompt_characters, start_json
     FROM local_team_usage WHERE workspace_id = ? AND project_id = ? AND actor_id = ? AND device_id = ?
       ${cardId ? 'AND card_id = ?' : ''} ${runId ? 'AND run_id = ?' : ''}
       ${visibleRuns ? 'AND run_id IN (' + visibleRuns.map(() => '?').join(',') + ')' : ''}
@@ -102,6 +111,7 @@ export async function readLocalTeamUsage({ db }: Store, remote: Access, deviceId
         ...(row.omitted_characters === null ? {} : { omittedCharacters: row.omitted_characters }),
         ...(row.omitted_sources === null ? {} : { omittedSources: row.omitted_sources }),
       }),
+      ...(runId && row.start_json && { startPackage: JSON.parse(row.start_json) as StartPackageReceipt }),
     })),
   };
 }

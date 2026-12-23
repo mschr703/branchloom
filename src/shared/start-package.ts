@@ -1,8 +1,10 @@
 import type { CardMemorySelection } from './card-memory';
+import type { ReferenceChoice } from './card-reference';
+import type { WorkerStep } from './team-worker-step';
 
 /** Everything a card can hand to an agent at the start, in the order of the text. */
 export const startPartIds = ['title', 'area', 'description', 'conversation', 'own-task', 'criteria', 'stage', 'next-step', 'split',
-  'predecessors', 'missing-code', 'previous', 'change', 'handoff', 'findings', 'answers', 'references', 'rules', 'role', 'design', 'wireframe', 'api-contract', 'components',
+  'predecessors', 'missing-code', 'previous', 'change', 'handoff', 'findings', 'answers', 'references', 'rules', 'repository', 'role', 'design', 'wireframe', 'api-contract', 'components',
   'whiteboard', 'memory', 'team', 'review', 'tools'] as const;
 export type StartPartId = typeof startPartIds[number];
 
@@ -55,6 +57,23 @@ export interface StartPackagePreview extends StartPackageReceipt {
   surplus: number;
   /** Files attached to the card. They lie outside the project and never go along. */
   attachments: number;
+}
+
+/** A start on this device for a team card. The preview asks for the same. */
+export interface MemberStartRequest {
+  workspaceId: string;
+  projectId: string;
+  cardId: string;
+  expectedMemberId: string;
+  expectedRevision: number;
+  agentId: string;
+  allowSupplements?: true;
+  /** The column of the card only allows reading. The team server refuses a start that does not say so. */
+  readOnly?: true;
+  /** Released references chosen for this run. The device reads their texts again before it starts. */
+  knowledge?: ReferenceChoice[];
+  workflowStep?: WorkerStep;
+  leaveOut?: StartPartChoice[];
 }
 
 export interface CardStartRequest {

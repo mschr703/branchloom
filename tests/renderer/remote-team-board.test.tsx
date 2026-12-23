@@ -985,6 +985,36 @@ it('adds the limited request channel only to the explicitly selected manual run 
   } finally { await view.cleanup(); }
 });
 
+it('shows what the agent gets before the start and starts with exactly that choice', async () => {
+  const view = setup(false, true, false, 'developer');
+  const preview = { text: 'Task: Preis anzeigen', characters: 420, surplus: 0, attachments: 0, left: [], missingCode: [],
+    parts: [{ id: 'title', characters: 20 }, { id: 'criteria', characters: 200, count: 2 }, { id: 'split', characters: 90 }] };
+  const previewTeamMemberStart = vi.fn(async (_input: object) => preview);
+  Object.assign(window.studio, { previewTeamMemberStart });
+  view.teamBoard.mockResolvedValue({ ...board, supportsRunSupplements: true });
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 450)); });
+  const start = { workspaceId, projectId, cardId, expectedMemberId: uuid('000000000097'), expectedRevision: 0, agentId: uuid('000000000098') };
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
+      projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
+    expect(view.host.querySelector('.remote-card-receives')).not.toBeNull();
+    await selectLocalProfile(view.host);
+    await settle();
+    expect(previewTeamMemberStart).toHaveBeenLastCalledWith(start);
+    const shown = () => view.host.querySelector('.remote-member-worker .card-start-preview')!;
+    expect(shown().querySelector('summary')!.textContent).toBe('Der Agent bekommt: Auftrag, 2 Kriterien und 1 weiterer Teil · 420 Zeichen');
+    expect(view.host.querySelector('.remote-card-receives')).toBeNull();
+    // Whatever changes the text asks for it again.
+    await act(async () => view.host.querySelector<HTMLInputElement>('.run-supplement-choice input')!.click());
+    await settle();
+    expect(previewTeamMemberStart).toHaveBeenLastCalledWith({ ...start, allowSupplements: true });
+    await act(async () => shown().querySelector<HTMLInputElement>('li input')!.click());
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click());
+    expect(view.startTeamMemberAgent).toHaveBeenCalledExactlyOnceWith({ ...start, allowSupplements: true, leaveOut: ['split'] });
+  } finally { await view.cleanup(); }
+});
+
 it('requires a separate decision on the worker card and distinguishes that decision from a tool read', async () => {
   const view = setup(false, true, false, 'developer');
   const runId = uuid('000000000088'), actorId = uuid('000000000097');

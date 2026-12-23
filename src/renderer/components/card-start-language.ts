@@ -33,6 +33,7 @@ export const startPhrases = phraseBook({
   'Deine Antworten': ['Your answers', 'Vos réponses', '你的回答', 'Ваши ответы'],
   'Dateien, Ordner und Links': ['Files, folders and links', 'Fichiers, dossiers et liens', '文件、文件夹和链接', 'Файлы, папки и ссылки'],
   Projektregeln: ['Project rules', 'Règles du projet', '项目规则', 'Правила проекта'],
+  'Regeln des Repositorys': ['Rules of the repository', 'Règles du dépôt', '仓库规则', 'Правила репозитория'],
   'Rolle des Agenten': ['Role of the agent', 'Rôle de l’agent', '智能体的角色', 'Роль агента'],
   Designregeln: ['Design rules', 'Règles de design', '设计规则', 'Правила дизайна'],
   'Freigegebener Entwurf': ['Approved draft', 'Maquette validée', '已批准的草图', 'Одобренный эскиз'],
@@ -69,6 +70,7 @@ export const startPhrases = phraseBook({
   'Der Code von {0} fehlt weiterhin. Du hast den Start ohne ihn bestätigt.': ['The code of {0} is still missing. You confirmed starting without it.', 'Le code de {0} manque toujours. Vous avez confirmé le lancement sans ce code.', '{0} 的代码仍然缺少。你已确认在没有这些代码的情况下启动。', 'Кода {0} по-прежнему нет. Вы подтвердили запуск без него.'],
   '„{0}“': ['“{0}”', '« {0} »', '“{0}”', '«{0}»'],
 
+  'Die Team-Absprache kommt beim Start dazu.': ['The team agreement is added at the start.', 'L’accord d’équipe s’ajoute au lancement.', '团队约定会在启动时加入。', 'Договорённость команды добавится при запуске.'],
   Mitgegeben: ['Passed along', 'Transmis', '已传递', 'Передано'],
   'Nicht dabei: {0}.': ['Not included: {0}.', 'Non transmis : {0}.', '未包含：{0}。', 'Не вошло: {0}.'],
 });
@@ -78,7 +80,7 @@ const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschr
   criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', 'next-step': 'Geplanter Schritt', split: 'Teil einer größeren Karte',
   predecessors: 'Ergebnisse der Vorgängerkarten', 'missing-code': 'Fehlender Code', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
   handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', references: 'Dateien, Ordner und Links', rules: 'Projektregeln',
-  role: 'Rolle des Agenten', design: 'Designregeln', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',
+  repository: 'Regeln des Repositorys', role: 'Rolle des Agenten', design: 'Designregeln', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',
   whiteboard: 'Notizen vom Whiteboard', memory: 'Auszüge aus Memory', team: 'Absprachen im Team', review: 'Änderungen zum Prüfen', tools: 'Hinweise zu Werkzeugen',
 } as const satisfies Record<StartPartId, Key>;
 /** These say how much there is. Title, description and text of the person count as the task. */

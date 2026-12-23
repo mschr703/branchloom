@@ -26,4 +26,14 @@ Eine Zeile über **Agent starten** nennt die wichtigsten Teile und die Länge. A
 
 Ein Startauftrag darf 30.000 Zeichen lang sein. Ein Anführungszeichen zählt dabei doppelt, ebenso Rückstriche direkt davor, weil Windows den Text beim Start so weitergibt. Reicht der Platz nicht, kürzt Branchloom in fester Reihenfolge: Hinweis zu 3D-Dateien, Whiteboard, Vorgängerkarten ab der zweiten, Regeln ab der sechsten, Bezüge ab dem elften, Befunde ab dem sechsten, danach diese Teile ganz und zuletzt Antworten, größere Karte, Berichte der Vorgängerkarten, früherer Lauf und Bereich. Fehlender Code einer Vorgängerkarte steht immer dabei. Der Auftrag und die Vorschau nennen, was fehlt. Passt es auch dann nicht, startet nichts, und eine Meldung sagt, um wie viele Zeichen der Text zu lang ist. Erkannte Zugangsdaten in Titel, Beschreibung, eigenem Text oder Kriterien sperren den Start. In einem abwählbaren Teil fällt nur dieser Teil weg.
 
+### Teamkarten auf dem Gerät eines Mitglieds
+
+Startet ein Mitglied eine Teamkarte auf dem eigenen Gerät, bekommt der Agent denselben Aufbau: Titel, Beschreibung, Bereich und Labels, alle Abnahmekriterien, den geplanten nächsten Schritt, die größere Karte und den Grund einer Änderung seit einem früheren Lauf. Dazu kommen Rolle, Designregeln, ausgewähltes Projektwissen, Regeln des gewählten Repositorys, der Workflow-Schritt und Hinweise zu Werkzeugen. Das geplante Datum gehört nicht zum Auftrag. Eine Team-Absprache kommt beim Start in ihrer gültigen Fassung dazu.
+
+Vorschau, Abwählen und Kürzen gehen wie bei eigenen Karten. **Mitgegeben** steht danach unter **Verbrauch dieses Laufs** und bleibt auf diesem Gerät. Sieht ein Text nach Zugangsdaten oder privaten Pfaden aus, gibt es keine Vorschau.
+
+Der Teamserver gibt diese Angaben nur an Mitglieder, die im Projekt Agenten starten dürfen, so wie die Beschreibung. Kriterien und Änderungsgründe stehen nicht im Board, nicht in Laufmeldungen und nicht im Verlauf. Bereich, Labels und nächster Schritt sind im Board wie bisher für alle Mitglieder sichtbar. Ändert sich eine Angabe zwischen Reservierung und Start, startet nichts. Ein älterer Teamserver kennt die zusätzlichen Angaben nicht. Dann gehen Titel, Beschreibung und der gespeicherte Plan mit, und die Vorschau fehlt.
+
+Kontextbezüge, lokale Projektregeln, Befunde und Antworten auf Fragen von Agenten gehen im Team noch nicht mit. Abnahmekriterien lassen sich bisher nur in der Karte auf dem Gerät mit dem Projekt bearbeiten.
+
 Workflows und Projektpakete übernehmen die Bezüge nicht als eigene Daten, Git-Commits auch nicht. Ein Agent mit Zugriff auf das Projekt kann Projektdateien unabhängig von dieser Funktion lesen. Der Design-Beleg ist eine gespeicherte DOM-Momentaufnahme, keine verifizierte Zuordnung zur Quellkomponente; eine Webinhaltsvorschau bleibt offen. Beliebige Dateien außerhalb des Projekts lassen sich separat als [Kartenanhänge](ATTACHMENTS.md) verknüpfen; das ist keine Kartenkontextfreigabe.

@@ -30,7 +30,8 @@ import { localCardKnowledge } from './card-knowledge';
 import { localCardReferences } from './card-reference';
 import { cardProofReview } from './card-proof-review';
 import { CardSpecialistService } from './card-specialist-service';
-import { recordLocalTeamUsage, readLocalTeamUsage } from './local-team-usage';
+import { recordLocalTeamStart, recordLocalTeamUsage, readLocalTeamUsage } from './local-team-usage';
+import { previewMemberStart } from './team-start-preview';
 import { withModelCalls } from './model-calls';
 import { CardDisclosureCheckService } from './card-disclosure-check';
 import { dismissDisclosureNotice } from './disclosure-monitor';
@@ -986,7 +987,8 @@ function installIpc(): void {
         !input.workflowStep) : '';
       const knowledge = input.knowledge && !correction && !follow
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, roleContext, knowledge, knowledgeSources: input.knowledge,
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, roleContext, knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
+        onStartPackage: (run, receipt) => recordLocalTeamStart(db, run, receipt),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
         ...(input.readOnly === true && { readOnly: true as const }),
@@ -1009,6 +1011,8 @@ function installIpc(): void {
       return result;
     } finally { memberWorkerControllers.delete(key); release(); queueEngine.resumeWaiting(); }
   }
+  bind('previewTeamMemberStart', (input: Parameters<StudioAPI['previewTeamMemberStart']>[0]) => previewMemberStart(db, teamRemoteClient, input,
+    async (scope) => (await (await repositories(scope)).selected(scope, false))?.repo));
   bind('startTeamMemberAgent', (input: Parameters<StudioAPI['startTeamMemberAgent']>[0]) => startMemberWorker(input));
   bind('stopTeamMemberAgent', (input: Parameters<StudioAPI['stopTeamMemberAgent']>[0]) => {
     const controller = memberWorkerControllers.get(`${input.workspaceId}:${input.projectId}:${input.cardId}`);

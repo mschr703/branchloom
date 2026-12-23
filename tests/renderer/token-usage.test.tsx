@@ -172,4 +172,20 @@ describe('reported tokens in Activity and team views', () => {
       expect(host.textContent).not.toMatch(/Token gespart|Kostenersparnis/);
     } finally { await act(async () => root.unmount()); }
   });
+
+  it('lists what one own run got at its start, by name and size', async () => {
+    const run = { ...local, context: { addedCharacters: 0 }, startPackage: { characters: 1_250, left: [{ id: 'split' as const, reason: 'chosen' as const }],
+      parts: [{ id: 'title' as const, characters: 40 }, { id: 'criteria' as const, characters: 300, count: 2 }] } };
+    const localTeamUsage = vi.fn(async () => ({ runs: [run], truncated: false }));
+    const { host, root } = mount({ localTeamUsage });
+    try {
+      await act(async () => root.render(<LocalTeamUsage {...scope} cardId="card" runId="run" />));
+      expect(host.textContent).toContain('Mitgegeben: Titel und Abnahmekriterien (2) · 1.250 Zeichen. Nicht dabei: Teil einer größeren Karte (abgewählt).');
+      // An empty agreement next to the whole text would only confuse.
+      expect(host.textContent).not.toContain('Zusatzkontext');
+      localTeamUsage.mockResolvedValue({ runs: [{ ...run, context: { addedCharacters: 90 } }], truncated: false });
+      await act(async () => root.render(<LocalTeamUsage {...scope} cardId="card" runId="run" refreshKey="2" />));
+      expect(host.textContent).toContain('Zusatzkontext beim Start · 90 Zeichen');
+    } finally { await act(async () => root.unmount()); }
+  });
 });

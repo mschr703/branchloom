@@ -48,7 +48,9 @@ export interface LocalTeamUsageRequest {
 }
 
 export interface LocalTeamUsagePage {
-  runs: { cardId: string; runId: string; tokens: CodexTokenUsage | null; context: RunContextCounts | null }[];
+  runs: { cardId: string; runId: string; tokens: CodexTokenUsage | null; context: RunContextCounts | null;
+    /** What went along with the start. Only for a question about one run. */
+    startPackage?: import('./start-package').StartPackageReceipt }[];
   truncated: boolean;
 }
 

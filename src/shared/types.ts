@@ -381,13 +381,9 @@ export interface StudioAPI {
   pendingTeamMemberReportForCard(input: { workspaceId: string; projectId: string; cardId: string }): Promise<{ runId: string; state: 'succeeded' | 'failed' } | null>;
   teamMemberRunCollisions(input: { workspaceId: string; projectId: string; runId: string }): Promise<import('../main/team-member-collisions').TeamMemberCollisionAssessment>;
   localTeamMemberActivity(input: { workspaceId: string; projectId: string }): Promise<Record<string, import('../main/team-member-activity-buffer').LocalTeamMemberActivity>>;
-  startTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string; expectedMemberId: string;
-    expectedRevision: number; agentId: string; model?: string; effort?: ColumnEffort; allowSupplements?: true;
-    /** The column of the card only allows reading. The team server refuses a start that does not say so. */
-    readOnly?: true;
-    /** Released references chosen for this run. The device reads their texts again before it starts. */
-    knowledge?: import('./card-reference').ReferenceChoice[];
-    workflowStep?: import('./team-worker-step').WorkerStep }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
+  /** The exact task a start would hand over, or null if the team server cannot tell it yet. Reserves nothing. */
+  previewTeamMemberStart(input: import('./start-package').MemberStartRequest): Promise<import('./start-package').StartPackagePreview | null>;
+  startTeamMemberAgent(input: import('./start-package').MemberStartRequest & { model?: string; effort?: ColumnEffort }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
   teamRunSupplement(input: import('./team-run-supplement').SupplementAction): Promise<import('./team-run-supplement').SupplementReport>;
   stopTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string }): Promise<boolean>;
   openTeamMemberWorktree(input: { workspaceId: string; projectId: string; cardId: string; runId: string }): Promise<string | null>;

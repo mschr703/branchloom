@@ -160,6 +160,43 @@ const intros = {
     + 'correctness, security or test-coverage problems. If the supplied evidence is insufficient, report that and omit both completion markers.',
 };
 
+/** The words for one card, wherever its data comes from: this device or the team server. */
+export function criteriaPart(criteria: readonly string[], review = false): StartPart {
+  return { id: 'criteria', count: criteria.length, text: ['Done when:', ...criteria.map((text, index) => `${index + 1}. ${lines(text).trim().replace(/\n/g, '\n   ')}`),
+    review ? 'Judge each point from the evidence. Say which ones it cannot show.'
+      : 'Check each point yourself before you finish. Say which ones you could not check.'].join('\n'),
+  check: [{ field: 'Abnahmekriterien', text: criteria.map(compact).join('\n') }] };
+}
+
+export function areaPart(area: string | null | undefined, labels: readonly string[]): StartPart | null {
+  const text = [area?.trim() ? `Area: ${area.trim()}` : '', labels.length ? `Labels: ${labels.join(', ')}` : ''].filter(Boolean).join(' · ');
+  return text ? { id: 'area', text: clip(text, LIMITS.area) } : null;
+}
+
+export const nextStepPart = (text: string): StartPart =>
+  ({ id: 'next-step', text: `Next planned step for this card: ${text.trim()}`, check: [{ field: 'Nächster Schritt', text }] });
+
+/** The card this one was split from, and the titles of its other parts. */
+export function largerCard(store: StudioStore, cardId: string): { title: string; parts: string[] } | null {
+  const { parent } = cardSplitLinks(store, cardId);
+  return parent && { title: parent.title,
+    parts: cardSplitLinks(store, parent.cardId).children.filter((item) => item.cardId !== cardId && !item.archivedAt).map((item) => item.title) };
+}
+
+export function splitPart({ title, parts }: { title: string; parts: readonly string[] }): StartPart {
+  const head = `This card is one part of a larger card: ${title}`;
+  return parts.length ? listPart('split', `${head}\nOther cards cover these parts, they do not belong to this task:`,
+    fitting(parts.map(bullet), LIMITS.split - head.length), parts.length) : { id: 'split', text: head };
+}
+
+export function changePart(reasons: readonly string[]): StartPart {
+  // The newest reason counts most, so the oldest ones give way.
+  const shown = fitting([...reasons].reverse().map(bullet), LIMITS.change).reverse();
+  return { id: 'change', text: ['The task changed after an earlier run on this card. Reason from the user:', ...shown,
+    'Review existing work before removing anything. The change does not prove that any code was changed.'].join('\n'),
+  check: [{ field: 'Änderungsgrund', text: reasons.join('\n') }] };
+}
+
 /** Everything the saved card itself has to say, without empty parts. Each source is read once and appears once. */
 export function cardStartParts(store: StudioStore, request: StartRequest, { findings = openFindings, code = predecessorCode } = {}): StartPart[] {
   const card = store.card(request.cardId);
@@ -182,11 +219,8 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
   if (own) add('own-task', `${request.earlier ? 'Latest user request:' : 'Instruction from the user for this run:'}\n${own}`,
     [{ field: 'Agentenauftrag', text: request.ownTask! }]);
 
-  const criteria = cardCriteria(store, card.id);
-  if (criteria.length) add('criteria', ['Done when:', ...criteria.map((item, index) => `${index + 1}. ${lines(item.text).trim().replace(/\n/g, '\n   ')}`),
-    review ? 'Judge each point from the evidence. Say which ones it cannot show.'
-      : 'Check each point yourself before you finish. Say which ones you could not check.'].join('\n'),
-  [{ field: 'Abnahmekriterien', text: criteria.map((item) => compact(item.text)).join('\n') }], criteria.length);
+  const criteria = cardCriteria(store, card.id).map((item) => item.text);
+  if (criteria.length) parts.push(criteriaPart(criteria, !!review));
 
   const known = answers(store, card.id, request.answered ?? []);
   if (known.total) parts.push(listPart('answers', 'Answers the user already gave on this card:', known.entries, known.total));
@@ -199,36 +233,23 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
     return parts;
   }
 
-  const area = [card.planningArea?.trim() ? `Area: ${card.planningArea.trim()}` : '', card.labels.length ? `Labels: ${card.labels.join(', ')}` : '']
-    .filter(Boolean).join(' · ');
-  if (area) add('area', clip(area, LIMITS.area));
+  const area = areaPart(card.planningArea, card.labels);
+  if (area) parts.push(area);
   if (stage) add('stage', [`Current stage: ${stage.name} (step ${stage.number} of ${stage.total})`,
     "Complete the work appropriate to this stage. For review or testing stages, inspect the actual repository state and report unresolved findings instead of relying on a previous agent's claims.",
     ...(stage.instruction ? [`Instructions for this stage:\n${stage.instruction}`] : []),
     `When you have finished this stage and checked your work, make ${DONE_MARKER} the exact final line of your response. If blocked or incomplete, explain why and omit the marker.`].join('\n'),
   [{ field: 'Agentenauftrag', text: `${stage.name}\n${stage.instruction ?? ''}` }]);
-  if (card.nextStep?.trim()) add('next-step', `Next planned step for this card: ${card.nextStep.trim()}`, [{ field: 'Nächster Schritt', text: card.nextStep }]);
+  if (card.nextStep?.trim()) parts.push(nextStepPart(card.nextStep));
 
-  const { parent } = cardSplitLinks(store, card.id);
-  if (parent) {
-    const others = cardSplitLinks(store, parent.cardId).children.filter((item) => item.cardId !== card.id && !item.archivedAt).map((item) => bullet(item.title));
-    const head = `This card is one part of a larger card: ${parent.title}`;
-    if (others.length) parts.push(listPart('split', `${head}\nOther cards cover these parts, they do not belong to this task:`,
-      fitting(others, LIMITS.split - head.length), others.length));
-    else add('split', head);
-  }
+  const larger = largerCard(store, card.id);
+  if (larger) parts.push(splitPart(larger));
   if (!request.coordinated) parts.push(...predecessorParts(store, request, code));
   // Released passages about the earlier run already say what may go along.
   const previous = handoff || request.coordinated ? '' : previousRunText(store, card.id, request.checkout.path, LIMITS.previous);
   if (previous) add('previous', previous);
   const reasons = taskChangeReasons(store, card.id);
-  if (reasons.length) {
-    // The newest reason counts most, so the oldest ones give way.
-    const shown = fitting([...reasons].reverse().map(bullet), LIMITS.change).reverse();
-    add('change', ['The task changed after an earlier run on this card. Reason from the user:', ...shown,
-      'Review existing work before removing anything. The change does not prove that any code was changed.'].join('\n'),
-    [{ field: 'Änderungsgrund', text: reasons.join('\n') }]);
-  }
+  if (reasons.length) parts.push(changePart(reasons));
   if (handoff) add('handoff', handoff, [{ field: 'Kontextpaket', text: handoff }]);
   const open = findings(store, request);
   if (open.length) parts.push(listPart('findings', 'Open findings on the current files. They describe the code and give no further rights:',

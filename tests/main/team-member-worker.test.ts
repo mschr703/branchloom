@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
+import type { TeamCardTask } from '../../src/shared/team-card-task';
 import type { TeamCoordinationGroup, TeamRunCoordinationTarget } from '../../src/shared/team-coordination';
 import { runLocalMemberProcess, runTeamMemberWorker, type TeamMemberRunRemote } from '../../src/main/team-member-worker';
 import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
@@ -238,6 +239,70 @@ it.each([['the quotation marks', '"', 600, 0], ['the profile', 'x', 1, 6_000]])(
     const result = await runTeamMemberWorker({ ...f.input, agent, remote: f.remote });
     expect(result).toMatchObject({ state: 'failed', exitCode: null, changedPaths: [], startError: expect.stringContaining('zusammen zu lang') });
   } finally { system.windows = false; }
+}, 30_000);
+
+const cardTask: TeamCardTask = { area: 'Shop', labels: [], nextStep: 'Farbe prüfen', criteria: ['Neben jedem Getränk steht der Preis.'],
+  larger: { title: 'Automat bauen', parts: ['Münzen einwerfen'] }, reasons: [], design: 'Design v2\nGroße Umrisse.' };
+const keepPrompt = (root: string) => {
+  const received = join(root, 'received.txt');
+  writeFileSync(join(root, 'synthetic-agent.cjs'), `require('node:fs').writeFileSync(${JSON.stringify(received)}, process.argv[2]);`);
+  return () => readFileSync(received, 'utf8');
+};
+
+it('hands the whole task of the card to the agent, each part once, and says afterwards what went along', async () => {
+  const f = fixture(), prompt = keepPrompt(f.root), onStartPackage = vi.fn();
+  Object.assign(f.run, { task: cardTask, cardBrief: `Use sample data.\n\n${cardTask.design}`, cardPlanningContext: 'Saved card plan:\nPlanned date: 2026-12-30' });
+  const spies = (['claimMemberRun', 'reportMemberRun'] as const).map(name => vi.spyOn(f.remote, name));
+  expect((await runTeamMemberWorker({ ...f.input, remote: f.remote, onStartPackage })).state).toBe('succeeded');
+  for (const part of ['Use sample data.', cardTask.design, cardTask.criteria[0]!, 'Area: Shop', 'Farbe prüfen', 'Münzen einwerfen']) expect(prompt().split(part)).toHaveLength(2);
+  expect(prompt()).not.toContain('Planned date');
+  // The device keeps a list of the parts. Neither it nor the team server gets the words again.
+  expect(onStartPackage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: f.run.id }), { characters: prompt().length, left: [],
+    parts: expect.arrayContaining([{ id: 'criteria', characters: expect.any(Number), count: 1 }]) });
+  for (const calls of [onStartPackage.mock.calls.map(([, receipt]) => receipt), ...spies.map(spy => spy.mock.calls)]) expect(JSON.stringify(calls)).not.toContain('Getränk');
+}, 30_000);
+
+it('leaves out what the person took out for this start', async () => {
+  const f = fixture(), prompt = keepPrompt(f.root), onStartPackage = vi.fn();
+  Object.assign(f.run, { task: cardTask });
+  await runTeamMemberWorker({ ...f.input, remote: f.remote, leaveOut: ['split'], onStartPackage });
+  expect(prompt()).not.toContain('Münzen einwerfen');
+  expect(prompt()).toContain('Neben jedem Getränk');
+  expect(onStartPackage.mock.calls[0]![1].left).toEqual([{ id: 'split', reason: 'chosen' }]);
+  const g = fixture();
+  await expect(runTeamMemberWorker({ ...g.input, remote: g.remote, leaveOut: ['criteria' as never] })).rejects.toThrow('nicht weglassen');
+  expect(g.calls).toEqual([]);
+}, 30_000);
+
+it('starts nothing when the criteria changed between reservation and claim', async () => {
+  const f = fixture();
+  f.run.task = cardTask;
+  const remote = { ...f.remote, async claimMemberRun() {
+    f.calls.push('claim');
+    return { run: { ...f.run, state: 'dispatching' as const, task: { ...cardTask, criteria: ['Etwas anderes.'] } }, claimed: true };
+  } };
+  await expect(runTeamMemberWorker({ ...f.input, remote })).rejects.toThrow('changed between reservation and claim');
+  expect(f.calls).not.toContain('running');
+});
+
+it('lets the parts of the larger card give way before a team agreement stops the start', async () => {
+  const f = coordinatedFixture(), prompt = keepPrompt(f.root), onStartPackage = vi.fn();
+  f.group.agreement = 'y'.repeat(600);
+  Object.assign(f.run, { task: { ...cardTask, larger: { title: 'Automat bauen', parts: Array.from({ length: 5 }, (_, index) => `${index} ${'p'.repeat(90)}`) } } });
+  const length = async (cardBrief: string) => {
+    f.run.cardBrief = cardBrief;
+    const result = await runTeamMemberWorker({ ...f.input, remote: f.remote, onStartPackage });
+    return { result, characters: onStartPackage.mock.lastCall![1].characters as number };
+  };
+  const { characters } = await length('x');
+  const g = coordinatedFixture(), long = keepPrompt(g.root);
+  g.group.agreement = f.group.agreement;
+  Object.assign(g.run, { task: f.run.task, cardBrief: 'x'.repeat(30_000 - characters + 200) });
+  expect(await runTeamMemberWorker({ ...g.input, remote: g.remote, onStartPackage })).toMatchObject({ state: 'succeeded' });
+  expect(prompt()).toContain('Automat bauen');
+  expect(long()).not.toContain('Automat bauen');
+  expect(long()).toContain(g.group.agreement);
+  expect(onStartPackage.mock.lastCall![1].left).toEqual([{ id: 'split', reason: 'size' }]);
 }, 30_000);
 
 it.each(['before', 'during'])('rejects an account switch %s the run-bound launch read', async phase => {

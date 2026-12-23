@@ -22,6 +22,7 @@ export { TEAM_MEMBER_COLORS, memberColor } from '../shared/team-member-color';
 export type { TeamMemberColor } from '../shared/team-member-color';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { withMemberDesign } from './design-guide';
+import { reserveCardTask, withCardTask } from './team-card-task';
 import { busyCards, coordinationForCard } from './team-coordination';
 import type { TeamCoordinationRef } from '../shared/team-coordination';
 import type { StudioStore } from './store';
@@ -103,6 +104,8 @@ export interface TeamMemberRun {
   readOnly?: true;
   /** Private, revision-bound card data sent only to the member that reserved this run. */
   cardPlanningContext?: string;
+  /** Present only on the private launch response, like the two fields above. Older servers do not send it. */
+  task?: import('../shared/team-card-task').TeamCardTask;
   /** Present only on the private launch response. Images stay on the worker's device. */
   designProofRevision?: number;
   /** What the device said it starts. Older apps do not say it. */
@@ -114,7 +117,7 @@ export interface TeamMemberRun {
 }
 
 /** Generic status and review view. The reserved CLI prompt is only for its owning worker. */
-export type TeamMemberRunSummary = Omit<TeamMemberRun, 'cardBrief' | 'cardPlanningContext'> & {
+export type TeamMemberRunSummary = Omit<TeamMemberRun, 'cardBrief' | 'cardPlanningContext' | 'task'> & {
   reviewMove?: TeamMemberReviewMove;
   /** The rule of a column took the card on to another phase than the review. */
   phaseMove?: { column: string; movedAt: string; committedRevision: number };
@@ -486,6 +489,8 @@ export function installTeamWorkspaces(db: Database.Database): void {
     db.exec('ALTER TABLE team_member_runs ADD COLUMN base_branch TEXT');
   if (!runColumns.some((column) => column.name === 'read_only'))
     db.exec('ALTER TABLE team_member_runs ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0');
+  if (!runColumns.some((column) => column.name === 'task_digest'))
+    db.exec('ALTER TABLE team_member_runs ADD COLUMN task_digest TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_team_member_run_stop_mutation ON team_member_runs(workspace_id, stop_mutation_id) WHERE stop_mutation_id IS NOT NULL');
   // Existing source events gain exactly one durable system post on upgrade.
   // Schema-only callers can install the team tables before the project/card tables.
@@ -503,7 +508,7 @@ type TeamMemberRunRow = { id: string; workspace_id: string; project_id: string; 
   actor_id: string; device_id: string; mutation_id: string; card_revision: number; base_commit: string; base_revision: number;
   card_title: string; card_brief: string; card_plan_context: string; state: TeamMemberRun['state']; created_at: string;
   expires_at: string; updated_at: string; exit_code: number | null; changed_paths_json: string;
-  stop_requested_at: string | null; stop_requested_by: string | null; stop_mutation_id: string | null; agent_json: string | null; base_branch: string | null; read_only: number };
+  stop_requested_at: string | null; stop_requested_by: string | null; stop_mutation_id: string | null; agent_json: string | null; base_branch: string | null; read_only: number; task_digest: string | null };
 
 /** For the places that read single fields of a run. */
 export const runAgent = (json: string | null): { agent?: TeamAgentSetting } => json ? { agent: checkedTeamAgent(JSON.parse(json)) } : {};
@@ -749,7 +754,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
         ? { ...binding(), ...checkWorkerStep(store.db, previous, 'repeat', input.stepDigest) } : {};
       if (previous.state === 'reserved')
         checkRunSource(store.db, input.projectId, repository, !!(context.coordination || context.stepDigest));
-      return { run: previous.state === 'reserved' ? withMemberDesign(store, memberRun(previous)) : memberRun(previous),
+      return { run: previous.state === 'reserved' ? withCardTask(store, withMemberDesign(store, memberRun(previous)), previous.task_digest) : memberRun(previous),
         repeated: true, ...context, ...(repository && { repository }) };
     }
     assertProjectCanStart(store, input.projectId);
@@ -758,6 +763,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
     requireReviewableLaunch(store.db,card.id,store.column(card.columnId).name);
     const planningContext = savedCardPlanningContext(card);
     assertSafeMemberPrompt(card.title, card.description, planningContext);
+    const taskDigest = reserveCardTask(store, card.id);
     const revision = store.db.prepare('SELECT content_revision AS revision FROM cards WHERE id = ?').get(card.id) as { revision: number };
     if (revision.revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
     if (store.projectQueue(input.projectId).state === 'running' ||
@@ -783,10 +789,10 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       actor_id: actor.id, card_id: input.cardId, card_revision: revision.revision }, input.stepDigest);
     checkRunSource(store.db, input.projectId, repository, !!(confirmedBinding.coordination || input.stepDigest));
     store.db.prepare(`INSERT INTO team_member_runs (id, workspace_id, project_id, card_id, actor_id, device_id,
-      mutation_id, card_revision, base_commit, base_revision, card_title, card_brief, card_plan_context, state, created_at, expires_at, updated_at, agent_json, base_branch, read_only)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?)`).run(id, actor.workspaceId,
+      mutation_id, card_revision, base_commit, base_revision, card_title, card_brief, card_plan_context, state, created_at, expires_at, updated_at, agent_json, base_branch, read_only, task_digest)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?, ?, ?, ?)`).run(id, actor.workspaceId,
       input.projectId, card.id, actor.id, input.deviceId, input.mutationId, revision.revision,
-      base.commit, base.revision, card.title, card.description, planningContext, timestamp, expiresAt, timestamp, agent && JSON.stringify(agent), base.branch, Number(readOnly));
+      base.commit, base.revision, card.title, card.description, planningContext, timestamp, expiresAt, timestamp, agent && JSON.stringify(agent), base.branch, Number(readOnly), taskDigest);
     recordMemberRunEvent(store.db, { id, project_id: input.projectId, card_id: card.id, actor_id: actor.id },
       'reserved', timestamp);
     const row = store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow;
@@ -794,7 +800,7 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
     const step = commitStep();
     if (repository) saveRunRepository(store.db, id, repository, read());
     else reserveMemberReview(store, run, confirmedBinding.coordination);
-    return { run: withMemberDesign(store, run, true), repeated: false, ...confirmedBinding, ...step,
+    return { run: withCardTask(store, withMemberDesign(store, run, true), taskDigest), repeated: false, ...confirmedBinding, ...step,
       ...(repository && { repository }) };
   }).immediate();
 }
@@ -866,7 +872,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
     }
     if (input.knowledge !== undefined) saveRunEvidence(store, row.project_id, row.id, input.knowledge);
     if (group) bindManagerRun(store.db, group, 'member', row.id, row.card_id);
-    return { run: withMemberDesign(store, memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow)),
+    return { run: withCardTask(store, withMemberDesign(store, memberRun(store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(row.id) as TeamMemberRunRow)), row.task_digest),
       claimed: true, ...step, ...(repository ? { repository } : captureRunHandoff(store, row.id, gate, group)) };
   }).immediate();
 }

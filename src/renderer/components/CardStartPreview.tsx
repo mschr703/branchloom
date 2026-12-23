@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { optionalStartParts, startPartIds, type CardStartRequest, type MissingPredecessorCode, type OptionalStartPart, type StartPackagePreview, type StartPartInfo } from '../../shared/start-package';
+import { optionalStartParts, startPartIds, type CardStartRequest, type MissingPredecessorCode, type OptionalStartPart, type StartPackagePreview, type StartPartChoice, type StartPartInfo } from '../../shared/start-package';
 import { languageLocale } from '../language';
 import { startPreviewText, useStartPreviewText } from './card-start-language';
 import './card-start-preview.css';
@@ -9,35 +9,44 @@ const isOptional = (id: string): id is OptionalStartPart => (optionalStartParts 
 const nothing: OptionalStartPart[] = [];
 const allThere: MissingPredecessorCode[] = [];
 
-/** Shows what a start would hand over. Without a request, or in an app that cannot tell yet, it stays away. */
-export function useStartPreview(request: CardStartRequest | null, revision: string, disabled: boolean): {
+/** Where a preview comes from. Cards of this device are the default. */
+interface PreviewSource<Request> {
+  read: ((request: Request) => Promise<StartPackagePreview | null>) | undefined;
+  message: (error: unknown) => string;
+}
+
+/** Shows what a start would hand over. Without a request, or where nobody can tell yet, it stays away. */
+export function useStartPreview<Request extends { cardId: string; leaveOut?: StartPartChoice[] } = CardStartRequest>(request: Request | null, revision: string, disabled: boolean,
+  source?: PreviewSource<Request>): {
   /** Exactly what the preview was asked for, to start with. */
-  request: CardStartRequest | null; blocked: boolean; reset: () => void; view: ReactNode;
+  request: Request | null; blocked: boolean; reset: () => void; view: ReactNode;
   /** Code of earlier cards this start would not find, as long as nobody decided about it. */
   missing: readonly MissingPredecessorCode[]; refresh: () => void;
 } {
   const t = useStartPreviewText();
   const [choice, setChoice] = useState<{ cardId: string; leaveOut: OptionalStartPart[] } | null>(null);
   const [again, readAgain] = useReducer((count: number) => count + 1, 0);
-  const [answer, setAnswer] = useState<{ asked: string; preview: StartPackagePreview } | { asked: string; error: unknown } | null>(null);
+  const [answer, setAnswer] = useState<{ asked: string; preview: StartPackagePreview | null } | { asked: string; error: unknown } | null>(null);
   const leaveOut = choice && choice.cardId === request?.cardId ? choice.leaveOut : nothing;
   const all = [...(request?.leaveOut ?? []), ...leaveOut];
   const start = request && all.length ? { ...request, leaveOut: all } : request;
-  const asked = start && typeof window !== 'undefined' && typeof window.studio?.previewCardStart === 'function' ? JSON.stringify(start) : '';
+  const read = source ? source.read : typeof window !== 'undefined' && typeof window.studio?.previewCardStart === 'function'
+    ? (input: Request) => window.studio.previewCardStart(input as unknown as CardStartRequest) : undefined;
+  const asked = start && read ? JSON.stringify(start) : '';
 
   useEffect(() => {
-    if (!asked) return;
+    if (!asked || !read) return;
     let active = true;
     const timer = window.setTimeout(() => {
-      window.studio.previewCardStart(JSON.parse(asked) as CardStartRequest)
+      read(JSON.parse(asked) as Request)
         .then((preview) => { if (active) setAnswer({ asked, preview }); }, (error: unknown) => { if (active) setAnswer({ asked, error }); });
     }, 400);
     return () => { active = false; window.clearTimeout(timer); };
   }, [asked, revision, again]);
 
   // While someone writes, the last answer stays in place. It counts only for the very start it was read for.
-  const cardId = request?.cardId, known = asked && answer && (JSON.parse(answer.asked) as CardStartRequest).cardId === cardId ? answer : null;
-  const missing = known && 'preview' in known ? known.preview.missingCode.filter(({ accepted }) => !accepted) : allThere;
+  const cardId = request?.cardId, known = asked && answer && (JSON.parse(answer.asked) as Request).cardId === cardId ? answer : null;
+  const missing = known && 'preview' in known ? known.preview?.missingCode.filter(({ accepted }) => !accepted) ?? allThere : allThere;
   const waiting = missing.length > 0;
   // A commit or a merge outside of this window can settle the question.
   useEffect(() => {
@@ -48,7 +57,8 @@ export function useStartPreview(request: CardStartRequest | null, revision: stri
   const shared = { request: start, blocked: false, reset: () => setChoice(null), missing, refresh: readAgain };
   if (!asked) return { ...shared, view: null };
   if (!known) return { ...shared, view: <p className="card-start-preview field-help" role="status">{t('Vorschau wird gelesen…')}</p> };
-  if ('error' in known) return { ...shared, view: <p className="card-start-preview inline-error" role="alert">{t.message(known.error)}</p> };
+  if ('error' in known) return { ...shared, view: <p className="card-start-preview inline-error" role="alert">{source ? source.message(known.error) : t.message(known.error)}</p> };
+  if (!known.preview) return { ...shared, view: null };
 
   const { preview } = known;
   const amount = (count: number) => count.toLocaleString(languageLocale(t.language));
@@ -77,7 +87,7 @@ export function useStartPreview(request: CardStartRequest | null, revision: stri
       <pre tabIndex={0} role="region" aria-labelledby="card-start-text">{preview.text}</pre>
     </details>
     {accepted.length > 0 && <p className="field-help">{t('Der Code von {0} fehlt weiterhin. Du hast den Start ohne ihn bestätigt.', new Intl.ListFormat(languageLocale(t.language)).format(accepted))}</p>}
-    {!preview.parts.some((part) => part.id === 'criteria') && <p className="field-help">{t('Die Karte hat noch keine Abnahmekriterien. Damit weiß der Agent genauer, wann er fertig ist.')}</p>}
+    {!source && !preview.parts.some((part) => part.id === 'criteria') && <p className="field-help">{t('Die Karte hat noch keine Abnahmekriterien. Damit weiß der Agent genauer, wann er fertig ist.')}</p>}
     {preview.attachments > 0 && <p className="field-help">{t('{0} {0|Anhang geht|Anhänge gehen} nicht mit. Lege Dateien, die der Agent lesen soll, im Projekt ab und verknüpfe sie hier.', preview.attachments)}</p>}
     {preview.surplus > 0 && <p className="inline-error" role="alert">
       {t('Der Startauftrag ist um {0} Zeichen zu lang. Kürze Beschreibung, eigenen Auftrag, Kriterien oder ausgewähltes Wissen.', amount(preview.surplus))}</p>}

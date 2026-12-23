@@ -24,6 +24,7 @@ import type { ColumnEffort } from '../../shared/types';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { LocalTeamUsage } from './LocalTeamUsage';
+import { TeamCardStart } from './TeamCardStart';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useChatBesideCard } from './useChatPlacement';
@@ -123,6 +124,7 @@ import { ariaShortcut } from '../shortcuts';
 import { viewName } from '../project-views';
 
 const errorText = failureText;
+const isActive = (run: Pick<TeamMemberRun, 'state'> | null) => run !== null && ['reserved', 'dispatching', 'running'].includes(run.state);
 type CardPart = 'details' | 'talk' | 'review' | 'history';
 const isTransportOutage = (message: string) => /(?:^|: )Coordinator is unavailable\.$/.test(message);
 
@@ -228,8 +230,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [runSetup, setRunSetup] = useState<{ model?: string; effort?: ColumnEffort | '' }>({});
   /** A deliberate profile for one card with a fixed agent. The saved habit stays. */
   const [runProfile, setRunProfile] = useState<{ card: string; id: string } | null>(null);
-  const supplementOptIn = useRef<HTMLInputElement>(null);
-  const knowledgeChoice = useRef<ReferenceChoice[]>([]);
+  /** The one start the person opted in for. Any other card, agent or model asks again. */
+  const [supplementFor, setSupplementFor] = useState('');
+  const [knowledgeChoice, setKnowledgeChoice] = useState<ReferenceChoice[]>([]);
   const [agentList, setAgentList] = useState<AgentPreset[] | 'error' | null>(null);
   const [preferredAgentId, setPreferredAgentId] = useState<string | null>(null);
   const [memberRun, setMemberRun] = useState<Omit<TeamMemberRun, 'cardBrief'> | null>(null);
@@ -709,6 +712,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const reads = Boolean(board && selected && readsOnly(board.columns, selected.columnId));
   const cannotRead = reads && Boolean(profile && !canOnlyRead(profile.kind));
   const programBlocked = lookup.blocked(profile) || cannotRead;
+  const supplementKey = JSON.stringify([ownMemberId, selected?.id, selected?.revision, profile?.id, runModel, runEffort]);
   const openRequests = pendingPlanning.filter(item => item.cardId === selectedId).length;
   const create = useRef<TeamCardCreateHandle>(null);
   const [createReady, setCreateReady] = useState(false);
@@ -1158,7 +1162,6 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                 card={selected} cards={board.cards} offline={offline} canStartAgent={false} hasCheckout={false}
                 paused={board.projectPauseState !== 'active'} modelOverride="" />}
             {rights.canStartAgent ? <section className="remote-member-worker" aria-label={t('ownAgent')}>
-              <p className="remote-card-receives">{detailText('receives')}{draftPending && ' ' + detailText('notDraft')}</p>
               {visibleAreas && <AreaStartNotice data={visibleAreas} board={board} card={selected} language={language} />}
               <div className="remote-member-worker-heading"><strong>{t('runHere')}</strong>
                 <span>{visibleMemberRun ? t('hasRun') : t('noMemberRun')}</span></div>
@@ -1193,8 +1196,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                 !workerBusy && !selected.memberRun && !selected.runningSince && !selected.completedAt &&
                 (!selected.assigneeMemberId || selected.assigneeMemberId === ownMemberId) &&
                 profile.args?.every(arg => arg === '--ignore-user-config' || arg === '--skip-git-repo-check') &&
-                <label className="run-supplement-choice" key={JSON.stringify([ownMemberId, selected.id, selected.revision, profile.id, runModel, runEffort])}>
-                  <input ref={supplementOptIn} type="checkbox" />{supplementLabels(language)('opt')}
+                <label className="run-supplement-choice">
+                  <input type="checkbox" checked={supplementFor === supplementKey} onChange={(event) => setSupplementFor(event.currentTarget.checked ? supplementKey : '')} />{supplementLabels(language)('opt')}
                 </label>}
               {ownMemberId && !selected.workflowStep && selected.coordination && selected.runGate?.dependencies.length === 1 && <TeamFollowStart
                 key={`follow:${ownMemberId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
@@ -1202,15 +1205,22 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                 paused={board.projectPauseState !== 'active'} modelOverride={runModel.trim()} effort={runEffort} />}
               {ownMemberId && !offline && !references.ids.has(selected.id) && <TeamRunKnowledge key={`knowledge:${ownMemberId}:${selected.id}:${visibleMemberRun?.id}`}
                 workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId} cardId={selected.id} revision={selected.revision}
-                language={language} disabled={workerBusy} failure={workerError} choice={knowledgeChoice} />}
+                language={language} disabled={workerBusy} failure={workerError} onChoice={setKnowledgeChoice} />}
               <TeamStepStart workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId} cardId={selected.id}
                 revision={selected.revision} language={language} step={selected.workflowStep} profileId={selectedAgentId ?? ''}
                 model={runModel + runEffort} disabled={offline || workerBusy || board.projectPauseState !== 'active'}>
-              {workflowStep => <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={references.ids.has(selected.id) || workflowStep === null || offline || selected.runGate?.canStart === false || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || programBlocked || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
+              {workflowStep => <TeamCardStart language={language} disabled={workerBusy} revision={visibleMemberRun?.id ?? ''} agreement={Boolean(selected.coordination)}
+                fallback={detailText('receives')} note={draftPending ? detailText('notDraft') : ''}
+                request={workflowStep === null || offline || !ownMemberId || !profile || programBlocked || references.ids.has(selected.id) || workerBusy || isActive(visibleMemberRun) ? null
+                  : { workspaceId, projectId, cardId: selected.id, expectedRevision: selected.revision, expectedMemberId: ownMemberId, agentId: profile.id,
+                    ...(workflowStep && { workflowStep }), ...(supplementFor === supplementKey && { allowSupplements: true as const }),
+                    ...(reads && { readOnly: true as const }), ...(knowledgeChoice.length > 0 && { knowledge: knowledgeChoice }) }}>
+              {start => <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={references.ids.has(selected.id) || workflowStep === null || offline || selected.runGate?.canStart === false || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || programBlocked || workerBusy || isActive(visibleMemberRun) || start.blocked} onClick={async () => {
                 if (!ownMemberId || !selectedAgentId || programBlocked || workflowStep === null) return;
                 const actorIdAtStart = ownMemberId;
-                const allowSupplements = supplementOptIn.current?.checked;
-                if (supplementOptIn.current) supplementOptIn.current.checked = false;
+                const allowSupplements = supplementFor === supplementKey;
+                setSupplementFor('');
+                start.reset();
                 setBusyWorkerCards((current) => [...new Set([...current, selected.id])]);
                 setWorkerErrors((current) => ({ ...current, [selected.id]: '' }));
                 try {
@@ -1219,7 +1229,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                     ...(workflowStep && { workflowStep }),
                     ...(allowSupplements && { allowSupplements: true as const }),
                     ...(reads && { readOnly: true as const }),
-                    ...(knowledgeChoice.current.length > 0 && { knowledge: knowledgeChoice.current }),
+                    ...(knowledgeChoice.length > 0 && { knowledge: knowledgeChoice }),
+                    ...(start.leaveOut?.length && { leaveOut: start.leaveOut }),
                     ...(profile && profile.kind !== 'custom' && runModel.trim() ? { model: runModel.trim() } : {}), ...(runEffort && { effort: runEffort }) });
                   setWorkerActivity((current) => {
                     const previous = current[selected.id];
@@ -1243,7 +1254,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                     const path = await window.studio.openTeamMemberWorktree({ workspaceId, projectId, cardId: selected.id, runId: visibleMemberRun.id });
                     if (!path) setWorkerErrors((current) => ({ ...current, [selected.id]: t('missingTree') }));
                   } catch (reason) { setWorkerErrors((current) => ({ ...current, [selected.id]: memberRunReport(language, failureText(reason)) })); }
-                }}>{t('openWorktree')}</button> : null}</div>}
+                }}>{t('openWorktree')}</button> : null}</div>}</TeamCardStart>}
               </TeamStepStart>
               {ownMemberId && visibleMemberRun && visibleMemberRun.actorId === ownMemberId && !offline &&
                 typeof window.studio.localTeamUsage === 'function' && <LocalTeamUsage key={visibleMemberRun.id}

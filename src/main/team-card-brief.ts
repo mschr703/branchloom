@@ -1,6 +1,8 @@
 import type { TeamCardBrief, TeamCardBriefRequest } from '../shared/team-card-brief';
+import { checkedCardTask, type TeamCardTask } from '../shared/team-card-task';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { StudioStore } from './store';
+import { teamCardTask } from './team-card-task';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { requireTeamProjectCapability, type TeamCapability } from './team-workspace';
 
@@ -9,18 +11,26 @@ export const READ_DESCRIPTION = 'start_agent' satisfies TeamCapability;
 
 export function checkedBriefRequest(input: unknown): TeamCardBriefRequest {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid request body');
-  const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision } = input as Partial<TeamCardBriefRequest>;
+  const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision, withTask } = input as Partial<TeamCardBriefRequest>;
   if (!validManagerId(workspaceId) || !validManagerId(projectId) || !validManagerId(expectedMemberId) ||
       !validManagerId(cardId) || typeof expectedRevision !== 'number' ||
       !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw Error('Invalid request body');
   // Forward just the scope and version, even if a renderer passed a complete local card.
-  return { workspaceId, projectId, expectedMemberId, cardId, expectedRevision };
+  return { workspaceId, projectId, expectedMemberId, cardId, expectedRevision, ...(withTask === true && { withTask }) };
 }
 
 /** A protected text is withheld as a whole, from people and from the shared manager alike. */
 export function withheldCardDescription(description: string): boolean {
   return description.length > 100_000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(description) || suspiciousTeamPlanText(description);
 }
+
+const checkedTitle = (title: unknown): string => {
+  if (typeof title !== 'string' || !title.trim() || title.length > 200) throw Error('Invalid team card brief.');
+  return title;
+};
+/** The rest of the task follows the description: one protected text withholds all of it. */
+const openCardTask = (task: TeamCardTask & { title: string }) =>
+  [task.title, task.area, ...task.labels, task.nextStep, ...task.criteria, ...task.reasons, task.design].some(withheldCardDescription) ? null : task;
 
 export function checkedCardBrief(input: TeamCardBriefRequest, result: unknown): TeamCardBrief {
   const value = result as Partial<TeamCardBrief> | null;
@@ -31,7 +41,8 @@ export function checkedCardBrief(input: TeamCardBriefRequest, result: unknown): 
   const { workspaceId, projectId, expectedMemberId: memberId, cardId, expectedRevision: revision } = input;
   const { description } = value;
   const withheld = description === null || withheldCardDescription(description);
-  return { workspaceId, projectId, memberId, cardId, revision, description: withheld ? null : description };
+  return { workspaceId, projectId, memberId, cardId, revision, description: withheld ? null : description,
+    ...(input.withTask && value.task !== undefined && { task: value.task && openCardTask({ title: checkedTitle(value.task.title), ...checkedCardTask(value.task) }) }) };
 }
 
 export function readTeamCardBrief(store: StudioStore, credential: string, input: TeamCardBriefRequest): TeamCardBrief {
@@ -45,6 +56,7 @@ export function readTeamCardBrief(store: StudioStore, credential: string, input:
       'WHERE project_id = ? AND id = ? AND archived_at IS NULL AND content_revision = ?')
       .get(projectId, cardId, expectedRevision);
     if (!card) throw Error('Card changed. Reload before applying this team action.');
-    return checkedCardBrief(input, { workspaceId, projectId, memberId: actor.id, cardId, ...card });
+    return checkedCardBrief(input, { workspaceId, projectId, memberId: actor.id, cardId, ...card,
+      ...(input.withTask && { task: { title: store.card(cardId).title, ...teamCardTask(store, cardId) } }) });
   })();
 }

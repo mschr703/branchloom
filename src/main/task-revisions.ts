@@ -109,13 +109,18 @@ export function currentTaskRevision(store: StudioStore, cardId: string): TaskRev
   return row.to_title === card.title && row.to_description === card.description ? revision(row) : null;
 }
 
-/** Why the task is not what an earlier run knew, oldest reason first. The new text itself is already on the card. */
+/** Why the task is not what an earlier run knew, oldest reason first. The new text itself is already on the card.
+ * A run of a team member counts like one on this device: it knows the revisions its own card revision contains. */
 export function taskChangeReasons(store: StudioStore, cardId: string): string[] {
   if (!currentTaskRevision(store, cardId)) return [];
   return store.db.prepare(`SELECT r.reason FROM task_revisions r WHERE r.card_id = @cardId
-    AND EXISTS (SELECT 1 FROM sessions s WHERE s.card_id = r.card_id AND s.started_at <= r.created_at)
+    AND (EXISTS (SELECT 1 FROM sessions s WHERE s.card_id = r.card_id AND s.started_at <= r.created_at)
+      OR EXISTS (SELECT 1 FROM team_member_run_events e WHERE e.project_id = r.project_id AND e.card_id = r.card_id
+        AND e.kind = 'dispatching' AND e.occurred_at <= r.created_at))
     AND r.revision_number > coalesce((SELECT max(known.revision_number) FROM task_revisions known JOIN sessions s ON s.id = known.target_session_id
       WHERE known.card_id = r.card_id AND known.delivery IN ('included', 'submitted') AND s.state = 'exited'), 0)
+    AND r.committed_content_revision > coalesce((SELECT max(m.card_revision) FROM team_member_runs m
+      WHERE m.card_id = r.card_id AND m.state = 'succeeded'), -1)
     ORDER BY r.revision_number`).pluck().all({ cardId }) as string[];
 }
 
