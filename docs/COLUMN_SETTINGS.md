@@ -1,6 +1,6 @@
 # Spalten und Agent-Einstellungen im Board
 
-Der Stift im Spaltenkopf und **Alle Spalten** im Board-Menü öffnen dieselbe Ansicht. Links steht die sortierbare Liste, rechts stehen Name, Zweck, Symbol und Farbe der gewählten Spalte. Der Zweck ist ein Satz mit höchstens 160 Zeichen und erscheint im leeren Spaltenbereich sowie beim Zeigen auf den Namen. Symbol und Farbe ergänzen den Namen, sie ersetzen ihn nicht.
+Der Stift im Spaltenkopf und **Alle Spalten** im Board-Menü öffnen dieselbe Ansicht. Links steht die sortierbare Liste, rechts stehen Name, Zweck, Symbol und Farbe der gewählten Spalte. Der Zweck ist ein Satz mit höchstens 160 Zeichen und erscheint im leeren Spaltenbereich sowie beim Zeigen auf den Namen. Wenn der Manager Karten einsortiert, liest er ihn zusammen mit dem Namen. Symbol und Farbe ergänzen den Namen, sie ersetzen ihn nicht.
 
 Diese Angaben, die Reihenfolge und neue Spalten gelten erst nach **Änderungen prüfen** und **Übernehmen**. Der Vergleich nennt je Spalte den bisherigen und den neuen Wert. Abbrechen verändert nichts. Das ganze Board wird in einem Schritt gespeichert oder gar nicht. Hat jemand die Spalten inzwischen geändert, bleiben die eigenen Eingaben erhalten, und der Vergleich entsteht neu. Karten und Workflow-Schritte behalten ihre Spalten-ID. Umbenennen und Umordnen starten keinen Agenten. Läuft die Warteschlange, sind Reihenfolge und neue Spalten gesperrt.
 

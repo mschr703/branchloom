@@ -15,7 +15,7 @@ const copy = {
   removeNew: ['Neue Spalte verwerfen', 'Discard new column', 'Abandonner la nouvelle colonne', '放弃新列', 'Убрать новый столбец'],
   name: ['Name', 'Name', 'Nom', '名称', 'Название'],
   purpose: ['Zweck', 'Purpose', 'Rôle', '用途', 'Назначение'],
-  purposeHint: ['Ein Satz: Welche Karten gehören hierher?', 'One sentence: which cards belong here?', 'En une phrase : quelles cartes vont ici ?', '用一句话说明：哪些卡片应放在这里？', 'Одним предложением: какие карточки сюда относятся?'],
+  purposeHint: ['Ein Satz: Welche Karten gehören hierher? Der Manager liest ihn beim Einsortieren.', 'One sentence: which cards belong here? The manager reads it when sorting cards.', 'En une phrase : quelles cartes vont ici ? Le gestionnaire la lit pour classer les cartes.', '用一句话说明：哪些卡片应放在这里？管理器整理卡片时会阅读它。', 'Одним предложением: какие карточки сюда относятся? Менеджер читает его, когда распределяет карточки.'],
   noPurpose: ['Kein Zweck angegeben', 'No purpose given', 'Aucun rôle indiqué', '未填写用途', 'Назначение не указано'],
   symbol: ['Symbol', 'Symbol', 'Symbole', '图标', 'Значок'],
   color: ['Farbe', 'Color', 'Couleur', '颜色', 'Цвет'],

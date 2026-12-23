@@ -203,3 +203,10 @@ it('opens at the column of the pencil, saves the board once and keeps the refusa
   expect(refresh).toHaveBeenCalledTimes(2);
   expect(document.activeElement).toBe(document.querySelector('[data-column-id="c1"] .column-settings-trigger'));
 });
+
+it.each([['de', 'Der Manager liest ihn beim Einsortieren.'], ['en', 'The manager reads it when sorting cards.'], ['fr', 'Le gestionnaire la lit pour classer les cartes.'],
+  ['zh-CN', '管理器整理卡片时会阅读它。'], ['ru', 'Менеджер читает его, когда распределяет карточки.']] as const)('says at the purpose who reads it (%s)', async (language, sentence) => {
+  await open({ focusId: 'doing', language });
+  const field = document.querySelector<HTMLTextAreaElement>('.column-manager-detail textarea')!;
+  expect(document.getElementById(field.getAttribute('aria-describedby')!)!.textContent).toContain(sentence);
+});
