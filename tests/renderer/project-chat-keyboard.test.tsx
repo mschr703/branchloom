@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ProjectChat } from '../../src/renderer/components/ProjectChat';
+import { sendButton } from '../../src/renderer/dictation-chat';
 import type { ProjectChatReply } from '../../src/shared/project-chat';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
@@ -49,6 +50,7 @@ it('keeps suggested questions editable and sends only after Ctrl+Enter while sou
     await act(async () => { mount.querySelector<HTMLButtonElement>('.project-chat-card-reference')!.click(); });
     expect(field.value).toContain('Review navigation');
     expect(field.value).toContain('offenen Karten');
+    expect(sendButton(field)).toEqual({ chat: 'private', button: mount.querySelector('.chat-send:enabled') });
     expect(discussProject).not.toHaveBeenCalled();
     expect(onBoardDiscussion).not.toHaveBeenCalled();
 

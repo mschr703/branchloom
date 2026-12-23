@@ -937,7 +937,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         {mayAskManager ? <button type="button" className="team-discussion-ask-button" aria-describedby="team-manager-disclosure"
           disabled={busy || managerBusy || loading || Boolean(readError) || Boolean(pending) || !trimmed || trimmed.length > 600}
           onClick={() => void send(undefined, true)}><Bot size={16} aria-hidden="true" />{t.askManager}</button> : null}
-        <button type="submit" disabled={busy || loading || Boolean(readError) || Boolean(pending) || !trimmed || incomplete || trimmed.length > MAX_BODY}>
+        <button type="submit" data-dictation-send="team" data-dictation-field="team-discussion-body" disabled={busy || loading || Boolean(readError) || Boolean(pending) || !trimmed || incomplete || trimmed.length > MAX_BODY}>
           <Send size={15} aria-hidden="true" />{busy ? t.sending : t.send}</button></div>
       {marked && <small className="team-manager-privacy">
         {trimmed.length > 600 ? t.shorten

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { languageLocale, type LanguagePreference } from '../language';
+import { dictationChats } from '../dictation-chat';
 import { comboParts, fill, shortcutText, shortcutTitle } from '../shortcut-language';
 import { useShortcuts } from '../shortcuts';
 import { voiceText } from '../voice-language';
@@ -36,7 +37,7 @@ export function VoiceInputSettings({ language }: { language: LanguagePreference 
   const keys = useShortcuts().dictate;
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState('');
-  const [{ tail, microphone, detect }, setSettings] = useState(voiceSettings);
+  const [{ tail, microphone, detect, send }, setSettings] = useState(voiceSettings);
   const microphones = useMicrophones();
   const save = (change: Parameters<typeof saveVoiceSettings>[0]) => { saveVoiceSettings(change); setSettings(voiceSettings()); };
   const title = shortcutTitle('dictate', language);
@@ -71,6 +72,12 @@ export function VoiceInputSettings({ language }: { language: LanguagePreference 
       <label><input type="checkbox" name="detect-language" checked={detect} aria-describedby="voice-detect-hint" onChange={event => save({ detect: event.target.checked })} />{t.detect}</label>
       <p id="voice-detect-hint">{t.detectHint}</p>
     </div>
+    <fieldset className="voice-send" aria-describedby="voice-send-hint">
+      <legend>{t.send}</legend>
+      <p id="voice-send-hint">{t.sendHint}</p>
+      {dictationChats.map(chat => <label key={chat}><input type="checkbox" name="dictation-send" value={chat} checked={send.includes(chat)}
+        onChange={event => save({ send: event.target.checked ? [...send, chat] : send.filter(item => item !== chat) })} />{chat === 'team' ? t.sendTeam : t.sendPrivate}</label>)}
+    </fieldset>
     <div className="voice-settings voice-try">
       <label htmlFor="voice-try">{t.tryOut}<small>{t.tryHint}</small></label>
       <textarea id="voice-try" rows={3} placeholder={keys.length ? undefined : t.tryNoKey} />

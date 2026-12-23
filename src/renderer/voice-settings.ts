@@ -1,4 +1,5 @@
 import { isSpeechModelId, type SpeechModelId } from '../shared/speech-models';
+import { dictationChats, type DictationChat } from './dictation-chat';
 
 const KEY = 'branchloom:voice';
 
@@ -11,20 +12,23 @@ export interface VoiceSettings {
   model: SpeechModelId;
   /** The model may hear another language than the chosen one. */
   detect: boolean;
+  /** The chats whose message is sent after dictation. Everywhere else the person sends. */
+  send: readonly DictationChat[];
 }
 export const VOICE_TAILS = [0, 150, 250, 500, 1000] as const;
-const standard: VoiceSettings = { tail: 250, microphone: '', model: 'whisper-base', detect: false };
+const standard: VoiceSettings = { tail: 250, microphone: '', model: 'whisper-base', detect: false, send: [] };
 let unsaved: VoiceSettings | undefined;
 
 /** Read when a recording starts, so a change applies to the next one without a restart. */
 export function voiceSettings(): VoiceSettings {
   if (unsaved) return unsaved;
   try {
-    const { tail, microphone, model, detect } = { ...JSON.parse(window.localStorage.getItem(KEY) ?? 'null') } as Record<string, unknown>;
+    const { tail, microphone, model, detect, send } = { ...JSON.parse(window.localStorage.getItem(KEY) ?? 'null') } as Record<string, unknown>;
     return { tail: VOICE_TAILS.find(step => step === tail) ?? standard.tail,
       microphone: typeof microphone === 'string' && microphone.length <= 500 ? microphone : standard.microphone,
       model: isSpeechModelId(model) ? model : standard.model,
-      detect: detect === true };
+      detect: detect === true,
+      send: Array.isArray(send) ? dictationChats.filter(chat => send.includes(chat)) : standard.send };
   } catch { return standard; }
 }
 

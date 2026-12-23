@@ -77,6 +77,22 @@ it('detects the language only when asked to, and says when the chosen one still 
   expect(voiceSettings().detect).toBe(false);
 });
 
+it('sends after dictation only in chats the person switches on, one by one', async () => {
+  await show();
+  const box = (chat: string) => host.querySelector<HTMLInputElement>(`input[name="dictation-send"][value="${chat}"]`)!;
+  expect([box('private').checked, box('team').checked]).toEqual([false, false]);
+  expect(box('team').closest('label')!.textContent).toBe('Teamchat, alle im Projekt lesen mit');
+  expect(host.querySelector('#' + box('team').closest('fieldset')!.getAttribute('aria-describedby'))!.textContent).toContain('drei Sekunden');
+  await act(async () => box('team').click());
+  expect(voiceSettings().send).toEqual(['team']);
+  await act(async () => box('private').click());
+  expect(voiceSettings().send).toEqual(['private', 'team']);
+  await act(async () => box('team').click());
+  expect(voiceSettings().send).toEqual(['private']);
+  expect(box('team').checked).toBe(false);
+  expect(findSettings('Nach dem Diktat senden', 'shared', 'de')[0]).toMatchObject({ id: 'dictationSend', go: { section: 'voice', target: '.voice-send' } });
+});
+
 it('has a place to try the key that nothing saves', async () => {
   await show();
   const field = host.querySelector<HTMLTextAreaElement>('#voice-try')!;

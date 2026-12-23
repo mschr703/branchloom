@@ -65,6 +65,10 @@ function Panel({ dictation, view: { phase, held, target }, language }: { dictati
       {phase.kind === 'recording' && <Elapsed since={phase.startedAt} />}
       <button type="button" className="secondary-button" aria-label={t.cancelRecording} title="Esc" onMouseDown={keepCaret} onClick={dictation.cancel}>{t.cancel}</button>
     </div>}
+    {phase.kind === 'sending' && <div className="dictation-state">
+      <p role="status">{t[phase.chat]}<small>{t.sendingStops}</small></p>
+      <button type="button" className="secondary-button" title="Esc" onMouseDown={keepCaret} onClick={dictation.cancel}>{t.dontSend}</button>
+    </div>}
     {(phase.kind === 'note' || phase.kind === 'failed') && <div className="dictation-state">
       {phase.kind === 'note' ? <p role="status">{t[phase.note]}</p>
         : <p role="alert">{[voiceProblem(phase.problem, language), phase.detail].filter(Boolean).join(' ')}</p>}

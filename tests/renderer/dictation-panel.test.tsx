@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Dictation } from '../../src/renderer/components/Dictation';
 import { registerTerminal } from '../../src/renderer/dictation-field';
 import { resetAllShortcuts, saveShortcut } from '../../src/renderer/shortcuts';
+import { saveVoiceSettings } from '../../src/renderer/voice-settings';
 import { getUserMedia, installMicrophone, named, prepareTranscription, removeMicrophone, speechSetup, track } from './fake-microphone';
 
 let host: HTMLDivElement;
@@ -160,4 +161,27 @@ it('warns about a terminal also when the words were meant for a field', async ()
   await focus(screen.firstElementChild as HTMLElement);
   expect(panel()!.textContent).toContain('Enter drückst du selbst');
   await send('keyup');
+});
+
+it('says that a chat is about to send, to whom, and lets the person stop it without losing the caret', async () => {
+  saveVoiceSettings({ send: ['private', 'team'] });
+  document.body.insertAdjacentHTML('beforeend', '<button id="send" data-dictation-send="team" data-dictation-field="one">Senden</button>');
+  const sent = vi.fn(); document.getElementById('send')!.addEventListener('click', sent);
+  field().focus(); await send('keydown'); await wait(1000); await send('keyup'); await wait(250);
+  expect(panel()!.querySelector('[role="status"]')!.textContent).toBe('Wird gleich an das Team gesendet' + 'Jede Taste und jeder Klick hält das an.');
+  const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+  await act(async () => { button('Nicht senden').dispatchEvent(press); });
+  expect(press.defaultPrevented).toBe(true);
+  await act(async () => button('Nicht senden').click());
+  expect(panel()).toBeNull();
+  await wait(10_000);
+  expect(field().value).toBe('heute testen');
+  expect(document.activeElement).toBe(field());
+  expect(sent).not.toHaveBeenCalled();
+  document.getElementById('send')!.dataset.dictationSend = 'private'; field().value = '';
+  await send('keydown'); await wait(1000); await send('keyup'); await wait(250);
+  expect(panel()!.textContent).toContain('Wird gleich gesendet');
+  await wait(3000);
+  expect(sent).toHaveBeenCalledTimes(1);
+  expect(panel()).toBeNull();
 });

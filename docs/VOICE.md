@@ -44,7 +44,7 @@ Unter **Einstellungen > Spracheingabe** legst du eine Taste, eine Tastenkombinat
 2. Halte die Taste gedrückt und sprich. Eine Anzeige am Fensterrand nennt das Mikrofon, die Zeit und die Grenze von 60 Sekunden.
 3. Lass los. Der erkannte Text steht an der Schreibmarke. Markierter Text bleibt stehen, und Strg+Z nimmt das Diktat zurück.
 
-Branchloom fügt nur Text ein. Es drückt nie Enter, sendet nichts und startet keinen Agenten.
+Branchloom fügt nur Text ein. Es drückt nie Enter und startet keinen Agenten. Gesendet wird nur in Chats, die du selbst dafür ausgewählt hast.
 
 - **Abbrechen** oder Esc verwirft die Aufnahme oder die laufende Erkennung. Ein sehr kurzer Druck nimmt nichts auf.
 - Wechselst du das Feld oder das Fenster, endet die Aufnahme. Was du bis dahin gesagt hast, wird erkannt. Ist das Feld danach nicht mehr aktiv, bleibt der Text in der Anzeige stehen. Dort kannst du ihn ändern, in das jetzige Feld einsetzen, kopieren oder verwerfen. Dasselbe gilt, wenn der Text nicht mehr in das Feld passt.
@@ -53,6 +53,23 @@ Branchloom fügt nur Text ein. Es drückt nie Enter, sendet nichts und startet k
 - Es läuft immer nur eine Aufnahme. Das Mikrofon ist nur an, solange die Anzeige „Aufnahme läuft“ zeigt.
 
 In derselben Rubrik wählst du das Mikrofon und den Nachlauf. So lange hört das Mikrofon nach dem Loslassen noch zu, anfangs 0,25 Sekunden. Fehlt das gewählte Mikrofon, sagt Branchloom das und nimmt nicht stillschweigend ein anderes. Unter **Ausprobieren** kannst du alles testen, dieser Text wird nicht gespeichert. Alle Angaben gelten für dieses Gerät.
+
+### Nach dem Diktat senden
+
+Unter **Einstellungen > Spracheingabe > Nach dem Diktat senden** kannst du das private Projektgespräch, den Teamchat oder beide auswählen. Anfangs ist nichts ausgewählt, die Wahl gilt nur auf diesem Gerät.
+
+1. Diktiere in das leere Nachrichtenfeld und lass die Taste los.
+2. Der Text steht im Feld, die Anzeige sagt drei Sekunden lang **Wird gleich gesendet**.
+3. Tust du nichts, sendet Branchloom die Nachricht, so als hättest du den Knopf zum Senden gedrückt.
+
+**Nicht senden**, Esc, jede andere Taste, jeder Klick und jeder Wechsel des Feldes oder Fensters hält das an. Der Text bleibt dann im Feld und du sendest selbst.
+
+Branchloom sendet nicht von selbst, wenn
+
+- im Feld schon etwas Getipptes stand,
+- die Aufnahme an der Grenze von 60 Sekunden oder durch einen Wechsel endete oder das Mikrofon ausfiel,
+- der Text ein Befehl für die Warteschlange ist oder das Feld einem Agenten, einem Terminal, einer Karte oder einer Freigabe gehört,
+- der Chat gerade nichts annimmt. Dann sagt Branchloom, dass nichts gesendet wurde.
 
 ### Im Terminal
 

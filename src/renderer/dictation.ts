@@ -1,13 +1,16 @@
+import { sendButton, type DictationChat } from './dictation-chat';
 import { dictationField, insertDictation, isTerminal, type WritingField } from './dictation-field';
 import { failureText } from './failure-text';
 import { isMouseShortcut, isShortcut } from './shortcuts';
 import { openMicrophone, recognize, VoiceError, type VoiceProblem, type VoiceRecording } from './voice-recorder';
 import { voiceSettings } from './voice-settings';
 
-export type DictationNote = 'short' | 'noField' | 'secret' | 'locked';
+export type DictationNote = 'short' | 'noField' | 'secret' | 'locked' | 'notSent';
 export type DictationPhase = { kind: 'idle' } | { kind: 'opening' }
   | { kind: 'recording'; microphone: string; startedAt: number }
   | { kind: 'working'; because: 'limit' | 'lost' | null }
+  /** The words are in the field of a chat that sends by itself. Anything the person does now stops that. */
+  | { kind: 'sending'; chat: DictationChat }
   | { kind: 'note'; note: DictationNote }
   | { kind: 'failed'; problem: VoiceProblem | 'recognition'; detail: string };
 export interface DictationView {
@@ -22,12 +25,15 @@ export interface DictationView {
 export const DICTATION_PANEL = 'data-dictation-panel';
 const SHORTEST_MS = 300;
 const NOTE_MS = 4000;
+const SEND_MS = 3000;
 const inPanel = (element: Element | null) => Boolean(element?.closest(`[${DICTATION_PANEL}]`));
 /** A terminal that takes no input keeps the key for itself. */
 const keepsKeys = (element: Element | null) => Boolean(element?.closest('.xterm')) && !dictationField(element);
+/** Another window may have the focus while the field still counts as the active one in this window. */
+const watched = (field: Element) => document.activeElement === field && document.hasFocus();
 const writable = (element: Element | null) => { const field = dictationField(element); return field === 'secret' ? null : field; };
 
-/** Records while the talk key is held and puts the words into the field the person is writing in. It never sends anything. */
+/** Records while the talk key is held and puts the words into the field the person is writing in. It sends only in a chat the person has chosen for that, and never what they typed. */
 export function createDictation() {
   let view: DictationView = { phase: { kind: 'idle' }, held: null, target: null };
   const watchers = new Set<() => void>();
@@ -39,6 +45,8 @@ export function createDictation() {
   /** The key or mouse button that is down. A held key repeats, and none of that may reach the field. */
   let key: { code: string; name: string; modifiers: string[] } | null = null;
   let mouse: number | null = null;
+  /** What the field holds when all of it was dictated. */
+  let dictated = '';
 
   const show = (change: Partial<DictationView>) => { view = { ...view, ...change }; watchers.forEach(notify => notify()); };
   function phase(next: DictationPhase) {
@@ -82,7 +90,7 @@ export function createDictation() {
   function letGo() {
     if (opening) drop({ kind: 'note', note: 'short' });
     else if (recording && Date.now() - recording.startedAt < SHORTEST_MS) drop({ kind: 'note', note: 'short' });
-    else if (recording) { clearTimeout(timer); timer = setTimeout(() => void finish(), voiceSettings().tail); }
+    else if (recording) { clearTimeout(timer); timer = setTimeout(() => void finish(null, true), voiceSettings().tail); }
   }
 
   /** The field or the window is no longer the one the person is talking to. */
@@ -90,7 +98,19 @@ export function createDictation() {
     if (opening) drop(); else if (recording) void finish();
   }
 
-  async function finish(because: 'limit' | 'lost' | null = null) {
+  /** The words stay in the field and the person sends them, or not. */
+  function keep() { if (view.phase.kind === 'sending') phase({ kind: 'idle' }); }
+
+  function send() {
+    const found = field && sendButton(field);
+    if (!field?.isConnected || !watched(field) || field.value !== dictated) { keep(); return; }
+    if (!found || found.button.disabled) { phase({ kind: 'note', note: 'notSent' }); return; }
+    phase({ kind: 'idle' });
+    found.button.click();
+  }
+
+  /** `whole` is false when something other than the person ended the recording. */
+  async function finish(because: 'limit' | 'lost' | null = null, whole = false) {
     const { finish: close } = recording!;
     recording = null;
     const id = running = crypto.randomUUID();
@@ -108,9 +128,14 @@ export function createDictation() {
     running = null;
     const here = field?.isConnected && document.activeElement === field && writable(field);
     const asks = isTerminal(field);
+    const alone = here && (!field!.value.trim() || field!.value === dictated);
     const placed = here && !asks && insertDictation(field!, text);
+    dictated = placed && alone ? field!.value : '';
     if (!placed) show({ held: { text: [view.held?.text, text].filter(Boolean).join(' '), reason: !here ? 'moved' : asks ? 'terminal' : 'full' } });
-    phase({ kind: 'idle' });
+    const chat = whole && dictated && watched(field!) ? sendButton(field!) : null;
+    if (!chat || !voiceSettings().send.includes(chat.chat)) phase({ kind: 'idle' });
+    else if (chat.button.disabled) phase({ kind: 'note', note: 'notSent' });
+    else { phase({ kind: 'sending', chat: chat.chat }); timer = setTimeout(send, SEND_MS); }
   }
 
   function consume(event: Event) { event.preventDefault(); event.stopImmediatePropagation(); }
@@ -118,6 +143,7 @@ export function createDictation() {
 
   function down(event: KeyboardEvent) {
     if (key && isKey(event)) { consume(event); return; }
+    if (view.phase.kind === 'sending') { keep(); if (event.key === 'Escape') { consume(event); return; } }
     if (event.key === 'Escape' && (opening || recording || running)) { consume(event); drop(); return; }
     if (event.repeat || !isShortcut('dictate', event) || keepsKeys(document.activeElement)) return;
     consume(event);
@@ -132,6 +158,7 @@ export function createDictation() {
   }
   function mouseDown(event: MouseEvent) {
     if (event.button === mouse) { consume(event); return; }
+    if (!(event.target instanceof Element && inPanel(event.target))) keep();
     if (mouse !== null || !isMouseShortcut('dictate', event) || keepsKeys(document.activeElement)) return;
     consume(event);
     mouse = event.button;
@@ -149,14 +176,15 @@ export function createDictation() {
   function focus() {
     const active = document.activeElement;
     if (inPanel(active)) return;
+    if (active !== field) keep();
     if ((opening || recording) && active !== field) interrupt();
     const next = writable(active);
     if (next && next !== view.target) show({ target: next });
   }
-  function away() { key = null; mouse = null; interrupt(); }
+  function away() { key = null; mouse = null; keep(); interrupt(); }
   function hidden() { if (document.visibilityState === 'hidden') away(); }
   function locked() {
-    key = null; mouse = null;
+    key = null; mouse = null; keep();
     if (opening || recording || running) drop({ kind: 'note', note: 'locked' });
   }
 
@@ -173,6 +201,7 @@ export function createDictation() {
       window.addEventListener('mouseup', mouseUp, options);
       window.addEventListener('auxclick', mouseClick, options);
       window.addEventListener('focusin', focus, options);
+      window.addEventListener('input', keep, options);
       window.addEventListener('blur', event => { if (!(event.target instanceof Node)) away(); }, options);
       document.addEventListener('visibilitychange', hidden, options);
       const unlock = window.studio.onDeviceLocked?.(locked);

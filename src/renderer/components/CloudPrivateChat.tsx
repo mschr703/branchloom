@@ -250,7 +250,7 @@ function Conversation({ workspaceId, projectId, memberId, initialQuestion, onPri
       <div><small>{question.length > maxQuestion ? `${question.length} / ${maxQuestion}` : limit ? t.limit : `${view.attempts} / ${view.limit} ${attempts}`}</small>
         {busy === 'ask' || busy === 'stop' ? <button className="secondary-button" type="button" disabled={busy === 'stop'}
           onClick={stop}><Square size={15} aria-hidden />{t.stop}</button>
-          : <button type="button" className="primary-button" disabled={!maySend} onClick={ask}>
+          : <button type="button" data-dictation-send="private" data-dictation-field="cloud-private-message" className="primary-button" disabled={!maySend} onClick={ask}>
             <Send size={15} aria-hidden />{t.send}</button>}
       </div>
     </div>}

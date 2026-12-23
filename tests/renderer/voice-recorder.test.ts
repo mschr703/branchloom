@@ -125,13 +125,13 @@ it('uses exactly the chosen microphone and never falls back to another one', asy
 });
 
 it('starts with a short run-on, and ignores damaged settings', () => {
-  expect(voiceSettings()).toEqual({ tail: 250, microphone: '', model: 'whisper-base', detect: false });
+  expect(voiceSettings()).toEqual({ tail: 250, microphone: '', model: 'whisper-base', detect: false, send: [] });
   localStorage.setItem('branchloom:voice', '{"tail":99999,"microphone":7,"model":"../other"}');
-  expect(voiceSettings()).toEqual({ tail: 250, microphone: '', model: 'whisper-base', detect: false });
+  expect(voiceSettings()).toEqual({ tail: 250, microphone: '', model: 'whisper-base', detect: false, send: [] });
   localStorage.setItem('branchloom:voice', 'null');
-  expect(voiceSettings()).toEqual({ tail: 250, microphone: '', model: 'whisper-base', detect: false });
+  expect(voiceSettings()).toEqual({ tail: 250, microphone: '', model: 'whisper-base', detect: false, send: [] });
   saveVoiceSettings({ tail: 0 });
-  expect(voiceSettings()).toEqual({ tail: 0, microphone: '', model: 'whisper-base', detect: false });
+  expect(voiceSettings()).toEqual({ tail: 0, microphone: '', model: 'whisper-base', detect: false, send: [] });
 });
 
 it('mixes both channels of a headset and cuts what goes past the limit', async () => {

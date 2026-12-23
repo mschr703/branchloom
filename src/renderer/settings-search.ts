@@ -52,6 +52,7 @@ function entries(source: SettingsSource): Entry[] {
     add('dictation', general('dictation'), w.dictation, 'device', { section: 'voice', target: '[aria-labelledby="app-dictation-heading"]' }),
     add('speechModel', language => speechModelText(language).title, w.speechModel, 'device', { section: 'voice', target: '.speech-models' }),
     add('talkKey', language => voiceText(language).key, w.talkKey, 'device', { section: 'voice', target: '.voice-key' }),
+    add('dictationSend', language => voiceText(language).send, w.dictationSend, 'device', { section: 'voice', target: '.voice-send' }),
     add('deviceRuns', language => deviceRunCopy(language).title, w.deviceRuns, 'device', { section: 'app', target: '.device-run-settings' }),
     add('answerPause', language => answerPauseCopy(language).title, w.answerPause, 'device', { section: 'app', target: '.answer-pause-settings' }),
     add('questionJump', language => questionJumpCopy(language).title, w.questionJump, 'device', { section: 'app', target: '.question-jump-settings' }),

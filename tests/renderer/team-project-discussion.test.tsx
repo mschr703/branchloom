@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { sendButton } from '../../src/renderer/dictation-chat';
 import { TeamProjectDiscussion } from '../../src/renderer/components/TeamProjectDiscussion';
 import type { TeamProjectMessage } from '../../src/shared/team-project-discussion';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whiteboard-ai';
@@ -218,7 +219,9 @@ it('marks a public question for owner review without contacting or impersonating
     await act(async () => mark());
     expect(field.value).toBe('@Manager Was braucht die Karte?');
     expect(postTeamProjectMessage).not.toHaveBeenCalled();
-    await act(async () => view.host.querySelector<HTMLButtonElement>('.team-discussion-compose [type=submit]')!.click());
+    // Dictation presses the same button when the person has chosen this chat for it.
+    expect(sendButton(field)).toEqual({ chat: 'team', button: view.host.querySelector('.team-discussion-compose [type=submit]') });
+    await act(async () => sendButton(field)!.button.click());
     expect(postTeamProjectMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       expectedMemberId: memberId, topicCardId: null, body: '@Manager Was braucht die Karte?',
     }));

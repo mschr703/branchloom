@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ProjectChat } from '../../src/renderer/components/ProjectChat';
+import { sendButton } from '../../src/renderer/dictation-chat';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -21,10 +22,13 @@ it.each(['hey arbeite bis 20 Uhr', 'Arbeite vier Stunden lang weiter', 'Work for
   try {
     await act(async () => root.render(<ProjectChat snapshot={snapshot} onQueueCommand={onQueueCommand} />));
     const field = mount.querySelector<HTMLTextAreaElement>('#project-chat-message')!;
+    expect(sendButton(field)?.chat).toBe('private');
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, command);
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    // A dictated command never starts by itself, whatever the person chose for this chat.
+    expect(sendButton(field)).toBeNull();
     await act(async () => mount.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     expect(onQueueCommand).toHaveBeenCalledWith(command);
     expect(field.value).toBe(command);

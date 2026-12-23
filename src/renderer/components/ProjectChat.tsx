@@ -609,7 +609,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
               <div className="project-chat-compose-actions" hidden={locked}>
                 {agentReady && !runScope && !queueRequest && <button type="button" className="chat-discuss" disabled={busy || !canDiscuss || !message.trim()}
                   onClick={() => void discussCurrentIdea()}><Lightbulb size={15} aria-hidden="true" />{t.discuss}</button>}
-                <button type="submit" className="chat-send" title={queueRequest ? t.queue : withShortcut('send', t.shortcut, language) || t.ask}
+                <button type="submit" data-dictation-send={queueRequest ? undefined : 'private'} data-dictation-field="project-chat-message" className="chat-send" title={queueRequest ? t.queue : withShortcut('send', t.shortcut, language) || t.ask}
                   aria-label={busy ? t.checking : queueRequest ? t.queue : t.ask} aria-keyshortcuts={ariaShortcut('send')}
                   disabled={busy || !message.trim() || (!canDiscuss && !queueRequest)}>
                   <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />

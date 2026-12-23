@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { CloudPrivateChat } from '../../src/renderer/components/CloudPrivateChat';
+import { sendButton } from '../../src/renderer/dictation-chat';
 import type { LanguagePreference } from '../../src/renderer/language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { PrivateChatRequest, PrivateChatView } from '../../src/shared/cloud-private-chat';
@@ -66,7 +67,10 @@ it('opens an empty private composer, selects a local profile and sends only deli
   expect(f.field().value).toBe('');
   expect(f.host.textContent).toContain('Only this reader');
   await f.type('card', f.host.querySelectorAll('select')[1]!);
-  await f.type('Second question'); await f.enter();
+  await f.type('Second question');
+  // Dictation presses the same button.
+  expect(sendButton(f.field())?.chat).toBe('private');
+  await act(async () => sendButton(f.field())!.button.click());
   expect(f.api).toHaveBeenLastCalledWith({ ...f.scope, action: 'ask', ticket: 'answered',
     agentId: 'agent', question: 'Second question', cardId: 'card', confirmed: true, language: 'de' });
   expect(f.host.textContent).toContain('Waterwheel');
