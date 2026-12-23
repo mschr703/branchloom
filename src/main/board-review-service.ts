@@ -70,7 +70,7 @@ export class BoardReviewService {
     const data = team ? await this.remote.boardReviews({ projectId, workspaceId:team.workspaceId, expectedMemberId:team.expectedMemberId },change) :
       boardReviewData(this.store.db,projectId,change,true,null,localRoles.map(r=>r.id));
     if (this.closed) throw Error(changed);
-    // Claude Code only takes the design review of a finished local card. The short text opinions stay with Codex.
+    // Claude Code only looks at the finished work of local cards. The short text opinions stay with Codex.
     const agents = this.store.agents().filter(agent => isVisualReviewer(agent) || (!team && canReviewDesign(agent))).map(({ id,name,kind,model }) => ({ id,name,kind,model }));
     const mappings = boardReviewProfiles(this.store,scope);
     const reviewers: BoardReviewer[] = boardRoles.map(kind => {
@@ -171,7 +171,7 @@ export class BoardReviewService {
     if (request.action === 'profile') {
       const data = await this.snapshot(scope,{action:'list'});
       if (!data.canEdit || !boardRoles.some(k=>k===request.role) ||
-        request.agentId !== null && !data.agents.some(a=>a.id===request.agentId && (a.kind === 'codex' || request.role === 'design'))) throw Error(changed);
+        request.agentId !== null && !data.agents.some(a=>a.id===request.agentId && (a.kind === 'codex' || request.role === 'design' || request.role === 'qa'))) throw Error(changed);
       this.cancelProject(projectId);
       chooseBoardReviewer(this.store,scope,request.role,request.agentId);
       return this.snapshot(scope,{action:'list'});
