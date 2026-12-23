@@ -6,7 +6,7 @@ import type { TeamPlanBundleInput, TeamPlanBundlePreview, TeamPlanBundleRequest,
   TeamWhiteboardOperation, TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
 import type { StudioStore } from './store';
 import { teamBoardSnapshot } from './team-board';
-import { MAX_FULL_TEAM_BOARD_CARDS, MAX_TEAM_BOARD_CARDS, teamWhiteboardCardPreview } from '../shared/whiteboard-board-map';
+import { MAX_FULL_TEAM_BOARD_CARDS, MAX_WHITEBOARD_NODES, teamWhiteboardCardPreview } from '../shared/whiteboard-board-map';
 import { installTeamBoardAutoFill, teamBoardAutoFill, setTeamBoardAutoFill, reconcileTeamBoardCards,
   type TeamBoardMaintenance } from './team-whiteboard-auto-fill';
 import { placeWhiteboardCards } from './whiteboard-board-map';
@@ -220,7 +220,7 @@ function checkedOperation(value: unknown): TeamWhiteboardOperation {
       throw new Error('Invalid team Whiteboard operation.');
   } else if (item.kind === 'sync-board-cards') {
     checkedKeys(item, ['kind', 'cardIds'], ['kind', 'cardIds']);
-    if (!Array.isArray(item.cardIds) || !item.cardIds.length || item.cardIds.length > MAX_TEAM_BOARD_CARDS ||
+    if (!Array.isArray(item.cardIds) || !item.cardIds.length || item.cardIds.length > MAX_WHITEBOARD_NODES ||
       !item.cardIds.every(id => typeof id === 'string' && UUID.test(id)) || new Set(item.cardIds).size !== item.cardIds.length)
       throw new Error('Invalid team Whiteboard operation.');
   } else if (item.kind === 'create-column') checkedKeys(item, ['kind', 'title', 'x', 'y'], ['kind', 'title', 'x', 'y']);
@@ -264,7 +264,7 @@ function checkedOperation(value: unknown): TeamWhiteboardOperation {
   return item as TeamWhiteboardOperation;
 }
 
-/** Boxes keep the name of their card on boards with more cards than one Whiteboard change may place. */
+/** The open cards that every member may see, far beyond the first page an older app asks for. */
 const allBoardCards = (store: StudioStore, projectId: string) =>
   teamBoardSnapshot(store, projectId, undefined, MAX_FULL_TEAM_BOARD_CARDS);
 
@@ -366,7 +366,7 @@ export function applyTeamWhiteboardMutation(store: StudioStore, input: { credent
     } else if (operation.kind === 'sync-board-cards') {
       // Only accept IDs from the current shared projection. Never fall back to
       // local cards, client titles or a focused card outside the visible slice.
-      const visible = teamBoardSnapshot(store, projectId);
+      const visible = allBoardCards(store, projectId);
       const requested = new Set(operation.cardIds);
       const cards = visible.cards.filter(card => requested.has(card.id));
       if (cards.length !== requested.size) throw new Error(CHANGED);

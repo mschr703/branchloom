@@ -1007,7 +1007,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     const request = ++boardRequest.current;
     if (!background) { setCheckingBoard(true); setMapError(''); setReviewBoard(null); }
     try {
-      const current = await window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId, cards: 'first' });
+      const current = await window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId });
       if (request !== boardRequest.current || generation.current !== scope) return null;
       setReviewBoard(current); setMapError('');
       return current;
@@ -1288,10 +1288,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           project: projectPolicy && { ...projectPolicy, saving: savingPolicy, error: policyError,
             canChange: canEdit && canAcceptPlan, change: changeProjectAutoFill },
           autoFill, connected: connection === 'live' }} disabled={mapBlocked}
-        busy={busy && pending?.operation.kind === 'sync-board-cards'} onSync={() => {
+        busy={busy && pending?.operation.kind === 'sync-board-cards'} onSync={cardIds => {
           if (!cardPreview || mapBlocked || pendingRef.current || policyWrite.current) return;
           selectBoxes(false);
-          void submit({ kind: 'sync-board-cards', cardIds: cardPreview.cardIds });
+          void submit({ kind: 'sync-board-cards', cardIds });
         }} />}
       <div className="team-wb-status">
         <WhiteboardShortcuts team steps={canCompare} actions={shortcuts} />

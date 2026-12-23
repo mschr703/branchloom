@@ -100,7 +100,7 @@ it('previews only missing team cards and ignores the local automatic preference 
     const { mutate, load, teamBoard } = await setup(snapshot, true, false, { ...cards, cards: [] });
     teamBoard.mockResolvedValue(cards);
     await click('[data-wb-board-map=preview]');
-    expect(teamBoard).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person', cards: 'first' });
+    expect(teamBoard).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person' });
     expect(find('[data-wb-board-map=auto]')).toBeNull();
     expect([...document.querySelectorAll('.wb-board-map-list li')].map(item => item.textContent)).toEqual(['New', 'Finished']);
     expect(find('.wb-board-map-panel').textContent).toContain('nur sichtbare Karten');
@@ -117,6 +117,37 @@ it('previews only missing team cards and ignores the local automatic preference 
     expect(find('[data-wb-board-map=sync]')).toBeNull();
     expect(localStorage.getItem(localSetting)).toBe('on');
   } finally { localStorage.removeItem(localSetting); }
+});
+
+it('places only the chosen Board columns when the Whiteboard has no room for all of them', async () => {
+  const many = { ...cards, truncated: false, cards: [['todo', 460], ['done', 40]].flatMap(([columnId, count]) =>
+    Array.from({ length: count as number }, (_, i) => ({ ...cards.cards[0]!, id: columnId + '-' + i, title: 'Karte ' + i, columnId: columnId as string }))) };
+  const empty = { ...board, boardMapEnabled: true as const, nodes: [box('own', 0, null)] };
+  const { mutate, teamBoard, load } = await setup(empty, true, false, many);
+  teamBoard.mockResolvedValue(many);
+  await click('[data-wb-board-map=preview]');
+  const sync = () => find<HTMLButtonElement>('[data-wb-board-map=sync]');
+  const columns = [...document.querySelectorAll<HTMLInputElement>('.wb-board-map-columns input')];
+  expect(columns.map(item => [item.closest('label')!.textContent, item.checked])).toEqual([['To do · 460', true], ['Done · 40', true]]);
+  expect(sync().disabled).toBe(true);
+  expect(find('.wb-board-map-panel').textContent).toContain('Zu wenig Platz für alle Karten. Frei · 499');
+  await act(async () => columns[0]!.click());
+  expect(find('.wb-board-map-panel').textContent).not.toContain('Zu wenig Platz');
+  await act(async () => columns[1]!.click());
+  expect(sync().disabled).toBe(true);
+  await act(async () => columns[1]!.click());
+  expect(sync().textContent).toBe('Als Entwürfe hinzufügen · 40');
+  mutate.mockResolvedValue({ projectId: 'p', revision: 9, added: 40, repeated: false });
+  load.mockResolvedValue({ ...empty, revision: 9, nodes: [...empty.nodes, ...many.cards.slice(460).map(item => ({ ...box(item.id, 0, null), reference: { kind: 'card' as const, cardId: item.id } }))] });
+  await click('[data-wb-board-map=sync]');
+  expect(mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    operation: { kind: 'sync-board-cards', cardIds: many.cards.slice(460).map(item => item.id) } }));
+  // What is left can be placed next, without the earlier choice in the way.
+  expect(find('.wb-board-map-list').textContent).toContain('To do · 460');
+  expect(find('.wb-board-map-list').textContent).not.toContain('Done');
+  expect(sync().textContent).toBe('Als Entwürfe hinzufügen');
+  expect(sync().disabled).toBe(true);
+  expect(find('.wb-board-map-panel').textContent).toContain('Frei · 459');
 });
 
 const teamAuto = '[data-wb-board-map=team-auto]';
@@ -292,7 +323,7 @@ it('opts in per team member, project and workspace and reconciles only fresh mis
   teamBoard.mockResolvedValue({ ...cards, cards: cards.cards.slice(0, 2) });
   mutate.mockResolvedValue({ projectId: 'p', revision: 9, added: 1 });
   await click(teamAuto);
-  expect(teamBoard).toHaveBeenLastCalledWith({ workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person', cards: 'first' });
+  expect(teamBoard).toHaveBeenLastCalledWith({ workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person' });
   expect(mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person', operation: { kind: 'sync-board-cards', cardIds: ['b'] },
   }));

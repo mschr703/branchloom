@@ -33,7 +33,7 @@ export function WhiteboardBoardMap({ snapshot, board, disabled, onBusyChange, on
     [projectId, snapshot.columns, snapshot.cards, board.nodes]);
   const missing = preview.cardIds.length;
   const full = missing > preview.available;
-  const blocked = disabled || busy || full || !missing || !!snapshot.team;
+  const blocked = disabled || busy || !missing || !!snapshot.team;
 
   useEffect(() => {
     function update(event: StorageEvent) {
@@ -43,12 +43,12 @@ export function WhiteboardBoardMap({ snapshot, board, disabled, onBusyChange, on
     return () => window.removeEventListener('storage', update);
   }, [key]);
 
-  const sync = useCallback(async (manual: boolean) => {
-    if (blocked || running.current) return;
+  const sync = useCallback(async (manual: boolean, cardIds: string[]) => {
+    if (blocked || running.current || cardIds.length > preview.available) return;
     running.current = true;
     setBusy(true); onBusyChange(true); setAdded(0); setError('');
     try {
-      const result = await window.studio.syncWhiteboardCards({ projectId, cardIds: preview.cardIds });
+      const result = await window.studio.syncWhiteboardCards({ projectId, cardIds });
       await onReload(manual && result.added > 0);
       setAdded(result.added);
     } catch (reason) {
@@ -57,7 +57,7 @@ export function WhiteboardBoardMap({ snapshot, board, disabled, onBusyChange, on
       running.current = false;
       setBusy(false); onBusyChange(false);
     }
-  }, [blocked, onBusyChange, onReload, preview.cardIds, projectId, tx]);
+  }, [blocked, onBusyChange, onReload, preview.available, projectId, tx]);
 
   // A Whiteboard edit alone must not undo the user's deletion or retry a failed write.
   const revision = useMemo(() => JSON.stringify([
@@ -68,8 +68,8 @@ export function WhiteboardBoardMap({ snapshot, board, disabled, onBusyChange, on
     if (!auto) { attempted.current = null; return; }
     if (disabled || busy || running.current || attempted.current === revision) return;
     attempted.current = revision;
-    void sync(false);
-  }, [auto, disabled, busy, revision, sync]);
+    void sync(false, preview.cardIds);
+  }, [auto, disabled, busy, revision, sync, preview.cardIds]);
 
   function changeAutomatic(enabled: boolean) {
     try {
@@ -79,7 +79,7 @@ export function WhiteboardBoardMap({ snapshot, board, disabled, onBusyChange, on
   }
 
   if (snapshot.team) return null;
-  return <BoardMapPanel preview={preview} disabled={disabled} busy={busy} added={added} error={error} onSync={() => void sync(true)}>
+  return <BoardMapPanel preview={preview} disabled={disabled} busy={busy} added={added} error={error} onSync={cardIds => void sync(true, cardIds)}>
     <label><input type="checkbox" data-wb-board-map="auto" checked={auto} disabled={busy || (!auto && (disabled || full))}
       onChange={event => changeAutomatic(event.currentTarget.checked)} />
       {tx('Beim Öffnen und bei Board-Änderungen automatisch ergänzen')}
@@ -93,7 +93,7 @@ type ProjectAutoFill = TeamBoardAutoFill & {
 
 /** Project policy supersedes the per-device option on updated team servers. */
 export function BoardMapPanel({ preview, disabled, busy, onSync, added, error, children, team }: {
-  preview: ReturnType<typeof whiteboardCardPreview> | null; disabled: boolean; busy: boolean; onSync: () => void;
+  preview: ReturnType<typeof whiteboardCardPreview> | null; disabled: boolean; busy: boolean; onSync: (cardIds: string[]) => void;
   added?: number; error?: string; children?: ReactNode;
   team?: { truncated: boolean; checking: boolean; connected: boolean; canEdit: boolean; onOpen: () => void;
     project?: ProjectAutoFill;
@@ -101,13 +101,18 @@ export function BoardMapPanel({ preview, disabled, busy, onSync, added, error, c
 }) {
   const tx = useWorkspaceText();
   const [open, setOpen] = useState(false);
+  const [left, setLeft] = useState<readonly string[]>([]);
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panelId = useId();
   const project = team?.project;
   const missing = preview?.cardIds.length ?? 0;
   const full = !!preview && missing > preview.available;
+  const chosen = preview?.groups.filter(({ column }) => !left.includes(column.id)).flatMap(({ cards }) => cards.map(card => card.id)) ?? [];
+  const tooMany = !!preview && chosen.length > preview.available;
   const canSync = !team || team.canEdit;
+  // The choice belongs to one placement. What remains starts whole again.
+  useEffect(() => { if (!busy) setLeft([]); }, [busy]);
   useEffect(() => {
     if (!open) return;
     function dismiss(event: PointerEvent) {
@@ -128,7 +133,7 @@ export function BoardMapPanel({ preview, disabled, busy, onSync, added, error, c
     }}>
     <button className="secondary-button" ref={trigger} data-wb-board-map="preview" type="button"
       aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => {
-        if (!open) team?.onOpen();
+        if (!open) { setLeft([]); team?.onOpen(); }
         setOpen(!open);
       }}>
       {error || full || project?.blocked || project?.error ? <CircleAlert size={16} aria-hidden="true" /> : <Columns2 size={16} aria-hidden="true" />}
@@ -156,23 +161,29 @@ export function BoardMapPanel({ preview, disabled, busy, onSync, added, error, c
       </>}
       {team?.checking ? <span role="status">{tx('Team-Board wird geprüft…')}</span> : team && error ? <span role="alert">{error}</span> : preview && <>
       {missing ? <>
-        <strong>{tx('Fehlende Karten nach Spalte')} · {missing}</strong>
-        <div className="wb-board-map-list" tabIndex={0} role="region" aria-label={tx('Fehlende Karten nach Spalte')}>
-          {preview.groups.map(({ column, cards }) => <div key={column.id}>
+        <strong id={panelId + '-missing'}>{tx('Fehlende Karten nach Spalte')} · {missing}</strong>
+        {canSync && preview.groups.length > 1 && <div className="wb-board-map-columns" role="group" aria-labelledby={panelId + '-missing'}>
+          {preview.groups.map(({ column, cards }) => <label key={column.id}>
+            <input type="checkbox" checked={!left.includes(column.id)} disabled={busy} onChange={event => { const { checked } = event.currentTarget;
+              setLeft(current => checked ? current.filter(id => id !== column.id) : [...current, column.id]); }} />
+            <span>{column.name} · {cards.length}</span></label>)}
+        </div>}
+        {!!chosen.length && <div className="wb-board-map-list" tabIndex={0} role="region" aria-label={tx('Fehlende Karten nach Spalte')}>
+          {preview.groups.filter(({ column }) => !left.includes(column.id)).map(({ column, cards }) => <div key={column.id}>
             <strong>{column.name} · {cards.length}</strong>
             <ul>{cards.map(card => <li key={card.id}>{card.title}</li>)}</ul>
           </div>)}
-        </div>
+        </div>}
       </> : <strong>{team?.truncated ? tx('Alle sichtbaren Karten sind verknüpft.')
         : preview.active ? tx('Alle aktiven Karten sind verknüpft.') : tx('Keine aktiven Karten.')}</strong>}
       {team?.truncated && <span>{tx('Das Team-Board zeigt nur einen Teil der aktiven Karten. Die Vorschau umfasst nur sichtbare Karten.')}</span>}
       <span>{tx('Vorhandene Boxen bleiben an ihrem Platz. Es startet kein Agent.')}</span>
-      {full ? project?.blocked !== 'capacity' && <span role="alert">{tx('Zu wenig Platz für alle Karten. Frei')} · {preview.available}</span>
+      {tooMany ? project?.blocked !== 'capacity' && <span role="alert">{tx('Zu wenig Platz für alle Karten. Frei')} · {preview.available}</span>
         : canSync && disabled && !busy && !project?.saving && <span role="status">{tx('Zuerst die aktuelle Bearbeitung abschließen.')}</span>}
       {error ? <span role="alert">{error}</span>
         : !!added && !missing && <span role="status">{tx('Neue Entwürfe')} · {added}</span>}
-      {canSync && missing > 0 && <button className="primary-button" type="button" data-wb-board-map="sync" disabled={disabled || busy || full}
-        onClick={onSync}>{busy ? tx('Speichert…') : tx('Als Entwürfe hinzufügen')}</button>}
+      {canSync && missing > 0 && <button className="primary-button" type="button" data-wb-board-map="sync" disabled={disabled || busy || tooMany || !chosen.length}
+        onClick={() => onSync(chosen)}>{busy ? tx('Speichert…') : tx('Als Entwürfe hinzufügen') + (left.length ? ' · ' + chosen.length : '')}</button>}
       {children}
       </>}
       {team && !project && <>

@@ -166,19 +166,25 @@ it('backs off on a full canvas and resumes after space is freed without removing
   expect(recovered.nodes.filter(node => node.reference?.kind === 'card' && node.reference.cardId === missing.id)).toHaveLength(1);
 });
 
-it('uses only the current shared card slice, then observes the next active card after archival', () => {
+it('places every open card of a board with more than 200 and keeps going with the next one', () => {
   const { store, send, state, id, tick } = setup();
   const columnId = store.snapshot(id).columns[0]!.id;
-  store.db.transaction(() => {
-    for (let index = 0; index <= 200; index++)
-      store.createCard({ title: 'Card ' + index, projectId: id, columnId });
+  const add = (from: number, to: number) => store.db.transaction(() => {
+    for (let index = from; index < to; index++) store.createCard({ title: 'Card ' + index, projectId: id, columnId });
   })();
+  add(0, 275);
   send(setting());
   tick();
   const first = state();
-  expect(first.nodes).toHaveLength(200);
-  store.setCardArchived({ id: first.nodes[0]!.linkedTask!.cardId, archived: true });
+  expect(first.boardAutoFill).toEqual({ enabled: true, version: 1 });
+  expect(new Set(first.nodes.map(item => item.linkedTask!.cardId)).size).toBe(275);
+  add(275, 276);
   tick();
-  expect(state().nodes).toHaveLength(201);
-  expect(state().nodes.filter(item => item.linkedTask)).toHaveLength(200);
+  expect(state().nodes).toHaveLength(276);
+  expect(state().nodes.slice(0, 275)).toEqual(first.nodes);
+  // Part of a board would look like all of it, so the host waits for room instead.
+  add(276, 520);
+  tick();
+  expect(state().nodes).toHaveLength(276);
+  expect(state().boardAutoFill).toEqual({ enabled: true, version: 1, blocked: 'capacity' });
 }, 20_000);

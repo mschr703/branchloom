@@ -3,7 +3,7 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TeamWhiteboardOperation } from '../shared/team-whiteboard';
 import { MAX_WHITEBOARD_CHANGES_BYTES } from '../shared/whiteboard-changes';
-import { MAX_TEAM_BOARD_CARDS } from '../shared/whiteboard-board-map';
+import { MAX_WHITEBOARD_NODES } from '../shared/whiteboard-board-map';
 
 interface Encryptor {
   isAsyncEncryptionAvailable(): Promise<boolean>;
@@ -27,6 +27,8 @@ const KINDS = new Set<TeamWhiteboardOperation['kind']>(['sync-board-cards', 'cre
 const MAX_ITEMS = 100;
 const MAX_FILE = 1_500_000;
 const MAX_OPERATION = 16_000;
+/** A card selection names every box a Whiteboard can hold. */
+const MAX_CARD_SELECTION = 24_000;
 
 function checked(value: unknown): PendingTeamWhiteboardMutation {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -39,11 +41,12 @@ function checked(value: unknown): PendingTeamWhiteboardMutation {
     !['pending', 'uncertain', 'conflict'].includes(String(item.state)) ||
     !item.operation || typeof item.operation !== 'object' || Array.isArray(item.operation) ||
     !KINDS.has(item.operation.kind) || Buffer.byteLength(JSON.stringify(item.operation), 'utf8') >
-      (item.operation.kind === 'change-set' ? MAX_WHITEBOARD_CHANGES_BYTES : MAX_OPERATION))
+      (item.operation.kind === 'change-set' ? MAX_WHITEBOARD_CHANGES_BYTES
+        : item.operation.kind === 'sync-board-cards' ? MAX_CARD_SELECTION : MAX_OPERATION))
     throw new Error('Saved team Whiteboard mutation is invalid.');
   if (item.operation.kind === 'sync-board-cards') {
     const { cardIds } = item.operation;
-    if (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > MAX_TEAM_BOARD_CARDS ||
+    if (!Array.isArray(cardIds) || !cardIds.length || cardIds.length > MAX_WHITEBOARD_NODES ||
       !cardIds.every(id => typeof id === 'string' && UUID.test(id)) || new Set(cardIds).size !== cardIds.length)
       throw new Error('Saved team Whiteboard mutation is invalid.');
   }

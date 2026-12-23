@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { TeamBoardAutoFill } from '../shared/team-whiteboard';
-import { teamWhiteboardCardPreview } from '../shared/whiteboard-board-map';
+import { MAX_FULL_TEAM_BOARD_CARDS, teamWhiteboardCardPreview } from '../shared/whiteboard-board-map';
 import type { StudioStore } from './store';
 import { teamBoardSnapshot } from './team-board';
 import { whiteboardSnapshot } from './whiteboard';
@@ -80,7 +80,7 @@ export function reconcileTeamBoardCards(store: StudioStore, policy: TeamBoardMai
           // A savepoint rolls back every placement on a projection or size failure.
           db.transaction(() => {
             const board = whiteboardSnapshot(store, projectId);
-            const visible = teamBoardSnapshot(store, projectId);
+            const visible = teamBoardSnapshot(store, projectId, undefined, MAX_FULL_TEAM_BOARD_CARDS);
             const preview = teamWhiteboardCardPreview(projectId, visible, board.nodes);
             if (preview.cardIds.length > preview.available) { blocked = 'capacity'; return; }
             const result = placeWhiteboardCards(store, projectId, board, preview);

@@ -13,7 +13,7 @@ import { acceptTeamWhiteboardPromotion, applyTeamWhiteboardMutation, previewTeam
 import { TeamWhiteboardOutboxStore } from '../../src/main/team-whiteboard-outbox';
 import { checkedTeamWhiteboardProjection, checkedTeamWhiteboardReceipt } from '../../src/main/team-whiteboard-projection';
 import { teamBoardSnapshot } from '../../src/main/team-board';
-import { MAX_TEAM_BOARD_CARDS } from '../../src/shared/whiteboard-board-map';
+import { MAX_FULL_TEAM_BOARD_CARDS, MAX_WHITEBOARD_NODES } from '../../src/shared/whiteboard-board-map';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
   setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import { createWhiteboardNode, createWhiteboardSection } from '../../src/main/whiteboard';
@@ -210,24 +210,46 @@ it('rejects a stale, cross-project or truncated selection before creating any te
   const outsider = store.createCard({ projectId: foreign.id, title: 'Other project', columnId: store.snapshot(foreign.id).columns[0]!.id });
   const archived = store.createCard({ projectId, columnId, title: 'Archived' });
   store.setCardArchived({ id: archived.id, archived: true });
-  const ids = store.db.transaction(() => Array.from({ length: MAX_TEAM_BOARD_CARDS + 1 },
+  const ids = store.db.transaction(() => Array.from({ length: MAX_FULL_TEAM_BOARD_CARDS + 1 },
     (_, i) => store.createCard({ projectId, columnId, title: 'Shared ' + i }).id))();
-  const visible = teamBoardSnapshot(store, projectId);
+  const visible = teamBoardSnapshot(store, projectId, undefined, MAX_FULL_TEAM_BOARD_CARDS);
   expect(visible.truncated).toBe(true);
   const hidden = ids.find(id => !visible.cards.some(item => item.id === id))!;
-  const first = visible.cards[0]!.id;
+  const shown = visible.cards.map(item => item.id), first = shown[0]!;
   const before = snapshot();
   for (const cardIds of [[], [first, first], [first, hidden], [first, archived.id], [first, outsider.id],
-    [first, randomUUID()], [first, 'bad-id'], ids]) {
+    [first, randomUUID()], [first, 'bad-id'], shown.slice(0, MAX_WHITEBOARD_NODES + 1)]) {
     expect(() => send({ kind: 'sync-board-cards', cardIds })).toThrow();
   }
   expect(() => send({ kind: 'sync-board-cards', cardIds: [first], title: 'Client title' })).toThrow();
   expect(snapshot()).toEqual(before);
-  expect(send({ kind: 'sync-board-cards', cardIds: visible.cards.map(item => item.id) })).toMatchObject({
-    added: MAX_TEAM_BOARD_CARDS, revision: before.revision + 1,
+  expect(send({ kind: 'sync-board-cards', cardIds: shown.slice(0, MAX_WHITEBOARD_NODES) })).toMatchObject({
+    added: MAX_WHITEBOARD_NODES, revision: before.revision + 1,
   });
-  expect(snapshot().nodes).toHaveLength(MAX_TEAM_BOARD_CARDS);
+  expect(snapshot().nodes).toHaveLength(MAX_WHITEBOARD_NODES);
 }, 15000);
+
+it('places the whole of a larger board over HTTP and survives a lost answer and a restart', async () => {
+  const { store, projectId, root, server, editor, owner, snapshot } = fixture();
+  const columnId = store.snapshot(projectId).columns[0]!.id;
+  store.db.transaction(() => { for (let i = 0; i < 275; i++) store.createCard({ projectId, columnId, title: 'Karte ' + i }); })();
+  const coordinatorUrl = await server.start();
+  const scope = { projectId, workspaceId: owner.workspaceId };
+  const client = (request: typeof fetch = fetch) => new TeamRemoteClient({ get: async () => ({
+    coordinatorUrl, credential: editor.credential, memberId: editor.member.id,
+  }) } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, request, undefined, undefined, syntheticOutbox(root));
+  const cardIds = (await client().board({ ...scope, cards: 'all' })).cards.map(card => card.id);
+  expect(cardIds).toHaveLength(275);
+  const command = { ...scope, mutationId: randomUUID(), operation: { kind: 'sync-board-cards' as const, cardIds } };
+  const lost = client(async (url, init) => { await (await fetch(url, init)).arrayBuffer(); throw new Error('Dropped receipt'); });
+  await expect(lost.mutateWhiteboard(command)).rejects.toThrow();
+  const restarted = client();
+  expect(await restarted.pendingWhiteboardMutations(scope)).toMatchObject([{ ...command, state: 'uncertain' }]);
+  expect(await restarted.mutateWhiteboard(command)).toMatchObject({ repeated: true, added: 275 });
+  expect(await restarted.pendingWhiteboardMutations(scope)).toEqual([]);
+  expect(snapshot().nodes).toHaveLength(275);
+  expect((await restarted.whiteboard(scope)).nodes.map(node => node.linkedTask?.cardId)).toEqual(snapshot().nodes.map(node => node.linkedTask?.cardId));
+}, 15_000);
 
 it('reconciles simultaneous imports from two authenticated clients over HTTP exactly once per visible card', async () => {
   const { projectId, store, owner, editor, server } = fixture();

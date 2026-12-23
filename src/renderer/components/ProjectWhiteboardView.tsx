@@ -28,7 +28,7 @@ export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea
         if (!hosted || hosted.workspaceId !== linked.workspaceId) throw new Error('Team-Verknüpfung kann nicht bestätigt werden. Bitte Workspace-Zugang erneuern.');
         const [workspace, board] = await Promise.all([
           window.studio.teamWorkspace(hosted.workspaceId),
-          window.studio.teamBoard({ workspaceId: hosted.workspaceId, projectId, cards: 'first' }),
+          window.studio.teamBoard({ workspaceId: hosted.workspaceId, projectId }),
         ]);
         if (!active) return;
         const project = workspace.projects.find((item) => item.id === projectId);
