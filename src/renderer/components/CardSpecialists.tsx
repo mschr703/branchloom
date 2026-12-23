@@ -5,22 +5,28 @@ import type { CardSpecialistPreview, SpecialistRole, SpecialistFinding } from '.
 import { specialistErrors, specialistFacts, specialistLabels, specialistRoles } from '../../shared/card-specialists';
 import { CardSpecialistContract } from './CardSpecialistContract';
 import { SpecialistExchange } from './SpecialistExchange';
+import { useCardText, type CardText } from './card-phrases-language';
 import './card-specialists.css';
 
 type Reviewer = CardSpecialistPreview['reviewers'][number];
-const stamp = (value: string) => new Date(value).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+const stamp = { dateStyle: 'short', timeStyle: 'short' } as const;
 const statuses = {
   recorded: 'Beleg vorhanden', missing: 'Beleg fehlt', stale: 'Stand prüfen',
   attention: 'Klärung nötig', unavailable: 'Nicht verfügbar', pending: 'Vorgemerkt',
-};
+} as const;
 const descriptions = {
   qa: 'Abnahmekriterien, Browserberichte und Integrationstests vergleichen',
   design: 'Die letzte Aufnahme und ihre Bildprüfung ansehen',
   disclosure: 'Befunde zu vertraulichen Inhalten in vorbereiteten Commits ansehen',
   architecture: 'Die gebundene API-Version und den letzten lokalen Aufruf vergleichen',
-};
+} as const;
+
+/** Kinds of findings and of data arrive inside the sentence. */
+const observed = (t: CardText, text: string) => t.message(text)
+  .replace(/mögliche Zugangsdaten|vertrauliche Pfade|Hinweise im Protokoll|Prüflücken|eine Zahl|einen Wahrheitswert|eine Liste|ein Objekt/g, kind => t.message(kind));
 
 export function useCardSpecialists(card: Card, paused: boolean, enabled: boolean) {
+  const t = useCardText();
   const { id: cardId, projectId } = card;
   const available = enabled && typeof window.studio.cardSpecialists === 'function';
   const [preview, setPreview] = useState<CardSpecialistPreview>();
@@ -41,7 +47,7 @@ export function useCardSpecialists(card: Card, paused: boolean, enabled: boolean
     } catch {
       if (call !== sequence.current) return;
       setPreview(undefined);
-      setProblem('Die Fachprüfung konnte nicht geladen werden.');
+      setProblem(t('Die Fachprüfung konnte nicht geladen werden.'));
     }
   }, [available, cardId, projectId]);
 
@@ -91,7 +97,7 @@ export function useCardSpecialists(card: Card, paused: boolean, enabled: boolean
         const current = await window.studio.cardSpecialists(cardId);
         if (call === sequence.current && current.cardId === cardId && current.projectId === projectId) setPreview(current);
       } catch { if (call === sequence.current) setPreview(undefined); }
-      if (call === sequence.current) setProblem(known ?? (saving ? 'Die Auswahl konnte nicht bestätigt werden.' : specialistErrors.failed));
+      if (call === sequence.current) setProblem(known ?? (saving ? t('Die Auswahl konnte nicht bestätigt werden.') : specialistErrors.failed));
     } finally {
       if (call === sequence.current) { setActivity(undefined); active.current = false; }
     }
@@ -119,6 +125,7 @@ type Props = {
 };
 
 export function CardSpecialists({ control, disabled, paused, questionRole, onQuestion, onSource }: Props) {
+  const t = useCardText();
   const { preview, activity, problem, update, stop } = control;
   const [chosen, setChosen] = useState('');
   const [consent, setConsent] = useState('');
@@ -136,85 +143,85 @@ export function CardSpecialists({ control, disabled, paused, questionRole, onQue
     if (focus.current === 'model') node?.scrollIntoView?.({ block: 'nearest' });
     if (!activity) focus.current = null;
   }, [activity]);
-  if (!preview) return problem ? <p className="inline-error" role="alert">{problem}</p> : <p role="status">Belege werden geladen…</p>;
+  if (!preview) return problem ? <p className="inline-error" role="alert">{t.message(problem)}</p> : <p role="status">{t('Belege werden geladen…')}</p>;
   const { roles, findings, opinion, reviewers, attempts, limit } = preview;
   const reviewer = chosen ? reviewers.find(item => item.id === chosen) : reviewers.length === 1 ? reviewers[0] : undefined;
   const facts = specialistFacts(findings);
   const running = activity === 'asking' || activity === 'stopping';
 
-  return <section className="card-specialists" aria-label="Fachprüfung für dieses Projekt" ref={section}>
-    <div><h3>Prüfbereiche für dieses Projekt</h3>
-      <small>Beim Öffnen einer Karte vergleicht Branchloom gespeicherte Belege auf diesem Gerät. Keine neuen Tests oder Freigaben.</small>
+  return <section className="card-specialists" aria-label={t('Fachprüfung für dieses Projekt')} ref={section}>
+    <div><h3>{t('Prüfbereiche für dieses Projekt')}</h3>
+      <small>{t('Beim Öffnen einer Karte vergleicht Branchloom gespeicherte Belege auf diesem Gerät. Keine neuen Tests oder Freigaben.')}</small>
     </div>
-    {frozen && <p role="status">Das Projekt ist angehalten.</p>}
+    {frozen && <p role="status">{t('Das Projekt ist angehalten.')}</p>}
     {specialistRoles.map(role => {
       const finding = findings.find(item => item.role === role);
-      const label = specialistLabels[role];
+      const label = t.message(specialistLabels[role]);
       return <div key={role} className="specialist-row">
         <label className="card-check-option">
           <input type="checkbox" data-role={role} checked={roles.includes(role)} disabled={disabled || !!activity}
             onChange={() => { focus.current = role; setConsent(''); void update(role); }} />
-          <span>{label}{!finding && !frozen && <small>{descriptions[role]}</small>}</span>
-          {finding && !frozen && <small>{statuses[finding.state]}</small>}
+          <span>{label}{!finding && !frozen && <small>{t(descriptions[role])}</small>}</span>
+          {finding && !frozen && <small>{t(statuses[finding.state])}</small>}
         </label>
         {finding && !frozen && <div>
-          <p aria-live={role === 'architecture' ? 'polite' : undefined}>{finding.observation}</p>
-          {finding.source && <small>{finding.source}{finding.checkedAt && <> · <time dateTime={finding.checkedAt}>{stamp(finding.checkedAt)}</time></>}</small>}
+          <p aria-live={role === 'architecture' ? 'polite' : undefined}>{observed(t, finding.observation)}</p>
+          {finding.source && <small>{t.message(finding.source)}{finding.checkedAt && <> · <time dateTime={finding.checkedAt}>{t.date(finding.checkedAt, stamp)}</time></>}</small>}
           {role === 'architecture' && (finding.contract
             ? <CardSpecialistContract projectId={preview.projectId} cardId={preview.cardId} bound={finding.contract}
                 disabled={disabled} onRefresh={() => { setConsent(''); void control.read(); }} />
-            : <small>Einrichten unter „Agenten“ → „Gemeinsamer API-Vertrag“.</small>)}
+            : <small>{t('Einrichten unter „Agenten“ → „Gemeinsamer API-Vertrag“.')}</small>)}
           <div className="specialist-actions">
             {role !== 'architecture' && <button className="text-button" type="button" disabled={disabled} onClick={() => onSource(finding)}>
-              {role === 'qa' ? 'Nachweise öffnen' : role === 'design' ? finding.reportId ? 'Aufnahme öffnen' : 'Zur Browser-QA' : 'Datenschutz öffnen'}
+              {role === 'qa' ? t('Nachweise öffnen') : role === 'design' ? finding.reportId ? t('Aufnahme öffnen') : t('Zur Browser-QA') : t('Datenschutz öffnen')}
               <ArrowUpRight size={14} aria-hidden="true" />
             </button>}
             {finding.question && <button type="button" className="text-button" data-question={role} disabled={disabled}
-              aria-expanded={questionRole === role} aria-label={(questionRole === role ? 'Rückfrage ausblenden · ' : 'Rückfrage ansehen · ') + label}
-              onClick={() => { setConsent(''); onQuestion(role); }}>{questionRole === role ? 'Rückfrage ausblenden' : 'Rückfrage ansehen'}</button>}
+              aria-expanded={questionRole === role} aria-label={(questionRole === role ? `${t('Rückfrage ausblenden')} · ` : `${t('Rückfrage ansehen')} · `) + label}
+              onClick={() => { setConsent(''); onQuestion(role); }}>{questionRole === role ? t('Rückfrage ausblenden') : t('Rückfrage ansehen')}</button>}
           </div>
         </div>}
       </div>;
     })}
-    {problem && <p className="inline-error" role="alert" tabIndex={-1}>{problem}</p>}
+    {problem && <p className="inline-error" role="alert" tabIndex={-1}>{t.message(problem)}</p>}
     {running ? <div className="card-check-working">
-      <span role="status">{activity === 'stopping' ? 'Stopp angefordert…' : 'Codex prüft die Kurzbefunde…'}</span>
+      <span role="status">{activity === 'stopping' ? t('Stopp angefordert…') : t('Codex prüft die Kurzbefunde…')}</span>
       <button type="button" className="secondary-button" disabled={activity === 'stopping'} onClick={() => void stop()}>
-        <Square size={14} aria-hidden="true" />Stoppen</button>
+        <Square size={14} aria-hidden="true" />{t('Stoppen')}</button>
     </div> : !frozen && roles.length > 0 && (!questionRole || opinion) && <div className="specialist-opinion" tabIndex={-1}>
       {opinion ? <>
-        <h3>Codex zu „{specialistLabels[opinion.role]}“</h3>
-        <small>{opinion.reviewerName} · {opinion.model || 'CLI-Standard'} · {stamp(opinion.finishedAt)}</small>
-        <SpecialistExchange requester="Fachprüfung" assignment={facts.find(item => item.role === opinion.role)?.observation} reply={opinion} />
-        <small>Gespeicherte Einschätzung der Kurzbefunde. Nur zur Ansicht.</small>
-      </> : !facts.length ? <small>Für eine zweite Einschätzung braucht Codex mindestens einen zugeordneten Beleg.</small>
-        : attempts >= limit ? <p role="status">Alle {limit} Textanfragen für dieses Projekt in den letzten 24 Stunden sind verbraucht.</p>
-          : !reviewers.length ? <small>Für eine zweite Einschätzung brauchst du ein aktives Codex-CLI-Standardprofil ohne eigene Startoptionen.</small>
+        <h3>{t('Codex zu „{0}“', t.message(specialistLabels[opinion.role]))}</h3>
+        <small>{opinion.reviewerName} · {opinion.model || t('CLI-Standard')} · {t.date(opinion.finishedAt, stamp)}</small>
+        <SpecialistExchange requester={t('Fachprüfung')} assignment={facts.find(item => item.role === opinion.role)?.observation} reply={opinion} />
+        <small>{t('Gespeicherte Einschätzung der Kurzbefunde. Nur zur Ansicht.')}</small>
+      </> : !facts.length ? <small>{t('Für eine zweite Einschätzung braucht Codex mindestens einen zugeordneten Beleg.')}</small>
+        : attempts >= limit ? <p role="status">{t('Alle {0} Textanfragen für dieses Projekt in den letzten 24 Stunden sind verbraucht.', limit)}</p>
+          : !reviewers.length ? <small>{t('Für eine zweite Einschätzung brauchst du ein aktives Codex-CLI-Standardprofil ohne eigene Startoptionen.')}</small>
             : <>
-              <h3>Codex nach der wichtigsten Lücke fragen</h3>
-              <details><summary>Diese Kurzbefunde gehen an das Modell</summary>
-                {facts.map(fact => <p key={fact.role}><strong>{specialistLabels[fact.role]}</strong> · {fact.observation}</p>)}
-                {preview.criteria?.map(item => <p key={item.role}><strong>{specialistLabels[item.role]} · Skill</strong> {item.criteria.join(' ')}</p>)}
+              <h3>{t('Codex nach der wichtigsten Lücke fragen')}</h3>
+              <details><summary>{t('Diese Kurzbefunde gehen an das Modell')}</summary>
+                {facts.map(fact => <p key={fact.role}><strong>{t.message(specialistLabels[fact.role])}</strong> · {fact.observation}</p>)}
+                {preview.criteria?.map(item => <p key={item.role}><strong>{t.message(specialistLabels[item.role])} · {t('Skill')}</strong> {item.criteria.join(' ')}</p>)}
               </details>
-              <label className="card-check-field">Codex-Profil
+              <label className="card-check-field">{t('Codex-Profil')}
                 <select data-specialist-reviewer="" value={reviewer?.id ?? ''} disabled={disabled}
                   onChange={event => { setChosen(event.target.value); setConsent(''); }}>
-                  <option value="">Profil wählen</option>
-                  {reviewers.map(item => <option key={item.id} value={item.id}>{item.name} · {item.model || 'CLI-Standard'}</option>)}
+                  <option value="">{t('Profil wählen')}</option>
+                  {reviewers.map(item => <option key={item.id} value={item.id}>{item.name} · {item.model || t('CLI-Standard')}</option>)}
                 </select>
               </label>
               <label className="card-check-option">
                 <input type="checkbox" data-specialist-consent="" checked={!!reviewer && reviewer.approval === consent}
                   disabled={disabled || !reviewer} onChange={event => setConsent(event.target.checked ? reviewer!.approval : '')} />
-                <span>{preview.criteria ? 'Kurzbefunde und ausgewählte Prüffragen einmal an Codex senden' : 'Diese Kurzbefunde einmal an Codex senden'}
-                  <small>Nur die Rollen und Kurztexte, ohne Karteninhalt, Dateien oder Bilder. Jeder Versuch kann Kosten verursachen. Bisher {attempts} von {limit} in 24 Stunden für dieses Projekt.</small>
+                <span>{preview.criteria ? t('Kurzbefunde und ausgewählte Prüffragen einmal an Codex senden') : t('Diese Kurzbefunde einmal an Codex senden')}
+                  <small>{t('Nur die Rollen und Kurztexte, ohne Karteninhalt, Dateien oder Bilder. Jeder Versuch kann Kosten verursachen. Bisher {0} von {1} in 24 Stunden für dieses Projekt.', attempts, limit)}</small>
                 </span>
               </label>
               <button type="button" data-specialist-start="" className="primary-button"
                 disabled={disabled || !reviewer || reviewer.approval !== consent}
                 onClick={() => {
                   if (reviewer && reviewer.approval === consent) { focus.current = 'model'; setConsent(''); void update(reviewer); }
-                }}>Codex fragen</button>
+                }}>{t('Codex fragen')}</button>
             </>}
     </div>}
   </section>;

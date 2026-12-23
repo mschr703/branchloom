@@ -22,5 +22,5 @@ it('shows the description on the card the way the form previewed it', () => {
   expect(view(text)).toContain('<strong>last</strong>');
   expect(view(text)).not.toContain('# Goal');
   expect(view(Array(12).fill('line').join('\n'))).toContain('Show full description');
-  expect(view(' ')).toContain('Noch kein Ziel beschrieben.');
+  expect(view(' ')).toContain('No goal described yet.');
 });

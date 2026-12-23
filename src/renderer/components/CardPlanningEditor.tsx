@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { Card } from '../../shared/types';
 import type { Mutate } from './shared';
+import { useCardText } from './card-phrases-language';
 import './card-planning-editor.css';
 
 /** Planning text is saved independently from agent/run state and does not launch work. */
 export function CardPlanningEditor({ card, mutate }: { card: Card; mutate: Mutate }) {
+  const t = useCardText();
   const savedArea = card.planningArea ?? '';
   const savedStep = card.nextStep ?? '';
   const [areaDraft, setAreaDraft] = useState<{ value: string; base: string } | null>(null);
@@ -38,38 +40,39 @@ export function CardPlanningEditor({ card, mutate }: { card: Card; mutate: Mutat
       }));
       if (saved) {
         setAreaDraft(null); setStepDraft(null);
-        setNotice('Planung gespeichert.');
-      } else setError('Planung wurde nicht gespeichert.');
-    } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
+        setNotice(t('Planung gespeichert.'));
+      } else setError(t('Planung wurde nicht gespeichert.'));
+    } catch (reason) { setError(t.message(reason)); }
     finally { setBusy(false); }
   }
 
-  return <form className="card-planning-editor" aria-label="Kartenplanung" onSubmit={(event) => void save(event)}>
-    <div className="card-planning-editor-heading"><strong>Planung</strong><span>Manuelle Richtung für diese Karte</span></div>
+  return <form className="card-planning-editor" aria-label={t('Kartenplanung')} onSubmit={(event) => void save(event)}>
+    <div className="card-planning-editor-heading"><strong>{t('Planung')}</strong><span>{t('Manuelle Richtung für diese Karte')}</span></div>
     <div className="card-planning-editor-fields">
-      <label>Planungsbereich<input value={area} maxLength={80} disabled={busy || Boolean(card.archivedAt)}
+      <label>{t('Planungsbereich')}<input value={area} maxLength={80} disabled={busy || Boolean(card.archivedAt)}
         onChange={(event) => {
           const value = event.currentTarget.value;
           setAreaDraft(value === savedArea ? null : { value, base: areaDraft?.base ?? savedArea });
           setNotice('');
-        }} placeholder="z. B. Anmeldung" /></label>
-      <label>Nächster Schritt<input value={nextStep} maxLength={240} disabled={busy || Boolean(card.archivedAt)}
+        }} placeholder={t('z. B. Anmeldung')} /></label>
+      <label>{t('Nächster Schritt')}<input value={nextStep} maxLength={240} disabled={busy || Boolean(card.archivedAt)}
         onChange={(event) => {
           const value = event.currentTarget.value;
           setStepDraft(value === savedStep ? null : { value, base: stepDraft?.base ?? savedStep });
           setNotice('');
-        }} placeholder="Was sollte als Nächstes passieren?" /></label>
+        }} placeholder={t('Was sollte als Nächstes passieren?')} /></label>
     </div>
     {areaConflict || stepConflict ? <p className="card-planning-editor-notice" role="status">
-      Die Planung wurde inzwischen geändert. {areaConflict ? `Gespeicherter Bereich: ${savedArea || 'ohne Bereich'}. ` : ''}
-      {stepConflict ? `Gespeicherter nächster Schritt: ${savedStep || 'keiner'}. ` : ''}
-      Mit „Planung speichern“ übernimmst du deine Eingabe.
+      {[t('Die Planung wurde inzwischen geändert.'),
+        areaConflict ? t('Gespeicherter Bereich: {0}.', savedArea || t('ohne Bereich')) : '',
+        stepConflict ? t('Gespeicherter nächster Schritt: {0}.', savedStep || t('keiner')) : '',
+        t('Mit „Planung speichern“ übernimmst du deine Eingabe.')].filter(Boolean).join(' ')}
     </p> : null}
-    <div className="card-planning-editor-actions"><small>Die Angabe startet keinen Agenten und ersetzt keinen Laufstatus.</small>
+    <div className="card-planning-editor-actions"><small>{t('Die Angabe startet keinen Agenten und ersetzt keinen Laufstatus.')}</small>
       {changed ? <button type="button" className="text-button" disabled={busy} onClick={() => {
         setAreaDraft(null); setStepDraft(null); setError(''); setNotice('');
-      }}>Verwerfen</button> : null}
-      <button type="submit" className="secondary-button small" disabled={!changed || busy || Boolean(card.archivedAt)}>Planung speichern</button>
+      }}>{t('Verwerfen')}</button> : null}
+      <button type="submit" className="secondary-button small" disabled={!changed || busy || Boolean(card.archivedAt)}>{t('Planung speichern')}</button>
     </div>
     {notice ? <p className="card-planning-editor-notice" role="status">{notice}</p> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
