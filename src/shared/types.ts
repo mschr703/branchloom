@@ -24,6 +24,7 @@ import type { QaGitEvidence } from './qa-git-evidence';
 import type { CardCriterion, CardCriterionEvidenceKind } from './card-acceptance';
 import type { IdeaMatchKind, IdeaMatchPreview } from './idea-matches';
 import type { SessionRunEvidence } from './session-evidence';
+import type { EditRunHandoff, RunHandoff } from './run-handoff';
 import type { CardStartRequest, StartPackagePreview } from './start-package';
 import type { AgentHandoffPreview, AgentHandoffReceipt, AgentHandoffSelection } from './agent-handoff';
 import type { CardWireframe, CardWireframeKey, ProjectWireframeIndex, SaveCardWireframeInput, WireframeArtboard, WireframeProposal } from './card-wireframe';
@@ -811,6 +812,10 @@ export interface StudioAPI {
   readProjectMemorySource(input: ProjectMemorySourceInput): Promise<ProjectMemorySourceDetail | null>;
   sessionForProject(input: { projectId: string; sessionId: string }): Promise<Session>;
   sessionRawLog(input: { projectId: string; cardId: string; sessionId: string }): Promise<SessionRawLog | null>;
+  /** The last runs of a card that left notes or changes, newest first. */
+  runHandoffs(input: { projectId: string; cardId: string }): Promise<RunHandoff[]>;
+  editRunHandoff(input: EditRunHandoff): Promise<RunHandoff[]>;
+  deleteRunHandoff(input: { projectId: string; sessionId: string }): Promise<RunHandoff[]>;
   sessionRunEvidence(input: { projectId: string; sessionId: string }): Promise<SessionRunEvidence>;
   linkSessionQa(input: { projectId: string; sessionId: string; reportId: string }): Promise<SessionRunEvidence>;
   unlinkSessionQa(input: { projectId: string; sessionId: string; reportId: string }): Promise<SessionRunEvidence>;

@@ -12,7 +12,7 @@ const clean = (text: string) => text.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
 const clip = (text: string) => text.length > limit ? text.slice(0, limit - 1).replace(/[\ud800-\udbff]$/, '') + '…' : text;
 
 /** Screen decoded values before truncation, including strings inside a structured reply. */
-function safeText(value: unknown): string | undefined {
+export function safeReportText(value: unknown): string | undefined {
   if (typeof value !== 'string' || /\x1b\]|\x9d/.test(value)) return;
   const text = clean(value);
   if (!text || /-----BEGIN [^\n]*PRIVATE KEY-----|<\/?(?:think|thinking|reasoning|analysis|tool_call)\b|<\|(?:channel|analysis)\|>/i.test(text)
@@ -28,7 +28,7 @@ export function projectReport(message: string | null | undefined): string | unde
   const text = clean(message);
   const body = text.replace(/^`{3}(?:json)?\s*\n([\s\S]+)\n`{3}$/i, '$1').trim();
   if (!body.startsWith('{')) {
-    const plain = safeText(text);
+    const plain = safeReportText(text);
     return plain && clip(plain);
   }
   let data: unknown;
@@ -36,11 +36,11 @@ export function projectReport(message: string | null | undefined): string | unde
   if (!data || typeof data !== 'object' || Array.isArray(data)
     || ['type', 'role', 'kind', 'event', 'jsonrpc'].some(key => Object.hasOwn(data, key))) return;
   const fields = data as Record<string, unknown>;
-  const summary = safeText([fields.summary, fields.result, fields.answer, fields.report, fields.message]
+  const summary = safeReportText([fields.summary, fields.result, fields.answer, fields.report, fields.message]
     .find(value => typeof value === 'string' && value.trim()));
   const section = (value: unknown) => {
-    if (!Array.isArray(value)) return safeText(value);
-    const rows = value.map(safeText).filter(Boolean);
+    if (!Array.isArray(value)) return safeReportText(value);
+    const rows = value.map(safeReportText).filter(Boolean);
     return rows.length ? rows : undefined;
   };
   const json = JSON.stringify({ summary, changes: section(fields.changes), tests: section(fields.tests),

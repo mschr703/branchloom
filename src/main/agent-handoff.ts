@@ -4,6 +4,7 @@ import type { AgentHandoffPreview, AgentHandoffReceipt, AgentHandoffSelection, H
 import type { Session } from '../shared/types';
 import { cardCriteria } from './card-acceptance';
 import { cardQaReports } from './card-qa';
+import { handoffText, previousRun } from './run-handoff';
 import { captureRunGit, sessionRunEvidence } from './session-evidence';
 import { reviewCardWorktree } from './git-worktree';
 import { assertSafeModelContext, redactSensitiveText } from './sensitive-content';
@@ -58,12 +59,17 @@ function sourcePassages(store: StudioStore, input: { projectId: string; cardId: 
   const result: HandoffPassage[] = [];
   const launch = sessionRunEvidence(store, { projectId: input.projectId, sessionId: source.id }).launch;
   const lastRunAt = [source.endedAt ?? source.startedAt, launch?.recordedAt, launch?.versionCheckedAt].filter((value): value is string => Boolean(value)).sort().at(-1)!;
+  const run = previousRun(store, card.id);
   result.push(passage('last-run', 'Letzter Kartenlauf', 'Gespeicherte Sitzung und lokaler Startbeleg', lastRunAt,
     `Sitzung ${source.id}; Status ${source.state}; Exit-Code ${source.exitCode ?? 'unbekannt'}.\n` +
     (launch ? `Agent ${launch.agentName} (${launch.agentKind}); konfiguriertes Modell ${launch.configuredModel ?? 'nicht ermittelt'}; CLI-Version ${launch.versionCheck === 'ready' ? launch.version ?? 'ohne Ausgabe' : launch.versionCheck}; Git vor Start ${launch.git.head ?? 'unbekannt'}; Arbeitsbaum ${launch.git.dirty === null ? 'unbekannt' : launch.git.dirty ? 'geändert' : 'sauber'}; Eingabequellen ${launch.sources.join(', ') || 'keine'}.` : 'Für diesen älteren Lauf liegt kein Startbeleg vor.')
-    + '\nTerminaltext und Modellverarbeitung wurden nicht ausgewertet.', true,
+    + (run?.notes ? '' : '\nTerminaltext und Modellverarbeitung wurden nicht ausgewertet.'), true,
     // The task goes along with every start. A package prepared for another task is out of date.
     JSON.stringify([card.title, card.description, cardCriteria(store, card.id).map((item) => item.text)])));
+
+  if (run?.notes) result.push(passage('notes', 'Übergabe des Agenten', run.editedAt ? 'Gespeicherte Übergabe, von dir geändert' : 'Gespeicherte Übergabe, ungeprüft',
+    run.editedAt ?? run.endedAt ?? run.startedAt,
+    handoffText(run, { path: (input.useWorktree && store.cardWorktree(card.id)?.path) || store.project(card.projectId).path, room: MAX_PASSAGE }), true));
 
   const qa = cardQaReports(store, card.id).slice(0, 2);
   if (qa.length) result.push(passage('qa', 'Letzte Browser-QA', 'Gespeicherte Karten-QA-Berichte', qa[0]!.endedAt,

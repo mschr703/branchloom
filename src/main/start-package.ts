@@ -8,6 +8,7 @@ import { cardSplitLinks } from './card-split';
 import { listReviewComments, previewCardDiff } from './diff-review';
 import { clip, compact } from './memory-passage';
 import { listReviewRules } from './review-rules';
+import { previousRunText } from './run-handoff';
 import { DONE_MARKER, REVIEW_PASS_MARKER } from './run-markers';
 import { assertSafeModelContext, scanModelContext, type ModelContextField } from './sensitive-content';
 import { captureRunGit } from './session-evidence';
@@ -39,14 +40,17 @@ export interface StartRequest {
   earlier?: string[];
   /** Passages the person released when changing the agent. */
   handoff?: string;
+  /** A team agreement already carries the notes of earlier runs. */
+  coordinated?: boolean;
   /** An independent, read-only review of committed changes. */
   review?: { stage: string; targetHead: string; sourceHead: string; diff: string };
   /** Answers the person already chose as project knowledge. */
   answered?: readonly string[];
 }
 
-const LIMITS = { area: 200, split: 600, change: 1_500, findings: 2_000, answers: 1_500, references: 2_000, rules: 2_000 } as const;
-const names: Record<OptionalStartPart, string> = { area: 'Area and labels', split: 'Parts of the larger card', findings: 'Open findings',
+const LIMITS = { area: 200, split: 600, previous: 1_500, change: 1_500, findings: 2_000, answers: 1_500, references: 2_000, rules: 2_000 } as const;
+const names: Record<OptionalStartPart, string> = { area: 'Area and labels', split: 'Parts of the larger card',
+  previous: 'Earlier run on this card', findings: 'Open findings',
   answers: 'Earlier answers', references: 'Files and links', rules: 'Project rules', whiteboard: 'Whiteboard notes' };
 const isOptional = (id: string): id is OptionalStartPart => (optionalStartParts as readonly string[]).includes(id);
 const lines = (text: string) => text.replace(/\r\n?/g, '\n');
@@ -196,6 +200,9 @@ export function cardStartParts(store: StudioStore, request: StartRequest, findin
       fitting(others, LIMITS.split - head.length), others.length));
     else add('split', head);
   }
+  // Released passages about the earlier run already say what may go along.
+  const previous = handoff || request.coordinated ? '' : previousRunText(store, card.id, request.checkout.path, LIMITS.previous);
+  if (previous) add('previous', previous);
   const reasons = taskChangeReasons(store, card.id);
   if (reasons.length) {
     // The newest reason counts most, so the oldest ones give way.
@@ -218,7 +225,7 @@ export function cardStartParts(store: StudioStore, request: StartRequest, findin
 
 /** Whole parts give way in this order until the text fits. What the task itself says never does. */
 const shortening: ReadonlyArray<[StartPartId, number]> = [['tools', 0], ['whiteboard', 0], ['rules', 5], ['references', 10], ['findings', 5],
-  ['rules', 0], ['references', 0], ['findings', 0], ['answers', 0], ['split', 0], ['area', 0]];
+  ['rules', 0], ['references', 0], ['findings', 0], ['answers', 0], ['split', 0], ['previous', 0], ['area', 0]];
 
 /** One text for the start and for its preview. */
 export function composeStart(drafts: readonly StartPart[], leaveOut: readonly StartPartChoice[] = []): Omit<StartPackagePreview, 'attachments'> {

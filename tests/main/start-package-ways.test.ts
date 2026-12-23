@@ -8,10 +8,13 @@ import * as launchers from '../../src/main/agent-launcher';
 import { createCardCriterion } from '../../src/main/card-acceptance';
 import { addCardContextReference } from '../../src/main/card-context';
 import { cardConversation, sendCardMessage } from '../../src/main/card-conversation';
+import { AgentCardMetadataBridge } from '../../src/main/agent-card-metadata-bridge';
 import { SessionRunner, type CardStart } from '../../src/main/cli';
+import { localRunEvidence } from '../../src/main/local-session-report';
 import { phaseWaits, setPhaseRules } from '../../src/main/phase-rules';
 import { approvePhaseStart } from '../../src/main/phase-start';
 import { ProjectQueueEngine } from '../../src/main/queue';
+import { recordAgentHandoff, runHandoffs } from '../../src/main/run-handoff';
 import { sessionRunEvidence } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 import { confirmTaskRevision, taskRevisionHistory } from '../../src/main/task-revisions';
@@ -35,7 +38,7 @@ function fixture() {
     if (args[0] === '--version') { console.log('simulated 1.0'); process.exit(0); }
     fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args.at(-1)) + '\\n');
     const at = args.indexOf('--output-last-message');
-    if (at >= 0) fs.writeFileSync(args[at + 1], 'Simulated report of the working agent.\\n[JARVIS_STEP_DONE]');`);
+    if (at >= 0) fs.writeFileSync(args[at + 1], 'Simulated report of the working agent.\\nHandoff\\nNew: Beds know their day.\\nUse: harvestDay(bed)\\n[JARVIS_STEP_DONE]');`);
   vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [script] });
   const store = new StudioStore(join(root, 'studio.sqlite'));
   cleanup.push(() => store.close());
@@ -76,7 +79,7 @@ describe('one text for every way to start a card', () => {
     const session = f.runner.start(window);
     complete((await f.settled(1))[0]!);
     expect(sessionRunEvidence(f.store, { projectId: f.project.id, sessionId: session.id }).startPackage)
-      .toMatchObject({ parts: [{ id: 'title' }, { id: 'description' }, { id: 'criteria', count: 1 }, { id: 'references', count: 1 }], left: [] });
+      .toMatchObject({ parts: [{ id: 'title' }, { id: 'description' }, { id: 'criteria', count: 1 }, { id: 'references', count: 1 }, { id: 'tools' }], left: [] });
     f.runner.start({ ...window, prompt: 'Nur Beet 2.', leaveOut: ['description', 'references'] });
     const own = (await f.settled(2))[1]!;
     expect(own).toContain('Task: Erntetag am Beet anzeigen');
@@ -107,6 +110,7 @@ describe('one text for every way to start a card', () => {
     engine.setState({ id: flow.id, state: 'running' });
     const [worker] = await f.settled(1);
     complete(worker!);
+    expect(worker).toContain('end your final message with a short handoff');
     expect(worker).toContain(`Current stage: ${f.columns[2]!.name} (step 1 of 2)`);
     expect(worker).not.toContain('Garden route');
     await vi.waitFor(() => expect(f.store.workflow(flow.id).state).toBe('paused'));
@@ -120,8 +124,40 @@ describe('one text for every way to start a card', () => {
     expect(review).toContain('Task: Erntetag am Beet anzeigen');
     expect(review).toContain('1. Der Erntetag steht an jedem Beet.');
     expect(review).toContain('diff --git a/harvest.md b/harvest.md');
-    expect(review).not.toMatch(/Simulated report|plan\.md/);
+    expect(review).not.toMatch(/Simulated report|plan\.md|Beds know their day|handoff/i);
   }, 60_000);
+
+  it('second step of a workflow: the notes of the first one, once and without the message around them', async () => {
+    const f = fixture();
+    const engine = f.useEngine(new WorkflowEngine(f.store, f.runner));
+    const flow = f.store.createWorkflow({ projectId: f.project.id, name: 'Garden route', cardIds: [f.card.id], steps: [
+      { id: 'write', columnId: f.columns[2]!.id, agentId: f.codex.id, requireApproval: false },
+      { id: 'polish', columnId: f.columns[3]!.id, agentId: f.second.id, requireApproval: false }] });
+    engine.setState({ id: flow.id, state: 'running' });
+    const second = (await f.settled(2))[1]!;
+    complete(second);
+    expect(second).toContain('(step 2 of 2)');
+    expect(second.split('- New: Beds know their day.\n- Use: harvestDay(bed)')).toHaveLength(2);
+    expect(second).not.toContain('Simulated report');
+    const [first] = runHandoffs(f.store, { projectId: f.project.id, cardId: f.card.id }).slice(-1);
+    expect(first).toMatchObject({ finished: true, notes: { new: 'Beds know their day.', use: 'harvestDay(bed)', checked: '', open: '' } });
+    // The reader of the card sees the message without the lines that are shown on their own.
+    expect(localRunEvidence(f.store, { projectId: f.project.id, sessionId: first!.sessionId }).finalMessage).toBe('Simulated report of the working agent.');
+  }, 60_000);
+
+  it('an agent without a final message is asked to use the local tool, one without the tool is not asked', async () => {
+    const f = fixture();
+    const claude = f.store.saveAgent({ name: 'Simulated Claude', kind: 'claude', command: 'claude', args: [], model: null, enabled: true });
+    const input = { cardId: f.card.id, agentId: claude.id, mode: 'one-shot' as const, directCardStart: true };
+    expect(f.runner.previewStart(input).text).not.toMatch(/handoff/i);
+    const bridge = new AgentCardMetadataBridge(f.store, () => undefined);
+    await bridge.start();
+    cleanup.push(() => bridge.close());
+    const runner = new SessionRunner(f.store, () => undefined, undefined, bridge);
+    cleanup.push(() => runner.dispose());
+    expect(runner.previewStart(input).text).toContain('leave a short handoff for whoever continues: POST {"handoff":');
+    expect(runner.previewStart({ ...input, agentId: f.codex.id }).text.match(/short handoff/g)).toHaveLength(1);
+  }, 40_000);
 
   it('project queue: whole package for the card it picks', async () => {
     const f = fixture();
@@ -155,12 +191,16 @@ describe('one text for every way to start a card', () => {
   it('change of agent: the same parts plus the released passages', async () => {
     const f = fixture();
     const source = f.store.createSession({ cardId: f.card.id, agentId: f.codex.id });
+    recordAgentHandoff(f.store, source.id, { new: 'Beds show their day.', open: 'Labels.' });
     f.store.finishSession(source.id, 'exited', 0);
     const preview = previewAgentHandoff(f.store, { projectId: f.project.id, cardId: f.card.id, sourceSessionId: source.id, targetAgentId: f.second.id, useWorktree: false });
     startAgentHandoff(f.store, f.runner, { preview, selected: preview.passages.map(({ id, fingerprint, text }) => ({ id, fingerprint, text })) });
     const text = (await f.settled(1))[0]!;
     complete(text);
     expect(text).toContain('### Letzter Kartenlauf');
+    expect(text).toContain('### Übergabe des Agenten');
+    expect(text).toContain('- New: Beds show their day.\n- Open: Labels.');
+    expect(text.split('Beds show their day.')).toHaveLength(2);
   }, 40_000);
 
   it('card conversation: whole package plus earlier messages, the newest one last', async () => {

@@ -25,6 +25,7 @@ import { codexWorkflowProfileArgs, projectCodexWorkflowAccess } from './project-
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import { recordFinalReport } from './local-session-report';
+import { handoffRequests, readHandoff, recordFinalHandoff } from './run-handoff';
 import { recordCodexObservedEvents } from './codex-observed-events';
 import { recordGitCaptureSettled, recordProcessExited, recordStopRequested, sessionFinalization } from './session-finalization';
 import { reserveDirectAutoReview, settleDirectAutoReview } from './direct-auto-review';
@@ -320,7 +321,7 @@ export class SessionRunner {
       : cardRoleContext(this.store, { projectId: card.projectId }, agent.id, card.id, directTask);
     const tree = input.useWorktree === true ? this.store.cardWorktree(card.id) : null;
     const parts = cardStartParts(this.store, { cardId: card.id, checkout: { path: tree?.path ?? project.path, ownFolder: Boolean(tree) }, ownTask,
-      stage: input.stage, earlier: input.earlier, handoff: input.handoff, review: input.review,
+      stage: input.stage, earlier: input.earlier, handoff: input.handoff, review: input.review, coordinated: Boolean(shared),
       answered: input.memory?.sources.map((source) => source.id) }, preview ? this.recentFindings : openFindings);
     const add = (id: StartPartId, text: string | undefined, field?: string, count?: number) => {
       if (text?.trim()) parts.push({ id, text: text.trim(), ...(field && { check: [{ field, text }] }), ...(count !== undefined && { count }) });
@@ -332,7 +333,11 @@ export class SessionRunner {
     add('components', componentContext, 'component references');
     add('memory', memory?.text, undefined, memory?.receipt.length);
     add('team', sharedLaunch?.text);
-    const tools: StartPart = { id: 'tools', text: (metadataInstructions + browserInstructions + proofInstructions + (onlyReads ? `\n\n${readOnlyNote}` : '')).trim() };
+    // Cards of a team agreement already pass their notes on through it.
+    const request = shared || input.readOnly ? '' : agent.kind === 'codex' && input.mode === 'one-shot' ? handoffRequests.message
+      : metadataInstructions ? handoffRequests.tool : '';
+    const tools: StartPart = { id: 'tools', text: (metadataInstructions + browserInstructions + proofInstructions + (onlyReads ? `\n\n${readOnlyNote}` : '')
+      + (request && `\n\n${request}`)).trim() };
     // A hint for new 3D files is worth less than anything else in the text.
     const hint = input.readOnly || input.previewApproval ? '' : resultModelHint([card.title, card.description, ownTask, input.stage?.instruction].join('\n'));
     if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
@@ -704,8 +709,10 @@ export class SessionRunner {
         finished = current.state === 'running'
           ? this.store.finishSession(row.id, exitCode === 0 && !patchIncomplete ? 'exited' : 'failed', exitCode) : null;
         if (finished && finalMessage) {
-          try { recordFinalReport(this.store, finished, finalMessage); }
-          catch { /* Missing report must not prevent exit notification or workflow finalization. */ }
+          try {
+            recordFinalHandoff(this.store, finished, finalMessage);
+            recordFinalReport(this.store, finished, readHandoff(finalMessage)?.rest || finalMessage);
+          } catch { /* Missing report must not prevent exit notification or workflow finalization. */ }
         }
         try { this.proofs?.finish(row.id, finished?.state === 'exited'); }
         catch { this.store.appendOutput(row.id, '\n[Kein Screenshot gespeichert.]\n'); }

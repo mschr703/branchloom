@@ -222,6 +222,7 @@ import { workflowRunEvidence } from './workflow-evidence';
 import { workflowRoundResults } from './workflow-round-results';
 import { openResultDirectory } from './open-result-directory';
 import { localRunEvidence } from './local-session-report';
+import { deleteRunHandoff, editRunHandoff, runHandoffs } from './run-handoff';
 import { captureRunGit, linkSessionQa, recordSessionGitResult, recordSessionLaunch, sessionRunEvidence, unlinkSessionQa } from './session-evidence';
 import { agentHandoffReceipt, previewAgentHandoff, startAgentHandoff } from './agent-handoff';
 import { inspectSelectedCardMemory, previewCardMemoryForCheckout } from './card-memory';
@@ -1758,6 +1759,9 @@ function installIpc(): void {
   bind('readProjectMemorySource', (input: Parameters<StudioAPI['readProjectMemorySource']>[0]) => readProjectMemorySource(db, input));
   bind('sessionForProject', (input: { projectId: string; sessionId: string }) => db.sessionForProject(input.projectId, input.sessionId));
   bind('sessionRawLog', (input: Parameters<StudioAPI['sessionRawLog']>[0]) => db.sessionRawLogForProject(input.projectId, input.cardId, input.sessionId));
+  bind('runHandoffs', (input: Parameters<StudioAPI['runHandoffs']>[0]) => runHandoffs(db, input));
+  bind('editRunHandoff', (input: Parameters<StudioAPI['editRunHandoff']>[0]) => editRunHandoff(db, input));
+  bind('deleteRunHandoff', (input: Parameters<StudioAPI['deleteRunHandoff']>[0]) => deleteRunHandoff(db, input));
   bind('sessionRunEvidence', (input: Parameters<StudioAPI['sessionRunEvidence']>[0]) => localRunEvidence(db, input));
   bind('linkSessionQa', (input: Parameters<StudioAPI['linkSessionQa']>[0]) => linkSessionQa(db, input));
   bind('unlinkSessionQa', (input: Parameters<StudioAPI['unlinkSessionQa']>[0]) => unlinkSessionQa(db, input));
@@ -7026,7 +7030,7 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
   projectStaticPreviewManager = new ProjectStaticPreviewManager(store);
   agentCardMetadataBridge = new AgentCardMetadataBridge(store, (sessionId, cardId, kind) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', {
-      sessionId, cardId, type: 'state', data: kind === 'question' ? 'Agent question recorded' : 'Card metadata updated', state: 'running',
+      sessionId, cardId, type: 'state', data: kind === 'question' ? 'Agent question recorded' : kind === 'handoff' ? 'Handoff recorded' : 'Card metadata updated', state: 'running',
     } satisfies SessionEvent);
   }, 0, (error) => console.error('[Branchloom] optional agent card metadata bridge unavailable', error));
   void agentCardMetadataBridge.start().catch(() => undefined);

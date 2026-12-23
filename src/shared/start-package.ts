@@ -2,12 +2,12 @@ import type { CardMemorySelection } from './card-memory';
 
 /** Everything a card can hand to an agent at the start, in the order of the text. */
 export const startPartIds = ['title', 'area', 'description', 'conversation', 'own-task', 'criteria', 'stage', 'next-step', 'split',
-  'change', 'handoff', 'findings', 'answers', 'references', 'rules', 'role', 'design', 'wireframe', 'api-contract', 'components',
+  'previous', 'change', 'handoff', 'findings', 'answers', 'references', 'rules', 'role', 'design', 'wireframe', 'api-contract', 'components',
   'whiteboard', 'memory', 'team', 'review', 'tools'] as const;
 export type StartPartId = typeof startPartIds[number];
 
 /** Parts a person may leave out for one start. Everything else belongs to the task itself. */
-export const optionalStartParts = ['area', 'split', 'findings', 'answers', 'references', 'rules', 'whiteboard'] as const satisfies readonly StartPartId[];
+export const optionalStartParts = ['area', 'split', 'previous', 'findings', 'answers', 'references', 'rules', 'whiteboard'] as const satisfies readonly StartPartId[];
 export type OptionalStartPart = typeof optionalStartParts[number];
 /** The saved description only steps back when the person wrote a task of their own. */
 export type StartPartChoice = OptionalStartPart | 'description';

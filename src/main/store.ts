@@ -60,6 +60,7 @@ import { installQueueAutoQa } from './queue-auto-qa';
 import { installProjectRunPause, projectRunPause } from './project-pause';
 import { clearAgentCapabilityEvidence, installAgentCapabilities, listAgentCapabilityEvidence, recordAgentCapability } from './agent-capabilities';
 import { installSessionEvidence } from './session-evidence';
+import { installRunHandoffs } from './run-handoff';
 import { installCodexObservedEvents } from './codex-observed-events';
 import { installQueueAgentReview } from './queue-agent-review';
 import { installBasisReceipts } from './worktree-basis-receipts';
@@ -377,6 +378,7 @@ export class StudioStore {
     installDirectAutoReview(this.db);
     installAgentCapabilities(this.db);
     installSessionEvidence(this.db);
+    installRunHandoffs(this.db);
     installBasisReceipts(this.db);
     installCodexObservedEvents(this.db);
     installQueueAgentReview(this.db);

@@ -25,6 +25,7 @@ export const startPhrases = phraseBook({
   'Teil einer größeren Karte': ['Part of a larger card', 'Partie d’une carte plus grande', '属于一张更大的卡片', 'Часть большей карточки'],
   'Grund der Änderung': ['Reason for the change', 'Raison de la modification', '更改原因', 'Причина изменения'],
   'Übergabe vom letzten Agenten': ['Handoff from the last agent', 'Transmission du dernier agent', '上一个智能体的交接', 'Передача от прошлого агента'],
+  'Früherer Lauf dieser Karte': ['Earlier run of this card', 'Exécution précédente de cette carte', '此卡片之前的运行', 'Прошлый запуск этой карточки'],
   'Offene Befunde': ['Open findings', 'Constats ouverts', '未解决的发现', 'Открытые замечания'],
   'Deine Antworten': ['Your answers', 'Vos réponses', '你的回答', 'Ваши ответы'],
   'Dateien, Ordner und Links': ['Files, folders and links', 'Fichiers, dossiers et liens', '文件、文件夹和链接', 'Файлы, папки и ссылки'],
@@ -56,7 +57,7 @@ export const startPhrases = phraseBook({
 
 type Key = keyof typeof startPhrases.book;
 const names = { title: 'Titel', area: 'Bereich und Labels', description: 'Beschreibung', conversation: 'Frühere Nachrichten', 'own-task': 'Dein Text für diesen Start',
-  criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', 'next-step': 'Geplanter Schritt', split: 'Teil einer größeren Karte', change: 'Grund der Änderung',
+  criteria: 'Abnahmekriterien', stage: 'Schritt im Workflow', 'next-step': 'Geplanter Schritt', split: 'Teil einer größeren Karte', previous: 'Früherer Lauf dieser Karte', change: 'Grund der Änderung',
   handoff: 'Übergabe vom letzten Agenten', findings: 'Offene Befunde', answers: 'Deine Antworten', references: 'Dateien, Ordner und Links', rules: 'Projektregeln',
   role: 'Rolle des Agenten', design: 'Designregeln', wireframe: 'Freigegebener Entwurf', 'api-contract': 'API-Vertrag', components: 'Komponenten',
   whiteboard: 'Notizen vom Whiteboard', memory: 'Auszüge aus Memory', team: 'Absprachen im Team', review: 'Änderungen zum Prüfen', tools: 'Hinweise zu Werkzeugen',

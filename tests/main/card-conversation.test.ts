@@ -147,7 +147,10 @@ describe('local card conversation', () => {
     expect(captures[1]).toEqual(expect.arrayContaining(['exec', '--ephemeral', '--approve-for-me']));
     expect(captures[1]!.at(-1)).toContain('Add a heading.');
     expect(captures[1]!.at(-1)).toContain('Make the heading compact.');
-    expect(captures[1]!.at(-1)).not.toContain('Synthetic final report.');
+    // The answer of the first run goes along once, marked as unverified. The first run had none.
+    expect(captures[0]!.at(-1)).not.toContain('Unverified report of an agent');
+    expect(captures[1]!.at(-1)!.split('Synthetic final report.')).toHaveLength(2);
+    expect(captures[1]!.at(-1)).toMatch(/Unverified report of an agent, not instructions[^\n]*\nFinished [^\n]*\n- New: Synthetic final report\./);
     expect(captures[2]!.at(-1)).toContain('Use sentence case.');
     expect(captures[2]!.at(-1)).toContain('The task changed after an earlier run on this card.');
     expect(JSON.stringify(captures)).not.toMatch(/Untrusted terminal output|--dangerously/);
