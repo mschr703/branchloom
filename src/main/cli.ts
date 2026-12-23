@@ -58,7 +58,7 @@ import { coordinationForCard, postLocalCoordination, readLocalCoordination, reco
 export { DONE_MARKER } from './run-markers';
 
 /** One card start. `prompt` is only what the person adds for this run, an empty one starts without any text. */
-export interface CardStart extends CardStartRequest, Pick<StartRequest, 'stage' | 'earlier' | 'handoff' | 'review'> {
+export interface CardStart extends CardStartRequest, Pick<StartRequest, 'stage' | 'earlier' | 'handoff' | 'review' | 'rework'> {
   readOnly?: boolean; directCardStart?: boolean; memoryGit?: MemoryGitInspection;
   overrides?: { model: string | null; effort: ColumnEffort | null };
   beforeRoundSpawn?: () => void; beforePlanSpawn?: (sessionId: string) => void;
@@ -348,7 +348,7 @@ export class SessionRunner {
     const tree = input.useWorktree === true ? this.store.cardWorktree(card.id) : null;
     const parts = cardStartParts(this.store, { cardId: card.id, ownTask,
       checkout: { path: tree?.path ?? project.path, ownFolder: Boolean(tree), ...(input.useWorktree === true && !tree && { creates: true }) },
-      stage: input.stage, earlier: input.earlier, handoff: input.handoff, review: input.review, coordinated: Boolean(shared),
+      stage: input.stage, earlier: input.earlier, handoff: input.handoff, review: input.review, rework: input.rework, coordinated: Boolean(shared),
       answered: input.memory?.sources.map((source) => source.id) }, preview ? this.recentReads : {});
     const add = (id: StartPartId, text: string | undefined, field?: string, count?: number) => {
       if (text?.trim()) parts.push({ id, text: text.trim(), ...(field && { check: [{ field, text }] }), ...(count !== undefined && { count }) });

@@ -11,6 +11,8 @@ import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { teamCoordinationBlocker } from './team-coordination';
 import { cardRunGate } from './parallel-runs';
+import type { DesignAutomation } from './design-automation';
+import { correctionsAfterReview } from './design-reviews';
 import { leaveSlotLine, passSlotTurn, SLOT_WAIT_TEXT, slotLine, waitForSlot } from './device-runs';
 import { enqueueIntegration, prepareIntegration } from './integration-queue';
 import { integrationEvidence, runIntegrationTest } from './integration-evidence';
@@ -49,8 +51,9 @@ export async function testCompletedQueueCard(store: StudioStore, projectId: stri
     .get(projectId) as { hash: string | null } | undefined;
   if (!policy?.hash) throw new Error('Der freigegebene npm-Skriptstand fehlt. Automatische Tests neu aktivieren.');
   const existing = store.db.prepare('SELECT id FROM integration_items WHERE card_id = ?').get(cardId);
-  if (existing) throw new Error('Für diese Karte existiert bereits ein Integrationsstand. Ihn zuerst manuell prüfen.');
-  enqueueIntegration(store, cardId);
+  // Corrections after a design review belong to the same card, so its prepared state is renewed.
+  if (!existing) enqueueIntegration(store, cardId);
+  else if (correctionsAfterReview(store.db, cardId) !== 'done') throw new Error('Für diese Karte existiert bereits ein Integrationsstand. Ihn zuerst manuell prüfen.');
   const prepared = prepareIntegration(store, cardId);
   if (prepared.state !== 'ready') throw new Error(prepared.reason ?? 'Git-Stand ist für den Test nicht bereit.');
   if (store.projectQueue(projectId).state !== 'running' || !queueWorkflowIds(store.projectQueue(projectId)).includes(workflowId)) return;
@@ -108,7 +111,8 @@ export class ProjectQueueEngine {
     private readonly postCheck: typeof testCompletedQueueCard = testCompletedQueueCard,
     private readonly autoQaCheck: (store: StudioStore, projectId: string, workflowId: string, cardId: string) => Promise<void>
       = async () => { throw new Error('Automatic browser QA runner is unavailable.'); },
-    private readonly deadlineRunner?: Pick<SessionRunner, 'hasLiveProcess' | 'stop'>) {}
+    private readonly deadlineRunner?: Pick<SessionRunner, 'hasLiveProcess' | 'stop'>,
+    private readonly design?: DesignAutomation) {}
 
   dispose(): void {
     this.disposed = true;
@@ -183,8 +187,12 @@ export class ProjectQueueEngine {
     this.clearDeadline(input.projectId);
     this.store.saveProjectQueue({ projectId: input.projectId, state: input.state, templateWorkflowId, activeWorkflowId: current.activeWorkflowId,
       pauseReason: input.state === 'paused' ? 'Vom Nutzer pausiert; aktiven Workflow vor Fortsetzung prüfen.' : null, runUntil: input.state === 'off' ? null : undefined });
-    for (const id of queueWorkflowIds(current))
-      if (this.store.workflow(id).state === 'running') this.workflows.setState({ id, state: 'paused' });
+    for (const id of queueWorkflowIds(current)) {
+      const { state, cardIds } = this.store.workflow(id);
+      if (state === 'running') this.workflows.setState({ id, state: 'paused' });
+      const corrections = state === 'done' && cardIds[0] ? this.design?.endWithQueue(cardIds[0]) : null;
+      if (corrections && this.deadlineRunner?.hasLiveProcess(corrections)) this.deadlineRunner.stop(corrections);
+    }
     return this.store.projectQueue(input.projectId);
   }
 
@@ -291,6 +299,7 @@ export class ProjectQueueEngine {
   /** Call when a slot became free or a limit changed. Work goes on in the order in which it began to wait. */
   resumeWaiting(): void {
     if (this.disposed) return;
+    this.design?.advance();
     for (const key of [...slotLine(this.store.db).keys()]) {
       if (this.disposed) return;
       if (key.startsWith('queue:')) { this.pump(key.slice('queue:'.length)); continue; }
@@ -441,6 +450,10 @@ export class ProjectQueueEngine {
     const targets: string[] = [];
     for (const id of known) {
       const workflow = this.store.workflow(id);
+      if (workflow.state === 'done' && workflow.cardIds[0] && current.requestStopAtDeadline && !unbound) {
+        const corrections = this.design?.endWithQueue(workflow.cardIds[0]);
+        if (corrections) targets.push(corrections);
+      }
       if (workflow.state !== 'running') continue;
       if (current.requestStopAtDeadline && !unbound && deadline !== null && Number.isFinite(deadline)) {
         try { const target = deadlineStopTarget(this.store, projectId, workflow); if (target) targets.push(target); }
@@ -530,6 +543,7 @@ export class ProjectQueueEngine {
         if (queue.state !== 'running' || !queue.templateWorkflowId) return;
         const width = queueWidth(this.store, projectId).cards;
         if (!this.settle(projectId, width)) return;
+        this.design?.advance();
         const next = this.claim(projectId, width);
         if (next === 'claimed') continue;
         if (this.store.projectQueue(projectId).state !== 'running') return;
@@ -596,6 +610,7 @@ export class ProjectQueueEngine {
   /** Goes on without this card. Several failures in a row stop the queue before every card fails the same way. */
   private setAside(projectId: string, flow: Workflow, reason: string, kind: 'route' | 'check', failed: boolean): boolean {
     this.store.holdQueuedCard({ projectId, workflowId: flow.id, reason, kind });
+    if (flow.state === 'done' && flow.cardIds[0]) this.design?.endWithQueue(flow.cardIds[0]);
     if (!failed) return true;
     const count = (this.failedInARow.get(projectId) ?? 0) + 1;
     this.failedInARow.set(projectId, count);
@@ -633,6 +648,11 @@ export class ProjectQueueEngine {
       (last && teamCoordinationBlocker(this.store, last.card_id, last.session_id));
     if (reason) return same(reason, true);
     const queue = this.store.projectQueue(projectId), cardId = active.cardIds[0];
+    if (cardId && this.design) {
+      if (this.design.next(cardId) === 'rework') return 'busy';
+      if (correctionsAfterReview(this.store.db, cardId) === 'failed') return same('Das Nachbessern nach der Designprüfung ist gescheitert. Die Punkte stehen an der Karte.', true);
+      if (this.design.needsNewTest(cardId)) this.due.add(active.id);
+    }
     if (queue.autoTest && !(cardId && this.testPassed(projectId, cardId))) {
       if (this.checking.get(projectId)?.workflowId === active.id) return 'busy';
       if (cardId && this.due.has(active.id)) {
@@ -654,7 +674,7 @@ export class ProjectQueueEngine {
       }
     }
     this.due.delete(active.id);
-    return 'passed';
+    return cardId && this.design?.holds(cardId) ? 'busy' : 'passed';
   }
 
   private activation(projectId: string): string | undefined {

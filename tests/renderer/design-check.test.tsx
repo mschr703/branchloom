@@ -8,10 +8,10 @@ import type { CardDesignCheck as Check, DesignCheckRequest, DesignCheckSettingsV
 
 const projectId = 'project', cardId = 'card';
 let root: Root, api: ReturnType<typeof vi.fn>;
-const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, reviewer: null, reviewers: [],
+const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, next: null, canRework: false, reviewer: null, reviewers: [],
   decision: { action: 'suggest', reason: 'larger' }, surface: { size: 'larger', files: 4, lines: 300, models: 0, paths: ['a.css', 'b.css', 'c.tsx', 'd.html'] }, ...change });
 const view = (change: Partial<DesignCheckSettingsView> = {}): DesignCheckSettingsView => ({ projectId, revision: 2, mode: 'suggest', reviewer: null, reviewers: [],
-  settings: { mode: null, rules: { also: ['src/gui/'], except: [] }, limits: { files: 3, lines: 120 } }, ...change });
+  settings: { mode: null, rules: { also: ['src/gui/'], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10 }, ...change });
 const text = () => document.body.textContent!.replace(/\u00a0/g, ' ');
 const button = (name: string) => [...document.querySelectorAll('button')].find(item => item.textContent === name);
 const press = (name: string) => act(async () => button(name)!.click());
@@ -139,6 +139,7 @@ describe('what changed on the surface, shown at the card', () => {
 });
 
 describe('what counts as design in this project', () => {
+  const reviewer = { id: 'codex', name: 'Codex', kind: 'codex', model: null, effort: null };
   const show = async (answer = view()) => {
     api.mockResolvedValue(answer);
     await act(async () => root.render(<DesignCheckSettings projectId={projectId} />));
@@ -153,6 +154,37 @@ describe('what counts as design in this project', () => {
     expect(document.querySelector('input[type=number]')).toBeNull();
   });
 
+  it('starts by itself only once somebody can review, and says so', async () => {
+    const options = () => [...document.querySelectorAll<HTMLOptionElement>('.design-check-mode option')].map(({ value, disabled }) => [value, disabled]);
+    await show();
+    expect(options()).toEqual([['larger', true], ['any', true], ['suggest', false], ['off', false]]);
+    expect(text()).toContain('Von selbst startet erst etwas, wenn du gewählt hast, wer prüft.');
+    expect(document.querySelector('[name=rework]')).toBeNull();
+    await act(async () => root.unmount()); root = createRoot(document.getElementById('root')!);
+    await show(view({ mode: 'larger', reviewer }));
+    expect(options().every(([, disabled]) => !disabled)).toBe(true);
+    expect(document.querySelector<HTMLSelectElement>('.design-check-mode select')!.value).toBe('larger');
+    expect(text()).toContain('Karten mit dem Prüfer oder Label „Design“ werden immer geprüft. Jede Prüfung zählt als laufender Agent.');
+    expect(text()).not.toContain('Von selbst startet');
+  });
+
+  it('asks for a size only where it decides', async () => {
+    for (const [mode, sized] of [['larger', true], ['suggest', true], ['any', false]] as const) {
+      await show(view({ mode, reviewer, settings: { ...view().settings, mode } }));
+      expect(Boolean(document.querySelector('input[name=files]')), mode).toBe(sized);
+      await act(async () => root.unmount()); root = createRoot(document.getElementById('root')!);
+    }
+  });
+
+  it('sets what follows from the points at once, and the number for a day with a click', async () => {
+    await show(view({ mode: 'larger', reviewer }));
+    await type('select[name=rework]', 'ask');
+    expect(api).toHaveBeenLastCalledWith({ action: 'save', projectId, revision: 2, settings: { ...view().settings, rework: 'ask' } });
+    await type('input[name=perDay]', '3');
+    await press('Speichern');
+    expect(api).toHaveBeenLastCalledWith({ action: 'save', projectId, revision: 2, settings: { ...view().settings, perDay: 3 } });
+  });
+
   it('saves folders and limits together with one click', async () => {
     await show();
     expect(button('Speichern')).toBeUndefined();
@@ -162,7 +194,7 @@ describe('what counts as design in this project', () => {
     api.mockResolvedValue(view({ revision: 3 }));
     await press('Speichern');
     expect(api).toHaveBeenLastCalledWith({ action: 'save', projectId, revision: 2,
-      settings: { mode: null, rules: { also: ['src/gui/', 'src/menus/'], except: ['*.stories.tsx'] }, limits: { files: 5, lines: 120 } } });
+      settings: { mode: null, rules: { also: ['src/gui/', 'src/menus/'], except: ['*.stories.tsx'] }, limits: { files: 5, lines: 120 }, rework: 'once', perDay: 10 } });
     expect(button('Speichern')).toBeUndefined();
     expect(document.querySelector('[role=status]')!.textContent).toBe('Gespeichert');
   });

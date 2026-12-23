@@ -43,6 +43,7 @@ export function sessionStatus(session: Session, interrupted = false): { status: 
 }
 
 function workflowStatus(workflow: Workflow): { status: ActivityStatus; label: string; detail: string } {
+  if (workflow.state === 'running' && workflow.slotWait === 'review') return { status: 'idle', label: 'Wartet', detail: 'Wartet auf die Designprüfung der Vorgängerkarte' };
   if (workflow.state === 'running' && workflow.slotWait) return { status: 'idle', label: 'Wartet auf Platz',
     detail: workflow.slotWait === 'device' ? 'Wartet auf einen freien Platz auf diesem Gerät' : 'Alle Plätze dieses Projekts sind belegt' };
   if (workflow.state === 'running') return { status: 'running', label: 'Läuft', detail: `Schritt ${Math.min(workflow.currentStep + 1, workflow.steps.length)} von ${workflow.steps.length}` };

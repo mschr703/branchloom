@@ -10,7 +10,8 @@ import { planInputBlocker } from './workflow-manual-review';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { teamCoordinationBlocker } from './team-coordination';
 import { knownLeftovers } from './leftover-processes';
-import { deviceFullMessage, deviceRunCount, deviceRunLimit } from './device-runs';
+import { deviceFullMessage, deviceRunCount, deviceRunLimit, heldReviews } from './device-runs';
+import { pendingReview, PENDING_REVIEW_TEXT } from './pending-reviews';
 import { workflowPrerequisites } from './team-workflow-progress';
 import { handFinish, installCardReleases } from './card-releases';
 
@@ -93,6 +94,12 @@ export function setProjectRunCapacity(store: StudioStore, input: { projectId: st
 
 function verifiedWorkflowResult(store: StudioStore, prerequisiteCardId: string, contentRevision: number, latestSessionId: string | null): boolean {
   if (!latestSessionId) return false;
+  // Corrections after a design review belong to the work that was reviewed, as long as they ended well.
+  const reviewed = store.db.prepare(`SELECT review.session_id FROM design_reviews review JOIN sessions session ON session.id = review.rework_session
+    JOIN session_card_revisions revision ON revision.session_id = session.id
+    WHERE review.card_id = ? AND review.rework_session = ? AND session.state = 'exited' AND session.exit_code = 0 AND revision.content_revision = ?`)
+    .pluck().get(prerequisiteCardId, latestSessionId, contentRevision) as string | null | undefined;
+  if (reviewed) return verifiedWorkflowResult(store, prerequisiteCardId, contentRevision, reviewed);
   return Boolean(store.db.prepare(`SELECT 1 FROM workflow_progress progress
     JOIN workflows flow ON flow.id = progress.workflow_id
     JOIN sessions session ON session.id = progress.session_id AND session.card_id = progress.card_id
@@ -147,7 +154,8 @@ export function cardRunDependencies(store: StudioStore, cardId: string, rows = r
       Pick<Session, 'id' | 'state' | 'endedAt'> | undefined;
     // Both a completed workflow and an older manual QA approval can release a dependent card.
     // A prior basis invalidates both automatic workflow evidence and manual QA for that session.
-    const reason = active ? null : (latest && basisSessionBlocker(store, latest.id))
+    const pending = pendingReview(store.db, row.prerequisite_id);
+    const reason = pending ? PENDING_REVIEW_TEXT[pending] : active ? null : (latest && basisSessionBlocker(store, latest.id))
       ?? teamCoordinationBlocker(store, row.prerequisite_id, latest?.id);
     if (reason) coordination.set(row.prerequisite_id, reason);
     const after = basisReviewCutoff(store, row.prerequisite_id, latest?.endedAt);
@@ -267,7 +275,9 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   const leftover = knownLeftovers(store.db).find(item => item.cardId === cardId && item.own.length);
   if (leftover) blockers.push(`Ein Agentenprozess des früheren Laufs ist noch aktiv (PID ${leftover.own[0]!.pid}). Beende ihn zuerst unter „Läufe auf diesem Gerät“.`);
   const slots: string[] = [];
-  if (running.length >= capacity) slots.push(`Projektkapazität erreicht: ${running.length} von ${capacity} Plätzen belegt.`);
+  // A start on the reviewed card itself ends the review, so that one takes no place from it.
+  const runningCount = running.length + heldReviews(store.db).filter(item => item.projectId === card.projectId && item.cardId !== cardId).length;
+  if (runningCount >= capacity) slots.push(`Projektkapazität erreicht: ${runningCount} von ${capacity} Plätzen belegt.`);
   const device = { limit: deviceRunLimit(store.db), running: deviceRunCount(store.db) };
   if (device.limit !== null && device.running >= device.limit) slots.push(deviceFullMessage(device.running, device.limit));
   blockers.push(...slots);
@@ -280,10 +290,17 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
     else blockers.push(reason ? `Vorgänger „${item.prerequisiteTitle}“ – ${reason}`
       : `Vorgänger „${item.prerequisiteTitle}“ braucht ein belegtes Ergebnis oder eine bewusste QA-Freigabe.`);
   }
-  return { cardId, projectId: card.projectId, capacity, runningCount: running.length,
+  // The link of a plan alone names no dependency above.
+  for (const id of dependencyIds(store, cardId)) {
+    const pending = depends.some(item => item.prerequisiteCardId === id) ? null : pendingReview(store.db, id);
+    if (pending) blockers.push(`Vorgänger „${store.card(id).title}“ – ${PENDING_REVIEW_TEXT[pending]}`);
+  }
+  const reviews = blockers.filter(text => Object.values(PENDING_REVIEW_TEXT).some(reason => text.endsWith(` – ${reason}`))).length;
+  return { cardId, projectId: card.projectId, capacity, runningCount,
     running: running.map((row) => ({ cardId: row.card_id, title: row.title, sessionId: row.session_id, worktreePath: row.worktree_path })),
     dependency: depends[0] ?? null, dependencies: depends, blockers, canStart: blockers.length === 0,
-    device, waitsForSlot: slots.length > 0 && blockers.length === slots.length };
+    device, waitsForSlot: slots.length > 0 && blockers.length === slots.length,
+    waitsForReview: reviews > 0 && blockers.length === slots.length + reviews };
 }
 
 /** After graph validation, timestamp a new edge strictly after any old approval or release of the same pair.

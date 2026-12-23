@@ -10,9 +10,9 @@ import type { DesignReview, ReviewProblem } from '../../src/shared/design-review
 
 const projectId = 'project', cardId = 'card';
 const codex = { id: 'codex', name: 'Codex', kind: 'codex', model: 'gpt-test' }, claude = { id: 'claude', name: 'Claude Code', kind: 'claude', model: null };
-const review = (change: Partial<DesignReview> = {}): DesignReview => ({ id: 'r', state: 'done', startedAt: '2026-12-23T10:00:00.000Z', finishedAt: '2026-12-23T10:01:00.000Z',
+const review = (change: Partial<DesignReview> = {}): DesignReview => ({ id: 'r', origin: 'person', follows: false, rework: null, state: 'done', startedAt: '2026-12-23T10:00:00.000Z', finishedAt: '2026-12-23T10:01:00.000Z',
   reviewer: { ...codex, effort: null }, files: [{ path: 'page.css', seen: 'whole' }], images: [], answer: { verdict: 'fits', reason: 'Alles passt.', points: [] }, problem: null, current: true, ...change });
-const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, reviewer: { ...codex, effort: null }, reviewers: [codex, claude],
+const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, next: null, canRework: false, reviewer: { ...codex, effort: null }, reviewers: [codex, claude],
   decision: { action: 'suggest', reason: 'larger' }, surface: { size: 'larger', files: 4, lines: 300, models: 0, paths: ['page.css'] }, ...change });
 let root: Root, api: ReturnType<typeof vi.fn>, answer: Check, marks: unknown[], started: Mock<() => void>, plan: Mock<() => void>;
 const text = () => document.body.textContent!.replace(/\u00a0/g, ' ');
@@ -110,7 +110,7 @@ describe('starting a design review at the card', () => {
 
 describe('the reviewer in the project settings', () => {
   const view = (change: Partial<DesignCheckSettingsView> = {}): DesignCheckSettingsView => ({ projectId, revision: 2, mode: 'suggest', reviewer: null, reviewers: [codex, claude],
-    settings: { mode: null, rules: { also: [], except: [] }, limits: { files: 3, lines: 120 } }, ...change });
+    settings: { mode: null, rules: { also: [], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10 }, ...change });
   const set = (selector: string, value: string) => act(async () => {
     const field = document.querySelector<HTMLInputElement>(selector)!;
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
@@ -244,5 +244,73 @@ describe('the answer of a review', () => {
     await show(check({ missing: 'running', surface: null, decision: { action: 'none', reason: 'unreadable' }, review: review({ answer: improve, current: null }) }));
     expect(text()).toContain('Der leere Warenkorb fehlt.');
     expect(button('Erneut prüfen')).toBeUndefined();
+  });
+});
+
+describe('what follows by itself', () => {
+  const improve = { verdict: 'improve' as const, reason: 'Schlecht lesbar.', points: [{ place: null, text: 'Nimm die Textfarbe.' }] };
+  const again = async (next: Check, props = {}) => { await act(async () => root.unmount()); root = createRoot(document.getElementById('root')!); await show(next, props); };
+
+  it('says that a review or its corrections wait for a place, without a second way to start them', async () => {
+    await show(check({ next: 'review', decision: { action: 'review', reason: 'larger' } }));
+    expect(text()).toContain('Die Prüfung startet von selbst, sobald ein Platz frei ist.');
+    expect(button('Jetzt prüfen')).toBeUndefined();
+    expect(button('Hier nicht nötig')).toBeDefined();
+    await again(check({ next: 'rework', review: review({ origin: 'auto', answer: improve }) }), { assigned: true });
+    expect(text()).toContain('Das Nachbessern startet von selbst, sobald ein Platz frei ist.');
+    expect(button('Erneut prüfen')).toBeUndefined();
+    // Between two answers the card may still name both.
+    await again(check({ next: 'rework', canRework: true, review: review({ origin: 'auto', answer: improve }) }), { assigned: true });
+    expect(button('Nachbessern lassen')).toBeUndefined();
+  });
+
+  it('looks again until it has begun', async () => {
+    vi.useFakeTimers();
+    await show(check({ next: 'review' }));
+    answer = check({ review: review({ state: 'running', answer: null, finishedAt: null, origin: 'auto' }) });
+    await act(async () => vi.advanceTimersByTimeAsync(12_000));
+    expect(text()).toContain('Codex prüft seit');
+    expect(text()).not.toContain('sobald ein Platz frei ist');
+  });
+
+  it('says when the number for today is used up and still lets a person start', async () => {
+    await show(check({ next: 'limit' }));
+    expect(text()).toContain('Für heute ist die Zahl der Prüfungen erreicht, die von selbst starten.');
+    await press('Jetzt prüfen');
+    expect(sent('review')).toHaveLength(1);
+  });
+
+  it('hands the points over with one click', async () => {
+    await show(check({ canRework: true, review: review({ answer: improve }) }), { assigned: true });
+    answer = check({ missing: 'running', surface: null, review: review({ answer: improve, rework: 'running' }) });
+    await press('Nachbessern lassen');
+    expect(sent('rework')).toEqual([{ action: 'rework', projectId, cardId }]);
+    expect(text()).toContain('Der Agent arbeitet gerade an diesen Punkten.');
+    expect(button('Nachbessern lassen')).toBeUndefined();
+    await again(check({ canRework: true, review: review({ answer: improve }) }), { writable: false });
+    expect(button('Nachbessern lassen')).toBeUndefined();
+  });
+
+  it('says what became of the points', async () => {
+    const done = { answer: improve, rework: 'done' as const };
+    await show(check({ review: review({ ...done, current: false }) }), { assigned: true });
+    expect(text()).toContain('Der Agent hat danach nachgebessert. Das Ergebnis ist noch nicht geprüft.');
+    expect(text()).not.toContain('Seit dieser Prüfung hat sich');
+    await again(check({ review: review({ ...done, current: true }) }), { assigned: true });
+    expect(text()).toContain('Der Agent hat danach gearbeitet, am Design aber nichts geändert.');
+    await again(check({ review: review({ ...done, current: null }) }), { assigned: true });
+    expect(text()).toContain('Der Agent hat danach nachgebessert.');
+    await again(check({ canRework: true, review: review({ answer: improve, rework: 'failed' }) }), { assigned: true });
+    expect(text()).toContain('Das Nachbessern ist gescheitert.');
+    expect(button('Nachbessern lassen')).toBeDefined();
+  });
+
+  it('tells a second look and a start without a click', async () => {
+    await show(check({ review: review({ origin: 'auto', follows: true }) }), { assigned: true });
+    expect(text()).toContain('Nachgesehen wurden nur die Punkte der vorigen Prüfung.');
+    expect(document.querySelector('.design-review-by')!.textContent).toContain('von selbst gestartet');
+    await again(check({ review: review() }), { assigned: true });
+    expect(text()).not.toContain('vorigen Prüfung');
+    expect(text()).not.toContain('von selbst gestartet');
   });
 });

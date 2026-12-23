@@ -341,8 +341,8 @@ export class WorkflowEngine {
           const gate = step.agentId || step.parallel
             ? cardRunGate(this.store, card.id, step.parallel || this.inOwnFolder(workflow, card.id) ? undefined : null) : null;
           // A missing slot is no error. The route stays on and begins before the card moves.
-          if (gate && (gate.canStart || gate.waitsForSlot || step.parallel)
-            && (step.agentId || gate.runningCount >= gate.capacity) && waitForSlot(this.store.db, { workflowId: id }, gate)) {
+          if (gate && (gate.canStart || gate.waitsForSlot || gate.waitsForReview || step.parallel)
+            && (step.agentId || gate.waitsForReview || gate.runningCount >= gate.capacity) && waitForSlot(this.store.db, { workflowId: id }, gate)) {
             waiting = true;
             if (cardClaim) this.heldClaims.set(id, cardClaim);
             return;

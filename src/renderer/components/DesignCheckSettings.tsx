@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { MAX_SURFACE_FILES, MAX_SURFACE_LINES, type DesignCheckSettings as Settings, type DesignCheckRequest, type DesignCheckSettingsView } from '../../shared/design-check';
+import { MAX_REVIEWS_PER_DAY, MAX_SURFACE_FILES, MAX_SURFACE_LINES, type DesignCheckSettings as Settings, type DesignCheckRequest, type DesignCheckSettingsView } from '../../shared/design-check';
+import type { DesignMode } from '../../shared/design-surface';
 import type { DeviceManagerEffort } from '../../shared/device-manager';
 import type { AgentPreset, ColumnEffort } from '../../shared/types';
 import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
@@ -7,8 +8,9 @@ import { useDesignCheckText } from './design-check-language';
 import { useDesignReviewText } from './design-review-language';
 import './design-check.css';
 
-type Draft = { also: string; except: string; files: string; lines: string };
-const draftOf = ({ rules, limits }: Settings): Draft => ({ also: rules.also.join('\n'), except: rules.except.join('\n'), files: String(limits.files), lines: String(limits.lines) });
+type Draft = { also: string; except: string; files: string; lines: string; perDay: string };
+const draftOf = ({ rules, limits, perDay }: Settings): Draft => ({ perDay: String(perDay), also: rules.also.join('\n'), except: rules.except.join('\n'), files: String(limits.files), lines: String(limits.lines) });
+const modes = { larger: 'Von selbst nach größerer Designarbeit', any: 'Von selbst nach jeder Änderung am Design', suggest: 'Nur vorschlagen', off: 'Aus' } as const satisfies Record<DesignMode, string>;
 const list = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean);
 type Reviewer = { agentId: string; model: string; effort: ColumnEffort | '' };
 const reviewerOf = ({ reviewer }: DesignCheckSettingsView): Reviewer => ({ agentId: reviewer?.id ?? '', model: reviewer?.model ?? '', effort: reviewer?.effort ?? '' });
@@ -80,7 +82,7 @@ export function DesignCheckSettings({ projectId }: { projectId: string }) {
   const shown = view && (draft ?? draftOf(view.settings));
   const dirty = view && draft && JSON.stringify(draft) !== JSON.stringify(draftOf(view.settings));
   const edit = (part: Partial<Draft>) => { setSaved(false); setDraft({ ...shown!, ...part }); };
-  const number = (name: 'files' | 'lines', label: string, most: number) => <label>{label}
+  const number = (name: 'files' | 'lines' | 'perDay', label: string, most: number) => <label>{label}
     <input type="number" name={name} min={1} max={most} step={1} required value={shown![name]} disabled={busy} onChange={event => edit({ [name]: event.currentTarget.value })} /></label>;
   const rules = (name: 'also' | 'except', label: string, example: string) => <label>{label}
     <textarea name={name} rows={3} spellCheck={false} value={shown![name]} disabled={busy} aria-describedby={`${id}-${name}`} onChange={event => edit({ [name]: event.currentTarget.value })} />
@@ -88,23 +90,29 @@ export function DesignCheckSettings({ projectId }: { projectId: string }) {
 
   return <section className="design-check-settings" aria-labelledby={`${id}-title`} aria-busy={busy || undefined}>
     <header><h3 id={`${id}-title`}>{t('Designprüfung')}</h3><span role="status">{saved ? t('Gespeichert') : ''}</span></header>
-    <p>{t('Nach der Arbeit liest Branchloom in Git, welche Designdateien eine Karte wirklich geändert hat. Titel und Beschreibung zählen dafür nicht. Von selbst startet nichts.')}</p>
+    <p>{t('Nach der Arbeit liest Branchloom in Git, welche Designdateien eine Karte wirklich geändert hat. Titel und Beschreibung zählen dafür nicht.')}</p>
     {error && <p className="inline-error" role="alert">{r.message(error)}</p>}
     {!view && !error && <p>{t('Einstellung wird geladen …')}</p>}
     {view && shown && <>
       <ReviewerForm view={view} busy={busy} onEdit={() => setSaved(false)} save={(reviewer, done) => void save({}, done, reviewer)} />
-      <label className="design-check-mode">{t('Nach größerer Designarbeit')}
-        <select value={view.mode === 'off' ? 'off' : ''} disabled={busy} onChange={event => void save({ mode: event.currentTarget.value === 'off' ? 'off' : null })}>
-          <option value="">{t('Designprüfung vorschlagen')}</option>
-          <option value="off">{t('Nichts vorschlagen')}</option>
+      <label className="design-check-mode">{t('Wann geprüft wird')}
+        <select value={view.mode} disabled={busy} onChange={event => void save({ mode: event.currentTarget.value as DesignMode })}>
+          {(Object.keys(modes) as DesignMode[]).map(mode => <option key={mode} value={mode} disabled={!view.reviewer && (mode === 'larger' || mode === 'any')}>{t(modes[mode])}</option>)}
         </select></label>
+      {view.mode !== 'off' && <p>{t(view.reviewer ? 'Karten mit dem Prüfer oder Label „Design“ werden immer geprüft. Jede Prüfung zählt als laufender Agent.' : 'Von selbst startet erst etwas, wenn du gewählt hast, wer prüft.')}</p>}
+      {view.mode !== 'off' && view.reviewer && <label className="design-check-mode">{t('Wenn die Prüfung etwas findet')}
+        <select name="rework" value={view.settings.rework} disabled={busy} onChange={event => void save({ rework: event.currentTarget.value as Settings['rework'] })}>
+          <option value="once">{t('Der Agent bessert einmal von selbst nach')}</option>
+          <option value="ask">{t('Erst fragen')}</option>
+        </select></label>}
       {view.mode !== 'off' && <form onSubmit={event => {
         event.preventDefault();
-        void save({ rules: { also: list(shown.also), except: list(shown.except) }, limits: { files: Number(shown.files), lines: Number(shown.lines) } }, () => setDraft(undefined));
+        void save({ rules: { also: list(shown.also), except: list(shown.except) }, limits: { files: Number(shown.files), lines: Number(shown.lines) }, perDay: Number(shown.perDay) }, () => setDraft(undefined));
       }}>
-        <fieldset><legend>{t('Als größer zählt Arbeit ab')}</legend>
+        {view.reviewer && <div className="design-check-day">{number('perDay', t('Höchstens am Tag'), MAX_REVIEWS_PER_DAY)}</div>}
+        {view.mode !== 'any' && <fieldset><legend>{t('Als größer zählt Arbeit ab')}</legend>
           {number('files', t('Designdateien'), MAX_SURFACE_FILES)}{number('lines', t('Geänderte Zeilen'), MAX_SURFACE_LINES)}
-          <p>{t('Beides muss erreicht sein. Ein neues 3D-Modell zählt immer als größer.')}</p></fieldset>
+          <p>{t('Beides muss erreicht sein. Ein neues 3D-Modell zählt immer als größer.')}</p></fieldset>}
         <details open={Boolean(view.settings.rules.also.length || view.settings.rules.except.length) || undefined}><summary>{t('Was als Design zählt')}</summary>
           <p>{t('Von selbst erkannt: Stylesheets, HTML, TSX, JSX, Vue, Svelte, Bilder, Schriften, 3D-Modelle und Oberflächen aus Unity, Godot, Xcode und WPF. Bei Lua, C#, Swift, Kotlin, Dart und GDScript nur Dateien in Ordnern wie „ui“, „gui“, „screens“ oder „components“. Tests zählen nicht.')}</p>
           {rules('also', t('Zählt außerdem'), 'src/client/gui/')}{rules('except', t('Zählt nicht'), '*.stories.tsx')}</details>

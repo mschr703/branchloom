@@ -100,15 +100,16 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
     if ((paused || !editable) && pending?.action === 'consult') void request({action:'stop',id:pending.id});
   },[paused,editable,pending,request]);
 
+  /** Never while somebody types here. */
+  const refresh = useCallback(() => {
+    if (!document.hidden && !document.querySelector('.review-record[data-dirty], .review-send')) void request({ action: 'list' });
+  }, [request]);
   useEffect(() => {
     if (!identity || error) return;
-    const refresh = () => {
-      if (!document.hidden && !document.querySelector('.review-record[data-dirty], .review-send')) void request({ action: 'list' });
-    };
     const timer = setInterval(refresh, 12_000);
     document.addEventListener('visibilitychange', refresh);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
-  }, [identity, error, request]);
+  }, [identity, error, refresh]);
 
   const localProjectId = identity && !team ? identity.projectId : null;
   const { marks, reloadMarks } = useDesignMarks(localProjectId, marker + (data?.revision ?? ''));
@@ -131,6 +132,6 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
     return [names.get(check.role), agent && reviewProfile(agent, language)].filter(Boolean).join(' ')
       .toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   });
-  return { data, paused, error, localProjectId, marks, reloadMarks, pending, request, ready: Boolean(identity), language, t, byCard, roles, agents, names,
+  return { data, paused, error, localProjectId, marks, reloadMarks, pending, request, refresh, ready: Boolean(identity), language, t, byCard, roles, agents, names,
     filter: data ? filter : '', setFilter, matches, matchesQuery };
 }

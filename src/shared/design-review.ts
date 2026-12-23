@@ -19,6 +19,12 @@ export interface DesignReviewer extends ReviewerLevel { id: string; name: string
 
 export interface DesignReview {
   id: string;
+  /** 'auto' followed finished work without a click. */
+  origin: 'person' | 'auto';
+  /** Only looked whether the points of an earlier review are settled. */
+  follows: boolean;
+  /** The run that got the points of this review. */
+  rework: 'running' | 'done' | 'failed' | null;
   state: 'running' | 'done' | 'failed';
   startedAt: string;
   finishedAt: string | null;

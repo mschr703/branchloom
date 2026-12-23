@@ -14,6 +14,7 @@
 .design-check-settings fieldset { display: flex; flex-wrap: wrap; gap: 8px 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .design-check-settings legend { margin-bottom: 8px; padding: 0; color: var(--text); font-size: 13px; font-weight: 600; }
 .design-check-settings fieldset label { width: 140px; font-weight: 400; }
+.design-check-day { width: 140px; }
 .design-check-settings fieldset p { flex-basis: 100%; }
 .design-check-settings details[open] { display: grid; gap: 12px; }
 .design-check-settings details > label { margin-top: 12px; }

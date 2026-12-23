@@ -8,7 +8,7 @@ import { boardReviewData } from './board-reviews';
 import { runDesignReview } from './design-review-cli';
 import { designReviewMaterial, designReviewPrompt } from './design-review-material';
 import { holdReview } from './device-runs';
-import { finishedWork } from './finished-work';
+import { finishedWork, type FinishedWork } from './finished-work';
 import { ReviewFailure } from './isolated-claude-review';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { assertProjectCanStart, projectPauseRequested } from './project-pause';
@@ -23,16 +23,17 @@ const missing: Record<MissingWork, string> = {
   unreadable: 'Die Änderung dieser Karte lässt sich nicht aus Git lesen.',
 };
 
-type Row = { id: string; state: DesignReview['state']; problem: ReviewProblem | null; startedAt: string; finishedAt: string | null;
-  reviewer: string; surface: string | null; files: string; images: string; answer: string | null };
+type Row = { id: string; origin: DesignReview['origin']; follows: string | null; rework: DesignReview['rework'];
+  state: DesignReview['state']; problem: ReviewProblem | null; startedAt: string; finishedAt: string | null; reviewer: string; surface: string | null; files: string; images: string; answer: string | null };
 
 /** `now` is what Git says at this moment. Without it nothing is claimed about later changes. */
 export function latestReview(db: Database.Database, cardId: string, now: string | null = null): DesignReview | null {
-  const row = db.prepare(`SELECT id, state, problem, started_at startedAt, finished_at finishedAt, reviewer_json reviewer, surface, files_json files, images_json images, answer_json answer
-    FROM design_reviews WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(cardId) as Row | undefined;
+  const row = db.prepare(`SELECT r.id, r.origin, r.follows, r.state, r.problem, r.started_at startedAt, r.finished_at finishedAt, r.reviewer_json reviewer, r.surface, r.files_json files,
+      r.images_json images, r.answer_json answer, CASE WHEN r.rework_session IS NULL THEN NULL WHEN s.state = 'running' THEN 'running' WHEN s.state = 'exited' AND s.exit_code = 0 THEN 'done' ELSE 'failed' END rework
+    FROM design_reviews r LEFT JOIN sessions s ON s.id = r.rework_session WHERE r.card_id = ? ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1`).get(cardId) as Row | undefined;
   if (!row) return null;
-  const { surface, reviewer, files, images, answer, ...rest } = row;
-  return { ...rest, reviewer: JSON.parse(reviewer), files: JSON.parse(files), images: JSON.parse(images), answer: answer && JSON.parse(answer),
+  const { surface, follows, reviewer, files, images, answer, ...rest } = row;
+  return { ...rest, follows: follows !== null, reviewer: JSON.parse(reviewer), files: JSON.parse(files), images: JSON.parse(images), answer: answer && JSON.parse(answer),
     current: surface && now ? surface === now : null };
 }
 
@@ -46,8 +47,23 @@ export function reviewMarks(db: Database.Database, projectId: string): DesignRev
   });
 }
 
+/** How the latest run of this card ended, if it worked on the points of a design review. */
+export function correctionsAfterReview(db: Database.Database, cardId: string): 'running' | 'done' | 'failed' | null {
+  const run = db.prepare(`SELECT s.state, s.exit_code exitCode, EXISTS (SELECT 1 FROM design_reviews r WHERE r.rework_session = s.id) corrects
+    FROM sessions s WHERE s.card_id = ? ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1`).get(cardId) as { state: string; exitCode: number | null; corrects: number } | undefined;
+  return !run?.corrects ? null : run.state === 'running' ? 'running' : run.state === 'exited' && run.exitCode === 0 ? 'done' : 'failed';
+}
+
 interface Active { projectId: string; cardId: string; agentId: string; controller: AbortController; problem?: ReviewProblem }
-export interface DesignReviewStart { projectId: string; cardId: string; reviewer: DesignReviewer; rules: SurfaceRules; language: AnswerLanguage }
+export interface DesignReviewStart {
+  projectId: string; cardId: string; reviewer: DesignReviewer; rules: SurfaceRules; language?: AnswerLanguage;
+  /** Nobody clicked. What the work really changed decides whether a review follows at all. */
+  wanted?: (work: FinishedWork, surface: string | null) => boolean;
+  /** An earlier review whose points were worked on. Only they are looked at. */
+  follows?: DesignReview;
+  /** Called once the place is free again and before anybody else gets it. Null when no review was made. */
+  ended?: (reviewId: string | null) => void;
+}
 
 /** Runs separate reviewers that only read. Their verdict is advice, only a person approves. */
 export class DesignReviews {
@@ -55,15 +71,15 @@ export class DesignReviews {
   private closed = false;
 
   /** `onFree` runs whenever the place of a review can be used by somebody else. */
-  constructor(private store: StudioStore, private services: { run?: typeof runDesignReview; every?: number; onFree?: () => void } = {}) {
+  constructor(private store: StudioStore, private services: { run?: typeof runDesignReview; every?: number; onFree?: (projectId: string) => void } = {}) {
     // A review lives in this process only. Whatever is still marked as running ended with it.
     store.db.prepare("UPDATE design_reviews SET state = 'failed', problem = 'interrupted', finished_at = ? WHERE state = 'running'").run(new Date().toISOString());
   }
 
-  /** Returns once the review runs. A second click changes nothing. */
-  async start({ projectId, cardId, reviewer, rules, language }: DesignReviewStart): Promise<void> {
+  /** Returns once the review runs. False when one is already there, so a second click changes nothing. */
+  async start({ projectId, cardId, reviewer, rules, language, wanted, follows, ended }: DesignReviewStart): Promise<boolean> {
     this.ready(projectId, cardId);
-    if (this.active.has(cardId)) return;
+    if (this.active.has(cardId)) return false;
     const agent = this.store.agents().find(item => item.id === reviewer.id);
     if (!agent) throw new Error('Wähle in den Projekteinstellungen, wer das Design prüft.');
     // What really runs is kept. The profile may name another model later.
@@ -72,9 +88,12 @@ export class DesignReviews {
     const active: Active = { projectId, cardId, agentId: agent.id, controller };
     const release = holdReview(this.store.db, { id, projectId, cardId, agentName: agent.name, startedAt, stopping: () => controller.signal.aborted });
     this.active.set(cardId, active);
+    let kept: string | null = null;
     const end = () => {
       this.active.delete(cardId); release();
-      if (!this.closed) this.services.onFree?.();
+      if (this.closed) return;
+      ended?.(kept);
+      this.services.onFree?.(projectId);
     };
     try {
       const work = await finishedWork(this.store, cardId);
@@ -82,23 +101,27 @@ export class DesignReviews {
       const instruction = this.store.db.prepare("SELECT instruction FROM board_reviews WHERE card_id = ? AND role = 'design'").pluck().get(cardId) as string | undefined ?? '';
       assertSafeModelContext([{ field: 'Prüfauftrag', text: instruction }]);
       const surface = await surfaceState(work, rules);
+      if (wanted && !wanted(work, surface)) { end(); return true; }
       const material = await designReviewMaterial(this.store, work, rules);
       const { files } = material;
       if (!files.length && !material.images.length) throw new Error('Für eine Designprüfung fehlt etwas Sichtbares: keine Designdatei geändert, kein Bild vorhanden.');
       // Reading took a moment. The person may have stopped or changed something meanwhile.
       this.ready(projectId, cardId);
-      if (controller.signal.aborted) { end(); return; }
+      if (controller.signal.aborted) { end(); return true; }
       const images = material.images.map(({ png, ...image }) => image);
       this.store.db.transaction(() => {
         this.assign(projectId, cardId);
-        this.store.db.prepare(`INSERT INTO design_reviews (id, card_id, project_id, state, started_at, reviewer_json, surface, files_json, images_json)
-          VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?)`).run(id, cardId, projectId, startedAt, JSON.stringify({ ...reviewer, model }), surface, JSON.stringify(files), JSON.stringify(images));
+        this.store.db.prepare(`INSERT INTO design_reviews (id, card_id, project_id, state, started_at, reviewer_json, surface, files_json, images_json, origin, follows, session_id)
+          VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, cardId, projectId, startedAt, JSON.stringify({ ...reviewer, model }), surface, JSON.stringify(files), JSON.stringify(images),
+          wanted ? 'auto' : 'person', follows?.id ?? null, this.store.latestSession(cardId)?.id ?? null);
         this.store.db.prepare(`DELETE FROM design_reviews WHERE card_id = ? AND id NOT IN (
           SELECT id FROM design_reviews WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ${KEPT})`).run(cardId, cardId);
       }).immediate();
-      const input = { agent: { ...agent, model }, effort: reviewer.effort, prompt: designReviewPrompt(material, { language, instruction }),
+      kept = id;
+      const input = { agent: { ...agent, model }, effort: reviewer.effort, prompt: designReviewPrompt(material, { language, instruction, ...(follows?.answer && { earlier: follows.answer.points }) }),
         images: material.images, places: [...files.map(file => file.path), ...images.map(image => image.name)], signal: controller.signal };
       void this.work(id, active, input).finally(end);
+      return true;
     } catch (error) { end(); throw error; }
   }
 

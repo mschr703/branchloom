@@ -284,6 +284,19 @@ describe('steps and reviews', () => {
     expect(times(text, 'Erntetag am Beet anzeigen')).toBe(1);
   });
 
+  it('hands over the points of a design review and leaves the next step of the card out', () => {
+    const f = fixture();
+    f.store.updateCard({ id: f.card.id, nextStep: 'Beet 4 prüfen' });
+    const { text, parts } = f.start({ rework: { reason: 'Schwer lesbar.', points: [{ place: 'src/beds.css', text: 'Die Textfarbe nehmen.' }, { place: null, text: 'Leeres Beet zeigen.' }] } });
+    expect(parts.map(part => part.id)).toEqual(['title', 'description', 'rework']);
+    expect(text).toContain('Work on them and on nothing else:\n1. src/beds.css: Die Textfarbe nehmen.\n2. Leeres Beet zeigen.\nWhat the reviewer said overall: Schwer lesbar.');
+    expect(text).toContain('If the earlier work on this card was committed, commit your corrections the same way.');
+    expect(text).not.toContain('Beet 4 prüfen');
+    expect(f.start().text).toContain('Beet 4 prüfen');
+    // What another program wrote is checked like everything else that goes along.
+    expect(() => f.start({ rework: { reason: 'Zu blass.', points: [{ place: null, text: `Nimm ${secret}` }] } })).toThrow('Punkte der Designprüfung');
+  });
+
   it('lets an independent review know the criteria, rules and answers, but no plans or notes of others', () => {
     const f = fixture();
     f.store.updateCard({ id: f.card.id, planningArea: 'Übersicht', nextStep: 'Beet 4 prüfen' });

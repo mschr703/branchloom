@@ -1,11 +1,13 @@
-import { MAX_SURFACE_FILES, MAX_SURFACE_LINES, type CardDesignCheck, type DesignCheckAnswer, type DesignCheckRequest, type DesignCheckSettings, type DesignCheckSettingsView } from '../shared/design-check';
+import { DEFAULT_REVIEW_RULES, MAX_REVIEWS_PER_DAY, MAX_SURFACE_FILES, MAX_SURFACE_LINES, type CardDesignCheck, type DesignCheckAnswer, type DesignCheckRequest, type DesignCheckSettings, type DesignCheckSettingsView } from '../shared/design-check';
 import { checkedSurfaceRules, DEFAULT_SURFACE, DEFAULT_SURFACE_LIMITS, designDecision, surfaceSize, type DesignMode } from '../shared/design-surface';
 import type { DesignReviewMark, ReviewerLevel } from '../shared/design-review';
+import type { Card } from '../shared/types';
 import { deviceManagerEfforts } from '../shared/device-manager';
 import { boardReviewProfiles, chooseBoardReviewer } from './board-review-service';
+import type { DesignAutomation } from './design-automation';
 import { canReviewDesign } from './design-review-cli';
 import { DesignReviews, latestReview, reviewMarks } from './design-reviews';
-import { finishedWork } from './finished-work';
+import { finishedWork, type FinishedWork } from './finished-work';
 import type { StudioStore } from './store';
 import { surfaceState } from './surface-state';
 
@@ -14,19 +16,20 @@ const modes: readonly DesignMode[] = ['off', 'suggest', 'larger', 'any'];
 const designLabel = /^(?:design|gestaltung|oberfläche|ui|ux|ui\/ux|interface|дизайн|设计|界面)$/iu;
 
 function checkedSettings(value: DesignCheckSettings): DesignCheckSettings {
-  const { mode, limits } = value ?? {};
+  const { mode, limits, rework, perDay } = value ?? {};
   const whole = (number: unknown, most: number) => Number.isInteger(number) && (number as number) >= 1 && (number as number) <= most;
   if ((mode !== null && !modes.includes(mode)) || !whole(limits?.files, MAX_SURFACE_FILES) || !whole(limits?.lines, MAX_SURFACE_LINES))
     throw new Error(`Designprüfung: Zwischen 1 und ${MAX_SURFACE_FILES} Dateien und zwischen 1 und ${MAX_SURFACE_LINES} Zeilen angeben.`);
-  return { mode, rules: checkedSurfaceRules(value.rules), limits: { files: limits.files, lines: limits.lines } };
+  if (!['once', 'ask'].includes(rework) || !whole(perDay, MAX_REVIEWS_PER_DAY)) throw new Error(`Designprüfung: Zwischen 1 und ${MAX_REVIEWS_PER_DAY} Prüfungen am Tag angeben.`);
+  return { mode, rules: checkedSurfaceRules(value.rules), limits: { files: limits.files, lines: limits.lines }, rework, perDay };
 }
 
 export function designCheckSettings(store: StudioStore, projectId: string): DesignCheckSettingsView {
   store.project(projectId);
   const row = store.db.prepare('SELECT revision, settings_json FROM project_design_checks WHERE project_id = ?')
     .get(projectId) as { revision: number; settings_json: string } | undefined;
-  const settings: DesignCheckSettings = row ? checkedSettings(JSON.parse(row.settings_json) as DesignCheckSettings)
-    : { mode: null, rules: DEFAULT_SURFACE, limits: DEFAULT_SURFACE_LIMITS };
+  const settings: DesignCheckSettings = row ? checkedSettings({ ...DEFAULT_REVIEW_RULES, ...JSON.parse(row.settings_json) as DesignCheckSettings })
+    : { mode: null, rules: DEFAULT_SURFACE, limits: DEFAULT_SURFACE_LIMITS, ...DEFAULT_REVIEW_RULES };
   const chosen = boardReviewProfiles(store, { projectId }).find(profile => profile.role === 'design')?.agent_id;
   const able = store.agents().filter(canReviewDesign);
   const agent = able.find(item => item.id === chosen);
@@ -49,8 +52,21 @@ function saveReviewer(store: StudioStore, projectId: string, choice: { agentId: 
   chooseBoardReviewer(store, { projectId }, 'design', choice?.agentId ?? null);
 }
 
+/** What a person already said about reviewing this card. */
+export function cardDesignCase(store: StudioStore, card: Card): { declined: boolean; assigned: boolean; labelled: boolean } {
+  return { declined: Boolean(store.db.prepare('SELECT 1 FROM card_design_choices WHERE card_id = ?').get(card.id)),
+    assigned: Boolean(store.db.prepare("SELECT 1 FROM board_reviews WHERE card_id = ? AND role = 'design'").get(card.id)),
+    labelled: card.labels.some(label => designLabel.test(label.normalize('NFKC').trim())) };
+}
+
+export function designDecisionFor(store: StudioStore, card: Card, work: FinishedWork | null) {
+  const { settings, mode } = designCheckSettings(store, card.projectId);
+  const surface = work && surfaceSize(work.files, settings.rules, settings.limits), stated = cardDesignCase(store, card);
+  return { surface, declined: stated.declined, decision: designDecision({ mode, surface, ...stated }) };
+}
+
 export class DesignChecks {
-  constructor(private store: StudioStore, private reviews = new DesignReviews(store)) {}
+  constructor(private store: StudioStore, private reviews = new DesignReviews(store), private automation?: DesignAutomation) {}
 
   async handle<T extends DesignCheckRequest>(request: T): Promise<DesignCheckAnswer<T>>;
   async handle(request: DesignCheckRequest): Promise<DesignCheckSettingsView | DesignReviewMark[] | CardDesignCheck> {
@@ -64,6 +80,7 @@ export class DesignChecks {
       else this.store.db.prepare('DELETE FROM card_design_choices WHERE card_id = ?').run(request.cardId);
     } else if (request.action === 'review') await this.review(request);
     else if (request.action === 'stop') this.reviews.stop(request.cardId);
+    else if (request.action === 'rework') this.automation?.rework(request.cardId);
     else if (request.action !== 'card') throw new Error('Diese Anfrage zur Designprüfung ist unbekannt.');
     return this.card(request.cardId);
   }
@@ -88,20 +105,18 @@ export class DesignChecks {
   }
 
   private async card(cardId: string): Promise<CardDesignCheck> {
-    const work = await finishedWork(this.store, cardId);
+    const found = await finishedWork(this.store, cardId), work = 'missing' in found ? null : found;
     const rules = designCheckSettings(this.store, this.store.card(cardId).projectId).settings.rules;
-    const state = 'missing' in work || !latestReview(this.store.db, cardId) ? null : await surfaceState(work, rules);
+    const state = !work || !latestReview(this.store.db, cardId) ? null : await surfaceState(work, rules);
     // Read after the wait, so a choice made in the meantime counts.
-    const card = this.store.card(cardId);
-    const { settings, mode, reviewer, reviewers } = designCheckSettings(this.store, card.projectId);
-    const declined = Boolean(this.store.db.prepare('SELECT 1 FROM card_design_choices WHERE card_id = ?').get(cardId));
-    const assigned = Boolean(this.store.db.prepare("SELECT 1 FROM board_reviews WHERE card_id = ? AND role = 'design'").get(cardId));
-    const labelled = card.labels.some(label => designLabel.test(label.normalize('NFKC').trim()));
-    const missing = 'missing' in work ? work.missing : null;
-    const surface = 'missing' in work ? null : surfaceSize(work.files, settings.rules, settings.limits);
-    return { cardId, projectId: card.projectId, missing, declined, decision: designDecision({ mode, surface, declined, assigned, labelled }),
+    const card = this.store.card(cardId), { projectId } = card, { automation } = this;
+    const { reviewer, reviewers } = designCheckSettings(this.store, projectId);
+    const { surface, declined, decision } = designDecisionFor(this.store, card, work);
+    const review = latestReview(this.store.db, cardId, state);
+    const usedUp = reviewer && work && !review && decision.action === 'review' && automation?.usedUp(projectId);
+    return { cardId, projectId, missing: 'missing' in found ? found.missing : null, declined, decision,
       surface: surface && { ...surface, paths: surface.paths.slice(0, MAX_NAMED_FILES) },
-      mixed: 'missing' in work ? false : work.mixed, earlier: 'missing' in work ? false : work.earlier, fingerprint: 'missing' in work ? null : work.fingerprint,
-      review: latestReview(this.store.db, cardId, state), reviewer, reviewers };
+      mixed: work?.mixed ?? false, earlier: work?.earlier ?? false, fingerprint: work?.fingerprint ?? null, review, reviewer, reviewers,
+      next: automation?.next(cardId) ?? (usedUp ? 'limit' : null), canRework: automation?.canRework(cardId, review) ?? false };
   }
 }

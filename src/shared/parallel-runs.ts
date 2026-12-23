@@ -40,6 +40,8 @@ export interface CardRunGate {
   device?: { limit: number | null; running: number };
   /** Nothing but a free slot is missing. */
   waitsForSlot?: boolean;
+  /** Nothing is missing but the end of the design review of a card before this one, and perhaps a free slot. */
+  waitsForReview?: boolean;
 }
 
 export interface ReserveCardSessionInput {

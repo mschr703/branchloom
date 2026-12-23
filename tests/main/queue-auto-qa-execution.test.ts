@@ -111,6 +111,15 @@ describe('automatic queue browser QA execution', () => {
         .get(card.id) as { status: string; page_check: string; screenshot_png: Buffer };
       expect(report).toMatchObject({ status: 'passed', page_check: 'complete' });
       expect(report.screenshot_png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+      // Corrections after a review lead to a new commit, which the same queue start checks once more.
+      writeFileSync(join(tree.path, 'feature.txt'), 'corrected feature');
+      git(tree.path, 'add', '.'); git(tree.path, '-c', 'user.name=Branchloom Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'corrected');
+      prepareIntegration(store, card.id);
+      expect((await runIntegrationTest(store, card.id, undefined, undefined, activation.id)).state).toBe('passed');
+      expect(queueAutoQaCurrent(store, project.id, workflow.id, card.id)).toBe(false);
+      expect(queueAutoQaSuperseded(store, project.id, card.id)).toBe(false);
+      await runAutomaticQueueQa(store, runner, project.id, workflow.id, card.id);
+      expect(queueAutoQaCurrent(store, project.id, workflow.id, card.id)).toBe(true);
       browser.failures = true;
       await expect(runAutomaticQueueQa(store, runner, project.id, workflow.id, card.id)).rejects.toThrow('Browser QA did not pass');
       expect(runner.card(card.id)?.state).toBe('stopped');

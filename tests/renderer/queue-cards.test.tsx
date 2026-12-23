@@ -123,6 +123,13 @@ describe('the cards of the queue', () => {
     expect([...route.querySelectorAll('option')].map(option => option.value)).toEqual(['', 'template']);
   });
 
+  it('says when the agent works on the points of the design review', async () => {
+    const board = snapshot({ activeWorkflowId: 'flow-c', activeWorkflowIds: ['flow-c'] }, [flow('c', { state: 'done', currentStep: 2 })]);
+    const session = { id: 'run', cardId: 'c', state: 'running' } as ProjectSnapshot['sessions'][number];
+    expect(rows((await page({ ...board, sessions: [session] })).part('active'))[0]).toContain('Nach der Designprüfung wird nachgebessert.');
+    expect(rows((await page({ ...board, sessions: [{ ...session, state: 'exited' }] })).part('active'))[0]).toContain('Das Ergebnis wird geprüft.');
+  });
+
   it('skips each of the paused cards on its own once the queue is stopped', async () => {
     const paused = [flow('a', { state: 'paused', pauseReason: 'review' }), flow('b', { state: 'paused', pauseReason: 'review' })];
     const { api, host, part } = await page(snapshot({ state: 'paused', activeWorkflowId: 'flow-a', activeWorkflowIds: ['flow-a', 'flow-b', 'flow-c'] }, [...paused, flow('c')]));

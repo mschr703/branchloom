@@ -7,9 +7,15 @@ export interface DesignCheckSettings {
   mode: DesignMode | null;
   rules: SurfaceRules;
   limits: SurfaceLimits;
+  /** What follows by itself when a review that started by itself finds something. Never more than one round. */
+  rework: 'once' | 'ask';
+  /** So many cards a day get a review by itself. A click always works. */
+  perDay: number;
 }
 export const MAX_SURFACE_FILES = 100;
 export const MAX_SURFACE_LINES = 100_000;
+export const MAX_REVIEWS_PER_DAY = 50;
+export const DEFAULT_REVIEW_RULES = { rework: 'once', perDay: 10 } as const satisfies Partial<DesignCheckSettings>;
 
 /** Profiles that can be limited to reading. */
 export type ReviewerChoice = { id: string; name: string; kind: string; model: string | null };
@@ -40,6 +46,10 @@ export interface CardDesignCheck {
   fingerprint: string | null;
   /** The latest review of this card. */
   review: DesignReview | null;
+  /** A review or its corrections follow by themselves. 'limit': a review would, but the number for today is used up. */
+  next: 'review' | 'rework' | 'limit' | null;
+  /** The points of the latest review can go to the agent that built the card. */
+  canRework: boolean;
   reviewer: DesignReviewer | null;
   reviewers: ReviewerChoice[];
 }
@@ -52,6 +62,8 @@ export type DesignCheckRequest = { projectId: string } & (
   /** An agent named here also becomes the reviewer of the project. */
   | { action: 'review'; cardId: string; language: AnswerLanguage; agentId?: string }
   | { action: 'stop'; cardId: string }
+  /** Hands the points of the latest review to the agent that built the card. */
+  | { action: 'rework'; cardId: string }
   | { action: 'card'; cardId: string }
   | { action: 'decline'; cardId: string; declined: boolean }
 );

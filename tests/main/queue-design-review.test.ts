@@ -1,0 +1,282 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ReviewAnswer } from '../../src/shared/design-review';
+import { mergeCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
+import { advanceAutomaticIntegrations, integrationQueue, setIntegrationPolicy } from '../../src/main/integration-queue';
+import { markWaitingWorkflows } from '../../src/main/device-run-overview';
+import { setIntegrationTestScript } from '../../src/main/integration-evidence';
+import { cardRunGate, setCardRunDependencies, setProjectRunCapacity } from '../../src/main/parallel-runs';
+import { testCompletedQueueCard } from '../../src/main/queue';
+import { board, closeBoards, runByHand, type Board, type BoardOptions } from './queue-side-by-side-fixture';
+
+vi.mock('../../src/main/cli', async original => ({ ...await original<typeof import('../../src/main/cli')>(), resolveExecutable: (name: string) => '/trusted/bin/' + name }));
+afterEach(closeBoards);
+const TIME = 60_000;
+const names = (...numbers: number[]) => numbers.map(number => `Karte ${number}`);
+const fits: ReviewAnswer = { verdict: 'fits', reason: 'Everything matches.', points: [] };
+const improve: ReviewAnswer = { verdict: 'improve', reason: 'Hard to read.', points: [{ place: null, text: 'Use the text color.' }] };
+
+async function reviewing(options: BoardOptions = {}): Promise<Board> {
+  const f = board({ cards: 5, capacity: 2, ...options });
+  await f.reviewsDesign();
+  return f;
+}
+const withTest = (f: Board) => {
+  setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
+  f.store.setQueueAutoTest({ projectId: f.project.id, enabled: true, confirm: true });
+};
+const started = (f: Board, count: number) => vi.waitFor(() => expect(f.reviewed).toHaveLength(count), { timeout: 10_000 });
+const answer = async (f: Board, value: ReviewAnswer) => {
+  f.reviewed.at(-1)!.answer(value);
+  await vi.waitFor(() => expect(f.store.db.prepare("SELECT 1 FROM design_reviews WHERE state = 'running'").get()).toBeUndefined());
+};
+const reviewedSlots = (f: Board, id: string) => markWaitingWorkflows(f.store.db, [f.store.workflow(id)])[0]!;
+const corrections = (f: Board) => f.starts.filter(start => start.rework).map(start => start.title);
+
+describe('a queue whose cards get a design review', () => {
+  it('gives the free place to the review first and keeps the card until it has ended', async () => {
+    const f = await reviewing();
+    f.start();
+    await f.succeed('Karte 1');
+    expect(f.running()).toEqual(names(2));
+    await started(f, 1);
+    expect(f.reviewed[0]!.title).toBe('Karte 1');
+    expect(f.running()).toEqual(names(2));
+    expect(f.active()).toEqual(names(1, 2));
+    expect(f.now()).toMatchObject({ state: 'running', pauseReason: 'Wartet auf einen freien Platz in diesem Projekt.' });
+    await answer(f, fits);
+    expect(f.running()).toEqual(names(2, 3));
+    expect(f.active()).toEqual(names(2, 3));
+    expect(f.now()).toMatchObject({ completedCount: 1, pauseReason: null });
+  }, TIME);
+
+  it('lets the agent correct its card once before the next one starts', async () => {
+    const f = await reviewing();
+    f.start();
+    await f.succeed('Karte 1'); await started(f, 1); await answer(f, improve);
+    expect(f.running().sort()).toEqual(names(1, 2));
+    expect(corrections(f)).toEqual(names(1));
+    expect(f.active()).toEqual(names(1, 2));
+    await f.succeed('Karte 1'); await started(f, 2);
+    expect(f.reviewed[1]!.prompt).toContain('1. Use the text color.');
+    expect(f.running()).toEqual(names(2));
+    await answer(f, improve);
+    expect(corrections(f)).toEqual(names(1));
+    expect(f.running()).toEqual(names(2, 3));
+  }, TIME);
+
+  it('does not look at small things: a card without a visible change makes room at once', async () => {
+    const f = await reviewing();
+    f.start();
+    await f.succeed('Karte 1', false);
+    await vi.waitFor(() => expect(f.running()).toEqual(names(2, 3)));
+    expect(f.reviewed).toEqual([]);
+  }, TIME);
+
+  it('works the same with one card at a time', async () => {
+    const f = await reviewing({ capacity: 1, cards: 2 });
+    f.start();
+    f.commit(f.path, 'one.txt', 'one');
+    await f.succeed('Karte 1'); await started(f, 1);
+    expect(f.running()).toEqual([]);
+    await answer(f, improve);
+    expect(corrections(f)).toEqual(names(1));
+    f.commit(f.path, 'one.txt', 'better');
+    await f.succeed('Karte 1'); await started(f, 2); await answer(f, fits);
+    expect(f.running()).toEqual(names(2));
+    expect(f.now()).toMatchObject({ state: 'running', completedCount: 1 });
+  }, TIME);
+
+  it('tests first, and once more after the corrections', async () => {
+    const order: string[] = [];
+    const f = await reviewing({ cards: 2, check: async (store, projectId, flow, cardId) => {
+      order.push(`test ${store.card(cardId).title}`);
+      await testCompletedQueueCard(store, projectId, flow, cardId);
+    } });
+    withTest(f); f.start();
+    await f.succeed('Karte 1');
+    expect(f.reviewed).toEqual([]);
+    await started(f, 1);
+    order.push('review');
+    await answer(f, improve);
+    expect(corrections(f)).toEqual(names(1));
+    await f.succeed('Karte 1'); await started(f, 2);
+    order.push('review');
+    await answer(f, fits);
+    await vi.waitFor(() => expect(f.active()).toEqual(names(2)));
+    expect(order).toEqual(['test Karte 1', 'review', 'test Karte 1', 'review']);
+    expect(f.flowOf('Karte 1')!.queueHold).toBeUndefined();
+    expect(integrationQueue(f.store, f.project.id)).toMatchObject([{ cardId: f.id('Karte 1'), state: 'ready' }]);
+  }, TIME);
+
+  it('spends no review on a card whose test failed', async () => {
+    const f = await reviewing({ check: async () => { throw new Error('Synthetic test failure'); } });
+    withTest(f); f.start();
+    await f.succeed('Karte 1');
+    await vi.waitFor(() => expect(f.flowOf('Karte 1')!.queueHold).toBeDefined());
+    expect(f.design.next(f.id('Karte 1'))).toBeNull();
+    expect(f.reviewed).toEqual([]);
+    expect(f.running()).toEqual(names(2, 3));
+  }, TIME);
+
+  it('sets the card aside when its corrections fail, and goes on', async () => {
+    const f = await reviewing();
+    f.start();
+    await f.succeed('Karte 1'); await started(f, 1); await answer(f, improve);
+    await f.fail('Karte 1');
+    expect(f.flowOf('Karte 1')!.queueHold).toMatchObject({ reason: 'Das Nachbessern nach der Designprüfung ist gescheitert. Die Punkte stehen an der Karte.' });
+    expect(f.running()).toEqual(names(2, 3));
+    expect(f.now().state).toBe('running');
+  }, TIME);
+
+  it('lets a waiting review of any card go before new cards', async () => {
+    const f = await reviewing();
+    f.store.createCard({ projectId: f.project.id, columnId: f.columns.at(-1)!.id, title: 'Von Hand' });
+    await runByHand(f, 'Von Hand', { own: true, commit: 'hand.txt' });
+    f.start();
+    const session = f.sessionOf('Von Hand');
+    f.design.ending(session); f.design.ended(session);
+    expect(f.design.next(f.id('Von Hand'))).toBe('review');
+    expect(f.running()).toEqual(names(1, 2));
+    setProjectRunCapacity(f.store, { projectId: f.project.id, capacity: 3 });
+    f.queue.onBoardChanged(f.project.id);
+    expect(f.running()).toEqual(names(1, 2));
+    await started(f, 1);
+    await answer(f, fits);
+    expect(f.running()).toEqual(names(1, 2, 3));
+  }, TIME);
+
+  it('takes the next free place when other cards began during the test', async () => {
+    let tested = false;
+    const f = await reviewing({ cards: 5, check: async (...input) => { await testCompletedQueueCard(...input); tested = true; } });
+    withTest(f); f.start();
+    await f.succeed('Karte 1');
+    await vi.waitFor(() => expect(tested).toBe(true), { timeout: 10_000 });
+    expect(f.running()).toEqual(names(2, 3));
+    expect(f.reviewed).toEqual([]);
+    await f.fail('Karte 2');
+    await started(f, 1);
+    expect(f.reviewed[0]!.title).toBe('Karte 1');
+    expect(f.running()).toEqual(names(3));
+  }, TIME);
+
+  it('stops a review and corrections with the queue. Only the review comes back by itself', async () => {
+    const f = await reviewing({ cards: 1 });
+    f.start();
+    await f.succeed('Karte 1'); await started(f, 1);
+    f.pause();
+    await vi.waitFor(() => expect(f.store.db.prepare('SELECT state, problem FROM design_reviews').all()).toEqual([{ state: 'failed', problem: 'stopped' }]));
+    f.start();
+    await started(f, 2);
+    await answer(f, improve);
+    expect(f.running()).toEqual(names(1));
+    f.pause();
+    expect(f.running()).toEqual([]);
+    f.start();
+    expect(f.flowOf('Karte 1')!.queueHold).toMatchObject({ reason: expect.stringContaining('Nachbessern') });
+    expect(corrections(f)).toEqual(names(1));
+  }, TIME);
+
+  it('looks at a card that was finished before the pause once the queue goes on', async () => {
+    const f = await reviewing({ cards: 3 });
+    f.start();
+    f.store.db.prepare("UPDATE project_queues SET state = 'paused' WHERE project_id = ?").run(f.project.id);
+    await f.succeed('Karte 1');
+    expect(f.reviewed).toEqual([]);
+    f.start();
+    await started(f, 1);
+  }, TIME);
+
+  it.each([[true, names(1)], [false, []]] as const)('ends the corrections at the end time only when that was agreed: %s', async (agreed, stopped) => {
+    const f = await reviewing();
+    f.start({ runUntil: new Date(Date.now() + 30_000).toISOString(), ...(agreed && { requestStopAtDeadline: true as const }) });
+    await f.succeed('Karte 1'); await started(f, 1); await answer(f, improve);
+    vi.useFakeTimers({ now: Date.now() + 31_000, toFake: ['Date'] });
+    try {
+      f.queue.onBoardChanged(f.project.id);
+      expect(f.state.stops.filter(title => title === 'Karte 1')).toEqual(stopped);
+      expect(f.now().state).toBe('paused');
+    } finally { vi.useRealTimers(); }
+  }, TIME);
+
+  it('ends a running review at the end time when that was agreed', async () => {
+    const f = await reviewing();
+    f.start({ runUntil: new Date(Date.now() + 30_000).toISOString(), requestStopAtDeadline: true });
+    await f.succeed('Karte 1'); await started(f, 1);
+    vi.useFakeTimers({ now: Date.now() + 31_000, toFake: ['Date'] });
+    try { f.queue.onBoardChanged(f.project.id); } finally { vi.useRealTimers(); }
+    await vi.waitFor(() => expect(f.store.db.prepare('SELECT state, problem FROM design_reviews').all()).toEqual([{ state: 'failed', problem: 'stopped' }]));
+    expect(corrections(f)).toEqual([]);
+  }, TIME);
+});
+
+describe('cards that build on a reviewed one', () => {
+  const linked = async (options: BoardOptions = {}) => {
+    const f = await reviewing({ cards: 2, ...options });
+    setCardRunDependencies(f.store, { cardId: f.id('Karte 2'), prerequisiteCardIds: [f.id('Karte 1')] });
+    return { f, gate: () => cardRunGate(f.store, f.id('Karte 2')) };
+  };
+
+  it('wait for the review and the corrections and trust the corrected result', async () => {
+    const { f, gate } = await linked();
+    f.start();
+    await f.succeed('Karte 1');
+    expect(gate()).toMatchObject({ canStart: false, dependencies: [{ status: 'blocked' }], blockers: ['Vorgänger „Karte 1“ – Das Design wird noch geprüft.'] });
+    await started(f, 1);
+    expect(gate()).toMatchObject({ canStart: false, runningCount: 1 });
+    await answer(f, improve);
+    expect(gate().blockers).toEqual(['Vorgänger „Karte 1“ – Nach der Designprüfung wird noch nachgebessert.']);
+    await f.succeed('Karte 1'); await started(f, 2); await answer(f, fits);
+    expect(gate()).toMatchObject({ canStart: true, dependencies: [{ status: 'workflow' }] });
+    expect(f.running()).toEqual([]);
+    const { previewToken } = reviewCardWorktree(f.store, f.id('Karte 1'))!;
+    mergeCardWorktree(f.store, { cardId: f.id('Karte 1'), previewToken, confirm: true });
+    f.queue.onBoardChanged(f.project.id);
+    expect(f.running()).toEqual(names(2));
+  }, TIME);
+
+  it('let a route that a person started wait and go on by itself', async () => {
+    const { f, gate } = await linked();
+    const route = (title: string) => {
+      const { id } = f.store.createWorkflow({ projectId: f.project.id, name: title, cardIds: [f.id(title)], steps: f.template.steps });
+      return { id, on: () => f.workflows.setState({ id, state: 'running' }), now: () => reviewedSlots(f, id) };
+    };
+    const first = route('Karte 1'), second = route('Karte 2');
+    f.commit(f.path, 'one.txt', 'one');
+    first.on();
+    f.commit(f.path, 'one.txt', 'two');
+    await f.succeed('Karte 1'); await started(f, 1);
+    expect(gate()).toMatchObject({ waitsForReview: true, waitsForSlot: false });
+    second.on();
+    expect(second.now()).toMatchObject({ state: 'running', slotWait: 'review' });
+    expect(f.running()).toEqual([]);
+    await answer(f, fits);
+    expect(f.running()).toEqual(names(2));
+    expect(second.now().slotWait).toBeUndefined();
+  }, TIME);
+
+  it('do not trust corrections that failed, or that a later run replaced', async () => {
+    const { f, gate } = await linked();
+    f.start();
+    await f.succeed('Karte 1'); await started(f, 1); await answer(f, improve);
+    await f.fail('Karte 1');
+    expect(gate()).toMatchObject({ canStart: false, dependencies: [{ status: 'blocked' }] });
+    expect(gate().blockers).toEqual(['Vorgänger „Karte 1“ braucht ein belegtes Ergebnis oder eine bewusste QA-Freigabe.']);
+  }, TIME);
+});
+
+describe('taking finished cards over by itself', () => {
+  it('waits until the design review of the card has ended', async () => {
+    const f = await reviewing({ cards: 2, check: testCompletedQueueCard });
+    withTest(f);
+    setIntegrationPolicy(f.store, { projectId: f.project.id, mode: 'automatic', confirm: true });
+    f.start();
+    await f.succeed('Karte 1'); await started(f, 1);
+    const reason = () => integrationQueue(f.store, f.project.id)[0]!.reason;
+    expect(advanceAutomaticIntegrations(f.store)).toEqual([]);
+    expect(reason()).toBeNull();
+    await answer(f, fits);
+    // Only now does it look further, and here an approval is still missing.
+    advanceAutomaticIntegrations(f.store);
+    expect(reason()).toEqual(expect.any(String));
+  }, TIME);
+});

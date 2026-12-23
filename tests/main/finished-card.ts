@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
+import type { Session } from '../../src/shared/types';
 import { StudioStore } from '../../src/main/store';
 
 export const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'core.autocrlf=false', ...args],
@@ -45,20 +46,25 @@ export function finishedCard({ title = 'Shop page', description = '' } = {}) {
     get store() { return store; },
     folder: (card = cardId) => ensureCardWorktree(store, card).path,
     reopen() { store.close(); store = new StudioStore(join(root, 'data', 'studio.sqlite')); return store; },
-    async run(work: (cwd: string) => void, { card = cardId, own = true } = {}) {
+    /** The agent starts and has not finished yet. */
+    begin({ card = cardId, own = true } = {}) {
       const cwd = own ? ensureCardWorktree(store, card).path : repo;
-      const scope = own ? 'card-worktree' : 'project';
       const session = store.createSession({ cardId: card, agentId: store.agents()[0]!.id, worktreePath: own ? cwd : null });
       recordSessionLaunch(store, { sessionId: session.id, agentName: 'Synthetic', agentKind: 'codex', mode: 'one-shot', configuredModel: null,
-        configuredEffort: null, profileArgumentCount: 0, sources: ['card-text'], promptDelivery: 'argv', git: captureRunGit(cwd, scope) });
+        configuredEffort: null, profileArgumentCount: 0, sources: ['card-text'], promptDelivery: 'argv', git: captureRunGit(cwd, own ? 'card-worktree' : 'project') });
+      return session;
+    },
+    async finish(session: Session, work: (cwd: string) => void, exit = 0) {
+      const cwd = session.worktreePath ?? repo;
       work(cwd);
-      store.finishSession(session.id, 'exited', 0);
+      store.finishSession(session.id, exit === 0 ? 'exited' : 'failed', exit);
       await recordSessionGitResult(store, session.id, cwd);
       const at = new Date().toISOString();
       store.db.prepare(`INSERT OR REPLACE INTO session_finalizations(session_id, process_exited_at, process_exit_code, git_capture_state, git_capture_finished_at)
-        VALUES (?, ?, 0, 'captured', ?)`).run(session.id, at, at);
+        VALUES (?, ?, ?, 'captured', ?)`).run(session.id, at, exit, at);
       return session.id;
     },
+    run(work: (cwd: string) => void, { exit = 0, ...where }: { card?: string; own?: boolean; exit?: number } = {}) { return this.finish(this.begin(where), work, exit); },
     /** A saved page call of the browser check. */
     page(width: number, height: number, { card = cardId, minutes = 1, image = png(width, height) as Buffer | null } = {}) {
       const at = new Date(Date.now() + minutes * 60_000).toISOString();

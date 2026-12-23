@@ -4,10 +4,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { vi } from 'vitest';
+import type { ReviewAnswer } from '../../src/shared/design-review';
 import type { WorkflowStep } from '../../src/shared/types';
 import { AgentSpawnError, DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
 import { releaseCardWaits } from '../../src/main/card-waits';
 import type { CodexUsageLimit } from '../../src/main/codex-usage-limit';
+import { DesignAutomation } from '../../src/main/design-automation';
+import { DesignChecks } from '../../src/main/design-check';
+import { DesignReviews } from '../../src/main/design-reviews';
+import { ReviewFailure } from '../../src/main/isolated-claude-review';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { reserveCardSession, setProjectRunCapacity } from '../../src/main/parallel-runs';
 import { ProjectQueueEngine, type testCompletedQueueCard } from '../../src/main/queue';
@@ -69,21 +74,29 @@ export function board(options: BoardOptions = {}) {
       if (agent.kind === 'codex') store.linkCodexThread(session.id, input.conversation?.id ?? randomUUID());
       recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind, mode: 'one-shot',
         configuredModel: null, configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'argv',
-        git: { scope: 'project', head: null, dirty: null, checkedAt: new Date(state.now).toISOString() } });
+        git: { scope: 'project', head: options.git === false ? null : git(folder ?? path, 'rev-parse', 'HEAD'), dirty: null, checkedAt: new Date(state.now).toISOString() } });
       starts.push({ ...input, sessionId: session.id, title: store.card(input.cardId).title, folder });
       return store.session(session.id);
     },
   } as unknown as SessionRunner;
 
-  let workflows!: WorkflowEngine, queue!: ProjectQueueEngine, monitor!: UsageLimitMonitor;
+  /** Design reviews in the order in which they began. Nobody reviews until a test chooses somebody. */
+  const reviewed: Array<{ title: string; prompt: string; answer: (value: ReviewAnswer) => void }> = [];
+  let workflows!: WorkflowEngine, queue!: ProjectQueueEngine, monitor!: UsageLimitMonitor, reviews!: DesignReviews, design!: DesignAutomation;
   const wire = () => {
     workflows = new WorkflowEngine(store, runner, () => state.online);
-    queue = new ProjectQueueEngine(store, workflows, () => state.online, options.check, options.qa, runner);
+    reviews = new DesignReviews(store, { every: 5, onFree: projectId => { queue.resumeWaiting(); queue.onBoardChanged(projectId); },
+      run: ({ prompt, signal }) => new Promise((answer, refuse) => {
+        signal.addEventListener('abort', () => refuse(new ReviewFailure('stopped')), { once: true });
+        reviewed.push({ title: cards.find(item => prompt.includes(`${item.title}\n`))?.title ?? '', prompt, answer });
+      }) });
+    design = new DesignAutomation(store, reviews, input => runner.start(input));
+    queue = new ProjectQueueEngine(store, workflows, () => state.online, options.check, options.qa, runner, design);
     monitor = new UsageLimitMonitor(store, runner, { now: () => state.now, routes: { workflows, queue, online: () => state.online },
       look: async () => null, limitOf: async ({ conversation }) => state.limits.get(conversation) ?? null });
   };
   wire();
-  open.push({ dispose: () => { queue.dispose(); if (store.db.open) store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } });
+  open.push({ dispose: () => { reviews.dispose(); queue.dispose(); if (store.db.open) store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } });
 
   const id = (title: string) => (store.db.prepare('SELECT id FROM cards WHERE project_id = ? AND title = ?').pluck().get(project.id, title) as string);
   const sessionOf = (title: string) => store.latestSession(id(title))!;
@@ -97,12 +110,21 @@ export function board(options: BoardOptions = {}) {
     recordProcessExited(store, sessionId, exitCode);
     const session = store.finishSession(sessionId, exitCode === 0 ? 'exited' : 'failed', exitCode);
     await monitor.runEnded(session);
+    design.ending(session);
     workflows.onSessionFinished(session, message);
+    design.ended(session);
     queue.onSessionFinished(session);
+    queue.resumeWaiting();
   };
   return {
     root, path, git, commit, project, columns, codex, claude, cards, card, template, state, starts, id, sessionOf, flowOf, runner,
     get store() { return store; }, get workflows() { return workflows; }, get queue() { return queue; }, get monitor() { return monitor; },
+    reviewed, get design() { return design; },
+    /** Codex reviews every card whose agent changed a text file. */
+    reviewsDesign: async (change = {}) => {
+      const checks = new DesignChecks(store), { revision, settings } = await checks.handle({ action: 'settings', projectId: project.id });
+      await checks.handle({ action: 'save', projectId: project.id, revision, settings: { ...settings, mode: 'any', rules: { also: ['.txt'], except: [] }, ...change }, reviewer: { agentId: codex.id, model: null, effort: null } });
+    },
     start: (input: Partial<Parameters<ProjectQueueEngine['setState']>[0]> = {}) => queue.setState({ projectId: project.id, state: 'running', templateWorkflowId: template.id, ...input }),
     pause: () => queue.setState({ projectId: project.id, state: 'paused' }),
     now: () => store.projectQueue(project.id),
@@ -128,7 +150,7 @@ export function board(options: BoardOptions = {}) {
     },
     at: async (minutes: number) => { for (let passed = 0; passed < minutes; passed += 1) { state.now += MINUTE; if (vi.isFakeTimers()) vi.setSystemTime(state.now); await monitor.poll(); } },
     /** The app was closed and opened again. */
-    reopen: () => { queue.dispose(); store.close(); store = new StudioStore(file); wire(); },
+    reopen: () => { reviews.dispose(); queue.dispose(); store.close(); store = new StudioStore(file); wire(); },
   };
 }
 export type Board = ReturnType<typeof board>;

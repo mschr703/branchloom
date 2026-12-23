@@ -373,6 +373,26 @@ it('offers Claude Code only where it can review, and one way to ask for a design
   expect(buttons('design')).not.toContain('Prüfer fragen');
 });
 
+it('reads what the reviewers below are waiting for as soon as a design review has ended', async () => {
+  state = { ...state, reviews: [review('card-0', 'design')] };
+  await mount();
+  vi.useFakeTimers();
+  try {
+    const seen = { id: 'r', origin: 'auto', follows: false, rework: null, state: 'running', startedAt: '2026-12-23T10:00:00.000Z', finishedAt: null, reviewer: { id: 'claude', name: 'Claude Code', kind: 'claude', model: null, effort: null },
+      files: [], images: [], answer: null, problem: null, current: true };
+    let next: object = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: seen, next: null, canRework: false, reviewer: null, reviewers: [],
+      decision: { action: 'review', reason: 'larger' }, surface: { size: 'larger', files: 3, lines: 200, models: 0, paths: ['a.css'] } };
+    Object.assign(window.studio, { designCheck: vi.fn(async ({ action }: { action: string }) => action === 'reviews' ? [] : next) });
+    await click('.review-mark');
+    const lists = () => api.mock.calls.filter(([input]) => (input as { action: string }).action === 'list').length;
+    const before = lists();
+    next = { ...next, review: { ...seen, state: 'done', finishedAt: '2026-12-23T10:01:00.000Z', answer: { verdict: 'fits', reason: 'Alles passt.', points: [] } } };
+    await act(async () => vi.advanceTimersByTimeAsync(3_100));
+    expect(document.querySelector('.design-review h4')!.textContent).toBe('Passt');
+    expect(lists()).toBe(before + 1);
+  } finally { vi.useRealTimers(); }
+});
+
 it('replaces the guess from the title by what the finished work really changed', async () => {
   await mount();
   const answer = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a',

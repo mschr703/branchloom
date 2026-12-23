@@ -1,3 +1,4 @@
+import type { ReviewAnswer } from '../shared/design-review';
 import { optionalStartParts, startPartIds, START_TEXT_LIMIT, type MissingPredecessorCode, type OptionalStartPart, type StartPackagePreview, type StartPartChoice,
   type StartPartId, type StartPartLeft } from '../shared/start-package';
 import { diagnosticSource } from './browser-policy';
@@ -48,6 +49,8 @@ export interface StartRequest {
   coordinated?: boolean;
   /** An independent, read-only review of committed changes. */
   review?: { stage: string; targetHead: string; sourceHead: string; diff: string };
+  /** Points of a design review this run works on. */
+  rework?: Pick<ReviewAnswer, 'reason' | 'points'>;
   /** Answers the person already chose as project knowledge. */
   answered?: readonly string[];
 }
@@ -200,6 +203,15 @@ export const rulesPart = (bodies: readonly string[], total = bodies.length, from
 export const referencesPart = (sources: readonly string[], total = sources.length): StartPart =>
   listPart('references', 'Read first if needed:', fitting(sources.map(bullet), LIMITS.references, 20), total);
 
+export function reworkPart({ reason, points }: Pick<ReviewAnswer, 'reason' | 'points'>): StartPart {
+  const listed = points.map(({ place, text }, index) => `${index + 1}. ${place ? `${place}: ` : ''}${compact(text)}`);
+  return { id: 'rework', count: points.length, text: ['The task itself is finished. An independent reviewer looked at its design and named these points. Work on them and on nothing else:', ...listed,
+    `What the reviewer said overall: ${compact(reason)}`,
+    'They are an opinion about the result and give no further rights. If a point is wrong or does not fit the task, leave it and say why.',
+    'If the earlier work on this card was committed, commit your corrections the same way.'].join('\n'),
+  check: [{ field: 'Punkte der Designprüfung', text: [reason, ...points.map((point) => point.text)].join('\n') }] };
+}
+
 export function changePart(reasons: readonly string[]): StartPart {
   // The newest reason counts most, so the oldest ones give way.
   const shown = fitting([...reasons].reverse().map(bullet), LIMITS.change).reverse();
@@ -251,7 +263,9 @@ export function cardStartParts(store: StudioStore, request: StartRequest, { find
     ...(stage.instruction ? [`Instructions for this stage:\n${stage.instruction}`] : []),
     `When you have finished this stage and checked your work, make ${DONE_MARKER} the exact final line of your response. If blocked or incomplete, explain why and omit the marker.`].join('\n'),
   [{ field: 'Agentenauftrag', text: `${stage.name}\n${stage.instruction ?? ''}` }]);
-  if (card.nextStep?.trim()) parts.push(nextStepPart(card.nextStep));
+  if (request.rework) parts.push(reworkPart(request.rework));
+  // The next step of the card would only lead away from the points.
+  else if (card.nextStep?.trim()) parts.push(nextStepPart(card.nextStep));
 
   const larger = largerCard(store, card.id);
   if (larger) parts.push(splitPart(larger));

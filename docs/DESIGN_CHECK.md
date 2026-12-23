@@ -1,6 +1,6 @@
 # Designprüfung einer fertigen Karte
 
-Hat ein Agent seine Karte fertig, liest Branchloom in Git, was sie wirklich geändert hat, und sagt, ob sich eine Designprüfung lohnt. Ein Wort im Titel oder in der Beschreibung entscheidet das nicht. Mit **Jetzt prüfen** sieht dann ein anderer Agent die Änderung an. Von selbst startet nichts, und am Repository wird nichts geändert.
+Hat ein Agent seine Karte fertig, liest Branchloom in Git, was sie wirklich geändert hat, und sagt, ob sich eine Designprüfung lohnt. Ein Wort im Titel oder in der Beschreibung entscheidet das nicht. Ist gewählt, wer prüft, sieht nach größerer Arbeit ein anderer Agent die Änderung von selbst an, sonst nach einem Klick auf **Jetzt prüfen**. Der Prüfer ändert am Repository nichts.
 
 Beides steht im Fenster der Prüfer an der Karte unter **Änderung am Design**. Dort lässt sich die Prüfung für diese Karte auch abwählen.
 
@@ -22,10 +22,25 @@ Arbeit gilt als größer, sobald sie beide Grenzen des Projekts erreicht, am Anf
 | --- | --- |
 | Keine Designdatei geändert | Nichts |
 | Kleine Änderung | Nur die Zahlen |
-| Größere Änderung | Die Karte schlägt eine Designprüfung vor |
-| Prüfer für Design vorgemerkt oder Label „Design“ | Eine Prüfung steht an |
-| „Hier nicht nötig“ an der Karte | Kein Vorschlag, bis es zurückgenommen wird |
-| Vorschläge im Projekt ausgeschaltet | Kein Vorschlag. Mit vorgemerktem Prüfer lässt sich die Prüfung weiter starten |
+| Größere Änderung | Die Prüfung startet von selbst. Bei „Nur vorschlagen“ oder ohne gewählten Prüfer steht an der Karte ein Vorschlag |
+| Prüfer für Design vorgemerkt oder Label „Design“ | Die Prüfung startet von selbst, auch bei „Nur vorschlagen“ |
+| „Hier nicht nötig“ an der Karte | Nichts, bis es zurückgenommen wird |
+| Im Projekt auf „Aus“ | Nichts. Mit vorgemerktem Prüfer lässt sich die Prüfung weiter von Hand starten |
+
+„Von selbst nach jeder Änderung am Design“ prüft auch kleine Änderungen.
+
+## Von selbst
+
+1. Der Agent ist fertig, und in seinem Ablauf folgt kein weiterer Agent. In der Warteschlange laufen zuerst der automatische Test und die Browser-QA. Scheitern sie, gibt es keine Prüfung.
+2. Der Prüfer bekommt den nächsten freien Platz, noch vor neuen Karten. Er zählt wie jeder andere Agent.
+3. Findet er etwas, gehen die Punkte an den Agenten, der die Karte gebaut hat. Das ist ein neuer Lauf mit der ganzen Aufgabe. In der Warteschlange läuft der Test danach noch einmal.
+4. Der Prüfer sieht nach, ob genau diese Punkte erledigt sind. Mehr als eine solche Runde startet nie von selbst.
+
+Karten, die auf das Ergebnis warten, beginnen erst danach. Eine Karte wird nur einmal von selbst geprüft, außer bei „nach jeder Änderung“, und nie zweimal mit demselben Stand. Höchstens zehn Karten am Tag bekommen eine Prüfung von selbst, die Zahl lässt sich im Projekt ändern. Ein Klick geht immer.
+
+Bei „Erst fragen“ bleiben die Punkte an der Karte stehen, bis jemand **Nachbessern lassen** wählt. So ist es auch, wenn die Warteschlange ohne Prüfung übernehmen darf, wenn eine Prüfung von Hand gestartet wurde oder wenn fremde Arbeit im selben Ordner liegt.
+
+Hält jemand die Warteschlange an, enden Prüfung und Nachbessern mit ihr. Die Prüfung beginnt beim Fortsetzen neu, das Nachbessern nicht. Scheitert das Nachbessern, legt die Warteschlange die Karte mit diesem Grund zur Seite. Nach einem Neustart von Branchloom startet nichts nach, die Karte bietet dann den Knopf an. Während einer freigegebenen Arbeitsrunde startet ebenfalls nichts von selbst.
 
 ## Der Prüflauf
 
@@ -50,12 +65,12 @@ Er läuft in einem leeren Ordner ohne Werkzeuge, liest die Unterlagen über die 
 
 Das Urteil ist ein Rat. Es gibt keine Karte frei, und auf dem Board trägt es keinen Haken. Ändert sich das Design danach, steht das am Ergebnis. Je Karte bleiben die letzten zehn Prüfungen gespeichert.
 
-Ein Prüflauf belegt einen Platz unter der Obergrenze dieses Geräts und steht in der Liste der laufenden Agenten. Er ist kein Lauf der Karte, eine Freigabe bleibt also gültig. Beginnt neue Arbeit an der Karte, wird sie archiviert oder das Projekt angehalten, endet die Prüfung ohne Urteil. Das gilt auch, wenn Branchloom beendet wird.
+Ein Prüflauf belegt einen Platz im Projekt und auf diesem Gerät und steht in der Liste der laufenden Agenten. Er ist kein Lauf der Karte, eine Freigabe bleibt also gültig. Beginnt neue Arbeit an der Karte, wird sie archiviert oder das Projekt angehalten, endet die Prüfung ohne Urteil. Das gilt auch, wenn Branchloom beendet wird.
 
 Alles bleibt auf diesem Gerät. Teamkarten zeigen die Prüfung noch nicht.
 
 ## Im Code
 
-`src/shared/design-surface.ts` enthält die Regeln, `src/main/finished-work.ts` liest Git, und `src/main/design-check.ts` führt beides zusammen. `src/main/design-review-material.ts` stellt die Unterlagen zusammen, `src/main/design-review-cli.ts` ruft das Programm auf und prüft die Antwort, `src/main/design-reviews.ts` hält Platz, Stopp und Ergebnis.
+`src/shared/design-surface.ts` enthält die Regeln, `src/main/finished-work.ts` liest Git, und `src/main/design-check.ts` führt beides zusammen. `src/main/design-review-material.ts` stellt die Unterlagen zusammen, `src/main/design-review-cli.ts` ruft das Programm auf und prüft die Antwort, `src/main/design-reviews.ts` hält Platz, Stopp und Ergebnis. `src/main/design-automation.ts` entscheidet, was von selbst folgt. `src/main/pending-reviews.ts` sagt anderen Karten, dass sie noch warten.
 
 Die Tests arbeiten mit nachgebauten Programmen. Claude Code braucht eine Version mit `--safe-mode`, ältere enden mit „Der Prüfer hat nicht geantwortet“.

@@ -166,7 +166,11 @@ export function BoardReviewPanel({ model, panel, show, cards, columns, suggestio
         {card.description && <p>{card.description}</p>}
         {localDesign(model) && <CardDesignCheck projectId={localDesign(model)!} cardId={card.id}
           stamp={[card.updatedAt, card.completedAt, roles.get('design')?.agentId].join()} assigned={checks.some(check => check.role === 'design')} writable={Boolean(writable && !pending)}
-          onPlan={() => assign('design', [card.id])} onCheck={check => { setDesign(check); void model.reloadMarks(); }} onStarted={() => void model.request({ action: 'list' })} />}
+          onPlan={() => assign('design', [card.id])} onCheck={check => {
+            // An agent or a reviewer has begun or ended here, and that is what the entries below wait for.
+            if (check && design?.cardId === check.cardId && (design.missing !== check.missing || design.review?.state !== check.review?.state)) model.refresh();
+            setDesign(check); void model.reloadMarks();
+          }} onStarted={() => void model.request({ action: 'list' })} />}
         <h3>{t('checks')}</h3>
         {!checks.length && <p>{t('empty')}</p>}
         {checks.map(item => <RecordEditor item={item} card={card} model={model}

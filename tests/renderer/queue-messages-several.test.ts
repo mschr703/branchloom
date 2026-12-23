@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
+import { SLOT_WAIT_TEXT } from '../../src/main/device-runs';
+import { PENDING_REVIEW_TEXT } from '../../src/main/pending-reviews';
 import { shownFailure } from '../../src/renderer/phrase-book';
 import * as shared from '../../src/shared/queue-cards';
 
@@ -13,6 +15,7 @@ const saved = [
   'Die Karte ist angehalten. Setze sie fort, wenn sie weiterlaufen soll.',
   'Der automatische npm-Test fehlt, ist fehlgeschlagen oder passt nicht mehr zum freigegebenen Skript- und Git-Stand. Karte und Testbeleg prüfen.',
   'Ein neuerer Browser-QA-Bericht liegt nach dem automatischen Beleg vor. Bericht und Karte prüfen.',
+  'Das Nachbessern nach der Designprüfung ist gescheitert. Die Punkte stehen an der Karte.',
   'Bereits laufende Agenten dürfen ihren Schritt beenden.',
   'Automatischer Kartentest nicht bestanden: ',
   'Automatische Browser-QA nicht bestanden: ',
@@ -38,6 +41,11 @@ it.each([
   const whole = text.replace('{0}', 'Tomaten'), shown = foreign.map(language => shownFailure(language, whole));
   expect(new Set([whole, ...shown]).size).toBe(5);
   for (const item of shown) { expect(item).toContain('Tomaten'); expect(item).not.toMatch(/Vorgänger|Queue-Karte/); }
+});
+
+it('says in every language that a card waits for the design review of another one', () => {
+  for (const text of [SLOT_WAIT_TEXT.review, ...Object.values(PENDING_REVIEW_TEXT).map(reason => `Vorgänger „Tomaten“ – ${reason}`)])
+    for (const language of foreign) expect(shownFailure(language, text), text).not.toMatch(/geprüft|nachgebessert|Vorgänger|Wartet/);
 });
 
 it('keeps titles and numbers inside a reason', () => {

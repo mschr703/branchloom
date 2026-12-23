@@ -1,3 +1,4 @@
+import { pendingReview } from './pending-reviews';
 import { basisFingerprint, basisSessionBlocker } from './worktree-basis-receipts';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -660,6 +661,8 @@ export function advanceAutomaticIntegrations(store: StudioStore): IntegrationIte
     seen.add(key);
     const row = rowForCard(store, entry.card_id);
     if (row?.source_kind === 'member-transfer') continue;
+    // The points of the review may still change this work.
+    if (pendingReview(store.db, entry.card_id)) continue;
     if (!row || row.state !== 'ready' || integrationPolicy(store, row.project_id).mode !== 'automatic') continue;
     try { completed.push(integratePrepared(store, { cardId: row.card_id, mode: 'automatic' })); }
     catch (error) {

@@ -7,7 +7,7 @@ import { useDesignCheckText } from './design-check-language';
 import { useDesignReviewText } from './design-review-language';
 import './design-check.css';
 
-/** Reads from Git what the finished work changed on the surface, and shows what a reviewer said about it. Every start is a click. */
+/** Reads from Git what the finished work changed on the surface, and shows what a reviewer said about it and what follows from that. */
 export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, onPlan, onCheck, onStarted }: {
   projectId: string; cardId: string;
   /** Another value means that the card may have new work. */
@@ -53,12 +53,14 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, 
     return () => { turn.current++; };
   }, [ask, projectId, cardId, stamp]);
 
-  const running = check?.missing === 'running';
+  /** A free place starts the next step without a click. */
+  const due = check?.next === 'review' || check?.next === 'rework';
+  const waiting = due || check?.missing === 'running';
   useEffect(() => {
-    if (!running) return;
+    if (!waiting) return;
     const timer = setInterval(() => { if (!document.hidden) void ask({ action: 'card', projectId, cardId }); }, 12_000);
     return () => clearInterval(timer);
-  }, [ask, running, projectId, cardId]);
+  }, [ask, waiting, projectId, cardId]);
 
   const reviewing = check?.review?.state === 'running' ? check.review.id : undefined;
   useEffect(() => {
@@ -79,12 +81,13 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, 
   const { surface, missing, decision, review, reviewers = [] } = check ?? {};
   const reviewer = check?.reviewer ?? reviewers.find(item => item.id === chosen) ?? (reviewers.length === 1 ? reviewers[0] : undefined);
   const offered = !assigned && !review && (decision?.action === 'suggest' || decision?.action === 'review');
-  const possible = Boolean(writable && check && !missing && !reviewing && reviewers.length
+  const possible = Boolean(writable && check && !missing && !reviewing && !due && reviewers.length
     && (assigned || review || (surface?.files && !check.declined && decision?.reason !== 'off')));
   const start = async () => {
     if (await ask({ action: 'review', projectId, cardId, language, ...(!check?.reviewer && reviewer && { agentId: reviewer.id }) })) onStarted?.();
   };
   const rest = surface ? surface.files - surface.paths.length : 0;
+  const correct = Boolean(writable && check?.canRework && !due);
   const decline = (declined: boolean) => void ask({ action: 'decline', projectId, cardId, declined });
   return <section className="card-design-check" data-review-kind="design" aria-label={t('Änderung am Design')} aria-busy={busy || undefined}>
     <h3><PenTool size={16} aria-hidden="true" />{t('Änderung am Design')}</h3>
@@ -105,12 +108,15 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, 
       <ul>{surface.paths.map(path => <li key={path}>{path}</li>)}{rest > 0 && <li>{t('und {0} weitere', rest)}</li>}</ul></details>}
     {review && <DesignReviewResult review={review} stopping={stopped === review.id}
       onStop={writable ? () => { setStopped(review.id); void ask({ action: 'stop', projectId, cardId }); } : undefined} />}
+    {check?.next && check.review?.rework !== 'running' && <p>{r(check.next === 'limit' ? 'Für heute ist die Zahl der Prüfungen erreicht, die von selbst starten.'
+      : check.next === 'rework' ? 'Das Nachbessern startet von selbst, sobald ein Platz frei ist.' : 'Die Prüfung startet von selbst, sobald ein Platz frei ist.')}</p>}
     {possible && !check?.reviewer && reviewers.length > 1 && <label className="design-review-who">{r('Wer prüft?')}
       <select value={chosen} disabled={busy} onChange={event => setChosen(event.currentTarget.value)}><option value="">{r('Bitte wählen')}</option>
         {reviewers.map(item => <option key={item.id} value={item.id}>{[item.name, item.model].filter(Boolean).join(' · ')}</option>)}</select></label>}
     {possible && !review && <p>{r('{0} bekommt nur den Kartentext, die Gestaltungsregeln, die geänderten Designdateien und Bilder der Seite. Geändert wird nichts.', reviewer?.name ?? r('Der Prüfer'))}</p>}
     {writable && offered && !reviewers.length && <p>{r('Prüfen können Codex und Claude Code. Aktiviere eines davon unter „Agenten“, ohne eigene Startoptionen.')}</p>}
-    {writable && (offered || possible || check?.declined) && <div className="card-design-check-actions">
+    {writable && (offered || possible || correct || check?.declined) && <div className="card-design-check-actions">
+      {correct && <button type="button" className="primary-button small" disabled={busy} onClick={() => void ask({ action: 'rework', projectId, cardId })}>{r('Nachbessern lassen')}</button>}
       {possible && <button type="button" className="secondary-button small" disabled={busy || !reviewer} onClick={() => void start()}>{review ? r('Erneut prüfen') : r('Jetzt prüfen')}</button>}
       {offered && !reviewers.length && <button type="button" className="secondary-button small" disabled={busy} onClick={onPlan}>{t('Design vormerken')}</button>}
       {(offered || check?.declined) && <button type="button" className="text-button" disabled={busy} onClick={() => decline(!check!.declined)}>

@@ -31,9 +31,12 @@ export function DesignReviewResult({ review, stopping, onStop }: { review: Desig
     <h4><Icon size={16} aria-hidden="true" />{answer ? t(verdictText[answer.verdict]) : t('Nicht geprüft')}</h4>
     <p>{answer ? answer.reason : t(problemText[problem ?? 'failed'])}</p>
     {!!answer?.points.length && <ol>{answer.points.map((point, index) => <li key={index}>{point.place && placed(point.place)}<span>{point.text}</span></li>)}</ol>}
-    {answer && review.current === false && <p className="design-review-old">{t('Seit dieser Prüfung hat sich das Design geändert.')}</p>}
+    {review.rework && <p className="design-review-old">{t(review.rework === 'running' ? 'Der Agent arbeitet gerade an diesen Punkten.' : review.rework === 'failed' ? 'Das Nachbessern ist gescheitert.'
+      : review.current === true ? 'Der Agent hat danach gearbeitet, am Design aber nichts geändert.' : review.current === false ? 'Der Agent hat danach nachgebessert. Das Ergebnis ist noch nicht geprüft.' : 'Der Agent hat danach nachgebessert.')}</p>}
+    {review.follows && answer && <p>{t('Nachgesehen wurden nur die Punkte der vorigen Prüfung.')}</p>}
+    {answer && !review.rework && review.current === false && <p className="design-review-old">{t('Seit dieser Prüfung hat sich das Design geändert.')}</p>}
     {answer && !images.length && <p>{t('Ohne Bild der Seite geprüft, nur anhand der Dateien.')}</p>}
-    <p className="design-review-by">{agentSetup({ ...reviewer, kind: reviewer.kind as AgentPreset['kind'] }, language)} · {at(review.finishedAt ?? review.startedAt)}
+    <p className="design-review-by">{agentSetup({ ...reviewer, kind: reviewer.kind as AgentPreset['kind'] }, language)} · {at(review.finishedAt ?? review.startedAt)}{review.origin === 'auto' && ` · ${t('von selbst gestartet')}`}
       {answer && <><br />{t('Das ist eine Einschätzung. Freigeben kannst nur du.')}</>}</p>
     {answer && files.length + images.length > 0 && <details><summary>{t('Was der Prüfer bekommen hat')}</summary>
       <ul>{images.map(image => <li key={image.name}>{pictured(image)}</li>)}

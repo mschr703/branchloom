@@ -15,7 +15,8 @@ export interface AnswerWait {
   kept: KeptRunningReason | null;
 }
 
-export type SlotWaitReason = 'device' | 'project';
+/** 'review': a card before this one is still in its design review. */
+export type SlotWaitReason = 'device' | 'project' | 'review';
 
 export interface DeviceRunning {
   /** The local session, the design review, or the shared card for a team run of this device. */

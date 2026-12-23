@@ -58,10 +58,11 @@ describe('activity data', () => {
     expect(activityItems(snapshot, Date.parse(t1), 'card').map((item) => item.id)).toEqual(['c1', 'c2']);
   });
 
-  it('does not call a route running while it waits for a free slot', () => {
-    const waiting = { ...snapshot.workflows[0]!, state: 'running' as const, pauseReason: undefined, slotWait: 'device' as const };
+  it.each([['device', 'Wartet auf Platz', 'Wartet auf einen freien Platz auf diesem Gerät'],
+    ['review', 'Wartet', 'Wartet auf die Designprüfung der Vorgängerkarte']] as const)('does not call a route running while it waits: %s', (slotWait, statusLabel, detail) => {
+    const waiting = { ...snapshot.workflows[0]!, state: 'running' as const, pauseReason: undefined, slotWait };
     const item = activityItems({ ...snapshot, workflows: [waiting] }, Date.parse(t1)).find((row) => row.id === waiting.id)!;
-    expect(item).toMatchObject({ status: 'idle', statusLabel: 'Wartet auf Platz', detail: 'Wartet auf einen freien Platz auf diesem Gerät' });
+    expect(item).toMatchObject({ status: 'idle', statusLabel, detail });
     for (const language of ['en', 'fr', 'zh-CN', 'ru'] as const) {
       const shown = displayActivity(item, language);
       expect(shown.statusLabel).not.toBe(item.statusLabel);

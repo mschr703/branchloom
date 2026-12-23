@@ -3,7 +3,7 @@ import type { ReferenceChoice } from './card-reference';
 import type { WorkerStep } from './team-worker-step';
 
 /** Everything a card can hand to an agent at the start, in the order of the text. */
-export const startPartIds = ['title', 'area', 'description', 'conversation', 'own-task', 'criteria', 'stage', 'next-step', 'split',
+export const startPartIds = ['title', 'area', 'description', 'conversation', 'own-task', 'criteria', 'stage', 'rework', 'next-step', 'split',
   'predecessors', 'missing-code', 'previous', 'change', 'handoff', 'findings', 'answers', 'references', 'rules', 'repository', 'role', 'design', 'wireframe', 'api-contract', 'components',
   'whiteboard', 'memory', 'team', 'review', 'tools', 'report'] as const;
 export type StartPartId = typeof startPartIds[number];

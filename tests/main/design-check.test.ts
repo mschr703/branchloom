@@ -96,9 +96,15 @@ describe('deciding about a design review from the real change', () => {
     const next = await save({ mode: 'off' });
     expect(next).toMatchObject({ revision: before.revision + 1, mode: 'off' });
     await expect(checks.handle({ action: 'save', projectId, revision: before.revision, settings: { ...before.settings, mode: 'any' } })).rejects.toThrow('geändert');
-    for (const wrong of [{ mode: 'sometimes' }, { limits: { files: 0, lines: 10 } }, { limits: { files: 2.5, lines: 10 } }, { limits: { files: 3, lines: 100_001 } }, { rules: { also: ['../'], except: [] } }])
+    for (const wrong of [{ mode: 'sometimes' }, { limits: { files: 0, lines: 10 } }, { limits: { files: 2.5, lines: 10 } }, { limits: { files: 3, lines: 100_001 } }, { perDay: 0 }, { perDay: 51 }, { rework: 'always' }, { rules: { also: ['../'], except: [] } }])
       await expect(save(wrong as never)).rejects.toThrow();
     expect(await settings()).toEqual(next);
+  });
+
+  it('fills in what a setting from an earlier version does not know yet', async () => {
+    store.db.prepare('INSERT INTO project_design_checks (project_id, revision, settings_json) VALUES (?, 4, ?)')
+      .run(projectId, JSON.stringify({ mode: 'suggest', rules: { also: ['src/gui/'], except: [] }, limits: { files: 5, lines: 50 } }));
+    expect(await settings()).toMatchObject({ revision: 4, mode: 'suggest', settings: { limits: { files: 5, lines: 50 }, rework: 'once', perDay: 10 } });
   });
 
   it('keeps the settings of two projects apart', async () => {

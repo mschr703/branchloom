@@ -103,7 +103,8 @@ export async function runAutomaticQueueQa(store: StudioStore, runner: DevEnviron
     || !queueWorkflowIds(store.projectQueue(projectId)).includes(workflowId)
     || currentActivationId(store, projectId) !== activationId)
     throw new Error('The queue changed during browser QA; review the saved report.');
-  store.db.prepare(`INSERT INTO queue_auto_qa_receipts
+  // After corrections the same queue start checks the card again. Only the latest pass counts.
+  store.db.prepare(`INSERT OR REPLACE INTO queue_auto_qa_receipts
     (id, project_id, activation_id, workflow_id, card_id, test_id, report_id, preview_run_id,
       source_head, profile_fingerprint, checked_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
