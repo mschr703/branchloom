@@ -130,7 +130,7 @@ export const teamWhiteboardPhrases = phraseBook({
   'Diese Box lässt sich gerade nicht bearbeiten.': ['This box cannot be edited right now.', 'Ce bloc ne peut pas être modifié pour le moment.', '此内容框目前无法编辑。', 'Этот блок сейчас нельзя изменить.'],
   'Deine Änderungen sind hier noch zum Kopieren verfügbar.': ['You can still copy your changes here.', 'Vous pouvez encore copier vos modifications ici.', '你仍可在此复制所做的更改。', 'Ваши изменения ещё можно скопировать здесь.'],
   'Entwurf verwerfen': ['Discard draft', 'Abandonner le brouillon', '放弃草稿', 'Удалить черновик'],
-  'Neue {0}': ['New: {0}', 'Nouveau : {0}', '新建：{0}', 'Новое: {0}'],
+  'Neu: {0}': ['New: {0}', 'Nouveau : {0}', '新建：{0}', 'Новое: {0}'],
   'Diese Spalte ist nicht mehr verfügbar. Dein Entwurf ist noch hier.': ['This column is no longer available. Your draft is still here.', 'Cette colonne n’est plus disponible. Votre brouillon est toujours là.', '此列已不可用。你的草稿仍在这里。', 'Этот столбец больше не доступен. Ваш черновик всё ещё здесь.'],
   'Auf der freien Fläche behalten': ['Keep in the free space', 'Garder dans l’espace libre', '保留在空白区域', 'Оставить на свободном месте'],
   'Direkt auf der Fläche schreiben. Der Inhalt wird automatisch als Entwurf gespeichert.': ['Write directly on the canvas. The content is saved as a draft automatically.', 'Écrivez directement sur le tableau. Le contenu est enregistré automatiquement comme brouillon.', '直接在画布上书写。内容会自动保存为草稿。', 'Пишите прямо на доске. Содержимое автоматически сохраняется как черновик.'],

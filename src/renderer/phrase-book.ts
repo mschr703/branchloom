@@ -85,15 +85,16 @@ function oneReport(language: LanguagePreference, own: string): string | undefine
 
 /** What the main process reports in one language only, said in the language of the reader. Several reports can stand in a row. */
 export function coreFailure(language: LanguagePreference, own: string): string | undefined {
-  const whole = oneReport(language, own);
-  if (whole !== undefined) return whole;
   // Every sentence has to be known. Otherwise the text would end up in two languages.
-  for (const { index } of [...own.matchAll(/(?<=[.!?]) (?=\p{Lu})/gu)].slice(0, 12).reverse()) {
-    const first = oneReport(language, own.slice(0, index));
-    const rest = first === undefined ? undefined : coreFailure(language, own.slice(index + 1));
-    if (rest !== undefined) return first + (language === 'zh-CN' ? '' : ' ') + rest;
+  // This comes before wordings with values, because a value would swallow the sentence that follows.
+  if (!Object.hasOwn(coreFailures, own) && !Object.hasOwn(coreMessages, own)) {
+    for (const { index } of [...own.matchAll(/(?<=[.!?]) (?=\p{Lu})/gu)].slice(0, 12)) {
+      const first = oneReport(language, own.slice(0, index));
+      const rest = first === undefined ? undefined : coreFailure(language, own.slice(index + 1));
+      if (rest !== undefined) return first + (language === 'zh-CN' ? '' : ' ') + rest;
+    }
   }
-  return undefined;
+  return oneReport(language, own);
 }
 
 /** `messages` holds what the main process says in German. Its wording with values is recognised, that of the book is not. */

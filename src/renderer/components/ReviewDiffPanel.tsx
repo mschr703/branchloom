@@ -5,6 +5,7 @@ import type { CardDiffPreview, CardDiffView, CreateReviewComment, DiffLine, Diff
 import { boardPreferenceStorage } from '../board-view-preference';
 import { diffRows, fileTree, orderFiles, readDiffPreferences, saveDiffPreferences, treeOrder, type DiffPreferences } from '../diff-view-model';
 import { languageLocale } from '../language';
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { anchorKey, anchorOf, ReviewCommentForm, ReviewComments, ReviewDiffFile, type DiffAnchor } from './ReviewDiffFile';
 import { ReviewDiffFileList } from './ReviewDiffFileList';
@@ -118,9 +119,9 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
       if (preview?.fingerprint !== next?.fingerprint) { setSelected(null); setUnfolded(new Map()); }
       setContexts(new Map());
       setPreview(next); onShown?.(next);
-    } else { setPreview(null); onShown?.(null); setError(readable(diff.reason, t) ?? explain?.(diff.reason) ?? t('failed', errorText(diff.reason))); }
+    } else { setPreview(null); onShown?.(null); setError(readable(diff.reason, t) ?? explain?.(diff.reason) ?? t('failed', shownFailure(language, diff.reason))); }
     if (saved.status === 'fulfilled') setComments(saved.value);
-    else setError(t('commentsFailed', errorText(saved.reason)));
+    else setError(t('commentsFailed', shownFailure(language, saved.reason)));
     setBusy(false);
   }
 
@@ -145,7 +146,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
     } catch (reason) {
       if (id !== request.current) return;
       mark(() => undefined);
-      setError(readable(reason, t) ?? explain?.(reason) ?? t('failed', errorText(reason)));
+      setError(readable(reason, t) ?? explain?.(reason) ?? t('failed', shownFailure(language, reason)));
     }
   }
 
@@ -164,7 +165,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
         view: { scope: preview.scope, ignoreWhitespace: preview.ignoreWhitespace } });
       setComments(await notes.list());
       draft.current = ''; setSelected(null);
-    } catch (reason) { setError(readable(reason, t) ?? errorText(reason)); }
+    } catch (reason) { setError(readable(reason, t) ?? shownFailure(language, reason)); }
     finally { setSaving(false); }
   }
 
@@ -173,7 +174,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
     try {
       await notes!.promote!(comment);
       setNotice(t('promoted'));
-    } catch (reason) { setError(errorText(reason)); }
+    } catch (reason) { setError(shownFailure(language, reason)); }
   }
 
   const actions = {

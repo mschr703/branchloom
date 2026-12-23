@@ -129,7 +129,7 @@ it.each(languages)('starts every kind of box in %s', async language => {
     await press(host, '.team-wb-tool-add');
     expect(rest(host, language)).toEqual([]);
     await press(host, `[data-shape="${shape}"]`);
-    expect(inspector(host)).toContain(say(language, 'Neue {0}', say(language, label)));
+    expect(inspector(host)).toContain(say(language, 'Neu: {0}', say(language, label)));
     expect(rest(host, language)).toEqual([]);
     await pressText(host, say(language, 'Verwerfen'));
   }

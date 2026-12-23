@@ -71,6 +71,7 @@ import { TeamCardTitleControl } from './TeamCardTitleControl';
 import { TeamCardPlanningControl } from './TeamCardPlanningControl';
 import { QuickTeamArchive, TeamCardArchive } from './TeamCardArchive';
 import { sharedTrash, trashSharedCard, type TrashChange } from '../card-trash-source';
+import { shownText } from '../marked-text-language';
 import { CardTrashButton, TrashChangeDialog, trashDone } from './CardTrash';
 import { cardTrashText } from './card-trash-language';
 import { localArchiveText } from './local-archive-language';
@@ -167,14 +168,14 @@ export function SharedCardSummary({ card, members, observedAt, people, offline =
   const showReport = Boolean(card.completedAt || card.memberRun || card.runningSince || card.coordination?.openQuestions);
   return <>
     <span className="task-card-kicker"><span>#{card.id.slice(0, 6)}</span>{card.priority !== 'none' ? <span className={`task-card-priority-text priority-${card.priority}`}>{t(card.priority)}</span> : null}</span>
-    <strong>{card.title}</strong>
+    <strong>{shownText(language, card.title)}</strong>
     <BoardCardLabels labels={card.labels} id={'team-labels-' + card.id} />
     <TeamQuestionHint language={language} cardId={card.id} link={card.coordination} />
     {!offline && card.supplement && ['offered','review','rework'].includes(card.supplement.state) &&
       <span className="joint-report-hint">{supplementLabels(language)(card.supplement.state)}</span>}
     {!offline && card.coordination?.reportSharedAt && <span className="joint-report-hint">
       <Files size={13} aria-hidden="true" /> {t('sharedReport')} </span>}
-    {card.planningArea || card.nextStep ? <span className="remote-card-plan" title={[card.planningArea, card.nextStep].filter(Boolean).join(' · ')}>{card.planningArea ? <span className="card-plan-area">{card.planningArea}</span> : null}{card.nextStep ? <span>{card.nextStep}</span> : null}</span> : null}
+    {card.planningArea || card.nextStep ? <span className="remote-card-plan" title={[card.planningArea, card.nextStep].flatMap(text => text ? shownText(language, text) : []).join(' · ')}>{card.planningArea ? <span className="card-plan-area">{shownText(language, card.planningArea)}</span> : null}{card.nextStep ? <span>{shownText(language, card.nextStep)}</span> : null}</span> : null}
     <CardPresenceLines language={language} cardId={card.id} people={people} members={members} />
     {card.agent && <span className="remote-card-fixed-agent"><Pin size={12} aria-hidden="true" /><span>{agentKindName(card.agent.kind, language)} · {cardAgentCopy(language)('fixedShort')}</span></span>}
     {(showReport || card.assigneeMemberId) && <span className="task-card-footer" data-report={report}>
@@ -1026,12 +1027,12 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       close={stale => { setTrash(null); if (stale) void reload().catch(() => undefined); }}
       done={() => { setTrash(null); cardChanged(trash.cardId, trashDone(trash.change.intent, language)); }} />}
     {selected && rights && board ? <dialog ref={detail} className="remote-team-card-backdrop" role="dialog"
-      aria-modal={besideChat ? undefined : true} aria-label={t('cardTitle', selected.title)}
+      aria-modal={besideChat ? undefined : true} aria-label={t('cardTitle', shownText(language, selected.title))}
       onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); closeDetails(); } }}
       onMouseDown={(event) => { if (event.target === event.currentTarget) closeDetails(); }}>
       <aside className="remote-team-card-detail">
       <header><div><small>{t('sharedId')}{teamCardNumbers(board.cards).get(selected.id)?.slice(1)}{!matching.includes(selected) && t('outside')} · {board.columns.find(column => column.id === selected.columnId)?.name}
-        {selected.assigneeMemberId && memberNames[selected.assigneeMemberId] && <> · <bdi>{memberNames[selected.assigneeMemberId]}</bdi></>}</small><h3 ref={detailTitle} tabIndex={-1}>{selected.title}</h3>
+        {selected.assigneeMemberId && memberNames[selected.assigneeMemberId] && <> · <bdi>{memberNames[selected.assigneeMemberId]}</bdi></>}</small><h3 ref={detailTitle} tabIndex={-1}>{shownText(language, selected.title)}</h3>
       </div><span className="remote-card-head-actions">
         {!moving && !positions.busy && !selection.selecting && <TeamCardActions key={'actions:' + selected.id} card={selected} language={language}
           move={movable(selected) ? () => openMove(selected) : undefined} {...cardChanges(selected)} />}
@@ -1049,7 +1050,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             onAccepted={() => { setNotice(detailText('accepted')); void reload().catch(() => undefined); }}
             onCardChanged={() => void reload().catch((reason: unknown) => setError(errorText(reason)))} />}
           {!selected.reviewSource && selected.nextStep && <div className="remote-card-next">
-            <h4>{detailCopy(language)('next')}</h4><bdi>{selected.nextStep}</bdi>
+            <h4>{detailCopy(language)('next')}</h4><bdi>{shownText(language, selected.nextStep)}</bdi>
           </div>}
           {rights.canStartAgent && !offline && !selected.completedAt && agents.length > 0 && <dl className="team-card-fact team-card-agent">
             <dt>{t('localAgent')}</dt><dd><button className="text-button" type="button" onClick={showExecution}>{profile

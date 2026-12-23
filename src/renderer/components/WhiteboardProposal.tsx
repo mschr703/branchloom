@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react
 import type { Edge, Node, NodeChange, ReactFlowInstance } from '@xyflow/react';
 import type { WhiteboardEdge, WhiteboardNode } from '../../shared/types';
 import type { WhiteboardChange } from '../../shared/whiteboard-changes';
+import { useUiLanguage } from '../ui-language';
 import { chosenChanges, fitsBoard, previewProposal, proposalParts, type ProposalPart, type ProposedLook } from '../whiteboard-proposal-parts';
+import { namedEdges } from './canvas-language';
 import { useProposalText } from './whiteboard-proposal-language';
 import { motionTime } from '../whiteboard-motion';
 import './whiteboard-proposal.css';
@@ -13,7 +15,7 @@ const nothing: ReadonlySet<string> = new Set();
 /** Edits a person is comparing. They belong to one selection and end with it. */
 export function useWhiteboardProposal(scope: string, board: { nodes: readonly WhiteboardNode[]; edges: readonly WhiteboardEdge[] },
   titleOf: (node: WhiteboardNode) => string, look?: ProposedLook) {
-  const { marks } = useProposalText();
+  const { marks } = useProposalText(), language = useUiLanguage();
   const [offer, setOffer] = useState<Offer | null>(null);
   const [sizes, setSizes] = useState<ReadonlyMap<string, { width: number; height: number }>>(new Map());
   const current = offer?.scope === scope ? offer : null;
@@ -26,8 +28,12 @@ export function useWhiteboardProposal(scope: string, board: { nodes: readonly Wh
     const others = parts.filter(other => other !== part && !part.needs.includes(other.key)).map(other => other.key);
     return !fitsBoard(chosenChanges(current.changes, new Set([...others, ...current.off]), board), board);
   }).map(part => part.key) : []), [current, chosen, parts, board]);
-  const preview = useCallback(<N extends Node>(flow: { nodes: N[]; edges: Edge[] }) => after ? previewProposal(flow, chosen, board, marks, sizes, look) : flow,
-    [after, chosen, board, marks, sizes, look]);
+  const preview = useCallback(<N extends Node>(flow: { nodes: N[]; edges: Edge[] }) => {
+    if (!after) return flow;
+    const { nodes, edges } = previewProposal(flow, chosen, board, marks, sizes, look);
+    const boxes = [...board.nodes.map(node => ({ id: node.id, title: titleOf(node) })), ...chosen.filter(change => change.kind === 'create-node')];
+    return { nodes, edges: edges.map(edge => edge.ariaLabel ? edge : namedEdges(language, [edge], boxes)[0]!) };
+  }, [after, chosen, board, marks, sizes, look, titleOf, language]);
   const edit = (values: Partial<Offer>) => setOffer(old => old && { ...old, ...values });
   return {
     open: changes.length > 0, changes, parts, chosen, off, after, outdated,

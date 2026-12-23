@@ -3,6 +3,7 @@ import { MAX_KNOWLEDGE_SOURCES, MAX_SEMANTIC_TASKS, type KnowledgeTarget, type S
   type SemanticSearchRequest } from '../../shared/local-knowledge';
 import type { ProjectMemoryHit } from '../../shared/project-memory-index';
 import { languageLocale } from '../language';
+import { shownExcerpt } from '../marked-text-language';
 import { useUiLanguage } from '../ui-language';
 import { knowledgeText } from './local-knowledge-language';
 import { semanticText } from './local-semantic-language';
@@ -138,7 +139,7 @@ export function LocalSemanticSearch({ projectId, query, short, onRevoked, onResu
         return <li key={card.sourceId}>
           <label><input type="checkbox" checked={picked} disabled={running || card.comparisonBlocked}
             onChange={() => setChecked(picked ? checked.filter(id => id !== card.sourceId) : [...checked, card.sourceId])} />
-            <span><bdi>{card.title}</bdi><span>{card.comparisonBlocked ? s('comparisonBlocked') : card.snippet}</span></span>
+            <span><bdi>{card.title}</bdi><span>{card.comparisonBlocked ? s('comparisonBlocked') : shownExcerpt(language, card)}</span></span>
           </label>
         </li>;
       })}</ul>

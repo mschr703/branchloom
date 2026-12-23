@@ -1748,7 +1748,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           <button type="button" disabled={busy} onClick={discardAndReload}>{t('Entwurf verwerfen')}</button>
         </div> : newShape ? <form onSubmit={(event) => { event.preventDefault(); if (writable && !draftTargetLost && newTitle.trim()) void submit({ kind: 'create-node', shape: newShape,
           title: newTitle.trim(), description: newDescription.trim(), ...newPosition }, true); }}>
-          <h4>{t('Neue {0}', t(shapes.find((item) => item.id === newShape)?.label ?? 'Notiz'))}</h4>
+          <h4>{t('Neu: {0}', t(shapes.find((item) => item.id === newShape)?.label ?? 'Notiz'))}</h4>
           {draftTargetLost ? <div role="alert">
             <p>{draftLevelLost ? levelText.teamGone : t('Diese Spalte ist nicht mehr verfügbar. Dein Entwurf ist noch hier.')}</p>
             <div className="team-wb-actions"><button type="button" disabled={!writable || busy || !!pending}

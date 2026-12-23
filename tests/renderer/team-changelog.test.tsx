@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { TeamChangelogView, type TeamHistoryProps } from '../../src/renderer/components/TeamChangelogView';
 import { TeamMilestonesView } from '../../src/renderer/components/TeamMilestonesView';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 const scope = { projectId: 'project', workspaceId: 'workspace', expectedMemberId: 'member' };
 const at = (hours: number) => new Date(Date.parse('2026-03-10T12:00:00Z') + hours * 3_600_000).toISOString();
@@ -364,3 +365,13 @@ it.each([[TeamChangelogView, true, 'Code-Belege sind bei „Nur Planung“ gespe
   expect(rows()).toEqual([]);
   for (const call of [api.reviewBaseHistory, api.teamJointOverview]) expect(call).not.toHaveBeenCalled();
 });
+
+it.each([['de', 'Öffne einen Stand, um die zugehörigen Karten und Läufe zu sehen. Auf diesem Gerät kannst du nur die aktuelle Teambasis übernehmen.'],
+  ['en', 'Open a state to see its cards and runs. On this device you can only take over the current team base.'],
+  ['fr', 'Ouvrez un état pour voir les cartes et les exécutions associées. Sur cet appareil, vous pouvez seulement reprendre la base actuelle de l’équipe.'],
+  ['zh-CN', '打开一个状态即可查看相关的卡片和运行。 在此设备上只能采用当前的团队基础。'],
+  ['ru', 'Откройте состояние, чтобы увидеть его карточки и запуски. На этом устройстве можно принять только текущую основу команды.']] as const)(
+  'says in %s what the adopted states are for', async (language, wording) => {
+    await mount(studio(true), {}, props => <UiLanguageContext.Provider value={language}><TeamMilestonesView {...props} /></UiLanguageContext.Provider>);
+    expect(node('.team-history-bases > p').textContent).toBe(wording);
+  });

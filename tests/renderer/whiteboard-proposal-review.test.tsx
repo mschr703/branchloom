@@ -86,6 +86,13 @@ beforeEach(async () => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe('comparing proposed Whiteboard edits', () => {
+  it('reads out a proposed connection with the titles at its ends', async () => {
+    ask.mockResolvedValue(answer({ proposal: [...proposal, { kind: 'create-edge', id: 'to-new', sourceId: 'Einwurf', targetId: 'new', label: '', lineStyle: 'solid', endMarker: 'arrow' }] }));
+    await question('Verbinde es');
+    expect(props().edges.map(item => [item.id, item.ariaLabel])).toEqual([
+      ['line', 'Verbindung von „Einwurf“ nach „Preis“'], ['to-new', 'Verbindung von „Einwurf“ nach „Rückgeld“']]);
+  });
+
   it('shows moves, new and removed boxes apart and saves only the chosen ones', async () => {
     expect([...host.querySelectorAll('.wb-proposal legend')].map(item => item.textContent)).toEqual(['Verschieben', 'Ergänzen', 'Entfernen']);
     expect(canvas()).toEqual(['proposal-from:Preis', 'Einwurf', 'Preis', 'Ausgabe', 'new']);

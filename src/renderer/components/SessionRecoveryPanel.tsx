@@ -1,20 +1,19 @@
 import { useEffect, useState } from 'react';
 import type { Card, Column, Session } from '../../shared/types';
 import type { SessionRecoveryState } from '../../shared/session-recovery';
-import { useUiLanguage } from '../ui-language';
 import { answerPauseCopy } from './answer-pause-language';
+import { useRecoveryText } from './session-recovery-phrases-language';
 import { obviousTerminalColumnName } from '../../shared/review-destination';
 import type { Mutate } from './shared';
 import './session-recovery.css';
-
-const time = (value: string) => new Date(value).toLocaleString('de-DE');
 
 export function SessionRecoveryPanel({ session, card, columns, mutate }: { session: Session; card?: Card; columns?: Column[]; mutate?: Mutate }) {
   const [state, setState] = useState<SessionRecoveryState | null>(null);
   const [error, setError] = useState(false);
   const [targetColumnId, setTargetColumnId] = useState('');
   const [marking, setMarking] = useState(false);
-  const pause = answerPauseCopy(useUiLanguage());
+  const t = useRecoveryText();
+  const pause = answerPauseCopy(t.language);
 
   useEffect(() => {
     let active = true;
@@ -72,10 +71,10 @@ export function SessionRecoveryPanel({ session, card, columns, mutate }: { sessi
     setState(await window.studio.sessionRecovery(session.id).catch(() => state));
   }
 
-  return <section className="session-recovery" aria-label="Verbindung und Wiederaufnahme" aria-live="polite">
-    <strong>Verbindung und Wiederaufnahme</strong>
-    {error ? <p role="alert">Netz- und Prozessstatus konnten gerade nicht gelesen werden. Der gespeicherte Terminalverlauf bleibt erhalten.</p> : null}
-    {!state && !error ? <p>Netz- und Prozessstatus werden geprüft…</p> : null}
+  return <section className="session-recovery" aria-label={t('Verbindung und Wiederaufnahme')} aria-live="polite">
+    <strong>{t('Verbindung und Wiederaufnahme')}</strong>
+    {error ? <p role="alert">{t('Netz- und Prozessstatus konnten gerade nicht gelesen werden. Der gespeicherte Terminalverlauf bleibt erhalten.')}</p> : null}
+    {!state && !error ? <p>{t('Netz- und Prozessstatus werden geprüft…')}</p> : null}
     {state?.answerPause ? <div className="session-answer-pause">
       <strong>{pause.pausedAfter(state.answerPause.minutes)}</strong>
       <blockquote>{state.answerPause.question}</blockquote>
@@ -88,23 +87,25 @@ export function SessionRecoveryPanel({ session, card, columns, mutate }: { sessi
     </div> : null}
     {state ? <SessionRecoveryDetails state={state} /> : null}
     {state?.finalization?.stopRequestedAt && !state.finalization.processExitedAt && state.process === 'attached' && mutate
-      ? <button type="button" className="secondary-button small" onClick={() => void mutate(() => window.studio.stopSession(session.id))}>Stoppen erneut anfordern</button> : null}
+      ? <button type="button" className="secondary-button small" onClick={() => void mutate(() => window.studio.stopSession(session.id))}>{t('Stoppen erneut anfordern')}</button> : null}
     {state?.review?.eligible && card && mutate ? <div className="session-recovery-review">
-      <strong>Zur Prüfung vormerken</strong>
-      <p>Wähle die Zielspalte bewusst. Das verschiebt die Karte; es bestätigt weder das Ergebnis noch startet es einen Agenten.</p>
-      {!cardMatchesReview ? <p>Die Karte hat sich seit dem Öffnen geändert. Lade ihren aktuellen Stand, bevor du sie verschiebst.</p> : null}
-      {state.finalization?.gitCapture === 'failed' ? <p>Die Git-Ergebnisaufnahme ist fehlgeschlagen. Prüfe Dateien und Verlauf selbst, bevor du die Karte verschiebst.</p> : null}
-      {targets.length ? <><label>Zielspalte für Review<select value={targetColumnId} disabled={!cardMatchesReview} onChange={(event) => setTargetColumnId(event.target.value)}><option value="">Spalte wählen</option>{targets.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
-        <button type="button" className="secondary-button small" disabled={!cardMatchesReview || !targetColumnId || marking} onClick={() => void markForReview()}>{marking ? 'Vormerken…' : 'Für Review vormerken'}</button></>
-        : <p>Keine geeignete Review-Spalte vorhanden. Lege eine Spalte vor dem Abschluss ohne automatischen Agentenstart an.</p>}
+      <strong>{t('Zur Prüfung vormerken')}</strong>
+      <p>{t('Wähle die Zielspalte bewusst. Das verschiebt die Karte; es bestätigt weder das Ergebnis noch startet es einen Agenten.')}</p>
+      {!cardMatchesReview ? <p>{t('Die Karte hat sich seit dem Öffnen geändert. Lade ihren aktuellen Stand, bevor du sie verschiebst.')}</p> : null}
+      {state.finalization?.gitCapture === 'failed' ? <p>{t('Die Git-Ergebnisaufnahme ist fehlgeschlagen. Prüfe Dateien und Verlauf selbst, bevor du die Karte verschiebst.')}</p> : null}
+      {targets.length ? <><label>{t('Zielspalte für Review')}<select value={targetColumnId} disabled={!cardMatchesReview} onChange={(event) => setTargetColumnId(event.target.value)}><option value="">{t('Spalte wählen')}</option>{targets.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
+        <button type="button" className="secondary-button small" disabled={!cardMatchesReview || !targetColumnId || marking} onClick={() => void markForReview()}>{t(marking ? 'Vormerken…' : 'Für Review vormerken')}</button></>
+        : <p>{t('Keine geeignete Review-Spalte vorhanden. Lege eine Spalte vor dem Abschluss ohne automatischen Agentenstart an.')}</p>}
     </div> : null}
   </section>;
 }
 
 export function SessionRecoveryDetails({ state }: { state: SessionRecoveryState }) {
+  const t = useRecoveryText();
+  const time = (value: string) => <time dateTime={value}>{t.date(value)}</time>;
   return <>
-      <p>{state.signal === 'offline' ? 'Gerät meldet offline.' : 'Gerät meldet online.'} Das Signal bestätigt keine Verbindung zum Modellanbieter.</p>
-      <p>{state.finalization?.stopRequestedAt && !state.finalization.processExitedAt
+      <p>{t(state.signal === 'offline' ? 'Gerät meldet offline.' : 'Gerät meldet online.')} {t('Das Signal bestätigt keine Verbindung zum Modellanbieter.')}</p>
+      <p>{t(state.finalization?.stopRequestedAt && !state.finalization.processExitedAt
         ? state.process === 'attached' ? 'Stoppen angefordert. Der lokale PTY ist noch gebunden; das tatsächliche Prozessende ist nicht bestätigt.'
           : 'Stoppen angefordert. Das tatsächliche Prozessende ist nicht bestätigt; nach einem Neustart kann Branchloom den früheren PTY nicht mehr prüfen.'
         : state.process === 'attached' ? 'Der lokale PTY ist noch an Branchloom gebunden; der bisherige Lauf bleibt derselbe.'
@@ -113,20 +114,21 @@ export function SessionRecoveryDetails({ state }: { state: SessionRecoveryState 
             : state.sessionState === 'failed' ? 'Der Lauf ist mit Fehler beendet. Ob CLI, Modellanbieter oder Prozess die Ursache war, zeigt nur der gespeicherte Terminalverlauf.'
               : state.answerPause ? 'Der Lauf ist weder fertig noch fehlgeschlagen. Sein Prozess wurde für die Pause beendet.'
               : state.sessionState === 'stopped' ? 'Für diesen Lauf wurde Stoppen angefordert. Prüfe den Terminalbeleg für das Prozessende.'
-                : 'Dieser Lauf ist beendet. Sein gespeicherter Verlauf bleibt lesbar.'}</p>
-      {state.finalization?.processExitedAt ? <p>Prozessende erfasst: <time dateTime={state.finalization.processExitedAt}>{time(state.finalization.processExitedAt)}</time>. Git-Ergebnisaufnahme: {state.finalization.gitCapture === 'pending' ? 'läuft noch' : state.finalization.gitCapture === 'captured' ? 'gespeichert' : 'fehlgeschlagen'}.</p> : null}
-      {state.finalization?.reviewMarkedAt ? <p>Zur Prüfung vorgemerkt: <time dateTime={state.finalization.reviewMarkedAt}>{time(state.finalization.reviewMarkedAt)}</time>.</p> : null}
-      {state.autoReview?.state === 'moved' ? <p>Nach der ausdrücklich gewählten Projektregel in die Review-Spalte verschoben. Ergebnis und Qualität sind noch zu prüfen.</p> : null}
-      {state.autoReview?.state === 'pending' ? <p>Automatischer Review-Wechsel wartet auf die Abschlussbelege. Nach einem Neustart werden gespeicherte Belege erneut geprüft.</p> : null}
-      {state.autoReview?.state === 'skipped' ? <p>Automatischer Review-Wechsel blieb aus: {state.autoReview.reason === 'turn' ? 'ein strukturierter Codex-Turn-Abschluss fehlt oder ein Fehler wurde gemeldet.'
+                : 'Dieser Lauf ist beendet. Sein gespeicherter Verlauf bleibt lesbar.')}</p>
+      {state.finalization?.processExitedAt ? <p>{t.rich('Prozessende erfasst: {0}. Git-Ergebnisaufnahme: {1}.', time(state.finalization.processExitedAt),
+        t(state.finalization.gitCapture === 'pending' ? 'läuft noch' : state.finalization.gitCapture === 'captured' ? 'gespeichert' : 'fehlgeschlagen'))}</p> : null}
+      {state.finalization?.reviewMarkedAt ? <p>{t.rich('Zur Prüfung vorgemerkt: {0}.', time(state.finalization.reviewMarkedAt))}</p> : null}
+      {state.autoReview?.state === 'moved' ? <p>{t('Nach der ausdrücklich gewählten Projektregel in die Review-Spalte verschoben. Ergebnis und Qualität sind noch zu prüfen.')}</p> : null}
+      {state.autoReview?.state === 'pending' ? <p>{t('Automatischer Review-Wechsel wartet auf die Abschlussbelege. Nach einem Neustart werden gespeicherte Belege erneut geprüft.')}</p> : null}
+      {state.autoReview?.state === 'skipped' ? <p>{t('Automatischer Review-Wechsel blieb aus: {0}', t(state.autoReview.reason === 'turn' ? 'ein strukturierter Codex-Turn-Abschluss fehlt oder ein Fehler wurde gemeldet.'
         : state.autoReview.reason === 'git' ? 'die Git-Ergebnisaufnahme fehlt oder ist fehlgeschlagen.'
           : state.autoReview.reason === 'no-change' ? 'kein neuer Git-Commit oder eine nach sauberem Start erfasste Dateiänderung ist belegt.'
           : state.autoReview.reason === 'process' ? 'ein erfolgreicher Prozessabschluss ist nicht belegt.'
             : state.autoReview.reason === 'revision' ? 'Karte oder aktueller Lauf haben sich geändert.'
               : state.autoReview.reason === 'route' ? 'das gewählte Review-Ziel wurde geändert oder ist nicht mehr geeignet.'
                 : state.autoReview.reason === 'session' ? 'dieser Lauf entspricht nicht mehr dem direkten Codex-Einzelstart.'
-                  : 'die Kartenverschiebung konnte nicht sicher gespeichert werden.'}</p> : null}
-      {state.signal === 'offline' ? <p>Automatische Workflow-Schritte und die Warteschlange werden pausiert. Ein bereits laufender PTY wird nicht automatisch gestoppt.</p> : null}
-      {state.events.length ? <details><summary>Netzbeobachtungen ({state.events.length})</summary><ol>{state.events.slice(0, 6).map((event, index) => <li key={`${event.observedAt}-${index}`}><time dateTime={event.observedAt}>{time(event.observedAt)}</time> · {event.signal === 'offline' ? 'offline' : 'online'}</li>)}</ol></details> : <p>Für diesen Lauf ist noch kein Netzwechsel gespeichert.</p>}
+                  : 'die Kartenverschiebung konnte nicht sicher gespeichert werden.'))}</p> : null}
+      {state.signal === 'offline' ? <p>{t('Automatische Workflow-Schritte und die Warteschlange werden pausiert. Ein bereits laufender PTY wird nicht automatisch gestoppt.')}</p> : null}
+      {state.events.length ? <details><summary>{t('Netzbeobachtungen ({0})', state.events.length)}</summary><ol>{state.events.slice(0, 6).map((event, index) => <li key={`${event.observedAt}-${index}`}>{time(event.observedAt)} · {t(event.signal === 'offline' ? 'offline' : 'online')}</li>)}</ol></details> : <p>{t('Für diesen Lauf ist noch kein Netzwechsel gespeichert.')}</p>}
     </>;
 }

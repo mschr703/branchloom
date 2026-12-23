@@ -315,3 +315,24 @@ it('explains a failed read without internal words or a stale notice', async () =
   expect(page().querySelector('[role="alert"]')!.textContent).toBe('Die Änderungen konnten nicht gelesen werden: Der gespeicherte Worktree fehlt.');
   expect(text()).not.toContain('Der Git-Stand hat sich geändert');
 });
+
+describe('a refused request', () => {
+  const missing = new Error("Error invoking remote method 'studio:any': Error: Für diese Karte gibt es keinen Git-Worktree.");
+  const words = [['en', 'This card has no Git worktree.'], ['fr', 'Cette carte n’a pas de worktree Git.'],
+    ['zh-CN', '此卡片没有 Git 工作树。'], ['ru', 'У этой карточки нет рабочего дерева Git.']] as const;
+
+  it.each(words)('gives the reason in %s when the changes or the comments cannot be read', async (language, reason) => {
+    read.mockRejectedValue(missing); await render(language);
+    expect(text()).toContain(reason);
+    read.mockImplementation(async (_card: string, view: CardDiffView) => preview(view)); comments.mockRejectedValue(missing);
+    await choose(scope(), 'working');
+    expect(text()).toContain(reason);
+    expect(text()).not.toContain('Für diese Karte');
+  });
+
+  it.each(words)('gives the reason in %s when a passage cannot be opened', async (language, reason) => {
+    expand.mockRejectedValue(missing); await render(language);
+    await click(page().querySelector<HTMLButtonElement>('.review-diff-fold')!);
+    expect(text()).toContain(reason);
+  });
+});

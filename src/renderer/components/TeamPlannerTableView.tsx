@@ -14,6 +14,7 @@ import type { LanguagePreference } from '../language';
 import { plannedDayLabel } from '../planned-day';
 import { validCalendarDate } from '../../shared/card-schedule';
 import type { BoardTableSort } from '../board-view-preference';
+import { shownText } from '../marked-text-language';
 import { projectMemberColor, type TeamMemberColor } from '../../shared/team-member-color';
 import './team-planner-table-view.css';
 import './team-member-color.css';
@@ -127,7 +128,7 @@ export function TeamPlannerTableView({ checkbox, actions, board, allCards = boar
                   card.runGate?.canStart === false ? 'team-dependency-' + card.id : null,
                   card.coordination?.openQuestions ? 'team-question-' + card.id : null,
                   people?.length ? 'team-card-presence-' + card.id : null,
-                ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${t('openDetails')}`} {...review.button}><span className="team-planner-table-id">{review.check}#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
+                ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${shownText(language, card.title)} · ${t('openDetails')}`} {...review.button}><span className="team-planner-table-id">{review.check}#{card.id.slice(0, 6)}</span><strong>{shownText(language, card.title)}</strong>
                   <BoardCardLabels labels={card.labels} id={'team-labels-' + card.id} />
                   <TeamRunBlocker card={card} cards={allCards} language={language} />
                   <TeamQuestionHint cardId={card.id} link={card.coordination} language={language} />
@@ -135,7 +136,7 @@ export function TeamPlannerTableView({ checkbox, actions, board, allCards = boar
                 </button><ReviewMarks id={card.id} table />{!edits.editor && !review.check && actions?.(card)}</td>
                 <td data-label={t('responsibility')}><span className="team-planner-table-owner">{owner.initials ? <span className="team-planner-table-avatar" data-color={owner.color} aria-hidden="true">{owner.initials}</span> : null}<span>{owner.name}</span></span></td>
                 <td data-label={t('nextStep')} className={card.nextStep?.trim() ? '' : 'team-planner-table-muted'}>
-                  <div className="planner-table-next-cell"><span>{card.nextStep?.trim() || t('notSet')}</span>{!review.check && edits.trigger(card, 'area')}</div>
+                  <div className="planner-table-next-cell"><span>{shownText(language, card.nextStep?.trim() || t('notSet'))}</span>{!review.check && edits.trigger(card, 'area')}</div>
                 </td>
                 <td data-label={t('plannedDay')} className={card.plannedDueDate ? '' : 'team-planner-table-muted'}>
                   <div className="planner-table-date-cell"><span>{plannedDayLabel(card.plannedDueDate, language)}</span>{!review.check && edits.trigger(card, 'date')}</div>

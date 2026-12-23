@@ -5,6 +5,7 @@ import { MAX_KNOWLEDGE_QUESTION, MAX_KNOWLEDGE_SOURCES, type KnowledgeAnswer, ty
   type KnowledgeSource, type KnowledgeTarget } from '../../shared/local-knowledge';
 import { boardLabels } from '../board-language';
 import { languageLocale } from '../language';
+import { shownExcerpt } from '../marked-text-language';
 import { useUiLanguage } from '../ui-language';
 import { knowledgeText } from './local-knowledge-language';
 import { semanticText } from './local-semantic-language';
@@ -190,7 +191,7 @@ export function LocalKnowledgeSearch({ projectId, revision, localTaskComparison,
                 {asking && <input type="checkbox" checked={picked} disabled={running || (!picked && selected.length >= MAX_KNOWLEDGE_SOURCES)}
                   onChange={() => { setChecked(picked ? checked.filter(value => value !== id) : [...checked, id]); clearReply(); }} />}
                 <span><small>{typeName(hit)} · {new Date(hit.updatedAt).toLocaleString(languageLocale(language))}
-                  {hit.archived && ' · ' + labels('archived')}</small><bdi>{hit.title}</bdi>{hit.snippet && <span>{hit.snippet}</span>}</span>
+                  {hit.archived && ' · ' + labels('archived')}</small><bdi>{hit.title}</bdi>{hit.snippet && <span>{shownExcerpt(language, hit)}</span>}</span>
               </label>
               <div>{direct && <button type="button" className="text-button" disabled={running} onClick={() => open(hit)}>
                 {t('open')} <ArrowUpRight size={14} aria-hidden /></button>}
