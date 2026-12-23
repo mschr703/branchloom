@@ -33,9 +33,18 @@ export function releaseQuietTerminal(child: IPty): void {
   child.kill = signal => { release(); kill(signal); };
 }
 
+/**
+ * On Windows, node-pty writes input into a pipe and leaves its errors to nobody. If a program stops while text is
+ * still on its way, the failed write would reach the person as an error of the whole app. Nobody can read that text
+ * any more, and the end of the program is reported separately.
+ */
+export function dropLateInput(child: IPty): void {
+  (child as unknown as { _agent?: { inSocket?: EventEmitter } })._agent?.inSocket?.on('error', () => undefined);
+}
+
 /** Start a program in a terminal that can be stopped even if the program never prints anything. */
 export const spawn: typeof spawnPty = (file, args, options) => {
   const child = spawnPty(file, args, options);
-  if (process.platform === 'win32') releaseQuietTerminal(child);
+  if (process.platform === 'win32') { dropLateInput(child); releaseQuietTerminal(child); }
   return child;
 };

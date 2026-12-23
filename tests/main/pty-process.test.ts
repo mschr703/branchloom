@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IPty } from 'node-pty';
 import { afterEach, expect, it, vi } from 'vitest';
-import { releaseQuietTerminal, spawn } from '../../src/main/pty-process';
+import { dropLateInput, releaseQuietTerminal, spawn } from '../../src/main/pty-process';
 
 const load = createRequire(import.meta.url);
 
@@ -16,7 +16,7 @@ class QuietConsole {
   readonly fd = -1;
   readonly pty = 1;
   readonly outSocket = Object.assign(new EventEmitter(), { readable: true });
-  readonly inSocket = { write: vi.fn() };
+  readonly inSocket = Object.assign(new EventEmitter(), { write: vi.fn() });
   readonly kill = vi.fn();
   readonly resize = vi.fn();
   readonly onError = vi.fn();
@@ -92,6 +92,13 @@ it('delivers waiting input and a new size to a program that reads before it prin
   expect(received.join('')).toBe('');
 });
 
+it('survives text that a closing console no longer takes', () => {
+  const { agent, child } = quietTerminal();
+  expect(() => agent.inSocket.emit('error', Object.assign(new Error('write EOF'), { code: 'EOF' }))).toThrow('write EOF');
+  dropLateInput(child);
+  expect(() => agent.inSocket.emit('error', Object.assign(new Error('write EOF'), { code: 'EOF' }))).not.toThrow();
+});
+
 it.each(['output', 'exit'] as const)('stops watching after the first %s', reason => {
   vi.useFakeTimers();
   const { agent, child } = quietTerminal();
@@ -115,6 +122,26 @@ function hideConsoleStart(child: IPty) {
 }
 
 const running = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+it.runIf(process.platform === 'win32')('stops a real program while a long text is still on its way to it', async () => {
+  const failures: string[] = [], note = (error: Error) => { failures.push(error.message); };
+  process.on('uncaughtException', note);
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cols: 100, rows: 30 });
+  try {
+    let ended = false;
+    child.onExit(() => { ended = true; });
+    await vi.waitFor(() => { expect(child.pid).toBeGreaterThan(0); }, { timeout: 20_000, interval: 10 });
+    await new Promise(resolve => setTimeout(resolve, 500));
+    for (let part = 0; part < 200; part++) child.write('long prompt '.repeat(300));
+    child.kill();
+    await vi.waitFor(() => { expect(ended).toBe(true); }, { timeout: 10_000, interval: 50 });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(failures).toEqual([]);
+  } finally {
+    process.off('uncaughtException', note);
+    try { child.kill(); } catch { /* Already closed. */ }
+  }
+}, 60_000);
 
 it.runIf(process.platform === 'win32')('ends a real quiet process and passes input to another one', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-quiet-terminal-'));
