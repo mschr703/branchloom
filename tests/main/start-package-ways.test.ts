@@ -1,0 +1,191 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { previewAgentHandoff, startAgentHandoff } from '../../src/main/agent-handoff';
+import * as launchers from '../../src/main/agent-launcher';
+import { createCardCriterion } from '../../src/main/card-acceptance';
+import { addCardContextReference } from '../../src/main/card-context';
+import { cardConversation, sendCardMessage } from '../../src/main/card-conversation';
+import { SessionRunner, type CardStart } from '../../src/main/cli';
+import { phaseWaits, setPhaseRules } from '../../src/main/phase-rules';
+import { approvePhaseStart } from '../../src/main/phase-start';
+import { ProjectQueueEngine } from '../../src/main/queue';
+import { sessionRunEvidence } from '../../src/main/session-evidence';
+import { StudioStore } from '../../src/main/store';
+import { confirmTaskRevision, taskRevisionHistory } from '../../src/main/task-revisions';
+import { WorkflowEngine } from '../../src/main/workflows';
+
+const cleanup: Array<() => void | Promise<void>> = [];
+afterEach(async () => { vi.restoreAllMocks(); for (const done of cleanup.splice(0).reverse()) await done(); });
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
+  { cwd, encoding: 'utf8', windowsHide: true }).trim();
+
+/** A simulated agent that only stores the task it was given. No real CLI and no model take part. */
+function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-start-ways-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }));
+  const repo = join(root, 'garden'), log = join(root, 'tasks.jsonl'), script = join(root, 'agent.cjs');
+  mkdirSync(repo);
+  writeFileSync(join(repo, 'plan.md'), 'Beete\n');
+  git(repo, 'init', '-q'); git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Baseline');
+  writeFileSync(script, `const fs = require('node:fs'), args = process.argv.slice(2);
+    if (args[0] === '--version') { console.log('simulated 1.0'); process.exit(0); }
+    fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args.at(-1)) + '\\n');
+    const at = args.indexOf('--output-last-message');
+    if (at >= 0) fs.writeFileSync(args[at + 1], 'Simulated report of the working agent.\\n[JARVIS_STEP_DONE]');`);
+  vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [script] });
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  cleanup.push(() => store.close());
+  const project = store.createProject({ name: 'Garden', path: repo });
+  const codex = store.saveAgent({ name: 'Simulated Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true });
+  const second = store.saveAgent({ name: 'Second Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true });
+  const columns = store.snapshot(project.id).columns;
+  const card = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Erntetag am Beet anzeigen',
+    description: 'Jedes Beet zeigt den Tag der nächsten Ernte.' });
+  createCardCriterion(store, { cardId: card.id, text: 'Der Erntetag steht an jedem Beet.' });
+  addCardContextReference(store, { cardId: card.id, kind: 'file', target: 'plan.md' });
+  let engine: WorkflowEngine | null = null, released = 0;
+  const runner = new SessionRunner(store, () => undefined, (session, message) => engine?.onSessionFinished(session, message),
+    null, null, undefined, null, undefined, () => { released++; });
+  cleanup.push(async () => { runner.dispose(); await new Promise((resolve) => setTimeout(resolve, 200)); });
+  // Look at the preview at the very moment of each start, whoever asks for it.
+  const previews: string[] = [], inputs: CardStart[] = [];
+  const start = runner.start.bind(runner);
+  vi.spyOn(runner, 'start').mockImplementation((input) => { inputs.push(input); previews.push(runner.previewStart(input).text); return start(input); });
+  const delivered = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string) : [];
+  const settled = async (count: number) => {
+    await vi.waitFor(() => { expect(delivered()).toHaveLength(count); expect(released).toBeGreaterThanOrEqual(count); }, { timeout: 15_000, interval: 50 });
+    expect(delivered()).toEqual(previews);
+    return delivered();
+  };
+  return { root, repo, store, project, columns, card, codex, second, runner, inputs, delivered, settled, useEngine: (next: WorkflowEngine) => { engine = next; return next; } };
+}
+
+const everything = ['Task: Erntetag am Beet anzeigen', 'Jedes Beet zeigt den Tag der nächsten Ernte.', '1. Der Erntetag steht an jedem Beet.', '- plan.md'];
+function complete(text: string) {
+  for (const part of everything) expect([part, text.split(part).length - 1]).toEqual([part, 1]);
+}
+
+describe('one text for every way to start a card', () => {
+  it('card window: whole package, and with a task of their own still the title', async () => {
+    const f = fixture();
+    const window = { cardId: f.card.id, agentId: f.codex.id, mode: 'one-shot' as const, directCardStart: true };
+    const session = f.runner.start(window);
+    complete((await f.settled(1))[0]!);
+    expect(sessionRunEvidence(f.store, { projectId: f.project.id, sessionId: session.id }).startPackage)
+      .toMatchObject({ parts: [{ id: 'title' }, { id: 'description' }, { id: 'criteria', count: 1 }, { id: 'references', count: 1 }], left: [] });
+    f.runner.start({ ...window, prompt: 'Nur Beet 2.', leaveOut: ['description', 'references'] });
+    const own = (await f.settled(2))[1]!;
+    expect(own).toContain('Task: Erntetag am Beet anzeigen');
+    expect(own).toContain('Instruction from the user for this run:\nNur Beet 2.');
+    expect(own).toContain('1. Der Erntetag steht an jedem Beet.');
+    expect(own).not.toMatch(/Jedes Beet zeigt|plan\.md/);
+  }, 40_000);
+
+  it('column start and approved start: whole package', async () => {
+    const f = fixture();
+    const column = f.columns[1]!;
+    f.store.updateColumn({ id: column.id, agentId: f.codex.id });
+    const expected = { start: 'none', access: 'profile', next: 'project', nextColumnId: null } as const;
+    setPhaseRules(f.store, { projectId: f.project.id, columnId: column.id, rules: { ...expected, start: 'ask' }, expected });
+    f.store.moveCard({ id: f.card.id, columnId: column.id });
+    const wait = phaseWaits(f.store, f.project.id)[f.card.id]!;
+    await approvePhaseStart(f.store, f.runner, { projectId: f.project.id, cardId: f.card.id, entry: (wait as { entry: string }).entry });
+    // Interactive Codex receives the same text as its first argument.
+    complete((await f.settled(1))[0]!);
+  }, 40_000);
+
+  it('workflow step and independent review: stage for the worker, evidence without its report for the reviewer', async () => {
+    const f = fixture();
+    const engine = f.useEngine(new WorkflowEngine(f.store, f.runner));
+    const flow = f.store.createWorkflow({ projectId: f.project.id, name: 'Garden route', cardIds: [f.card.id], steps: [
+      { id: 'write', columnId: f.columns[2]!.id, agentId: f.codex.id, requireApproval: false, useWorktree: true },
+      { id: 'review', columnId: f.columns[3]!.id, agentId: f.second.id, requireApproval: true, useWorktree: true, qualityReview: true }] });
+    engine.setState({ id: flow.id, state: 'running' });
+    const [worker] = await f.settled(1);
+    complete(worker!);
+    expect(worker).toContain(`Current stage: ${f.columns[2]!.name} (step 1 of 2)`);
+    expect(worker).not.toContain('Garden route');
+    await vi.waitFor(() => expect(f.store.workflow(flow.id).state).toBe('paused'));
+    const tree = f.store.cardWorktree(f.card.id)!.path;
+    writeFileSync(join(tree, 'harvest.md'), 'Tag 90\n');
+    git(tree, 'add', '.'); git(tree, 'commit', '-qm', 'Show harvest');
+    f.store.approveStep(flow.id, 1);
+    engine.setState({ id: flow.id, state: 'running' });
+    const review = (await f.settled(2))[1]!;
+    expect(f.inputs[1]!.readOnly).toBe(true);
+    expect(review).toContain('Task: Erntetag am Beet anzeigen');
+    expect(review).toContain('1. Der Erntetag steht an jedem Beet.');
+    expect(review).toContain('diff --git a/harvest.md b/harvest.md');
+    expect(review).not.toMatch(/Simulated report|plan\.md/);
+  }, 60_000);
+
+  it('project queue: whole package for the card it picks', async () => {
+    const f = fixture();
+    const engine = f.useEngine(new WorkflowEngine(f.store, f.runner));
+    const template = f.store.createCard({ projectId: f.project.id, columnId: f.columns[4]?.id ?? f.columns[3]!.id, title: 'Vorlage' });
+    const route = f.store.createWorkflow({ projectId: f.project.id, name: 'Garden route', cardIds: [template.id],
+      steps: [{ id: 'write', columnId: f.columns[2]!.id, agentId: f.codex.id, requireApproval: false }] });
+    const queue = new ProjectQueueEngine(f.store, engine);
+    cleanup.push(() => queue.dispose());
+    queue.setState({ projectId: f.project.id, state: 'running', templateWorkflowId: route.id });
+    complete((await f.settled(1))[0]!);
+  }, 40_000);
+
+  it('another attempt: whole package plus the reason of a change since the last run', async () => {
+    const f = fixture();
+    const window = { cardId: f.card.id, agentId: f.codex.id, mode: 'one-shot' as const, directCardStart: true };
+    f.runner.start(window);
+    await f.settled(1);
+    const key = { projectId: f.project.id, cardId: f.card.id };
+    confirmTaskRevision(f.store, { ...key, title: f.card.title, description: 'Jedes Beet zeigt den Monat der Ernte.', reason: 'Tage sind zu genau.',
+      expectedContentRevision: taskRevisionHistory(f.store, key).contentRevision });
+    f.runner.start(window);
+    const again = (await f.settled(2))[1]!;
+    expect(again.split('Jedes Beet zeigt den Monat der Ernte.')).toHaveLength(2);
+    expect(again).toContain('Tage sind zu genau.');
+    expect(taskRevisionHistory(f.store, key).revisions[0]!.delivery).toBe('included');
+    f.runner.start(window);
+    expect((await f.settled(3))[2]).not.toContain('Tage sind zu genau.');
+  }, 60_000);
+
+  it('change of agent: the same parts plus the released passages', async () => {
+    const f = fixture();
+    const source = f.store.createSession({ cardId: f.card.id, agentId: f.codex.id });
+    f.store.finishSession(source.id, 'exited', 0);
+    const preview = previewAgentHandoff(f.store, { projectId: f.project.id, cardId: f.card.id, sourceSessionId: source.id, targetAgentId: f.second.id, useWorktree: false });
+    startAgentHandoff(f.store, f.runner, { preview, selected: preview.passages.map(({ id, fingerprint, text }) => ({ id, fingerprint, text })) });
+    const text = (await f.settled(1))[0]!;
+    complete(text);
+    expect(text).toContain('### Letzter Kartenlauf');
+  }, 40_000);
+
+  it('card conversation: whole package plus earlier messages, the newest one last', async () => {
+    const f = fixture();
+    const key = { projectId: f.project.id, cardId: f.card.id, agentId: f.codex.id };
+    const send = (text: string) => {
+      const { token, route, checkout } = cardConversation(f.store, f.runner, key);
+      sendCardMessage(f.store, f.runner, { ...key, token, route, text, useWorktree: checkout === 'worktree' });
+    };
+    send('Beginne mit Beet 1.');
+    complete((await f.settled(1))[0]!);
+    send('Jetzt Beet 2.');
+    const followUp = (await f.settled(2))[1]!;
+    complete(followUp);
+    expect(followUp.indexOf('Beginne mit Beet 1.')).toBeLessThan(followUp.indexOf('Latest user request:\nJetzt Beet 2.'));
+  }, 60_000);
+
+  it('refuses a task that is too long before anything starts and names the surplus', () => {
+    const f = fixture();
+    f.store.updateCard({ id: f.card.id, description: 'd'.repeat(30_000) });
+    const input = { cardId: f.card.id, agentId: f.codex.id, mode: 'one-shot' as const, useWorktree: true, directCardStart: true };
+    const { surplus } = f.runner.previewStart(input);
+    expect(surplus).toBeGreaterThan(0);
+    expect(() => f.runner.start(input)).toThrow(`Der Startauftrag ist um ${surplus} Zeichen zu lang.`);
+    expect(f.store.snapshot(f.project.id).sessions).toHaveLength(0);
+    expect(f.store.cardWorktree(f.card.id)).toBeNull();
+  });
+});

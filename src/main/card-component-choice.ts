@@ -241,9 +241,10 @@ export function cardComponentChoiceContext(store: StudioStore, cardId: string, c
   store.card(cardId);
   const selected = contextRows(store, cardId, checkout);
   if (!selected.length) return '';
+  // The checksums were compared just now. The agent needs the names and places, not the proof.
   return `Approved component references for this card (source files checked in this checkout):\n${JSON.stringify(selected.map((row) => ({
-    name: row.name, importPath: row.path, sourceLine: row.line, sourceSha256: row.source_fingerprint, purpose: row.purpose,
-    variants: variantsFor(store, cardId, row.id).map((item) => ({ label: item.label, previewUrl: item.previewUrl, qaReportId: item.reportId, capturedAt: item.capturedAt, sourceSha256: item.sourceFingerprint })),
+    name: row.name, importPath: row.path, sourceLine: row.line, purpose: row.purpose,
+    variants: variantsFor(store, cardId, row.id).map((item) => ({ label: item.label, previewUrl: item.previewUrl })),
   })), null, 2)}\nUse these existing components where appropriate. Do not silently substitute a changed source. Variant screenshots came from explicitly chosen local app routes; their association with the export was supplied by the user and is not statically verified.`;
 }
 

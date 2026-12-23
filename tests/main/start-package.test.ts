@@ -1,0 +1,375 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createCardCriterion } from '../../src/main/card-acceptance';
+import { addCardContextReference } from '../../src/main/card-context';
+import { createReviewComment, previewCardDiff } from '../../src/main/diff-review';
+import { ensureCardWorktree } from '../../src/main/git-worktree';
+import { createReviewRuleFromComment, updateReviewRule } from '../../src/main/review-rules';
+import { DONE_MARKER, REVIEW_PASS_MARKER } from '../../src/main/run-markers';
+import { cardStartParts, composeStart, type StartRequest } from '../../src/main/start-package';
+import { StudioStore } from '../../src/main/store';
+import { confirmTaskRevision, recordTaskRevisionInLaunch, taskRevisionHistory } from '../../src/main/task-revisions';
+import { createWhiteboardEdge, createWhiteboardNode } from '../../src/main/whiteboard';
+import { START_TEXT_LIMIT, type StartPartChoice } from '../../src/shared/start-package';
+
+const cleanup: Array<() => void> = [];
+afterEach(() => { for (const done of cleanup.splice(0)) done(); });
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
+  { cwd, encoding: 'utf8', windowsHide: true }).trim();
+const times = (text: string, part: string) => text.split(part).length - 1;
+const secret = 'ghp_' + 'a'.repeat(25);
+
+function fixture(description = 'Jedes Beet zeigt den Tag der nächsten Ernte.') {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-start-package-'));
+  const repo = join(root, 'garden');
+  mkdirSync(join(repo, 'src'), { recursive: true });
+  writeFileSync(join(repo, 'src', 'beds.ts'), 'export const beds = 3;\n');
+  writeFileSync(join(repo, 'plan.md'), 'Beete\n');
+  git(repo, 'init', '-q');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-qm', 'Baseline');
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  cleanup.push(() => { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); });
+  const project = store.createProject({ name: 'Garden', path: repo });
+  const columnId = store.snapshot(project.id).columns[0]!.id;
+  const card = store.createCard({ projectId: project.id, columnId, title: 'Erntetag am Beet anzeigen', description });
+  const agent = store.saveAgent({ name: 'Fixture', kind: 'custom', command: process.execPath, args: [], model: null, enabled: true });
+  const start = (request: Partial<StartRequest> = {}, leaveOut: StartPartChoice[] = []) => composeStart(cardStartParts(store,
+    { cardId: card.id, checkout: { path: repo, ownFolder: false }, ...request }), leaveOut);
+  const other = (title: string) => store.createCard({ projectId: project.id, columnId, title });
+  const run = (state: 'exited' | 'failed' = 'exited') => {
+    const session = store.createSession({ cardId: card.id, agentId: agent.id });
+    store.finishSession(session.id, state, state === 'exited' ? 0 : 1);
+    return session;
+  };
+  const worktree = () => {
+    const tree = ensureCardWorktree(store, card.id);
+    writeFileSync(join(tree.path, 'src', 'beds.ts'), 'export const beds = 4;\n');
+    git(tree.path, 'commit', '-qam', 'More beds');
+    return { path: tree.path, ownFolder: true };
+  };
+  const comment = (body: string) => createReviewComment(store, { cardId: card.id, body, filePath: 'src/beds.ts', side: 'new', line: 1,
+    fingerprint: previewCardDiff(store, card.id)!.fingerprint });
+  const rule = (body: string) => createReviewRuleFromComment(store, { projectId: project.id, sourceKind: 'diff', sourceId: comment(body).id });
+  const question = (text: string, answer: string, at: string, revision = 0) => {
+    const session = run(), id = randomUUID(), answerId = randomUUID();
+    store.db.prepare('INSERT INTO agent_question_answers (id, project_id, answer, created_at) VALUES (?, ?, ?, ?)').run(answerId, project.id, answer, at);
+    store.db.prepare(`INSERT INTO agent_questions (id, project_id, card_id, session_id, request_id, card_revision, question, asked_at, answer_id, delivery, delivered_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'delivered', ?)`).run(id, project.id, card.id, session.id, randomUUID(), revision, text, at, answerId, at);
+    return id;
+  };
+  const qa = (status: 'passed' | 'failed', head: string, url = 'http://localhost:4173/beds?token=x') => {
+    const at = new Date(Date.now() + 1000).toISOString();
+    const diagnostics = status === 'failed' ? [{ id: randomUUID(), kind: 'console', message: 'beds is undefined', pageUrl: url, sourceUrl: null, line: null, capturedAt: at }] : [];
+    store.db.prepare(`INSERT INTO card_qa_reports (id, card_id, project_id, requested_url, started_at, ended_at, status, diagnostics_json, viewport_width, viewport_height, git_evidence_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1440, 900, ?)`).run(randomUUID(), card.id, project.id, url, at, at, status, JSON.stringify(diagnostics),
+      JSON.stringify({ scope: 'project', startHead: head, endHead: head, dirtyAtStart: false, dirtyAtEnd: false, state: 'clean' }));
+  };
+  const revise = (next: string, reason: string) => confirmTaskRevision(store, { projectId: project.id, cardId: card.id, title: store.card(card.id).title,
+    description: next, reason, expectedContentRevision: taskRevisionHistory(store, { projectId: project.id, cardId: card.id }).contentRevision }).revisions[0]!;
+  const split = (parentId: string, ...children: string[]) => children.forEach((id, position) => store.db.prepare(
+    'INSERT INTO card_splits (id, parent_card_id, child_card_id, position, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(randomUUID(), parentId, id, position, new Date().toISOString()));
+  return { store, repo, project, card, agent, start, other, run, worktree, comment, rule, question, qa, revise, split };
+}
+
+describe('what a card hands to an agent', () => {
+  it('delivers every part of a complete card exactly once', () => {
+    const f = fixture();
+    f.store.updateCard({ id: f.card.id, planningArea: 'Übersicht', labels: ['Oberfläche', 'Ernte'], nextStep: 'Beet 4 prüfen' });
+    createCardCriterion(f.store, { cardId: f.card.id, text: 'Der Erntetag steht an jedem Beet.' });
+    createCardCriterion(f.store, { cardId: f.card.id, text: 'Ohne Aussaat steht dort kein Datum.' });
+    const parent = f.other('Beetübersicht'), sibling = f.other('Gießplan anzeigen');
+    f.split(parent.id, f.card.id, sibling.id);
+    addCardContextReference(f.store, { cardId: f.card.id, kind: 'file', target: 'plan.md' });
+    addCardContextReference(f.store, { cardId: f.card.id, kind: 'url', target: 'https://docs.example.com/harvest?session=1#top' });
+    const own = createWhiteboardNode(f.store, { projectId: f.project.id, title: f.card.title, description: f.card.description, x: 0, y: 0,
+      reference: { kind: 'card', cardId: f.card.id } });
+    const sketch = createWhiteboardNode(f.store, { projectId: f.project.id, title: 'Erntekalender', description: 'Zeigt zwölf Wochen', x: 200, y: 0 });
+    const arrow = createWhiteboardEdge(f.store, { projectId: f.project.id, sourceId: own.id, targetId: sketch.id, label: 'liefert Daten' });
+    f.store.db.prepare('INSERT INTO whiteboard_edge_cards (edge_id, card_id, created_at) VALUES (?, ?, ?)').run(arrow.id, f.card.id, arrow.createdAt);
+    f.question('Auch im Winter?', 'Nein, nur bis Oktober.', '2026-12-20T10:00:00.000Z');
+    const checkout = f.worktree();
+    f.rule('Datumsangaben immer über die Sprachdatei.');
+    f.comment('Hier fehlt das vierte Beet.');
+
+    const { text, parts, left, surplus } = f.start({ checkout, ownTask: 'Beginne mit Beet 1.' });
+    for (const once of ['Erntetag am Beet anzeigen\n', 'Jedes Beet zeigt den Tag der nächsten Ernte.', 'Beginne mit Beet 1.',
+      'Done when:', '1. Der Erntetag steht an jedem Beet.', '2. Ohne Aussaat steht dort kein Datum.', 'Area: Übersicht · Labels: Oberfläche, Ernte',
+      'Beet 4 prüfen', 'Beetübersicht', 'Gießplan anzeigen', 'plan.md', 'https://docs.example.com/harvest', 'Zeigt zwölf Wochen',
+      'liefert Daten', 'Auch im Winter?', 'Nein, nur bis Oktober.', 'Hier fehlt das vierte Beet.'])
+      expect([once, times(text, once)]).toEqual([once, 1]);
+    // A rule keeps the wording of the comment it came from, so that comment repeats it on purpose until the code changes.
+    expect(text).toContain('Project rules from the user:\n- Datumsangaben immer über die Sprachdatei.');
+    expect(text).toContain('src/beds.ts:1');
+    expect(text).toContain('- "Erntekalender": Zeigt zwölf Wochen\n- this card -> "Erntekalender" (liefert Daten). This arrow stands for this card.');
+    expect(text).not.toMatch(/session=1|#top|\[whiteboard|shape:|[a-f0-9]{40}/);
+    expect(parts.map((part) => [part.id, part.count])).toEqual([['title', undefined], ['area', undefined], ['description', undefined], ['own-task', undefined],
+      ['criteria', 2], ['next-step', undefined], ['split', 1], ['findings', 2], ['answers', 1], ['references', 2], ['rules', 1], ['whiteboard', 2]]);
+    expect(parts.reduce((sum, part) => sum + part.characters, 0)).toBeLessThanOrEqual(text.length);
+    expect([left, surplus]).toEqual([[], 0]);
+  });
+
+  it('adds no empty headings to an empty card', () => {
+    const f = fixture('');
+    expect(f.start().text).toBe('Work on this card in the current project folder.\n\nTask: Erntetag am Beet anzeigen');
+  });
+
+  it('keeps the title with a task of their own and never repeats the description', () => {
+    const f = fixture();
+    const alone = f.start({ ownTask: 'Nur Beet 2.' }, ['description']);
+    expect(alone.text).toContain('Task: Erntetag am Beet anzeigen');
+    expect(alone.text).toContain('Nur Beet 2.');
+    expect(alone.text).not.toContain('Jedes Beet zeigt');
+    expect(alone.left).toEqual([{ id: 'description', reason: 'chosen' }]);
+    const copied = f.start({ ownTask: `${f.card.description}\r\nBeginne mit Beet 1.` });
+    expect(times(copied.text, 'Jedes Beet zeigt')).toBe(1);
+    // Without a task of their own nobody can drop the only task there is.
+    expect(f.start({}, ['description']).text).toContain('Jedes Beet zeigt');
+    const short = fixture('Beet');
+    expect(short.start({ ownTask: 'Ein Beet umgraben' }).text).toContain('\n\nBeet\n\n');
+  });
+
+  it('says it once when title, description and request are the same words', () => {
+    const f = fixture('Erntetag am Beet anzeigen');
+    expect(times(f.start().text, 'Erntetag am Beet anzeigen')).toBe(1);
+    const asked = f.start({ ownTask: 'Erntetag am Beet anzeigen', earlier: [] }).text;
+    expect(times(asked, 'Erntetag am Beet anzeigen')).toBe(1);
+    expect(asked).toContain('Latest user request:\nErntetag am Beet anzeigen');
+  });
+
+  it('asks for a check of every criterion and never shortens the list', () => {
+    const f = fixture();
+    for (let index = 1; index <= 30; index++) createCardCriterion(f.store, { cardId: f.card.id, text: `Punkt ${index} ${'x'.repeat(400)}` });
+    const { text, parts } = f.start();
+    expect(text).toContain('30. Punkt 30 ');
+    expect(text).toContain('Check each point yourself before you finish. Say which ones you could not check.');
+    expect(parts.find((part) => part.id === 'criteria')?.count).toBe(30);
+  });
+});
+
+describe('findings of the current state', () => {
+  it('leaves comments on an older state at home', () => {
+    const f = fixture();
+    const checkout = f.worktree();
+    f.comment('Alter Hinweis.');
+    expect(f.start({ checkout }).text).toContain('- src/beds.ts:1 (new side): Alter Hinweis.');
+    // The project folder does not contain the commented change.
+    expect(f.start().text).not.toContain('Alter Hinweis.');
+    writeFileSync(join(checkout.path, 'src', 'beds.ts'), 'export const beds = 5;\n');
+    expect(f.start({ checkout }).text).not.toContain('Alter Hinweis.');
+    f.comment('Neuer Hinweis.');
+    const next = f.start({ checkout }).text;
+    expect(next).toContain('Neuer Hinweis.');
+    expect(next).not.toContain('Alter Hinweis.');
+  });
+
+  it('names a failed browser check only while it describes this commit and nothing newer', () => {
+    const f = fixture();
+    const head = git(f.repo, 'rev-parse', 'HEAD');
+    f.qa('failed', '0'.repeat(40));
+    expect(f.start().text).not.toContain('Browser check');
+    f.qa('failed', head);
+    const failed = f.start().text;
+    expect(failed).toContain('Browser check failed on http://localhost:4173/beds (1440 × 900): beds is undefined');
+    expect(failed).not.toContain('token=x');
+    f.qa('passed', head);
+    expect(f.start().text).not.toContain('Browser check');
+  });
+
+  it('forgets a failed check as soon as another run worked on the card', () => {
+    const f = fixture();
+    f.qa('failed', git(f.repo, 'rev-parse', 'HEAD'));
+    expect(f.start().text).toContain('Browser check failed');
+    const session = f.run();
+    f.store.db.prepare('UPDATE sessions SET started_at = ? WHERE id = ?').run(new Date(Date.now() + 5000).toISOString(), session.id);
+    expect(f.start().text).not.toContain('Browser check');
+  });
+});
+
+describe('answers, sources and rules', () => {
+  it('passes the five newest answers, oldest first, and marks answers to an earlier text', () => {
+    const f = fixture();
+    const ids = [1, 2, 3, 4, 5, 6].map((day) => f.question(`Frage ${day}?`, `Antwort ${day}`, `2026-12-0${day}T10:00:00.000Z`, day === 2 ? -1 : 0));
+    const { text, parts, left } = f.start();
+    expect(text).not.toContain('Frage 1?');
+    expect(text.indexOf('Frage 2? Antwort 2')).toBeLessThan(text.indexOf('Frage 6? Antwort 6'));
+    expect(text).toContain('- Frage 2? Antwort 2 (given before the card last changed)');
+    expect(parts.find((part) => part.id === 'answers')?.count).toBe(5);
+    expect(left).toEqual([{ id: 'answers', reason: 'size', count: 1 }]);
+    // An answer the person already chose as project knowledge is not sent twice.
+    expect(f.start({ answered: [ids[5]!] }).text).not.toContain('Frage 6?');
+  });
+
+  it('names sources without reading them and skips a missing file', () => {
+    const f = fixture();
+    addCardContextReference(f.store, { cardId: f.card.id, kind: 'file', target: 'plan.md' });
+    addCardContextReference(f.store, { cardId: f.card.id, kind: 'folder', target: 'src' });
+    rmSync(join(f.repo, 'plan.md'));
+    expect(f.start().text).toMatch(/Read first if needed:\n- src\/$/);
+  });
+
+  it('sends enabled rules whole or not at all', () => {
+    const f = fixture();
+    f.worktree();
+    const off = f.rule('Ausgeschaltet.');
+    updateReviewRule(f.store, { projectId: f.project.id, id: off.id, enabled: false });
+    f.rule('R'.repeat(1900));
+    f.rule('L'.repeat(1500));
+    f.rule('Kurze Regel.');
+    const { text, left } = f.start();
+    expect(text).not.toContain('Ausgeschaltet.');
+    expect(text).toContain('- Kurze Regel.');
+    expect(text).toContain('L'.repeat(1500));
+    expect(text).not.toContain('RRR');
+    expect(left).toEqual([{ id: 'rules', reason: 'size', count: 1 }]);
+  });
+});
+
+describe('a task that changed', () => {
+  it('names the reason only when an earlier run knew the old task', () => {
+    const f = fixture();
+    f.revise('Jedes Beet zeigt die Kalenderwoche der Ernte.', 'Tage sind zu genau.');
+    expect(f.start().text).not.toContain('Tage sind zu genau.');
+    f.run();
+    f.revise('Jedes Beet zeigt den Monat der Ernte.', 'Wochen versteht niemand.');
+    const text = f.start().text;
+    expect(text).toContain('Wochen versteht niemand.');
+    expect(times(text, 'Jedes Beet zeigt den Monat der Ernte.')).toBe(1);
+    expect(times(text, 'Erntetag am Beet anzeigen')).toBe(1);
+  });
+
+  it('keeps the reason after a planning change and drops it once a run finished with it', () => {
+    const f = fixture();
+    f.run();
+    const revision = f.revise('Jedes Beet zeigt die Kalenderwoche der Ernte.', 'Tage sind zu genau.');
+    f.store.updateCard({ id: f.card.id, planningArea: 'Übersicht' });
+    expect(f.start().text).toContain('Tage sind zu genau.');
+    const stopped = f.store.createSession({ cardId: f.card.id, agentId: f.agent.id });
+    recordTaskRevisionInLaunch(f.store, { revisionId: revision.id, cardId: f.card.id, sessionId: stopped.id });
+    f.store.finishSession(stopped.id, 'failed', 1);
+    expect(f.start().text).toContain('Tage sind zu genau.');
+    f.store.db.prepare("UPDATE task_revisions SET delivery = 'prepared', target_session_id = NULL").run();
+    const done = f.store.createSession({ cardId: f.card.id, agentId: f.agent.id });
+    recordTaskRevisionInLaunch(f.store, { revisionId: revision.id, cardId: f.card.id, sessionId: done.id });
+    f.store.finishSession(done.id, 'exited', 0);
+    expect(f.start().text).not.toContain('Tage sind zu genau.');
+  });
+});
+
+describe('Whiteboard notes', () => {
+  it('drops the box of the card when the description already says the same', () => {
+    const f = fixture();
+    const box = (description: string) => createWhiteboardNode(f.store, { projectId: f.project.id, title: f.card.title, description, x: 0, y: 0,
+      reference: { kind: 'card', cardId: f.card.id } });
+    box(f.card.description);
+    expect(f.start().text).not.toContain('Whiteboard');
+    box('Mit einem kleinen Kalender.');
+    expect(f.start().text).toContain('Mit einem kleinen Kalender.');
+  });
+});
+
+describe('steps and reviews', () => {
+  it('gives a workflow step its place, its instruction and the end marker', () => {
+    const f = fixture();
+    const { text } = f.start({ stage: { name: 'Bauen', number: 2, total: 3, instruction: 'Zuerst die Tests.' } });
+    expect(text).toContain('Current stage: Bauen (step 2 of 3)');
+    expect(text).toContain('Zuerst die Tests.');
+    expect(text).toContain(`make ${DONE_MARKER} the exact final line`);
+    expect(times(text, 'Erntetag am Beet anzeigen')).toBe(1);
+  });
+
+  it('lets an independent review know the criteria, rules and answers, but no plans or notes of others', () => {
+    const f = fixture();
+    f.store.updateCard({ id: f.card.id, planningArea: 'Übersicht', nextStep: 'Beet 4 prüfen' });
+    createCardCriterion(f.store, { cardId: f.card.id, text: 'Der Erntetag steht an jedem Beet.' });
+    addCardContextReference(f.store, { cardId: f.card.id, kind: 'file', target: 'plan.md' });
+    f.question('Auch im Winter?', 'Nein.', '2026-12-20T10:00:00.000Z');
+    const checkout = f.worktree();
+    f.rule('Datumsangaben immer über die Sprachdatei.');
+    const { text, parts } = f.start({ checkout, review: { stage: 'Prüfen', targetHead: 'a'.repeat(40), sourceHead: 'b'.repeat(40), diff: 'diff --git a/x b/x' } });
+    expect(parts.map((part) => part.id)).toEqual(['title', 'description', 'criteria', 'answers', 'rules', 'review']);
+    expect(text).toMatch(/^Independently review the complete committed Git evidence below\. Do not call tools/);
+    expect(text).toContain('Judge each point from the evidence');
+    expect(text).toContain('<review-evidence>\ndiff --git a/x b/x\n</review-evidence>');
+    expect(text).not.toContain('Check each point yourself');
+    expect(text.trimEnd().endsWith('Otherwise explain the issue and omit the markers.')).toBe(true);
+    expect(text).toContain(REVIEW_PASS_MARKER);
+  });
+});
+
+describe('room and credentials', () => {
+  it('shortens in a fixed order and tells the agent what is missing', () => {
+    const f = fixture();
+    const checkout = f.worktree();
+    for (let index = 1; index <= 8; index++) f.rule(`Regel ${index} ${'r'.repeat(150)}`);
+    for (let index = 1; index <= 14; index++) {
+      writeFileSync(join(f.repo, `file-${index}-${'n'.repeat(60)}.md`), 'x');
+      addCardContextReference(f.store, { cardId: f.card.id, kind: 'file', target: `file-${index}-${'n'.repeat(60)}.md` });
+    }
+    createWhiteboardNode(f.store, { projectId: f.project.id, title: 'Skizze', description: 's'.repeat(300), x: 0, y: 0, reference: { kind: 'card', cardId: f.card.id } });
+    const request = { checkout };
+    const room = START_TEXT_LIMIT - f.start(request).text.length;
+    const shown = (own: number) => {
+      const result = f.start({ ...request, ownTask: 'o'.repeat(own) });
+      expect(result.text.length).toBeLessThanOrEqual(START_TEXT_LIMIT);
+      expect(result.surplus).toBe(0);
+      const count = (id: string) => result.parts.find((part) => part.id === id)?.count ?? 0;
+      return { result, counts: [count('whiteboard'), count('rules'), count('references'), count('findings')] };
+    };
+    expect(shown(room - 200).counts).toEqual([1, 8, 14, 8]);
+    const first = shown(room + 100);
+    expect(first.counts).toEqual([0, 8, 14, 8]);
+    expect(first.result.text).toContain('Left out because this task was too long: Whiteboard notes.');
+    expect(first.result.left).toContainEqual({ id: 'whiteboard', reason: 'size' });
+    expect(shown(room + 600).counts).toEqual([0, 5, 14, 8]);
+    expect(shown(room + 950).counts).toEqual([0, 5, 10, 8]);
+    const last = shown(room + 1100);
+    expect(last.counts).toEqual([0, 5, 10, 5]);
+    expect(last.result.text).toContain('(3 more are not listed here.)');
+    expect(last.result.left).toContainEqual({ id: 'rules', reason: 'size', count: 3 });
+  });
+
+  it('never shortens the task itself and counts what is too much', () => {
+    const f = fixture('d'.repeat(30_000));
+    createCardCriterion(f.store, { cardId: f.card.id, text: 'Der Erntetag steht an jedem Beet.' });
+    f.store.updateCard({ id: f.card.id, planningArea: 'Übersicht' });
+    const { text, surplus, parts } = f.start();
+    expect(text).toContain('d'.repeat(30_000));
+    expect(text).toContain('Der Erntetag steht an jedem Beet.');
+    expect(parts.map((part) => part.id)).toEqual(['title', 'description', 'criteria']);
+    expect(surplus).toBe(text.length - START_TEXT_LIMIT);
+    expect(surplus).toBeGreaterThan(0);
+  });
+
+  it('drops only an optional part with credentials and stops for the task itself', () => {
+    const f = fixture();
+    const checkout = f.worktree();
+    f.comment(`Nimm ${secret}.`);
+    f.question('Auch im Winter?', 'Nein.', '2026-12-20T10:00:00.000Z');
+    const { text, left } = f.start({ checkout });
+    expect(text).not.toContain(secret);
+    expect(text).toContain('Auch im Winter? Nein.');
+    expect(left).toEqual([{ id: 'findings', reason: 'sensitive' }]);
+    createCardCriterion(f.store, { cardId: f.card.id, text: `Der Schlüssel ${secret} geht.` });
+    expect(() => f.start({ checkout })).toThrow('Modellübergabe gesperrt: Abnahmekriterien, Zeile 1');
+    expect(() => fixture(`Eins\n${secret}`).start()).toThrow('Kartenbeschreibung, Zeile 2');
+    expect(() => fixture().start({ ownTask: `Eins\n${secret}` })).toThrow('Agentenauftrag, Zeile 2');
+  });
+
+  it('leaves out what the person deselected, but nothing that belongs to the task', () => {
+    const f = fixture();
+    f.store.updateCard({ id: f.card.id, planningArea: 'Übersicht' });
+    createCardCriterion(f.store, { cardId: f.card.id, text: 'Der Erntetag steht an jedem Beet.' });
+    addCardContextReference(f.store, { cardId: f.card.id, kind: 'file', target: 'plan.md' });
+    const { text, left } = f.start({}, ['references', 'area']);
+    expect(text).not.toMatch(/plan\.md|Übersicht/);
+    expect(left).toEqual([{ id: 'area', reason: 'chosen' }, { id: 'references', reason: 'chosen' }]);
+    expect(() => f.start({}, ['criteria' as never])).toThrow('Diesen Teil des Auftrags kann man nicht weglassen.');
+  });
+});

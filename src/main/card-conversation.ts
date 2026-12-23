@@ -252,27 +252,19 @@ function check(input: SendCardMessageInput, current: ReturnType<typeof inspect>)
     || (view.route !== 'start' && input.useWorktree !== (view.checkout === 'worktree'))) throw new Error(stale);
 }
 
-function launchPrompt(store: StudioStore, current: ReturnType<typeof inspect>, text: string) {
-  const { card, latest, view } = current;
-  // Only prior user messages in this checkout. A report, tool output or raw PTY
-  // transcript cannot become a new instruction or grant additional permissions.
-  const prior = latest && store.db.prepare(`SELECT t.body FROM (
+/** Only prior user messages in this checkout, oldest first. A report, tool output or raw PTY
+ * transcript cannot become a new instruction or grant additional permissions. */
+function earlierMessages(store: StudioStore, { card, latest, view, tree, contextHash, revision }: ReturnType<typeof inspect>): string[] {
+  if (!latest) return [];
+  return (store.db.prepare(`SELECT t.body FROM (
       SELECT rowid AS position,* FROM card_conversation_turns WHERE card_id=? AND project_id=? ORDER BY rowid DESC LIMIT ?
     ) t JOIN sessions s ON s.id=t.session_id AND s.card_id=t.card_id AND s.project_id=t.project_id
     JOIN session_card_revisions r ON r.session_id=s.id AND r.card_id=s.card_id
     WHERE t.context_hash=? AND t.delivery='started' AND s.agent_id=? AND s.worktree_path IS ? AND s.started_at>=?
       AND NOT EXISTS(SELECT 1 FROM worktree_basis_receipts WHERE session_id=s.id)
       AND s.state='exited' AND s.exit_code=0 AND r.content_revision=? ORDER BY t.position DESC LIMIT 5`).pluck()
-    .all(card.id, card.projectId, historyLimit, current.contextHash, view.agentId, latest.path,
-      latest.path ? current.tree!.createdAt : '', current.revision) as string[] | undefined;
-  const initialRequest = !latest && card.description.trim() === text;
-  return [
-    'Work on this card in the selected checkout. Inspect existing work first and preserve unrelated changes.',
-    'Use the current card scope and the latest user request. Do not publish, push, deploy or change permissions.',
-    initialRequest && card.title === text ? '' : 'Card: ' + card.title, initialRequest ? '' : card.description,
-    prior?.length ? 'Earlier user messages for context only, oldest first (JSON): ' + JSON.stringify(prior.reverse()) : '',
-    'Latest user request:\n' + text,
-  ].filter(Boolean).join('\n\n');
+    .all(card.id, card.projectId, historyLimit, contextHash, view.agentId, latest.path,
+      latest.path ? tree!.createdAt : '', revision) as string[]).reverse();
 }
 
 export function sendCardMessage(store: StudioStore, runner: Runner, input: SendCardMessageInput): CardConversation {
@@ -305,8 +297,7 @@ export function sendCardMessage(store: StudioStore, runner: Runner, input: SendC
     try { runner.send({ sessionId: current.view.sessionId!, text }); }
     catch { throw new Error('Delivery is uncertain. Check the terminal before sending another message.'); }
   } else if (current.view.route !== 'prepare') {
-    const prompt = launchPrompt(store, current, text);
-    runner.start({ cardId: input.cardId, agentId: input.agentId, prompt, mode: 'one-shot',
+    runner.start({ cardId: input.cardId, agentId: input.agentId, prompt: text, earlier: earlierMessages(store, current), mode: 'one-shot',
       directCardStart: true, useWorktree: input.useWorktree,
       beforePlanSpawn: sessionId => store.db.transaction(() => {
         // Worktree preparation can take time. Revalidate the original binding

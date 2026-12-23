@@ -1,6 +1,6 @@
 import type { TeamAgentScope, TeamAgentSetup, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from './team-agent-setup';
 import type { ConflictRadarResult, ProjectConflictRadarResult } from './conflict-radar';
-import type { CardMemoryRequest, CardMemoryPreview, CardMemorySelection } from './card-memory';
+import type { CardMemoryRequest, CardMemoryPreview } from './card-memory';
 import type { DraftTurn, TaskDraftReply } from './task-draft';
 import type { ProjectChatInput, ProjectChatReply } from './project-chat';
 import type { CardDiffPreview, CardDiffView, CreateReviewComment, ExpandCardDiff, ExpandedCardDiff, ReviewComment } from './diff-review';
@@ -24,6 +24,7 @@ import type { QaGitEvidence } from './qa-git-evidence';
 import type { CardCriterion, CardCriterionEvidenceKind } from './card-acceptance';
 import type { IdeaMatchKind, IdeaMatchPreview } from './idea-matches';
 import type { SessionRunEvidence } from './session-evidence';
+import type { CardStartRequest, StartPackagePreview } from './start-package';
 import type { AgentHandoffPreview, AgentHandoffReceipt, AgentHandoffSelection } from './agent-handoff';
 import type { CardWireframe, CardWireframeKey, ProjectWireframeIndex, SaveCardWireframeInput, WireframeArtboard, WireframeProposal } from './card-wireframe';
 import type { SaveWireframeComponentInput, WireframeComponent } from './wireframe-components';
@@ -771,7 +772,9 @@ export interface StudioAPI {
   approveCardDependency(input: { cardId: string; prerequisiteCardId?: string; qaReportId: string; note: string }): Promise<CardRunGate>;
   saveAgent(input: Omit<AgentPreset, 'id'> & { id?: string }): Promise<AgentPreset>;
   previewCardMemory(input: CardMemoryRequest): Promise<CardMemoryPreview>;
-  startSession(input: { cardId: string; agentId?: string; previewApproval?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; memory?: CardMemorySelection }): Promise<Session>;
+  /** What this start would hand to the agent now. Reads only. */
+  previewCardStart(input: CardStartRequest): Promise<StartPackagePreview>;
+  startSession(input: CardStartRequest): Promise<Session>;
   resumeCodexSession(input: { sessionId: string; picker?: boolean }): Promise<Session>;
   acknowledgeInterruptedSession(input: { projectId: string; sessionId: string }): Promise<void>;
   sendSession(input: { sessionId: string; text: string }): Promise<void>;

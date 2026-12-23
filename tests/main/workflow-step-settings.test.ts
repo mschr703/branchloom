@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
-import { buildAgentArgs, DONE_MARKER, SessionRunner, stepLaunchOverrides } from '../../src/main/cli';
+import { buildAgentArgs, DONE_MARKER, SessionRunner, stepLaunchOverrides, type CardStart } from '../../src/main/cli';
 import { WorkflowEngine } from '../../src/main/workflows';
 
 const roots: string[] = [];
@@ -30,21 +30,19 @@ describe('workflow step model and effort', () => {
         { id: 'plan', columnId: columns[1]!.id, agentId: codex.id, requireApproval: false },
         { id: 'review', columnId: columns[3]!.id, agentId: codex.id, requireApproval: false },
       ] });
-      const starts: Array<{ prompt: string; sessionId: string }> = [];
+      const starts: Array<{ stage: CardStart['stage']; sessionId: string }> = [];
       const runner = { start: (input: Parameters<SessionRunner['start']>[0]) => {
         const session = store.createSession({ cardId: input.cardId, agentId: input.agentId });
-        starts.push({ prompt: input.prompt ?? '', sessionId: session.id });
+        expect(input.prompt).toBeUndefined();
+        starts.push({ stage: input.stage, sessionId: session.id });
         return session;
       }, stop: () => undefined } as unknown as SessionRunner;
       const engine = new WorkflowEngine(store, runner);
       engine.setState({ id: flow.id, state: 'running' });
-      expect(starts[0]?.prompt).toContain('Workflow: Plan then review');
-      expect(starts[0]?.prompt).toContain(`Current stage: ${columns[1]!.name} (step 1 of 2)`);
+      expect(starts[0]?.stage).toEqual({ name: columns[1]!.name, number: 1, total: 2, instruction: undefined });
       const finished = store.finishSession(starts[0]!.sessionId, 'exited', 0);
       engine.onSessionFinished(finished, `Checked\n${DONE_MARKER}`);
-      expect(starts[1]?.prompt).toContain(`Current stage: ${columns[3]!.name} (step 2 of 2)`);
-      expect(starts[1]?.prompt).toContain('inspect the actual repository state');
-      expect(starts[1]?.prompt).not.toContain(`Current stage: ${columns[1]!.name} (step 1 of 2)`);
+      expect(starts[1]?.stage).toEqual({ name: columns[3]!.name, number: 2, total: 2, instruction: undefined });
     } finally { store.close(); }
   });
 

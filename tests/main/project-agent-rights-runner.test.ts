@@ -79,15 +79,18 @@ describe('Codex workflow access at the actual session boundary', () => {
     const browser = { instructions: () => 'UNTRUSTED_BROWSER_INSTRUCTIONS', environment: () => ({ REVIEW_BROWSER: 'unsafe' }), revoke: () => undefined };
     const runner = new SessionRunner(store, () => undefined, () => undefined, metadata as never, browser as never);
     try {
+      expect(() => runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot', useWorktree: true, readOnly: true, prompt: 'No evidence' }))
+        .toThrow('Independent review requires');
       const session = runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot',
-        useWorktree: true, readOnly: true, prompt: 'Explicit review request' });
+        useWorktree: true, readOnly: true,
+        review: { stage: 'Review', targetHead: 'a'.repeat(40), sourceHead: 'b'.repeat(40), diff: 'Explicit review evidence' } });
       const args = pty.spawn.mock.calls.at(-1)?.[1] as string[];
       const options = pty.spawn.mock.calls.at(-1)?.[2] as { env: Record<string, string> };
       expect(args).toContain('read-only');
       expect(args.filter((arg) => arg === '--ignore-user-config')).toHaveLength(1);
       expect(args).not.toContain('--approve-for-me');
       expect(args).not.toContain('--dangerously-bypass-approvals-and-sandbox');
-      expect(args.join(' ')).toContain('Explicit review request');
+      expect(args.join(' ')).toContain('Explicit review evidence');
       expect(args.join(' ')).not.toContain('UNTRUSTED_');
       expect(options.env.REVIEW_META).toBeUndefined();
       expect(options.env.REVIEW_BROWSER).toBeUndefined();

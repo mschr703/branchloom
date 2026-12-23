@@ -103,7 +103,8 @@ describe('card component references', () => {
       const two = addCardComponentVariant(store, { cardId: card.id, choiceId, expectedContentRevision: one.contentRevision, reportId: 'qa-wide', label: 'Wide' });
       expect(two.choices[0]?.variants).toHaveLength(2);
       const context = cardComponentChoiceContext(store, card.id, projectPath);
-      expect(context).toContain('Compact'); expect(context).toContain('Wide'); expect(context).toContain('qaReportId');
+      expect(context).toContain('Compact'); expect(context).toContain('Wide');
+      expect(context).not.toMatch(/qaReportId|qa-compact|sourceSha256|capturedAt/);
       expect(context).not.toContain('synthetic-secret');
       expect(() => addCardComponentVariant(store, { cardId: card.id, choiceId, expectedContentRevision: one.contentRevision, reportId: 'qa-wide', label: 'Stale' })).toThrow('Karte wurde geändert');
       const agent = store.saveAgent({ name: 'Synthetic', kind: 'custom', command: process.execPath, args: [], model: null, enabled: true });

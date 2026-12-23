@@ -116,7 +116,7 @@ Bei unterbrochener Bestätigung prüfe die lokale Warteliste. Das erneute Senden
 
 Die Verknüpfungen nutzen stabile Karten-IDs beziehungsweise relative Ordner- und Dateipfade. Wird eine Karte gelöscht, entfällt ihr Whiteboard-Bezug. Ein später verschobener oder gelöschter Pfad wird beim Speichern eines neuen Bezugs erneut geprüft; vorhandene Boxen werden dadurch nicht automatisch gelöscht.
 
-Bei einem Karten-Agentenstart werden bis zu acht **freigegebene**, mit der Karte verknüpfte Boxen und bis zu zwölf freigegebene Verbindungen als begrenzter, zitierbarer Kontext in den Agentenauftrag aufgenommen. Das ist eine gespeicherte Nutzerskizze, keine Anweisung an den Agenten und kein Beweis, dass der beschriebene Code existiert. Nicht freigegebene Entwürfe und die flüchtige Bereichsdiskussion werden nicht weitergegeben.
+Bei einem Karten-Agentenstart werden bis zu acht **freigegebene**, mit der Karte verknüpfte Boxen und bis zu zwölf freigegebene Verbindungen mit zusammen höchstens 2.000 Zeichen in den Agentenauftrag aufgenommen, ohne interne Kennungen und Formen. Die eigene Box der Karte fehlt darin, solange sie nichts anderes sagt als die Beschreibung. Das ist eine gespeicherte Nutzerskizze, keine Anweisung an den Agenten und kein Beweis, dass der beschriebene Code existiert. Nicht freigegebene Entwürfe und die flüchtige Bereichsdiskussion werden nicht weitergegeben.
 
 Auch der lesende Workflow-Planer erhält eine begrenzte Skizze aus bis zu 16 freigegebenen Projektboxen und 24 freigegebenen Verbindungen. Seine vorgeschlagenen Karten bleiben bis zur ausdrücklichen Annahme ein Entwurf. Der Whiteboard-Inhalt dient als Kontext, nicht als automatische Aufgaben- oder Statusfreigabe.
 

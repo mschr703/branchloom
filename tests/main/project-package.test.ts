@@ -152,7 +152,7 @@ describe('project package', () => {
       expect(run('Start').pauseReason).toBe('approval');
       expect(start).not.toHaveBeenCalled();
       expect(run('Start').state).toBe('running');
-      expect(start).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringContaining(build.instruction) }));
+      expect(start).toHaveBeenCalledWith(expect.objectContaining({ stage: expect.objectContaining({ instruction: build.instruction }) }));
       const session = db.latestSession(card('Start').id)!;
       db.appendOutput(session.id, DONE_MARKER);
       engine.onSessionFinished(db.finishSession(session.id, 'exited', 0));

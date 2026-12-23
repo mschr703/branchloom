@@ -10,9 +10,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { codexPackagedArgs, resolveAgentLauncher, type AgentLauncher } from './agent-launcher';
 import { localPrograms } from './agent-availability';
 import { spawn as spawnPty } from './pty-process';
-import type { AgentCapability, AgentDetection, AgentPreset, Column, ColumnEffort, Session, SessionEvent } from '../shared/types';
-import { savedCardPlanningContext } from '../shared/card-planning-context';
-import type { CardMemorySelection } from '../shared/card-memory';
+import type { AgentCapability, AgentDetection, AgentPreset, Card, Column, ColumnEffort, Session, SessionEvent } from '../shared/types';
+import type { CardStartRequest, StartPackagePreview, StartPartId } from '../shared/start-package';
 import { resolveCardMemory } from './card-memory';
 import { assertMemoryCheckout, type MemoryGitInspection } from './card-memory-git';
 import { checkAgentLevel, columnSettings } from '../shared/column-settings';
@@ -37,12 +36,12 @@ import { phaseRules } from './phase-rules';
 import { approvedCardWireframeContext } from './card-wireframe';
 import { approvedDesignContext } from './design-guide';
 import type { DesignProofCollector } from './design-proofs';
-import { savedWhiteboardCardContext } from './whiteboard-card-context';
+import { cardStartParts, composeStart, openFindings, type StartPart, type StartRequest } from './start-package';
 import { assertCardComponentChoiceResume, cardComponentChoiceContext, recordSessionComponentChoices } from './card-component-choice';
 import { assertCardApiContractResume, cardApiContractContext, recordSessionApiContract } from './api-contract';
 import { assertCardWireframeReady } from './card-wireframe-gate';
-import { captureRunGit, recordSessionGitResult, recordSessionLaunch, recordSessionPromptWrite, recordSessionVersion } from './session-evidence';
-import { currentTaskRevisionContext, recordTaskRevisionInLaunch } from './task-revisions';
+import { captureRunGit, recordSessionGitResult, recordSessionLaunch, recordSessionPromptWrite, recordSessionStartPackage, recordSessionVersion } from './session-evidence';
+import { currentTaskRevision, recordTaskRevisionInLaunch } from './task-revisions';
 import type { PromptDelivery, RunSource } from '../shared/session-evidence';
 import { assertSafeModelContext } from './sensitive-content';
 import { assertNoTeamMemberRun } from './team-workspace';
@@ -52,8 +51,14 @@ import { removeFolder } from './remove-folder';
 import { NO_TEAM_AGENT_ACCESS, teamAgentLaunch, teamCodexArgs, type TeamAgentBridge } from './team-agent-bridge';
 import { coordinationForCard, postLocalCoordination, readLocalCoordination, recordTeamCoordinationLaunch } from './team-coordination';
 
-const DONE_MARKER = '[JARVIS_STEP_DONE]';
-export { DONE_MARKER };
+export { DONE_MARKER } from './run-markers';
+
+/** One card start. `prompt` is only what the person adds for this run, an empty one starts without any text. */
+export interface CardStart extends CardStartRequest, Pick<StartRequest, 'stage' | 'earlier' | 'handoff' | 'review'> {
+  readOnly?: boolean; directCardStart?: boolean; memoryGit?: MemoryGitInspection;
+  overrides?: { model: string | null; effort: ColumnEffort | null };
+  beforeRoundSpawn?: () => void; beforePlanSpawn?: (sessionId: string) => void;
+}
 
 export { savedCardPlanningContext } from '../shared/card-planning-context';
 
@@ -250,7 +255,86 @@ export class SessionRunner {
     else this.pendingGitCaptures.delete(key);
   }
 
-  start(input: { cardId: string; agentId?: string; prompt?: string; mode?: 'interactive' | 'one-shot'; useWorktree?: boolean; readOnly?: boolean; directCardStart?: boolean; previewApproval?: string; memory?: CardMemorySelection; memoryGit?: MemoryGitInspection; overrides?: { model: string | null; effort: ColumnEffort | null }; beforeRoundSpawn?: () => void; beforePlanSpawn?: (sessionId: string) => void }): Session {
+  /** Exactly the text a start would hand over now. Reads only, nothing is created or reserved. */
+  previewStart(input: CardStart): StartPackagePreview {
+    const card = this.store.card(input.cardId);
+    const agentId = input.agentId ?? this.store.column(card.columnId).agentId;
+    if (!agentId) throw new Error('Choose an agent for this card or column');
+    const onlyReads = !input.readOnly && phaseRules(this.store, card.columnId).access === 'read-only';
+    const { text, characters, parts, left, surplus } = this.compose(input, card, this.store.agent(agentId), onlyReads, true);
+    return { text, characters, parts, left, surplus, attachments: this.store.cardAttachments(card.id).length };
+  }
+
+  /** While someone writes, the same comparison would run again and again. A start always reads it anew. */
+  private lastFindings: { key: string; at: number; entries: string[] } | null = null;
+  private readonly recentFindings: typeof openFindings = (store, request) => {
+    const key = JSON.stringify([request.cardId, request.checkout, store.db.prepare(`SELECT (SELECT count(*) || max(created_at) FROM review_comments WHERE card_id = @id)
+      || '/' || (SELECT max(rowid) FROM card_qa_reports WHERE card_id = @id) || '/' || (SELECT max(started_at) FROM sessions WHERE card_id = @id)`).pluck().get({ id: request.cardId })]);
+    if (this.lastFindings?.key !== key || Date.now() - this.lastFindings.at > 15_000)
+      this.lastFindings = { key, at: Date.now(), entries: openFindings(store, request) };
+    return this.lastFindings.entries;
+  };
+
+  /** The one place that decides what an agent receives. Every start and its preview come through here. */
+  private compose(input: CardStart, card: Card, agent: AgentPreset, onlyReads: boolean, preview = false) {
+    const project = this.store.project(card.projectId);
+    const ownTask = input.prompt?.trim() ?? '';
+    const hasText = input.prompt === undefined || Boolean(ownTask);
+    const withoutHelpers = input.readOnly || onlyReads;
+    const passesText = agent.kind !== 'custom' || (input.mode === 'one-shot' && agent.args.some((arg) => arg.includes('{prompt}')));
+    if (input.memory !== undefined && (!hasText || input.readOnly || input.directCardStart !== true || !passesText))
+      throw new Error('Memory braucht einen direkten Kartenstart mit unterstützter Auftragsübergabe.');
+    const memory = input.memory === undefined ? null : resolveCardMemory(this.store,
+      { projectId: card.projectId, cardId: card.id, agentId: agent.id, prompt: input.prompt, useWorktree: input.useWorktree }, input.memory, input.memoryGit);
+    const designContext = hasText ? approvedDesignContext(this.store, card.projectId) : '';
+    const wireframeContext = input.readOnly ? '' : approvedCardWireframeContext(this.store, { projectId: card.projectId, cardId: card.id });
+    const componentContext = input.readOnly ? '' : cardComponentChoiceContext(this.store, card.id, project.path);
+    const apiContractContext = input.readOnly ? '' : cardApiContractContext(this.store, card.id);
+    if (input.readOnly !== undefined && typeof input.readOnly !== 'boolean') throw new Error('Invalid review mode.');
+    const shared = coordinationForCard(this.store, card.id);
+    if (shared && !input.readOnly && (!this.teamBridge?.available || !hasText || !passesText))
+      throw new Error('Team-Memory braucht einen verfügbaren Teamzugang und einen Agenten mit Auftragsübergabe.');
+    if (onlyReads && ((shared && agent.kind !== 'codex') || input.previewApproval !== undefined)) throw new Error('Diese Spalte erlaubt nur Lesen. Dieser Start braucht mehr Rechte.');
+    const sharedLaunch = shared && teamAgentLaunch(shared, card.id, input.readOnly, agent.kind === 'codex');
+    const directTask = input.directCardStart === true && !input.readOnly && hasText;
+    const metadataInstructions = withoutHelpers ? '' : this.metadataBridge?.instructions(card.projectId, directTask ? agent : undefined) ?? '';
+    if (input.previewApproval !== undefined && (!directTask || shared || input.useWorktree !== true || !this.browserBridge))
+      throw new Error('Offline preview requires a direct local card run.');
+    const browserInstructions = input.previewApproval !== undefined
+      ? this.browserBridge!.requirePreview(card.id, agent.id, input.previewApproval)
+      : withoutHelpers ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
+    const context = { memory, shared, sharedLaunch, directTask, designContext, componentContext };
+    if (!hasText) {
+      // An empty task opens the program without a word. Its card still must not name credentials.
+      assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
+      return { ...context, text: '', characters: 0, surplus: 0, parts: [], left: [] };
+    }
+    const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
+      ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
+    const roleContext = input.readOnly || input.previewApproval ? ''
+      : cardRoleContext(this.store, { projectId: card.projectId }, agent.id, card.id, directTask);
+    const tree = input.useWorktree === true ? this.store.cardWorktree(card.id) : null;
+    const parts = cardStartParts(this.store, { cardId: card.id, checkout: { path: tree?.path ?? project.path, ownFolder: Boolean(tree) }, ownTask,
+      stage: input.stage, earlier: input.earlier, handoff: input.handoff, review: input.review,
+      answered: input.memory?.sources.map((source) => source.id) }, preview ? this.recentFindings : openFindings);
+    const add = (id: StartPartId, text: string | undefined, field?: string, count?: number) => {
+      if (text?.trim()) parts.push({ id, text: text.trim(), ...(field && { check: [{ field, text }] }), ...(count !== undefined && { count }) });
+    };
+    add('role', roleContext);
+    add('design', designContext);
+    add('wireframe', wireframeContext, 'freigegebener Wireframe');
+    add('api-contract', apiContractContext, 'API contract');
+    add('components', componentContext, 'component references');
+    add('memory', memory?.text, undefined, memory?.receipt.length);
+    add('team', sharedLaunch?.text);
+    const tools: StartPart = { id: 'tools', text: (metadataInstructions + browserInstructions + proofInstructions + (onlyReads ? `\n\n${readOnlyNote}` : '')).trim() };
+    // A hint for new 3D files is worth less than anything else in the text.
+    const hint = input.readOnly || input.previewApproval ? '' : resultModelHint([card.title, card.description, ownTask, input.stage?.instruction].join('\n'));
+    if (tools.text || hint) parts.push(hint ? { ...tools, text: (tools.text + hint).trim(), shorter: () => tools } : tools);
+    return { ...context, ...composeStart(parts, input.leaveOut) };
+  }
+
+  start(input: CardStart): Session {
     const card = this.store.card(input.cardId);
     if (!input.beforeRoundSpawn) assertNoWorkflowRound(this.store.db, card.projectId);
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
@@ -262,7 +346,7 @@ export class SessionRunner {
     if (!agentId) throw new Error('Choose an agent for this card or column');
     const agent = this.store.agent(agentId);
     if (!agent.enabled) throw new Error(`${agent.name} is disabled`);
-    if (input.readOnly && (agent.kind !== 'codex' || input.mode !== 'one-shot' || input.useWorktree !== true || !input.prompt?.trim()))
+    if (input.readOnly && (agent.kind !== 'codex' || input.mode !== 'one-shot' || input.useWorktree !== true || !input.review))
       throw new Error('Independent review requires an explicit one-shot Codex prompt in a card worktree.');
     // The independent review has its own, equally narrow rights.
     const onlyReads = !input.readOnly && phaseRules(this.store, column.id).access === 'read-only';
@@ -278,57 +362,10 @@ export class SessionRunner {
     if (input.useWorktree !== true && cardWorkspace(this.store.db, card.id)?.team) throw new Error(TEAM_BASE_OWN_FOLDER);
     const launcher = resolveAgentLauncher(agent.command);
     if (!launcher) throw new Error(`Agent executable or supported Node shim not found: ${agent.command}`);
-    const taskPrompt = (input.prompt ?? `Work on this card in the selected project.\n\nTitle: ${card.title}\n\n${card.description}`).trim();
-    if (input.memory !== undefined && (!taskPrompt || input.readOnly || input.directCardStart !== true
-      || (agent.kind === 'custom' && (input.mode !== 'one-shot' || !agent.args.some((arg) => arg.includes('{prompt}')))))) {
-      throw new Error('Memory braucht einen direkten Kartenstart mit unterstützter Auftragsübergabe.');
-    }
-    const memory = input.memory === undefined ? null : resolveCardMemory(this.store,
-      { projectId: card.projectId, cardId: card.id, agentId, prompt: input.prompt, useWorktree: input.useWorktree }, input.memory, input.memoryGit);
-    const planningContext = input.readOnly ? '' : savedCardPlanningContext(card);
-    const designContext = taskPrompt ? approvedDesignContext(this.store, card.projectId) : '';
-    const wireframeContext = input.readOnly ? '' : approvedCardWireframeContext(this.store, { projectId: card.projectId, cardId: card.id });
-    const whiteboardContext = input.readOnly ? '' : savedWhiteboardCardContext(this.store, card.id);
-    const componentContext = input.readOnly ? '' : cardComponentChoiceContext(this.store, card.id, project.path);
-    const apiContractContext = input.readOnly ? '' : cardApiContractContext(this.store, card.id);
-    const taskRevision = input.readOnly ? null : currentTaskRevisionContext(this.store, card.id);
-    if (input.readOnly !== undefined && typeof input.readOnly !== 'boolean') throw new Error('Invalid review mode.');
-    const shared = coordinationForCard(this.store, card.id);
-    if (shared && !input.readOnly && (!this.teamBridge?.available || !taskPrompt || (agent.kind === 'custom' &&
-      (input.mode !== 'one-shot' || !agent.args.some((arg) => arg.includes('{prompt}')))))) {
-      throw new Error('Team-Memory braucht einen verfügbaren Teamzugang und einen Agenten mit Auftragsübergabe.');
-    }
-    if (onlyReads && ((shared && agent.kind !== 'codex') || input.previewApproval !== undefined)) throw new Error('Diese Spalte erlaubt nur Lesen. Dieser Start braucht mehr Rechte.');
-    const sharedLaunch = shared && teamAgentLaunch(shared, card.id, input.readOnly, agent.kind === 'codex');
-    const directTask = input.directCardStart === true && !input.readOnly && Boolean(taskPrompt);
-    const metadataInstructions = withoutHelpers ? '' : this.metadataBridge?.instructions(card.projectId, directTask ? agent : undefined) ?? '';
-    if (input.previewApproval !== undefined && (!directTask || shared || input.useWorktree !== true || !this.browserBridge))
-      throw new Error('Offline preview requires a direct local card run.');
-    const browserInstructions = input.previewApproval !== undefined
-      ? this.browserBridge!.requirePreview(card.id, agent.id, input.previewApproval)
-      : withoutHelpers ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
-    const proofInstructions = !input.previewApproval && browserInstructions && designContext.includes('BRANCHLOOM_DESIGN_SCREENSHOT')
-      ? '\nFor a real screenshot of a visible change, use the approved browser GET with &proof=1 on the final route. The last capture is saved locally with this card.' : '';
-    const roleContext = input.readOnly || input.previewApproval || !taskPrompt ? ''
-      : cardRoleContext(this.store, { projectId:card.projectId }, agentId, card.id, directTask);
-    const basePrompt = taskPrompt ? taskPrompt + roleContext + (planningContext ? `\n\n${planningContext}` : '') + (taskRevision ? `\n\n${taskRevision.text}` : '')
-      + (wireframeContext ? `\n\n${wireframeContext}` : '') + (whiteboardContext ? `\n\n${whiteboardContext}` : '') + (apiContractContext ? `\n\n${apiContractContext}` : '')
-      + (designContext ? `\n\n${designContext}` : '') + (componentContext ? `\n\n${componentContext}` : '') + (memory ? `\n\n${memory.text}` : '')
-      + (sharedLaunch ? `\n\n${sharedLaunch.text}` : '') + metadataInstructions + browserInstructions + proofInstructions + (onlyReads ? `\n\n${readOnlyNote}` : '') : '';
-    const previewHint = input.readOnly || input.previewApproval ? '' : resultModelHint(taskPrompt);
-    const prompt = basePrompt.length + previewHint.length <= 30_000 ? basePrompt + previewHint : basePrompt;
-    if (prompt.length > 30_000 && memory) throw new Error('Auftrag und Kontext überschreiten 30.000 Zeichen. Bitte Auswahl oder Auftrag kürzen.');
-    if (prompt.length > 30_000) throw new Error('Agent prompt exceeds 30000 characters');
-    assertSafeModelContext([
-      { field: 'Kartentitel', text: card.title },
-      { field: 'Kartenbeschreibung', text: card.description },
-      ...(input.prompt === undefined ? [] : [{ field: 'Agentenauftrag', text: input.prompt }]),
-      ...(prompt && planningContext ? [{ field: 'saved card planning', text: planningContext }] : []),
-      ...(wireframeContext ? [{ field: 'freigegebener Wireframe', text: wireframeContext }] : []),
-      ...(whiteboardContext ? [{ field: 'saved Whiteboard context', text: whiteboardContext }] : []),
-      ...(apiContractContext ? [{ field: 'API contract', text: apiContractContext }] : []),
-      ...(componentContext ? [{ field: 'component references', text: componentContext }] : []),
-    ]);
+    const { text: prompt, characters, parts, left, surplus, memory, shared, sharedLaunch, directTask, designContext, componentContext }
+      = this.compose(input, card, agent, onlyReads);
+    if (surplus) throw new Error(`Der Startauftrag ist um ${surplus} Zeichen zu lang. Kürze Beschreibung, eigenen Auftrag, Kriterien oder ausgewähltes Wissen.`);
+    const taskRevision = prompt && !input.readOnly && !left.some((part) => part.id === 'description') ? currentTaskRevision(this.store, card.id) : null;
     const preflight = cardRunGate(this.store, card.id, input.useWorktree === true ? undefined : null);
     if (!preflight.canStart) throw new Error(preflight.blockers[0]!);
     if (input.useWorktree === true && preflight.running.some((row) => !row.worktreePath)) {
@@ -429,14 +466,16 @@ export class SessionRunner {
     this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, agent.kind === 'codex' && input.mode === 'one-shot');
     this.sessionCheckoutKeys.set(row.id, checkoutKey);
     const mode = input.mode ?? 'interactive';
-    const sources: RunSource[] = input.prompt === undefined ? ['card-text'] : input.prompt.trim() ? ['manual-prompt'] : [];
-    if (prompt && planningContext) sources.push('saved-card-plan');
-    if (prompt && taskRevision) sources.push('task-revision');
-    if (prompt && wireframeContext) sources.push('approved-wireframe');
-    if (prompt && whiteboardContext) sources.push('linked-whiteboard');
-    if (prompt && designContext) sources.push('approved-design');
-    if (prompt && apiContractContext) sources.push('api-contract');
-    if (prompt && componentContext) sources.push('component-reference');
+    const savedOnly = input.prompt === undefined && !input.stage && !input.earlier && !input.handoff && !input.review;
+    const has = (...ids: StartPartId[]) => parts.some((part) => ids.includes(part.id));
+    const sources: RunSource[] = !prompt ? [] : [savedOnly ? 'card-text' : 'manual-prompt'];
+    if (has('area', 'next-step')) sources.push('saved-card-plan');
+    if (taskRevision) sources.push('task-revision');
+    if (has('wireframe')) sources.push('approved-wireframe');
+    if (has('whiteboard')) sources.push('linked-whiteboard');
+    if (has('design')) sources.push('approved-design');
+    if (has('api-contract')) sources.push('api-contract');
+    if (has('components')) sources.push('component-reference');
     if (memory) sources.push('card-memory');
     if (sharedLaunch) sources.push('team-coordination');
     const promptDelivery: PromptDelivery = !prompt ? 'none' : agent.kind === 'codex' || agent.kind === 'antigravity' || (mode === 'one-shot' && ['claude', 'gemini'].includes(agent.kind))
@@ -450,6 +489,7 @@ export class SessionRunner {
       recordSessionLaunch(this.store, { sessionId: row.id, agentName: agent.name, agentKind: agent.kind, mode,
         configuredModel: launchOverrides.model ?? agent.model, configuredEffort: launchOverrides.effort,
         profileArgumentCount: agent.args.length, sources, ...(memory ? { memory: memory.receipt } : {}), promptDelivery, git: runGit });
+      if (prompt) recordSessionStartPackage(this.store, row.id, { characters, parts, left });
       if (input.directCardStart === true && mode === 'one-shot' && agent.kind === 'codex' && !input.readOnly) {
         try { reserveDirectAutoReview(this.store, row.id); }
         catch { /* An optional route can fail closed without losing the real CLI launch. */ }

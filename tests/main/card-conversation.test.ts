@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setAgentCardMetadataEnabled } from '../../src/main/agent-card-metadata';
 import * as launchers from '../../src/main/agent-launcher';
 import { cardConversation, createConversationCard, sendCardMessage } from '../../src/main/card-conversation';
-import { SessionRunner } from '../../src/main/cli';
+import { SessionRunner, type CardStart } from '../../src/main/cli';
+import { cardStartParts, composeStart } from '../../src/main/start-package';
 import { setDirectReviewRoute } from '../../src/main/direct-auto-review';
 import * as worktrees from '../../src/main/git-worktree';
 import { reserveCardSession } from '../../src/main/parallel-runs';
@@ -148,7 +149,7 @@ describe('local card conversation', () => {
     expect(captures[1]!.at(-1)).toContain('Make the heading compact.');
     expect(captures[1]!.at(-1)).not.toContain('Synthetic final report.');
     expect(captures[2]!.at(-1)).toContain('Use sentence case.');
-    expect(captures[2]!.at(-1)).toContain('Confirmed task revision');
+    expect(captures[2]!.at(-1)).toContain('The task changed after an earlier run on this card.');
     expect(JSON.stringify(captures)).not.toMatch(/Untrusted terminal output|--dangerously/);
     // Saving a different executable under the same preset ID must never pass the
     // previous user's message to it, even after explicitly refreshing the card.
@@ -171,13 +172,14 @@ describe('local card conversation', () => {
       const view = cardConversation(store, fake, { projectId, cardId: created.id, agentId: '' });
       fake.start.mockImplementationOnce(() => { throw Error('Captured before launch'); });
       expect(() => sendCardMessage(store, fake, request(view, text))).toThrow('Captured before launch');
-      return fake.start.mock.calls.at(-1)![0].prompt as string;
+      const { prompt: ownTask, earlier } = fake.start.mock.calls.at(-1)![0] as CardStart;
+      return composeStart(cardStartParts(store, { cardId: created.id, checkout: { path: store.project(projectId).path, ownFolder: false }, ownTask, earlier })).text;
     };
     const oneLine = inspectPrompt('Fix the heading.');
     expect(oneLine.match(/Fix the heading\./g)).toHaveLength(1);
     expect(oneLine).toContain('Latest user request:\nFix the heading.');
     const detailed = inspectPrompt('Improve navigation\nKeep the footer unchanged.');
-    expect(detailed).toContain('Card: Improve navigation');
+    expect(detailed).toContain('Task: Improve navigation');
     expect(detailed.match(/Keep the footer unchanged\./g)).toHaveLength(1);
     const changed = inspectPrompt('Review spacing\nPreserve line height.', 'Focus on the header.');
     expect(changed).toContain('Preserve line height.');

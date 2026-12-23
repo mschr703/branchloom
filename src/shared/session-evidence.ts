@@ -1,4 +1,5 @@
 import { CARD_MEMORY_MAX_SOURCES, cardMemoryLabels, gitMemoryStates, type CardMemoryItem, type GitMemoryReceipt } from './card-memory';
+import type { StartPackageReceipt } from './start-package';
 import type { CodexTokenUsage } from './usage';
 import type { AgentPreset, ColumnEffort } from './types';
 
@@ -80,6 +81,8 @@ export interface SessionRunEvidence {
   projectId: string;
   cardId: string;
   launch: RunLaunchEvidence | null;
+  /** The parts of the task text. Missing for runs from before they were recorded and for runs without a task. */
+  startPackage?: StartPackageReceipt;
   tokens?: CodexTokenUsage;
   gitResult?: RunGitResult | null;
   linkedQa: RunLinkedQa[];

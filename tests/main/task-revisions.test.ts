@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SessionRunner } from '../../src/main/cli';
 import { recordSessionLaunch } from '../../src/main/session-evidence';
-import { confirmTaskRevision, currentTaskRevisionContext, recordTaskRevisionInLaunch, submitTaskRevision, taskRevisionHistory } from '../../src/main/task-revisions';
+import { confirmTaskRevision, currentTaskRevision, recordTaskRevisionInLaunch, submitTaskRevision, taskChangeReasons, taskRevisionHistory } from '../../src/main/task-revisions';
 import { StudioStore } from '../../src/main/store';
 import { WorkflowEngine } from '../../src/main/workflows';
 
@@ -181,7 +181,8 @@ describe('confirmed task revisions', () => {
       const runner = { hasLiveProcess: () => true, send: vi.fn() } as unknown as SessionRunner;
       expect(() => submitTaskRevision(f.store, runner, { projectId: f.project.id, cardId: f.card.id,
         revisionId: current.id, sessionId: replacement.id })).toThrow('no longer running');
-      expect(currentTaskRevisionContext(f.store, f.card.id)?.text).toContain('Only CSV is required.');
+      expect(currentTaskRevision(f.store, f.card.id)?.toDescription).toBe('Only CSV is required.');
+      expect(taskChangeReasons(f.store, f.card.id)).toEqual(['PDF is no longer in scope.']);
       recordTaskRevisionInLaunch(f.store, { revisionId: current.id, cardId: f.card.id, sessionId: replacement.id });
       expect(taskRevisionHistory(f.store, { projectId: f.project.id, cardId: f.card.id }).revisions[0])
         .toMatchObject({ delivery: 'included', targetSessionId: replacement.id });
@@ -197,7 +198,8 @@ describe('confirmed task revisions', () => {
       const runner = { hasLiveProcess: () => true, send: vi.fn() } as unknown as SessionRunner;
       expect(() => submitTaskRevision(f.store, runner, { projectId: f.project.id, cardId: f.card.id,
         revisionId: current.id, sessionId: source.id })).toThrow('stale or already submitted');
-      expect(currentTaskRevisionContext(f.store, f.card.id)).toBeNull();
+      expect(currentTaskRevision(f.store, f.card.id)).toBeNull();
+      expect(taskChangeReasons(f.store, f.card.id)).toEqual([]);
     } finally { f.store.close(); }
   });
 
@@ -222,6 +224,7 @@ describe('confirmed task revisions', () => {
     const f = fixture();
     const runner = new SessionRunner(f.store, () => undefined, () => undefined);
     try {
+      f.store.finishSession(f.store.createSession({ cardId: f.card.id, agentId: f.agent.id }).id, 'exited', 0);
       const current = revised(f).revisions[0]!;
       f.store.saveAgent({ ...f.agent, args: ['-e', 'process.stdin.once("data", data => { console.log("REV_CONTEXT:" + data.toString()); process.exit(0); });'] });
       const session = runner.start({ cardId: f.card.id, agentId: f.agent.id, mode: 'interactive' });

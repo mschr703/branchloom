@@ -4,9 +4,10 @@ import type Database from 'better-sqlite3';
 import type { Session, Workflow, WorktreeReview } from '../shared/types';
 import type { StudioStore } from './store';
 import { reviewCardWorktree } from './git-worktree';
+import { REVIEW_PASS_MARKER } from './run-markers';
 import { sessionRunEvidence } from './session-evidence';
 
-export const REVIEW_PASS_MARKER = '[BRANCHLOOM_REVIEW_PASS]';
+export { REVIEW_PASS_MARKER };
 
 /** Give the reviewer the exact, bounded committed diff. A read-only Codex run
  * must not depend on shell approvals to discover what it is reviewing. */

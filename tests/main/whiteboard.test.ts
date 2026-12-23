@@ -7,7 +7,7 @@ import { StudioStore } from '../../src/main/store';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
 import { listIdeas, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis } from '../../src/main/ideas';
 import { convertReviewedIdeaToCard } from './idea-conversion';
-import { savedWhiteboardCardContext, savedWhiteboardProjectContext } from '../../src/main/whiteboard-card-context';
+import { savedWhiteboardProjectContext, whiteboardCardNotes } from '../../src/main/whiteboard-card-context';
 import { MAX_WHITEBOARD_EDGES, MAX_WHITEBOARD_NODES, acceptWhiteboardEdgeDraft, acceptWhiteboardNodeDraft, createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, deleteWhiteboardSection, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, updateWhiteboardSection, whiteboardMaterialUrl, whiteboardSnapshot } from '../../src/main/whiteboard';
 
 const roots: string[] = [];
@@ -562,10 +562,16 @@ describe('project whiteboard', () => {
     const card = convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId });
     const linked = whiteboardSnapshot(store, project.id).nodes.find((item) => item.id === placed.id)!;
     expect(linked).toMatchObject({ reference: { kind: 'card', cardId: card.id }, sourceIdeaId: idea.id, planState: 'draft' });
-    expect(savedWhiteboardCardContext(store, card.id)).toBe('');
+    const notes = () => whiteboardCardNotes(store, card.id);
+    expect(notes().total).toBe(0);
     const accepted = acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: placed.id, expectedUpdatedAt: linked.updatedAt });
     expect(accepted.planState).toBe('accepted');
-    expect(savedWhiteboardCardContext(store, card.id)).toContain(`[whiteboard:${placed.id}]`);
+    // The box says the same as its card, so there is still nothing to add.
+    expect(notes().total).toBe(0);
+    const added = updateWhiteboardNode(store, { projectId: project.id, id: placed.id, description: 'Start with the kitchen garden' });
+    expect(notes().total).toBe(0);
+    acceptWhiteboardNodeDraft(store, { projectId: project.id, nodeId: placed.id, expectedUpdatedAt: added.updatedAt });
+    expect(notes().entries.join()).toContain('Start with the kitchen garden');
     expect(convertReviewedIdeaToCard(store, { projectId: project.id, ideaId: idea.id, columnId }).id).toBe(card.id);
     store.close();
     const reopened = new StudioStore(file);
