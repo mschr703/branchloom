@@ -78,6 +78,24 @@ it('shares only a reviewed copy, with no side effects on cards or agent runs', (
   expect(f.store.db.prepare('SELECT 1 FROM team_agent_launches').get()).toBeUndefined();
 });
 
+it('rolls back a proposal when its receipt cannot be saved and accepts the same command exactly once', () => {
+  const { store, owner } = fixture();
+  const { db } = store;
+  const op = propose();
+  db.exec(`CREATE TEMP TRIGGER fail_prompt_receipt BEFORE INSERT ON main.team_prompt_commands
+    BEGIN SELECT RAISE(ABORT, 'Receipt write failed'); END;`);
+  expect(() => owner.run(op)).toThrow('Receipt write failed');
+  expect(db.prepare('SELECT 1 FROM team_prompts').get()).toBeUndefined();
+  expect(db.prepare('SELECT 1 FROM team_prompt_commands').get()).toBeUndefined();
+  db.exec('DROP TRIGGER temp.fail_prompt_receipt');
+
+  const saved = owner.run(op);
+  expect(saved).toMatchObject({ entries: [{ state: 'pending', revision: 1, authorId: owner.id, prompt: op.prompt }],
+    receipt: { mutationId: op.mutationId, repeated: false } });
+  expect(owner.run(op)).toEqual({ ...saved, receipt: { mutationId: op.mutationId, repeated: true } });
+  expect(db.prepare('SELECT mutation_id FROM team_prompt_commands').pluck().all()).toEqual([op.mutationId]);
+});
+
 it('isolates projects, members, credentials and workspaces, including retries', () => {
   const f = fixture();
   const { owner, store, projectId, workspaceId } = f;

@@ -11,7 +11,7 @@ import type { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
 import { acceptTeamMemberInvite, addTeamProject, createTeamMemberInvite, createTeamWorkspace,
   revokeTeamMember, setTeamProjectAccess } from '../../src/main/team-workspace';
-import type { TeamPromptEntry, TeamPromptRequest } from '../../src/shared/team-prompts';
+import { teamPromptConflict, type TeamPromptEntry, type TeamPromptRequest } from '../../src/shared/team-prompts';
 
 const mutation = () => ({ mutationId: randomUUID(), confirmed: true as const });
 const propose = () => ({ action: 'propose' as const, ...mutation(),
@@ -117,6 +117,29 @@ it('lets only the author withdraw a pending copy and an admin decline it', async
   const next = (await other.run(propose())).entries[0]!;
   expect((await admin.run(decide('decline', next))).entries).toEqual([]);
   expect((await other.run()).entries).toEqual([]);
+});
+
+it('accepts exactly one decision when the author withdraws while the owner publishes the same proposal', async () => {
+  const { invite, owner } = await fixture();
+  const author = invite('viewer');
+  const pending = (await author.run(propose())).entries[0]!;
+  expect((await owner.run()).entries).toEqual([pending]);
+  const withdraw = decide('withdraw', pending), publish = decide('publish', pending);
+  const [withdrawal, publication] = await Promise.all([
+    author.call({ ...author.scope, operation: withdraw }),
+    owner.call({ ...owner.scope, operation: publish }),
+  ]);
+  const published = publication.status === 200;
+  const success = published ? publication : withdrawal;
+  const conflict = published ? withdrawal : publication;
+  expect(success.status).toBe(200);
+  expect(conflict.status).toBe(409);
+  expect(await conflict.json()).toEqual({ error: teamPromptConflict });
+  const entries = published ? [{ ...pending, state: 'published', revision: pending.revision + 1 }] : [];
+  expect(await success.json()).toMatchObject({
+    entries, receipt: { mutationId: (published ? publish : withdraw).mutationId, repeated: false },
+  });
+  for (const client of [author, owner]) expect((await client.run()).entries).toEqual(entries);
 });
 
 it('rechecks project rights for pending copies, moderation and retries after access is lost', async () => {
