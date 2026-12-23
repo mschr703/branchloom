@@ -3,6 +3,8 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import type { Session } from '../../shared/types';
 import { forgetOutput, rememberOutput, shownOutput } from '../terminal-replay';
+import { comboLabel } from '../shortcut-language';
+import { isShortcut, useShortcuts } from '../shortcuts';
 import { useUiLanguage } from '../ui-language';
 import { terminalText } from './terminal-language';
 import '@xterm/xterm/css/xterm.css';
@@ -38,7 +40,9 @@ function controlBefore(terminal: HTMLElement) {
 
 /** A real VT terminal is needed for interactive CLIs and Codex's resume picker. */
 export function SessionTerminal({ session, ariaLabel, allowInput = true, autoFocus = true, fontSize = 12, onRenderedText, onInput, onResize }: Props) {
-  const t = terminalText(useUiLanguage());
+  const language = useUiLanguage();
+  const t = terminalText(language);
+  const [leaveKey = ''] = useShortcuts().leaveTerminal;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const writtenRef = useRef('');
@@ -82,7 +86,7 @@ export function SessionTerminal({ session, ariaLabel, allowInput = true, autoFoc
     // The shell needs Tab for itself. Without another key, nobody could leave a running terminal with the keyboard.
     terminal.attachCustomKeyEventHandler(event => {
       if (event.key === 'Tab') return runningRef.current;
-      if (event.key !== 'F6' || !runningRef.current || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return true;
+      if (!runningRef.current || !isShortcut('leaveTerminal', event)) return true;
       if (event.type === 'keydown') { event.preventDefault(); controlBefore(container)?.focus(); }
       return false;
     });
@@ -138,7 +142,7 @@ export function SessionTerminal({ session, ariaLabel, allowInput = true, autoFoc
     writtenRef.current = session.output;
   }, [session.id, session.output, session.state]);
 
-  const leave = session.state === 'running' && allowInput ? t('leave') : '';
+  const leave = session.state === 'running' && allowInput ? t('leave').replace('F6', () => comboLabel(leaveKey, language)) : '';
   useEffect(() => {
     if (leave) terminalRef.current?.textarea?.setAttribute('aria-description', leave);
     else terminalRef.current?.textarea?.removeAttribute('aria-description');

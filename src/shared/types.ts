@@ -1053,5 +1053,7 @@ export interface StudioAPI {
   createOutputErrorCard(input: CreateOutputErrorCard): Promise<Card>;
   onBrowserState(callback: (state: BrowserState) => void): () => void;
   onBrowserSearchShortcut(callback: () => void): () => void;
+  /** Which keys open the search while the web preview has the focus. */
+  setSearchShortcuts(combos: string[]): Promise<void>;
   onOpenTeamInvitation(callback: () => void): () => void;
 }

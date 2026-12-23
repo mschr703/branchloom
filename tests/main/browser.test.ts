@@ -266,6 +266,37 @@ describe('isolated embedded browser', () => {
     expect(mocked.removedDownloadHandler).toBe(mocked.downloadHandler);
   });
 
+  it('hands the chosen search keys to Branchloom and every other key to the page', async () => {
+    const window = fakeWindow();
+    const search = vi.fn();
+    const browser = new StudioBrowser(window as unknown as BrowserWindow, () => undefined, search);
+    browser.setBounds({ x: 0, y: 0, width: 600, height: 400 });
+    browser.setVisible(true);
+    await browser.navigate('example.com');
+    const page = (mocked.views.at(-1) as { webContents: EventEmitter }).webContents;
+    const press = (key: string, more: object = {}) => {
+      const event = { preventDefault: vi.fn() };
+      page.emit('before-input-event', event, { type: 'keyDown', control: false, meta: false, alt: false, shift: false, isComposing: false, key, code: '', ...more });
+      return event.preventDefault.mock.calls.length === 1;
+    };
+    browser.setSearchShortcuts(['Mod+J', 'F8']);
+    expect(press('k', { control: true })).toBe(false);
+    expect(press('j', { control: true, shift: true })).toBe(false);
+    expect(press('j', { control: true, isComposing: true })).toBe(false);
+    expect(press('j', { control: true, type: 'keyUp' })).toBe(false);
+    expect(search).not.toHaveBeenCalled();
+    expect(press('J', { control: true })).toBe(true);
+    expect(press('F8')).toBe(true);
+    expect(search).toHaveBeenCalledTimes(2);
+    // A bare letter would take typing away from the page. Broken values are ignored as well.
+    browser.setSearchShortcuts(['A', 'Shift+B', 'Mod+Alt+K', 7, 'F9', 'Mod+L', 'Mod+P']);
+    expect([press('a'), press('B', { shift: true }), press('p', { control: true })]).toEqual([false, false, false]);
+    expect([press('F9'), press('l', { control: true })]).toEqual([true, true]);
+    browser.setSearchShortcuts('Mod+K');
+    expect(press('F9')).toBe(false);
+    browser.dispose();
+  });
+
   it('keeps independent history per tab and closes only the selected tab', async () => {
     const window = fakeWindow();
     const browser = new StudioBrowser(window as unknown as BrowserWindow, () => undefined);

@@ -80,6 +80,9 @@ import './project-chat-dock.css';
 import './project-stage.css';
 import { CardChatLayout, useChatPlacement } from './components/useChatPlacement';
 import './first-run.css';
+import { comboLabel } from './shortcut-language';
+import { appShortcut, useShortcuts } from './shortcuts';
+import { ShortcutKeys } from './components/ShortcutKeys';
 import './signals.css';
 
 const WhiteboardView = lazy(() => import('./components/ProjectWhiteboardView').then((module) => ({ default: module.ProjectWhiteboardView })));
@@ -568,15 +571,18 @@ export function App() {
   const searchable = Boolean(remoteBoard?.projectId || localSnapshot) && !creatingProject;
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && searchable) {
-        if (document.querySelector('[aria-modal="true"]')) return;
-        event.preventDefault();
-        openSearch();
-      }
+      const id = searchable ? appShortcut(event) : null;
+      if (!id || document.querySelector('[aria-modal="true"]')) return;
+      event.preventDefault();
+      if (id === 'search') openSearch(); else if (!event.repeat) setView(id.slice(5) as View);
     }
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [searchable, searchOpen]);
+  }, [searchable, searchOpen, setView]);
+
+  // The web preview is a page of its own. It only has to recognize the key of the search.
+  const searchKeys = useShortcuts().search;
+  useEffect(() => { void window.studio.setSearchShortcuts?.([...searchKeys])?.catch(() => {}); }, [searchKeys]);
 
   useEffect(() => window.studio.onBrowserSearchShortcut(() => {
     if (!searchable || document.querySelector('[aria-modal="true"]')) return;
@@ -1184,9 +1190,9 @@ export function App() {
           {showCloud && <span className="brand-cloud"><Cloud size={14} aria-hidden="true" />Cloud</span>}</div>}<h1>{resultPage ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{resultPreviewCopy(language)('title')}</> : remoteBoard ? <><span>{remoteBoard.projectName}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{sharedViewName(view, language)}</> : projectId && view === 'board' ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span>{viewName('board', language)}</> : projectId ? <><span>{ui('projects')}</span><span className="topbar-breadcrumb-divider" aria-hidden="true">/</span><span className="topbar-project-name">{currentProjectName}</span></> : view === 'team' ? viewName('team', language) : view === 'settings' ? ui('settings') : ui('start')}</h1></div>
         <div className="topbar-actions">
           {selectedProject && <div className={searchOpen ? 'topbar-search-slot is-open' : 'topbar-search-slot'}>
-            <button ref={searchButtonRef} className="search-trigger" type="button" title={`${ui('searchProject')} (${text.ctrl}+K)`}
+            <button ref={searchButtonRef} className="search-trigger" type="button" title={ui('searchProject') + (searchKeys[0] ? ` (${comboLabel(searchKeys[0], language)})` : '')}
               aria-label={ui('searchProject')} aria-expanded={searchOpen} disabled={!searchable} onClick={openSearch}>
-              <Search size={16} /><span>{ui('searchPlaceholder')}</span><kbd>{text.ctrl} K</kbd>
+              <Search size={16} /><span>{ui('searchPlaceholder')}</span><ShortcutKeys id="search" language={language} />
             </button>
             {searchOpen && (shared ? <TeamSearchPalette {...shared} onClose={closeSearch} onOpenWorkflow={showTeamWorkflow}
               onOpenCard={openProjectCard} onOpenWhiteboard={showWhiteboard} onOpenCalendar={showCalendar} />

@@ -879,6 +879,7 @@ const studio: StudioAPI = {
     ipcRenderer.on('studio:browser-state', listener);
     return () => ipcRenderer.removeListener('studio:browser-state', listener);
   },
+  setSearchShortcuts: (combos) => invoke('setSearchShortcuts', combos),
   onBrowserSearchShortcut: (callback) => {
     const listener = (): void => callback();
     ipcRenderer.on('studio:browser-search-shortcut', listener);

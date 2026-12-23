@@ -7,6 +7,7 @@ import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamBoardChange } from '../../shared/team-board-change';
 import type { LanguagePreference } from '../language';
 import { boardLabels } from '../board-language';
+import { ShortcutKeys } from './ShortcutKeys';
 import { TeamReferenceButton, useTeamReferences } from './TeamCardReferences';
 
 type Card = CollaborativeTeamBoard['cards'][number];
@@ -111,7 +112,7 @@ export function TeamCardActions({ card, previous, next, move, archive, trash, pr
     {position && host && createPortal(<div ref={panel} id={id} role="group" aria-label={t('quick', card.title)}
       style={position} className="card-quick-actions card-quick-popover"
       onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }}>
-      {move && <button type="button" onClick={() => { close(); move(); }}>{t('move')} <kbd>M</kbd></button>}
+      {move && <button type="button" onClick={() => { close(); move(); }}>{t('move')} <ShortcutKeys id="moveCard" language={language} /></button>}
       {previous && reorder && <button type="button" onClick={() => { close(); reorder(previous, 'up'); }}>
         <ArrowUp size={15} aria-hidden />{t('before', previous.title)}</button>}
       {next && reorder && <button type="button" onClick={() => { close(); reorder(next, 'down'); }}>

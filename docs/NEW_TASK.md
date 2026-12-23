@@ -7,7 +7,7 @@
 - **Priorität** und im eigenen Board auch **Labels** werden zusammen mit der Karte gespeichert.
 - **Ausführung** ist zugeklappt. Eine reine Planungskarte braucht weder Repository noch eingerichteten Agenten. Anlegen startet keinen Agenten.
 
-Escape oder das Kreuz schließt nur das Fenster. Der Entwurf bleibt je Projekt erhalten, bis die Aufgabe angelegt, der Entwurf verworfen oder die App beendet wird. **Strg+Enter** legt an.
+Escape oder das Kreuz schließt nur das Fenster. Der Entwurf bleibt je Projekt erhalten, bis die Aufgabe angelegt, der Entwurf verworfen oder die App beendet wird. **Strg+Enter** legt an, oder das Kürzel, das unter **Einstellungen › Tastenkürzel** zum Senden gewählt ist.
 
 ## Dateien
 

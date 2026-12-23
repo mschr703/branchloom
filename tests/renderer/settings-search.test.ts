@@ -52,6 +52,12 @@ describe('settings search', () => {
     expect(device.every(hit => hit.scope === 'device' || hit.scope === 'project')).toBe(true);
   });
 
+  it('finds the keyboard shortcuts in every kind of project and every language', () => {
+    for (const source of sources) expect(findSettings('Tastenkürzel', source, 'de')[0]).toMatchObject({ id: 'shortcuts', scope: 'device', place: 'Tastenkürzel', go: { section: 'shortcuts' } });
+    for (const [language, word] of [['de', 'Hotkey'], ['de', 'Tastenkombination'], ['en', 'key bindings'], ['fr', 'raccourci'], ['zh-CN', '快捷键'], ['ru', 'горячие клавиши']] as const)
+      expect(ids(word, 'local', language), word).toContain('shortcuts');
+  });
+
   it('puts a matching name before a matching synonym', () => {
     expect(ids('Design')[0]).toBe('theme');
     expect(ids('Agenten')[0]).toBe('agents');

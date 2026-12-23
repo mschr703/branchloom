@@ -2096,6 +2096,7 @@ function installIpc(): void {
   bind('browserNewTab', () => browser?.newTab());
   bind('browserSelectTab', (id: string) => browser?.selectTab(id));
   bind('browserCloseTab', (id: string) => browser?.closeTab(id));
+  bind('setSearchShortcuts', (combos: string[]) => browser?.setSearchShortcuts(combos));
   bind('browserSetVisible', (visible: boolean) => browser?.setVisible(visible === true));
   bind('browserSetBounds', (bounds: { x: number; y: number; width: number; height: number } | null) => browser?.setBounds(bounds));
   bind('browserCreateDiagnosticCard', (input: Parameters<StudioAPI['browserCreateDiagnosticCard']>[0]) => {

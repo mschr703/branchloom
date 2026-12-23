@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type MouseEvent
 import { Check, CheckCheck, Clock3, Lightbulb, Play, RotateCw, Settings2, Square, SquareCheck, Undo2, UserRoundCheck, X } from 'lucide-react';
 import { boardLabels, boardCount } from '../board-language';
 import { boardPreferenceStorage } from '../board-view-preference';
+import { isShortcut } from '../shortcuts';
 import { BoardReviewPanel, ReviewError, ReviewIcon, type ReviewPanel } from './BoardReviewPanel';
 import { ReviewPicker } from './ReviewPicker';
 import type { ReviewCard, ReviewData } from './useBoardReviewData';
@@ -186,7 +187,7 @@ export function BoardReviews({ model, cards, visible, columns, preferenceId, blo
     const shortcut = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.repeat || (e.target instanceof Element && e.target.closest('dialog, [role=dialog]'))) return;
       if (e.key === 'Escape') { e.preventDefault(); clear(); toggleButton.current?.focus(); }
-      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && selected.length) {
+      else if (isShortcut('send', e) && selected.length) {
         e.preventDefault(); void assign(role.id, selected);
       }
     };

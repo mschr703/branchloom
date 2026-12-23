@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ClipboardItem, clipboard, Menu, session, shell, WebContentsView, type BrowserWindow, type Session } from 'electron';
 import type { BrowserBounds, BrowserCaptureResult, BrowserDiagnostic, BrowserState, BrowserTabState } from '../shared/types';
 import type { BugCaptureDraft, BugDiagnosticReference, BugReplayAction } from '../shared/bug-replay';
+import { comboOf, isCombo, type Combo } from '../shared/shortcuts';
 import { clampBrowserBounds, diagnosticSource, isLocalDevUrl, isSafeBrowserUrl, normalizeBrowserAddress } from './browser-policy';
 import { BrowserSessionPersistence, MAX_BROWSER_TABS } from './browser-persistence';
 
@@ -65,6 +66,7 @@ export class StudioBrowser {
   private activeBugCapture: ActiveBugCapture | null = null;
   private bugCaptureStarting = false;
   private completedBugCapture: BugCaptureDraft | null = null;
+  private searchShortcuts: Combo[] = ['Mod+K'];
 
   constructor(private readonly window: BrowserWindow, private readonly emit: (state: BrowserState) => void, private readonly onSearchShortcut: () => void = () => undefined, private readonly persistence: BrowserSessionPersistence | null = null) {
     this.browserSession = session.fromPartition(PARTITION);
@@ -77,6 +79,11 @@ export class StudioBrowser {
       for (const url of saved.urls) this.createTab(url);
       this.activeTabId = this.tabs[saved.activeIndex]?.id ?? null;
     }
+  }
+
+  /** The page keeps every other key. A key it needs for typing never leaves it. */
+  setSearchShortcuts(combos: unknown): void {
+    this.searchShortcuts = (Array.isArray(combos) ? combos : []).filter(isCombo).filter(combo => /^(?:Mod|Alt)\+|^(?:Shift\+)?F\d/.test(combo)).slice(0, 2);
   }
 
   state(): BrowserState {
@@ -344,7 +351,9 @@ export class StudioBrowser {
     const tab: Tab = { id: randomUUID(), view, requestedUrl: restoredUrl ?? '', restoredUrl, error: null, diagnostics: [] };
     const contents = view.webContents;
     contents.on('before-input-event', (event, input) => {
-      if (tab.id === this.activeTabId && input.type === 'keyDown' && (input.control || input.meta) && input.key.toLowerCase() === 'k') {
+      if (tab.id !== this.activeTabId || input.type !== 'keyDown' || input.isComposing) return;
+      const combo = comboOf({ key: input.key, code: input.code, ctrlKey: input.control, metaKey: input.meta, altKey: input.alt, shiftKey: input.shift });
+      if (combo && this.searchShortcuts.includes(combo)) {
         event.preventDefault();
         this.onSearchShortcut();
       }

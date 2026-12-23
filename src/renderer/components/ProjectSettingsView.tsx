@@ -21,9 +21,10 @@ import { revealSetting, SettingsScope, SettingsSearch } from './SettingsSearch';
 import { TeamBoardShare } from './TeamBoardShare';
 import { ThemeSettings } from './ThemeSettings';
 import { PerformanceSettings } from './PerformanceSettings';
+import { ShortcutSettings } from './ShortcutSettings';
 import './app-language-settings.css';
 
-export type SettingsSection = 'app' | 'project' | 'agents' | 'browser' | 'team' | 'workflows' | 'updates';
+export type SettingsSection = 'app' | 'shortcuts' | 'project' | 'agents' | 'browser' | 'team' | 'workflows' | 'updates';
 
 export function ProjectSettingsView({ project, teamLinked, sharedProject, language = 'de', onLanguageChange, onOpenAgents, onOpenTeam,
   onOpenWorkflows, onNavigate, initialSection, theme = 'light', onThemeChange }: {
@@ -44,8 +45,8 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
   const t = settingsCopy[language];
   const first = sharedProject ? 'team' : 'app';
   const [selected, setSelected] = useState<SettingsSection>(initialSection ?? first);
-  const sections: SettingsSection[] = sharedProject ? ['app', ...sharedSettingsSections, 'updates']
-    : project ? ['app', 'project', 'agents', 'workflows', 'browser', 'team', 'updates'] : ['app', 'updates'];
+  const sections: SettingsSection[] = sharedProject ? ['app', 'shortcuts', ...sharedSettingsSections, 'updates']
+    : project ? ['app', 'shortcuts', 'project', 'agents', 'workflows', 'browser', 'team', 'updates'] : ['app', 'shortcuts', 'updates'];
   const active = sections.includes(selected) ? selected : first;
   const destinations = { team: onOpenTeam, agents: onOpenAgents, workflows: onOpenWorkflows };
   const name = sharedProject ? sharedProject.projectName : project?.name;
@@ -105,6 +106,11 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
           </div>
           <DictationLanguageSettings language={language} />
           <DeviceRunLimitSettings language={language} />
+        </section>
+        <section id="settings-panel-shortcuts" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-shortcuts" hidden={active !== 'shortcuts'}>
+          <div className="app-settings-panel-heading"><h3>{t.shortcuts}</h3>
+            <SettingsScope scope="device" language={language} /></div>
+          {active === 'shortcuts' && <ShortcutSettings language={language} />}
         </section>
         {sharedProject ? sharedSettingsSections.map(section =>
           <section key={section} id={`settings-panel-${section}`} className="app-settings-panel" role="tabpanel"

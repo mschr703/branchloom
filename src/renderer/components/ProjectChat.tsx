@@ -25,6 +25,8 @@ import { CardCaptureCompare } from './ProjectResultCaptures';
 import { ProjectPlanningButton } from './ProjectPlanning';
 import { ManagerPrompts } from './ManagerPrompts';
 import { ConversationPlanButton } from './ConversationPlan';
+import { withShortcut } from '../shortcut-language';
+import { ariaShortcut, isShortcut } from '../shortcuts';
 
 interface Props {
   snapshot: ProjectSnapshot;
@@ -556,7 +558,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             <textarea ref={messageField} id="project-chat-message" rows={1} maxLength={4_000}
               disabled={busy || locked} hidden={locked && !message} value={message}
               onChange={event => setMessage(event.target.value)} onKeyDown={event => {
-                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+                if (isShortcut('send', event)) {
                   event.preventDefault();
                   event.currentTarget.form?.requestSubmit();
                 }
@@ -573,8 +575,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
               <div className="project-chat-compose-actions" hidden={locked}>
                 {agentReady && !runScope && !queueRequest && <button type="button" className="chat-discuss" disabled={busy || !canDiscuss || !message.trim()}
                   onClick={() => void discussCurrentIdea()}><Lightbulb size={15} aria-hidden="true" />{t.discuss}</button>}
-                <button type="submit" className="chat-send" title={queueRequest ? t.queue : t.shortcut}
-                  aria-label={busy ? t.checking : queueRequest ? t.queue : t.ask} aria-keyshortcuts="Control+Enter Meta+Enter"
+                <button type="submit" className="chat-send" title={queueRequest ? t.queue : withShortcut('send', t.shortcut, language) || t.ask}
+                  aria-label={busy ? t.checking : queueRequest ? t.queue : t.ask} aria-keyshortcuts={ariaShortcut('send')}
                   disabled={busy || !message.trim() || (!canDiscuss && !queueRequest)}>
                   <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
                 </button>

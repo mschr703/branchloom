@@ -7,6 +7,7 @@ import { readableCardReply } from '../agent-run-reports';
 import { useUiLanguage } from '../ui-language';
 import { workBlockedText, workCopy } from './work-chat-copy';
 import { feedCopy } from './agent-feed-copy';
+import { isShortcut } from '../shortcuts';
 import { AgentIdentity } from './AgentIdentity';
 import { ModelAnswerText } from './ModelAnswerText';
 import { CardCaptureCompare } from './ProjectResultCaptures';
@@ -214,7 +215,7 @@ export function CardWorkThread({ snapshot, card, event, evidence, onQuestion, on
           <textarea id="work-message" rows={2} maxLength={1000} value={draft} ref={field} disabled={busy}
             aria-label={t('chat')} placeholder={t(route === 'start' ? 'prompt' : pending ? 'pending' : 'change')}
             onChange={e => { onText(e.target.value, binding ?? destination); if (consent) setAck(''); }}
-            onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); if (!e.repeat) void submit(); } }} />
+            onKeyDown={e => { if (isShortcut('send', e)) { e.preventDefault(); if (!e.repeat) void submit(); } }} />
           <div className="work-toolbar">
             <button type="button" disabled={busy} onClick={() => onAsk(draft.trim() || t('why'), data.sessionId)}>{t('question')}</button>
             <button type="button" className="primary-button work-send" disabled={!canSend} onClick={() => void submit()}>

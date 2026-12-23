@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
+import { isShortcut } from '../shortcuts';
 import { useBoardCardDrag } from '../use-board-card-drag';
 import { useTeamReferences } from './TeamCardReferences';
 
@@ -142,8 +143,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
       confirm={id => { setChoice(null); void send(begin(choice.card, id)); }} />}
   </>;
   function onKeyDown(event: React.KeyboardEvent, card: Item) {
-    if (!movable(card) || event.key.toLowerCase() !== 'm' || event.repeat ||
-        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!movable(card) || event.repeat || !isShortcut('moveCard', event)) return;
     event.preventDefault();
     setChoice(begin(card, ''));
   }

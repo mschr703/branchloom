@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { SessionTerminal } from '../../src/renderer/components/SessionTerminal';
 import type { LanguagePreference } from '../../src/renderer/language';
+import { resetAllShortcuts, saveShortcut } from '../../src/renderer/shortcuts';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 const screen = vi.hoisted(() => ({ key: (_event: KeyboardEvent): boolean => true }));
@@ -59,4 +60,19 @@ it.each(['de', 'en', 'fr', 'zh-CN', 'ru'] as const)('says how to leave the runni
   const { host } = await mount('running', true, language);
   expect(host.querySelector('.session-terminal-leave')?.textContent).toContain('F6');
   expect(host.querySelector('textarea')?.getAttribute('aria-description')).toBe(host.querySelector('.session-terminal-leave')?.textContent);
+});
+
+it('leaves with the chosen key instead and hands F6 back to the program', async () => {
+  onTestFinished(() => { resetAllShortcuts(); });
+  saveShortcut('leaveTerminal', ['Shift+F8', 'Mod+Shift+L']);
+  const { host, press } = await mount('running');
+  expect(host.querySelector('.session-terminal-leave')?.textContent).toBe('Mit Umschalt+F8 verlässt du das Terminal.');
+  expect(press('F6')).toEqual({ forShell: true, prevented: false });
+  expect(document.activeElement).toBe(host.querySelector('textarea'));
+  expect(press('L', { ctrlKey: true, shiftKey: true })).toEqual({ forShell: false, prevented: true });
+  expect(document.activeElement?.id).toBe('stop');
+  // A change also reaches a terminal that is already open.
+  await act(async () => { saveShortcut('leaveTerminal', ['F9']); });
+  expect(host.querySelector('.session-terminal-leave')?.textContent).toContain('F9');
+  expect(press('F9').forShell).toBe(false);
 });

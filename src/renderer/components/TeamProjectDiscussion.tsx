@@ -1,4 +1,6 @@
 import { useUiLanguage } from '../ui-language';
+import { withShortcut } from '../shortcut-language';
+import { isShortcut } from '../shortcuts';
 import { TeamTyping, useTypingSignals, type TypingSnapshot } from './TeamTyping';
 import { visibleActivity } from '../../shared/team-typing';
 import { teamManagerText } from './team-manager-language';
@@ -927,10 +929,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
           typing.current(!!event.currentTarget.value.trim());
           setBody(event.currentTarget.value); setError(''); setNotice('');
         }}
-        onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
+        onKeyDown={(event) => { if (isShortcut('send', event)) { event.preventDefault(); void send(); } }} />
       {!managerSelected && descriptionChoice}
       <div className="team-discussion-compose-actions">
-        <span>{composerBody.length > 500 ? `${composerBody.length} / ${MAX_BODY}` : t.shortcut}</span>
+        <span>{composerBody.length > 500 ? `${composerBody.length} / ${MAX_BODY}` : withShortcut('send', t.shortcut, language)}</span>
         {mayAskManager ? <button type="button" className="team-discussion-ask-button" aria-describedby="team-manager-disclosure"
           disabled={busy || managerBusy || loading || Boolean(readError) || Boolean(pending) || !trimmed || trimmed.length > 600}
           onClick={() => void send(undefined, true)}><Bot size={16} aria-hidden="true" />{t.askManager}</button> : null}

@@ -15,6 +15,10 @@
 | Gemeinsam im Team | Alle Mitglieder des Teamprojekts |
 | Mein Konto | Dein Profil und deine Teams |
 
+## Tastenkürzel
+
+Die Rubrik **Tastenkürzel** zeigt alle Kürzel auf diesem Gerät und lässt dich sie ändern. Bereiche, Konflikte und gesperrte Tasten beschreibt [Tastenkürzel](SHORTCUTS.md).
+
 ## Workflow-Regeln
 
 In einem lokalen Projekt zeigt **Workflows** die Regeln, die auch im Board gelten: Zustand und eingeschaltete Zusatzregeln der Warteschlange sowie Agent, Startart, Modell und Denkstufe jeder Spalte. Beim Modell steht, ob es aus der Spalte oder dem Agentenprofil kommt. Die Rubrik ändert nichts. Spaltenregeln änderst du über den Stift im Board, Warteschlange und Abläufe unter **Workflows**.

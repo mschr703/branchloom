@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { ArrowRight, ArrowUp, LoaderCircle, LockKeyhole, PenTool, RefreshCw, RotateCcw } from 'lucide-react';
 import { DESIGN_HISTORY_LIMIT, DESIGN_QUESTION_LIMIT, type DesignGuide } from '../../shared/design-guide';
+import { withShortcut } from '../shortcut-language';
+import { isShortcut } from '../shortcuts';
 import { useUiLanguage } from '../ui-language';
 import { ModelAnswerText } from './ModelAnswerText';
 import { previewLabels } from './design-preview-language';
@@ -90,14 +92,14 @@ export function DesignConversation({ receipt, active, guide, remote, profile, pa
           onFocus={() => { if (failure && !busy) onChange(question); }}
           onChange={event => onChange(event.currentTarget.value)}
           onKeyDown={event => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing && (event.ctrlKey || event.metaKey)) {
+            if (isShortcut('send', event)) {
               event.preventDefault();
               if (canSend) onAsk();
             }
           }} />
         <div className="design-guide-actions">
           <span>{question.length > DESIGN_QUESTION_LIMIT - 150 && !pending
-            ? question.length + ' / ' + DESIGN_QUESTION_LIMIT : t('shortcut')}</span>
+            ? question.length + ' / ' + DESIGN_QUESTION_LIMIT : withShortcut('send', t('shortcut'), language)}</span>
           <button type="submit" className="primary-button" disabled={!canSend || Boolean(failure)}><ArrowUp size={16} aria-hidden />{t('ask')}</button>
         </div>
       </form>

@@ -55,7 +55,7 @@ it('opens project permissions without mounting private panels, and keeps device 
   const { api, props, render } = setup();
   await render({ project: { id: 'local', name: 'Private project' } });
   expect([...host.querySelectorAll('[role="tab"]')].map(button => button.textContent))
-    .toEqual(['App', 'Team', 'Agenten', 'Workflows', 'Updates']);
+    .toEqual(['App', 'Tastenkürzel', 'Team', 'Agenten', 'Workflows', 'Updates']);
   expect(host.textContent).not.toContain('Private project');
   expect(host.querySelector('.project-agent-rights, .agent-browser-settings, .team-board-share')).toBeNull();
   expect(panel().textContent).toContain('2 Personen');

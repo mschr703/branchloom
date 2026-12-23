@@ -7,6 +7,8 @@ import { DESCRIPTION_MAX } from '../../shared/team-card-description';
 import type { CardPriority } from '../../shared/types';
 import { boardLabels } from '../board-language';
 import { languageLocale, type LanguagePreference } from '../language';
+import { comboLabel } from '../shortcut-language';
+import { ariaShortcut, isShortcut, shortcutKeys } from '../shortcuts';
 import { useModalDialog } from '../use-modal-dialog';
 import { CardLabelField } from './CardLabelField';
 import { CardText } from './CardText';
@@ -97,6 +99,7 @@ export function TaskComposer({ project, columns, draft, change, language, detail
   }
   const size = (bytes: number) => new Intl.NumberFormat(languageLocale(language), { style: 'unit', maximumFractionDigits: 1,
     unit: bytes < 1_000_000 ? 'kilobyte' : 'megabyte' }).format(bytes < 1_000_000 ? Math.max(0.1, bytes / 1_000) : bytes / 1_000_000);
+  const [sendKey] = shortcutKeys('send');
   const carriesFiles = (types: readonly string[]) => types.includes('Files');
 
   return createPortal(<dialog ref={dialog} className="task-composer" aria-labelledby={ids + 'heading'} data-over={over || undefined}
@@ -116,7 +119,7 @@ export function TaskComposer({ project, columns, draft, change, language, detail
       void add([...event.clipboardData.files]);
     }}>
     <form onSubmit={send} noValidate onKeyDown={event => {
-      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) { event.preventDefault(); send(); }
+      if (isShortcut('send', event)) { event.preventDefault(); send(); }
     }}>
       <header className="task-composer-head">
         <div><h2 id={ids + 'heading'}>{t('heading')}</h2><small><bdi>{project}</bdi></small></div>
@@ -168,7 +171,7 @@ export function TaskComposer({ project, columns, draft, change, language, detail
           <button type="button" className="danger-button" onClick={discard}>{t('confirmDiscard')}</button>
         </> : <>
           {taskStarted(draft) && <button type="button" className="text-button" disabled={busy} onClick={() => setLeaving(true)}>{t('discard')}</button>}
-          <button type="submit" className="primary-button" disabled={off || blocked || adding > 0 || !column} aria-keyshortcuts="Control+Enter" title={'Ctrl+Enter'}>{busy ? board('saving') : board('createTask')}</button>
+          <button type="submit" className="primary-button" disabled={off || blocked || adding > 0 || !column} aria-keyshortcuts={ariaShortcut('send')} title={sendKey && comboLabel(sendKey, language)}>{busy ? board('saving') : board('createTask')}</button>
         </>}
       </footer>
     </form>

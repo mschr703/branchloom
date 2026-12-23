@@ -89,6 +89,7 @@ import './team-workspace-view.css';
 import './remote-team-board.css';
 import './team-card-details.css';
 import { BoardLayoutSwitch } from './BoardLayoutSwitch';
+import { ariaShortcut } from '../shortcuts';
 import { viewName } from '../project-views';
 
 const errorText = failureText;
@@ -929,7 +930,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           return <ReviewTarget card={card} key={card.id}>{review => <div {...review.target} className={`board-card-wrap${drag.draggingCardId === card.id ? ' is-drag-origin' : ''}`} data-card-id={card.id}>
             {selection.checkbox(card)}
             <button type="button" className={`task-card${report === 'running' ? ' is-running' : ''}`}
-              draggable={canMove} aria-keyshortcuts={canMove ? 'M' : undefined} onKeyDown={e => onKeyDown(e, card)}
+              draggable={canMove} aria-keyshortcuts={canMove ? ariaShortcut('moveCard') : undefined} onKeyDown={e => onKeyDown(e, card)}
               onDragStart={e => drag.beginCardDrag(e, card)} onDragEnd={drag.finishCardDrag}
               onPointerDown={e => drag.beginTouchCardDrag(e, card)} onPointerMove={e => drag.moveTouchCardDrag(e, card)}
               onPointerUp={e => void drag.endTouchCardDrag(e, card)} onPointerCancel={e => drag.cancelTouchCardDrag(e, card)}

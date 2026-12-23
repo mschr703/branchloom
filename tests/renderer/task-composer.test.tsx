@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { LocalTaskComposer } from '../../src/renderer/components/LocalTaskComposer';
 import type { LanguagePreference } from '../../src/renderer/language';
+import { resetAllShortcuts, saveShortcut } from '../../src/renderer/shortcuts';
 import { CARD_FILE } from '../../src/shared/new-card';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
@@ -207,4 +208,31 @@ it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('shows no German text in %s', asyn
   const f = setup({ team: { workspaceId: 'w', revisions: {} }, queue: { state: 'running' } as ProjectSnapshot['queue'] }, { language });
   await f.show();
   expect(f.text() + f.dialog().innerHTML).not.toMatch(/Aufgabe|Titel|Beschreibung|Datei|Gerät|Spalte|Priorität|Ausführung|Warteschlange|Vorschau/);
+});
+
+it('creates with the key people chose for sending and names it on the button', async () => {
+  onTestFinished(() => { resetAllShortcuts(); });
+  const press = (key: string, more: KeyboardEventInit) => act(async () => {
+    document.querySelector('dialog.task-composer textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }));
+  });
+  const usual = setup();
+  await usual.show();
+  await usual.enter(usual.field('Titel'), 'Plant trees');
+  expect(usual.button('Aufgabe erstellen').title).toBe('Strg+Enter');
+  await press('Enter', { ctrlKey: true, isComposing: true });
+  expect(usual.createCard).not.toHaveBeenCalled();
+  await press('Enter', { ctrlKey: true });
+  expect(usual.createCard).toHaveBeenCalledOnce();
+  await usual.show(false);
+
+  expect(saveShortcut('send', ['Mod+J'])).toBeNull();
+  const changed = setup();
+  await changed.show();
+  await changed.enter(changed.field('Titel'), 'Water trees');
+  expect(changed.button('Aufgabe erstellen').title).toBe('Strg+J');
+  expect(changed.button('Aufgabe erstellen').getAttribute('aria-keyshortcuts')).toBe('Control+J Meta+J');
+  await press('Enter', { ctrlKey: true });
+  expect(changed.createCard).not.toHaveBeenCalled();
+  await press('j', { ctrlKey: true });
+  expect(changed.createCard).toHaveBeenCalledOnce();
 });
