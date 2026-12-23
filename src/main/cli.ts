@@ -28,6 +28,7 @@ import { recordCodexObservedEvents } from './codex-observed-events';
 import { recordGitCaptureSettled, recordProcessExited, recordStopRequested, sessionFinalization } from './session-finalization';
 import { reserveDirectAutoReview, settleDirectAutoReview } from './direct-auto-review';
 import { recordSessionProcess } from './session-processes';
+import { launchSettings } from './card-agent-choice';
 import { CodexPipeProcess, type AgentProcess } from './codex-pipe-process';
 import { approvedCardWireframeContext } from './card-wireframe';
 import { approvedDesignContext } from './design-guide';
@@ -257,7 +258,8 @@ export class SessionRunner {
     if (!agent.enabled) throw new Error(`${agent.name} is disabled`);
     if (input.readOnly && (agent.kind !== 'codex' || input.mode !== 'one-shot' || input.useWorktree !== true || !input.prompt?.trim()))
       throw new Error('Independent review requires an explicit one-shot Codex prompt in a card worktree.');
-    const launchOverrides = stepLaunchOverrides(column, agent, input.overrides);
+    // A workflow step with its own agent decides for itself. Any other start uses what this card or its column says.
+    const launchOverrides = input.overrides ? stepLaunchOverrides(column, agent, input.overrides) : launchSettings(this.store, card.id, agent);
     if (this.store.latestSession(card.id)?.state === 'running') throw new Error('An agent is already running for this card');
     if (this.store.projectQueue(project.id).state === 'running' && this.store.activeSessionForProject(project.id)) {
       throw new Error('In der aktiven Projektwarteschlange läuft bereits ein Agent.');

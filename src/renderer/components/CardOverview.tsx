@@ -10,6 +10,8 @@ interface Props {
   card: Card;
   column: Column | undefined;
   columnAgent: AgentPreset | undefined;
+  /** The agent belongs to this card and not to its column. */
+  agentFixed?: boolean;
   latestSession: Session | null;
   assigneeContent: ReactNode;
   reviewerContent?: ReactNode;
@@ -19,7 +21,7 @@ interface Props {
   onResumed?: () => void | Promise<void>;
 }
 
-export function CardOverview({ card, column, columnAgent, latestSession, assigneeContent, reviewerContent, whiteboardContent, sourceContent, onResumed }: Props) {
+export function CardOverview({ card, column, columnAgent, agentFixed, latestSession, assigneeContent, reviewerContent, whiteboardContent, sourceContent, onResumed }: Props) {
   const language = useUiLanguage();
   const stage = column?.name ?? 'Spalte unbekannt';
   const pause = latestSession?.answerPausedAt ? answerPauseCopy(language) : null;
@@ -33,7 +35,7 @@ export function CardOverview({ card, column, columnAgent, latestSession, assigne
         : latestSession?.state === 'stopped' ? 'Gestoppten Lauf und bisherige Änderungen prüfen.'
           : latestSession?.state === 'exited' ? 'Ergebnis, Änderungen und Nachweise prüfen.'
             : !card.description.trim() ? 'Ziel und gewünschtes Ergebnis beschreiben.'
-              : columnAgent ? 'Auftrag und Startvoraussetzungen des Spaltenagenten prüfen.'
+              : columnAgent ? agentFixed ? 'Auftrag und Startvoraussetzungen des fest gewählten Agenten prüfen.' : 'Auftrag und Startvoraussetzungen des Spaltenagenten prüfen.'
                 : 'Nächsten Arbeitsschritt planen; für einen Agentenlauf einen Agenten einrichten.';
 
   return <section className="card-overview" aria-label="Kartenüberblick">
@@ -41,7 +43,7 @@ export function CardOverview({ card, column, columnAgent, latestSession, assigne
       : <p className="card-overview-purpose">Noch kein Ziel beschrieben.</p>}
     <dl className="card-overview-facts">
       <div><dt>Stand</dt><dd>{card.archivedAt ? `${stage} · Archiviert` : runState ? `${stage} · ${runState}` : stage}</dd></div>
-      <div><dt>Zuständigkeit</dt><dd>{assigneeContent}{columnAgent ? <small>Spaltenagent für einen Start: <AgentIdentity agent={columnAgent} /></small> : null}</dd></div>
+      <div><dt>Zuständigkeit</dt><dd>{assigneeContent}{columnAgent ? <small>{agentFixed ? 'Fest gewählter Agent' : 'Spaltenagent'} für einen Start: <AgentIdentity agent={columnAgent} /></small> : null}</dd></div>
       {reviewerContent}
       {whiteboardContent}
       {sourceContent}

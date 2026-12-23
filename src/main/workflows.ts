@@ -18,6 +18,7 @@ import { REVIEW_PASS_MARKER, queueReviewDiff, recordQueueAgentReview, recordQueu
 import { reviewCardWorktree } from './git-worktree';
 import { requireReviewableLaunch } from './board-reviews';
 import { leaveSlotLine, waitForSlot } from './device-runs';
+import { agentForStep, recordStepAgentReplacement } from './card-agent-choice';
 
 /** Last-line gate: the marker in the initial instruction or an earlier echo is not completion. */
 export function hasCompletionMarker(output: string): boolean {
@@ -330,7 +331,9 @@ export class WorkflowEngine {
             }
           }
           let attempt: ReturnType<WorkflowRounds['reserve']>;
+          let starting: ReturnType<typeof agentForStep>;
           try {
+            starting = agentForStep(this.store, workflow, workflow.currentStep, card.id);
             // Automatic follow-up steps also use the current profile and occupancy of this card.
             this.checkPlanStep(workflow);
             // A new run invalidates the signed result. Check before moving the card or spending a round attempt.
@@ -345,7 +348,7 @@ export class WorkflowEngine {
             this.pauseAfterError(id, error);
             return;
           }
-          const agentId = step.agentId;
+          const { agentId, replaces } = starting;
           if (!agentId) {
             this.store.clearWorkflowStartError(id);
             this.store.markManualWait(id, workflow.currentStep, card.id);
@@ -373,7 +376,8 @@ export class WorkflowEngine {
                 assertWorkflowPlanProfile(this.store, workflow);
                 cardClaim.beforeSpawn(workflow, sessionId);
               } }),
-              readOnly: step.qualityReview === true, overrides: { model: step.model ?? null, effort: step.effort ?? null } });
+              readOnly: step.qualityReview === true, ...(!replaces && { overrides: { model: step.model ?? null, effort: step.effort ?? null } }) });
+            if (replaces) recordStepAgentReplacement(this.store.db, session.id, replaces);
             attempt?.attached(session.id);
             if (review) recordQueueReviewLaunch(this.store, { sessionId: session.id, sourceHead: review.sourceHead, targetHead: review.targetHead });
             this.store.beginWorkflowCard(id, workflow.currentStep, card.id, session.id);

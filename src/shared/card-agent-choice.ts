@@ -1,0 +1,52 @@
+import type { AgentPreset, Column, ColumnEffort, ProjectSnapshot, WorkflowStep } from './types';
+
+/** The agent that somebody fixed for one card. A card without a choice follows its column. */
+export interface CardAgentChoice { agentId: string; model: string | null; effort: ColumnEffort | null }
+
+/** What a start on this card would use now, and where that comes from. */
+export interface CardAgent {
+  source: 'card' | 'column';
+  agentId: string;
+  agent: AgentPreset | null;
+  model: string | null;
+  effort: ColumnEffort | null;
+  problem: 'missing' | 'disabled' | null;
+}
+
+function described(source: CardAgent['source'], setting: CardAgentChoice, agents: readonly AgentPreset[]): CardAgent {
+  const agent = agents.find(item => item.id === setting.agentId) ?? null;
+  return { source, agentId: setting.agentId, agent, model: setting.model ?? agent?.model ?? null, effort: setting.effort,
+    problem: !agent ? 'missing' : agent.enabled ? null : 'disabled' };
+}
+
+export function columnAgent(column: Column | undefined, agents: readonly AgentPreset[]): CardAgent | null {
+  return column?.agentId ? described('column', { agentId: column.agentId, model: column.model ?? null, effort: column.effort ?? null }, agents) : null;
+}
+
+/** The choice wins even when its agent cannot run. Then the card names the reason and nothing takes its place. */
+export function cardAgent(choice: CardAgentChoice | null | undefined, column: Column | undefined, agents: readonly AgentPreset[]): CardAgent | null {
+  return choice ? described('card', choice, agents) : columnAgent(column, agents);
+}
+
+type Board = Pick<ProjectSnapshot, 'cardAgents' | 'columns' | 'agents' | 'team'>;
+
+/** The agent for this card in its own or another column. Team projects still follow the column alone. */
+export function agentOfCard(board: Board, card: { id: string; columnId: string }, columnId = card.columnId): CardAgent | null {
+  return cardAgent(board.team ? null : board.cardAgents?.[card.id], board.columns.find(item => item.id === columnId), board.agents);
+}
+
+/** What the fixed agent of a card takes the place of in this column. Null when nothing changes. */
+export function replacedAgent(board: Board, card: { id: string; columnId: string }, columnId = card.columnId): CardAgent | null {
+  const current = agentOfCard(board, card, columnId);
+  const column = columnAgent(board.columns.find(item => item.id === columnId), board.agents);
+  return current?.source === 'card' && column
+    && (current.agentId !== column.agentId || current.model !== column.model || current.effort !== column.effort) ? column : null;
+}
+
+/**
+ * A step that only repeats its column leaves the card's choice in force.
+ * An agent, model or effort of its own, an independent review and a confirmed plan come first.
+ */
+export function stepFollowsColumn(step: WorkflowStep, column: Column | undefined, planned = false): boolean {
+  return !planned && !step.qualityReview && step.agentId !== null && step.agentId === column?.agentId && !step.model && !step.effort;
+}

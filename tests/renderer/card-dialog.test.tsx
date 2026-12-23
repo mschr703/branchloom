@@ -136,7 +136,7 @@ describe('card dialog accessibility', () => {
     };
     const html = renderToStaticMarkup(createElement(CardPanel, { card, snapshot: withAgent, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined }));
     const drawer = new DOMParser().parseFromString(html, 'text/html');
-    expect(drawer.body.textContent).toContain('ist Synthetic CLI eingestellt');
+    expect(drawer.body.textContent).toContain('Folgt To Do · Synthetic CLI');
     const assignment = drawer.querySelector('.card-overview .hosted-card-assignee');
     expect(assignment?.textContent).toContain('Keine Person zugewiesen');
     expect(assignment?.nextElementSibling?.textContent).toBe('Spaltenagent für einen Start: Synthetic CLI');

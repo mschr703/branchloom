@@ -26,7 +26,6 @@ import { createDiagnosticCard } from './error-catcher';
 import { localCardTrash, localTrashCount, localTrashEffects } from './card-trash';
 import { CardFiles } from './card-files';
 import { localCardReferences } from './card-reference';
-import { isCardReference } from './card-reference-lock';
 import { cardProofReview } from './card-proof-review';
 import { CardSpecialistService } from './card-specialist-service';
 import { recordLocalTeamUsage, readLocalTeamUsage } from './local-team-usage';
@@ -196,6 +195,7 @@ import { holdMemberRun, setDeviceRunLimit } from './device-runs';
 import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
 import { LeftoverMonitor } from './leftover-processes';
+import { agentForEntry, setCardAgentChoice } from './card-agent-choice';
 import { AnswerPauseMonitor, continueCodexSession, endAnswerPause, markPausedSessions, setAnswerPauseMinutes } from './answer-pause';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
@@ -1557,7 +1557,7 @@ function installIpc(): void {
   bind('moveCard', (input: { id: string; columnId: string }) => {
     const before = db.card(input.id);
     const column = db.column(input.columnId);
-    const autoAgentId = before.columnId !== column.id && column.autoStart && !isCardReference(db.db, before.id) ? column.agentId : null;
+    const autoAgentId = agentForEntry(db, before.id, column);
     if (autoAgentId) checkPlanCardInputs(db, before.id, false);
     const moved = db.moveCard(input);
     if (autoAgentId) {
@@ -1571,6 +1571,7 @@ function installIpc(): void {
     queueEngine.onBoardChanged(moved.projectId);
     return moved;
   });
+  bind('setCardAgentChoice', (input: Parameters<StudioAPI['setCardAgentChoice']>[0]) => setCardAgentChoice(db, input));
   bind('bulkUpdateCards', (input: Parameters<StudioAPI['bulkUpdateCards']>[0]) => db.bulkUpdateCards(input));
   bind('reorderCard', (input: Parameters<StudioAPI['reorderCard']>[0]) => db.reorderCard(input));
   bind('agents', () => db.agents());

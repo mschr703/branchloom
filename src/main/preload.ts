@@ -507,6 +507,7 @@ const studio: StudioAPI = {
   linkCardCriterionEvidence: (input) => invoke('linkCardCriterionEvidence', input),
   unlinkCardCriterionEvidence: (input) => invoke('unlinkCardCriterionEvidence', input),
   moveCard: (input) => invoke('moveCard', input),
+  setCardAgentChoice: (input) => invoke('setCardAgentChoice', input),
   bulkUpdateCards: (input) => invoke('bulkUpdateCards', input),
   reorderCard: (input) => invoke('reorderCard', input),
   setCardArchived: (input) => invoke('setCardArchived', input),

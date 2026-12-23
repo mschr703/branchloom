@@ -20,6 +20,8 @@ Ein leeres Modell übernimmt das Modell aus dem Agentenprofil oder dessen CLI-St
 
 Automatische Codex-Workflow-Schritte verwenden `codex exec --approve-for-me`. Die installierte CLI kombiniert diese Option nicht mit `--sandbox`. Studio entfernt deshalb ein gleichwertiges `--sandbox workspace-write` aus dem Agentenprofil nur für diesen Start; `read-only`, `danger-full-access` und Sandbox-Bypass werden für automatische Workflows abgelehnt. Interaktive Kartenläufe behalten ihre Profilargumente.
 
+Eine einzelne Karte kann davon abweichen und einen [festen Agenten](CARD_AGENT.md) mit eigenem Modell und eigener Denkstufe behalten.
+
 **Vorrangregel:** Ein explizit gewählter Karten- oder Workflow-Agent, der vom gespeicherten Spaltenagenten abweicht, benutzt sein Agentenprofil und seine CLI-Defaults. Spaltenmodell und -Effort gelten nur, wenn der tatsächlich gestartete Agent die ID des Spaltenagenten hat. Ein [explizites Modell oder Effort im Workflow-Schritt](WORKFLOW_STEPS.md) ersetzt anschließend nur den jeweiligen Wert. Der globale Workflow-Planer hat eigene Agent-/Modell-/Effort-Einstellungen und wird davon nicht geändert.
 
 Bestehende Spalten erhalten bei der SQLite-Migration `NULL` für Modell und Effort; ihre bisherigen Agenten und Autostart-Werte bleiben erhalten. Ungültige Modellkennungen, Effort-Werte und nicht unterstützte Agentkombinationen werden beim Speichern abgewiesen.

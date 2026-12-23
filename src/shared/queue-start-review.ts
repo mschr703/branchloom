@@ -1,11 +1,13 @@
 import type { Card, ProjectQueue, ProjectSnapshot } from './types';
 import type { ProjectCodexWorkflowAccess } from './project-agent-rights';
 import type { IntegrationPolicy } from './integration-queue';
+import { cardAgent, stepFollowsColumn } from './card-agent-choice';
 
 export interface QueueStartReview {
   project: { id: string; name: string; path: string };
   route: { id: string; name: string; steps: string[]; usesCodex: boolean; agentStepsWithoutApproval: number; agentStepsWithApproval: number };
-  candidates: Array<{ id: string; title: string }>;
+  /** `fixedAgent`: this card brings its own agent for the steps that only follow their column. */
+  candidates: Array<{ id: string; title: string; fixedAgent?: string }>;
   gitDependencyWarning: string | null;
   codexMode: ProjectCodexWorkflowAccess['mode'];
   integrationMode: IntegrationPolicy['mode'];
@@ -29,9 +31,12 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
   codex: ProjectCodexWorkflowAccess, integration: IntegrationPolicy, durationHours: 0 | 1 | 4 | 8, token = '', endAt: string | null = null): QueueStartReview {
   const route = snapshot.workflows.find((item) => item.id === templateId);
   if (!route) throw new Error('Die gewählte Route existiert nicht mehr. Wähle eine aktuelle Vorlage.');
+  const follows = !snapshot.team && route.steps.some(step => stepFollowsColumn(step, snapshot.columns.find(item => item.id === step.columnId)));
+  const fixedAgent = (cardId: string) => cardAgent(follows ? snapshot.cardAgents?.[cardId] : null, undefined, snapshot.agents);
   return {
     project: { id: snapshot.project.id, name: snapshot.project.name, path: snapshot.project.path },
-    route: { id: route.id, name: route.name, usesCodex: route.steps.some((step) => snapshot.agents.find((item) => item.id === step.agentId)?.kind === 'codex'),
+    route: { id: route.id, name: route.name, usesCodex: route.steps.some((step) => snapshot.agents.find((item) => item.id === step.agentId)?.kind === 'codex')
+        || snapshot.cards.some(card => !card.archivedAt && fixedAgent(card.id)?.agent?.kind === 'codex'),
       agentStepsWithoutApproval: route.steps.filter((step) => step.agentId && !step.requireApproval).length,
       agentStepsWithApproval: route.steps.filter((step) => step.agentId && step.requireApproval).length,
       steps: route.steps.map((step) => {
@@ -41,7 +46,10 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
         const model = step.model ?? preset?.model;
         return `${column} · ${agent}${model ? ` · ${model}` : ''}${step.effort ? ` · ${step.effort}` : ''}${step.requireApproval ? ' · Freigabe' : ''}${step.qualityReview ? ' · unabhängiger Review' : ''}`;
       }) },
-    candidates: candidates.map(({ id, title }) => ({ id, title })),
+    candidates: candidates.map(({ id, title }) => {
+      const fixed = fixedAgent(id);
+      return { id, title, ...(fixed && { fixedAgent: [fixed.agent?.name ?? 'Entfernter Agent', fixed.model, fixed.effort].filter(Boolean).join(' · ') }) };
+    }),
     gitDependencyWarning: null,
     codexMode: codex.mode, integrationMode: integration.mode,
     continueBlocked: snapshot.queue.continueBlocked === true,

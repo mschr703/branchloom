@@ -1,0 +1,19 @@
+.card-agent-setting { display: grid; gap: 8px; margin: 0 0 16px; }
+.card-agent-setting p { margin: 0; }
+.card-agent-now { color: var(--text); font-size: 14px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.card-agent-now > svg { margin-right: 4px; vertical-align: -2px; }
+.card-agent-modes { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.card-agent-modes label { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; color: var(--text); font-size: 13px; cursor: pointer; }
+.card-agent-modes input { width: auto; margin: 0; }
+.card-agent-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.card-agent-form .field-label { margin: 0; }
+.card-agent-form > .field-label:first-child, .card-agent-form > p { grid-column: 1 / -1; }
+.card-agent-form > button { justify-self: start; }
+.card-agent-move-hint { margin: 0; color: var(--text); font-size: 12px; line-height: 1.45; }
+.card-agent-flow { margin: 12px 0; }
+.card-agent-moved { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 29px 4px 0; border-bottom: 1px solid var(--border); color: var(--text); font-size: 13px; line-height: 1.45; }
+.card-agent-moved > svg { flex: none; }
+.card-agent-moved > span { min-width: 0; overflow-wrap: anywhere; }
+.card-agent-moved > button { flex: none; }
+.card-agent-moved > .icon-button { margin-left: auto; }
+@media (max-width: 600px) { .card-agent-moved { padding-right: 16px; } }

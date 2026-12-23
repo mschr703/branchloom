@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { QueueStartReview } from '../../shared/queue-start-review';
 import { languageLocale, type LanguagePreference } from '../language';
 import { workflowLabels } from './workflow-language';
+import { cardAgentCopy } from './card-agent-language';
 import type { Mutate } from './shared';
 import './queue-start-preview.css';
 
@@ -132,7 +133,7 @@ function QueueStartDialog({ projectId, templateId, hours, endAt, language = 'de'
           <div><dt>Browser-QA nach Test</dt><dd>{review.autoQa ? 'Freigegebenes Karten-Vorschauprofil · lokale Startseite · Desktop' : 'Kein automatischer Seitenaufruf'}<small>{review.autoQa ? 'Der lokale Dev-Server läuft mit deinen Benutzerrechten; die Seite führt JavaScript aus. Fehler halten die Queue an.' : 'Browser-QA kann weiter einzeln gestartet werden.'}</small></dd></div>
         </dl>
         <div className="queue-start-scope"><strong>Nächste freie Karten</strong>{review.candidates.length
-          ? <ol>{review.candidates.slice(0, 5).map((card) => <li key={card.id}>{card.title}</li>)}</ol>
+          ? <ol>{review.candidates.slice(0, 5).map((card) => <li key={card.id}>{card.title}{card.fixedAgent && <small> · {cardAgentCopy(language)('fixedShort')}: {card.fixedAgent}</small>}</li>)}</ol>
           : <p>Keine freie Karte vorhanden. Die Queue wartet nach dem Start auf neue To-Do-Karten.</p>}
           {review.candidates.length > 5 ? <small>Weitere freie Karten können innerhalb des freigegebenen Zeitraums folgen.</small> : null}
         </div>

@@ -1,6 +1,7 @@
 import { languageLocale, type LanguagePreference } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { agentLabels } from './agent-language';
+import { cardAgentCopy } from './card-agent-language';
 import type { ProjectSnapshot } from '../../shared/types';
 
 type Placement = { kind: string; detail: string };
@@ -29,6 +30,10 @@ export function projectAgentAssignments(snapshot: ProjectSnapshot, language: Lan
   for (const column of columns.values()) {
     if (column.agentId) add(column.agentId, t('column'), [column.name, column.autoStart ? t('autoStart') : t('manualStart'),
       column.model, column.effort].filter(Boolean).join(' · '));
+  }
+  for (const [cardId, choice] of Object.entries(snapshot.cardAgents ?? {})) {
+    const title = cards.get(cardId);
+    if (title) add(choice.agentId, cardAgentCopy(language)('fixedPlace'), [title, choice.model, choice.effort].filter(Boolean).join(' · '));
   }
   for (const workflow of snapshot.workflows) {
     if (workflow.projectId !== id) continue;

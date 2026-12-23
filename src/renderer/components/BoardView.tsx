@@ -15,6 +15,9 @@ import { boardLabels, boardCount } from '../board-language';
 import { BoardGlide } from './BoardGlide';
 import { ColumnCards } from './ColumnCards';
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
+import { FixedAgentHint, FixedAgentMoved } from './CardAgentChoice';
+import { cardAgentCopy } from './card-agent-language';
+import { agentOfCard } from '../../shared/card-agent-choice';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, ArrowDown, ArrowRight, ArrowUp, Columns3, FileJson2, GripVertical, MessageCircle, Pause, Pencil, Play, Plus, Search, Tag, X } from 'lucide-react';
@@ -138,6 +141,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
   const [filterPriority, setFilterPriority] = useState<CardPriority | ''>('');
   const [filterLabel, setFilterLabel] = useState('');
   const [announcement, setAnnouncement] = useState('');
+  const [movedCardId, setMovedCardId] = useState<string | null>(null);
   const [bulkNotice, setBulkNotice] = useState('');
   const boardSize = useBoardSize();
   const [runsShown, setRunsShown] = useState(false);
@@ -404,6 +408,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
       mutationId: crypto.randomUUID(), expectedRevision: team.revisions[card.id]!, expectedAutoStart: destination.autoStart,
     })) : await mutate(() => window.studio.moveCard({ id: card.id, columnId }));
     if (!moved) { setAnnouncement(t('cannotMove', card.title)); return false; }
+    setMovedCardId(card.id);
     const launch = 'agentLaunch' in moved ? moved.agentLaunch?.state : destination.autoStart && destination.agentId ? 'started' : null;
     const detail = launch === 'started' ? t('autoStarted')
       : launch === 'failed' ? t('startFailed') : launch ? t('startRequested') : '';
@@ -536,6 +541,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
         {visibility !== 'archived' && defaultCreateColumn ? <button className="board-new-task primary-button" type="button" onClick={() => setComposer({ columnId: defaultCreateColumn.id })}><Plus size={16} aria-hidden="true" />{t('newCard')}</button> : null}
       </div>
     </div>
+    {movedCardId && <FixedAgentMoved language={language} snapshot={snapshot} cardId={movedCardId} mutate={mutate} onClose={() => setMovedCardId(null)} />}
     {boardSize.statusBar && (runningSessions.length > 0 || Boolean(decisionCount)) ? <div className="board-live-strip" role="status">{runningSessions.length > 0 ? <><span className="board-live-summary"><i aria-hidden="true" />{boardCount(language, 'agents', runningSessions.length)}</span><span className="board-live-divider" aria-hidden="true" />{runningSessions.slice(0, 2).map((session) => { const card = snapshot.cards.find((item) => item.id === session.cardId); const agent = snapshot.agents.find((item) => item.id === session.agentId); return <button key={session.id} type="button" onClick={() => openBoardCard(session.cardId, true, session.id)} title={t('openAgent', agent?.name ?? t('agent'), card?.title ?? t('task'))}>{agent ? <AgentIdentity agent={agent} /> : t('agent')} <span aria-hidden="true">→</span> {card?.title ?? t('task')}</button>; })}{runningSessions.length > 2 ? <span>+{runningSessions.length - 2} {t('more')}</span> : null}</> : null}{decisionCount ? <button className="board-decision-link" type="button" aria-label={openDecisionLabel} onClick={() => onNavigate?.('decisions')}><span className="board-decision-full">{openDecisionLabel}</span><span className="board-decision-short" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''} {t('open')}</span><ArrowRight size={13} aria-hidden="true" /></button> : null}</div> : null}
     <div className={`board-filters${boardLayout === 'table' ? ' is-table' : ''}`} role="search" aria-label={t('filters')}>
       <BoardLayoutSwitch value={boardLayout} onChange={chooseBoardLayout} language={language} />
@@ -781,9 +787,10 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   const latestSession = [...sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
   const latestAgent = snapshot.agents.find((item) => item.id === latestSession?.agentId);
   const pause = latestSession?.answerPausedAt ? answerPauseCopy(language) : null;
-  const assignedAgent = snapshot.agents.find((item) => item.id === (runningSession?.agentId ?? (card.archivedAt ? null : column.agentId)));
+  const cardAgent = agentOfCard(snapshot, card);
+  const assignedAgent = snapshot.agents.find((item) => item.id === (runningSession?.agentId ?? (card.archivedAt ? null : cardAgent?.agentId)));
   const destination = destinations.find((item) => item.id === destinationId);
-  const destinationAgent = snapshot.agents.find((item) => item.id === destination?.agentId);
+  const destinationAgent = destination && agentOfCard(snapshot, card, destination.id)?.agent;
 
   useEffect(() => { if (moveOpen) destinationSelect.current?.focus(); }, [moveOpen]);
   useEffect(() => {
@@ -849,7 +856,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
           : pause ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {pause.paused} · {pause.openQuestion}</>
           : latestSession?.state === 'failed' || latestSession?.state === 'stopped'
             ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {latestSession.state === 'failed' ? t('failed') : t('stopped')}</>
-            : assignedAgent ? <><AgentIdentity agent={assignedAgent} /> {column.autoStart ? '· ' + t('onMove') : '· ' + t('ready')}</>
+            : assignedAgent ? <><AgentIdentity agent={assignedAgent} /> {cardAgent?.source === 'card' ? '· ' + cardAgentCopy(language)(cardAgent.problem ? 'unavailable' : 'fixedShort') : column.autoStart ? '· ' + t('onMove') : '· ' + t('ready')}</>
               : sessions.length ? t('ended') : t('noAgent')}</span></span>
         {!active && sessions.length > 0 ? <span className="task-card-run-count">{boardCount(language, 'runs', sessions.length)}</span> : null}
       </span> : null}
@@ -860,6 +867,6 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
       {!card.archivedAt && previousTitle ? <button type="button" disabled={reordering} onClick={() => { dismiss(); void submitReorder('up'); }}><ArrowUp size={15} aria-hidden="true" /> {t('before', previousTitle)}</button> : null}
       {!card.archivedAt && nextTitle ? <button type="button" disabled={reordering} onClick={() => { dismiss(); void submitReorder('down'); }}><ArrowDown size={15} aria-hidden="true" /> {t('after', nextTitle)}</button> : null}
     </>}</LocalCardMenu>
-    {moveOpen && destination ? createPortal(<form className="card-move-form card-move-popover" style={movePosition} id={`board-move-${card.id}`} onSubmit={(event) => void submitMove(event)} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMove(); } }}><label htmlFor={`board-destination-${card.id}`}>{t('targetFor', card.title)}</label><select ref={destinationSelect} id={`board-destination-${card.id}`} value={destinationId} disabled={moving} onChange={(event) => setDestinationId(event.target.value)}>{destinations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>{destination.autoStart && destination.agentId && !reference ? <p className="card-move-warning" id={`board-move-warning-${card.id}`}>{t('autoWarning')} {destinationAgent ? <AgentIdentity agent={destinationAgent} /> : t('columnAgent')}{t('autoSuffix')}</p> : null}<div className="card-move-actions"><button className="primary-button small" type="submit" disabled={moving} aria-describedby={destination.autoStart && destination.agentId && !reference ? `board-move-warning-${card.id}` : undefined}>{t('moveTo', destination.name)}</button><button className="secondary-button small" type="button" onClick={closeMove} disabled={moving}>{t('cancel')}</button></div></form>, document.body) : null}
+    {moveOpen && destination ? createPortal(<form className="card-move-form card-move-popover" style={movePosition} id={`board-move-${card.id}`} onSubmit={(event) => void submitMove(event)} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMove(); } }}><label htmlFor={`board-destination-${card.id}`}>{t('targetFor', card.title)}</label><select ref={destinationSelect} id={`board-destination-${card.id}`} value={destinationId} disabled={moving} onChange={(event) => setDestinationId(event.target.value)}>{destinations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><FixedAgentHint language={language} snapshot={snapshot} card={card} columnId={destination.id} />{destination.autoStart && destination.agentId && !reference ? <p className="card-move-warning" id={`board-move-warning-${card.id}`}>{t('autoWarning')} {destinationAgent ? <AgentIdentity agent={destinationAgent} /> : t('columnAgent')}{t('autoSuffix')}</p> : null}<div className="card-move-actions"><button className="primary-button small" type="submit" disabled={moving} aria-describedby={destination.autoStart && destination.agentId && !reference ? `board-move-warning-${card.id}` : undefined}>{t('moveTo', destination.name)}</button><button className="secondary-button small" type="button" onClick={closeMove} disabled={moving}>{t('cancel')}</button></div></form>, document.body) : null}
   </div>;
 }

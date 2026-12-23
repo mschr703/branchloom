@@ -1,3 +1,5 @@
+import { CardAgentSettings } from './CardAgentChoice';
+import { agentOfCard } from '../../shared/card-agent-choice';
 import { AgentIdentity } from './AgentIdentity';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { boardCount, boardLabels } from '../board-language';
@@ -284,9 +286,10 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const inactiveMinutes = inactiveInteractiveMinutes(session, sessionInputMode, clockNow);
   const enabledAgents = snapshot.agents.filter((item) => item.enabled);
   const cardColumn = snapshot.columns.find((column) => column.id === card.columnId);
-  const columnAgent = enabledAgents.find((item) => item.id === cardColumn?.agentId);
   const overviewSession = sessions.find((item) => item.state === 'running') ?? sessions[0] ?? null;
-  const defaultAgentId = columnAgent?.id ?? '';
+  const cardAgent = agentOfCard(snapshot, card);
+  const defaultAgent = cardAgent && !cardAgent.problem ? cardAgent.agent : null;
+  const defaultAgentId = defaultAgent?.id ?? '';
   const chosenAgentId = agentId || defaultAgentId;
   const chosenAgent = enabledAgents.find((item) => item.id === chosenAgentId);
   const lookup = useAgentAvailability(!card.archivedAt && !hasRunningSession ? enabledAgents : [],
@@ -513,7 +516,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <CardReferenceNotice key={'reference-' + card.id} card={card} snapshot={snapshot} language={language} mutate={mutate}
           ownerMemberId={ownerMemberId} onTeamChange={() => { void onTeamCardChanged?.().catch(() => undefined); }} />
         <CardStateSource cardId={card.id} sources={snapshot.stateSources} language={language} />
-        <CardOverview card={card} column={cardColumn} columnAgent={columnAgent} latestSession={overviewSession} onResumed={async () => { await mutate(async () => null); }}
+        <CardOverview card={card} column={cardColumn} columnAgent={defaultAgent ?? undefined} agentFixed={cardAgent?.source === 'card'} latestSession={overviewSession} onResumed={async () => { await mutate(async () => null); }}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
             updatedAt={card.updatedAt} onRevision={recordRevision} />}
           reviewerContent={!card.archivedAt && <ReviewCardLink id={card.id} asFact />}
@@ -592,8 +595,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <CardSplitPanel key={`split-${card.id}`} card={card} columns={snapshot.columns} queue={snapshot.queue} mutate={mutate} onOpenCard={onOpenCard} />
         </div></details>
         <div className="section-heading"><Bot size={19} /><h3>{board('agent')}</h3></div>
-        <p className="section-copy">{card.archivedAt ? t.archivedAgent : columnAgent ? <>{t.columnPrefix.replace('{column}', () => cardColumn?.name ?? '')}<AgentIdentity agent={columnAgent} />{t.columnSuffix}</> : cardColumn?.agentId ? t.columnUnavailable : t.noAgent}</p>
-        {columnAgent ? <details className="card-agent-choice"><summary>{agentId ? <>{t.agentForRun}: {chosenAgent ? <AgentIdentity agent={chosenAgent} /> : t.changeAgent}</> : <>{t.currentAgent} <AgentIdentity agent={columnAgent} /></>}</summary><label className="field-label">{t.oneTimeAgent}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label></details> : <label className="field-label">{t.agentForRun}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}><option value="">{t.chooseAgent}</option>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label>}
+        {card.archivedAt ? <p className="section-copy">{t.archivedAgent}</p> : <CardAgentSettings key={`agent-${card.id}`} language={language} snapshot={snapshot} card={card} running={hasRunningSession} mutate={mutate} />}
+        {defaultAgent ? <details className="card-agent-choice"><summary>{agentId ? <>{t.agentForRun}: {chosenAgent ? <AgentIdentity agent={chosenAgent} /> : t.changeAgent}</> : <>{t.currentAgent} <AgentIdentity agent={defaultAgent} /></>}</summary><label className="field-label">{t.oneTimeAgent}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label></details> : <label className="field-label">{t.agentForRun}<select value={chosenAgentId} disabled={Boolean(card.archivedAt)} onChange={(event) => setAgentId(event.target.value)}><option value="">{t.chooseAgent}</option>{enabledAgents.map((item) => <option key={item.id} value={item.id}>{lookup.label(item, cardAgentLabel(language, item) + (item.model ? ` · ${item.model}` : ''))}</option>)}</select></label>}
         <label className="field-label">{t.prompt}<textarea ref={promptField} rows={4} value={prompt} disabled={starting || Boolean(card.archivedAt)} onChange={(event) => setPrompt(event.target.value)} placeholder={t.promptHint} /></label>
         {request.prompt && !!card.description.trim() && <div className="card-prompt-context">
           <label><input type="checkbox" checked={includeDescription} disabled={starting || Boolean(card.archivedAt)}

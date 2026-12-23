@@ -52,7 +52,8 @@ export function deadlineStopTarget(store: StudioStore, projectId: string, workfl
     JOIN cards c ON c.id=s.card_id AND c.project_id=s.project_id
     JOIN session_usage_origins o ON o.session_id=s.id AND o.workflow_id=q.workflow_id AND o.origin='queue'
     WHERE q.project_id=? AND q.activation_id=? AND q.workflow_id=? AND q.card_id=?
-      AND p.step_index=? AND p.state='running' AND s.agent_id=? AND s.state='running'
+      AND p.step_index=? AND p.state='running' AND s.state='running'
+      AND ? IN (s.agent_id, (SELECT r.step_agent_id FROM step_agent_replacements r WHERE r.session_id=s.id))
       AND c.archived_at IS NULL AND s.ended_at IS NULL AND s.started_at>=a.started_at AND s.started_at<=a.run_until
       AND NOT EXISTS (SELECT 1 FROM sessions x WHERE x.project_id=s.project_id AND x.state='running' AND x.id<>s.id)
       AND NOT EXISTS (SELECT 1 FROM workflow_progress x WHERE x.session_id=s.id AND x.rowid<>p.rowid)`)
