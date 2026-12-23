@@ -8,9 +8,10 @@ vi.mock('electron', () => { throw new Error('Coordinator imported the desktop br
 vi.mock('node-pty', () => { throw new Error('Coordinator imported the desktop terminal.'); });
 
 it('can load the coordinator and open its database without a desktop runtime', async () => {
-  const { COORDINATOR_API_VERSION, StudioStore, DatabaseSync, checkedSharedPlan, teamTemplateLimit } = await import('../../src/main/coordinator-runtime');
+  const { COORDINATOR_API_VERSION, StudioStore, DatabaseSync, checkedSharedPlan, teamTemplateLimit, whiteboardLevelsFit } = await import('../../src/main/coordinator-runtime');
   expect(teamTemplateLimit).toBe(100);
   expect(checkedSharedPlan).toBeTypeOf('function');
+  expect(whiteboardLevelsFit({ nodes: [], sections: [{ id: 'area', boardId: 'missing' }], edges: [], lines: [] })).toBe(false);
   expect(COORDINATOR_API_VERSION).toBe(1);
   const store = new StudioStore(':memory:');
   try {

@@ -13,3 +13,4 @@ export { addTeamProject, claimTeamMemberInvite, setTeamProjectAccess, teamMember
 export { setTeamMemberCodeAccess } from './team-code-access';
 export { assertHostedOwnerSecret } from './team-hosted-owner-secret';
 export { checkedSharedPlan, libraryLimit as teamTemplateLimit } from '../shared/team-workflow-plan';
+export { whiteboardLevelsFit } from '../shared/whiteboard-levels';
