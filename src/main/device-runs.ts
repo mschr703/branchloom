@@ -50,8 +50,9 @@ export function deviceFullMessage(running: number, limit: number): string {
   return `${DEVICE_FULL}: ${running} von ${limit} Plätzen belegt.`;
 }
 
-/** Takes the slot before any remote preparation. The returned function gives it back. */
-export function holdMemberRun(db: Database.Database, run: MemberRun): () => void {
+/** Takes the slot before any remote preparation. The returned function gives it back. A local check without an agent takes none. */
+export function holdMemberRun(db: Database.Database, run: MemberRun, startsAgent = true): () => void {
+  if (!startsAgent) return () => {};
   const limit = deviceRunLimit(db);
   const running = deviceRunCount(db);
   if (limit !== null && running >= limit) throw new Error(deviceFullMessage(running, limit));

@@ -962,7 +962,7 @@ function installIpc(): void {
       || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(input.model))) throw new Error('Bitte prüfe die Modellkennung für Codex.');
     const agent = preset && input.model ? { ...preset, model: input.model } : preset;
     if (cloudAccounts.changingSession) throw new Error('Das Konto wird gerade aktualisiert. Bitte versuche es erneut.');
-    const release = holdMemberRun(db.db, { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId });
+    const release = holdMemberRun(db.db, { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId }, agent !== null);
     memberWorkerControllers.set(key, controller);
     try {
       const { checkoutPath: legacyPath, actor } = await agentSetup.localCheckout(input);

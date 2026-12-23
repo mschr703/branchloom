@@ -9,7 +9,7 @@
 - Es gilt immer der kleinere Wert aus Gerät und Projekt. Die Übersicht nennt je Projekt den wirksamen Wert und woher er kommt. Die To-do-Warteschlange bearbeitet weiter eine Karte nach der anderen.
 - Eine niedrigere Zahl bricht keinen laufenden Agenten ab. Neue Arbeit wartet, bis genug Plätze frei sind.
 - Ein angeforderter Stopp belegt seinen Platz bis zum tatsächlichen Prozessende.
-- Teamläufe dieses Computers zählen mit. Liegt ihre Karte nicht auf diesem Gerät, nennt die Übersicht keinen Titel. Gespräche mit dem Projektmanager und Planungsentwürfe zählen nicht mit.
+- Teamläufe dieses Computers zählen mit. Liegt ihre Karte nicht auf diesem Gerät, nennt die Übersicht keinen Titel. Gespräche mit dem Projektmanager und Planungsentwürfe zählen nicht mit. Eine lokale Prüfung der Datentypen ohne Agenten belegt keinen Platz.
 
 ## Warten
 

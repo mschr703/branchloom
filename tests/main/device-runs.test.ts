@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Session, Workflow } from '../../src/shared/types';
 import type { SessionRunner } from '../../src/main/cli';
 import { deviceRunOverview, markWaitingWorkflows } from '../../src/main/device-run-overview';
-import { DEVICE_FULL, deviceRunLimit, holdMemberRun, setDeviceRunLimit } from '../../src/main/device-runs';
+import { DEVICE_FULL, deviceRunCount, deviceRunLimit, holdMemberRun, setDeviceRunLimit } from '../../src/main/device-runs';
 import { holdSessionUntilExit, releaseExitedSession } from '../../src/main/local-session-occupancy';
 import { recordAgentQuestion } from '../../src/main/agent-questions';
 import { cardRunGate, reserveCardSession, setCardRunDependencies, setProjectRunCapacity } from '../../src/main/parallel-runs';
@@ -134,6 +134,22 @@ describe('own limit for this device', () => {
     expect(cardRunGate(store, a.card('Other').id).canStart).toBe(false);
     again();
     expect(cardRunGate(store, a.card('Third').id).canStart).toBe(true);
+  });
+
+  it('gives no slot to a local check that starts no agent', () => {
+    const { store } = fixture();
+    setDeviceRunLimit(store.db, 1);
+    const run = { workspaceId: 'w', projectId: 'p', cardId: 'c' };
+    const checked = holdMemberRun(store.db, run, false);
+    expect(deviceRunCount(store.db)).toBe(0);
+    // The check may also begin while an agent takes the only slot.
+    const release = holdMemberRun(store.db, run);
+    holdMemberRun(store.db, { ...run, cardId: 'c2' }, false)();
+    checked();
+    expect(deviceRunCount(store.db)).toBe(1);
+    release();
+    expect(deviceRunCount(store.db)).toBe(0);
+    store.close();
   });
 });
 
