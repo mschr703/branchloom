@@ -758,6 +758,42 @@ it('checks missed deadlines on focus and leaves even later allocations unconfirm
   expect(host.textContent).toContain(t('accessUnknown'));
   await advance(1_000);
   expect(actions.reload).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('.account-team button')).not.toBeNull();
+  await advance(49_000);
+  expect(host.querySelector('.account-team button')).toBeNull();
+  expect(actions.reload).toHaveBeenCalledTimes(2);
+});
+
+it.each(['timer', 'focus'])('hides cached team actions at the offline deadline without retrying (%s)', async mode => {
+  const { host, api, actions, render, advance, click } = timedDirectory();
+  api.localTeamDirectory.mockResolvedValue([{ workspaceId: 'device', name: 'Local team', projects: [local] }]);
+  api.teamProjectLink.mockResolvedValue({ workspaceId: 'device' });
+  actions.reload.mockRejectedValue(new Error('offline'));
+  await render();
+
+  function offlineTeam() {
+    const row = [...host.querySelectorAll('.account-team')].find(team => team.textContent?.includes(mine.workspaceName))!;
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(a.offline);
+    expect(row.textContent).toContain(t('accessUnknown'));
+    expect(row.textContent).not.toContain(t('seats'));
+    expect(row.textContent).not.toContain(t('projectSlots'));
+    expect(row.querySelector('time')).toBeNull();
+    return row;
+  }
+
+  await advance(999);
+  expect(offlineTeam().querySelectorAll('button')).toHaveLength(4);
+  if (mode === 'timer') await advance(1);
+  else {
+    vi.setSystemTime(accessStart + 10_000);
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+  }
+  expect(offlineTeam().querySelector('button')).toBeNull();
+  expect(actions.reload).toHaveBeenCalledOnce();
+  expect(api.localTeamDirectory).toHaveBeenCalledOnce();
+  await click(local.name);
+  expect(actions.onOpenLocal).toHaveBeenCalledWith(local.id, 'device', true, false);
+  expect(api.openMembership).not.toHaveBeenCalled();
 });
 
 it.each(['account', 'page'])('cancels the previous directory deadline on a change of %s', async change => {

@@ -158,7 +158,9 @@ export function AccountHub({ target, personal, replace, reload, projects, active
   // Access is checked separately. Do not interrupt a form or refresh unrelated directories at expiry.
   const accessRead = useRef(0);
   useLayoutEffect(() => () => { accessRead.current++; }, [attempt, page, personal, reload]);
-  useAccountExpiry(page === 'teams' && !loading && !accountOffline && !localOnly ? personal : null, () => {
+  useAccountExpiry(page === 'teams' && !loading && !localOnly ? personal : null, () => {
+    // The timer still hides expired actions offline. Leave reconnection to the user.
+    if (accountOffline) return;
     const read = ++accessRead.current;
     void reload().catch(() => {
       if (read !== accessRead.current) return;
