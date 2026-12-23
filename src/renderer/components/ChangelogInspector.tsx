@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowUpRight, Check, Copy, FileCode2, X } from 'lucide-react';
 import type { ChangelogRunLink, ProjectChangelog } from '../../shared/changelog';
 import { cardLabel, fullTime, type HistoryDetail } from '../changelog-layout';
+import { useHistoryText } from './history-phrases-language';
 
 type Props = {
   result: ProjectChangelog;
@@ -35,6 +36,7 @@ export function ChangelogRevision({ hash }: { hash: string }) {
 }
 
 export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpenSession }: Props) {
+  const t = useHistoryText();
   const [trail, setTrail] = useState<HistoryDetail[]>([]);
   const selected = trail.at(-1) ?? detail;
   function next(value: HistoryDetail) { setTrail((items) => [...items, value]); }
@@ -48,33 +50,33 @@ export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpen
   function runButton(run: ChangelogRunLink) {
     return <button type="button" className="cl-link" key={run.sessionId} disabled={!onOpenSession}
       onClick={() => { onClose(); onOpenSession?.(run.sessionId); }}>
-      {agent(run)} <span>{cardLabel(run.cardId)} · Sitzung <ArrowUpRight size={13} /></span>
+      {agent(run)} <span>{cardLabel(run.cardId)} · {t('Sitzung')} <ArrowUpRight size={13} /></span>
     </button>;
   }
   function content(value: HistoryDetail) {
     if (value.kind === 'run') {
       const current = result.agentRuns.find((run) => run.id === value.run.id);
       const run = current ?? value.run;
-      const status = !current ? 'Nicht mehr im aktuellen Abruf' : run.state === 'running' ? 'Läuft' : run.state === 'stopped' ? 'Gestoppt'
-        : run.state === 'failed' || (run.exitCode ?? 0) !== 0 ? 'Fehlgeschlagen' : 'Beendet';
+      const status = !current ? t('Nicht mehr im aktuellen Abruf') : run.state === 'running' ? t('Läuft') : run.state === 'stopped' ? t('Gestoppt')
+        : run.state === 'failed' || (run.exitCode ?? 0) !== 0 ? t('Fehlgeschlagen') : t('Beendet');
       return <>
         <h3 tabIndex={-1}><AgentIdentity agentId={run.agentId} sessionId={run.id} name={run.agentName} /></h3>
-        <dl><dt>Karte</dt><dd title={run.cardId}>{cardLabel(run.cardId)} · {run.cardTitle}</dd>
-          <dt>Lauf</dt><dd>{status}{run.exitCode !== null && ' · Exit ' + run.exitCode}</dd>
-          <dt>Beginn</dt><dd>{fullTime(run.startedAt)}</dd>
-          {run.lastOutputAt && <><dt>Letzte Ausgabe</dt><dd>{fullTime(run.lastOutputAt)}</dd></>}
-          {run.endedAt && <><dt>Ende</dt><dd>{fullTime(run.endedAt)}</dd></>}
-          <dt>Quelle</dt><dd>{run.origin === 'queue' ? 'Projekt-Queue' : run.origin === 'workflow' ? 'Workflow' : 'Direkter Lauf'}</dd>
+        <dl><dt>{t('Karte')}</dt><dd title={run.cardId}>{cardLabel(run.cardId)} · {run.cardTitle}</dd>
+          <dt>{t('Lauf')}</dt><dd>{status}{run.exitCode !== null && ` · ${t('Exit {0}', run.exitCode)}`}</dd>
+          <dt>{t('Beginn')}</dt><dd>{fullTime(run.startedAt, t.language)}</dd>
+          {run.lastOutputAt && <><dt>{t('Letzte Ausgabe')}</dt><dd>{fullTime(run.lastOutputAt, t.language)}</dd></>}
+          {run.endedAt && <><dt>{t('Ende')}</dt><dd>{fullTime(run.endedAt, t.language)}</dd></>}
+          <dt>{t('Quelle')}</dt><dd>{run.origin === 'queue' ? t('Projekt-Queue') : run.origin === 'workflow' ? t('Workflow') : t('Direkter Lauf')}</dd>
         </dl>
-        {onOpenSession && <button className="cl-link" type="button" onClick={() => { onClose(); onOpenSession(run.id); }}>Sitzung öffnen <ArrowUpRight size={14} /></button>}
-        {onOpenCard && <button className="cl-link" type="button" onClick={() => { onClose(); onOpenCard(run.cardId); }}>Karte öffnen <ArrowUpRight size={14} /></button>}
+        {onOpenSession && <button className="cl-link" type="button" onClick={() => { onClose(); onOpenSession(run.id); }}>{t('Sitzung öffnen')} <ArrowUpRight size={14} /></button>}
+        {onOpenCard && <button className="cl-link" type="button" onClick={() => { onClose(); onOpenCard(run.cardId); }}>{t('Karte öffnen')} <ArrowUpRight size={14} /></button>}
       </>;
     }
     if (value.kind === 'group') return <>
-      <h3 tabIndex={-1}>{value.points.length} Git-Ereignisse</h3>
+      <h3 tabIndex={-1}>{t('{0} Git-Ereignisse', value.points.length)}</h3>
       {value.points.map(({ at, push, commit }, index) => <button key={index} type="button" className="cl-link"
         onClick={() => next(push ? { kind: 'push', push } : { kind: 'commit', commit })}>
-        <small>{fullTime(at)}</small> {push ? 'Push auf ' + push.targetRef : commit.subject}</button>)}
+        <small>{fullTime(at, t.language)}</small> {push ? t('Push auf {0}', push.targetRef) : commit.subject}</button>)}
     </>;
     if (value.kind === 'push') {
       const { push } = value;
@@ -95,57 +97,57 @@ export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpen
       }
       if (pusher) cards.set(pusher.cardId, pusher.cardTitle);
       return <>
-        <h3 tabIndex={-1}>Push auf {push.targetRef}</h3>
-        <dl><dt>Zeitpunkt</dt><dd>{fullTime(push.pushedAt)}</dd>
-          <dt>Gepusht von</dt><dd>{pusher ? agent(pusher) : 'Nicht belegt'}</dd>
-          <dt>Zielstand</dt><dd><ChangelogRevision key={push.hash} hash={push.hash} /></dd></dl>
+        <h3 tabIndex={-1}>{t('Push auf {0}', push.targetRef)}</h3>
+        <dl><dt>{t('Zeitpunkt')}</dt><dd>{fullTime(push.pushedAt, t.language)}</dd>
+          <dt>{t('Gepusht von')}</dt><dd>{pusher ? agent(pusher) : t('Nicht belegt')}</dd>
+          <dt>{t('Zielstand')}</dt><dd><ChangelogRevision key={push.hash} hash={push.hash} /></dd></dl>
         {commits.length ? <>
-          <h4>{change?.baseHash ? 'Änderungen seit ' + change.baseHash.slice(0, 7) : 'Zielcommit'}</h4>
+          <h4>{change?.baseHash ? t('Änderungen seit {0}', change.baseHash.slice(0, 7)) : t('Zielcommit')}</h4>
           {commits.map(commit => <button key={commit.hash} className="cl-link cl-push-change" type="button"
             onClick={() => next({ kind: 'commit', commit })}>
             <span>{commit.subject}<small><code>{commit.hash.slice(0, 7)}</code>
-              {commit.authorName ? ' · Git-Autor ' + commit.authorName : ''}</small></span><ArrowUpRight size={14} /></button>)}
-        </> : <p>Der Zielcommit liegt außerhalb der geladenen Historie.</p>}
-        {cards.size ? <><h4>Beteiligte Karten</h4>{[...cards].map(([id, title]) => card(id, title))}</>
-          : <p>Keine verknüpften Karten belegt.</p>}
-        {runs.size > 0 && <><h4>Läufe mit passendem Endstand</h4>{[...runs.values()].map(runButton)}</>}
-        <p>{change?.baseHash ? 'Verglichen mit dem vorherigen lokalen Stand auf der Hauptlinie.' :
-          'Der Zeitpunkt stammt aus dem lokalen Git-Reflog. Es zeigt den damaligen Zielstand.'}
-          {pusher ? ' Der erfolgreiche Push-Befehl der Sitzung passt zu beiden Git-Ständen.' : ''}</p>
+              {commit.authorName ? ` · ${t('Git-Autor {0}', commit.authorName)}` : ''}</small></span><ArrowUpRight size={14} /></button>)}
+        </> : <p>{t('Der Zielcommit liegt außerhalb der geladenen Historie.')}</p>}
+        {cards.size ? <><h4>{t('Beteiligte Karten')}</h4>{[...cards].map(([id, title]) => card(id, title))}</>
+          : <p>{t('Keine verknüpften Karten belegt.')}</p>}
+        {runs.size > 0 && <><h4>{t('Läufe mit passendem Endstand')}</h4>{[...runs.values()].map(runButton)}</>}
+        <p>{change?.baseHash ? t('Verglichen mit dem vorherigen lokalen Stand auf der Hauptlinie.') :
+          t('Der Zeitpunkt stammt aus dem lokalen Git-Reflog. Es zeigt den damaligen Zielstand.')}
+          {pusher ? ` ${t('Der erfolgreiche Push-Befehl der Sitzung passt zu beiden Git-Ständen.')}` : ''}</p>
       </>;
     }
     const { commit } = value;
     const cards = new Map<string, string>();
     const branchOnly = result.scope === 'saved-worktrees' && !commit.sources?.some((source) => source.kind === 'project-head');
     if (branchOnly) for (const source of commit.sources ?? []) {
-      if (source.cardId) cards.set(source.cardId, source.cardTitle || source.branch || 'Karte');
+      if (source.cardId) cards.set(source.cardId, source.cardTitle || source.branch || t('Karte'));
     }
     for (const run of commit.linkedRuns ?? []) cards.set(run.cardId, run.cardTitle);
     for (const item of result.integrationReceipts) if (item.integratedHead === commit.hash) cards.set(item.cardId, item.cardTitle);
     return <>
       <h3 tabIndex={-1}>{commit.subject}</h3>
       <dl>
-        {commit.authorName && <><dt>Git-Autor</dt><dd>{commit.authorName}</dd></>}
-        <dt>Zeitpunkt</dt><dd>{fullTime(commit.committedAt)}</dd>
+        {commit.authorName && <><dt>{t('Git-Autor')}</dt><dd>{commit.authorName}</dd></>}
+        <dt>{t('Zeitpunkt')}</dt><dd>{fullTime(commit.committedAt, t.language)}</dd>
         <dt>Commit</dt><dd><ChangelogRevision key={commit.hash} hash={commit.hash} /></dd>
-        <dt>Quelle</dt><dd>{branchOnly ? 'Karten-Worktree' : 'Projekt-HEAD'}</dd>
+        <dt>{t('Quelle')}</dt><dd>{branchOnly ? t('Karten-Worktree') : t('Projekt-HEAD')}</dd>
       </dl>
       {result.pushReceipts?.filter((p) => p.hash === commit.hash).map((push, i) =>
         <button key={i} className="cl-link" type="button" onClick={() => next({ kind: 'push', push })}>
-          Push auf {push.targetRef} · {fullTime(push.pushedAt)}</button>)}
+          {t('Push auf {0}', push.targetRef)} · {fullTime(push.pushedAt, t.language)}</button>)}
       {[...cards].map(([id, title]) => card(id, title))}
-      {commit.linkedRuns?.length ? <><h4>Läufe mit passendem Endstand</h4>{commit.linkedRuns.map(runButton)}</> : null}
-      <h4>Geänderte Dateien {commit.fileCount !== undefined && '· ' + commit.fileCount}</h4>
+      {commit.linkedRuns?.length ? <><h4>{t('Läufe mit passendem Endstand')}</h4>{commit.linkedRuns.map(runButton)}</> : null}
+      <h4>{t('Geänderte Dateien')}{commit.fileCount !== undefined && ' · ' + commit.fileCount}</h4>
       {commit.files ? commit.files.map((file, i) => <div className="cl-file" key={i}>
         <FileCode2 size={15} aria-hidden="true" /><code>{file.path}</code>
-        {file.additions === null || file.deletions === null ? <small>Binärdatei</small>
+        {file.additions === null || file.deletions === null ? <small>{t('Binärdatei')}</small>
           : <><span>+{file.additions}</span><span>−{file.deletions}</span></>}
-      </div>) : <p>Für diesen Commit sind keine Dateidetails verfügbar.</p>}
+      </div>) : <p>{t('Für diesen Commit sind keine Dateidetails verfügbar.')}</p>}
       {commit.fileCount !== undefined && commit.files && commit.fileCount > commit.files.length &&
-        <p>{commit.fileCount - commit.files.length} weitere Dateien wurden nicht geladen.</p>}
+        <p>{t('{0} weitere Dateien wurden nicht geladen.', commit.fileCount - commit.files.length)}</p>}
     </>;
   }
-  return <ChangelogDrawer title={selected.kind === 'run' ? 'Agentenlauf' : selected.kind === 'commit' ? 'Commit' : 'Git'}
+  return <ChangelogDrawer title={selected.kind === 'run' ? t('Agentenlauf') : selected.kind === 'commit' ? 'Commit' : 'Git'}
     onClose={onClose} onBack={trail.length ? () => setTrail(trail.slice(0, -1)) : undefined} focusKey={selected}>
     {content(selected)}
   </ChangelogDrawer>;

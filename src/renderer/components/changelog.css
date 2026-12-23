@@ -1,4 +1,5 @@
-.changelog-page { max-width: 1376px; container: history / inline-size; }
+/* Positioned, so that text for screen readers scrolls with the page and does not lengthen the window. */
+.changelog-page { position: relative; max-width: 1376px; container: history / inline-size; }
 .cl-heading, .cl-title, .changelog-controls, .changelog-controls-primary, .changelog-controls-extra > summary, .cl-disclosures, .cl-events > header { display: flex; align-items: center; }
 .cl-heading { justify-content: space-between; flex-wrap: wrap; margin-bottom: 22px; gap: 14px; }
 .cl-title { gap: 16px; }

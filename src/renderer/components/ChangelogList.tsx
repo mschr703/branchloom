@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { useHistoryText } from './history-phrases-language';
 import './changelog-commits.css';
 
 /** A timestamp belongs to the source event. A review of a commit is not its Git commit time. */
@@ -30,12 +31,14 @@ type Props = {
 };
 
 const pageSize = 10;
-const time = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' });
-const day = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit' });
-const timestamp = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeStyle: 'short' });
+const time = { hour: '2-digit', minute: '2-digit' } as const;
+const day = { day: '2-digit', month: '2-digit' } as const;
+const timestamp = { dateStyle: 'medium', timeStyle: 'short' } as const;
 
-export function ChangelogList({ items, title, singular, scope, searchHint, searchable = true, searchLabel = title + ' suchen',
+export function ChangelogList({ items, title, singular, scope, searchHint, searchable = true, searchLabel,
   checkedAt, filter, empty, searchNote, children }: Props) {
+  const t = useHistoryText();
+  const label = searchLabel ?? t('{0} suchen', title);
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(pageSize);
   const focusRow = useRef<string | undefined>(undefined);
@@ -52,7 +55,7 @@ export function ChangelogList({ items, title, singular, scope, searchHint, searc
       {scope && <span className="changelog-commits-scope">{scope}</span>}
       {(searchable || query) && <label className="changelog-commits-search">
         <Search size={15} aria-hidden="true" />
-        <input type="search" aria-label={searchLabel} placeholder={searchLabel} value={query}
+        <input type="search" aria-label={label} placeholder={label} value={query}
           autoComplete="off" title={searchHint}
           onChange={(event) => { setQuery(event.target.value); setLimit(pageSize); }} />
       </label>}
@@ -67,9 +70,9 @@ export function ChangelogList({ items, title, singular, scope, searchHint, searc
               if (button && focusRow.current === row.id) { focusRow.current = undefined; button.focus(); }
             }}
             onClick={row.open}>
-            <time dateTime={row.at} title={timestamp.format(date)}>
-              {date.toDateString() !== checkedDay && <span>{day.format(date)}</span>}
-              {time.format(date)}
+            <time dateTime={row.at} title={t.date(row.at, timestamp)}>
+              {date.toDateString() !== checkedDay && <span>{t.date(row.at, day)}</span>}
+              {t.date(row.at, time)}
             </time>
             <span className="changelog-commits-rail" aria-hidden="true" />
             <span className="changelog-commits-message">
@@ -85,7 +88,7 @@ export function ChangelogList({ items, title, singular, scope, searchHint, searc
       {remaining > 0 && <button type="button" className="changelog-commits-more" onClick={() => {
         focusRow.current = rows[limit]?.id;
         setLimit(limit + pageSize);
-      }}><ChevronDown size={14} aria-hidden="true" />Weitere {title} anzeigen ({remaining})</button>}
+      }}><ChevronDown size={14} aria-hidden="true" />{t('Weitere {0} anzeigen ({1})', title, remaining)}</button>}
     </> : <p role="status">{empty(Boolean(search))}</p>}
     {search && searchNote && <p>{searchNote}</p>}
     {children}

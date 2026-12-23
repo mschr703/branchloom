@@ -13,6 +13,7 @@ import { useUiLanguage } from '../ui-language';
 import { viewName } from '../project-views';
 import { codeLimitText } from '../team-code-limit';
 import { ReportedChecks } from './JointCheckSummaryView';
+import { useHistoryText } from './history-phrases-language';
 import './changelog.css';
 import './team-changelog.css';
 
@@ -24,32 +25,34 @@ export interface TeamHistoryProps extends TeamAgentScope {
 function Receipt({ entry, onOpenCard, close }: {
   entry: TeamHistoryEntry; onOpenCard: TeamHistoryProps['onOpenCard']; close: () => void;
 }) {
-  const action = entry.revision ? 'Übernommen' : entry.reportBase ? 'Geteilt' : 'Geprüft';
-  return <ChangelogDrawer title="Teamverlauf" onClose={close}>
+  const t = useHistoryText();
+  const action = entry.revision ? t('Übernommen') : entry.reportBase ? t('Geteilt') : t('Geprüft');
+  return <ChangelogDrawer title={t('Teamverlauf')} onClose={close}>
     <h3 tabIndex={-1}>{entry.title}</h3>
     <dl>
-      <dt>Quelle</dt><dd>{entry.source}</dd>
-      <dt>{action}</dt><dd>{fullTime(entry.at)}</dd>
-      {entry.reportBase && <><dt>Ausgangsstand</dt><dd><ChangelogRevision hash={entry.reportBase} /></dd></>}
+      <dt>{t('Quelle')}</dt><dd>{entry.source}</dd>
+      <dt>{action}</dt><dd>{fullTime(entry.at, t.language)}</dd>
+      {entry.reportBase && <><dt>{t('Ausgangsstand')}</dt><dd><ChangelogRevision hash={entry.reportBase} /></dd></>}
       <dt>Commit</dt><dd><ChangelogRevision hash={entry.commit} /></dd>
     </dl>
     {entry.checks && <ReportedChecks commit={entry.commit} status={entry.checks} />}
-    <h4>Beteiligte Karten</h4>
+    <h4>{t('Beteiligte Karten')}</h4>
     {entry.links.map(link => <button key={link.cardId} type="button" className="cl-link cl-push-change"
       onClick={() => { close(); onOpenCard(link.cardId); }}>
       <span><bdi>{link.label}</bdi> · <bdi>{link.title}</bdi>
-        <small title={link.runId}>Lauf {link.runId.slice(0, 8)}{link.actor && <> von <bdi>{link.actor}</bdi></>}</small>
+        <small title={link.runId}>{link.actor ? t.rich('Lauf {0} von {1}', link.runId.slice(0, 8), <bdi>{link.actor}</bdi>) : t('Lauf {0}', link.runId.slice(0, 8))}</small>
       </span><ArrowUpRight size={14} aria-hidden="true" />
     </button>)}
-    <p>{entry.revision
-      ? 'Diese Revision wurde als Ausgangsstand für neue Teamläufe übernommen. Der aktuelle Stand kann inzwischen abweichen.'
-      : 'Dieser Beleg bestätigt keine Übernahme als Projektbasis.'} Ein Git-Push ist damit nicht belegt.</p>
+    <p>{t('{0} Ein Git-Push ist damit nicht belegt.', entry.revision
+      ? t('Diese Revision wurde als Ausgangsstand für neue Teamläufe übernommen. Der aktuelle Stand kann inzwischen abweichen.')
+      : t('Dieser Beleg bestätigt keine Übernahme als Projektbasis.'))}</p>
   </ChangelogDrawer>;
 }
 
 function SharedHistory({ history, hours, onOpenCard, cardId }: {
   history: TeamHistory; hours: number; onOpenCard: TeamHistoryProps['onOpenCard']; cardId?: string;
 }) {
+  const t = useHistoryText();
   const [selected, setSelected] = useState('');
   const language = useUiLanguage();
   const copy = projectActivityText[language];
@@ -66,22 +69,22 @@ function SharedHistory({ history, hours, onOpenCard, cardId }: {
     open: () => setSelected(entry.id),
   }));
   return <>
-    <ChangelogList items={rows} title={milestones ? 'Übernommene Stände' : 'Git-Stände'}
-      singular={milestones ? 'übernommener Stand' : 'Git-Stand'} filter={String(hours)} checkedAt={history.observedAt}
+    <ChangelogList items={rows} title={milestones ? t('Übernommene Stände') : t('Git-Stände')}
+      singular={milestones ? t('übernommener Stand') : t('Git-Stand')} filter={String(hours)} checkedAt={history.observedAt}
       searchable={history.entries.length > 0}
-      searchLabel={milestones ? 'Stände suchen' : undefined}
-      searchHint="Nach Hash, Karte, Prüfung, Lauf oder Teammitglied suchen"
-      empty={searching => history.codeLimit ? codeLimitText(language, history.codeLimit) : searching ? 'Keine passenden Git-Stände in den geladenen Daten.' :
+      searchLabel={milestones ? t('Stände suchen') : undefined}
+      searchHint={t('Nach Hash, Karte, Prüfung, Lauf oder Teammitglied suchen')}
+      empty={searching => history.codeLimit ? codeLimitText(language, history.codeLimit) : searching ? t('Keine passenden Git-Stände in den geladenen Daten.') :
         cardId ? copy.noResults :
-        hours ? 'Keine Git-Stände im gewählten Zeitraum.' :
-        milestones ? 'Hier erscheint der erste Prüfstand, den das Team als Projektbasis übernimmt.' :
-        'Hier erscheinen geteilte Prüfberichte, gemeinsame Tests und übernommene Projektstände.'}>
-      {history.basesMissing && <p role="status">Die bisherigen Übernahmen konnten nicht geladen werden.</p>}
-      {history.reportsMissing && <p role="status">Die gemeinsamen Prüfungen konnten nicht geladen werden.</p>}
-      {history.partial && <p>Der Ausschnitt ist begrenzt. {milestones
-        ? 'Bis zu 20 Übernahmen zu sichtbaren Karten werden angezeigt.'
-        : 'Es werden nur Nachweise zu sichtbaren Karten und bis zu vier aktuelle Prüfberichte geladen.'}</p>}
-      {!milestones && rows.length > 0 && <p>Die Uhrzeit bezieht sich auf den jeweiligen Nachweis. Git-Pushes werden hier nicht erfasst.</p>}
+        hours ? t('Keine Git-Stände im gewählten Zeitraum.') :
+        milestones ? t('Hier erscheint der erste Prüfstand, den das Team als Projektbasis übernimmt.') :
+        t('Hier erscheinen geteilte Prüfberichte, gemeinsame Tests und übernommene Projektstände.')}>
+      {history.basesMissing && <p role="status">{t('Die bisherigen Übernahmen konnten nicht geladen werden.')}</p>}
+      {history.reportsMissing && <p role="status">{t('Die gemeinsamen Prüfungen konnten nicht geladen werden.')}</p>}
+      {history.partial && <p>{t('Der Ausschnitt ist begrenzt. {0}', milestones
+        ? t('Bis zu 20 Übernahmen zu sichtbaren Karten werden angezeigt.')
+        : t('Es werden nur Nachweise zu sichtbaren Karten und bis zu vier aktuelle Prüfberichte geladen.'))}</p>}
+      {!milestones && rows.length > 0 && <p>{t('Die Uhrzeit bezieht sich auf den jeweiligen Nachweis. Git-Pushes werden hier nicht erfasst.')}</p>}
     </ChangelogList>
     {detail && <Receipt entry={detail} onOpenCard={onOpenCard} close={() => setSelected('')} />}
   </>;
@@ -106,6 +109,7 @@ export function TeamHistoryPage(props: PageProps) {
 
 function History({ workspaceId, projectId, expectedMemberId, onOpenCard, cardId, view, children }: PageProps) {
   const tx = useWorkspaceText();
+  const ht = useHistoryText();
   const language = useUiLanguage();
   const t = projectActivityText[language];
   const milestones = view === 'milestones';
@@ -196,10 +200,10 @@ function History({ workspaceId, projectId, expectedMemberId, onOpenCard, cardId,
     {history ? <>
       <div className="changelog-source">
         {history.current && <div className="team-history-current">
-          Aktuelle Teambasis · Revision {history.current.revision}
+          {ht('Aktuelle Teambasis')} · {ht('Revision {0}', history.current.revision)}
           <ChangelogRevision key={history.current.commit} hash={history.current.commit} />
         </div>}
-        <span>Teamprojekt · Stand {fullTime(history.observedAt)}</span>
+        <span>{ht('Teamprojekt')} · {ht('Stand {0}', fullTime(history.observedAt, language))}</span>
       </div>
       {children?.(history)}
       <div className={runs.length ? 'cl-columns' : 'team-history-only'}>

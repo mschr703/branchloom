@@ -66,16 +66,19 @@ export function phraseBook<const Book extends Phrases>(book: Book, messages: Phr
     return german.includes(' · ') ? german.split(' · ').map(part => message(language, part)).join(' · ') : german;
   }
 
+  /** The dictionary in one language, for text that is put together outside a component. */
+  const speak = (language: LanguagePreference) => Object.assign((key: Key, ...values: (string | number)[]) => text(language, key, ...values), {
+    language,
+    rich: (key: Key, ...values: ReactNode[]): ReactNode =>
+      fill(language, wording(language, key), values).map((part, index) => createElement(Fragment, { key: index }, part)),
+    message: (reason: unknown) => message(language, reason),
+    date: (value: string | number, options?: Intl.DateTimeFormatOptions) => new Date(value).toLocaleString(languageLocale(language), options),
+  });
+
   function useText() {
     const language = useUiLanguage();
-    return useMemo(() => Object.assign((key: Key, ...values: (string | number)[]) => text(language, key, ...values), {
-      language,
-      rich: (key: Key, ...values: ReactNode[]): ReactNode =>
-        fill(language, wording(language, key), values).map((part, index) => createElement(Fragment, { key: index }, part)),
-      message: (reason: unknown) => message(language, reason),
-      date: (value: string | number, options?: Intl.DateTimeFormatOptions) => new Date(value).toLocaleString(languageLocale(language), options),
-    }), [language]);
+    return useMemo(() => speak(language), [language]);
   }
 
-  return { book, text, message, useText };
+  return { book, text, message, speak, useText };
 }

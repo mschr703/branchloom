@@ -1,9 +1,10 @@
+import { languageLocale, type LanguagePreference } from './language';
 import type { ChangelogAgentRun, ChangelogCommit, ChangelogPushReceipt, ProjectChangelog } from '../shared/changelog';
 
 export const cardLabel = (id: string) => '#' + id.slice(0, 6);
-export const shortTime = (at: string | number) => new Date(at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-export const shortDay = (at: number) => new Date(at).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
-export const fullTime = (at: string | number) => new Date(at).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'medium' });
+export const shortTime = (at: string | number, language: LanguagePreference = 'de') => new Date(at).toLocaleTimeString(languageLocale(language), { hour: '2-digit', minute: '2-digit' });
+export const shortDay = (at: number, language: LanguagePreference = 'de') => new Date(at).toLocaleDateString(languageLocale(language), { day: '2-digit', month: '2-digit' });
+export const fullTime = (at: string | number, language: LanguagePreference = 'de') => new Date(at).toLocaleString(languageLocale(language), { dateStyle: 'medium', timeStyle: 'medium' });
 
 type GitPoint = { at: number; commit: ChangelogCommit; push?: never } | { at: number; push: ChangelogPushReceipt; commit?: never };
 export type HistoryDetail = { kind: 'run'; run: ChangelogAgentRun } | { kind: 'commit'; commit: ChangelogCommit }
