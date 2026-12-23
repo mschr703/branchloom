@@ -13,6 +13,13 @@ import { runLocalMemberProcess, runTeamMemberWorker, type TeamMemberRunRemote } 
 import { TeamRemoteAccessDeniedError } from '../../src/main/team-remote-client';
 import { TeamMemberReportOutboxStore } from '../../src/main/team-member-report-outbox';
 
+// The real count of a Windows command line, also where these tests run on another system.
+const system = vi.hoisted(() => ({ windows: false }));
+vi.mock('../../src/main/windows-command-line', async original => {
+  const real = await original<typeof import('../../src/main/windows-command-line')>();
+  return { ...real, commandLineSurplus: (executable: string, args: readonly string[]) => real.commandLineSurplus(executable, args, system.windows ? 'win32' : 'linux') };
+});
+
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
@@ -202,6 +209,36 @@ function coordinatedFixture() {
   };
   return { ...f, remote, group, scope, snapshot, read };
 }
+
+it('counts a long task the way Windows does and starts nothing that would not fit', async () => {
+  const f = fixture();
+  f.run.cardBrief = 'x'.repeat(27_000) + '"'.repeat(2_000);
+  await expect(runTeamMemberWorker({ ...f.input, remote: f.remote })).rejects.toThrow('Member task prompt is too long.');
+  expect(f.calls).toEqual(['reserve', 'cancel']);
+  // Everything else in the line counts as well, the profile of this device included.
+  const g = fixture();
+  g.run.cardBrief = 'x'.repeat(28_000);
+  const withNote = ({ agent }: typeof g.input) => ({ ...agent, args: [...agent.args, '--note', 'y'.repeat(6_000)] });
+  system.windows = true;
+  try { await expect(runTeamMemberWorker({ ...g.input, agent: withNote(g.input), remote: g.remote })).rejects.toThrow('Member task prompt is too long.'); }
+  finally { system.windows = false; }
+  expect(g.calls).toEqual(['reserve', 'cancel']);
+  const elsewhere = fixture();
+  elsewhere.run.cardBrief = g.run.cardBrief;
+  expect((await runTeamMemberWorker({ ...elsewhere.input, agent: withNote(elsewhere.input), remote: elsewhere.remote })).state).toBe('succeeded');
+}, 30_000);
+
+it.each([['the quotation marks', '"', 600, 0], ['the profile', 'x', 1, 6_000]])('says that nothing started when %s make a task with an agreement too long', async (_what, sign, count, profile) => {
+  const f = coordinatedFixture();
+  f.run.cardBrief = 'x'.repeat(27_500);
+  f.group.agreement = sign.repeat(count);
+  const agent = { ...f.input.agent, args: [...f.input.agent.args, 'y'.repeat(profile)] };
+  system.windows = true;
+  try {
+    const result = await runTeamMemberWorker({ ...f.input, agent, remote: f.remote });
+    expect(result).toMatchObject({ state: 'failed', exitCode: null, changedPaths: [], startError: expect.stringContaining('zusammen zu lang') });
+  } finally { system.windows = false; }
+}, 30_000);
 
 it.each(['before', 'during'])('rejects an account switch %s the run-bound launch read', async phase => {
   const f = coordinatedFixture();

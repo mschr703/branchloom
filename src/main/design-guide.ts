@@ -3,6 +3,7 @@ import { DESIGN_HISTORY_LIMIT, DESIGN_QUESTION_LIMIT, DESIGN_RULE_LIMIT, type De
 import { containsKnownCredential } from './team-member-content-scan';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
+import { quotedLength } from './windows-command-line';
 
 export function installDesignGuide(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS project_design_guides (
@@ -112,6 +113,6 @@ export function withMemberDesign<T extends { id: string; projectId: string; work
   if (revision !== (frozen?.revision ?? 0)) throw new Error('Design rules changed. Reserve the card again.');
   if (!revision) return run;
   const cardBrief = run.cardBrief + '\n\n' + approvedDesignContext(store, run.projectId);
-  if (cardBrief.length > 30_000) throw new Error('Member task prompt is too long.');
+  if (quotedLength(cardBrief) > 30_000) throw new Error('Member task prompt is too long.');
   return { ...run, cardBrief, ...(approved?.requestScreenshot ? { designProofRevision: revision } : {}) };
 }

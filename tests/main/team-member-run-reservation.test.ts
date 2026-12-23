@@ -58,6 +58,22 @@ it('projects only approved team rules into the private member brief and rejects 
   } finally { f.store.close(); }
 });
 
+it('refuses a brief that only fits together with its design rules while quotation marks count once', () => {
+  const f = fixture();
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    const key = { workspaceId: f.owner.workspaceId, projectId: f.project.id };
+    decideDesignGuide(f.store, { ...key, expectedRevision: 0, action: 'save', draft: { text: 'Large silhouettes.', requestScreenshot: false } });
+    decideDesignGuide(f.store, { ...key, expectedRevision: 1, action: 'approve' });
+    const reserve = (description: string) => {
+      f.store.updateCard({ id: f.card.id, description });
+      return reserveTeamMemberRun(f.store, { ...f.request, mutationId: randomUUID(), expectedRevision: f.store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').pluck().get(f.card.id) as number });
+    };
+    expect(() => reserve('x'.repeat(20_000) + '"'.repeat(6_000))).toThrow('Member task prompt is too long.');
+    expect(reserve('x'.repeat(26_000)).run.cardBrief).toContain('Large silhouettes.');
+  } finally { f.store.close(); }
+});
+
 it('reserves one card on an authorized member device, persists it, and never duplicates a retry', () => {
   const f = fixture();
   try {

@@ -30,10 +30,12 @@ import { TeamRemoteAccessDeniedError } from './team-remote-client';
 import type { PendingTeamMemberReport, TeamMemberReportOutboxStore } from './team-member-report-outbox';
 import type { TeamMemberRun } from './team-workspace';
 import type { DesignProofCollector } from './design-proofs';
+import { commandLineSurplus, quotedLength } from './windows-command-line';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{40,64}$/i;
 const RUN_HEARTBEAT_MS = 10_000;
+const AGREEMENT_TOO_LONG = 'Agent nicht gestartet. Auftrag und Team-Absprache sind zusammen zu lang. Kürze die Beschreibung der Karte.';
 
 type WorkerTarget = { workspaceId: string; projectId: string; runId: string; deviceId: string };
 
@@ -418,8 +420,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         'Do not disclose private paths, credentials, logs or receipts.' : '') +
       (input.readOnly ? '\n\n' + readOnlyNote : '');
     const previewHint = resultModelHint(run.cardTitle + '\n' + run.cardBrief);
-    const task = baseTask.length + previewHint.length <= 30_000 ? baseTask + previewHint : baseTask;
-    if (task.length > 30_000) throw new Error('Member task prompt is too long.');
+    const task = quotedLength(baseTask + previewHint) <= 30_000 ? baseTask + previewHint : baseTask;
+    if (quotedLength(task) > 30_000) throw new Error('Member task prompt is too long.');
     if (!isAbsolute(input.worktreeBase)) throw new Error('Member worktree directory must be absolute.');
     await input.checkoutSession?.assertCurrent();
     mkdirSync(input.worktreeBase, { recursive: true });
@@ -439,6 +441,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       return memberLaunchArgs(agent, launcher, prompt, input.effort ?? null, input.readOnly === true, path);
     };
     const unlinkedArgs = binding ? null : launchArgs(task);
+    if (unlinkedArgs && commandLineSurplus(launcher!.executable, unlinkedArgs)) throw new Error('Member task prompt is too long.');
     // A failed or lost claim response is uncertain. No automatic retry or process start follows it.
     const channel = receive ? newSupplementProof() : undefined;
     const response = await input.remote.claimMemberRun({ ...target, ...(binding && { coordination: binding }),
@@ -539,8 +542,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         const launch = teamAgentLaunch(current, run.cardId, false, agent?.kind === 'codex',
           counts => { context = counts; }, run.cardTitle, response.handoff);
         const prompt = task + '\n\n' + launch.text;
-        if (prompt.length > 30_000) {
-          startError = 'Agent nicht gestartet. Auftrag und Team-Absprache überschreiten zusammen 30.000 Zeichen.';
+        if (quotedLength(prompt) > 30_000) {
+          startError = AGREEMENT_TOO_LONG;
           throw new Error(startError);
         }
         localSignal.throwIfAborted();
@@ -579,6 +582,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           await input.follow.check(run, response.handoff, launchGroup);
           localSignal.throwIfAborted();
         }
+        // The bridge to the team adds to the line, so the whole of it is only known here.
+        if (args && launcher && !startError && commandLineSurplus(launcher.executable, args)) startError = AGREEMENT_TOO_LONG;
         if (args && !startError) emit('state', 'Local agent starting in an isolated worktree.');
         if (args && !startError && run.designProofRevision && !input.readOnly && !localSignal.aborted) {
           try {
