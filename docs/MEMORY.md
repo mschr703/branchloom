@@ -91,6 +91,16 @@ Im Bereich **Beziehungen** zeigt **Themenhinweise** bis zu drei andere aktive Ka
 
 Nach einem Sprung aus der Suche oder aus einem Themenhinweis führt **Zum vorigen Ausschnitt** zur früheren Auswahl mit ihren Filtern zurück. Bei gleichem Aufbau bleiben Zoom und Position erhalten. Ist eine Aufgabe auf eine andere Seite gerückt, folgt die Ansicht ihrer ID. Für die Navigation entlang gespeicherter Verbindungen gibt es weiterhin **Zurück zur Quelle**. Der Verlauf gehört zur offenen Projektansicht und wird beim Projektwechsel gelöscht.
 
+### Arbeitsquellen filtern
+
+Öffne **Filter** in der Ansicht **Arbeit** oder **Alle**. Der Zeitraum schließt beide gewählten Tage in deiner lokalen Zeitzone ein. Bei Aufgaben und Laufnotizen zählt die letzte Änderung, bei beendeten Läufen das Enddatum. Fehlt es, zählt der Beginn. Mit **Laufstatus** kannst du zum Beispiel nur fehlgeschlagene Läufe untersuchen. Die Filter gelten vor der Aufteilung in Seiten. Git-Quellen behalten ihren eigenen Dateifilter.
+
+**Nur Aufgaben** blendet Läufe und angeheftete Bezüge aus. **Läufe** zeigt die zugehörigen Aufgaben mit an. **Laufnotizen** erhält den gespeicherten Bezug von der Notiz über den Lauf zur Aufgabe. So ist bei einer neuen Notiz auch ein älterer Lauf zu sehen. Für die Auswahl werden keine Agenten gestartet.
+
+Beim Herauszoomen öffnet sich die Themenliste. Du kannst sie auch über **Themen** aufrufen. Sie gruppiert die gefilterten Aufgaben aller Seiten nach gemeinsamem Planungsbereich oder Label, sobald mindestens zwei aktive Aufgaben übereinstimmen. Eine Aufgabe kann in mehreren Gruppen vorkommen. Wähle eine Gruppe, um nur ihre Aufgaben zu sehen. Ist sie inzwischen weggefallen, kannst du die Themenauswahl aufheben.
+
+**Ansicht zurücksetzen** bringt dich zur ersten Seite der Arbeitsansicht. Dabei werden Filter, Auswahl, Zoom und der Rückweg innerhalb des Graphen zurückgesetzt. Gespeicherte Quellen bleiben erhalten.
+
 ### Belegte Arbeitsbeziehungen
 
 **Projektwissen → Beziehungen** zeigt eine lesende Karte aus gespeicherten Aufgaben und abgeschlossenen Agentenläufen mit Text. Eine Linie wird ausschließlich aus der gespeicherten `cardId` des Laufs gebildet. Zusätzlich liest die Ansicht ausdrücklich an den sichtbaren Karten gespeicherte Projektdatei- und Ordnerbezüge. Eine Linie zu einer Datei bedeutet nur, dass sie als Kartenkontext gespeichert wurde; sie behauptet keine Codeänderung. Dieselbe Datei erscheint als gemeinsamer Knoten, wenn mehrere sichtbare Aufgaben sie referenzieren. Fehlende Dateien bleiben als nicht verfügbar markiert; misslungene Quellenabfragen kennzeichnen die Karte als unvollständig. Ein Klick zeigt Quelle, Zeitpunkt und verknüpfte Aufgaben; ein Doppelklick oder **Quelle öffnen** führt zur Aufgabe beziehungsweise zum Lauf. Die Karte zeigt vier Aufgaben pro Ausschnitt, höchstens zwei jüngste Läufe und zwei jüngste Datei-/Ordnerbezüge pro Aufgabe und nennt ausgeblendete ältere Bezüge. Weitere Ausschnitte sind über die Pfeile erreichbar. Sie aktualisiert sich mit dem Projektstand, startet keinen Agenten und verändert weder Karten noch Whiteboard.
