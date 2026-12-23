@@ -14,15 +14,19 @@
   .modal-backdrop:not(:has(> .memory-vault-dialog)),
   .drawer-backdrop:not(.wb-preview-backdrop),
   .remote-team-card-backdrop,
-  dialog[open]:is(.team-access-dialog, .team-manager-dialog, .member-profile-dialog,
-    .manager-signal-dialog, .joint-sheet, .card-check-dialog, .column-manager)::backdrop {
+  :where(dialog[open]:not(.project-chat-layer))::backdrop {
     animation: backdrop-enter 120ms ease-out;
   }
 
+  /* Without any weight of its own, so that a dialog can still bring its own motion.
+     The 3D viewer draws its canvas anew for every frame. */
+  :where(dialog[open]:not(.project-chat-layer, .result-model-viewer)) { animation: panel-enter 140ms ease-out; }
+
   .modal-backdrop > .dialog:not(.memory-vault-dialog),
-  dialog[open]:is(.team-access-dialog, .team-manager-dialog, .member-profile-dialog,
-    .manager-signal-dialog, .joint-sheet, .card-check-dialog, .column-manager),
-  .project-switcher-panel, .notification-panel, .project-actions[open] > .project-actions-menu {
+  .project-switcher-panel, .notification-panel,
+  .card-quick-popover, .card-move-popover, .card-tabs-menu, .work-picker,
+  .project-actions[open] > .project-actions-menu,
+  details[open] > :is(.board-more-tools-content, .board-filter-fields) {
     animation: panel-enter 140ms ease-out;
   }
 

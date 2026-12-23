@@ -6,6 +6,7 @@ import { teamFailure } from '../team-failure';
 import { ColumnCards } from './ColumnCards';
 import { BoardSizeButton } from './BoardSizeSettings';
 import { BoardStatusMenu } from './BoardStatusMenu';
+import { BoardGlide } from './BoardGlide';
 import { ColumnFrame } from './ColumnFrame';
 import { CardWidthHandle } from './PanelSizeHandle';
 import { useBoardSize } from '../board-size';
@@ -986,7 +987,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             disabled={!createReady} onClick={addHere}><Plus size={17} aria-hidden /> {t('addTaskFooter')}</button>
         </footer>}
       </ColumnFrame>;
-    })}</BoardScroll></ColumnOrder>}<TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
+    })}</BoardScroll><BoardGlide cards={board.cards} {...drag.glide} /></ColumnOrder>}<TeamMemberActivityDock cards={board.cards} recentMemberRuns={board.recentMemberRuns} events={runEvents}
       eventsError={runEventsError} observedAt={board.observedAt} ownMemberId={ownMemberId} offline={offline}
       localActivity={workerActivity} onOpenCard={selectCard} />
       {board.truncated ? <p className="remote-team-board-limit">{board.totalCards === undefined

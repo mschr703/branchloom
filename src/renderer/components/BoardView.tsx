@@ -12,6 +12,7 @@ import { BoardReviews, ReviewFilter, ReviewMarks, ReviewRail, ReviewToggle, useR
 import { useBoardReviewData } from './useBoardReviewData';
 import { useBoardCardDrag } from '../use-board-card-drag';
 import { boardLabels, boardCount } from '../board-language';
+import { BoardGlide } from './BoardGlide';
 import { ColumnCards } from './ColumnCards';
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -422,7 +423,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
   }
 
   const { boardScroll, draggingCardId, dropTargetColumnId, beginCardDrag, finishCardDrag,
-    beginTouchCardDrag, moveTouchCardDrag, endTouchCardDrag, cancelTouchCardDrag, cardClickAllowed, onDrop
+    beginTouchCardDrag, moveTouchCardDrag, endTouchCardDrag, cancelTouchCardDrag, cardClickAllowed, onDrop, glide
   } = useBoardCardDrag(snapshot.cards, moveCard, { bulkMode, enabled: boardLayout === 'kanban' });
 
   function toggleBulk(id: string) {
@@ -618,7 +619,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
         {creatingIn === column.id && visibility !== 'archived' ? <form className="new-card-form" onSubmit={(event) => void addCard(event, column.id)}><input autoFocus required maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t('taskName')} aria-label={t('newCard')} /><div className="inline-actions"><button className="primary-button small" type="submit">{t('addTask')}</button><button className="text-button" type="button" onClick={() => setComposer({ columnId: column.id, title })}>{taskComposerText(language)('more')}</button><button className="icon-button" type="button" onClick={() => setCreatingIn(null)} aria-label={t('cancel')}><X size={15} /></button></div></form> : null}
       </BoardColumn>)}
       {visibility !== 'archived' && !filterColumnId ? <form className="new-column-form" onSubmit={(event) => void addColumn(event)}><span><Plus size={17} /> {t('addColumn')}</span><input value={newColumn} onChange={(event) => setNewColumn(event.target.value)} placeholder={t('columnName')} aria-label={t('newColumn')} maxLength={80} required /><button className="secondary-button small" type="submit">{t('create')}</button></form> : null}
-    </BoardScroll></ColumnOrder> : <div className="board-table-content">
+    </BoardScroll><BoardGlide cards={snapshot.cards} {...glide} /></ColumnOrder> : <div className="board-table-content">
       <PlannerTableView commands={cardCommands} reportedRuns={reportedRuns} coordinationByCard={memberActivity?.coordinationByCard} cards={visibleCards} columns={columns} sessions={snapshot.sessions} projectMembers={projectMembers}
         groupBy={groupBy} sortBy={tableSort} language={language} onOpenCard={openBoardCard}
         onSavePlanning={async (cardId, area, nextStep, plannedDueDate) => Boolean(await mutate(() => window.studio.updateCard({ id: cardId, planningArea: area, nextStep, plannedDueDate })))}

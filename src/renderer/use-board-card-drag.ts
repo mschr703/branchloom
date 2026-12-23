@@ -226,6 +226,7 @@ export function useBoardCardDrag<T extends BoardItem>(
 
   return { boardScroll, draggingCardId, dropTargetColumnId, beginCardDrag, finishCardDrag,
     beginTouchCardDrag, moveTouchCardDrag, endTouchCardDrag, cancelTouchCardDrag, cardClickAllowed, onDrop,
+    glide: { root: boardScroll, landing: landingFrom },
     allowDrop: (id: string) => enabled && !!lifted.current && lifted.current.columnId !== id && (!canDrop || canDrop(id)),
   };
 }

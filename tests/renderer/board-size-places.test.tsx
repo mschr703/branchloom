@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 import { boardSize, boardSizeDefaults, setBoardSize } from '../../src/renderer/board-size';
 import { BoardView } from '../../src/renderer/components/BoardView';
@@ -42,6 +42,23 @@ const drag = (element: Element, type: string, data: Map<string, string>) => act(
     setData: (key: string, value: string) => data.set(key, value), getData: (key: string) => data.get(key) ?? '' } });
   element.dispatchEvent(event);
 });
+
+/** Lays every card 100 px below the one before and records what starts to move. */
+function watchCards() {
+  const moved: string[] = [];
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const wrap = this.closest('.board-card-wrap'), column = this.closest('.board-column');
+    if (!column) return new DOMRect(0, 0, 2000, 600);
+    const index = wrap ? [...column.querySelectorAll('.board-card-wrap')].indexOf(wrap) : 0;
+    return new DOMRect([...column.parentElement!.children].indexOf(column) * 300, index * 100, 276, wrap ? 90 : 600);
+  });
+  Object.defineProperty(Element.prototype, 'animate', { configurable: true, value(this: HTMLElement, _: Keyframe[], options: KeyframeAnimationOptions) {
+    if (options.id === 'board-glide') moved.push(this.dataset.cardId!);
+    return { cancel: () => {} };
+  } });
+  onTestFinished(() => { vi.restoreAllMocks(); Reflect.deleteProperty(Element.prototype, 'animate'); });
+  return moved;
+}
 
 describe('on the local board', () => {
   const column = (id: string, position: number) => ({ id, projectId: 'project', name: id, position, autoStart: false, agentId: null, model: null, effort: null });
@@ -96,6 +113,16 @@ describe('on the local board', () => {
     await drag(lane('arbeit'), 'drop', data);
     expect(lane('arbeit').textContent).toContain('Karte a');
     expect(narrow()).toEqual(['fertig']);
+  });
+
+  it('lets the other cards close the gap after a drop', async () => {
+    await show();
+    const moved = watchCards(), data = new Map<string, string>();
+    await drag(document.getElementById('board-card-a')!, 'dragstart', data);
+    await drag(lane('arbeit'), 'dragover', data);
+    await drag(lane('arbeit'), 'drop', data);
+    expect(lane('arbeit').textContent).toContain('Karte a');
+    expect(moved).toEqual(['b']);
   });
 
   it('lists every running agent and the open decisions when the bar is hidden', async () => {
@@ -158,6 +185,15 @@ describe('on the team board', () => {
     await search('');
     await click(button('Leere Spalte „Fertig“ öffnen'));
     expect(narrow()).toEqual([]);
+  });
+
+  it('shows from where a card comes that somebody else has moved', async () => {
+    await show();
+    const moved = watchCards(), board = await window.studio.teamBoard({ workspaceId, projectId } as never);
+    window.studio.teamBoard = vi.fn(async () => ({ ...board, cards: board.cards.map(card => ({ ...card, columnId: done, revision: 1 })) })) as never;
+    await click(host.querySelector<HTMLElement>('.board-filters .text-button')!);
+    expect(lane(done).textContent).toContain('Karte eins');
+    expect(moved).toEqual([uuid(10)]);
   });
 
   it('never calls a column empty while cards of the board are missing', async () => {
