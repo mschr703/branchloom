@@ -2,6 +2,17 @@
 
 Open **Settings → Team → My prompts** in a shared project. The person hosting a local team opens the same controls from the original project. Members who joined it use the shared project entry. A project without a team keeps its personal library.
 
+## Draft a private question
+
+In the private project chat, choose an agent and open **Prompts**. Search by title or description, use the arrow keys to select a result and press Enter to put the question in the composer. Escape closes the list. An existing draft stays in place. The team conversation has no prompt picker.
+
+- **Check board** asks for up to three stalled cards with evidence and a next step. It needs visible open cards. Check coverage in the preview or in the reply.
+- **Review model choices** asks for a recommendation by column. The local project chat already includes column settings. You can also choose which settings to quote in a team project.
+- **Review ideas** lets you select open idea titles and edit the suggested goal. Planning and applying changes are separate actions with their own permission checks.
+- **Suggest prompts** asks for reusable wording from examples you provide. Leave sensitive details out. This command does not search other chats.
+
+Choose columns or titles **before editing** the suggested question. Review the selection and insert it into the draft. If the selection has changed or access is lost, the app leaves the question alone. Once inserted, the excerpt is ordinary text. Edit or remove it before sending. Check the recipient, selected card and the chat’s usual context, which may include previous exchanges. Only sending the message starts the request.
+
 ## Suggest a template
 
 1. Save a personal prompt and open it. Use `{project}`, `{card}` or `{selection}` for details that should be supplied later.
