@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DesignCheckSettings } from '../../src/shared/design-check';
 import type { PageProblem, ReviewAnswer } from '../../src/shared/design-review';
+import { CardTests } from '../../src/main/card-tests';
 import type { CardStart } from '../../src/main/cli';
 import { boardReviewData } from '../../src/main/board-reviews';
 import { DesignAutomation, POINTS_GONE } from '../../src/main/design-automation';
@@ -40,7 +41,7 @@ const build = () => {
   });
   reviews = new DesignReviews(card.store, { run, every: 5, onFree: () => automation.advance(), pages: { wanted: (_project, approved) => approved !== null,
     take: async work => { pages.push(work.cardId); return await paged ?? null; } } });
-  automation = new DesignAutomation(card.store, reviews, input => {
+  automation = new DesignAutomation(card.store, reviews, new CardTests(card.store), input => {
     if (refuses) throw new Error(refuses);
     starts.push(input);
     return card.begin({ card: input.cardId, own: input.useWorktree === true });

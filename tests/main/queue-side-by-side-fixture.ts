@@ -9,6 +9,7 @@ import type { WorkflowStep } from '../../src/shared/types';
 import { AgentSpawnError, DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
 import { releaseCardWaits } from '../../src/main/card-waits';
 import type { CodexUsageLimit } from '../../src/main/codex-usage-limit';
+import { CardTests } from '../../src/main/card-tests';
 import { DesignAutomation } from '../../src/main/design-automation';
 import { DesignChecks } from '../../src/main/design-check';
 import { DesignReviews } from '../../src/main/design-reviews';
@@ -82,7 +83,11 @@ export function board(options: BoardOptions = {}) {
 
   /** Design reviews in the order in which they began. Nobody reviews until a test chooses somebody. */
   const reviewed: Array<{ title: string; prompt: string; answer: (value: ReviewAnswer) => void }> = [];
-  let workflows!: WorkflowEngine, queue!: ProjectQueueEngine, monitor!: UsageLimitMonitor, reviews!: DesignReviews, design!: DesignAutomation;
+  /** Tests of finished cards in the order in which they began. */
+  const tested: Array<{ end: (exitCode: number) => void }> = [];
+  /** Only code gets a test. */
+  let ending = 'txt';
+  let workflows!: WorkflowEngine, queue!: ProjectQueueEngine, monitor!: UsageLimitMonitor, reviews!: DesignReviews, tests!: CardTests, design!: DesignAutomation;
   const wire = () => {
     workflows = new WorkflowEngine(store, runner, () => state.online);
     reviews = new DesignReviews(store, { every: 5, onFree: projectId => { queue.resumeWaiting(); queue.onBoardChanged(projectId); },
@@ -90,13 +95,19 @@ export function board(options: BoardOptions = {}) {
         signal.addEventListener('abort', () => refuse(new ReviewFailure('stopped')), { once: true });
         reviewed.push({ title: cards.find(item => prompt.includes(`${item.title}\n`))?.title ?? '', prompt, answer });
       }) });
-    design = new DesignAutomation(store, reviews, input => runner.start(input));
+    tests = new CardTests(store, { every: 5, onFree: projectId => { queue.resumeWaiting(); queue.onBoardChanged(projectId); },
+      run: (_folder, _script, _time, signal) => new Promise(resolve => {
+        const end = (exitCode: number | null) => resolve({ exitCode, output: '', timedOut: false });
+        signal?.addEventListener('abort', () => end(null), { once: true });
+        tested.push({ end });
+      }) });
+    design = new DesignAutomation(store, reviews, tests, input => runner.start(input));
     queue = new ProjectQueueEngine(store, workflows, () => state.online, options.check, options.qa, runner, design);
     monitor = new UsageLimitMonitor(store, runner, { now: () => state.now, routes: { workflows, queue, online: () => state.online },
       look: async () => null, limitOf: async ({ conversation }) => state.limits.get(conversation) ?? null });
   };
   wire();
-  open.push({ dispose: () => { reviews.dispose(); queue.dispose(); if (store.db.open) store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } });
+  open.push({ dispose: () => { tests.dispose(); reviews.dispose(); queue.dispose(); if (store.db.open) store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } });
 
   const id = (title: string) => (store.db.prepare('SELECT id FROM cards WHERE project_id = ? AND title = ?').pluck().get(project.id, title) as string);
   const sessionOf = (title: string) => store.latestSession(id(title))!;
@@ -119,7 +130,13 @@ export function board(options: BoardOptions = {}) {
   return {
     root, path, git, commit, project, columns, codex, claude, cards, card, template, state, starts, id, sessionOf, flowOf, runner,
     get store() { return store; }, get workflows() { return workflows; }, get queue() { return queue; }, get monitor() { return monitor; },
-    reviewed, get design() { return design; },
+    reviewed, tested, get design() { return design; },
+    /** The chosen script runs after every card with code. */
+    testsCards: async () => {
+      ending = 'js';
+      const checks = new DesignChecks(store), { revision, settings, tests: { command } } = await checks.handle({ action: 'settings', projectId: project.id });
+      await checks.handle({ action: 'save', projectId: project.id, revision, settings: { ...settings, tests: command!.fingerprint } });
+    },
     /** Codex reviews every card whose agent changed a text file. */
     reviewsDesign: async (change = {}) => {
       const checks = new DesignChecks(store), { revision, settings } = await checks.handle({ action: 'settings', projectId: project.id });
@@ -136,7 +153,7 @@ export function board(options: BoardOptions = {}) {
     /** The agent committed its work and confirmed the end. */
     succeed: async (title: string, change = true) => {
       const folder = store.cardWorktree(id(title))?.path;
-      if (change && folder && sessionOf(title).worktreePath) commit(folder, `${title}.txt`, `${title} ${starts.length}`);
+      if (change && folder && sessionOf(title).worktreePath) commit(folder, `${title}.${ending}`, `${title} ${starts.length}`);
       await end(title, 0, `Done\n${DONE_MARKER}`, `Done\n${DONE_MARKER}`);
     },
     fail: (title: string, output = '') => end(title, 1, null, output),
@@ -150,7 +167,7 @@ export function board(options: BoardOptions = {}) {
     },
     at: async (minutes: number) => { for (let passed = 0; passed < minutes; passed += 1) { state.now += MINUTE; if (vi.isFakeTimers()) vi.setSystemTime(state.now); await monitor.poll(); } },
     /** The app was closed and opened again. */
-    reopen: () => { reviews.dispose(); queue.dispose(); store.close(); store = new StudioStore(file); wire(); },
+    reopen: () => { tests.dispose(); reviews.dispose(); queue.dispose(); store.close(); store = new StudioStore(file); wire(); },
   };
 }
 export type Board = ReturnType<typeof board>;

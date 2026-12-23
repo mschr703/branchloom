@@ -6,7 +6,7 @@ export const DEVICE_FULL = 'Obergrenze dieses Geräts erreicht';
 export const SLOT_WAIT_TEXT: Record<SlotWaitReason, string> = {
   device: 'Wartet auf einen freien Platz auf diesem Gerät.',
   project: 'Wartet auf einen freien Platz in diesem Projekt.',
-  review: 'Wartet, bis das Design der Vorgängerkarte geprüft ist.',
+  review: 'Wartet, bis die Vorgängerkarte geprüft ist.',
 };
 
 export interface MemberRun { workspaceId: string; projectId: string; cardId: string }
@@ -42,8 +42,8 @@ export function heldMemberRuns(db: Database.Database): HeldMemberRun[] {
   return [...memberRuns.get(db) ?? []];
 }
 
-/** A design review is an agent too, but no run of the card. As a session it would make an approval invalid. */
-export interface HeldReview { id: string; projectId: string; cardId: string; agentName: string; startedAt: string; stopping: () => boolean }
+/** A design review is an agent too, but no run of the card. As a session it would make an approval invalid. A test of the card takes the same place. */
+export interface HeldReview { id: string; projectId: string; cardId: string; agentName: string; startedAt: string; test?: true; stopping: () => boolean }
 const reviewRuns = new WeakMap<Database.Database, Set<HeldReview>>();
 
 export function heldReviews(db: Database.Database): HeldReview[] {

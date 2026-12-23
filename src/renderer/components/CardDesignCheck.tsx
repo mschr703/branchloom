@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { LoaderCircle, PenTool } from 'lucide-react';
 import type { CardDesignCheck as Check, DesignCheckRequest } from '../../shared/design-check';
 import { useUiLanguage } from '../ui-language';
+import { CardTestResult } from './CardTestResult';
 import { DesignPagePictures } from './DesignPagePictures';
 import { DesignReviewResult } from './DesignReviewResult';
 import { useDesignCheckText } from './design-check-language';
 import { pageProblemText, useDesignReviewText } from './design-review-language';
 import './design-check.css';
 
-/** Reads from Git what the finished work changed on the surface, and shows what a reviewer said about it and what follows from that. */
+/** Everything Branchloom finds out about finished work: what the test says, what changed on the surface, and what a reviewer said about it. */
 export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, onPlan, onCheck, onStarted }: {
   projectId: string; cardId: string;
   /** Another value means that the card may have new work. */
@@ -55,14 +56,27 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, 
   }, [ask, projectId, cardId, stamp]);
 
   /** A free place starts the next step without a click. */
-  const due = check?.next === 'review' || check?.next === 'rework';
+  const due = check?.next === 'review' || check?.next === 'rework', testDue = check?.next === 'test';
   const calling = check?.pages === 'running';
-  const waiting = due || calling || check?.missing === 'running';
+  const waiting = due || testDue || calling || check?.missing === 'running';
   useEffect(() => {
     if (!waiting) return;
     const timer = setInterval(() => { if (!document.hidden) void ask({ action: 'card', projectId, cardId }); }, 12_000);
     return () => clearInterval(timer);
   }, [ask, waiting, projectId, cardId]);
+
+  const testing = check?.test?.state === 'running' ? check.test.id : undefined;
+  useEffect(() => {
+    if (!testing) return;
+    let timer = 0;
+    // A long test is asked for less often, because every answer reads Git.
+    const look = (after: number) => { timer = window.setTimeout(async () => {
+      if (!document.hidden) await ask({ action: 'card', projectId, cardId });
+      if (timer) look(Math.min(after + 1_000, 12_000));
+    }, after); };
+    look(3_000);
+    return () => { clearTimeout(timer); timer = 0; };
+  }, [ask, testing, projectId, cardId]);
 
   const reviewing = check?.review?.state === 'running' ? check.review.id : undefined;
   useEffect(() => {
@@ -81,7 +95,7 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, 
   }, [ask, reviewing, calling, projectId, cardId]);
 
   if (check?.missing === 'no-run') return null;
-  const { surface, missing, decision, review, reviewers = [] } = check ?? {};
+  const { surface, missing, decision, review, test, reviewers = [] } = check ?? {};
   const reviewer = check?.reviewer ?? reviewers.find(item => item.id === chosen) ?? (reviewers.length === 1 ? reviewers[0] : undefined);
   const offered = !assigned && !review && (decision?.action === 'suggest' || decision?.action === 'review');
   const possible = Boolean(writable && check && !missing && !reviewing && !due && reviewers.length
@@ -92,7 +106,12 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, 
   const rest = surface ? surface.files - surface.paths.length : 0;
   const correct = Boolean(writable && check?.canRework && !due);
   const decline = (declined: boolean) => void ask({ action: 'decline', projectId, cardId, declined });
-  return <section className="card-design-check" data-review-kind="design" aria-label={t('Änderung am Design')} aria-busy={busy || undefined}>
+  return <>
+  {check && <CardTestResult test={check.test} command={check.testable} due={testDue} busy={busy} stopping={Boolean(testing) && stopped === testing}
+    blocks={decision?.action === 'review' && test?.current !== false && !(review && review.current !== false)}
+    onStart={writable ? ({ fingerprint }) => void ask({ action: 'test', projectId, cardId, fingerprint }) : undefined}
+    onStop={writable ? () => { setStopped(testing!); void ask({ action: 'stop-test', projectId, cardId }); } : undefined} />}
+  <section className="card-design-check" data-review-kind="design" aria-label={t('Änderung am Design')} aria-busy={busy || undefined}>
     <h3><PenTool size={16} aria-hidden="true" />{t('Änderung am Design')}</h3>
     {error && <p className="inline-error" role="alert">{r.message(error)}</p>}
     {!check && !error && <p role="status">{t('Änderung wird aus Git gelesen …')}</p>}
@@ -114,7 +133,7 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, 
       : <p>{r(pageProblemText[check.pages])}</p>)}
     {review && <DesignReviewResult review={review} calling={calling} stopping={stopped === review.id}
       onStop={writable ? () => { setStopped(review.id); void ask({ action: 'stop', projectId, cardId }); } : undefined} />}
-    {check?.next && !calling && check.review?.rework !== 'running' && <p>{r(check.next === 'limit' ? 'Für heute ist die Zahl der Prüfungen erreicht, die von selbst starten.'
+    {check?.next && !testDue && !calling && check.review?.rework !== 'running' && <p>{r(check.next === 'limit' ? 'Für heute ist die Zahl der Prüfungen erreicht, die von selbst starten.'
       : check.next === 'rework' ? 'Das Nachbessern startet von selbst, sobald ein Platz frei ist.' : 'Die Prüfung startet von selbst, sobald ein Platz frei ist.')}</p>}
     {possible && !check?.reviewer && reviewers.length > 1 && <label className="design-review-who">{r('Wer prüft?')}
       <select value={chosen} disabled={busy} onChange={event => setChosen(event.currentTarget.value)}><option value="">{r('Bitte wählen')}</option>
@@ -128,5 +147,5 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, 
       {(offered || check?.declined) && <button type="button" className="text-button" disabled={busy} onClick={() => decline(!check!.declined)}>
         {check!.declined ? t('Wieder vorschlagen') : t('Hier nicht nötig')}</button>}
     </div>}
-  </section>;
+  </section></>;
 }

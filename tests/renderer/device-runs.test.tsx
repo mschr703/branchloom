@@ -80,6 +80,11 @@ it('names a running design review and leads to its card', async () => {
   await show({ language: 'en' });
   expect(row('Fahrplan zeigen').textContent).toContain('Design review · Beispielprojekt');
   expect(row('Fahrplan zeigen').textContent).toContain('Stop requested.');
+  deviceRuns.mockResolvedValue({ ...empty, occupied: 1, running: [{ ...review, agentName: 'npm run test', test: true as const }] });
+  await act(async () => root.render(null));
+  await show({ onOpen });
+  expect(row('Fahrplan zeigen').textContent).toContain('Test · Beispielprojekt · npm run test · seit');
+  expect(row('Fahrplan zeigen').textContent).not.toContain('Designprüfung');
 });
 
 it('shows what a run left behind instead of claiming that nothing is going on', async () => {

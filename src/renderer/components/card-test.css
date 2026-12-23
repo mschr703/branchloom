@@ -1,0 +1,9 @@
+.review-body .card-test h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; color: var(--text); font-size: 14px; font-weight: 620; }
+.review-body .card-test h3 svg, .review-body .card-test h4 svg { flex: none; color: var(--muted); }
+.review-body .card-test[data-test-state=failed] h4 svg { color: var(--danger); }
+.review-body .card-test[data-test-state=passed] h4 svg { color: var(--positive); }
+.card-test-steps code { color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
+.review-body .card-test details { margin: 0 0 8px; }
+.review-body .card-test pre { max-height: 280px; margin: 8px 0 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); font-family: var(--font-mono, monospace); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-body .card-test pre:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.review-body .card-test .card-test-by { color: var(--muted); font-size: 12px; line-height: 1.5; }

@@ -16,6 +16,7 @@ const saved = [
   'Der automatische npm-Test fehlt, ist fehlgeschlagen oder passt nicht mehr zum freigegebenen Skript- und Git-Stand. Karte und Testbeleg prüfen.',
   'Ein neuerer Browser-QA-Bericht liegt nach dem automatischen Beleg vor. Bericht und Karte prüfen.',
   'Das Nachbessern nach der Designprüfung ist gescheitert. Die Punkte stehen an der Karte.',
+  'Der Test dieser Karte ist fehlgeschlagen. Was er geschrieben hat, steht an der Karte.',
   'Bereits laufende Agenten dürfen ihren Schritt beenden.',
   'Automatischer Kartentest nicht bestanden: ',
   'Automatische Browser-QA nicht bestanden: ',
@@ -43,9 +44,9 @@ it.each([
   for (const item of shown) { expect(item).toContain('Tomaten'); expect(item).not.toMatch(/Vorgänger|Queue-Karte/); }
 });
 
-it('says in every language that a card waits for the design review of another one', () => {
+it('says in every language that a card waits for the test, the design review or the corrections of another one', () => {
   for (const text of [SLOT_WAIT_TEXT.review, ...Object.values(PENDING_REVIEW_TEXT).map(reason => `Vorgänger „Tomaten“ – ${reason}`)])
-    for (const language of foreign) expect(shownFailure(language, text), text).not.toMatch(/geprüft|nachgebessert|Vorgänger|Wartet/);
+    for (const language of foreign) expect(shownFailure(language, text), text).not.toMatch(/geprüft|nachgebessert|steht noch aus|Vorgänger|Wartet/);
 });
 
 it('keeps titles and numbers inside a reason', () => {

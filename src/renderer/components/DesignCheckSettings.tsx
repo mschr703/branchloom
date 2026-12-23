@@ -5,6 +5,7 @@ import type { DesignMode } from '../../shared/design-surface';
 import type { DeviceManagerEffort } from '../../shared/device-manager';
 import type { AgentPreset, ColumnEffort } from '../../shared/types';
 import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
+import { CardTestSettings } from './CardTestSettings';
 import { useDesignCheckText } from './design-check-language';
 import { useDesignReviewText } from './design-review-language';
 import './design-check.css';
@@ -13,6 +14,7 @@ type Draft = { also: string; except: string; files: string; lines: string; perDa
 const draftOf = ({ rules, limits, perDay }: Settings): Draft => ({ perDay: String(perDay), also: rules.also.join('\n'), except: rules.except.join('\n'), files: String(limits.files), lines: String(limits.lines) });
 const modes = { larger: 'Von selbst nach größerer Designarbeit', any: 'Von selbst nach jeder Änderung am Design', suggest: 'Nur vorschlagen', off: 'Aus' } as const satisfies Record<DesignMode, string>;
 const list = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean);
+type Part = 'test' | 'design';
 type Reviewer = { agentId: string; model: string; effort: ColumnEffort | '' };
 const reviewerOf = ({ reviewer }: DesignCheckSettingsView): Reviewer => ({ agentId: reviewer?.id ?? '', model: reviewer?.model ?? '', effort: reviewer?.effort ?? '' });
 const messageOf = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
@@ -63,7 +65,7 @@ function PageCall({ pages: { state, preview }, busy, save }: { pages: PreviewApp
   </div>;
 }
 
-/** What counts as design is a fact about the project, so it is set once and not on every card. */
+/** What happens after the work of every card: the test, then the design review. Both are facts about the project, so they are set once. */
 export function DesignCheckSettings({ projectId }: { projectId: string }) {
   const t = useDesignCheckText();
   const r = useDesignReviewText();
@@ -71,48 +73,56 @@ export function DesignCheckSettings({ projectId }: { projectId: string }) {
   const [view, setView] = useState<DesignCheckSettingsView>();
   const [draft, setDraft] = useState<Draft>();
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState('');
+  const [saved, setSaved] = useState<Part | null>(null);
+  const [error, setError] = useState<{ part: Part; reason: string } | null>(null);
   const open = useRef(true);
 
+  const read = () => window.studio.designCheck({ action: 'settings', projectId });
   useEffect(() => {
     open.current = true;
-    void window.studio.designCheck({ action: 'settings', projectId }).then(next => { if (open.current) setView(next); }, reason => { if (open.current) setError(messageOf(reason)); });
+    void window.studio.designCheck({ action: 'settings', projectId }).then(next => { if (open.current) setView(next); }, reason => { if (open.current) setError({ part: 'design', reason: messageOf(reason) }); });
     return () => { open.current = false; };
   }, [projectId]);
 
-  async function save(change: Partial<Settings>, done?: () => void, reviewer?: Extract<DesignCheckRequest, { action: 'save' }>['reviewer']) {
+  async function change(part: Part, act: (view: DesignCheckSettingsView) => Promise<DesignCheckSettingsView>, done?: () => void) {
     if (!view || busy) return;
-    setBusy(true); setError(''); setSaved(false);
+    setBusy(true); setError(null); setSaved(null);
     try {
-      const next = await window.studio.designCheck({ action: 'save', projectId, revision: view.revision, settings: { ...view.settings, ...change }, ...(reviewer !== undefined && { reviewer }) });
+      const next = await act(view);
       if (!open.current) return;
-      setView(next); setSaved(true); done?.();
+      setView(next); setSaved(part); done?.();
     } catch (reason) {
       if (!open.current) return;
-      setError(messageOf(reason));
+      setError({ part, reason: messageOf(reason) });
       // What was typed stays. The next click then saves over the newest version.
-      const current = await window.studio.designCheck({ action: 'settings', projectId }).catch(() => undefined);
+      const current = await read().catch(() => undefined);
       if (open.current && current) setView(current);
     } finally { if (open.current) setBusy(false); }
   }
+  const save = (part_: Partial<Settings>, done?: () => void, reviewer?: Extract<DesignCheckRequest, { action: 'save' }>['reviewer'], part: Part = 'design') =>
+    change(part, ({ revision, settings }) => window.studio.designCheck({ action: 'save', projectId, revision, settings: { ...settings, ...part_ }, ...(reviewer !== undefined && { reviewer }) }), done);
 
   const shown = view && (draft ?? draftOf(view.settings));
   const dirty = view && draft && JSON.stringify(draft) !== JSON.stringify(draftOf(view.settings));
-  const edit = (part: Partial<Draft>) => { setSaved(false); setDraft({ ...shown!, ...part }); };
+  const edit = (part: Partial<Draft>) => { setSaved(null); setDraft({ ...shown!, ...part }); };
   const number = (name: 'files' | 'lines' | 'perDay', label: string, most: number) => <label>{label}
     <input type="number" name={name} min={1} max={most} step={1} required value={shown![name]} disabled={busy} onChange={event => edit({ [name]: event.currentTarget.value })} /></label>;
   const rules = (name: 'also' | 'except', label: string, example: string) => <label>{label}
     <textarea name={name} rows={3} spellCheck={false} value={shown![name]} disabled={busy} aria-describedby={`${id}-${name}`} onChange={event => edit({ [name]: event.currentTarget.value })} />
     <small id={`${id}-${name}`}>{t.rich('Eine Zeile je Ordner, Endung oder Muster, zum Beispiel {0}', <code>{example}</code>)}</small></label>;
 
-  return <section className="design-check-settings" aria-labelledby={`${id}-title`} aria-busy={busy || undefined}>
-    <header><h3 id={`${id}-title`}>{t('Designprüfung')}</h3><span role="status">{saved ? t('Gespeichert') : ''}</span></header>
+  const status = (part: Part) => <span role="status">{saved === part ? t('Gespeichert') : ''}</span>;
+  const refused = (part: Part) => error?.part === part && <p className="inline-error" role="alert">{r.message(error.reason)}</p>;
+  return <>
+  {view && <CardTestSettings tests={view.tests} busy={busy} status={status('test')} error={refused('test')} save={tests => void save({ tests }, undefined, undefined, 'test')}
+    choose={scriptName => void change('test', async () => { await window.studio.setIntegrationTestScript({ projectId, scriptName }); return read(); })} />}
+  <section className="design-check-settings" aria-labelledby={`${id}-title`} aria-busy={busy || undefined}>
+    <header><h3 id={`${id}-title`}>{t('Designprüfung')}</h3>{status('design')}</header>
     <p>{t('Nach der Arbeit liest Branchloom in Git, welche Designdateien eine Karte wirklich geändert hat. Titel und Beschreibung zählen dafür nicht.')}</p>
-    {error && <p className="inline-error" role="alert">{r.message(error)}</p>}
+    {refused('design')}
     {!view && !error && <p>{t('Einstellung wird geladen …')}</p>}
     {view && shown && <>
-      <ReviewerForm view={view} busy={busy} onEdit={() => setSaved(false)} save={(reviewer, done) => void save({}, done, reviewer)} />
+      <ReviewerForm view={view} busy={busy} onEdit={() => setSaved(null)} save={(reviewer, done) => void save({}, done, reviewer)} />
       <label className="design-check-mode">{t('Wann geprüft wird')}
         <select value={view.mode} disabled={busy} onChange={event => void save({ mode: event.currentTarget.value as DesignMode })}>
           {(Object.keys(modes) as DesignMode[]).map(mode => <option key={mode} value={mode} disabled={!view.reviewer && (mode === 'larger' || mode === 'any')}>{t(modes[mode])}</option>)}
@@ -139,5 +149,5 @@ export function DesignCheckSettings({ projectId }: { projectId: string }) {
           <button type="button" className="text-button" disabled={busy} onClick={() => setDraft(undefined)}>{t('Verwerfen')}</button></div>}
       </form>}
     </>}
-  </section>;
+  </section></>;
 }

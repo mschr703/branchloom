@@ -82,7 +82,7 @@ function reconcileRunning(store: StudioStore, itemId: number): void {
   }
 }
 
-function configuredScript(store: StudioStore, projectId: string): string | null {
+export function configuredScript(store: StudioStore, projectId: string): string | null {
   return (store.db.prepare('SELECT script_name FROM integration_test_config WHERE project_id = ?').get(projectId) as { script_name: string } | undefined)?.script_name ?? null;
 }
 
@@ -297,7 +297,7 @@ function pathCommand(checkout: string, env: NodeJS.ProcessEnv, fileName: string)
   throw new Error(`A trusted ${fileName} executable could not be found on PATH.`);
 }
 
-export async function runNpm(checkout: string, script: string, timeoutMs: number): Promise<{ exitCode: number | null; output: string; timedOut: boolean }> {
+export async function runNpm(checkout: string, script: string, timeoutMs: number, signal?: AbortSignal): Promise<{ exitCode: number | null; output: string; timedOut: boolean }> {
   const windows = process.platform === 'win32';
   const env = testEnvironment();
   const npm = pathCommand(checkout, env, windows ? 'npm.cmd' : 'npm');
@@ -323,9 +323,11 @@ export async function runNpm(checkout: string, script: string, timeoutMs: number
     const collect = (chunk: Buffer) => { output = (output + chunk.toString('utf8')).slice(-MAX_OUTPUT); };
     child.stdout?.on('data', collect); child.stderr?.on('data', collect);
     const timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, timeoutMs);
+    const stop = () => killTree(child.pid);
+    signal?.addEventListener('abort', stop, { once: true });
     const finish = (exitCode: number | null) => {
       if (settled) return;
-      settled = true; clearTimeout(timer);
+      settled = true; clearTimeout(timer); signal?.removeEventListener('abort', stop);
       resolveResult({ exitCode, output: output.slice(-MAX_OUTPUT), timedOut });
     };
     child.on('error', (error) => { collect(Buffer.from(`\n[Test process error: ${error.message}]`)); finish(null); });

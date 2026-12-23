@@ -32,7 +32,7 @@ const copy: Record<LanguagePreference, DeviceRunCopy> = {
     older: count => count === 1 ? 'und 1 ältere Pause' : `und ${count} ältere Pausen`,
     atMost: value => `höchstens ${value} gleichzeitig`, now: count => count === 1 ? '1 läuft' : `${count} laufen`,
     reasons: {
-      device: 'Wartet auf einen freien Platz auf diesem Gerät', project: 'Alle Plätze dieses Projekts sind belegt', review: 'Wartet auf die Designprüfung der Vorgängerkarte',
+      device: 'Wartet auf einen freien Platz auf diesem Gerät', project: 'Alle Plätze dieses Projekts sind belegt', review: 'Wartet auf die Prüfung der Vorgängerkarte',
       step: 'Folgt auf die vorige Karte desselben Schritts', queue: 'Die Warteschlange bearbeitet eine Karte nach der anderen',
       prerequisite: 'Eine Voraussetzung fehlt', retry: 'Ein neuer Startversuch folgt', integration: 'Vorarbeit ist noch nicht in Git übernommen',
     },
@@ -62,7 +62,7 @@ const copy: Record<LanguagePreference, DeviceRunCopy> = {
     older: count => count === 1 ? 'and 1 older pause' : `and ${count} older pauses`,
     atMost: value => `at most ${value} at the same time`, now: count => `${count} running`,
     reasons: {
-      device: 'Waiting for a free slot on this device', project: 'All slots of this project are in use', review: 'Waiting for the design review of the prerequisite card',
+      device: 'Waiting for a free slot on this device', project: 'All slots of this project are in use', review: 'Waiting for the check of the prerequisite card',
       step: 'Follows the previous card of the same step', queue: 'The queue works on one card at a time',
       prerequisite: 'A prerequisite is missing', retry: 'Another start attempt follows', integration: 'Earlier work is not in Git yet',
     },
@@ -92,7 +92,7 @@ const copy: Record<LanguagePreference, DeviceRunCopy> = {
     older: count => count === 1 ? 'et 1 pause plus ancienne' : `et ${count} pauses plus anciennes`,
     atMost: value => `au maximum ${value} en même temps`, now: count => `${count} en cours`,
     reasons: {
-      device: 'Attend une place libre sur cet appareil', project: 'Toutes les places de ce projet sont occupées', review: 'Attend la vérification du design de la carte prérequise',
+      device: 'Attend une place libre sur cet appareil', project: 'Toutes les places de ce projet sont occupées', review: 'Attend la vérification de la carte prérequise',
       step: 'Suit la carte précédente de la même étape', queue: 'La file traite une carte à la fois',
       prerequisite: 'Une condition préalable manque', retry: 'Une nouvelle tentative va suivre', integration: 'Le travail précédent n’est pas encore intégré dans Git',
     },
@@ -117,7 +117,7 @@ const copy: Record<LanguagePreference, DeviceRunCopy> = {
     place: position => `排队第 ${position} 位`, behind: count => `后面还有 ${count} 张卡片`, older: count => `另有 ${count} 个较早的暂停`,
     atMost: value => `最多同时 ${value} 个`, now: count => `${count} 个运行中`,
     reasons: {
-      device: '等待此设备上的空闲位置', project: '该项目的位置已全部占用', review: '等待前置卡片的设计检查', step: '排在同一步骤的上一张卡片之后', queue: '队列每次只处理一张卡片',
+      device: '等待此设备上的空闲位置', project: '该项目的位置已全部占用', review: '等待前置卡片的检查', step: '排在同一步骤的上一张卡片之后', queue: '队列每次只处理一张卡片',
       prerequisite: '缺少前置条件', retry: '稍后会再次尝试启动', integration: '前置工作尚未并入 Git',
     },
     pauses: {
@@ -144,7 +144,7 @@ const copy: Record<LanguagePreference, DeviceRunCopy> = {
     older: count => `и ещё ${count} ${russianCountForm(count, 'более ранняя пауза', 'более ранние паузы', 'более ранних пауз')}`,
     atMost: value => `не больше ${value} одновременно`, now: count => `выполняется: ${count}`,
     reasons: {
-      device: 'Ждёт свободного места на этом устройстве', project: 'Все места этого проекта заняты', review: 'Ждёт проверки дизайна предшествующей карточки', step: 'Следует за предыдущей карточкой того же шага',
+      device: 'Ждёт свободного места на этом устройстве', project: 'Все места этого проекта заняты', review: 'Ждёт проверки предшествующей карточки', step: 'Следует за предыдущей карточкой того же шага',
       queue: 'Очередь обрабатывает по одной карточке', prerequisite: 'Не выполнено предварительное условие', retry: 'Будет новая попытка запуска',
       integration: 'Предыдущая работа ещё не внесена в Git',
     },

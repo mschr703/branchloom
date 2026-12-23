@@ -4,6 +4,7 @@ import type { DesignReviewMark, ReviewerLevel } from '../shared/design-review';
 import type { Card } from '../shared/types';
 import { deviceManagerEfforts } from '../shared/device-manager';
 import { boardReviewProfiles, chooseBoardReviewer } from './board-review-service';
+import { COMMAND_CHANGED, latestTest, testApproval, type CardTests } from './card-tests';
 import { previewApproval } from './page-pictures';
 import type { DesignAutomation } from './design-automation';
 import { canReviewDesign } from './design-review-cli';
@@ -19,13 +20,14 @@ const designLabel = /^(?:design|gestaltung|oberfläche|ui|ux|ui\/ux|interface|д
 
 const PREVIEW_CHANGED = 'Die Vorschau wurde inzwischen geändert. Sieh sie dir noch einmal an.';
 function checkedSettings(value: DesignCheckSettings): DesignCheckSettings {
-  const { mode, limits, rework, perDay, pages } = value ?? {};
+  const { mode, limits, rework, perDay, pages, tests } = value ?? {};
   const whole = (number: unknown, most: number) => Number.isInteger(number) && (number as number) >= 1 && (number as number) <= most;
   if ((mode !== null && !modes.includes(mode)) || !whole(limits?.files, MAX_SURFACE_FILES) || !whole(limits?.lines, MAX_SURFACE_LINES))
     throw new Error(`Designprüfung: Zwischen 1 und ${MAX_SURFACE_FILES} Dateien und zwischen 1 und ${MAX_SURFACE_LINES} Zeilen angeben.`);
   if (!['once', 'ask'].includes(rework) || !whole(perDay, MAX_REVIEWS_PER_DAY)) throw new Error(`Designprüfung: Zwischen 1 und ${MAX_REVIEWS_PER_DAY} Prüfungen am Tag angeben.`);
   if (pages !== null && !/^[0-9a-f]{64}$/.test(pages)) throw new Error(PREVIEW_CHANGED);
-  return { mode, rules: checkedSurfaceRules(value.rules), limits: { files: limits.files, lines: limits.lines }, rework, perDay, pages };
+  if (tests !== null && tests !== 'off' && !/^[0-9a-f]{64}$/.test(tests)) throw new Error(COMMAND_CHANGED);
+  return { mode, rules: checkedSurfaceRules(value.rules), limits: { files: limits.files, lines: limits.lines }, rework, perDay, pages, tests };
 }
 
 export function designCheckSettings(store: StudioStore, projectId: string): DesignCheckSettingsView {
@@ -39,7 +41,7 @@ export function designCheckSettings(store: StudioStore, projectId: string): Desi
   const agent = able.find(item => item.id === chosen);
   // A choice made for somebody else says nothing about this one.
   const level = agent && store.db.prepare('SELECT model, effort FROM design_reviewer_levels WHERE project_id = ? AND agent_id = ?').get(projectId, agent.id) as ReviewerLevel | undefined;
-  return { projectId, revision: row?.revision ?? 0, settings, mode: settings.mode ?? (agent ? 'larger' : 'suggest'), pages: previewApproval(store, projectId, settings.pages),
+  return { projectId, revision: row?.revision ?? 0, settings, mode: settings.mode ?? (agent ? 'larger' : 'suggest'), pages: previewApproval(store, projectId, settings.pages), tests: testApproval(store, projectId, settings.tests),
     reviewer: agent ? { id: agent.id, name: agent.name, kind: agent.kind, model: null, effort: null, ...level } : null,
     reviewers: able.map(({ id, name, kind, model }) => ({ id, name, kind, model })) };
 }
@@ -70,7 +72,7 @@ export function designDecisionFor(store: StudioStore, card: Card, work: Finished
 }
 
 export class DesignChecks {
-  constructor(private store: StudioStore, private reviews = new DesignReviews(store), private automation?: DesignAutomation) {}
+  constructor(private store: StudioStore, private reviews = new DesignReviews(store), private automation?: DesignAutomation, private tests?: CardTests) {}
 
   async handle<T extends DesignCheckRequest>(request: T): Promise<DesignCheckAnswer<T>>;
   async handle(request: DesignCheckRequest): Promise<DesignCheckSettingsView | DesignReviewMark[] | CardDesignCheck> {
@@ -85,6 +87,8 @@ export class DesignChecks {
     } else if (request.action === 'review') await this.review(request);
     else if (request.action === 'stop') this.reviews.stop(request.cardId);
     else if (request.action === 'rework') this.automation?.rework(request.cardId);
+    else if (request.action === 'test') await this.tests?.start({ projectId, cardId: request.cardId, fingerprint: request.fingerprint });
+    else if (request.action === 'stop-test') this.tests?.stop(request.cardId);
     else if (request.action !== 'card') throw new Error('Diese Anfrage zur Designprüfung ist unbekannt.');
     return this.card(request.cardId);
   }
@@ -104,6 +108,7 @@ export class DesignChecks {
       if (saved.revision !== revision) throw new Error('Die Einstellung zur Designprüfung wurde inzwischen geändert. Bitte neu laden.');
       // Only the preview somebody has just seen can be approved.
       if (checked.pages && checked.pages !== saved.settings.pages && checked.pages !== saved.pages.preview?.fingerprint) throw new Error(PREVIEW_CHANGED);
+      if (checked.tests && checked.tests !== 'off' && checked.tests !== saved.settings.tests && checked.tests !== saved.tests.command?.fingerprint) throw new Error(COMMAND_CHANGED);
       this.store.db.prepare(`INSERT INTO project_design_checks (project_id, revision, settings_json) VALUES (?, ?, ?)
         ON CONFLICT(project_id) DO UPDATE SET revision = excluded.revision, settings_json = excluded.settings_json`).run(projectId, revision + 1, JSON.stringify(checked));
       if (reviewer !== undefined) saveReviewer(this.store, projectId, reviewer);
@@ -117,13 +122,14 @@ export class DesignChecks {
     const state = !work || !latestReview(this.store.db, cardId) ? null : await surfaceState(work, rules);
     // Read after the wait, so a choice made in the meantime counts.
     const card = this.store.card(cardId), { projectId } = card, { automation } = this;
-    const { reviewer, reviewers } = designCheckSettings(this.store, projectId);
+    const { reviewer, reviewers, tests } = designCheckSettings(this.store, projectId);
     const { surface, declined, decision } = designDecisionFor(this.store, card, work);
     const review = latestReview(this.store.db, cardId, state);
     const usedUp = reviewer && work && !review && decision.action === 'review' && automation?.usedUp(projectId);
     return { cardId, projectId, missing: 'missing' in found ? found.missing : null, declined, decision,
       surface: surface && { ...surface, paths: surface.paths.slice(0, MAX_NAMED_FILES) },
       mixed: work?.mixed ?? false, earlier: work?.earlier ?? false, fingerprint: work?.fingerprint ?? null, review, reviewer, reviewers,
+      test: latestTest(this.store.db, cardId, work?.fingerprint), testable: work && tests.command,
       pages: this.reviews.pageCall(cardId), images: work ? plainImages(reviewImages(this.store, cardId)) : [], next: automation?.next(cardId) ?? (usedUp ? 'limit' : null), canRework: automation?.canRework(cardId, review) ?? false };
   }
 }

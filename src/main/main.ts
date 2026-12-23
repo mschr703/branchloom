@@ -82,6 +82,7 @@ import { desktopTeamPrompts } from './team-prompts-desktop';
 import { projectChatSettings, requireProjectRecipient } from './project-chat-recipient';
 import { acceptTeamTrelloIdeas, previewTeamTrelloIdeas } from './team-trello-import';
 import { BoardReviewService } from './board-review-service';
+import { CardTests } from './card-tests';
 import { DesignAutomation } from './design-automation';
 import { DesignChecks } from './design-check';
 import { DesignReviews } from './design-reviews';
@@ -580,7 +581,9 @@ function installIpc(): void {
   const previewControls = installPreviewControls(db, agentBrowserBridge, devRunner, id => runner?.hasLiveProcess(id) === true);
   const designReviews = new DesignReviews(db, { pages: new PagePictures(db, devRunner), onFree: projectId => { queueEngine.resumeWaiting(); queueEngine.onBoardChanged(projectId); } });
   app.once('before-quit', () => designReviews.dispose());
-  const designAutomation = new DesignAutomation(db, designReviews, input => runner!.start(input));
+  const cardTests = new CardTests(db, { onFree: projectId => { queueEngine.resumeWaiting(); queueEngine.onBoardChanged(projectId); } });
+  app.once('before-quit', () => cardTests.dispose());
+  const designAutomation = new DesignAutomation(db, designReviews, cardTests, input => runner!.start(input));
   queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,
     (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId), runner, designAutomation);
   recoveryMonitor = new SessionRecoveryMonitor(db, () => net.isOnline(), (sessionId) => runner?.hasLiveProcess(sessionId) ?? false,
@@ -1893,6 +1896,7 @@ function installIpc(): void {
       specialists.cancelProject(input.projectId);
       visualChecks.cancelProject(input.projectId);
       designReviews.cancelProject(input.projectId);
+      cardTests.cancelProject(input.projectId);
       disclosures.cancelProject(input.projectId);
       deviceManager.cancelProject(input.projectId);
       suggestions.stop(input.projectId);
@@ -2046,7 +2050,7 @@ function installIpc(): void {
     boardReviewService, deviceManager, disclosures, teamTerminal, googleCalendar));
   app.once('before-quit', () => { projectPlanningService.dispose(); boardReviewService.dispose(); });
   const roles = new CustomRoles(db, teamRemoteClient);
-  const designChecks = new DesignChecks(db, designReviews, designAutomation);
+  const designChecks = new DesignChecks(db, designReviews, designAutomation, cardTests);
   bind('designCheck', (input: DesignCheckRequest) => designChecks.handle(input));
   bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
   bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));

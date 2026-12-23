@@ -124,6 +124,7 @@ import { guardSharedArchive } from './team-card-archive';
 import { clearApprovedTeamCardDrafts } from './team-card-draft';
 import { installTeamArchiveRequests } from './team-archive-requests';
 import { installTeamWorkAreas } from './team-work-area-store';
+import { installCardTests } from './card-tests';
 import { installDesignChecks } from './design-check-tables';
 import { installBoardReviews, requireBoardReviews, requireReviewableLaunch, requireReviewedColumn } from './board-reviews';
 import { assertNoTeamMemberRun, installTeamWorkspaces } from './team-workspace';
@@ -377,6 +378,7 @@ export class StudioStore {
     installCardAcceptance(this.db);
     installBoardReviews(this.db);
     installDesignChecks(this.db);
+    installCardTests(this.db);
     installCardSplits(this.db);
     installQaFixCards(this.db);
     installReviewInbox(this.db);

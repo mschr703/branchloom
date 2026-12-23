@@ -1,8 +1,9 @@
 import type Database from 'better-sqlite3';
 
 /** What a finished card still goes through by itself before others build on it. */
-export type PendingReview = 'review' | 'rework';
+export type PendingReview = 'test' | 'review' | 'rework';
 export const PENDING_REVIEW_TEXT: Record<PendingReview, string> = {
+  test: 'Der Test dieser Karte steht noch aus.',
   review: 'Das Design wird noch geprüft.',
   rework: 'Nach der Designprüfung wird noch nachgebessert.',
 };

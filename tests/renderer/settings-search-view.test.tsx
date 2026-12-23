@@ -31,7 +31,7 @@ beforeEach(() => {
     projectCodexWorkflowAccess: vi.fn().mockResolvedValue({ mode: 'workspace' }),
     directReviewRoute: vi.fn().mockResolvedValue({ enabled: false, targetColumnId: null, revision: 0 }),
     designCheck: vi.fn().mockResolvedValue({ projectId: 'p', revision: 0, mode: 'suggest', reviewer: null, reviewers: [],
-      settings: { mode: null, rules: { also: [], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10, pages: null }, pages: { state: 'none', preview: null } }),
+      settings: { mode: null, rules: { also: [], except: [] }, limits: { files: 3, lines: 120 }, rework: 'once', perDay: 10, pages: null, tests: null }, pages: { state: 'none', preview: null }, tests: { state: 'off', script: null, command: null, scripts: ['test'] } }),
     gitDefaults: vi.fn().mockResolvedValue({ projectId: 'p', repositoryId: 'r', repositoryPath: 'C:\\Samples\\project', checkedOut: 'main', baseMissing: false,
       defaults: { baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false }, branches: [{ ref: 'refs/heads/main', name: 'main', remote: false }],
       fetch: { remote: null, lastSuccessAt: null, lastAttemptAt: null, problem: null, nextAt: null } }),
@@ -74,6 +74,16 @@ it('finds the Git defaults and focuses the base branch', async () => {
   await act(async () => options()[0]!.click());
   expect(panel().id).toBe('settings-panel-project');
   expect(document.activeElement).toBe(host.querySelector('#git-base-p'));
+});
+
+it('finds the test after the work and the design review in the same panel', async () => {
+  await render({ project, initialSection: 'project' });
+  await search('Testbefehl');
+  await act(async () => options()[0]!.click());
+  expect(document.activeElement).toBe(host.querySelector('.card-test-settings select[name=script]'));
+  await search('Designprüfung');
+  await act(async () => options()[0]!.click());
+  expect(host.querySelector('.design-check-settings:not(.card-test-settings)')!.contains(document.activeElement)).toBe(true);
 });
 
 it('still lands on the section when its controls cannot be used yet', async () => {

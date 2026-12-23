@@ -280,3 +280,66 @@ describe('taking finished cards over by itself', () => {
     expect(reason()).toEqual(expect.any(String));
   }, TIME);
 });
+
+describe('a queue whose cards get a test of their own', () => {
+  const tested = async (options: BoardOptions = {}) => {
+    const f = board({ cards: 3, capacity: 2, ...options });
+    setIntegrationTestScript(f.store, { projectId: f.project.id, scriptName: 'verify' });
+    await f.testsCards();
+    return f;
+  };
+  const testing = (f: Board, count: number) => vi.waitFor(() => expect(f.tested).toHaveLength(count), { timeout: 10_000 });
+
+  it('keeps the card until its test has passed', async () => {
+    const f = await tested();
+    f.start();
+    await f.succeed('Karte 1'); await testing(f, 1);
+    expect(f.active()).toEqual(names(1, 2));
+    expect(f.running()).toEqual(names(2));
+    f.tested[0]!.end(0);
+    await vi.waitFor(() => expect(f.running()).toEqual(names(2, 3)));
+    expect(f.now().completedCount).toBe(1);
+  }, TIME);
+
+  it('sets a card aside whose test failed, and goes on with the others', async () => {
+    const f = await tested();
+    f.start();
+    await f.succeed('Karte 1'); await testing(f, 1);
+    f.tested[0]!.end(1);
+    await vi.waitFor(() => expect(f.running()).toEqual(names(2, 3)));
+    expect(f.now()).toMatchObject({ state: 'running', completedCount: 0 });
+    expect(f.store.db.prepare('SELECT reason FROM queue_run_holds').pluck().all()).toEqual(['Der Test dieser Karte ist fehlgeschlagen. Was er geschrieben hat, steht an der Karte.']);
+  }, TIME);
+
+  it('stops with one card at a time, and goes on with the next card', async () => {
+    const f = await tested({ capacity: 1, cards: 2 });
+    f.start();
+    f.commit(f.path, 'one.js', 'one');
+    await f.succeed('Karte 1'); await testing(f, 1);
+    f.tested[0]!.end(1);
+    await vi.waitFor(() => expect(f.now()).toMatchObject({ state: 'paused', pauseReason: expect.stringContaining('Der Test dieser Karte ist fehlgeschlagen.') }));
+    f.start();
+    await vi.waitFor(() => expect(f.running()).toEqual(names(2)));
+    expect(f.tested).toHaveLength(1);
+  }, TIME);
+
+  it('leaves the test to the queue where that one tests its cards itself', async () => {
+    const f = await tested();
+    f.store.setQueueAutoTest({ projectId: f.project.id, enabled: true, confirm: true });
+    f.start();
+    await f.succeed('Karte 1');
+    // Its place is free during the test of the queue already. The card leaves the queue only after everything.
+    await vi.waitFor(() => expect(f.active()).toEqual(names(2, 3)), { timeout: 20_000 });
+    expect(f.tested).toEqual([]);
+  }, TIME);
+
+  it('ends the test when the person stops the queue', async () => {
+    const f = await tested();
+    f.start();
+    await f.succeed('Karte 1'); await testing(f, 1);
+    f.pause();
+    await vi.waitFor(() => expect(f.store.db.prepare('SELECT state, problem FROM card_test_runs').all()).toEqual([{ state: 'none', problem: 'stopped' }]));
+    f.start();
+    await testing(f, 2);
+  }, TIME);
+});

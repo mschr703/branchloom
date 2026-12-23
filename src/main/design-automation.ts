@@ -1,6 +1,8 @@
 import type { DesignReview, ReviewAnswer } from '../shared/design-review';
 import { queueWorkflowIds } from '../shared/queue-cards';
 import type { Session, Workflow } from '../shared/types';
+import { changesCode, type CardTest } from '../shared/card-test';
+import { latestTest, type CardTests } from './card-tests';
 import type { CardStart } from './cli';
 import { cardDesignCase, designCheckSettings, designDecisionFor } from './design-check';
 import { latestReview, type DesignReviews } from './design-reviews';
@@ -16,7 +18,7 @@ import { openWorkflowRound } from './workflow-round-ledger';
 export const POINTS_GONE = 'Die Punkte dieser Prüfung lassen sich nicht mehr übergeben. Prüfe die Karte neu.';
 
 interface Stage {
-  kind: 'review' | 'rework';
+  kind: 'test' | 'review' | 'rework';
   /** The run of the card this is about. */
   session: string;
   running: boolean;
@@ -39,7 +41,8 @@ function agentsDone(flow: Workflow): boolean {
 }
 
 /**
- * Follows finished work without a click: a review, one round of corrections and a second look at exactly these points.
+ * Follows finished work without a click: the test of the project, a review, one round of corrections, the test again and a
+ * second look at exactly these points.
  * It lives in this process only. After a restart nothing starts by itself, and the card offers the button instead.
  */
 export class DesignAutomation {
@@ -48,7 +51,7 @@ export class DesignAutomation {
   /** The run a card was already looked at for. */
   private readonly decided = new Map<string, string>();
 
-  constructor(private readonly store: StudioStore, private readonly reviews: DesignReviews, private readonly launch: (input: CardStart) => Session) {
+  constructor(private readonly store: StudioStore, private readonly reviews: DesignReviews, private readonly tests: CardTests, private readonly launch: (input: CardStart) => Session) {
     watchPendingReviews(store.db, cardId => this.live(cardId)?.kind ?? null);
   }
 
@@ -59,7 +62,7 @@ export class DesignAutomation {
     this.open.delete(cardId);
     if (stage?.run !== session.id) { this.expect(cardId); return; }
     if (session.state === 'exited' && session.exitCode === 0)
-      this.open.set(cardId, { kind: 'review', session: session.id, running: false, review: stage.review, retest: true });
+      this.line(cardId, { session: session.id, running: false, review: stage.review, retest: true });
   }
 
   /** After the routes have moved on. */
@@ -106,14 +109,21 @@ export class DesignAutomation {
     const stage = this.open.get(cardId);
     if (!stage || stage.asked) return null;
     this.open.delete(cardId);
-    if (stage.kind === 'review' && stage.running) this.reviews.stop(cardId);
+    if (stage.running) { this.tests.stop(cardId); if (stage.kind === 'review') this.reviews.stop(cardId); }
     return stage.run ?? null;
   }
 
   /** What follows by itself on this card. */
-  next(cardId: string): 'review' | 'rework' | null {
-    const stage = this.live(cardId);
-    return !stage || (stage.kind === 'review' && latestReview(this.store.db, cardId)?.state === 'running') ? null : stage.kind;
+  next(cardId: string): Stage['kind'] | null {
+    const stage = this.live(cardId), { db } = this.store;
+    const begun = stage?.kind === 'review' ? latestReview(db, cardId) : stage?.kind === 'test' ? latestTest(db, cardId) : null;
+    return !stage || begun?.state === 'running' ? null : stage.kind;
+  }
+
+  /** The test of the latest work of this card has failed. A later one by hand counts as well. */
+  testFailed(cardId: string): boolean {
+    const test = latestTest(this.store.db, cardId), ended = this.store.latestSession(cardId)?.endedAt;
+    return test?.state === 'failed' && Boolean(ended && test.startedAt >= ended);
   }
 
   usedUp(projectId: string): boolean {
@@ -150,7 +160,17 @@ export class DesignAutomation {
     if (!stage || stage.running) return stage ?? null;
     if (this.allowed(cardId, stage) && (!this.queueRoute(cardId) || this.store.projectQueue(this.store.card(cardId).projectId).state === 'running')) return stage;
     this.open.delete(cardId);
-    return null;
+    // The test was switched off while it waited. What comes after it does not depend on that.
+    return stage.kind === 'test' ? this.line(cardId, stage) : null;
+  }
+
+  /** The first step that is wanted waits for its place. */
+  private line(cardId: string, stage: Omit<Stage, 'kind'>, kinds: Stage['kind'][] = ['test', 'review']): Stage | null {
+    const kind = kinds.find(kind => this.allowed(cardId, { ...stage, kind }));
+    if (!kind) return null;
+    const next: Stage = { ...stage, kind };
+    this.open.set(cardId, next);
+    return next;
   }
 
   private queueRoute(cardId: string): Workflow | undefined {
@@ -160,17 +180,16 @@ export class DesignAutomation {
   private expect(cardId: string): Stage | null {
     const latest = this.store.latestSession(cardId);
     if (latest?.state !== 'exited' || latest.exitCode !== 0 || this.decided.get(cardId) === latest.id) return null;
-    const stage: Stage = { kind: 'review', session: latest.id, running: false };
-    if (!this.allowed(cardId, stage)) return null;
-    this.open.set(cardId, stage);
-    return stage;
+    return this.line(cardId, { session: latest.id, running: false });
   }
 
   /** Everything that needs no look into Git. */
   private allowed(cardId: string, { kind, review }: Stage): boolean {
     const card = this.store.card(cardId), { db } = this.store;
     if (card.archivedAt || projectPauseRequested(this.store, card.projectId) || openWorkflowRound(db, card.projectId)) return false;
-    const { mode, reviewer, settings } = designCheckSettings(this.store, card.projectId);
+    const { mode, reviewer, settings, tests } = designCheckSettings(this.store, card.projectId);
+    // The queue may test its cards itself. Twice would say the same.
+    if (kind === 'test') return tests.state === 'on' && !(this.queueRoute(cardId) && this.store.projectQueue(card.projectId).autoTest);
     const { declined, assigned, labelled } = cardDesignCase(this.store, card);
     if (mode === 'off' || declined) return false;
     // Taking over by itself relies on the independent review of the code. Corrections after it would not be covered.
@@ -197,12 +216,26 @@ export class DesignAutomation {
       try { this.correct(cardId, stage); } catch { /* Shown as points that were not handed over. */ }
       return;
     }
-    const { reviewer, settings } = designCheckSettings(this.store, projectId);
+    const { reviewer, settings, tests } = designCheckSettings(this.store, projectId);
     const drop = () => { if (this.open.get(cardId) === stage) this.open.delete(cardId); };
+    if (stage.kind === 'test') {
+      void this.tests.start({ projectId, cardId, fingerprint: tests.command!.fingerprint, wanted: work => this.open.get(cardId) === stage && changesCode(work.files), ended: test => this.tested(cardId, stage, test) })
+        .then(own => { if (!own) stage.running = false; }, drop);
+      return;
+    }
     void this.reviews.start({ projectId, cardId, reviewer: reviewer!, rules: settings.rules, pages: settings.pages, ...(stage.review && { follows: stage.review }),
       wanted: (work, surface) => this.wanted(cardId, stage, work, surface), ended: id => this.reviewed(cardId, stage, id) })
       // An older review of this card is just ending. The place it frees brings this one back.
       .then(own => { if (!own) stage.running = false; }, drop);
+  }
+
+  private tested(cardId: string, stage: Stage, test: CardTest | null): void {
+    if (this.open.get(cardId) !== stage) return;
+    this.open.delete(cardId);
+    // Whoever looks at the design should not judge work that does not hold. A test that could not run says nothing about that.
+    const next = test?.state === 'failed' || test?.problem === 'stopped' ? null : this.line(cardId, { ...stage, running: false }, ['review']);
+    if (!next) this.decided.set(cardId, stage.session);
+    else if (this.live(cardId)) this.begin(cardId, next);
   }
 
   private wanted(cardId: string, stage: Stage, work: FinishedWork, surface: string | null): 'review' | 'pages' | null {

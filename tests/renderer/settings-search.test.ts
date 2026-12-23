@@ -14,7 +14,7 @@ describe('settings search', () => {
     ['en', 'dark mode', 'theme'], ['en', 'reasoning', 'effort'], ['en', 'guest', 'guestLink'],
     ['fr', 'mode sombre', 'theme'], ['fr', 'langue', 'language'], ['fr', 'invité', 'guestLink'],
     ['zh-CN', '深色', 'theme'], ['zh-CN', '语言', 'language'], ['zh-CN', '推理', 'effort'],
-    ['de', 'Designprüfung', 'designCheck'], ['de', '3D-Modell', 'designCheck'], ['de', 'wer prüft', 'designCheck'], ['en', 'design review', 'designCheck'], ['zh-CN', '设计检查', 'designCheck'],
+    ['de', 'Designprüfung', 'designCheck'], ['de', 'Testbefehl', 'cardTest'], ['de', 'npm', 'cardTest'], ['en', 'test command', 'cardTest'], ['ru', 'тест', 'cardTest'], ['de', '3D-Modell', 'designCheck'], ['de', 'wer prüft', 'designCheck'], ['en', 'design review', 'designCheck'], ['zh-CN', '设计检查', 'designCheck'],
     ['ru', 'тёмная', 'theme'], ['ru', 'язык', 'language'], ['ru', 'гость', 'guestLink'],
   ] as const)('finds %s "%s"', (language, query, id) => {
     expect(ids(query, 'local', language)[0]).toBe(id);

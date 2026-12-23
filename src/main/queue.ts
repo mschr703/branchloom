@@ -674,7 +674,9 @@ export class ProjectQueueEngine {
       }
     }
     this.due.delete(active.id);
-    return cardId && this.design?.holds(cardId) ? 'busy' : 'passed';
+    if (!cardId || !this.design) return 'passed';
+    if (this.design.holds(cardId)) return 'busy';
+    return this.design.testFailed(cardId) ? same('Der Test dieser Karte ist fehlgeschlagen. Was er geschrieben hat, steht an der Karte.', true) : 'passed';
   }
 
   private activation(projectId: string): string | undefined {

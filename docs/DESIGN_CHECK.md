@@ -31,9 +31,9 @@ Arbeit gilt als größer, sobald sie beide Grenzen des Projekts erreicht, am Anf
 
 ## Von selbst
 
-1. Der Agent ist fertig, und in seinem Ablauf folgt kein weiterer Agent. In der Warteschlange laufen zuerst der automatische Test und die Browser-QA. Scheitern sie, gibt es keine Prüfung.
+1. Der Agent ist fertig, und in seinem Ablauf folgt kein weiterer Agent. Zuerst läuft der Test, in der Warteschlange auch die Browser-QA. Scheitern sie, gibt es keine Prüfung.
 2. Der Prüfer bekommt den nächsten freien Platz, noch vor neuen Karten. Er zählt wie jeder andere Agent.
-3. Findet er etwas, gehen die Punkte an den Agenten, der die Karte gebaut hat. Das ist ein neuer Lauf mit der ganzen Aufgabe. In der Warteschlange läuft der Test danach noch einmal.
+3. Findet er etwas, gehen die Punkte an den Agenten, der die Karte gebaut hat. Das ist ein neuer Lauf mit der ganzen Aufgabe. Danach läuft der Test noch einmal.
 4. Der Prüfer sieht nach, ob genau diese Punkte erledigt sind. Mehr als eine solche Runde startet nie von selbst.
 
 Karten, die auf das Ergebnis warten, beginnen erst danach. Eine Karte wird nur einmal von selbst geprüft, außer bei „nach jeder Änderung“, und nie zweimal mit demselben Stand. Höchstens zehn Karten am Tag bekommen eine Prüfung von selbst, die Zahl lässt sich im Projekt ändern. Ein Klick geht immer.
@@ -41,6 +41,21 @@ Karten, die auf das Ergebnis warten, beginnen erst danach. Eine Karte wird nur e
 Bei „Erst fragen“ bleiben die Punkte an der Karte stehen, bis jemand **Nachbessern lassen** wählt. So ist es auch, wenn die Warteschlange ohne Prüfung übernehmen darf, wenn eine Prüfung von Hand gestartet wurde oder wenn fremde Arbeit im selben Ordner liegt.
 
 Hält jemand die Warteschlange an, enden Prüfung und Nachbessern mit ihr. Die Prüfung beginnt beim Fortsetzen neu, das Nachbessern nicht. Scheitert das Nachbessern, legt die Warteschlange die Karte mit diesem Grund zur Seite. Nach einem Neustart von Branchloom startet nichts nach, die Karte bietet dann den Knopf an. Während einer freigegebenen Arbeitsrunde startet ebenfalls nichts von selbst.
+
+## Test nach der Arbeit
+
+Hat das Projekt in seiner `package.json` einen Testbefehl, kann er nach jeder Arbeit am Code von selbst laufen, auch bei einzeln gestarteten Karten. Ein Modell ist nicht beteiligt. Gewählt und freigegeben wird er in den Projekteinstellungen unter **Test nach der Arbeit**, dort steht alles, was npm dabei ausführt. Ändert sich der Befehl, läuft er bis zu einer neuen Freigabe nicht mehr von selbst. Hat jemand denselben Befehl schon für die Warteschlange freigegeben, gilt das hier auch, bis er hier ausgeschaltet wird.
+
+Der Test läuft in einer Kopie der Karte, mit allem, was noch nicht committet ist, und mit den installierten Paketen der Karte oder des Projekts. Was er in der Kopie schreibt, verschwindet mit ihr. Von der übrigen Festplatte trennt sie ihn nicht, er kann dort dasselbe wie ein von Hand gestarteter Test. Nach zehn Minuten wird er beendet und gilt als fehlgeschlagen. Er belegt einen Platz wie ein Agent.
+
+| Ergebnis | Folge |
+| --- | --- |
+| Bestanden | Die Designprüfung folgt, wenn sie gewollt ist |
+| Fehlgeschlagen | Die Ausgabe steht an der Karte, und es startet nichts von selbst. In der Warteschlange wird die Karte mit diesem Grund zur Seite gelegt |
+| Von Hand gestoppt | Es startet nichts von selbst |
+| Ohne Ergebnis, weil die Karte den Testbefehl selbst geändert hat oder sich keine Kopie anlegen ließ | Der Grund steht an der Karte, die Designprüfung folgt trotzdem |
+
+Wurden nur Texte, Bilder, Töne, Schriften oder 3D-Modelle geändert, läuft kein Test. Testet die Warteschlange ihre Karten schon selbst, läuft er für diese Karten nicht ein zweites Mal. Von Hand startet ihn **Test starten** an der Karte. Je Karte bleiben die letzten zehn Ergebnisse gespeichert.
 
 ## Bilder der Seite
 
@@ -79,6 +94,6 @@ Alles bleibt auf diesem Gerät. Teamkarten zeigen die Prüfung noch nicht.
 
 ## Im Code
 
-`src/shared/design-surface.ts` enthält die Regeln, `src/main/finished-work.ts` liest Git, und `src/main/design-check.ts` führt beides zusammen. `src/main/design-review-material.ts` stellt die Unterlagen zusammen, `src/main/design-review-cli.ts` ruft das Programm auf und prüft die Antwort, `src/main/design-reviews.ts` hält Platz, Stopp und Ergebnis. `src/main/page-pictures.ts` startet die Vorschau und nimmt die Bilder mit der Browserprüfung aus `src/main/card-qa.ts` auf. `src/main/design-automation.ts` entscheidet, was von selbst folgt. `src/main/pending-reviews.ts` sagt anderen Karten, dass sie noch warten.
+`src/shared/design-surface.ts` enthält die Regeln, `src/main/finished-work.ts` liest Git, und `src/main/design-check.ts` führt beides zusammen. `src/main/design-review-material.ts` stellt die Unterlagen zusammen, `src/main/design-review-cli.ts` ruft das Programm auf und prüft die Antwort, `src/main/design-reviews.ts` hält Platz, Stopp und Ergebnis. `src/main/page-pictures.ts` startet die Vorschau und nimmt die Bilder mit der Browserprüfung aus `src/main/card-qa.ts` auf. `src/main/design-automation.ts` entscheidet, was von selbst folgt. `src/main/pending-reviews.ts` sagt anderen Karten, dass sie noch warten. `src/main/card-tests.ts` führt den Test aus, `src/main/card-test-copy.ts` legt die Kopie dafür an und räumt sie weg.
 
 Die Tests arbeiten mit nachgebauten Programmen. Claude Code braucht eine Version mit `--safe-mode`, ältere enden mit „Der Prüfer hat nicht geantwortet“.

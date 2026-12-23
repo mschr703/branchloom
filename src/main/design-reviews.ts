@@ -1,7 +1,6 @@
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import type { AnswerLanguage } from '../shared/answer-language';
-import type { MissingWork } from '../shared/design-check';
 import type { DesignReview, DesignReviewer, DesignReviewMark, PageProblem, ReviewAnswer, ReviewProblem } from '../shared/design-review';
 import type { SurfaceRules } from '../shared/design-surface';
 import { boardReviewData } from './board-reviews';
@@ -10,19 +9,13 @@ import { runDesignReview } from './design-review-cli';
 import { designReviewMaterial, designReviewPrompt, plainImages, reviewImages, type ReviewImage } from './design-review-material';
 import { holdReview } from './device-runs';
 import { finishedWork, type FinishedWork } from './finished-work';
+import { assertAtRest, endsLook, missingWork } from './finished-work-guard';
 import { ReviewFailure } from './isolated-claude-review';
-import { cardSessionOccupied } from './local-session-occupancy';
-import { assertProjectCanStart, projectPauseRequested } from './project-pause';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { surfaceState } from './surface-state';
 
 const KEPT = 10;
-const missing: Record<MissingWork, string> = {
-  'no-run': 'Auf dieser Karte hat noch kein Agent gearbeitet.',
-  running: 'Auf dieser Karte arbeitet gerade ein Agent.',
-  unreadable: 'Die Änderung dieser Karte lässt sich nicht aus Git lesen.',
-};
 
 type Row = { id: string; origin: DesignReview['origin']; follows: string | null; rework: DesignReview['rework'];
   state: DesignReview['state']; problem: ReviewProblem | null; startedAt: string; finishedAt: string | null; reviewer: string; surface: string | null; files: string; images: string; page: DesignReview['page']; answer: string | null };
@@ -102,7 +95,7 @@ export class DesignReviews {
     };
     try {
       const work = await finishedWork(this.store, cardId);
-      if ('missing' in work) throw new Error(missing[work.missing]);
+      if ('missing' in work) throw new Error(missingWork[work.missing]);
       const instruction = this.store.db.prepare("SELECT instruction FROM board_reviews WHERE card_id = ? AND role = 'design'").pluck().get(cardId) as string | undefined ?? '';
       assertSafeModelContext([{ field: 'Prüfauftrag', text: instruction }]);
       const surface = await surfaceState(work, rules);
@@ -142,9 +135,7 @@ export class DesignReviews {
 
   private ready(projectId: string, cardId: string): void {
     if (this.closed) throw new Error('Branchloom wird gerade beendet.');
-    assertProjectCanStart(this.store, projectId);
-    if (this.store.card(cardId).archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
-    if (cardSessionOccupied(this.store.db, cardId)) throw new Error(missing.running);
+    assertAtRest(this.store, projectId, cardId);
   }
 
   /** Asking for a review puts the reviewer on the card, where its order and the approval are. It never becomes a condition by itself. */
@@ -176,7 +167,7 @@ export class DesignReviews {
   /** Whatever ends the reason for this work also ends the work. */
   private async watching<T>(active: Active, job: () => Promise<T>): Promise<T> {
     const watch = setInterval(() => {
-      const problem = this.interruption(active);
+      const problem = endsLook(this.store, active.projectId, active.cardId);
       if (problem) this.cancel(active, problem);
     }, this.services.every ?? 2_000);
     try { return await job(); } finally { clearInterval(watch); }
@@ -192,13 +183,6 @@ export class DesignReviews {
     }
     if (!this.closed && this.store.db.open) this.store.db.prepare('UPDATE design_reviews SET state = ?, problem = ?, answer_json = ?, finished_at = ? WHERE id = ?')
       .run(answer ? 'done' : 'failed', problem, answer && JSON.stringify(answer), new Date().toISOString(), id);
-  }
-
-  private interruption({ projectId, cardId }: Active): ReviewProblem | null {
-    if (!this.store.db.open) return 'stopped';
-    const card = this.store.db.prepare('SELECT archived_at FROM cards WHERE id = ?').get(cardId) as { archived_at: string | null } | undefined;
-    if (!card || card.archived_at || projectPauseRequested(this.store, projectId)) return 'stopped';
-    return cardSessionOccupied(this.store.db, cardId) ? 'changed' : null;
   }
 
   private cancel(active: Active, problem: ReviewProblem): void {

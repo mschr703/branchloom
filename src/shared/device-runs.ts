@@ -15,13 +15,15 @@ export interface AnswerWait {
   kept: KeptRunningReason | null;
 }
 
-/** 'review': a card before this one is still in its design review. */
+/** 'review': a card before this one is still being tested or reviewed. */
 export type SlotWaitReason = 'device' | 'project' | 'review';
 
 export interface DeviceRunning {
-  /** The local session, the design review, or the shared card for a team run of this device. */
+  /** The local session, the check of a finished card, or the shared card for a team run of this device. */
   id: string;
   kind: 'session' | 'member' | 'review';
+  /** The check is the test of the project, not a design review. */
+  test?: true;
   projectId: string;
   workspaceId?: string;
   projectName: string | null;
