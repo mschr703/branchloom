@@ -73,6 +73,7 @@ Speech models are not part of Branchloom. The app downloads one only after the p
 
 - **Whisper base** by OpenAI, MIT License, https://github.com/openai/whisper. The k2-fsa project converted it to ONNX and quantized it to 8 bits.
 - **Parakeet TDT 0.6B v3** by NVIDIA, Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/), https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3. The k2-fsa project converted it to ONNX and quantized it to 8 bits.
+- **X-ASR zh-en** by the X-ASR project, Apache License 2.0, https://github.com/Gilgamesh-J/X-ASR. The k2-fsa project offers the 8-bit ONNX files.
 
 ### Apache License 2.0
 

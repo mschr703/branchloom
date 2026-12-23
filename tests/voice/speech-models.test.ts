@@ -8,7 +8,7 @@ import { FakeSpeechProcess } from './fake-speech-process';
 
 const packed = Buffer.from('0123456789'.repeat(10)), content = Buffer.from('model');
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
-const catalog = Object.fromEntries((['whisper-base', 'parakeet-v3'] as const).map(id => [id, {
+const catalog = Object.fromEntries((['whisper-base', 'parakeet-v3', 'x-asr-zh-en'] as const).map(id => [id, {
   archive: { url: `https://models.example/${id}.tar.bz2`, bytes: packed.length, sha256: sha256(packed) },
   files: { 'encoder.onnx': { bytes: content.length, sha256: sha256(content) } },
 }])) as ConstructorParameters<typeof SpeechModels>[0]['catalog'];
@@ -49,7 +49,7 @@ afterEach(() => { models.dispose(); rmSync(folder, { recursive: true, force: tru
 
 describe('speech models on this device', () => {
   it('loads nothing by itself', async () => {
-    expect(models.list().map(model => model.status)).toEqual(['none', 'none']);
+    expect(models.list().map(model => model.status)).toEqual(['none', 'none', 'none']);
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(requests).toEqual([]);
   });

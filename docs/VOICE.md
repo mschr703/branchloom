@@ -4,22 +4,24 @@ Branchloom nimmt im Fenster einen kurzen Clip auf und erkennt ihn auf diesem Ger
 
 ## Einmal ein Sprachmodell laden
 
-Unter **Einstellungen > Spracheingabe > Spracherkennung** stehen zwei Modelle. Branchloom lädt nichts von allein. Vor dem Klick auf **Laden** siehst du Größe, Speicherbedarf, Sprachen, Lizenz, Quelle und den freien Platz auf dem Laufwerk.
+Unter **Einstellungen > Spracheingabe > Spracherkennung** stehen drei Modelle. Branchloom lädt nichts von allein. Vor dem Klick auf **Laden** siehst du Größe, Speicherbedarf, Sprachen, Lizenz, Quelle und den freien Platz auf dem Laufwerk.
 
-| | Leicht | Ausgewogen |
-| --- | --- | --- |
-| Modell | Whisper base von OpenAI | Parakeet TDT 0.6B v3 von NVIDIA |
-| Sprachen | Deutsch, Englisch, Französisch, Chinesisch, Russisch | Deutsch, Englisch, Französisch, Russisch |
-| Download | 208 MB | 488 MB |
-| Auf dem Gerät | 161 MB | 672 MB |
-| Arbeitsspeicher beim Erkennen | etwa 450 MB | etwa 960 MB |
-| Lizenz | MIT | CC BY 4.0 |
+| | Leicht | Ausgewogen | Chinesisch |
+| --- | --- | --- | --- |
+| Modell | Whisper base von OpenAI | Parakeet TDT 0.6B v3 von NVIDIA | [X-ASR zh-en](https://github.com/Gilgamesh-J/X-ASR) |
+| Sprachen | Deutsch, Englisch, Französisch, Chinesisch, Russisch | Deutsch, Englisch, Französisch, Russisch | Chinesisch, Englisch |
+| Download | 208 MB | 488 MB | 136 MB |
+| Auf dem Gerät | 161 MB | 672 MB | 175 MB |
+| Arbeitsspeicher bei kurzen Aufnahmen | etwa 450 MB | etwa 960 MB | etwa 400 MB |
+| Arbeitsspeicher bei einer vollen Minute | etwa 800 MB | etwa 1,6 GB | etwa 600 MB |
+| Text schon beim Sprechen | nein | ja | ja |
+| Lizenz | MIT | CC BY 4.0 | Apache 2.0 |
 
-Beide Modelle hat das Projekt [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) umgewandelt und verkleinert. Geladen werden sie aus dessen Veröffentlichungen auf GitHub.
+Die Modelle bietet das Projekt [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) umgewandelt und verkleinert an. Geladen werden sie aus dessen Veröffentlichungen auf GitHub.
 
 - **Abbrechen** löscht den angefangenen Download. Bricht die Verbindung ab oder schließt du die App, bleibt er liegen, und **Weiter laden** setzt ihn dort fort.
 - Nach dem Laden prüft Branchloom Größe und Prüfsumme des Archivs und jeder Datei. Passt etwas nicht, wird es gelöscht und nicht benutzt. Fehlt später eine Datei oder hat sie eine falsche Größe, sagt Branchloom das beim nächsten Start.
-- Sind beide geladen, wählst du, welches benutzt wird. Kann das gewählte Modell die Diktatsprache nicht, nimmt Branchloom ein anderes geladenes. Gibt es keines, sagt es das, bevor das Mikrofon angeht.
+- Sind **Leicht** und **Ausgewogen** geladen, wählst du, welches benutzt wird. **Chinesisch** übernimmt von selbst, sobald es geladen ist und die Diktatsprache Chinesisch ist. Für die anderen Sprachen gilt weiter deine Wahl. Kann das gewählte Modell die Diktatsprache nicht, nimmt Branchloom ein anderes geladenes. Gibt es keines, sagt es das, bevor das Mikrofon angeht.
 - **Entfernen** löscht nur dieses Modell.
 - Die Modelle liegen unter `%LOCALAPPDATA%\JarvisStudio\speech-models`, außerhalb der App. Ein Update von Branchloom lässt sie liegen. Einen anderen Ordner gibst du mit der Umgebungsvariable `BRANCHLOOM_SPEECH_MODELS` und einem absoluten Pfad an.
 
@@ -27,14 +29,19 @@ Das Modell bleibt nach einem Diktat zwei Minuten im Arbeitsspeicher, damit das n
 
 ### Wie gut die Modelle erkennen
 
-Gemessen unter Linux mit fünf Sätzen je Sprache aus einer **künstlichen Stimme**. Das zeigt den Unterschied zwischen den Modellen, nicht die Güte mit echten Menschen, echtem Mikrofon oder Nebengeräuschen.
+Gemessen unter Linux mit zehn Sätzen je Sprache aus zwei **künstlichen Stimmen**, für Chinesisch aus einer. Das zeigt den Unterschied zwischen den Modellen, nicht die Güte mit echten Menschen, echtem Mikrofon oder Nebengeräuschen.
 
-| Falsche Wörter | Deutsch (75) | Englisch (73) | Französisch (79) | Russisch (60) | Chinesisch (117 Zeichen) |
+| Falsche Wörter | Deutsch (244) | Englisch (258) | Französisch (260) | Russisch (200) | Chinesisch (181 Zeichen) |
 | --- | --- | --- | --- | --- | --- |
-| Leicht | 17 | 2 | 14 | 13 | 35 |
-| Ausgewogen | 9 | 1 | 3 | 4 | nicht möglich |
+| Leicht | 43 | 9 | 36 | 38 | 26 |
+| Ausgewogen | 11 | 3 | 7 | 15 | nicht möglich |
+| Chinesisch | nicht möglich | 5 | nicht möglich | nicht möglich | 11 |
 
-Ausgewogen schreibt Zahlen als Wörter. Namen und Fachbegriffe erkennen beide unsicher. Lies den Text deshalb, bevor du ihn verwendest.
+Leicht schreibt Chinesisch oft in Langzeichen und fast ohne Satzzeichen. Das ist hier nicht als Fehler gezählt. Auch bei zwölf Aufnahmen mit echten Menschen, die den Modellen beiliegen, las sich der Text von **Chinesisch** deutlich besser. Gezählt wurde dort nicht.
+
+Einen Modus „Beste Qualität“ gibt es nicht. Geprüft wurde dafür Whisper large v3 turbo (564 MB). Es machte in den vier Sprachen von Ausgewogen zusammen 29 statt 36 Fehler auf 962 Wörter, ließ aber öfter Satzzeichen und Großschreibung weg und rechnete achtmal so lange, etwa so lange wie die Aufnahme selbst. Das ist kein belegter Gewinn.
+
+Zahlen schreiben Ausgewogen und Chinesisch oft als Wörter. Namen und Fachbegriffe erkennen beide unsicher. Lies den Text deshalb, bevor du ihn verwendest.
 
 ## Mit gehaltener Taste diktieren
 
@@ -59,7 +66,7 @@ In derselben Rubrik wählst du das Mikrofon und den Nachlauf. So lange hört das
 Mit **Ausgewogen** zeigt die Anzeige am Fensterrand schon beim Sprechen, was Branchloom versteht. Dieser Text ist vorläufig und kann sich noch ändern. In dein Feld kommt nur der fertige Text, einmal und erst nach dem Loslassen. Was du selbst geschrieben hast, ändert Branchloom dabei nie.
 
 - Der erste Text erscheint nach etwa einer Sekunde. Muss Branchloom das Modell erst öffnen, dauert es drei bis vier Sekunden.
-- **Leicht** ist dafür zu langsam. Dort kommt der Text nach dem Loslassen.
+- Auch **Chinesisch** kann das. **Leicht** ist dafür zu langsam, dort kommt der Text nach dem Loslassen.
 - Braucht ein Gerät zu lange, hört Branchloom für diese Aufnahme damit auf und sagt **Der Text kommt nach dem Loslassen.**
 - Die Aufnahme bleibt auch dafür nur im Arbeitsspeicher.
 
@@ -100,7 +107,7 @@ In einer Karte und unter **Design** gibt es zusätzlich Knöpfe zum Aufnehmen. E
 
 Unter **Einstellungen > Spracheingabe** wählst du Deutsch, English, Français, 简体中文 oder Русский. Die Wahl gilt für alle Projekte auf diesem Gerät und ab der nächsten Aufnahme. Sie ist unabhängig von der Sprache der Oberfläche. Ohne eigene Wahl bleibt es bei Deutsch. Branchloom übersetzt nichts. **Leicht** bekommt die Sprache fest vorgegeben. **Ausgewogen** erkennt sie selbst, die Wahl entscheidet dort nur, ob das Modell passt. Für Chinesisch brauchst du **Leicht**.
 
-Sprichst du mehrere dieser Sprachen, schalte **Sprache automatisch erkennen** ein. Anfangs ist es aus. **Leicht** hört dann die Sprache jeder Aufnahme heraus. Die gewählte Diktatsprache gilt weiter, wenn du weniger als eine Sekunde sprichst oder das Modell eine Sprache zu hören glaubt, die Branchloom nicht anbietet. Innerhalb einer Aufnahme solltest du bei einer Sprache bleiben.
+Sprichst du mehrere dieser Sprachen, schalte **Sprache automatisch erkennen** ein. Anfangs ist es aus. **Leicht** hört dann die Sprache jeder Aufnahme heraus. Die gewählte Diktatsprache gilt weiter, wenn du weniger als eine Sekunde sprichst oder das Modell eine Sprache zu hören glaubt, die Branchloom nicht anbietet. Innerhalb einer Aufnahme solltest du bei einer Sprache bleiben. Ist Chinesisch als Diktatsprache gewählt und das Modell **Chinesisch** geladen, versteht Branchloom nur Chinesisch und Englisch, auch mit diesem Schalter.
 
 Der Grund für die Grenze sind 255 kurze Aufnahmen mit **künstlicher Stimme** in allen fünf Sprachen. Ab einer Sekunde hörte das Modell 196 von 199 Mal die richtige Sprache, darunter 49 von 56 Mal. Aus „Ja, bitte“ wurde dort „Yeah, Peter“. Die drei Fehler ab einer Sekunde waren Sprachen außerhalb der Auswahl. Mit der Einrichtung über Python gilt immer die gewählte Diktatsprache.
 

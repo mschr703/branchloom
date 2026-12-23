@@ -5,7 +5,8 @@
 .speech-model { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 16px; padding: 14px 0; border-bottom: 1px solid var(--border); }
 .speech-models > p:first-of-type { margin-bottom: 4px; }
 .speech-model + p { margin-top: 12px; }
-.speech-model > label { display: flex; align-items: start; gap: 9px; color: var(--text); font-size: 14px; }
+.speech-model > :is(label, .speech-model-only) { display: flex; align-items: start; gap: 9px; color: var(--text); font-size: 14px; }
+.speech-model > .speech-model-only { padding-left: 25px; }
 .speech-model input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 2px 0 0; accent-color: var(--accent); }
 .speech-model strong { font-weight: 620; }
 .speech-model small { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; line-height: 1.4; }

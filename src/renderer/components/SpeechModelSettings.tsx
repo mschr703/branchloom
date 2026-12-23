@@ -45,7 +45,7 @@ export function SpeechModelSettings({ language }: { language: LanguagePreference
       onUse={() => choose(model.id)} call={call}
       onLoad={() => {
         // Whoever downloads a model wants to use it. Only the more accurate one stays in use when the small one joins it.
-        if (used !== 'parakeet-v3') choose(model.id);
+        if (used !== 'parakeet-v3' && !speechModels[model.id].only) choose(model.id);
         call(() => window.studio.loadSpeechModel(model.id));
       }} />)}
     {refused && <p role="alert">{refused}</p>}
@@ -59,7 +59,7 @@ function SpeechModelRow({ t, language, model: { id, status, done, total, problem
   onUse: () => void; onLoad: () => void; call: (run: () => Promise<void>) => void;
 }) {
   const [removing, setRemoving] = useState(false);
-  const { mode, name, author, license, languages, memory } = speechModels[id];
+  const { mode, name, author, license, languages, memory, only } = speechModels[id];
   const size = (bytes: number) => sizeText(bytes, language), disk = size(installedBytes(id));
   const names = new Intl.DisplayNames(languageLocale(language), { type: 'language' });
   const progress = fill(t.loading, { done: size(done), total: size(total) });
@@ -79,9 +79,11 @@ function SpeechModelRow({ t, language, model: { id, status, done, total, problem
   const link = (label: string, page: 'origin' | 'license') =>
     <button type="button" className="text-button" onClick={() => call(() => window.studio.openSpeechModelPage(id, page))}>{label}</button>;
 
+  const heading = <span><strong>{t[mode]}</strong><small>{t[`${mode}Hint`]}</small></span>;
+
   return <section className="speech-model" aria-label={t[mode]}>
-    <label><input type="radio" name="speech-model" checked={used} disabled={status !== 'ready'} onChange={onUse} />
-      <span><strong>{t[mode]}</strong><small>{t[`${mode}Hint`]}</small></span></label>
+    {only ? <div className="speech-model-only">{heading}</div>
+      : <label><input type="radio" name="speech-model" checked={used} disabled={status !== 'ready'} onChange={onUse} />{heading}</label>}
     <div className="speech-model-actions">
       {actions.map((action, index) => <button key={index} type="button" className={action.danger ? 'danger-button' : 'secondary-button'} disabled={action.disabled}
         aria-label={`${action.label}: ${t[mode]}`} onClick={action.run}>{action.label}</button>)}
