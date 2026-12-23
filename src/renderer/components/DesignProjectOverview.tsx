@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../ui-language';
 import { previewLabels } from './design-preview-language';
+import { useDesignToolText } from './design-tool-phrases-language';
 import { languageLocale } from '../language';
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
@@ -76,6 +77,7 @@ function BrowserCheck({ cards, onOpen }: { cards: Card[]; onOpen: CardAction }) 
 export function DesignProjectOverview({ cards, index, captures, selections, loading, error, captureLoading, captureError,
   selectionLoading, selectionError, onRefresh, onOpenDraft, onOpenQaSetup, onOpenQaReport, onOpenReference, onOpenPreview }: OverviewProps) {
   const t = previewLabels(useUiLanguage());
+  const { message } = useDesignToolText();
   const cardById = new Map(cards.map((card) => [card.id, card]));
   const available = cards.filter((card) => !card.archivedAt);
   const hasCaptures = Boolean(captures?.items.length);
@@ -94,7 +96,7 @@ export function DesignProjectOverview({ cards, index, captures, selections, load
           <button type="button" data-design-view="draft" onClick={() => onOpenDraft()}>{t('openDraft')} <ArrowUpRight size={15} aria-hidden /></button>
         </div>
         {loading ? <p role="status">{t('loadingDrafts')}</p>
-          : error ? <p className="inline-error" role="alert">{t('draftError')} {error}</p>
+          : error ? <p className="inline-error" role="alert">{t('draftError')} {message(error)}</p>
           : index?.items.length ? <>
             <div className="design-overview-grid">{index.items.map((item) => {
               const card = cardById.get(item.cardId);
@@ -129,7 +131,7 @@ export function DesignProjectOverview({ cards, index, captures, selections, load
           <p className="design-overview-empty">{t('startLocal')}</p>}
         <BrowserCheck cards={available} onOpen={onOpenQaSetup} />
         {captureLoading ? <p role="status">{t('loadingCaptures')}</p>
-          : captureError ? <p className="inline-error" role="alert">{t('capturesError')} {captureError}</p>
+          : captureError ? <p className="inline-error" role="alert">{t('capturesError')} {message(captureError)}</p>
           : hasCaptures ? <>
             <p className="design-overview-note">{t('capturedState')}</p>
             <div className="design-overview-grid">{captures?.items.map((capture) =>
@@ -149,7 +151,7 @@ export function DesignProjectOverview({ cards, index, captures, selections, load
         <button type="button" onClick={onOpenPreview}>{t('checkPreview')} <ArrowUpRight size={15} aria-hidden="true" /></button>
       </div>
       {selectionLoading ? <p role="status">{t('loadingElements')}</p>
-        : selectionError ? <p className="inline-error" role="alert">{t('elementsError')} {selectionError}</p>
+        : selectionError ? <p className="inline-error" role="alert">{t('elementsError')} {message(selectionError)}</p>
         : selections.length ? <ul className="design-overview-evidence">{selections.slice(0, 3).map((selection) =>
           <li key={selection.id}><code>{selection.selector}</code><span>{selection.sourceUrl}</span></li>)}</ul>
           : <p className="design-overview-empty">{t('selectElement')}</p>}

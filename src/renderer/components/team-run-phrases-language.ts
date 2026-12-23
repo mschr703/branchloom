@@ -48,7 +48,7 @@ export const teamRunText = phraseBook({
   'Agentenstart beansprucht': ['Agent start claimed', 'Démarrage de l’agent pris en charge', '已认领智能体启动', 'Запуск агента принят устройством'],
   'Laufend gemeldet': ['Reported running', 'Exécution signalée', '已上报正在运行', 'Получен статус «выполняется»'],
   'Erfolg gemeldet': ['Success reported', 'Réussite signalée', '已报告成功', 'Сообщено об успехе'],
-  'Fehler gemeldet': ['Error reported', 'Erreur signalée', '已报告错误', 'Сообщение об ошибке'],
+  'Fehler gemeldet': ['Error reported', 'Erreur signalée', '已报告错误', 'Сообщено об ошибке'],
   'Start abgebrochen': ['Start cancelled', 'Démarrage annulé', '启动已取消', 'Запуск отменён'],
   'Reservierung abgelaufen': ['Reservation expired', 'Réservation expirée', '预留已过期', 'Резервирование истекло'],
   'Stopp angefragt': ['Stop requested', 'Arrêt demandé', '已请求停止', 'Запрошена остановка'],

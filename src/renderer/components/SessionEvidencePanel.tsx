@@ -8,6 +8,7 @@ import { displayTokens } from './activity-language';
 import { useUiLanguage } from '../ui-language';
 import { cardMemoryLanguage } from './card-memory-language';
 import { useCheckText, type CheckText } from './check-phrases-language';
+import { useMemoryText } from './memory-phrases-language';
 import './session-evidence.css';
 
 const sourceLabels = (t: CheckText, memory: ReturnType<typeof cardMemoryLanguage>): Record<RunSource, string> => ({
@@ -29,6 +30,7 @@ const sourceLabels = (t: CheckText, memory: ReturnType<typeof cardMemoryLanguage
 export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { sessions: Session[]; archived: boolean; onOpenQa: (reportId: string) => void }) {
   const t = useCheckText();
   const memory = cardMemoryLanguage(useUiLanguage());
+  const kind = useMemoryText();
   const sourceLabel = sourceLabels(t, memory);
   const [selectedSessionId, setSelectedSessionId] = useState(sessions[0]!.id);
   const session = sessions.find((item) => item.id === selectedSessionId) ?? sessions[0]!;
@@ -88,7 +90,7 @@ export function SessionEvidencePanel({ sessions, archived, onOpenQa }: { session
         {launch.memory?.length ? <div>
           <dt>{t('{0} {0|Auszug|Auszüge} aus dem Projektwissen', launch.memory.length)}</dt>
           <dd>{launch.memory.map((item) => <div key={`${item.kind}:${item.id}`}>
-            {cardMemoryLabels[item.kind]} <code title={item.id}>#{item.id.slice(0, 6)}</code> · {t('{0} Zeichen', item.characters)}
+            {kind(cardMemoryLabels[item.kind])} <code title={item.id}>#{item.id.slice(0, 6)}</code> · {t('{0} Zeichen', item.characters)}
             {item.git && <> · Git <code title={item.git.commit}>{item.git.commit.slice(0, 10)}</code> · {memory.state(item.git.state)}</>}
           </div>)}</dd>
         </div> : null}

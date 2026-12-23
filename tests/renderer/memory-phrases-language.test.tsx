@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from 'react';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
-import type { CardMemoryItem } from '../../src/shared/card-memory';
+import { cardMemoryLabels, type CardMemoryItem } from '../../src/shared/card-memory';
 import type { MemoryGitSource } from '../../src/shared/memory-git-source';
 import type { ProjectMemoryHit } from '../../src/shared/project-memory-index';
 import type { MemoryNote, ProjectSnapshot } from '../../src/shared/types';
@@ -113,4 +113,10 @@ it('names a linked task, run and folder in the language of the interface', async
   expect(host.querySelector('.knowledge-map-related')!.textContent).toContain('Saved run of this task');
   await press(host, '[data-node="conversation:run"]');
   expect(host.querySelector('.knowledge-map-inspector')!.textContent).toMatch(/Belongs to “Größe wählen”.*State: ended\./);
+});
+
+it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('names every kind of source and why a reference is suggested in %s', language => {
+  for (const kind of Object.values(cardMemoryLabels)) expect(Object.hasOwn(memoryText.book, kind)).toBe(true);
+  for (const text of ['Referenz und Karte haben ein gemeinsames Schlagwort', 'Gleicher Planungsbereich', 'Gemeinsame Begriffe mit Karte oder Auftrag', 'Für das Projekt freigegebene Erklärung. Kein Auftrag.'])
+    expect(memoryText.message(language, text)).not.toBe(text);
 });

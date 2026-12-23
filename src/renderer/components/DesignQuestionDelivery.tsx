@@ -3,21 +3,24 @@ import { Undo2 } from 'lucide-react';
 import type { CardCheckDeliveryPreview, CardCheckDeliveryReceipt } from '../../shared/card-check-delivery';
 import type { VisualCheckSource } from '../../shared/card-checks';
 import { AgentIdentity } from './AgentIdentity';
+import { languageLocale } from '../language';
+import { useDesignToolText, type DesignToolPhrase } from './design-tool-phrases-language';
 
-const labels: Record<CardCheckDeliveryReceipt['state'], string> = {
+const labels = {
   pending: 'Bereit zum Abruf',
   fetched: 'Abruf registriert',
   cancelled: 'Zurückgezogen',
   expired: 'Ohne Abruf verfallen',
-};
-const unavailable = 'Status der Rückfrage unklar. Aktualisiere die Zweitmeinung, bevor du es erneut versuchst.';
+} as const satisfies Record<CardCheckDeliveryReceipt['state'], DesignToolPhrase>;
+const unavailable: DesignToolPhrase = 'Status der Rückfrage unklar. Aktualisiere die Zweitmeinung, bevor du es erneut versuchst.';
 
 /** Only the local session may fetch a confirmed question. A fetch is not an answer. */
 export function DesignQuestionDelivery({ cardId, reportId, question, finishedAt, disabled }: VisualCheckSource & {
   question: string; finishedAt: string; disabled: boolean;
 }) {
+  const t = useDesignToolText();
   const [delivery, setDelivery] = useState<CardCheckDeliveryPreview | null>(null);
-  const [problem, setProblem] = useState('');
+  const [problem, setProblem] = useState<DesignToolPhrase | ''>('');
   const [busy, setBusy] = useState(false);
   const sequence = useRef(0);
   const locked = useRef(false);
@@ -87,25 +90,25 @@ export function DesignQuestionDelivery({ cardId, reportId, question, finishedAt,
     } finally { locked.current = false; setBusy(false); }
   }
 
-  if (problem) return <p role="alert" className="inline-error">{problem}</p>;
+  if (problem) return <p role="alert" className="inline-error">{t(problem)}</p>;
   if (!delivery || (!delivery.approval && !delivery.receipt)) return null;
   const { receipt } = delivery;
-  return <section className="card-question-delivery" aria-label="Rückfrage zum Kartenlauf">
+  return <section className="card-question-delivery" aria-label={t('Rückfrage zum Kartenlauf')}>
     <div><AgentIdentity name={delivery.agentName} kind={delivery.agentKind} />
-      <small title={delivery.sessionId}>Lauf #{delivery.sessionId.slice(0, 6)}</small></div>
+      <small title={delivery.sessionId}>{t('Lauf #{0}', delivery.sessionId.slice(0, 6))}</small></div>
     {receipt ? <>
-      <p role="status">{labels[receipt.state]} · <time dateTime={receipt.updatedAt}>
-        {new Date(receipt.updatedAt).toLocaleTimeString('de-DE')}</time></p>
+      <p role="status">{t(labels[receipt.state])} · <time dateTime={receipt.updatedAt}>
+        {new Date(receipt.updatedAt).toLocaleTimeString(languageLocale(t.language))}</time></p>
       {receipt.state === 'pending' && <>
-        <small>Der Agent kann die Frage bis zum Ende dieses Laufs abrufen.</small>
+        <small>{t('Der Agent kann die Frage bis zum Ende dieses Laufs abrufen.')}</small>
         <button type="button" className="text-button" disabled={busy || disabled} onClick={() => void change()}>
-          <Undo2 size={15} aria-hidden="true" />Frage zurückziehen</button>
+          <Undo2 size={15} aria-hidden="true" />{t('Frage zurückziehen')}</button>
       </>}
-      {receipt.state === 'fetched' && <small>Die Sitzung hat die Frage angefordert. Ob der Agent sie verarbeitet hat, ist offen.</small>}
+      {receipt.state === 'fetched' && <small>{t('Die Sitzung hat die Frage angefordert. Ob der Agent sie verarbeitet hat, ist offen.')}</small>}
     </> : <>
-      <small>Nur die Frage, ohne Bild. Der Agent entscheidet im laufenden Auftrag, ob er sie abruft.</small>
+      <small>{t('Nur die Frage, ohne Bild. Der Agent entscheidet im laufenden Auftrag, ob er sie abruft.')}</small>
       <button type="button" className="secondary-button" disabled={busy || disabled} onClick={() => void change()}>
-        {busy ? 'Wird bereitgestellt…' : 'Frage für diesen Lauf bereitstellen'}
+        {busy ? t('Wird bereitgestellt…') : t('Frage für diesen Lauf bereitstellen')}
       </button>
     </>}
   </section>;

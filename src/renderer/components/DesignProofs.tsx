@@ -4,13 +4,15 @@ import type { DesignProof } from '../../shared/design-guide';
 import type { ProofScope } from '../../shared/team-design-proofs';
 import { useUiLanguage } from '../ui-language';
 import { previewLabels } from './design-preview-language';
+import { useDesignToolText, type DesignToolPhrase } from './design-tool-phrases-language';
 import './design-proofs.css';
 
 export function ProofCard({ cardId, title, onOpenCard }: {
   cardId: string; title: string; onOpenCard?: (id: string) => void | Promise<void>;
 }) {
-  return onOpenCard && cardId ? <button type="button" className="text-button design-proof-card" title="Karte öffnen"
-    aria-label={`Karte „${title}“ öffnen · #${cardId.slice(0, 6)}`} onClick={() => void onOpenCard(cardId)}>
+  const t = useDesignToolText();
+  return onOpenCard && cardId ? <button type="button" className="text-button design-proof-card" title={t('Karte öffnen')}
+    aria-label={`${t('Karte „{0}“ öffnen', title)} · #${cardId.slice(0, 6)}`} onClick={() => void onOpenCard(cardId)}>
     <bdi>{title}</bdi> <small>#{cardId.slice(0, 6)}</small> <ArrowUpRight size={14} aria-hidden />
   </button> : <strong>{title}</strong>;
 }
@@ -22,17 +24,18 @@ export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, on
   onRemoved?: (runId: string) => void;
   onOpenCard?: (id: string) => void | Promise<void>; onQa?: (id: string) => void;
 }) {
-  const t = previewLabels(useUiLanguage());
+  const t = useDesignToolText();
+  const preview = previewLabels(useUiLanguage());
   const [proofs, setProofs] = useState<DesignProof[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [error, setError] = useState('');
-  const [removeError, setRemoveError] = useState('');
+  const [error, setError] = useState<DesignToolPhrase | ''>('');
+  const [removeError, setRemoveError] = useState<DesignToolPhrase | ''>('');
   const [localRuleRevision, setLocalRuleRevision] = useState<number | null>();
   const [deletions, setDeletions] = useState(0);
   async function remove(item: DesignProof) {
-    if (!window.confirm('Lokale Aufnahme zu „' + item.cardTitle + '“ löschen?' +
-      (team ? ' Eine Freigabe auf dem Teamserver bleibt bestehen.' : ''))) return;
+    if (!window.confirm(t('Lokale Aufnahme zu „{0}“ löschen?', item.cardTitle) +
+      (team ? ` ${t('Eine Freigabe auf dem Teamserver bleibt bestehen.')}` : ''))) return;
     try {
       await window.studio.removeLocalProof({ projectId, runId: item.sessionId, team });
       onRemoved?.(item.sessionId);
@@ -71,10 +74,10 @@ export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, on
     });
     return () => { current = false; unsubscribe?.(); };
   }, [projectId, team?.workspaceId, team?.expectedMemberId, refresh, deletions, cardId]);
-  if (error) return <p className="inline-error" role="alert">{cardId ? t('proofAccess') : error}</p>;
+  if (error) return <p className="inline-error" role="alert">{cardId ? preview('proofAccess') : t(error)}</p>;
   if (!proofs.length) return team ? <p className="design-proof-status" role="status">{loaded
-    ? cardId ? t('noLocalProofs') : 'Auf diesem Gerät liegen noch keine Aufnahmen aus deinen Kartenläufen vor.'
-    : t('loadingCaptures')}</p> : null;
+    ? cardId ? preview('noLocalProofs') : t('Auf diesem Gerät liegen noch keine Aufnahmen aus deinen Kartenläufen vor.')
+    : preview('loadingCaptures')}</p> : null;
   const images = proofs.filter(item => item.image);
   // The store returns newest insertions first, including ties in the capture time. Compare only the same card.
   const latest = new Map<string, DesignProof>();
@@ -82,41 +85,41 @@ export function DesignProofs({ projectId, team, teamRuleRevision, onOpenCard, on
   const gaps = [...latest.values()].filter(item => !item.image);
   const ruleRevision = team ? teamRuleRevision : localRuleRevision;
   function details(item: DesignProof) {
-    const rule = ruleRevision === null ? ' · keine aktive Regelfreigabe'
-      : ruleRevision !== undefined && ruleRevision !== item.revision ? ' · inzwischen freigegeben v' + ruleRevision : '';
-    return new Date(item.capturedAt).toLocaleString('de-DE') + ' · Regeln v' + item.revision + rule;
+    const rule = ruleRevision === null ? ` · ${t('keine aktive Regelfreigabe')}`
+      : ruleRevision !== undefined && ruleRevision !== item.revision ? ` · ${t('inzwischen freigegeben v{0}', ruleRevision)}` : '';
+    return `${t.date(item.capturedAt)} · ${t('Regeln v{0}', item.revision)}${rule}`;
   }
-  return <section className="design-proofs" aria-label="Aufnahmen aus Kartenläufen">
-    <h3>{team ? 'Deine Aufnahmen auf diesem Gerät' : 'Aufnahmen aus Kartenläufen'}</h3>
-    <p>Bis zu acht Aufnahmen bleiben auf diesem Gerät. Jedes Bild zeigt einen einzelnen Lauf. Der aktuelle Kartenstand kann abweichen.</p>
-    {removeError && <p role="alert">{removeError}</p>}
+  return <section className="design-proofs" aria-label={t('Aufnahmen aus Kartenläufen')}>
+    <h3>{team ? t('Deine Aufnahmen auf diesem Gerät') : t('Aufnahmen aus Kartenläufen')}</h3>
+    <p>{t('Bis zu acht Aufnahmen bleiben auf diesem Gerät. Jedes Bild zeigt einen einzelnen Lauf. Der aktuelle Kartenstand kann abweichen.')}</p>
+    {removeError && <p role="alert">{t(removeError)}</p>}
     {gaps.length > 0 && <div className="design-proof-gaps" role="status">
-      <strong>Zuletzt erfasste Läufe ohne Bild</strong>
+      <strong>{t('Zuletzt erfasste Läufe ohne Bild')}</strong>
       {gaps.map(item => <div key={item.sessionId} className="design-proof-missing">
         <div><ProofCard cardId={item.cardId} title={item.cardTitle} onOpenCard={team ? onOpenCard : undefined} />
-          <p>{item.source === 'storage' ? 'Bildspeicher voll. Lösche alte Aufnahmen, um Platz zu schaffen.' :
-            'Kein Screenshot eingegangen.'} {details(item)}</p>
+          <p>{item.source === 'storage' ? t('Bildspeicher voll. Lösche alte Aufnahmen, um Platz zu schaffen.') :
+            t('Kein Screenshot eingegangen.')} {details(item)}</p>
         </div>
-        {onQa && <button className="text-button" type="button" onClick={() => onQa(item.cardId)}>Browser-QA öffnen</button>}
+        {onQa && <button className="text-button" type="button" onClick={() => onQa(item.cardId)}>{t('Browser-QA öffnen')}</button>}
       </div>)}
-      <p>Bei sichtbaren Änderungen in nativen Apps muss der Agent selbst eine Aufnahme liefern.</p>
+      <p>{t('Bei sichtbaren Änderungen in nativen Apps muss der Agent selbst eine Aufnahme liefern.')}</p>
     </div>}
     {images.length > 0 && <div className="design-proof-list">{images.map(item => {
       const recent = latest.get(item.cardId)!;
       const earlier = recent.sessionId !== item.sessionId;
-      const label = earlier ? (recent.image ? 'Früherer Lauf' : 'Früherer Lauf · späterer Lauf ohne Bild')
-        : ruleRevision != null && ruleRevision !== item.revision ? 'Frühere Regelversion' : '';
+      const label = earlier ? (recent.image ? t('Früherer Lauf') : `${t('Früherer Lauf')} · ${t('späterer Lauf ohne Bild')}`)
+        : ruleRevision != null && ruleRevision !== item.revision ? t('Frühere Regelversion') : '';
       return <figure key={item.sessionId} className={expanded === item.sessionId ? 'expanded' : undefined}>
         <button type="button" className="design-proof-expand" aria-expanded={expanded === item.sessionId}
-          aria-label={`Aufnahme „${item.cardTitle}“ ${expanded === item.sessionId ? 'verkleinern' : 'vergrößern'}` + (label ? ' · ' + label : '')}
+          aria-label={t(expanded === item.sessionId ? 'Aufnahme „{0}“ verkleinern' : 'Aufnahme „{0}“ vergrößern', item.cardTitle) + (label ? ' · ' + label : '')}
           onClick={() => setExpanded(expanded === item.sessionId ? null : item.sessionId)}>
-          <img src={item.image!} alt={'Aufnahme zur Karte ' + item.cardTitle} />
+          <img src={item.image!} alt={t('Aufnahme zur Karte {0}', item.cardTitle)} />
         </button>
         <figcaption><ProofCard cardId={item.cardId} title={item.cardTitle} onOpenCard={onOpenCard} />
           {label && <strong>{label}</strong>}
-          <span>{item.source === 'browser' ? 'Agentenbrowser' : 'Vom Agenten geliefert'} · {details(item)}</span>
+          <span>{item.source === 'browser' ? t('Agentenbrowser') : t('Vom Agenten geliefert')} · {details(item)}</span>
           {renderActions?.(item)}
-          <button type="button" className="text-button" onClick={() => void remove(item)}>Lokal löschen</button>
+          <button type="button" className="text-button" onClick={() => void remove(item)}>{t('Lokal löschen')}</button>
         </figcaption>
       </figure>;
     })}</div>}

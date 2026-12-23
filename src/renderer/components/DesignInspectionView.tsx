@@ -1,6 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { previewLabels } from './design-preview-language';
 import { languageLocale } from '../language';
+import { failureText } from '../failure-text';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Images, ListChecks, MessageCircle, MousePointer2, ScanSearch } from 'lucide-react';
 import type { DesignInspectionState, DesignSelection } from '../../shared/design-inspection';
@@ -16,13 +17,13 @@ import { TaskWireframeEditor } from './TaskWireframeEditor';
 import { DesignProjectOverview } from './DesignProjectOverview';
 import { DesignGuidePanel, hasLocalDesignInput } from './DesignGuidePanel';
 import { DesignProofs } from './DesignProofs';
+import { useDesignToolText } from './design-tool-phrases-language';
 import { TeamDesignProofs } from './TeamDesignProofs';
 import type { Card, Column, ProjectQaCapture, ProjectQaCaptureIndex, QueueState } from '../../shared/types';
 import type { ProjectWireframeIndex } from '../../shared/card-wireframe';
 import './design-inspection.css';
 
 const emptyState: DesignInspectionState = { projectId: null, sourceUrl: null, ready: false, armed: false, themePreview: null };
-const messageOf = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
 const nextFrameOrTimeout = (): Promise<void> => new Promise((resolve) => {
   let done = false;
   let frame = 0;
@@ -45,6 +46,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
 }) {
   const language = useUiLanguage();
   const t = previewLabels(language);
+  const { message } = useDesignToolText();
   const [url, setUrl] = useState('');
   const [selector, setSelector] = useState('');
   const [state, setState] = useState<DesignInspectionState>(emptyState);
@@ -86,7 +88,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
     const rect = viewport.current?.getBoundingClientRect();
     if (!rect) return;
     try { await window.studio.designInspectionSetBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height }); }
-    catch (reason) { setError(messageOf(reason)); }
+    catch (reason) { setError(failureText(reason)); }
   }, [workspaceMode]);
 
   async function changeWireframeFocus(next: boolean) {
@@ -101,7 +103,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
       setWorkspaceMode('draft');
     } catch (reason) {
       focused.current = !next;
-      setError(messageOf(reason));
+      setError(failureText(reason));
     } finally {
       focusTransition.current = false;
       setFocusPending(false);
@@ -141,7 +143,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
     let mounted = true;
     setWireframeIndexLoading(true); setWireframeIndexError('');
     void window.studio.listProjectWireframes(projectId).then((index) => { if (mounted) setWireframeIndex({ projectId, index }); })
-      .catch((reason: unknown) => { if (mounted) { setWireframeIndex(null); setWireframeIndexError(messageOf(reason)); } })
+      .catch((reason: unknown) => { if (mounted) { setWireframeIndex(null); setWireframeIndexError(failureText(reason)); } })
       .finally(() => { if (mounted) setWireframeIndexLoading(false); });
     return () => { mounted = false; };
   }, [projectId, active, workspaceMode, overviewRevision]);
@@ -151,7 +153,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
     let mounted = true;
     setQaCaptureLoading(true); setQaCaptureError('');
     void window.studio.listProjectQaCaptures(projectId).then((index) => { if (mounted) setQaCaptureIndex({ projectId, index }); })
-      .catch((reason: unknown) => { if (mounted) { setQaCaptureIndex(null); setQaCaptureError(messageOf(reason)); } })
+      .catch((reason: unknown) => { if (mounted) { setQaCaptureIndex(null); setQaCaptureError(failureText(reason)); } })
       .finally(() => { if (mounted) setQaCaptureLoading(false); });
     return () => { mounted = false; };
   }, [projectId, active, workspaceMode, overviewRevision]);
@@ -164,20 +166,20 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
       // A newer element picked in the preview takes precedence over this read.
       if (mounted && selectionVersion.current === version) setSelections(items);
     }).catch((reason: unknown) => {
-      if (mounted && selectionVersion.current === version) setSelectionError(messageOf(reason));
+      if (mounted && selectionVersion.current === version) setSelectionError(failureText(reason));
     }).finally(() => { if (mounted) setSelectionLoading(false); });
     return () => { mounted = false; };
   }, [projectId, overviewRevision]);
 
   useEffect(() => {
     if (!active) { setA11yCheck(null); setA11yError(null); setVoiceSelectionId(null); setStyleRequest(null); void window.studio.designInspectionSetVisible(false).then(setState).catch(() => undefined); return; }
-    void window.studio.designInspectionSetVisible(true).then(setState).catch((reason: unknown) => setError(messageOf(reason)));
+    void window.studio.designInspectionSetVisible(true).then(setState).catch((reason: unknown) => setError(failureText(reason)));
     return () => { void window.studio.designInspectionSetVisible(false).catch(() => undefined); };
   }, [active]);
 
   useEffect(() => {
     if (!active || wireframeFocus || workspaceMode !== 'preview') {
-      void window.studio.designInspectionSetBounds(null).catch((reason: unknown) => setError(messageOf(reason)));
+      void window.studio.designInspectionSetBounds(null).catch((reason: unknown) => setError(failureText(reason)));
       return;
     }
     const element = viewport.current;
@@ -212,7 +214,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
       await nextFrameOrTimeout();
       await syncBounds();
     }
-    catch (reason) { setState(emptyState); setError(messageOf(reason)); }
+    catch (reason) { setState(emptyState); setError(failureText(reason)); }
     finally { setBusy(false); }
   }
 
@@ -240,7 +242,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
       await window.studio.designInspectionSetBounds({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
       setState(await window.studio.designInspectionArm(projectId));
     }
-    catch (reason) { setError(messageOf(reason)); }
+    catch (reason) { setError(failureText(reason)); }
   }
 
   async function selectBySelector(event: React.FormEvent<HTMLFormElement>) {
@@ -248,7 +250,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
     if (!state.ready || busy) return;
     setBusy(true); setError('');
     try { await window.studio.designInspectionSelectSelector({ projectId, selector }); setState((old) => ({ ...old, armed: false })); }
-    catch (reason) { setError(messageOf(reason)); }
+    catch (reason) { setError(failureText(reason)); }
     finally { setBusy(false); }
   }
 
@@ -258,7 +260,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
     try {
       const result = await window.studio.designInspectionCheckA11y({ projectId, selectionId: selection.id });
       if (currentProject.current === projectId) setA11yCheck(result);
-    } catch (reason) { if (currentProject.current === projectId) setA11yError({ id: selection.id, message: messageOf(reason) }); }
+    } catch (reason) { if (currentProject.current === projectId) setA11yError({ id: selection.id, message: failureText(reason) }); }
     finally { if (currentProject.current === projectId) setA11yBusyId(null); }
   }
 
@@ -309,7 +311,7 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
       <button className="secondary-button" type="submit" disabled={busy || !url.trim()}>{busy ? t('opening') : t('open')}</button>
       <button className="primary-button" type="button" disabled={!state.ready || busy || state.armed || !active || Boolean(state.elementPreview)} onClick={() => void arm()}><MousePointer2 size={15} aria-hidden="true" />{state.armed ? t('click') : t('select')}</button>
     </form>
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{message(error)}</p> : null}
     <p className="design-inspection-state" role="status">{state.armed ? t('selectHint') : state.ready ? t('loaded', state.sourceUrl) : t('noPreview')}</p>
     <DesignStateRoutes key={projectId} projectId={projectId} active={previewActive} previewBusy={busy || Boolean(a11yBusyId)} themePreviewActive={Boolean(state.themePreview || state.elementPreview)} onOpen={openStateRoute} />
     <details className="design-inspection-selector"><summary>{t('keyboard')}</summary><form onSubmit={(event) => void selectBySelector(event)}><label>{t('selector')}<input value={selector} maxLength={320} disabled={!state.ready || busy} onChange={(event) => setSelector(event.target.value)} placeholder={t('selectorHint')} /></label><button className="secondary-button" type="submit" disabled={!state.ready || busy || !selector.trim()}>{t('inspectElement')}</button></form></details>
@@ -325,11 +327,11 @@ export function DesignInspectionView({ projectId, workspaceId, active, cards, st
         <dl>{Object.entries(item.styles).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
         <div className="design-a11y-check">
           <button type="button" className="secondary-button" disabled={!active || !state.ready || busy || Boolean(a11yBusyId)} onClick={() => void checkA11y(item)}>{a11yBusyId === item.id ? t('checking') : t('check')}</button>
-          {a11yError?.id === item.id ? <p className="inline-error" role="alert">{a11yError.message}</p> : null}
+          {a11yError?.id === item.id ? <p className="inline-error" role="alert">{message(a11yError.message)}</p> : null}
           {a11yCheck?.selectionId === item.id ? <div className="design-a11y-result" role="status">
             <p>{t('current')} <time dateTime={a11yCheck.checkedAt}>{new Date(a11yCheck.checkedAt).toLocaleString(languageLocale(language))}</time></p>
             <dl>
-              <div><dt>{t('contrast')}</dt><dd>{a11yCheck.contrast.ratio === null ? a11yCheck.contrast.reason : t('contrastValue', (Math.floor(a11yCheck.contrast.ratio * 1000) / 1000).toFixed(3), t(a11yCheck.contrast.belowBodyTextReference ? 'below' : 'above'))}</dd></div>
+              <div><dt>{t('contrast')}</dt><dd>{a11yCheck.contrast.ratio === null ? a11yCheck.contrast.reason && message(a11yCheck.contrast.reason) : t('contrastValue', (Math.floor(a11yCheck.contrast.ratio * 1000) / 1000).toFixed(3), t(a11yCheck.contrast.belowBodyTextReference ? 'below' : 'above'))}</dd></div>
               <div><dt>{t('target')}</dt><dd>{!a11yCheck.target.interactive ? t('noTarget') : a11yCheck.target.width === null || a11yCheck.target.height === null ? t('noSize') : t('sizeValue', a11yCheck.target.width, a11yCheck.target.height, t(a11yCheck.target.belowSizeReference ? 'below' : 'above'))}</dd></div>
             </dl>
             <p className="design-a11y-limit">{t('limit')}</p>

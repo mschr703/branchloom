@@ -11,6 +11,7 @@ import { ManualRevisionPanel } from '../../src/renderer/components/ManualRevisio
 import { QaCoveragePanel } from '../../src/renderer/components/QaCoveragePanel';
 import { SessionEvidencePanel } from '../../src/renderer/components/SessionEvidencePanel';
 import { checkText } from '../../src/renderer/components/check-phrases-language';
+import { memoryText } from '../../src/renderer/components/memory-phrases-language';
 import type { AgentPreset, Card, CardQaReport, ProjectSnapshot, Session } from '../../src/shared/types';
 import { clearShown, failuresInEnglish, leftInGerman, pieces, press, show } from './shown-language';
 
@@ -158,4 +159,10 @@ it('translates the question for the agent the same way as on the page', async ()
   });
   await act(async () => { send.click(); });
   expect(onDraft.mock.lastCall?.[0]).toContain('Which current browser QA report can you link to criterion 2?');
+});
+
+it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('names the kinds of project knowledge a run received in %s', async language => {
+  const host = await show(language, studio, <SessionEvidencePanel sessions={[session]} archived={false} onOpenQa={nothing} />);
+  const kinds = [...host.querySelectorAll('dd > div')].map(line => line.textContent!.trim().split(' #')[0]);
+  expect(kinds).toEqual([memoryText.text(language, 'Notiz'), memoryText.text(language, 'Entscheidung')]);
 });

@@ -1,18 +1,20 @@
 import { useWorkspaceText } from '../workspace-language';
 import { useUiLanguage } from '../ui-language';
 import { languageLocale } from '../language';
+import { failureText } from '../failure-text';
+import { useDesignToolText } from './design-tool-phrases-language';
 import { useEffect, useRef, useState } from 'react';
 import type { DesignViewportResult } from '../../shared/design-viewports';
 import './design-viewport-canvas.css';
 
 const names = { desktop: 'Desktop', tablet: 'Tablet', mobile: 'Mobile' } as const;
-const messageOf = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
 
 export function DesignViewportCanvas({ projectId, ready, themePreviewActive, revision }: {
   projectId: string; ready: boolean; themePreviewActive: boolean; revision: number;
 }) {
   const language = useUiLanguage();
   const tx = useWorkspaceText();
+  const { message } = useDesignToolText();
   const pendingCapture = useRef<number | null>(null);
   const [result, setResult] = useState<DesignViewportResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -44,7 +46,7 @@ export function DesignViewportCanvas({ projectId, ready, themePreviewActive, rev
       const fresh = await window.studio.designViewportCapture(projectId);
       if (generation.current === current && !cancelRequested.current) setResult(fresh);
     } catch (reason) {
-      if (generation.current === current && !cancelRequested.current) setError(messageOf(reason));
+      if (generation.current === current && !cancelRequested.current) setError(failureText(reason));
     } finally {
       if (pendingCapture.current === current) pendingCapture.current = null;
       if (generation.current === current) {
@@ -59,7 +61,7 @@ export function DesignViewportCanvas({ projectId, ready, themePreviewActive, rev
     if (pendingCapture.current === null || cancelRequested.current) return;
     cancelRequested.current = true;
     setCanceling(true);
-    void window.studio.designViewportCancel(projectId).catch((reason: unknown) => setError(messageOf(reason)));
+    void window.studio.designViewportCancel(projectId).catch((reason: unknown) => setError(failureText(reason)));
     captureButton.current?.focus();
   }
 
@@ -76,11 +78,11 @@ export function DesignViewportCanvas({ projectId, ready, themePreviewActive, rev
     {themePreviewActive ? <p className="inline-note">{tx('Setze die flüchtige Design-Vorschau vor der Aufnahme zurück. Die neuen Browser übernehmen sie nicht.')}</p> : null}
     {!ready ? <p className="section-copy">{tx('Öffne oben zuerst eine lokale Design-Vorschau.')}</p> : null}
     {busy ? <p role="status" className="section-copy">{tx('Desktop, Tablet und Mobile werden nacheinander geladen. Bis zu drei lokale Seitenaufrufe sind nötig.')}</p> : null}
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{message(error)}</p> : null}
     {result ? <div className="design-viewport-canvas-result" role="group" aria-label={tx('Aufnahmen in drei Größen')}><p className="design-viewport-source">{tx('Route')}: {result.sourceUrl}</p>
       <div className="design-viewport-canvas-grid">{result.captures.map((item) => <figure key={item.size}>
         <figcaption><strong>{tx(names[item.size])}</strong><span>{item.width} × {item.height} px</span></figcaption>
-        {item.image ? <img src={item.image} alt={tx('{size}-Aufnahme der lokalen Vorschau').replace('{size}', tx(names[item.size]))} /> : <p className="design-viewport-missing">{item.error ?? tx('Keine Aufnahme verfügbar.')}</p>}
+        {item.image ? <img src={item.image} alt={tx('{size}-Aufnahme der lokalen Vorschau').replace('{size}', tx(names[item.size]))} /> : <p className="design-viewport-missing">{item.error ? message(item.error) : tx('Keine Aufnahme verfügbar.')}</p>}
         {item.sourceUrl !== result.sourceUrl ? <span className="design-viewport-loaded">{tx('Geladen')}: {item.sourceUrl}</span> : null}
         {item.capturedAt ? <time dateTime={item.capturedAt}>{new Date(item.capturedAt).toLocaleString(languageLocale(language))}</time> : null}
       </figure>)}</div>
