@@ -331,7 +331,7 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
       onShowAgent={(id, period) => {
         setKind('session'); setStatus('all'); setQuery(''); setAgentFilter({ id, period }); setSection('activity');
       }}
-      onOpenWorkflow={onOpenWorkflow} onOpenCard={onOpenCard} /> : <div className="activity-browser">
+      onOpenWorkflow={onOpenWorkflow} onOpenCard={onOpenCard} onOpenSession={openTranscript} key={snapshot.project.id} /> : <div className="activity-browser">
       <div className="activity-status-filters" role="group" aria-label={t.filterStatus}>
         {agentFilter && <button className="activity-agent-filter" type="button" autoFocus
           onClick={() => { setAgentFilter(null); activitySearch.current?.focus(); }}>

@@ -9,10 +9,12 @@ import type { UsageSession, UsageSessionPage } from '../../shared/usage';
 import { includeTokens } from '../token-usage';
 import { formatUsageDuration, projectUsage, recentUsageSessions, tokensPerHour, usageOrigin, usageOutcome, usagePageOnDay, usageRunDurationMs, usageStart, type AgentUsage, type CardUsage, type ProjectUsage, type UsagePeriod } from '../usage-data';
 import { UsageHistory, type UsageMeasure } from './UsageHistory';
+import { UsageFilterBar, UsageRuns } from './UsageRuns';
+import { filterUsagePage, sortUsageRuns, type UsageFilters, type UsageSort } from '../usage-filter';
 import { usageText, type UsageTextKey } from './usage-language';
 import '../usage.css';
 
-interface Props { snapshot: ProjectSnapshot; now: number; initialPeriod?: UsagePeriod; onShowAgent: (id: string, period: UsagePeriod) => void; onOpenWorkflow: (id: string) => void; onOpenCard: (id: string) => void }
+interface Props { snapshot: ProjectSnapshot; now: number; initialPeriod?: UsagePeriod; onShowAgent: (id: string, period: UsagePeriod) => void; onOpenWorkflow: (id: string) => void; onOpenCard: (id: string) => void; onOpenSession: (id: string, opener: HTMLElement) => void }
 
 function cardDetails(card: CardUsage, language: LanguagePreference): string {
   const t = activityText[language];
@@ -52,43 +54,6 @@ export function UsageAgentList({ agents, onShowAgent }: { agents: AgentUsage[]; 
     <small className="usage-agent-outcomes">{agentOutcomes(agent, language)}</small>
     <small>{agentDuration(agent, language)}</small>
   </button>)}</div>;
-}
-
-export function UsageRecentRuns({ sessions, agents, availableCardIds, now, onOpenCard, more }: {
-  sessions: UsageSession[];
-  agents: ProjectSnapshot['agents'];
-  availableCardIds: ReadonlySet<string>;
-  now: number;
-  onOpenCard: (id: string) => void;
-  more?: () => void;
-}) {
-  const language = useUiLanguage();
-  const t = activityText[language];
-  const originLabel = { direct: t.direct, workflow: t.workflow, queue: t.queue, unknown: t.unknownOrigin } as const;
-  const outcomeLabel = { running: t.running, failed: t.failed, stopped: t.stopped, completed: t.successful, unknown: t.unknownOutcome } as const;
-  const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
-  return <section className="usage-recent" aria-label={t.recentAgents}>
-    <div className="usage-section-head"><h3>{t.recent}</h3><span>{t.sessions}</span></div>
-    {sessions.length ? <div className="usage-recent-list">{sessions.map((session) => {
-      const outcome = usageOutcome(session);
-      const agent = agentsById.get(session.agentId);
-      const duration = usageRunDurationMs(session, now);
-      const details = displayTokens(includeTokens(undefined, session.tokens), 1, language);
-      const memory = session.memory ? `${t.memory} · ${session.memory.sources} ${countLabel(language, session.memory.sources, 'source')} · ${session.memory.excerptCharacters.toLocaleString(languageLocale(language))} ${t.excerpt}` : '';
-      const steps = runWork(session.work, language);
-      const content = <>
-        <time dateTime={session.startedAt}>{new Date(session.startedAt).toLocaleString(languageLocale(language), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</time>
-        <span className="usage-recent-work"><strong>{session.cardTitle}</strong><small>{agent ? <AgentIdentity agent={agent} /> : t.removedAgent} · {originLabel[usageOrigin(session)]}</small>
-          <span className="usage-run-tokens">{details}</span>{steps && <small>{steps}</small>}{memory && <small>{memory}</small>}</span>
-        <span className={`usage-recent-state is-${outcome}`}>{outcomeLabel[outcome]}</span>
-        <span className="usage-recent-duration">{duration === null ? t.unknownTime : displayDuration(formatUsageDuration(duration), language)}</span>
-      </>;
-      return availableCardIds.has(session.cardId)
-        ? <button type="button" className="usage-recent-row" key={session.id} onClick={() => onOpenCard(session.cardId)} aria-label={`${session.cardTitle}, ${outcomeLabel[outcome]}, ${details} ${steps} ${memory}, ${t.openCard}`}>{content}</button>
-        : <div className="usage-recent-row is-missing" key={session.id} title={t.noCard}>{content}</div>;
-    })}</div> : <p className="usage-empty">{t.noRuns}</p>}
-    {more && <button type="button" className="usage-card-toggle" onClick={more}>{usageText(language, 'moreRuns')}</button>}
-  </section>;
 }
 
 export function UsageSourceBreakdown({ usage, availableWorkflowIds, onOpenWorkflow }: {
@@ -170,21 +135,15 @@ export function UsageWork({ usage }: { usage: ProjectUsage }) {
   </section>;
 }
 
-function runWork(work: UsageSession['work'], language: LanguagePreference): string {
-  if (!work) return '';
-  return workKeys.filter(key => work[key] || key === 'commands' || key === 'fileChanges').map(key => {
-    const n = activityFormats[language].numbers.format(work[key]);
-    return `${usageText(language, key)}: ${work.partial ? usageText(language, 'atLeast', { n }) : n}`;
-  }).join(' · ');
-}
-
-export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOpenWorkflow, onOpenCard }: Props) {
+export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOpenWorkflow, onOpenCard, onOpenSession }: Props) {
   const language = useUiLanguage();
   const t = activityText[language];
   const [period, setPeriod] = useState<UsagePeriod>(initialPeriod);
   const [visibleCards, setVisibleCards] = useState(8);
   const [visibleRuns, setVisibleRuns] = useState(6);
   const [measure, setMeasure] = useState<UsageMeasure>('runs');
+  const [filters, setFilters] = useState<UsageFilters>({});
+  const [sort, setSort] = useState<UsageSort>({ key: 'start', down: true });
   const [chosenDay, setChosenDay] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<{ scope: string; page: UsageSessionPage } | null>(null);
   const [error, setError] = useState(false);
@@ -201,13 +160,14 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
       .catch(() => { if (active) setError(true); });
     return () => { active = false; };
   }, [snapshot.project.id, period, scope, sessionRevision, retry]);
-  const usage = useMemo(() => page ? projectUsage(page, snapshot.agents, now, period) : null, [page, snapshot.agents, now, period]);
+  const filtered = useMemo(() => page && filterUsagePage(page, filters), [page, filters]);
+  const usage = useMemo(() => filtered ? projectUsage(filtered, snapshot.agents, now, period) : null, [filtered, snapshot.agents, now, period]);
   // A day can leave the period at midnight or lose its last run. Then the whole period counts again.
   const day = usage?.days.some(item => item.key === chosenDay && item.runs) ? chosenDay : null;
-  const shownPage = useMemo(() => page && day ? usagePageOnDay(page, day) : page, [page, day]);
+  const shownPage = useMemo(() => filtered && day ? usagePageOnDay(filtered, day) : filtered, [filtered, day]);
   const shown = useMemo(() => shownPage && day ? projectUsage(shownPage, snapshot.agents, now, period) : usage,
     [shownPage, day, usage, snapshot.agents, now, period]);
-  const recent = useMemo(() => shownPage ? recentUsageSessions(shownPage, now, period, visibleRuns) : [], [shownPage, now, period, visibleRuns]);
+  const runs = useMemo(() => shownPage ? sortUsageRuns(recentUsageSessions(shownPage, now, period, Infinity), sort, now) : [], [shownPage, now, period, sort]);
   const availableCardIds = useMemo(() => new Set(snapshot.cards.map((card) => card.id)), [snapshot.cards]);
   const show = (next: { period?: UsagePeriod; day?: string | null }) => {
     if (next.period) setPeriod(next.period);
@@ -222,6 +182,7 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
     </div></div>
     {error ? <div className="usage-load-state" role="alert">{t.usageError} <button type="button" className="secondary-button small" onClick={() => setRetry((value) => value + 1)}>{t.retry}</button></div>
       : !usage || !shown ? <p className="usage-load-state" role="status">{t.loadingUsage}</p> : <>
+    {page && <UsageFilterBar page={page} filters={filters} agents={snapshot.agents} onChange={next => { setFilters(next); setVisibleCards(8); setVisibleRuns(6); }} />}
     {usage.truncated ? <p className="usage-limit" role="status">{t.limit}</p> : null}
     <UsageHistory usage={usage} period={period} measure={measure} onMeasure={setMeasure} selected={day} onSelect={next => show({ day: next })} />
     <div className="usage-numbers" aria-label={t.numbers}>
@@ -243,7 +204,9 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
         <UsageSourceBreakdown usage={shown} availableWorkflowIds={new Set(snapshot.workflows.map((workflow) => workflow.id))} onOpenWorkflow={onOpenWorkflow} />
       </div>
     </div>
-    <UsageRecentRuns sessions={recent} more={shown.runs > recent.length ? () => setVisibleRuns(count => count + 40) : undefined} agents={snapshot.agents} availableCardIds={availableCardIds} now={now} onOpenCard={onOpenCard} />
+    <UsageRuns sessions={runs.slice(0, visibleRuns)} total={runs.length} sort={sort} onSort={setSort} agents={snapshot.agents}
+      availableCardIds={availableCardIds} now={now} onOpenSession={onOpenSession} onOpenCard={onOpenCard}
+      more={runs.length > visibleRuns ? () => setVisibleRuns(count => count + 40) : undefined} />
     <section className="usage-cards" aria-label={t.byTask}>
       <div className="usage-section-head"><h3>{t.tasks}</h3><span>{shown.cards.length} {t.withSession}</span></div>
       {shown.cards.length ? <div className="usage-card-list">{shown.cards.slice(0, visibleCards).map((card) => {

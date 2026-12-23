@@ -80,6 +80,8 @@ export interface UsageSession {
   tokens?: CodexTokenUsage;
   memory?: { sources: number; excerptCharacters: number };
   work?: RunWorkCounts;
+  /** Recorded at the start. Runs from older versions have none. Null means that the profile left the choice to the CLI. */
+  launch?: { provider: string; model: string | null; effort: string | null };
 }
 
 export interface UsageSessionPage { sessions: UsageSession[]; truncated: boolean }

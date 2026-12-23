@@ -88,4 +88,29 @@ describe('usage session read', () => {
     expect(read().get(queued.id)?.origin).toBe('queue');
     store.close();
   });
+
+  it('names the provider, model and reasoning level recorded at the start, and nothing for a run without that record', () => {
+    const root = mkdtempSync(join(tmpdir(), 'branchloom-usage-launch-'));
+    roots.push(root);
+    const store = new StudioStore(join(root, 'studio.sqlite'));
+    try {
+      const project = store.createProject({ name: 'Usage launch', path: root });
+      const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Task' });
+      const start = (launch?: [kind: string, model: string | null, effort: string | null]) => {
+        const run = store.createSession({ cardId: card.id, agentId: store.agents()[0]!.id });
+        if (launch) store.db.prepare(`INSERT INTO session_run_evidence (session_id, agent_name, agent_kind, mode, configured_model, configured_effort,
+          profile_argument_count, sources_json, prompt_delivery, git_scope, git_checked_at, version_check, recorded_at)
+          VALUES (?, 'PRIVATE NAME', ?, 'one-shot', ?, ?, 0, '["PRIVATE SOURCE"]', 'none', 'none', 'now', 'unchecked', 'now')`).run(run.id, ...launch);
+        store.finishSession(run.id, 'exited', 0);
+        return run.id;
+      };
+      const [chosen, standard, older] = [start(['codex', 'gpt-large', 'high']), start(['claude', null, null]), start()];
+      const page = store.usageSessions({ projectId: project.id, since: new Date(Date.now() - 86_400_000).toISOString() });
+      const launch = new Map(page.sessions.map(run => [run.id, run.launch]));
+      expect(launch.get(chosen)).toEqual({ provider: 'codex', model: 'gpt-large', effort: 'high' });
+      expect(launch.get(standard)).toEqual({ provider: 'claude', model: null, effort: null });
+      expect(launch.get(older)).toBeUndefined();
+      expect(JSON.stringify(page)).not.toContain('PRIVATE');
+    } finally { store.close(); }
+  });
 });

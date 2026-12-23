@@ -101,7 +101,7 @@ describe('usage history in the panel', () => {
   const render = (language: 'de' | 'en' = 'de', shown = snapshot, read = async () => page) => {
     vi.stubGlobal('studio', { usageSessions: vi.fn(read) });
     return act(async () => root.render(<UiLanguageContext.Provider value={language}>
-      <UsagePanel snapshot={shown} now={now} onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} onShowAgent={vi.fn()} />
+      <UsagePanel snapshot={shown} now={now} onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} onShowAgent={vi.fn()} onOpenSession={vi.fn()} />
     </UiLanguageContext.Provider>));
   };
   const text = (selector: string) => host.querySelector(selector)?.textContent ?? '';

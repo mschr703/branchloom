@@ -38,6 +38,12 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
   store.finishSession(old.id, 'stopped', null);
   store.db.prepare('DELETE FROM session_usage_origins WHERE session_id = ?').run(old.id);
   store.db.prepare('UPDATE sessions SET ended_at = NULL WHERE id = ?').run(old.id);
+  const launch = store.db.prepare(`INSERT INTO session_run_evidence (session_id, agent_name, agent_kind, mode, configured_model, configured_effort,
+    profile_argument_count, sources_json, prompt_delivery, git_scope, git_checked_at, version_check, recorded_at)
+    VALUES (?, 'Synthetic', 'codex', 'one-shot', ?, ?, 0, '[]', 'none', 'none', ?, 'unchecked', ?)`);
+  const recordedAt = new Date().toISOString();
+  launch.run(direct.id, 'synthetic-large', 'high', recordedAt, recordedAt);
+  launch.run(queued.id, 'synthetic-small', 'low', recordedAt, recordedAt);
   const source = store.usageSessions({ projectId: project.id, since: new Date(Date.now() - 86_400_000).toISOString() });
   if (source.sessions.length !== 4 || source.sessions.find((item) => item.id === old.id)?.origin !== 'unknown'
     || source.sessions.find((item) => item.id === queued.id)?.origin !== 'queue'
@@ -99,6 +105,23 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
     if (recent.length !== 4 || !recent.some((row) => row.textContent?.includes('Queue run') && row.textContent?.includes('Fehlgeschlagen'))
       || !recent.some((row) => row.textContent?.includes('Historical run') && row.textContent?.includes('Zeit unbekannt')))
       throw new Error('Recent source-backed runs are missing or misclassified.');
+    const titles = () => [...document.querySelectorAll('.usage-run-open')].map((item) => item.firstChild.textContent);
+    const model = document.querySelector('.usage-filters select[aria-label="Modell"]');
+    if (!model || [...model.options].map((item) => item.textContent).sort().join() !== 'Modell: alle,Nicht angegeben (2),synthetic-large (1),synthetic-small (1)')
+      throw new Error('Recorded models are not offered as a filter: ' + model?.textContent);
+    model.value = '=synthetic-large';
+    model.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(() => titles().join() === 'Direct run' && document.querySelector('.usage-primary strong').textContent === '1', 'model filter');
+    document.querySelector('.usage-filters button').click();
+    await wait(() => titles().length === 4 && document.activeElement?.closest('.usage-filters'), 'cleared filter');
+    document.querySelector('.usage-runs th.is-tokens button').click();
+    await wait(() => document.querySelector('.usage-runs th.is-tokens').getAttribute('aria-sort') === 'descending' && titles()[0] === 'Direct run', 'sorting by tokens');
+    const opener = [...document.querySelectorAll('.usage-run-open')].find((item) => item.textContent.startsWith('Queue run'));
+    opener.focus();
+    opener.click();
+    await wait(() => document.querySelector('.activity-transcript-dialog')?.textContent.includes('Queue run'), 'stored run behind a row');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(() => !document.querySelector('.activity-transcript-dialog') && document.activeElement === opener, 'focus back on the row');
     const taskLinks = [...document.querySelectorAll('.usage-card-list button')];
     if (taskLinks.length !== 4 || !taskLinks.some((item) => item.textContent?.includes('Workflow run')))
       throw new Error('Stored task run breakdown is not visible.');

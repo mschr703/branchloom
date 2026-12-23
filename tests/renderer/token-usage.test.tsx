@@ -70,13 +70,13 @@ describe('reported tokens in Activity and team views', () => {
     const onOpenCard = vi.fn();
     try {
       await act(async () => root.render(<UsagePanel snapshot={snapshot} now={now} onOpenCard={onOpenCard}
-        onOpenWorkflow={vi.fn()} onShowAgent={vi.fn()} />));
+        onOpenWorkflow={vi.fn()} onShowAgent={vi.fn()} onOpenSession={vi.fn()} />));
       expect(host.querySelector('.usage-consumption dd')?.textContent).toBe('1.418');
       const rows = [...host.querySelectorAll<HTMLButtonElement>('.usage-card-row')];
       const measured = rows.find(row => row.textContent?.includes('Synthetic'))!;
       expect(measured.textContent).toContain('1.250 aus Cache');
       expect(rows.find(row => row.textContent?.includes('Another'))?.textContent).toContain('Tokenverbrauch unbekannt');
-      expect(host.querySelector('.usage-recent-list')?.textContent).toContain('232 Zeichen');
+      expect(host.querySelector('.usage-runs')?.textContent).toContain('232 Zeichen');
       measured.click();
       expect(onOpenCard).toHaveBeenCalledWith('card');
     } finally { await act(async () => root.unmount()); }
@@ -91,7 +91,7 @@ describe('reported tokens in Activity and team views', () => {
     const total = () => host.querySelector('.usage-numbers > div:last-child')?.textContent;
     try {
       await act(async () => root.render(<UsagePanel snapshot={snapshot} now={now}
-        onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} onShowAgent={vi.fn()} />));
+        onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} onShowAgent={vi.fn()} onOpenSession={vi.fn()} />));
       expect(total()).toContain('1 ohne Zeitbeleg');
       expect(total()).not.toContain('0 s');
       await act(async () => host.querySelector<HTMLButtonElement>('.usage-period button:last-child')!.click());

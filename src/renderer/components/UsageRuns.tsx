@@ -1,0 +1,114 @@
+import { useRef } from 'react';
+import { ArrowDown, ArrowUp, PanelRightOpen } from 'lucide-react';
+import type { ProjectSnapshot } from '../../shared/types';
+import type { UsageSession, UsageSessionPage } from '../../shared/usage';
+import type { LanguagePreference } from '../language';
+import { includeTokens } from '../token-usage';
+import { useUiLanguage } from '../ui-language';
+import { formatUsageDuration, usageOrigin, usageOutcome, usageRunDurationMs, type UsageOutcome } from '../usage-data';
+import { usageFilterKeys, usageFilterOptions, usageSteps, type UsageFilterKey, type UsageFilters, type UsageSort, type UsageSortKey } from '../usage-filter';
+import { activityFormats, activityText, displayDuration, displayTokens } from './activity-language';
+import { AGENT_KIND_NAMES, AgentIdentity } from './AgentIdentity';
+import { usageText } from './usage-language';
+import '../usage-runs.css';
+
+const outcomeText = (outcome: UsageOutcome, language: LanguagePreference) => {
+  const t = activityText[language];
+  return { running: t.running, failed: t.failed, stopped: t.stopped, completed: t.successful, unknown: t.unknownOutcome }[outcome];
+};
+
+/** One quiet row of choices. A filter without a second value has nothing to choose and stays hidden. */
+export function UsageFilterBar({ page, filters, agents, onChange }: {
+  page: UsageSessionPage; filters: UsageFilters; agents: ProjectSnapshot['agents']; onChange: (filters: UsageFilters) => void;
+}) {
+  const language = useUiLanguage();
+  const t = activityText[language];
+  const name = (key: UsageFilterKey, value: string): string => {
+    if (key === 'outcome') return outcomeText(value as UsageOutcome, language);
+    if (!value) return key === 'workflow' ? t.withoutWorkflow : usageText(language, key === 'provider' ? 'notRecorded' : 'notSet');
+    if (key === 'provider') return AGENT_KIND_NAMES[value as keyof typeof AGENT_KIND_NAMES] ?? value;
+    if (key === 'agent') return agents.find(agent => agent.id === value)?.name ?? t.removedAgent;
+    if (key === 'card') return page.sessions.find(session => session.cardId === value)?.cardTitle ?? value;
+    if (key === 'workflow') return page.sessions.find(session => session.workflowId === value)?.workflowName ?? value;
+    return value;
+  };
+  const bar = useRef<HTMLDivElement>(null);
+  // Which filters are shown depends on the whole period, so the row does not jump while someone is choosing.
+  const rows = usageFilterKeys.filter(key => filters[key] !== undefined || usageFilterOptions(page, {}, key).length > 1)
+    .map(key => ({ key, options: usageFilterOptions(page, filters, key) }));
+  if (!rows.length) return null;
+  return <div ref={bar} className="usage-filters" role="group" aria-label={usageText(language, 'filters')}>
+    {rows.map(({ key, options }) => <select key={key} aria-label={usageText(language, key)} data-active={filters[key] !== undefined || undefined}
+      value={filters[key] === undefined ? '*' : `=${filters[key]}`} onChange={event => {
+        const { [key]: _previous, ...others } = filters;
+        onChange(event.target.value === '*' ? others : { ...others, [key]: event.target.value.slice(1) });
+      }}>
+      <option value="*">{usageText(language, 'allOf', { n: usageText(language, key) })}</option>
+      {options.map(({ value, runs }) => <option key={value} value={`=${value}`}>
+        {filters[key] === value ? usageText(language, 'only', { n: usageText(language, key), v: name(key, value) }) : name(key, value)} ({runs})</option>)}
+    </select>)}
+    {Object.keys(filters).length > 0 && <button type="button" onClick={() => { bar.current?.querySelector('select')?.focus(); onChange({}); }}>{usageText(language, 'clearFilters')}</button>}
+  </div>;
+}
+
+const columns: UsageSortKey[] = ['start', 'task', 'outcome', 'duration', 'tokens', 'steps'];
+
+/** Every row leads to the stored output of exactly this run. */
+export function UsageRuns({ sessions, total, sort, onSort, agents, availableCardIds, now, onOpenSession, onOpenCard, more }: {
+  sessions: UsageSession[];
+  total: number;
+  sort: UsageSort;
+  onSort: (sort: UsageSort) => void;
+  agents: ProjectSnapshot['agents'];
+  availableCardIds: ReadonlySet<string>;
+  now: number;
+  onOpenSession: (id: string, opener: HTMLElement) => void;
+  onOpenCard: (id: string) => void;
+  more?: () => void;
+}) {
+  const language = useUiLanguage();
+  const t = activityText[language];
+  const { numbers, shortDay, shortTime } = activityFormats[language];
+  const originLabel = { direct: t.direct, workflow: t.workflow, queue: t.queue, unknown: t.unknownOrigin } as const;
+  const missing = <span className="is-missing">{usageText(language, 'notRecorded')}</span>;
+  return <section className="usage-recent" aria-label={usageText(language, 'runs')}>
+    <div className="usage-section-head"><h3>{usageText(language, 'runs')}</h3><span>{numbers.format(total)} {t.sessions}</span></div>
+    {sessions.length ? <table className="usage-runs">
+      <thead><tr>{columns.map(key => <th key={key} scope="col" className={`is-${key}`}
+        aria-sort={sort.key !== key ? undefined : sort.down ? 'descending' : 'ascending'}>
+        <button type="button" onClick={() => onSort({ key, down: sort.key === key ? !sort.down : key !== 'task' && key !== 'outcome' })}>
+          {usageText(language, key)}{sort.key === key && (sort.down ? <ArrowDown size={13} aria-hidden="true" /> : <ArrowUp size={13} aria-hidden="true" />)}
+        </button></th>)}</tr></thead>
+      <tbody>{sessions.map(session => {
+        const outcome = usageOutcome(session);
+        const agent = agents.find(item => item.id === session.agentId);
+        const duration = usageRunDurationMs(session, now);
+        const started = new Date(session.startedAt);
+        const steps = usageSteps(session);
+        const { work, tokens, launch, memory } = session;
+        const parts = work && (['commands', 'fileChanges', 'tools', 'subagents'] as const)
+          .map(key => `${usageText(language, key)}: ${numbers.format(work[key])}`).join(' · ');
+        return <tr className="usage-recent-row" key={session.id}>
+          <td className="is-start"><time dateTime={session.startedAt}>{shortDay.format(started)} {shortTime.format(started)}</time></td>
+          <td className="is-task"><div>
+            <button type="button" className="usage-run-open" title={usageText(language, 'openRun')}
+              onClick={event => onOpenSession(session.id, event.currentTarget)}>{session.cardTitle}<span className="sr-only">, {usageText(language, 'openRun')}</span></button>
+            {availableCardIds.has(session.cardId) && <button type="button" className="usage-run-card" title={t.openCard}
+              aria-label={`${t.openCard}: ${session.cardTitle}`} onClick={() => onOpenCard(session.cardId)}><PanelRightOpen size={15} aria-hidden="true" /></button>}
+          </div>
+            <small>{agent ? <AgentIdentity agent={agent} /> : t.removedAgent}{[launch?.model, launch?.effort, originLabel[usageOrigin(session)]]
+              .filter(Boolean).map(part => ` · ${part}`)}</small>
+            {memory && <small>{t.memory} · {memory.sources} {memory.sources === 1 ? t.source : t.sources} · {numbers.format(memory.excerptCharacters)} {t.excerpt}</small>}</td>
+          <td className={`is-outcome usage-recent-state is-${outcome}`}>{outcomeText(outcome, language)}</td>
+          <td className="is-duration" data-label={usageText(language, 'duration')}>{duration === null ? t.unknownTime : displayDuration(formatUsageDuration(duration), language)}</td>
+          <td className="is-tokens" data-label={usageText(language, 'tokens')} title={tokens && displayTokens(includeTokens(undefined, tokens), 1, language)}>
+            {tokens ? numbers.format(tokens.inputTokens + tokens.outputTokens) : missing}</td>
+          <td className="is-steps" data-label={usageText(language, 'steps')} title={parts}>
+            {steps === null ? missing : work!.partial ? usageText(language, 'atLeast', { n: numbers.format(steps) }) : numbers.format(steps)}
+            {parts && <span className="sr-only"> ({parts})</span>}</td>
+        </tr>;
+      })}</tbody>
+    </table> : <p className="usage-empty">{t.noRuns}</p>}
+    {more && <button type="button" className="usage-card-toggle" onClick={more}>{usageText(language, 'moreRuns')}</button>}
+  </section>;
+}
