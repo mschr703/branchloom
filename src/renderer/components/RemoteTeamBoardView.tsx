@@ -985,16 +985,17 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       const full = board.cards.filter(card => card.columnId === column.id);
       const showCreate = editable && rights?.canCreateCard && !column.startsAgent;
       const addHere = () => create.current?.openInColumn(column.id);
+      const columnAgent = column.startsAgent ? 'automatic' : column.agent && 'manual';
       const isTarget = drag.dropTargetColumnId === column.id && allowed(column.id);
       return <ColumnFrame column={column} language={language} dropTarget={isTarget} dragging={!!drag.draggingCardId}
         empty={!full.length && !board.truncated} keepOpen={managedColumn === column.id || (!board.cards.length && column === board.columns[0])} data-column-id={column.id} data-tint={column.tint ?? 'default'}
-        data-run-mode={column.startsAgent ? 'automatic' : 'manual'} key={column.id} aria-label={t('columnTitle', column.name)}
+        data-run-mode={columnAgent === 'manual' ? 'manual-agent' : columnAgent ?? 'manual'} key={column.id} aria-label={t('columnTitle', column.name)}
         onDragOver={event => {
           if (!drag.allowDrop(column.id) || !event.dataTransfer.types.includes('text/card-id')) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = 'move';
         }} onDrop={event => void drag.onDrop(event, column.id)}>
-        <header className="column-header"><div className="column-heading"><div className="column-title"><ColumnGrip column={column} /><ColumnIndicator symbol={column.symbol} agent={column.startsAgent ? 'automatic' : undefined} label={column.startsAgent ? t('auto') : t('noColumnAgent')} /><h3 title={column.purpose}>{column.name}</h3><PhaseMark team language={language} rules={column.rules} /><span className="count-pill">{cards.length}</span></div></div>
+        <header className="column-header"><div className="column-heading"><div className="column-title"><ColumnGrip column={column} /><ColumnIndicator symbol={column.symbol} agent={columnAgent} label={columnAgent ? t(columnAgent === 'automatic' ? 'auto' : 'onDemand') : board.supportsCardAgents ? t('noColumnAgent') : undefined} /><h3 title={column.purpose}>{column.name}</h3><PhaseMark team language={language} rules={column.rules} /><span className="count-pill">{cards.length}</span></div></div>
           {(showSettings || showCreate) && <div className="column-header-actions">
             {showSettings && ownMemberId && (hasColumnPlan ? <button className="column-settings-trigger" type="button" aria-label={t('configure', column.name)}
               aria-haspopup="dialog" aria-expanded={managedColumn === column.id} title={t('configureColumn')} onClick={() => setManagedColumn(column.id)}>

@@ -100,6 +100,26 @@ async function selectLocalProfile(host: HTMLElement) {
   });
 }
 
+it('says at the head of a shared column whether an agent belongs to it, as far as the server tells', async () => {
+  const view = setup(false);
+  const agent = { kind: 'codex', model: null, effort: 'high' };
+  const lane = (end: string, name: string, more: object = {}) => ({ id: uuid(end), name, startsAgent: false, ...more });
+  const columns = [{ ...board.columns[0]!, agent }, lane('000000000005', 'Later'), lane('000000000006', 'Auto', { startsAgent: true, agent })];
+  const heads = () => [...view.host.querySelectorAll<HTMLElement>('.board-column')].map(item =>
+    [item.dataset.runMode, item.querySelector('.column-indicator[role="img"]')?.getAttribute('aria-label') ?? null]);
+  const show = (key: string) => act(async () => view.root.render(<RemoteTeamBoardView key={key} workspaceId={workspaceId} projectId={projectId}
+    projectName="Synthetic app" onTeam={() => undefined} language="en" />));
+  try {
+    view.teamBoard.mockResolvedValue({ ...board, supportsCardAgents: true, columns });
+    await show('new');
+    expect(heads()).toEqual([['manual-agent', 'Agent starts on request'], ['manual', 'No column agent'], ['automatic', 'Agent starts automatically']]);
+    // An earlier server only says which columns start by themselves. The rest stays open.
+    view.teamBoard.mockResolvedValue({ ...board, columns: columns.map(({ id, name, startsAgent }) => ({ id, name, startsAgent })) });
+    await show('earlier');
+    expect(heads()).toEqual([['manual', null], ['manual', null], ['automatic', 'Agent starts automatically']]);
+  } finally { await view.cleanup(); }
+});
+
 it('keeps rights and planning in their menus and clears search, assignee and priority together', async () => {
   const view = setup(true, false, false, 'owner', { canAcceptPlan: true });
   const projectPlanning = vi.fn(), onTeam = vi.fn();
