@@ -807,6 +807,7 @@ const studio: StudioAPI = {
   },
   prepareTranscription: (language, model) => invoke('prepareTranscription', language, model),
   transcribe: (audio, language, id, model, detect) => invoke('transcribe', audio, language, id, model, detect),
+  previewTranscription: (audio, language, model, detect) => invoke('previewTranscription', audio, language, model, detect),
   cancelTranscription: (id) => invoke('cancelTranscription', id),
   onDeviceLocked: (callback) => {
     const listener = (): void => callback();

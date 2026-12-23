@@ -54,6 +54,17 @@ Branchloom fügt nur Text ein. Es drückt nie Enter und startet keinen Agenten. 
 
 In derselben Rubrik wählst du das Mikrofon und den Nachlauf. So lange hört das Mikrofon nach dem Loslassen noch zu, anfangs 0,25 Sekunden. Fehlt das gewählte Mikrofon, sagt Branchloom das und nimmt nicht stillschweigend ein anderes. Unter **Ausprobieren** kannst du alles testen, dieser Text wird nicht gespeichert. Alle Angaben gelten für dieses Gerät.
 
+### Text schon beim Sprechen
+
+Mit **Ausgewogen** zeigt die Anzeige am Fensterrand schon beim Sprechen, was Branchloom versteht. Dieser Text ist vorläufig und kann sich noch ändern. In dein Feld kommt nur der fertige Text, einmal und erst nach dem Loslassen. Was du selbst geschrieben hast, ändert Branchloom dabei nie.
+
+- Der erste Text erscheint nach etwa einer Sekunde. Muss Branchloom das Modell erst öffnen, dauert es drei bis vier Sekunden.
+- **Leicht** ist dafür zu langsam. Dort kommt der Text nach dem Loslassen.
+- Braucht ein Gerät zu lange, hört Branchloom für diese Aufnahme damit auf und sagt **Der Text kommt nach dem Loslassen.**
+- Die Aufnahme bleibt auch dafür nur im Arbeitsspeicher.
+
+Gemessen unter Linux mit zwei Rechenkernen und künstlicher Stimme: fertiger Text etwa eine Sekunde nach dem Loslassen bei sechs Sekunden Sprache, drei Sekunden bei 23 und siebeneinhalb Sekunden bei einer vollen Minute. Der fertige Text entsteht bewusst aus der ganzen Aufnahme. Aus einzelnen Stücken zusammengesetzt wäre er schneller da, hatte aber im Vergleich mehr Fehler (Englisch 26 statt 16 von 520 Wörtern).
+
 ### Nach dem Diktat senden
 
 Unter **Einstellungen > Spracheingabe > Nach dem Diktat senden** kannst du das private Projektgespräch, den Teamchat oder beide auswählen. Anfangs ist nichts ausgewählt, die Wahl gilt nur auf diesem Gerät.
@@ -97,7 +108,7 @@ Unter **Design** kannst du nach der Auswahl eines gespeicherten lokalen Elements
 
 ## Grenzen
 
-- Der Text entsteht nach dem Ende der Aufnahme. Text schon beim Sprechen, eine Taste außerhalb von Branchloom und Sprachausgabe gibt es noch nicht.
+- Eine Taste außerhalb von Branchloom und Sprachausgabe gibt es noch nicht.
 - Sie verwendet bewusst kein Cloud-Transkriptionsangebot und sendet keine Aufnahme an einen API-Anbieter. Die allgemeine Agent-CLI kann eigene Netzkommunikation ausführen; das ist von diesem Sprachpfad getrennt.
 - Offen sind Prüfungen mit echter Stimme, echtem Mikrofon und unter Windows.
 

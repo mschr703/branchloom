@@ -16,6 +16,10 @@
 :root[data-theme] .dictation-held textarea { width: 100%; min-height: 72px; resize: vertical; font-size: 14px; }
 .dictation-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .dictation-actions .primary-button { min-width: 0; max-width: 100%; }
+/** Room for three lines from the start, so that nothing moves while the words come. The last ones stay in sight. */
+.dictation-live { display: flex; flex-direction: column; justify-content: flex-end; height: 59px; margin: 10px 0 0; overflow: hidden; overflow-wrap: anywhere; }
+.dictation-live span { margin-bottom: auto; }
+.dictation-live[data-empty] { color: var(--muted); font-size: 13px; }
 @media (max-width: 600px) {
   .dictation-panel { bottom: 12px; }
   .dictation-state button, .dictation-actions button { min-height: 44px; }

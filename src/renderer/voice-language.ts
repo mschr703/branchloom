@@ -7,6 +7,8 @@ const strings = {
   title: line('Spracheingabe', 'Voice input', 'Saisie vocale', '语音输入', 'Голосовой ввод'),
   opening: line('Mikrofon wird geöffnet …', 'Opening the microphone …', 'Ouverture du microphone…', '正在打开麦克风…', 'Микрофон включается…'),
   recording: line('Aufnahme läuft', 'Recording', 'Enregistrement en cours', '正在录音', 'Идёт запись'),
+  liveWait: line('Der Text erscheint hier, während du sprichst.', 'The text appears here while you speak.', 'Le texte apparaît ici pendant que vous parlez.', '您说话时，文字会显示在这里。', 'Текст появляется здесь, пока вы говорите.'),
+  liveLate: line('Der Text kommt nach dem Loslassen.', 'The text comes after you let go.', 'Le texte viendra quand vous relâcherez la touche.', '松开按键后才会出现文字。', 'Текст появится, когда вы отпустите клавишу.'),
   working: line('Text wird erkannt …', 'Recognizing the text …', 'Reconnaissance du texte…', '正在识别文字…', 'Распознаётся текст…'),
   limit: line('Nach 60 Sekunden endet jede Aufnahme.', 'Every recording ends after 60 seconds.', 'Chaque enregistrement s’arrête après 60 secondes.', '每次录音最长 60 秒。', 'Любая запись заканчивается через 60 секунд.'),
   lost: line('Das Mikrofon wurde getrennt.', 'The microphone was disconnected.', 'Le microphone a été déconnecté.', '麦克风已断开。', 'Микрофон отключился.'),

@@ -1,8 +1,8 @@
 import { sendButton, type DictationChat } from './dictation-chat';
-import { dictationField, insertDictation, isTerminal, type WritingField } from './dictation-field';
+import { dictationField, insertDictation, isTerminal, joinWords, type WritingField } from './dictation-field';
 import { failureText } from './failure-text';
 import { isMouseShortcut, isShortcut } from './shortcuts';
-import { openMicrophone, recognize, VoiceError, type VoiceProblem, type VoiceRecording } from './voice-recorder';
+import { openMicrophone, preview, recognize, VoiceError, type VoiceProblem, type VoiceRecording } from './voice-recorder';
 import { voiceSettings } from './voice-settings';
 
 export type DictationNote = 'short' | 'noField' | 'secret' | 'locked' | 'notSent';
@@ -15,6 +15,8 @@ export type DictationPhase = { kind: 'idle' } | { kind: 'opening' }
   | { kind: 'failed'; problem: VoiceProblem | 'recognition'; detail: string };
 export interface DictationView {
   phase: DictationPhase;
+  /** Words shown while the person speaks and until the finished text is there. `late`: they come only after the recording. Null when the model has none to show. */
+  live: { text: string; late: boolean } | null;
   /** Words that did not go into a field by themselves. They wait until the person places or discards them. In a terminal they always do. */
   held: { text: string; reason: 'moved' | 'full' | 'terminal' } | null;
   /** Where waiting words would go. */
@@ -26,6 +28,9 @@ export const DICTATION_PANEL = 'data-dictation-panel';
 const SHORTEST_MS = 300;
 const NOTE_MS = 4000;
 const SEND_MS = 3000;
+const LIVE_MS = 700;
+/** Words that come later than this no longer help while speaking. */
+const LIVE_SLOW_MS = 3000;
 const inPanel = (element: Element | null) => Boolean(element?.closest(`[${DICTATION_PANEL}]`));
 /** A terminal that takes no input keeps the key for itself. */
 const keepsKeys = (element: Element | null) => Boolean(element?.closest('.xterm')) && !dictationField(element);
@@ -35,7 +40,7 @@ const writable = (element: Element | null) => { const field = dictationField(ele
 
 /** Records while the talk key is held and puts the words into the field the person is writing in. It sends only in a chat the person has chosen for that, and never what they typed. */
 export function createDictation() {
-  let view: DictationView = { phase: { kind: 'idle' }, held: null, target: null };
+  let view: DictationView = { phase: { kind: 'idle' }, live: null, held: null, target: null };
   const watchers = new Set<() => void>();
   let field: WritingField | null = null;
   let recording: VoiceRecording | null = null;
@@ -51,7 +56,7 @@ export function createDictation() {
   const show = (change: Partial<DictationView>) => { view = { ...view, ...change }; watchers.forEach(notify => notify()); };
   function phase(next: DictationPhase) {
     clearTimeout(timer);
-    show({ phase: next });
+    show({ phase: next, live: next.kind === 'working' ? view.live : null });
     if (next.kind === 'note' && next.note !== 'locked') timer = setTimeout(() => show({ phase: { kind: 'idle' } }), NOTE_MS);
   }
 
@@ -80,10 +85,33 @@ export function createDictation() {
       opening = null;
       recording = opened;
       phase({ kind: 'recording', microphone: opened.microphone, startedAt: opened.startedAt });
+      if (opened.live) void follow(opened);
     } catch (reason) {
       if (mine.signal.aborted) return;
       opening = null;
       phase({ kind: 'failed', problem: reason instanceof VoiceError ? reason.problem : 'failed', detail: '' });
+    }
+  }
+
+  /** Shows what was said so far. It is only to look at: the finished recording is recognized as a whole, and only that text goes into the field. */
+  async function follow(mine: VoiceRecording) {
+    let settled = '', from = 0, opened = false, pause = LIVE_MS;
+    show({ live: { text: '', late: false } });
+    for (;;) {
+      await new Promise(done => setTimeout(done, pause));
+      if (recording !== mine) return;
+      const clip = await mine.soFar(from).catch(() => null);
+      if (recording !== mine) return;
+      pause = LIVE_MS;
+      if (!clip) continue;
+      const asked = Date.now();
+      const heard = await preview(clip).catch(() => null);
+      if (recording !== mine) return;
+      // The first look also waits for the model to open.
+      if (!heard || opened && Date.now() - asked > LIVE_SLOW_MS) { show({ live: { text: '', late: true } }); return; }
+      opened = true;
+      const text = joinWords([settled, heard.text]);
+      if (heard.until) { from += heard.until; settled = text; pause = 0; } else show({ live: { text, late: false } });
     }
   }
 

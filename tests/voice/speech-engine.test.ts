@@ -94,6 +94,59 @@ describe('speech engine', () => {
     running().answer({ kind: 'text', text: 'Hallo' });
     await expect(words).resolves.toBe('Hallo');
   });
+
+  it('shows words while the person speaks, and the finished recording waits for that instead of failing', async () => {
+    const early = engine.preview(sound, german), final = engine.recognize(sound, german);
+    expect(running().kinds()).toEqual(['open', 'recognize']);
+    running().answer({ kind: 'text', text: ' Hallo ' });
+    await expect(early).resolves.toBe('Hallo');
+    await vi.waitFor(() => expect(running().kinds()).toEqual(['open', 'recognize', 'recognize']));
+    running().answer({ kind: 'text', text: 'Hallo Karte' });
+    await expect(final).resolves.toBe('Hallo Karte');
+    expect(FakeSpeechProcess.made).toHaveLength(1);
+  });
+
+  it('gives no words early while a finished recording is being recognized', async () => {
+    const final = engine.recognize(sound, german);
+    await expect(engine.preview(sound, german)).resolves.toBeNull();
+    expect(running().kinds()).toEqual(['open', 'recognize']);
+    running().answer({ kind: 'text', text: 'Hallo' });
+    await expect(final).resolves.toBe('Hallo');
+  });
+
+  it('leaves a second look out while the first one runs, and the finished recording still waits for the first one', async () => {
+    const early = engine.preview(sound, german);
+    await expect(engine.preview(sound, german)).resolves.toBeNull();
+    const final = engine.recognize(sound, german);
+    running().answer({ kind: 'text', text: 'Hallo' });
+    await expect(early).resolves.toBe('Hallo');
+    await vi.waitFor(() => expect(running().kinds()).toEqual(['open', 'recognize', 'recognize']));
+    running().answer({ kind: 'text', text: 'Hallo Karte' });
+    await expect(final).resolves.toBe('Hallo Karte');
+  });
+
+  it('has nothing to show for silence and does not ask the model about it', async () => {
+    await expect(engine.preview(new Float32Array(16_000), german)).resolves.toBe('');
+    expect(FakeSpeechProcess.made).toHaveLength(0);
+  });
+
+  it('keeps a failed look at the words to itself, and the finished recording opens the model again', async () => {
+    const early = engine.preview(sound, german); running().crash();
+    await expect(early).resolves.toBeNull();
+    const final = engine.recognize(sound, german);
+    expect(FakeSpeechProcess.made).toHaveLength(2);
+    running().answer({ kind: 'text', text: 'Hallo' });
+    await expect(final).resolves.toBe('Hallo');
+  });
+
+  it('ends at once when the person cancels while the recording still waits for the early words', async () => {
+    const stop = new AbortController(), early = engine.preview(sound, german), final = engine.recognize(sound, german, stop.signal);
+    stop.abort();
+    await expect(final).rejects.toThrow('abgebrochen');
+    await expect(early).resolves.toBeNull();
+    expect(running().ended).toBe(true);
+    expect(FakeSpeechProcess.made).toHaveLength(1);
+  });
 });
 
 // Needs downloaded models: BRANCHLOOM_TEST_SPEECH_MODELS=<folder with whisper-base and parakeet-v3>, *.wav beside them.

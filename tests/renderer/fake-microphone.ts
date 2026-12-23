@@ -10,6 +10,8 @@ export class FakeRecorder {
   ondataavailable?: ((event: { data: Blob }) => void) | null; onstop?: () => void; onerror?: () => void;
   constructor() { FakeRecorder.made.push(this); }
   start() { this.state = 'recording'; }
+  /** Sound that arrives while the recording goes on. */
+  hear() { this.ondataavailable?.({ data: new Blob(['x']) }); }
   stop() {
     if (this.state === 'inactive') throw new Error('InvalidStateError');
     this.state = 'inactive';
