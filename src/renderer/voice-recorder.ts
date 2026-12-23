@@ -45,7 +45,10 @@ async function plainSound(clip: ArrayBuffer): Promise<Uint8Array> {
 }
 
 /** The id lets the caller cancel the recognition. */
-export const recognize = (clip: Uint8Array, id: string) => window.studio.transcribe(clip, dictationLanguage(), id, voiceSettings().model);
+export function recognize(clip: Uint8Array, id: string): Promise<string> {
+  const { model, detect } = voiceSettings();
+  return window.studio.transcribe(clip, dictationLanguage(), id, model, detect);
+}
 
 /** One microphone, one recording. The card, the design request and the talk key share it. */
 let taken = false;

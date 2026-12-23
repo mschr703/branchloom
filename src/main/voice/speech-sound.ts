@@ -22,6 +22,14 @@ export function hasSound(samples: Float32Array): boolean {
   return loudest > QUIET && loudest > quietest * EVEN;
 }
 
+/** From the first to the last sound that is not far quieter than the loudest one. A held key records silence around the words. */
+export function spokenSeconds(samples: Float32Array): number {
+  const volumes = Array.from({ length: Math.floor(samples.length / WINDOW) }, (_, index) => loudness(samples, index * WINDOW));
+  const heard = Math.max(QUIET, volumes.reduce((loudest, volume) => Math.max(loudest, volume), 0) / 10);
+  const spoken = volumes.flatMap((volume, index) => volume > heard ? [index] : []);
+  return spoken.length ? (spoken.at(-1)! - spoken[0]! + 1) * WINDOW / SPEECH_RATE : 0;
+}
+
 /** Whisper listens to 30 seconds at a time. Longer recordings are cut at the quietest point of the last ten seconds. */
 export function splitSpeech(samples: Float32Array, seconds: number): Float32Array[] {
   const parts: Float32Array[] = [], limit = seconds * SPEECH_RATE;

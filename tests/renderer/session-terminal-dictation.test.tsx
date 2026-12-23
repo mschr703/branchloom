@@ -35,11 +35,11 @@ it('takes dictated words like typed ones while it runs', async () => {
   const { area, onInput, render } = await mount('running');
   expect(dictationField(area)).toBe(area);
   expect(fieldLabel(area)).toBe('Befehlsterminal');
-  expect(insertDictation(area, 'git status', 'de')).toBe(true);
+  expect(insertDictation(area, 'git status')).toBe(true);
   expect(onInput).toHaveBeenCalledWith('one', 'git status');
   await render('exited');
   expect(dictationField(area)).toBeNull();
-  expect(insertDictation(area, 'noch mehr', 'de')).toBe(false);
+  expect(insertDictation(area, 'noch mehr')).toBe(false);
   expect(onInput).toHaveBeenCalledTimes(1);
 });
 

@@ -19,13 +19,13 @@ export class DictationService {
     input.power.on('suspend', this.locked);
   }
 
-  async transcribe(audio: Uint8Array, language: DictationLanguage = DEFAULT_DICTATION_LANGUAGE, id?: string, model?: SpeechModelId): Promise<string> {
+  async transcribe(audio: Uint8Array, language: DictationLanguage = DEFAULT_DICTATION_LANGUAGE, id?: string, model?: SpeechModelId, detect = false): Promise<string> {
     if (id !== undefined && (typeof id !== 'string' || !/^[0-9a-f-]{36}$/.test(id) || [...this.running].some(run => run.id === id))) {
       throw new Error('Die Kennung dieser Aufnahme ist ungültig.');
     }
     const run = { id, stop: new AbortController() };
     this.running.add(run);
-    try { return await this.recognize(audio, language, model, run.stop.signal); }
+    try { return await this.recognize(audio, language, model, detect, run.stop.signal); }
     finally { this.running.delete(run); }
   }
 
@@ -46,16 +46,15 @@ export class DictationService {
     this.input.engine.stop();
   }
 
-  private target(language: DictationLanguage, chosen?: SpeechModelId): SpeechTarget | null {
+  private target(language: DictationLanguage, chosen?: SpeechModelId, detect = false): SpeechTarget | null {
     if (!isDictationLanguage(language)) throw new Error('Diese Diktatsprache wird nicht unterstützt.');
     if (chosen !== undefined && !isSpeechModelId(chosen)) throw new Error('Dieses Sprachmodell gibt es nicht.');
     const model = speechModelFor(language, chosen, this.input.models.ready());
-    // Parakeet hears the language by itself. Naming it would only open the model again after every change.
-    return model && { model, folder: this.input.models.path(model), language: model === 'whisper-base' ? speechModelCode(language) : '' };
+    return model && { model, folder: this.input.models.path(model), language: speechModelCode(language), detect: detect === true };
   }
 
-  private recognize(audio: Uint8Array, language: DictationLanguage, model: SpeechModelId | undefined, signal: AbortSignal): Promise<string> {
-    const target = this.target(language, model);
+  private recognize(audio: Uint8Array, language: DictationLanguage, model: SpeechModelId | undefined, detect: boolean, signal: AbortSignal): Promise<string> {
+    const target = this.target(language, model, detect);
     if (!target) {
       if (!this.input.pythonReady()) throw new Error('Für diese Diktatsprache ist noch kein Sprachmodell geladen. Das geht unter Einstellungen > Spracheingabe.');
       return transcribeAudio(audio, { ...this.input.options, language, signal });

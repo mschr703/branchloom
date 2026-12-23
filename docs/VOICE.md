@@ -72,6 +72,10 @@ In einer Karte und unter **Design** gibt es zusätzlich Knöpfe zum Aufnehmen. E
 
 Unter **Einstellungen > Spracheingabe** wählst du Deutsch, English, Français, 简体中文 oder Русский. Die Wahl gilt für alle Projekte auf diesem Gerät und ab der nächsten Aufnahme. Sie ist unabhängig von der Sprache der Oberfläche. Ohne eigene Wahl bleibt es bei Deutsch. Branchloom übersetzt nichts. **Leicht** bekommt die Sprache fest vorgegeben. **Ausgewogen** erkennt sie selbst, die Wahl entscheidet dort nur, ob das Modell passt. Für Chinesisch brauchst du **Leicht**.
 
+Sprichst du mehrere dieser Sprachen, schalte **Sprache automatisch erkennen** ein. Anfangs ist es aus. **Leicht** hört dann die Sprache jeder Aufnahme heraus. Die gewählte Diktatsprache gilt weiter, wenn du weniger als eine Sekunde sprichst oder das Modell eine Sprache zu hören glaubt, die Branchloom nicht anbietet. Innerhalb einer Aufnahme solltest du bei einer Sprache bleiben.
+
+Der Grund für die Grenze sind 255 kurze Aufnahmen mit **künstlicher Stimme** in allen fünf Sprachen. Ab einer Sekunde hörte das Modell 196 von 199 Mal die richtige Sprache, darunter 49 von 56 Mal. Aus „Ja, bitte“ wurde dort „Yeah, Peter“. Die drei Fehler ab einer Sekunde waren Sprachen außerhalb der Auswahl. Mit der Einrichtung über Python gilt immer die gewählte Diktatsprache.
+
 Unter **Design** kannst du nach der Auswahl eines gespeicherten lokalen Elements **Wunsch als Karte vorbereiten** öffnen. Die Aufnahme startet erst mit **Wunsch aufnehmen**. Nach **Aufnahme beenden** erscheint die lokale Transkription in einem bearbeitbaren Feld; alternativ kannst du den Wunsch direkt eintippen. Erst der Klick auf **Karte mit Beleg speichern** speichert eine Board-Karte und den zuvor geprüften Design-Beleg. Mikrofonablehnung, leere Aufnahme und fehlendes Modell zeigen einen Fehler; ein ungespeicherter Entwurf kann verworfen werden. Das Aufnehmen allein startet keinen Agenten.
 
 ## Grenzen

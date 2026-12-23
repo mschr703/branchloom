@@ -1,5 +1,3 @@
-import type { DictationLanguage } from '../shared/dictation-language';
-
 export type WritingField = HTMLInputElement | HTMLTextAreaElement;
 
 /** A terminal has its own way in, and what arrives there is typed into a running program. */
@@ -42,11 +40,13 @@ export function fieldLabel(field: WritingField): string {
   return name.length > 40 ? name.slice(0, 39).trimEnd() + '…' : name;
 }
 
-const joined = /[\s([{„“‚‘«"'/\-]$|^$/u;
-const closing = /^[\s.,;:!?…)\]}”’»"'/]|^$/u;
+/** Chinese is written without spaces between words. */
+const joined = /[\s([{„“‚‘«"'/\-\p{Script=Han}、。《》（），：；？！]$|^$/u;
+const closing = /^[\s.,;:!?…)\]}”’»"'/\p{Script=Han}、。《》（），：；？！]|^$/u;
+const chinese = /[\p{Script=Han}、。《》（），：；？！]$/u;
 
 /** Puts dictated words where the caret is and never over selected text. False, and nothing changes, when they do not fit. */
-export function insertDictation(field: WritingField, text: string, language: DictationLanguage): boolean {
+export function insertDictation(field: WritingField, text: string): boolean {
   const terminal = terminals.get(field);
   if (terminal) {
     if (!terminal.ready()) return false;
@@ -57,8 +57,7 @@ export function insertDictation(field: WritingField, text: string, language: Dic
   const words = text.replace(/[\s\p{Cc}]+/gu, ' ').trim();
   const at = field.selectionEnd ?? field.value.length;
   const before = field.value.slice(0, at); const after = field.value.slice(at);
-  const spaced = language !== 'zh-CN';
-  const part = (spaced && !joined.test(before) && !closing.test(words) ? ' ' : '') + words + (spaced && !closing.test(after) ? ' ' : '');
+  const part = (joined.test(before) || closing.test(words) ? '' : ' ') + words + (chinese.test(words) || closing.test(after) ? '' : ' ');
   if (field.maxLength >= 0 && field.value.length + part.length > field.maxLength) return false;
   field.setSelectionRange(at, at);
   // The browser's own editing keeps Ctrl+Z working. It writes into the field that has the focus.

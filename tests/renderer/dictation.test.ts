@@ -49,7 +49,7 @@ it('records while the key is held and puts the words at the caret', async () => 
   expect(track.stop).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(track.stop).toHaveBeenCalledTimes(1);
-  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'de', expect.any(String), 'whisper-base');
+  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'de', expect.any(String), 'whisper-base', false);
   expect(field().value).toBe('Bitte heute testen prüfen');
   expect(phase()).toEqual({ kind: 'idle' });
 });

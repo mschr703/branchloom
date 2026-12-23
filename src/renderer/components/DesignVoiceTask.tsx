@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { DesignSelection } from '../../shared/design-inspection';
 import type { CardDesignContextCandidate, Column, QueueState } from '../../shared/types';
 import { dictationLanguage } from '../dictation-language';
+import { voiceSettings } from '../voice-settings';
 import { LANGUAGE_OPTIONS } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { useVoiceClip } from '../use-voice-clip';
@@ -60,7 +61,7 @@ export function DesignVoiceTask({ projectId, selection, prefillDescription = '',
       {description.length > 5000 ? <p className="inline-error" role="alert">Der Entwurf ist länger als 5000 Zeichen. Kürze den Text vor dem Speichern.</p> : null}
       <div className="design-voice-actions"><button type="button" className="secondary-button" disabled={voice.state === 'opening' || voice.state === 'working' || saving} onClick={voice.toggle}>{voice.state === 'working' ? 'Transkribiere…' : voice.state === 'recording' ? 'Aufnahme beenden' : 'Wunsch aufnehmen'}</button>
         {busy && <button type="button" className="secondary-button" onClick={voice.cancel}>Aufnahme verwerfen</button>}
-        <span role="status">{voice.state === 'recording' ? 'Aufnahme läuft · maximal 60 Sekunden' : voice.state === 'working' ? 'Lokale Transkription läuft' : `Diktatsprache: ${LANGUAGE_OPTIONS.find(({ value }) => value === dictationLanguage())!.label}. Text vor dem Speichern prüfen und bearbeiten.`}</span></div>
+        <span role="status">{voice.state === 'recording' ? 'Aufnahme läuft · maximal 60 Sekunden' : voice.state === 'working' ? 'Lokale Transkription läuft' : `Diktatsprache: ${LANGUAGE_OPTIONS.find(({ value }) => value === dictationLanguage())!.label}${voiceSettings().detect ? ' oder automatisch erkannt' : ''}. Text vor dem Speichern prüfen und bearbeiten.`}</span></div>
       <label>Board-Spalte<select value={columnId} onChange={(event) => setColumnId(event.target.value)}>{columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label>
       {queueState === 'running' ? <p className="inline-error" role="alert">Warteschlange läuft. Pausiere sie vor dem Anlegen dieser Karte.</p> : null}
       <div className="design-voice-actions"><button type="submit" className="primary-button" disabled={!candidate || !columnId || !title.trim() || description.trim().length < 3 || description.length > 5000 || busy || saving || queueState === 'running'}>{saving ? 'Speichere…' : 'Karte mit Beleg speichern'}</button><button type="button" className="secondary-button" disabled={saving} onClick={onCancel}>Verwerfen</button></div>

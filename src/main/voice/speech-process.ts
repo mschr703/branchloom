@@ -1,10 +1,11 @@
 import type { SpeechModelId } from '../../shared/speech-models';
 import type { ModelInstall } from './speech-install';
+import type { Hearing } from './speech-language';
 
 export type SpeechRequest =
   | { kind: 'install'; install: ModelInstall }
-  | { kind: 'open'; model: SpeechModelId; folder: string; language: string; threads: number }
-  | { kind: 'recognize'; samples: Float32Array };
+  | { kind: 'open'; model: SpeechModelId; folder: string; threads: number }
+  | { kind: 'recognize'; samples: Float32Array } & Hearing;
 export type SpeechReply =
   | { kind: 'progress'; step: 'checking' | 'unpacking'; done: number }
   | { kind: 'installed' }

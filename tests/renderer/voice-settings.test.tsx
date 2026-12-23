@@ -64,6 +64,19 @@ it('sets the run-on', async () => {
   expect(voiceSettings().tail).toBe(0);
 });
 
+it('detects the language only when asked to, and says when the chosen one still counts', async () => {
+  await show();
+  const box = host.querySelector<HTMLInputElement>('input[name="detect-language"]')!;
+  expect(box.checked).toBe(false);
+  expect(voiceSettings().detect).toBe(false);
+  expect(box.closest('label')!.textContent).toContain('Sprache automatisch erkennen');
+  expect(host.querySelector('#' + box.getAttribute('aria-describedby'))!.textContent).toContain('sehr kurze');
+  await act(async () => box.click());
+  expect(voiceSettings().detect).toBe(true);
+  localStorage.setItem('branchloom:voice', JSON.stringify({ detect: 'yes' }));
+  expect(voiceSettings().detect).toBe(false);
+});
+
 it('has a place to try the key that nothing saves', async () => {
   await show();
   const field = host.querySelector<HTMLTextAreaElement>('#voice-try')!;

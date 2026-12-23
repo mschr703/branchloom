@@ -1,9 +1,10 @@
 import { availableParallelism } from 'node:os';
 import type { SpeechModelId } from '../../shared/speech-models';
+import type { Hearing } from './speech-language';
 import type { SpeechProcess, SpeechReply, StartSpeechProcess } from './speech-process';
 import { hasSound } from './speech-sound';
 
-export interface SpeechTarget { model: SpeechModelId; folder: string; language: string }
+export interface SpeechTarget extends Hearing { model: SpeechModelId; folder: string }
 const IDLE_MS = 120_000, LIMIT_MS = 120_000;
 const silent = () => new Error('Keine verständliche Sprache erkannt.');
 
@@ -33,7 +34,7 @@ export class SpeechEngine {
     try {
       const reply = await new Promise<SpeechReply>((resolve, reject) => {
         this.waiting = result => { this.waiting = null; if (result instanceof Error) reject(result); else resolve(result); };
-        process.send({ kind: 'recognize', samples });
+        process.send({ kind: 'recognize', samples, language: target.language, detect: target.detect });
       });
       if (reply.kind !== 'text') {
         this.stop();
@@ -63,8 +64,8 @@ export class SpeechEngine {
     if (this.process) this.idle = setTimeout(() => this.stop(), IDLE_MS);
   }
 
-  private open(target: SpeechTarget): SpeechProcess {
-    const wanted = JSON.stringify([target.model, target.folder, target.language]);
+  private open({ model, folder }: SpeechTarget): SpeechProcess {
+    const wanted = JSON.stringify([model, folder]);
     if (this.process && this.opened === wanted) { this.rest(); return this.process; }
     this.stop();
     const process = this.process = this.start();
@@ -75,7 +76,7 @@ export class SpeechEngine {
       this.waiting?.(new Error('Die Spracherkennung wurde unerwartet beendet.'));
       this.stop();
     });
-    process.send({ kind: 'open', ...target, threads: Math.max(1, Math.min(4, availableParallelism() >> 1)) });
+    process.send({ kind: 'open', model, folder, threads: Math.max(1, Math.min(4, availableParallelism() >> 1)) });
     this.rest();
     return process;
   }

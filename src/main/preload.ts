@@ -797,7 +797,7 @@ const studio: StudioAPI = {
     return () => ipcRenderer.removeListener('studio:speech-setup', listener);
   },
   prepareTranscription: (language, model) => invoke('prepareTranscription', language, model),
-  transcribe: (audio, language, id, model) => invoke('transcribe', audio, language, id, model),
+  transcribe: (audio, language, id, model, detect) => invoke('transcribe', audio, language, id, model, detect),
   cancelTranscription: (id) => invoke('cancelTranscription', id),
   onDeviceLocked: (callback) => {
     const listener = (): void => callback();

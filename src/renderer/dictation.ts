@@ -1,5 +1,4 @@
 import { dictationField, insertDictation, isTerminal, type WritingField } from './dictation-field';
-import { dictationLanguage } from './dictation-language';
 import { failureText } from './failure-text';
 import { isMouseShortcut, isShortcut } from './shortcuts';
 import { openMicrophone, recognize, VoiceError, type VoiceProblem, type VoiceRecording } from './voice-recorder';
@@ -109,7 +108,7 @@ export function createDictation() {
     running = null;
     const here = field?.isConnected && document.activeElement === field && writable(field);
     const asks = isTerminal(field);
-    const placed = here && !asks && insertDictation(field!, text, dictationLanguage());
+    const placed = here && !asks && insertDictation(field!, text);
     if (!placed) show({ held: { text: [view.held?.text, text].filter(Boolean).join(' '), reason: !here ? 'moved' : asks ? 'terminal' : 'full' } });
     phase({ kind: 'idle' });
   }
@@ -188,7 +187,7 @@ export function createDictation() {
       if (!held) return;
       if (!target?.isConnected || !writable(target)) { show({ target: null }); return; }
       target.focus();
-      if (insertDictation(target, held.text, dictationLanguage())) show({ held: null }); else show({ held: { ...held, reason: 'full' } });
+      if (insertDictation(target, held.text)) show({ held: null }); else show({ held: { ...held, reason: 'full' } });
     },
     discard() {
       const { target } = view, back = inPanel(document.activeElement);

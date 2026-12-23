@@ -7,6 +7,7 @@ import { DesignVoiceTask } from '../../src/renderer/components/DesignVoiceTask';
 import { ProjectSettingsView } from '../../src/renderer/components/ProjectSettingsView';
 import { dictationLanguage, saveDictationLanguage } from '../../src/renderer/dictation-language';
 import { persistLanguage } from '../../src/renderer/language';
+import { saveVoiceSettings } from '../../src/renderer/voice-settings';
 import type { DesignSelection } from '../../src/shared/design-inspection';
 import type { ProjectSnapshot } from '../../src/shared/types';
 import { installMicrophone, prepareTranscription, removeMicrophone, speechSetup } from './fake-microphone';
@@ -94,7 +95,7 @@ it('sends the chosen language with a card dictation and only fills the text fiel
   await act(async () => root.render(createElement(CardPanel, { card: snapshot.cards[0]!, snapshot, mutate,
     onClose: () => undefined, onOpenCard: () => undefined })));
   await click('Sprechen'); await click('Aufnahme beenden');
-  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'en', expect.any(String), 'whisper-base');
+  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'en', expect.any(String), 'whisper-base', false);
   expect([...host.querySelectorAll('textarea')].some(item => item.value === 'dictated text')).toBe(true);
   expect(mutate).not.toHaveBeenCalled();
 });
@@ -105,5 +106,9 @@ it('sends the chosen language with a design request and names it next to the but
     queueState: 'off', onOpenCard: () => undefined, onCreated: () => undefined, onCancel: () => undefined })));
   expect(host.textContent).toContain('Diktatsprache: 简体中文');
   await click('Wunsch aufnehmen'); await click('Aufnahme beenden');
-  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'zh-CN', expect.any(String), 'whisper-base');
+  expect(transcribe).toHaveBeenCalledWith(expect.any(Uint8Array), 'zh-CN', expect.any(String), 'whisper-base', false);
+  saveVoiceSettings({ detect: true });
+  await act(async () => root.render(createElement(DesignVoiceTask, { key: 'again', projectId: 'p', selection, columns: snapshot.columns,
+    queueState: 'off', onOpenCard: () => undefined, onCreated: () => undefined, onCancel: () => undefined })));
+  expect(host.textContent).toContain('Diktatsprache: 简体中文 oder automatisch erkannt.');
 });

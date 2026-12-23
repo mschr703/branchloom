@@ -9,6 +9,9 @@ export function isDictationLanguage(value: unknown): value is DictationLanguage 
   return typeof value === 'string' && Object.hasOwn(modelCodes, value);
 }
 
+/** Whether a language that a speech model names is one of the offered ones. */
+export const isSpeechModelCode = (code: unknown): boolean => (Object.values(modelCodes) as unknown[]).includes(code);
+
 export function speechModelCode(language: DictationLanguage): string {
   return modelCodes[language];
 }

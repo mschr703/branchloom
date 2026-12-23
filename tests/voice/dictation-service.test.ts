@@ -86,17 +86,17 @@ it('leaves no speech model behind when the app closes', async () => {
   expect(announce).not.toHaveBeenCalled();
 });
 
-it('uses a downloaded model, the chosen one first, and hands over the language only where it matters', async () => {
+it('uses a downloaded model, the chosen one first, and hands over the language', async () => {
   const { dictation, spawnProcess } = service();
   native.ready = ['whisper-base', 'parakeet-v3'];
   native.recognize.mockResolvedValue('Hallo');
   await expect(dictation.transcribe(wav, 'ru', id, 'parakeet-v3')).resolves.toBe('Hallo');
   await dictation.transcribe(wav, 'ru', id);
-  await dictation.transcribe(wav, 'zh-CN', id, 'parakeet-v3');
+  await dictation.transcribe(wav, 'zh-CN', id, 'parakeet-v3', true);
   expect(native.recognize.mock.calls.map(call => call[1])).toEqual([
-    { model: 'parakeet-v3', folder: '/models/parakeet-v3', language: '' },
-    { model: 'whisper-base', folder: '/models/whisper-base', language: 'ru' },
-    { model: 'whisper-base', folder: '/models/whisper-base', language: 'zh' }]);
+    { model: 'parakeet-v3', folder: '/models/parakeet-v3', language: 'ru', detect: false },
+    { model: 'whisper-base', folder: '/models/whisper-base', language: 'ru', detect: false },
+    { model: 'whisper-base', folder: '/models/whisper-base', language: 'zh', detect: true }]);
   expect(native.recognize.mock.calls[0]![0]).toHaveLength(16_000);
   expect(spawnProcess).not.toHaveBeenCalled();
 });
@@ -133,7 +133,7 @@ it('opens the model early, but never for Python', () => {
   expect(native.prepare).not.toHaveBeenCalled();
   native.ready = ['parakeet-v3'];
   dictation.prepare('de', 'parakeet-v3');
-  expect(native.prepare).toHaveBeenCalledWith({ model: 'parakeet-v3', folder: '/models/parakeet-v3', language: '' });
+  expect(native.prepare).toHaveBeenCalledWith({ model: 'parakeet-v3', folder: '/models/parakeet-v3', language: 'de', detect: false });
   dictation.dispose();
   expect(native.stop).toHaveBeenCalled();
 });

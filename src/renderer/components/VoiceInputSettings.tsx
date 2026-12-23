@@ -36,7 +36,7 @@ export function VoiceInputSettings({ language }: { language: LanguagePreference 
   const keys = useShortcuts().dictate;
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState('');
-  const [{ tail, microphone }, setSettings] = useState(voiceSettings);
+  const [{ tail, microphone, detect }, setSettings] = useState(voiceSettings);
   const microphones = useMicrophones();
   const save = (change: Parameters<typeof saveVoiceSettings>[0]) => { saveVoiceSettings(change); setSettings(voiceSettings()); };
   const title = shortcutTitle('dictate', language);
@@ -67,6 +67,10 @@ export function VoiceInputSettings({ language }: { language: LanguagePreference 
       </select><small>{t.tailHint}</small></label>
     </div>
     <DictationLanguageSettings language={language} />
+    <div className="voice-detect">
+      <label><input type="checkbox" name="detect-language" checked={detect} aria-describedby="voice-detect-hint" onChange={event => save({ detect: event.target.checked })} />{t.detect}</label>
+      <p id="voice-detect-hint">{t.detectHint}</p>
+    </div>
     <div className="voice-settings voice-try">
       <label htmlFor="voice-try">{t.tryOut}<small>{t.tryHint}</small></label>
       <textarea id="voice-try" rows={3} placeholder={keys.length ? undefined : t.tryNoKey} />

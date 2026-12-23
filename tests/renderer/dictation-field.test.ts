@@ -57,37 +57,42 @@ function field(value: string, start: number, end = start, attributes = '') {
 
 it('puts the words where the caret is, with the spaces a person would type', () => {
   let element = field('Bitte prüfen.', 5);
-  expect(insertDictation(element, 'heute noch', 'de')).toBe(true);
+  expect(insertDictation(element, 'heute noch')).toBe(true);
   expect(element.value).toBe('Bitte heute noch prüfen.');
   expect(element.selectionStart).toBe('Bitte heute noch'.length);
-  element = field('', 0); insertDictation(element, 'Hallo', 'de'); expect(element.value).toBe('Hallo');
-  element = field('Erste Zeile\n', 12); insertDictation(element, 'Zweite', 'de'); expect(element.value).toBe('Erste Zeile\nZweite');
-  element = field('(', 1); insertDictation(element, 'siehe oben', 'de'); expect(element.value).toBe('(siehe oben');
-  element = field('Fertig', 6); insertDictation(element, '.', 'de'); expect(element.value).toBe('Fertig.');
+  element = field('', 0); insertDictation(element, 'Hallo'); expect(element.value).toBe('Hallo');
+  element = field('Erste Zeile\n', 12); insertDictation(element, 'Zweite'); expect(element.value).toBe('Erste Zeile\nZweite');
+  element = field('(', 1); insertDictation(element, 'siehe oben'); expect(element.value).toBe('(siehe oben');
+  element = field('Fertig', 6); insertDictation(element, '.'); expect(element.value).toBe('Fertig.');
 });
 
 it('adds no spaces between Chinese characters', () => {
   const element = field('请检查看板', 3);
-  insertDictation(element, '今天的', 'zh-CN');
+  insertDictation(element, '今天的');
   expect(element.value).toBe('请检查今天的看板');
+  insertDictation(element, 'Code Review');
+  expect(element.value).toBe('请检查今天的Code Review看板');
+  const end = field('Karte', 5);
+  insertDictation(end, '已经完成了。'); insertDictation(end, '好的');
+  expect(end.value).toBe('Karte已经完成了。好的');
 });
 
 it('never replaces selected text', () => {
   const element = field('Das bleibt stehen', 0, 17);
-  insertDictation(element, 'und das kommt dazu', 'de');
+  insertDictation(element, 'und das kommt dazu');
   expect(element.value).toBe('Das bleibt stehen und das kommt dazu');
 });
 
 it('never brings a line break that could send a message', () => {
   const element = field('', 0);
-  insertDictation(element, 'eins\r\nzwei\nenter\u0000', 'de');
+  insertDictation(element, 'eins\r\nzwei\nenter\u0000');
   expect(element.value).toBe('eins zwei enter');
 });
 
 it('reports the change so the form keeps it', () => {
   const element = field('', 0); const heard = vi.fn();
   document.body.addEventListener('input', heard);
-  insertDictation(element, 'Hallo', 'de');
+  insertDictation(element, 'Hallo');
   expect(heard).toHaveBeenCalledTimes(1);
 });
 
@@ -95,13 +100,13 @@ it('uses the editor of the browser when there is one, so one step back removes i
   const element = field('Bitte', 5);
   const command = vi.fn(() => { element.value = 'Bitte heute'; return true; });
   Object.defineProperty(document, 'execCommand', { configurable: true, value: command });
-  expect(insertDictation(element, 'heute', 'de')).toBe(true);
+  expect(insertDictation(element, 'heute')).toBe(true);
   expect(command).toHaveBeenCalledWith('insertText', false, ' heute');
   expect(element.value).toBe('Bitte heute');
 });
 
 it('leaves the field alone when the words do not fit', () => {
   const element = field('12345', 5, 5, 'maxlength="8"');
-  expect(insertDictation(element, 'zu lang', 'de')).toBe(false);
+  expect(insertDictation(element, 'zu lang')).toBe(false);
   expect(element.value).toBe('12345');
 });

@@ -2158,9 +2158,9 @@ function installIpc(): void {
   bind('removeSpeechModel', speech.remove);
   bind('openSpeechModelPage', speech.open);
   bind('prepareTranscription', (...[language, model]: Parameters<StudioAPI['prepareTranscription']>) => speech.dictation.prepare(language, model));
-  bind('transcribe', (...[audio, language, id, model]: Parameters<StudioAPI['transcribe']>) => {
+  bind('transcribe', (...[audio, language, id, model, detect]: Parameters<StudioAPI['transcribe']>) => {
     if (!(audio instanceof Uint8Array) || audio.byteLength === 0 || audio.byteLength > 8 * 1024 * 1024) throw new Error('Die Audioaufnahme muss zwischen 1 Byte und 8 MiB groß sein.');
-    return speech.dictation.transcribe(audio, language, id, model);
+    return speech.dictation.transcribe(audio, language, id, model, detect);
   });
   bind('cancelTranscription', (id: string) => speech.dictation.cancel(id));
   bind('browserState', () => browser?.state());

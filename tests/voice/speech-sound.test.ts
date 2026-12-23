@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasSound, splitSpeech } from '../../src/main/voice/speech-sound';
+import { hasSound, splitSpeech, spokenSeconds } from '../../src/main/voice/speech-sound';
 
 const second = 16_000;
 const tone = (seconds: number, volume = 0.3) => Float32Array.from({ length: seconds * second }, (_, index) => volume * Math.sin(index / 6));
@@ -13,6 +13,13 @@ describe('recorded sound', () => {
     expect(hasSound(noise)).toBe(false);
     expect(hasSound(join(new Float32Array(2 * second), tone(0.4, 0.05)))).toBe(true);
     expect(hasSound(new Float32Array(0))).toBe(false);
+  });
+
+  it('measures how long someone spoke, without the silence before and after', () => {
+    expect(spokenSeconds(tone(2))).toBeCloseTo(2, 1);
+    expect(spokenSeconds(join(new Float32Array(3 * second), tone(0.8), new Float32Array(second)))).toBeCloseTo(0.8, 0);
+    expect(spokenSeconds(join(tone(0.5), new Float32Array(second), tone(0.5)))).toBeCloseTo(2, 1);
+    expect(spokenSeconds(new Float32Array(second))).toBe(0);
   });
 
   it('cuts a long recording where it is quiet and loses nothing', () => {

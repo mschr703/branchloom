@@ -980,8 +980,8 @@ export interface StudioAPI {
   onSpeechSetup(callback: (setup: import('./speech-models').SpeechSetup) => void): () => void;
   /** Opens the speech model while the person is still speaking. */
   prepareTranscription(language: import('./dictation-language').DictationLanguage, model?: import('./speech-models').SpeechModelId): Promise<void>;
-  /** The id lets `cancelTranscription` end this recognition. The model is the one the person prefers. */
-  transcribe(audio: Uint8Array, language?: import('./dictation-language').DictationLanguage, id?: string, model?: import('./speech-models').SpeechModelId): Promise<string>;
+  /** The id lets `cancelTranscription` end this recognition. The model is the one the person prefers. With `detect` it may hear another language than the named one. */
+  transcribe(audio: Uint8Array, language?: import('./dictation-language').DictationLanguage, id?: string, model?: import('./speech-models').SpeechModelId, detect?: boolean): Promise<string>;
   cancelTranscription(id: string): Promise<void>;
   /** The computer was locked or went to sleep. A recording must not go on behind that. */
   onDeviceLocked(callback: () => void): () => void;

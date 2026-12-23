@@ -125,13 +125,13 @@ it('uses exactly the chosen microphone and never falls back to another one', asy
 });
 
 it('starts with a short run-on, and ignores damaged settings', () => {
-  expect(voiceSettings()).toEqual({ tail: 250, microphone: '', model: 'whisper-base' });
+  expect(voiceSettings()).toEqual({ tail: 250, microphone: '', model: 'whisper-base', detect: false });
   localStorage.setItem('branchloom:voice', '{"tail":99999,"microphone":7,"model":"../other"}');
-  expect(voiceSettings()).toEqual({ tail: 250, microphone: '', model: 'whisper-base' });
+  expect(voiceSettings()).toEqual({ tail: 250, microphone: '', model: 'whisper-base', detect: false });
   localStorage.setItem('branchloom:voice', 'null');
-  expect(voiceSettings()).toEqual({ tail: 250, microphone: '', model: 'whisper-base' });
+  expect(voiceSettings()).toEqual({ tail: 250, microphone: '', model: 'whisper-base', detect: false });
   saveVoiceSettings({ tail: 0 });
-  expect(voiceSettings()).toEqual({ tail: 0, microphone: '', model: 'whisper-base' });
+  expect(voiceSettings()).toEqual({ tail: 0, microphone: '', model: 'whisper-base', detect: false });
 });
 
 it('mixes both channels of a headset and cuts what goes past the limit', async () => {
@@ -165,7 +165,7 @@ it('records when the app cannot tell what is set up, because the recognition say
 });
 
 it('opens the chosen model while the person speaks, and recognizes with it', async () => {
-  saveVoiceSettings({ model: 'parakeet-v3' });
+  saveVoiceSettings({ model: 'parakeet-v3', detect: true });
   const transcribe = vi.fn().mockResolvedValue('Hallo');
   vi.stubGlobal('studio', { speechSetup, prepareTranscription, transcribe });
   prepareTranscription.mockRejectedValue(new Error('raw'));
@@ -173,5 +173,5 @@ it('opens the chosen model while the person speaks, and recognizes with it', asy
   expect(prepareTranscription).toHaveBeenCalledWith('de', 'parakeet-v3');
   const clip = await recording.finish();
   await expect(recognize(clip, 'one')).resolves.toBe('Hallo');
-  expect(transcribe).toHaveBeenCalledWith(clip, 'de', 'one', 'parakeet-v3');
+  expect(transcribe).toHaveBeenCalledWith(clip, 'de', 'one', 'parakeet-v3', true);
 });
