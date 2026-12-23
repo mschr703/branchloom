@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectMilestone } from '../../shared/milestones';
+import { failureText } from '../failure-text';
+import { useTaskToolText, type TaskToolText } from './task-tool-phrases-language';
 
 export interface MilestoneImagePair {
   before: { milestone: ProjectMilestone; image: string };
@@ -29,20 +31,22 @@ export async function loadMilestoneImagePair(
   return { before: { milestone: before, image: beforeImage }, after: { milestone: after, image: afterImage } };
 }
 
-function optionText(item: ProjectMilestone): string {
-  return `${item.label} · ${new Date(item.createdAt).toLocaleString()} · ${item.commit.slice(0, 12)}`;
+function optionText(t: TaskToolText, item: ProjectMilestone): string {
+  return `${item.label} · ${t.date(item.createdAt)} · ${item.commit.slice(0, 12)}`;
 }
 
 export function MilestoneImagePairView({ pair, onImageError }: { pair: MilestoneImagePair; onImageError: () => void }) {
-  return <div className="milestones-image-compare-grid" aria-label="Bildvergleich">
+  const t = useTaskToolText();
+  return <div className="milestones-image-compare-grid" aria-label={t('Bildvergleich')}>
     {([pair.before, pair.after] as const).map((entry, index) => <figure key={entry.milestone.id}>
-      <figcaption><strong>{index === 0 ? 'Vorher' : 'Nachher'} · {entry.milestone.label}</strong><span>{new Date(entry.milestone.previewCapturedAt ?? entry.milestone.createdAt).toLocaleString()} · {entry.milestone.commit.slice(0, 12)}</span><span>{entry.milestone.previewSource}</span></figcaption>
-      <img src={entry.image} alt={`${index === 0 ? 'Vorher' : 'Nachher'}: lokale Vorschauaufnahme ${entry.milestone.label}`} onError={onImageError} />
+      <figcaption><strong>{index === 0 ? t('Vorher') : t('Nachher')} · {entry.milestone.label}</strong><span>{t.date(entry.milestone.previewCapturedAt ?? entry.milestone.createdAt)} · {entry.milestone.commit.slice(0, 12)}</span><span>{entry.milestone.previewSource}</span></figcaption>
+      <img src={entry.image} alt={t('{0}: lokale Vorschauaufnahme {1}', index === 0 ? t('Vorher') : t('Nachher'), entry.milestone.label)} onError={onImageError} />
     </figure>)}
   </div>;
 }
 
 export function MilestoneImageCompare({ projectId, milestones }: { projectId: string; milestones: ProjectMilestone[] }) {
+  const t = useTaskToolText();
   const available = milestones.filter((item) => item.projectId === projectId && item.previewAvailable);
   const [beforeId, setBeforeId] = useState('');
   const [afterId, setAfterId] = useState('');
@@ -67,23 +71,23 @@ export function MilestoneImageCompare({ projectId, milestones }: { projectId: st
       const loaded = await loadMilestoneImagePair(projectId, milestones, beforeId, afterId, (input) => window.studio.milestonePreviewImage(input));
       if (current === request.current) setPair(loaded);
     } catch (reason) {
-      if (current === request.current) setError(reason instanceof Error ? reason.message : String(reason));
+      if (current === request.current) setError(failureText(reason));
     } finally {
       if (current === request.current) setBusy(false);
     }
   }
 
   return <section className="milestones-image-compare" aria-labelledby="milestones-image-compare-heading">
-    <h3 id="milestones-image-compare-heading">Zwei Aufnahmen vergleichen</h3>
-    <p>Wähle zwei lokale Vorschauen. Das Bild des Servers kann vom gespeicherten Git-Stand abweichen.</p>
-    {available.length < 2 ? <p className="milestones-empty" role="status">Für einen Bildvergleich brauchst du zwei Stände mit Vorschau. Bisher verfügbar · {available.length}</p> : <>
+    <h3 id="milestones-image-compare-heading">{t('Zwei Aufnahmen vergleichen')}</h3>
+    <p>{t('Wähle zwei lokale Vorschauen. Das Bild des Servers kann vom gespeicherten Git-Stand abweichen.')}</p>
+    {available.length < 2 ? <p className="milestones-empty" role="status">{t('Für einen Bildvergleich brauchst du zwei Stände mit Vorschau. Bisher verfügbar')} · {available.length}</p> : <>
       <div className="milestones-image-compare-controls">
-        <label>Vorher<select value={beforeId} onChange={(event) => changeBefore(event.target.value)}><option value="">Aufnahme wählen</option>{available.map((item) => <option key={item.id} value={item.id}>{optionText(item)}</option>)}</select></label>
-        <label>Nachher<select value={afterId} onChange={(event) => changeAfter(event.target.value)}><option value="">Aufnahme wählen</option>{available.map((item) => <option key={item.id} value={item.id}>{optionText(item)}</option>)}</select></label>
-        <button type="button" className="secondary-button" disabled={busy || !beforeId || !afterId || beforeId === afterId} onClick={() => void compare()}>{busy ? 'Bilder laden…' : 'Bilder vergleichen'}</button>
+        <label>{t('Vorher')}<select value={beforeId} onChange={(event) => changeBefore(event.target.value)}><option value="">{t('Aufnahme wählen')}</option>{available.map((item) => <option key={item.id} value={item.id}>{optionText(t, item)}</option>)}</select></label>
+        <label>{t('Nachher')}<select value={afterId} onChange={(event) => changeAfter(event.target.value)}><option value="">{t('Aufnahme wählen')}</option>{available.map((item) => <option key={item.id} value={item.id}>{optionText(t, item)}</option>)}</select></label>
+        <button type="button" className="secondary-button" disabled={busy || !beforeId || !afterId || beforeId === afterId} onClick={() => void compare()}>{busy ? t('Bilder laden…') : t('Bilder vergleichen')}</button>
       </div>
-      {beforeId && beforeId === afterId ? <p className="milestones-condition" role="status">Wähle für „Nachher“ eine andere Aufnahme.</p> : null}
-      {error ? <p className="milestones-feedback error" role="alert">{error}</p> : null}
+      {beforeId && beforeId === afterId ? <p className="milestones-condition" role="status">{t('Wähle für „Nachher“ eine andere Aufnahme.')}</p> : null}
+      {error ? <p className="milestones-feedback error" role="alert">{t.message(error)}</p> : null}
       {pair ? <MilestoneImagePairView pair={pair} onImageError={() => { setPair(null); setError('Eine gespeicherte Vorschauaufnahme konnte nicht angezeigt werden.'); }} /> : null}
     </>}
   </section>;

@@ -34,7 +34,10 @@ export function planLines(proposal: WorkflowProposal): PlanLine[] {
 }
 
 /** Plain text deliberately copied by the user; no automatic agent or network send. */
-export function planFeedback(plan: ReviewedPlan, comments: PlanComment[]): string {
+export function planFeedback(plan: ReviewedPlan, comments: PlanComment[], wording = {
+  head: (title: string) => `Feedback zum Workflow-Vorschlag „${title}“:`,
+  line: (number: number, text: string, comment: string) => `Zeile ${number} (${text}): ${comment}`,
+}): string {
   const current = comments.filter((item) => item.fingerprint === plan.fingerprint);
-  return [`Feedback zum Workflow-Vorschlag „${plan.proposal.title}“:`, ...current.map((item) => `Zeile ${item.line} (${item.text}): ${item.body}`)].join('\n');
+  return [wording.head(plan.proposal.title), ...current.map((item) => wording.line(item.line, item.text, item.body))].join('\n');
 }

@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link2, Search, X } from 'lucide-react';
 import type { MemoryNote } from '../../shared/types';
 import { noteTitleKey, wikiLinkResolver } from '../../shared/memory-links';
+import { useTaskToolText } from './task-tool-phrases-language';
 
 export interface LinkInsertion { start: number; end: number; append: boolean }
 
@@ -23,6 +24,7 @@ interface Props {
 }
 
 export function NoteLinkPicker({ notes, source, initial, onClose, onInsert }: Props) {
+  const t = useTaskToolText();
   const ref = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState(initial);
   const resolve = useMemo(() => wikiLinkResolver(notes), [notes]);
@@ -41,12 +43,12 @@ export function NoteLinkPicker({ notes, source, initial, onClose, onInsert }: Pr
     dialog.querySelector('input')?.focus();
     return () => dialog.close();
   }, []);
-  return <dialog className="memory-link-picker" ref={ref} aria-modal="true" aria-label="Notiz verknüpfen"
+  return <dialog className="memory-link-picker" ref={ref} aria-modal="true" aria-label={t('Notiz verknüpfen')}
     onCancel={(event) => { event.preventDefault(); onClose(); }}>
-    <header><Link2 size={17} /><strong>Notiz verknüpfen</strong>
-      <button type="button" className="icon-button" aria-label="Schließen" onClick={onClose}><X size={16} /></button></header>
-    <label><Search size={16} /><input type="search" aria-label="Linkziel suchen" maxLength={120}
-      placeholder="Notiz suchen oder neuen Titel eingeben" value={query} onChange={(e) => setQuery(e.target.value)}
+    <header><Link2 size={17} /><strong>{t('Notiz verknüpfen')}</strong>
+      <button type="button" className="icon-button" aria-label={t('Schließen')} onClick={onClose}><X size={16} /></button></header>
+    <label><Search size={16} /><input type="search" aria-label={t('Linkziel suchen')} maxLength={120}
+      placeholder={t('Notiz suchen oder neuen Titel eingeben')} value={query} onChange={(e) => setQuery(e.target.value)}
       onKeyDown={(e) => {
         if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
         e.preventDefault();
@@ -58,12 +60,12 @@ export function NoteLinkPicker({ notes, source, initial, onClose, onInsert }: Pr
         const duplicate = resolve(note.title).status === 'ambiguous';
         const supported = valid(note.title);
         return <button key={note.id} type="button" disabled={duplicate || !supported} onClick={() => onInsert(note.title)}>
-          {note.title}{duplicate ? <small>Titel mehrfach vorhanden</small> : !supported ? <small>Titel für einen Verweis ungeeignet</small> : null}
+          {note.title}{duplicate ? <small>{t('Titel mehrfach vorhanden')}</small> : !supported ? <small>{t('Titel für einen Verweis ungeeignet')}</small> : null}
         </button>;
       })}
-      {canInsert && <button type="button" onClick={() => onInsert(candidate)}>Verweis auf „{candidate}“ einfügen
-        <small>Nach dem Speichern kannst du die neue Notiz über den Link anlegen.</small></button>}
-      {!matches.length && !canInsert && <p>{candidate ? 'Kein eindeutiges Linkziel. Prüfe den Titel.' : 'Gib den Titel deiner nächsten Notiz ein.'}</p>}
+      {canInsert && <button type="button" onClick={() => onInsert(candidate)}>{t('Verweis auf „{0}“ einfügen', candidate)}
+        <small>{t('Nach dem Speichern kannst du die neue Notiz über den Link anlegen.')}</small></button>}
+      {!matches.length && !canInsert && <p>{candidate ? t('Kein eindeutiges Linkziel. Prüfe den Titel.') : t('Gib den Titel deiner nächsten Notiz ein.')}</p>}
     </div>
   </dialog>;
 }

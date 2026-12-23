@@ -1,28 +1,31 @@
 import type { ConflictRadarResult } from '../../shared/conflict-radar';
+import { languageLocale } from '../language';
+import { useTaskToolText } from './task-tool-phrases-language';
 import './conflict-radar.css';
 
 export function ConflictRadarNotice({ result }: { result: ConflictRadarResult }) {
+  const t = useTaskToolText();
   const allWorktrees = result.scope === 'all-worktrees';
   const summary = result.state === 'overlap'
-    ? allWorktrees ? 'In mehreren Karten-Worktrees sind dieselben Git-Pfade geändert. Prüfe die betroffenen Karten vor dem Zusammenführen.' : 'Gleiche Dateien werden in mehreren laufenden Worktrees geändert. Prüfe die betroffenen Karten vor dem Zusammenführen.'
+    ? allWorktrees ? t('In mehreren Karten-Worktrees sind dieselben Git-Pfade geändert. Prüfe die betroffenen Karten vor dem Zusammenführen.') : t('Gleiche Dateien werden in mehreren laufenden Worktrees geändert. Prüfe die betroffenen Karten vor dem Zusammenführen.')
     : result.state === 'unknown'
-      ? 'Eine vollständige Prüfung war nicht möglich. Es kann trotzdem Überschneidungen geben.'
+      ? t('Eine vollständige Prüfung war nicht möglich. Es kann trotzdem Überschneidungen geben.')
       : result.state === 'idle'
-        ? allWorktrees ? 'Für diese Karte gibt es noch keinen Git-Worktree.' : 'Für diese Karte läuft gerade kein Agent.'
+        ? allWorktrees ? t('Für diese Karte gibt es noch keinen Git-Worktree.') : t('Für diese Karte läuft gerade kein Agent.')
         : result.peers.length === 0
-          ? allWorktrees ? 'Keine weitere Karte hat einen gespeicherten Git-Worktree.' : 'Keine weitere Karte hat gerade einen laufenden Agenten.'
-          : 'In dieser Momentaufnahme wurden keine gemeinsamen geänderten Git-Dateien gefunden.';
-  return <section className={`conflict-radar conflict-radar-${result.state}`} aria-label="Konflikt-Radar" role={result.state === 'overlap' || result.state === 'unknown' ? 'alert' : 'status'}>
-    <h4>{allWorktrees ? 'Karten-Worktrees vergleichen' : 'Parallele Änderungen'}</h4>
+          ? allWorktrees ? t('Keine weitere Karte hat einen gespeicherten Git-Worktree.') : t('Keine weitere Karte hat gerade einen laufenden Agenten.')
+          : t('In dieser Momentaufnahme wurden keine gemeinsamen geänderten Git-Dateien gefunden.');
+  return <section className={`conflict-radar conflict-radar-${result.state}`} aria-label={t('Konflikt-Radar')} role={result.state === 'overlap' || result.state === 'unknown' ? 'alert' : 'status'}>
+    <h4>{allWorktrees ? t('Karten-Worktrees vergleichen') : t('Parallele Änderungen')}</h4>
     <p>{summary}</p>
-    {result.reason && (result.state === 'unknown' || result.state === 'overlap') ? <p>{result.reason}</p> : null}
+    {result.reason && (result.state === 'unknown' || result.state === 'overlap') ? <p>{t.message(result.reason)}</p> : null}
     {result.peers.length ? <ul>{result.peers.map((peer) => <li key={peer.cardId}>
       <strong>{peer.cardTitle}</strong>
-      {peer.state === 'overlap' ? <span>{peer.commonCount} gemeinsame {peer.commonCount === 1 ? 'Datei' : 'Dateien'}</span> : null}
-      {peer.state === 'clear' ? <span>Keine gleiche Datei im aktuellen Git-Stand.</span> : null}
-      {peer.state === 'unknown' ? <span>Unvollständig: {peer.reason ?? 'Git-Prüfung fehlgeschlagen.'}</span> : null}
-      {peer.commonPaths.length ? <div className="conflict-radar-paths">{peer.commonPaths.map((path) => <code key={path}>{path}</code>)}{peer.commonCount > peer.commonPaths.length ? <span>und {peer.commonCount - peer.commonPaths.length} weitere</span> : null}</div> : null}
+      {peer.state === 'overlap' ? <span>{t('{0} gemeinsame {0|Datei|Dateien}', peer.commonCount)}</span> : null}
+      {peer.state === 'clear' ? <span>{t('Keine gleiche Datei im aktuellen Git-Stand.')}</span> : null}
+      {peer.state === 'unknown' ? <span>{t('Unvollständig: {0}', peer.reason ? t.message(peer.reason) : t('Git-Prüfung fehlgeschlagen.'))}</span> : null}
+      {peer.commonPaths.length ? <div className="conflict-radar-paths">{peer.commonPaths.map((path) => <code key={path}>{path}</code>)}{peer.commonCount > peer.commonPaths.length ? <span>{t('und {0} weitere', peer.commonCount - peer.commonPaths.length)}</span> : null}</div> : null}
     </li>)}</ul> : null}
-    {result.peers.length ? <small>Momentaufnahme: {new Date(result.checkedAt).toLocaleTimeString('de-DE')}. Ignorierte Dateien und spätere Änderungen werden nicht erfasst.</small> : null}
+    {result.peers.length ? <small>{t('Momentaufnahme: {0}. Ignorierte Dateien und spätere Änderungen werden nicht erfasst.', new Date(result.checkedAt).toLocaleTimeString(languageLocale(t.language)))}</small> : null}
   </section>;
 }

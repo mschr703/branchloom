@@ -15,7 +15,7 @@
 .api-contract__fields { padding-top: 8px; border-top: 1px solid var(--border); }
 .api-contract__row-head { align-items: center; margin-bottom: 9px; }
 .api-contract__row-head strong, .api-contract__error-case strong { font-size: 12px; }
-.api-contract__field { display: grid; grid-template-columns: minmax(130px, 1fr) 130px 95px 34px; align-items: center; gap: 8px; margin: 7px 0; }
+.api-contract__field { display: grid; grid-template-columns: minmax(130px, 1fr) 130px minmax(95px, max-content) 34px; align-items: center; gap: 8px; margin: 7px 0; }
 .api-contract__field label { display: flex; align-items: center; gap: 5px; font-size: 12px; }
 .api-contract__field button { padding: 5px; }
 .api-contract__error-case { display: grid; grid-template-columns: 1fr 85px 140px minmax(160px, 2fr); align-items: end; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); }
@@ -51,4 +51,4 @@
 .api-contract__http-result strong, .api-contract__http-result small { display: block; margin: 2px 0; }
 .api-contract__http-result p { margin: 4px 0; overflow-wrap: anywhere; }
 @media (max-width: 540px) { .api-contract__http-check { align-items: stretch; flex-direction: column; } .api-contract__http-check button { align-self: flex-start; } }
-@media (max-width: 720px) { .api-contract__editor, .api-contract__preview, .api-contract__error-case, .api-contract__sample { display: block; } .api-contract__editor > *, .api-contract__error-case > *, .api-contract__sample > * { margin-top: 10px; } .api-contract__field { grid-template-columns: minmax(100px, 1fr) 100px 74px 30px; gap: 4px; } .api-contract__cards > div { grid-template-columns: 1fr auto; } .api-contract__cards small { grid-column: 1; } }
+@media (max-width: 720px) { .api-contract__editor, .api-contract__preview, .api-contract__error-case, .api-contract__sample { display: block; } .api-contract__editor > *, .api-contract__error-case > *, .api-contract__sample > * { margin-top: 10px; } .api-contract__field { grid-template-columns: minmax(100px, 1fr) 100px minmax(74px, max-content) 30px; gap: 4px; } .api-contract__cards > div { grid-template-columns: 1fr auto; } .api-contract__cards small { grid-column: 1; } }

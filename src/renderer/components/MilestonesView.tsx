@@ -2,16 +2,22 @@ import { useWorkspaceText } from '../workspace-language';
 import { useUiLanguage } from '../ui-language';
 import { viewName } from '../project-views';
 import { languageLocale } from '../language';
+import { failureText } from '../failure-text';
 import { useEffect, useRef, useState } from 'react';
 import { GitCommitHorizontal, GitCompare, FolderOpen, Plus } from 'lucide-react';
 import type { MilestoneCheckout, MilestoneComparison, ProjectMilestone } from '../../shared/milestones';
 import { MilestoneImageCompare } from './milestone-image-compare';
+import { useTaskToolText, type TaskToolText } from './task-tool-phrases-language';
 import './milestones.css';
 
-const messageOf = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
+const PREVIEW_FAILED = 'Die Vorschau der Zeitmaschine konnte nicht geladen werden.';
+/** A failed capture arrives as this sentence followed by its cause. */
+const shownError = (t: TaskToolText, error: string) => error.startsWith(`${PREVIEW_FAILED} `)
+  ? `${t(PREVIEW_FAILED)} ${t.message(error.slice(PREVIEW_FAILED.length + 1))}` : t.message(error);
 
 export function MilestonesView({ projectId }: { projectId: string }) {
   const tx = useWorkspaceText();
+  const t = useTaskToolText();
   const language = useUiLanguage();
   const locale = languageLocale(language);
   const comparisonRef = useRef<HTMLElement>(null);
@@ -33,7 +39,7 @@ export function MilestonesView({ projectId }: { projectId: string }) {
     let active = true;
     setLoading(true); setSelected(null); setComparison(null); setCheckout(null); setPreviewImage(null); setPreviewError('');
     window.studio.listMilestones(projectId).then((result) => { if (active) setItems(result); })
-      .catch((reason: unknown) => { if (active) setError(messageOf(reason)); })
+      .catch((reason: unknown) => { if (active) setError(failureText(reason)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [projectId]);
@@ -48,8 +54,8 @@ export function MilestonesView({ projectId }: { projectId: string }) {
         : await window.studio.createMilestone({ projectId, label });
       setItems(await window.studio.listMilestones(projectId));
       setSelected(null); setComparison(null); setCheckout(null); setPreviewImage(null); setPreviewError(''); setLabel(''); setPreviewUrl('');
-      setNotice(item.previewAvailable ? 'Git-Stand und Vorschau lokal gespeichert.' : 'Git-Stand lokal gespeichert.');
-    } catch (reason) { setError(messageOf(reason)); }
+      setNotice(item.previewAvailable ? t('Git-Stand und Vorschau lokal gespeichert.') : t('Git-Stand lokal gespeichert.'));
+    } catch (reason) { setError(failureText(reason)); }
     finally { setBusy(false); }
   }
 
@@ -64,7 +70,7 @@ export function MilestonesView({ projectId }: { projectId: string }) {
     if (busy) return;
     setSelected(id); setComparison(null); setCheckout(null); setPreviewImage(null); setPreviewError(''); setBusy(true); setError(''); setNotice('');
     try { setComparison(await window.studio.compareMilestone({ projectId, milestoneId: id })); }
-    catch (reason) { setError(messageOf(reason)); }
+    catch (reason) { setError(failureText(reason)); }
     finally { setBusy(false); }
   }
 
@@ -76,7 +82,7 @@ export function MilestonesView({ projectId }: { projectId: string }) {
       const result = await window.studio.checkoutMilestone({ projectId, milestoneId: selected, confirm: true });
       setCheckout(result);
       setNotice(result.reused ? tx('Vorhandenen Ordner geprüft.') : tx('Stand im separaten Ordner wiederhergestellt.'));
-    } catch (reason) { setError(messageOf(reason)); }
+    } catch (reason) { setError(failureText(reason)); }
     finally { setBusy(false); }
   }
 
@@ -84,7 +90,7 @@ export function MilestonesView({ projectId }: { projectId: string }) {
     if (!comparison?.milestone.previewAvailable || !selected || busy || previewBusy) return;
     setPreviewBusy(true); setPreviewError('');
     try { setPreviewImage(await window.studio.milestonePreviewImage({ projectId, milestoneId: selected })); }
-    catch (reason) { setPreviewError(messageOf(reason)); }
+    catch (reason) { setPreviewError(failureText(reason)); }
     finally { setPreviewBusy(false); }
   }
 
@@ -101,12 +107,12 @@ export function MilestonesView({ projectId }: { projectId: string }) {
     </form>
     <div className="milestones-history">
     <h3>{tx('Gespeicherte Stände')}</h3>
-    {error ? <p className="milestones-feedback error" role="alert">{error}</p> : null}
+    {error ? <p className="milestones-feedback error" role="alert">{shownError(t, error)}</p> : null}
     {notice ? <p className="milestones-feedback" role="status">{notice}</p> : null}
     <div className="milestones-list" role="group" aria-label={tx('Gespeicherte Stände')}>
       {loading ? <p className="milestones-empty">{tx('Stände werden geladen…')}</p> : items.length === 0 ? <p className="milestones-empty">{tx('Hier erscheint dein erster gespeicherter Stand.')}</p> : items.map((item) =>
         <button key={item.id} type="button" aria-pressed={selected === item.id} className={selected === item.id ? 'milestones-item selected' : 'milestones-item'} onClick={() => void compare(item.id)} disabled={busy || previewBusy}>
-          <GitCommitHorizontal size={18} aria-hidden="true" /><span><strong>{item.label}</strong><small>{new Date(item.createdAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })} · {item.branch ?? 'ohne Branch'} · {item.commit.slice(0, 12)}{item.previewAvailable ? ' · Vorschau' : ''}</small></span>
+          <GitCommitHorizontal size={18} aria-hidden="true" /><span><strong>{item.label}</strong><small>{new Date(item.createdAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })} · {item.branch ?? t('ohne Branch')} · {item.commit.slice(0, 12)}{item.previewAvailable ? ` · ${t('Vorschau')}` : ''}</small></span>
           <span className="milestones-item-action"><GitCompare size={15} aria-hidden="true" /> {tx('Vergleichen')}</span>
         </button>)}
     </div>
@@ -114,13 +120,13 @@ export function MilestonesView({ projectId }: { projectId: string }) {
     {comparison ? <section ref={comparisonRef} tabIndex={-1} className="milestones-comparison" aria-label={tx('Git-Vergleich')}>
       <div className="milestones-comparison-head">
         <h3>{comparison.milestone.label}</h3>
-        <p><GitCommitHorizontal size={16} aria-hidden="true" /> {comparison.milestone.commit.slice(0, 10)} → aktuell · {comparison.currentCommit.slice(0, 10)}</p>
+        <p><GitCommitHorizontal size={16} aria-hidden="true" /> {comparison.milestone.commit.slice(0, 10)} → {t('aktuell')} · {comparison.currentCommit.slice(0, 10)}</p>
       </div>
       {!comparison.isAncestor && <p className="milestones-condition">{tx('Der gespeicherte Stand liegt außerhalb der aktuellen Git-Historie.')}</p>}
       {!comparison.workingTreeClean && <p className="milestones-condition">{tx('Offene Änderungen im Projekt fehlen in diesem Vergleich.')}</p>}
       <div className="milestones-preview-result">
         {comparison.milestone.previewAvailable ? <><p>{tx('Lokale Vorschau von')} {comparison.milestone.previewSource} · {comparison.milestone.previewCapturedAt ? new Date(comparison.milestone.previewCapturedAt).toLocaleString(locale) : tx('Zeit unbekannt')}</p><button type="button" className="secondary-button small" disabled={busy || previewBusy} onClick={() => void showPreview()}>{previewBusy ? tx('Lädt…') : previewImage ? tx('Bild erneut laden') : tx('Vorschau ansehen')}</button></> : <p>{tx('Für diesen Stand gibt es keine Vorschau.')}</p>}
-        {previewError ? <p className="milestones-feedback error" role="alert">{previewError}</p> : null}
+        {previewError ? <p className="milestones-feedback error" role="alert">{t.message(previewError)}</p> : null}
         {previewImage ? <img src={previewImage} alt={tx('Lokale Vorschau von') + ' ' + comparison.milestone.label} /> : null}
         {comparison.milestone.previewAvailable ? <p>{tx('Das Bild zeigt den damaligen lokalen Server. Er kann vom gespeicherten Commit abweichen.')}</p> : null}
       </div>

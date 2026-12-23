@@ -2,22 +2,20 @@ import { AgentIdentity } from './AgentIdentity';
 import { useEffect, useRef, useState } from 'react';
 import type { Column, SessionState, Workflow } from '../../shared/types';
 import type { WorkflowRunEvidence, WorkflowProgressState } from '../../shared/workflow-evidence';
+import { failureText } from '../failure-text';
+import { useTaskToolText, type TaskToolPhrase } from './task-tool-phrases-language';
 import './workflow-run-evidence.css';
 
-const progressLabels: Record<WorkflowProgressState, string> = {
+const progressLabels = {
   pending: 'Ausstehend',
   running: 'Läuft',
   complete: 'Schritt abgeschlossen',
   needs_review: 'Prüfung nötig',
   manual_wait: 'Manuelle Bestätigung',
-};
-const sessionLabels: Record<SessionState, string> = {
+} as const satisfies Record<WorkflowProgressState, TaskToolPhrase>;
+const sessionLabels = {
   running: 'läuft', exited: 'beendet', failed: 'fehlgeschlagen', stopped: 'gestoppt',
-};
-
-function errorText(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
-}
+} as const satisfies Record<SessionState, TaskToolPhrase>;
 
 export function WorkflowEvidenceRows({ evidence, workflow, columns, onOpenCard, onOpenSession }: {
   evidence: WorkflowRunEvidence;
@@ -26,24 +24,25 @@ export function WorkflowEvidenceRows({ evidence, workflow, columns, onOpenCard, 
   onOpenCard?: (cardId: string) => void;
   onOpenSession?: (sessionId: string) => void;
 }) {
-  if (!evidence.rows.length) return <p>Noch kein Schrittfortschritt gespeichert.</p>;
+  const t = useTaskToolText();
+  if (!evidence.rows.length) return <p>{t('Noch kein Schrittfortschritt gespeichert.')}</p>;
   return <>
     <ol className="workflow-evidence-list">{evidence.rows.map((row) => {
       const step = workflow.steps[row.stepIndex];
       const column = columns.find((item) => item.id === step?.columnId);
       return <li key={`${row.stepIndex}:${row.cardId}`}>
-        <div className="workflow-evidence-row-head"><strong>Schritt {row.stepIndex + 1} · {column?.name ?? 'Entfernte Spalte'}</strong><span>{progressLabels[row.state] ?? 'Unbekannter Zustand'}</span></div>
-        <p>{row.cardTitle ?? 'Entfernte Karte'}</p>
-        {row.session ? <p><AgentIdentity sessionId={row.session.id} name={row.session.agentName} /> · Sitzung {sessionLabels[row.session.state] ?? 'unbekannt'} · Exit-Code: {row.session.exitCode ?? 'nicht erfasst'}</p>
-          : row.missingSession ? <p>Verknüpfte Sitzung nicht verfügbar.</p>
-            : <p>Für diesen Fortschritt ist keine Sitzung gespeichert.</p>}
+        <div className="workflow-evidence-row-head"><strong>{t('Schritt {0}', row.stepIndex + 1)} · {column?.name ?? t('Entfernte Spalte')}</strong><span>{t(progressLabels[row.state] ?? 'Unbekannter Zustand')}</span></div>
+        <p>{row.cardTitle ?? t('Entfernte Karte')}</p>
+        {row.session ? <p><AgentIdentity sessionId={row.session.id} name={row.session.agentName === 'Entfernter Agent' ? t('Entfernter Agent') : row.session.agentName} /> · {t('Sitzung {0}', t(sessionLabels[row.session.state] ?? 'unbekannt'))} · {t('Exit-Code: {0}', row.session.exitCode ?? t('nicht erfasst'))}</p>
+          : row.missingSession ? <p>{t('Verknüpfte Sitzung nicht verfügbar.')}</p>
+            : <p>{t('Für diesen Fortschritt ist keine Sitzung gespeichert.')}</p>}
         <div className="workflow-evidence-links">
-          {row.cardTitle && onOpenCard ? <button className="secondary-button small" type="button" onClick={() => onOpenCard(row.cardId)}>Karte öffnen</button> : null}
-          {row.session && onOpenSession ? <button className="secondary-button small" type="button" onClick={() => onOpenSession(row.session!.id)}>Verlauf öffnen</button> : null}
+          {row.cardTitle && onOpenCard ? <button className="secondary-button small" type="button" onClick={() => onOpenCard(row.cardId)}>{t('Karte öffnen')}</button> : null}
+          {row.session && onOpenSession ? <button className="secondary-button small" type="button" onClick={() => onOpenSession(row.session!.id)}>{t('Verlauf öffnen')}</button> : null}
         </div>
       </li>;
     })}</ol>
-    {evidence.moreAvailable ? <p role="status">Weitere gespeicherte Zeilen sind vorhanden. Diese Ansicht zeigt höchstens 200; den einzelnen Kartenverlauf für Details öffnen.</p> : null}
+    {evidence.moreAvailable ? <p role="status">{t('Weitere gespeicherte Zeilen sind vorhanden. Diese Ansicht zeigt höchstens 200; den einzelnen Kartenverlauf für Details öffnen.')}</p> : null}
   </>;
 }
 
@@ -54,6 +53,7 @@ export function WorkflowRunEvidencePanel({ projectId, workflow, columns, onOpenC
   onOpenCard?: (cardId: string) => void;
   onOpenSession?: (sessionId: string) => void;
 }) {
+  const t = useTaskToolText();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -77,7 +77,7 @@ export function WorkflowRunEvidencePanel({ projectId, workflow, columns, onOpenC
       const result = await window.studio.workflowRunEvidence({ projectId, workflowId: workflow.id });
       if (current === request.current) setEvidence(result);
     } catch (reason) {
-      if (current === request.current) setError(errorText(reason));
+      if (current === request.current) setError(failureText(reason));
     } finally {
       if (current === request.current) setBusy(false);
     }
@@ -97,15 +97,15 @@ export function WorkflowRunEvidencePanel({ projectId, workflow, columns, onOpenC
   const panelId = `workflow-evidence-${workflow.id}`;
   return <div className="workflow-evidence">
     <button className="secondary-button small" type="button" aria-expanded={open} aria-controls={panelId} onClick={toggle}>
-      {open ? 'Verlauf schließen' : 'Schrittverlauf ansehen'}
+      {open ? t('Verlauf schließen') : t('Schrittverlauf ansehen')}
     </button>
-    {open ? <section id={panelId} className="workflow-evidence-panel" aria-label={`Gespeicherter Schrittverlauf: ${workflow.name}`}>
+    {open ? <section id={panelId} className="workflow-evidence-panel" aria-label={t('Gespeicherter Schrittverlauf: {0}', workflow.name)}>
       <div className="workflow-evidence-head">
-        <div><strong>Gespeicherter Schrittverlauf</strong><p>Momentaufnahme aus SQLite. Status und Exit-Code stammen aus getrennten gespeicherten Quellen.</p></div>
-        <button className="secondary-button small" type="button" disabled={busy} onClick={() => void load()}>Aktualisieren</button>
+        <div><strong>{t('Gespeicherter Schrittverlauf')}</strong><p>{t('Momentaufnahme aus SQLite. Status und Exit-Code stammen aus getrennten gespeicherten Quellen.')}</p></div>
+        <button className="secondary-button small" type="button" disabled={busy} onClick={() => void load()}>{t('Aktualisieren')}</button>
       </div>
-      {busy ? <p role="status">Verlauf wird geladen …</p> : null}
-      {error ? <p className="inline-error" role="alert">{error}</p> : null}
+      {busy ? <p role="status">{t('Verlauf wird geladen …')}</p> : null}
+      {error ? <p className="inline-error" role="alert">{t.message(error)}</p> : null}
       {!busy && !error && evidence ? <WorkflowEvidenceRows evidence={evidence} workflow={workflow} columns={columns} onOpenCard={onOpenCard} onOpenSession={onOpenSession} /> : null}
     </section> : null}
   </div>;

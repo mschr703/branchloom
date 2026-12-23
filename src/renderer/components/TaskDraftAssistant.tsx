@@ -4,6 +4,8 @@ import type { Card, ProjectSnapshot } from '../../shared/types';
 import type { DraftTurn, TaskDraftReply } from '../../shared/task-draft';
 import type { Mutate } from './shared';
 import { IdeaAgentSetup } from './IdeaAgentSetup';
+import { failureText } from '../failure-text';
+import { useTaskToolText } from './task-tool-phrases-language';
 import './task-draft-assistant.css';
 
 interface Props {
@@ -25,6 +27,7 @@ export interface TaskDraftState {
 }
 
 export function TaskDraftAssistant({ snapshot, mutate, onClose, onCreated, onOpenAgents, initialDraft }: Props) {
+  const t = useTaskToolText();
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null);
   const [turns, setTurns] = useState<DraftTurn[]>(initialDraft?.turns ?? []);
@@ -65,9 +68,7 @@ export function TaskDraftAssistant({ snapshot, mutate, onClose, onCreated, onOpe
       setDescription(answer.specDescription);
       setMessage('');
     } catch (reason) {
-      const detail = reason instanceof Error ? reason.message : String(reason);
-      setError(detail.startsWith('Error invoking remote method') && detail.includes('Error: ')
-        ? detail.slice(detail.lastIndexOf('Error: ') + 7) : detail);
+      setError(failureText(reason));
     } finally { setBusy(false); }
   }
 
@@ -80,20 +81,20 @@ export function TaskDraftAssistant({ snapshot, mutate, onClose, onCreated, onOpe
       if (card) onCreated(card);
       else setError('Die Karte konnte nicht erstellt werden. Schließe das Fenster, um die genaue Fehlermeldung im Board zu sehen.');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureText(reason));
     } finally { setBusy(false); }
   }
 
   return <div className="drawer-backdrop task-draft-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-    <section ref={dialogRef} className="task-draft-panel" role="dialog" aria-modal="true" aria-label="Aufgabe besprechen" aria-busy={busy} tabIndex={-1} onKeyDown={dialogKeyDown}>
-      <header className="drawer-header"><div><small>BOARD · AUFGABENKLÄRUNG</small><h2>Aufgabe besprechen</h2></div><button type="button" className="icon-button" aria-label="Schließen" disabled={busy} onClick={onClose}><X size={19} /></button></header>
+    <section ref={dialogRef} className="task-draft-panel" role="dialog" aria-modal="true" aria-label={t('Aufgabe besprechen')} aria-busy={busy} tabIndex={-1} onKeyDown={dialogKeyDown}>
+      <header className="drawer-header"><div><small>{t('BOARD')} · {t('AUFGABENKLÄRUNG')}</small><h2>{t('Aufgabe besprechen')}</h2></div><button type="button" className="icon-button" aria-label={t('Schließen')} disabled={busy} onClick={onClose}><X size={19} /></button></header>
       <div className="task-draft-content">
-        <p className="section-copy">Beim Klick auf „Besprechen“ erhält der eingestellte Codex-Agent dein Gespräch, Projektname und Spalten, bis zu 30 aktive Kartentitel sowie das reguläre Projekt-README (maximal 12 KB). Andere Projektdateien werden hier nicht mitgegeben. Eine Karte entsteht erst nach deinem Klick auf „Karte erstellen“.</p>
+        <p className="section-copy">{t('Beim Klick auf „Besprechen“ erhält der eingestellte Codex-Agent dein Gespräch, Projektname und Spalten, bis zu 30 aktive Kartentitel sowie das reguläre Projekt-README (maximal 12 KB). Andere Projektdateien werden hier nicht mitgegeben. Eine Karte entsteht erst nach deinem Klick auf „Karte erstellen“.')}</p>
         <IdeaAgentSetup agents={snapshot.agents} onReadyChange={setAgentReady} onOpenAgents={onOpenAgents ? () => onOpenAgents({ turns, message, reply, title, description, columnId }) : undefined} disabled={busy} context="task" />
-        <div className="task-draft-turns" aria-live="polite">{turns.length === 0 ? <p className="inline-note">Was soll geändert oder gebaut werden? Beschreibe das Ziel in deinen Worten.</p> : turns.map((turn, index) => <div className={`task-draft-turn ${turn.role}`} key={index}><strong>{turn.role === 'user' ? 'Du' : 'Agent'}</strong><p>{turn.text}</p></div>)}</div>
-        <form className="task-draft-ask" onSubmit={(event) => void ask(event)}><label>Deine Nachricht<textarea autoFocus rows={3} maxLength={4_000} value={message} disabled={busy} onChange={(event) => setMessage(event.target.value)} placeholder="Zum Beispiel: Die Karten brauchen eine bessere Review-Vorschau …" /></label><button className="secondary-button" type="submit" disabled={busy || !agentReady || !message.trim()}><Bot size={16} /> {busy ? 'Prüfe Projekt…' : 'Besprechen'}</button></form>
-        {reply?.ready ? <form className="task-draft-spec" onSubmit={(event) => void create(event)}><h3>Editierbarer Kartenvorschlag</h3><label>Titel<input value={title} maxLength={160} required disabled={busy} onChange={(event) => setTitle(event.target.value)} /></label><label>Beschreibung<textarea rows={8} maxLength={8_000} required disabled={busy} value={description} onChange={(event) => setDescription(event.target.value)} /></label><label>Spalte<select value={columnId} disabled={busy} onChange={(event) => setColumnId(event.target.value)}>{snapshot.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label><button className="primary-button" type="submit" disabled={busy || !title.trim() || !description.trim() || !columnId}>Karte erstellen <ArrowRight size={16} /></button></form> : null}
-        {error ? <p role="alert" className="inline-error">{error}</p> : null}
+        <div className="task-draft-turns" aria-live="polite">{turns.length === 0 ? <p className="inline-note">{t('Was soll geändert oder gebaut werden? Beschreibe das Ziel in deinen Worten.')}</p> : turns.map((turn, index) => <div className={`task-draft-turn ${turn.role}`} key={index}><strong>{turn.role === 'user' ? t('Du') : t('Agent')}</strong><p>{turn.text}</p></div>)}</div>
+        <form className="task-draft-ask" onSubmit={(event) => void ask(event)}><label>{t('Deine Nachricht')}<textarea autoFocus rows={3} maxLength={4_000} value={message} disabled={busy} onChange={(event) => setMessage(event.target.value)} placeholder={t('Zum Beispiel: Die Karten brauchen eine bessere Review-Vorschau …')} /></label><button className="secondary-button" type="submit" disabled={busy || !agentReady || !message.trim()}><Bot size={16} /> {busy ? t('Prüfe Projekt…') : t('Besprechen')}</button></form>
+        {reply?.ready ? <form className="task-draft-spec" onSubmit={(event) => void create(event)}><h3>{t('Editierbarer Kartenvorschlag')}</h3><label>{t('Titel')}<input value={title} maxLength={160} required disabled={busy} onChange={(event) => setTitle(event.target.value)} /></label><label>{t('Beschreibung')}<textarea rows={8} maxLength={8_000} required disabled={busy} value={description} onChange={(event) => setDescription(event.target.value)} /></label><label>{t('Spalte')}<select value={columnId} disabled={busy} onChange={(event) => setColumnId(event.target.value)}>{snapshot.columns.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}</select></label><button className="primary-button" type="submit" disabled={busy || !title.trim() || !description.trim() || !columnId}>{t('Karte erstellen')} <ArrowRight size={16} /></button></form> : null}
+        {error ? <p role="alert" className="inline-error">{t.message(error)}</p> : null}
       </div>
     </section>
   </div>;
