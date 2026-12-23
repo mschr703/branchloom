@@ -17,7 +17,7 @@ const countedLocally: Record<Counted, readonly string[]> = {
   proofs: [...counted.proofs, 'sessions', 'card_qa_reports', 'board_reviews', 'visual_check_results'],
 };
 /** The card's own content, history, its import marker and the receipts of its commands go with it. */
-const own = new Set(['whiteboard_hidden_cards', 'team_card_pages', 'card_pages', 'card_dependency_releases', 'missing_code_confirmations', 'local_card_trash', 'card_agent_choices', 'team_card_agents', 'team_card_bases', 'card_workspaces', 'card_acceptance_criteria', 'card_attachments', 'card_column_events', 'card_schedule_events', 'team_card_archive_states', 'team_card_archive_requests',
+const own = new Set(['card_design_choices', 'whiteboard_hidden_cards', 'team_card_pages', 'card_pages', 'card_dependency_releases', 'missing_code_confirmations', 'local_card_trash', 'card_agent_choices', 'team_card_agents', 'team_card_bases', 'card_workspaces', 'card_acceptance_criteria', 'card_attachments', 'card_column_events', 'card_schedule_events', 'team_card_archive_states', 'team_card_archive_requests',
   'team_card_trash_requests', 'team_card_commands', 'team_card_descriptions', 'team_card_creations', 'trello_imports', 'team_trello_ideas']);
 /** Rows of a counted parent. They cannot exist without it and would only repeat it as other work. */
 const nested = new Set(['team_card_draft_mutations', 'team_member_run_events', 'team_member_run_checkpoints', 'team_run_system_messages']);

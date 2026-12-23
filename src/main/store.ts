@@ -120,6 +120,7 @@ import { installTeamBoard } from './team-board';
 import { guardSharedArchive } from './team-card-archive';
 import { installTeamArchiveRequests } from './team-archive-requests';
 import { installTeamWorkAreas } from './team-work-area-store';
+import { installDesignChecks } from './design-check-tables';
 import { installBoardReviews, requireBoardReviews, requireReviewableLaunch, requireReviewedColumn } from './board-reviews';
 import { assertNoTeamMemberRun, installTeamWorkspaces } from './team-workspace';
 import { installTeamProjectProfiles } from './team-project-profile';
@@ -363,6 +364,7 @@ export class StudioStore {
     installQaCoverage(this.db);
     installCardAcceptance(this.db);
     installBoardReviews(this.db);
+    installDesignChecks(this.db);
     installCardSplits(this.db);
     installQaFixCards(this.db);
     installReviewInbox(this.db);

@@ -107,6 +107,6 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
     return [names.get(check.role), agent && reviewProfile(agent, language)].filter(Boolean).join(' ')
       .toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   });
-  return { data, paused, error, pending, request, ready: Boolean(identity), language, t, byCard, roles, agents, names,
+  return { data, paused, error, localProjectId: identity && !team ? identity.projectId : null, pending, request, ready: Boolean(identity), language, t, byCard, roles, agents, names,
     filter: data ? filter : '', setFilter, matches, matchesQuery };
 }

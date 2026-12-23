@@ -19,7 +19,7 @@ export function installRunGitLines(db: Database.Database): void {
 }
 
 /** Output of git diff --numstat -z. A rename names its old and its new path in two extra fields. */
-function readNumstat(raw: string): Entry[] | null {
+export function readNumstat(raw: string): Entry[] | null {
   const parts = raw.split('\0');
   if (parts.pop() !== '') return null;
   const entries: Entry[] = [];
@@ -36,7 +36,7 @@ function readNumstat(raw: string): Entry[] | null {
 }
 
 /** Lines of a file that Git does not track yet. The text is counted and dropped. Links are never followed. */
-async function countNewLines(path: string, budget: { bytes: number }): Promise<number | null> {
+export async function countNewLines(path: string, budget: { bytes: number }): Promise<number | null> {
   try {
     const info = await lstat(path);
     if (info.isSymbolicLink()) return 1;

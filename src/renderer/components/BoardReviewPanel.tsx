@@ -3,6 +3,8 @@ import { BadgeCheck, Check, Lightbulb, ListChecks, MousePointerClick, PenTool, P
 import type { BoardReview, BoardReviewer, BoardReviewState, ReviewDiscipline } from '../../shared/board-reviews';
 import { boardLabels } from '../board-language';
 import { languageLocale } from '../language';
+import type { CardDesignCheck as DesignCheck } from '../../shared/design-check';
+import { CardDesignCheck } from './CardDesignCheck';
 import { roleCopy } from './role-copy';
 import { reviewProfile, type ReviewCard, type ReviewData } from './useBoardReviewData';
 
@@ -132,6 +134,9 @@ export function BoardReviewPanel({ model, panel, show, cards, columns, suggestio
   const checks = card && byCard.get(card.id) || [];
   const available = data?.reviewers.filter(role => !checks.some(c => c.role === role.id));
   const writable = data?.canEdit && !(card && card.archivedAt);
+  const [design, setDesign] = useState<DesignCheck>();
+  // What Git says about the finished work counts more than a word in the title.
+  const proposed = design && card && design.cardId === card.id && !design.missing ? suggestions.filter(item => item.cardId !== card.id || item.role !== 'design') : suggestions;
   useLayoutEffect(() => {
     const node = dialog.current!;
     if (node.showModal) node.showModal();
@@ -153,6 +158,9 @@ export function BoardReviewPanel({ model, panel, show, cards, columns, suggestio
       <h2 id="review-heading">{card ? card.title : t(panel === 'profiles' ? 'profiles' : 'ideas')}</h2>
       {card && <>
         {card.description && <p>{card.description}</p>}
+        {model.localProjectId && typeof window.studio?.designCheck === 'function' && <CardDesignCheck projectId={model.localProjectId} cardId={card.id}
+          stamp={[card.updatedAt, card.completedAt].join()} assigned={checks.some(check => check.role === 'design')} writable={Boolean(writable && !pending)}
+          onPlan={() => assign('design', [card.id])} onCheck={setDesign} />}
         <h3>{t('checks')}</h3>
         {!checks.length && <p>{t('empty')}</p>}
         {checks.map(item => <RecordEditor item={item} card={card} model={model}
@@ -171,7 +179,7 @@ export function BoardReviewPanel({ model, panel, show, cards, columns, suggestio
         <b>{names.get(role.id)}</b><ProfileSelect role={role} model={model} />
       </label>) : <>
         {panel === 'ideas' && <p>{t(suggestions.length ? 'reason' : 'noIdeas')}</p>}
-        {suggestions.map(({ cardId, role, reason }) => {
+        {proposed.map(({ cardId, role, reason }) => {
           const target = cards.get(cardId);
           if (!target || !roles.has(role) || (card && cardId !== card.id)) return null;
           return <section key={JSON.stringify([cardId, role])} className="review-suggestion">

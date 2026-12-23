@@ -331,3 +331,31 @@ it('keeps an unavailable team review service inside its own rail', async () => {
   await click('.review-error button');
   expect(document.querySelectorAll('.review-pick')).toHaveLength(2);
 });
+
+it('replaces the guess from the title by what the finished work really changed', async () => {
+  await mount();
+  const answer = { cardId: 'card-0', projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a',
+    decision: { action: 'none', reason: 'no-surface' }, surface: { size: 'none', files: 0, lines: 0, models: 0, paths: [] as string[] } };
+  const designCheck = vi.fn().mockResolvedValue(answer);
+  Object.assign(window.studio, { designCheck });
+  const open = async () => { await click('.review-tools button'); await click('.review-suggestion .text-button'); };
+  await open();
+  expect(designCheck).toHaveBeenCalledWith({ action: 'card', projectId, cardId: 'card-0' });
+  expect(document.querySelector('.review-body .card-design-check')!.textContent).toContain('Keine Designdateien');
+  expect(document.querySelector('.review-suggestion')).toBeNull();
+  await click('.review-top .icon-button');
+  designCheck.mockResolvedValue({ ...answer, decision: { action: 'suggest', reason: 'larger' }, surface: { size: 'larger', files: 3, lines: 200, models: 0, paths: ['a.css'] } });
+  await open();
+  expect(document.querySelector('.review-suggestion')).toBeNull();
+  await click('.card-design-check-actions .secondary-button');
+  expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'assign', role: 'design', cardIds: ['card-0'] }));
+});
+
+it('does not read local work for a card of a team', async () => {
+  await mount(true);
+  const designCheck = vi.fn();
+  Object.assign(window.studio, { designCheck });
+  await click('.review-tools button'); await click('.review-suggestion .text-button');
+  expect(document.querySelector('.review-body h2')!.textContent).toBe('Label color');
+  expect(designCheck).not.toHaveBeenCalled();
+});

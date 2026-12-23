@@ -957,6 +957,7 @@ export interface StudioAPI {
   resultWebsiteFrame(input: { projectId: string; head: string; mobile: boolean }): Promise<import('./team-joint-project').JointProjectFrame>;
   projectPlanning(input: import('./project-planning').ProjectPlanningRequest): Promise<import('./project-planning').ProjectPlanningState>;
   boardReviews(input: import('./board-reviews').BoardReviewRequest): Promise<import('./board-reviews').BoardReviewState>;
+  designCheck<T extends import('./design-check').DesignCheckRequest>(input: T): Promise<import('./design-check').DesignCheckAnswer<T>>;
   customRoles(input: import('./custom-roles').RoleRequest): Promise<import('./custom-roles').RoleLibrary>;
   extensionCatalog(): Promise<import('./extensions').ExtensionState[]>;
   changeExtension(input: import('./extensions').ExtensionChange): Promise<import('./extensions').ExtensionState[]>;

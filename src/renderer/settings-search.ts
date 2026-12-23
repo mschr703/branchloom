@@ -6,6 +6,7 @@ import { agentLabels } from './components/agent-language';
 import { answerPauseCopy } from './components/answer-pause-language';
 import { usageLimitCopy } from './components/usage-limit-language';
 import { questionJumpCopy } from './components/QuestionJumpSetting';
+import { designCheckText } from './components/design-check-language';
 import { deviceRunCopy } from './components/device-runs-language';
 import { eventNoticeCopy } from './components/event-notice-language';
 import { notificationCopy } from './components/notification-language';
@@ -61,6 +62,7 @@ function entries(source: SettingsSource): Entry[] {
     ...local ? [
       add('codexRights', project('codexRights'), w.codexRights, 'project', { section: 'project', target: '.project-agent-rights' }),
       add('reviewRoute', project('reviewLabel'), w.reviewRoute, 'project', { section: 'project', target: '.project-direct-review-route' }),
+      add('designCheck', language => designCheckText.text(language, 'Designprüfung'), w.designCheck, 'project', { section: 'project', target: '.design-check-settings' }),
       add('git', language => gitDefaultsText(language)('title'), w.git, 'project', { section: 'project', target: '.project-git-defaults' }),
       add('agents', own('agents'), w.agents, 'device', { view: 'agents' }),
       add('metadata', language => agentLabels(language)('metadataRights'), w.metadata, 'project', { view: 'agents' }),

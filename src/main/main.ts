@@ -80,6 +80,8 @@ import { PersonalPrompts } from './personal-prompts';
 import { projectChatSettings, requireProjectRecipient } from './project-chat-recipient';
 import { acceptTeamTrelloIdeas, previewTeamTrelloIdeas } from './team-trello-import';
 import { BoardReviewService } from './board-review-service';
+import { DesignChecks } from './design-check';
+import type { DesignCheckRequest } from '../shared/design-check';
 import { CustomRoles, cardRoleContext } from './custom-roles';
 import { DeviceExtensions } from './extensions';
 import { TeamRemoteClient } from './team-remote-client';
@@ -2022,6 +2024,8 @@ function installIpc(): void {
     boardReviewService, deviceManager, disclosures, teamTerminal, googleCalendar));
   app.once('before-quit', () => { projectPlanningService.dispose(); boardReviewService.dispose(); });
   const roles = new CustomRoles(db, teamRemoteClient);
+  const designChecks = new DesignChecks(db);
+  bind('designCheck', (input: DesignCheckRequest) => designChecks.handle(input));
   bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
   bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));
   const extensions = new DeviceExtensions(db);

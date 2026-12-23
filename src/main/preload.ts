@@ -768,6 +768,7 @@ const studio: StudioAPI = {
   resultWebsiteFrame: scope => invoke('resultWebsiteFrame', scope),
   projectPlanning: input => invoke('projectPlanning', input),
   boardReviews: input => invoke('boardReviews', input),
+  designCheck: input => invoke('designCheck', input),
   customRoles: input => invoke('customRoles', input),
   extensionCatalog: () => invoke('extensionCatalog'),
   changeExtension: input => invoke('changeExtension', input),
