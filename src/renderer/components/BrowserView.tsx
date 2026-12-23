@@ -4,14 +4,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Camera, ExternalLink, Globe2, Plus, RotateCw, X } from 'lucide-react';
 import type { BrowserDiagnostic, BrowserState, ProjectSnapshot } from '../../shared/types';
 import type { BugCaptureDraft, BugReplayTarget } from '../../shared/bug-replay';
+import { browserOwnerKey, CARD_PREVIEW_ENDED, type BrowserOwner } from '../../shared/browser-space';
+import { EarlierBrowserTabs } from './EarlierBrowserTabs';
+import { browserSpaceCopy } from './browser-space-language';
+import { failureText } from '../failure-text';
 import './browser-diagnostics.css';
+import './browser-space.css';
 
-const EMPTY: BrowserState = { tabs: [], activeTabId: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, diagnostics: [] };
-const messageOf = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
+const EMPTY: BrowserState = { tabs: [], activeTabId: null, url: '', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, diagnostics: [], space: { key: '', showsEarlier: false, earlier: null } };
+const messageOf = failureText;
 
-export function BrowserView({ active, shared = false, snapshot = null, onOpenCard, onOpenSettings }: { active: boolean; shared?: boolean; snapshot?: ProjectSnapshot | null; onOpenCard?: (cardId: string) => Promise<void> | void; onOpenSettings?: () => void }) {
-  const t = previewLabels(useUiLanguage());
-  const [state, setState] = useState<BrowserState>(EMPTY);
+export function BrowserView({ active: visible, owner = { kind: 'none' }, shared = false, snapshot = null, onOpenCard, onOpenSettings }: { active: boolean; /** Whose tabs and logins are open. Null until a team identity is known. */ owner?: BrowserOwner | null; shared?: boolean; snapshot?: ProjectSnapshot | null; onOpenCard?: (cardId: string) => Promise<void> | void; onOpenSettings?: () => void }) {
+  const language = useUiLanguage(), t = previewLabels(language), s = browserSpaceCopy(language);
+  const [latest, setState] = useState<BrowserState>(EMPTY);
+  const ownerKey = owner && browserOwnerKey(owner), ready = ownerKey !== null && latest.space.key === ownerKey;
+  // Until the main process has switched, the page of the previous project stays out of sight.
+  const state = ready ? latest : EMPTY, active = visible && ready;
+  const card = state.tabs.find(tab => tab.id === state.activeTabId)?.card;
   const [address, setAddress] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -38,11 +47,18 @@ export function BrowserView({ active, shared = false, snapshot = null, onOpenCar
     if (!window.studio) return;
     let mounted = true;
     const unsubscribe = window.studio.onBrowserState((next) => { if (mounted) setState(next); });
-    void window.studio.browserState().then((next) => { if (mounted) setState(next); }).catch((reason: unknown) => {
-      if (mounted) setError(messageOf(reason));
-    });
     return () => { mounted = false; unsubscribe(); };
   }, []);
+
+  useEffect(() => {
+    if (!window.studio || !owner) return;
+    let mounted = true;
+    setError(''); setNotice('');
+    void window.studio.browserUse(owner).then((next) => { if (mounted) setState(next); }).catch((reason: unknown) => {
+      if (mounted) setError(messageOf(reason));
+    });
+    return () => { mounted = false; };
+  }, [ownerKey]);
 
   useEffect(() => {
     if (!editing.current) setAddress(state.url);
@@ -181,12 +197,12 @@ export function BrowserView({ active, shared = false, snapshot = null, onOpenCar
   return <section className="browser-page" aria-label={t('browser')}>
     <div className="browser-tabbar" role="tablist" aria-label={t('tabs')}>
       {state.tabs.map((tab, index) => <div className={tab.id === state.activeTabId ? 'browser-tab active' : 'browser-tab'} key={tab.id}>
-        <button type="button" role="tab" aria-selected={tab.id === state.activeTabId} aria-label={t('selectTab', tab.title || tab.url || t('newTab') + ' ' + (index + 1))} className="browser-tab-select" onClick={() => void command(() => window.studio.browserSelectTab(tab.id))}>
-          <Globe2 size={14} aria-hidden="true" /><span>{tab.title || tab.url || t('newTab')}</span>{tab.loading ? <RotateCw size={12} className="spin" aria-label={t('tabLoading')} /> : null}
+        <button type="button" role="tab" aria-selected={tab.id === state.activeTabId} aria-label={t('selectTab', (tab.card ? `${tab.card.title} · ` : '') + tab.title || tab.url || t('newTab') + ' ' + (index + 1))} className="browser-tab-select" onClick={() => void command(() => window.studio.browserSelectTab(tab.id))}>
+          <Globe2 size={14} aria-hidden="true" /><span>{tab.card ? `${tab.card.title} · ` : ''}{tab.title || tab.url || t('newTab')}</span>{tab.loading ? <RotateCw size={12} className="spin" aria-label={t('tabLoading')} /> : null}
         </button>
         <button type="button" className="browser-tab-close" title={t('closeTab')} aria-label={t('closeNamed', tab.title || tab.url || t('tab') + ' ' + (index + 1))} onClick={() => void command(() => window.studio.browserCloseTab(tab.id))}><X size={13} /></button>
       </div>)}
-      <button type="button" className="browser-tab-add" aria-label={t('newTab')} title={t('newTab')} onClick={() => void command(() => window.studio.browserNewTab())}><Plus size={17} /></button>
+      <button type="button" className="browser-tab-add" aria-label={t('newTab')} title={t('newTab')} disabled={!ready} onClick={() => void command(() => window.studio.browserNewTab())}><Plus size={17} /></button>
     </div>
     <div className="browser-toolbar">
       <div className="browser-nav-buttons">
@@ -200,10 +216,12 @@ export function BrowserView({ active, shared = false, snapshot = null, onOpenCar
         <Globe2 size={17} aria-hidden="true" />
         <label className="sr-only" htmlFor="browser-url">{t('address')}</label>
         <input id="browser-url" type="text" inputMode="url" autoComplete="url" spellCheck={false} value={address} onChange={(event) => setAddress(event.target.value)} onFocus={() => { editing.current = true; }} onBlur={() => { editing.current = false; }} placeholder="https://example.com" />
-        <button type="submit" className="secondary-button">{t('navigate')}</button>
+        <button type="submit" className="secondary-button" disabled={!ready}>{t('navigate')}</button>
       </form>
     </div>
-    {error || state.error ? <div className="browser-error" role="alert">{error || state.error}</div> : null}
+    {ready ? <EarlierBrowserTabs key={`${ownerKey}:${state.space.showsEarlier}`} space={state.space} empty={!state.tabs.length} onDecide={input => command(() => window.studio.browserEarlier(input))} /> : null}
+    {error || state.error ? <div className="browser-error" role="alert">{error || (state.error === CARD_PREVIEW_ENDED ? s('ended') : state.error)}</div> : null}
+    {card ? <p className="browser-card-note">{s('card', card.title)}</p> : null}
     {notice ? <div className="browser-notice" role="status">{notice}</div> : null}
     {shared ? <small className="browser-device-note">{t('device')}</small> : <details className="browser-bug-recording" onToggle={() => requestAnimationFrame(syncBounds)}>
       <summary>{t('recordBug')}</summary>
@@ -222,7 +240,7 @@ export function BrowserView({ active, shared = false, snapshot = null, onOpenCar
     </details>}
     {state.diagnostics.length ? <BrowserDiagnostics readOnly={shared} diagnostics={state.diagnostics} selectedId={selectedDiagnosticId} snapshot={snapshot} columnId={columnId} reproduction={reproduction} saving={savingDiagnostic} onSelect={setSelectedDiagnosticId} onColumn={setColumnId} onReproduction={setReproduction} onCreate={(event) => void createDiagnosticCard(event)} onToggle={() => requestAnimationFrame(syncBounds)} /> : null}
     <div className="browser-viewport" ref={viewport}>
-      {!state.url ? <div className="browser-empty"><Globe2 size={30} /><h2>{t('preview')}</h2><p>{t('manualOpen')}{!shared && t('accessHint')}</p>{onOpenSettings ? <button className="text-button" type="button" onClick={onOpenSettings}>{t('settings')}</button> : null}</div> : null}
+      {!state.url ? <div className="browser-empty"><Globe2 size={30} /><h2>{t('preview')}</h2><p>{owner ? <>{t('manualOpen')}{!shared && t('accessHint')}</> : s('waiting')}</p>{onOpenSettings ? <button className="text-button" type="button" onClick={onOpenSettings}>{t('settings')}</button> : null}</div> : null}
     </div>
   </section>;
 }

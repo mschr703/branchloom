@@ -22,7 +22,7 @@ it('lets a recorded click supply the expected element without retyping its ID', 
   } as ProjectSnapshot;
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     onBrowserState: () => () => undefined,
-    browserState: async () => ({ tabs: [], activeTabId: null, url: 'http://127.0.0.1:4020/', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, diagnostics: [] }),
+    browserUse: async () => ({ space: { key: 'project:project-1', showsEarlier: false, earlier: null }, tabs: [], activeTabId: null, url: 'http://127.0.0.1:4020/', title: '', loading: false, canGoBack: false, canGoForward: false, error: null, diagnostics: [] }),
     browserSetBounds: async () => undefined, browserSetVisible: async () => undefined,
     discardBugCapture: async () => undefined, startBugCapture: async () => undefined,
     stopBugCapture: vi.fn(async () => ({ token: 'draft-1', url: 'http://127.0.0.1:4020/', width: 800, height: 600,
@@ -30,7 +30,7 @@ it('lets a recorded click supply the expected element without retyping its ID', 
   } });
   const button = (label: string) => [...mount.querySelectorAll('button')].find((item) => item.textContent === label)!;
   try {
-    await act(async () => { root.render(<BrowserView active snapshot={snapshot} />); });
+    await act(async () => { root.render(<BrowserView active owner={{ kind: 'project', projectId: 'project-1' }} snapshot={snapshot} />); });
     await act(async () => { button('Aufnahme starten').click(); });
     expect(mount.textContent).not.toContain('Eingaben, Seitentext und Cookies');
     await act(async () => { button('Aufnahme stoppen').click(); });

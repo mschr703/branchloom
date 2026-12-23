@@ -295,7 +295,7 @@ function studio() {
     listProjectQaCaptures: vi.fn().mockResolvedValue({ items: [] }), cardQaScreenshot: vi.fn().mockResolvedValue(png),
     cardQaReports: vi.fn().mockResolvedValue([]),
     verifyCardDevEnvironment: vi.fn().mockResolvedValue(run),
-    startCardDevEnvironment: vi.fn(), browserNewTab: vi.fn(), browserNavigate: vi.fn(),
+    startCardDevEnvironment: vi.fn(), openCardPreview: vi.fn().mockResolvedValue(run),
     teamWorkspace: vi.fn().mockResolvedValue({ projects: [{ id: projectId, canStartAgent: true }],
       member: { id: remote.expectedMemberId, workspaceId: remote.workspaceId, revokedAt: null } }),
     teamBoard: vi.fn().mockResolvedValue({ cards, recentMemberRuns: [], observedAt: at }),
@@ -457,14 +457,14 @@ it('rechecks managed worktrees before opening the browser and never starts a ser
   expect(node('.project-result-static')).toBeNull();
   expect(text()).not.toContain('index.html');
   expect(text()).not.toContain(run.output);
-  expect(api.browserNavigate).not.toHaveBeenCalled();
+  expect(api.openCardPreview).not.toHaveBeenCalled();
   await click('draft');
   expect(api.verifyCardDevEnvironment).toHaveBeenCalledWith({ cardId, expectedRunId: run.id });
-  expect(api.browserNavigate).toHaveBeenCalledWith(run.url);
+  expect(api.openCardPreview).toHaveBeenCalledWith({ cardId, expectedRunId: run.id });
   expect(onBrowser).toHaveBeenCalledOnce();
   api.verifyCardDevEnvironment.mockResolvedValue({ ...run, id: 'replacement' });
   await click('draft');
-  expect(api.browserNewTab).toHaveBeenCalledOnce();
+  expect(api.openCardPreview).toHaveBeenCalledOnce();
   expect(api.startCardDevEnvironment).not.toHaveBeenCalled();
   expect(node('[role=alert]')).toBeTruthy();
 });
@@ -534,7 +534,7 @@ it('compares dated captures beyond the three thumbnails and links both selected 
   const checks = document.querySelectorAll<HTMLButtonElement>('.project-result-pair .project-result-check');
   await act(async () => { checks.forEach(button => button.click()); });
   expect(onCheck.mock.calls).toEqual([[cardId, 'qa-9'], [cardId, 'qa-10']]);
-  expect(api.browserNavigate).not.toHaveBeenCalled();
+  expect(api.openCardPreview).not.toHaveBeenCalled();
   await act(async () => { document.querySelector('.project-result-comparison')!.dispatchEvent(new Event('cancel', { cancelable: true })); });
   expect(onClose).not.toHaveBeenCalled();
   expect(document.querySelector('.project-result-comparison')).toBeNull();

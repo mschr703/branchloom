@@ -80,6 +80,7 @@ vi.mock('electron', async () => {
       setPermissionCheckHandler: (handler: typeof mocked.permissionCheckHandler) => { mocked.permissionCheckHandler = handler; },
       on: (_event: string, handler: typeof mocked.downloadHandler) => { mocked.downloadHandler = handler; },
       removeListener: (_event: string, handler: typeof mocked.downloadHandler) => { mocked.removedDownloadHandler = handler; },
+      cookies: { get: async () => [] },
     }) },
   };
 });
@@ -341,10 +342,11 @@ describe('isolated embedded browser', () => {
       first.selectTab(firstId);
       first.dispose();
       first.dispose();
-      expect(persistence.load()).toEqual({ urls: ['https://first.test/path', null], activeIndex: 0 });
+      expect(persistence.load().spaces.get('none')).toEqual({ urls: ['https://first.test/path', null], activeIndex: 0 });
 
       const window = fakeWindow();
       const second = new StudioBrowser(window as unknown as BrowserWindow, () => undefined, () => undefined, persistence);
+      await second.use({ kind: 'none' });
       expect(second.state().tabs).toHaveLength(2);
       expect(second.state().url).toBe('https://first.test/path');
       const restoredViews = mocked.views.slice(-2) as Array<{ webContents: { entries: string[] } }>;

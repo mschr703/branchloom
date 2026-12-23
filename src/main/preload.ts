@@ -482,6 +482,7 @@ const studio: StudioAPI = {
   applyGuidedDevEnvironment: (input) => invoke('applyGuidedDevEnvironment', input),
   cardDevEnvironment: (cardId) => invoke('cardDevEnvironment', cardId),
   verifyCardDevEnvironment: (input) => invoke('verifyCardDevEnvironment', input),
+  openCardPreview: (input) => invoke('openCardPreview', input),
   startCardDevEnvironment: (input) => invoke('startCardDevEnvironment', input),
   stopCardDevEnvironment: (runId) => invoke('stopCardDevEnvironment', runId),
   devAccountOverview: (input) => invoke('devAccountOverview', input),
@@ -775,6 +776,8 @@ const studio: StudioAPI = {
     return () => ipcRenderer.removeListener('studio:session-event', listener);
   },
   browserState: () => invoke('browserState'),
+  browserUse: (owner) => invoke('browserUse', owner),
+  browserEarlier: (input) => invoke('browserEarlier', input),
   browserNavigate: (address) => invoke('browserNavigate', address),
   browserBack: () => invoke('browserBack'),
   browserForward: () => invoke('browserForward'),

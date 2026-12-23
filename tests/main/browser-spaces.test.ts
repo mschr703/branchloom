@@ -1,0 +1,291 @@
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { BrowserWindow } from 'electron';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BrowserOwner } from '../../src/shared/browser-space';
+
+type Guard = (details: { url: string }, callback: (answer: { cancel: boolean }) => void) => void;
+interface FakeSession { partition: string; cookieCount: number; cleared: number; guard: Guard | null; permission: ((contents: unknown, name: string, answer: (allowed: boolean) => void) => void) | null; check: (() => boolean) | null; downloads: number }
+const mocked = vi.hoisted(() => ({ sessions: new Map<string, FakeSession>(), views: [] as { partition: string; webContents: { entries: string[]; destroyed: boolean; url: string } }[] }));
+
+vi.mock('electron', async () => {
+  const { EventEmitter } = await import('node:events');
+  class Contents extends EventEmitter {
+    url = ''; destroyed = false; entries: string[] = [];
+    navigationHistory = { canGoBack: () => false, canGoForward: () => false };
+    getURL() { return this.url; } getTitle() { return ''; } isLoading() { return false; } isDestroyed() { return this.destroyed; }
+    close() { this.destroyed = true; } reload() { this.entries.push('reload'); } setWindowOpenHandler() {}
+    async loadURL(url: string) { this.entries.push(url); this.url = url; this.emit('did-navigate'); }
+    async executeJavaScriptInIsolatedWorld() { return true; }
+  }
+  return {
+    WebContentsView: class { webContents = new Contents(); partition: string;
+      constructor(options: { webPreferences: { partition: string } }) { this.partition = options.webPreferences.partition; mocked.views.push(this); } setBounds() {} },
+    Menu: {}, ClipboardItem: class {}, clipboard: {}, shell: {},
+    session: { fromPartition: (partition: string) => {
+      let entry = mocked.sessions.get(partition);
+      if (!entry) mocked.sessions.set(partition, entry = { partition, cookieCount: 0, cleared: 0, guard: null, permission: null, check: null, downloads: 0 });
+      const own = entry;
+      return { cookies: { get: async () => Array(own.cookieCount).fill({}) },
+        clearStorageData: async () => { own.cleared++; own.cookieCount = 0; }, clearCache: async () => undefined, clearAuthCache: async () => undefined,
+        setPermissionRequestHandler: (handler: FakeSession['permission']) => { own.permission = handler; }, setPermissionCheckHandler: (handler: FakeSession['check']) => { own.check = handler; },
+        on: () => { own.downloads++; }, removeListener: () => { own.downloads--; },
+        webRequest: { onBeforeRequest: (handler: Guard) => { own.guard = handler; } } };
+    } },
+  };
+});
+
+import { StudioBrowser } from '../../src/main/browser';
+import { BrowserSessionPersistence } from '../../src/main/browser-persistence';
+
+const EARLIER = 'persist:jarvis-studio-browser';
+const shop: BrowserOwner = { kind: 'project', projectId: 'shop' }, club: BrowserOwner = { kind: 'project', projectId: 'club' };
+const team = (memberId: string): BrowserOwner => ({ kind: 'team', workspaceId: 'w1', projectId: 'shop', memberId });
+const none: BrowserOwner = { kind: 'none' };
+let path: string, window: ReturnType<typeof fakeWindow>, open: StudioBrowser[];
+function fakeWindow() {
+  const attached: { partition: string }[] = [];
+  return Object.assign(new EventEmitter(), { attached, getContentSize: () => [900, 700], isDestroyed: () => false, isVisible: () => true,
+    contentView: { addChildView: (view: { partition: string }) => { attached.push(view); }, removeChildView: (view: { partition: string }) => { attached.splice(attached.indexOf(view), 1); } } });
+}
+const ports = { live: new Map<string, { runId: string; port: number }>(),
+  isCurrent: (cardId: string, runId: string) => ports.live.get(cardId)?.runId === runId,
+  cardOn: (port: number) => [...ports.live].find(([, run]) => run.port === port)?.[0] ?? null };
+const start = () => { const browser = new StudioBrowser(window as unknown as BrowserWindow, () => undefined, () => undefined, new BrowserSessionPersistence(path), ports);
+  browser.setBounds({ x: 0, y: 0, width: 600, height: 500 }); browser.setVisible(true); open.push(browser); return browser; };
+const partitions = () => new Set(mocked.views.filter(view => !view.webContents.destroyed).map(view => view.partition));
+const urls = (browser: StudioBrowser) => browser.state().tabs.map(tab => tab.url);
+const oldFile = () => join(path, 'browser-session.json');
+const before = (...addresses: string[]) => writeFileSync(oldFile(), JSON.stringify({ version: 1, urls: addresses, activeIndex: 0 }));
+
+beforeEach(() => { path = mkdtempSync(join(tmpdir(), 'browser-spaces-')); window = fakeWindow(); open = []; mocked.sessions.clear(); mocked.views.length = 0; ports.live.clear(); });
+afterEach(() => { for (const browser of open) browser.dispose(); rmSync(path, { recursive: true, force: true }); });
+
+describe('tabs and logins stay with their project', () => {
+  it('opens every project in a session of its own and shows only its tabs', async () => {
+    const browser = start();
+    await browser.use(shop); await browser.navigate('http://127.0.0.1:5173/shop');
+    await browser.use(club); await browser.navigate('http://127.0.0.1:5173/club');
+    expect(urls(browser)).toEqual(['http://127.0.0.1:5173/club']);
+    expect(partitions().size).toBe(2);
+    expect(partitions().has(EARLIER)).toBe(false);
+    expect([...partitions()].every(name => name.startsWith('persist:'))).toBe(true);
+    await browser.use(shop);
+    expect(urls(browser)).toEqual(['http://127.0.0.1:5173/shop']);
+    expect(window.attached.map(view => view.partition)).toEqual([mocked.views[0]!.partition]);
+  });
+
+  it('takes the page of the other project off the window at once', async () => {
+    const browser = start();
+    await browser.use(shop); await browser.navigate('https://shop.example/');
+    expect(window.attached).toHaveLength(1);
+    void browser.use(club);
+    expect(window.attached).toHaveLength(0);
+    expect(browser.state()).toMatchObject({ url: '', tabs: [] });
+  });
+
+  it('keeps two people of the same team project on one device apart', async () => {
+    const browser = start();
+    await browser.use(team('ada')); await browser.navigate('https://example.test/');
+    await browser.use(team('ben'));
+    expect(urls(browser)).toEqual([]);
+    await browser.navigate('https://example.test/');
+    expect(partitions().size).toBe(2);
+  });
+
+  it('denies permissions and downloads in every session', async () => {
+    const browser = start();
+    await browser.use(shop); await browser.navigate('https://example.test/');
+    const own = mocked.sessions.get([...partitions()][0]!)!, answer = vi.fn();
+    own.permission!(null, 'media', answer);
+    expect(answer).toHaveBeenCalledWith(false);
+    expect(own.check!()).toBe(false);
+    expect(own.downloads).toBe(1);
+    browser.dispose();
+    expect(own.downloads).toBe(0);
+  });
+
+  it('brings the tabs of each project back after a restart and loads none of them unasked', async () => {
+    let browser = start();
+    await browser.use(shop); await browser.navigate('https://shop.example/a');
+    await browser.use(club); await browser.navigate('https://club.example/b');
+    const [shopSession, clubSession] = mocked.views.map(view => view.partition);
+    browser.dispose(); mocked.views.length = 0; browser = start();
+    expect(mocked.views).toHaveLength(0);
+    await browser.use(club);
+    expect(urls(browser)).toEqual(['https://club.example/b']);
+    expect(mocked.views.map(view => view.partition)).toEqual([clubSession]);
+    await browser.use(shop);
+    expect(urls(browser)).toEqual(['https://shop.example/a']);
+    expect(mocked.views[1]!.partition).toBe(shopSession);
+  });
+
+  it.each([[{ kind: 'project', projectId: '' }], [{ kind: 'project', projectId: 'a'.repeat(201) }], [{ kind: 'team', workspaceId: 'w1', projectId: 'p', memberId: '' }], [{ kind: 'else' }], [null]])('refuses an owner that is not clear: %j', async owner => {
+    await expect(start().use(owner as BrowserOwner)).rejects.toThrow();
+  });
+});
+
+describe('what was open before projects were kept apart', () => {
+  it('stays complete, is offered in every project and moves nowhere by itself', async () => {
+    before('https://mail.example/', 'https://docs.example/');
+    mocked.sessions.set(EARLIER, { partition: EARLIER, cookieCount: 3, cleared: 0, guard: null, permission: null, check: null, downloads: 0 });
+    const browser = start();
+    expect(await browser.use(shop)).toMatchObject({ tabs: [], space: { key: 'project:shop', earlier: { tabs: 2, logins: true, assigned: false, assignable: true }, showsEarlier: false } });
+    expect((await browser.use(club)).space.earlier).toMatchObject({ tabs: 2, logins: true });
+    expect(mocked.sessions.get(EARLIER)!.cleared).toBe(0);
+    expect(existsSync(oldFile())).toBe(true);
+  });
+
+  it('can be looked at from a project without mixing it with the tabs of the project', async () => {
+    before('https://mail.example/');
+    const browser = start();
+    await browser.use(shop); await browser.navigate('https://shop.example/');
+    const seen = await browser.earlier({ action: 'show' });
+    expect(seen).toMatchObject({ space: { key: 'project:shop', showsEarlier: true } });
+    expect(seen.tabs.map(tab => tab.url)).toEqual(['https://mail.example/']);
+    expect(window.attached.map(view => view.partition)).toEqual([EARLIER]);
+    expect((await browser.earlier({ action: 'leave' })).tabs.map(tab => tab.url)).toEqual(['https://shop.example/']);
+  });
+
+  it('belongs to one project alone once the person decides, and can be taken back', async () => {
+    before('https://mail.example/', 'https://docs.example/');
+    let browser = start();
+    await browser.use(shop);
+    expect(await browser.earlier({ action: 'assign' })).toMatchObject({ space: { showsEarlier: false, earlier: { assigned: true } } });
+    expect(urls(browser)).toEqual(['https://mail.example/', 'https://docs.example/']);
+    expect(partitions()).toEqual(new Set([EARLIER]));
+    expect((await browser.use(club)).space.earlier).toBeNull();
+    await browser.navigate('https://club.example/');
+    await browser.use(none); await browser.navigate('https://none.example/');
+    expect(mocked.views.filter(view => view.partition === EARLIER).flatMap(view => view.webContents.entries)).not.toContain('https://none.example/');
+
+    browser.dispose(); browser = start();
+    await browser.use(shop);
+    expect(urls(browser)).toEqual(['https://mail.example/', 'https://docs.example/']);
+    expect(partitions()).toContain(EARLIER);
+    await browser.earlier({ action: 'release' });
+    expect(urls(browser)).toEqual([]);
+    expect(browser.state().space.earlier).toMatchObject({ tabs: 3, assigned: false });
+  });
+
+  it('is not offered as the session of a project that already has its own', async () => {
+    before('https://mail.example/');
+    const browser = start();
+    await browser.use(shop); await browser.navigate('https://shop.example/');
+    expect(browser.state().space.earlier).toMatchObject({ assignable: false });
+    await expect(browser.earlier({ action: 'assign' })).rejects.toThrow('eigene');
+    browser.closeTab(browser.state().activeTabId!);
+    mocked.sessions.get(mocked.views.at(-1)!.partition)!.cookieCount = 1;
+    await expect(browser.earlier({ action: 'assign' })).rejects.toThrow('eigene');
+    expect(urls(browser)).toEqual([]);
+  });
+
+  it('is deleted only after a clear yes, and then completely', async () => {
+    before('https://mail.example/');
+    const browser = start();
+    await browser.use(shop);
+    await expect(browser.earlier({ action: 'clear' })).rejects.toThrow('bestätig');
+    expect(existsSync(oldFile())).toBe(true);
+    expect((await browser.earlier({ action: 'clear', confirmed: true })).space.earlier).toBeNull();
+    expect(mocked.sessions.get(EARLIER)!.cleared).toBe(1);
+    expect(existsSync(oldFile())).toBe(false);
+    expect(readFileSync(join(path, 'browser-spaces.json'), 'utf8')).not.toContain('mail.example');
+  });
+
+  it('never deletes what a project owns by now', async () => {
+    before('https://mail.example/');
+    const browser = start();
+    await browser.use(shop); await browser.earlier({ action: 'assign' });
+    await browser.use(club);
+    await expect(browser.earlier({ action: 'clear', confirmed: true })).rejects.toThrow();
+    await expect(browser.earlier({ action: 'release' })).rejects.toThrow();
+    expect(mocked.sessions.get(EARLIER)!.cleared).toBe(0);
+  });
+
+  it('keeps earlier tabs that nobody has opened yet when a new one is added', async () => {
+    before('https://mail.example/');
+    let browser = start();
+    await browser.navigate('https://new.example/'); browser.newTab(); browser.dispose();
+    browser = start(); await browser.use(none);
+    expect(urls(browser)).toEqual(['https://new.example/', '']);
+    browser.dispose(); before('https://mail.example/'); rmSync(join(path, 'browser-spaces.json'));
+    browser = start(); browser.newTab(); browser.dispose();
+    browser = start(); await browser.use(none);
+    expect(urls(browser)).toEqual(['https://mail.example/', '']);
+  });
+
+  it('says nothing on a device where nothing was open before', async () => {
+    expect((await start().use(shop)).space.earlier).toBeNull();
+  });
+
+  it('starts empty and keeps the earlier file when the new one is damaged', async () => {
+    before('https://mail.example/');
+    let browser = start();
+    await browser.use(shop); await browser.navigate('https://shop.example/'); browser.dispose();
+    writeFileSync(join(path, 'browser-spaces.json'), '{broken');
+    browser = start();
+    expect((await browser.use(shop)).space.earlier).toMatchObject({ tabs: 1 });
+    expect(urls(browser)).toEqual([]);
+  });
+});
+
+describe('the preview of a card', () => {
+  const run = (cardId: string, runId: string, port: number) => { ports.live.set(cardId, { runId, port }); return { cardId, runId, title: `Karte ${cardId}`, url: `http://127.0.0.1:${port}/` }; };
+  const asks = (partition: string, url: string) => { const answer = vi.fn(); mocked.sessions.get(partition)!.guard!({ url }, answer); return !(answer.mock.calls[0]![0] as { cancel: boolean }).cancel; };
+
+  it('has a session of its own that is gone after closing the app', async () => {
+    let browser = start();
+    await browser.use(shop); await browser.navigate('https://shop.example/');
+    await browser.openCard(shop, run('a', 'run-a', 41001)); await browser.openCard(shop, run('b', 'run-b', 41002));
+    expect(browser.state().tabs.map(tab => tab.card?.id ?? null)).toEqual([null, 'a', 'b']);
+    expect(partitions().size).toBe(3);
+    expect([...partitions()].filter(name => !name.startsWith('persist:'))).toHaveLength(2);
+    browser.dispose(); browser = start(); await browser.use(shop);
+    expect(urls(browser)).toEqual(['https://shop.example/']);
+  });
+
+  it('comes to the front in its own project and uses its tab again after a new start on another port', async () => {
+    const browser = start();
+    await browser.use(club);
+    await browser.openCard(shop, run('a', 'run-1', 41001));
+    expect(browser.state()).toMatchObject({ space: { key: 'project:shop' }, url: 'http://127.0.0.1:41001/' });
+    await browser.openCard(shop, run('a', 'run-2', 41005));
+    expect(urls(browser)).toEqual(['http://127.0.0.1:41005/']);
+    expect(partitions().size).toBe(1);
+  });
+
+  it('never reaches the preview of another card, nor a stranger on its old port', async () => {
+    const browser = start();
+    await browser.openCard(shop, run('a', 'run-a', 41001)); await browser.openCard(shop, run('b', 'run-b', 41002));
+    const a = mocked.views[0]!.partition;
+    expect(asks(a, 'http://127.0.0.1:41001/app.js')).toBe(true);
+    expect(asks(a, 'http://127.0.0.1:41002/')).toBe(false);
+    expect(asks(a, 'ws://localhost:41002/live')).toBe(false);
+    expect(asks(a, 'http://127.0.0.1:3000/api')).toBe(true);
+    expect(asks(a, 'https://cdn.example/font.woff2')).toBe(true);
+    ports.live.delete('a');
+    expect(asks(a, 'http://127.0.0.1:41001/')).toBe(false);
+    ports.live.set('a', { runId: 'run-later', port: 41001 });
+    expect(asks(a, 'http://127.0.0.1:41001/')).toBe(false);
+  });
+
+  it('says that the preview has ended instead of a network code', async () => {
+    const browser = start();
+    await browser.openCard(shop, run('a', 'run-a', 41001));
+    ports.live.delete('a');
+    (mocked.views[0]!.webContents as unknown as EventEmitter).emit('did-fail-load', {}, -20, 'ERR_BLOCKED_BY_CLIENT', 'http://127.0.0.1:41001/', true);
+    expect(browser.state().error).toBe('card-preview-ended');
+    await browser.use(club); await browser.navigate('https://club.example/');
+    (mocked.views[1]!.webContents as unknown as EventEmitter).emit('did-fail-load', {}, -20, 'ERR_BLOCKED_BY_CLIENT', 'https://club.example/', true);
+    expect(browser.state().error).toBe('ERR_BLOCKED_BY_CLIENT');
+  });
+
+  it('records a bug only for the project the page belongs to', async () => {
+    const browser = start();
+    await browser.openCard(shop, run('a', 'run-a', 41001));
+    await expect(browser.startBugCapture('club')).rejects.toThrow('anderen Projekt');
+    await expect(browser.startBugCapture('shop')).resolves.toBeUndefined();
+  });
+});

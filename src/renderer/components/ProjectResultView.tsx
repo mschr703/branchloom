@@ -351,13 +351,9 @@ function LocalResults(props: ViewProps & { snapshot: ProjectSnapshot }) {
               current.url !== 'http://127.0.0.1:' + current.port + '/') throw Error();
           return current;
         },
-        browserNewTab: () => {
+        openCardPreview: input => {
           if (request !== generation.current) throw Error();
-          return window.studio.browserNewTab();
-        },
-        browserNavigate: url => {
-          if (request !== generation.current) throw Error();
-          return window.studio.browserNavigate(url);
+          return window.studio.openCardPreview(input);
         },
       }, run.cardId, run);
       if (request === generation.current) onBrowser();

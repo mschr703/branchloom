@@ -105,6 +105,7 @@ import { designStateRoute, designStateRoutes, removeDesignStateRoute, saveDesign
 import { addCardContextReference, addCardContextReferenceFromDesignSelection, addCardContextReferenceFromWhiteboardNode, cardContextCandidateFromAttachment, cardContextCandidateFromDesignSelection, cardContextCandidateFromWhiteboardNode, cardContextReferences, createCardFromDesignRequest, designTaskCandidate, previewCardContextReference, removeCardContextReference } from './card-context';
 import { createOutputErrorCard, previewOutputErrors } from './output-errors';
 import { BrowserSessionPersistence } from './browser-persistence';
+import { cardPreviewPorts, openCardPreview } from './card-preview-browser';
 import { detectAgents, SessionRunner } from './cli';
 import { agentProgramActions, checkedProgramPath } from './agent-program';
 import { passiveAgentLookup } from './agent-availability';
@@ -1463,6 +1464,7 @@ function installIpc(): void {
   bind('cardDevEnvironment', (cardId: string) => devEnvironmentRunner?.card(cardId) ?? null);
   bind('verifyCardDevEnvironment', (input: Parameters<StudioAPI['verifyCardDevEnvironment']>[0]) =>
     devRunner.verifyCurrentPreview(input.cardId, input.expectedRunId));
+  bind('openCardPreview', (input: Parameters<StudioAPI['openCardPreview']>[0]) => openCardPreview(db, devRunner, browser, input));
   bind('startCardDevEnvironment', async (input: Parameters<StudioAPI['startCardDevEnvironment']>[0]) => {
     const run = await startApprovedDevEnvironment(db, devRunner, input);
     if (run) devAccountBrowser?.closeCard(input.cardId);
@@ -2122,6 +2124,8 @@ function installIpc(): void {
     return transcribeAudio(audio, { language });
   });
   bind('browserState', () => browser?.state());
+  bind('browserUse', (owner: Parameters<StudioAPI['browserUse']>[0]) => { if (owner?.kind === 'project') db.project(owner.projectId); return browser?.use(owner); });
+  bind('browserEarlier', (input: Parameters<StudioAPI['browserEarlier']>[0]) => browser?.earlier(input));
   bind('browserNavigate', (address: string) => browser?.navigate(address));
   bind('browserBack', () => browser?.back());
   bind('browserForward', () => browser?.forward());
@@ -2136,6 +2140,7 @@ function installIpc(): void {
   bind('browserSetBounds', (bounds: { x: number; y: number; width: number; height: number } | null) => browser?.setBounds(bounds));
   bind('browserCreateDiagnosticCard', (input: Parameters<StudioAPI['browserCreateDiagnosticCard']>[0]) => {
     if (!browser) throw new Error('Browser nicht verfügbar.');
+    browser.requireProject(input.projectId);
     return createDiagnosticCard(db, input, browser.diagnostic(input.diagnosticId));
   });
   bind('startBugCapture', (projectId: string) => { db.project(projectId); if (!browser) throw new Error('Browser nicht verfügbar.'); return browser.startBugCapture(projectId); });
@@ -3036,7 +3041,7 @@ function createWindow(): void {
     if (window && !window.isDestroyed()) window.webContents.send('studio:browser-state', state);
   }, () => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:browser-search-shortcut');
-  }, new BrowserSessionPersistence(app.getPath('userData')));
+  }, new BrowserSessionPersistence(app.getPath('userData')), devEnvironmentRunner && cardPreviewPorts(mustStore(), devEnvironmentRunner));
   designInspector = new DesignInspector(window, mustStore(), (selection) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:design-selection', selection);
   });

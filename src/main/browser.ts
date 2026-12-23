@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { ClipboardItem, clipboard, Menu, session, shell, WebContentsView, type BrowserWindow, type Session } from 'electron';
+import { ClipboardItem, clipboard, Menu, shell, WebContentsView, type BrowserWindow } from 'electron';
 import type { BrowserBounds, BrowserCaptureResult, BrowserDiagnostic, BrowserState, BrowserTabState } from '../shared/types';
 import type { BugCaptureDraft, BugDiagnosticReference, BugReplayAction } from '../shared/bug-replay';
 import { comboOf, isCombo, type Combo } from '../shared/shortcuts';
 import { clampBrowserBounds, diagnosticSource, isLocalDevUrl, isSafeBrowserUrl, normalizeBrowserAddress } from './browser-policy';
-import { BrowserSessionPersistence, MAX_BROWSER_TABS } from './browser-persistence';
+import { BrowserSessionPersistence, MAX_BROWSER_TABS, type SavedBrowserSession } from './browser-persistence';
+import { BrowserSessions, EARLIER_PARTITION, type CardPreviewPorts } from './browser-sessions';
+import { browserOwnerKey, CARD_PREVIEW_ENDED, type BrowserOwner, type CardPreviewTab, type EarlierBrowser, type EarlierBrowserInput } from '../shared/browser-space';
 
-const PARTITION = 'persist:jarvis-studio-browser';
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
 const BUG_CAPTURE_WORLD = 1017;
 const BUG_CAPTURE_START = `(() => {
@@ -51,16 +52,25 @@ function diagnosticReference(item: BrowserDiagnostic): BugDiagnosticReference {
 type TimedAction = BugReplayAction & { at: number };
 type ActiveBugCapture = { projectId: string; tabId: string; url: string; width: number; height: number; startedAt: string; actions: TimedAction[]; ignoredResizes: number };
 
-interface Tab { id: string; view: WebContentsView; requestedUrl: string; restoredUrl: string | null; error: string | null; diagnostics: BrowserDiagnostic[] }
+interface Tab { id: string; view: WebContentsView; requestedUrl: string; restoredUrl: string | null; error: string | null; diagnostics: BrowserDiagnostic[]; card: { id: string; title: string } | null }
+/** The tabs of one owner. `saved` waits until the person opens them, so other projects load nothing. */
+interface Space { key: string; tabs: Tab[]; activeTabId: string | null; saved: SavedBrowserSession | null }
+
+/** A blocked card preview means that it no longer runs. The view has the words for it. */
+const failure = (tab: Tab, reason: string): string => tab.card && /ERR_BLOCKED_BY_CLIENT/u.test(reason) ? CARD_PREVIEW_ENDED : reason;
 
 export class StudioBrowser {
-  private readonly tabs: Tab[] = [];
-  private activeTabId: string | null = null;
+  private readonly spaces = new Map<string, Space>();
+  private space: Space;
+  /** Whose browser is open. `space` differs only while the person looks at the earlier tabs. */
+  private owner = 'none';
+  private assignedTo: string | null;
+  private earlierLogins = false;
+  private ownLogins = false;
+  private readonly sessions: BrowserSessions;
   private attachedTabId: string | null = null;
   private visible = false;
   private bounds: BrowserBounds | null = null;
-  private readonly browserSession: Session;
-  private readonly preventDownload = (event: Electron.Event): void => event.preventDefault();
   private persistTimer: NodeJS.Timeout | null = null;
   private disposed = false;
   private activeBugCapture: ActiveBugCapture | null = null;
@@ -68,17 +78,146 @@ export class StudioBrowser {
   private completedBugCapture: BugCaptureDraft | null = null;
   private searchShortcuts: Combo[] = ['Mod+K'];
 
-  constructor(private readonly window: BrowserWindow, private readonly emit: (state: BrowserState) => void, private readonly onSearchShortcut: () => void = () => undefined, private readonly persistence: BrowserSessionPersistence | null = null) {
-    this.browserSession = session.fromPartition(PARTITION);
-    this.browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-    this.browserSession.setPermissionCheckHandler(() => false);
-    this.browserSession.on('will-download', this.preventDownload);
-    this.window.on('resize', () => this.layout());
+  constructor(private readonly window: BrowserWindow, private readonly emit: (state: BrowserState) => void, private readonly onSearchShortcut: () => void = () => undefined, private readonly persistence: BrowserSessionPersistence | null = null, ports: CardPreviewPorts | null = null) {
+    this.sessions = new BrowserSessions(ports);
     const saved = this.persistence?.load();
-    if (saved) {
-      for (const url of saved.urls) this.createTab(url);
-      this.activeTabId = this.tabs[saved.activeIndex]?.id ?? null;
+    this.assignedTo = saved?.assignedTo ?? null;
+    for (const [key, session] of saved?.spaces ?? []) this.spaces.set(key, { key, tabs: [], activeTabId: null, saved: session });
+    this.space = this.openSpace('none');
+    this.window.on('resize', () => this.layout());
+  }
+
+  private get tabs(): Tab[] { return this.space.tabs; }
+  private get activeTabId(): string | null { return this.space.activeTabId; }
+  private set activeTabId(id: string | null) { this.space.activeTabId = id; }
+
+  /** Shows the tabs of this owner and nobody else's. The page of the previous owner leaves at once. */
+  async use(owner: BrowserOwner): Promise<BrowserState> {
+    const key = browserOwnerKey(owner);
+    if (key !== this.owner || this.space.saved) { this.owner = key; this.ownLogins = false; this.show(this.openSpace(key)); }
+    await this.readLogins();
+    return this.state();
+  }
+
+  /** The person decides about tabs and logins that belong to no project. Nothing here happens by itself. */
+  async earlier(input: EarlierBrowserInput): Promise<BrowserState> {
+    const { action } = input;
+    if (action === 'leave') { this.show(this.openSpace(this.owner)); return this.state(); }
+    if (action === 'release') {
+      if (this.owner === 'none' || this.assignedTo !== this.owner) throw new Error('Diesem Projekt sind keine früheren Tabs zugeordnet.');
+      this.hand(this.owner, 'none', null);
+    } else {
+      if (this.assignedTo) throw new Error('Die früheren Tabs und Anmeldungen gehören bereits zu einem Projekt.');
+      if (action === 'show') { this.show(this.openSpace('none')); return this.state(); }
+      if (action === 'assign') {
+        await this.readLogins();
+        if (this.owner === 'none') throw new Error('Wähle zuerst ein Projekt.');
+        if (!this.assignable()) throw new Error('Dieses Projekt hat schon eigene Tabs oder Anmeldungen. Beides lässt sich nicht zusammenlegen.');
+        this.hand('none', this.owner, this.owner);
+      } else if (action === 'clear') {
+        if (input.confirmed !== true) throw new Error('Das Löschen der früheren Tabs und Anmeldungen ist nicht bestätigt.');
+        const none = this.openSpace('none');
+        this.show(this.openSpace(this.owner));
+        this.closeAll(none);
+        await this.sessions.clear(EARLIER_PARTITION);
+        this.flushPersist();
+        this.persistence?.forgetEarlier();
+      } else throw new Error('Diese Auswahl gibt es nicht.');
     }
+    this.flushPersist();
+    await this.readLogins();
+    return this.state();
+  }
+
+  /** Opens the checked preview of a card in the project it belongs to, with a session for this card alone. */
+  async openCard(owner: BrowserOwner, preview: CardPreviewTab): Promise<BrowserState> {
+    const url = normalizeBrowserAddress(preview.url);
+    if (!isLocalDevUrl(url)) throw new Error('Eine Kartenvorschau läuft nur auf diesem Gerät.');
+    this.cancelBugCapture();
+    const key = browserOwnerKey(owner);
+    if (key !== this.owner) { this.owner = key; this.ownLogins = false; }
+    this.show(this.openSpace(key));
+    const partition = this.sessions.card(preview.cardId, preview.runId, Number(new URL(url).port));
+    const tab = this.tabs.find(item => item.card?.id === preview.cardId) ?? this.newCardTab(partition);
+    tab.card = { id: preview.cardId, title: preview.title };
+    this.activeTabId = tab.id;
+    void this.readLogins();
+    return this.navigate(url);
+  }
+
+  private newCardTab(partition: string): Tab { this.requireRoom(); return this.createTab(null, partition); }
+
+  private requireRoom(): void { if (this.tabs.length >= MAX_BROWSER_TABS) throw new Error(`Höchstens ${MAX_BROWSER_TABS} Browser-Tabs sind möglich.`); }
+
+  private openSpace(key: string): Space {
+    let space = this.spaces.get(key);
+    if (!space) this.spaces.set(key, space = { key, tabs: [], activeTabId: null, saved: null });
+    return space;
+  }
+
+  private show(space: Space): void {
+    this.cancelBugCapture();
+    const attached = [...this.spaces.values()].flatMap(item => item.tabs).find(tab => tab.id === this.attachedTabId);
+    if (attached && space !== this.space) this.detach(attached);
+    this.space = space;
+    this.restore();
+    this.layout();
+    this.publish();
+  }
+
+  private restore(): void {
+    const { saved } = this.space;
+    if (!saved) return;
+    this.space.saved = null;
+    for (const url of saved.urls) this.createTab(url);
+    this.activeTabId = this.tabs[saved.activeIndex]?.id ?? null;
+  }
+
+  /** Moves the addresses together with the one session they were opened in. Logins are never copied. */
+  private hand(from: string, to: string, assignedTo: string | null): void {
+    const source = this.openSpace(from), target = this.openSpace(to);
+    const moved = this.saved(source), kept = this.saved(target);
+    if (moved.urls.length + kept.urls.length > MAX_BROWSER_TABS) throw new Error(`Höchstens ${MAX_BROWSER_TABS} Browser-Tabs sind möglich. Schließe zuerst einige.`);
+    for (const space of [source, target]) this.closeAll(space);
+    this.assignedTo = assignedTo;
+    const urls = [...kept.urls, ...moved.urls];
+    target.saved = urls.length ? { urls, activeIndex: moved.urls.length ? kept.urls.length + moved.activeIndex : kept.activeIndex } : null;
+    this.show(this.openSpace(this.owner));
+  }
+
+  private closeAll(space: Space): void {
+    for (const tab of space.tabs) {
+      if (tab.id === this.attachedTabId) this.detach(tab);
+      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+    }
+    space.tabs = []; space.activeTabId = null; space.saved = null;
+  }
+
+  private saved(space: Space): SavedBrowserSession {
+    if (space.saved) return space.saved;
+    // The preview of a card ends with the app, and its port belongs to somebody else later.
+    const tabs = space.tabs.filter(tab => !tab.card);
+    const urls = tabs.map(tab => { const { url } = this.tabState(tab); return url && isSafeBrowserUrl(url) ? url : null; });
+    return { urls, activeIndex: urls.length ? Math.max(0, tabs.findIndex(tab => tab.id === space.activeTabId)) : -1 };
+  }
+
+  private assignable(): boolean {
+    return this.owner !== 'none' && !this.assignedTo && !this.ownLogins && this.saved(this.openSpace(this.owner)).urls.length === 0;
+  }
+
+  private earlierState(): EarlierBrowser | null {
+    if (this.owner === 'none' || this.assignedTo && this.assignedTo !== this.owner) return null;
+    if (this.assignedTo) return { tabs: this.saved(this.openSpace(this.owner)).urls.length, logins: this.earlierLogins, assigned: true, assignable: false };
+    const tabs = this.saved(this.openSpace('none')).urls.length;
+    return tabs || this.earlierLogins || this.persistence?.hasEarlier ? { tabs, logins: this.earlierLogins, assigned: false, assignable: this.assignable() } : null;
+  }
+
+  private async readLogins(): Promise<void> {
+    const owner = this.owner;
+    const [earlier, own] = await Promise.all([this.sessions.hasLogins(EARLIER_PARTITION), this.sessions.hasLogins(this.sessions.partition(owner, this.assignedTo))]);
+    if (this.disposed || owner !== this.owner) return;
+    this.earlierLogins = earlier; this.ownLogins = own;
+    this.publish();
   }
 
   /** The page keeps every other key. A key it needs for typing never leaves it. */
@@ -99,12 +238,14 @@ export class StudioBrowser {
       canGoForward: active?.canGoForward ?? false,
       error: active?.error ?? null,
       diagnostics: this.tabs.find((tab) => tab.id === this.activeTabId)?.diagnostics.slice().reverse() ?? [],
+      space: { key: this.owner, showsEarlier: this.space.key !== this.owner, earlier: this.earlierState() },
     };
   }
 
   newTab(): BrowserState {
     this.cancelBugCapture();
-    if (this.tabs.length >= MAX_BROWSER_TABS) throw new Error(`Höchstens ${MAX_BROWSER_TABS} Browser-Tabs sind möglich.`);
+    this.restore();
+    this.requireRoom();
     const tab = this.createTab();
     this.activeTabId = tab.id;
     this.layout();
@@ -141,7 +282,8 @@ export class StudioBrowser {
   async navigate(address: string): Promise<BrowserState> {
     this.cancelBugCapture();
     const url = normalizeBrowserAddress(address);
-    if (!this.activeTab() && this.tabs.length >= MAX_BROWSER_TABS) throw new Error(`Höchstens ${MAX_BROWSER_TABS} Browser-Tabs sind möglich.`);
+    this.restore();
+    if (!this.activeTab()) this.requireRoom();
     const tab = this.activeTab() ?? this.createTab();
     this.activeTabId = tab.id;
     tab.requestedUrl = url;
@@ -154,7 +296,7 @@ export class StudioBrowser {
     try {
       await tab.view.webContents.loadURL(url);
     } catch (reason) {
-      tab.error = reason instanceof Error ? reason.message : String(reason);
+      tab.error = failure(tab, reason instanceof Error ? reason.message : String(reason));
       this.publish();
     }
     return this.state();
@@ -231,6 +373,7 @@ export class StudioBrowser {
 
   /** Capture trusted clicks on stable IDs in an isolated world of the visible local preview. */
   async startBugCapture(projectId: string): Promise<void> {
+    this.requireProject(projectId);
     const tab = this.activeTab();
     if (!tab || !this.visible || this.attachedTabId !== tab.id || this.activeBugCapture || this.bugCaptureStarting) throw new Error('Öffne zuerst eine sichtbare lokale Vorschau und beende eine laufende Aufnahme.');
     const url = tab.view.webContents.getURL();
@@ -280,6 +423,11 @@ export class StudioBrowser {
     return structuredClone(draft);
   }
 
+  /** A page of one project never becomes evidence in another. */
+  requireProject(projectId: string): void {
+    if (this.owner !== 'none' && this.owner !== browserOwnerKey({ kind: 'project', projectId })) throw new Error('Diese Seite gehört zu einem anderen Projekt.');
+  }
+
   bugCaptureForToken(token: string): BugCaptureDraft {
     if (!this.completedBugCapture || this.completedBugCapture.token !== token) throw new Error('Diese Aufnahme ist nicht mehr verfügbar.');
     return structuredClone(this.completedBugCapture);
@@ -313,12 +461,8 @@ export class StudioBrowser {
     this.completedBugCapture = null;
     this.disposed = true;
     this.flushPersist();
-    this.browserSession.removeListener('will-download', this.preventDownload);
-    const attached = this.tabs.find((tab) => tab.id === this.attachedTabId);
-    if (attached) this.detach(attached);
-    for (const tab of this.tabs) if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
-    this.tabs.length = 0;
-    this.activeTabId = null;
+    for (const space of this.spaces.values()) this.closeAll(space);
+    this.sessions.dispose();
   }
 
   private activeTab(): Tab | undefined { return this.tabs.find((tab) => tab.id === this.activeTabId); }
@@ -334,10 +478,13 @@ export class StudioBrowser {
       canGoBack: contents.navigationHistory.canGoBack(),
       canGoForward: contents.navigationHistory.canGoForward(),
       error: tab.error,
+      ...(tab.card && { card: tab.card }),
     };
   }
 
-  private createTab(restoredUrl: string | null = null): Tab {
+  private createTab(restoredUrl: string | null = null, partition = this.sessions.partition(this.space.key, this.assignedTo)): Tab {
+    this.sessions.session(partition);
+    const space = this.space;
     const view = new WebContentsView({
       webPreferences: {
         nodeIntegration: false,
@@ -345,10 +492,10 @@ export class StudioBrowser {
         sandbox: true,
         webSecurity: true,
         webviewTag: false,
-        partition: PARTITION,
+        partition,
       },
     });
-    const tab: Tab = { id: randomUUID(), view, requestedUrl: restoredUrl ?? '', restoredUrl, error: null, diagnostics: [] };
+    const tab: Tab = { id: randomUUID(), view, requestedUrl: restoredUrl ?? '', restoredUrl, error: null, diagnostics: [], card: null };
     const contents = view.webContents;
     contents.on('before-input-event', (event, input) => {
       if (tab.id !== this.activeTabId || input.type !== 'keyDown' || input.isComposing) return;
@@ -380,9 +527,9 @@ export class StudioBrowser {
       this.addDiagnostic(tab, 'console', event.message, event.sourceId, event.lineNumber);
     });
     contents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
-      if (isMainFrame && code !== -3) { tab.error = description; this.addDiagnostic(tab, 'load', `${description} (${code})`, url, null, url); this.publish(); }
+      if (isMainFrame && code !== -3) { tab.error = failure(tab, description); this.addDiagnostic(tab, 'load', `${description} (${code})`, url, null, url); this.publish(); }
     });
-    this.tabs.push(tab);
+    space.tabs.push(tab);
     return tab;
   }
 
@@ -428,7 +575,7 @@ export class StudioBrowser {
         const url = active.restoredUrl;
         active.restoredUrl = null;
         void active.view.webContents.loadURL(url).catch((reason: unknown) => {
-          active.error = reason instanceof Error ? reason.message : String(reason);
+          active.error = failure(active, reason instanceof Error ? reason.message : String(reason));
           this.publish();
         });
       }
@@ -446,12 +593,8 @@ export class StudioBrowser {
     if (this.persistTimer) clearTimeout(this.persistTimer);
     this.persistTimer = null;
     if (!this.persistence) return;
-    const urls = this.tabs.map((tab) => {
-      const url = this.tabState(tab).url;
-      return url && isSafeBrowserUrl(url) ? url : null;
-    });
-    const activeIndex = this.tabs.findIndex((tab) => tab.id === this.activeTabId);
-    try { this.persistence.save({ urls, activeIndex }); }
+    const spaces = new Map([...this.spaces].map(([key, space]) => [key, this.saved(space)] as const).filter(([, session]) => session.urls.length));
+    try { this.persistence.save({ assignedTo: this.assignedTo, spaces }); }
     catch { console.error('[Branchloom] Browser-Sitzung konnte nicht gespeichert werden.'); }
   }
 

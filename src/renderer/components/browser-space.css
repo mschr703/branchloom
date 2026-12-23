@@ -1,0 +1,11 @@
+.browser-earlier { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); padding: 9px 13px; font-size: 12px; }
+.browser-earlier summary { cursor: pointer; font-weight: 600; }
+.browser-earlier summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.browser-earlier p { max-width: 92ch; margin: 8px 0; color: var(--muted); line-height: 1.5; }
+.browser-earlier.shown { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.browser-earlier.shown p { margin: 0; color: var(--text); font-weight: 600; }
+.browser-earlier-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+details.browser-earlier[open] > .browser-earlier-actions { margin-top: 8px; }
+.browser-card-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+/* The rows above the page vary. The page takes what is left instead of running out of the window. */
+.browser-page .browser-viewport { min-height: min(280px, 45vh); }

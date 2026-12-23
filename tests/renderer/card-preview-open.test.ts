@@ -13,17 +13,16 @@ function browser(current: CardDevEnvironment | null) {
     verifyCardDevEnvironment: vi.fn(async (input: { cardId: string; expectedRunId: string }) => {
       calls.push(`verify:${input.cardId}:${input.expectedRunId}`); return current!;
     }),
-    browserNewTab: vi.fn(async () => { calls.push('tab'); return {} as Awaited<ReturnType<CardPreviewBrowser['browserNewTab']>>; }),
-    browserNavigate: vi.fn(async (url: string) => { calls.push(`navigate:${url}`); return {} as Awaited<ReturnType<CardPreviewBrowser['browserNavigate']>>; }),
+    openCardPreview: vi.fn(async (input: { cardId: string; expectedRunId: string }) => { calls.push(`open:${input.cardId}:${input.expectedRunId}`); return current!; }),
   } satisfies CardPreviewBrowser;
   return { api, calls };
 }
 
 describe('opening a card development preview', () => {
-  it('rechecks the same managed ready run before opening its current address', async () => {
+  it('rechecks the same managed ready run and names it instead of an address', async () => {
     const { api, calls } = browser(run);
     expect(await openCurrentCardPreview(api, 'card-1', run)).toEqual(run);
-    expect(calls).toEqual(['verify:card-1:run-1', 'tab', 'navigate:http://127.0.0.1:43123/']);
+    expect(calls).toEqual(['verify:card-1:run-1', 'open:card-1:run-1']);
   });
 
   it.each([

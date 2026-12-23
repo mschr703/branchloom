@@ -47,6 +47,7 @@ import { currentLanguage, languageText, persistLanguage, shellText, type Languag
 import { failureMessage } from './failure-message';
 import { failureText } from './failure-text';
 import { FailureBanner } from './components/FailureBanner';
+import type { BrowserOwner } from '../shared/browser-space';
 import { decisionNavigationStatus, useDecisionInboxIndicator } from './decision-navigation';
 import type { GlobalInboxItem } from '../shared/global-inbox';
 import type { EventNoticeTarget } from '../shared/event-notices';
@@ -860,6 +861,8 @@ export function App() {
   }, [openManagerFor, view, selectedWorkspace, selectedProject]);
   const resolvingTeam = projectId && !localLink;
   const shared = remoteBoard && { ...remoteBoard, expectedMemberId: remoteMemberId ?? undefined };
+  const browserOwner: BrowserOwner | null = shared ? remoteMemberId ? { kind: 'team', workspaceId: shared.workspaceId, projectId: shared.projectId, memberId: remoteMemberId } : null
+    : projectId ? { kind: 'project', projectId } : { kind: 'none' };
   function openTeamManager() {
     if (!setView('team')) return;
     setChatDockOpen(false);
@@ -1030,7 +1033,7 @@ export function App() {
         <div className="first-run-settings-back"><button className="text-button" type="button" disabled={teamEntryBusy} onClick={() => setView('board')}>{ui('backToStart')}</button></div>}
       {localLink?.error ? <p className="inline-error" role="alert">{localLink.error}</p> : collaboration('team')}
     </>,
-    browser: () => <BrowserView active={!resultPage && !creatingProject && !searchOpen && (!chatDockOpen || chatWindow.side)} shared={Boolean(shared)} snapshot={localSnapshot}
+    browser: () => <BrowserView active={!resultPage && !creatingProject && !searchOpen && (!chatDockOpen || chatWindow.side)} shared={Boolean(shared)} snapshot={localSnapshot} owner={browserOwner}
       onOpenCard={localSnapshot ? async (id) => { await refresh(); navigateToEntity('card', id); } : undefined}
       onOpenSettings={localSnapshot ? () => openSettings('browser') : undefined} />,
     calendar: () => localLink?.error ? <p className="inline-error" role="alert">{localLink.error}</p> : <>
