@@ -1,15 +1,21 @@
 import { assertSafeModelContext } from './sensitive-content';
-import type { GitIdentity, ProjectRepository, RepoGrant, RepoInfo, RepoTarget } from '../shared/project-repositories';
+import type { GitIdentity, ProjectRepository, RepoAccess, RepoGrant, RepoInfo, RepoNeed, RepoPerson, RepoPlan, RepoTarget } from '../shared/project-repositories';
 import { validGithubId, validGithubLogin } from '../shared/account-github';
 
 export type StoredGrant = RepoGrant & { userId: string; invitationId: string | null; key: string };
+/** A member sees a repository only with one of these. */
+export const openGrant = (grant: StoredGrant) => ['invited', 'existing', 'untracked'].includes(grant.status);
 export type RepoData = { projectId: string; memberId: string; workspaceId: string; owner: boolean;
-  repositories: ProjectRepository[]; grants: StoredGrant[] };
+  repositories: ProjectRepository[]; grants: StoredGrant[];
+  /** Only a service that keeps rules sends these. */
+  plans?: RepoPlan[]; people?: RepoPerson[]; waiting?: number };
+export type PlanChange = { action: 'plan'; repositoryId: string; need: RepoNeed; access: RepoAccess; people: string[]; expectedRevision: number };
 export type Change =
+  | PlanChange
   | { action: 'save'; repo: RepoInfo; rules: string; privatePaths: string[]; expectedRevision: number; commit: string }
   | { action: 'disconnect'; repositoryId: string; expectedRevision: number }
   | { action: 'reserve'; repositoryId: string; target: RepoTarget; user: GitIdentity; access: 'read' | 'write';
-      expectedRevision: number; key: string }
+      expectedRevision: number; key: string; expectedPlan?: number; apart?: boolean }
   | { action: 'forget'; repositoryId: string; key: string }
   | { action: 'finish'; repositoryId: string; key: string; status: RepoGrant['status']; invitationId: string | null };
 
@@ -64,6 +70,23 @@ export function checkedPolicy(row: ProjectRepository): ProjectRepository {
   return { ...info, revision: row.revision, rules: row.rules.trim(), privatePaths, commit: row.commit };
 }
 
+export function checkedPlan(row: RepoPlan): RepoPlan {
+  ensure(row && numericId(row.repositoryId) && ['required', 'optional', 'private'].includes(row.need) &&
+    (row.access === 'read' || row.access === 'write') && Number.isSafeInteger(row.revision) && row.revision > 0);
+  const { repositoryId, need, access, people, revision } = row;
+  ensure(Array.isArray(people) && people.length <= 500 && people.every(uuid) && new Set(people).size === people.length &&
+    (need === 'private' || !people.length));
+  return { repositoryId, need, access, people: [...people], revision };
+}
+
+function checkedPeople(rows: unknown): RepoPerson[] {
+  ensure(Array.isArray(rows) && rows.length <= 500);
+  return rows.map(row => {
+    ensure(row && uuid(row.id) && typeof row.displayName === 'string' && row.displayName.length <= 200 && typeof row.write === 'boolean');
+    return { id: row.id, displayName: row.displayName, write: row.write };
+  });
+}
+
 export function checkedData(value: unknown, scope: { workspaceId: string; projectId: string; expectedMemberId: string }): RepoData {
   const row = value as RepoData;
   ensure(row && row.workspaceId === scope.workspaceId && row.projectId === scope.projectId &&
@@ -83,5 +106,12 @@ export function checkedData(value: unknown, scope: { workspaceId: string; projec
     return { repositoryId, key, userId, login, inviteId, memberId, access, status, invitationId };
   });
   ensure(row.owner || repositories.every(repo => grants.some(g => g.repositoryId === repo.id)));
-  return { workspaceId: row.workspaceId, memberId: row.memberId, projectId: row.projectId, owner: row.owner, repositories, grants };
+  const data: RepoData = { workspaceId: row.workspaceId, memberId: row.memberId, projectId: row.projectId, owner: row.owner, repositories, grants };
+  if (row.plans === undefined) return data;
+  ensure(Array.isArray(row.plans));
+  const plans = row.plans.map(checkedPlan);
+  ensure(plans.every(plan => ids.has(plan.repositoryId)) && new Set(plans.map(plan => plan.repositoryId)).size === plans.length);
+  if (row.owner) return { ...data, plans, people: checkedPeople(row.people) };
+  ensure(Number.isSafeInteger(row.waiting) && row.waiting! >= 0 && row.waiting! <= 16 && plans.every(plan => !plan.people.length));
+  return { ...data, plans, waiting: row.waiting };
 }

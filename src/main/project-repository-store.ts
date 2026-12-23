@@ -1,7 +1,8 @@
 import type Database from 'better-sqlite3';
 import type { ProjectRepository } from '../shared/project-repositories';
-import { checkedPolicy, checkIdentity, ensure, numericId, targetId, uuid, type Change, type RepoData,
+import { checkedPolicy, checkIdentity, ensure, numericId, openGrant, targetId, uuid, type Change, type RepoData,
   type StoredGrant } from './project-repository-data';
+import { changePlan, ensurePlanned, preparePlans, repositoryPeople, repositoryPlans, waitingRepositories } from './project-repository-plan';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
 
 function repositories(db: Database.Database, projectId: string): ProjectRepository[] {
@@ -31,6 +32,7 @@ export function teamRepositories(db: Database.Database, credential: string, proj
       project_id TEXT NOT NULL, repository_id TEXT NOT NULL, target TEXT NOT NULL, invite_id TEXT,
       data TEXT NOT NULL, PRIMARY KEY(project_id,repository_id,target),
       FOREIGN KEY(project_id,repository_id) REFERENCES project_repositories(project_id,repository_id) ON DELETE CASCADE);`);
+    preparePlans(db);
     if (change !== undefined) {
       ensure(change && typeof change === 'object');
       const all = repositories(db, projectId);
@@ -38,8 +40,10 @@ export function teamRepositories(db: Database.Database, credential: string, proj
       ensure(numericId(id));
       const repo = all.find(r => r.id === id);
       const assigned = grants(db, projectId).filter(g => g.repositoryId === id);
-      if (change.action !== 'finish' && change.action !== 'forget') ensure((repo?.revision ?? 0) === change.expectedRevision);
-      if (change.action === 'save') {
+      if (change.action !== 'finish' && change.action !== 'forget' && change.action !== 'plan') ensure((repo?.revision ?? 0) === change.expectedRevision);
+      if (change.action === 'plan') {
+        changePlan(db, workspaceId, projectId, repo, change);
+      } else if (change.action === 'save') {
         ensure(repo || all.length < 16);
         ensure(!all.some(r => r.id !== id && r.fullName.toLowerCase() === change.repo.fullName.toLowerCase()));
         const updated = checkedPolicy({ ...change.repo, commit: change.commit, rules: change.rules, privatePaths: change.privatePaths,
@@ -63,6 +67,7 @@ export function teamRepositories(db: Database.Database, credential: string, proj
         // New grants require the actual member and current access to this project.
         ensure('memberId' in target && recipient !== actor.id && teamMemberHasProjectCapability(db,recipient,projectId,'read_code') &&
           (access === 'read' || teamMemberHasProjectCapability(db,recipient,projectId,'edit_draft')));
+        ensurePlanned(db, projectId, id, recipient, change);
         const same = (g: StoredGrant) => g.memberId === recipient || g.inviteId === recipient;
         const other = grants(db, projectId).filter(g => same(g) && !['failed','removed'].includes(g.status));
         ensure(other.every(g => g.userId === user.id));
@@ -96,9 +101,13 @@ export function teamRepositories(db: Database.Database, credential: string, proj
       }
     }
     const readsCode = teamMemberHasProjectCapability(db, actor.id, projectId, 'read_code');
-    const visible = grants(db,projectId).filter(g => owner || (readsCode && g.memberId === actor.id &&
-      ['invited','existing','untracked'].includes(g.status)));
-    return { projectId, workspaceId, memberId: actor.id, owner, grants: visible,
-      repositories: repositories(db,projectId).filter(repo => owner || visible.some(g => g.repositoryId === repo.id)) };
+    const visible = grants(db,projectId).filter(g => owner || (readsCode && g.memberId === actor.id && openGrant(g)));
+    const shown = repositories(db,projectId).filter(repo => owner || visible.some(g => g.repositoryId === repo.id));
+    const plans = repositoryPlans(db,projectId);
+    const data = { projectId, workspaceId, memberId: actor.id, owner, grants: visible, repositories: shown };
+    if (!owner) return { ...data, waiting: waitingRepositories(plans, visible, readsCode),
+      plans: plans.filter(plan => shown.some(repo => repo.id === plan.repositoryId)).map(plan => ({ ...plan, people: [] })) };
+    const people = repositoryPeople(db, workspaceId, projectId);
+    return { ...data, people, plans: plans.map(plan => ({ ...plan, people: plan.people.filter(id => people.some(person => person.id === id)) })) };
   }).immediate();
 }

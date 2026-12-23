@@ -254,3 +254,50 @@ describe('GitHub App transport', () => {
     await expect(api.currentUser()).rejects.toThrow('GitHub konnte nicht erreicht werden.');
   });
 });
+
+describe('actual access', () => {
+  const role = (permission: string, person: unknown = user) => ({ [member + '/permission']: { status: 200, body: { permission, user: person } } });
+
+  it.each([[{ pull: true, push: true, admin: true }, 'admin'], [{ pull: true, push: true, admin: false }, 'write'],
+    [{ pull: true, push: false, admin: false }, 'read'], [{ pull: false, push: false, admin: false }, 'none']])(
+    'reads the own rights from the repository (%j)', async (permissions, permission) => {
+      const { api, writes } = service({ [base]: { status: 200, body: { ...metadata, permissions } }, [userPending]: { status: 200, body: [] } });
+      expect(await api.access(repo, target, true)).toEqual({ permission, invited: false });
+      expect(writes).toEqual([]);
+    });
+
+  it('tells an open invitation from missing access and ignores invitations to other or expired repositories', async () => {
+    const other = { ...invitation, id: 501, repository: { ...metadata, id: 78, full_name: 'sample-team/other' } };
+    const answers = async (rows: unknown[]) => service({ [base]: { status: 404 }, [userPending]: { status: 200, body: rows } }).api.access(repo, target, true);
+    expect(await answers([other, invitation])).toEqual({ permission: 'none', invited: true });
+    expect(await answers([other])).toEqual({ permission: 'none', invited: false });
+    expect(await answers([{ ...invitation, expired: true }])).toEqual({ permission: 'none', invited: false });
+  });
+
+  it.each(['admin', 'write', 'read', 'none'])('asks GitHub for the %s right of another person and changes nothing', async permission => {
+    const { api, writes, calls } = service(role(permission));
+    expect(await api.access(repo, target, false)).toEqual({ permission, invited: false });
+    expect(writes).toEqual([]);
+    expect(calls).not.toContain('user');
+  });
+
+  it('finds the invitation of another person who has no or less access yet', async () => {
+    const open = { [pending]: { status: 200, body: [invitation] } };
+    expect(await service({ ...role('none'), ...open }).api.access(repo, target, false)).toEqual({ permission: 'none', invited: true });
+    expect(await service({ ...role('read'), ...open }).api.access(repo, target, false)).toEqual({ permission: 'read', invited: true });
+    expect(await service({ [member + '/permission']: { status: 404 }, ...open }).api.access(repo, target, false)).toEqual({ permission: 'none', invited: true });
+    expect(await service(role('none')).api.access(repo, target, false)).toEqual({ permission: 'none', invited: false });
+  });
+
+  it('never reports an outage, a changed repository or another account as missing access', async () => {
+    const foreign = { ...user, id: 45 };
+    for (const [routes, own] of [
+      [{ [base]: { status: 403 } }, true], [{ [base]: { status: 429 } }, true], [{ [base]: { status: 502 } }, true],
+      [{ [base]: { status: 200, body: { ...metadata, id: 78 } } }, true], [{ [base]: { status: 404 }, [userPending]: { status: 502 } }, true],
+      [{ [base]: { status: 404 } }, false], [{ [member + '/permission']: { status: 403 } }, false], [role('none', foreign), false],
+      [role('triage'), false], [{ ...role('none'), [pending]: { status: 500 } }, false],
+      // Without admin rights GitHub hides invitations. That is no proof that there is none.
+      [{ ...role('none'), [base]: { status: 200, body: { ...metadata, permissions: { pull: true, push: true, admin: false } } } }, false],
+    ] as const) await expect(service(routes as Record<string, Reply>).api.access(repo, target, own), JSON.stringify(routes)).rejects.toThrow();
+  });
+});

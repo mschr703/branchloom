@@ -1,4 +1,4 @@
-import type { GitIdentity, RepoAccess, RepoInfo } from '../shared/project-repositories';
+import type { GitIdentity, RepoAccess, RepoInfo, RepoPermission } from '../shared/project-repositories';
 import { checkedRepo, loginName, validSlug } from './project-repository-data';
 import { githubCliTransport, launchGitHubLogin, type GitHubTransport } from './project-github-transport';
 
@@ -117,7 +117,11 @@ export class ProjectGitHub {
   }
 
   async repository(fullName: string): Promise<GitHubRepository> {
-    const row = fields(await this.get('repos/' + nameOf(fullName)));
+    return this.repositoryOf(await this.get('repos/' + nameOf(fullName)), fullName);
+  }
+
+  private repositoryOf(body: unknown, fullName: string): GitHubRepository {
+    const row = fields(body);
     const ownerType = fields(row.owner).type;
     const visibility = row.visibility;
     const defaultBranch = row.default_branch;
@@ -170,6 +174,37 @@ export class ProjectGitHub {
       const user = fields(row.invitee);
       return idOf(user.id) === target.id || equals(loginOf(user.login), target.login);
     });
+  }
+
+  /**
+   * Reads what GitHub grants right now and changes nothing. Only a clear answer counts, so an outage, a limit or
+   * a renamed repository is an error and never looks like missing access.
+   */
+  async access(repo: RepoInfo, user: GitHubUser, own: boolean): Promise<{ permission: RepoPermission; invited: boolean }> {
+    if (own) {
+      const { status, body } = await this.request('GET', 'repos/' + nameOf(repo.fullName));
+      // GitHub answers 404 for a private repository that this account must not know about.
+      if (status !== 404) ensure(status, 200);
+      const actual = status === 404 ? undefined : this.repositoryOf(body, repo.fullName);
+      if (actual && actual.id !== repo.id) throw new Error(changed);
+      const permission = actual?.canAdmin ? 'admin' : actual?.canWrite ? 'write' : actual?.canRead ? 'read' : 'none';
+      if (permission === 'admin' || permission === 'write') return { permission, invited: false };
+      const open = await this.find('user/repository_invitations', row => row.expired !== true && idOf(fields(row.repository).id) === repo.id);
+      return { permission, invited: !!open };
+    }
+    const current = await this.verified(repo);
+    const base = 'repos/' + current.fullName;
+    const { status, body } = await this.request('GET', base + '/collaborators/' + loginOf(user.login) + '/permission');
+    if (status !== 404) ensure(status, 200);
+    const role = status === 404 ? { permission: 'none' } : fields(body);
+    if (status !== 404 && !matchingUser(role.user, user)) throw new Error(changed);
+    const permission = (['admin', 'write', 'read', 'none'] as const).find(value => value === role.permission);
+    if (!permission) throw new Error(invalid);
+    if (permission === 'admin' || permission === 'write') return { permission, invited: false };
+    // Only an admin sees invitations. Without that view "no invitation" would be a guess.
+    if (!current.canAdmin) throw new Error(review);
+    const open = await this.pendingFor(base, user);
+    return { permission, invited: !!open && open.expired !== true };
   }
 
   async invite(repo: RepoInfo, target: GitHubUser, access: RepoAccess): Promise<GitHubGrant> {

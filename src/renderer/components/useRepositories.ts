@@ -55,7 +55,7 @@ export function useRepositories(scope?: RepoScope) {
 
   const view = key && snapshot?.key === key ? snapshot.view : undefined;
   const refused = view?.problems?.find(row => row.reason.startsWith('TEAM_MEMBER_GITHUB_'));
-  const message = failure === 'list' ? t('loadError') : failure === 'user' ? t('userError')
+  const message = failure === 'list' ? t('loadError') : failure === 'user' ? t('userError') : failure === 'check' ? t('unchecked')
     : failure === 'identity' || failure === 'login' ? t('authError')
       : failure ? t('error') : refused ? teamFailure(refused.reason, language) : view?.problems?.length ? t('partial') : undefined;
   return { t, key, pending, failure, view, run, message };

@@ -1,86 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, it, onTestFinished, vi } from 'vitest';
-import { StudioStore } from '../../src/main/store';
-import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
-import { TeamConnectionStore } from '../../src/main/team-connection-store';
-import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
+import { expect, it, vi } from 'vitest';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
-import { createTeamWorkspace, revokeTeamMemberInvite, revokeTeamMember } from '../../src/main/team-workspace';
-import { ProjectRepositories } from '../../src/main/project-repositories';
+import { revokeTeamMemberInvite, revokeTeamMember } from '../../src/main/team-workspace';
 import { checkedPolicy, loginName } from '../../src/main/project-repository-data';
 import { memberGithubDiffers, memberGithubMissing } from '../../src/shared/account-github';
-import type { GitHubGrant } from '../../src/main/project-github';
-import type { RepoInfo } from '../../src/shared/project-repositories';
-
-const secure = {
-  isAsyncEncryptionAvailable: async () => true,
-  encryptStringAsync: async (value: string) => Buffer.from('local:' + value),
-  decryptStringAsync: async (value: Buffer) => ({ result: value.toString().slice(6), shouldReEncrypt: false }),
-};
-const user = { login:'demo-guest', id:'21' };
-const admin = { login:'demo-owner', id:'12' };
-const pub = { id:'101', fullName:'example/core', ownerType:'User', defaultBranch:'main', visibility:'public' } as const;
-const priv = { ...pub, id:'102', fullName:'example/billing', visibility:'private' } as const;
-const notes = { ...priv, id:'103', fullName:'example/notes' };
-const repos = [pub,priv,notes];
-const save = (repo: RepoInfo) => ({ action:'save' as const, repo, expectedRevision:0, rules:'Use this project for ' + repo.fullName,
-  privatePaths:repo.visibility === 'public' ? ['private/**','notes/*.md'] : [] });
-const choices = [{ repositoryId:pub.id, revision:1, access:'read' as const },
-  { repositoryId:priv.id, revision:1, access:'write' as const }];
-
-async function fixture() {
-  const root = mkdtempSync(join(tmpdir(),'git-roles-'));
-  const serverStore = new StudioStore(join(root,'team.sqlite'));
-  const projectId = serverStore.createProject({ name:'Sample',path:root }).id;
-  const { owner,credential,workspaceId } = createTeamWorkspace(serverStore.db,
-    { projectId,ownerName:'Host',workspaceName:'Example' });
-  const server = new TeamCoordinatorHttp(serverStore);
-  const clients: StudioStore[] = [];
-  onTestFinished(async () => {
-    await server.close();
-    for (const c of [...clients,serverStore]) c.close();
-    rmSync(root,{recursive:true,force:true,maxRetries:3});
-  });
-  const coordinatorUrl = await server.start();
-  const client = () => {
-    const dir = join(root,randomUUID());
-    mkdirSync(dir);
-    const db = new StudioStore(join(dir,'client.sqlite'));
-    clients.push(db);
-    const conn = new TeamConnectionStore(dir,secure);
-    const remote = new TeamRemoteClient(conn,new TeamJoinAttemptStore(dir,secure));
-    const repoInfo = async (slug: string) => ({ ...repos.find(r=>r.fullName===slug)!, canRead:true,canAdmin:true,canWrite:true });
-    const github = {
-      currentUser: vi.fn(async () => admin), user:vi.fn(async () => user), repository:vi.fn(repoInfo),
-      branchHead:vi.fn(async ()=>'a'.repeat(40)), login:vi.fn(), verifyCheckoutIdentity:vi.fn(),
-      invite:vi.fn(async (repo: RepoInfo, target: typeof user, access:'read'|'write'):Promise<GitHubGrant> => ({
-        repositoryId:repo.id,fullName:repo.fullName,userId:target.id,login:target.login,access,
-        status:access==='read'?'existing':'invited',invitationId:access==='read'?null:'415' })),
-      accept:vi.fn(async (grant:GitHubGrant)=>repoInfo(grant.fullName)), revoke:vi.fn(async ()=>'removed' as const),
-    };
-    const provision = vi.fn(async (parent:string, source:{fullName:string}) =>
-      ({path:join(parent,source.fullName),commit:'a'.repeat(40)}));
-    const service = () => new ProjectRepositories(db.db,remote,async()=>dir,github,provision);
-    return {conn,remote,github,provision,service,dir};
-  };
-  const host = client();
-  await host.conn.save({workspaceId,memberId:owner.id,role:'owner',displayName:'Host',coordinatorUrl,credential});
-  const scope = {workspaceId,projectId,expectedMemberId:owner.id};
-  const invite = () => host.remote.inviteHostedMember({...scope,role:'developer'});
-  async function joinGuest(code: Awaited<ReturnType<typeof invite>>) {
-    const guest = client();
-    guest.github.currentUser.mockResolvedValue(user);
-    const conn = await guest.remote.beginJoin({ coordinatorUrl,inviteSecret:code.inviteSecret,displayName:'Guest' });
-    return { ...guest, scope:{ ...scope, expectedMemberId:conn.memberId } };
-  }
-  const service = host.service();
-  for (const repo of repos) await service.execute({...scope,...save(repo)});
-  return {host,scope,invite,joinGuest,service,serverStore,credential};
-}
+import { choices, fixture, notes, priv, pub, save, user, admin } from './project-repository-fixture';
 
 it('keeps three repository policies across reload and provisions only the repositories granted to the named GitHub user', async () => {
   const {host,scope,invite,joinGuest,service} = await fixture();

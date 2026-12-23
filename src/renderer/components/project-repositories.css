@@ -52,6 +52,24 @@
 .repo-content { padding: 4px 4px 12px; }
 .repo-offer { justify-content: space-between; margin-left: 32px; }
 .repo-body { margin: 4px 0 8px; padding: 4px 0 4px 16px; border-left: 2px solid var(--border); }
+.repo-state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 520; color: var(--text); }
+.repo-state[data-state='missing'] { color: var(--danger); }
+.repo-plan { display: grid; min-width: 0; gap: 10px; grid-template-columns: minmax(0, 1fr); border-top: 1px solid var(--border); padding-top: 8px; }
+.repo-plan > .repo-stack { gap: 0; }
+.repo-plan > .repo-stack > strong, .repo-person strong { font-weight: 550; }
+.repo-person { display: grid; min-width: 0; gap: 2px; grid-template-columns: minmax(0, 1fr); }
+.repo-form fieldset { display: grid; min-width: 0; gap: 4px; margin: 0; padding: 0; border: 0; }
+.repo-form legend { padding: 0 0 4px; font-weight: 550; }
+.repo-form label.repo-option {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 0 10px;
+  min-height: 36px; padding-block: 4px; font-weight: 500; cursor: pointer;
+}
+.repo-option > small { grid-column: 2; }
+.repo-option:has(input:disabled) { cursor: default; }
+.project-repositories input[type="radio"] { width: 18px; height: 18px; min-height: 18px; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+:root[data-theme='dark'] .project-repositories input[type="radio"] { color-scheme: dark; }
+.repo-waiting { margin: 0; max-width: 65ch; font-weight: 520; }
+.repo-waiting small { display: block; }
 .repo-lines { white-space: pre-wrap; margin: 0; max-width: 65ch; }
 .repo-form { max-width: 620px; padding-block: 8px; gap: 14px; }
 .repo-form label, .repo-access label { display: grid; min-width: 0; gap: 6px; font-weight: 520; }

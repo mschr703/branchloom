@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, Download, FolderOpen, GitBranch, Globe, LockKeyhole, Plus, RefreshCw } from 'lucide-react';
-import type { ProjectRepository, RepoCheck, RepoGrant, RepoInfo, RepoScope } from '../../shared/project-repositories';
+import type { ProjectRepository, RepoCheck, RepoInfo, RepoScope, RepoView } from '../../shared/project-repositories';
+import { ActualAccess, needText, planOf, RepositoryPlan, RepositoryState, withoutGrant } from './RepositoryPlan';
+import { filled } from './repository-language';
 import { useRepositories, type RepositorySession } from './useRepositories';
 
 type Text = RepositorySession['t'];
@@ -73,16 +75,22 @@ function Preflight({ t, report }: { t: Text; report: RepoCheck }) {
   </div>;
 }
 
-function RepoPermission({ session, grant }: { session: RepositorySession; grant: RepoGrant }) {
-  const { t, run, pending } = session;
+function RepoPermission({ session, grant }: { session: RepositorySession; grant: RepoView['grants'][number] }) {
+  const { t, run, pending, view } = session;
   const [confirm, setConfirm] = useState(false);
   const target = grant.memberId ? { memberId: grant.memberId } : grant.inviteId ? { inviteId: grant.inviteId } : null;
   const action = grant.status === 'invited' ? 'revoke' : 'forget';
-  return <div className="repo-stack">
-    <div className="repo-line"><strong>@{grant.login}</strong><small>{t(grant.access)} · {t(grant.status)}</small>
+  const name = view?.people?.find(person => person.id === grant.memberId)?.displayName;
+  // Two of the states need the reason next to them. The others say everything.
+  const detail = !grant.state || ['pending', 'failed', 'manual'].includes(grant.status) ? ' · ' + t(grant.status) : '';
+  return <div className="repo-person">
+    <div className="repo-line"><strong>{name ?? '@' + grant.login}</strong><RepositoryState t={t} state={grant.state} />
+      <small>{name && '@' + grant.login + ' · '}{t(grant.access)}{detail}</small>
       {!confirm && target && <button type="button" className="text-button" disabled={!!pending}
         onClick={() => setConfirm(true)}>{t(action)}</button>}
     </div>
+    <ActualAccess t={t} {...grant} />
+    {grant.status === 'invited' && grant.state === 'missing' && grant.permission === 'none' && <small>{t('closedInvite')}</small>}
     {confirm && target && <div className="repo-line">
       <small>{t(action === 'revoke' ? 'revokeHint' : 'forgetHint')}</small>
       <button type="button" className="secondary-button" disabled={!!pending} onClick={async () => {
@@ -103,7 +111,9 @@ function RepositoryRow({ session, repo, selected, toggle }: ItemProps & { select
   const id = useId();
   if (!view) return null;
   const grants = view.grants.filter(g => g.repositoryId === repo.id && g.status !== 'removed');
-  const offer = !view.owner && !accepted && grants.find(g => !g.accepted && (g.status === 'invited' || g.status === 'untracked'));
+  const plan = planOf(view, repo.id), own = view.own?.[repo.id];
+  const lacking = view.owner ? withoutGrant(view, repo).length + grants.filter(g => g.state === 'missing').length : 0;
+  const offer = !view.owner && !accepted && own?.state !== 'setup' && own?.state !== 'connected' && grants.find(g => !g.accepted && (g.status === 'invited' || g.status === 'untracked'));
   const local = view.local[repo.id];
   const issue = view.problems?.find(row => row.repositoryId === repo.id);
   const active = view.activeId === repo.id;
@@ -120,8 +130,11 @@ function RepositoryRow({ session, repo, selected, toggle }: ItemProps & { select
           <Visibility t={t} value={repo.visibility} />
           <span className="repo-meta"><GitBranch size={14} aria-hidden />{repo.defaultBranch}</span>
           {repo.commit && <code title={repo.commit}>{repo.commit.slice(0, 8)}</code>}
-          {active ? <span className="repo-active">{t('active')}</span> : local ? <span className="repo-meta">{t('local')}</span>
-            : !view.owner && (accepted || grants.some(g => g.accepted)) && <span className="repo-meta">{t('secured')}</span>}
+          {plan && <span className="repo-meta">{t(needText[plan.need])}</span>}
+          {own?.state ? <RepositoryState t={t} state={own.state} /> : !active && (local ? <span className="repo-meta">{t('local')}</span>
+            : !view.owner && (accepted || grants.some(g => g.accepted)) && <span className="repo-meta">{t('secured')}</span>)}
+          {active && <span className="repo-active">{t('active')}</span>}
+          {lacking > 0 && <span className="repo-meta">{filled(t('lacking'), { count: lacking })}</span>}
         </span>
         {more ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
       </button>
@@ -136,7 +149,7 @@ function RepositoryRow({ session, repo, selected, toggle }: ItemProps & { select
         const result = await run({ action: 'accept', repositoryIds: [repo.id] });
         if (result && !result.cancelled && !result.problems?.length) setAccepted(true);
       }}>{t('accept')}</button></div>}
-    {issue && <small className="repo-alert">{issue.reason === 'long-path' || issue.reason === 'manual' ? t(issue.reason) : t('error')}</small>}
+    {issue && <small className="repo-alert">{issue.reason === 'long-path' || issue.reason === 'manual' || issue.reason === 'unchecked' ? t(issue.reason) : t('error')}</small>}
     {more && <div id={id} className="repo-body">
       {dialog === 'edit' ? <RepositoryEditor session={session} initial={repo} close={() => setDialog(undefined)} />
         : dialog === 'remove' ? <div className="repo-line">
@@ -163,8 +176,10 @@ function RepositoryRow({ session, repo, selected, toggle }: ItemProps & { select
             </>}
           </div>
           {preview && preview === view.preview && <Preflight t={t} report={preview} />}
-          {view.owner && grants.map(g => <RepoPermission key={JSON.stringify([g.login, g.inviteId, g.memberId, g.status])}
-            session={session} grant={g} />)}
+          <RepositoryPlan session={session} repo={repo}>
+            {view.owner && grants.map(g => <RepoPermission key={JSON.stringify([g.login, g.inviteId, g.memberId, g.status])}
+              session={session} grant={g} />)}
+          </RepositoryPlan>
         </>}
     </div>}
   </div>;
@@ -189,11 +204,12 @@ function Repositories({ covered, ...scope }: RepoScope & { covered?: boolean }) 
   }, [covered]);
   if (!key || !view && !message) return null;
   const repos = view?.repositories ?? [];
-  if (view && !view.owner && !view.connectRequired && !repos.length) return null;
+  const waiting = view?.waiting ?? 0;
+  if (view && !view.owner && !view.connectRequired && !repos.length && !waiting) return null;
   const missing = repos.filter(r => !view?.local[r.id]);
   const selected = missing.filter(r => chosen.includes(r.id)).map(r => r.id);
   const expanded = open ?? (!!session.failure && session.failure !== 'list' ||
-    !!(view && !view.owner && (missing.length || view.connectRequired)));
+    !!(view && !view.owner && (missing.length || view.connectRequired || waiting)));
   const signedIn = view?.identity;
   const current = repos.find(r => r.id === view?.activeId);
   return <section className="project-repositories" aria-label={t('title')}>
@@ -211,6 +227,7 @@ function Repositories({ covered, ...scope }: RepoScope & { covered?: boolean }) 
     <div className="repo-content" hidden={!expanded} id={id}>
       {view?.owner && !repos.length && !adding && <small>{t('welcome')}</small>}
       {view?.connectRequired && <small>{t('connectHint')}</small>}
+      {waiting > 0 && <p className="repo-waiting">{filled(t(waiting === 1 ? 'waitingOne' : 'waitingMany'), { count: waiting })} <small>{t('waitingHint')}</small></p>}
       <div className="repo-line">
         {signedIn && <span className="repo-meta">@{signedIn.login}</span>}
         <button type="button" className="text-button" disabled={!!pending} onClick={async () => {

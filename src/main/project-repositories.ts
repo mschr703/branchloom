@@ -1,14 +1,16 @@
 import type Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
-import type { GitIdentity, ProjectRepository, RepoGrant, RepoInfo, RepoRequest, RepoScope, RepoView } from '../shared/project-repositories';
-import { checkedPolicy, checkedRepo, checkIdentity, ensure, loginName, numericId, targetId, uuid, validSlug,
+import { needsOwnConsent, type GitIdentity, type ProjectRepository, type RepoInfo, type RepoRequest, type RepoScope,
+  type RepoView } from '../shared/project-repositories';
+import { checkedPolicy, checkedRepo, checkIdentity, ensure, loginName, numericId, openGrant, targetId, uuid, validSlug,
   type Change, type RepoData, type StoredGrant } from './project-repository-data';
+import { grantStanding, ownStanding, RepositoryChecks } from './project-repository-access';
 import { ProjectGitHub, type GitHubGrant } from './project-github';
 import { inspectProjectRepository, provisionProjectRepository, previewPublicPush, isProjectGitPathTooLong, type ProjectCheckout } from './project-git-local';
 import type { TeamRemoteClient } from './team-remote-client';
 import { memberGithubDiffers, memberGithubMissing } from '../shared/account-github';
 
-type GitHub = Pick<ProjectGitHub, 'repository' | 'branchHead' | 'user' | 'currentUser' | 'invite' | 'login' | 'accept' | 'revoke' | 'verifyCheckoutIdentity'>;
+type GitHub = Pick<ProjectGitHub, 'access' | 'repository' | 'branchHead' | 'user' | 'currentUser' | 'invite' | 'login' | 'accept' | 'revoke' | 'verifyCheckoutIdentity'>;
 type Remote = Pick<TeamRemoteClient, 'repositoryData' | 'checkoutSession'>;
 type Exchange = (change?: Change) => Promise<RepoData>;
 type Problem = NonNullable<RepoView['problems']>[number];
@@ -30,6 +32,8 @@ function providerGrant(row: StoredGrant, repo: RepoInfo): GitHubGrant {
 }
 
 export class ProjectRepositories {
+  private readonly checks: RepositoryChecks;
+
   constructor(private readonly db: Database.Database, private readonly remote: Remote,
     private readonly chooseDirectory: () => Promise<string | null>, private readonly github: GitHub = new ProjectGitHub(),
     private readonly provision = provisionProjectRepository) {
@@ -42,6 +46,7 @@ export class ProjectRepositories {
       CREATE TABLE IF NOT EXISTS device_repository_checkouts (
       scope TEXT NOT NULL, repository_id TEXT NOT NULL, user_id TEXT NOT NULL,
       path TEXT NOT NULL, head TEXT NOT NULL, PRIMARY KEY(scope,repository_id,user_id));`);
+    this.checks = new RepositoryChecks(db);
   }
 
   private local(scope: RepoScope, id: string, user: GitIdentity): ProjectCheckout | undefined {
@@ -51,7 +56,7 @@ export class ProjectRepositories {
 
   private async invite(scope: RepoScope, request: Extract<RepoRequest, {action:'invite'}>, exchange: Exchange,
     problems: Problem[]) {
-    const { user, target, choices } = request;
+    const { user, target, choices, apart = [] } = request;
     checkIdentity(user);
     targetId(target);
     ensure(request.confirmed === true && uuid(target.memberId) && target.memberId !== scope.expectedMemberId);
@@ -59,16 +64,29 @@ export class ProjectRepositories {
       new Set(choices.map(c => c.repositoryId)).size === choices.length);
     const confirmed = await this.github.user(user.login);
     ensure(confirmed.id === user.id && confirmed.login === user.login);
+    ensure(Array.isArray(apart) && apart.every(id => choices.some(choice => choice.repositoryId === id)));
     const before = await exchange();
+    const planOf = (id: string) => before.plans?.find(plan => plan.repositoryId === id);
     for (const choice of choices) {
-      const repo = repoOf(before, choice.repositoryId);
+      const repo = repoOf(before, choice.repositoryId), plan = planOf(repo.id);
+      ensure((choice.plan ?? plan?.revision ?? 0) === (plan?.revision ?? 0) && (!plan || choice.access === 'read' || plan.access === 'write'));
+      ensure(!needsOwnConsent(repo, plan, target.memberId) || apart.includes(repo.id));
       ensure(repo.revision === choice.revision && (choice.access === 'write' || choice.access === 'read'));
       ensure(choice.access !== 'read' || repo.visibility === 'public' || repo.ownerType === 'Organization');
     }
+    // A second click, or a second device, finds the invitation of the first one. It never sends or raises another.
+    const invited = (data: RepoData, id: string, access: string) => data.grants.some(g => g.repositoryId === id && matches(g,confirmed) &&
+      g.memberId === target.memberId && g.access === access && (openGrant(g) || g.status === 'pending'));
     for (const { repositoryId, access, revision } of choices) {
       try {
         const key = randomUUID();
-        const data = await exchange({ action: 'reserve', repositoryId, target, user: confirmed, access, key, expectedRevision: revision });
+        const data = await exchange({ action: 'reserve', repositoryId, target, user: confirmed, access, key, expectedRevision: revision,
+          ...(before.plans && { expectedPlan: planOf(repositoryId)?.revision ?? 0 }), ...(apart.includes(repositoryId) && { apart: true }) })
+          .catch(async (error: unknown) => {
+            if (invited(await exchange(),repositoryId,access)) return null;
+            throw error;
+          });
+        if (!data) continue;
         const repo = repoOf(data,repositoryId);
         ensure(same(repoOf(before,repositoryId),repo) && data.grants.some(g => g.key === key && g.status === 'pending'
           && g.repositoryId === repositoryId && matches(g,confirmed) && g.access === access &&
@@ -138,6 +156,24 @@ export class ProjectRepositories {
     }
   }
 
+  /** Asks GitHub about this account and, for the owner, about everybody who was given access. Nothing changes there. */
+  private async check(scope: RepoScope, data: RepoData, repo: ProjectRepository, user: GitIdentity, problems: Problem[]) {
+    const grants = data.grants.filter(g => g.repositoryId === repo.id && g.status !== 'removed');
+    const own = data.owner ? undefined : grants.find(g => matches(g,user));
+    ensure(data.owner || own);
+    let missed = false;
+    const ask = async (person: GitIdentity, grant: StoredGrant | undefined, self: boolean) => {
+      try {
+        const answer = await this.github.access(repo,person,self);
+        ensure(!self || (await this.github.currentUser()).id === user.id);
+        this.checks.save(keyOf(scope),repo.id,person.id,grant,answer);
+      } catch { missed = true; }
+    };
+    await ask(user,own,true);
+    if (data.owner) for (const grant of grants) await ask({ id:grant.userId, login:grant.login },grant,false);
+    if (missed) problems.push({ repositoryId:repo.id, reason:'unchecked' });
+  }
+
   private selection(scope: RepoScope) {
     return this.db.prepare('SELECT repository_id AS id, user_id AS userId, revision FROM device_repository_selections WHERE scope=?')
       .get(keyOf(scope)) as { id:string; userId:string; revision:number } | undefined;
@@ -185,7 +221,7 @@ export class ProjectRepositories {
     if ('repositoryIds' in request) ensure(Array.isArray(request.repositoryIds) && request.repositoryIds.length &&
       request.repositoryIds.length <= 16 && request.repositoryIds.every(numericId) &&
       new Set(request.repositoryIds).size === request.repositoryIds.length);
-    if (['inspect','save','disconnect','invite','revoke','user','forget'].includes(action)) ensure(initial.owner);
+    if (['inspect','save','disconnect','invite','revoke','user','forget','plan'].includes(action)) ensure(initial.owner);
     if (action === 'inspect') {
       ensure(validSlug(request.fullName));
       const repo = await this.github.repository(request.fullName);
@@ -206,6 +242,11 @@ export class ProjectRepositories {
       await exchange({ action, repositoryId:request.repositoryId, expectedRevision:request.expectedRevision });
       this.db.prepare('DELETE FROM device_repository_checkouts WHERE scope=? AND repository_id=?').run(keyOf(scope),request.repositoryId);
       this.db.prepare('DELETE FROM device_repository_selections WHERE scope=? AND repository_id=?').run(keyOf(scope),request.repositoryId);
+    } else if (action === 'plan') {
+      // A service that knows no rules would drop the choice without a word.
+      ensure(initial.plans);
+      const { repositoryId, need, access, people, expectedRevision } = request;
+      await exchange({ action, repositoryId, need, access, people, expectedRevision });
     } else if (action === 'use' || action === 'unselect') {
       const repo = repoOf(initial,request.repositoryId);
       ensure(repo.revision === request.expectedRevision);
@@ -236,6 +277,10 @@ export class ProjectRepositories {
       }
     } else if (action === 'identity') {
       result.identity = await this.github.currentUser();
+    } else if (action === 'check') {
+      const repo = repoOf(initial,request.repositoryId);
+      result.identity = await this.github.currentUser();
+      await this.check(scope,initial,repo,result.identity,problems);
     } else if (action === 'accept' || action === 'setup' || action === 'locate' || action === 'preview') {
       const user = result.identity = await this.github.currentUser();
       const ids = 'repositoryIds' in request ? request.repositoryIds : [request.repositoryId];
@@ -273,6 +318,7 @@ export class ProjectRepositories {
                 .run(keyOf(scope),repo.id,user.id,local.path,local.commit);
             }
           }
+          if (action !== 'preview') this.checks.forget(keyOf(scope),repo.id,user.id);
           if (grant && action !== 'preview') this.db.prepare('INSERT OR IGNORE INTO device_repository_acceptance VALUES(?,?,?)')
             .run(keyOf(scope),grant.key,user.id);
         } catch (error) {
@@ -296,9 +342,21 @@ export class ProjectRepositories {
     const active = this.selection(scope);
     const activeId = repositories.find(r => active && active.id === r.id && active.userId === result.identity?.id &&
       r.revision === active.revision && local[r.id]?.commit === r.commit)?.id;
-    return { ...result, activeId, owner: data.owner, repositories, local, problems, connectRequired: !data.owner && data.grants.length > grants.length,
-      grants: grants.map(({ userId, invitationId, key, ...grant }) => ({ ...grant,
-        accepted: !data.owner && !!this.db.prepare('SELECT 1 FROM device_repository_acceptance WHERE scope=? AND operation=? AND user_id=?')
-          .get(keyOf(scope),key,userId) })) };
+    const plans = data.plans && { plans: data.plans.filter(plan => repositories.some(repo => repo.id === plan.repositoryId)),
+      ...(data.people && { people: data.people }), ...(data.waiting !== undefined && { waiting: data.waiting }) };
+    const accepted = (grant: StoredGrant) => !data.owner && !!this.db.prepare(
+      'SELECT 1 FROM device_repository_acceptance WHERE scope=? AND operation=? AND user_id=?').get(keyOf(scope),grant.key,grant.userId);
+    const own: NonNullable<RepoView['own']> = {};
+    if (result.identity) for (const repo of repositories) {
+      const grant = data.owner ? undefined : grants.find(g => g.repositoryId === repo.id);
+      own[repo.id] = ownStanding({ owner: data.owner, grant, accepted: !!grant && accepted(grant), local: !!local[repo.id],
+        check: this.checks.read(keyOf(scope),repo.id,result.identity.id,grant) });
+    }
+    return { ...result, ...plans, activeId, owner: data.owner, repositories, local, own, problems,
+      connectRequired: !data.owner && data.grants.length > grants.length,
+      grants: grants.map(row => {
+        const { userId, invitationId, key, ...grant } = row;
+        return { ...grant, accepted: accepted(row), ...grantStanding(row,this.checks.read(keyOf(scope),row.repositoryId,userId,row)) };
+      }) };
   }
 }
