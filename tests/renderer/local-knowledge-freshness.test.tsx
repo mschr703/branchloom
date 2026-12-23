@@ -63,7 +63,7 @@ async function fixture() {
     }));
     return async () => { await act(async () => { finish(); }); };
   };
-  const ask = async (second = 1) => {
+  const prepareQuestion = async (second = 1) => {
     await click(button('Lokal fragen'));
     await click(button('Ollama-Modelle prüfen'));
     await edit(select('Lokales Modell wählen'), model.name);
@@ -71,10 +71,72 @@ async function fixture() {
     const boxes = host.querySelectorAll<HTMLInputElement>('input[type=checkbox]');
     await click(boxes[0]!);
     await click(boxes[second]!);
+  };
+  const ask = async (second = 1) => {
+    await prepareQuestion(second);
     await click(button('An Ollama senden'));
   };
-  return { host, api, index, card, session, reveal, status, render, button, select, ask, search, delayTaskPage };
+  return { host, api, index, card, session, reveal, status, render, button, select, prepareQuestion, ask, search, delayTaskPage };
 }
+
+it.each(['removed', 'changed'])('keeps the draft without sending when a selected task is %s just before submission', async change => {
+  const { host, api, index, button, prepareQuestion } = await fixture();
+  await prepareQuestion();
+  expect(button('An Ollama senden').disabled).toBe(false);
+  index.task = change === 'removed' ? [other] : [{ ...task, snippet: 'Updated excerpt' }, other];
+  await click(button('An Ollama senden'));
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+  expect(host.querySelector('textarea')?.value).toBe('Which marker?');
+  expect(host.querySelector('textarea')?.disabled).toBe(false);
+  expect(host.textContent).not.toMatch(/Marker A|Sample reply/);
+  expect(host.textContent).toContain('nicht mehr verfügbar');
+});
+
+it('keeps the draft and ignores a late index page after stopping before submission', async () => {
+  const { host, api, button, prepareQuestion, delayTaskPage } = await fixture();
+  await prepareQuestion();
+  const finish = delayTaskPage();
+  await click(button('An Ollama senden'));
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain('Ollama antwortet');
+  await click(button('Stoppen'));
+  expect(api.stopLocalKnowledge).not.toHaveBeenCalled();
+  expect(host.querySelector('textarea')?.value).toBe('Which marker?');
+  expect(host.querySelector('textarea')?.disabled).toBe(false);
+  await finish();
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+  expect(host.querySelector('textarea')?.value).toBe('Which marker?');
+  expect(host.textContent).toContain('Anfrage abgebrochen');
+  expect(host.textContent).not.toContain(answer.answer);
+});
+
+it('ignores a previous selection after the project changes during the last source check', async () => {
+  const { host, api, button, prepareQuestion, delayTaskPage, render } = await fixture();
+  await prepareQuestion();
+  const finish = delayTaskPage();
+  await click(button('An Ollama senden'));
+  await render('1', 'another');
+  await finish();
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+  expect(api.stopLocalKnowledge).not.toHaveBeenCalled();
+  expect(host.textContent).not.toMatch(/Source A|Marker A|Sample reply/);
+  expect(host.querySelector<HTMLTextAreaElement>('textarea')?.value).not.toBe('Which marker?');
+});
+
+it('sends an unchanged selection once after explicit submission and a successful index check', async () => {
+  const { host, api, button, prepareQuestion, delayTaskPage } = await fixture();
+  await prepareQuestion();
+  await focus();
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+  const finish = delayTaskPage();
+  await click(button('An Ollama senden'));
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+  await finish();
+  expect(api.askLocalKnowledge).toHaveBeenCalledTimes(1);
+  expect(host.textContent).toContain(answer.answer);
+  await focus();
+  expect(api.askLocalKnowledge).toHaveBeenCalledTimes(1);
+});
 
 it('preserves the submitted numbering after reordering and opens the cited card or graph node', async () => {
   const { host, index, card, reveal, button, ask } = await fixture();
@@ -177,7 +239,11 @@ it.each(['Quelle öffnen', '[2] Aufgabe', 'Im Graphen zeigen [2]'])('lets Escape
 
 it('stops a pending index check after the answer arrives and ignores the late page', async () => {
   const { host, api, button, ask, search, delayTaskPage } = await fixture();
-  const finish = delayTaskPage();
+  let finish!: ReturnType<typeof delayTaskPage>;
+  api.askLocalKnowledge.mockImplementationOnce(async () => {
+    finish = delayTaskPage();
+    return answer;
+  });
   await ask();
   expect(api.askLocalKnowledge).toHaveBeenCalledTimes(1);
   await click(button('Stoppen'));
