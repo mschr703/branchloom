@@ -17,7 +17,7 @@ export interface TeamPlanSnapshot {
   plan: TeamPlan;
   choices?: TransferChoice[];
   workflow?: TransferPreview['workflow'];
-  excluded: { notes: number; attachments: number; images: number; references: number; automation: number };
+  excluded: TransferPreview['excluded'];
   blocked: boolean;
   /** One-based in snapshot order. A criterion points to its parent card. Never expose a match. */
   blockedAt?: { area: Part; index: number };
@@ -168,12 +168,13 @@ const fixedBoardsSql = `WITH RECURSIVE held(id) AS (
     WHERE e.project_id = @projectId AND e.plan_state = 'accepted' AND n.is_board = 1
   UNION SELECT n.board_id FROM held JOIN whiteboard_nodes n ON n.id = held.id WHERE n.board_id IS NOT NULL)`;
 
-function readPlan(store: StudioStore, projectId: string, selection: DraftSelection | undefined, levels: boolean): TeamPlanSnapshot {
+function readPlan(store: StudioStore, projectId: string, selection: DraftSelection | undefined, levels: boolean, marked: boolean): TeamPlanSnapshot {
   const { db } = store;
   valid(typeof projectId === 'string' && uuid.test(projectId));
   if (hasPendingWork(store, projectId)) throw new Error('PLAN_ACTIVE');
-  // A team would receive an ordinary task that anyone could start.
-  if (referenceIds(db, projectId).length) throw new Error('PLAN_REFERENCES');
+  // A server that does not know references would turn them into ordinary tasks that anyone could start.
+  const references = referenceIds(db, projectId);
+  if (references.length && !marked) throw new Error('PLAN_REFERENCES');
   if (db.prepare(linkedTrash).get(projectId)) throw new Error('PLAN_TRASH');
   // A server without levels has one flat board, where everything would lie on top of each other.
   const nested = !!db.prepare('SELECT 1 FROM whiteboard_nodes WHERE project_id = ? AND is_board = 1').get(projectId);
@@ -393,13 +394,16 @@ function readPlan(store: StudioStore, projectId: string, selection: DraftSelecti
     for (const pair of order) if (!existing.has(key(pair))) dependencies.push(pair);
     dependencies.sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
   }
-  const full: TeamPlan = { version: nested ? 2 : 1, name, columns, cards, dependencies, ideas, sections, nodes, edges, lines };
+  const full: TeamPlan = { version: nested ? 2 : 1, name, columns, cards, dependencies, ideas, sections, nodes, edges, lines,
+    ...(references.length && { references }) };
   checkLinks(full, cardMap);
   const { plan, choices } = selection ? chooseTeamPlan(full, selection, unsafe, attachments, fixedSections, fixedBoards)
     : { plan: full, choices: undefined };
   if (selection) checkLinks(plan, cardMap);
   valid(Buffer.byteLength(JSON.stringify(plan)) + envelopeBytes <= maxBytes);
-  const excluded = countExcluded(store, projectId);
+  const releases = references.length ? db.prepare('SELECT count(*) FROM card_knowledge WHERE id IN (SELECT value FROM json_each(?))').pluck()
+    .get(JSON.stringify(references)) as number : 0;
+  const excluded = { ...countExcluded(store, projectId), ...(releases && { releases }) };
   if (!blockedAt) {
     // Only the local preview gets these labels. A template's name or instructions can be private.
     const templates = db.prepare('SELECT count(*) FROM workflow_plans WHERE project_id=?').pluck().get(projectId) as number;
@@ -432,9 +436,10 @@ function readPlan(store: StudioStore, projectId: string, selection: DraftSelecti
 }
 
 /** One read transaction pins both the activity check and every projected relation to the same revision. */
-export function snapshotTeamPlan(store: StudioStore, projectId: string, selection?: DraftSelection, levels = false): TeamPlanSnapshot {
+export function snapshotTeamPlan(store: StudioStore, projectId: string, selection?: DraftSelection, levels = false,
+  marked = false): TeamPlanSnapshot {
   try {
-    return store.db.transaction(() => readPlan(store, projectId, selection, levels)).deferred();
+    return store.db.transaction(() => readPlan(store, projectId, selection, levels, marked)).deferred();
   } catch (reason) {
     // Parsing and storage errors can quote local data. Only stable, public error codes cross this boundary.
     throw new Error(reason instanceof Error && ['PLAN_ACTIVE', 'PLAN_REFERENCES', 'PLAN_TRASH', 'PLAN_SUBBOARDS'].includes(reason.message) ? reason.message : 'PLAN_INVALID');

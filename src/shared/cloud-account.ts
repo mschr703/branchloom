@@ -76,6 +76,8 @@ export interface TeamProjectDirectory {
   workflowImportVersion?: 1;
   /** The import takes a version 2 plan, which holds sub-boards. */
   levelImportVersion?: 1;
+  /** The import marks the cards a plan names as references. */
+  referenceImportVersion?: 1;
   limit: number;
   projects: Array<{
     id: string;

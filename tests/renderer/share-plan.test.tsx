@@ -405,8 +405,20 @@ it('names reference cards as the reason and where to find them', async () => {
   const { api, render, alert, button } = setup();
   api.previewTeamTransfer.mockRejectedValueOnce(new Error('PLAN_REFERENCES'));
   await render();
+  expect(alert()).toContain('Dieser Teamserver übernimmt noch keine Referenzen');
   expect(alert()).toContain('Status „Referenzen“');
   expect(button()).toBeNull();
+});
+
+it('counts the references among the cards and the releases that stay on this device', async () => {
+  const { render, host } = setup({ references: 3, excluded: { ...preview.excluded, releases: 2 } });
+  await render();
+  const rows = () => [...host.querySelectorAll('.transfer-stat')].map(row => row.textContent);
+  expect(rows()).toContain('davon Referenzen3');
+  expect(rows()).toContain('Freigaben als Projektwissen2');
+  const plain = setup();
+  await plain.render();
+  expect(plain.host.textContent).not.toMatch(/davon Referenzen|Projektwissen/);
 });
 
 it('says that the team server does not know sub-boards yet', async () => {

@@ -29,6 +29,8 @@ export interface TeamPlan {
   edges: Array<Stroke & { sourceId: string; targetId: string; planState: State;
     cardId: string | null; runDependency: Dependency | null }>;
   lines: Array<OnLevel & Stroke & { x1: number; y1: number; x2: number; y2: number }>;
+  /** Cards of this plan that explain something. No agent may start them. Omitted without any, so such a plan stays the same byte for byte. */
+  references?: string[];
   /** Omit completely unless supported and explicitly selected. Never supply local profile fields. */
   workflowTemplates?: WorkflowPlan[];
 }
@@ -87,6 +89,8 @@ export interface TransferPreview extends TransferSource {
   columns: number;
   cards: number;
   archived: number;
+  /** How many of the cards are references. */
+  references?: number;
   criteria: number;
   ideas: number;
   nodes: number;
@@ -101,7 +105,8 @@ export interface TransferPreview extends TransferSource {
   templatePreview?: TransferTemplates;
   templateSupportMissing?: true;
   workflowTemplateCount?: number;
-  excluded: { notes: number; attachments: number; images: number; references: number; automation: number };
+  excluded: { notes: number; attachments: number; images: number; references: number; automation: number;
+    /** Releases as project knowledge. A team decides about them itself. */ releases?: number };
   blocked: boolean;
   blockedAt?: { area: string; index: number };
   review: { title: string; detail: string }[];

@@ -44,7 +44,8 @@ function WorkflowOrder({ data }: { data: TransferPreview }) {
 }
 
 function Summary({ data }: { data: TransferPreview }) {
-  const t = accountText(useUiLanguage());
+  const language = useUiLanguage();
+  const t = accountText(language), reference = referenceText(language);
   const labels = { project: t('plan'), card: t('cards'), criterion: t('cards'), column: t('columns'), idea: t('ideas'),
     section: 'Whiteboard', edge: t('graph'), node: t('elements'), line: 'Whiteboard' };
   const at = data.blockedAt;
@@ -53,6 +54,7 @@ function Summary({ data }: { data: TransferPreview }) {
     <section>
       <h3>{t('plan')}</h3>
       <div className="transfer-stat"><span>{t('cards')} · {data.archived} {t('archived')}</span><b>{data.cards}</b></div>
+      {!!data.references && <div className="transfer-stat">{reference('included')}<b>{data.references}</b></div>}
       <div className="transfer-stat">{t('columns')}<b>{data.columns}</b></div>
       <div className="transfer-stat">{t('criteria')}<b>{data.criteria}</b></div>
       <div className="transfer-stat">{t('depends')}<b>{data.dependencies}</b></div>
@@ -72,7 +74,8 @@ function Summary({ data }: { data: TransferPreview }) {
       <h3>{t('localOnly')}</h3>
       {localTemplates > 0 && <div className="transfer-stat">{t('localTemplates')}<b>{localTemplates}</b></div>}
       {Object.entries(data.excluded).map(([field, count]) => count > 0 &&
-        <div className="transfer-stat" key={field}>{t(field === 'references' ? 'refs' : field as 'images' | 'notes' | 'attachments' | 'automation')}<b>{count}</b></div>)}
+        <div className="transfer-stat" key={field}>{field === 'releases' ? reference('releases')
+          : t(field === 'references' ? 'refs' : field as 'images' | 'notes' | 'attachments' | 'automation')}<b>{count}</b></div>)}
       <small>{t('privateMore')}</small>
     </section>
     <LocalGit git={data.git} />

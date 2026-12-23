@@ -46,11 +46,13 @@ const labels = {
   converted: line('Zur Referenz gemacht: {n}', 'Turned into references: {n}', 'Transformées en références : {n}', '已设为参考资料：{n}', 'Сделано справками: {n}'),
   restored: line('Wieder Aufgabe: {n}', 'Tasks again: {n}', 'Redevenues des tâches : {n}', '已恢复为任务：{n}', 'Снова задачи: {n}'),
   locked: line('Kein Agent kann diese Karte starten.', 'No agent can start this card.', 'Aucun agent ne peut démarrer cette carte.', '任何智能体都无法启动此卡片。', 'Ни один агент не может запустить эту карточку.'),
-  sharing: line('Ein Plan für einen anderen Teamserver kann Referenzen noch nicht kennzeichnen. Mach sie vorher wieder zu Aufgaben. Du findest sie im Board unter Filter, Status „Referenzen“.',
-    'A plan for another team server cannot mark references yet. Turn them back into tasks first. Find them on the board under Filter, status “References”.',
-    'Un plan destiné à un autre serveur d’équipe ne peut pas encore signaler les références. Refaites-en d’abord des tâches. Elles se trouvent sur le tableau sous Filtre, statut « Références ».',
-    '发送到其他团队服务器的计划目前还无法标记参考资料。请先将其恢复为任务。可在看板的筛选中选择状态“参考资料”找到它们。',
-    'План для другого сервера команды пока не может помечать справки. Сначала снова сделайте их задачами. Они находятся на доске: фильтр, статус «Справки».'),
+  included: line('davon Referenzen', 'of these, references', 'dont références', '其中参考资料', 'из них справки'),
+  releases: line('Freigaben als Projektwissen', 'Releases as project knowledge', 'Validations comme connaissances du projet', '项目知识批准', 'Разрешения как знания о проекте'),
+  sharing: line('Dieser Teamserver übernimmt noch keine Referenzen. Er muss zuerst aktualisiert werden. Oder du machst sie wieder zu Aufgaben. Du findest sie im Board unter Filter, Status „Referenzen“.',
+    'This team server does not take over references yet. It has to be updated first. Or turn them back into tasks. Find them on the board under Filter, status “References”.',
+    'Ce serveur d’équipe ne reprend pas encore les références. Il doit d’abord être mis à jour. Vous pouvez aussi en refaire des tâches. Elles se trouvent sur le tableau sous Filtre, statut « Références ».',
+    '此团队服务器尚不能接收参考资料。请先更新服务器，或将其恢复为任务。可在看板的筛选中选择状态“参考资料”找到它们。',
+    'Этот сервер команды пока не принимает справки. Сначала его нужно обновить. Или снова сделайте их задачами. Они находятся на доске: фильтр, статус «Справки».'),
 };
 
 type ReferenceLabel = keyof typeof labels;

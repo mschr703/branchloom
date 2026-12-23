@@ -13,9 +13,11 @@ import { TeamPlanTransfer } from '../../src/main/team-plan-transfer';
 import { applyWorkflowPlan, saveWorkflowPlan } from '../../src/main/workflow-plan';
 import { checkedSharedPlan } from '../../src/shared/team-workflow-plan';
 import { projectTemplates } from '../../src/main/team-transfer-templates';
+import { localCardTrash } from '../../src/main/card-trash';
 import { snapshotTeamPlan } from '../../src/main/team-plan-snapshot';
 import { transferGitStatus } from '../../src/main/team-agent-checkout';
 import { CloudAccountClient } from '../../src/main/cloud-account-client';
+import { trashRequest } from '../../src/shared/card-trash';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
 import type { TeamProjectDirectory } from '../../src/shared/cloud-account';
 import type { ImportTeamPlan, TransferReceipt } from '../../src/shared/team-plan-transfer';
@@ -752,6 +754,72 @@ it.each(['server without levels', 'first sub-board'])('can still release an inte
   const again = await manager.preview(f.scope);
   // An empty sub-board stays on this device, so the earlier plan is unchanged and can be sent again.
   expect(again).toMatchObject({ canCancel: true, pendingChanges: change !== 'first sub-board' });
+  await manager.cancel(ready(again.previewId));
+  expect(manager.pending()).toEqual([]);
+});
+
+/** Coins explains a word for the primary task and is released as project knowledge. Rules lies in the archive, Draft in the trash. */
+function references(version?: 1) {
+  const f = fixture();
+  if (version) f.directory.referenceImportVersion = version;
+  const mark = (id: string) => f.store.db.prepare('INSERT INTO card_references(id,stamp,created_at) VALUES(?,?,?)').run(id, randomUUID(), '2026-12-23T09:00:00.000Z');
+  const coins = f.create('Coins'), rules = f.create('Rules'), draft = f.create('Draft');
+  for (const card of [coins, rules, draft]) mark(card.id);
+  f.store.db.prepare('INSERT INTO card_knowledge(id,text_hash,stamp,created_at) VALUES(?,?,?,?)').run(coins.id, 'a'.repeat(64), randomUUID(), '2026-12-23T09:00:00.000Z');
+  f.store.db.prepare('UPDATE cards SET archived_at=? WHERE id=?').run('2026-12-23T09:00:00.000Z', rules.id);
+  localCardTrash(f.store, trashRequest(f.store.card(draft.id)));
+  const ready = (previewId: string) => ({ ...f.scope, previewId, confirmed: true as const });
+  return { ...f, mark, coins, rules, ready };
+}
+
+it('keeps a project with references on this device until the server declares them', async () => {
+  const f = references();
+  await expect(f.manager.preview(f.scope)).rejects.toThrow('PLAN_REFERENCES');
+  f.directory.referenceImportVersion = 1;
+  const preview = await f.manager.preview(f.scope);
+  expect(preview).toMatchObject({ cards: 3, archived: 1, references: 2, blocked: false, excluded: { releases: 1 } });
+  delete f.directory.referenceImportVersion;
+  await expect(f.manager.confirm(f.ready(preview.previewId))).rejects.toThrow('PLAN_REFERENCES');
+  expect(f.cloud.importPlan).not.toHaveBeenCalled();
+  expect(f.manager.pending()).toEqual([]);
+});
+
+it('names the references of a plan and nothing about their releases', async () => {
+  const f = references(1);
+  const { previewId } = await f.manager.preview(f.scope);
+  await f.manager.confirm(f.ready(previewId));
+  const { plan } = f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan;
+  expect(plan.version).toBe(1);
+  expect(plan.references).toEqual([f.coins.id, f.rules.id].sort());
+  expect(plan.cards.map(card => card.title).sort()).toEqual(['Coins', 'Plan the stage', 'Rules']);
+  expect(JSON.stringify(plan)).not.toMatch(/Draft|knowledge|stamp|aaaaaaaa/);
+  // The project on this device stays as it was.
+  expect(f.store.db.prepare('SELECT count(*) FROM card_references').pluck().get()).toBe(3);
+});
+
+it('sends the same request to a server with references while a project has none', async () => {
+  const f = fixture();
+  const before = JSON.stringify(snapshotTeamPlan(f.store, f.scope.projectId, { includeIds: [] }).plan);
+  f.directory.referenceImportVersion = 1;
+  const preview = await f.manager.preview(f.scope);
+  expect(preview).not.toHaveProperty('references');
+  expect(preview.excluded).not.toHaveProperty('releases');
+  await f.manager.confirm({ ...f.scope, previewId: preview.previewId, confirmed: true });
+  expect(JSON.stringify((f.cloud.importPlan.mock.calls[0]![1] as ImportTeamPlan).plan)).toBe(before);
+});
+
+it.each(['server without references', 'first reference'])('can release an interrupted transfer after a change (%s)', async change => {
+  const f = change === 'first reference' ? fixture() : references(1);
+  f.cloud.importPlan.mockRejectedValueOnce(Error('CLOUD_UNAVAILABLE'));
+  const first = await f.manager.preview(f.scope);
+  const ready = (previewId: string) => ({ ...f.scope, previewId, confirmed: true as const });
+  await expect(f.manager.confirm(ready(first.previewId))).rejects.toThrow('CLOUD_UNAVAILABLE');
+  if (change === 'first reference') f.store.db.prepare('INSERT INTO card_references(id,stamp,created_at) VALUES(?,?,?)')
+    .run(f.primary.id, randomUUID(), '2026-12-23T09:00:00.000Z');
+  else delete f.directory.referenceImportVersion;
+  const manager = f.restart();
+  const again = await manager.preview(f.scope);
+  expect(again).toMatchObject({ canCancel: true, pendingChanges: true });
   await manager.cancel(ready(again.previewId));
   expect(manager.pending()).toEqual([]);
 });

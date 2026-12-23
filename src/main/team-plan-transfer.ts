@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ImportTeamPlan, TransferCancellation, TransferConfirmation, TransferredProject, TransferPreview, TransferReceipt,
   TransferSource, TeamPlan, TransferTemplateRef, TransferTemplates } from '../shared/team-plan-transfer';
+import type { TeamProjectDirectory } from '../shared/cloud-account';
 import type { CloudAccountClient } from './cloud-account-client';
 import type { TeamMemberDevice } from './team-member-device';
 import type { StudioStore } from './store';
@@ -17,7 +18,7 @@ type Pending = { requestId: string; workspaceId: string; memberId: string; diges
 type Selection = DraftSelection & { templates: TransferTemplateRef[] };
 type Snapshot = TeamPlanSnapshot & { templatePreview?: TransferTemplates; changed?: boolean };
 type Proposal = { scope: TransferSource; digest: string; prior?: TransferReceipt; expires: number;
-  git: string; pendingId?: string; canConfirm: boolean; selection: Selection; levels: boolean };
+  git: string; pendingId?: string; canConfirm: boolean; selection: Selection; levels: boolean; marked: boolean };
 type Remote = Pick<CloudAccountClient, 'teamProjectDirectory' | 'importPlan' | 'cancelImport'>;
 type Device = Pick<TeamMemberDevice, 'checkout' | 'setCheckout'>;
 
@@ -52,10 +53,16 @@ function checkReceipt(receipt: TransferReceipt, digest: string, count: number) {
     throw Error('CLOUD_UNAVAILABLE');
 }
 
+/** What this plan holds and the server cannot take over. */
+const missing = (plan: TeamPlan, directory: TeamProjectDirectory) =>
+  plan.version === 2 && directory.levelImportVersion !== 1 ? 'PLAN_SUBBOARDS'
+    : plan.references && directory.referenceImportVersion !== 1 ? 'PLAN_REFERENCES' : undefined;
+
 function summarize(plan: TeamPlan) {
   const criteria = plan.cards.reduce((total, c) => total + c.criteria.length, 0);
   return {
     columns: plan.columns.length, cards: plan.cards.length, archived: plan.cards.filter(c => c.archivedAt).length,
+    ...(plan.references && { references: plan.references.length }),
     ideas: plan.ideas.length, criteria, nodes: plan.nodes.length,
     ...(plan.version === 2 && { boards: plan.nodes.filter(node => node.subBoard).length }), edges: plan.edges.length, lines: plan.lines.length,
     drafts: [...plan.nodes, ...plan.edges].filter(n => n.planState === 'draft').length,
@@ -132,9 +139,9 @@ export class TeamPlanTransfer {
     return result;
   }
 
-  private snapshot(projectId: string, selection: Selection, levels: boolean, preview?: { inspect?: TransferTemplateRef }): Snapshot {
+  private snapshot(projectId: string, selection: Selection, levels: boolean, marked: boolean, preview?: { inspect?: TransferTemplateRef }): Snapshot {
     return this.store.db.transaction(() => {
-      const base = snapshotTeamPlan(this.store, projectId, selection, levels);
+      const base = snapshotTeamPlan(this.store, projectId, selection, levels, marked);
       if (base.blocked || (!selection.templates.length && (!preview || !base.workflow?.templates))) return base;
       return { ...base, ...projectTemplates(this.store.db, projectId, base.plan, selection.templates, !!selection.recovering, preview) };
     }).deferred();
@@ -167,10 +174,10 @@ export class TeamPlanTransfer {
     if (!previous && !supported && (count || inspect)) throw Error('PLAN_TEMPLATES');
     const prior = previous ? await this.recover(scope, previous, count) : undefined;
     if (this.sending.has(projectId) || this.existing(scope)?.requestId !== previous?.requestId) return stale();
-    // An interrupted transfer is compared in full, so it can be released even if the server no longer takes levels.
-    const levels = directory.levelImportVersion === 1 || !!previous;
-    const snapshot = this.snapshot(projectId, selection, levels, supported && !prior ? { inspect } : undefined);
-    const unsupportedLevels = snapshot.plan.version === 2 && directory.levelImportVersion !== 1;
+    // An interrupted transfer is compared in full, so it can be released even if the server no longer takes all of it.
+    const levels = directory.levelImportVersion === 1 || !!previous, marked = directory.referenceImportVersion === 1 || !!previous;
+    const snapshot = this.snapshot(projectId, selection, levels, marked, supported && !prior ? { inspect } : undefined);
+    const unsupported = missing(snapshot.plan, directory);
     const digest = fingerprint(snapshot.plan);
     const used = directory.projects.filter(p => !p.archived).length;
     if (prior && !directory.projects.some(p => p.id === prior.id && !p.archived)) throw Error('PLAN_PENDING');
@@ -180,11 +187,11 @@ export class TeamPlanTransfer {
     }
     const canCancel = !!previous && !prior;
     // Do not change the digest under an outstanding id. The original POST may still be in flight.
-    const pendingChanges = canCancel && (previous?.digest !== digest || !!snapshot.changed || unsupportedLevels || (!!count && !supported));
+    const pendingChanges = canCancel && (previous?.digest !== digest || !!snapshot.changed || !!unsupported || (!!count && !supported));
     const canConfirm = !snapshot.blocked && !pendingChanges && (!!prior || used < directory.limit);
     if (canConfirm || canCancel) {
       this.proposals.set(previewId, { scope, digest, prior, expires: Date.now() + 300000, git: JSON.stringify(git),
-        pendingId: previous?.requestId, canConfirm, selection, levels });
+        pendingId: previous?.requestId, canConfirm, selection, levels, marked });
     }
     return { ...scope, previewId, name: prior?.name ?? snapshot.plan.name, used, limit: directory.limit, git,
       ...(canCancel ? { canCancel, pendingChanges } : {}),
@@ -243,9 +250,10 @@ export class TeamPlanTransfer {
       if (!prior && directory.projects.filter(p => !p.archived).length >= directory.limit) throw Error('CLOUD_FULL');
       const body = this.store.db.transaction((): ImportTeamPlan => {
         if (this.existing(scope)?.requestId !== previous?.requestId || proposal.expires <= Date.now()) return stale();
-        const { plan, blocked, changed } = this.snapshot(projectId, proposal.selection, proposal.levels);
+        const { plan, blocked, changed } = this.snapshot(projectId, proposal.selection, proposal.levels, proposal.marked);
         if (blocked || fingerprint(plan) !== proposal.digest || (changed && (!prior || input.retainLocalChanges !== true))) return stale();
-        if (!prior && plan.version === 2 && directory.levelImportVersion !== 1) throw Error('PLAN_SUBBOARDS');
+        const unsupported = !prior && missing(plan, directory);
+        if (unsupported) throw Error(unsupported);
         const requestId = previous?.requestId ?? randomUUID();
         const digest = prior?.digest ?? proposal.digest;
         const payload = { requestId, digest, plan };
@@ -271,7 +279,7 @@ export class TeamPlanTransfer {
       const created = verified.projects.find(p => p.id === receipt.id && !p.archived && !p.primary);
       if (!created || created.name !== receipt.name) return stale();
       this.store.db.transaction(() => {
-        const { plan, blocked, changed: edited } = this.snapshot(projectId, proposal.selection, proposal.levels);
+        const { plan, blocked, changed: edited } = this.snapshot(projectId, proposal.selection, proposal.levels, proposal.marked);
         if (blocked || fingerprint(plan) !== proposal.digest || this.existing(scope)?.requestId !== body.requestId ||
           (edited && (!prior || input.retainLocalChanges !== true))) return stale();
         const changed = this.store.db.prepare(`UPDATE project_team_transfers SET remote_id=?, transferred_at=?
