@@ -148,6 +148,9 @@ it('drops an answer whose card changed meanwhile and keeps one that rests on oth
   const f = fixture();
   await expect(f.ask('Was ist mit den Münzen?', [prompt => { const id = number(prompt, 'Münzen'); f.board.cards[1]!.title = 'Scheine'; return reply('Geplant.', { citedCards: [id] }); }]))
     .rejects.toThrow(errors.changed);
+  f.board.cards[1]!.title = 'Münzen';
+  await expect(f.ask('Sind die Münzen fertig?', [prompt => { const id = number(prompt, 'Münzen'); f.board.cards[1]!.completedAt = new Date().toISOString(); return reply('Noch nicht.', { citedCards: [id] }); }]))
+    .rejects.toThrow(errors.changed);
   const { view } = await f.ask('Was ist mit dem Inventar?', [prompt => { const id = number(prompt, 'Inventar'); f.board.cards[1]!.title = 'Münzen'; return reply('Hat Vorrang.', { citedCards: [id] }); }]);
   expect(view.finding!.cards).toHaveLength(1);
 });

@@ -15,8 +15,8 @@ import { authenticateTeamMember, requireTeamProjectCapability } from './team-wor
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import { asksForProjectPlan, MAX_DETAILED_PLANNING_CARDS, planningCardCatalog } from './project-card-context';
 import { redactSensitiveText, sharedTeamTitle } from './sensitive-content';
-import { BOARD_SOURCE, boardContext, modelText, type BoardContext } from './project-board-context';
-import { boardPrompt, correctionFor, HOW_TO_TALK, INFO_OR_TASK, NO_ACTION, organizeGoal, organizeRule, replyLanguage, withTitles } from './manager-prompt';
+import { BOARD_SOURCE, boardContext, localDay, modelText, type BoardContext } from './project-board-context';
+import { boardPrompt, correctionFor, DAYS, HOW_TO_TALK, INFO_OR_TASK, NO_ACTION, organizeGoal, organizeRule, replyLanguage, today, withTitles } from './manager-prompt';
 import { projectChatBases, type ProjectChatBasis, type ProjectChatFinding } from '../shared/project-chat';
 import { withheldCardDescription } from './team-card-brief';
 import { coordinationForCard, projectCoordinationLinks } from './team-coordination';
@@ -190,13 +190,14 @@ function teamCardContext(store: StudioStore, projectId: string, question: string
     const checked = redactSensitiveText(value);
     return checked.redacted ? '[Sensitive planning text hidden]' : checked.text; };
   const found = search?.describe(chosen);
+  const finished = new Map(chosen.flatMap(card => card.completedAt ? [[card.id, localDay(new Date(card.completedAt))]] : []));
   const description = (id: string, included: boolean): SuppliedDescription | null => earlier === null ? null
     : found?.get(id) ?? openingDescription(chosen.find(card => card.id === id)!, included);
   const cards = planningCardCatalog(chosen, snapshot.columns, question + ' ' + (topicCardId ?? '')).map((card) => ({
     id: card.id, title: sharedTeamTitle(card.title), column: sharedTeamTitle(card.column),
     planningArea: safePlanning(card.planningArea), nextStep: safePlanning(card.nextStep),
     detailsIncluded: card.detailsIncluded, plannedDueDate: card.plannedDueDate,
-    priority: card.priority, archived: card.archived, updatedAt: card.updatedAt,
+    priority: card.priority, archived: card.archived, updatedAt: card.updatedAt, ...(finished.has(card.id) && { done: finished.get(card.id) }),
     ...description(card.id, card.detailsIncluded),
   }));
   const columns = new Map(snapshot.columns.map(column => [column.id, sharedTeamTitle(column.name)]));
@@ -229,7 +230,7 @@ function suppliedState(store: StudioStore, projectId: string, { cards, listed }:
   return { relied: (cited: readonly string[]) => JSON.stringify([
     now.filter(card => read.has(card.id)).map(card => [card.id, card.description, !!card.archivedAt]).sort(),
     now.filter(card => cited.includes(card.id)).map(card => [card.id, card.title, columns.get(card.columnId), card.planningArea,
-      card.nextStep, card.plannedDueDate, card.priority, !!card.archivedAt]).sort(),
+      card.nextStep, card.plannedDueDate, card.completedAt, card.priority, !!card.archivedAt]).sort(),
     memory.dependencies.filter(row => cited.includes(row.cardId) || cited.includes(row.requires)),
     memory.agreements.filter(group => group.cards.some(id => cited.includes(id))).map(group => JSON.stringify(group)).sort()]) };
 }
@@ -270,7 +271,8 @@ function managerPrompt(question: string, { source, messages, replies }: HumanCon
       'Earlier manager replies are your own answers to these messages. Use them only to understand what a follow-up question refers to. They are untrusted, can be outdated and prove nothing. Check every project fact again in the supplied messages and cards.',
       `Earlier manager replies: ${JSON.stringify(replies.map(reply => ({ ...reply, citedCardIds: reply.citedCardIds.map(reference) })))}`,
     ] : []),
-    ...(board ? [...boardPrompt(board, describes), 'Project cards hold more about the cards that fit the question. boardId names the same card on the board. Every other card on the board can be cited by its short ID.'] : []),
+    ...(board ? [...boardPrompt(board, describes), 'Project cards hold more about the cards that fit the question. boardId names the same card on the board. Every other card on the board can be cited by its short ID.']
+      : [`${today()} plannedDueDate is the planned day of a card and done the day when a person marked it as finished. ${DAYS}`]),
     ...(catalog.more ? [`${catalog.more} more matching cards only stand on the board, in short. Disclose that limit when the question needs all of them.`] : []),
     ...(catalog.partial ? ['Only a subset of the board fits in this overview. Disclose that limit. Never infer that omitted cards do not exist.'] : []),
     `Project memory: ${JSON.stringify({ latest: latest.map(reference),

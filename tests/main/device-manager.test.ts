@@ -378,6 +378,15 @@ it('shows the due date and last reported failure for a focused source before con
   expect(f.run).not.toHaveBeenCalled();
 });
 
+it('names every planned day, so that a question about overdue cards needs no selected card', async () => {
+  const f = fixture();
+  await f.enable();
+  f.board.cards[1]!.plannedDueDate = '2026-03-16';
+  const { cards } = await service.preview({ ...f.scope, question: 'Welche Karten sind überfällig?' });
+  expect(cards.map(card => card.activity.includes('Termin'))).toEqual(cards.map((_, index) => index === 1));
+  expect(cards[1]!.activity).toContain('Termin 2026-03-16');
+});
+
 it('resolves an editable suggestion to the confirmed source revision without sharing planning text or accepting identity leakage', async () => {
   const f = fixture();
   await f.enable();

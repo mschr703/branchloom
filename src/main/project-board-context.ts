@@ -16,7 +16,8 @@ export const BOARD_SOURCE = 'board';
 export interface BoardRow {
   id: string; title: string; column: string; text?: string; note?: 'withheld' | 'archived';
   /** The person marked this card as information. It is never work. */
-  info?: true; priority?: string; area?: string; due?: string;
+  info?: true; priority?: string; area?: string; due?: string; done?: string;
+  /** The day when the card came into its column. */ since?: string;
 }
 /** `cards` counts all active cards, also those that are not supplied. It is absent if nobody knows it. */
 export interface BoardColumn { name: string; cards?: number; purpose?: string; startsAgent?: true }
@@ -25,6 +26,9 @@ export interface BoardContext { columns: BoardColumn[]; rows: BoardRow[]; hits: 
 /** What an answer rests on when it could not cover every card. `total` is absent if nobody knows it. */
 export const evaluatedCards = (board: BoardContext): EvaluatedCards | undefined => board.uncounted ? { cards: board.rows.length }
   : board.total > board.rows.length ? { cards: board.rows.length, total: board.total } : undefined;
+
+/** The day as the person on this device sees it. */
+export const localDay = (at: Date) => [at.getFullYear(), at.getMonth() + 1, at.getDate()].map(part => String(part).padStart(2, '0')).join('-');
 
 /** A user path is common in notes and only loses the name. Everything else that looks like a secret keeps the text here. */
 export function modelText(value: string): string | null {
@@ -49,8 +53,9 @@ export function openingTexts(texts: readonly { id: string; text?: string | null 
 
 /** Every card in one bounded list with short numbers, in board order. Archived cards only join when asked for the whole history. */
 export function boardContext(cards: readonly Card[], columns: readonly { id: string; name: string; purpose?: string; autoStart?: boolean; startsAgent?: boolean }[], question: string,
-  { references = [], archived = false, keep = [], missing = 0, describe = card => modelText(card.description) }: { references?: readonly string[]; archived?: boolean;
+  { references = [], archived = false, arrivals, keep = [], missing = 0, describe = card => modelText(card.description) }: { references?: readonly string[]; archived?: boolean;
     /** Cards of the board that the caller could not load. */ missing?: number | 'unknown';
+    /** When a card came into its column, for a conversation that may know it. */ arrivals?: ReadonlyMap<string, string>;
     /** Cards that the caller describes in detail. */ keep?: readonly string[];
     /** Null keeps a text back and says so. A conversation without descriptions returns nothing. */ describe?: (card: Card) => string | null } = {}): BoardContext {
   const place = new Map(columns.map((column, index) => [column.id, index]));
@@ -70,13 +75,14 @@ export function boardContext(cards: readonly Card[], columns: readonly { id: str
     const id = 'C' + (index + 1);
     const title = sharedTeamTitle(card.title);
     const opening = openings.get(card.id)!;
-    const area = card.planningArea && modelText(card.planningArea);
+    const area = card.planningArea && modelText(card.planningArea), arrived = arrivals?.get(card.id);
     hits.set(id, { kind: 'task', sourceId: card.id, title, snippet: opening, ...(card.archivedAt && { archived: true as const }),
       updatedAt: card.updatedAt, gitRef: null, path: null, cardId: card.id, sessionId: null });
     return { id, title, column: names.get(card.columnId) ?? '', ...(opening && { text: opening }),
       ...(text === null ? { note: 'withheld' as const } : card.archivedAt && { note: 'archived' as const }),
       ...(info.has(card.id) && { info: true as const }), ...(card.priority !== 'none' && { priority: card.priority }),
-      ...(area && { area: cut(area, MAX_NAME) }), ...(card.plannedDueDate && { due: card.plannedDueDate }) };
+      ...(area && { area: cut(area, MAX_NAME) }), ...(card.plannedDueDate && { due: card.plannedDueDate }),
+      ...(card.completedAt && { done: localDay(new Date(card.completedAt)) }), ...(arrived && { since: localDay(new Date(arrived)) }) };
   });
   const filled = new Map<string, number>();
   for (const { archivedAt, columnId } of cards) if (!archivedAt) filled.set(columnId, (filled.get(columnId) ?? 0) + 1);

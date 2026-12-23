@@ -243,3 +243,18 @@ it('says which chosen agent is no longer available and selects none in its place
   expect(f.run).not.toHaveBeenCalled();
   expect(JSON.stringify([...f.remote.workspace.mock.calls, ...f.remote.board.mock.calls])).not.toContain(f.agentId);
 });
+
+it('knows the day in both kinds of question and which card a person marked as finished', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 23, 12) });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const f = fixture();
+  Object.assign(f.board.cards[0]!, { plannedDueDate: '2026-12-21' });
+  Object.assign(f.board.cards[1]!, { completedAt: new Date(2026, 11, 22, 12).toISOString() });
+  const first = (await f.ask((await f.select()).ticket, 'Hallo!'))!;
+  await f.ask(first.ticket, 'Welche Karten im Projekt sind überfällig?');
+  const [hello, late] = f.run.mock.calls.map(call => call[2]);
+  for (const prompt of [hello, late]) expect(prompt).toContain('Today is Wednesday, 2026-12-23.');
+  expect(hello).not.toContain('Waterwheel');
+  const { cards } = JSON.parse(/^Board: (.*)$/mu.exec(late!)![1]!) as { cards: object[] };
+  expect(cards).toEqual([expect.objectContaining({ title: 'Waterwheel', due: '2026-12-21' }), expect.objectContaining({ title: 'Unrelated card', done: '2026-12-22' })]);
+});

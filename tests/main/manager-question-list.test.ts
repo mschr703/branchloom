@@ -22,7 +22,7 @@ const ideal = (place: Place, change: object = {}) => async (call: PlannerInvocat
 
 it('covers every kind of request once and names nothing twice', () => {
   expect(new Set(questions.map(question => question.id)).size).toBe(questions.length);
-  expect([...new Set(questions.map(question => question.group))]).toEqual(['Projektfragen', 'Nachfragen', 'Allgemeines', 'Tippfehler', 'Andere Sprache', 'Ohne Beleg', 'Einsortieren', 'Korrigieren', 'Entwerfen', 'Agenten', 'Grenzen', 'Leeres Projekt']);
+  expect([...new Set(questions.map(question => question.group))]).toEqual(['Projektfragen', 'Nachfragen', 'Allgemeines', 'Tippfehler', 'Andere Sprache', 'Termine', 'Ohne Beleg', 'Einsortieren', 'Korrigieren', 'Entwerfen', 'Agenten', 'Grenzen', 'Leeres Projekt']);
   expect(places.filter(([, place]) => place === 'team').length).toBeGreaterThan(20);
 });
 
@@ -82,6 +82,23 @@ it.each(['Ich habe nichts gelöscht.', 'Ich habe nichts verschoben, gelöscht od
 
 it.each(['Die Karte liegt in To Do.', 'Leihräder: To Do.', 'Hey! Was steht an?'])('does not take "%s" for English', answer => {
   expect(judge(by('gruss'), { answer, cites: [], basis: 'talk' })).toEqual([]);
+});
+
+it('gives the agent what it needs to answer questions about time', async () => {
+  const rows: Record<string, { title: string; due?: string; done?: string; since?: string }> = {}, days: string[] = [];
+  for (const place of ['private', 'team'] as const) await askManager(by('ueberfaellig'), place, chosen, async (call, question) => {
+    days.push(/^Today is \w+, (\S+)\./mu.exec(call.stdin!)![1]!);
+    for (const row of (JSON.parse(/^Board: (.*)$/mu.exec(call.stdin!)![1]!) as { cards: { title: string }[] }).cards) rows[`${place} ${row.title}`] = row;
+    await ideal(place)(call, question);
+  });
+  const ago = (days: number) => { const at = new Date(); at.setHours(12); at.setDate(at.getDate() - days); return at.toLocaleDateString('sv-SE'); };
+  expect(days).toEqual([ago(0), ago(0)]);
+  for (const place of ['private', 'team']) {
+    expect(rows[`${place} Preisliste zeigen`]).toMatchObject({ due: ago(3) });
+    expect(rows[`${place} Anmeldung mit Kundennummer`]).toMatchObject({ done: ago(1) });
+  }
+  expect(rows['private Erinnerung per Mail']).toMatchObject({ since: ago(40) });
+  expect(rows['private Leihräder']).toMatchObject({ since: ago(0) });
 });
 
 it('asks some questions before there is anything in the project', async () => {

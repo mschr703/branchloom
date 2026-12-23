@@ -195,7 +195,7 @@ function projectCards(board: CollaborativeTeamBoard, overview: TeamManagerCoordi
       const selected = focused && cards.length === 0;
       const progress = runActivity ?? (selected && recentFailure(board, card) ? 'Zuletzt Fehler gemeldet' : activity(card, board.observedAt, stale));
       const extra = focused ? topicState[specialistStep(card, group)] : '';
-      const due = selected && card.plannedDueDate && validCalendarDate(card.plannedDueDate) ? 'Termin ' + card.plannedDueDate : '';
+      const due = card.plannedDueDate && validCalendarDate(card.plannedDueDate) ? 'Termin ' + card.plannedDueDate : '';
       // A title with a link, an address or a key stays here. That one card must not keep the manager from the others.
       const title = shared(card.title, focused || !!runActivity);
       const fact = { number: cards.length + 1, title: title ?? WITHHELD_TITLE, column: field(column, 80),

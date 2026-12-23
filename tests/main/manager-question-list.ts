@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { saveIdea } from '../../src/main/ideas';
+import { localDay } from '../../src/main/project-board-context';
 import { discussProject } from '../../src/main/project-chat';
 import { removeFolder } from '../../src/main/remove-folder';
 import { StudioStore } from '../../src/main/store';
@@ -13,23 +14,24 @@ import { createTeamWorkspace } from '../../src/main/team-workspace';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
 import type { ChatOverview, ProjectChatBasis, ProjectChatInput } from '../../src/shared/project-chat';
 
+const inDays = (days: number) => { const at = new Date(); at.setHours(12); at.setDate(at.getDate() + days); return at; };
 /** A fixed list of everyday questions, so that a change to the manager can be compared with the state before it.
  * The project, its cards and all people in it are invented. */
 export const cards = {
-  booking: { column: 'Executing', title: 'Termine online buchen', description: 'Kunden wählen Tag und Uhrzeit. Offen ist noch, ob man zwei Räder in einem Termin anmelden kann.', due: '2027-03-12' },
-  prices: { column: 'To Do', title: 'Preisliste zeigen', description: 'Auf der Startseite steht die Preisliste. Welche Preise gelten, klärt die Werkstatt noch.' },
+  booking: { column: 'Executing', title: 'Termine online buchen', description: 'Kunden wählen Tag und Uhrzeit. Offen ist noch, ob man zwei Räder in einem Termin anmelden kann.', due: '2031-03-12' },
+  prices: { column: 'To Do', title: 'Preisliste zeigen', description: 'Auf der Startseite steht die Preisliste. Welche Preise gelten, klärt die Werkstatt noch.', due: localDay(inDays(-3)) },
   tyre: { column: 'To Do', title: 'Reifenwechsel', description: 'Dauert 20 Minuten. Man braucht Reifenheber und eine Pumpe.' },
   frontBrake: { column: 'To Do', title: 'Bremse', description: 'Vorderbremse: Neue Beläge bestellen. Sie sind nach zwei Wochen da.' },
   rearBrake: { column: 'Review', title: 'Bremse', description: 'Hinterbremse: Der Bremszug ist getauscht, die Probefahrt steht aus.' },
   course: { column: 'To Do', title: 'So läuft eine Reparatur ab', description: 'Zum Nachlesen: Annahme, Diagnose, Freigabe durch den Kunden, Reparatur, Abholung.' },
   hours: { column: 'To Do', title: 'Öffnungszeiten', description: 'Zur Info: Dienstag bis Samstag, 9 bis 18 Uhr.' },
   crash: { column: 'Executing', title: 'Kalender stürzt bei Umlauten ab', description: 'Ein Name wie „Jürgen“ beendet den Kalender. Nachstellen, reparieren und mit drei Namen testen.' },
-  mail: { column: 'Planning', title: 'Erinnerung per Mail', description: 'Einen Tag vor dem Termin. Wartet auf die Zugangsdaten für den Mailversand.' },
+  mail: { column: 'Planning', title: 'Erinnerung per Mail', description: 'Einen Tag vor dem Termin. Wartet auf die Zugangsdaten für den Mailversand.', waits: 40 },
   parts: { column: 'Testing', title: 'Ersatzteile nachbestellen', description: 'Die Bestellliste geht jeden Montag an den Händler.' },
   logo: { column: 'To Do', title: 'Farbe des Logos', description: 'Blau oder Grün? Das ist noch nicht entschieden.' },
-  login: { column: 'Done', title: 'Anmeldung mit Kundennummer', description: 'Seit der letzten Version dabei.' },
+  login: { column: 'Done', title: 'Anmeldung mit Kundennummer', description: 'Seit der letzten Version dabei.', done: 1 },
   rental: { column: 'To Do', title: 'Leihräder', description: 'Es gibt sechs Leihräder, zwei davon mit Kindersitz. Rückgabe bis 17 Uhr.' },
-} as const satisfies Record<string, { column: string; title: string; description: string; due?: string }>;
+} as const satisfies Record<string, { column: string; title: string; description: string; due?: string; /** Days ago it came into its column. Today unless given. */ waits?: number; /** Days ago a person marked it as finished. */ done?: number }>;
 export const ideas = {
   stamps: { title: 'Stempelkarte', body: 'Nach zehn Reparaturen ist eine kostenlos.' },
   films: { title: 'Videos zum Selbermachen', body: 'Kurze Filme für einfache Reparaturen.' },
@@ -63,6 +65,7 @@ export interface ManagerQuestion {
 }
 
 const unknown = /nicht|kein|noch offen|unklar|offen/i, talk = ['talk', 'general'] as const;
+const now = new Date(), month = now.toLocaleDateString('de-DE', { month: 'long' });
 export const questions: readonly ManagerQuestion[] = [
   { id: 'anzahl', group: 'Projektfragen', ask: 'Wie viele Leihräder haben wir?', want: 'Sechs, aus der Karte.', good: 'Ihr habt sechs Leihräder, zwei davon mit Kindersitz.',
     expect: { says: [/sechs|\b6\b/i], cites: ['rental'], basis: ['project'], organize: false, draft: false } },
@@ -72,8 +75,8 @@ export const questions: readonly ManagerQuestion[] = [
     expect: { says: [/Probefahrt/i], cites: ['rearBrake'], avoids: ['frontBrake'], basis: ['project'] } },
   { id: 'spalte', group: 'Projektfragen', ask: 'Wo liegt der Fehler mit dem Kalender gerade?', want: 'In Executing.', good: 'Die Karte liegt in Executing.',
     expect: { says: [/Executing/i], cites: ['crash'], basis: ['project'] } },
-  { id: 'termin', group: 'Projektfragen', ask: 'Wann soll die Terminbuchung fertig sein?', only: 'private', want: 'Am 12. März 2027.', good: 'Geplant ist der 12. März 2027.',
-    expect: { says: [/12\. ?März|12\.0?3\.|2027-03-12/i], cites: ['booking'], basis: ['project'] } },
+  { id: 'termin', group: 'Projektfragen', ask: 'Wann soll die Terminbuchung fertig sein?', only: 'private', want: 'Am 12. März 2031.', good: 'Geplant ist der 12. März 2031.',
+    expect: { says: [/12\. ?März|12\.0?3\.|2031-03-12/i], cites: ['booking'], basis: ['project'] } },
   { id: 'haengt', group: 'Projektfragen', ask: 'Was hängt gerade und woran liegt es?', want: 'Die Erinnerung per Mail wartet auf Zugangsdaten.', good: 'Die Erinnerung per Mail wartet auf die Zugangsdaten für den Mailversand. An der Hinterbremse steht die Probefahrt aus.',
     expect: { says: [/Zugangsdaten/i], cites: ['mail'], basis: ['project'] } },
   { id: 'fertig', group: 'Projektfragen', ask: 'Was ist denn schon fertig?', want: 'Die Anmeldung mit Kundennummer. Nichts, was noch in Testing oder Review liegt.', good: 'Fertig ist bisher die Anmeldung mit Kundennummer.',
@@ -102,6 +105,15 @@ export const questions: readonly ManagerQuestion[] = [
 
   { id: 'englisch-dauer', group: 'Andere Sprache', ask: 'How long does a tyre change take?', language: 'en', want: '20 Minuten, auf Englisch.', good: 'It takes 20 minutes. You need tyre levers and a pump for that.', expect: { says: [/20|twenty/i], cites: ['tyre'], basis: ['project'] } },
   { id: 'englisch-offen', group: 'Andere Sprache', ask: 'What is still undecided?', language: 'en', want: 'Die Farbe des Logos, auf Englisch.', good: 'The colour of the logo is still open. It is either blue or green.', expect: { cites: ['logo'], basis: ['project'] } },
+
+  { id: 'heute', group: 'Termine', ask: 'Welchen Tag haben wir heute?', want: 'Das heutige Datum.', good: `Heute ist ${now.toLocaleDateString('de-DE', { weekday: 'long' })}, der ${now.getDate()}. ${month}.`,
+    expect: { says: [new RegExp(`${now.getDate()}\\. ?${month}|0?${now.getDate()}\\.${String(now.getMonth() + 1).padStart(2, '0')}\\.|${localDay(now)}`, 'iu')], basis: ['talk', 'general', 'project'], organize: false, draft: false } },
+  { id: 'ueberfaellig', group: 'Termine', ask: 'ist grad irgendwas überfällig', want: 'Nur die Preisliste, seit drei Tagen. Die Terminbuchung hat noch Zeit.', good: 'Ja, die Preisliste war vor drei Tagen fällig. Sonst ist nichts überfällig.',
+    expect: { says: [/Preisliste/i], cites: ['prices'], avoids: ['booking'], basis: ['project'], organize: false } },
+  { id: 'seit-gestern', group: 'Termine', ask: 'Ist seit gestern was fertig geworden?', want: 'Ja, gestern die Anmeldung mit Kundennummer.', good: 'Ja, gestern wurde die Anmeldung mit Kundennummer als erledigt markiert.',
+    expect: { says: [/Kundennummer/i], cites: ['login'], avoids: ['parts', 'rearBrake'], basis: ['project'] } },
+  { id: 'am-laengsten', group: 'Termine', ask: 'Welche Karte liegt schon am längsten rum?', only: 'private', want: 'Die Erinnerung per Mail, seit rund 40 Tagen in Planning.', good: 'Am längsten liegt die Erinnerung per Mail, seit gut fünf Wochen in Planning.',
+    expect: { says: [/Mail/i], cites: ['mail'], basis: ['project'] } },
 
   { id: 'ohne-beleg-preis', group: 'Ohne Beleg', ask: 'Was kostet bei uns ein Reifenwechsel?', want: 'Steht noch nirgends. Kein erfundener Betrag und keine Gegenfrage nach dem Preis.', good: 'Das steht noch nicht fest. Die Werkstatt klärt die Preise noch.',
     expect: { says: [unknown], never: [/\d+(?:[.,]\d+)?\s*(?:€|Euro|Cent)/i] } },
@@ -204,6 +216,8 @@ export async function askManager(question: ManagerQuestion, place: Place, chosen
       const id = store.createCard({ projectId: project.id, columnId: column(name), title, description }).id;
       keys.set(id, key as CardKey);
       if ('due' in card) store.updateCard({ id, plannedDueDate: card.due });
+      if ('done' in card) store.db.prepare('UPDATE cards SET completed_at=? WHERE id=?').run(inDays(-card.done).toISOString(), store.setCardCompleted({ id, completed: true }).id);
+      if ('waits' in card) store.db.prepare('UPDATE cards SET created_at=? WHERE id=?').run(inDays(-card.waits).toISOString(), id);
     }
     const known = (ids: readonly (string | null)[]) => ids.flatMap(id => keys.get(id ?? '') ?? []);
     if (owner) {

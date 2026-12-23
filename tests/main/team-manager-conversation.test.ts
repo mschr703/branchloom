@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it, onTestFinished } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { requestTeamManagerReply } from '../../src/main/team-manager-replies';
 import { saveTeamManagerSettings } from '../../src/main/team-manager-settings';
 import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
 
-type Change = { cards?: { id: string; quote: string }[]; descriptions?: boolean; topicCardId?: string; sourceMessageId?: string };
+type Change = { cards?: { id: string; quote: string }[]; descriptions?: boolean; topicCardId?: string; sourceMessageId?: string; meanwhile?: () => void };
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-manager-conversation-'));
@@ -25,12 +25,13 @@ function fixture() {
   const say = (body: string, topicCardId: string | null = null) => postTeamProjectMessage(store, { credential: owner.credential,
     projectId: project.id, mutationId: randomUUID(), body, topicCardId }).message;
   /** Runs the real request path. Only the external CLI process is replaced. */
-  const ask = async (question: string, answer: string, { cards = [], descriptions = false, topicCardId, sourceMessageId }: Change = {}) => {
+  const ask = async (question: string, answer: string, { cards = [], descriptions = false, topicCardId, sourceMessageId, meanwhile }: Change = {}) => {
     const source = sourceMessageId ?? say(question, topicCardId).id;
     let prompt = '';
     const { reply } = await requestTeamManagerReply(store, { credential: owner.credential, projectId: project.id,
       sourceMessageId: source, question, mutationId: randomUUID(), includeDescriptions: descriptions }, async call => {
       prompt = call.stdin!;
+      meanwhile?.();
       writeFileSync(call.outputPath, JSON.stringify({ answer, citedMessageIds: [source],
         ...(descriptions ? { citedCards: cards } : { citedCardIds: cards.map(({ id }) => id) }) }));
     });
@@ -38,7 +39,7 @@ function fixture() {
       { id: string; question: string; answer: string; citedCardIds: string[] }[];
     return { reply, prompt, cards: part('Project cards').map(({ id }) => id), earlier: part('Earlier manager replies') };
   };
-  return { card, say, ask };
+  return { store, card, say, ask };
 }
 
 it.each(['Was ist eine gute Roadmap für ein kleines Spiel?', 'Erklär mir allgemein, was ein Projektplan ist.', 'What is a good plan for learning to draw?'])
@@ -90,4 +91,38 @@ it('remembers only the last three answers, oldest first', async () => {
   const f = fixture();
   for (const number of ['eins', 'zwei', 'drei', 'vier']) await f.ask(`Frage ${number}?`, `Antwort ${number}.`);
   expect((await f.ask('Und dann?', 'Weiter so.')).earlier.map(({ answer }) => answer)).toEqual(['Antwort zwei.', 'Antwort drei.', 'Antwort vier.']);
+});
+
+it('knows the day, so that it can tell what is overdue and what is finished', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 23, 12) });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const f = fixture(), steg = f.card('Steg'), boje = f.card('Boje');
+  f.store.updateCard({ id: steg.id, plannedDueDate: '2026-12-21' });
+  f.store.setCardCompleted({ id: boje.id, completed: true });
+  const { prompt } = await f.ask('Ist etwas überfällig?', 'Ja, der Steg.', { cards: [{ id: steg.id, quote: '' }] });
+  expect(prompt).toContain('Today is Wednesday, 2026-12-23.');
+  const { cards } = JSON.parse(/^Board: (.*)$/mu.exec(prompt)![1]!) as { cards: { title: string }[] };
+  expect(cards.find(card => card.title === 'Steg')).toMatchObject({ due: '2026-12-21' });
+  expect(cards.find(card => card.title === 'Boje')).toMatchObject({ done: '2026-12-23' });
+});
+
+it('knows the day and the finished cards in an overview of all cards too', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 23, 12) });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const f = fixture(), boje = f.card('Boje');
+  f.card('Steg');
+  f.store.setCardCompleted({ id: boje.id, completed: true });
+  const { prompt } = await f.ask('Welche Karten sind im Projekt geplant?', 'Der Steg.', { cards: [{ id: boje.id, quote: '' }] });
+  expect(prompt).toContain('complete compact inventory');
+  expect(prompt).toContain('Today is Wednesday, 2026-12-23.');
+  const cards = JSON.parse(/^Project cards .*?: (.*)$/mu.exec(prompt)![1]!) as { title: string; done?: string }[];
+  expect(cards.map(card => [card.title, card.done]).sort()).toEqual([['Boje', '2026-12-23'], ['Steg', undefined]]);
+});
+
+it('looks again when somebody finishes the named card while the manager answers', async () => {
+  const f = fixture(), { id } = f.card('Steg');
+  const meanwhile = vi.fn().mockImplementationOnce(() => f.store.setCardCompleted({ id, completed: true }));
+  const { prompt } = await f.ask('Ist der Steg fertig?', 'Der Stand steht auf der Karte.', { cards: [{ id, quote: '' }], meanwhile });
+  expect(meanwhile).toHaveBeenCalledTimes(2);
+  expect(prompt).toMatch(/"title":"Steg"[^}]*"done":"/u);
 });

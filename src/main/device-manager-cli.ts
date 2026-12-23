@@ -9,6 +9,7 @@ import { codexTokenUsage, type CodexTokenUsage } from '../shared/usage';
 import { MAX_DEVICE_MANAGER_CARDS, type DeviceManagerCard, type DeviceManagerInput, type DeviceManagerResult } from '../shared/device-manager-cli';
 import type { CodexPipeProcess } from './codex-pipe-process';
 import { beginModelCall } from './model-calls';
+import { today } from './manager-prompt';
 import { removeFolder } from './remove-folder';
 import { checkedCoordinationText } from './team-coordination';
 import { isVisualReviewer, launchIsolatedCodexReview } from './visual-review-cli';
@@ -285,7 +286,7 @@ export async function runDeviceManager({ agent, signal, question, cards, advice,
     ? 'Karte 1 ist das gewählte Kartenthema. Nur diese Karte, ihre Absprache und direkte Vorgänger sind im Ausschnitt enthalten. Erkläre den belegten Stand, die offene Frage und den nächsten Klärungsschritt, soweit bekannt. Nenne Nummer 1 in references.\n'
     : '';
   const coverage = partial ? 'Die Kartenübersicht ist gekürzt. Benenne diese Grenze und folgere aus fehlenden Karten keine Lücken im Projekt.\n' : '';
-  return runIsolatedTextReview(agent, signal, schema, instructions + '\n' + coverage + topic + facts + clarification + review + input.text, value =>
+  return runIsolatedTextReview(agent, signal, schema, instructions + '\n' + today(undefined, 'de-DE', 'Heute ist') + ' Ein Termin in activity ist der geplante Tag der Karte.\n' + coverage + topic + facts + clarification + review + input.text, value =>
     checkedDeviceManagerResult(value, input.rows), onUsage, undefined, effort);
 }
 
