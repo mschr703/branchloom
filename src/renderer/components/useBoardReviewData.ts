@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BoardReview, BoardReviewRequest, BoardReviewState } from '../../shared/board-reviews';
 import type { RoleScope } from '../../shared/custom-roles';
+import type { DesignReviewMark } from '../../shared/design-review';
 import type { LanguagePreference } from '../language';
 import { reviewCopy } from './board-review-language';
 import { agentKindName } from './AgentIdentity';
@@ -17,6 +18,26 @@ type Action = WithoutScope<BoardReviewRequest>;
 export function reviewProfile(agent: BoardReviewState['agents'][number], language: LanguagePreference) {
   const provider = agentKindName(agent.kind as Parameters<typeof agentKindName>[0], language);
   return [agent.name, agent.name !== provider && provider].filter(Boolean).join(' · ');
+}
+
+/** What the reviewer said about finished local cards. A mark is an extra: when it cannot be read, the card itself says why. */
+function useDesignMarks(projectId: string | null, stamp: string) {
+  const [found, setFound] = useState<{ projectId: string; marks: DesignReviewMark[] }>();
+  const current = useRef<string | null>(null);
+  const read = useCallback(async () => {
+    if (!projectId || typeof window.studio?.designCheck !== 'function') return;
+    const marks = await window.studio.designCheck({ action: 'reviews', projectId }).catch(() => undefined);
+    if (marks && current.current === projectId) setFound({ projectId, marks });
+  }, [projectId]);
+  useEffect(() => { current.current = projectId; return () => { current.current = null; }; }, [projectId]);
+  useEffect(() => { void read(); }, [read, stamp]);
+  const marks = found?.projectId === projectId ? found?.marks : undefined;
+  const running = marks?.some(mark => mark.state === 'running');
+  useEffect(() => {
+    const timer = setInterval(() => { if (!document.hidden) void read(); }, running ? 3_000 : 12_000);
+    return () => clearInterval(timer);
+  }, [read, running]);
+  return { marks: new Map(marks?.map(mark => [mark.cardId, mark])), reloadMarks: read };
 }
 
 export type ReviewData = ReturnType<typeof useBoardReviewData>;
@@ -89,6 +110,9 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [identity, error, request]);
 
+  const localProjectId = identity && !team ? identity.projectId : null;
+  const { marks, reloadMarks } = useDesignMarks(localProjectId, marker + (data?.revision ?? ''));
+
   const t = reviewCopy(language);
   const byCard = new Map<string, BoardReview[]>();
   const roles = new Map(data?.reviewers.map(role => [role.id, role]));
@@ -107,6 +131,6 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
     return [names.get(check.role), agent && reviewProfile(agent, language)].filter(Boolean).join(' ')
       .toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   });
-  return { data, paused, error, localProjectId: identity && !team ? identity.projectId : null, pending, request, ready: Boolean(identity), language, t, byCard, roles, agents, names,
+  return { data, paused, error, localProjectId, marks, reloadMarks, pending, request, ready: Boolean(identity), language, t, byCard, roles, agents, names,
     filter: data ? filter : '', setFilter, matches, matchesQuery };
 }

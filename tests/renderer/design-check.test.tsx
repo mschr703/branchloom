@@ -8,9 +8,9 @@ import type { CardDesignCheck as Check, DesignCheckRequest, DesignCheckSettingsV
 
 const projectId = 'project', cardId = 'card';
 let root: Root, api: ReturnType<typeof vi.fn>;
-const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a',
+const check = (change: Partial<Check> = {}): Check => ({ cardId, projectId, missing: null, mixed: false, earlier: false, declined: false, fingerprint: 'a', review: null, reviewer: null, reviewers: [],
   decision: { action: 'suggest', reason: 'larger' }, surface: { size: 'larger', files: 4, lines: 300, models: 0, paths: ['a.css', 'b.css', 'c.tsx', 'd.html'] }, ...change });
-const view = (change: Partial<DesignCheckSettingsView> = {}): DesignCheckSettingsView => ({ projectId, revision: 2, mode: 'suggest', reviewer: null,
+const view = (change: Partial<DesignCheckSettingsView> = {}): DesignCheckSettingsView => ({ projectId, revision: 2, mode: 'suggest', reviewer: null, reviewers: [],
   settings: { mode: null, rules: { also: ['src/gui/'], except: [] }, limits: { files: 3, lines: 120 } }, ...change });
 const text = () => document.body.textContent!.replace(/\u00a0/g, ' ');
 const button = (name: string) => [...document.querySelectorAll('button')].find(item => item.textContent === name);

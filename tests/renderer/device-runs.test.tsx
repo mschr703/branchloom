@@ -65,6 +65,23 @@ afterEach(async () => {
 const show = (props: Partial<Parameters<typeof DeviceRunsDialog>[0]> = {}) => act(async () =>
   root.render(<DeviceRunsDialog language="de" onClose={vi.fn()} onOpen={vi.fn()} {...props} />));
 
+it('names a running design review and leads to its card', async () => {
+  const onOpen = vi.fn();
+  const review = { id: 'r1', kind: 'review' as const, projectId: 'p1', projectName: 'Beispielprojekt', cardId: 'c5', title: 'Fahrplan zeigen', agentName: 'Claude Code',
+    startedAt: at, stopping: false, lastOutputAt: null, question: null, wait: null };
+  deviceRuns.mockResolvedValue({ ...empty, occupied: 1, running: [review] });
+  await show({ onOpen });
+  expect(row('Fahrplan zeigen').textContent).toContain('Designprüfung · Beispielprojekt · Claude Code · seit');
+  expect(row('Fahrplan zeigen').textContent).not.toMatch(/Teamlauf|Ausgabe/);
+  await click(host.querySelector('button[aria-label="Öffnen: Fahrplan zeigen"]')!);
+  expect(onOpen).toHaveBeenCalledWith({ kind: 'card', projectId: 'p1', sourceId: 'c5' });
+  deviceRuns.mockResolvedValue({ ...empty, occupied: 1, running: [{ ...review, stopping: true }] });
+  await act(async () => root.render(null));
+  await show({ language: 'en' });
+  expect(row('Fahrplan zeigen').textContent).toContain('Design review · Beispielprojekt');
+  expect(row('Fahrplan zeigen').textContent).toContain('Stop requested.');
+});
+
 it('shows what a run left behind instead of claiming that nothing is going on', async () => {
   deviceRuns.mockResolvedValue({ ...empty, leftovers: [{ sessionId: 's9', projectId: 'p1', projectName: 'Beispielprojekt', cardId: 'c9', title: 'Signal bauen', certain: true,
     processes: [{ pid: 4711, program: 'codex', startedAt: at }] }] });

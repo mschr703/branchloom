@@ -293,7 +293,8 @@ export async function runDeviceManager({ agent, signal, question, cards, advice,
 /** Callers supply a fixed schema and revalidate the answer against their own confirmed projection. */
 export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'], signal: AbortSignal, schema: object,
   prompt: string, validate: (value: unknown) => T, onUsage?: (usage: CodexTokenUsage) => void,
-  onStarted?: () => void, effort?: DeviceManagerInput['effort'] | null, limit = answerTime(effort)): Promise<T> {
+  onStarted?: () => void, effort?: DeviceManagerInput['effort'] | null, limit = answerTime(effort),
+  images: { name: string; png: Buffer }[] = []): Promise<T> {
   if (signal.aborted) throw new Error(cancelled);
   let cwd: string | undefined;
   let child: CodexPipeProcess;
@@ -301,7 +302,12 @@ export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'
     try {
       cwd = mkdtempSync(join(tmpdir(), 'branchloom-advice-'));
       writeFileSync(join(cwd, 'schema.json'), JSON.stringify(schema), { mode: 0o600, flag: 'wx' });
-      child = effort ? launchIsolatedCodexReview(agent, cwd, prompt, 'text', effort) : launchIsolatedCodexReview(agent, cwd, prompt, 'text');
+      for (const { name, png } of images) {
+        if (!/^[a-z0-9-]+\.png$/.test(name)) throw new Error();
+        writeFileSync(join(cwd, name), png, { mode: 0o600, flag: 'wx' });
+      }
+      child = images.length ? launchIsolatedCodexReview(agent, cwd, prompt, 'text', effort, images.map(image => image.name))
+        : effort ? launchIsolatedCodexReview(agent, cwd, prompt, 'text', effort) : launchIsolatedCodexReview(agent, cwd, prompt, 'text');
     } catch { throw new Error(failure); }
     const call = beginModelCall();
     let tokens: CodexTokenUsage | null = null;

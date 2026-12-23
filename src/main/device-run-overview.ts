@@ -3,7 +3,7 @@ import type { QueueWidth } from '../shared/queue-cards';
 import type { Workflow } from '../shared/types';
 import { receivableAgentQuestions } from './agent-questions';
 import { answerPauseMinutes, answerPauses, answerWait } from './answer-pause';
-import { deviceRunCount, deviceRunLimit, heldMemberRuns, slotLine } from './device-runs';
+import { deviceRunCount, deviceRunLimit, heldMemberRuns, heldReviews, slotLine } from './device-runs';
 import { wireframeStartBlockReason } from './card-wireframe-gate';
 import { knownLeftovers, programName } from './leftover-processes';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
@@ -41,6 +41,10 @@ function runningRows(store: StudioStore): DeviceRunning[] {
       return { id: `${run.workspaceId}:${run.projectId}:${run.cardId}`, kind: 'member' as const, workspaceId: run.workspaceId,
         projectId: run.projectId, projectName: card?.name ?? null, cardId: run.cardId, title: card?.title ?? null, agentName: null,
         startedAt: run.startedAt, stopping: false, lastOutputAt: null, question: null, wait: null };
+    }),
+    ...heldReviews(store.db).map(({ stopping, ...review }) => {
+      const card = known.get(review.cardId, review.projectId) as { title: string; name: string } | undefined;
+      return { ...review, kind: 'review' as const, projectName: card?.name ?? null, title: card?.title ?? null, stopping: stopping(), lastOutputAt: null, question: null, wait: null };
     }),
   ];
 }

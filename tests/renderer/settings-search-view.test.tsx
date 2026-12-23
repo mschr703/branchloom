@@ -30,7 +30,7 @@ beforeEach(() => {
   vi.stubGlobal('studio', {
     projectCodexWorkflowAccess: vi.fn().mockResolvedValue({ mode: 'workspace' }),
     directReviewRoute: vi.fn().mockResolvedValue({ enabled: false, targetColumnId: null, revision: 0 }),
-    designCheck: vi.fn().mockResolvedValue({ projectId: 'p', revision: 0, mode: 'suggest', reviewer: null,
+    designCheck: vi.fn().mockResolvedValue({ projectId: 'p', revision: 0, mode: 'suggest', reviewer: null, reviewers: [],
       settings: { mode: null, rules: { also: [], except: [] }, limits: { files: 3, lines: 120 } } }),
     gitDefaults: vi.fn().mockResolvedValue({ projectId: 'p', repositoryId: 'r', repositoryPath: 'C:\\Samples\\project', checkedOut: 'main', baseMissing: false,
       defaults: { baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false }, branches: [{ ref: 'refs/heads/main', name: 'main', remote: false }],

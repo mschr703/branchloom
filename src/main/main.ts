@@ -81,6 +81,7 @@ import { projectChatSettings, requireProjectRecipient } from './project-chat-rec
 import { acceptTeamTrelloIdeas, previewTeamTrelloIdeas } from './team-trello-import';
 import { BoardReviewService } from './board-review-service';
 import { DesignChecks } from './design-check';
+import { DesignReviews } from './design-reviews';
 import type { DesignCheckRequest } from '../shared/design-check';
 import { CustomRoles, cardRoleContext } from './custom-roles';
 import { DeviceExtensions } from './extensions';
@@ -1757,7 +1758,7 @@ function installIpc(): void {
   });
   bind('saveAgent', (input: Omit<AgentPreset, 'id'> & { id?: string }) => {
     const saved = db.saveAgent(input);
-    if (input.id) { specialists.cancelReviewer(input.id); visualChecks.cancelReviewer(input.id); deviceManager.cancelReviewer(input.id); }
+    if (input.id) { specialists.cancelReviewer(input.id); visualChecks.cancelReviewer(input.id); designReviews.cancelReviewer(input.id); deviceManager.cancelReviewer(input.id); }
     return saved;
   });
   bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemoryForCheckout(db, input));
@@ -1877,6 +1878,7 @@ function installIpc(): void {
       projectPlanningService.cancelProject(input.projectId);
       specialists.cancelProject(input.projectId);
       visualChecks.cancelProject(input.projectId);
+      designReviews.cancelProject(input.projectId);
       disclosures.cancelProject(input.projectId);
       deviceManager.cancelProject(input.projectId);
       suggestions.stop(input.projectId);
@@ -2025,7 +2027,9 @@ function installIpc(): void {
     boardReviewService, deviceManager, disclosures, teamTerminal, googleCalendar));
   app.once('before-quit', () => { projectPlanningService.dispose(); boardReviewService.dispose(); });
   const roles = new CustomRoles(db, teamRemoteClient);
-  const designChecks = new DesignChecks(db);
+  const designReviews = new DesignReviews(db, { onFree: () => queueEngine.resumeWaiting() });
+  app.once('before-quit', () => designReviews.dispose());
+  const designChecks = new DesignChecks(db, designReviews);
   bind('designCheck', (input: DesignCheckRequest) => designChecks.handle(input));
   bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
   bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));

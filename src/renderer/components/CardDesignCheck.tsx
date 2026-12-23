@@ -1,37 +1,49 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PenTool } from 'lucide-react';
 import type { CardDesignCheck as Check, DesignCheckRequest } from '../../shared/design-check';
+import { useUiLanguage } from '../ui-language';
+import { DesignReviewResult } from './DesignReviewResult';
 import { useDesignCheckText } from './design-check-language';
+import { useDesignReviewText } from './design-review-language';
 import './design-check.css';
 
-/** Reads from Git what the finished work changed on the surface. It only suggests, the person decides. */
-export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, onPlan, onCheck }: {
+/** Reads from Git what the finished work changed on the surface, and shows what a reviewer said about it. Every start is a click. */
+export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, onPlan, onCheck, onStarted }: {
   projectId: string; cardId: string;
   /** Another value means that the card may have new work. */
   stamp: string;
   assigned: boolean; writable: boolean;
   onPlan: () => void;
   onCheck?: (check: Check | undefined) => void;
+  /** The reviewer is on the card from here on. */
+  onStarted?: () => void;
 }) {
   const t = useDesignCheckText();
+  const r = useDesignReviewText();
+  const language = useUiLanguage();
   const [check, setCheck] = useState<Check>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [chosen, setChosen] = useState('');
+  const [stopped, setStopped] = useState('');
   const turn = useRef(0);
   const report = useRef(onCheck);
   report.current = onCheck;
 
-  const ask = useCallback(async (request: Extract<DesignCheckRequest, { cardId: string }>) => {
+  const ask = useCallback(async (request: Extract<DesignCheckRequest, { cardId: string }>): Promise<boolean> => {
     const own = ++turn.current;
     setBusy(true); setError('');
     try {
       const answer = await window.studio.designCheck(request);
-      if (own !== turn.current || answer.cardId !== request.cardId) return;
+      if (own !== turn.current || answer.cardId !== request.cardId) return false;
       setCheck(answer); report.current?.(answer);
+      return true;
     } catch (reason) {
-      if (own !== turn.current) return;
+      if (own !== turn.current) return false;
       setError(reason instanceof Error ? reason.message : String(reason));
-      setCheck(undefined); report.current?.(undefined);
+      // A refused start says nothing about what was read before.
+      if (request.action === 'card') { setCheck(undefined); report.current?.(undefined); }
+      return false;
     } finally { if (own === turn.current) setBusy(false); }
   }, []);
 
@@ -48,14 +60,35 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, 
     return () => clearInterval(timer);
   }, [ask, running, projectId, cardId]);
 
+  const reviewing = check?.review?.state === 'running' ? check.review.id : undefined;
+  useEffect(() => {
+    if (!reviewing) return;
+    let asking = false;
+    const timer = setInterval(async () => {
+      if (asking || document.hidden) return;
+      asking = true;
+      // The short list tells the end. Reading Git every few seconds would be wasteful.
+      const marks = await window.studio.designCheck({ action: 'reviews', projectId }).catch(() => undefined);
+      asking = false;
+      if (marks && !marks.some(mark => mark.cardId === cardId && mark.state === 'running')) void ask({ action: 'card', projectId, cardId });
+    }, 3_000);
+    return () => clearInterval(timer);
+  }, [ask, reviewing, projectId, cardId]);
+
   if (check?.missing === 'no-run') return null;
-  const { surface, missing, decision } = check ?? {};
-  const offered = !assigned && (decision?.action === 'suggest' || decision?.action === 'review');
+  const { surface, missing, decision, review, reviewers = [] } = check ?? {};
+  const reviewer = check?.reviewer ?? reviewers.find(item => item.id === chosen) ?? (reviewers.length === 1 ? reviewers[0] : undefined);
+  const offered = !assigned && !review && (decision?.action === 'suggest' || decision?.action === 'review');
+  const possible = Boolean(writable && check && !missing && !reviewing && reviewers.length
+    && (assigned || review || (surface?.files && !check.declined && decision?.reason !== 'off')));
+  const start = async () => {
+    if (await ask({ action: 'review', projectId, cardId, language, ...(!check?.reviewer && reviewer && { agentId: reviewer.id }) })) onStarted?.();
+  };
   const rest = surface ? surface.files - surface.paths.length : 0;
   const decline = (declined: boolean) => void ask({ action: 'decline', projectId, cardId, declined });
   return <section className="card-design-check" data-review-kind="design" aria-label={t('Änderung am Design')} aria-busy={busy || undefined}>
     <h3><PenTool size={16} aria-hidden="true" />{t('Änderung am Design')}</h3>
-    {error && <p className="inline-error" role="alert">{t.message(error)}</p>}
+    {error && <p className="inline-error" role="alert">{r.message(error)}</p>}
     {!check && !error && <p role="status">{t('Änderung wird aus Git gelesen …')}</p>}
     {missing === 'running' && <p>{t('Die Änderung wird gelesen, sobald der Agent fertig ist.')}</p>}
     {missing === 'unreadable' && <p>{t('Die Änderung dieser Karte lässt sich nicht aus Git lesen.')}</p>}
@@ -70,10 +103,18 @@ export function CardDesignCheck({ projectId, cardId, stamp, assigned, writable, 
     {check?.declined && <p>{t('Für diese Karte ist keine Designprüfung gewünscht.')}</p>}
     {!!surface?.paths.length && <details><summary>{t('Geänderte Designdateien ansehen')}</summary>
       <ul>{surface.paths.map(path => <li key={path}>{path}</li>)}{rest > 0 && <li>{t('und {0} weitere', rest)}</li>}</ul></details>}
-    {writable && (offered || check?.declined) && <div className="card-design-check-actions">
-      {offered && <button type="button" className="secondary-button small" disabled={busy} onClick={onPlan}>{t('Design vormerken')}</button>}
-      <button type="button" className="text-button" disabled={busy} onClick={() => decline(!check!.declined)}>
-        {check!.declined ? t('Wieder vorschlagen') : t('Hier nicht nötig')}</button>
+    {review && <DesignReviewResult review={review} stopping={stopped === review.id}
+      onStop={writable ? () => { setStopped(review.id); void ask({ action: 'stop', projectId, cardId }); } : undefined} />}
+    {possible && !check?.reviewer && reviewers.length > 1 && <label className="design-review-who">{r('Wer prüft?')}
+      <select value={chosen} disabled={busy} onChange={event => setChosen(event.currentTarget.value)}><option value="">{r('Bitte wählen')}</option>
+        {reviewers.map(item => <option key={item.id} value={item.id}>{[item.name, item.model].filter(Boolean).join(' · ')}</option>)}</select></label>}
+    {possible && !review && <p>{r('{0} bekommt nur den Kartentext, die Gestaltungsregeln, die geänderten Designdateien und Bilder der Seite. Geändert wird nichts.', reviewer?.name ?? r('Der Prüfer'))}</p>}
+    {writable && offered && !reviewers.length && <p>{r('Prüfen können Codex und Claude Code. Aktiviere eines davon unter „Agenten“, ohne eigene Startoptionen.')}</p>}
+    {writable && (offered || possible || check?.declined) && <div className="card-design-check-actions">
+      {possible && <button type="button" className="secondary-button small" disabled={busy || !reviewer} onClick={() => void start()}>{review ? r('Erneut prüfen') : r('Jetzt prüfen')}</button>}
+      {offered && !reviewers.length && <button type="button" className="secondary-button small" disabled={busy} onClick={onPlan}>{t('Design vormerken')}</button>}
+      {(offered || check?.declined) && <button type="button" className="text-button" disabled={busy} onClick={() => decline(!check!.declined)}>
+        {check!.declined ? t('Wieder vorschlagen') : t('Hier nicht nötig')}</button>}
     </div>}
   </section>;
 }

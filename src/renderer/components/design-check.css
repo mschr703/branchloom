@@ -6,7 +6,8 @@
 .design-check-settings .inline-error { color: var(--danger); }
 .design-check-settings form { display: grid; gap: 14px; }
 .design-check-settings label { display: grid; gap: 5px; color: var(--text); font-size: 13px; font-weight: 600; }
-.design-check-mode, .design-check-settings details > label { max-width: 440px; }
+.design-check-mode, .design-check-reviewer > label, .design-check-settings details > label { max-width: 440px; }
+.design-check-settings .design-check-reviewer { padding-bottom: 18px; border-bottom: 1px solid var(--border); }
 .design-check-settings :is(select, input, textarea) { width: 100%; min-height: 36px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 14px; font-weight: 400; }
 .design-check-settings textarea { resize: vertical; font-family: var(--font-mono, monospace); font-size: 13px; line-height: 1.6; }
 .design-check-settings small { color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.5; }
@@ -27,6 +28,21 @@
 .review-body .card-design-check .inline-error { color: var(--danger); }
 .review-body .card-design-check ul { margin: 0 0 8px; padding: 0 0 0 18px; color: var(--text); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .review-body .card-design-check summary { font-weight: 500; }
+.card-design-check .design-review-who { display: grid; gap: 5px; max-width: 340px; margin: 12px 0 10px; color: var(--text); font-size: 13px; font-weight: 600; }
+.card-design-check .design-review-who select { min-height: 36px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 14px; font-weight: 400; }
+
+.review-body .design-review { margin: 14px 0; padding-top: 14px; border-top: 1px solid var(--border); }
+.review-body .design-review h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; color: var(--text); font-size: 14px; font-weight: 620; }
+.review-body .design-review h4 svg { flex: none; color: var(--muted); }
+.review-body .design-review[data-verdict=improve] h4 svg { color: var(--review-color); }
+.review-body .design-review p { overflow-wrap: anywhere; }
+.review-body .design-review ol { display: grid; gap: 10px; margin: 0 0 12px; padding: 0 0 0 20px; color: var(--text); font-size: 14px; line-height: 1.5; }
+.review-body .design-review li > span { display: block; white-space: pre-line; overflow-wrap: anywhere; }
+.review-body .design-review li > :is(code, small) { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.review-body .design-review .design-review-by { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.review-body .design-review .design-review-running { display: flex; align-items: center; gap: 8px; }
+.design-review-running svg, .review-mark svg.lucide-loader-circle { flex: none; animation: spin 1.1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .design-review-running svg, .review-mark svg.lucide-loader-circle { animation: none; } }
 :is(.design-check-settings, .review-body .card-design-check) summary { list-style: none; }
 :is(.design-check-settings, .review-body .card-design-check) summary::-webkit-details-marker { display: none; }
 :is(.design-check-settings, .review-body .card-design-check) summary::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 8px; transform: translateY(-2px) rotate(45deg); border: solid currentColor; border-width: 0 1px 1px 0; }

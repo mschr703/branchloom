@@ -1,3 +1,5 @@
+import type { AnswerLanguage } from './answer-language';
+import type { DesignReview, DesignReviewer, DesignReviewMark, ReviewerLevel } from './design-review';
 import type { DesignDecision, DesignMode, SurfaceLimits, SurfaceRules, SurfaceSize } from './design-surface';
 
 export interface DesignCheckSettings {
@@ -9,13 +11,16 @@ export interface DesignCheckSettings {
 export const MAX_SURFACE_FILES = 100;
 export const MAX_SURFACE_LINES = 100_000;
 
+/** Profiles that can be limited to reading. */
+export type ReviewerChoice = { id: string; name: string; kind: string; model: string | null };
 export interface DesignCheckSettingsView {
   projectId: string;
   revision: number;
   settings: DesignCheckSettings;
   /** What applies right now. */
   mode: DesignMode;
-  reviewer: { id: string; name: string; kind: string } | null;
+  reviewer: DesignReviewer | null;
+  reviewers: ReviewerChoice[];
 }
 
 export type MissingWork = 'no-run' | 'running' | 'unreadable';
@@ -33,12 +38,22 @@ export interface CardDesignCheck {
   earlier: boolean;
   declined: boolean;
   fingerprint: string | null;
+  /** The latest review of this card. */
+  review: DesignReview | null;
+  reviewer: DesignReviewer | null;
+  reviewers: ReviewerChoice[];
 }
 
 export type DesignCheckRequest = { projectId: string } & (
   { action: 'settings' }
-  | { action: 'save'; revision: number; settings: DesignCheckSettings }
+  /** Without a reviewer the choice stays as it is. Null removes it. */
+  | { action: 'save'; revision: number; settings: DesignCheckSettings; reviewer?: { agentId: string } & ReviewerLevel | null }
+  | { action: 'reviews' }
+  /** An agent named here also becomes the reviewer of the project. */
+  | { action: 'review'; cardId: string; language: AnswerLanguage; agentId?: string }
+  | { action: 'stop'; cardId: string }
   | { action: 'card'; cardId: string }
   | { action: 'decline'; cardId: string; declined: boolean }
 );
-export type DesignCheckAnswer<T extends DesignCheckRequest> = T extends { action: 'settings' | 'save' } ? DesignCheckSettingsView : CardDesignCheck;
+export type DesignCheckAnswer<T extends DesignCheckRequest> = T extends { action: 'settings' | 'save' } ? DesignCheckSettingsView
+  : T extends { action: 'reviews' } ? DesignReviewMark[] : CardDesignCheck;

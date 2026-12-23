@@ -14,7 +14,7 @@ const purposes: Record<string, ModelCallPurpose> = {
   brainstormIdeas: 'ideas', discussIdea: 'ideas', discussIdeaSelection: 'ideas',
   discussWhiteboardSelection: 'whiteboard', discussTeamWhiteboardSelection: 'whiteboard',
   discussDesign: 'design', discussTeamDesign: 'design', proposeCardWireframe: 'design',
-  boardReviews: 'review', startCardSpecialists: 'review', managerReviewTask: 'review', startVisualCheck: 'review',
+  boardReviews: 'review', startCardSpecialists: 'review', managerReviewTask: 'review', startVisualCheck: 'review', designCheck: 'review',
 };
 
 interface Scope { db: Database.Database; projectId: string; purpose: ModelCallPurpose }

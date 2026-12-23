@@ -18,9 +18,9 @@ export interface AnswerWait {
 export type SlotWaitReason = 'device' | 'project';
 
 export interface DeviceRunning {
-  /** The local session, or the shared card for a team run of this device. */
+  /** The local session, the design review, or the shared card for a team run of this device. */
   id: string;
-  kind: 'session' | 'member';
+  kind: 'session' | 'member' | 'review';
   projectId: string;
   workspaceId?: string;
   projectName: string | null;

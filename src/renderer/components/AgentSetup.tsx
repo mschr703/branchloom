@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { CodexModel } from '../../shared/codex-models';
 import { agentLevels } from '../../shared/column-settings';
+import { deviceManagerEfforts } from '../../shared/device-manager';
 import type { AgentPreset, ColumnEffort } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { useUiLanguage } from '../ui-language';
@@ -52,8 +53,9 @@ export function AgentSetupLine(setup: AgentSetupValues & { role?: AgentPreset['r
 }
 
 export type LevelProblem = 'provider' | 'model' | 'catalog' | 'unverified' | 'unreported';
-/** The levels a place can start, or a card run: there the program itself decides about a level nobody could check. */
-export type LevelPlace = readonly ColumnEffort[] | 'card-run';
+/** The levels a place can start, or a card run: there the program itself decides about a level nobody could check.
+ * A review takes Codex and Claude Code, both with fewer levels than a card run. */
+export type LevelPlace = readonly ColumnEffort[] | 'card-run' | 'review';
 /** What an empty field takes from the column. */
 export type ColumnValues = { model?: string | null; effort?: ColumnEffort | null } | null;
 
@@ -62,12 +64,13 @@ export function levelChoices({ kind, model, effort, models, place }: {
   kind?: AgentKind | null; model: string | null; effort: ColumnEffort | null; models: CodexModel[] | undefined;
   place?: LevelPlace;
 }): { levels: ColumnEffort[]; problem: LevelProblem | null } {
-  const open = place === 'card-run' ? agentLevels(kind) : [];
+  const open = place === 'card-run' ? agentLevels(kind) : place === 'review' && kind === 'claude' ? deviceManagerEfforts : [];
   if (kind !== 'codex') return { levels: [...open], problem: !open.length ? 'provider' : effort ? 'unreported' : null };
   if (!models) return { levels: [...open], problem: null };
   const advertised = model ? models.find(item => item.id === model)?.efforts ?? [] : [];
   if (!advertised.length && open.length) return { levels: [...open], problem: effort ? 'unreported' : null };
-  const levels = place && place !== 'card-run' ? advertised.filter(level => place.includes(level)) : advertised;
+  const most: readonly ColumnEffort[] | undefined = place === 'review' ? deviceManagerEfforts : place === 'card-run' ? undefined : place;
+  const levels = most ? advertised.filter(level => most.includes(level)) : advertised;
   if (effort && !levels.includes(effort)) return { levels, problem: 'unverified' };
   return { levels, problem: levels.length ? null : model ? 'catalog' : 'model' };
 }

@@ -41,6 +41,17 @@ it('keeps every level of a card run selectable unless the model is known to lack
   expect(levelChoices({ kind: 'claude', model: 'opus', effort: null, models })).toEqual({ levels: [], problem: 'provider' });
 });
 
+it('offers a review the levels that both reading reviewers can start', () => {
+  const at = (kind: AgentPreset['kind'], model: string | null, effort: ColumnEffort | null) => levelChoices({ kind, model, effort, models, place: 'review' });
+  expect(at('claude', null, null)).toEqual({ levels: ['low', 'medium', 'high', 'xhigh'], problem: null });
+  expect(at('claude', 'opus', 'high').problem).toBe('unreported');
+  expect(at('codex', 'model-a', 'high')).toEqual({ levels: ['low', 'high', 'xhigh'], problem: null });
+  // A review would refuse what a card run can try.
+  expect(at('codex', null, null)).toEqual({ levels: [], problem: 'model' });
+  expect(at('codex', 'model-new', 'max').problem).toBe('unverified');
+  expect(at('gemini', 'flash', null)).toEqual({ levels: [], problem: 'provider' });
+});
+
 it('asks for proof in a card run only when the model is known to lack the level', () => {
   const proof = (profile: AgentPreset, effort: ColumnEffort | '', column?: { model?: string | null; effort?: ColumnEffort | null }, model = '') =>
     levelNeedsProof(profile, { model, effort }, null, models, 'card-run', column);
