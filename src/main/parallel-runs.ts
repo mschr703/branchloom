@@ -12,6 +12,7 @@ import { teamCoordinationBlocker } from './team-coordination';
 import { knownLeftovers } from './leftover-processes';
 import { deviceFullMessage, deviceRunCount, deviceRunLimit } from './device-runs';
 import { workflowPrerequisites } from './team-workflow-progress';
+import { handFinish, installCardReleases } from './card-releases';
 
 const DEFAULT_CAPACITY = 2;
 
@@ -69,6 +70,7 @@ export function installParallelRuns(db: Database.Database): void {
     card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
     content_revision INTEGER NOT NULL
   );`);
+  installCardReleases(db);
 }
 
 /** Call only after legacy running rows were marked interrupted during startup. */
@@ -162,11 +164,12 @@ export function cardRunDependencies(store: StudioStore, cardId: string, rows = r
     const approvedReport = approval && latest?.endedAt && store.db.prepare(`SELECT 1 FROM card_qa_reports
       WHERE id = ? AND card_id = ? AND status = 'passed' AND content_revision = ? AND started_at > ?`)
       .get(approval.qa_report_id, row.prerequisite_id, row.content_revision, after);
+    const hand = active || reason ? undefined : handFinish(store.db, row, latest?.id ?? null);
     const status: RunDependency['status'] = active || reason ? 'blocked' : verifiedWorkflowResult(store, row.prerequisite_id, row.content_revision, latest?.id ?? null)
-      ? 'workflow' : approvedReport ? 'approved' : 'blocked';
+      ? 'workflow' : approvedReport ? 'approved' : hand?.releasedAt ? 'released' : 'blocked';
     return { prerequisiteCardId: row.prerequisite_id, prerequisiteTitle: row.title, source: row.source, status,
       approvalNote: status === 'approved' ? approval!.note : null,
-      reports: eligible.map((report) => ({ id: report.id, endedAt: report.ended_at })) };
+      reports: eligible.map((report) => ({ id: report.id, endedAt: report.ended_at })), ...(hand && { hand }) };
   });
   return { items, coordination };
 }
@@ -268,6 +271,7 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   for (const item of depends) if (item.status === 'blocked') {
     const reason = coordination.get(item.prerequisiteCardId);
     if (isCardReference(store.db, item.prerequisiteCardId)) blockers.push(`Vorgänger „${item.prerequisiteTitle}“ ist eine Referenz und liefert kein Ergebnis. Entferne die Abhängigkeit oder mach daraus wieder eine Aufgabe.`);
+    else if (item.hand) blockers.push(`Vorgänger „${item.prerequisiteTitle}“ ist erledigt. Gib die Karte unter „Wartet auf“ frei.`);
     else blockers.push(reason ? `Vorgänger „${item.prerequisiteTitle}“ – ${reason}`
       : `Vorgänger „${item.prerequisiteTitle}“ braucht ein belegtes Ergebnis oder eine bewusste QA-Freigabe.`);
   }
@@ -277,12 +281,13 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
     device, waitsForSlot: slots.length > 0 && blockers.length === slots.length };
 }
 
-/** After graph validation, timestamp a new edge strictly after any old approval of the same pair.
+/** After graph validation, timestamp a new edge strictly after any old approval or release of the same pair.
  * Both writes may occur in one millisecond. Never erase the historical approval on removal. */
 export function insertManualRunDependency(store: StudioStore, child: string, prerequisite: string): void {
-  const approval = store.db.prepare(`SELECT approved_at FROM card_dependency_approvals_v2
-    WHERE child_card_id = ? AND prerequisite_card_id = ?`).get(child, prerequisite) as { approved_at: string } | undefined;
-  const created = new Date(Math.max(Date.now(), approval ? Date.parse(approval.approved_at) + 1 : 0));
+  const earlier = store.db.prepare(`SELECT approved_at FROM card_dependency_approvals_v2 WHERE child_card_id = @child AND prerequisite_card_id = @prerequisite
+    UNION ALL SELECT released_at FROM card_dependency_releases WHERE child_card_id = @child AND prerequisite_card_id = @prerequisite`)
+    .pluck().all({ child, prerequisite }) as string[];
+  const created = new Date(Math.max(Date.now(), ...earlier.map(at => Date.parse(at) + 1)));
   store.db.prepare('INSERT INTO card_run_dependencies (child_card_id, prerequisite_card_id, created_at) VALUES (?, ?, ?)')
     .run(child, prerequisite, created.toISOString());
 }

@@ -6,7 +6,8 @@ export const TEAM_RUN_BLOCKED = 'Team card prerequisites are not ready.';
 export interface TeamRunDependency {
   prerequisiteCardId: string;
   source: RunDependency['source'] | 'plan';
-  status: RunDependency['status'] | 'member';
+  /** A person's own confirmation on one device is not known to the team. */
+  status: Exclude<RunDependency['status'], 'released'> | 'member';
   detail: string;
   /** Only a shared, authenticated member receipt can expose a run link. */
   runId: string | null;

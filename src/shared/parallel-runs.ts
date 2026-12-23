@@ -2,9 +2,12 @@ export interface RunDependency {
   prerequisiteCardId: string;
   prerequisiteTitle: string;
   source: 'split' | 'manual' | 'whiteboard';
-  status: 'blocked' | 'workflow' | 'approved';
+  /** `released`: a person finished this card and confirmed that the next one may start. There is neither a run nor a check behind it. */
+  status: 'blocked' | 'workflow' | 'approved' | 'released';
   approvalNote: string | null;
   reports: Array<{ id: string; endedAt: string }>;
+  /** Only for a card that a person finished. */
+  hand?: { releasedAt: string | null; again?: true };
 }
 
 export interface WorkflowEdge {

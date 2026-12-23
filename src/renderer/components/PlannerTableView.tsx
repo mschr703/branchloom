@@ -5,6 +5,7 @@ import { ReviewMarks, useReviewTargets } from './BoardReviews';
 import { BoardCardLabels } from './BoardCardLabels';
 import { cardExcerpt } from './CardText';
 import { ReferenceMark } from './CardReference';
+import { CardWaitsLine } from './CardWaits';
 import { LocalCardMenu, type LocalCardCommands } from './LocalCardMenu';
 import { boardLabels, boardCount } from '../board-language';
 import { TeamQuestionHint } from './TeamQuestionHint';
@@ -13,6 +14,7 @@ import type { FormEvent } from 'react';
 import { CalendarDays, CircleAlert, LoaderCircle } from 'lucide-react';
 import type { Card, CardPriority, Column, Session } from '../../shared/types';
 import type { TeamProjectMember } from '../../main/team-remote-client';
+import { shownWaitStage } from '../card-waits';
 import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { cardPlanningArea, groupPlannerCards, latestCardSession, type PlannerGrouping, type PlannerSort } from '../planner-table-model';
@@ -147,10 +149,12 @@ export function PlannerTableView({ commands, reportedRuns, coordinationByCard, c
                 card.labels.length ? `planner-labels-${card.id}` : null,
                 coordinationByCard?.[card.id]?.openQuestions ? `team-question-${card.id}` : null,
                 report ? `team-run-${card.id}` : null,
+                commands && shownWaitStage(commands.snapshot, card) ? `board-card-waits-${card.id}` : null,
               ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${card.title} · ${t('openDetails')}`} {...review.button}><span className="planner-table-id">{review.check}#{card.id.slice(0, 6)}</span><strong>{card.title}</strong>
                 <BoardCardLabels labels={card.labels} id={`planner-labels-${card.id}`} />
                 <TeamQuestionHint cardId={card.id} link={coordinationByCard?.[card.id]} language={language} />
                 {commands?.snapshot.references?.includes(card.id) && <ReferenceMark language={language} />}
+                {commands && <CardWaitsLine language={language} snapshot={commands.snapshot} card={card} />}
                 {report && <span className="planner-table-report" id={`team-run-${card.id}`}>{report}</span>}
                 <span className="planner-table-description">{cardExcerpt(card.description) || t('noDescription')}</span></button><ReviewMarks id={card.id} table />
                 {commands && !review.check && <LocalCardMenu card={card} commands={commands}

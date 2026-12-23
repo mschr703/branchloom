@@ -45,6 +45,7 @@ import { AgentHandoffPanel } from './AgentHandoffPanel';
 import { TaskRevisionPanel } from './TaskRevisionPanel';
 import { CardSchedulePanel } from './CardSchedulePanel';
 import { CardPlanningEditor } from './CardPlanningEditor';
+import { CardWaitsField } from './CardWaits';
 import { ParallelRunPanel } from './ParallelRunPanel';
 import type { CardRunGate } from '../../shared/parallel-runs';
 import type { CardCriterionEvidenceKind } from '../../shared/card-acceptance';
@@ -494,6 +495,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           whiteboardContent={onOpenWhiteboard ? <CardWhiteboardLinks cardId={card.id} onOpenWhiteboard={onOpenWhiteboard} /> : null}
           sourceContent={onOpenIdea ? <CardIdeaSources projectId={card.projectId} cardId={card.id} onOpenIdea={onOpenIdea} /> : null} />
         <CardPlanningEditor card={card} mutate={mutate} />
+        <CardWaitsField key={`waits-${card.id}`} language={language} snapshot={snapshot} card={card} mutate={mutate}
+          onOpenCard={(id) => { if (description === card.description || window.confirm(t.discardDescription)) onOpenCard(id); }} />
         <CardGuestFeedback projectId={card.projectId} cardId={card.id} />
         {!card.archivedAt ? <CardTeamDraftSection projectId={card.projectId} cardId={card.id} cardTitle={card.title}
           updatedAt={card.updatedAt} onWorkspace={recordWorkspace} teamReviewFocus={teamReviewFocus} onTeamCardChanged={onTeamCardChanged} />
@@ -579,7 +582,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <CardWorkspaceSettings key={`workspace-${card.id}`} language={language} workspace={workspace} card={card} running={hasRunningSession} mutate={mutate} />
         {!card.archivedAt && !hasRunningSession && <AgentAvailability key={chosenAgent?.id} agent={chosenAgent} lookup={lookup} disabled={starting} />}
         {previewChoice.option}
-        <ParallelRunPanel key={`parallel-${card.id}`} card={card} cards={snapshot.cards} mutate={mutate} onGate={acceptRunGate} />
+        <ParallelRunPanel key={`parallel-${card.id}`} card={card} waits={snapshot.cardWaits?.[card.id]} mutate={mutate} onGate={acceptRunGate} />
         {parallelWarning ? <p className="inline-note">{diagnostic(parallelWarning)}</p> : null}
         {memoryAvailable && !starting && (unsavedCard
           ? <p className="field-help">{t.saveForMemory}</p>

@@ -1,0 +1,197 @@
+import { Check, Clock3, Hourglass, X } from 'lucide-react';
+import { Fragment, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import type { CardWait } from '../../shared/card-waits';
+import type { Card, ProjectSnapshot } from '../../shared/types';
+import { boardMemory, noticeFreeCards, pendingReleases, shownWaitStage, waitCandidates, waitingFor, waitsOf, waitStage, WAIT_LIMIT, type WaitCandidate } from '../card-waits';
+import { languageLocale, type LanguagePreference } from '../language';
+import { useHeldPress } from '../use-held-press';
+import { useModalDialog } from '../use-modal-dialog';
+import { cardWaitsText } from './card-waits-language';
+import type { Mutate } from './shared';
+import './card-waits.css';
+
+type Text = ReturnType<typeof cardWaitsText.speak>;
+type Host = { language: LanguagePreference; snapshot: ProjectSnapshot };
+
+/** Saves and reads the board again. What went wrong stays next to the button that was pressed. */
+function useSaving(t: Text, mutate: Mutate) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function save(action: () => Promise<unknown>): Promise<boolean> {
+    if (busy) return false;
+    setBusy(true); setError('');
+    let problem = '';
+    const saved = await mutate(async () => {
+      try { await action(); return true; } catch (reason) { problem = t.message(reason); return false; }
+    });
+    if (!saved) setError(problem || t('Das wurde nicht gespeichert.'));
+    setBusy(false);
+    return !!saved;
+  }
+  return { busy, error, setError, save };
+}
+
+const short = (title: string) => [...title].length > 48 ? [...title].slice(0, 47).join('').trimEnd() + '…' : title;
+
+function listed(language: LanguagePreference, items: ReactNode[]): ReactNode {
+  return new Intl.ListFormat(languageLocale(language)).formatToParts(items.map((_, index) => String(index)))
+    .map((part, index) => <Fragment key={index}>{part.type === 'element' ? items[Number(part.value)] : part.value}</Fragment>);
+}
+
+function waitState(t: Text, snapshot: ProjectSnapshot, wait: CardWait): string {
+  const card = snapshot.cards.find(item => item.id === wait.cardId);
+  const place = !card ? t('Im Papierkorb') : card.archivedAt ? t('Im Archiv') : snapshot.columns.find(column => column.id === card.columnId)?.name ?? '';
+  const origin = { manual: '', split: t('als Teilkarte festgelegt'), whiteboard: t('im Whiteboard festgelegt'), plan: t('im Workflow-Plan festgelegt') }[wait.source];
+  const state = wait.state === null ? [place]
+    : wait.state === 'confirm' ? [t(wait.again ? 'Erledigt, seit der Freigabe geändert' : 'Erledigt, Freigabe fehlt noch')]
+    : wait.state === 'done' ? [wait.releasedAt ? t('Freigegeben am {0}', t.date(wait.releasedAt, { dateStyle: 'medium', timeStyle: 'short' })) : wait.approval ? t('QA-Freigabe: {0}', wait.approval) : t('Ergebnis belegt')]
+    : snapshot.references?.includes(wait.cardId) ? [t('Referenz, wird nicht erledigt')] : [t('Noch offen'), place];
+  return [...state, origin].filter(Boolean).join(' · ');
+}
+
+/** What a card waits for. Every change is saved at once and starts nothing. */
+export function CardWaitsField({ language, snapshot, card, mutate, onOpenCard }: Host & { card: Card; mutate: Mutate; onOpenCard?: (id: string) => void }) {
+  const t = cardWaitsText.speak(language);
+  const id = useId();
+  const { busy, error, setError, save } = useSaving(t, mutate);
+  const picker = useRef<HTMLInputElement>(null), refocus = useRef(false);
+  const waits = waitsOf(snapshot, card.id), next = waitingFor(snapshot, card.id);
+  const locked = !!card.archivedAt;
+  // The pressed button is gone after saving. The field takes the focus instead of the page.
+  useEffect(() => { if (refocus.current && !busy && picker.current) { refocus.current = false; picker.current.focus(); } });
+
+  const link = (prerequisiteCardId: string, waits: boolean) => save(() => window.studio.changeCardWait({ cardId: card.id, prerequisiteCardId, waits }));
+  const press = (action: () => Promise<unknown>) => { refocus.current = true; void action(); };
+  const release = (wait: CardWait, released: boolean) => press(() => save(() =>
+    window.studio.releaseCardWaits({ prerequisiteCardId: wait.cardId, revision: wait.revision, cardIds: [card.id], released })));
+  const title = (cardId: string, text: string) => onOpenCard && snapshot.cards.some(item => item.id === cardId)
+    ? <button className="text-button" type="button" onClick={() => onOpenCard(cardId)}><bdi>{text}</bdi></button> : <strong><bdi>{text}</bdi></strong>;
+
+  return <section className="card-waits" aria-labelledby={id + 'title'}>
+    <h3 id={id + 'title'}>{t('Wartet auf')}</h3>
+    {waits.length ? <ul className="card-waits-list">{waits.map(wait => <li key={wait.cardId} data-state={wait.state ?? undefined}>
+      {wait.state === 'done' ? <Check size={15} aria-hidden /> : wait.state === 'confirm' ? <Hourglass size={15} aria-hidden /> : <Clock3 size={15} aria-hidden />}
+      <div>{title(wait.cardId, wait.title)}<small>{waitState(t, snapshot, wait)}</small>{wait.reason && <small>{t.message(wait.reason)}</small>}</div>
+      {!locked && wait.state === 'confirm' && <button className="secondary-button small" type="button" disabled={busy} onClick={() => release(wait, true)}>{t('Freigeben')}</button>}
+      {!locked && wait.releasedAt && <button className="text-button" type="button" disabled={busy} onClick={() => release(wait, false)}>{t('Zurücknehmen')}</button>}
+      {!locked && wait.source === 'manual' && <button className="icon-button" type="button" disabled={busy} aria-label={t('Nicht mehr auf „{0}“ warten', wait.title)}
+        title={t('Nicht mehr auf „{0}“ warten', wait.title)} onClick={() => press(() => link(wait.cardId, false))}><X size={15} aria-hidden /></button>}
+    </li>)}</ul> : <p>{t('Diese Karte wartet auf keine andere.')}</p>}
+    {!locked && (waits.length >= WAIT_LIMIT ? <p>{t('Eine Karte kann auf höchstens acht andere warten.')}</p>
+      : <WaitPicker t={t} input={picker} candidates={waitCandidates(snapshot, card)} busy={busy} onType={() => setError('')} onPick={cardId => link(cardId, true)} />)}
+    {error && <p className="inline-error" role="alert">{error}</p>}
+    {waitStage(waits) === 'waiting' && !locked && <p>{t('Bis dahin startet hier kein Agent. Freigeben startet nichts.')}</p>}
+    {next.length > 0 && <p className="card-waits-next">{t('Auf diese Karte {0|wartet|warten}:', next.length)} {listed(language, next.map(item => title(item.id, item.title)))}</p>}
+  </section>;
+}
+
+function WaitPicker({ t, input, candidates, busy, onType, onPick }: {
+  t: Text; input: React.RefObject<HTMLInputElement | null>; candidates: WaitCandidate[]; busy: boolean; onType: () => void; onPick: (cardId: string) => Promise<boolean>;
+}) {
+  const id = useId();
+  const [text, setText] = useState('');
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const field = useRef<HTMLDivElement>(null), list = useRef<HTMLUListElement>(null);
+  const typed = text.trim().toLocaleLowerCase(t.language);
+  const found = open ? candidates.filter(item => item.card.title.toLocaleLowerCase(t.language).includes(typed)) : [];
+  useLayoutEffect(() => { list.current?.children[active]?.scrollIntoView?.({ block: 'nearest' }); }, [active]);
+  useHeldPress(field, open);
+
+  const reset = () => { setOpen(false); setText(''); setActive(-1); };
+  async function pick(item: WaitCandidate | undefined) {
+    if (item && !item.circle && !busy && await onPick(item.card.id)) reset();
+  }
+  function keys(event: KeyboardEvent) {
+    if (event.key === 'Escape' && (open || text)) { event.preventDefault(); event.stopPropagation(); reset(); onType(); }
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!open) { setOpen(true); return; }
+      if (found.length) setActive(current => event.key === 'ArrowDown' ? (current + 1) % found.length : (current <= 0 ? found.length : current) - 1);
+    } else if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      // One remaining match is what was meant.
+      void pick(found[active] ?? (typed && found.length === 1 ? found[0] : undefined));
+    }
+  }
+  return <div ref={field} className="card-waits-picker" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) { setOpen(false); setActive(-1); } }}>
+    <label>{t('Karte hinzufügen')}<input ref={input} role="combobox" aria-expanded={found.length > 0} aria-controls={id + 'list'} aria-autocomplete="list" autoComplete="off"
+      aria-activedescendant={active >= 0 && active < found.length ? id + active : undefined} value={text} maxLength={160} placeholder={t('Titel suchen')}
+      onClick={() => setOpen(true)} onKeyDown={keys} onChange={event => { setText(event.target.value); setOpen(true); setActive(-1); onType(); }} /></label>
+    {found.length > 0 && <ul ref={list} id={id + 'list'} role="listbox" aria-label={t('Karte hinzufügen')}>
+      {found.map((item, index) => <li key={item.card.id} id={id + index} role="option" aria-selected={index === active} aria-disabled={item.circle || undefined} data-active={index === active || undefined}
+        // The search keeps the focus, so several can be picked in a row.
+        onMouseDown={event => event.preventDefault()} onClick={() => void pick(item)}>
+        <bdi>{item.card.title}</bdi><small>{item.circle ? t('wartet selbst auf diese Karte') : item.column}</small></li>)}
+    </ul>}
+    {open && !found.length && <p role="status">{t('Keine passende Karte gefunden.')}</p>}
+  </div>;
+}
+
+/** The front of a card says what is missing, before anyone opens it. */
+export function CardWaitsLine({ language, snapshot, card }: Host & { card: Card }) {
+  const text = waitsSummary(language, snapshot, card);
+  if (!text) return null;
+  const { stage, label, more } = text;
+  return <span className="card-waits-line" id={'board-card-waits-' + card.id} data-stage={stage} title={label}>
+    {stage === 'free' ? <Check size={13} aria-hidden /> : stage === 'confirm' ? <Hourglass size={13} aria-hidden /> : <Clock3 size={13} aria-hidden />}
+    <span>{label}</span>{more > 0 && <span>{' +' + more}</span>}
+  </span>;
+}
+
+function waitsSummary(language: LanguagePreference, snapshot: ProjectSnapshot, card: Card) {
+  const stage = shownWaitStage(snapshot, card);
+  if (!stage) return null;
+  const t = cardWaitsText.speak(language);
+  if (stage === 'free') return { stage, label: t('Frei, Vorgänger erledigt'), more: 0 };
+  const missing = waitsOf(snapshot, card.id).filter(wait => wait.state !== 'done'), open = missing.find(wait => wait.state === 'open');
+  return { stage: open ? 'waiting' : 'confirm', label: open ? t('Wartet auf „{0}“', open.title) : t('Freigabe offen: „{0}“ ist erledigt', missing[0]!.title), more: missing.length - 1 };
+}
+
+/** Reports what became free and asks for the short confirmation behind a card a person finished. */
+export function CardReleaseStrip({ language, snapshot, mutate, onOpenCard }: Host & { mutate: Mutate; onOpenCard: (id: string) => void }) {
+  const t = cardWaitsText.speak(language);
+  const { busy, error, setError, save } = useSaving(t, mutate);
+  const [, refresh] = useReducer((count: number) => count + 1, 0);
+  const strip = useRef<HTMLDivElement>(null), refocus = useRef(false);
+  const memory = boardMemory(snapshot.project.id);
+  useLayoutEffect(() => { noticeFreeCards(snapshot); refresh(); }, [snapshot]);
+  useEffect(() => { if (refocus.current && !busy) { refocus.current = false; strip.current?.querySelector('button')?.focus(); } });
+
+  const free = snapshot.cards.filter(card => memory.free.has(card.id));
+  const key = (item: { cardId: string; revision: number }) => item.cardId + ':' + item.revision;
+  const pending = pendingReleases(snapshot).filter(item => !memory.later.has(key(item))), first = pending[0];
+  // The marks stay inside the button, so no line break can part them from the title.
+  const title = (card: { id: string; title: string }) => <button className="text-button" type="button" title={card.title} onClick={() => onOpenCard(card.id)}>{t('„{0}“', short(card.title))}</button>;
+  const titles = (cards: Card[]) => listed(language, [...cards.slice(0, 3).map(title), ...(cards.length > 3 ? [t('{0} weitere', cards.length - 3)] : [])]);
+  const act = (change: () => void) => { change(); setError(''); refocus.current = true; refresh(); };
+
+  return <div ref={strip} role="status">
+    {free.length > 0 && <div className="card-waits-strip"><Check size={15} aria-hidden />
+      <span>{t.rich('{0} {1|ist|sind} jetzt frei.', titles(free), free.length)}</span>
+      <button className="icon-button" type="button" aria-label={t('Schließen')} onClick={() => act(() => memory.free.clear())}><X size={15} aria-hidden /></button></div>}
+    {first && <div className="card-waits-strip"><Hourglass size={15} aria-hidden />
+      <span>{t.rich('{0} ist erledigt. Darauf {1|wartet|warten} {2}.', title({ id: first.cardId, title: first.title }), first.cards.length, titles(first.cards))}
+        {pending.length > 1 && <small> {t('Noch {0} weitere', pending.length - 1)}</small>}
+        {error && <span role="alert" className="card-waits-problem">{error}</span>}</span>
+      <button className="secondary-button small" type="button" disabled={busy} onClick={() => { refocus.current = true; void save(() => window.studio.releaseCardWaits({
+        prerequisiteCardId: first.cardId, revision: first.revision, cardIds: first.cards.map(card => card.id), released: true })); }}>
+        {first.cards.length > 1 ? t('Alle {0} freigeben', first.cards.length) : t('Freigeben')}</button>
+      <button className="text-button" type="button" disabled={busy} onClick={() => act(() => memory.later.add(key(first)))}>{t('Später')}</button></div>}
+  </div>;
+}
+
+/** The same field for the menu of a card on the board and in the table. */
+export function CardWaitsDialog({ language, snapshot, card, mutate, onClose, returnTo }: Host & {
+  card: Card; mutate: Mutate; onClose: () => void; returnTo?: () => HTMLElement | null;
+}) {
+  const t = cardWaitsText.speak(language);
+  const dialog = useModalDialog(returnTo);
+  const id = useId();
+  return createPortal(<dialog ref={dialog} className="card-waits-dialog" aria-labelledby={id} onCancel={event => { event.preventDefault(); onClose(); }}>
+    <header><h2 id={id}><bdi>{card.title}</bdi></h2>
+      <button className="icon-button" type="button" aria-label={t('Schließen')} title={t('Schließen')} onClick={onClose}><X size={19} aria-hidden /></button></header>
+    <CardWaitsField language={language} snapshot={snapshot} card={card} mutate={mutate} />
+  </dialog>, document.body);
+}

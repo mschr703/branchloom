@@ -1,4 +1,5 @@
 import { SILENT_MINUTES, type EventKind, type EventNoticeTarget } from '../shared/event-notices';
+import { freeCards } from './card-waits';
 import { projectPauseRequested } from './project-pause';
 import type { FinishedProposal } from './project-planning-service';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON } from './queue-activations';
@@ -43,6 +44,11 @@ export function noticeSources(store: StudioStore, kind: EventKind, since: string
       // An interrupted run belongs to a closed app. The inbox lists it after the next start.
       return read(run('s.ended_at'), runs, "s.state = 'failed' AND s.ended_at >= ? AND s.interrupted_at IS NULL", since)
         .map((row) => card(row, `crash:${row.id}`));
+    case 'free': {
+      const free = freeCards(store);
+      return read('c.id, c.title, c.updated_at AS at, NULL AS agentId, c.id AS cardId', 'cards c JOIN projects p ON p.id = c.project_id',
+        'c.id IN (SELECT value FROM json_each(?))', JSON.stringify([...free.keys()])).map((row) => card({ ...row, at: free.get(row.cardId)! }, `free:${row.id}`));
+    }
     case 'done':
       return read(run('s.ended_at'), runs, "s.state = 'exited' AND s.ended_at >= ?", since).map((row) => card(row, `done:${row.id}`));
     case 'silent':

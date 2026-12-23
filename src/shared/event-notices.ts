@@ -1,7 +1,7 @@
 import type { ReminderLanguage } from './background-reminders';
 
 /** Most urgent first. One moment on one card is announced as the first kind that applies. */
-export const EVENT_KINDS = ['question', 'crash', 'check', 'waiting', 'silent', 'plan', 'done'] as const;
+export const EVENT_KINDS = ['question', 'crash', 'check', 'waiting', 'silent', 'plan', 'free', 'done'] as const;
 export type EventKind = typeof EVENT_KINDS[number];
 export const NOTICE_SOUNDS = ['off', 'bell', 'drop', 'chord'] as const;
 export type NoticeSound = typeof NOTICE_SOUNDS[number];

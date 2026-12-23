@@ -1,0 +1,46 @@
+.card-waits { display: grid; gap: 8px; min-width: 0; }
+.card-drawer .card-waits { padding: 14px 0 16px; border-bottom: 1px solid var(--border); }
+.card-waits h3 { margin: 0; color: var(--text); font-size: 13px; font-weight: 600; }
+.card-waits p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.card-waits .inline-error { color: var(--danger); }
+.card-waits :is(ul) { margin: 0; padding: 0; list-style: none; }
+.card-waits-list li { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 5px 0; }
+.card-waits-list li + li { border-top: 1px solid var(--border); }
+.card-waits-list li > svg { flex: none; color: var(--muted); }
+.card-waits-list li > div { flex: 1; min-width: 0; font-size: 13px; line-height: 1.45; }
+.card-waits-list li > button { flex: none; }
+.card-waits-list small { display: block; color: var(--muted); font-size: 12px; }
+.card-waits :is(.card-waits-list li > div, .card-waits-next) :is(.text-button, strong) { padding: 0; color: var(--text); font-size: 13px; font-weight: 550; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.card-waits .text-button:hover { text-decoration: underline; }
+.card-waits-picker { display: grid; gap: 6px; min-width: 0; }
+.card-waits-picker label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
+.card-waits-picker input { width: 100%; min-width: 0; height: 34px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.card-waits-picker input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.card-waits-picker ul { max-height: 216px; padding: 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); overflow-y: auto; overscroll-behavior: contain; }
+.card-waits-picker li { display: flex; align-items: baseline; gap: 10px; padding: 8px; border-radius: 4px; color: var(--text); font-size: 13px; line-height: 1.35; cursor: pointer; }
+.card-waits-picker li bdi { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.card-waits-picker li small { flex: none; max-width: 45%; color: var(--muted); font-size: 12px; text-align: right; }
+.card-waits-picker li:is(:hover, [data-active]):not([aria-disabled]) { background: var(--surface-2); }
+.card-waits-picker li[data-active] { outline: 2px solid var(--focus); outline-offset: -2px; }
+.card-waits-picker li[aria-disabled] { color: var(--muted); cursor: default; }
+.card-waits-line { display: flex; align-items: center; min-width: 0; gap: 5px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.card-waits-line > svg { flex: none; }
+.card-waits-line > span { flex: none; }
+.card-waits-line > span:first-of-type { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-waits-line:is([data-stage='confirm'], [data-stage='free']) { color: var(--text); }
+.task-card > .card-waits-line { margin-top: 6px; }
+.planner-table-task .card-waits-line { grid-column: 2; margin-top: 3px; }
+.card-waits-strip { display: flex; align-items: center; gap: 8px; min-height: 40px; margin-right: 29px; padding: 5px 0; border-bottom: 1px solid var(--border); color: var(--text); font-size: 13px; line-height: 1.45; }
+.card-waits-strip > svg, .card-waits-strip > button { flex: none; }
+.card-waits-strip > span { min-width: 0; overflow-wrap: anywhere; }
+.card-waits-strip > span .text-button { display: inline-block; max-width: 100%; padding: 0; color: var(--text); font-size: inherit; font-weight: 550; line-height: inherit; text-align: left; vertical-align: bottom; white-space: normal; }
+.card-waits-strip > span .text-button:hover { text-decoration: underline; }
+.card-waits-strip small { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.card-waits-strip > span + button { margin-left: auto; }
+.card-waits-problem { display: block; color: var(--danger); }
+.card-waits-dialog { width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 18px 20px 20px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); overflow-y: auto; }
+.card-waits-dialog::backdrop { background: rgb(17 22 18 / 34%); }
+.card-waits-dialog header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.card-waits-dialog h2 { margin: 0; font-size: 18px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+@media (max-width: 600px) { .card-waits-strip { flex-wrap: wrap; margin-right: 16px; } .card-waits-strip > span { flex: 1 1 calc(100% - 60px); } .card-waits-strip > span + button { margin-left: 23px; } .card-waits-strip > span + .icon-button { margin-left: 0; } }
+@media (pointer: coarse) { .card-waits-picker li { padding-block: 11px; } }

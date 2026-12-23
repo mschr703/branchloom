@@ -202,6 +202,7 @@ import { directReviewRoute, setDirectReviewRoute } from './direct-auto-review';
 import { reviewedWorkflows } from './workflow-card-review';
 import { directWorkflowLinks, linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
+import { cardWaits, changeCardWait, releaseCardWaits } from './card-waits';
 import { holdMemberRun, setDeviceRunLimit } from './device-runs';
 import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
@@ -1276,7 +1277,7 @@ function installIpc(): void {
   bind('snapshot', (projectId: string) => db.db.transaction(() => {
     const snapshot = db.snapshot(projectId);
     return { ...snapshot, sessions: markPausedSessions(db.db, snapshot.sessions), workflows: markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows)),
-      directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
+      cardWaits: cardWaits(db, projectId), directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
   })());
   bind('apiContractOverview', (projectId: string) => apiContractOverview(db, projectId));
@@ -1685,6 +1686,16 @@ function installIpc(): void {
     const gate = setCardRunDependencies(db, input);
     queueEngine.onBoardChanged(gate.projectId);
     return gate;
+  });
+  bind('changeCardWait', (input: Parameters<StudioAPI['changeCardWait']>[0]) => {
+    const gate = changeCardWait(db, input);
+    queueEngine.onBoardChanged(gate.projectId);
+    return gate;
+  });
+  bind('releaseCardWaits', (input: Parameters<StudioAPI['releaseCardWaits']>[0]) => {
+    const released = releaseCardWaits(db, input);
+    queueEngine.onBoardChanged(released.projectId);
+    return released;
   });
   bind('approveCardDependency', (input: Parameters<StudioAPI['approveCardDependency']>[0]) => {
     const gate = approveCardDependency(db, input);

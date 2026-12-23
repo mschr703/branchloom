@@ -208,7 +208,9 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
         evidence = { status: 'workflow', detail: TEAM_RUN_READY.workflow, runId: null };
       if (!evidence) {
         // QA clearance belongs to a specific child. Never share one child's approval with its siblings.
-        const { status } = cardRunDependencies(store, child, [edge]).items[0]!;
+        const local = cardRunDependencies(store, child, [edge]).items[0]!.status;
+        // A person's own confirmation is known on this device only. It does not count for a team.
+        const status = local === 'released' ? 'blocked' : local;
         evidence = { status, detail: status === 'blocked' ? TEAM_RUN_WAITING.local : TEAM_RUN_READY[status], runId: null };
       }
       gate.dependencies.push({ prerequisiteCardId: id,

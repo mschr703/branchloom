@@ -185,7 +185,7 @@ it('shows beside the project setting that a smaller device limit applies', async
   const gate = { cardId: 'c', projectId: 'p1', capacity: 3, runningCount: 0, running: [], dependency: null, dependencies: [], blockers: [], canStart: true };
   const panel = async (limit: number | null) => {
     vi.stubGlobal('studio', { cardRunGate: async () => ({ ...gate, device: { limit, running: 0 } }) });
-    await act(async () => root.render(<ParallelRunPanel key={String(limit)} card={{ id: 'c', projectId: 'p1' } as Card} cards={[]} mutate={async run => run()} onGate={vi.fn()} />));
+    await act(async () => root.render(<ParallelRunPanel key={String(limit)} card={{ id: 'c', projectId: 'p1' } as Card} mutate={async run => run()} onGate={vi.fn()} />));
     return host.textContent!;
   };
   expect(await panel(2)).toContain('Auf diesem Gerät laufen höchstens 2 gleichzeitig, über alle Projekte.');

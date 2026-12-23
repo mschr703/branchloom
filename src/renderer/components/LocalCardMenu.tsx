@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, BookOpen, Copy, FolderOpen, MoreHorizontal, RotateCcw, Terminal, Trash2 } from 'lucide-react';
+import { Archive, BookOpen, Clock3, Copy, FolderOpen, MoreHorizontal, RotateCcw, Terminal, Trash2 } from 'lucide-react';
 import type { HostedTeamMemberActivity } from '../../main/team-local-service';
 import type { Card, ProjectSnapshot } from '../../shared/types';
 import { boardLabels } from '../board-language';
@@ -10,6 +10,8 @@ import { shownFailure } from '../phrase-book';
 import { cardPanelCopy } from './card-panel-language';
 import { canChangeReferences, CardReferenceDialog, type ReferenceAction } from './CardReference';
 import { referenceText } from './card-reference-language';
+import { CardWaitsDialog } from './CardWaits';
+import { cardWaitsText } from './card-waits-language';
 import { TrashChangeDialog, trashDone } from './CardTrash';
 import { localArchiveText } from './local-archive-language';
 import type { Mutate } from './shared';
@@ -48,6 +50,7 @@ export function LocalCardMenu({ card, commands, disabled, children }: {
   const [error, setError] = useState('');
   const [reference, setReference] = useState<ReferenceAction>();
   const [trash, setTrash] = useState<TrashChange>();
+  const [waits, setWaits] = useState(false);
   const trashChange = trashBoardCard(commands.mutate, snapshot, card, activity?.ownerMemberId);
   const referenceAction = snapshot.references?.includes(card.id) ? 'restore' : 'convert';
   const anchor = useRef<HTMLButtonElement>(null);
@@ -144,6 +147,8 @@ export function LocalCardMenu({ card, commands, disabled, children }: {
       {sessions.some(session => session.worktreePath) && <button type="button" disabled={busy} onClick={() => void localAction('worktree')}>
         <FolderOpen size={15} aria-hidden="true" /> {t('openWorktree')}</button>}
       <button type="button" disabled={busy} onClick={() => void localAction('copy')}><Copy size={15} aria-hidden="true" /> {t('copyId')}</button>
+      {!commands.bulk && !card.archivedAt && <button type="button" aria-haspopup="dialog" onClick={() => { setMenu(undefined); setWaits(true); }}>
+        <Clock3 size={15} aria-hidden /> {cardWaitsText.text(language, 'Wartet auf …')}</button>}
       {!commands.bulk && <button type="button" disabled={busy || !!locked} aria-describedby={locked ? id + '-lock' : undefined}
         onClick={() => void changeArchive()}>{card.archivedAt ? <RotateCcw size={15} aria-hidden /> : <Archive size={15} aria-hidden />}
         {card.archivedAt ? panel.restore : panel.archive}</button>}
@@ -159,6 +164,8 @@ export function LocalCardMenu({ card, commands, disabled, children }: {
     {reference && <CardReferenceDialog snapshot={snapshot} cardIds={[card.id]} action={reference} language={language}
       ownerMemberId={activity?.ownerMemberId} onTeamChange={commands.onTeamChange}
       mutate={commands.mutate} onDone={commands.onNotice} dismiss={() => { setReference(undefined); anchor.current?.focus(); }} />}
+    {waits && <CardWaitsDialog language={language} snapshot={snapshot} card={card} mutate={commands.mutate}
+      onClose={() => setWaits(false)} returnTo={() => anchor.current} />}
     {trash && <TrashChangeDialog change={trash} language={language} team={!!snapshot.team}
       close={stale => { setTrash(undefined); if (stale && snapshot.team) commands.onTeamChange(); }}
       done={() => { setTrash(undefined); commands.onNotice(trashDone('trash', language)); if (snapshot.team) commands.onTeamChange(); }} />}

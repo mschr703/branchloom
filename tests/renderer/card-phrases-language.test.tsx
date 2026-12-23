@@ -88,7 +88,7 @@ const everything = <>
   <CardContextPanel card={card} />
   <CardAcceptancePanel card={card} onOpenEvidence={() => undefined} />
   <CardSplitPanel card={card} columns={[column]} mutate={mutate} onOpenCard={() => undefined} />
-  <ParallelRunPanel card={card} cards={[card, { ...card, id: 'q', title: own.earlier }]} mutate={mutate} onGate={() => undefined} />
+  <ParallelRunPanel card={card} mutate={mutate} onGate={() => undefined} />
   <CardComponentChoicePanel cardId="card" projectId="project" archived={false} />
   <ComponentRecommendationList disabled={false} selectedKeys={[]} onInspect={() => undefined} result={{ projectId: 'project', cardId: 'card', cardRevision: 1, scannedFiles: 4, partial: true,
     notes: ['Zeit-, Byte- oder Kandidatenlimit erreicht.'], recommendations: [{ candidate, evidence: [{ cardField: 'title', cardTerm: 'Knopf', sourceField: 'export', sourceTerm: 'Button', rule: 'fixed-ui-term' }] }] } as never} />
