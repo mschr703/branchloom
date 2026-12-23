@@ -1812,7 +1812,7 @@ export class TeamCoordinatorHttp {
         reply(response, 423, { error: message });
       } else if (message === 'Team card creation ID was already used for another action.') {
         reply(response, 409, { error: message });
-      } else if (message === 'Team card planning is locked by an active run.' ||
+      } else if (message.includes('reserved this card') || message === 'Team card planning is locked by an active run.' ||
         message === 'Team card has an active agent run. Finish it before assigning a member.') {
         reply(response, 423, { error: message });
       } else if (message === PROJECT_PAUSE_MESSAGE) {
@@ -1828,7 +1828,7 @@ export class TeamCoordinatorHttp {
         message === 'Team card already has this assignee.' ||
         message === 'Mutation ID was already used for another card assignment.') {
         reply(response, 409, { error: message });
-      } else if (message.includes('reserved this card') || message === 'Team agent base is locked while a run is active.' ||
+      } else if (message === 'Team agent base is locked while a run is active.' ||
         message === 'Team agent start permission is locked while this member has an active run.' ||
         message === 'Team card is active. Pause the queue and finish its run before starting another agent.') {
         reply(response, 423, { error: message });

@@ -293,6 +293,23 @@ it('returns a precise locked response for a member start during owner safe pause
   } finally { await coordinator.close(); f.store.close(); }
 });
 
+it('answers a move of a card in a member run as locked, not as outdated', async () => {
+  const f = fixture();
+  const coordinator = new TeamCoordinatorHttp(f.store);
+  try {
+    setTeamCapabilityGrant(f.store.db, f.owner.credential, f.project.id, f.member.member.id, 'start_agent', true);
+    reserveTeamMemberRun(f.store, f.request);
+    const base = await coordinator.start();
+    const response = await fetch(`${base}/v1/projects/${f.project.id}/cards/${f.card.id}/column`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${f.owner.credential}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ columnId: f.store.snapshot(f.project.id).columns[1]!.id, expectedRevision: 0, mutationId: randomUUID() }),
+    });
+    expect(await response.json()).toEqual({ error: 'A team member has reserved this card for a run on their device.' });
+    expect(response.status).toBe(423);
+  } finally { await coordinator.close(); f.store.close(); }
+});
+
 it('rejects wrong project, stale card and revoked member before reserving a worker', () => {
   const f = fixture();
   try {
