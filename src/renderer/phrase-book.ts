@@ -2,6 +2,7 @@ import { Fragment, createElement, useMemo, type ReactNode } from 'react';
 import { coreFailures } from './core-failures';
 import { failureText } from './failure-text';
 import { languageLocale, type LanguagePreference } from './language';
+import { teamFailure } from './team-failure';
 import { useUiLanguage } from './ui-language';
 
 /** Interface copy by its German wording: English, French, Chinese, Russian. User content is only ever a value. */
@@ -19,7 +20,11 @@ function countWord(language: LanguagePreference, count: number, forms: string[])
   return forms[form === 'one' ? 0 : form === 'few' ? 1 : forms.length - 1]!;
 }
 
-function fill<Value>(language: LanguagePreference, wording: string, values: readonly Value[]): (string | Value)[] {
+/** French sets a space before these marks. It must not end up at a line break. */
+const bound = (wording: string) => wording.replaceAll('« ', '«\u00a0').replace(/ (?=[»:;?!])/g, '\u00a0');
+
+function fill<Value>(language: LanguagePreference, text: string, values: readonly Value[]): (string | Value)[] {
+  const wording = language === 'fr' ? bound(text) : text;
   const parts: (string | Value)[] = [];
   let end = 0;
   for (const match of wording.matchAll(slot)) {
@@ -86,7 +91,7 @@ export function phraseBook<const Book extends Phrases>(book: Book, messages: Phr
       const known = match(patterns ??= patternsOf(Object.keys(messages)), own);
       if (known) return fill(language, wording(language, known[0]), known[1]).join('');
     }
-    return own.includes(' · ') ? own.split(' · ').map(part => message(language, part)).join(' · ') : own;
+    return own.includes(' · ') ? own.split(' · ').map(part => message(language, part)).join(' · ') : teamFailure(own, language);
   }
 
   /** The dictionary in one language, for text that is put together outside a component. */

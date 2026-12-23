@@ -100,7 +100,7 @@ it('says that a new card was created in its column, not that it moved from there
   await clearShown();
   expect((await show('en', base, reportView(created))).textContent).toContain(`created in “${own.column}” · confirmed by a person`);
   expect(historyIn('fr').message(`In „${own.column}“ angelegt · von einer Person nach dem Kartentext bestätigt: „${own.passage}“ · kein Agentenlauf, keine Prüfung`))
-    .toBe(`Créée dans « ${own.column} » · confirmé par une personne d’après le texte de la carte : « ${own.passage} » · ni exécution d’agent, ni vérification`);
+    .toBe(`Créée dans «\u00a0${own.column}\u00a0» · confirmé par une personne d’après le texte de la carte\u00a0: «\u00a0${own.passage}\u00a0» · ni exécution d’agent, ni vérification`);
 });
 
 it('never translates a commit subject, even if the interface knows the same words', async () => {

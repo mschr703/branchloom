@@ -11,15 +11,16 @@ import type { IntegrationEvidence } from '../../shared/integration-evidence';
 import type { StudioAPI } from '../../shared/types';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import { failureText } from '../failure-text';
+import { useTeamWorkText } from './team-work-phrases-language';
 import './team-member-review-inbox.css';
-
-const messageOf = (reason: unknown): string => reason instanceof Error ? reason.message : String(reason);
 type TestScriptPreview = Awaited<ReturnType<StudioAPI['previewIntegrationTestScript']>>;
 
 function ReviewDiffFile({ file }: { file: DiffFile }) {
+  const t = useTeamWorkText();
   const [expanded, setExpanded] = useState(false);
   return <details className="team-member-review-diff-file" onToggle={(event) => setExpanded(event.currentTarget.open)}>
-    <summary><span>{file.path}</span><small>{file.lines.length} Zeilen</small></summary>
+    <summary><span>{file.path}</span><small>{t('{0} Zeilen', file.lines.length)}</small></summary>
     {expanded ? <div className="team-member-review-diff-lines">{file.lines.map((line, index) =>
       <div className={`team-member-review-diff-line ${line.kind}`} key={`${index}:${line.oldLine}:${line.newLine}`}>
         <span className="team-member-review-diff-number" aria-hidden="true">{line.oldLine ?? ''}</span>
@@ -36,6 +37,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
 }) {
   const language = useUiLanguage();
   const t = decisionCopy[language];
+  const work = useTeamWorkText();
   const locale = languageLocale(language);
   const [receipts, setReceipts] = useState<MemberTransferReceipt[]>([]);
   const [loading, setLoading] = useState(true);
@@ -88,7 +90,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
       }
       setScriptPreview(script);
     } catch (reason) {
-      if (request.current === currentRequest) setScriptError(messageOf(reason));
+      if (request.current === currentRequest) setScriptError(failureText(reason));
     }
   }
 
@@ -110,7 +112,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
         const next = await window.studio.hostedTeamMemberReceipts(projectId);
         if (current()) { setReceipts(next.filter((receipt) => receipt.manifest.workspaceId === workspaceId)); setError(''); }
       } catch (reason) {
-        if (current()) { setReceipts([]); setError(messageOf(reason)); }
+        if (current()) { setReceipts([]); setError(failureText(reason)); }
       } finally { pending = false; if (current()) setLoading(false); }
     };
     void load();
@@ -136,14 +138,14 @@ export function TeamMemberReviewInbox({ hosted, board }: {
           transferId: receipt.manifest.transferId });
         if (request.current === currentRequest) setDiff(preview);
       } catch (reason) {
-        if (request.current === currentRequest) setDiffError(messageOf(reason));
+        if (request.current === currentRequest) setDiffError(failureText(reason));
       }
       try {
         await loadIntegrationState(receipt, currentRequest);
       } catch (reason) {
-        if (request.current === currentRequest) setIntegrationError(messageOf(reason));
+        if (request.current === currentRequest) setIntegrationError(failureText(reason));
       }
-    } catch (reason) { if (request.current === currentRequest) setError(messageOf(reason)); }
+    } catch (reason) { if (request.current === currentRequest) setError(failureText(reason)); }
     finally { if (request.current === currentRequest) setBusyId(null); }
   }
 
@@ -156,7 +158,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
         transferId: receipt.manifest.transferId });
       await loadIntegrationState(receipt, currentRequest);
     } catch (reason) {
-      if (request.current === currentRequest) setIntegrationError(messageOf(reason));
+      if (request.current === currentRequest) setIntegrationError(failureText(reason));
     } finally {
       if (request.current === currentRequest) setIntegrationBusy(false);
     }
@@ -170,7 +172,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
       await window.studio.prepareIntegration(receipt.manifest.cardId);
       await loadIntegrationState(receipt, currentRequest);
     } catch (reason) {
-      if (request.current === currentRequest) setIntegrationError(messageOf(reason));
+      if (request.current === currentRequest) setIntegrationError(failureText(reason));
     } finally {
       if (request.current === currentRequest) setIntegrationBusy(false);
     }
@@ -184,7 +186,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
       await window.studio.setIntegrationTestScript({ projectId, scriptName: scriptDraft.trim() });
       await loadIntegrationState(receipt, currentRequest);
     } catch (reason) {
-      if (request.current === currentRequest) setIntegrationError(messageOf(reason));
+      if (request.current === currentRequest) setIntegrationError(failureText(reason));
     } finally { if (request.current === currentRequest) setIntegrationBusy(false); }
   }
 
@@ -192,7 +194,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
     if (integrationBusy || busyId || !diff || diff.transferId !== receipt.manifest.transferId
       || diff.headCommit !== row.sourceHead || diff.hostHeadNow !== row.targetHead
       || diff.hostRelation !== 'at-base' || row.state !== 'ready' || !row.previewToken) return;
-    if (!window.confirm(`Hast du den angezeigten Diff für ${row.sourceHead.slice(0, 12)} gegen ${row.targetHead.slice(0, 12)} geprüft? Die Bestätigung gilt nur für diese Karte und dieses Teamergebnis.`)) return;
+    if (!window.confirm(work('Hast du den angezeigten Diff für {0} gegen {1} geprüft? Die Bestätigung gilt nur für diese Karte und dieses Teamergebnis.', row.sourceHead.slice(0, 12), row.targetHead.slice(0, 12)))) return;
     const currentRequest = request.current;
     setIntegrationBusy(true); setIntegrationError('');
     try {
@@ -214,11 +216,11 @@ export function TeamMemberReviewInbox({ hosted, board }: {
             throw new Error('Der Testbefehl gehört nicht mehr zu diesem Ergebnis. Git-Stand erneut prüfen.');
           setScriptPreview(script);
         } catch (reason) {
-          if (request.current === currentRequest) setScriptError(messageOf(reason));
+          if (request.current === currentRequest) setScriptError(failureText(reason));
         }
       }
     } catch (reason) {
-      if (request.current === currentRequest) setIntegrationError(messageOf(reason));
+      if (request.current === currentRequest) setIntegrationError(failureText(reason));
       try { await loadIntegrationState(receipt, currentRequest); } catch { /* Retain the visible error. */ }
     } finally { if (request.current === currentRequest) setIntegrationBusy(false); }
   }
@@ -228,7 +230,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
       || scriptPreview.transferId !== receipt.manifest.transferId
       || scriptPreview.sourceHead !== row.sourceHead || scriptPreview.targetHead !== row.targetHead
       || !row.previewToken) return;
-    if (!window.confirm(`Jetzt npm run ${scriptPreview.scriptName} für dieses Teamergebnis ausführen? Das angezeigte Pre-, Haupt- und Post-Skript stammt aus dem Quellcode und läuft lokal mit deinen Betriebssystemrechten. Benötigte Abhängigkeiten müssen im separaten Review-Checkout installiert sein; der Test ist keine Sicherheitssandbox.`)) return;
+    if (!window.confirm(work('Jetzt npm run {0} für dieses Teamergebnis ausführen? Das angezeigte Pre-, Haupt- und Post-Skript stammt aus dem Quellcode und läuft lokal mit deinen Betriebssystemrechten. Benötigte Abhängigkeiten müssen im separaten Review-Checkout installiert sein; der Test ist keine Sicherheitssandbox.', scriptPreview.scriptName))) return;
     const currentRequest = request.current;
     setIntegrationBusy(true); setIntegrationError('');
     try {
@@ -237,7 +239,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
           sourceHead: row.sourceHead });
       await loadIntegrationState(receipt, currentRequest);
     } catch (reason) {
-      if (request.current === currentRequest) setIntegrationError(messageOf(reason));
+      if (request.current === currentRequest) setIntegrationError(failureText(reason));
       try { await loadIntegrationState(receipt, currentRequest); } catch { /* Retain the visible error. */ }
     } finally { if (request.current === currentRequest) setIntegrationBusy(false); }
   }
@@ -249,7 +251,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
       || proof.test.exitCode !== 0 || proof.test.sourceHead !== row.sourceHead
       || proof.test.targetHead !== row.targetHead || !scriptPreview || !row.previewToken
       || proof.test.scriptHash !== scriptPreview.scriptHash) return;
-    if (!window.confirm(`Die geprüften Commits ${row.sourceHead.slice(0, 12)} jetzt ausdrücklich in ${row.targetBranch} übernehmen? Branchloom prüft Karte, Quittung, Diff, Test und Ziel-HEAD unmittelbar vor dem Fast-Forward erneut.`)) return;
+    if (!window.confirm(work('Die geprüften Commits {0} jetzt ausdrücklich in {1} übernehmen? Branchloom prüft Karte, Quittung, Diff, Test und Ziel-HEAD unmittelbar vor dem Fast-Forward erneut.', row.sourceHead.slice(0, 12), row.targetBranch))) return;
     const currentRequest = request.current;
     setIntegrationBusy(true); setIntegrationError('');
     try {
@@ -258,7 +260,7 @@ export function TeamMemberReviewInbox({ hosted, board }: {
           sourceHead: row.sourceHead } });
       await loadIntegrationState(receipt, currentRequest);
     } catch (reason) {
-      if (request.current === currentRequest) setIntegrationError(messageOf(reason));
+      if (request.current === currentRequest) setIntegrationError(failureText(reason));
       try { await loadIntegrationState(receipt, currentRequest); } catch { /* Retain the visible error. */ }
     } finally { if (request.current === currentRequest) setIntegrationBusy(false); }
   }
@@ -273,10 +275,10 @@ export function TeamMemberReviewInbox({ hosted, board }: {
         setLoading(true); setError('');
         void window.studio.hostedTeamMemberReceipts(projectId).then((next) => {
           if (current()) setReceipts(next.filter((receipt) => receipt.manifest.workspaceId === workspaceId));
-        }).catch((reason: unknown) => { if (current()) { setReceipts([]); setError(messageOf(reason)); } })
+        }).catch((reason: unknown) => { if (current()) { setReceipts([]); setError(failureText(reason)); } })
           .finally(() => { if (current()) setLoading(false); });
       }}>{t.refresh}</button></div>
-    {error ? <p className="inline-error" role="alert">{t.resultsError}: {error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{t.resultsError}: {work.message(error)}</p> : null}
     {loading && !receipts.length ? <p className="team-workspace-muted">{t.resultsLoading}</p> : null}
     {!loading && !error && !receipts.length ? <p className="team-workspace-muted">{t.resultsEmpty}</p> : null}
     {receipts.length ? <ul className="team-member-review-list">{receipts.map((receipt) => {
@@ -299,82 +301,82 @@ export function TeamMemberReviewInbox({ hosted, board }: {
         <div className="team-member-review-main"><div><strong>{cardTitle}</strong><span>{memberName} · {new Date(receipt.receivedAt).toLocaleString(locale)}</span></div>
           <button type="button" className="secondary-button" disabled={busyId !== null}
             onClick={() => void openReview(receipt)}>{busyId === item.transferId ? t.checkingPackage : opened?.transferId === item.transferId ? t.recheckPackage : t.isolated}</button></div>
-        <div className="team-member-review-meta"><span>{item.changedPaths.length} {t.files}</span>
-          <span>{Math.ceil(item.bundleBytes / 1024)} KiB</span>
+        <div className="team-member-review-meta"><span>{work('{0} Dateien', item.changedPaths.length)}</span>
+          <span>{work('{0} KiB', Math.ceil(item.bundleBytes / 1024))}</span>
           <span>{item.baseCommit.slice(0, 8)} → {item.headCommit.slice(0, 8)}</span>
           <span>{integration?.state === 'integrated' ? t.integrated.replace('{branch}', () => integration.targetBranch) : t.pendingIntegration}</span></div>
         <details><summary>{t.paths}</summary><ul>{item.changedPaths.map((path) => <li key={path}>{path}</li>)}</ul></details>
-        {opened?.transferId === item.transferId ? <div className="team-member-review-preview" role="region" aria-label="Isolierter Ergebnis-Diff">
+        {opened?.transferId === item.transferId ? <div className="team-member-review-preview" role="region" aria-label={work('Isolierter Ergebnis-Diff')}>
           <p className="team-member-review-opened" role="status">{integration?.state === 'integrated'
-            ? `Ergebnis in ${integration.targetBranch} übernommen.` : 'Review-Checkout geprüft. Der Projektstand wurde nicht geändert.'}</p>
-          {opened.hostAdvancedSinceBase && !diff ? <p className="team-member-review-warning" role="status">Der Host ist seit der reservierten Basis weitergelaufen. Änderungen müssen vor einer Übernahme erneut verglichen werden.</p> : null}
-          {busyId === item.transferId ? <p role="status">Diff wird gelesen…</p> : null}
-          {diffError ? <p className="inline-error" role="alert">Diff-Vorschau nicht verfügbar: {diffError}</p> : null}
+            ? work('Ergebnis in {0} übernommen.', integration.targetBranch) : work('Review-Checkout geprüft. Der Projektstand wurde nicht geändert.')}</p>
+          {opened.hostAdvancedSinceBase && !diff ? <p className="team-member-review-warning" role="status">{work('Der Host ist seit der reservierten Basis weitergelaufen. Änderungen müssen vor einer Übernahme erneut verglichen werden.')}</p> : null}
+          {busyId === item.transferId ? <p role="status">{work('Diff wird gelesen…')}</p> : null}
+          {diffError ? <p className="inline-error" role="alert">{work('Diff-Vorschau nicht verfügbar: {0}', work.message(diffError))}</p> : null}
           {diff?.transferId === item.transferId ? <>
-            <div className="team-member-review-preview-head"><strong>Änderungen im isolierten Checkout</strong><span>{diff.files.length} Dateien · {diff.baseCommit.slice(0, 8)} → {diff.headCommit.slice(0, 8)}</span></div>
-            {integration?.state !== 'integrated' && diff.hostRelation === 'diverged' ? <p className="team-member-review-warning" role="status">Der Host hat sich von der reservierten Git-Basis entfernt. Diese Vorschau kann nicht direkt übernommen werden.</p>
-              : integration?.state !== 'integrated' && diff.hostRelation === 'advanced' ? <p className="team-member-review-warning" role="status">Der Host hat seit der reservierten Basis weitere Commits. Vor einer Übernahme ist ein neuer Vergleich nötig.</p> : null}
+            <div className="team-member-review-preview-head"><strong>{work('Änderungen im isolierten Checkout')}</strong><span>{work('{0} Dateien', diff.files.length)} · {diff.baseCommit.slice(0, 8)} → {diff.headCommit.slice(0, 8)}</span></div>
+            {integration?.state !== 'integrated' && diff.hostRelation === 'diverged' ? <p className="team-member-review-warning" role="status">{work('Der Host hat sich von der reservierten Git-Basis entfernt. Diese Vorschau kann nicht direkt übernommen werden.')}</p>
+              : integration?.state !== 'integrated' && diff.hostRelation === 'advanced' ? <p className="team-member-review-warning" role="status">{work('Der Host hat seit der reservierten Basis weitere Commits. Vor einer Übernahme ist ein neuer Vergleich nötig.')}</p> : null}
             {diff.files.length ? diff.files.map((file) => <ReviewDiffFile key={`${diff.fingerprint}:${file.path}`} file={file} />)
-              : <p>Keine textuellen Änderungen zwischen Basis und Ergebnis.</p>}
+              : <p>{work('Keine textuellen Änderungen zwischen Basis und Ergebnis.')}</p>}
           </> : null}
-          <p className="team-member-review-limit">Lesende Diff-Vorschau bis 256 KiB. {integration?.state === 'integrated'
-            ? 'Die Übernahme wurde getrennt bestätigt und geprüft.' : 'Der Diff allein ist kein Testnachweis oder eine Freigabe.'}</p>
-          <details className="team-member-review-path"><summary>Review-Checkout-Pfad</summary><code>{opened.reviewPath}</code></details>
-          {diff?.transferId === item.transferId ? <div className="team-member-review-integration" aria-label="Übernahme vorbereiten">
-            <div><strong>Übernahme</strong><span>{integration ? `Warteschlange · ${integration.targetBranch}` : 'Projektstand bleibt bis zur Freigabe unverändert'}</span></div>
-            {!integrationLoaded ? integrationError ? null : <p role="status">Integrationsstand wird geladen…</p> : integration ? <>
-              <p role="status">{integration.state === 'integrated' ? 'In den Zielbranch übernommen.'
-                : integration.state === 'integrating' ? 'Git-Ausgang wird geprüft.'
-                  : integration.state === 'blocked' ? 'Blockiert.' : integration.state === 'ready' ? 'Git-Stand bereit; Diff und Test müssen noch geprüft werden.'
-                    : 'Wartet auf Git-Prüfung.'}{integration.reason ? ` ${integration.reason}` : ''}</p>
+          <p className="team-member-review-limit">{integration?.state === 'integrated'
+            ? work('Lesende Diff-Vorschau bis 256 KiB. Die Übernahme wurde getrennt bestätigt und geprüft.')
+            : work('Lesende Diff-Vorschau bis 256 KiB. Der Diff allein ist kein Testnachweis oder eine Freigabe.')}</p>
+          <details className="team-member-review-path"><summary>{work('Review-Checkout-Pfad')}</summary><code>{opened.reviewPath}</code></details>
+          {diff?.transferId === item.transferId ? <div className="team-member-review-integration" aria-label={work('Übernahme vorbereiten')}>
+            <div><strong>{work('Übernahme')}</strong><span>{integration ? `${work('Warteschlange')} · ${integration.targetBranch}` : work('Projektstand bleibt bis zur Freigabe unverändert')}</span></div>
+            {!integrationLoaded ? integrationError ? null : <p role="status">{work('Integrationsstand wird geladen…')}</p> : integration ? <>
+              <p role="status">{integration.state === 'integrated' ? work('In den Zielbranch übernommen.')
+                : integration.state === 'integrating' ? work('Git-Ausgang wird geprüft.')
+                  : integration.state === 'blocked' ? work('Blockiert.') : integration.state === 'ready' ? work('Git-Stand bereit; Diff und Test müssen noch geprüft werden.')
+                    : work('Wartet auf Git-Prüfung.')}{integration.reason ? ` ${work.message(integration.reason)}` : ''}</p>
                {integration.state !== 'integrated' && integration.state !== 'integrating' ? <button type="button"
                  className={integration.state === 'ready' ? 'text-button' : 'secondary-button'}
-                 disabled={integrationBusy} onClick={() => void refreshIntegration(receipt)}>{integrationBusy ? 'Prüfe…' : integration.state === 'ready' ? 'Git-Stand erneut prüfen' : 'Git-Stand prüfen'}</button> : null}
+                 disabled={integrationBusy} onClick={() => void refreshIntegration(receipt)}>{integrationBusy ? work('Prüfe…') : integration.state === 'ready' ? work('Git-Stand erneut prüfen') : work('Git-Stand prüfen')}</button> : null}
               {integration.state === 'ready' ? <div className="team-member-review-checks">
-                <p>Diff-Prüfung: {integrationEvidence?.review ? integrationEvidence.review.current ? 'aktuell' : 'veraltet' : 'offen'}
-                  {' · '}Integrationstest: {integrationEvidence?.test ? integrationEvidence.test.state === 'passed' && integrationEvidence.test.current ? 'bestanden'
-                    : integrationEvidence.test.state === 'running' ? 'läuft' : integrationEvidence.test.state === 'failed' ? 'fehlgeschlagen' : 'veraltet' : 'offen'}</p>
+                <p>{integrationEvidence?.review ? integrationEvidence.review.current ? work('Diff-Prüfung: aktuell') : work('Diff-Prüfung: veraltet') : work('Diff-Prüfung: offen')} · {integrationEvidence?.test ? integrationEvidence.test.state === 'passed' && integrationEvidence.test.current ? work('Integrationstest: bestanden')
+                    : integrationEvidence.test.state === 'running' ? work('Integrationstest: läuft') : integrationEvidence.test.state === 'failed' ? work('Integrationstest: fehlgeschlagen') : work('Integrationstest: veraltet') : work('Integrationstest: offen')}</p>
                  {!reviewCurrent ? <div className="team-member-review-step">
-                   <strong>1 · Diff prüfen</strong><p>Sieh dir die Änderungen oben an. Erst deine Bestätigung öffnet den Testschritt.</p>
+                   <strong>1 · {work('Diff prüfen')}</strong><p>{work('Sieh dir die Änderungen oben an. Erst deine Bestätigung öffnet den Testschritt.')}</p>
                    <button type="button" className="secondary-button" disabled={integrationBusy || !readyForEvidence}
-                     onClick={() => void reviewIntegrationDiff(receipt, integration)}>Diff geprüft bestätigen</button>
-                 </div> : <div className="team-member-review-step"><strong ref={testStepHeading} tabIndex={-1}>2 · Test prüfen</strong>
+                     onClick={() => void reviewIntegrationDiff(receipt, integration)}>{work('Diff geprüft bestätigen')}</button>
+                 </div> : <div className="team-member-review-step"><strong ref={testStepHeading} tabIndex={-1}>2 · {work('Test prüfen')}</strong>
                 <div className="team-member-review-script-config">
-                  <label htmlFor={`member-test-script-${item.transferId}`}>Integrationstest <span>npm run</span></label>
+                  <label htmlFor={`member-test-script-${item.transferId}`}>{work('Integrationstest')} <span>npm run</span></label>
                   <input id={`member-test-script-${item.transferId}`} value={scriptDraft} maxLength={64}
                     disabled={integrationBusy} onChange={(event) => setScriptDraft(event.target.value)} placeholder="test" />
                   <button type="button" className="text-button" disabled={integrationBusy || !scriptDraft.trim()
                     || scriptDraft.trim() === (integrationEvidence?.configuredScript ?? '')}
-                    onClick={() => void saveTestScript(receipt)}>Skript speichern</button>
+                    onClick={() => void saveTestScript(receipt)}>{work('Skript speichern')}</button>
                 </div>
-                <p>Das gespeicherte Skript stammt aus dem importierten Commit. Es läuft erst nach deiner ausdrücklichen Bestätigung mit deinen lokalen Rechten.</p>
+                <p>{work('Das gespeicherte Skript stammt aus dem importierten Commit. Es läuft erst nach deiner ausdrücklichen Bestätigung mit deinen lokalen Rechten.')}</p>
                 {scriptPreview && scriptPreview.transferId === item.transferId
                   && scriptPreview.sourceHead === integration.sourceHead && scriptPreview.targetHead === integration.targetHead
                   ? <details className="team-member-review-script" open>
-                    <summary>Testbefehl ansehen · {scriptPreview.scriptName} · <code title={scriptPreview.scriptHash}>{scriptPreview.scriptHash.slice(0, 12)}</code></summary>
-                    {scriptPreview.preScript ? <div><span>Vorher · pre{scriptPreview.scriptName}</span><pre>{scriptPreview.preScript}</pre></div> : null}
-                    <div><span>Hauptskript · {scriptPreview.scriptName}</span><pre>{scriptPreview.scriptBody}</pre></div>
-                    {scriptPreview.postScript ? <div><span>Danach · post{scriptPreview.scriptName}</span><pre>{scriptPreview.postScript}</pre></div> : null}
-                    <p>Pre-, Haupt- und Post-Skript laufen lokal mit deinen Betriebssystemrechten. Benötigte Abhängigkeiten müssen im separaten Review-Checkout installiert sein; Branchloom teilt keine Host-Abhängigkeiten. Der temporäre Test-Checkout ist keine Sicherheitssandbox.</p>
+                    <summary>{work('Testbefehl ansehen')} · {scriptPreview.scriptName} · <code title={scriptPreview.scriptHash}>{scriptPreview.scriptHash.slice(0, 12)}</code></summary>
+                    {scriptPreview.preScript ? <div><span>{work('Vorher')} · pre{scriptPreview.scriptName}</span><pre>{scriptPreview.preScript}</pre></div> : null}
+                    <div><span>{work('Hauptskript')} · {scriptPreview.scriptName}</span><pre>{scriptPreview.scriptBody}</pre></div>
+                    {scriptPreview.postScript ? <div><span>{work('Danach')} · post{scriptPreview.scriptName}</span><pre>{scriptPreview.postScript}</pre></div> : null}
+                    <p>{work('Pre-, Haupt- und Post-Skript laufen lokal mit deinen Betriebssystemrechten. Benötigte Abhängigkeiten müssen im separaten Review-Checkout installiert sein; Branchloom teilt keine Host-Abhängigkeiten. Der temporäre Test-Checkout ist keine Sicherheitssandbox.')}</p>
                   </details> : null}
-                {scriptError ? <p className="inline-error" role="alert">Testbefehl nicht verfügbar: {scriptError}</p> : null}
+                {scriptError ? <p className="inline-error" role="alert">{work('Testbefehl nicht verfügbar: {0}', work.message(scriptError))}</p> : null}
                 {scriptPreview && readyForEvidence ? <button type="button" className="secondary-button" disabled={integrationBusy}
-                  onClick={() => void runMemberTest(receipt, integration)}>{integrationBusy ? 'Prüfung läuft…' : `npm run ${scriptPreview.scriptName} starten`}</button> : null}
-                {integrationEvidence?.test?.outputTail ? <details><summary>Letzte Testausgabe</summary>
+                  onClick={() => void runMemberTest(receipt, integration)}>{integrationBusy ? work('Prüfung läuft…') : work('npm run {0} starten', scriptPreview.scriptName)}</button> : null}
+                {integrationEvidence?.test?.outputTail ? <details><summary>{work('Letzte Testausgabe')}</summary>
                   <pre className="team-member-review-test-output">{integrationEvidence.test.outputTail}</pre></details> : null}
-                 {!testCurrent ? <p>Übernahme erst nach bestandenem Test für genau dieses Ergebnis.</p> : null}
+                 {!testCurrent ? <p>{work('Übernahme erst nach bestandenem Test für genau dieses Ergebnis.')}</p> : null}
                  </div>}
                  {reviewCurrent && testCurrent ? <div className="team-member-review-step">
-                   <strong>3 · Übernahme</strong><p>Diff und Integrationstest sind für diesen Git-Stand aktuell.</p>
+                   <strong>3 · {work('Übernahme')}</strong><p>{work('Diff und Integrationstest sind für diesen Git-Stand aktuell.')}</p>
                    <button type="button" className="primary-button" disabled={integrationBusy}
-                     onClick={() => void approveMemberIntegration(receipt, integration)}>Geprüft übernehmen</button>
+                     onClick={() => void approveMemberIntegration(receipt, integration)}>{work('Geprüft übernehmen')}</button>
                  </div> : null}
               </div> : null}
-            </> : otherIntegration ? <p role="status">Für diese Karte ist bereits ein anderes Ergebnis in der Warteschlange.</p>
-              : diff.hostRelation !== 'at-base' ? <p role="status">Der Host steht nicht mehr auf der reservierten Basis. Dieses Ergebnis kann derzeit nicht vorgemerkt werden.</p>
+            </> : otherIntegration ? <p role="status">{work('Für diese Karte ist bereits ein anderes Ergebnis in der Warteschlange.')}</p>
+              : diff.hostRelation !== 'at-base' ? <p role="status">{work('Der Host steht nicht mehr auf der reservierten Basis. Dieses Ergebnis kann derzeit nicht vorgemerkt werden.')}</p>
                 : <button type="button" className="secondary-button" disabled={integrationBusy}
-                  onClick={() => void queueForIntegration(receipt)}>{integrationBusy ? 'Merke vor…' : 'Zur Übernahme vormerken'}</button>}
-            {integrationError ? <p className="inline-error" role="alert">Integrationsstand nicht verfügbar: {integrationError}</p> : null}
+                  onClick={() => void queueForIntegration(receipt)}>{integrationBusy ? work('Merke vor…') : work('Zur Übernahme vormerken')}</button>}
+            {integrationError ? <p className="inline-error" role="alert">{work('Integrationsstand nicht verfügbar: {0}', work.message(integrationError))}</p> : null}
           </div> : null}
         </div> : null}
       </li>;

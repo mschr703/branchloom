@@ -9,6 +9,8 @@ import {
   type TeamCoordinationSave, type TeamCoordinationSnapshot, type TeamCoordinationTarget,
 } from '../../shared/team-coordination';
 import { AgentIdentity } from './AgentIdentity';
+import { failureText } from '../failure-text';
+import { useTeamWorkText, type TeamWorkPhrase, type TeamWorkText } from './team-work-phrases-language';
 import './team-coordination.css';
 
 interface BoardCard {
@@ -45,13 +47,12 @@ type Draft = Omit<TeamCoordinationSave, keyof TeamCoordinationTarget> & {
   original: { agreement: string; cardIds: string[] };
 };
 type ReadState = 'loading' | 'ready' | 'offline' | 'unavailable';
-const clock = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-const displayTime = (stamp: string) => Number.isFinite(Date.parse(stamp)) ? clock.format(new Date(stamp)) : 'Zeit unbekannt';
-const message = (reason: unknown) => reason instanceof Error ? reason.message : String(reason);
+const displayTime = (t: TeamWorkText, stamp: string) => Number.isFinite(Date.parse(stamp))
+  ? t.date(stamp, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : t('Zeit unbekannt');
 const disconnected = (reason: unknown) =>
-  /(?:^|: )(?:Coordinator is unavailable|Team agent worker is unavailable|Coordinator request failed \(HTTP 5\d\d\))\.$/.test(message(reason));
+  /(?:^|: )(?:Coordinator is unavailable|Team agent worker is unavailable|Coordinator request failed \(HTTP 5\d\d\))\.$/.test(failureText(reason));
 const denied = (reason: unknown) =>
-  /Team access was revoked|Team action is not permitted|Team account changed|Teamkonto hat sich geändert|HTTP 40[13]/.test(message(reason));
+  /Team access was revoked|Team action is not permitted|Team account changed|Teamkonto hat sich geändert|HTTP 40[13]/.test(failureText(reason));
 const hasRun = (card?: BoardCard) => Boolean(card?.runningSince || card?.memberRun);
 const sameCards = (a: string[], b: string[]) => a.length === b.length && a.every(id => b.includes(id));
 
@@ -66,21 +67,25 @@ function unanswered(messages: TeamCoordinationMessage[]) {
   return new Set(messages.filter((entry) => entry.kind === 'question' && !replies.has(entry.id)).map((entry) => entry.id));
 }
 
-function replyHint(group: TeamCoordinationGroup, board: Map<string, BoardCard>, pending: Set<string>) {
+// The team server puts its own German words where a card is gone or a text may not be shown.
+const shownTitle = (t: TeamWorkText, card: TeamCoordinationGroup['cards'][number]) => card.active ? card.title : t('Karte entfernt');
+const shownText = (t: TeamWorkText, text: string) => text === '[Inhalt ausgeblendet]' ? t('[Inhalt ausgeblendet]') : text;
+
+function replyHint(t: TeamWorkText, group: TeamCoordinationGroup, board: Map<string, BoardCard>, pending: Set<string>) {
   const asking = new Set(group.messages.filter((entry) => pending.has(entry.id)).map((entry) => entry.cardId));
   const peer = group.cards.length === 2 && asking.size === 1 && group.cards.find((card) => !asking.has(card.id));
-  if (!peer) return 'Die Agenten der jeweils anderen Karten erhalten offene Fragen beim Start und können im Lauf antworten.';
-  const subject = pending.size === 1 ? 'die Frage' : 'die Fragen';
+  if (!peer) return t('Die Agenten der jeweils anderen Karten erhalten offene Fragen beim Start und können im Lauf antworten.');
   const known = board.get(peer.id);
   return (known?.runningSince || known?.memberRun?.state === 'running') && !known?.memberRun?.stopRequestedAt
-    ? `Der Agent auf „${peer.title}“ kann ${subject} im laufenden Auftrag abrufen und beantworten.`
-    : `Der Agent auf „${peer.title}“ erhält ${subject} beim nächsten Start und kann dann antworten.`;
+    ? t('Der Agent auf „{0}“ kann {1|die Frage|die Fragen} im laufenden Auftrag abrufen und beantworten.', peer.title, pending.size)
+    : t('Der Agent auf „{0}“ erhält {1|die Frage|die Fragen} beim nächsten Start und kann dann antworten.', peer.title, pending.size);
 }
 
 function CoordinationHistory({ group, board, pending, ready, discussion }: {
   group: TeamCoordinationGroup; board: Map<string, BoardCard>; pending: Set<string>; ready: boolean;
   discussion?: Props['discussion'];
 }) {
+  const t = useTeamWorkText();
   const language = useUiLanguage();
   const label = agentQuestionLabel(language);
   const [all, setAll] = useState(false);
@@ -109,10 +114,10 @@ function CoordinationHistory({ group, board, pending, ready, discussion }: {
     <div className="team-coordination-line">
       <strong>{label('heading')}</strong>
       {entries.length > recent.length && <button type="button" className="text-button" aria-expanded={all} onClick={() => setAll(!all)}>
-        {all ? label('less') : language === 'de' ? `Alle ${entries.length} anzeigen` : label('more') + ' · ' + entries.length}
+        {all ? label('less') : language === 'de' ? t('Alle {0} anzeigen', entries.length) : label('more') + ' · ' + entries.length}
       </button>}
     </div>
-    {pending.size > 0 && ready && !group.stale && <p>{replyHint(group, board, pending)}</p>}
+    {pending.size > 0 && ready && !group.stale && <p>{replyHint(t, group, board, pending)}</p>}
     {!shown.length ? <p>{label('empty')}</p> : <ol>
       {shown.map((entry, index) => {
         const source = group.cards.find((card) => card.id === entry.cardId);
@@ -124,22 +129,22 @@ function CoordinationHistory({ group, board, pending, ready, discussion }: {
         return <li key={entry.id} data-kind={entry.kind} data-open={open || undefined}
           ref={reveal === entry ? target : undefined} tabIndex={entry.kind === 'question' ? -1 : undefined}>
           <div className="team-coordination-line">
-            <strong>{label(open ? 'unresolved' : entry.kind)} · {source?.title ?? `#${entry.cardId.slice(0, 6)}`}</strong>
-            <time dateTime={entry.createdAt}>{displayTime(entry.createdAt)}</time>
+            <strong>{label(open ? 'unresolved' : entry.kind)} · {source ? shownTitle(t, source) : `#${entry.cardId.slice(0, 6)}`}</strong>
+            <time dateTime={entry.createdAt}>{displayTime(t, entry.createdAt)}</time>
           </div>
           <small>{run?.runId === entry.runId ? `${run.actorName} · ` : ''}{label('activity')} #{entry.runId.slice(0, 8)}</small>
           {entry.replyTo && shown[index - 1]?.id !== entry.replyTo && <blockquote>
-            {question ? question.text : label('question') + ' #' + entry.replyTo.slice(0, 8)}
+            {question ? shownText(t, question.text) : label('question') + ' #' + entry.replyTo.slice(0, 8)}
           </blockquote>}
-          <p>{entry.text}</p>
+          <p>{shownText(t, entry.text)}</p>
           {selected && <button type="button" className="text-button agent-question-clarify"
             onClick={() => discussion?.onClarify?.(selected)}>{label('ask')}</button>}
           {entry.kind === 'answer' && entry.fetchedAt !== undefined && <small>
             {language !== 'de' ? <>{label(entry.fetchedAt ? 'fetched' : question?.askingRunEnded ? 'missed' : 'waiting')}
-              {entry.fetchedAt && <time dateTime={entry.fetchedAt}> · {displayTime(entry.fetchedAt)}</time>}</> :
-              entry.fetchedAt ? <>Vom fragenden Lauf abgerufen · <time dateTime={entry.fetchedAt}>{displayTime(entry.fetchedAt)}</time></> : question?.askingRunEnded
-              ? 'Der fragende Lauf ist beendet. Ein Abruf der Antwort ist nicht belegt. Prüfe das Ergebnis vor der Freigabe.'
-              : 'Noch kein Abruf durch den fragenden Lauf belegt'}
+              {entry.fetchedAt && <time dateTime={entry.fetchedAt}> · {displayTime(t, entry.fetchedAt)}</time>}</> :
+              entry.fetchedAt ? <>{t('Vom fragenden Lauf abgerufen')} · <time dateTime={entry.fetchedAt}>{displayTime(t, entry.fetchedAt)}</time></> : question?.askingRunEnded
+              ? t('Der fragende Lauf ist beendet. Ein Abruf der Antwort ist nicht belegt. Prüfe das Ergebnis vor der Freigabe.')
+              : t('Noch kein Abruf durch den fragenden Lauf belegt')}
           </small>}
         </li>;
       })}
@@ -169,6 +174,7 @@ function CardChoices({ board, cardId, draft, group, onChange }: {
   board: Map<string, BoardCard>; cardId: string; draft: Draft; group: TeamCoordinationGroup | null;
   onChange: (selection: string[]) => void;
 }) {
+  const t = useTeamWorkText();
   const [search, setSearch] = useState('');
   const source = board.get(cardId);
   const area = source?.planningArea?.trim().toLowerCase();
@@ -181,22 +187,22 @@ function CardChoices({ board, cardId, draft, group, onChange }: {
     if (!card.active && !selected.has(card.id)) candidates.delete(card.id);
     else if (!candidates.has(card.id)) candidates.set(card.id, card);
   }
-  for (const id of selected) if (!candidates.has(id)) candidates.set(id, { id, title: 'Karte nicht mehr im Board' });
+  for (const id of selected) if (!candidates.has(id)) candidates.set(id, { id, title: t('Karte nicht mehr im Board') });
   const needle = search.trim().toLowerCase();
   const choices = [...candidates.values()].filter((card) => card.id !== cardId &&
     (selected.has(card.id) || `${card.title} #${card.id}`.toLowerCase().includes(needle))).map((card) => {
     const sameArea = area && area === card.planningArea?.trim().toLowerCase();
     const match = terms(card.title).find((word) => words.has(word));
-    const reason = sameArea ? 'Gleicher Planungsbereich' : match ? `Gemeinsamer Begriff „${match}“` : '';
+    const reason = sameArea ? t('Gleicher Planungsbereich') : match ? t('Gemeinsamer Begriff „{0}“', match) : '';
     return { card, reason, rank: selected.has(card.id) ? 3 : sameArea ? 2 : match ? 1 : 0 };
   }).sort((a, b) => b.rank - a.rank || a.card.title.localeCompare(b.card.title, 'de'));
   return <>
-    <div className="team-coordination-line"><strong>Beteiligte Karten</strong><small>{selected.size} von {TEAM_CARD_LIMIT}</small></div>
-    <p>Diese Karte · {source?.title ?? group?.cards.find((card) => card.id === cardId)?.title ?? `#${cardId.slice(0, 6)}`}</p>
-    <input type="search" aria-label="Weitere Karten suchen" placeholder="Weitere Karten suchen"
+    <div className="team-coordination-line"><strong>{t('Beteiligte Karten')}</strong><small>{t('{0} von {1}', selected.size, TEAM_CARD_LIMIT)}</small></div>
+    <p>{t('Diese Karte')} · {source?.title ?? group?.cards.find((card) => card.id === cardId)?.title ?? `#${cardId.slice(0, 6)}`}</p>
+    <input type="search" aria-label={t('Weitere Karten suchen')} placeholder={t('Weitere Karten suchen')}
       onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.preventDefault(); }}
       value={search} onChange={(event) => setSearch(event.currentTarget.value)} />
-    <div className="team-coordination-choices" role="group" aria-label="Weitere beteiligte Karten">
+    <div className="team-coordination-choices" role="group" aria-label={t('Weitere beteiligte Karten')}>
       {choices.map(({ card, reason }) => {
         const checked = selected.has(card.id);
         const active = hasRun(card);
@@ -204,12 +210,12 @@ function CardChoices({ board, cardId, draft, group, onChange }: {
         return <label key={card.id}><input type="checkbox" checked={checked}
           disabled={!checked && (selected.size >= TEAM_CARD_LIMIT || active || linked)}
           onChange={() => onChange(checked ? draft.cardIds.filter((id) => id !== card.id) : [...draft.cardIds, card.id])} />
-          <span>{card.title}<small>#{card.id.slice(0, 6)}{linked ? ' · Andere Absprache' : active ? ' · Lauf gemeldet' : reason ? ` · ${reason}` : ''}</small></span>
+          <span>{card.title}<small>#{card.id.slice(0, 6)}{linked ? ` · ${t('Andere Absprache')}` : active ? ` · ${t('Lauf gemeldet')}` : reason ? ` · ${reason}` : ''}</small></span>
         </label>;
       })}
-      {!choices.length && <p>Keine passende weitere Karte im geladenen Board.</p>}
+      {!choices.length && <p>{t('Keine passende weitere Karte im geladenen Board.')}</p>}
     </div>
-    {selected.size === 1 && choices.length > 0 && <p>Wähle mindestens eine weitere Karte.</p>}
+    {selected.size === 1 && choices.length > 0 && <p>{t('Wähle mindestens eine weitere Karte.')}</p>}
   </>;
 }
 
@@ -220,13 +226,14 @@ export function TeamCoordinationPanel(props: Props) {
 
 function CardCoordination({ discussion, previewGate, workspaceId, projectId, cardId, expectedMemberId, canManage: workspaceAllows, cards, offline = false, initiallyOpen = false,
   onOpenCard, onSaved, onEditing, onQuestions, onGroup, onAccessDenied, onSaving }: Props) {
+  const t = useTeamWorkText();
   const [open, setOpen] = useState(initiallyOpen);
   const [snapshot, setSnapshot] = useState<TeamCoordinationSnapshot | null>(null);
   const [state, setState] = useState<ReadState>('loading');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState('');
+  const [failure, setFailure] = useState<TeamWorkPhrase | ''>('');
   const writing = useRef(false);
   const generation = useRef(0);
   const target = { workspaceId, projectId, cardId, ...(expectedMemberId ? { expectedMemberId } : {}) };
@@ -317,11 +324,11 @@ function CardCoordination({ discussion, previewGate, workspaceId, projectId, car
   useLayoutEffect(() => {
     if (group && ready) onQuestions?.(group.id, questions);
   }, [group, questions, ready, onQuestions]);
-  const summary = offline || state === 'offline' ? 'Offline' : state === 'loading' ? 'Wird geladen…'
-    : state === 'unavailable' ? 'Nicht verfügbar' : changed ? 'Änderungen prüfen' : draft ? 'Entwurf' : group?.stale ? 'Absprache prüfen'
-    : group && free <= 0 && !questions ? 'Verlauf voll'
-    : group ? `${group.cards.length} Karten${questions ? ` · ${questions} ${questions === 1 ? 'offene Frage' : 'offene Fragen'}` : ''}`
-    : canManage ? 'Karten verbinden' : 'Keine Absprache';
+  const summary = offline || state === 'offline' ? t('Offline') : state === 'loading' ? t('Wird geladen…')
+    : state === 'unavailable' ? t('Nicht verfügbar') : changed ? t('Änderungen prüfen') : draft ? t('Entwurf') : group?.stale ? t('Absprache prüfen')
+    : group && free <= 0 && !questions ? t('Verlauf voll')
+    : group ? t('{0} {0|Karte|Karten}', group.cards.length) + (questions ? ` · ${t('{0} {0|offene Frage|offene Fragen}', questions)}` : '')
+    : canManage ? t('Karten verbinden') : t('Keine Absprache');
 
   function edit(remove = false, previous?: Draft) {
     const original = { agreement: group?.agreement ?? '', cardIds: currentIds };
@@ -356,7 +363,7 @@ function CardCoordination({ discussion, previewGate, workspaceId, projectId, car
       }
       if (disconnected(reason)) setState('offline');
       else { setState('loading'); setRetry((value) => value + 1); }
-      const detail = message(reason);
+      const detail = failureText(reason);
       setFailure(disconnected(reason) ? 'Bestätigung fehlt. Prüfe nach dem Verbinden, ob deine Änderung angekommen ist.'
         : /vertrauliche Angaben|sensitive content/.test(detail) ? 'Entferne vertrauliche Angaben vor dem Teilen.'
         : /Agent arbeitet noch|locked by an active run/.test(detail) ? 'Warte auf das Ende der beteiligten Agentenläufe.'
@@ -383,98 +390,98 @@ function CardCoordination({ discussion, previewGate, workspaceId, projectId, car
   }
 
   return <details className="team-coordination" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary><ChevronRight size={14} aria-hidden="true" /><MessagesSquare size={16} aria-hidden="true" />Team-Memory
+    <summary><ChevronRight size={14} aria-hidden="true" /><MessagesSquare size={16} aria-hidden="true" />{t('Team-Memory')}
       <span role="status">{summary}</span></summary>
     <div className="team-coordination-content">
       {!ready && state !== 'loading' && <p role="status">{state === 'unavailable'
-        ? 'Team-Memory ist für diese Karte nicht verfügbar. Prüfe den Teamzugang und die Serverversion.'
-        : draft && !draft.remove ? 'Offline. Dein Entwurf bleibt hier, bis du ihn bestätigst oder die Ansicht schließt.'
-        : group ? 'Offline. Du siehst den letzten bestätigten Stand.' : 'Offline. Der Teamstand ist nicht erreichbar.'}{' '}
-        {!offline && <button className="text-button" type="button" onClick={() => setRetry((value) => value + 1)}>Erneut versuchen</button>}
+        ? t('Team-Memory ist für diese Karte nicht verfügbar. Prüfe den Teamzugang und die Serverversion.')
+        : draft && !draft.remove ? t('Offline. Dein Entwurf bleibt hier, bis du ihn bestätigst oder die Ansicht schließt.')
+        : group ? t('Offline. Du siehst den letzten bestätigten Stand.') : t('Offline. Der Teamstand ist nicht erreichbar.')}{' '}
+        {!offline && <button className="text-button" type="button" onClick={() => setRetry((value) => value + 1)}>{t('Erneut versuchen')}</button>}
       </p>}
       {group ? <>
-        <div className="team-coordination-line"><strong>Technische Absprache</strong>
-          <time dateTime={group.updatedAt}>{displayTime(group.updatedAt)}</time></div>
-        <p className="team-coordination-agreement">{group.agreement}</p>
-        {group.check && <p>Feldprüfung · <code>{group.check.mappingFile}</code> mit <code>{group.check.recordsFile}</code></p>}
-        {group.stale && <p className="team-coordination-warning" role="status">Die Absprache ist veraltet. {canManage
-          ? 'Prüfe die geänderten Karten und bestätige die Absprache erneut.'
-          : 'Ein Team-Admin muss die geänderten Karten prüfen und die Absprache erneut bestätigen.'}</p>}
+        <div className="team-coordination-line"><strong>{t('Technische Absprache')}</strong>
+          <time dateTime={group.updatedAt}>{displayTime(t, group.updatedAt)}</time></div>
+        <p className="team-coordination-agreement">{shownText(t, group.agreement)}</p>
+        {group.check && <p>{t('Feldprüfung')} · {t.rich('{0} mit {1}', <code>{group.check.mappingFile}</code>, <code>{group.check.recordsFile}</code>)}</p>}
+        {group.stale && <p className="team-coordination-warning" role="status">{canManage
+          ? t('Die Absprache ist veraltet. Prüfe die geänderten Karten und bestätige die Absprache erneut.')
+          : t('Die Absprache ist veraltet. Ein Team-Admin muss die geänderten Karten prüfen und die Absprache erneut bestätigen.')}</p>}
         <ul className="team-coordination-members">{group.cards.map((card) => {
           const known = board.get(card.id);
           const actor = known?.memberRun?.actorName;
           return <li key={card.id}><span>{onOpenCard && ready && !draft && card.active && card.id !== cardId
             ? <button className="team-coordination-peer" type="button" onClick={() => onOpenCard(card.id)}
-              aria-label={`Karte „${card.title}“ öffnen · #${card.id.slice(0, 6)}`}>
+              aria-label={`${t('Karte „{0}“ öffnen', card.title)} · #${card.id.slice(0, 6)}`}>
               <span>{card.title}</span><ArrowUpRight size={14} aria-hidden="true" />
             </button>
-            : card.title} <small>#{card.id.slice(0, 6)}</small></span>
-            <small>{card.changed && card.active && 'Geändert · '}{!card.active ? 'Nicht verfügbar' : ready && hasRun(known)
-              ? <>{known?.localAgentId ? <><AgentIdentity agentId={known.localAgentId} /> · </> : actor ? `${actor} · ` : ''}Lauf gemeldet</>
-              : card.id === cardId ? 'Diese Karte' : 'Verbunden'}</small>
+            : shownTitle(t, card)} <small>#{card.id.slice(0, 6)}</small></span>
+            <small>{card.changed && card.active && `${t('Geändert')} · `}{!card.active ? t('Nicht verfügbar') : ready && hasRun(known)
+              ? <>{known?.localAgentId ? <><AgentIdentity agentId={known.localAgentId} /> · </> : actor ? `${actor} · ` : ''}{t('Lauf gemeldet')}</>
+              : card.id === cardId ? t('Diese Karte') : t('Verbunden')}</small>
           </li>;
         })}</ul>
-      </> : ready && !draft ? <p>{canManage ? 'Verbinde Karten, deren Agenten eine gemeinsame Schnittstelle abstimmen sollen.'
-        : 'Für diese Karte gibt es noch keine gemeinsame technische Absprache.'}</p> : null}
+      </> : ready && !draft ? <p>{canManage ? t('Verbinde Karten, deren Agenten eine gemeinsame Schnittstelle abstimmen sollen.')
+        : t('Für diese Karte gibt es noch keine gemeinsame technische Absprache.')}</p> : null}
       {group && ready && !group.stale && free < 2 && !draft && <p className="team-coordination-warning" role="status">
-        {questions ? (free <= 0 ? 'Es ist nur noch Platz für Antworten auf offene Fragen.'
-          : 'Es bleibt Platz für einen Hinweis und die Antworten auf offene Fragen.')
-          : <>{free <= 0 ? `Der Verlauf ist voll (${TEAM_HISTORY_LIMIT} Nachrichten).` : 'Es ist nur noch Platz für einen Hinweis.'}{' '}
-            {canManage ? 'Über „Absprache bearbeiten“ kannst du einen neuen Verlauf beginnen.'
-              : 'Ein Team-Admin kann einen neuen Verlauf beginnen.'}</>}
+        {questions ? (free <= 0 ? t('Es ist nur noch Platz für Antworten auf offene Fragen.')
+          : t('Es bleibt Platz für einen Hinweis und die Antworten auf offene Fragen.'))
+          : <>{free <= 0 ? t('Der Verlauf ist voll ({0} Nachrichten).', TEAM_HISTORY_LIMIT) : t('Es ist nur noch Platz für einen Hinweis.')}{' '}
+            {canManage ? t('Über „Absprache bearbeiten“ kannst du einen neuen Verlauf beginnen.')
+              : t('Ein Team-Admin kann einen neuen Verlauf beginnen.')}</>}
       </p>}
-      {canManage && running && ready && <p role="status">Die Absprache lässt sich nach Ende der beteiligten Läufe ändern.</p>}
+      {canManage && running && ready && <p role="status">{t('Die Absprache lässt sich nach Ende der beteiligten Läufe ändern.')}</p>}
       {canManage && !draft && ready && <div className="team-coordination-actions">
         <button type="button" className="secondary-button small" disabled={locked} onClick={() => edit()}>
-          {group ? 'Absprache bearbeiten' : 'Karten verbinden'}
+          {group ? t('Absprache bearbeiten') : t('Karten verbinden')}
         </button>
-        {group && <button type="button" className="text-button" disabled={locked} onClick={() => edit(true)}>Gruppe trennen</button>}
+        {group && <button type="button" className="text-button" disabled={locked} onClick={() => edit(true)}>{t('Gruppe trennen')}</button>}
       </div>}
       {canManage && draft && <form onSubmit={(event) => void submit(event)} className="team-coordination-editor">
-        {draft.remove ? <p>Für alle beteiligten Karten die Absprache und die zugehörigen Agentenmeldungen löschen?</p> : <>
+        {draft.remove ? <p>{t('Für alle beteiligten Karten die Absprache und die zugehörigen Agentenmeldungen löschen?')}</p> : <>
           <fieldset disabled={busy || !ready || running}>
             <CardChoices board={board} cardId={cardId} group={group} draft={draft}
               onChange={(cardIds) => setDraft({ ...draft, cardIds, expectedCards: selectedRevisions(cardIds, board, group, draft) })} />
           </fieldset>
-          {inactive && <p className="team-coordination-warning">Wähle entfernte Karten vor dem Bestätigen ab.</p>}
-          {occupied && <p className="team-coordination-warning">Wähle Karten mit einer anderen Absprache ab.</p>}
-          <label>Technische Absprache
+          {inactive && <p className="team-coordination-warning">{t('Wähle entfernte Karten vor dem Bestätigen ab.')}</p>}
+          {occupied && <p className="team-coordination-warning">{t('Wähle Karten mit einer anderen Absprache ab.')}</p>}
+          <label>{t('Technische Absprache')}
             <textarea rows={4} maxLength={TEAM_AGREEMENT_LIMIT} required value={draft.agreement} disabled={busy}
               onChange={(event) => setDraft({ ...draft, agreement: event.currentTarget.value })}
-              placeholder="Wer übernimmt welche Aufgabe? Was müssen die Karten gemeinsam beachten?" />
+              placeholder={t('Wer übernimmt welche Aufgabe? Was müssen die Karten gemeinsam beachten?')} />
           </label>
-          <p>Mit deiner Bestätigung erhalten die beteiligten Agenten die Absprache und dürfen im Projekt Fragen, Antworten und Hinweise austauschen.</p>
-          {checkChanged && <p role="alert">Entferne zuerst die Feldprüfung unter Memory → Team-Memory → Team-Manager, bevor du andere Karten auswählst.</p>}
-          {Boolean(group?.messages.length) && !changed && <p>Ein neuer Verlauf beginnt. Bisherige Nachrichten
-            {questions ? ' und offene Fragen' : ''} werden nicht übernommen.</p>}
+          <p>{t('Mit deiner Bestätigung erhalten die beteiligten Agenten die Absprache und dürfen im Projekt Fragen, Antworten und Hinweise austauschen.')}</p>
+          {checkChanged && <p role="alert">{t('Entferne zuerst die Feldprüfung unter Memory → Team-Memory → Team-Manager, bevor du andere Karten auswählst.')}</p>}
+          {Boolean(group?.messages.length) && !changed && <p>{questions
+            ? t('Ein neuer Verlauf beginnt. Bisherige Nachrichten und offene Fragen werden nicht übernommen.')
+            : t('Ein neuer Verlauf beginnt. Bisherige Nachrichten werden nicht übernommen.')}</p>}
         </>}
         {changed && ready && <p className="team-coordination-warning" role="status">
-          {alreadySaved ? 'Der aktuelle Teamstand entspricht bereits deiner Änderung.'
-            : draft.remove ? 'Der Teamstand hat sich geändert. Prüfe ihn vor einer erneuten Trennung.'
-            : differentGroup ? 'Diese Karte gehört jetzt zu einer anderen oder keiner Absprache. Kopiere bei Bedarf deinen Text, bevor du den Entwurf verwirfst.'
+          {alreadySaved ? t('Der aktuelle Teamstand entspricht bereits deiner Änderung.')
+            : draft.remove ? t('Der Teamstand hat sich geändert. Prüfe ihn vor einer erneuten Trennung.')
+            : differentGroup ? t('Diese Karte gehört jetzt zu einer anderen oder keiner Absprache. Kopiere bei Bedarf deinen Text, bevor du den Entwurf verwirfst.')
             : <>
-              {newerAgreement && <>Die Absprache hat sich geändert. Prüfe den Stand oben. {differentCards
-                ? 'Beim Fortsetzen übernimmst du die aktuelle Kartenauswahl und behältst deine Textänderungen. '
-                : 'Deine Änderungen bleiben beim Fortsetzen erhalten. '}</>}
-              {!newerAgreement && newerMessages && 'Es gibt neue Meldungen. Lies sie weiter unten, bevor du deinen Entwurf fortsetzt. '}
-              {changedCards.length > 0 && <>{changedCards.map(id =>
-                `„${board.get(id)?.title ?? group?.cards.find((card) => card.id === id)?.title ?? '#' + id.slice(0, 6)}“`).join(', ')}
-                {changedCards.length === 1 ? ' wurde geändert. Prüfe die Karte vor dem Fortsetzen.' : ' wurden geändert. Prüfe die Karten vor dem Fortsetzen.'}</>}
+              {newerAgreement && (differentCards
+                ? t('Die Absprache hat sich geändert. Prüfe den Stand oben. Beim Fortsetzen übernimmst du die aktuelle Kartenauswahl und behältst deine Textänderungen.')
+                : t('Die Absprache hat sich geändert. Prüfe den Stand oben. Deine Änderungen bleiben beim Fortsetzen erhalten.')) + ' '}
+              {!newerAgreement && newerMessages && `${t('Es gibt neue Meldungen. Lies sie weiter unten, bevor du deinen Entwurf fortsetzt.')} `}
+              {changedCards.length > 0 && t('{0} {1|wurde|wurden} geändert. Prüfe die {1|Karte|Karten} vor dem Fortsetzen.', changedCards.map(id =>
+                t('„{0}“', board.get(id)?.title ?? group?.cards.find((card) => card.id === id)?.title ?? '#' + id.slice(0, 6))).join(', '), changedCards.length)}
             </>}
         </p>}
         <div className="team-coordination-actions">
           {changed && !alreadySaved && !differentGroup && !draft.remove &&
             <button type="button" className="secondary-button small" disabled={!ready || busy || running}
-              onClick={() => edit(false, draft)}>Entwurf fortsetzen</button>}
+              onClick={() => edit(false, draft)}>{t('Entwurf fortsetzen')}</button>}
           {!alreadySaved && <button type="submit" className="secondary-button small" disabled={locked || !valid}>
-            {busy ? 'Speichert…' : draft.remove ? 'Trennung bestätigen' : unchanged && canRestart ? 'Neuen Verlauf beginnen' : 'Absprache bestätigen'}
+            {busy ? t('Speichert…') : draft.remove ? t('Trennung bestätigen') : unchanged && canRestart ? t('Neuen Verlauf beginnen') : t('Absprache bestätigen')}
           </button>}
           <button type="button" className="text-button" disabled={busy} onClick={() => { setDraft(null); setFailure(''); }}>
-            {alreadySaved ? 'Zum aktuellen Stand' : changed ? 'Entwurf verwerfen' : 'Abbrechen'}
+            {alreadySaved ? t('Zum aktuellen Stand') : changed ? t('Entwurf verwerfen') : t('Abbrechen')}
           </button>
         </div>
       </form>}
-      {failure && !changed && <p role="alert">{failure}</p>}
+      {failure && !changed && <p role="alert">{t(failure)}</p>}
       {open && ready && previewGate && expectedMemberId && !draft && <TeamHandoffPreview
         workspaceId={workspaceId} projectId={projectId} cardId={cardId} expectedMemberId={expectedMemberId}
         gate={previewGate} group={group} onOpenCard={onOpenCard} />}

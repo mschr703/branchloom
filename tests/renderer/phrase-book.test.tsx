@@ -19,7 +19,7 @@ it('keeps the German wording and counts in every language', () => {
   expect(text('de', 1)).toBe('1 Karte in „To do“');
   expect(text('de', 3)).toBe('3 Karten in „To do“');
   expect(text('en', 1)).toBe('1 card in “To do”');
-  expect(text('fr', 0)).toBe('0 carte dans « To do »');
+  expect(text('fr', 0)).toBe('0 carte dans «\u00a0To do\u00a0»');
   expect(text('zh-CN', 5)).toBe('「To do」中有 5 张卡片');
   expect([1, 2, 5, 11, 21].map(count => text('ru', count).split(' ')[1])).toEqual(['карточка', 'карточки', 'карточек', 'карточек', 'карточка']);
 });
@@ -40,11 +40,17 @@ it('places elements where the language needs them', () => {
 
 it('recognises messages of the app and leaves everything else alone', () => {
   expect(book.message('en', 'Freigabe fehlt.')).toBe('Approval missing.');
-  expect(book.message('fr', '5 Karten fehlen „Freigabe fehlt.“')).toBe('« Freigabe fehlt. » manque à 5 cartes');
+  expect(book.message('fr', '5 Karten fehlen „Freigabe fehlt.“')).toBe('«\u00a0Freigabe fehlt.\u00a0» manque à 5 cartes');
   expect(book.message('ru', '1 Karte fehlen „x“ · Freigabe fehlt. · main')).toBe('У 1 карточки нет «x» · Нет одобрения. · main');
   expect(book.message('de', 'Freigabe fehlt.')).toBe('Freigabe fehlt.');
   expect(book.message('en', 'Meine Freigabe fehlt.')).toBe('Meine Freigabe fehlt.');
   expect(book.message('en', 'Mein Agent hat Blau gewählt')).toBe('Mein Agent hat Blau gewählt');
   expect(book.message('en', "Error invoking remote method 'x:y': Error: Freigabe fehlt.")).toBe('Approval missing.');
   expect(book.message('de', new Error("Error invoking remote method 'x:y': TypeError: kaputt"))).toBe('TypeError: kaputt');
+});
+
+it('keeps French marks and their word on one line', () => {
+  const book = phraseBook({ 'Lauf „{0}“ öffnen?': ['Open run “{0}”?', 'Ouvrir l’exécution « {0} » ?', '打开运行“{0}”？', 'Открыть запуск «{0}»?'] });
+  expect(book.text('fr', 'Lauf „{0}“ öffnen?', 'a : b')).toBe('Ouvrir l’exécution «\u00a0a : b\u00a0»\u00a0?');
+  expect(book.text('en', 'Lauf „{0}“ öffnen?', 'a')).toBe('Open run “a”?');
 });

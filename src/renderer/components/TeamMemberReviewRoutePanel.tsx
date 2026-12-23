@@ -1,13 +1,15 @@
 import { useEffect, useId, useState } from 'react';
 import type { TeamMemberReviewRoute, TeamMemberReviewScope } from '../../shared/team-member-review-route';
+import { useTeamWorkText, type TeamWorkPhrase } from './team-work-phrases-language';
 import './team-member-review-route.css';
 
 type Props = TeamMemberReviewScope & { offline?: boolean };
 
 function ReviewRoute({ workspaceId, projectId, memberId, offline }: Props) {
+  const t = useTeamWorkText();
   const [route, setRoute] = useState<TeamMemberReviewRoute | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<TeamWorkPhrase | ''>('');
   const [reload, setReload] = useState(0);
   const explanation = useId();
   useEffect(() => {
@@ -35,24 +37,24 @@ function ReviewRoute({ workspaceId, projectId, memberId, offline }: Props) {
     } finally { setSaving(false); }
   }
 
-  const label = offline ? 'Offline' : error ? 'Unbekannt' : saving ? 'Wird gespeichert …' : !route ? 'Wird geladen …'
-    : !route.enabled ? 'Aus' : route.columns ? 'Aktiv' : 'Blockiert';
+  const label = offline ? t('Offline') : error ? t('Unbekannt') : saving ? t('Wird gespeichert …') : !route ? t('Wird geladen …')
+    : !route.enabled ? t('Aus') : route.columns ? t('Aktiv') : t('Blockiert');
   return <details className="team-member-review-route">
-    <summary>Automatisch von „Executing“ nach „Review“ <span role="status">{label}</span></summary>
+    <summary>{t('Automatisch von „Executing“ nach „Review“')} <span role="status">{label}</span></summary>
     <div id={explanation}>
-      <p>Die Regel gilt für neue Mitgliederläufe in diesem Projekt. Das Gerät muss den Start, einen erfolgreichen Abschluss und Dateiänderungen melden.</p>
-      <p>Für Einzelkarten braucht das Mitglied die Aufgabensteuerung. Bei einer von dir bestätigten Feldprüfung erlaubst du dem Teamserver, beide Karten nach bestandener Prüfung gemeinsam zu verschieben. Dafür reicht das Startrecht der Mitglieder.</p>
-      <p>Es startet kein weiterer Agent. Abnahme und Zusammenführen bleiben manuell.</p>
+      <p>{t('Die Regel gilt für neue Mitgliederläufe in diesem Projekt. Das Gerät muss den Start, einen erfolgreichen Abschluss und Dateiänderungen melden.')}</p>
+      <p>{t('Für Einzelkarten braucht das Mitglied die Aufgabensteuerung. Bei einer von dir bestätigten Feldprüfung erlaubst du dem Teamserver, beide Karten nach bestandener Prüfung gemeinsam zu verschieben. Dafür reicht das Startrecht der Mitglieder.')}</p>
+      <p>{t('Es startet kein weiterer Agent. Abnahme und Zusammenführen bleiben manuell.')}</p>
     </div>
-    {offline && <p>Verbinde dich mit dem Teamserver, um die Regel zu prüfen.</p>}
-    {route && !route.columns && <p role="alert">Prüfe die Spalten. „Executing“ und „Review“ müssen in dieser Reihenfolge jeweils einmal und ohne Autostart vorhanden sein. Nach „Review“ muss eine weitere Spalte folgen.{route.enabled && ' Bei geänderten Spalten die Regel neu einrichten.'}</p>}
-    {error && <p role="alert">{error}</p>}
+    {offline && <p>{t('Verbinde dich mit dem Teamserver, um die Regel zu prüfen.')}</p>}
+    {route && !route.columns && <p role="alert">{t('Prüfe die Spalten. „Executing“ und „Review“ müssen in dieser Reihenfolge jeweils einmal und ohne Autostart vorhanden sein. Nach „Review“ muss eine weitere Spalte folgen.')}{route.enabled && ` ${t('Bei geänderten Spalten die Regel neu einrichten.')}`}</p>}
+    {error && <p role="alert">{t(error)}</p>}
     {route && (route.enabled || route.columns) && <button className="text-button" type="button" disabled={saving}
       aria-describedby={explanation} onClick={() => void toggle()}>
-      {route.enabled ? 'Review-Regel ausschalten' : 'Review-Regel einschalten'}
+      {route.enabled ? t('Review-Regel ausschalten') : t('Review-Regel einschalten')}
     </button>}
     {(error || (route && !route.columns)) && <button className="text-button" type="button" disabled={saving}
-      onClick={() => { setError(''); setRoute(null); setReload(n => n + 1); }}>Regel neu laden</button>}
+      onClick={() => { setError(''); setRoute(null); setReload(n => n + 1); }}>{t('Regel neu laden')}</button>}
   </details>;
 }
 

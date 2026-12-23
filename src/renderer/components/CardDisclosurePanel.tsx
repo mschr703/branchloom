@@ -2,20 +2,21 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ShieldCheck, Square } from 'lucide-react';
 import type { CardDisclosureCategory, CardDisclosureCheck, CardDisclosureMonitor } from '../../shared/card-disclosure-check';
 import { notifyInboxChanged } from '../decision-navigation';
+import { useTeamWorkText, type TeamWorkPhrase } from './team-work-phrases-language';
 
 const summary = {
   clear: 'Keine bekannten Muster gefunden',
   warning: 'Vor der Übernahme prüfen',
   incomplete: 'Nicht vollständig geprüft',
-};
+} as const satisfies Record<string, TeamWorkPhrase>;
 const reasons = {
   unavailable: 'Hier fehlt ein aktueller, vorbereiteter Git-Stand. Merke die Karte für die Integration vor und wähle „Git-Stand neu prüfen“.',
   stale: 'Karte oder Git-Stand haben sich geändert. Bereite die Integration erneut vor.',
   cancelled: 'Prüfung abgebrochen. Es liegt kein Ergebnis vor.',
   busy: 'Eine andere Prüfung läuft bereits. Warte kurz und versuche es erneut.',
   failed: 'Die Prüfung konnte nicht abgeschlossen werden. Prüfe den lokalen Git-Stand.',
-};
-const categories: Record<CardDisclosureCategory, string> = {
+} as const satisfies Record<string, TeamWorkPhrase>;
+const categories: Record<CardDisclosureCategory, TeamWorkPhrase> = {
   credential: 'Mögliche Zugangsdaten',
   'sensitive-path': 'Potenziell vertrauliche Dateipfade',
   metadata: 'Hinweis im Commitprotokoll',
@@ -78,12 +79,13 @@ function useDisclosureMonitor({ projectId, cardId, paused, reviewId }: Props, ma
     } catch { setSaveError(true); }
     finally { setSaving(false); }
   }
-  const error = saveError ? 'Die Einstellung konnte nicht gespeichert werden.'
-    : loadError ? 'Lokaler Prüfstand konnte nicht geladen werden.' : '';
+  const error: TeamWorkPhrase | undefined = saveError ? 'Die Einstellung konnte nicht gespeichert werden.'
+    : loadError ? 'Lokaler Prüfstand konnte nicht geladen werden.' : undefined;
   return { monitor, saving, error, change };
 }
 
 export function CardDisclosurePanel(props: Props) {
+  const t = useTeamWorkText();
   const { cardId, paused } = props;
   const [manual, setManual] = useState<CardDisclosureCheck>();
   const [busy, setBusy] = useState(false);
@@ -154,39 +156,39 @@ export function CardDisclosurePanel(props: Props) {
     catch { setStopping(false); }
   }
 
-  return <section className="card-disclosure-panel" aria-label="Lokaler Schutz vor unbeabsichtigter Veröffentlichung">
+  return <section className="card-disclosure-panel" aria-label={t('Lokaler Schutz vor unbeabsichtigter Veröffentlichung')}>
     {!busy && !paused && result && 'fingerprint' in result ? null : <>
-      <h3>Sensible Inhalte vor der Übernahme</h3>
-      <p>Prüft die Commits zwischen Ziel und Ergebnis auf mögliche Zugangsdaten und vertrauliche Dateipfade. Auch später gelöschte Zwischenstände zählen.</p>
-      <small>Die Prüfung läuft lokal. Sie zeigt nur Kategorien und Anzahlen und erteilt keine Freigabe.</small>
+      <h3>{t('Sensible Inhalte vor der Übernahme')}</h3>
+      <p>{t('Prüft die Commits zwischen Ziel und Ergebnis auf mögliche Zugangsdaten und vertrauliche Dateipfade. Auch später gelöschte Zwischenstände zählen.')}</p>
+      <small>{t('Die Prüfung läuft lokal. Sie zeigt nur Kategorien und Anzahlen und erteilt keine Freigabe.')}</small>
     </>}
     {busy ? <div className="card-check-working">
-      <span role="status">{stopping ? 'Stopp angefordert…' : 'Commits werden geprüft…'}</span>
+      <span role="status">{stopping ? t('Stopp angefordert…') : t('Commits werden geprüft…')}</span>
       <button ref={control} type="button" className="secondary-button" disabled={stopping} onClick={() => void stop()}>
-        <Square size={14} aria-hidden="true" />Stoppen</button>
-    </div> : paused ? <p role="status">Das Projekt ist angehalten.</p>
-      : loading ? <p role="status">Prüfstand wird geladen…</p>
-      : monitor?.pending ? <p role="status">Lokale Prüfung vorgemerkt. Das Ergebnis erscheint hier.</p> : <>
+        <Square size={14} aria-hidden="true" />{t('Stoppen')}</button>
+    </div> : paused ? <p role="status">{t('Das Projekt ist angehalten.')}</p>
+      : loading ? <p role="status">{t('Prüfstand wird geladen…')}</p>
+      : monitor?.pending ? <p role="status">{t('Lokale Prüfung vorgemerkt. Das Ergebnis erscheint hier.')}</p> : <>
       {result && ('fingerprint' in result ? <div className="card-disclosure-report" role="status">
-        <h3>{summary[result.state]}</h3>
-        <p>Ziel <code>{result.targetHead.slice(0, 8)}</code> → Ergebnis <code>{result.sourceHead.slice(0, 8)}</code></p>
-        <small>{manual ? 'Lokal' : 'Automatisch lokal geprüft'} · {result.scannedBlobs} {result.scannedBlobs === 1 ? 'Dateiversion' : 'Dateiversionen'} · <time dateTime={result.checkedAt}>{new Date(result.checkedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}</time></small>
+        <h3>{t(summary[result.state])}</h3>
+        <p>{t.rich('Ziel {0} → Ergebnis {1}', <code>{result.targetHead.slice(0, 8)}</code>, <code>{result.sourceHead.slice(0, 8)}</code>)}</p>
+        <small>{manual ? t('Lokal') : t('Automatisch lokal geprüft')} · {t('{0} {0|Dateiversion|Dateiversionen}', result.scannedBlobs)} · <time dateTime={result.checkedAt}>{t.date(result.checkedAt, { dateStyle: 'short', timeStyle: 'short' })}</time></small>
         {!!result.findings.length && <ul>{result.findings.map(item =>
-          <li key={item.category}>{categories[item.category]} <strong>{item.count}</strong></li>)}</ul>}
-        {result.state !== 'clear' && <p>Prüfe die Änderungen lokal, bevor du den Stand teilst.</p>}
-        <small>Die Prüfung erteilt keine Freigabe.</small>
-      </div> : <p role="status">{reasons[result.state]}</p>)}
+          <li key={item.category}>{t(categories[item.category])} <strong>{item.count}</strong></li>)}</ul>}
+        {result.state !== 'clear' && <p>{t('Prüfe die Änderungen lokal, bevor du den Stand teilst.')}</p>}
+        <small>{t('Die Prüfung erteilt keine Freigabe.')}</small>
+      </div> : <p role="status">{t(reasons[result.state])}</p>)}
       <button ref={control} type="button" className="primary-button" onClick={() => void check()}>
-        <ShieldCheck size={16} aria-hidden="true" />{result ? 'Erneut prüfen' : 'Commits lokal prüfen'}
+        <ShieldCheck size={16} aria-hidden="true" />{result ? t('Erneut prüfen') : t('Commits lokal prüfen')}
       </button>
     </>}
     {monitor && <label className="card-design-notices">
       <input type="checkbox" checked={monitor.enabled} disabled={saving} onChange={event => void change(event.currentTarget.checked)} />
-      <span>Neue Integrationsstände automatisch prüfen
-        <small>Nur für lokale Karten dieses Projekts auf diesem Gerät. Bei Funden oder Prüflücken erscheint ein Hinweis unter „Entscheidungen“. Kein Modellaufruf.</small>
-        {monitor.enabled && <small>Ausschalten stoppt die automatischen Prüfungen und löscht ihre Ergebnisse.</small>}
+      <span>{t('Neue Integrationsstände automatisch prüfen')}
+        <small>{t('Nur für lokale Karten dieses Projekts auf diesem Gerät. Bei Funden oder Prüflücken erscheint ein Hinweis unter „Entscheidungen“. Kein Modellaufruf.')}</small>
+        {monitor.enabled && <small>{t('Ausschalten stoppt die automatischen Prüfungen und löscht ihre Ergebnisse.')}</small>}
       </span>
     </label>}
-    {error && <p className="inline-error" role="alert">{error}</p>}
+    {error && <p className="inline-error" role="alert">{t(error)}</p>}
   </section>;
 }

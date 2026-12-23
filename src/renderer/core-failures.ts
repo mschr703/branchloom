@@ -1,3 +1,5 @@
+import { memberResult } from './member-result-failures';
+
 /** What the main process reports in English only: German, French, Chinese, Russian. The message itself stays
  * English, because code and tests compare it. Values such as names and paths are never translated. */
 export type Failures = Record<string, readonly [string, string, string, string]>;
@@ -266,4 +268,4 @@ const revision = {
 } as const satisfies Failures;
 
 /** Every failure by its English wording. */
-export const coreFailures: Failures = { ...preview, ...integration, ...revision };
+export const coreFailures: Failures = { ...preview, ...integration, ...revision, ...memberResult };

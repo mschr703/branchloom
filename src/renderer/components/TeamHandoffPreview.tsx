@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronRight } from 'lucide-react';
 import type { TeamCoordinationGroup } from '../../shared/team-coordination';
 import type { TeamRunGate } from '../../shared/team-run-gate';
 import { teamHandoffExcerpt, type TeamHandoffPreview as Preview } from '../../shared/team-handoff-preview';
+import { useTeamWorkText, type TeamWorkPhrase } from './team-work-phrases-language';
 import './team-handoff-preview.css';
 
 type Props = {
@@ -16,14 +17,14 @@ const missing = {
   older: 'Nur Notizen aus früheren Läufen. Sie zählen hier nicht als aktuelle Übergabe.',
   blocked: 'Diese Übergabe wartet auf die Startvoraussetzungen.',
   outside: 'Keine gemeinsame Absprache mit dieser Karte.',
-};
+} as const satisfies Record<string, TeamWorkPhrase>;
 const details = {
   ready: 'Vorschau der Vorgängernotizen. Beim Start prüft Branchloom die Belege erneut.',
   blocked: 'Mindestens eine Startvoraussetzung fehlt. Die Übergabe ist noch nicht bestätigt.',
   stale: 'Die Absprache ist veraltet. Prüft zuerst die beteiligten Karten.',
   unbound: 'Für eine Übergabe brauchen die Karten eine gemeinsame Absprache.',
   idle: 'Für diese Karte sind keine Vorgänger eingetragen.',
-};
+} as const satisfies Record<string, TeamWorkPhrase>;
 const mismatch = 'Der Stand hat sich geändert. Aktualisiere das Team-Memory.';
 
 // The server returns references only. Never substitute another note or the newest
@@ -54,6 +55,7 @@ function matchPreview(view: Preview, { projectId, cardId, gate, group }: Props) 
 }
 
 function SelectedHandoff(props: Props) {
+  const t = useTeamWorkText();
   const { workspaceId, projectId, cardId, expectedMemberId, group, onOpenCard } = props;
   const [view, setView] = useState<Preview | null>(null);
   const [failed, setFailed] = useState(false);
@@ -76,28 +78,28 @@ function SelectedHandoff(props: Props) {
     document.addEventListener('visibilitychange', read);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', read); };
   }, [workspaceId, projectId, cardId, expectedMemberId, refresh]);
-  if (!view && !failed) return <p role="status">Übergabe wird geprüft …</p>;
+  if (!view && !failed) return <p role="status">{t('Übergabe wird geprüft …')}</p>;
   const notes = view && matchPreview(view, props);
   if (!view || !notes) return <div className="team-handoff-error" role="status">
-    {failed ? 'Die Übergabe ist gerade nicht verfügbar. Prüfe Verbindung, Zugriff und Serverversion.' : mismatch}
+    {failed ? t('Die Übergabe ist gerade nicht verfügbar. Prüfe Verbindung, Zugriff und Serverversion.') : t(mismatch)}
     {' '}<button type="button" className="text-button" onClick={() => {
       setRefresh(value => value + 1); setView(null); setFailed(false);
-    }}>Erneut prüfen</button>
+    }}>{t('Erneut prüfen')}</button>
   </div>;
   return <>
-    <p>{details[view.state]}</p>
+    <p>{t(details[view.state])}</p>
     <ul>{view.entries.map(entry => {
       const source = group?.cards.find(c => c.id === entry.cardId);
-      const label = <>#{entry.cardId.slice(0, 6)}{source && <> · <bdi>{source.title}</bdi></>}</>;
+      const label = <>#{entry.cardId.slice(0, 6)}{source && <> · <bdi>{source.active ? source.title : t('Karte entfernt')}</bdi></>}</>;
       return <li key={entry.cardId}>
         {onOpenCard && source?.active ? <button className="team-handoff-card text-button" type="button"
           onClick={() => onOpenCard(entry.cardId)}>{label} <ArrowUpRight size={13} aria-hidden="true" /></button> : <strong>{label}</strong>}
         {entry.status === 'current' ? <>
-          <small>{entry.runId ? 'Lauf #' + entry.runId.slice(0, 8) : 'Lokaler Beleg'} · <time dateTime={entry.createdAt}>
-            {new Date(entry.createdAt).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</time>
-            {group!.messages.find(m => m.id === entry.messageId)!.text.length > entry.limit && ' · Ausschnitt'}</small>
+          <small>{entry.runId ? t('Lauf #{0}', entry.runId.slice(0, 8)) : t('Lokaler Beleg')} · <time dateTime={entry.createdAt}>
+            {t.date(entry.createdAt, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</time>
+            {group!.messages.find(m => m.id === entry.messageId)!.text.length > entry.limit && ` · ${t('Ausschnitt')}`}</small>
           <p className="team-handoff-text">{notes.get(entry.messageId)}</p>
-        </> : <p>{missing[entry.status]}</p>}
+        </> : <p>{t(missing[entry.status])}</p>}
       </li>;
     })}</ul>
   </>;
@@ -110,6 +112,7 @@ export function TeamHandoffPreview(props: Props) {
 }
 
 function HandoffDisclosure(props: Props) {
+  const t = useTeamWorkText();
   const [open, setOpen] = useState(false);
   const id = useId();
   const { gate, group } = props;
@@ -118,8 +121,8 @@ function HandoffDisclosure(props: Props) {
   return <section className="team-handoff">
     <button className="team-handoff-toggle" type="button" aria-expanded={open} aria-controls={open ? id : undefined}
       onClick={() => setOpen(current => !current)}>
-      <ChevronRight size={15} aria-hidden="true" />Übergabe für den nächsten Lauf
-      <small>{gate.dependencies.length} Vorgänger</small>
+      <ChevronRight size={15} aria-hidden="true" />{t('Übergabe für den nächsten Lauf')}
+      <small>{t('{0} Vorgänger', gate.dependencies.length)}</small>
     </button>
     {open && <div id={id}><SelectedHandoff key={key} {...props} /></div>}
   </section>;
