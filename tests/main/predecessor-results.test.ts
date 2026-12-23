@@ -305,6 +305,8 @@ describe('the code of the card before', () => {
     f.finish(f.first.id, f.next.id);
     const { path } = f.store.cardWorktree(f.first.id)!;
     f.merge(f.first.id);
+    // Git for Windows hides this file, and a hidden file cannot be written over.
+    rmSync(join(path, '.git'));
     writeFileSync(join(path, '.git'), 'gitdir: nowhere\n');
     expect(f.missing(false)).toEqual([['Plan the beds', 'unknown']]);
     expect(f.start().text).toContain('- Plan the beds: Git could not tell whether it is here');

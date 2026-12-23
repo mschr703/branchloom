@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { saveCardWorkspace } from '../../src/main/card-workspace';
@@ -93,7 +93,10 @@ describe('a card whose folder would lack the code of the card before', () => {
   it('says when Git cannot tell whether the code is there', async () => {
     const f = await built({}, { own: true, loose: 'harvest.txt' });
     expect(waiting(f)).toEqual([['Karte 2', 'Karte 1: result']]);
-    writeFileSync(join(f.store.cardWorktree(f.id('Karte 1'))!.path, '.git'), 'gitdir: nowhere\n');
+    const link = join(f.store.cardWorktree(f.id('Karte 1'))!.path, '.git');
+    // Git for Windows hides this file, and a hidden file cannot be written over.
+    rmSync(link);
+    writeFileSync(link, 'gitdir: nowhere\n');
     expect(waiting(f)).toEqual([['Karte 2', 'Karte 1: unknown']]);
   });
 
