@@ -52,8 +52,12 @@ function readableSnippet(value: string): string {
     .replace(/\s+/g, ' ').trim().slice(0, 220);
 }
 
+/** The run history survives trashing a card. It no longer contributes evidence to project memory. */
+export const memorySessionFilter = `c.project_id = s.project_id
+  AND NOT EXISTS (SELECT 1 FROM local_card_trash WHERE card_id = c.id)`;
+
 /** Search all finished sessions in one project, including runs beyond the 200-row UI snapshot. */
-export function searchSessionTranscripts(db: Database.Database, projectId: string, query: string): SessionSearchHit[] {
+export function searchSessionTranscripts(db: Database.Database, projectId: string, query: string, scope: 'history' | 'memory' = 'history'): SessionSearchHit[] {
   if (typeof projectId !== 'string' || !/^[a-f0-9-]{36}$/i.test(projectId)) throw new Error('Ungültiges Projekt.');
   const expression = matchExpression(query);
   if (!expression) return [];
@@ -66,6 +70,7 @@ export function searchSessionTranscripts(db: Database.Database, projectId: strin
     JOIN cards c ON c.id = s.card_id
     JOIN agents a ON a.id = s.agent_id
     WHERE session_output_fts MATCH ? AND s.project_id = ? AND s.state != 'running'
+      ${scope === 'memory' ? 'AND ' + memorySessionFilter : ''}
     ORDER BY bm25(session_output_fts), s.started_at DESC
     LIMIT 15
   `).all(expression, projectId) as SearchRow[];

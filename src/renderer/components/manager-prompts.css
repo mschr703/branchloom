@@ -12,13 +12,14 @@
 }
 .manager-prompts-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
 /* The floating chat can be shorter than its expanded composer. */
-.project-chat-compose:has(.manager-prompts-toggle[aria-expanded=true]) {
+.project-chat-compose:has(.manager-prompts-toggle[aria-expanded=true], .team-prompt-sources) {
   flex-shrink: 1;
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
   padding-inline: 4px;
 }
+.cloud-private-compose > .manager-prompts { display: block; min-width: 0; }
 .manager-prompts small, .manager-prompts p { font-size: 13px; color: var(--muted); line-height: 1.4; }
 .manager-prompts > div[id]:not([hidden]) {
   display: grid;

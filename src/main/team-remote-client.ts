@@ -18,6 +18,8 @@ import type { RepoScope } from '../shared/project-repositories';
 import { checkedProfileChange, profileBodyLimit, profileChanged, profileInvalid, profileTaken, profileUnavailable,
   validProfileName, validProfilePicture, validProfileRevision, type MemberProfile, type ProfileChange, type ProfileScope } from '../shared/team-profile';
 import { checkedProjectProfile, checkedProjectProfileInput, projectProfileTaken, type ProjectProfileInput } from '../shared/team-project-profile';
+import { checkedTeamPromptLibrary, checkedTeamPromptRequest, teamPromptFull, type TeamPromptRequest } from '../shared/team-prompts';
+import { assertShareablePrompt } from './team-prompts-safety';
 import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from '../shared/team-agent-setup';
 import { checkedPlanRequest, checkedPlanLibrary, type TeamPlanLibrary, type TeamWorkflowPlanRequest } from '../shared/team-workflow-plan';
 import { checkedTeamCardRelease, checkedTeamCardReleaseResult, gateWithHands, TEAM_RELEASE_ANSWERS, TEAM_RELEASE_BYTES, TEAM_RELEASE_UNSUPPORTED,
@@ -1227,9 +1229,12 @@ export class TeamRemoteClient {
     private readonly messageOutbox?: TeamProjectMessageOutboxStore,
     private readonly cardCreateOutbox?: TeamCardCreateOutboxStore) {}
 
-  private async guardedRequest(target: string, init: RequestInit): Promise<Response> {
+  private async guardedRequest(target: string, init: RequestInit, afterTailnetCheck?: () => Promise<void>): Promise<Response> {
     // A disconnected tailnet must not fall back to a plain route before sending a bearer token.
-    if (teamCoordinatorTransport(new URL(target).origin) === 'tailnet') await this.checkTailnet();
+    if (teamCoordinatorTransport(new URL(target).origin) === 'tailnet') {
+      await this.checkTailnet();
+      if (afterTailnetCheck) await afterTailnetCheck();
+    }
     if (isLanHttpsOrigin(new URL(target).origin) && this.request === fetch) enableLanSystemTrust();
     return this.request(target, { ...init, redirect: 'error' });
   }
@@ -2990,6 +2995,23 @@ export class TeamRemoteClient {
     return { memberId, canStartAgent: grant };
   }
 
+  async teamPrompts(input: TeamPromptRequest, expected?: { memberId: string; fingerprint: string }, current?: () => boolean) {
+    const checked = checkedTeamPromptRequest(input);
+    const { workspaceId, projectId, expectedMemberId, operation } = checked;
+    if (operation.action === 'propose') assertShareablePrompt(operation.prompt);
+    const session = await this.checkoutSession(workspaceId, expected);
+    if (session.memberId !== expectedMemberId) throw new TeamRemoteAccessDeniedError(403);
+    try {
+      const result = await this.authenticated(workspaceId, '/v1/projects/' + projectId + '/prompt-templates',
+        operation.action === 'read' ? undefined : { ...checked }, MAX_RESPONSE, expectedMemberId, 15_000, session, false, current);
+      const library = checkedTeamPromptLibrary(result, checked);
+      for (const entry of library.entries) assertShareablePrompt(entry.prompt);
+      return library;
+    } finally {
+      await this.checkoutSession(workspaceId, session);
+    }
+  }
+
   async projectProfile(input: ProjectProfileInput) {
     const request = checkedProjectProfileInput(input);
     if (request.change && sharedTeamTitle(request.change.name) !== request.change.name) throw Error('Invalid request body');
@@ -3736,8 +3758,14 @@ export class TeamRemoteClient {
             ? { 'X-Branchloom-Invite': 'compact-v1' } : {}),
           ...(body ? { 'Content-Type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-      });
-    } catch { throw new Error('Coordinator is unavailable.'); }
+      }, expectedSession && path.endsWith('/prompt-templates') ? async () => {
+        await this.checkoutSession(workspaceId, expectedSession);
+        if (current && !current()) throw new TeamRemoteAccessDeniedError(403);
+      } : undefined);
+    } catch (error) {
+      if (error instanceof TeamRemoteAccessDeniedError) throw error;
+      throw new Error('Coordinator is unavailable.');
+    }
     // A hosting service can ask for a confirmed GitHub account before someone gets more rights for code.
     if (response.status === 409 && /\/(?:role|agent-start|result-sharing|repositories)$/.test(path)) {
       const reason = memberGithubReason(record(await limitedJson(response.clone(), 2_048).catch(() => null))?.githubIssue);
@@ -3747,6 +3775,7 @@ export class TeamRemoteClient {
       if ([404, 405, 501].includes(response.status)) throw Error(questionsUnsupported);
       if (response.status === 409) throw Error(questionChanged);
     }
+    if (response.status === 422 && path.endsWith('/prompt-templates')) throw Error(teamPromptFull);
     if (!response.ok && path.endsWith('/project-profile')) {
       if (response.status === 404) throw Error(profileUnavailable);
       if (response.status === 422) throw Error(projectProfileTaken);

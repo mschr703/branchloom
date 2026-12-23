@@ -81,6 +81,16 @@ Wähle **Lokal fragen** und markiere bis zu fünf Fundstellen. Hier können auch
 
 **An Ollama senden** übergibt die Frage und die ausgewählten Auszüge an die lokale Instanz. Die nummerierten Quellen unter der Antwort führen zu den gewählten Fundstellen. Prüfe dort Aussagen über Entscheidungen oder Abhängigkeiten. **Stoppen** bricht die Anfrage ab. Eine verspätete Antwort wird verworfen.
 
+Unter einer Antwort öffnet die Quellennummer die Karte oder den Lauf. **Im Graphen zeigen** wechselt in den zugehörigen Ausschnitt. Die App prüft die gewählten Fundstellen erneut, bevor sie eine Antwort zeigt oder einem Treffer folgt. Sie prüft auch beim Wechsel zurück ins Fenster. Hat sich ein Beleg geändert oder ist er weggefallen, blendet sie die betroffene Antwort aus. Wähle die Quellen dann neu aus. Eine erneute Prüfung startet kein Modell.
+
+Liegt eine Karte im Papierkorb, erscheinen weder sie noch ihre Läufe in der Projektsuche. Nach dem Wiederherstellen sind sie wieder auffindbar. Archivierte Karten bleiben in der Wortsuche gekennzeichnet.
+
+### Themen und Navigation
+
+Im Bereich **Beziehungen** zeigt **Themenhinweise** bis zu drei andere aktive Karten mit demselben Planungsbereich oder Label. Unter dem Titel steht jeweils die Übereinstimmung. In einem Teamprojekt zählen nur freigegebene Labels. Die gestrichelte Abgrenzung trennt diese Hinweise von den gespeicherten Verbindungen. Das Öffnen eines Hinweises erzeugt keine Abhängigkeit.
+
+Nach einem Sprung aus der Suche oder aus einem Themenhinweis führt **Zum vorigen Ausschnitt** zur früheren Auswahl mit ihren Filtern zurück. Bei gleichem Aufbau bleiben Zoom und Position erhalten. Ist eine Aufgabe auf eine andere Seite gerückt, folgt die Ansicht ihrer ID. Für die Navigation entlang gespeicherter Verbindungen gibt es weiterhin **Zurück zur Quelle**. Der Verlauf gehört zur offenen Projektansicht und wird beim Projektwechsel gelöscht.
+
 ### Belegte Arbeitsbeziehungen
 
 **Projektwissen → Beziehungen** zeigt eine lesende Karte aus gespeicherten Aufgaben und abgeschlossenen Agentenläufen mit Text. Eine Linie wird ausschließlich aus der gespeicherten `cardId` des Laufs gebildet. Zusätzlich liest die Ansicht ausdrücklich an den sichtbaren Karten gespeicherte Projektdatei- und Ordnerbezüge. Eine Linie zu einer Datei bedeutet nur, dass sie als Kartenkontext gespeichert wurde; sie behauptet keine Codeänderung. Dieselbe Datei erscheint als gemeinsamer Knoten, wenn mehrere sichtbare Aufgaben sie referenzieren. Fehlende Dateien bleiben als nicht verfügbar markiert; misslungene Quellenabfragen kennzeichnen die Karte als unvollständig. Ein Klick zeigt Quelle, Zeitpunkt und verknüpfte Aufgaben; ein Doppelklick oder **Quelle öffnen** führt zur Aufgabe beziehungsweise zum Lauf. Die Karte zeigt vier Aufgaben pro Ausschnitt, höchstens zwei jüngste Läufe und zwei jüngste Datei-/Ordnerbezüge pro Aufgabe und nennt ausgeblendete ältere Bezüge. Weitere Ausschnitte sind über die Pfeile erreichbar. Sie aktualisiert sich mit dem Projektstand, startet keinen Agenten und verändert weder Karten noch Whiteboard.

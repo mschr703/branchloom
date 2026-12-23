@@ -693,6 +693,7 @@ const studio: StudioAPI = {
   createPlanComment: (input) => invoke('createPlanComment', input),
   acceptReviewedPlan: (input) => invoke('acceptReviewedPlan', input),
   discussTaskDraft: (input) => invoke('discussTaskDraft', input),
+  teamPrompts: (input) => invoke('teamPrompts', input),
   personalPrompts: (input) => invoke('personalPrompts', input),
   discussProject: (input) => invoke('discussProject', input),
   listProjectChatThreads: (projectId) => invoke('listProjectChatThreads', projectId),

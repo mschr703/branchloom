@@ -1,0 +1,52 @@
+.team-prompt-sources {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.team-prompt-sources:has(> button[aria-expanded=true]) { flex-basis: 100%; }
+.team-prompt-sources button {
+  min-height: 34px;
+  max-width: 100%;
+  white-space: normal;
+  font-size: 13px;
+}
+.team-prompt-sources .text-button { padding-inline: 4px; }
+.team-prompt-sources p { margin: 0; color: var(--muted); }
+.team-prompt-sources p[role=alert] { color: var(--text); }
+.team-prompt-options {
+  max-height: min(24dvh, 190px);
+  margin-block: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.team-prompt-sources .team-prompt-options label {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 5px 6px;
+  font-size: 14px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.team-prompt-options label:hover { background: var(--surface-2); }
+.team-prompt-options bdi { white-space: pre-wrap; }
+.team-prompt-options input[type=checkbox] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--text);
+}
+.team-prompt-insert { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.team-prompt-insert span { margin-inline-end: auto; font-variant-numeric: tabular-nums; color: var(--muted); }
+.team-prompt-sources :is(button,input):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.team-prompt-sources .team-prompt-options button:focus-visible { outline-offset: -2px; }
+@media (max-width: 700px), (pointer: coarse) {
+  .team-prompt-sources button, .team-prompt-sources .team-prompt-options label { min-height: 44px; }
+}

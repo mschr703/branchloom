@@ -883,6 +883,7 @@ export interface StudioAPI {
   createPlanComment(input: { planId: string; fingerprint: string; line: number; body: string }): Promise<import('./plan-review').PlanComment>;
   acceptReviewedPlan(input: { planId: string; fingerprint: string }): Promise<Workflow>;
   discussTaskDraft(input: { projectId: string; turns: DraftTurn[] }): Promise<TaskDraftReply>;
+  teamPrompts(input: import('./team-prompts').TeamPromptInput): Promise<import('./team-prompts').TeamPromptResult>;
   personalPrompts(input: import('./personal-prompts').PersonalPromptRequest): Promise<import('./personal-prompts').PersonalPromptResult>;
   discussProject(input: ProjectChatInput): Promise<ProjectChatReply>;
   listProjectChatThreads(projectId: string): Promise<import('./project-chat').ProjectChatThreadSummary[]>;

@@ -7,7 +7,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { gitEnvironment, gitOptions } from './worktree-inspection';
 import type Database from 'better-sqlite3';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus, ProjectMemoryMapSources, ProjectMemorySearch, ProjectMemorySearchInput, ProjectMemorySourceDetail, ProjectMemorySourceInput, ProjectMemorySourceKind } from '../shared/project-memory-index';
-import { searchSessionTranscripts } from './session-search';
+import { memorySessionFilter, searchSessionTranscripts } from './session-search';
 import { semanticTextBlocked } from './local-semantic-search';
 import type { StudioStore } from './store';
 
@@ -44,6 +44,8 @@ interface TreeFile { path: string; hash: string; size: number }
 interface IndexedSource { kind: 'commit' | 'code'; sourceId: string; title: string; body: string; updatedAt: string; path: string | null }
 
 export function installProjectMemoryIndex(db: Database.Database): void {
+  db.function('memory_task_body', { deterministic: true }, (description: string, priority: string, labels: string) =>
+    indexedTaskText({ description, priority, labels_json: labels }));
   db.exec(`
     CREATE TABLE IF NOT EXISTS project_memory_sources (
       id INTEGER PRIMARY KEY,
@@ -110,6 +112,17 @@ export function taskSearchBody(description: string, priority: string, labels: st
   return [description.trim(), priority !== 'none' ? `Priorität: ${priority}` : '', labels.length ? `Labels: ${labels.join(', ')}` : ''].filter(Boolean).join('\n');
 }
 
+type CardText = { description: string; priority: string; labels_json: string };
+
+function indexedTaskText(row: CardText) {
+  let labels: string[] = [];
+  try {
+    const parsed: unknown = JSON.parse(row.labels_json);
+    if (Array.isArray(parsed)) labels = parsed.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()));
+  } catch { /* Ignore malformed legacy label metadata in the search excerpt. */ }
+  return taskSearchBody(row.description, row.priority, labels);
+}
+
 export function syncTasks(store: StudioStore, projectId: string, restoreCardId?: string): void {
   store.db.transaction(() => {
     if (!restoreCardId) store.db.prepare(`DELETE FROM project_memory_sources WHERE project_id = ? AND kind = 'task' AND source_id NOT IN (
@@ -117,12 +130,7 @@ export function syncTasks(store: StudioStore, projectId: string, restoreCardId?:
     const rows = store.db.prepare(`SELECT id, title, description, priority, labels_json, updated_at FROM cards WHERE project_id = @projectId
       AND (@id IS NULL OR id=@id) AND id NOT IN (SELECT card_id FROM local_card_trash)`).all({ projectId, id: restoreCardId ?? null }) as Array<{ id: string; title: string; description: string; priority: string; labels_json: string; updated_at: string }>;
     for (const row of rows) {
-      let labels: string[] = [];
-      try {
-        const parsed: unknown = JSON.parse(row.labels_json);
-        if (Array.isArray(parsed)) labels = parsed.filter((item): item is string => typeof item === 'string' && Boolean(item.trim()));
-      } catch { /* Ignore malformed legacy label metadata in the search excerpt. */ }
-      const body = taskSearchBody(row.description, row.priority, labels);
+      const body = indexedTaskText(row);
       putSource(store.db, projectId, { kind: 'task', sourceId: row.id, title: row.title, body, updatedAt: row.updated_at, path: null }, null);
     }
   })();
@@ -259,13 +267,39 @@ function saveState(store: StudioStore, projectId: string, input: Omit<StateRow, 
     .run(projectId, input.git_ref, input.repository, input.project_prefix, new Date().toISOString(), input.state, input.code_files_seen, input.code_files_indexed, input.warning);
 }
 
+// Resolve the current card before ranking or limiting matches. Two edits can share a timestamp.
+// A recent item exposes just the first 220 characters. A match, detail or model input needs the entire text.
+const currentBody = 'memory_task_body(c.description, c.priority, c.labels_json)';
+function visibleIndexRow(preview: boolean) {
+  const match = preview ? `substr(s.body, 1, 220) = substr(${currentBody}, 1, 220)` : `s.body = ${currentBody}`;
+  return `(s.kind != 'task' OR EXISTS (
+    SELECT 1 FROM cards c WHERE c.id = s.source_id AND c.project_id = s.project_id AND c.title = s.title
+      AND NOT EXISTS (SELECT 1 FROM local_card_trash WHERE card_id = c.id) AND ${match}))`;
+}
+
+type Counts = ProjectMemoryIndexStatus['counts'];
+// Cache only counts for the last project. Every hit and its access checks still come from a fresh query.
+const lastCounts = new WeakMap<Database.Database, { projectId: string; version: string; counts: Counts }>();
+function visibleCounts(db: Database.Database, projectId: string): Counts {
+  // Track writes here and in other processes. Never retain the result of a transaction that may roll back.
+  const version = db.inTransaction ? null :
+    `${db.prepare('SELECT total_changes()').pluck().get()}:${db.pragma('data_version', { simple: true })}`;
+  const cached = lastCounts.get(db);
+  if (cached?.projectId === projectId && cached.version === version) return { ...cached.counts };
+  const counts: Counts = { task: 0, conversation: 0, commit: 0, code: 0 };
+  for (const item of db.prepare(`SELECT s.kind, COUNT(*) AS count FROM project_memory_sources s
+    WHERE s.project_id = ? AND ${visibleIndexRow(true)} GROUP BY s.kind`).all(projectId) as Array<{ kind: 'task' | 'commit' | 'code'; count: number }>) counts[item.kind] = item.count;
+  counts.conversation = (db.prepare(`SELECT COUNT(*) AS count FROM sessions s JOIN cards c ON c.id = s.card_id
+    WHERE s.project_id = ? AND s.state != 'running' AND s.output != '' AND ${memorySessionFilter}`).get(projectId) as { count: number }).count;
+  if (version) lastCounts.set(db, { projectId, version, counts: { ...counts } });
+  return counts;
+}
+
 export function projectMemoryIndexStatus(store: StudioStore, projectId: string): ProjectMemoryIndexStatus {
   const project = store.project(projectId);
   const localTaskComparison = !store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId);
   const row = store.db.prepare('SELECT * FROM project_memory_index_state WHERE project_id = ?').get(projectId) as StateRow | undefined;
-  const counts: ProjectMemoryIndexStatus['counts'] = { task: 0, conversation: 0, commit: 0, code: 0 };
-  for (const item of store.db.prepare('SELECT kind, COUNT(*) AS count FROM project_memory_sources WHERE project_id = ? GROUP BY kind').all(projectId) as Array<{ kind: 'task' | 'commit' | 'code'; count: number }>) counts[item.kind] = item.count;
-  counts.conversation = (store.db.prepare("SELECT COUNT(*) AS count FROM sessions WHERE project_id = ? AND state != 'running' AND output != ''").get(projectId) as { count: number }).count;
+  const counts = visibleCounts(store.db, projectId);
   if (row?.git_ref && !scopeMatches(project.path, row)) {
     counts.code = counts.commit = 0;
     return { projectId, localTaskComparison, state: 'idle', indexedAt: null, gitRef: null, counts, codeFilesSeen: 0, codeFilesIndexed: 0,
@@ -342,6 +376,7 @@ function activeTaskSearch(store: StudioStore, projectId: string): ProjectMemoryS
         substr(s.body, 1, 220) AS snippet
       FROM project_memory_sources s JOIN cards c ON c.project_id = s.project_id AND c.id = s.source_id
       WHERE s.project_id = ? AND s.kind = 'task' AND c.archived_at IS NULL
+        AND s.title = c.title AND s.updated_at = c.updated_at AND s.body = ${currentBody}
         AND NOT EXISTS (SELECT 1 FROM local_card_trash WHERE card_id = c.id)
       ORDER BY s.updated_at DESC, s.source_id ASC LIMIT 24`).all(projectId) as SourceRow[];
     const hits = rows.map(sourceHit);
@@ -368,16 +403,19 @@ export function searchProjectMemoryIndex(store: StudioStore, input: ProjectMemor
         snippet(project_memory_source_fts, 1, '', '', ' … ', 22) AS snippet
         FROM project_memory_source_fts JOIN project_memory_sources s ON s.id = project_memory_source_fts.rowid
         WHERE project_memory_source_fts MATCH ? AND s.project_id = ? AND (? = 'all' OR s.kind = ?) AND (s.kind='task' OR s.git_ref=?)
+          AND ${visibleIndexRow(false)}
         ORDER BY bm25(project_memory_source_fts), s.updated_at DESC LIMIT 24`).all(expression, input.projectId, kind, kind, sourceRef) as SourceRow[]
     : store.db.prepare(`SELECT kind, source_id, title, updated_at, git_ref, source_path, substr(body, 1, 220) AS snippet
-        FROM project_memory_sources WHERE project_id = ? AND (? = 'all' OR kind = ?) AND (kind='task' OR git_ref=?)
+        FROM project_memory_sources s WHERE project_id = ? AND (? = 'all' OR kind = ?) AND (kind='task' OR git_ref=?)
+          AND ${visibleIndexRow(true)}
         ORDER BY updated_at DESC LIMIT 24`).all(input.projectId, kind, kind, sourceRef) as SourceRow[];
   const hits = rows.map(sourceHit);
   if (kind === 'all' || kind === 'conversation') {
-    const sessions = expression ? searchSessionTranscripts(store.db, input.projectId, input.query).map((hit) => ({ sessionId: hit.sessionId, cardId: hit.cardId, title: hit.cardTitle, snippet: hit.snippet, updatedAt: hit.startedAt }))
+    const sessions = expression ? searchSessionTranscripts(store.db, input.projectId, input.query, 'memory').map((hit) => ({ sessionId: hit.sessionId, cardId: hit.cardId, title: hit.cardTitle, snippet: hit.snippet, updatedAt: hit.startedAt }))
       : store.db.prepare(`SELECT s.id AS sessionId, s.card_id AS cardId, c.title AS title, substr(s.output, 1, 220) AS snippet,
         COALESCE(s.ended_at, s.started_at) AS updatedAt FROM sessions s JOIN cards c ON c.id = s.card_id
-        WHERE s.project_id = ? AND s.state != 'running' AND s.output != '' ORDER BY s.started_at DESC LIMIT 12`).all(input.projectId) as Array<{ sessionId: string; cardId: string; title: string; snippet: string; updatedAt: string }>;
+        WHERE s.project_id = ? AND s.state != 'running' AND s.output != '' AND ${memorySessionFilter}
+        ORDER BY s.started_at DESC LIMIT 12`).all(input.projectId) as Array<{ sessionId: string; cardId: string; title: string; snippet: string; updatedAt: string }>;
     for (const item of sessions) hits.push({ kind: 'conversation', sourceId: item.sessionId, title: item.title, snippet: cleanSnippet(item.snippet), updatedAt: item.updatedAt, gitRef: null, path: null, cardId: item.cardId, sessionId: item.sessionId });
   }
   const activeCard = store.db.prepare('SELECT archived_at FROM cards WHERE project_id=? AND id=?');
@@ -413,8 +451,8 @@ export function readProjectMemorySource(store: StudioStore, input: ProjectMemory
   store.project(input.projectId);
   if (!['task', 'commit', 'code'].includes(input.kind) || typeof input.sourceId !== 'string' || input.sourceId.length > 600) throw new Error('Ungültige Quelle.');
   const row = store.db.prepare(`SELECT kind, source_id AS sourceId, title, body, updated_at AS updatedAt,
-    git_ref AS gitRef, source_path AS path FROM project_memory_sources
-    WHERE project_id = ? AND kind = ? AND source_id = ?`).get(input.projectId, input.kind, input.sourceId) as ProjectMemorySourceDetail | undefined;
+    git_ref AS gitRef, source_path AS path FROM project_memory_sources s
+    WHERE s.project_id = ? AND s.kind = ? AND s.source_id = ? AND ${visibleIndexRow(false)}`).get(input.projectId, input.kind, input.sourceId) as ProjectMemorySourceDetail | undefined;
   if (row && row.kind !== 'task' && (!row.gitRef || row.gitRef !== currentIndex(store, input.projectId)?.git_ref)) return null;
   return row ?? null;
 }

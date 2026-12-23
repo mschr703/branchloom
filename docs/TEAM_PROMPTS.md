@@ -1,0 +1,30 @@
+# Project prompt templates
+
+Open **Settings → Team → My prompts** in a shared project. The person hosting a local team opens the same controls from the original project. Members who joined it use the shared project entry. A project without a team keeps its personal library.
+
+## Draft a private question
+
+In the private project chat, choose an agent and open **Prompts**. Search by title or description, use the arrow keys to select a result and press Enter to put the question in the composer. Escape closes the list. An existing draft stays in place. The team conversation has no prompt picker.
+
+- **Check board** asks for up to three stalled cards with evidence and a next step. It needs visible open cards. Check coverage in the preview or in the reply.
+- **Review model choices** asks for a recommendation by column. The local project chat already includes column settings. You can also choose which settings to quote in a team project.
+- **Review ideas** lets you select open idea titles and edit the suggested goal. Planning and applying changes are separate actions with their own permission checks.
+- **Suggest prompts** asks for reusable wording from examples you provide. Leave sensitive details out. This command does not search other chats.
+
+Choose columns or titles **before editing** the suggested question. Review the selection and insert it into the draft. If the selection has changed or access is lost, the app leaves the question alone. Once inserted, the excerpt is ordinary text. Edit or remove it before sending. Check the recipient, selected card and the chat’s usual context, which may include previous exchanges. Only sending the message starts the request.
+
+## Suggest a template
+
+1. Save a personal prompt and open it. Use `{project}`, `{card}` or `{selection}` for details that should be supplied later.
+2. Choose **Suggest as a team template**. Review the exact copy, including the name, icon and message. Remove personal details before sharing. Text typed directly into the saved message will be shared.
+3. Choose **Send copy for review**. Your device sends the saved text with its placeholders. Values typed into the preview, favorites, other prompts and local library identifiers stay on the device. Changing or deleting your original later leaves the submitted copy unchanged.
+
+Any active member with project access can suggest a copy. Until publication, only the author and project reviewers can see it. The author can withdraw it. After an interrupted request, reload **Team templates** to check the current state before trying again.
+
+## Review and reuse
+
+In **Team templates**, expand a pending entry and read its text. Project owners and admins with task management and plan approval permissions can publish or decline the suggestion. Publishing needs a separate confirmation, including for your own suggestions. The original author must still have access at publication.
+
+Everyone in the project can now see the template. **Open private copy** opens a new personal draft. Review it and save it if you want to keep it. Publication and copying never send a chat message or start an agent. Removing a published template stops further use from the team list. People keep their own saved copies.
+
+There is room for 50 published templates and 50 pending suggestions per project, with up to 8 pending per author. The coordinator stores shared copies in its project database and keeps a request receipt without the message after removal. Your personal library continues to use protected storage on this device. Both the desktop client and the team host must support team templates. An older host may still support personal prompts while the team list is unavailable.

@@ -126,6 +126,7 @@ import { installDesignChecks } from './design-check-tables';
 import { installBoardReviews, requireBoardReviews, requireReviewableLaunch, requireReviewedColumn } from './board-reviews';
 import { assertNoTeamMemberRun, installTeamWorkspaces } from './team-workspace';
 import { installTeamProjectProfiles } from './team-project-profile';
+import { installTeamPrompts } from './team-prompts';
 import { installHostedAccounts } from './team-hosted-accounts';
 import { installBugReplay, installDesignInspection } from './browser-schema';
 import { installQaCoverage } from './qa-coverage';
@@ -355,6 +356,7 @@ export class StudioStore {
     installTeamBoard(this.db);
     installTeamWorkspaces(this.db);
     installTeamProjectProfiles(this.db);
+    installTeamPrompts(this.db);
     installTeamCoordination(this.db);
     installTeamReviewBase(this.db);
     installHostedAccounts(this.db);

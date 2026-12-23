@@ -150,6 +150,39 @@ it('searches the visible team hint and rechecks access before replacing a pristi
   expect(draft).toHaveBeenCalledExactlyOnceWith(managerPromptText('de')('boardQuestion'));
 });
 
+it.each(['device','cloud','host'] as const)('shows the corresponding source controls only on an untouched team question in %s', async mode => {
+  const {root,click,host,button} = mount();
+  const scope = {projectId:'demo',team:{workspaceId:'team',expectedMemberId:'member'}};
+  const teamBoard = vi.fn(), teamIdeas = vi.fn(), teamWorkspace = vi.fn();
+  vi.stubGlobal('studio',{teamBoard,teamIdeas,teamWorkspace});
+  const t = managerPromptText('de');
+  const draft = vi.fn();
+  const render = (text:string) => act(async () => root.render(<ManagerPrompts mode={mode}
+    scope={scope} project="Fahrräder" hasCards disabled={false} text={text} onDraft={draft} />));
+  await render('');
+  for (const key of managerPrompts) {
+    await click('.manager-prompts-toggle');
+    expect(button('[data-question=board]').textContent).toContain(mode === 'device' ? t('preview') : t('boardHint'));
+    expect(button('[data-question=models]').textContent).toContain(mode === 'host' ? t('ownModels') : t('modelsHint'));
+    await click('[data-question='+key+']');
+    const question = t(`${key}Question`);
+    expect(draft).toHaveBeenLastCalledWith(question);
+    await render(question);
+    const sources = host.querySelector('.team-prompt-sources');
+    if (key === 'ideas' || key === 'models') {
+      expect(sources?.textContent).toContain(key === 'ideas' ? 'Ideentitel auswählen' : 'Spalten auswählen');
+      await render(question + ' Zusatz.');
+      expect(host.querySelector('.team-prompt-sources')).toBeNull();
+      expect(host.querySelector('.manager-prompts-note')?.textContent).toContain(t('review'));
+    } else expect(sources).toBeNull();
+    await render('');
+  }
+  expect(draft).toHaveBeenCalledTimes(4);
+  expect(teamWorkspace).not.toHaveBeenCalled();
+  expect(teamBoard).not.toHaveBeenCalled();
+  expect(teamIdeas).not.toHaveBeenCalled();
+});
+
 it('shows coverage for incomplete boards and sends only the edited draft on explicit submission', async () => {
   const {api,field,click,type,host} = await setup(301);
   await click('.manager-prompts-toggle');

@@ -5,6 +5,7 @@ import { useUiLanguage } from '../ui-language';
 import { managerPrompts, managerPromptText, type ManagerPrompt } from './manager-prompt-language';
 import { ProjectPlanningButton } from './ProjectPlanning';
 import { PersonalPrompts } from './PersonalPrompts';
+import { TeamPromptSources } from './TeamPromptSources';
 import './manager-prompts.css';
 
 type Props = {
@@ -15,12 +16,15 @@ type Props = {
   disabled: boolean;
   text: string;
   pristine?: boolean;
+  mode?: 'cloud' | 'device' | 'host';
+  mayPlanIdeas?: boolean;
   onDraft: (question: string) => void;
   onPlanApplied?: () => unknown;
 };
 
-/** Static text only. The existing composer owns sending, source previews and consent. */
-export function ManagerPrompts({scope, project, hasCards, partial, disabled, text, pristine, onDraft, onPlanApplied}: Props) {
+/** Only fills a draft. The composer still owns sending and consent. */
+export function ManagerPrompts({scope, project, hasCards, partial, disabled, text, pristine, mode = 'device',
+  mayPlanIdeas = true, onDraft, onPlanApplied}: Props) {
   const language = useUiLanguage();
   const t = managerPromptText(language);
   const id = useId();
@@ -33,12 +37,14 @@ export function ManagerPrompts({scope, project, hasCards, partial, disabled, tex
   const [selection, setSelection] = useState<ManagerPrompt>();
   const occupied = !!text && !pristine;
   useEffect(() => { if (!text) setChosen(undefined); }, [text]);
+  const sourceKind = scope.team && (chosen === 'ideas' || chosen === 'models') ? chosen : undefined;
+  const showSources = sourceKind && text === t(`${sourceKind}Question`);
   function hint(key: ManagerPrompt) {
     if (!scope.team && key === 'ideas') return t('ownIdeas');
-    if (!scope.team && key === 'models') return t('ownModels');
+    if ((!scope.team || mode === 'host') && key === 'models') return t('ownModels');
     if (key !== 'board') return t(`${key}Hint`);
     if (!hasCards) return t('empty');
-    return (partial ? t('partial') + ' ' : '') + t(scope.team ? 'preview' : 'boardHint');
+    return (partial ? t('partial') + ' ' : '') + t(scope.team && mode === 'device' ? 'preview' : 'boardHint');
   }
   function canPick(key: ManagerPrompt) {
     return !disabled && !occupied && (key !== 'board' || hasCards);
@@ -126,8 +132,12 @@ export function ManagerPrompts({scope, project, hasCards, partial, disabled, tex
         setLibrary(false); close(); setChosen(undefined); onDraft(message);
       }} />}
     {!open && chosen && text && <div className="manager-prompts-note">
-      <small role="status">{hint(chosen)}</small>
-      {chosen === 'ideas' && <ProjectPlanningButton scope={{...scope,source:'ideas'}} language={language}
+      <small role="status">{sourceKind && !showSources ? t('review') : hint(chosen)}</small>
+      {scope.team && sourceKind && showSources &&
+        <TeamPromptSources key={JSON.stringify([scope.projectId, scope.team.workspaceId, scope.team.expectedMemberId, chosen])}
+          scope={{projectId:scope.projectId, ...scope.team}} kind={sourceKind} question={text} disabled={disabled}
+          limit={mode === 'device' ? 600 : mode === 'cloud' ? 1200 : 4000} onDraft={onDraft} />}
+      {chosen === 'ideas' && mayPlanIdeas && <ProjectPlanningButton scope={{...scope,source:'ideas'}} language={language}
         disabled={disabled} onApplied={onPlanApplied} />}
     </div>}
   </div>;

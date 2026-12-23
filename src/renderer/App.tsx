@@ -1372,6 +1372,7 @@ export function App() {
         {remoteBoard && (privateShown || (cloudChat && privatePage === pageKey)) && <div hidden={selectionChat.active || !privateShown}>
           {cloudChat && remoteMemberId ? <Suspense fallback={<p role="status">{text.loadingChat}</p>}>
             <CloudPrivateChat workspaceId={remoteBoard.workspaceId} projectId={selectedProject} memberId={remoteMemberId}
+              projectName={remoteBoard.projectName}
               initialQuestion={cloudQuestion?.workspaceId === remoteBoard.workspaceId && cloudQuestion.projectId === selectedProject &&
                 cloudQuestion.memberId === remoteMemberId ? cloudQuestion.text : undefined}
               active={privateShown && !selectionChat.active} onPrivateWork={setCloudPrivateWork}
