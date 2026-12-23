@@ -128,6 +128,8 @@ button.team-wb-presence-person:focus-visible { outline: 2px solid var(--focus); 
 .team-wb-ai-discussion summary { cursor: pointer; font-size: 13px; font-weight: 650; }
 .team-wb-ai-discussion > p, .team-wb-ai-discussion small { color: var(--muted, #74747d); font-size: 12px; line-height: 1.45; }
 .team-wb-ai-discussion > p { margin: 9px 0 12px; }
+.team-wb-ai-missing { display: grid; justify-items: start; gap: 8px; margin: 9px 0 12px; }
+.team-wb-ai-missing p { margin: 0; font-size: 12px; line-height: 1.45; }
 .team-wb-ai-discussion label { display: grid; gap: 6px; margin: 10px 0; font-size: 12px; font-weight: 600; }
 .team-wb-ai-discussion textarea, .team-wb-ai-discussion input, .team-wb-ai-discussion select { box-sizing: border-box; width: 100%; padding: 9px; min-height: 36px; resize: vertical;
   border: 1px solid var(--border, #dedcd6); border-radius: 7px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 13px; }

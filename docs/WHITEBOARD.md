@@ -28,6 +28,10 @@ Räumliche Bereiche können beschriftet und in Größe und Lage verändert werde
 
 Ein gespeicherter Entwurf kann ausgewählt und mit dem Projektagenten besprochen werden. Rückfragen verwenden einen begrenzten Gesprächsverlauf; aktuelle gespeicherte Boxen und Projektquellen bleiben die Belege. **In Plan übernehmen** gibt einen gespeicherten Entwurf ausdrücklich frei. Erst freigegebene Elemente dürfen in den Plankontext von Kartenagenten oder Workflow-Planung eingehen. Ein freigegebener Arbeitsschritt oder eine freigegebene Ideen-Notiz lässt sich nach Prüfung ausdrücklich in eine echte Kanban-Karte überführen; die Whiteboard-Box verweist danach auf deren stabile ID. Dafür muss eine Spalte ohne automatischen Agentenstart gewählt und eine laufende Projektwarteschlange pausiert sein. Diese Handlung startet keinen Agenten.
 
+### Wer im Whiteboard antwortet
+
+Auf diesem Gerät antwortet der **Workflow-Agent für Gespräche**, derselbe wie im privaten Projektchat. Name, Modell und Denkstufe stehen vor dem Senden unter dem Fragefeld, das Zahnrad daneben wechselt ihn. Ist keiner gewählt, wählst du ihn dort bewusst aus. Branchloom nimmt nie von allein einen anderen. Hat sich die Auswahl seit der Anzeige geändert, wird nichts gesendet und deine Frage bleibt stehen. Ein laufendes Gespräch geht erst nach deiner Bestätigung an den neuen Agenten.
+
 ## Vorschläge auf der Fläche vergleichen
 
 Der Projektagent kann auf deine Bitte mehrere Änderungen an den ausgewählten Boxen vorschlagen. Für das Team gelten zusätzlich die Hinweise unter **Gemeinsames Team-Whiteboard**. Er kann Boxen verschieben, ändern, ergänzen und entfernen und Verbindungen ziehen, umbenennen oder lösen. Eine reine Frage beantwortet er ohne Vorschlag. Was gespeichert ist, ändert sich dabei nicht.
@@ -61,6 +65,8 @@ Das Team sieht die gespeicherte Größe und Position der Boxen. Die Detailansich
 Der aktualisierte Koordinator sendet für Bilder, lokale Datei- und Ordnerverweise sowie gespeicherte Weblinks einen Platzhalter ohne Titel, Beschreibung, Pfad, URL oder Bilddaten. Ein manuell in eine gewöhnliche Textbox geschriebener Pfad ist Teil des sichtbaren Textes. Das Öffnen des Whiteboards erteilt keine Freigabe für Teampläne oder Aufgabenstarts.
 
 Ausgeblendete lokale Anhänge stehen als Endpunkte nicht zur Auswahl. Hat sich seit der Vorschau eine der beiden Boxen im angezeigten Teamstand geändert, wähle die Endpunkte erneut. Eine konkurrierende Änderung an einer gespeicherten Linie blockiert das Überschreiben der anderen Fassung. Der eigene Text bleibt zum Kopieren sichtbar.
+
+Für **Auswahl mit AI besprechen** ist der eingestellte Team-Manager vorausgewählt, wenn du ihn in diesem Projekt fragen darfst. Fehlt er, nennt Branchloom den Grund: noch nicht gewählt, auf diesem Gerät nicht einsatzbereit, keine Rechte, Projekt pausiert oder gerade nicht prüfbar. **Erneut prüfen** fragt neu ab. Du kannst stattdessen selbst den Codex-Workflow-Agenten oder Ollama wählen. Von allein wechselt der Anbieter nicht. Ändert sich der gewählte Agent oder sein Modell, beginnt das Gespräch neu.
 
 Bittest du den Codex-Agenten bei ausgewählten Boxen um Änderungen, erscheint auch hier ein Vorschlag auf der Fläche, wie unter **Vorschläge auf der Fläche vergleichen** beschrieben. Bis zum Übernehmen siehst nur du ihn. **Übernehmen** speichert die gewählten Änderungen gemeinsam als Teamentwurf oder gar nicht. Ändert jemand währenddessen eine betroffene Stelle, trägt sie **Inzwischen geändert**. Wähle sie ab oder lass den Vorschlag anpassen. Bestätigte Planelemente bleiben unverändert. Bricht die Verbindung beim Übernehmen ab, liegt die Änderung als ein Eintrag in der lokalen Warteliste. Der Vorschlag braucht das Recht, Entwürfe zu bearbeiten, und einen Koordinator, der gemeinsame Änderungen unterstützt. Sonst beantwortet der Agent nur Fragen.
 

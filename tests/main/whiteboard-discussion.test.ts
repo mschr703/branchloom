@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StudioStore } from '../../src/main/store';
 import { acceptWhiteboardNodeDraft, createWhiteboardEdge, createWhiteboardNode, previewWhiteboardTaskPromotion, promoteWhiteboardNodeToCard, updateWhiteboardEdge, updateWhiteboardNode, whiteboardSnapshot } from '../../src/main/whiteboard';
-import { discussWhiteboardSelection } from '../../src/main/whiteboard-discussion';
+import { discussWhiteboardSelection as discuss } from '../../src/main/whiteboard-discussion';
+import { projectChatSettings } from '../../src/main/project-chat-recipient';
+import { recipientChanged } from '../../src/shared/project-chat';
 import { savedWhiteboardCardContext, savedWhiteboardProjectContext } from '../../src/main/whiteboard-card-context';
 import { SessionRunner } from '../../src/main/cli';
 import { saveIdea } from '../../src/main/ideas';
@@ -25,6 +27,10 @@ function fixture() {
   store.saveWorkflowAgentSettings({ agentId: agent.id, model: 'test-model', effort: 'low' });
   return { store, project, card };
 }
+
+/** Ask the agent that is shown right now, as the Whiteboard does. */
+const discussWhiteboardSelection = (store: StudioStore, input: Omit<Parameters<typeof discuss>[1], 'recipientKey'>, execute?: Parameters<typeof discuss>[2]) =>
+  discuss(store, { recipientKey: projectChatSettings(store).recipient!.key, ...input }, execute);
 
 function overviewSelection(count: number) {
   const { store, project } = fixture();
@@ -316,6 +322,27 @@ describe('selected Whiteboard discussion', () => {
         citedProjectSourceIds: [], suggestedTitle: '', suggestedDescription: '' }));
     })).rejects.toThrow('während der Antwort');
     store.close();
+  });
+
+  it('answers only with the agent, model and level that were shown before sending', async () => {
+    const { store, input, nodes } = overviewSelection(2);
+    try {
+      const recipientKey = projectChatSettings(store).recipient!.key;
+      const calls: string[][] = [];
+      const execute = async (call: { args: string[]; outputPath: string }) => {
+        calls.push(call.args);
+        writeFileSync(call.outputPath, modelAnswer([nodes[0]!.id]));
+      };
+      await discuss(store, { ...input, recipientKey }, execute as never);
+      expect(calls[0]).toEqual(expect.arrayContaining(['test-model', 'model_reasoning_effort="low"']));
+      const settings = store.workflowAgentSettings();
+      store.saveWorkflowAgentSettings({ ...settings, effort: 'high' });
+      await expect(discuss(store, { ...input, recipientKey }, execute as never)).rejects.toThrow(recipientChanged);
+      await expect(discuss(store, input as never, execute as never)).rejects.toThrow(recipientChanged);
+      store.saveWorkflowAgentSettings({ agentId: null, model: null, effort: null });
+      await expect(discuss(store, { ...input, recipientKey }, execute as never)).rejects.toThrow(recipientChanged);
+      expect(calls).toHaveLength(1);
+    } finally { store.close(); }
   });
 
   it('does not send secrets from selected boxes to a model', async () => {

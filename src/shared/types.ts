@@ -425,7 +425,7 @@ export interface StudioAPI {
   teamCardBrief(input: import('./team-card-brief').TeamCardBriefRequest): Promise<import('./team-card-brief').TeamCardBrief | null>;
   teamCardDraft(input: DraftReadTarget): Promise<import('../main/team-card-draft').TeamCardDraft>;
   teamWhiteboard(input: { workspaceId: string; projectId: string; expectedMemberId?: string }): Promise<import('./team-whiteboard').TeamWhiteboardSnapshot>;
-  whiteboardManager(input: import('./device-manager').DeviceManagerScope): Promise<import('./team-whiteboard-ai').TeamWhiteboardManager | null>;
+  whiteboardManager(input: import('./device-manager').DeviceManagerScope): Promise<import('./team-whiteboard-ai').WhiteboardManagerState>;
   localOllamaModels(): Promise<string[]>;
   discussTeamWhiteboardSelection(input: import('./team-whiteboard-ai').TeamWhiteboardAiInput):
     Promise<import('./team-whiteboard-ai').TeamWhiteboardAiReply>;

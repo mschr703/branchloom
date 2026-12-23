@@ -10,6 +10,7 @@ import { describeProposal, proposalGuide, proposalSchema, readProposal, whiteboa
 import { localWhiteboardAttachment } from './team-whiteboard-projection';
 import { runIsolatedTextReview } from './device-manager-cli';
 import { isVisualReviewer } from './visual-review-cli';
+import { requireProjectRecipient } from './project-chat-recipient';
 import { requireWhiteboardManager, type WhiteboardManagerSource } from './team-whiteboard-manager';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
@@ -24,15 +25,16 @@ const schema = { type: 'object', additionalProperties: false, required: ['answer
 const editSchema = { ...schema, required: [...schema.required, 'changes'], properties: { ...schema.properties, changes: proposalSchema } };
 
 type Remote = Pick<TeamRemoteClient, 'workspace' | 'whiteboard' | 'postProjectMessage'>;
-type Dependencies = { fetchImpl?: typeof fetch; store?: Pick<StudioStore, 'workflowAgentSettings' | 'agent'>;
+type Dependencies = { fetchImpl?: typeof fetch; store?: StudioStore;
   whiteboardProfiles?: WhiteboardManagerSource };
 
-function codexProfile(store: Dependencies['store']) {
+function codexProfile(store: Dependencies['store'], recipientKey: unknown) {
   const settings = store?.workflowAgentSettings();
   if (!store || !settings?.agentId) throw new Error('Wähle in den Einstellungen einen Codex-Workflow-Agenten.');
   const profile = store.agent(settings.agentId);
   const agent = { ...profile, model: settings.model ?? profile.model };
   if (!isVisualReviewer(agent)) throw new Error('Wähle ein aktives Codex-Standardprofil ohne eigene Startoptionen.');
+  requireProjectRecipient(store, recipientKey);
   return { agent, effort: settings.effort, model: 'Codex · ' + (agent.model ?? 'Standard') };
 }
 
@@ -153,7 +155,7 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
       !Number.isSafeInteger(input.consent.expectedBoardRevision) || input.model !== undefined || input.thinkingMode !== undefined)
       throw new Error('Bestätige die aktuelle Auswahl vor jeder Anfrage an Codex.');
   } else {
-    if ((input.provider !== undefined && input.provider !== 'ollama') || input.consent !== undefined || input.managerKey !== undefined || input.proposal !== undefined)
+    if ((input.provider !== undefined && input.provider !== 'ollama') || input.consent !== undefined || input.managerKey !== undefined || input.recipientKey !== undefined || input.proposal !== undefined)
       throw new Error('Invalid plan provider.');
     if (typeof input.model !== 'string' || !MODEL.test(input.model) || input.model.includes('://'))
       throw new Error('Choose an installed local Ollama model.');
@@ -176,7 +178,7 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
   const managerScope = { workspaceId: input.workspaceId, projectId: input.projectId, memberId: before.memberId };
   const codex = input.provider !== 'codex' ? null : input.managerKey
     ? await requireWhiteboardManager(deps.whiteboardProfiles, managerScope, input.managerKey)
-    : codexProfile(deps.store);
+    : codexProfile(deps.store, input.recipientKey);
   const model = codex?.model ?? input.model!;
   if (input.history !== undefined && (!Array.isArray(input.history) || input.history.length > 4))
     throw new Error('Local plan history must contain at most four turns.');
@@ -188,7 +190,7 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
       prior.workspaceId !== input.workspaceId || prior.projectId !== input.projectId ||
       prior.memberId !== before.memberId || prior.sourceFingerprint !== before.sourceFingerprint ||
       (prior.provider ?? 'ollama') !== (input.provider ?? 'ollama') ||
-      prior.managerKey !== input.managerKey ||
+      prior.managerKey !== input.managerKey || prior.recipientKey !== input.recipientKey ||
       prior.model !== model || typeof prior.answer !== 'string' || !prior.answer.trim() ||
       prior.answer.length > 1_500 || !Array.isArray(prior.citedNodeIds) || prior.citedNodeIds.length > 12 ||
       prior.citedNodeIds.some((id) => typeof id !== 'string' || !sourceIds.has(id)))
@@ -261,7 +263,7 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
   return { workspaceId: input.workspaceId, projectId: input.projectId, memberId: before.memberId,
     sourceFingerprint: before.sourceFingerprint, sources: before.selection.sources,
     connections: before.selection.connections,
-    model, ...(codex ? { provider: 'codex' as const } : {}), ...(input.managerKey && {managerKey:input.managerKey}),
+    model, ...(codex ? { provider: 'codex' as const } : {}), ...(input.managerKey ? {managerKey:input.managerKey} : input.recipientKey && {recipientKey:input.recipientKey}),
     ...(edits && { proposal }), ...(refused && { proposalRefused: true as const }),
     answer: citedNodeIds.length || proposal.length ? reply.answer.trim() : 'The selected boxes do not support a reliable answer. Ask a narrower question.',
     citedNodeIds };

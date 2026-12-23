@@ -33,6 +33,7 @@ import { TeamSharedWhiteboard } from '../../src/renderer/components/TeamSharedWh
 import { StudioStore } from '../../src/main/store';
 import { applyTeamWhiteboardMutation, readTeamWhiteboard } from '../../src/main/team-whiteboard';
 import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace } from '../../src/main/team-workspace';
+import { workflowAgentSettings } from './whiteboard-planner';
 
 // The canvas is simulated. Everything it saves goes through the real rules of the team host.
 let folder: string, store: StudioStore, projectId: string, me: string, other: string;
@@ -89,7 +90,7 @@ beforeEach(() => {
         return result;
       } catch (reason) { if (String(reason).includes('changed')) entry.state = 'conflict'; throw reason; }
     },
-    discussTeamWhiteboardSelection: ask, pendingTeamWhiteboardMutations: async () => [...waiting],
+    workflowAgentSettings, discussTeamWhiteboardSelection: ask, pendingTeamWhiteboardMutations: async () => [...waiting],
     discardTeamWhiteboardMutation: async ({ mutationId }: { mutationId: string }) => { waiting = waiting.filter(item => item.mutationId !== mutationId); },
     listTeamPlanRequests: async () => [], setTeamWhiteboardSelection: async () => undefined, stopTeamWhiteboardWatch: async () => undefined,
     startTeamWhiteboardWatch: async (input: { watchId: string }) => { watchId = input.watchId; },

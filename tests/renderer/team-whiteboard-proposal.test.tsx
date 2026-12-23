@@ -33,6 +33,7 @@ vi.mock('@xyflow/react', async importOriginal => {
 import { TeamSharedWhiteboard } from '../../src/renderer/components/TeamSharedWhiteboard';
 import { useWhiteboardChatHost, WhiteboardChat } from '../../src/renderer/components/WhiteboardChat';
 import { CardChatLayout } from '../../src/renderer/components/useChatPlacement';
+import { workflowAgentSettings } from './whiteboard-planner';
 
 const at = '2026-01-01';
 const node = (id: string, x: number, extra: Partial<TeamWhiteboardNode> = {}): TeamWhiteboardNode => ({ id, projectId: 'p', title: id, description: '', x, y: 80,
@@ -95,7 +96,7 @@ beforeEach(() => {
   let listener: (event: TeamWhiteboardWindowEvent) => void = () => undefined, watchId = '';
   emit = async payload => { await act(async () => listener({ watchId, ...payload } as TeamWhiteboardWindowEvent)); };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('studio', { teamWhiteboard: load, mutateTeamWhiteboard: mutate, discussTeamWhiteboardSelection: ask,
+  vi.stubGlobal('studio', { teamWhiteboard: load, mutateTeamWhiteboard: mutate, workflowAgentSettings, discussTeamWhiteboardSelection: ask,
     pendingTeamWhiteboardMutations: async () => waiting, discardTeamWhiteboardMutation: drop, listTeamPlanRequests: async () => [],
     setTeamWhiteboardSelection: async () => undefined, stopTeamWhiteboardWatch: async () => undefined,
     startTeamWhiteboardWatch: async (input: { watchId: string }) => { watchId = input.watchId; },

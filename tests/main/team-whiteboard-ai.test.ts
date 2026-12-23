@@ -7,6 +7,9 @@ import type { TeamWhiteboardSnapshot } from '../../src/shared/team-whiteboard';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX, type TeamWhiteboardAiInput } from '../../src/shared/team-whiteboard-ai';
 import { discussTeamWhiteboardSelection, localOllamaModels, shareTeamWhiteboardAiDraft } from '../../src/main/team-whiteboard-ai';
 import type { TeamRemoteClient } from '../../src/main/team-remote-client';
+import type { StudioStore } from '../../src/main/store';
+import { projectChatSettings } from '../../src/main/project-chat-recipient';
+import { recipientChanged } from '../../src/shared/project-chat';
 
 // Exercise the real isolated launcher, JSONL reader and cleanup without starting a process.
 const pipe = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), event: '' }));
@@ -111,10 +114,12 @@ describe('isolated Codex team discussion', () => {
     const consent = { confirmed: true as const, expectedMemberId: memberId, expectedBoardRevision: 1 };
     const input: TeamWhiteboardAiInput = { projectId, workspaceId, provider: 'codex',
       question: current.input.question, nodeIds: current.input.nodeIds, consent };
+    const profiles = store as unknown as StudioStore;
+    const shown = () => projectChatSettings(profiles).recipient?.key;
     const ask = (request: TeamWhiteboardAiInput = input) =>
-      discussTeamWhiteboardSelection(current.remote, request, { store, ...current.deps });
+      discussTeamWhiteboardSelection(current.remote, { recipientKey: shown(), ...request } as TeamWhiteboardAiInput, { store: profiles, ...current.deps });
     answer({ answer: 'Review the first source.', citedNodeIds: ['B1'] });
-    return { ...current, memberId, agent, settings, input, consent, ask };
+    return { ...current, memberId, agent, settings, input, consent, ask, shown };
   }
 
   afterEach(() => {
@@ -178,6 +183,21 @@ describe('isolated Codex team discussion', () => {
     expect(pipe.start).not.toHaveBeenCalled();
     expect(current.fetchImpl).not.toHaveBeenCalled();
     expect(current.postProjectMessage).not.toHaveBeenCalled();
+  });
+
+  it('answers only with the workflow agent, model and level that were shown before sending', async () => {
+    const current = codexFixture();
+    const recipientKey = current.shown()!;
+    const reply = await current.ask({ ...current.input, recipientKey } as TeamWhiteboardAiInput);
+    expect(reply).toMatchObject({ recipientKey, model: 'Codex · configured-model' });
+    const history = [{ question: 'Before', reply }];
+    current.settings.effort = 'high';
+    await expect(current.ask({ ...current.input, recipientKey } as TeamWhiteboardAiInput)).rejects.toThrow(recipientChanged);
+    await expect(current.ask({ ...current.input, recipientKey: undefined } as TeamWhiteboardAiInput)).rejects.toThrow(recipientChanged);
+    // The earlier answers belong to the previous choice, even with the same model name.
+    await expect(current.ask({ ...current.input, history })).rejects.toThrow('no longer matches');
+    expect(pipe.start).toHaveBeenCalledOnce();
+    expect(pipe.start.mock.calls[0]![2].stdin).not.toContain(recipientKey);
   });
 
   it('resolves Codex aliases for a full compact team selection and withholds an answer after an account switch', async () => {

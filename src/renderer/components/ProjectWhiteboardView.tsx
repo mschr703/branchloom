@@ -10,8 +10,8 @@ type Hosted = { workspaceId: string; memberId: string; canEdit: boolean; canProp
 type Route = { kind: 'loading' } | { kind: 'local' } | { kind: 'hosted'; value: Hosted } | { kind: 'error'; message: string };
 
 /** A hosted project must never enter the local-only Whiteboard editor. */
-export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openNodeId, registerLeaveGuard, sketch, onSketchClosed }: {
-  snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; openNodeId?: string | null;
+export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpenAgents, openNodeId, registerLeaveGuard, sketch, onSketchClosed }: {
+  snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenAgents?: () => void; openNodeId?: string | null;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
   /** Only a local whiteboard shows a sketch from the private chat. */
   sketch?: SketchRequest | null; onSketchClosed?: () => void;
@@ -50,6 +50,6 @@ export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea
     projectId={projectId} memberId={route.value.memberId} board={route.value.board} canEdit={route.value.canEdit} canProposePlan={route.value.canProposePlan} canAcceptPlan={route.value.canAcceptPlan}
     onOpenCard={onOpenCard} openNodeId={openNodeId} registerLeaveGuard={registerLeaveGuard} />;
   return <Suspense fallback={<p className="content-message" role="status">Whiteboard wird geladen…</p>}>
-    <LocalWhiteboardView snapshot={snapshot} mutate={mutate} onOpenCard={onOpenCard} onOpenIdea={onOpenIdea} openNodeId={openNodeId} registerLeaveGuard={registerLeaveGuard} sketch={sketch} onSketchClosed={onSketchClosed} />
+    <LocalWhiteboardView snapshot={snapshot} mutate={mutate} onOpenCard={onOpenCard} onOpenIdea={onOpenIdea} onOpenAgents={onOpenAgents} openNodeId={openNodeId} registerLeaveGuard={registerLeaveGuard} sketch={sketch} onSketchClosed={onSketchClosed} />
   </Suspense>;
 }

@@ -29,6 +29,7 @@ vi.mock('@xyflow/react', async () => {
 });
 
 import { WhiteboardView } from '../../src/renderer/components/WhiteboardView';
+import { planner, workflowAgentSettings } from './whiteboard-planner';
 
 const node = (id: string, x: number): WhiteboardNode => ({ id, projectId: 'p', title: id, description: '', x, y: 80,
   width: 220, height: null, shape: 'card', reference: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' });
@@ -46,7 +47,7 @@ describe('Whiteboard selected-area discussion', () => {
       suggestedTitle:'Route', suggestedDescription:'Vom Hafen zum Wald', suggestedNodeId:'',
     });
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    vi.stubGlobal('studio', {
+    vi.stubGlobal('studio', { workflowAgentSettings,
       whiteboard: async () => ({ nodes: [node('Harbour', 0), node('Forest', 240)].map(n => ({...n, planState:'draft'})), edges: [] }),
       whiteboardFreeLines: async () => [],
       discussWhiteboardSelection: ask,
@@ -55,7 +56,7 @@ describe('Whiteboard selected-area discussion', () => {
       const [visible, setVisible] = useState(false);
       const chat = useWhiteboardChatHost('p', visible, () => { setVisible(true); return true; }, closeChat);
       return <WhiteboardChat.Provider value={chat.bridge}>
-        <WhiteboardView snapshot={{ project: { id: 'p', name:'Demo' }, cards: [] } as ProjectSnapshot}
+        <WhiteboardView snapshot={{ project: { id: 'p', name:'Demo' }, agents: [planner], cards: [] } as unknown as ProjectSnapshot}
           mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />
         <div className="private" hidden={!chat.active} ref={chat.setSlot} />
       </WhiteboardChat.Provider>;
@@ -115,7 +116,7 @@ describe('Whiteboard selected-area discussion', () => {
     const nodes = Array.from({ length: 15 }, (_, i) => node('draft-' + i, 100 + i * 10));
     const ask = vi.fn().mockRejectedValue(new Error('test model offline'));
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    vi.stubGlobal('studio', {
+    vi.stubGlobal('studio', { workflowAgentSettings,
       whiteboard: async () => ({ nodes, edges: [] }),
       whiteboardFreeLines: async () => [],
       discussWhiteboardSelection: ask,
@@ -127,7 +128,7 @@ describe('Whiteboard selected-area discussion', () => {
     };
     try {
       await act(async () => root.render(<WhiteboardView
-        snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [] } as ProjectSnapshot}
+        snapshot={{ project: { id: 'p', name: 'Sample' }, agents: [planner], cards: [] } as unknown as ProjectSnapshot}
         mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />));
       const canvas = host.querySelector<HTMLElement>('.wb-canvas')!;
       const all = () => canvas.querySelector<HTMLButtonElement>('.wb-select-all')!;
@@ -174,7 +175,7 @@ describe('Whiteboard selected-area discussion', () => {
       document.body.append(host);
       const root = createRoot(host);
       vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-      vi.stubGlobal('studio', {
+      vi.stubGlobal('studio', { workflowAgentSettings,
         whiteboard: async () => ({ nodes: [node('a', 100)], edges: [] }),
         whiteboardFreeLines: async () => [],
       });
@@ -182,7 +183,7 @@ describe('Whiteboard selected-area discussion', () => {
         .find(button => button.textContent?.includes(label))!.click();
       try {
         await act(async () => root.render(<WhiteboardView
-          snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [] } as ProjectSnapshot}
+          snapshot={{ project: { id: 'p', name: 'Sample' }, agents: [planner], cards: [] } as unknown as ProjectSnapshot}
           mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />));
         const canvas = host.querySelector<HTMLElement>('.wb-canvas')!;
         host.getBoundingClientRect = () => new DOMRect(196, 46, 812, 609);
@@ -211,13 +212,13 @@ describe('Whiteboard selected-area discussion', () => {
     const updateWhiteboardNode = vi.fn(async (input: Partial<WhiteboardNode>) => ({ ...saved, title: input.title ?? saved.title, updatedAt: '2026-01-02' }));
     let leaveGuard = () => true;
     const registerLeaveGuard = (guard: () => boolean) => { leaveGuard = guard; return () => { leaveGuard = () => true; }; };
-    Object.defineProperty(window, 'studio', { configurable: true, value: {
+    Object.defineProperty(window, 'studio', { configurable: true, value: { workflowAgentSettings,
       whiteboard: vi.fn().mockResolvedValue({ nodes: [saved, node('b', 420)], edges: [] }), whiteboardFreeLines: vi.fn().mockResolvedValue([]), updateWhiteboardNode,
     } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
     try {
-      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [] } as ProjectSnapshot}
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, agents: [planner], cards: [] } as unknown as ProjectSnapshot}
         mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} registerLeaveGuard={registerLeaveGuard} />); });
       await act(async () => { button('Box a wählen')!.click(); });
       const title = host.querySelector<HTMLInputElement>('.wb-inspector input[data-wb-field="title"]')!;
@@ -255,14 +256,14 @@ describe('Whiteboard selected-area discussion', () => {
           ideaSource: { title: 'Source idea', body: 'Original source', updatedAt: '2026-01-01' } }],
       projectSources: [], connections: [{ id: 'a-b', sourceId: 'a', targetId: 'b', label: '', updatedAt: '2026-01-01',
         planState: 'draft', runDependency: null }], suggestedTitle: 'Review the connection', suggestedDescription: 'Check the handoff.' });
-    Object.defineProperty(window, 'studio', { configurable: true, value: {
+    Object.defineProperty(window, 'studio', { configurable: true, value: { workflowAgentSettings,
       whiteboard: vi.fn().mockResolvedValue({ nodes: [{ ...node('a', 100), title: 'Old board title', reference: { kind: 'card', cardId: 'card-1' } }, { ...node('b', 420), reference: { kind: 'card', cardId: 'card-2' }, sourceIdeaId: 'idea-1' }], edges: [{ id: 'a-b', projectId: 'p', sourceId: 'a', targetId: 'b', label: '', lineStyle: 'solid', endMarker: 'none', planState: 'draft', cardId: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' }] }),
       whiteboardFreeLines: vi.fn().mockResolvedValue([]), discussWhiteboardSelection, createWhiteboardNode, ideas,
     } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
     try {
-      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, agents: [planner], cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       expect(host.querySelector('.wb-connection-index button')?.textContent).toContain('Current board title → b');
       await act(async () => { (host.querySelector('.wb-connection-index button') as HTMLButtonElement).click(); });
       expect(host.querySelector('.wb-inspector > p')?.textContent).toContain('Current board title → b');
@@ -289,15 +290,15 @@ describe('Whiteboard selected-area discussion', () => {
       expect(host.querySelector('button[title="Box auf der Arbeitsfläche hervorheben"]')?.textContent).toBe('Current board title');
       await act(async () => { (host.querySelector('button[title="Box auf der Arbeitsfläche hervorheben"]') as HTMLButtonElement).click(); });
       expect(host.querySelector('[data-node-id="a"]')?.classList.contains('wb-node-discussion-focus')).toBe(true);
-      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Renamed board title', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, agents: [planner], cards: [{ id: 'card-1', title: 'Renamed board title', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       expect(host.querySelector('.wb-cited-sources')?.textContent).toContain('Current board title · Quelle geändert');
       expect(host.querySelector('.wb-discussion-stale')?.textContent).toContain('Stelle die Frage erneut');
       expect(button('Vorschlag als Notiz entwerfen')?.disabled).toBe(true);
-      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }, { id: 'card-2', title: 'Renamed b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, agents: [planner], cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }, { id: 'card-2', title: 'Renamed b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       expect(host.querySelector('.wb-cited-sources')?.textContent).not.toContain('Quelle geändert');
       expect(host.querySelector('.wb-discussion-stale')?.textContent).toContain('ausgewählte Quelle');
       expect(button('Vorschlag als Notiz entwerfen')?.disabled).toBe(true);
-      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, agents: [planner], cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       const question = host.querySelector<HTMLTextAreaElement>('.wb-discussion textarea')!;
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(question, 'What is the next review step?');
@@ -316,10 +317,10 @@ describe('Whiteboard selected-area discussion', () => {
       const lateIdeaCheck = new Promise<typeof idea[]>((resolve) => { finishIdeaCheck = resolve; });
       ideas.mockImplementationOnce(() => lateIdeaCheck);
       await act(async () => { button('Vorschlag als Notiz entwerfen')!.click(); });
-      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Renamed during check', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, agents: [planner], cards: [{ id: 'card-1', title: 'Renamed during check', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       await act(async () => { finishIdeaCheck([idea]); await lateIdeaCheck; });
       expect(host.textContent).not.toContain('Notiz · Entwurf');
-      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, agents: [planner], cards: [{ id: 'card-1', title: 'Current board title', columnId: 'todo' }, { id: 'card-2', title: 'b', columnId: 'todo' }] } as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       await act(async () => { button('Vorschlag als Notiz entwerfen')!.click(); });
       expect(host.textContent).toContain('Notiz · Entwurf');
       expect(host.querySelector<HTMLTextAreaElement>('.wb-inspector textarea[maxlength="2121"]')?.value).toBe('Review the connection\nCheck the handoff.');
@@ -341,7 +342,7 @@ describe('Whiteboard selected-area discussion', () => {
     const priorAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     const saved = { ...node('a', 100), title: 'Original title', description: 'Original context', planState: 'accepted' as const };
     const updateWhiteboardNode = vi.fn().mockResolvedValue(saved);
-    Object.defineProperty(window, 'studio', { configurable: true, value: {
+    Object.defineProperty(window, 'studio', { configurable: true, value: { workflowAgentSettings,
       whiteboard: vi.fn().mockResolvedValue({ nodes: [saved], edges: [] }), whiteboardFreeLines: vi.fn().mockResolvedValue([]),
       discussWhiteboardSelection: vi.fn().mockResolvedValue({ answer: 'Clarify the context.', citedNodeIds: [saved.id],
         citedProjectSourceIds: [], sources: [{ id: saved.id, shape: saved.shape, title: saved.title,
@@ -353,7 +354,7 @@ describe('Whiteboard selected-area discussion', () => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(label));
     try {
-      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, cards: [] } as ProjectSnapshot}
+      await act(async () => { root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Sample' }, agents: [planner], cards: [] } as unknown as ProjectSnapshot}
         mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />); });
       await act(async () => { button('Bereich wählen')!.click(); });
       await act(async () => { button('Rechteck um zwei Boxen')!.click(); });

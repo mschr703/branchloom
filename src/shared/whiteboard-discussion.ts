@@ -9,6 +9,8 @@ export interface WhiteboardDiscussionInput {
   projectId: string;
   nodeIds: string[];
   question: string;
+  /** The agent, model and level shown before sending. Another choice must not answer unseen. */
+  recipientKey: string;
   draft?: WhiteboardDiscussionDraft | null;
   /** Optional recent turns for a follow-up. Untrusted conversation text, never evidence. */
   history?: Array<{ role: 'user' | 'assistant'; text: string }>;

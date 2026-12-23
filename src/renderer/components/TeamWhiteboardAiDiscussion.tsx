@@ -3,8 +3,14 @@ import { useChatBesideCard } from './useChatPlacement';
 import { WhiteboardChatPanel, useSelectionChat, useSelectionLabels } from './WhiteboardChat';
 import { WhiteboardProposal, type ProposalReview } from './WhiteboardProposal';
 import { useProposalText } from './whiteboard-proposal-language';
-import type { TeamWhiteboardAiReply, TeamWhiteboardAiTurn, TeamWhiteboardManager } from '../../shared/team-whiteboard-ai';
-import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../shared/team-whiteboard-ai';
+import { agentSetup } from './AgentSetup';
+import { agentSetupText } from './agent-setup-language';
+import { chatAgentText } from './chat-agent-language';
+import { projectChatText } from './project-chat-language';
+import { useWhiteboardManagerText } from './whiteboard-manager-language';
+import { recipientChanged, type ProjectChatRecipient } from '../../shared/project-chat';
+import type { TeamWhiteboardAiReply, TeamWhiteboardAiTurn, TeamWhiteboardManager, WhiteboardManagerMissing, WhiteboardManagerState } from '../../shared/team-whiteboard-ai';
+import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX, whiteboardManagerChanged } from '../../shared/team-whiteboard-ai';
 import type { TeamWhiteboardSnapshot } from '../../shared/team-whiteboard';
 
 function errorText(reason: unknown): string {
@@ -27,7 +33,12 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   const t = useSelectionLabels();
   const [provider, setProvider] = useState<'' | 'manager' | 'ollama' | 'codex'>('');
   const [manager, setManager] = useState<TeamWhiteboardManager | null>(null);
+  const text = useWhiteboardManagerText();
+  const [missing, setMissing] = useState<WhiteboardManagerMissing>();
+  const [workflow, setWorkflow] = useState<ProjectChatRecipient | null>();
   const [checking, setChecking] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const checkAgain = () => setAttempt(value => value + 1);
   const [inlineOpen, setInlineOpen] = useState(false);
   const selectedManager = provider === 'manager' ? manager : null;
   const [reviewRevision, setReviewRevision] = useState<number | null>(null);
@@ -51,7 +62,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
   const codex = provider === 'codex' || provider === 'manager';
   const protectedSource = codex && snapshot.nodes.some(node => node.localAttachment && nodeIds.includes(node.id));
   const reviewing = codex && reviewRevision === snapshot.revision && !unavailable && !protectedSource;
-  const askDisabled = !provider || checking || (provider === 'manager' && !manager) || unavailable || asking || sharing || !question.trim() || question.length > 2_000 ||
+  const askDisabled = !provider || checking || (provider === 'manager' && !manager) || (provider === 'codex' && !workflow) || unavailable || asking || sharing || !question.trim() || question.length > 2_000 ||
     (codex ? protectedSource : modelStatus === 'loading' || !model.trim());
 
   useEffect(() => () => { modelRequest.current += 1; }, []);
@@ -93,20 +104,34 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     if (!visible || unavailable) { setReviewRevision(null); setChecking(false); return; }
     let ignore = false;
     setChecking(true);
-    const resolve = async () => {
-      const current = await window.studio.whiteboardManager?.({ workspaceId, projectId, memberId });
-      return current ?? null;
-    };
-    void resolve().catch(() => null).then(current => {
+    const resolve = async (): Promise<WhiteboardManagerState> => window.studio.whiteboardManager({ workspaceId, projectId, memberId });
+    void resolve().catch((): WhiteboardManagerState => ({ manager: null, missing: 'unreachable' })).then(({ manager: current, missing: reason }) => {
       if (ignore) return;
-      if (current?.key !== manager?.key) {
-        setManager(current);
-        if (!provider || provider === 'manager') chooseProvider(current ? 'manager' : '');
-      }
       setChecking(false);
+      setMissing(reason);
+      // Main checks the manager again before sending. A lost connection alone must not end the conversation.
+      if (current?.key === manager?.key || (manager && reason === 'unreachable')) return;
+      setManager(current);
+      if (provider && provider !== 'manager') return;
+      chooseProvider(current ? 'manager' : '');
+      if (manager && current) setNotice(text.changed);
     });
     return () => { ignore = true; };
-  }, [visible, unavailable, workspaceId, projectId, memberId]);
+  }, [visible, unavailable, workspaceId, projectId, memberId, attempt]);
+
+  useEffect(() => {
+    if (provider !== 'codex') return;
+    let ignore = false;
+    const resolve = async () => (await window.studio.workflowAgentSettings('private')).recipient ?? null;
+    void resolve().catch(() => null).then(current => {
+      if (ignore) return;
+      setWorkflow(current);
+      if (!workflow || current?.key === workflow.key) return;
+      forgetConversation();
+      if (turns.length) setNotice(text.changed);
+    });
+    return () => { ignore = true; };
+  }, [provider, visible, attempt]);
 
   // A host revision invalidates a visible model draft even if the box remains selected.
   useEffect(() => {
@@ -131,11 +156,16 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     }
   }, [snapshot, turns, applying, applied]);
 
-  function chooseProvider(next: typeof provider) {
+  function forgetConversation() {
     generation.current += 1;
     proposal?.review.discard();
-    setProvider(next); setReviewRevision(null);
-    setReply(null); setTurns([]); setShareBody(''); setMutationId(''); setError(''); setNotice('');
+    setReviewRevision(null);
+    setReply(null); setTurns([]); setShareBody(''); setMutationId('');
+  }
+
+  function chooseProvider(next: typeof provider) {
+    forgetConversation();
+    setProvider(next); setError(''); setNotice('');
     if (next === 'ollama' && modelStatus === 'idle') void loadModels();
   }
 
@@ -151,7 +181,7 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     try {
       const request = { workspaceId, projectId, nodeIds: [...nodeIds], question: asked, ...(history.length ? { history } : {}) };
       const result = await window.studio.discussTeamWhiteboardSelection(codex
-        ? { ...request, provider: 'codex', ...(selectedManager && { managerKey: selectedManager.key }), ...(current.length && { proposal: current }), consent: { confirmed: true, expectedMemberId: memberId, expectedBoardRevision: snapshot.revision } }
+        ? { ...request, provider: 'codex', ...(selectedManager ? { managerKey: selectedManager.key } : { recipientKey: workflow!.key }), ...(current.length && { proposal: current }), consent: { confirmed: true, expectedMemberId: memberId, expectedBoardRevision: snapshot.revision } }
         : { ...request, model: model.trim(), thinkingMode });
       if (generation.current !== scope) return;
       if (result.workspaceId !== workspaceId || result.projectId !== projectId || result.memberId !== memberId ||
@@ -163,8 +193,12 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
       setTurns([...history.slice(-3), { question: asked, reply: result }]);
       setQuestion('');
       if (result.citedNodeIds.length) setShareBody(`Zu ${result.sources.map((source) => source.title).join(' / ')}:\n${result.answer}\nQuellen: ${result.sources.filter((source) => result.citedNodeIds.includes(source.id)).map((source) => `${source.title} (Revision ${source.revision})`).join(', ')}`);
-    } catch (reason) { if (generation.current === scope) setError(errorText(reason)); }
-    finally { if (generation.current === scope) setAsking(false); }
+    } catch (reason) {
+      if (generation.current !== scope) return;
+      const message = errorText(reason);
+      setError(message === recipientChanged ? projectChatText[text.language].changedRecipient : message);
+      if (message === recipientChanged || message === whiteboardManagerChanged) checkAgain();
+    } finally { if (generation.current === scope) setAsking(false); }
   }
 
   const earlierTurns = reply ? turns.slice(0, -1) : turns;
@@ -191,16 +225,23 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     <WhiteboardProposal team review={proposal.review} busy={applying} blocked={unavailable || asking}
       onReveal={chatCovers ? chat.finish : undefined} onApply={proposal.onApply} onShow={proposal.onShow} />
     {applied && !asking && !reply && <p className="team-wb-ai-notice" role="status">{applied}</p>}</>;
+  const recipient = provider === 'manager' ? selectedManager : workflow;
+  const again = <button type="button" data-team-wb-ai="recheck" onClick={checkAgain}>{agentSetupText(text.language)('recheck')}</button>;
   const content = <>
     <label>{t[3]}<select data-team-wb-ai="provider" value={provider} disabled={checking || asking || sharing}
       onChange={event => chooseProvider(event.currentTarget.value as typeof provider)}>
       <option value="" disabled>{checking ? t[6] : t[3]}</option>
-      {manager && <option value="manager">{t[4]} · {manager.name} · Codex{manager.model && ' · ' + manager.model}{manager.effort && ' · ' + manager.effort}</option>}
+      {manager && <option value="manager">{t[4]} · {manager.name}</option>}
       <option value="ollama">Ollama auf diesem Gerät</option>
       <option value="codex">Codex · Workflow-Agent</option>
     </select></label>
+    {missing && (!provider || provider === 'manager') && <div data-team-wb-ai="missing" className="team-wb-ai-missing" role="status">
+      <p>{text.missing(missing)}{!provider && ' ' + text.choose}</p>{again}</div>}
     {codex ? <>
-      <p>{selectedManager ? selectedManager.name : 'Der eingestellte Codex-Workflow-Agent'} nutzt OpenAI. Die Antwort bleibt privat, bis du sie teilst.</p>
+      {recipient ? <p data-team-wb-ai="recipient">{projectChatText[text.language].recipient} · {agentSetup({ ...recipient, kind: 'codex' }, text.language)}.
+        {' '}Codex nutzt OpenAI. Die Antwort bleibt privat, bis du sie teilst.</p>
+        : <div data-team-wb-ai="recipient" className="team-wb-ai-missing" role="status">
+          <p>{workflow === null ? text.workflowMissing : chatAgentText[text.language].checking}</p>{workflow === null && again}</div>}
       {protectedSource && <p role="alert">Entferne lokale Anhänge aus der Auswahl für Codex.</p>}
     </> : provider === 'ollama' ? <>
     <p>Ollama auf diesem Gerät erhält den Projektnamen, deine Frage, {nodeIds.length} {nodeIds.length === 1 ? 'gespeicherte Box' : 'gespeicherte Boxen'}{nodeIds.length > 12 ? ' als kompakte Übersicht' : ''} und bis zu 24 Verbindungen. Nur du siehst die Antwort, bis du sie teilst.</p>

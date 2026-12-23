@@ -33,6 +33,7 @@ vi.mock('@xyflow/react', async importOriginal => {
 });
 
 import { WhiteboardView } from '../../src/renderer/components/WhiteboardView';
+import { planner, workflowAgentSettings } from './whiteboard-planner';
 import { useWhiteboardChatHost, WhiteboardChat } from '../../src/renderer/components/WhiteboardChat';
 import { CardChatLayout } from '../../src/renderer/components/useChatPlacement';
 
@@ -71,12 +72,12 @@ beforeEach(async () => {
   for (const mock of [ask, apply, step]) mock.mockReset();
   saved = { nodes: [node('Einwurf', 0), node('Preis', 300), node('Ausgabe', 600)], edges: [line], history: { undo: false, redo: false } };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('studio', { whiteboard: async () => saved, whiteboardFreeLines: async () => [], discussWhiteboardSelection: ask,
+  vi.stubGlobal('studio', { workflowAgentSettings, whiteboard: async () => saved, whiteboardFreeLines: async () => [], discussWhiteboardSelection: ask,
     applyWhiteboardChanges: apply, stepWhiteboard: step });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Automat' }, cards: [] } as unknown as ProjectSnapshot}
+  await act(async () => root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Automat' }, agents: [planner], cards: [] } as unknown as ProjectSnapshot}
     mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} />));
   await click(find('.wb-select-all'));
   ask.mockResolvedValue(answer({ proposal }));
@@ -146,7 +147,7 @@ describe('comparing proposed Whiteboard edits', () => {
         const [visible, setVisible] = useState(false);
         const bridge = useWhiteboardChatHost('p', visible, () => { setVisible(true); return true; }, () => { closed(); setVisible(false); });
         return <WhiteboardChat.Provider value={bridge.bridge}><CardChatLayout.Provider value={layout}>
-          <WhiteboardView snapshot={{ project: { id: 'p', name: 'Automat' }, cards: [] } as unknown as ProjectSnapshot}
+          <WhiteboardView snapshot={{ project: { id: 'p', name: 'Automat' }, agents: [planner], cards: [] } as unknown as ProjectSnapshot}
             mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} /></CardChatLayout.Provider>
           <div className="chat" ref={bridge.setSlot} /></WhiteboardChat.Provider>;
       }

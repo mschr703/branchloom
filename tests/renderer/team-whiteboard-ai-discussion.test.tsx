@@ -5,7 +5,8 @@ import { createRoot } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { TeamWhiteboardAiDiscussion } from '../../src/renderer/components/TeamWhiteboardAiDiscussion';
 import type { TeamWhiteboardAiReply } from '../../src/shared/team-whiteboard-ai';
-import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../../src/shared/team-whiteboard-ai';
+import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX, whiteboardManagerChanged } from '../../src/shared/team-whiteboard-ai';
+import { recipientChanged } from '../../src/shared/project-chat';
 import type { TeamWhiteboardSnapshot } from '../../src/shared/team-whiteboard';
 
 const workspaceId = 'workspace';
@@ -19,6 +20,8 @@ const reply: TeamWhiteboardAiReply = { workspaceId, projectId, memberId,
   sourceFingerprint: 'a'.repeat(64), sources: [source], connections: [],
   answer: 'Build the page, then review it.', citedNodeIds: [nodeId], model: 'qwen3:4b-instruct' };
 const previousStudio = window.studio;
+const workflowAgent = { key: 'w1', name: 'Planer', model: 'plan-model', effort: 'medium' };
+const workflowAgentSettings = async () => ({ agentId: 'a', model: null, effort: null, recipient: workflowAgent });
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true); });
 afterEach(() => { vi.unstubAllGlobals(); });
 afterEach(() => { Object.defineProperty(window, 'studio', { configurable: true, value: previousStudio }); });
@@ -52,7 +55,7 @@ it('requires a separate Codex confirmation for every question and never transfer
   const codexReply = { ...reply, provider: 'codex', model: 'Codex · Standard' };
   const discussTeamWhiteboardSelection = vi.fn().mockResolvedValue(codexReply);
   const shareTeamWhiteboardAiDraft = vi.fn();
-  const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft });
+  const mounted = mount({ workflowAgentSettings, discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft });
   const { provider, button, choose, click } = codexControls(mounted.host);
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
@@ -68,7 +71,7 @@ it('requires a separate Codex confirmation for every question and never transfer
     await click('review');
     await click('confirm');
     expect(discussTeamWhiteboardSelection).toHaveBeenCalledExactlyOnceWith({
-      workspaceId, projectId, provider: 'codex', question: 'Review this?', nodeIds: [nodeId],
+      workspaceId, projectId, provider: 'codex', recipientKey: 'w1', question: 'Review this?', nodeIds: [nodeId],
       consent: { confirmed: true, expectedMemberId: memberId, expectedBoardRevision: 1 },
     });
     expect(mounted.host.textContent).toContain(reply.answer);
@@ -91,7 +94,7 @@ it('requires a separate Codex confirmation for every question and never transfer
 
 it('invalidates Codex confirmation when a snapshot changes, protects local attachments and never falls back', async () => {
   const discussTeamWhiteboardSelection = vi.fn().mockRejectedValue(new Error('Codex offline'));
-  const mounted = mount({ discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft: vi.fn() });
+  const mounted = mount({ workflowAgentSettings, discussTeamWhiteboardSelection, shareTeamWhiteboardAiDraft: vi.fn() });
   const { provider, button, choose, click } = codexControls(mounted.host);
   try {
     await act(async () => { mounted.root.render(mounted.view()); });
@@ -373,11 +376,11 @@ function PrivateHost({ children }: { children: ReactNode }) {
 
 it('opens the current manager in private and detaches the selection without leaking it to a new conversation', async () => {
   const manager = { name:'Ria', key:'profile1', model:'example-model', effort:'high' };
-  const whiteboardManager = vi.fn().mockResolvedValue(manager);
+  const whiteboardManager = vi.fn().mockResolvedValue({ manager });
   const localOllamaModels = vi.fn();
   const discussTeamWhiteboardSelection = vi.fn().mockResolvedValue({ ...reply, model:'Codex · example-model',
     provider:'codex', managerKey:manager.key });
-  const mounted = mount({ whiteboardManager, localOllamaModels, discussTeamWhiteboardSelection });
+  const mounted = mount({ whiteboardManager, workflowAgentSettings, localOllamaModels, discussTeamWhiteboardSelection });
   const { host } = mounted;
   const { provider, click, choose } = codexControls(host);
   const launch = async () => act(async () => host.querySelector<HTMLButtonElement>('aside button')!.click());
@@ -389,7 +392,8 @@ it('opens the current manager in private and detaches the selection without leak
     expect(host.querySelector('aside textarea')).toBeNull();
     expect(host.querySelector('[data-private-slot]')?.textContent).toContain('Saved plan');
     expect(provider().value).toBe('manager');
-    expect(provider().selectedOptions[0]!.textContent).toContain('Ria · Codex · example-model · high');
+    expect(provider().selectedOptions[0]!.textContent).toContain('Ria');
+    expect(host.querySelector('[data-team-wb-ai="recipient"]')?.textContent).toContain('Ria · Codex · example-model · High');
     expect(localOllamaModels).not.toHaveBeenCalled();
     expect(discussTeamWhiteboardSelection).not.toHaveBeenCalled();
     await typeInto(host.querySelector('textarea')!, 'Sort the selected notes');
@@ -404,7 +408,7 @@ it('opens the current manager in private and detaches the selection without leak
     await act(async () => host.querySelector<HTMLButtonElement>('.wb-chat-context button')!.click());
     expect(host.textContent).toContain('Other private conversation');
     expect(host.textContent).not.toContain('Saved plan');
-    whiteboardManager.mockResolvedValue(null);
+    whiteboardManager.mockResolvedValue({ manager: null, missing: 'none' });
     await launch();
     expect(provider().value).toBe('');
     expect(host.querySelector('textarea')!.disabled).toBe(true);
@@ -412,5 +416,119 @@ it('opens the current manager in private and detaches the selection without leak
     expect(localOllamaModels).not.toHaveBeenCalled();
     await choose('codex');
     expect(host.querySelector('textarea')!.disabled).toBe(false);
+  } finally { await mounted.unmount(); }
+});
+
+const ria = { name:'Ria', key:'profile1', model:'example-model', effort:'high' };
+const openChat = (host: HTMLElement) => act(async () => host.querySelector<HTMLButtonElement>('aside button')!.click());
+const missingLine = (host: HTMLElement) => host.querySelector('[data-team-wb-ai="missing"]');
+
+it.each([
+  ['none', 'noch kein Manager gewählt'], ['unusable', 'nicht einsatzbereit'], ['rights', 'Rechten'],
+  ['paused', 'pausiert'], ['unreachable', 'nicht geprüft'],
+])('says why the manager is missing (%s) and leaves the choice to the person', async (missing, text) => {
+  const whiteboardManager = vi.fn().mockResolvedValue({ manager: null, missing });
+  const localOllamaModels = vi.fn(), discussTeamWhiteboardSelection = vi.fn();
+  const mounted = mount({ whiteboardManager, localOllamaModels, workflowAgentSettings, discussTeamWhiteboardSelection });
+  const { host } = mounted;
+  const { provider, click, choose } = codexControls(host);
+  try {
+    await act(async () => { mounted.root.render(<PrivateHost>{mounted.view()}</PrivateHost>); });
+    await openChat(host);
+    expect(missingLine(host)?.textContent).toContain(text);
+    expect(provider().value).toBe('');
+    expect(localOllamaModels).not.toHaveBeenCalled();
+    whiteboardManager.mockResolvedValue({ manager: ria });
+    await click('recheck');
+    expect(whiteboardManager).toHaveBeenCalledTimes(2);
+    expect(provider().value).toBe('manager');
+    expect(missingLine(host)).toBeNull();
+    // A deliberate other choice needs no reminder of the missing manager.
+    whiteboardManager.mockResolvedValue({ manager: null, missing });
+    await choose('codex');
+    expect(missingLine(host)).toBeNull();
+    expect(discussTeamWhiteboardSelection).not.toHaveBeenCalled();
+  } finally { await mounted.unmount(); }
+});
+
+it('shows the new manager after a refused question and keeps the text unsent', async () => {
+  const whiteboardManager = vi.fn().mockResolvedValueOnce({ manager: ria })
+    .mockResolvedValue({ manager: { ...ria, key:'profile2', effort:'low' } });
+  const discussTeamWhiteboardSelection = vi.fn().mockRejectedValueOnce(
+    new Error(`Error invoking remote method 'studio:discussTeamWhiteboardSelection': Error: ${whiteboardManagerChanged}`));
+  const mounted = mount({ whiteboardManager, discussTeamWhiteboardSelection });
+  const { host } = mounted;
+  const { provider, button, click } = codexControls(host);
+  try {
+    await act(async () => { mounted.root.render(<PrivateHost>{mounted.view()}</PrivateHost>); });
+    await openChat(host);
+    await typeInto(host.querySelector('textarea')!, 'Sort the selected notes');
+    await click('review');
+    await click('confirm');
+    expect(whiteboardManager).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-team-wb-ai="recipient"]')?.textContent).toContain('Low');
+    expect(host.querySelector('textarea')!.value).toBe('Sort the selected notes');
+    expect(host.querySelector('[role="status"].team-wb-ai-notice')?.textContent).toContain('hat sich geändert');
+    expect(button('confirm')).toBeNull();
+    expect(discussTeamWhiteboardSelection).toHaveBeenCalledOnce();
+    discussTeamWhiteboardSelection.mockResolvedValue({ ...reply, model:'Codex · example-model', provider:'codex', managerKey:'profile2' });
+    await click('review');
+    await click('confirm');
+    expect(discussTeamWhiteboardSelection.mock.calls[1]![0]).toMatchObject({ managerKey:'profile2', question:'Sort the selected notes' });
+    expect(host.textContent).toContain(reply.answer);
+  } finally { await mounted.unmount(); }
+});
+
+it('keeps the private conversation when the manager cannot be checked for a moment', async () => {
+  const whiteboardManager = vi.fn().mockResolvedValue({ manager: ria });
+  const discussTeamWhiteboardSelection = vi.fn().mockResolvedValue({ ...reply, model:'Codex · example-model', provider:'codex', managerKey:ria.key });
+  const mounted = mount({ whiteboardManager, discussTeamWhiteboardSelection });
+  const { host } = mounted;
+  const { provider, click } = codexControls(host);
+  try {
+    await act(async () => { mounted.root.render(<PrivateHost>{mounted.view()}</PrivateHost>); });
+    await openChat(host);
+    await typeInto(host.querySelector('textarea')!, 'Sort the selected notes');
+    await click('review');
+    await click('confirm');
+    await act(async () => host.querySelector<HTMLButtonElement>('.wb-chat-context button')!.click());
+    whiteboardManager.mockResolvedValue({ manager: null, missing: 'unreachable' });
+    await openChat(host);
+    expect(provider().value).toBe('manager');
+    expect(host.textContent).toContain(reply.answer);
+    expect(missingLine(host)?.textContent).toContain('nicht geprüft');
+    whiteboardManager.mockResolvedValue({ manager: null, missing: 'rights' });
+    await click('recheck');
+    expect(provider().value).toBe('');
+    expect(host.textContent).not.toContain(reply.answer);
+    expect(missingLine(host)?.textContent).toContain('Rechten');
+  } finally { await mounted.unmount(); }
+});
+
+it('names the workflow agent before sending and never lets a changed one answer unseen', async () => {
+  const settings = vi.fn().mockResolvedValueOnce({ agentId:'a', recipient:null }).mockImplementation(workflowAgentSettings);
+  const discussTeamWhiteboardSelection = vi.fn().mockRejectedValueOnce(new Error(recipientChanged));
+  const mounted = mount({ workflowAgentSettings: settings, discussTeamWhiteboardSelection });
+  const { host } = mounted;
+  const { button, choose, click } = codexControls(host);
+  const line = () => host.querySelector('[data-team-wb-ai="recipient"]')?.textContent;
+  try {
+    await act(async () => { mounted.root.render(mounted.view()); });
+    await choose('codex');
+    expect(settings).toHaveBeenLastCalledWith('private');
+    expect(line()).toContain('Noch kein Codex-Agent');
+    await typeInto(host.querySelector('textarea')!, 'What next?');
+    expect(button('review')!.disabled).toBe(true);
+    await click('recheck');
+    expect(line()).toContain('Planer · Codex · plan-model · Medium');
+    await click('review');
+    settings.mockResolvedValue({ agentId:'a', recipient:{ ...workflowAgent, key:'w2', effort:'high' } });
+    await click('confirm');
+    expect(discussTeamWhiteboardSelection.mock.calls[0]![0]).toMatchObject({ recipientKey:'w1' });
+    expect(line()).toContain('High');
+    expect(host.querySelector('.team-wb-ai-error')?.textContent).toContain('Es wurde nichts gesendet');
+    expect(host.querySelector('textarea')!.value).toBe('What next?');
+    expect(button('confirm')).toBeNull();
+    expect(discussTeamWhiteboardSelection).toHaveBeenCalledOnce();
   } finally { await mounted.unmount(); }
 });

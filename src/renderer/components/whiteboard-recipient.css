@@ -1,0 +1,5 @@
+.wb-recipient { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.wb-recipient > small { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.wb-recipient > p { flex-basis: 100%; margin: 0; color: var(--text); font-size: 12px; line-height: 1.45; }
+.wb-recipient .project-agent-choose { border: 1px solid var(--border); background: transparent; color: var(--text); }
+.wb-recipient .project-agent-choose:is(:hover, [aria-expanded='true']):enabled { background: var(--surface-3); }

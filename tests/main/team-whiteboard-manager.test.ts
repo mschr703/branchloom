@@ -6,6 +6,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import type { DeviceManagerSettings } from '../../src/shared/device-manager';
 import type { TeamWhiteboardAiInput } from '../../src/shared/team-whiteboard-ai';
 import { StudioStore } from '../../src/main/store';
+import { projectChatSettings } from '../../src/main/project-chat-recipient';
 import { setProjectRunPause } from '../../src/main/project-pause';
 import { rememberPlanningProfile } from '../../src/main/project-planning-profile';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
@@ -40,19 +41,22 @@ function fixture(hosted = false) {
   const workspace = vi.fn(async () => ({ member:{id:memberId,workspaceId,role:'owner',revokedAt:null},projects:[project] }));
   const checkoutSession = vi.fn(async () => ({...session}));
   const postProjectMessage = vi.fn();
-  const remote = { workspace, checkoutSession, postProjectMessage, whiteboard:vi.fn(async () => ({projectId,revision:1,
+  const board = vi.fn(async () => ({projectPauseState:'active'}));
+  const remote = { workspace, checkoutSession, postProjectMessage, board, whiteboard:vi.fn(async () => ({projectId,revision:1,
     nodes:[{id:nodeId,projectId,title:'Station',description:'Test signal',planState:'draft',revision:1}],edges:[]})) } as unknown as TeamRemoteClient;
   const profiles = { store,remote,manager };
-  const display = () => whiteboardManager(profiles,scope);
+  const state = () => whiteboardManager(profiles,scope);
+  const display = async () => (await state()).manager;
   const fetchImpl = vi.fn();
   const workflow = vi.spyOn(store,'workflowAgentSettings').mockReturnValue({agentId:other.id,model:other.model,effort:'low'});
   const ask = (managerKey: string | undefined, history?: TeamWhiteboardAiInput['history']) =>
     discussTeamWhiteboardSelection(remote,{projectId,workspaceId,nodeIds:[nodeId],question:'Private test question',
-      provider:'codex',managerKey,history,consent:{confirmed:true,expectedBoardRevision:1,expectedMemberId:memberId}},
+      provider:'codex',managerKey,history,
+      ...(managerKey === undefined && {recipientKey:projectChatSettings(store).recipient!.key}),consent:{confirmed:true,expectedBoardRevision:1,expectedMemberId:memberId}},
       {store,whiteboardProfiles:profiles,fetchImpl});
   const result = () => ({answer:'Private reply',citedNodeIds:['B1']});
   launch.mockReset().mockImplementation(async () => result());
-  return { store,scope,remote,checkoutSession,agent,other,config,session,project,manager,ask,display,workflow,
+  return { state,board,store,scope,remote,checkoutSession,agent,other,config,session,project,manager,ask,display,workflow,
     workspace,fetchImpl,result,postProjectMessage };
 }
 
@@ -143,4 +147,50 @@ it.each(['effort','rights','session','revision'])('suppresses an answer after a 
   expect(launch).toHaveBeenCalledOnce();
   expect(f.workflow).not.toHaveBeenCalled();
   expect(f.postProjectMessage).not.toHaveBeenCalled();
+});
+
+it('says why no manager can answer instead of hiding every reason behind the same empty choice', async () => {
+  const f = fixture();
+  const missing = async () => {
+    const state = await f.state();
+    expect(state.manager).toBeNull();
+    return state.missing;
+  };
+  expect((await f.state()).missing).toBeUndefined();
+  f.config.agentId = null;
+  expect(await missing()).toBe('none');
+  f.config.agentId = randomUUID();
+  expect(await missing()).toBe('unusable');
+  f.config.agentId = f.agent.id;
+  const profile = f.store.agent(f.agent.id);
+  f.store.saveAgent({...profile,enabled:false});
+  expect(await missing()).toBe('unusable');
+  f.store.saveAgent(profile);
+  f.project.canStartAgent = false;
+  expect(await missing()).toBe('rights');
+  f.project.canStartAgent = true;
+  // The manager service refuses other admins and paused projects with the same code.
+  f.manager.settings.mockRejectedValue(new Error('DEVICE_MANAGER_DENIED'));
+  expect(await missing()).toBe('rights');
+  f.board.mockResolvedValue({projectPauseState:'paused'});
+  expect(await missing()).toBe('paused');
+  f.manager.settings.mockRejectedValue(new Error('DEVICE_MANAGER_UNAVAILABLE'));
+  expect(await missing()).toBe('unreachable');
+  f.manager.settings.mockResolvedValue(f.config);
+  setProjectRunPause(f.store,{projectId:f.scope.projectId,paused:true});
+  expect(await missing()).toBe('paused');
+  setProjectRunPause(f.store,{projectId:f.scope.projectId,paused:false});
+  f.checkoutSession.mockRejectedValueOnce(new Error('private server detail'));
+  const offline = await f.state();
+  expect(offline).toEqual({manager:null,missing:'unreachable'});
+  f.checkoutSession.mockRejectedValueOnce(new Error('Team access was revoked or is unavailable.'));
+  expect(await missing()).toBe('rights');
+  expect((await f.state()).manager?.name).toBe(f.agent.name);
+  expect(f.workflow).not.toHaveBeenCalled();
+});
+
+it('tells the host of a local team that no manager is chosen yet', async () => {
+  const f = fixture(true);
+  f.store.db.prepare('UPDATE team_manager_settings SET agent_id=NULL WHERE workspace_id=?').run(f.scope.workspaceId);
+  expect(await f.state()).toEqual({manager:null,missing:'none'});
 });

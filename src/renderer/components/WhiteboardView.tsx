@@ -4,6 +4,7 @@ import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whit
 import { WhiteboardSelectAll, WhiteboardTools } from './WhiteboardTools';
 import { useChatBesideCard } from './useChatPlacement';
 import { useSelectionChat, WhiteboardChatPanel } from './WhiteboardChat';
+import { useWhiteboardRecipient, WhiteboardRecipient } from './WhiteboardRecipient';
 import { useWhiteboardLeaveNotice } from './WhiteboardLeaveNotice';
 import { WhiteboardUndo } from './WhiteboardUndo';
 import { WhiteboardSelectionBar } from './WhiteboardSelectionBar';
@@ -191,7 +192,7 @@ function IdeaLineage({ projectId, sourceIdeaId, onOpenIdea }: { projectId: strin
   </details>;
 }
 
-export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openNodeId, registerLeaveGuard, sketch, onSketchClosed }: { sketch?: SketchRequest | null; onSketchClosed?: () => void; snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; openNodeId?: string | null; registerLeaveGuard?: (guard: () => boolean) => () => void }) {
+export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpenAgents, openNodeId, registerLeaveGuard, sketch, onSketchClosed }: { sketch?: SketchRequest | null; onSketchClosed?: () => void; snapshot: ProjectSnapshot; mutate: Mutate; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenAgents?: () => void; openNodeId?: string | null; registerLeaveGuard?: (guard: () => boolean) => () => void }) {
   const tx = useWorkspaceText();
   const shapeOptions = useMemo(() => baseShapeOptions.map(item => ({ ...item, label: tx(item.label) })), [tx]);
   const projectId = snapshot.project.id;
@@ -261,6 +262,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   const [ideaSourceCheck, setIdeaSourceCheck] = useState<{ reply: WhiteboardDiscussionReply; states: Record<string, 'current' | 'changed' | 'removed'>; failed: boolean } | null>(null);
   const [ideaSourceCheckBusy, setIdeaSourceCheckBusy] = useState(false);
   const [areaHistory, setAreaHistory] = useState<Array<{ role: 'user' | 'assistant'; text: string }>>([]);
+  const recipient = useWhiteboardRecipient(areaHistory.length > 0);
   const [pendingRevision, setPendingRevision] = useState<StagedWhiteboardRevision | null>(null);
   const [revisionNotice, setRevisionNotice] = useState(false);
   const [areaFocusId, setAreaFocusId] = useState<string | null>(null);
@@ -1244,13 +1246,15 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
   }
 
   async function explainArea(draft: WhiteboardDiscussionDraft | null = null) {
-    if (activeAreaRequest.current !== null || areaIds.length === 0) return;
+    const recipientKey = recipient.key;
+    if (activeAreaRequest.current !== null || areaIds.length === 0 || !recipientKey) return;
+    recipient.accept();
     const ids = [...areaIds];
     const request = ++areaRequest.current;
     activeAreaRequest.current = request;
     setAreaBusy(true); setAreaError(''); setAreaReply(null); setAreaFocusId(null); setProposalApplied(false);
     try {
-      const reply = await window.studio.discussWhiteboardSelection({ projectId, nodeIds: ids, question: areaQuestion, draft, history: areaHistory.slice(-6),
+      const reply = await window.studio.discussWhiteboardSelection({ projectId, nodeIds: ids, question: areaQuestion, recipientKey, draft, history: areaHistory.slice(-6),
         ...(review.chosen.length && { proposal: review.chosen }) });
       if (latestProjectId.current === projectId && request === areaRequest.current) {
         setAreaReply(reply);
@@ -1259,7 +1263,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
         if (selectionChat.active) setAreaQuestion('');
         setAreaHistory((current) => [...current, { role: 'user' as const, text: areaQuestion.slice(0, 1500) }, { role: 'assistant' as const, text: reply.answer.slice(0, 1500) }].slice(-6));
       }
-    } catch (reason) { if (latestProjectId.current === projectId && request === areaRequest.current) setAreaError(message(reason)); }
+    } catch (reason) { if (latestProjectId.current === projectId && request === areaRequest.current) setAreaError(recipient.refused(message(reason)) ?? message(reason)); }
     finally { if (activeAreaRequest.current === request) { activeAreaRequest.current = null; if (latestProjectId.current === projectId) setAreaBusy(false); } }
   }
 
@@ -1636,7 +1640,8 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
             event.preventDefault();
             if (!areaBusy && areaQuestion.trim()) void explainArea(pending);
           }} /></label>
-      <button className="secondary-button wb-chat-submit" type="button" disabled={areaBusy || !areaIds.length || !areaQuestion.trim()}
+      <WhiteboardRecipient state={recipient} agents={snapshot.agents ?? []} disabled={areaBusy} onOpenAgents={onOpenAgents} />
+      <button className="secondary-button wb-chat-submit" type="button" disabled={areaBusy || !recipient.key || !areaIds.length || !areaQuestion.trim()}
         onClick={() => void explainArea(pending)}>{areaBusy ? 'Antwortet…' : areaHistory.length ? 'Nachfrage stellen' : pending ? 'Entwurf besprechen' : 'Diesen Bereich erklären'}</button>
       <details className="wb-source-scope"><summary>{tx('Was erhält der Agent?')}</summary>
         <small>Ausgewählte Boxen, bis zu 24 Verbindungen und bis zu vier Treffer aus dem Projektindex. Bei höchstens zwölf Boxen zusätzlich kurze Auszüge aus verknüpften Ideen. Vorschläge bleiben Entwürfe.</small>

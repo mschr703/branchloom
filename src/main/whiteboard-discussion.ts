@@ -5,6 +5,7 @@ import type { WhiteboardChange } from '../shared/whiteboard-changes';
 import type { WhiteboardDiscussionInput, WhiteboardDiscussionReply, WhiteboardDiscussionSource } from '../shared/whiteboard-discussion';
 import { resolveAgentLauncher } from './cli';
 import { projectChatSources } from './project-chat';
+import { requireProjectRecipient } from './project-chat-recipient';
 import { selectionContext } from './whiteboard-selection-context';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
@@ -81,6 +82,8 @@ export async function discussWhiteboardSelection(store: StudioStore, input: Whit
   const project = store.project(input.projectId);
   if (typeof input.question !== 'string' || !input.question.trim() || input.question.length > 2_000 || input.question.includes('\0'))
     throw new Error('Die Whiteboard-Frage muss 1 bis 2000 Zeichen enthalten.');
+  // Keep this exact profile for the whole answer, without looking up the current choice again.
+  const { settings, agent } = requireProjectRecipient(store, input.recipientKey);
   const draft = checkedDraft(input);
   const history = checkedHistory(input);
   const previous = input.proposal?.length ? checkedWhiteboardChanges(input.proposal) : [];
@@ -90,10 +93,6 @@ export async function discussWhiteboardSelection(store: StudioStore, input: Whit
     kind: hit.kind, snippet: hit.snippet.slice(0, 360), updatedAt: hit.updatedAt }));
   if (draft?.kind === 'edge' && (!sources.some((item) => item.id === draft.sourceId) || !sources.some((item) => item.id === draft.targetId)))
     throw new Error('Die entworfene Verbindung muss zwischen ausgewählten gespeicherten Boxen liegen.');
-  const settings = store.workflowAgentSettings();
-  if (!settings.agentId) throw new Error('Wähle unter Einstellungen einen Workflow-Agenten für die Whiteboard-Frage.');
-  const agent = store.agent(settings.agentId);
-  if (!agent.enabled || agent.kind !== 'codex') throw new Error('Die Whiteboard-Frage braucht derzeit einen aktivierten Codex-CLI-Agenten.');
   const launcher = resolveAgentLauncher(agent.command);
   if (!launcher) throw new Error('Die gewählte Codex CLI ist nicht verfügbar.');
   assertSafeModelContext([
