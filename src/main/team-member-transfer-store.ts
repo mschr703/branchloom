@@ -12,6 +12,8 @@ const MAX_STORED_BYTES = 256 * 1024 * 1024;
 const MAX_TRANSFERS_PER_RUN = 3;
 const MAX_LISTED_RECEIPTS = 50;
 const MAX_QUARANTINE_FILES = 10_000;
+/** Folder next to the coordinator database. Backups take it along. */
+export const MEMBER_TRANSFER_DIRECTORY = 'member-result-transfers';
 const MAX_PATHS = 100;
 const MAX_PATH_LENGTH = 300;
 const MANIFEST_KEYS = ['baseCommit', 'bundleBytes', 'bundleSha256', 'cardId', 'changedPaths',
@@ -85,6 +87,25 @@ function checkedManifest(value: unknown): MemberTransferManifest {
   };
 }
 
+/** Every confirmed package as the database names it, for offline copies. The caller compares the files. */
+export function confirmedMemberTransfers(db: Database.Database): Array<{ file: string; bytes: number; sha256: string }> {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'team_member_result_transfers'").get()) return [];
+  const rows = db.prepare('SELECT transfer_id, manifest_json, manifest_hash FROM team_member_result_transfers ORDER BY transfer_id')
+    .all() as Array<{ transfer_id: string; manifest_json: string; manifest_hash: string }>;
+  return rows.map((row) => {
+    const manifest = checkedManifest(JSON.parse(row.manifest_json) as unknown);
+    if (manifest.transferId !== row.transfer_id || digest(row.manifest_json) !== row.manifest_hash)
+      throw new Error('Quarantined member result receipt is invalid.');
+    return { file: `${row.transfer_id}.bundle`, bytes: manifest.bundleBytes, sha256: manifest.bundleSha256 };
+  });
+}
+
+/** An upload that stopped before its receipt. The member's device keeps the package and sends it again. */
+export function unconfirmedMemberTransfer(name: string): boolean {
+  const match = /^(?:([0-9a-f-]{36})\.bundle|\.([0-9a-f-]{36})\.[0-9a-f-]{36}\.partial)$/i.exec(name);
+  return !!match && UUID.test(match[1] ?? match[2]!);
+}
+
 /**
  * Persists accepted bytes outside the Git project. Callers must check the live
  * project grant, run ownership/state and revocation both before and after body
@@ -104,13 +125,13 @@ export class TeamMemberTransferStore {
     const root = resolve(quarantineRoot);
     mkdirSync(root, { recursive: true, mode: 0o700 });
     if (lstatSync(root).isSymbolicLink()) throw new Error('Member transfer quarantine cannot be a symlink.');
-    const directory = join(root, 'member-result-transfers');
+    const directory = join(root, MEMBER_TRANSFER_DIRECTORY);
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     if (lstatSync(directory).isSymbolicLink()) throw new Error('Member transfer quarantine cannot be a symlink.');
     const actualRoot = realpathSync.native(root);
     const actualDirectory = realpathSync.native(directory);
     const child = relative(actualRoot, actualDirectory);
-    if (child !== 'member-result-transfers' || !child || child.startsWith('..') || isAbsolute(child)) {
+    if (child !== MEMBER_TRANSFER_DIRECTORY || !child || child.startsWith('..') || isAbsolute(child)) {
       throw new Error('Member transfer quarantine escaped app data.');
     }
     this.directory = directory;

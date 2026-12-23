@@ -7,6 +7,7 @@ import type { Stats } from 'node:fs';
 import { removeFolder } from './remove-folder';
 import { prepareStagedCoordinatorCopy, verifyCoordinatorDatabaseBackup } from './team-coordinator-backup';
 import { assertHostedOwnerSecret } from './team-hosted-owner-secret';
+import { confirmedMemberTransfers, MEMBER_TRANSFER_DIRECTORY, unconfirmedMemberTransfer } from './team-member-transfer-store';
 
 const MAX_FILES = 10_000;
 const MAX_BYTES = 1024 * 1024 * 1024;
@@ -14,6 +15,7 @@ const DB = 'team.sqlite';
 const SECRET = 'owner-bootstrap.secret';
 const PROJECT = 'project';
 const LOCK = '.coordinator.lock';
+const TRANSFERS = MEMBER_TRANSFER_DIRECTORY;
 
 interface BundleEntry { path: string; kind: 'file' | 'directory'; mode: number; bytes?: number; sha256?: string }
 interface BundleManifest { format: 1; sourceProjectPath: string; projectId: string; entries: BundleEntry[] }
@@ -69,14 +71,15 @@ function sync(path: string): void {
 
 function safeRelative(path: string): boolean {
   return !isAbsolute(path) && !path.includes('\\') && path.split('/').every((part) => part && part !== '.' && part !== '..') &&
-    (path === DB || path === SECRET || path === PROJECT || path.startsWith(`${PROJECT}/`));
+    (path === DB || path === SECRET || path === PROJECT || path.startsWith(`${PROJECT}/`) ||
+      path === TRANSFERS || (path.startsWith(`${TRANSFERS}/`) && /^[0-9a-f-]{36}\.bundle$/.test(path.slice(TRANSFERS.length + 1))));
 }
 
 function projectRecord(db: Database.Database, expectedPath: string): { id: string; path: string } {
   const projects = db.prepare('SELECT id, path FROM projects').all() as Array<{ id: string; path: string }>;
   if (projects.length !== 1 || resolve(projects[0]!.path) !== expectedPath)
     throw new Error('Offline bundle supports only the single bootstrap project in its private directory.');
-  for (const table of ['card_attachments', 'card_worktrees', 'sessions', 'command_terminals', 'team_member_result_transfers']) {
+  for (const table of ['card_attachments', 'card_worktrees', 'sessions', 'command_terminals']) {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) continue;
     if ((db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count)
       throw new Error(`Offline bundle cannot include external ${table} data.`);
@@ -101,13 +104,36 @@ function listProjectFiles(directory: string, prefix = PROJECT): Array<{ source: 
   return found;
 }
 
+/** Every confirmed shared result, and nothing the coordinator does not know. */
+function sharedResults(source: string, db: Database.Database): Array<{ source: string; path: string; bytes: number; sha256: string }> {
+  const results = confirmedMemberTransfers(db);
+  const directory = join(source, TRANSFERS);
+  if (!existsNoFollow(directory)) {
+    if (results.length) throw new Error('A shared member result is missing or changed.');
+    return [];
+  }
+  privateDirectory(directory);
+  const confirmed = new Set(results.map((item) => item.file));
+  for (const name of readdirSync(directory)) {
+    if (!confirmed.has(name) && !unconfirmedMemberTransfer(name))
+      throw new Error('Offline bundle cannot include unknown member-result quarantine files.');
+    regular(join(directory, name));
+  }
+  return results.map((item) => {
+    const file = join(directory, item.file);
+    if (!existsNoFollow(file) || regular(file).size !== item.bytes)
+      throw new Error('A shared member result is missing or changed.');
+    return { source: file, path: `${TRANSFERS}/${item.file}`, bytes: item.bytes, sha256: item.sha256 };
+  });
+}
+
 function manifestFile(directory: string): BundleManifest {
   const file = join(directory, 'manifest.json');
   const info = regular(file);
   if (info.size > 2 * 1024 * 1024) throw new Error('Hosted bundle manifest is too large.');
   const value = JSON.parse(readFileSync(file, 'utf8')) as BundleManifest;
   if (value?.format !== 1 || !isAbsolute(value.sourceProjectPath) || typeof value.projectId !== 'string' ||
-    !Array.isArray(value.entries) || value.entries.length > MAX_FILES + 3)
+    !Array.isArray(value.entries) || value.entries.length > 2 * MAX_FILES + 4)
     throw new Error('Hosted bundle manifest is invalid.');
   return value;
 }
@@ -125,9 +151,11 @@ export async function verifyOfflineHostedBundle(directory: string): Promise<Host
   }
   if (!expected.has(DB) || !expected.has(SECRET) || expected.get(PROJECT)?.kind !== 'directory')
     throw new Error('Hosted bundle is missing required files.');
-  const actual = [DB, SECRET, PROJECT, ...listProjectFiles(join(root, PROJECT)).map((item) => item.path)];
+  const shared = expected.has(TRANSFERS) ? [TRANSFERS] : [];
+  if (shared.length) shared.push(...readdirSync(privateDirectory(join(root, TRANSFERS))).map((name) => `${TRANSFERS}/${name}`));
+  const actual = [DB, SECRET, PROJECT, ...listProjectFiles(join(root, PROJECT)).map((item) => item.path), ...shared];
   const rootNames = readdirSync(root).sort();
-  if (rootNames.join('|') !== [DB, SECRET, PROJECT, 'manifest.json'].sort().join('|') ||
+  if (rootNames.join('|') !== [DB, SECRET, PROJECT, 'manifest.json', ...shared.slice(0, 1)].sort().join('|') ||
     actual.length !== expected.size || actual.some((path) => !expected.has(path)))
     throw new Error('Hosted bundle inventory differs from its manifest.');
   let bytes = 0;
@@ -151,6 +179,11 @@ export async function verifyOfflineHostedBundle(directory: string): Promise<Host
     await verifyCoordinatorDatabaseBackup(join(root, DB));
     projectRecord(database, resolve(manifest.sourceProjectPath));
     assertHostedOwnerSecret(database, join(root, SECRET));
+    const results = confirmedMemberTransfers(database);
+    if (results.length !== Math.max(shared.length - 1, 0) || results.some((item) => {
+      const entry = expected.get(`${TRANSFERS}/${item.file}`);
+      return entry?.kind !== 'file' || entry.bytes !== item.bytes || entry.sha256 !== item.sha256;
+    })) throw new Error('Hosted bundle and its database name different member results.');
   } finally { database.close(); }
   return { directory: root, fileCount: [...expected.values()].filter((entry) => entry.kind === 'file').length,
     bytes, sha256: await digest(join(root, 'manifest.json')), hashScope: 'manifest' };
@@ -162,13 +195,11 @@ export async function createOfflineHostedBundle(input: { dataDirectory: string; 
   const parent = privateDirectory(input.backupDirectory);
   if (within(parent, source) || within(source, parent))
     throw new Error('Hosted data and backup directories must not overlap.');
-  const transferDirectory = join(source, 'member-result-transfers');
-  if (existsNoFollow(transferDirectory)) {
-    const info = lstatSync(transferDirectory);
-    if (!info.isDirectory() || info.isSymbolicLink() || readdirSync(transferDirectory).length)
-      throw new Error('Offline bundle cannot include member-result quarantine files.');
-  }
-  const rootNames = readdirSync(source).filter((name) => name !== LOCK && name !== 'member-result-transfers').sort();
+  // Reading a stopped database, for example during the previous backup, leaves an empty log behind.
+  // A log with content still belongs to a running or crashed service.
+  const log = join(source, `${DB}-wal`);
+  const settled = existsNoFollow(log) && regular(log).size === 0 ? [`${DB}-wal`, `${DB}-shm`] : [];
+  const rootNames = readdirSync(source).filter((name) => ![LOCK, TRANSFERS, ...settled].includes(name)).sort();
   if (rootNames.join('|') !== [DB, SECRET, PROJECT].sort().join('|'))
     throw new Error('Offline bundle requires stopped service and only known hosted data files.');
   const projectPath = join(source, PROJECT);
@@ -178,10 +209,14 @@ export async function createOfflineHostedBundle(input: { dataDirectory: string; 
   regular(dbPath);
   const database = new Database(dbPath, { readonly: true, fileMustExist: true });
   let project: { id: string; path: string };
-  try { project = projectRecord(database, projectPath); assertHostedOwnerSecret(database, join(source, SECRET)); }
-  finally { database.close(); }
+  let results: ReturnType<typeof sharedResults>;
+  try {
+    project = projectRecord(database, projectPath);
+    assertHostedOwnerSecret(database, join(source, SECRET));
+    results = sharedResults(source, database);
+  } finally { database.close(); }
   const files = listProjectFiles(projectPath);
-  if (files.reduce((sum, item) => sum + item.bytes, 0) > MAX_BYTES) throw new Error('Hosted project exceeds bundle size limit.');
+  if ([...files, ...results].reduce((sum, item) => sum + item.bytes, 0) > MAX_BYTES) throw new Error('Hosted project exceeds bundle size limit.');
   const name = `hosted-${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID()}`;
   const staging = join(parent, `.${name}.part`);
   const destination = join(parent, name);
@@ -214,6 +249,18 @@ export async function createOfflineHostedBundle(input: { dataDirectory: string; 
         if (sha256 !== await digest(item.source)) throw new Error('Hosted project file changed during offline backup.');
         entries.push({ path: item.path, kind: 'file', mode: item.mode, bytes: item.bytes, sha256 });
       }
+    }
+    if (results.length) {
+      mkdirSync(join(staging, TRANSFERS), { mode: 0o700 });
+      entries.push({ path: TRANSFERS, kind: 'directory', mode: 0o700 });
+    }
+    for (const item of results) {
+      const target = join(staging, ...item.path.split('/'));
+      copyFileSync(item.source, target, constants.COPYFILE_EXCL);
+      if (process.platform !== 'win32') chmodSync(target, 0o600);
+      sync(target);
+      if (await digest(target) !== item.sha256) throw new Error('A shared member result is missing or changed.');
+      entries.push({ path: item.path, kind: 'file', mode: 0o600, bytes: item.bytes, sha256: item.sha256 });
     }
     const manifest: BundleManifest = { format: 1, sourceProjectPath: projectPath, projectId: project.id, entries };
     writeFileSync(join(staging, 'manifest.json'), JSON.stringify(manifest), { mode: 0o600, flag: 'wx' });

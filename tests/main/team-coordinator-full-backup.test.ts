@@ -1,11 +1,13 @@
 import Database from 'better-sqlite3';
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { bootstrapHostedWorkspace } from '../../src/main/team-hosted-accounts';
 import { createOfflineHostedBundle, restoreOfflineHostedBundle, verifyOfflineHostedBundle } from '../../src/main/team-coordinator-full-backup';
 import { StudioStore } from '../../src/main/store';
+import { TeamMemberTransferStore } from '../../src/main/team-member-transfer-store';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3 }); });
@@ -84,6 +86,60 @@ it('rejects overlapping backup and restore paths without changing the source bun
     targetDirectory: join(bundle.directory, 'project', 'nested-restore') }))
     .rejects.toThrow(/outside the source bundle/);
   expect((await verifyOfflineHostedBundle(bundle.directory)).sha256).toBe(bundle.sha256);
+});
+
+it('repeats a backup of the same directory but refuses a log that still has content', async () => {
+  const f = fixture();
+  const create = () => createOfflineHostedBundle({ dataDirectory: f.data, backupDirectory: f.backups });
+  await create();
+  await create();
+  expect(readdirSync(f.backups)).toHaveLength(2);
+  const running = new Database(join(f.data, 'team.sqlite'));
+  try {
+    running.prepare('UPDATE cards SET title = ? WHERE id = ?').run('Still being written', f.card.id);
+    await expect(create()).rejects.toThrow(/requires stopped service/);
+  } finally { running.close(); }
+  expect(readdirSync(f.backups)).toHaveLength(2);
+});
+
+it('keeps shared member results and skips uploads without a receipt', async () => {
+  const f = fixture();
+  const bytes = Buffer.from('SYNTHETIC-BUNDLE-CONTENT');
+  const manifest = { protocolVersion: 1, transferId: randomUUID(), workspaceId: f.created.workspaceId,
+    projectId: f.created.projectId, cardId: f.card.id, runId: randomUUID(), memberId: randomUUID(), deviceId: randomUUID(),
+    baseCommit: 'a'.repeat(40), headCommit: 'b'.repeat(40), bundleBytes: bytes.length,
+    bundleSha256: createHash('sha256').update(bytes).digest('hex'), changedPaths: ['src/view.ts'],
+    createdAt: new Date().toISOString() };
+  const open = <T>(directory: string, read: (transfers: TeamMemberTransferStore) => T): T => {
+    const db = new Database(join(directory, 'team.sqlite'));
+    try { return read(new TeamMemberTransferStore(db, directory)); } finally { db.close(); }
+  };
+  const receipt = open(f.data, (transfers) => transfers.receive(manifest, bytes));
+  const folder = join(f.data, 'member-result-transfers');
+  const file = join(folder, `${manifest.transferId}.bundle`);
+  for (const name of [`${randomUUID()}.bundle`, `.${randomUUID()}.${randomUUID()}.partial`])
+    writeFileSync(join(folder, name), 'interrupted', { mode: 0o600 });
+  const create = () => createOfflineHostedBundle({ dataDirectory: f.data, backupDirectory: f.backups });
+
+  const bundle = await create();
+  expect(bundle.fileCount).toBe(4);
+  expect(readdirSync(join(bundle.directory, 'member-result-transfers'))).toEqual([`${manifest.transferId}.bundle`]);
+  await restoreOfflineHostedBundle({ bundleDirectory: bundle.directory, targetDirectory: f.target });
+  expect(open(f.target, (transfers) => transfers.receipt(manifest.transferId))).toEqual(receipt);
+
+  const saved = join(bundle.directory, 'member-result-transfers', `${manifest.transferId}.bundle`);
+  writeFileSync(saved, 'SYNTHETIC-CHANGED-CONTENT'.slice(0, bytes.length));
+  await expect(verifyOfflineHostedBundle(bundle.directory)).rejects.toThrow(/checksum changed/);
+  rmSync(saved);
+  await expect(verifyOfflineHostedBundle(bundle.directory)).rejects.toThrow(/inventory differs/);
+
+  const changed = Buffer.from(bytes);
+  changed[0]! ^= 1;
+  writeFileSync(file, changed);
+  await expect(create()).rejects.toThrow(/shared member result is missing or changed/);
+  rmSync(file);
+  await expect(create()).rejects.toThrow(/shared member result is missing or changed/);
+  expect(readdirSync(f.backups)).toHaveLength(1);
 });
 
 it('allows an empty coordinator quarantine directory and rejects external transfer files', async () => {

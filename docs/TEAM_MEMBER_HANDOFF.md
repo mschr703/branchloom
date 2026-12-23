@@ -43,7 +43,7 @@ For a ready entry, the owner reads the in-app diff and separately clicks **Diff 
 
 Only after the current diff confirmation and passing configured test does **Geprüft übernehmen** become available. A final explicit confirmation precedes a fresh receipt, source, target, card and evidence check. Branchloom fetches the exact reviewed commit into an app-owned Git ref and performs only a fast-forward on the host target branch with Git hooks disabled. A durable target-branch lock and Git-state reconciliation handle a process interruption without claiming an unverified merge. The member source is never auto-integrated, even when automatic integration is enabled for local worktrees. This action does not push to a remote, mark browser QA complete or remove the quarantined bundle.
 
-Each package is limited to 32 MiB. Quarantine has a 256 MiB aggregate limit, including leftover files, and accepts at most three new packages per run. Exact replay of an accepted transfer ID returns the original receipt; changed bytes or metadata under that ID fail. Durable receipts survive an app restart. Quarantine retention, user-directed discard and storage cleanup remain open.
+Each package is limited to 32 MiB. Quarantine has a 256 MiB aggregate limit, including leftover files, and accepts at most three new packages per run. Exact replay of an accepted transfer ID returns the original receipt; changed bytes or metadata under that ID fail. Durable receipts survive an app restart. An offline copy of a hosted team includes every package with a receipt and checks it against size and SHA-256. Quarantine retention, user-directed discard and storage cleanup remain open.
 
 ## Verified and still open
 
