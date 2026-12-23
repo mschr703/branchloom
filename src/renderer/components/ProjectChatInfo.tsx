@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowUpRight, Info, X } from 'lucide-react';
-import type { ProjectChatReply } from '../../shared/project-chat';
-import type { ProjectMemoryHit } from '../../shared/project-memory-index';
+import type { ChatSource, ProjectChatReply } from '../../shared/project-chat';
 import { useUiLanguage } from '../ui-language';
 import { languageLocale } from '../language';
 import { projectChatText } from './project-chat-language';
@@ -9,18 +8,19 @@ import { ProjectChatContext } from './ProjectChatContext';
 
 type Props = {
   reply: ProjectChatReply | null;
-  previous?: { sources?: ProjectMemoryHit[]; indexedAt?: string | null; restored?: boolean };
+  previous?: { sources?: ChatSource[]; indexedAt?: string | null; restored?: boolean };
   active: boolean;
   onOpenCard?: (id: string) => void;
   onOpenSession?: (id: string) => void;
+  onOpenIdea?: (id: string) => void;
 };
 
 /** The supplied context belongs only to a live reply. Restored citations keep their saved snapshot. */
-export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSession }: Props) {
+export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSession, onOpenIdea }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const locale = languageLocale(language);
-  const kinds = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code };
+  const kinds = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea };
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const id = useId();
@@ -83,7 +83,8 @@ export function ProjectChatInfo({ reply, previous, active, onOpenCard, onOpenSes
         {reply?.index.warning && <p className="project-chat-warning">{reply.index.warning}</p>}
         {sources.length > 0 && <ol>{sources.map(hit => {
           const jump = hit.kind === 'task' && hit.cardId && onOpenCard ? () => onOpenCard(hit.cardId!)
-            : hit.kind === 'conversation' && hit.sessionId && onOpenSession ? () => onOpenSession(hit.sessionId!) : null;
+            : hit.kind === 'conversation' && hit.sessionId && onOpenSession ? () => onOpenSession(hit.sessionId!)
+            : hit.kind === 'idea' && onOpenIdea ? () => onOpenIdea(hit.sourceId) : null;
           return <li key={hit.kind + ':' + hit.sourceId}>
             <span>{kinds[hit.kind]} · {new Date(hit.updatedAt).toLocaleDateString(locale)}{hit.gitRef ? ' · ' + hit.gitRef.slice(0, 8) : ''}</span>
             <strong>{hit.title}</strong><p>{hit.snippet}</p>

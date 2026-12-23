@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { MAX_CHAT_SOURCES, ORGANIZE_GOAL_LIMIT, projectChatBases } from '../shared/project-chat';
-import type { ProjectChatBasis, ProjectChatThread, ProjectChatThreadInput, ProjectChatThreadSummary, ProjectChatTurn, SaveProjectChatThreadInput } from '../shared/project-chat';
-import type { ProjectMemoryHit } from '../shared/project-memory-index';
+import { MAX_CHAT_SOURCES, ORGANIZE_GOAL_LIMIT, ORGANIZE_IDEAS_LIMIT, projectChatBases } from '../shared/project-chat';
+import type { ChatSource, ProjectChatBasis, ProjectChatThread, ProjectChatThreadInput, ProjectChatThreadSummary, ProjectChatTurn, SaveProjectChatThreadInput } from '../shared/project-chat';
 import { scanModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 
@@ -28,10 +27,10 @@ function optionalString(value: unknown, max: number, label: string): string | nu
   return value === null ? null : string(value, max, label);
 }
 
-function source(value: unknown): ProjectMemoryHit {
+function source(value: unknown): ChatSource {
   if (!value || typeof value !== 'object') throw new Error('Invalid project chat source');
   const hit = value as Record<string, unknown>;
-  if (hit.kind !== 'task' && hit.kind !== 'conversation' && hit.kind !== 'commit' && hit.kind !== 'code') throw new Error('Invalid project chat source kind');
+  if (hit.kind !== 'task' && hit.kind !== 'conversation' && hit.kind !== 'commit' && hit.kind !== 'code' && hit.kind !== 'idea') throw new Error('Invalid project chat source kind');
   return { kind: hit.kind, sourceId: string(hit.sourceId, 500, 'source ID'), title: string(hit.title, 500, 'source title'),
     snippet: '', ...(hit.archived === true && { archived: true as const }), updatedAt: string(hit.updatedAt, 60, 'source date'),
     gitRef: optionalString(hit.gitRef, 160, 'source Git reference'), path: null,
@@ -53,10 +52,13 @@ function validatedTurns(value: unknown): ProjectChatTurn[] {
     if (turn.sources !== undefined && (!Array.isArray(turn.sources) || turn.sources.length > MAX_CHAT_SOURCES)) throw new Error('Invalid project chat sources');
     if (turn.basis !== undefined && !projectChatBases.includes(turn.basis as ProjectChatBasis)) throw new Error('Invalid project chat basis');
     const organize = turn.organize === undefined ? '' : string(turn.organize, ORGANIZE_GOAL_LIMIT, 'project chat goal').trim();
+    if (turn.organizeFrom !== undefined && turn.organizeFrom !== 'ideas') throw new Error('Invalid project chat goal');
+    if (turn.organizeIds !== undefined && (!Array.isArray(turn.organizeIds) || turn.organizeIds.length > ORGANIZE_IDEAS_LIMIT)) throw new Error('Invalid project chat goal');
+    const organizeIds = (turn.organizeIds as unknown[] | undefined)?.map(id => string(id, 160, 'project chat goal')) ?? [];
     return { role, text, sources: (turn.sources as unknown[] | undefined)?.map(source) ?? [],
       ...(typeof turn.recipientKey === 'string' && { recipientKey: turn.recipientKey }),
       ...(turn.basis !== undefined && { basis: turn.basis as ProjectChatBasis }), ...(turn.unproven === true && { unproven: true as const }),
-      ...(organize && { organize }),
+      ...(organize && { organize, ...(turn.organizeFrom && { organizeFrom: 'ideas' as const, ...(organizeIds.length && { organizeIds }) }) }),
       indexedAt: optionalString(turn.indexedAt ?? null, 60, 'project chat index date') };
   });
 }

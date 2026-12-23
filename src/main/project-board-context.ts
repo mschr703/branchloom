@@ -33,8 +33,19 @@ export function modelText(value: string): string | null {
   return findings.every(finding => finding.category === 'privater Benutzerpfad') ? visibleText(redactSensitiveText(value).text) : null;
 }
 
-const cut = (text: string, limit: number) => text.length <= limit ? text
+export const cut = (text: string, limit: number) => text.length <= limit ? text
   : text.slice(0, limit - 2).replace(/[\ud800-\udbff]$/u, '').trimEnd() + ' …';
+
+/** Short texts stay whole. The rest of the budget goes to the long ones. */
+export function openingTexts(texts: readonly { id: string; text?: string | null }[], budget: number, longest: number): Map<string, string> {
+  const openings = new Map<string, string>();
+  [...texts].sort((a, b) => (a.text?.length ?? 0) - (b.text?.length ?? 0)).forEach(({ id, text }, index) => {
+    const opening = text ? cut(text, Math.min(longest, Math.floor(budget / (texts.length - index)))) : '';
+    budget -= opening.length;
+    openings.set(id, opening);
+  });
+  return openings;
+}
 
 /** Every card in one bounded list with short numbers, in board order. Archived cards only join when asked for the whole history. */
 export function boardContext(cards: readonly Card[], columns: readonly { id: string; name: string; purpose?: string; autoStart?: boolean; startsAgent?: boolean }[], question: string,
@@ -53,14 +64,7 @@ export function boardContext(cards: readonly Card[], columns: readonly { id: str
   const names = new Map(columns.map(column => [column.id, cut(sharedTeamTitle(column.name), MAX_NAME)]));
   const info = new Set(references);
   const chosen = listed.filter(card => kept.has(card.id)).map(card => ({ card, text: card.archivedAt ? '' : describe(card) }));
-  // Short texts stay whole. The rest of the budget goes to the long ones.
-  const openings = new Map<string, string>();
-  let budget = BOARD_TEXT;
-  [...chosen].sort((a, b) => (a.text?.length ?? 0) - (b.text?.length ?? 0)).forEach(({ card, text }, index) => {
-    const opening = text ? cut(text, Math.min(MAX_OPENING, Math.floor(budget / (chosen.length - index)))) : '';
-    budget -= opening.length;
-    openings.set(card.id, opening);
-  });
+  const openings = openingTexts(chosen.map(({ card, text }) => ({ id: card.id, text })), BOARD_TEXT, MAX_OPENING);
   const hits = new Map<string, ProjectMemoryHit>();
   const rows = chosen.map(({ card, text }, index): BoardRow => {
     const id = 'C' + (index + 1);

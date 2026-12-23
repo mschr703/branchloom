@@ -55,6 +55,7 @@
   width: min(100%, var(--chat-column)); margin-inline: auto; min-width: 0;
 }
 .project-chat-transcript { display: flex; flex-direction: column; gap: 16px; }
+.project-chat-transcript + .secondary-button { display: flex; width: fit-content; margin: 12px auto 0 calc(max(0px, (100% - var(--chat-column)) / 2) + 40px); }
 .project-chat-transcript:has(.project-chat-empty) { margin-block: auto; }
 .project-chat-empty { width: min(100%, 496px); margin: 0 auto; padding: 16px 0 24px; }
 .project-chat-empty h3 { margin: 0; font-size: clamp(19px, 2.8cqi, 24px); font-weight: 550; line-height: 1.24; letter-spacing: -.025em; text-wrap: balance; }

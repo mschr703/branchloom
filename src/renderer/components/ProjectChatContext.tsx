@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import type { LanguagePreference } from '../language';
-import type { ProjectChatReply } from '../../shared/project-chat';
-import type { ProjectMemoryHit } from '../../shared/project-memory-index';
+import type { ChatSource, ProjectChatReply } from '../../shared/project-chat';
 
 const texts = {
   de: ['An den Agenten gesendet', 'Quellen', 'Nachrichten', 'Zitiert', 'Archiviert', 'Quellen filtern', 'Weitere anzeigen', 'Keine Treffer'],
@@ -13,7 +12,7 @@ const texts = {
 
 export function ProjectChatContext({ language, supplied, cited, kinds }: {
   language: LanguagePreference; supplied: NonNullable<ProjectChatReply['supplied']>;
-  cited: ProjectMemoryHit[]; kinds: Record<ProjectMemoryHit['kind'], string>;
+  cited: ChatSource[]; kinds: Record<ChatSource['kind'], string>;
 }) {
   const t = texts[language];
   const [query, setQuery] = useState('');

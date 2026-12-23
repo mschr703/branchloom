@@ -28,7 +28,7 @@ type Props = {
   organize?: boolean;
   disabled?: boolean;
   /** Ideas that are already chosen when the dialog opens. A person can still change the choice. */
-  chosen?: string[];
+  chosen?: string[] | 'all';
   onApplied?: () => unknown;
   /** Offered after a transfer from the ideas, once the new cards are known. */
   onOpenCard?: (id: string) => unknown;
@@ -182,7 +182,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
         if (result.digest !== preserveDigest) {
           // After a rejected or interrupted transfer, keep only chosen ideas that are still open. Never add new ones.
           const open = new Set(result.cards.map(card => card.id));
-          const kept = [...recheck ?? preset.current ?? []].filter(id => open.has(id));
+          const kept = [...recheck ?? (preset.current === 'all' ? open : preset.current) ?? []].filter(id => open.has(id));
           preset.current = undefined;
           setSources(new Set(kept));
           setTaken(recheck ? recheck.size - kept.length : 0);

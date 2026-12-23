@@ -65,8 +65,11 @@ function mentions(text: string, term: string): boolean {
   return text.includes(' ' + stem) || text.includes(term + ' ') || (stem.length > 4 && text.includes(stem));
 }
 
+/** Everything the search reads. An idea has the same parts as a card. */
+type SearchedText = Pick<Card, 'id' | 'title' | 'description' | 'planningArea' | 'nextStep' | 'archivedAt'>;
+
 /** Ranks active approved texts for one question. Rare words decide, a title counts more than a mention. */
-export function descriptionSearch(cards: readonly Card[], question: string, earlier: string) {
+export function descriptionSearch<T extends SearchedText>(cards: readonly T[], question: string, earlier: string) {
   const texts = cards.map(card => ({ card, title: plain(card.title), description: card.archivedAt ? '' : plain(card.description),
     plan: plain(`${card.planningArea ?? ''} ${card.nextStep ?? ''}`) }));
   const asked = searchTerms(question);
@@ -94,7 +97,7 @@ export function descriptionSearch(cards: readonly Card[], question: string, earl
   };
 
   /** Short texts stay whole. The rest of the budget goes to the long ones. */
-  const describe = (chosen: readonly Card[], limit = MAX_TEXT) => {
+  const describe = (chosen: readonly SearchedText[], limit = MAX_TEXT) => {
     const result = new Map<string, SuppliedDescription>();
     let budget = limit;
     [...chosen].sort((a, b) => a.description.length - b.description.length).forEach((card, index) => {
@@ -112,7 +115,7 @@ export function openingDescription(card: Card, included: boolean): SuppliedDescr
   return suppliedDescription(card, included ? OVERVIEW_TEXT : 0, (text, limit) => text.slice(0, limit).trimEnd() + ' …');
 }
 
-function suppliedDescription(card: Card, limit: number, shorten: (text: string, limit: number) => string): SuppliedDescription {
+function suppliedDescription(card: SearchedText, limit: number, shorten: (text: string, limit: number) => string): SuppliedDescription {
   const text = card.description.trim();
   if (card.archivedAt || !limit) return { description: null, descriptionState: 'omitted' };
   if (!text) return { description: null, descriptionState: 'empty' };

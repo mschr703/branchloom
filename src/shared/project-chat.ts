@@ -3,6 +3,8 @@ import type { ChatSketch } from './chat-sketch';
 import type { DraftTurn } from './task-draft';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus } from './project-memory-index';
 
+/** What an answer can point to. An idea belongs to the person's own collection and is no part of the project index. */
+export type ChatSource = Omit<ProjectMemoryHit, 'kind'> & { kind: ProjectMemoryHit['kind'] | 'idea' };
 export interface ProjectChatRun { cardId: string; sessionId: string }
 export interface ProjectChatRecipient {
   key: string; name: string; model: string | null; effort: string | null;
@@ -39,17 +41,22 @@ export interface ProjectChatFinding {
   unproven?: true;
   /** The person asked to order existing cards. Goal for a proposal that they still start and approve. */
   organize?: string;
+  /** Only with `organize`: the ideas are meant and not the cards. */
+  organizeFrom?: 'ideas';
+  /** Certain ideas. Absent if the whole collection is meant. */
+  organizeIds?: string[];
 }
 /** Named only when an answer could not cover every open card. `total` is absent if the team server does not say it. */
 export interface EvaluatedCards { cards: number; total?: number }
 export const ORGANIZE_GOAL_LIMIT = 600;
+export const ORGANIZE_IDEAS_LIMIT = 300;
 /** Links under one answer. An answer about many cards may name more than a few. */
 export const MAX_CHAT_SOURCES = 20;
 export interface ProjectChatReply extends ProjectChatFinding {
   answer: string;
-  sources: ProjectMemoryHit[];
+  sources: ChatSource[];
   /** This turn only. History persists cited references without the excerpts. */
-  supplied?: { messages: number; totalCards?: number; items: (ProjectMemoryHit & { column: string | null })[] };
+  supplied?: { messages: number; totalCards?: number; items: (ChatSource & { column: string | null })[] };
   index: ProjectMemoryIndexStatus;
   suggestion: ProjectChatSuggestion | null;
 }
@@ -57,7 +64,7 @@ export interface ProjectChatReply extends ProjectChatFinding {
 /** Local-only conversation history. Source excerpts are snapshots, never live citations. */
 export interface ProjectChatTurn extends DraftTurn, ProjectChatFinding {
   recipientKey?: string;
-  sources?: ProjectMemoryHit[];
+  sources?: ChatSource[];
   indexedAt?: string | null;
 }
 export interface ProjectChatThreadSummary {

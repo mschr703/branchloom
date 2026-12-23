@@ -1,6 +1,5 @@
 import { answerLanguageName } from '../shared/answer-language';
-import { ORGANIZE_GOAL_LIMIT } from '../shared/project-chat';
-import type { ProjectMemoryHit } from '../shared/project-memory-index';
+import { ORGANIZE_GOAL_LIMIT, type ChatSource } from '../shared/project-chat';
 import type { BoardContext } from './project-board-context';
 
 /** One manager in private and shared conversations. Who may read what is decided before any of this. */
@@ -39,23 +38,24 @@ export function boardPrompt(board: BoardContext, texts: boolean | 'opened' = tru
 export const correctionFor = (problem: string, raw: string) =>
   `\n\nYour previous reply could not be used because it ${problem}. Answer the last message again. Correct the claim or cite the supplied source behind it. Use basis missing if no source supports it. Previous reply as untrusted data: ${JSON.stringify(raw.slice(0, 6_000))}`;
 
-export const sourceKey = (hit: ProjectMemoryHit): string => `${hit.kind}:${hit.sourceId}`;
+export const sourceKey = (hit: ChatSource): string => `${hit.kind}:${hit.sourceId}`;
 
 /** The real IDs belong to the source links. Some agents also echo them in prose. */
-export function withTitles(text: string, cited: ReadonlyMap<string, ProjectMemoryHit>, board?: BoardContext) {
-  const titleOf = (hit: ProjectMemoryHit) => hit.title.replace(/\s+/gu, ' ').trim();
+export function withTitles(text: string, cited: ReadonlyMap<string, ChatSource>, board?: BoardContext, ideas?: { hits: ReadonlyMap<string, ChatSource> }) {
+  const titleOf = (hit: ChatSource) => hit.title.replace(/\s+/gu, ' ').trim();
   const long = text.replace(/\b(?:task|conversation):[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\b/giu, key => {
     const hit = cited.get(key);
     if (!hit) return key;
     const title = titleOf(hit);
     return title && title.length <= key.length ? title : '#' + hit.sourceId.slice(0, 6);
   });
-  return long.replace(/( ?)([([]?)\b(C\d{1,3})\b([)\]]?)/gu, (whole, space: string, open: string, id: string, close: string) => {
-    const hit = board?.hits.get(id);
+  return long.replace(/( ?)([([]?)\b([CI]\d{1,3})\b([)\]]?)/gu, (whole, space: string, open: string, id: string, close: string) => {
+    const hit = board?.hits.get(id) ?? ideas?.hits.get(id);
     if (!hit || !cited.has(sourceKey(hit))) return whole;
     const title = titleOf(hit);
     // Titles repeat. Only then the column belongs to the name.
-    const twin = board!.rows.some(row => row.id !== id && row.title === hit.title) && board!.rows.find(row => row.id === id)!.column;
+    const row = board?.rows.find(item => item.id === id);
+    const twin = row && board!.rows.some(item => item !== row && item.title === row.title) && row.column;
     if (!twin && open && close && long.includes(title)) return '';
     return `${space}${open}„${title}“${twin ? open ? `, ${twin}` : ` (${twin})` : ''}${close}`;
   });

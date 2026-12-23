@@ -133,6 +133,10 @@ it('searches the visible team hint and rechecks access before replacing a pristi
   await click('.manager-prompts-toggle');
   await input(search(),'Vorschau');
   expect(button('[aria-selected=true]').dataset.question).toBe('board');
+  // The own ideas never go into a shared conversation.
+  await input(search(),'Sammlung wird nicht mitgesendet');
+  expect(button('[aria-selected=true]').dataset.question).toBe('ideas');
+  await input(search(),'Vorschau');
   await render(true);
   expect(search().disabled).toBe(true);
   expect(button('[data-question=board]').disabled).toBe(true);
@@ -182,7 +186,7 @@ it('protects typed drafts, marks absent cards and requests and offers the separa
   await click('[data-question=ideas]');
   const draft = field.value;
   expect(draft).toContain('Konzepte');
-  expect(host.querySelector('.manager-prompts-note')!.textContent).toContain('Sammlung wird nicht mitgesendet');
+  expect(host.querySelector('.manager-prompts-note')!.textContent).toContain('Deine offenen Ideen sind im Chat dabei');
   expect(api.projectPlanning).not.toHaveBeenCalled();
   await click('.manager-prompts-note .pp-open');
   expect(api.projectPlanning).toHaveBeenCalledExactlyOnceWith({action:'read',projectId:'local',source:'ideas'});
@@ -203,7 +207,7 @@ it.each(['de','en','fr','zh-CN','ru'] as const)('searches localized titles and h
   await input(box,t('models').toLocaleUpperCase(language));
   expect(host.querySelectorAll('[data-question]')).toHaveLength(1);
   expect(button('[data-question=models]').getAttribute('aria-selected')).toBe('true');
-  await input(box,t('ideasHint'));
+  await input(box,t('ownIdeas'));
   expect(host.querySelectorAll('[data-question]')).toHaveLength(1);
   expect(button('[data-question=ideas]').getAttribute('aria-selected')).toBe('true');
   await input(box,'xyz');

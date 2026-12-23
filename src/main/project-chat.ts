@@ -5,7 +5,7 @@ import { localRunEvidence } from './local-session-report';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { localProject } from './worktree-basis';
 import { MAX_CHAT_SOURCES, projectChatBases } from '../shared/project-chat';
-import type { ProjectChatBasis, ProjectChatRun, ProjectChatInput, ProjectChatReply, ProjectChatSuggestion } from '../shared/project-chat';
+import type { ChatSource, ProjectChatBasis, ProjectChatRun, ProjectChatInput, ProjectChatReply, ProjectChatSuggestion } from '../shared/project-chat';
 import type { ProjectMemoryHit } from '../shared/project-memory-index';
 import type { Card } from '../shared/types';
 import { describeSketch, MAX_SKETCH_BOXES, readSketch, SKETCH_SHAPES, type ChatSketch } from '../shared/chat-sketch';
@@ -19,13 +19,15 @@ import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import { asksForProjectPlan, MAX_DETAILED_PLANNING_CARDS, planningCardCatalog } from './project-card-context';
 import { descriptionSearch } from './team-manager-descriptions';
 import { BOARD_SOURCE, boardContext, type BoardContext } from './project-board-context';
+import { IDEAS_SOURCE, ideaContext, ideasPrompt, mentionsIdeas, NO_IDEAS, orderedIdeas, organizeFields, type IdeaContext } from './project-idea-context';
+import { listIdeas } from './ideas';
 import { boardPrompt, correctionFor, HOW_TO_TALK, INFO_OR_TASK, NO_ACTION, organizeGoal, organizeRule, replyLanguage, sourceKey, withTitles } from './manager-prompt';
 import { changeFields, changeFrom, changeRule, NO_CHANGE, openChange, openChangeRule, readCardChange } from './chat-card-change';
 import { conversationScope, unprovenText, withoutGeneralLabel, type ChatScope } from './project-chat-scope';
 
 const schema = {
   type: 'object', additionalProperties: false,
-  required: ['answer', 'basis', 'citedSourceIds', 'organizeGoal', 'suggestionKind', 'suggestionTitle', 'suggestionBody', 'suggestionSteps', 'suggestionBoxes', 'suggestionLines', ...Object.keys(changeFields)],
+  required: ['answer', 'basis', 'citedSourceIds', 'organizeGoal', 'suggestionKind', 'suggestionTitle', 'suggestionBody', 'suggestionSteps', 'suggestionBoxes', 'suggestionLines', ...Object.keys(changeFields), ...Object.keys(organizeFields)],
   properties: {
     answer: { type: 'string' },
     basis: { type: 'string', enum: [...projectChatBases] },
@@ -40,6 +42,7 @@ const schema = {
     suggestionLines: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['from', 'to', 'label'],
       properties: { from: { type: 'string' }, to: { type: 'string' }, label: { type: 'string' } } } },
     ...changeFields,
+    ...organizeFields,
   },
 };
 
@@ -125,12 +128,12 @@ export async function projectChatSources(store: StudioStore, projectId: string, 
   return { index, compact: undefined, sources: [...found.values()].slice(0, 8) };
 }
 
-type Answer = Pick<ProjectChatReply, 'answer' | 'basis' | 'unproven' | 'organize' | 'sources' | 'suggestion'>;
-type Evidence = { sources: ProjectMemoryHit[]; board?: BoardContext; scope: ChatScope; run?: boolean;
+type Answer = Pick<ProjectChatReply, 'answer' | 'basis' | 'unproven' | 'organize' | 'organizeFrom' | 'organizeIds' | 'sources' | 'suggestion'>;
+type Evidence = { sources: ProjectMemoryHit[]; board?: BoardContext; ideas?: IdeaContext; scope: ChatScope; run?: boolean;
   /** Absent where a card is not the person's alone to change. */ changeable?: { cards: readonly Card[]; references: readonly string[] } };
 
 /** `problem` tells the agent what to repair. The answer beside it is what remains if it cannot. */
-function parseReply(raw: string, { sources, board, scope, run, changeable }: Evidence, unproven: string): { reply: Answer; problem?: string } {
+function parseReply(raw: string, { sources, board, ideas, scope, run, changeable }: Evidence, unproven: string): { reply: Answer; problem?: string } {
   let value: unknown;
   try { value = JSON.parse(raw); } catch { throw new Error('The project agent returned invalid JSON'); }
   if (!value || typeof value !== 'object') throw new Error('The project agent returned invalid JSON');
@@ -146,12 +149,12 @@ function parseReply(raw: string, { sources, board, scope, run, changeable }: Evi
     throw new Error('The project agent returned an invalid answer');
   }
   const basis = item.basis as ProjectChatBasis;
-  const listed = [...board?.hits ?? []];
+  const listed: [string, ChatSource][] = [...board?.hits ?? [], ...ideas?.hits ?? []];
   // The same card can stand on the board and among the detailed sources. The detailed text wins.
   const byKey = new Map([...listed, ...[...listed.map(([, hit]) => hit), ...sources].map(hit => [sourceKey(hit), hit] as const)]);
   const ids = [...new Set(item.citedSourceIds as string[])];
-  const wholeBoard = !!board && ids.includes(BOARD_SOURCE);
-  const unknown = ids.filter(id => !byKey.has(id) && !(board && id === BOARD_SOURCE));
+  const whole = [board && BOARD_SOURCE, ideas && IDEAS_SOURCE];
+  const unknown = ids.filter(id => !byKey.has(id) && !whole.includes(id));
   const cited = new Map(ids.flatMap(id => byKey.get(id) ?? []).map(hit => [sourceKey(hit), byKey.get(sourceKey(hit))!] as const));
   const fields = item.suggestionKind === 'change' ? changeFrom(item) : undefined;
   if (item.suggestionKind === 'change' && !fields) throw new Error('The project agent returned an invalid answer');
@@ -161,7 +164,11 @@ function parseReply(raw: string, { sources, board, scope, run, changeable }: Evi
   }, changeable.references);
   // The card that would change supports the answer.
   for (const { id } of change?.cards ?? []) cited.set(`task:${id}`, byKey.get(`task:${id}`)!);
-  const proven = cited.size > 0 || wholeBoard;
+  const activeCards = board?.rows.filter(row => row.note !== 'archived').length ?? 0;
+  const order = orderedIdeas(item, ideas, activeCards);
+  const organize = organizeGoal(item.organizeGoal, order.meant ? Infinity : activeCards);
+  if (organize) for (const id of order.ids) cited.set(sourceKey(byKey.get(id)!), byKey.get(id)!);
+  const proven = cited.size > 0 || ids.some(id => whole.includes(id));
   if (basis === 'project' && !proven) return { reply: { answer: unproven, basis: 'missing', unproven: true, sources: [], suggestion: null },
     // Without the board there is nothing to cite. The next request brings it.
     problem: scope === 'general' ? undefined : unknown.length ? `cited IDs that were not supplied (${JSON.stringify(unknown.slice(0, 5))})`
@@ -173,11 +180,10 @@ function parseReply(raw: string, { sources, board, scope, run, changeable }: Evi
     ? { kind, title: item.suggestionTitle.trim(), body: item.suggestionBody.trim(), ...(sketch
       ? { steps: sketch.boxes.map(({ title, text }) => text ? `${title}: ${text}` : title), sketch } : { steps: listedSteps }) }
     : null;
-  const organize = organizeGoal(item.organizeGoal, board?.rows.filter(row => row.note !== 'archived').length ?? 0);
-  return { reply: { answer: withTitles(withoutGeneralLabel(item.answer.trim()), cited, board), basis,
+  return { reply: { answer: withTitles(withoutGeneralLabel(item.answer.trim()), cited, board, ideas), basis,
     // Nothing is hidden, but the person sees that no card supports this answer to a project question.
     ...(!proven && scope === 'project' && basis !== 'missing' && !organize && !suggestion && { unproven: true as const }),
-    ...(organize && { organize }), sources: [...cited.values()].slice(0, MAX_CHAT_SOURCES), suggestion },
+    ...(organize && { organize, ...(order.meant && { organizeFrom: 'ideas' as const, ...(order.ids.length && { organizeIds: order.ids.map(id => byKey.get(id)!.sourceId) }) }) }), sources: [...cited.values()].slice(0, MAX_CHAT_SOURCES), suggestion },
   ...(unknown.length ? { problem: `cited IDs that were not supplied (${JSON.stringify(unknown.slice(0, 5))})` } : change?.problem && { problem: change.problem }) };
 }
 
@@ -223,7 +229,7 @@ function generalPrompt(turns: ProjectChatInput['turns'], language: ProjectChatIn
     replyLanguage('the last user message', language), HOW_TO_TALK,
     'You have not received anything about the project of this person. Never claim anything about it, its implementation, status or actions.',
     'Use basis talk for greetings, thanks and ordinary conversation and basis general for explanations and ideas. Use basis missing when a helpful answer needs the cards of this project. The app then hands them to you and asks again.',
-    'Leave citedSourceIds, suggestionSteps, suggestionBoxes and suggestionLines empty, suggestionKind none, and organizeGoal, suggestionTitle and suggestionBody empty.', NO_CHANGE,
+    'Leave citedSourceIds, suggestionSteps, suggestionBoxes and suggestionLines empty, suggestionKind none, and organizeGoal, suggestionTitle and suggestionBody empty.', NO_CHANGE, NO_IDEAS,
     NO_ACTION, `Conversation: ${JSON.stringify(turns.map(({ role, text }) => ({ role, text })))}`].join('\n\n');
 }
 
@@ -284,7 +290,10 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   const detailed = sources.filter(hit => !compact?.has(hit.sourceId));
   const board = snapshot && boardContext(snapshot.cards, snapshot.columns, question.text, { references: snapshot.references,
     archived: asksForProjectPlan(question.text), keep: [...detailed.flatMap(hit => hit.kind === 'task' && hit.cardId ? [hit.cardId] : []), ...(Array.isArray(input.change?.cardIds) ? input.change.cardIds : [])] });
-  const changeable = snapshot && localProject(store, input.projectId) ? { cards: snapshot.cards, references: snapshot.references ?? [] } : undefined;
+  const own = !!snapshot && localProject(store, input.projectId);
+  const ideas = own ? ideaContext(listIdeas(store, input.projectId), question.text, conversation.questions.slice(-2),
+    mentionsIdeas([question.text, ...conversation.questions.slice(-2)])) : undefined;
+  const changeable = own ? { cards: snapshot.cards, references: snapshot.references ?? [] } : undefined;
   const numbers = new Map([...board?.hits ?? []].map(([id, hit]) => [hit.sourceId, id]));
   const change = changeable && openChange(input.change, numbers);
   const context = detailed.map(hit => {
@@ -298,6 +307,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     ...turns.map((turn, index) => ({ field: `Conversation turn ${index + 1}`, text: turn.text })),
     ...context.map((source, index) => ({ field: `Indexed source ${index + 1}`, text: JSON.stringify(source) })),
     ...(board ? [{ field: 'Board', text: JSON.stringify([board.columns, board.rows]) }] : []),
+    ...(ideas ? [{ field: 'Ideas', text: JSON.stringify(ideas.rows) }] : []),
     ...(sketch ? [{ field: 'Sketch', text: JSON.stringify(sketch) }] : []),
     ...(change ? [{ field: 'Change', text: JSON.stringify(change) }] : []),
   ]);
@@ -314,13 +324,14 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     'Use basis general for general explanations and ideas, basis talk for ordinary conversation, and state nothing about this project there. Say in the answer which part is general knowledge when you add it to project facts.',
     ...(board ? [
       organizeRule('that a proposal can be started below'), INFO_OR_TASK,
+      ...(ideas ? ideasPrompt(ideas) : [NO_IDEAS]),
       'When the person asks for a new card, note or plan, fill suggestionKind task or canvas with a finished draft they can edit. Do not claim that it was saved or started, and do not suggest a new card when an existing one already covers it. Use suggestionKind none when no useful suggestion follows.',
       ...(change ? [openChangeRule] : []),
       changeable ? changeRule : 'A single card of this shared project is changed on the card itself, not here. ' + NO_CHANGE,
       'Draw with suggestionKind canvas when the person asks for a flow, a structure, a diagram or a sketch of several parts. Give one entry in suggestionBoxes for each step, part or decision: {box: N1, N2 and so on, title, text, shape} with a short title, at most 300 characters of text, and shape null for an ordinary box. A decision is a question with labelled lines to its answers. Give one entry in suggestionLines for each connection: {from, to, label}. ' +
         `Use at most ${MAX_SKETCH_BOXES} boxes, keep suggestionBody to one or two sentences and suggestionSteps empty. The app places the boxes, and the person compares the sketch on the whiteboard before anything is saved. Leave both lists empty for a card or a single note.`,
       ...(sketch ? ['Current sketch is the open draft of this conversation. When the person wants it changed, return the complete corrected sketch, keep what they did not mention and answer in one sentence what is different. Otherwise use suggestionKind none.'] : []),
-    ] : ['Leave organizeGoal empty and use suggestionKind none.', NO_CHANGE]),
+    ] : ['Leave organizeGoal empty and use suggestionKind none.', NO_CHANGE, NO_IDEAS]),
     NO_ACTION,
     `Project: ${JSON.stringify(project.name)}`,
     `Index state: ${JSON.stringify({ state: index.state, indexedAt: index.indexedAt, gitRef: index.gitRef, warning: index.warning })}`,
@@ -329,7 +340,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     ...(sketch ? [`Current sketch: ${JSON.stringify({ suggestionTitle: sketch.title, ...describeSketch(sketch) })}`] : []),
     `Conversation: ${JSON.stringify(turns.map(({ role, text }) => ({ role, text })))}`,
   ].join('\n\n');
-  const reply = await answered(prompt, { sources: detailed, board, scope, run: input.run !== undefined, changeable });
+  const reply = await answered(prompt, { sources: detailed, board, ideas, scope, run: input.run !== undefined, changeable });
   if (input.run !== undefined) {
     const current = projectRunSources(store, input.projectId, input.run).sources[0];
     if (!current || current.cardId !== sources[0]?.cardId || current.sessionId !== sources[0]?.sessionId)
@@ -340,7 +351,8 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   const columns = new Map(board?.rows.map(row => [board.hits.get(row.id)!.sourceId, row.column]));
   const totalCards = board && board.total > board.rows.length ? board.total : undefined;
   return { ...reply, index, supplied: { messages: turns.length, ...(totalCards !== undefined && { totalCards }),
-    items: [...detailed.map((hit, i) => ({ ...hit, column: context[i]!.boardColumn })), ...listed.map(hit => ({ ...hit, column: columns.get(hit.sourceId) ?? null }))] } };
+    items: [...detailed.map((hit, i) => ({ ...hit, column: context[i]!.boardColumn })), ...listed.map(hit => ({ ...hit, column: columns.get(hit.sourceId) ?? null })),
+      ...[...ideas?.hits ?? []].map(([id, hit]) => ({ ...hit, column: ideas!.rows.find(row => row.id === id)?.list ?? null }))] } };
 }
 
 /** One read-only call with the profile that the person sees right now. */

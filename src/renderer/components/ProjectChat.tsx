@@ -7,8 +7,7 @@ import { ArrowUpLeft, ArrowUpRight, ArrowUp, ChevronDown, History, Lightbulb, Li
 import type { ProjectSnapshot } from '../../shared/types';
 import type { DraftTurn } from '../../shared/task-draft';
 import { currentIdeaPlacement, type IdeaCategory, type IdeaReply } from '../../shared/ideas';
-import { recipientChanged, type ProjectChatFinding, type ProjectChatRecipient, type ProjectChatRun, type ProjectChatReply, type ProjectChatSuggestion, type ProjectChatThreadSummary } from '../../shared/project-chat';
-import type { ProjectMemoryHit } from '../../shared/project-memory-index';
+import { recipientChanged, type ChatSource, type ProjectChatFinding, type ProjectChatRecipient, type ProjectChatRun, type ProjectChatReply, type ProjectChatSuggestion, type ProjectChatThreadSummary } from '../../shared/project-chat';
 import type { PlanningScope } from '../../shared/project-planning';
 import type { SketchRequest } from '../chat-sketch-layout';
 import { prepareChatCanvasNode } from '../project-chat-canvas';
@@ -53,7 +52,7 @@ interface Props {
   focusCard?: { cardId: string; token: number } | null;
 }
 
-interface ConversationTurn extends DraftTurn, ProjectChatFinding { sources?: ProjectMemoryHit[]; indexedAt?: string | null; restored?: boolean; recipientKey?: string }
+interface ConversationTurn extends DraftTurn, ProjectChatFinding { sources?: ChatSource[]; indexedAt?: string | null; restored?: boolean; recipientKey?: string }
 interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
   category: IdeaCategory; turns: DraftTurn[]; createToken: string; saveAttempted: boolean }
 interface Proposal { draft: ProjectChatSuggestion; reply: ProjectChatReply; request: string }
@@ -89,7 +88,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const language = useUiLanguage();
   const t = projectChatText[language];
   const locale = languageLocale(language);
-  const kindName = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code } as const;
+  const kindName = { task: t.task, conversation: t.agentRun, commit: t.commit, code: t.code, idea: t.idea } as const;
   const ideaCategories: Record<IdeaCategory, string> = { idea: t.idea, backlog: t.backlog, roadmap: t.roadmap };
   const projectId = snapshot.project.id;
   const [turns, setTurns] = useState<ConversationTurn[]>([]);
@@ -150,6 +149,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const scopedCard = runScope && snapshot.cards.find(row => row.id === runScope.cardId && row.projectId === projectId);
   const separateDraft = !!message.trim() && !!(followRun || runScope);
   const latest = turns.at(-1);
+  const fromIdeas = latest?.organizeFrom === 'ideas';
   const planningScope = useChatPlanningScope(projectId, snapshot.team?.workspaceId, !!latest?.organize);
   // Legacy histories carry no recipient. Require consent before continuing them, too.
   const checkRecipient = !!recipient && ((!!message.trim() && draftKey !== recipient.key)
@@ -282,6 +282,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
       const completed: ConversationTurn[] = [...turns, { role: 'user', text: message.trim() },
         { role: 'assistant', text: answer.answer, sources: answer.sources, indexedAt: answer.index.indexedAt,
           ...(answer.basis && { basis: answer.basis }), ...(answer.unproven && { unproven: true }), ...(answer.organize && { organize: answer.organize }),
+          ...(answer.organizeFrom && { organizeFrom: answer.organizeFrom }), ...(answer.organizeIds && { organizeIds: answer.organizeIds }),
           ...(recipient && { recipientKey: recipient.key }) }];
       setTurns(completed);
       setReply(answer);
@@ -400,7 +401,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
     finally { if (savingCanvas.current === epoch) savingCanvas.current = null; if (epoch === projectEpoch.current) setBusy(false); }
   }
 
-  function openSource(hit: ProjectMemoryHit) {
+  function openSource(hit: ChatSource) {
+    if (hit.kind === 'idea') onOpenIdea?.(hit.sourceId);
     if (hit.kind === 'task' && hit.cardId) onOpenCard?.(hit.cardId);
     if (hit.kind === 'conversation' && hit.sessionId) onOpenSession?.(hit.sessionId);
   }
@@ -449,7 +451,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         </div> : null}
         <ProjectChatInfo key={projectId + ':' + (threadId ?? '') + ':' + turns.length}
           active={active} reply={reply?.index.projectId === projectId ? reply : null}
-          previous={latest?.role === 'assistant' ? latest : undefined} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />
+          previous={latest?.role === 'assistant' ? latest : undefined} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenIdea={onOpenIdea} />
       </div>
       <div className="project-chat-notices">
         {pendingNavigation ? <div className="project-chat-navigation-warning" role="alert"><span>{ideaDraft && !savedIdeaId ? t.unsaved : draft && draftEdited && !saved ? t.notApplied : t.unsent}</span><button type="button" onClick={() => {
@@ -473,13 +475,13 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             <p>{turn.role === 'assistant' ? <ModelAnswerText text={turn.text} /> : turn.text}</p>
             {turn.role === 'assistant' && basisNote(turn, t) && <small className="project-chat-basis">{basisNote(turn, t)}</small>}
             {turn.role === 'assistant' && turn.sources?.length ? <details className="project-chat-turn-sources"><summary>{turn.sources.length} {turn.sources.length === 1 ? t.source : t.sources} <span className="chat-sr-only">{t.forAnswer}</span></summary><ul>{turn.sources.map((hit) => <li key={`${hit.kind}:${hit.sourceId}`}>
-              {(hit.kind === 'task' && hit.cardId && onOpenCard) || (hit.kind === 'conversation' && hit.sessionId && onOpenSession)
+              {(hit.kind === 'task' && hit.cardId && onOpenCard) || (hit.kind === 'conversation' && hit.sessionId && onOpenSession) || (hit.kind === 'idea' && onOpenIdea)
                 ? <button type="button" onClick={() => openSource(hit)}>{kindName[hit.kind]} · {hit.title}<ArrowUpRight size={13} aria-hidden="true" /></button>
                 : <span>{kindName[hit.kind]} · {hit.title}</span>}
               <code title={t.sourceId}>{hit.sourceId}</code>
             </li>)}</ul>{turn.indexedAt || turn.restored ? <small>{turn.indexedAt ? `${t.sourcesFrom} ${new Date(turn.indexedAt).toLocaleString(locale)} · ` : ''}{turn.restored ? t.restored : t.atReply}</small> : null}</details> : null}
-            {turn === latest && turn.role === 'assistant' && turn.organize && planningScope !== undefined && <div className="project-chat-organize">
-              {planningScope ? <ProjectPlanningButton organize scope={planningScope} chatGoal={turn.organize}
+            {turn === latest && turn.role === 'assistant' && turn.organize && planningScope !== undefined && !(fromIdeas && snapshot.team) && <div className="project-chat-organize">
+              {planningScope ? <ProjectPlanningButton organize scope={fromIdeas ? { projectId, source: 'ideas' } : planningScope} chatGoal={turn.organize} chosen={turn.organizeIds ?? (fromIdeas ? 'all' : undefined)}
                 className="secondary-button small" disabled={busy} onApplied={onPlanApplied} />
                 : <small role="status">{t.organizeOffline}</small>}
             </div>}

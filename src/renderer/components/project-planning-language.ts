@@ -334,6 +334,8 @@ const ideaLabels = {
     'Topics are draft suggestions only. Other ideas stay in the collection, with their classifications saved only on this device.',
     'Les thèmes restent dans le brouillon. Les autres idées restent dans la collection. Leur classement est enregistré uniquement sur cet appareil.',
     '主题仅用于草稿。其他创意保留在创意集中，分类仅存于此设备。', 'Темы остаются в черновике. Остальные идеи остаются в коллекции, а их классификация сохраняется только на этом устройстве.'),
+  organize: line('Vorschlag für die Ideen öffnen', 'Open proposal for the ideas', 'Ouvrir la proposition pour les idées',
+    '打开创意整理建议', 'Открыть предложение по идеям'),
   title: line('Ideen durchplanen', 'Plan from ideas', 'Planifier à partir des idées', '根据创意规划', 'Составить план по идеям'),
   send: line('Mit Manager planen', 'Plan with manager', 'Planifier avec le gestionnaire', '由项目经理规划', 'Планировать с менеджером'),
   local: line('Lokaler Ideenraum', 'Local ideas', 'Idées locales', '本地创意', 'Локальные идеи'),

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { resolveExecutable } from '../../src/main/cli';
+import { saveIdea } from '../../src/main/ideas';
 import { discussProject } from '../../src/main/project-chat';
 import { StudioStore } from '../../src/main/store';
 import type { ProjectChatInput, ProjectChatReply } from '../../src/shared/project-chat';
@@ -218,6 +219,39 @@ liveIt('proposes a change for the card that was meant with a real CLI', async ()
     // A question about the same card is no order.
     expect((await wish('Was kostet eine Dose an der Cola-Maschine?')).suggestion).toBeNull();
     expect(store.snapshot(project.id).cards.find(card => card.id === cola)?.description).toBe('Der Automat steht am Bahnhof. Eine Dose kostet 3 Münzen.');
+  } finally {
+    store.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+}, 600_000);
+
+liveIt('knows the ideas beside an empty board and leads an order to their proposal with a real CLI', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-live-chat-ideas-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    const project = store.createProject({ name: 'Synthetic vending game', path: root });
+    const executable = resolveExecutable('codex');
+    if (!executable) throw new Error('Codex CLI unavailable');
+    const agent = store.saveAgent({ name: 'Codex', kind: 'codex', command: executable, args: [], model: null, enabled: true });
+    store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: 'low' });
+    const add = (title: string, body: string) => saveIdea(store, { projectId: project.id, title, body, category: 'idea', turns: [] }).id;
+    for (const [title, body] of vending) add(title!, body!);
+    const lamps = add('Tag und Nacht', 'Nachts sind die Laternen am Bahnhof an.'), horn = add('Signalhorn', 'Der Zug hupt vor jedem Tunnel.');
+    const ask = async (text: string) => {
+      const reply = await discussProject(store, { projectId: project.id, language: 'de', turns: [{ role: 'user', text }] });
+      console.info(`${text}\n→ ${reply.answer}\n  ${reply.basis} ${reply.organizeFrom ?? 'cards'} ${reply.organize ?? '-'} ${reply.organizeIds?.length ?? 'all'}`);
+      return reply;
+    };
+    const found = await ask('was war nochmal mit den laternen');
+    expect(found.answer).toMatch(/nacht/i);
+    expect(found.sources.map(source => source.sourceId)).toContain(lamps);
+    expect(found.organize).toBeUndefined();
+    const all = await ask('Sortier meine Trello-Ideen ein, manche erklären nur das Spiel');
+    expect(all).toMatchObject({ organizeFrom: 'ideas', organize: expect.any(String) });
+    expect(all.organizeIds).toBeUndefined();
+    const one = await ask('Bring nur das mit dem Hupen aufs Board');
+    expect(one).toMatchObject({ organizeFrom: 'ideas', organizeIds: [horn] });
+    expect(store.snapshot(project.id).cards).toEqual([]);
   } finally {
     store.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
