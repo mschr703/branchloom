@@ -146,3 +146,44 @@ it('shares authenticated presence and card events across two listeners without c
     rmSync(root, { recursive: true, force: true });
   }
 }, 20_000);
+
+it('limits the draft and whiteboard streams of one member across both listeners and gives places back', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-stream-places-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  const live = new TeamCoordinatorLiveState();
+  const services = [new TeamCoordinatorHttp(store, undefined, Date.now, live), new TeamCoordinatorHttp(store, undefined, Date.now, live)];
+  // A response that nobody holds is collected at some point, and its stream ends with it.
+  const open: { control: AbortController; response: Response }[] = [];
+  try {
+    const project = store.createProject({ name: 'Synthetic team', path: root });
+    const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Plan together' });
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Team', projectId: project.id, ownerName: 'Owner' });
+    const reader = randomBytes(32).toString('base64url');
+    claimTeamMemberInvite(store.db, { inviteSecret: createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'viewer').secret,
+      displayName: 'Reader', credential: reader, requestId: randomUUID() });
+    const bases = [await services[0]!.start(), await services[1]!.start()];
+    for (const [path, places] of [[`cards/${card.id}/draft/events`, live.subscribers],
+      ['whiteboard/events', live.whiteboardSubscribers]] as const) {
+      const stream = async (credential: string, index: number) => {
+        const control = new AbortController();
+        const response = await fetch(`${bases[index % 2]}/v1/projects/${project.id}/${path}?clientId=${randomUUID()}`,
+          { headers: { Authorization: `Bearer ${credential}` }, signal: control.signal });
+        if (response.ok) open.push({ control, response }); else await response.arrayBuffer();
+        return response.status;
+      };
+      for (let index = 0; index < 10; index++) expect(await stream(reader, index)).toBe(200);
+      const last = open.at(-1)!;
+      expect(await stream(reader, 0)).toBe(429);
+      expect(await stream(reader, 1)).toBe(429);
+      expect(await stream(owner.credential, 0)).toBe(200);
+      last.control.abort();
+      await expect.poll(() => places.size).toBe(10);
+      expect(await stream(reader, 1)).toBe(200);
+    }
+  } finally {
+    for (const { control } of open) control.abort();
+    for (const service of services) await service.close();
+    store.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

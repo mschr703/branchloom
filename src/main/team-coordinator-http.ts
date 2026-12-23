@@ -151,6 +151,9 @@ const MAX_MEMBER_BUNDLE = 32 * 1024 * 1024;
 const MAX_MEMBER_MANIFEST_HEADER = 8 * 1024;
 const PRESENCE_TTL_MS = 15_000;
 const DRAFT_EDIT_TTL_MS = 10_000;
+const MAX_STREAMS = 100;
+/** Several windows and devices of one person, without letting that person use up every place. */
+const MAX_MEMBER_STREAMS = 10;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type DraftSubscriber = { response: ServerResponse; credential: string; memberId: string;
   displayName: string; projectId: string; cardId: string; lastEditedAt?: number };
@@ -159,6 +162,11 @@ type WhiteboardSubscriber = { response: ServerResponse; credential: string; memb
 type PresenceRecord = TeamPresenceMember & { lastSeen: number; projectId: string; listenerId: string };
 type WhiteboardSelectionRecord = TeamWhiteboardSelectionMember & { credential: string; projectId: string;
   listenerId: string; lastSeen: number };
+
+function streamsFull(open: Set<{ memberId: string }>, memberId: string): boolean {
+  return open.size >= MAX_STREAMS ||
+    [...open].filter((item) => item.memberId === memberId).length >= MAX_MEMBER_STREAMS;
+}
 
 /** In-memory state shared by the listeners of one local host, never persisted or exported. */
 export class TeamCoordinatorLiveState {
@@ -1090,7 +1098,7 @@ export class TeamCoordinatorHttp {
         if (!clientId || !UUID.test(clientId)) return reply(response, 400, { error: 'Invalid Whiteboard client ID' });
         const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
         const current = readTeamWhiteboard(this.store, { credential: actorCredential, projectId });
-        if (this.liveState.whiteboardSubscribers.size >= 100)
+        if (streamsFull(this.liveState.whiteboardSubscribers, actor.id))
           return reply(response, 429, { error: 'Too many open team Whiteboard streams' });
         const subscriber: WhiteboardSubscriber = { response, credential: actorCredential,
           memberId: actor.id, projectId, clientId, listenerId: this.instance };
@@ -1486,8 +1494,9 @@ export class TeamCoordinatorHttp {
       if (draftEvents && request.method === 'GET') {
         readTeamCardDraft(this.store.db, { credential: actorCredential,
           projectId: draftEvents[1]!, cardId: draftEvents[2]! });
-        if (this.liveState.subscribers.size >= 100) return reply(response, 429, { error: 'Too many open team draft streams' });
         const actor = authenticateTeamMember(this.store.db, actorCredential);
+        if (streamsFull(this.liveState.subscribers, actor.id))
+          return reply(response, 429, { error: 'Too many open team draft streams' });
         const subscriber: DraftSubscriber = { response, credential: actorCredential, memberId: actor.id,
           displayName: actor.displayName, projectId: draftEvents[1]!, cardId: draftEvents[2]! };
         response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8',
