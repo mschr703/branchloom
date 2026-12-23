@@ -34,6 +34,7 @@ import { installAnswerPauses } from './answer-pause';
 import { installSessionProcesses } from './session-processes';
 import { cardAgentChoices, earlierCardAgents, installCardAgentChoices } from './card-agent-choice';
 import { installTeamCardAgents } from './team-card-agent';
+import { installTeamCardBases } from './team-card-base';
 import { cardWorkspaces, installCardWorkspaces } from './card-workspace';
 import { installPhaseRules, phaseWaits, projectPhaseRules, requirePhaseApproval, stepNeedsApproval } from './phase-rules';
 import { queueUnintegratedDependencies } from './queue-git-dependencies';
@@ -393,6 +394,7 @@ export class StudioStore {
     installSessionProcesses(this.db);
     installCardAgentChoices(this.db);
     installTeamCardAgents(this.db);
+    installTeamCardBases(this.db);
     installCardWorkspaces(this.db);
     installPhaseRules(this.db);
     installWorkflowPlans(this.db);

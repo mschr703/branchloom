@@ -207,7 +207,7 @@ import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
 import { LeftoverMonitor } from './leftover-processes';
 import { agentForEntry } from './card-agent-choice';
-import { cardWorkspaceView, setCardWorkspace } from './card-workspace-view';
+import { cardWorkspaceView } from './card-workspace-view';
 import { setPhaseRules } from './phase-rules';
 import { phasePreview } from './phase-preview';
 import { approvePhaseStart } from './phase-start';
@@ -1024,6 +1024,8 @@ function installIpc(): void {
   bind('proposeTeamCardPlanning', (input: Parameters<StudioAPI['proposeTeamCardPlanning']>[0]) => teamRemoteClient.proposeCardPlanning(input));
   bind('decideTeamCardPlanning', (input: Parameters<StudioAPI['decideTeamCardPlanning']>[0]) => teamRemoteClient.decideCardPlanning(input));
   bind('assignTeamCard', (input: Parameters<StudioAPI['assignTeamCard']>[0]) => teamRemoteClient.assignCard(input));
+  bind('setTeamCardBase', (input: Parameters<StudioAPI['setTeamCardBase']>[0]) => teamRemoteClient.setCardBase(input));
+  bind('teamBaseBranches', (input: Parameters<StudioAPI['teamBaseBranches']>[0]) => agentSetup.baseBranches(input));
   bind('setTeamCardAgent', (input: Parameters<StudioAPI['setTeamCardAgent']>[0]) => teamRemoteClient.setCardAgent(input));
   bind('changeTeamBoard', (input: Parameters<StudioAPI['changeTeamBoard']>[0]) => teamRemoteClient.changeBoard(input));
   bind('changeTeamColumn', (input: Parameters<StudioAPI['changeTeamColumn']>[0]) => teamRemoteClient.changeBoardColumn(input));
@@ -1893,7 +1895,7 @@ function installIpc(): void {
   bind('gitDefaults', (projectId: string) => gitDefaults(db, projectId));
   bind('saveGitDefaults', (input: Parameters<StudioAPI['saveGitDefaults']>[0]) => saveGitDefaults(db, input));
   bind('cardWorkspace', (cardId: string) => cardWorkspaceView(db, cardId));
-  bind('setCardWorkspace', (input: Parameters<StudioAPI['setCardWorkspace']>[0]) => setCardWorkspace(db, input));
+  bind('setCardWorkspace', (input: Parameters<StudioAPI['setCardWorkspace']>[0]) => teamLocalService!.setCardWorkspace(input));
   bind('setPhaseRules', (input: Parameters<StudioAPI['setPhaseRules']>[0]) => setPhaseRules(db, input));
   bind('phasePreview', (input: Parameters<StudioAPI['phasePreview']>[0]) => phasePreview(db, input));
   bind('approvePhaseStart', (input: Parameters<StudioAPI['approvePhaseStart']>[0]) => approvePhaseStart(db, runner!, input));

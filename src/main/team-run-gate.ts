@@ -9,6 +9,7 @@ import { TEAM_RUN_BLOCKED, TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDepende
 import { cardRunDependencies, pendingWorkflowEdges, runDependencyRows } from './parallel-runs';
 import type { StudioStore } from './store';
 import { resolveTeamAgentBase } from './team-agent-base';
+import { sharedCardBases, type RunBase } from './team-card-base';
 import { checkPlanCardInputs } from './workflow-plan-inputs';
 import { coordinationForCard } from './team-coordination';
 import { teamMemberHasProjectCapability } from './team-workspace';
@@ -98,7 +99,7 @@ type Evidence = Pick<TeamRunDependency, 'status' | 'detail' | 'runId'>;
 
 /** Null delegates to the existing host workflow and per-edge QA checks. */
 function producerEvidence(store: StudioStore, projectId: string, id: string,
-  base: () => ReturnType<typeof resolveTeamAgentBase>, run: MemberReceipt | undefined, stale: Set<string>, liveGroup?: string,
+  base: () => Pick<RunBase, 'commit' | 'revision'>, run: MemberReceipt | undefined, stale: Set<string>, liveGroup?: string,
   plan?: { child: string; planId: string; confirmation: string | null }, confirmingUnchanged?: string): Evidence | null {
   const block = (reason: keyof typeof TEAM_RUN_WAITING): Evidence =>
     ({ status: 'blocked', detail: TEAM_RUN_WAITING[reason], runId: null });
@@ -190,14 +191,18 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
     if (!edges.length) return gates;
     const receipts = latestMembers(store, projectId, [...new Set(edges.map(edge => edge.prerequisite_id))]);
     const stale = supersededInputs(store.db, [...receipts.values()].flatMap(r => r?.state === 'succeeded' ? [r.id] : []));
+    // The result has to fit the card that would start. A card with an own base cannot build on files from another commit.
+    const own = sharedCardBases(store.db, projectId);
     for (const edge of edges) {
       const { child_card_id: child, prerequisite_id: id, source } = edge;
       const gate = gates.get(child)!;
       if (gate.dependencies.some(value => value.prerequisiteCardId === id)) continue;
       // Never use a plan-specific human sign-off to release an unrelated dependency on the same card.
       const plan = protectedPairs.get(child + '/' + id);
-      const key = plan?.confirmation ? id + '/' + plan.confirmation + (receipts.get(id)?.path_count ? '' : '/' + child) : id;
-      if (!producers.has(key)) producers.set(key, producerEvidence(store, projectId, id, base, receipts.get(id), stale, undefined, plan));
+      const fixed = own.get(child);
+      const key = (fixed ? fixed.commit + '/' : '') + (plan?.confirmation ? id + '/' + plan.confirmation + (receipts.get(id)?.path_count ? '' : '/' + child) : id);
+      if (!producers.has(key)) producers.set(key, producerEvidence(store, projectId, id, fixed ? () => ({ commit: fixed.commit, revision: 0 }) : base,
+        receipts.get(id), stale, undefined, plan));
       let evidence = producers.get(key);
       if (plan?.manual && source === 'manual' && evidence?.detail === TEAM_RUN_WAITING.missing)
         evidence = { status: 'workflow', detail: TEAM_RUN_READY.workflow, runId: null };

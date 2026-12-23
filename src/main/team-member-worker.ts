@@ -126,6 +126,12 @@ function git(cwd: string, args: string[]): string {
   return result.stdout.trim();
 }
 
+function requireBase(root: string, commit: string): void {
+  let found: string;
+  try { found = git(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', commit + '^{commit}']); } catch { found = ''; }
+  if (found !== commit) throw new Error('Local checkout does not contain the fixed base of this card. Fetch its branch first.');
+}
+
 function canonical(path: string): string {
   return process.platform === 'win32' ? path.toLowerCase() : path;
 }
@@ -357,7 +363,9 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (reserve.stepDigest !== stepDigest) throw Error(STEP_CHANGED);
     await input.checkoutSession?.assertCurrent();
     const head = git(root, ['rev-parse', '--verify', 'HEAD']);
-    if (head !== run.baseCommit) throw new Error('Local checkout has a different Git HEAD from the host. Fetch and select the matching commit first.');
+    // With an own base the card needs its commit, not the branch that is checked out. The checkout itself is never switched.
+    if (run.baseBranch) requireBase(root, run.baseCommit);
+    else if (head !== run.baseCommit) throw new Error('Local checkout has a different Git HEAD from the host. Fetch and select the matching commit first.');
     const planningContext = run.cardPlanningContext ?? '';
     const binding = reserve.coordination;
     if (repository && (binding || run.baseCommit !== repository.commit)) throw Error('The confirmed repository base changed.');

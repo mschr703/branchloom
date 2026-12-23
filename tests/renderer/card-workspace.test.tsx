@@ -18,7 +18,7 @@ const read = vi.fn<(id: string) => Promise<CardWorkspaceView>>(), save = vi.fn()
 const mutate = async <T,>(action: () => Promise<T>) => action();
 function Probe({ item = card, running = false }: { item?: Card; running?: boolean }) {
   const workspace = useCardWorkspace(item, '');
-  return <><output>{`${workspace.ready}:${workspace.own}`}</output><CardWorkspaceSettings language="de" workspace={workspace} card={item} running={running} mutate={mutate} /></>;
+  return <><output>{`${workspace.ready}:${workspace.own}`}</output><CardWorkspaceSettings key={item.id} language="de" workspace={workspace} card={item} running={running} mutate={mutate} /></>;
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -94,6 +94,77 @@ it('offers no own folder without Git', async () => {
   expect(state()).toBe('true:false');
   expect(select('Arbeitsordner')).toBeNull();
   expect(host.textContent).toContain('keinem Git-Repository');
+});
+
+const release = { ref: 'refs/heads/release/2', name: 'release/2', remote: false, commit: 'b'.repeat(40) };
+const teamView = (more: Partial<CardWorkspaceView> = {}) => view({ inTeam: true, branches: [{ ref: 'refs/heads/main', name: 'main', remote: false, commit: 'a'.repeat(40) }, release], ...more });
+const pinned = (more: object = {}) => teamView({ own: true, base: { name: 'release/2', commit: release.commit },
+  choice: { folder: 'own', baseRef: null, team: { branch: 'release/2', commit: release.commit, by: 'm2', byName: 'Mia', at: '2028-01-01T00:00:00.000Z' } }, ...more });
+const press = (label: string) => act(async () => [...host.querySelectorAll('button')].find(item => item.textContent === label)!.click());
+const hasButton = (label: string) => [...host.querySelectorAll('button')].some(item => item.textContent === label);
+
+it('sets a base for the whole team only after a button, even from the project folder', async () => {
+  read.mockResolvedValue(teamView());
+  save.mockResolvedValue(pinned());
+  await show();
+  expect(select('Basisbranch')!.selectedOptions[0]!.textContent).toBe('Vorgabe (main)');
+  await pick('Basisbranch', JSON.stringify(['release/2', release.commit]));
+  expect(save).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('Gilt für alle im Team und startet nichts.');
+  await press('Für alle festlegen');
+  expect(save).toHaveBeenCalledWith({ projectId: 'p1', cardId: 'c1', choice: { folder: null, baseRef: null }, base: { ref: 'refs/heads/release/2', seenAt: null } });
+  expect(select('Basisbranch')!.selectedOptions[0]!.textContent).toBe('release/2 · bbbbbbb');
+  expect(host.textContent).toContain('Festgelegt von Mia.');
+  expect(host.textContent).toContain('starten von release/2 (bbbbbbb)');
+  expect(select('Arbeitsordner')!.disabled).toBe(true);
+  expect(hasButton('Für alle festlegen')).toBe(false);
+});
+
+it('goes back to the base of the project and names the choice it replaces', async () => {
+  read.mockResolvedValue(pinned());
+  save.mockResolvedValue(teamView());
+  await show();
+  await pick('Basisbranch', '');
+  await press('Für alle festlegen');
+  expect(save.mock.calls[0]![0].base).toEqual({ ref: null, seenAt: '2028-01-01T00:00:00.000Z' });
+  expect(select('Arbeitsordner')!.disabled).toBe(false);
+});
+
+it('offers the newer commit of the same branch without taking it by itself', async () => {
+  const next = { ...release, commit: 'c'.repeat(40) };
+  read.mockResolvedValue(pinned({ moved: next, branches: [next] }));
+  await show();
+  expect(host.textContent).toContain('„release/2“ steht hier inzwischen auf ccccccc.');
+  await press('Neuen Stand wählen');
+  expect(save).not.toHaveBeenCalled();
+  expect(select('Basisbranch')!.selectedOptions[0]!.textContent).toBe('release/2 · ccccccc');
+  await press('Für alle festlegen');
+  expect(save.mock.calls[0]![0].base).toMatchObject({ ref: 'refs/heads/release/2' });
+});
+
+it('names a base from before the project was shared and one that is missing on this device', async () => {
+  read.mockResolvedValue(teamView({ earlierBase: 'refs/heads/release/2' }));
+  await show();
+  expect(host.textContent).toContain('Vor dem Teilen war hier release/2 gewählt. Das Team weiß davon nichts.');
+  await press('Diesen Branch wählen');
+  expect(select('Basisbranch')!.selectedOptions[0]!.textContent).toBe('release/2 · bbbbbbb');
+  read.mockResolvedValue(pinned({ cardId: 'c2', base: null, baseMissing: 'release/2', branches: [] }));
+  await show({ item: { ...card, id: 'c2' } });
+  expect(state()).toBe('false:true');
+  expect(host.querySelector('[role="alert"]')!.textContent).toContain('Der Stand bbbbbbb von „release/2“ fehlt in diesem Projektordner.');
+});
+
+it('keeps the choice when it was not saved, and offers none where connected repositories decide', async () => {
+  read.mockResolvedValue(teamView());
+  save.mockResolvedValue(undefined);
+  await show();
+  await pick('Basisbranch', JSON.stringify(['release/2', release.commit]));
+  await press('Für alle festlegen');
+  expect(select('Basisbranch')!.selectedOptions[0]!.textContent).toBe('release/2 · bbbbbbb');
+  expect(hasButton('Für alle festlegen')).toBe(true);
+  read.mockResolvedValue(teamView({ cardId: 'c2', repositoryBases: true }));
+  await show({ item: { ...card, id: 'c2' } });
+  expect(select('Basisbranch')).toBeNull();
 });
 
 it('waits for a new look after an error and never takes the answer of another card', async () => {

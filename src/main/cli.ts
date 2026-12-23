@@ -1,3 +1,5 @@
+import { TEAM_BASE_OWN_FOLDER } from '../shared/team-card-base';
+import { cardWorkspace } from './card-workspace';
 import { cardRoleContext } from './custom-roles';
 import { resultModelHint } from './result-model-hint';
 import { spawn } from 'node:child_process';
@@ -273,6 +275,7 @@ export class SessionRunner {
       throw new Error('In der aktiven Projektwarteschlange läuft bereits ein Agent.');
     }
     if (input.useWorktree === true && this.store.activeCommandTerminalForCard(card.id)) throw new Error('Im Karten-Worktree läuft noch ein Befehlsterminal. Zuerst stoppen.');
+    if (input.useWorktree !== true && cardWorkspace(this.store.db, card.id)?.team) throw new Error(TEAM_BASE_OWN_FOLDER);
     const launcher = resolveAgentLauncher(agent.command);
     if (!launcher) throw new Error(`Agent executable or supported Node shim not found: ${agent.command}`);
     const taskPrompt = (input.prompt ?? `Work on this card in the selected project.\n\nTitle: ${card.title}\n\n${card.description}`).trim();

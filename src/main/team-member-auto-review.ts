@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import type { TeamCoordinationRef } from '../shared/team-coordination';
 import { projectPauseRequested } from './project-pause';
 import type { StudioStore } from './store';
-import { resolveTeamAgentBase } from './team-agent-base';
+import { resolveCardRunBase } from './team-card-base';
 import { coordinationForCard } from './team-coordination';
 import { managerGroupResult } from './team-manager-results';
 import { activeMemberReviewRoute } from './team-member-review-route';
@@ -123,8 +123,10 @@ export function settleMemberReview(store: StudioStore, run: TeamMemberRun, move:
         if (!other || other.card_id !== peer.cardId) return;
         moves.push(other);
       }
-      const base = resolveTeamAgentBase(store, projectId, current.base_revision > 0);
-      if (!base.commit || moves.some(row => row.base_commit !== base.commit || row.base_revision !== base.revision)) return;
+      if (moves.some(row => {
+        const base = resolveCardRunBase(store, projectId, row.card_id, current.base_revision > 0);
+        return !base.commit || row.base_commit !== base.commit || row.base_revision !== base.revision;
+      })) return;
       const receipt = db.prepare(`UPDATE team_member_review_candidates SET committed_revision = ?, moved_at = ?
         WHERE run_id = ? AND moved_at IS NULL`);
       const movedAt = new Date().toISOString();

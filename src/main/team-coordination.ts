@@ -15,6 +15,7 @@ import { bindManagerRun, readManagerCheck, managerGroupResult } from './team-man
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { jointHash } from './team-joint-files';
+import { assertCommonBase } from './team-card-base';
 
 type Auth = { credential: string };
 type LocalPost = Omit<TeamCoordinationPost, 'deviceId'>;
@@ -434,6 +435,7 @@ export function saveTeamCoordination(store: StudioStore, input: TeamCoordination
     if (input.expectedMessages !== undefined && (before.group?.messages.length ?? 0) !== input.expectedMessages)
       throw new Error(CHANGED);
     if (before.locked || busyCards(db, new Set(cardIds))) throw new Error(LOCKED);
+    assertCommonBase(db, cardIds);
     if (remove) {
       db.prepare('DELETE FROM team_coordination_groups WHERE id = ?').run(groupId);
       return { ...before, group: null };

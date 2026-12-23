@@ -11,6 +11,8 @@ import { bindManagerRun, recordMemberManagerResult } from './team-manager-result
 import { validManagerProof } from '../shared/team-manager-check-validation';
 import type { TeamManagerProof } from '../shared/team-manager-coordination';
 import { resolveTeamAgentBase, validTeamAgentBase } from './team-agent-base';
+import { resolveCardRunBase } from './team-card-base';
+import { TEAM_BASE_REPOSITORIES } from '../shared/team-card-base';
 import type { TeamAgentBase, TeamAgentStartResult } from '../shared/team-agent-setup';
 import type Database from 'better-sqlite3';
 import type { CardPriority } from '../shared/types';
@@ -94,6 +96,8 @@ export interface TeamAgentLaunch {
 export interface TeamMemberRun {
   id: string; workspaceId: string; projectId: string; cardId: string; actorId: string; deviceId: string;
   mutationId: string; cardRevision: number; baseCommit: string; cardTitle: string; cardBrief: string;
+  /** Set when the card fixes its own base. The commit then need not be the one of the project branch. */
+  baseBranch?: string;
   /** Private, revision-bound card data sent only to the member that reserved this run. */
   cardPlanningContext?: string;
   /** Present only on the private launch response. Images stay on the worker's device. */
@@ -473,6 +477,8 @@ export function installTeamWorkspaces(db: Database.Database): void {
     db.exec("ALTER TABLE team_member_runs ADD COLUMN card_plan_context TEXT NOT NULL DEFAULT ''");
   if (!runColumns.some((column) => column.name === 'agent_json'))
     db.exec('ALTER TABLE team_member_runs ADD COLUMN agent_json TEXT');
+  if (!runColumns.some((column) => column.name === 'base_branch'))
+    db.exec('ALTER TABLE team_member_runs ADD COLUMN base_branch TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_team_member_run_stop_mutation ON team_member_runs(workspace_id, stop_mutation_id) WHERE stop_mutation_id IS NOT NULL');
   // Existing source events gain exactly one durable system post on upgrade.
   // Schema-only callers can install the team tables before the project/card tables.
@@ -490,7 +496,7 @@ type TeamMemberRunRow = { id: string; workspace_id: string; project_id: string; 
   actor_id: string; device_id: string; mutation_id: string; card_revision: number; base_commit: string; base_revision: number;
   card_title: string; card_brief: string; card_plan_context: string; state: TeamMemberRun['state']; created_at: string;
   expires_at: string; updated_at: string; exit_code: number | null; changed_paths_json: string;
-  stop_requested_at: string | null; stop_requested_by: string | null; stop_mutation_id: string | null; agent_json: string | null };
+  stop_requested_at: string | null; stop_requested_by: string | null; stop_mutation_id: string | null; agent_json: string | null; base_branch: string | null };
 
 /** For the places that read single fields of a run. */
 export const runAgent = (json: string | null): { agent?: TeamAgentSetting } => json ? { agent: checkedTeamAgent(JSON.parse(json)) } : {};
@@ -502,7 +508,8 @@ function memberRun(row: TeamMemberRunRow): TeamMemberRun {
     cardBrief: row.card_brief, cardPlanningContext: row.card_plan_context, state: row.state,
     createdAt: row.created_at, expiresAt: row.expires_at,
     updatedAt: row.updated_at, exitCode: row.exit_code,
-    stopRequestedAt: row.stop_requested_at, changedPaths: JSON.parse(row.changed_paths_json) as string[], ...runAgent(row.agent_json) };
+    stopRequestedAt: row.stop_requested_at, changedPaths: JSON.parse(row.changed_paths_json) as string[], ...runAgent(row.agent_json),
+    ...(row.base_branch && { baseBranch: row.base_branch }) };
 }
 
 function assertSafeMemberPrompt(title: string, brief: string, plan: string): void {
@@ -745,8 +752,9 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
     const gate = teamRunGate(store, input.projectId, card.id, hosted);
     if (!gate.canStart || (repository && gate.dependencies.length)) throw new Error(TEAM_RUN_BLOCKED);
     const confirmedBinding = binding();
-    const base = repository ? { commit: repository.commit, revision: -repository.revision }
-      : resolveTeamAgentBase(store, input.projectId, hosted);
+    const cardBase = resolveCardRunBase(store, input.projectId, card.id, hosted);
+    if (repository && cardBase.branch) throw new Error(TEAM_BASE_REPOSITORIES);
+    const base = repository ? { commit: repository.commit, revision: -repository.revision, branch: null } : cardBase;
     if (!base.commit) throw new Error(hosted ? 'Team agent base is unavailable.' : 'Host project has no readable Git HEAD.');
     const id = randomUUID();
     const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
@@ -754,10 +762,10 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       actor_id: actor.id, card_id: input.cardId, card_revision: revision.revision }, input.stepDigest);
     checkRunSource(store.db, input.projectId, repository, !!(confirmedBinding.coordination || input.stepDigest));
     store.db.prepare(`INSERT INTO team_member_runs (id, workspace_id, project_id, card_id, actor_id, device_id,
-      mutation_id, card_revision, base_commit, base_revision, card_title, card_brief, card_plan_context, state, created_at, expires_at, updated_at, agent_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?)`).run(id, actor.workspaceId,
+      mutation_id, card_revision, base_commit, base_revision, card_title, card_brief, card_plan_context, state, created_at, expires_at, updated_at, agent_json, base_branch)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?, ?)`).run(id, actor.workspaceId,
       input.projectId, card.id, actor.id, input.deviceId, input.mutationId, revision.revision,
-      base.commit, base.revision, card.title, card.description, planningContext, timestamp, expiresAt, timestamp, agent && JSON.stringify(agent));
+      base.commit, base.revision, card.title, card.description, planningContext, timestamp, expiresAt, timestamp, agent && JSON.stringify(agent), base.branch);
     recordMemberRunEvent(store.db, { id, project_id: input.projectId, card_id: card.id, actor_id: actor.id },
       'reserved', timestamp);
     const row = store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow;
@@ -818,7 +826,7 @@ export function claimTeamMemberRun(store: StudioStore, input: { credential: stri
       throw new Error('Card changed. Reload before applying this team action.');
     checkRunSource(store.db, input.projectId, repository, !!(group || step.stepDigest));
     if (!repository) {
-      const base = resolveTeamAgentBase(store, input.projectId, hosted);
+      const base = resolveCardRunBase(store, input.projectId, row.card_id, hosted);
       if (base.commit !== row.base_commit || base.revision !== row.base_revision)
         throw new Error('Host Git base changed. Reserve again after review.');
     } else if (input.supplementDigest !== undefined) throw new Error(repositoryChanged);

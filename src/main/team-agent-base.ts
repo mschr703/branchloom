@@ -43,7 +43,7 @@ function hostedWithoutRepository(store: StudioStore, projectId: string, path: st
 
 // Resolve the root and commit together so they always describe the same Git
 // repository. A parent's checkout or inherited Git context must never supply HEAD.
-function hostCommit(path: string): string | null {
+function hostCommit(path: string, commitish = 'HEAD'): string | null {
   try {
     if (!isAbsolute(path) || !lstatSync(path).isDirectory() ||
       lstatSync(join(path, '.git'), { throwIfNoEntry: false })?.isSymbolicLink()) return null;
@@ -52,7 +52,7 @@ function hostCommit(path: string): string | null {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
     const emptyConfig = process.platform === 'win32' ? 'NUL' : '/dev/null';
     const git = spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + emptyConfig,
-      'rev-parse', '--show-toplevel', '--verify', 'HEAD^{commit}'], {
+      'rev-parse', '--show-toplevel', '--verify', commitish + '^{commit}'], {
       cwd: root, encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024, windowsHide: true,
       env: { ...env, GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_NO_REPLACE_OBJECTS: '1',
         GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' },
@@ -62,6 +62,13 @@ function hostCommit(path: string): string | null {
     if (!top || !isAbsolute(top) || relative(root, realpathSync.native(top)) || extra !== undefined) return null;
     return fullCommit(commit) ? commit : null;
   } catch { return null; }
+}
+
+/** A server without a repository cannot check a commit. Every device compares it with its own checkout before a run. */
+export function hostKnowsCommit(store: StudioStore, projectId: string, hosted: boolean, commit: string): boolean {
+  const path = store.project(projectId).path;
+  if (hosted && hostedWithoutRepository(store, projectId, path)) return true;
+  return hostCommit(path, commit) === commit;
 }
 
 /** Call only after project authorization. Revision zero is reserved for host HEAD or no base. */

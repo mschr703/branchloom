@@ -17,6 +17,7 @@ import type { TeamCoordinationGroup, TeamCoordinationSnapshot } from '../../src/
 import { TEAM_RUN_READY } from '../../src/shared/team-run-gate';
 import type { TeamWhiteboardSnapshot } from '../../src/shared/team-whiteboard';
 import { clearShown, failuresInEnglish, leftInGerman, openAll, press, show } from './shown-language';
+import { TEAM_BASE_GROUPED } from '../../src/shared/team-card-base';
 
 const languages = ['en', 'fr', 'zh-CN', 'ru'] as const;
 type Language = typeof languages[number];
@@ -77,7 +78,8 @@ it.each(languages)('says in %s that a card is gone and that a text is hidden', a
 
 it.each(languages)('says in %s why an agreement was not saved', async language => {
   for (const [reason, wording] of [[offline, 'Bestätigung fehlt. Prüfe nach dem Verbinden, ob deine Änderung angekommen ist.'], ['Team coordination contains sensitive content.', 'Entferne vertrauliche Angaben vor dem Teilen.'],
-    ['Team coordination is locked by an active run.', 'Warte auf das Ende der beteiligten Agentenläufe.'], ['else', 'Änderung nicht bestätigt. Prüfe den Teamstand und ob eine Karte schon zu einer anderen Absprache gehört.']] as const) {
+    ['Team coordination is locked by an active run.', 'Warte auf das Ende der beteiligten Agentenläufe.'],
+    [TEAM_BASE_GROUPED, 'Eine der Karten hat eine eigene Basis. In einer Absprache starten alle Karten vom selben Stand.'], ['else', 'Änderung nicht bestätigt. Prüfe den Teamstand und ob eine Karte schon zu einer anderen Absprache gehört.']] as const) {
     const host = await show(language, agreement(group, { saveTeamCoordination: async () => { throw new Error(reason); } }), <Agreement />);
     await pressText(host, language, 'Gruppe trennen');
     expect(rest(host, language)).toEqual([]);

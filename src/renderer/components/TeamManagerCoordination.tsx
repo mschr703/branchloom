@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronRight, Network } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import { TEAM_AGREEMENT_LIMIT } from '../../shared/team-coordination';
+import { TEAM_BASE_GROUPED } from '../../shared/team-card-base';
 import { TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED, type TeamRunOrderChange } from '../../shared/team-run-order';
 import { validManagerCheck, validManagerFile } from '../../shared/team-manager-check-validation';
 import type {
@@ -420,6 +421,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
       if (managerAccessDenied(reason)) { onAccessDenied(); return; }
       if (isOffline(reason)) setState('offline');
       setNotice(isOffline(reason) ? 'Bestätigung fehlt. Prüfe nach dem Verbinden den aktuellen Stand.'
+        : String(reason).includes(TEAM_BASE_GROUPED) ? 'Eine der Karten hat eine eigene Basis. In einer Absprache starten alle Karten vom selben Stand.'
         : order && String(reason).includes(TEAM_ORDER_CYCLE) ? 'Diese Reihenfolge würde einen Kreis bilden. Prüfe die Vorgänger beider Karten.'
         : order && String(reason).includes(TEAM_ORDER_LOCKED) ? 'Die Reihenfolge ist durch einen Lauf gesperrt. Prüfe den aktuellen Stand.'
         : /vertrauliche Angaben|sensitive content/.test(String(reason)) ? 'Entferne vertrauliche Angaben vor dem Teilen.'

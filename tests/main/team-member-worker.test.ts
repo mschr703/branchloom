@@ -437,6 +437,33 @@ it('cancels before claim when the member checkout does not match the host Git ba
   expect(existsSync(f.input.worktreeBase)).toBe(false);
 });
 
+it('starts from the fixed base of the card although the checkout stands on another commit', async () => {
+  const f = fixture();
+  const git = (...args: string[]) => spawnSync('git', ['-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', ...args],
+    { cwd: f.input.checkoutPath, encoding: 'utf8', windowsHide: true }).stdout.trim();
+  const base = git('rev-parse', 'HEAD');
+  git('commit', '--allow-empty', '-qm', 'later on main');
+  expect(git('rev-parse', 'HEAD')).not.toBe(base);
+  const run = { ...f.run, baseBranch: 'release/2' };
+  const remote = { ...f.remote, async reserveMemberRun() { f.calls.push('reserve'); return { run, repeated: false }; },
+    async claimMemberRun() { f.calls.push('claim'); return { run: { ...run, state: 'dispatching' as const }, claimed: true }; } };
+  const result = await runTeamMemberWorker({ ...f.input, remote });
+  expect(result).toMatchObject({ state: 'succeeded', changedPaths: ['src/member.txt'] });
+  expect(spawnSync('git', ['merge-base', 'HEAD', base], { cwd: result.worktreePath, encoding: 'utf8', windowsHide: true }).stdout.trim()).toBe(base);
+  // The checkout of the person stays where it was.
+  expect(git('log', '-1', '--format=%s')).toBe('later on main');
+});
+
+it('names the missing commit before claim when the checkout does not know the fixed base', async () => {
+  const f = fixture();
+  const remote = { ...f.remote, async reserveMemberRun() {
+    f.calls.push('reserve'); return { run: { ...f.run, baseCommit: 'c'.repeat(40), baseBranch: 'release/2' }, repeated: false };
+  } };
+  await expect(runTeamMemberWorker({ ...f.input, remote })).rejects.toThrow('does not contain the fixed base');
+  expect(f.calls).toEqual(['reserve', 'cancel']);
+  expect(existsSync(f.input.worktreeBase)).toBe(false);
+});
+
 it('never launches a second process when the claim is already consumed', async () => {
   const f = fixture();
   const remote = { ...f.remote, async claimMemberRun() {

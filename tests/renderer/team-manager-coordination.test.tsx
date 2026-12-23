@@ -6,6 +6,7 @@ import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import { MANAGER_CODE_HIDDEN, type TeamManagerCheck, type TeamManagerCoordinationOverview, type TeamManagerGroupStatus,
   type TeamManagerProposal } from '../../src/shared/team-manager-coordination';
 import type { TeamCoordinationSave, TeamCoordinationTarget } from '../../src/shared/team-coordination';
+import { TEAM_BASE_GROUPED } from '../../src/shared/team-card-base';
 import { checkedAgreementOrder, TEAM_ORDER_CYCLE } from '../../src/shared/team-run-order';
 import { TeamManagerAttention } from '../../src/renderer/components/TeamManagerAttention';
 import { managerSignals, managerReportKey } from '../../src/renderer/team-manager-attention';
@@ -502,9 +503,13 @@ it('keeps the editor after a rejected direction and requires another confirmatio
   expect(ui.choice()?.value).toBe(shop);
   expect(ui.api.saveTeamCoordination).toHaveBeenCalledOnce();
   await ui.choose(stock);
+  ui.api.saveTeamCoordination.mockRejectedValueOnce(new Error(TEAM_BASE_GROUPED));
+  await ui.click('Absprache und Reihenfolge bestätigen');
+  expect(ui.host.textContent).toContain('Eine der Karten hat eine eigene Basis.');
+  await ui.choose(stock);
   await ui.click('Absprache und Reihenfolge bestätigen');
   const orders = ui.api.saveTeamCoordination.mock.calls.map(([input]) => checkedAgreementOrder(input));
-  expect(orders.map(order => order.prerequisiteCardId)).toEqual([shop, stock]);
+  expect(orders.map(order => order.prerequisiteCardId)).toEqual([shop, stock, stock]);
   expect(orders[0]!.mutationId).not.toBe(orders[1]!.mutationId);
 });
 

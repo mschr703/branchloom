@@ -3295,3 +3295,19 @@ it('shows no agent choice of the team while the server does not support it', asy
     expect(view.host.querySelector('.team-card-agent-control')).toBeNull();
   } finally { await view.cleanup(); }
 });
+
+it('offers the branches of the own project folder as the base of a team card, if the server supports it', async () => {
+  const commit = 'b'.repeat(40), more = { supportsCardBases: true, cards: [{ ...board.cards[0]!, base: { branch: 'release/2', commit, by: uuid('000000000097'), at: '2028-01-01T00:00:00.000Z' } }] };
+  const view = await openFixed(more);
+  try {
+    const teamBaseBranches = vi.fn().mockResolvedValue({ checkout: true, known: true, moved: null, branches: [{ ref: 'refs/heads/main', name: 'main', remote: false, commit: 'a'.repeat(40) }] });
+    Object.assign(window.studio, { teamBaseBranches });
+    await view.open();
+    expect(teamBaseBranches).toHaveBeenCalledWith({ workspaceId, projectId, expectedMemberId: uuid('000000000097'), base: { branch: 'release/2', commit } });
+    const select = view.host.querySelector<HTMLSelectElement>('.card-workspace select')!;
+    expect([...select.options].map(item => item.textContent)).toEqual(['Stand des Projekts', 'release/2 · bbbbbbb', 'main · aaaaaaa']);
+    view.teamBoard.mockResolvedValue({ ...board });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(view.host.querySelector('.card-workspace')).toBeNull();
+  } finally { await view.cleanup(); }
+});

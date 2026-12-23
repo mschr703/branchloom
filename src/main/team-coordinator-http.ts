@@ -1,7 +1,7 @@
 import { teamRepositories } from './project-repository-store';
 import { changeTeamIdea, requireTeamTrelloAccess, TEAM_TRELLO_BYTES, teamIdeaList, teamIdeaText } from './team-trello-ideas';
 import { readTeamTransfer, TEAM_TRANSFER_BYTES, undoTeamTransfer } from './team-idea-transfer';
-import { repositoryChanged, type RunRepository } from './project-repository-run';
+import { repositoryChanged, repositoryRequired, type RunRepository } from './project-repository-run';
 import type { Change as RepositoryChange } from './project-repository-data';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -100,6 +100,8 @@ import { teamDesign } from './team-design';
 import { createTeamManagerBrief } from './team-manager-brief';
 import { setTeamCardAgent, sharedCardAgents, sharedColumnAgents } from './team-card-agent';
 import { TEAM_AGENT_BUSY, TEAM_AGENT_BYTES, TEAM_AGENT_REUSED, TEAM_AGENT_UNCHANGED, TEAM_AGENT_UNRELEASED } from '../shared/team-card-agent';
+import { setTeamCardBase, sharedCardBases } from './team-card-base';
+import { TEAM_BASE_ANSWERS, TEAM_BASE_BUSY, TEAM_BASE_BYTES } from '../shared/team-card-base';
 import { teamManagerCoordination } from './team-manager-coordination';
 import { boardReviewData, reviewContext } from './board-reviews';
 import { PLANNING_CHANGED, planningDigest, projectPlanningData } from './project-planning-store';
@@ -1176,16 +1178,18 @@ export class TeamCoordinatorHttp {
           const completedAt = new Map(rows.map((row) => [row.id, row.completed_at]));
           const active = this.store.db.prepare(`SELECT run.id AS runId, run.card_id AS cardId,
               run.actor_id AS actorId, member.display_name AS actorName, run.state, run.updated_at AS updatedAt,
-              run.stop_requested_at AS stopRequestedAt, run.agent_json AS agentJson
+              run.stop_requested_at AS stopRequestedAt, run.agent_json AS agentJson, run.base_branch AS baseBranch
             FROM team_member_runs run JOIN team_members member ON member.id = run.actor_id
             WHERE run.project_id = ? AND run.state IN ('reserved','dispatching','running')
               AND (run.state != 'reserved' OR run.expires_at > ?)`)
             .all(board[1]!, new Date(this.now()).toISOString()) as Array<{ runId: string; cardId: string;
-              actorId: string; actorName: string; updatedAt: string; stopRequestedAt: string | null; agentJson: string | null;
+              actorId: string; actorName: string; updatedAt: string; stopRequestedAt: string | null; agentJson: string | null; baseBranch: string | null;
               state: 'reserved' | 'dispatching' | 'running' }>;
           const memberRuns = new Map(active.map((item) => [item.cardId,
             { runId: item.runId, actorId: item.actorId, actorName: item.actorName,
-              state: item.state, updatedAt: item.updatedAt, stopRequestedAt: item.stopRequestedAt, ...runAgent(item.agentJson) }]));
+              state: item.state, updatedAt: item.updatedAt, stopRequestedAt: item.stopRequestedAt, ...runAgent(item.agentJson),
+              ...(item.baseBranch && { baseBranch: item.baseBranch }) }]));
+          const cardBases = sharedCardBases(this.store.db, board[1]!);
           const cardAgents = sharedCardAgents(this.store.db, board[1]!, !this.hostedAccountsRequired);
           const columnAgents = sharedColumnAgents(this.store.db, board[1]!);
           const recentMemberRuns = visibleCardIds.length ? this.store.db.prepare(`SELECT run.id AS runId,
@@ -1200,7 +1204,8 @@ export class TeamCoordinatorHttp {
               updatedAt: string; exitCode: number | null }> : [];
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
-            supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true,
+            supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true,
+            ...(repositoryRequired(this.store.db, board[1]!) && { repositoryBases: true }),
             columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns).map((column) =>
               columnAgents.has(column.id) ? { ...column, agent: columnAgents.get(column.id) } : column),
             columnOrderRevision: columnOrderRevision(this.store.db, board[1]!),
@@ -1217,6 +1222,7 @@ export class TeamCoordinatorHttp {
             archiveStamp: stamps.get(card.id),
             ...(labels.has(card.id) ? { labels: labels.get(card.id) } : {}),
             ...(cardAgents.has(card.id) ? { agent: cardAgents.get(card.id) } : {}),
+            ...(cardBases.has(card.id) ? { base: cardBases.get(card.id) } : {}),
             ...(groups[card.id] ? { coordination: groups[card.id] } : {}),
             ...(supplements.has(card.id) ? { supplement: supplements.get(card.id) } : {}),
             ...(reviewSources.has(card.id) ? { reviewSource: reviewSources.get(card.id) } : {}),
@@ -1564,6 +1570,15 @@ export class TeamCoordinatorHttp {
         if (!result.repeated) this.broadcastCard(cardAgent[1]!, cardAgent[2]!, result.revision);
         return;
       }
+      const base = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/base$/.exec(path);
+      if (request.method === 'POST' && base) {
+        const input = await body(request, TEAM_BASE_BYTES);
+        if (requestUrl.search || input.projectId !== base[1] || input.cardId !== base[2]) throw Error('Invalid request body');
+        const result = setTeamCardBase(this.store, actorCredential, input, this.hostedAccountsRequired);
+        reply(response, 200, result);
+        if (!result.repeated) this.broadcastCard(base[1]!, base[2]!, result.revision);
+        return;
+      }
       const labelChange = /^\/v1\/projects\/([0-9a-f-]{36})\/labels$/.exec(path);
       if (request.method === 'POST' && labelChange) {
         if (request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
@@ -1771,9 +1786,9 @@ export class TeamCoordinatorHttp {
         reply(response, 423, { error: message });
       } else if (message === PROJECT_PAUSE_MESSAGE) {
         reply(response, 423, { error: PROJECT_PAUSE_MESSAGE });
-      } else if (message === TEAM_AGENT_BUSY) {
+      } else if (message === TEAM_AGENT_BUSY || message === TEAM_BASE_BUSY) {
         reply(response, 423, { error: message });
-      } else if (message === TEAM_AGENT_UNCHANGED || message === TEAM_AGENT_UNRELEASED || message === TEAM_AGENT_REUSED ||
+      } else if (TEAM_BASE_ANSWERS.includes(message) || message === TEAM_AGENT_UNCHANGED || message === TEAM_AGENT_UNRELEASED || message === TEAM_AGENT_REUSED ||
         message === 'Assignee is unavailable or cannot access this project.' ||
         message === 'Team card already has this assignee.' ||
         message === 'Mutation ID was already used for another card assignment.') {

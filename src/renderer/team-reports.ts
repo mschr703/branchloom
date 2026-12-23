@@ -106,6 +106,45 @@ export const teamReports: Record<string, readonly [string, string, string, strin
     'This team server does not know fixed agents for cards yet. Please update the team server.',
     'Ce serveur d’équipe ne connaît pas encore les agents fixés par carte. Mettez-le à jour.',
     '此团队服务器尚不支持为卡片固定智能体。请更新团队服务器。', 'Этот сервер команды ещё не умеет закреплять агента за карточкой. Обновите его.'],
+  // The base of a team card
+  'Team card already starts from this commit.': [
+    'Für diese Karte gilt dieser Stand schon.', 'This commit already applies to the card.', 'Cet état s’applique déjà à la carte.',
+    '此卡片已采用该提交。', 'Это состояние уже действует для карточки.'],
+  'Team card has an active agent run. Finish it before choosing its base.': [
+    'An dieser Karte arbeitet gerade ein Agent. Warte auf das Ende des Laufs und wähle die Basis dann neu.',
+    'An agent is working on this card right now. Wait for the run to end, then choose the base again.',
+    'Un agent travaille en ce moment sur cette carte. Attendez la fin de l’exécution, puis choisissez à nouveau la base.',
+    '智能体正在处理此卡片。请等待运行结束后再选择基础。', 'С этой карточкой сейчас работает агент. Дождитесь конца запуска и выберите базу снова.'],
+  'Cards in one agreement start from the same base. This card cannot have its own.': [
+    'Karten mit gemeinsamer Absprache starten vom selben Stand. Eine eigene Basis geht hier nicht.',
+    'Cards in one agreement start from the same commit. An own base is not possible here.',
+    'Les cartes d’un même accord partent du même état. Une base propre n’est pas possible ici.',
+    '同一约定中的卡片从同一提交开始，此处不能单独设置基础。', 'Карточки одной договорённости начинают с одного состояния. Своя база здесь невозможна.'],
+  'The repository of the host device does not contain this commit.': [
+    'Dieser Stand fehlt auf dem Gerät des Team-Owners. Übertrage den Branch zuerst zum gemeinsamen Repository, dann holt ihn der Owner.',
+    'This commit is missing on the team owner’s device. Push the branch to the shared repository first, then the owner fetches it.',
+    'Cet état manque sur l’appareil du propriétaire. Envoyez d’abord la branche au dépôt commun, puis le propriétaire la récupère.',
+    '团队所有者的设备缺少此提交。请先将分支推送到共享仓库，再由所有者获取。', 'На устройстве владельца команды нет этого состояния. Сначала отправьте ветку в общий репозиторий, затем владелец её получит.'],
+  'This team card already has a work folder on the host device. Its base stays.': [
+    'Diese Karte hat auf dem Gerät des Team-Owners schon einen Arbeitsordner. Ihre Basis bleibt.',
+    'This card already has a work folder on the team owner’s device. Its base stays.',
+    'Cette carte a déjà un dossier de travail sur l’appareil du propriétaire. Sa base reste.',
+    '此卡片在团队所有者的设备上已有工作文件夹，其基础保持不变。', 'У этой карточки уже есть рабочая папка на устройстве владельца команды. Её база не меняется.'],
+  'This project uses connected repositories. Their confirmed commit is the base.': [
+    'Dieses Projekt nutzt verbundene Repositories. Dort gilt der bestätigte Stand als Basis.',
+    'This project uses connected repositories. Their confirmed commit is the base.',
+    'Ce projet utilise des dépôts connectés. Leur état confirmé sert de base.',
+    '此项目使用已连接的仓库，以其已确认的提交为基础。', 'Этот проект использует подключённые репозитории. Базой служит их подтверждённое состояние.'],
+  'Mutation ID was already used for another card base.': [
+    'Diese Änderung wurde schon für eine andere Basis verwendet. Lade die Karte neu und wähle noch einmal.',
+    'This change was already used for another base. Reload the card and choose again.',
+    'Cette modification a déjà servi à une autre base. Rechargez la carte et choisissez à nouveau.',
+    '此更改已用于其他基础。请重新加载卡片后再选。', 'Это изменение уже использовано для другой базы. Обновите карточку и выберите снова.'],
+  'This team server cannot fix a base for a card yet.': [
+    'Dieser Teamserver kennt die eigene Basis für Karten noch nicht. Bitte den Teamserver aktualisieren.',
+    'This team server does not know an own base for cards yet. Please update the team server.',
+    'Ce serveur d’équipe ne connaît pas encore les bases par carte. Mettez-le à jour.',
+    '此团队服务器尚不支持为卡片设置基础。请更新团队服务器。', 'Этот сервер команды ещё не знает отдельной базы для карточек. Обновите его.'],
   // Moving, planning and the calendar
   'Pause the project queue and finish the active run before moving this card.': [
     'Pausiere die Warteschlange und warte auf das Ende des Laufs, bevor du diese Karte verschiebst.',

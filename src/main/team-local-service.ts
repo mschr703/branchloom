@@ -14,6 +14,9 @@ import { activeTailnetIPv4 } from './team-review-tailnet';
 import type { CardAgentChoice } from '../shared/card-agent-choice';
 import { cardAgentChoice, setCardAgentChoice } from './card-agent-choice';
 import { setHostCardAgent, type HostCardAgentChange } from './team-card-agent';
+import type { CardWorkspaceChoice, CardWorkspaceView, SharedBaseChoice } from '../shared/card-workspace';
+import { cardWorkspaceView, setCardWorkspace } from './card-workspace-view';
+import { setHostCardBase } from './team-card-base';
 import { verifyLanProxyOrigin } from './team-lan-proxy';
 import { assessTeamMemberRunCollisions, type TeamMemberCollisionAssessment } from './team-member-collisions';
 import { addTeamProject, authenticateTeamMember, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
@@ -197,6 +200,17 @@ export class TeamLocalService {
       memberId: owned.connection.memberId }, input);
     (this.coordinator ?? this.tailnetCoordinator)?.notifyCardChanged(input.projectId, input.cardId, result.revision);
     return cardAgentChoice(this.store.db, input.cardId);
+  }
+
+  /** Where a card works. In a team project `base` changes the shared base, and everything else stays a choice of this device. */
+  async setCardWorkspace(input: { projectId: string; cardId: string; choice: CardWorkspaceChoice; base?: SharedBaseChoice }): Promise<CardWorkspaceView> {
+    if (!input.base) return setCardWorkspace(this.store, input);
+    const owned = await this.ownedProject(input.projectId);
+    if (!owned) throw new Error('Dieses Projekt gehört zu keinem Team.');
+    const result = setHostCardBase(this.store, { credential: owned.connection.credential, workspaceId: owned.row.id,
+      memberId: owned.connection.memberId }, { projectId: input.projectId, cardId: input.cardId, ...input.base });
+    (this.coordinator ?? this.tailnetCoordinator)?.notifyCardChanged(input.projectId, input.cardId, result.revision);
+    return cardWorkspaceView(this.store, input.cardId);
   }
 
   /** Read only confirmed coordinator reports; do not restart a deliberately stopped listener. */

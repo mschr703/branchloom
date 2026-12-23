@@ -64,7 +64,7 @@ describe('Git defaults of a repository', () => {
     const view = gitDefaults(store, project.id);
     expect(view.defaults).toEqual({ baseRef: null, autoFetch: false, fetchMinutes: 15, ownFolder: false, autoCleanup: false, prRefresh: false, prException: false });
     expect(view).toMatchObject({ projectId: project.id, checkedOut: 'main', baseMissing: false });
-    expect(view.branches).toEqual([{ ref: 'refs/heads/develop', name: 'develop', remote: false }, { ref: 'refs/heads/main', name: 'main', remote: false }]);
+    expect(view.branches).toEqual([{ ref: 'refs/heads/develop', name: 'develop', remote: false, commit: git(path, 'rev-parse', 'develop') }, { ref: 'refs/heads/main', name: 'main', remote: false, commit: git(path, 'rev-parse', 'main') }]);
     expect(git(ensureCardWorktree(store, card().id).path, 'rev-parse', 'HEAD')).toBe(git(path, 'rev-parse', 'main'));
   });
 
@@ -189,7 +189,7 @@ describe('Git defaults of a repository', () => {
     git(root, 'clone', '-q', '--bare', path, remote);
     git(path, 'remote', 'add', 'origin', remote); git(path, 'fetch', '-q', 'origin'); git(path, 'remote', 'set-head', 'origin', 'main');
     expect(gitDefaults(store, project.id).branches.filter(item => item.remote)).toEqual([
-      { ref: 'refs/remotes/origin/develop', name: 'origin/develop', remote: true }, { ref: 'refs/remotes/origin/main', name: 'origin/main', remote: true }]);
+      { ref: 'refs/remotes/origin/develop', name: 'origin/develop', remote: true, commit: git(path, 'rev-parse', 'develop') }, { ref: 'refs/remotes/origin/main', name: 'origin/main', remote: true, commit: git(path, 'rev-parse', 'main') }]);
     save({ baseRef: 'refs/remotes/origin/develop' });
     expect(cardBase(store, project.id)).toMatchObject({ name: 'origin/develop', commit: git(path, 'rev-parse', 'develop') });
   });

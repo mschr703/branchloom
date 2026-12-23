@@ -411,6 +411,9 @@ export interface StudioAPI {
   assignTeamCard(input: { workspaceId: string; projectId: string; cardId: string; assigneeMemberId: string | null;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
     revision: number; repeated: boolean }>;
+  setTeamCardBase(input: import('./team-card-base').TeamCardBaseChange): Promise<import('./team-card-base').TeamCardBaseReceipt>;
+  /** From the own checkout. `base` asks whether it is there and whether its branch moved on. */
+  teamBaseBranches(input: { workspaceId: string; projectId: string; expectedMemberId?: string; base?: import('./team-card-base').TeamBaseSetting }): Promise<import('./team-card-base').TeamBaseBranches>;
   setTeamCardAgent(input: import('./team-card-agent').TeamCardAgentChange): Promise<import('./team-card-agent').TeamCardAgentReceipt>;
   changeTeamBoard(input: import('./team-board-change').TeamBoardChange): Promise<import('./team-board-change').TeamBoardReceipt>;
   changeTeamColumn(input: import('./team-board-column').TeamColumnChange): Promise<import('./team-board-column').TeamColumnReceipt>;
@@ -881,7 +884,7 @@ export interface StudioAPI {
   gitDefaults(projectId: string): Promise<import('./git-defaults').GitDefaultsView>;
   saveGitDefaults(input: import('./git-defaults').SaveGitDefaults): Promise<import('./git-defaults').GitDefaultsView>;
   cardWorkspace(cardId: string): Promise<import('./card-workspace').CardWorkspaceView>;
-  setCardWorkspace(input: { projectId: string; cardId: string; choice: import('./card-workspace').CardWorkspaceChoice }): Promise<import('./card-workspace').CardWorkspaceView>;
+  setCardWorkspace(input: { projectId: string; cardId: string; choice: import('./card-workspace').CardWorkspaceChoice; base?: import('./card-workspace').SharedBaseChoice }): Promise<import('./card-workspace').CardWorkspaceView>;
   setPhaseRules(input: { projectId: string; columnId: string; rules: import('./phase-rules').PhaseRules; expected: import('./phase-rules').PhaseRules }): Promise<import('./phase-rules').PhaseRules>;
   phasePreview(input: { projectId: string; columnId: string; cardId: string | null }): Promise<import('./phase-rules').PhasePreview>;
   approvePhaseStart(input: { projectId: string; cardId: string; entry: string }): Promise<Session>;
