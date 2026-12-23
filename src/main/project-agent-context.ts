@@ -17,7 +17,7 @@ const MAX_RUN_GROUPS = 15;
 
 /** Without `model` or `level` nothing is set, and only the program knows its own default. */
 interface AgentSetting { agent?: string; program?: AgentPreset['kind']; model?: string; modelFrom?: 'profile'; level?: ColumnEffort }
-interface ColumnAgentRow extends AgentSetting { column: string; problem?: 'missing' | 'disabled'; /** Active cards with an agent of their own. */ ownCards?: number }
+interface ColumnAgentRow extends AgentSetting { column: string; problem?: CardAgent['problem'] & string; /** Active cards with an agent of their own. */ ownCards?: number }
 interface RunRow extends AgentSetting { finished?: number; failed?: number; stopped?: number; /** Median of the finished runs that worked alone. */ minutes?: number; last: string }
 export interface AgentContext {
   columns: ColumnAgentRow[];

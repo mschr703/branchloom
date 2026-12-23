@@ -41,7 +41,7 @@ export function reorderTeamColumn(store: StudioStore, credential: string, input:
   }).immediate();
 }
 
-/** Extend only the authenticated board. Keep the existing sanitized names and omit local agent settings. */
+/** Extend only the authenticated board. Keep the existing sanitized names. Local agent settings stay out; the coordinator adds the program of a column. */
 export function teamBoardColumns(db: Database.Database, projectId: string, columns: TeamBoardSnapshot['columns']): TeamBoardColumn[] {
   const rows = db.prepare('SELECT id, tint, purpose, symbol, team_revision FROM columns WHERE project_id = ?')
     .all(projectId) as { id: string; tint: unknown; purpose: unknown; symbol: unknown; team_revision: unknown }[];

@@ -1,3 +1,4 @@
+import { agentPrograms } from './agent-program';
 import type { Card, ProjectQueue, ProjectSnapshot } from './types';
 import type { ProjectCodexWorkflowAccess } from './project-agent-rights';
 import type { IntegrationPolicy } from './integration-queue';
@@ -9,8 +10,9 @@ export interface QueueStartReview {
   project: { id: string; name: string; path: string };
   route: { id: string; name: string; steps: string[]; usesCodex: boolean; agentStepsWithoutApproval: number; agentStepsWithApproval: number };
   /** `fixedAgent`: this card brings its own agent for the steps that only follow their column. */
+  /** `unreleased`: the team fixed it, but this device may not start it yet. The queue stops at this card. */
   /** `ownFolder`: this card works in its own folder although a step does not ask for one. */
-  candidates: Array<{ id: string; title: string; fixedAgent?: string; ownFolder?: true }>;
+  candidates: Array<{ id: string; title: string; fixedAgent?: string; unreleased?: true; ownFolder?: true }>;
   gitDependencyWarning: string | null;
   codexMode: ProjectCodexWorkflowAccess['mode'];
   integrationMode: IntegrationPolicy['mode'];
@@ -34,7 +36,7 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
   codex: ProjectCodexWorkflowAccess, integration: IntegrationPolicy, durationHours: 0 | 1 | 4 | 8, token = '', endAt: string | null = null): QueueStartReview {
   const route = snapshot.workflows.find((item) => item.id === templateId);
   if (!route) throw new Error('Die gewählte Route existiert nicht mehr. Wähle eine aktuelle Vorlage.');
-  const follows = !snapshot.team && route.steps.some(step => stepFollowsColumn(step, snapshot.columns.find(item => item.id === step.columnId)));
+  const follows = route.steps.some(step => stepFollowsColumn(step, snapshot.columns.find(item => item.id === step.columnId)));
   const fixedAgent = (cardId: string) => cardAgent(follows ? snapshot.cardAgents?.[cardId] : null, undefined, snapshot.agents);
   const approved = route.steps.map((step, index) => step.requireApproval || (index ? [route.steps[index - 1]!] : candidates)
     .some(({ columnId }) => wantsApproval(snapshot.phaseRules, snapshot.columns, columnId, step.columnId)));
@@ -53,7 +55,9 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
       }) },
     candidates: candidates.map(({ id, title }) => {
       const fixed = fixedAgent(id);
-      return { id, title, ...(fixed && { fixedAgent: [fixed.agent?.name ?? 'Entfernter Agent', fixed.model, fixed.effort].filter(Boolean).join(' · ') }),
+      const unreleased = fixed?.problem === 'unreleased';
+      return { id, title, ...(fixed && { fixedAgent: [fixed.agent?.name ?? (unreleased && fixed.kind && fixed.kind !== 'custom' ? agentPrograms[fixed.kind].name : 'Entfernter Agent'), fixed.model, fixed.effort].filter(Boolean).join(' · ') }),
+        ...(unreleased && { unreleased: true as const }),
         ...(route.steps.some(step => !step.useWorktree && stepUsesOwnFolder(step, false, snapshot.cardWorkspaces?.[id]?.folder)) && { ownFolder: true as const }) };
     }),
     gitDependencyWarning: null,

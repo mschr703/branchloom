@@ -49,6 +49,9 @@
 .remote-card-plan{display:grid;gap:2px;min-width:0;margin:5px 0 7px;color:var(--muted);font-size:11px;line-height:1.35}
 .remote-card-plan span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .remote-card-plan .card-plan-area{font-weight:600;color:var(--text-secondary,var(--muted))}
+.remote-card-fixed-agent{display:flex;align-items:center;gap:5px;min-width:0;margin:5px 0 7px;color:var(--muted);font-size:11px;line-height:1.35}
+.remote-card-fixed-agent svg{flex:none}
+.remote-card-fixed-agent span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .remote-team-board .board-card-wrap{margin-bottom:7px}
 /* Keep the existing footer and reserve space for people only when a card is open elsewhere. */
 .remote-card-presence { display: grid; gap: 4px; min-width: 0; margin: 8px 0; }
@@ -135,7 +138,8 @@
 .remote-worker-model{margin-top:8px;color:var(--muted);overflow-wrap:anywhere}
 .remote-worker-model summary{cursor:pointer;padding:6px 0}
 .remote-worker-model label{display:grid;gap:4px;color:var(--text)}
-.remote-worker-model input{min-width:0;width:100%;padding:8px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--text);font:inherit}
+.remote-worker-model-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end}
+.remote-worker-model input,.remote-worker-model select{min-width:0;width:100%;padding:8px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--text);font:inherit}
 .remote-member-worker-output{max-height:180px;overflow:auto;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:6px;font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}
 .team-card-assignee{padding:0 0 14px;margin:0 0 14px;border-bottom:1px solid var(--border);font-size:13px}
 .team-card-assignee-current{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
@@ -149,9 +153,9 @@
 .team-card-planning-fields{display:grid;gap:9px}
 .team-card-planning-fields label{display:grid;gap:4px;font-size:12px}
 .team-card-planning-fields input{box-sizing:border-box;width:100%;height:34px;padding:6px 9px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text);font-size:13px}
-.team-card-fact:not(.team-card-planning *){padding:0 0 14px;margin:0 0 14px;border-bottom:1px solid var(--border)}
+.team-card-fact:not(.team-card-planning *,.team-card-agent-control *){padding:0 0 14px;margin:0 0 14px;border-bottom:1px solid var(--border)}
 .team-card-fact{display:flex;justify-content:space-between;gap:12px;align-items:baseline;font-size:13px}
-.team-card-planning>.team-card-fact{margin:0}
+.team-card-planning>.team-card-fact,.team-card-agent-control>.team-card-fact{margin:0}
 .team-card-fact dt{font-size:12px;color:var(--muted);font-weight:500}
 .team-card-agent .text-button{padding:0;text-align:right}
 .team-card-fact dd{margin:0;min-width:0;overflow-wrap:anywhere;text-align:right}

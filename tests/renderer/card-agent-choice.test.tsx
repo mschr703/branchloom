@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { BoardView } from '../../src/renderer/components/BoardView';
 import { projectAgentAssignments } from '../../src/renderer/components/AgentAssignments';
 import { CardAgentSettings, FixedCardAgents, FixedAgentMoved } from '../../src/renderer/components/CardAgentChoice';
 import { cardAgentCopy } from '../../src/renderer/components/card-agent-language';
@@ -171,13 +172,6 @@ it('names a workflow step that keeps its own agent', async () => {
   expect(host.textContent).toBe('');
 });
 
-it('says in a team project that the card follows its column', async () => {
-  await show(board({ team: { workspaceId: 'w1', revisions: {} }, cardAgents: { c1: { agentId: 'claude', model: null, effort: null } } }));
-  expect(host.querySelector('.card-agent-now')!.textContent).toBe('Folgt Umsetzung · Codex · High');
-  expect(host.textContent).toContain('In Teamprojekten folgt die Karte noch ihrer Spalte.');
-  expect(host.querySelector('input[type="radio"]')).toBeNull();
-});
-
 it('offers the way back right after a move', async () => {
   const onClose = vi.fn();
   const fixed = board({ cardAgents: { c1: { agentId: 'claude', model: null, effort: null } } });
@@ -202,4 +196,68 @@ it('has every text in every language', () => {
       expect(t(key, all).length).toBeGreaterThan(3);
     }
   }
+});
+
+const byMember = (more: Partial<NonNullable<ProjectSnapshot['cardAgents']>[string]> = {}) => ({ c1: { agentId: '', model: 'opus', effort: 'high' as const,
+  team: { kind: 'claude' as const, by: 'm1', byName: 'Mitglied', at: '2028-01-01T00:00:00.000Z' }, ...more } });
+const team = { workspaceId: 'w1', revisions: {} };
+
+it('names the shared agent and lets the owner release exactly this one for the own device', async () => {
+  await show(board({ team, cardAgents: byMember() }));
+  expect(host.querySelector('.card-agent-now')!.textContent).toBe('Fest an dieser Karte · Claude Code · opus · High');
+  expect(host.textContent).toContain('Festgelegt von Mitglied.');
+  expect(host.querySelector('[role="alert"]')!.textContent).toContain('auf diesem Gerät noch nicht freigegeben');
+  expect(setCardAgentChoice).not.toHaveBeenCalled();
+  expect(field<HTMLSelectElement>('Agent').value).toBe('claude');
+  await act(async () => button('Auf diesem Gerät freigeben')!.click());
+  expect(setCardAgentChoice).toHaveBeenCalledWith({ projectId: 'p1', cardId: 'c1', seenAt: '2028-01-01T00:00:00.000Z',
+    choice: { agentId: 'claude', model: 'opus', effort: 'high' } });
+  // Another agent is a new choice for everybody and no release.
+  await change('Agent', 'codex');
+  expect(button('Auf diesem Gerät freigeben')).toBeUndefined();
+  expect(button('Änderung speichern')!.disabled).toBe(false);
+});
+
+it('picks no other program when this device has none for the shared agent', async () => {
+  await show(board({ team, agents: [agents[0]!, agent('own', 'Eigenes', { kind: 'custom' })], cardAgents: byMember() }));
+  expect(host.querySelector('.card-agent-now')!.textContent).toContain('Claude Code');
+  expect(host.textContent).toContain('Für Claude Code ist hier kein Profil eingeschaltet');
+  expect(field<HTMLSelectElement>('Agent').value).toBe('');
+  expect(button('Änderung speichern')!.disabled).toBe(true);
+  // An own program exists on this device only, so the team could not follow it.
+  expect([...field<HTMLSelectElement>('Agent').options].map(item => item.value)).toEqual(['', 'codex']);
+});
+
+it('says that a choice in a team project counts for everybody and goes back to the column for all', async () => {
+  await show(board({ team, cardAgents: byMember({ agentId: 'claude' }) }));
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).toContain('Gilt für alle im Team');
+  await act(async () => radio('Nach Spalte').click());
+  expect(setCardAgentChoice).toHaveBeenCalledWith({ projectId: 'p1', cardId: 'c1', seenAt: '2028-01-01T00:00:00.000Z', choice: null });
+});
+
+it('offers the agent that was fixed before the project was shared, but does not share it alone', async () => {
+  await show(board({ team, earlierCardAgents: { c1: { agentId: 'claude', model: null, effort: 'low' } } }));
+  expect(host.querySelector('.card-agent-now')!.textContent).toBe('Folgt Umsetzung · Codex · High');
+  expect(host.textContent).toContain('Vor dem Teilen war hier Claude · opus · Low festgelegt.');
+  expect(setCardAgentChoice).not.toHaveBeenCalled();
+  await act(async () => button('Für das Team festlegen')!.click());
+  expect(setCardAgentChoice).toHaveBeenCalledWith({ projectId: 'p1', cardId: 'c1', seenAt: null, choice: { agentId: 'claude', model: null, effort: 'low' } });
+});
+
+it('names an agent without a release on the board and does not announce a start that will not happen', async () => {
+  const at = '2028-01-01T00:00:00.000Z';
+  const draw = (cardAgents: ProjectSnapshot['cardAgents']) => act(async () => root.render(<BoardView mutate={mutate} snapshot={{ ...board({ team, cardAgents,
+    columns: [columns[0]!, { ...columns[1]!, autoStart: true }], cards: [{ ...card, columnId: 'plan', labels: [], priority: 'none', description: '', createdAt: at, updatedAt: at }] }), notes: [] }} />));
+  await draw(byMember());
+  expect(host.querySelector('.task-card-agent-state')!.textContent).toBe('Claude Code · fest, hier nicht freigegeben');
+  await act(async () => host.querySelector<HTMLButtonElement>('.card-quick-trigger')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.card-quick-actions button')].find(item => item.textContent?.includes('Verschieben'))!.click());
+  const form = () => document.querySelector('.card-move-form')!;
+  expect(form().textContent).toContain('auf diesem Gerät noch nicht freigegeben');
+  expect(form().querySelector('.card-move-warning')).toBeNull();
+  expect(form().querySelector<HTMLButtonElement>('[type="submit"]')!.disabled).toBe(true);
+  await draw(byMember({ agentId: 'claude' }));
+  expect(form().querySelector('.card-move-warning')!.textContent).toContain('Claude');
+  expect(form().querySelector<HTMLButtonElement>('[type="submit"]')!.disabled).toBe(false);
 });

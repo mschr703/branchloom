@@ -107,6 +107,21 @@ it('hands the chosen project knowledge to the local agent and keeps it out of ev
   await expect(runTeamMemberWorker({ ...blocked.input, remote: blocked.remote, knowledge: 'Token ghp_' + 'a1B2'.repeat(9) })).rejects.toThrow('Project knowledge');
 }, 30_000);
 
+it('starts with the chosen model and level and tells the team only the program, model and level', async () => {
+  const f = fixture(), received = join(f.root, 'received.json');
+  writeFileSync(join(f.root, 'synthetic-agent.cjs'), `require('node:fs').writeFileSync(${JSON.stringify(received)}, JSON.stringify(process.argv.slice(2)));`);
+  const agent = { ...f.input.agent, name: 'Privates Konto', kind: 'claude' as const, args: [join(f.root, 'synthetic-agent.cjs'), '--geheim'], model: 'opus' };
+  const spies = (['reserveMemberRun', 'claimMemberRun', 'reportMemberRun'] as const).map(name => vi.spyOn(f.remote, name));
+  expect((await runTeamMemberWorker({ ...f.input, agent, effort: 'high', remote: f.remote })).state).toBe('succeeded');
+  expect(JSON.parse(readFileSync(received, 'utf8')).slice(0, 5)).toEqual(['--geheim', '--model', 'opus', '--effort', 'high']);
+  expect(spies[0]).toHaveBeenCalledWith(expect.objectContaining({ agent: { kind: 'claude', model: 'opus', effort: 'high' } }));
+  expect(JSON.stringify(spies.map(spy => spy.mock.calls))).not.toMatch(/Privates Konto|geheim/);
+  // An own program is named as such. Its command says nothing to the team.
+  const own = fixture(), reserve = vi.spyOn(own.remote, 'reserveMemberRun');
+  await runTeamMemberWorker({ ...own.input, remote: own.remote });
+  expect(reserve).toHaveBeenCalledWith(expect.objectContaining({ agent: { kind: 'custom', model: null, effort: null } }));
+}, 30_000);
+
 it('rejects another member reservation before creating a worktree', async () => {
   const f = fixture();
   const memberId = randomUUID();

@@ -91,6 +91,17 @@ describe('queue start preview', () => {
     expect(review(snapshot, 0).canRequestStopAtDeadline).toBeUndefined();
   });
 
+  it('shows the agent a team fixed, also without a release on this device', async () => {
+    const team = { workspaceId: 'w', revisions: {} }, shared = { kind: 'claude' as const, by: 'm', byName: 'Mitglied', at: '2028-01-01T00:00:00.000Z' };
+    const review = (agentId: string) => queueStartReview({ ...snapshot, team, columns: [{ ...snapshot.columns[0]!, agentId: 'agent' }], cardAgents: { [candidate.id]: { agentId, model: 'opus', effort: null, team: shared } } },
+      route.id, [candidate], { projectId: 'project', mode: 'workspace' }, { projectId: 'project', mode: 'manual', updatedAt: null }, 1);
+    expect(review('').candidates).toMatchObject([{ fixedAgent: 'Claude Code · opus', unreleased: true }]);
+    vi.stubGlobal('studio', { queueStartPreview: async () => review('') });
+    host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+    await act(async () => root?.render(<QueueStartPreview projectId="project" templateId="route" hours={1} mutate={async <T,>(action: () => Promise<T>) => action()} onClose={() => undefined} />));
+    expect(host.querySelector('.queue-start-scope li')!.textContent).toContain('fest, hier nicht freigegeben: Claude Code · opus');
+  });
+
   it('shows five cards and discloses further eligible work in the bounded run', async () => {
     const candidates = Array.from({ length: 6 }, (_, index) => ({ ...candidate, id: `card-${index + 1}`, title: `Task ${index + 1}` }));
     const review = queueStartReview(snapshot, route.id, candidates,

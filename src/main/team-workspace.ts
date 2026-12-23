@@ -1,5 +1,7 @@
 import { requireReviewableLaunch, requireShareableBoardReviews } from './board-reviews';
 import { installCardDetails, newCardDetails, newCardFields } from './team-card-details';
+import { hostAgentForEntry, reportedAgent } from './team-card-agent';
+import { checkedTeamAgent, type TeamAgentSetting } from '../shared/team-card-agent';
 import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { profileNameKey, validProfileName } from '../shared/team-profile';
@@ -96,6 +98,8 @@ export interface TeamMemberRun {
   cardPlanningContext?: string;
   /** Present only on the private launch response. Images stay on the worker's device. */
   designProofRevision?: number;
+  /** What the device said it starts. Older apps do not say it. */
+  agent?: TeamAgentSetting;
   state: 'reserved' | 'dispatching' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'expired';
   createdAt: string; expiresAt: string; updatedAt: string; exitCode: number | null;
   stopRequestedAt: string | null;
@@ -467,6 +471,8 @@ export function installTeamWorkspaces(db: Database.Database): void {
     db.exec('ALTER TABLE team_member_runs ADD COLUMN stop_mutation_id TEXT');
   if (!runColumns.some((column) => column.name === 'card_plan_context'))
     db.exec("ALTER TABLE team_member_runs ADD COLUMN card_plan_context TEXT NOT NULL DEFAULT ''");
+  if (!runColumns.some((column) => column.name === 'agent_json'))
+    db.exec('ALTER TABLE team_member_runs ADD COLUMN agent_json TEXT');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_team_member_run_stop_mutation ON team_member_runs(workspace_id, stop_mutation_id) WHERE stop_mutation_id IS NOT NULL');
   // Existing source events gain exactly one durable system post on upgrade.
   // Schema-only callers can install the team tables before the project/card tables.
@@ -484,7 +490,10 @@ type TeamMemberRunRow = { id: string; workspace_id: string; project_id: string; 
   actor_id: string; device_id: string; mutation_id: string; card_revision: number; base_commit: string; base_revision: number;
   card_title: string; card_brief: string; card_plan_context: string; state: TeamMemberRun['state']; created_at: string;
   expires_at: string; updated_at: string; exit_code: number | null; changed_paths_json: string;
-  stop_requested_at: string | null; stop_requested_by: string | null; stop_mutation_id: string | null };
+  stop_requested_at: string | null; stop_requested_by: string | null; stop_mutation_id: string | null; agent_json: string | null };
+
+/** For the places that read single fields of a run. */
+export const runAgent = (json: string | null): { agent?: TeamAgentSetting } => json ? { agent: checkedTeamAgent(JSON.parse(json)) } : {};
 
 function memberRun(row: TeamMemberRunRow): TeamMemberRun {
   return { id: row.id, workspaceId: row.workspace_id, projectId: row.project_id, cardId: row.card_id,
@@ -493,7 +502,7 @@ function memberRun(row: TeamMemberRunRow): TeamMemberRun {
     cardBrief: row.card_brief, cardPlanningContext: row.card_plan_context, state: row.state,
     createdAt: row.created_at, expiresAt: row.expires_at,
     updatedAt: row.updated_at, exitCode: row.exit_code,
-    stopRequestedAt: row.stop_requested_at, changedPaths: JSON.parse(row.changed_paths_json) as string[] };
+    stopRequestedAt: row.stop_requested_at, changedPaths: JSON.parse(row.changed_paths_json) as string[], ...runAgent(row.agent_json) };
 }
 
 function assertSafeMemberPrompt(title: string, brief: string, plan: string): void {
@@ -677,12 +686,13 @@ function checkRunSource(db: Database.Database, projectId: string, pin: RunReposi
 /** A reservation is durable, scoped to one member/device and never starts an agent by itself. */
 export function reserveTeamMemberRun(store: StudioStore, input: { credential: string; projectId: string;
   cardId: string; deviceId: string; expectedRevision: number; mutationId: string; coordinationVersion?: number;
-  stepDigest?: string; repository?: RunRepository },
+  stepDigest?: string; repository?: RunRepository; agent?: unknown },
   now = new Date(), hosted = false):
   { run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string; repository?: RunRepository } {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   if (!input || ![input.projectId, input.cardId, input.deviceId, input.mutationId].every((value) => typeof value === 'string' && uuid.test(value)) ||
     !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new Error('Invalid team member run request.');
+  const agent = input.agent === undefined ? null : reportedAgent(input.agent);
   return store.db.transaction(() => {
     const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
     const repository = checkedRunRepository(input.repository);
@@ -744,10 +754,10 @@ export function reserveTeamMemberRun(store: StudioStore, input: { credential: st
       actor_id: actor.id, card_id: input.cardId, card_revision: revision.revision }, input.stepDigest);
     checkRunSource(store.db, input.projectId, repository, !!(confirmedBinding.coordination || input.stepDigest));
     store.db.prepare(`INSERT INTO team_member_runs (id, workspace_id, project_id, card_id, actor_id, device_id,
-      mutation_id, card_revision, base_commit, base_revision, card_title, card_brief, card_plan_context, state, created_at, expires_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)`).run(id, actor.workspaceId,
+      mutation_id, card_revision, base_commit, base_revision, card_title, card_brief, card_plan_context, state, created_at, expires_at, updated_at, agent_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?)`).run(id, actor.workspaceId,
       input.projectId, card.id, actor.id, input.deviceId, input.mutationId, revision.revision,
-      base.commit, base.revision, card.title, card.description, planningContext, timestamp, expiresAt, timestamp);
+      base.commit, base.revision, card.title, card.description, planningContext, timestamp, expiresAt, timestamp, agent && JSON.stringify(agent));
     recordMemberRunEvent(store.db, { id, project_id: input.projectId, card_id: card.id, actor_id: actor.id },
       'reserved', timestamp);
     const row = store.db.prepare('SELECT * FROM team_member_runs WHERE id = ?').get(id) as TeamMemberRunRow;
@@ -1355,14 +1365,15 @@ export function moveTeamCard(store: StudioStore, input: {
       requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
       if (!column.agentId || !input.agentStarterAvailable) throw new Error('Team agent worker is unavailable.');
     }
+    const agentId = starting && column.agentId ? hostAgentForEntry(store.db, input.projectId, card.id, column.agentId) : null;
     const after = moveTeamCardPosition(store, card.id, column.id, input.expectedRevision);
     store.db.prepare(`INSERT INTO team_card_commands (workspace_id, mutation_id, actor_id, project_id, card_id,
       command, payload_json, base_revision, committed_revision, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(actor.workspaceId, input.mutationId, actor.id, input.projectId, card.id, 'move_card', payload,
         input.expectedRevision, after, new Date().toISOString());
-    if (starting && column.agentId) store.db.prepare(`INSERT INTO team_agent_launches
+    if (agentId) store.db.prepare(`INSERT INTO team_agent_launches
       (workspace_id, mutation_id, project_id, card_id, agent_id, state, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)`)
-      .run(actor.workspaceId, input.mutationId, input.projectId, card.id, column.agentId, new Date().toISOString());
+      .run(actor.workspaceId, input.mutationId, input.projectId, card.id, agentId, new Date().toISOString());
     return { cardId: card.id, columnId: column.id, revision: after,
       repeated: false, agentLaunch: teamAgentLaunch(store.db, actor.workspaceId, input.mutationId) };
   }).immediate();

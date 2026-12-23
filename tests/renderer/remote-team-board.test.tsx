@@ -3229,3 +3229,69 @@ it.each([['planning', 'Code-Belege sind bei „Nur Planung“ gesperrt'], ['paus
     expect(view.host.querySelectorAll('.joint-trigger').length).toBeGreaterThan(0);
   } finally { await view.cleanup(); }
 });
+
+const fixedAgent = { kind: 'claude' as const, model: 'opus', effort: 'low' as const, by: uuid('000000000097'), at: '2028-01-01T00:00:00.000Z' };
+const claudeId = uuid('000000000091'), codexId = uuid('000000000098');
+async function openFixed(more: object = {}) {
+  const view = setup(true, true, false, 'developer');
+  const key = memberAgentPreferenceKey(workspaceId, projectId, uuid('000000000097'));
+  window.localStorage.setItem(key, codexId);
+  vi.mocked(window.studio.agents).mockResolvedValue([
+    { id: codexId, name: 'Local Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true },
+    { id: claudeId, name: 'Mein Claude', kind: 'claude', command: 'claude', args: [], model: 'sonnet', enabled: true }]);
+  Object.assign(window.studio, { codexModels: vi.fn().mockResolvedValue([]), setTeamCardAgent: vi.fn() });
+  view.teamBoard.mockResolvedValue({ ...board, supportsCardAgents: true, columns: board.columns.map(item => ({ ...item, agent: { kind: 'codex', model: null, effort: 'high' } })),
+    cards: board.cards.map(item => ({ ...item, agent: fixedAgent })), ...more });
+  await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+  return { ...view, key, open: () => act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); }),
+    picker: () => view.host.querySelector<HTMLSelectElement>('.remote-member-worker-agent select')!,
+    start: () => act(async () => { view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click(); }) };
+}
+
+it('starts a fixed team card with the own profile that fits, its model and its level, and leaves the habit alone', async () => {
+  const view = await openFixed();
+  try {
+    expect(view.host.querySelector('.task-card')!.textContent).toContain('Claude Code · fest');
+    await view.open();
+    expect(view.picker().value).toBe(claudeId);
+    await view.start();
+    expect(view.startTeamMemberAgent).toHaveBeenCalledWith({ workspaceId, projectId, cardId, expectedMemberId: uuid('000000000097'),
+      expectedRevision: 0, agentId: claudeId, model: 'opus', effort: 'low' });
+    expect(window.localStorage.getItem(view.key)).toBe(codexId);
+  } finally { await view.cleanup(); }
+});
+
+it('starts another agent on a fixed team card only after a deliberate choice for this card', async () => {
+  const view = await openFixed();
+  try {
+    vi.mocked(window.studio.agents).mockResolvedValue([{ id: codexId, name: 'Local Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true }]);
+    await view.open();
+    expect(view.picker().value).toBe('');
+    expect(view.host.textContent).toContain('Für Claude Code ist auf diesem Gerät kein Profil eingeschaltet');
+    expect(view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.disabled).toBe(true);
+    await selectLocalProfile(view.host);
+    expect(view.host.textContent).toContain('weicht von der festen Wahl ab: Claude Code · opus · Low');
+    await view.start();
+    expect(view.startTeamMemberAgent).toHaveBeenCalledWith({ workspaceId, projectId, cardId, expectedMemberId: uuid('000000000097'), expectedRevision: 0, agentId: codexId });
+  } finally { await view.cleanup(); }
+});
+
+it('takes the level of the column for the matching profile and names the program that really runs', async () => {
+  const view = await openFixed({ cards: [{ ...board.cards[0]!, agent: undefined }] });
+  try {
+    expect(view.host.querySelector('.task-card')!.textContent).not.toContain('fest');
+    await view.open();
+    expect(view.picker().value).toBe(codexId);
+    expect(view.host.querySelector('.remote-worker-model summary')!.textContent).toContain('High');
+    await view.start();
+    expect(view.startTeamMemberAgent).toHaveBeenCalledWith(expect.objectContaining({ agentId: codexId, effort: 'high' }));
+  } finally { await view.cleanup(); }
+});
+
+it('shows no agent choice of the team while the server does not support it', async () => {
+  const view = await openFixed({ supportsCardAgents: undefined, columns: board.columns, cards: board.cards });
+  try {
+    await view.open();
+    expect(view.host.querySelector('.team-card-agent-control')).toBeNull();
+  } finally { await view.cleanup(); }
+});

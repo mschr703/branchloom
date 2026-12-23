@@ -11,6 +11,9 @@ import { TeamConnectionStore, teamCoordinatorTransport, type SavedTeamConnection
 import { hasArchiveRequests } from './team-archive-requests';
 import { TeamCoordinatorHttp, TeamCoordinatorLiveState } from './team-coordinator-http';
 import { activeTailnetIPv4 } from './team-review-tailnet';
+import type { CardAgentChoice } from '../shared/card-agent-choice';
+import { cardAgentChoice, setCardAgentChoice } from './card-agent-choice';
+import { setHostCardAgent, type HostCardAgentChange } from './team-card-agent';
 import { verifyLanProxyOrigin } from './team-lan-proxy';
 import { assessTeamMemberRunCollisions, type TeamMemberCollisionAssessment } from './team-member-collisions';
 import { addTeamProject, authenticateTeamMember, createTeamMemberInvite, createTeamWorkspace, revokeTeamMember,
@@ -184,6 +187,16 @@ export class TeamLocalService {
     if (!result.repeated) (this.coordinator ?? this.tailnetCoordinator)
       ?.notifyCardChanged(input.projectId, input.cardId, result.revision);
     return result;
+  }
+
+  /** The agent of a card. In a team project the choice is shared and releases the owner's profile for starts on this device. */
+  async setCardAgent(input: HostCardAgentChange): Promise<CardAgentChoice | null> {
+    const owned = await this.ownedProject(input.projectId);
+    if (!owned) return setCardAgentChoice(this.store, input);
+    const result = setHostCardAgent(this.store, { credential: owned.connection.credential, workspaceId: owned.row.id,
+      memberId: owned.connection.memberId }, input);
+    (this.coordinator ?? this.tailnetCoordinator)?.notifyCardChanged(input.projectId, input.cardId, result.revision);
+    return cardAgentChoice(this.store.db, input.cardId);
   }
 
   /** Read only confirmed coordinator reports; do not restart a deliberately stopped listener. */

@@ -110,7 +110,7 @@ export interface ProjectPackagePreview {
   version?: 1 | 2 | 3; templates?: number; links?: number;
 }
 export interface ProjectPackageExportResult { file: string; columns: number; cards: number; notes: number; workflows: number }
-export interface ProjectSnapshot { projectLabels?: import('./project-labels').ProjectLabel[]; columnOrderRevision?: string; references?: string[]; cardAgents?: Record<string, import('./card-agent-choice').CardAgentChoice>; cardWorkspaces?: Record<string, import('./card-workspace').CardWorkspaceChoice>; phaseRules?: Record<string, import('./phase-rules').PhaseRules>; phaseWaits?: Record<string, import('./phase-rules').PhaseWait>; /** Cards whose column a person confirmed with a passage of the card. Neither a run nor a check stands behind it. */ stateSources?: Record<string, { passage: string; at: string }>; trash?: { count: number; columnIds: string[] }; basisRestrictions?: Record<string, import('./worktree-basis').BasisResumeRestriction>; manualIssues?: import('./workflow-plan').WorkflowManualIssue[]; directLinks?: import('./parallel-runs').WorkflowEdge[]; workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
+export interface ProjectSnapshot { projectLabels?: import('./project-labels').ProjectLabel[]; columnOrderRevision?: string; references?: string[]; cardAgents?: Record<string, import('./card-agent-choice').CardAgentChoice>; earlierCardAgents?: Record<string, import('./card-agent-choice').CardAgentChoice>; cardWorkspaces?: Record<string, import('./card-workspace').CardWorkspaceChoice>; phaseRules?: Record<string, import('./phase-rules').PhaseRules>; phaseWaits?: Record<string, import('./phase-rules').PhaseWait>; /** Cards whose column a person confirmed with a passage of the card. Neither a run nor a check stands behind it. */ stateSources?: Record<string, { passage: string; at: string }>; trash?: { count: number; columnIds: string[] }; basisRestrictions?: Record<string, import('./worktree-basis').BasisResumeRestriction>; manualIssues?: import('./workflow-plan').WorkflowManualIssue[]; directLinks?: import('./parallel-runs').WorkflowEdge[]; workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
 export interface SessionEvent { sessionId: string; cardId: string; type: 'output' | 'state' | 'evidence'; data: string; state?: SessionState }
 export interface BrowserBounds { x: number; y: number; width: number; height: number }
 export interface BrowserTabState { id: string; url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; error: string | null; card?: { id: string; title: string }; /** The page is in a window of its own. */ window?: true }
@@ -376,7 +376,7 @@ export interface StudioAPI {
   teamMemberRunCollisions(input: { workspaceId: string; projectId: string; runId: string }): Promise<import('../main/team-member-collisions').TeamMemberCollisionAssessment>;
   localTeamMemberActivity(input: { workspaceId: string; projectId: string }): Promise<Record<string, import('../main/team-member-activity-buffer').LocalTeamMemberActivity>>;
   startTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string; expectedMemberId: string;
-    expectedRevision: number; agentId: string; model?: string; allowSupplements?: true;
+    expectedRevision: number; agentId: string; model?: string; effort?: ColumnEffort; allowSupplements?: true;
     /** Released references chosen for this run. The device reads their texts again before it starts. */
     knowledge?: import('./card-reference').ReferenceChoice[];
     workflowStep?: import('./team-worker-step').WorkerStep }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
@@ -411,6 +411,7 @@ export interface StudioAPI {
   assignTeamCard(input: { workspaceId: string; projectId: string; cardId: string; assigneeMemberId: string | null;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
     revision: number; repeated: boolean }>;
+  setTeamCardAgent(input: import('./team-card-agent').TeamCardAgentChange): Promise<import('./team-card-agent').TeamCardAgentReceipt>;
   changeTeamBoard(input: import('./team-board-change').TeamBoardChange): Promise<import('./team-board-change').TeamBoardReceipt>;
   changeTeamColumn(input: import('./team-board-column').TeamColumnChange): Promise<import('./team-board-column').TeamColumnReceipt>;
   reorderTeamColumn(input: import('./team-board-column').TeamColumnOrder): Promise<import('./team-board-column').TeamColumnOrderReceipt>;
@@ -708,7 +709,7 @@ export interface StudioAPI {
   unlinkCardCriterionEvidence(input: { cardId: string; criterionId: string; evidenceId: string }): Promise<CardCriterion[]>;
   moveCard(input: { id: string; columnId: string; approval?: import('./phase-rules').PhaseApproval }): Promise<Card>;
   /** Fixes an agent for one card, or lets the card follow its column again with null. */
-  setCardAgentChoice(input: { projectId: string; cardId: string; choice: import('./card-agent-choice').CardAgentChoice | null }): Promise<import('./card-agent-choice').CardAgentChoice | null>;
+  setCardAgentChoice(input: { projectId: string; cardId: string; choice: import('./card-agent-choice').CardAgentChoice | null; seenAt?: string | null }): Promise<import('./card-agent-choice').CardAgentChoice | null>;
   bulkUpdateCards(input: BulkCardAction): Promise<Card[]>;
   reorderCard(input: { id: string; direction: 'up' | 'down' }): Promise<Card>;
   setCardArchived(input: { id: string; archived: boolean; expected?: Pick<Card, 'projectId' | 'columnId' | 'title' | 'updatedAt' | 'archivedAt'> & {

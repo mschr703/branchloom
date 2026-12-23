@@ -75,7 +75,7 @@ export function levelChoices({ kind, model, effort, models, place }: {
 type SavedSetup = { agentId: string | null; model: string | null; effort: ColumnEffort | null };
 
 /** A saved combination may outlive the local catalog. Only a new one needs proof. */
-export function levelNeedsProof(profile: AgentPreset | undefined, { model, effort }: { model: string; effort: ColumnEffort | '' },
+export function levelNeedsProof(profile: Pick<AgentPreset, 'id' | 'kind' | 'model'> | undefined, { model, effort }: { model: string; effort: ColumnEffort | '' },
   saved: SavedSetup | null | undefined, models: CodexModel[] | undefined, place?: LevelPlace, column?: ColumnValues): boolean {
   const own = model.trim();
   return Boolean(profile) && Boolean(own || effort)

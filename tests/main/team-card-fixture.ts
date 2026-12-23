@@ -48,7 +48,7 @@ export async function teamCardFixture() {
   const decide = (requestId: string, action: 'accept' | 'reject' = 'accept'): TeamArchiveReview => ({
     ...scope, action, requestId, cardId: card.id, expectedArchiveStamp, expectedRevision: 0, mutationId: randomUUID(), confirmed: true,
   });
-  return { get store() { return store; }, projectId, create, card, change, scope, client, raw, owner, admin, editor, viewer, proposal, decide,
+  return { get store() { return store; }, projectId, create, card, change, scope, client, raw, address: () => coordinatorUrl, owner, admin, editor, viewer, proposal, decide,
     async restart() {
       await service.close();
       store.close();

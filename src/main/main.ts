@@ -89,6 +89,7 @@ import { checkSupplementAction, supplementDenied } from '../shared/team-run-supp
 import { TeamJointService } from './team-joint-service';
 import { previewConnectedTeamResult } from './team-member-result-preview';
 import { runTeamMemberWorker, type MemberCorrection, type MemberFollow } from './team-member-worker';
+import { memberRunAgent } from './team-member-agent';
 import { chosenRunKnowledge } from './team-run-knowledge';
 import { TeamFollowPilot } from './team-follow-pilot';
 import { TeamRepairPilot } from './team-repair-pilot';
@@ -205,7 +206,7 @@ import { holdMemberRun, setDeviceRunLimit } from './device-runs';
 import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
 import { LeftoverMonitor } from './leftover-processes';
-import { agentForEntry, setCardAgentChoice } from './card-agent-choice';
+import { agentForEntry } from './card-agent-choice';
 import { cardWorkspaceView, setCardWorkspace } from './card-workspace-view';
 import { setPhaseRules } from './phase-rules';
 import { phasePreview } from './phase-preview';
@@ -956,11 +957,7 @@ function installIpc(): void {
     correction?: MemberCorrection, controller = new AbortController(), follow?: MemberFollow) {
     const key = `${input.workspaceId}:${input.projectId}:${input.cardId}`;
     if (memberWorkerControllers.has(key)) throw new Error('A local team worker is already running on this card.');
-    const preset = correction?.localOnly ? null : db.agent(input.agentId);
-    if (preset && !preset.enabled) throw new Error('This local agent is disabled.');
-    if (input.model !== undefined && (preset?.kind !== 'codex' || typeof input.model !== 'string'
-      || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(input.model))) throw new Error('Bitte prüfe die Modellkennung für Codex.');
-    const agent = preset && input.model ? { ...preset, model: input.model } : preset;
+    const { agent, effort } = memberRunAgent(correction?.localOnly ? null : db.agent(input.agentId), input);
     if (cloudAccounts.changingSession) throw new Error('Das Konto wird gerade aktualisiert. Bitte versuche es erneut.');
     const release = holdMemberRun(db.db, { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId }, agent !== null);
     memberWorkerControllers.set(key, controller);
@@ -986,7 +983,7 @@ function installIpc(): void {
         checkoutSession: { memberId: actor.memberId, assertCurrent },
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,
-        worktreeBase: db.worktreeBase, agent, signal: controller.signal, reportOutbox: memberReportOutbox,
+        worktreeBase: db.worktreeBase, agent, effort, signal: controller.signal, reportOutbox: memberReportOutbox,
         onUsage: (run, usage, context) => recordLocalTeamUsage(db, run, usage, context),
         onCoordinatedResult: (run, group, paths) => jointResults.record(run, group, paths),
         onEvent: (event) => {
@@ -1027,6 +1024,7 @@ function installIpc(): void {
   bind('proposeTeamCardPlanning', (input: Parameters<StudioAPI['proposeTeamCardPlanning']>[0]) => teamRemoteClient.proposeCardPlanning(input));
   bind('decideTeamCardPlanning', (input: Parameters<StudioAPI['decideTeamCardPlanning']>[0]) => teamRemoteClient.decideCardPlanning(input));
   bind('assignTeamCard', (input: Parameters<StudioAPI['assignTeamCard']>[0]) => teamRemoteClient.assignCard(input));
+  bind('setTeamCardAgent', (input: Parameters<StudioAPI['setTeamCardAgent']>[0]) => teamRemoteClient.setCardAgent(input));
   bind('changeTeamBoard', (input: Parameters<StudioAPI['changeTeamBoard']>[0]) => teamRemoteClient.changeBoard(input));
   bind('changeTeamColumn', (input: Parameters<StudioAPI['changeTeamColumn']>[0]) => teamRemoteClient.changeBoardColumn(input));
   bind('reorderTeamColumn', (input: Parameters<StudioAPI['reorderTeamColumn']>[0]) => teamRemoteClient.reorderBoardColumn(input));
@@ -1629,7 +1627,7 @@ function installIpc(): void {
     queueEngine.onBoardChanged(moved.projectId);
     return moved;
   });
-  bind('setCardAgentChoice', (input: Parameters<StudioAPI['setCardAgentChoice']>[0]) => setCardAgentChoice(db, input));
+  bind('setCardAgentChoice', (input: Parameters<StudioAPI['setCardAgentChoice']>[0]) => teamLocalService!.setCardAgent(input));
   bind('bulkUpdateCards', (input: Parameters<StudioAPI['bulkUpdateCards']>[0]) => db.bulkUpdateCards(input));
   bind('reorderCard', (input: Parameters<StudioAPI['reorderCard']>[0]) => db.reorderCard(input));
   bind('agents', () => db.agents());

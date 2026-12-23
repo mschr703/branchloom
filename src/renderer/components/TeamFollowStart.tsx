@@ -10,7 +10,7 @@ import './team-follow-start.css';
 type Card = CollaborativeTeamBoard['cards'][number];
 type Props = Project & {
   card: Card; cards: Card[]; profile?: AgentPreset; hasCheckout: boolean;
-  offline: boolean; paused: boolean; modelOverride: string; canStartAgent?: boolean;
+  offline: boolean; paused: boolean; modelOverride: string; /** A follow-up start cannot set a level. */ effort?: string; canStartAgent?: boolean;
 };
 type NoticeProps = Project & { cards?: Card[]; onOpenCard: (id: string) => void };
 const activityChanged = 'branchloom:team-follow-activity';
@@ -211,7 +211,7 @@ function standardProfile(profile?: AgentPreset) {
     (profile.model === null || /^[a-z0-9][\w.-]{0,127}$/i.test(profile.model));
 }
 
-function Control({ workspaceId, projectId, memberId, card, source, profile, modelOverride, hasCheckout,
+function Control({ workspaceId, projectId, memberId, card, source, profile, modelOverride, effort, hasCheckout,
   paused, offline, canStartAgent = true }: Props & { source: Card }) {
   const t = useJointText();
   const cardId = card.id;
@@ -235,7 +235,8 @@ function Control({ workspaceId, projectId, memberId, card, source, profile, mode
   const model = modelOverride.trim();
   const problem = paused ? t('Das Projekt ist angehalten.') : !hasCheckout ? t('Wähle zuerst deine lokale Git-Kopie.') :
     !standardProfile(profile) ? t('Wähle ein aktives Codex-CLI-Standardprofil ohne eigene Startoptionen.') :
-      model && !/^[a-z0-9][a-z0-9._-]{0,95}$/i.test(model) ? t('Prüfe die Modellkennung für Codex.') : '';
+      model && !/^[a-z0-9][a-z0-9._-]{0,95}$/i.test(model) ? t('Prüfe die Modellkennung für Codex.') :
+        effort ? t('Ein Folgestart kann keine Denkstufe setzen. Stelle sie für diesen Lauf auf den Standard der CLI oder starte selbst.') : '';
   async function authorize() {
     if (!current || !available || problem || !profile || submitting.current || uncertain === current.sourceId) return;
     submitting.current = true;

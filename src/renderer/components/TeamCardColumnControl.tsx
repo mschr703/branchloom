@@ -3,13 +3,15 @@ import { useUiLanguage } from '../ui-language';
 import { failureText } from '../failure-text';
 import { shownFailure } from '../phrase-book';
 import { cardFieldLabels, lostConnection } from './team-card-fields-language';
+import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
+import { hostBlocksMove, TeamAgentMoveHint } from './TeamAgentMoveHint';
 import { useTeamReferences } from './TeamCardReferences';
 
 /** A move into an auto-start column may launch its configured agent on the host. */
 export function TeamCardColumnControl({ workspaceId, projectId, card, columns, canStartAgent, disabled = false, onReload, onSaved }: {
   workspaceId: string; projectId: string;
-  card: { id: string; columnId: string; revision: number };
-  columns: Array<{ id: string; name: string; startsAgent?: boolean }>;
+  card: Pick<CollaborativeTeamBoard['cards'][number], 'id' | 'columnId' | 'revision' | 'agent'>;
+  columns: Array<Pick<CollaborativeTeamBoard['columns'][number], 'id' | 'name' | 'startsAgent' | 'agent'>>;
   canStartAgent: boolean; disabled?: boolean;
   onReload: () => Promise<void>;
   onSaved?: (agentState: 'pending' | 'dispatching' | 'started' | 'failed' | null) => void;
@@ -63,9 +65,10 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
       }}>
       {options.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
     </select></label>
+    {target && <TeamAgentMoveHint language={language} columns={columns} card={card} columnId={target.id} reference={reference} />}
     {target && target.startsAgent && !reference ?
       <p className="team-card-start-warning" role="status">{t('startsAgent')}</p> : null}
-    <button type="button" className="secondary-button" disabled={locked || !target}
+    <button type="button" className="secondary-button" disabled={locked || !target || hostBlocksMove(card, target, reference)}
       onClick={() => void apply()}>{t('move')}</button>
     {error ? <p className="inline-error" role="alert">{shownFailure(language, error)} <button type="button" className="text-button"
       onClick={() => void onReload().catch(() => setError(t('reloadFailed')))}>{t('reload')}</button></p> : null}

@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { stepFollowsColumn, type CardAgentChoice } from '../shared/card-agent-choice';
 import { agentLevels, columnSettings } from '../shared/column-settings';
+import type { AgentKind } from '../shared/team-card-agent';
 import type { AgentPreset, Column, ColumnEffort, Workflow } from '../shared/types';
 import { isCardReference } from './card-reference-lock';
 import type { StudioStore } from './store';
@@ -21,19 +22,42 @@ export function installCardAgentChoices(db: Database.Database): void {
 
 const fields = 'x.agent_id AS agentId, x.model, x.effort';
 
+/** In a team project the choice belongs to the team. The profile is the one this device released, or empty. */
+const teamFields = `x.host_agent_id AS agentId, x.model, x.effort, x.kind, x.chosen_by AS "by", x.chosen_at AS "at",
+  (SELECT m.display_name FROM team_members m WHERE m.id = x.chosen_by) AS byName`;
+type TeamRow = { agentId: string | null; model: string | null; effort: ColumnEffort | null; kind: AgentKind; by: string; byName: string | null; at: string };
+const teamChoice = ({ agentId, model, effort, kind, by, byName, at }: TeamRow): CardAgentChoice => ({ agentId: agentId ?? '', model, effort, team: { kind, by, byName, at } });
+const inTeam = (db: Database.Database, projectId: string) => Boolean(db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(projectId));
+
 export function cardAgentChoices(db: Database.Database, projectId: string): Record<string, CardAgentChoice> {
-  const rows = db.prepare(`SELECT x.card_id AS cardId, ${fields} FROM card_agent_choices x JOIN cards c ON c.id = x.card_id WHERE c.project_id = ?`)
+  if (inTeam(db, projectId)) {
+    const shared = db.prepare(`SELECT x.card_id AS cardId, ${teamFields} FROM team_card_agents x JOIN cards c ON c.id = x.card_id WHERE c.project_id = ?`)
+      .all(projectId) as Array<TeamRow & { cardId: string }>;
+    return Object.fromEntries(shared.map(row => [row.cardId, teamChoice(row)]));
+  }
+  return savedHere(db, projectId);
+}
+
+function savedHere(db: Database.Database, projectId: string, open = ''): Record<string, CardAgentChoice> {
+  const rows = db.prepare(`SELECT x.card_id AS cardId, ${fields} FROM card_agent_choices x JOIN cards c ON c.id = x.card_id WHERE c.project_id = ? ${open}`)
     .all(projectId) as Array<CardAgentChoice & { cardId: string }>;
   return Object.fromEntries(rows.map(({ cardId, ...choice }) => [cardId, choice]));
 }
 
-/** Team projects still follow their columns. The choice stays saved, but the other devices could not see it. */
+/** What was fixed on this device before the project joined a team. The team has not seen it, so it only serves as an offer. */
+export function earlierCardAgents(db: Database.Database, projectId: string): Record<string, CardAgentChoice> {
+  return inTeam(db, projectId) ? savedHere(db, projectId, 'AND NOT EXISTS (SELECT 1 FROM team_card_agents t WHERE t.card_id = c.id)') : {};
+}
+
+/** A choice from before the project joined a team stays saved, but only the team's own counts there. */
 export function cardAgentChoice(db: Database.Database, cardId: string): CardAgentChoice | null {
-  return db.prepare(`SELECT ${fields} FROM card_agent_choices x JOIN cards c ON c.id = x.card_id
+  const shared = db.prepare(`SELECT ${teamFields} FROM team_card_agents x JOIN cards c ON c.id = x.card_id JOIN team_projects t ON t.project_id = c.project_id
+    WHERE x.card_id = ?`).get(cardId) as TeamRow | undefined;
+  return shared ? teamChoice(shared) : db.prepare(`SELECT ${fields} FROM card_agent_choices x JOIN cards c ON c.id = x.card_id
     WHERE x.card_id = ? AND NOT EXISTS (SELECT 1 FROM team_projects t WHERE t.project_id = c.project_id)`).get(cardId) as CardAgentChoice | undefined ?? null;
 }
 
-function checkedChoice(agent: AgentPreset, input: { model: unknown; effort: unknown }): CardAgentChoice {
+export function checkedChoice(agent: AgentPreset, input: { model: unknown; effort: unknown }): CardAgentChoice {
   if (!agent.enabled) throw new Error(`„${agent.name}“ ist abgeschaltet. Schalte das Profil ein oder wähle ein anderes.`);
   const model = typeof input.model === 'string' ? input.model.trim() || null : null;
   if ((input.model != null && typeof input.model !== 'string') || (model && (agent.kind === 'custom' || model.length > 200 || !/^[^\s\x00-\x1f\x7f-][^\s\x00-\x1f\x7f]*$/.test(model))))
@@ -50,13 +74,12 @@ export function setCardAgentChoice(store: StudioStore, input: { projectId: strin
   return store.db.transaction(() => {
     const card = store.card(input.cardId);
     if (card.projectId !== input.projectId) throw new Error('Die Karte gehört nicht zum gewählten Projekt.');
+    if (inTeam(store.db, card.projectId)) throw new Error('In einem Teamprojekt gilt die Wahl für alle. Lege sie an der Teamkarte fest.');
     if (!input.choice) {
       store.db.prepare('DELETE FROM card_agent_choices WHERE card_id = ?').run(card.id);
       return null;
     }
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
-    if (store.db.prepare('SELECT 1 FROM team_projects WHERE project_id = ?').get(card.projectId))
-      throw new Error('In Teamprojekten folgt eine Karte noch dem Agenten ihrer Spalte.');
     const choice = checkedChoice(store.agent(input.choice.agentId), input.choice);
     store.db.prepare(`INSERT INTO card_agent_choices (card_id, agent_id, model, effort, chosen_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(card_id) DO UPDATE SET agent_id = excluded.agent_id, model = excluded.model, effort = excluded.effort, chosen_at = excluded.chosen_at`)
@@ -67,8 +90,10 @@ export function setCardAgentChoice(store: StudioStore, input: { projectId: strin
 
 /** The fixed agent, or a reason. Another agent never takes its place silently. */
 function fixedAgent(store: StudioStore, choice: CardAgentChoice): AgentPreset {
+  if (choice.team && !choice.agentId) throw new Error('Jemand aus dem Team hat diese Karte fest auf einen Agenten gelegt, der auf diesem Gerät noch nicht freigegeben ist. Gib ihn an der Karte frei oder wähle „Nach Spalte“.');
   const agent = store.agents().find(item => item.id === choice.agentId);
   if (!agent) throw new Error('Der fest gewählte Agent dieser Karte ist nicht mehr eingerichtet. Wähle an der Karte einen anderen oder „Nach Spalte“.');
+  if (choice.team && agent.kind !== choice.team.kind) throw new Error(`Das Profil „${agent.name}“ nutzt inzwischen ein anderes Programm, als das Team an dieser Karte festgelegt hat. Wähle an der Karte neu.`);
   if (!agent.enabled) throw new Error(`Der fest gewählte Agent „${agent.name}“ ist abgeschaltet. Schalte ihn ein oder wähle an der Karte einen anderen oder „Nach Spalte“.`);
   return agent;
 }

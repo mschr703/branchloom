@@ -111,7 +111,9 @@ function PhaseSteps({ language, column, card, rules, snapshot, changed }: { lang
 function startsThere(t: ReturnType<typeof phaseRulesCopy>, snapshot: ProjectSnapshot, card: Card | null, columnId: string): string | null {
   const column = snapshot.columns.find(item => item.id === columnId);
   if (!column?.autoStart || !column.agentId || card && snapshot.references?.includes(card.id)) return null;
-  const agent = card ? agentOfCard(snapshot, card, columnId)?.agent : snapshot.agents.find(item => item.id === column.agentId);
+  const own = card && agentOfCard(snapshot, card, columnId);
+  if (own?.problem) return null;
+  const agent = own ? own.agent : snapshot.agents.find(item => item.id === column.agentId);
   return t('startsThere', { agent: agent?.name ?? t('anyAgent'), column: column.name });
 }
 

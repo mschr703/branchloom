@@ -6,7 +6,9 @@ import { memberWorktreeDestination } from './team-member-device';
 import { StringDecoder } from 'node:string_decoder';
 import type { CodexTokenUsage, RunContextCounts } from '../shared/usage';
 import type { ReferenceChoice } from '../shared/card-reference';
-import type { AgentPreset } from '../shared/types';
+import type { AgentPreset, ColumnEffort } from '../shared/types';
+import type { TeamAgentSetting } from '../shared/team-card-agent';
+import { reportedRunAgent } from './team-member-agent';
 import type { TeamCoordinationPost, TeamCoordinationRef, TeamCoordinationSnapshot,
   TeamCoordinationTarget, TeamRunCoordinationTarget } from '../shared/team-coordination';
 import { NO_TEAM_AGENT_ACCESS, TeamAgentBridge, requireCurrentGroup, teamAgentLaunch, teamCodexArgs } from './team-agent-bridge';
@@ -39,7 +41,7 @@ type RunRepository = { id: string; revision: number; commit: string };
 export interface TeamMemberRunRemote {
   teamRunSupplementWorker?: import('./team-remote-client').TeamRemoteClient['teamRunSupplementWorker'];
   reserveMemberRun(input: Omit<WorkerTarget, 'runId'> & { cardId: string; expectedRevision: number; expectedMemberId?: string;
-    mutationId: string; coordinationVersion?: number; stepDigest?: string; repository?: RunRepository }): Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string }>;
+    mutationId: string; coordinationVersion?: number; stepDigest?: string; repository?: RunRepository; agent?: TeamAgentSetting }): Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string }>;
   claimMemberRun(input: WorkerTarget & { coordination?: TeamCoordinationRef; supplementDigest?: string; repository?: RunRepository;
     knowledge?: ReferenceChoice[] }): Promise<{ run: TeamMemberRun; claimed: boolean; stepDigest?: string;
     handoff?: import('../shared/team-run-handoff').TeamRunHandoff }>;
@@ -100,6 +102,8 @@ export interface TeamMemberWorkerInput {
   /** Local app-data worktree parent. Never sent to the coordinator. */
   worktreeBase: string;
   agent: AgentPreset | null;
+  /** Set for this run. Without it the program decides. */
+  effort?: ColumnEffort | null;
   onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string; actorId: string; runId: string }) => void;
   signal?: AbortSignal;
 }
@@ -332,7 +336,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   const canCoordinate = input.remote.teamCoordination && input.remote.readTeamRunCoordination && input.remote.postTeamCoordination;
   const reserve = automatic ? await automatic.reserve(input.mutationId) :
     await input.remote.reserveMemberRun({ workspaceId: input.workspaceId, projectId: input.projectId,
-    ...(repository && { repository }),
+    ...(repository && { repository }), ...(agent && { agent: reportedRunAgent(agent, input.effort ?? null) }),
     cardId: input.cardId, deviceId: input.deviceId, expectedRevision: input.expectedRevision,
     mutationId: input.mutationId, ...(input.checkoutSession ? { expectedMemberId: input.checkoutSession.memberId } : {}),
     ...(stepDigest && { stepDigest }), ...(canCoordinate ? { coordinationVersion: 1 } : {}) });
@@ -419,7 +423,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const launchArgs = (prompt: string) => {
       if (!agent || !launcher) throw new Error('Missing local CLI.');
       return [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent),
-        ...buildAgentArgs(agent, prompt, 'one-shot', undefined, undefined, 'workspace')];
+        ...buildAgentArgs(agent, prompt, 'one-shot', undefined, { model: agent.model, effort: input.effort ?? null }, 'workspace')];
     };
     const unlinkedArgs = binding ? null : launchArgs(task);
     // A failed or lost claim response is uncertain. No automatic retry or process start follows it.

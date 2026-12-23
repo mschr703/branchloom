@@ -140,7 +140,7 @@ function QueueStartDialog({ projectId, templateId, hours, endAt, language = 'de'
           <div><dt>{s('Browser-QA nach Test')}</dt><dd>{review.autoQa ? s('Freigegebenes Karten-Vorschauprofil · lokale Startseite · Desktop') : s('Kein automatischer Seitenaufruf')}<small>{review.autoQa ? s('Der lokale Dev-Server läuft mit deinen Benutzerrechten; die Seite führt JavaScript aus. Fehler halten die Queue an.') : s('Browser-QA kann weiter einzeln gestartet werden.')}</small></dd></div>
         </dl>
         <div className="queue-start-scope"><strong>{s('Nächste freie Karten')}</strong>{review.candidates.length
-          ? <ol>{review.candidates.slice(0, 5).map((card) => <li key={card.id}>{card.title}{card.fixedAgent && <small> · {cardAgentCopy(language)('fixedShort')}: {stepLine(s, ` · ${card.fixedAgent}`).slice(3)}</small>}{card.ownFolder && <small> · {cardWorkspaceCopy(language)('own')}</small>}</li>)}</ol>
+          ? <ol>{review.candidates.slice(0, 5).map((card) => <li key={card.id}>{card.title}{card.fixedAgent && <small> · {cardAgentCopy(language)(card.unreleased ? 'unreleasedShort' : 'fixedShort')}: {stepLine(s, ` · ${card.fixedAgent}`).slice(3)}</small>}{card.ownFolder && <small> · {cardWorkspaceCopy(language)('own')}</small>}</li>)}</ol>
           : <p>{s('Keine freie Karte vorhanden. Die Queue wartet nach dem Start auf neue To-Do-Karten.')}</p>}
           {review.candidates.length > 5 ? <small>{s('Weitere freie Karten können innerhalb des freigegebenen Zeitraums folgen.')}</small> : null}
         </div>

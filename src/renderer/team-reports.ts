@@ -82,6 +82,30 @@ export const teamReports: Record<string, readonly [string, string, string, strin
     'The protected storage of this device is not available. The card was not sent.',
     'Le stockage protégé de cet appareil n’est pas disponible. La carte n’a pas été envoyée.',
     '此设备的受保护存储不可用。卡片未发送。', 'Защищённое хранилище устройства недоступно. Карточка не отправлена.'],
+  // The agent of a team card
+  'Team card already uses this agent.': [
+    'Für diese Karte gilt diese Wahl schon.', 'This choice already applies to the card.', 'Ce choix s’applique déjà à la carte.',
+    '此卡片已采用该选择。', 'Этот выбор уже действует для карточки.'],
+  'Team card has an active agent run. Finish it before choosing its agent.': [
+    'An dieser Karte arbeitet gerade ein Agent. Warte auf das Ende des Laufs und wähle dann neu.',
+    'An agent is working on this card right now. Wait for the run to end, then choose again.',
+    'Un agent travaille en ce moment sur cette carte. Attendez la fin de l’exécution, puis choisissez à nouveau.',
+    '智能体正在处理此卡片。请等待运行结束后再选择。', 'С этой карточкой сейчас работает агент. Дождитесь конца запуска и выберите снова.'],
+  'The fixed agent of this team card is not released on the host device.': [
+    'Der feste Agent dieser Karte ist auf dem Gerät des Team-Owners noch nicht freigegeben. Die Karte blieb, wo sie war.',
+    'The fixed agent of this card is not released on the team owner’s device yet. The card stayed where it was.',
+    'L’agent fixé de cette carte n’est pas encore autorisé sur l’appareil du propriétaire. La carte n’a pas bougé.',
+    '团队所有者的设备尚未允许此卡片的固定智能体。卡片保持原位。', 'Закреплённый агент карточки ещё не разрешён на устройстве владельца команды. Карточка осталась на месте.'],
+  'Mutation ID was already used for another card agent.': [
+    'Diese Änderung wurde schon für eine andere Wahl verwendet. Lade die Karte neu und wähle noch einmal.',
+    'This change was already used for another choice. Reload the card and choose again.',
+    'Cette modification a déjà servi à un autre choix. Rechargez la carte et choisissez à nouveau.',
+    '此更改已用于其他选择。请重新加载卡片后再选。', 'Это изменение уже использовано для другого выбора. Обновите карточку и выберите снова.'],
+  'This team server cannot fix an agent for a card yet.': [
+    'Dieser Teamserver kennt den festen Agenten für Karten noch nicht. Bitte den Teamserver aktualisieren.',
+    'This team server does not know fixed agents for cards yet. Please update the team server.',
+    'Ce serveur d’équipe ne connaît pas encore les agents fixés par carte. Mettez-le à jour.',
+    '此团队服务器尚不支持为卡片固定智能体。请更新团队服务器。', 'Этот сервер команды ещё не умеет закреплять агента за карточкой. Обновите его.'],
   // Moving, planning and the calendar
   'Pause the project queue and finish the active run before moving this card.': [
     'Pausiere die Warteschlange und warte auf das Ende des Laufs, bevor du diese Karte verschiebst.',

@@ -6,6 +6,7 @@ import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-
 import type { TeamPresenceMember } from '../../shared/team-presence';
 import { cardDetailLabels } from './card-detail-language';
 import { projectMemberColor } from '../../shared/team-member-color';
+import { teamAgentName } from '../team-card-agent-view';
 import { memberRunFreshness, memberRunReportLabel } from '../member-run-freshness';
 import './team-member-color.css';
 
@@ -142,7 +143,7 @@ export function CardRunReport({ card, observedAt, offline, members, language = '
   return <>
     <span className="team-member-avatar remote-card-bot" aria-hidden="true"
       data-color={run ? projectMemberColor(run.actorId, members) : undefined}><Bot size={14} /></span>
-    <span title={report}>{offline ? t('last') + ' · ' : ''}{report}</span>
+    <span title={run?.agent ? report + ' · ' + teamAgentName(language, run.agent) : report}>{offline ? t('last') + ' · ' : ''}{report}</span>
   </>;
 }
 

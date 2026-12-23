@@ -19,6 +19,12 @@ it.each([
   ['Selected team manager CLI is unavailable or failed. Check its login and model.', 'Der Agent des Team-Managers hat nicht geantwortet.'],
   ['Team manager is already preparing a brief.', 'Der Team-Manager schreibt schon eine Zusammenfassung.'],
   ['Team manager returned an invalid answer. Try again.', 'Die Antwort des Team-Managers war nicht brauchbar.'],
+  ['Team card already uses this agent.', 'Für diese Karte gilt diese Wahl schon.'],
+  ['Team card has an active agent run. Finish it before choosing its agent.', 'An dieser Karte arbeitet gerade ein Agent.'],
+  ['The fixed agent of this team card is not released on the host device.', 'Der feste Agent dieser Karte ist auf dem Gerät des Team-Owners'],
+  ['Mutation ID was already used for another card agent.', 'Diese Änderung wurde schon für eine andere Wahl verwendet.'],
+  ['This team server cannot fix an agent for a card yet.', 'Dieser Teamserver kennt den festen Agenten'],
+  ['A team member has reserved this card for a run on their device.', 'Ein Teammitglied hat diese Karte'],
   ['Choose an enabled Codex CLI agent for the team manager.', 'Für die Zusammenfassung braucht der Team-Manager einen eingeschalteten Codex-Agenten.'],
 ])('explains "%s"', (message, start) => {
   expect(teamFailure(wrapped(message), 'de')).toMatch(new RegExp('^' + start));

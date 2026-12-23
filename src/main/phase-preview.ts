@@ -1,5 +1,5 @@
 import { canOnlyRead, type PhasePreview, type PhaseRules } from '../shared/phase-rules';
-import { cardAgentChoice, launchSettings } from './card-agent-choice';
+import { cardAgentChoice, launchSettings, phaseAgent } from './card-agent-choice';
 import { isCardReference } from './card-reference-lock';
 import { wireframeStartBlockReason } from './card-wireframe-gate';
 import { destinationAfterTurn } from './direct-auto-review';
@@ -37,7 +37,8 @@ function entryOf(store: StudioStore, column: ReturnType<StudioStore['column']>, 
   if (rules.start === 'none') return entry;
   entry.outcome = rules.start === 'ask' ? 'asks' : 'starts';
   entry.blockers = [...new Set([
-    ...(!agent ? ['Der gewählte Agent ist nicht mehr eingerichtet.'] : !agent.enabled ? [`„${agent.name}“ ist abgeschaltet.`]
+    ...(choice?.team && !choice.agentId ? reasonOf(() => phaseAgent(store, card!.id, column))
+      : !agent ? ['Der gewählte Agent ist nicht mehr eingerichtet.'] : !agent.enabled ? [`„${agent.name}“ ist abgeschaltet.`]
       : rules.access === 'read-only' && !canOnlyRead(agent.kind) ? [readOnlyRefusal(agent.name)] : []),
     ...(card ? [wireframeStartBlockReason(store, card.id) ?? '', ...cardRunGate(store, card.id, entry.own ? undefined : null).blockers,
       ...reasonOf(() => checkPlanCardInputs(store, card.id, entry.own!))] : []),

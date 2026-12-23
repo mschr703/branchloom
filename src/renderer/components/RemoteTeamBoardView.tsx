@@ -13,7 +13,13 @@ import { CardWidthHandle } from './PanelSizeHandle';
 import { useBoardSize } from '../board-size';
 import { requireProjectMember } from '../project-member';
 import { teamCardNumbers } from '../team-card-numbers';
-import { AgentIdentity } from './AgentIdentity';
+import { AgentIdentity, agentKindName } from './AgentIdentity';
+import { levelName } from './AgentSetup';
+import { cardAgentCopy } from './card-agent-language';
+import { MemberRunModel } from './MemberRunModel';
+import { TeamCardAgentControl } from './TeamCardAgentControl';
+import { memberStart, teamAgentName, teamAgentOf } from '../team-card-agent-view';
+import type { ColumnEffort } from '../../shared/types';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { LocalTeamUsage } from './LocalTeamUsage';
@@ -26,7 +32,7 @@ import { ProjectLabelManager } from './ProjectLabelManager';
 import { TeamCardLabels } from './TeamCardLabels';
 import { projectLabelText } from './project-label-language';
 import type { TeamLabel, TeamLabelAction } from '../../shared/team-labels';
-import { AlignLeft, ClipboardCheck, Columns3, Files, History, MessageCircle, Pencil, Plus, Search, Tag } from 'lucide-react';
+import { AlignLeft, ClipboardCheck, Columns3, Files, History, MessageCircle, Pencil, Pin, Plus, Search, Tag } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamMemberRun, TeamMemberRunEvent } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
@@ -170,6 +176,7 @@ export function SharedCardSummary({ card, members, observedAt, people, offline =
       <Files size={13} aria-hidden="true" /> {t('sharedReport')} </span>}
     {card.planningArea || card.nextStep ? <span className="remote-card-plan" title={[card.planningArea, card.nextStep].filter(Boolean).join(' · ')}>{card.planningArea ? <span className="card-plan-area">{card.planningArea}</span> : null}{card.nextStep ? <span>{card.nextStep}</span> : null}</span> : null}
     <CardPresenceLines language={language} cardId={card.id} people={people} members={members} />
+    {card.agent && <span className="remote-card-fixed-agent"><Pin size={12} aria-hidden="true" /><span>{agentKindName(card.agent.kind, language)} · {cardAgentCopy(language)('fixedShort')}</span></span>}
     {(showReport || card.assigneeMemberId) && <span className="task-card-footer" data-report={report}>
       {showReport && <span className="task-card-agent-state" data-freshness={report === 'running' ? 'fresh' : report === 'uncertain' ? 'stale' : undefined}>
         <CardRunReport language={language} card={card} observedAt={observedAt} offline={offline} members={members} />
@@ -205,7 +212,10 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [canRequestStop, setCanRequestStop] = useState(false);
   const [canApplyPlanning, setCanApplyPlanning] = useState(false);
   const [checkoutPath, setCheckoutPath] = useState<string | null>(null);
-  const [modelOverride, setModelOverride] = useState('');
+  /** Model and level that differ from the team's choice for the next run of this card. */
+  const [runSetup, setRunSetup] = useState<{ model?: string; effort?: ColumnEffort | '' }>({});
+  /** A deliberate profile for one card with a fixed agent. The saved habit stays. */
+  const [runProfile, setRunProfile] = useState<{ card: string; id: string } | null>(null);
   const supplementOptIn = useRef<HTMLInputElement>(null);
   const knowledgeChoice = useRef<ReferenceChoice[]>([]);
   const [agentList, setAgentList] = useState<AgentPreset[] | 'error' | null>(null);
@@ -467,9 +477,13 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     executionTitle.current?.scrollIntoView?.({ block: 'start' });
   }, [runJump]);
   const agents = Array.isArray(agentList) ? agentList : [];
-  const profile = agents.find((agent) => agent.id === preferredAgentId);
+  const sharedAgent = board && selected ? teamAgentOf(board, selected) : null;
+  const agentKey = JSON.stringify([ownMemberId, selectedId, selected?.agent?.at]);
+  const start = memberStart(agents, preferredAgentId, runProfile?.card === agentKey ? runProfile.id : null, sharedAgent);
+  const { profile } = start;
   const selectedAgentId = profile?.id ?? '';
-  useEffect(() => { setModelOverride(''); }, [workspaceId, projectId, ownMemberId, selectedId, preferredAgentId, rights?.canStartAgent]);
+  const runModel = runSetup.model ?? start.model, runEffort = runSetup.effort ?? start.effort;
+  useEffect(() => { setRunSetup({}); }, [workspaceId, projectId, agentKey, selectedAgentId, start.model, start.effort, rights?.canStartAgent]);
   useEffect(() => {
     setAgentList(null);
     if (!selectedId || !selected || !ownMemberId) return;
@@ -695,6 +709,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   }, references.ids);
   const chooseAgent = (agentId: string) => {
     if (!ownMemberId || !rights?.canStartAgent || offline || workerBusy) return;
+    if (sharedAgent?.source === 'card') return setRunProfile({ card: agentKey, id: agentId });
     setPreferredAgentId(agentId);
     saveMemberAgentPreference(boardPreferenceStorage(), workspaceId, projectId, ownMemberId, agentId);
   };
@@ -1038,7 +1053,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           </div>}
           {rights.canStartAgent && !offline && !selected.completedAt && agents.length > 0 && <dl className="team-card-fact team-card-agent">
             <dt>{t('localAgent')}</dt><dd><button className="text-button" type="button" onClick={showExecution}>{profile
-              ? <><bdi>{profile.name}</bdi> · {modelOverride.trim() || profile.model || t('defaultCli')}</> : t('pickAgent')}</button></dd></dl>}
+              ? <><bdi>{profile.name}</bdi> · {runModel.trim() || profile.model || t('defaultCli')}{runEffort && ' · ' + levelName(runEffort, language)}</> : t('pickAgent')}</button></dd></dl>}
           {labels && labelRights !== 'none' ? <TeamCardLabels key={'labels:' + selected.id} card={selected} catalog={labels} language={language} change={changeLabels} reload={reload} />
             : !!selected.labels?.length && <div className="team-card-labels"><BoardCardLabels labels={selected.labels} expanded /></div>}
           {selected.reviewSource && <ReviewTaskSource source={selected.reviewSource} board={board}
@@ -1046,6 +1061,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           <TeamRunDependencies language={language} card={selected} cards={board.cards} onOpenCard={offline ? undefined : switchDetail} offline={offline} />
           <TeamCardAssigneeControl key={`assignee:${selected.id}`} workspaceId={workspaceId} projectId={projectId}
             card={selected} members={members} rosterError={rosterError} canManageTask={rights.canManageTask && !offline} onReload={reload} />
+          {board.supportsCardAgents && ownMemberId && <TeamCardAgentControl key={`agent:${ownMemberId}:${selected.id}`} language={language} workspaceId={workspaceId}
+            projectId={projectId} expectedMemberId={ownMemberId} card={selected} columns={board.columns} members={members}
+            canManageTask={rights.canManageTask && !offline} onReload={reload} />}
           {rights.canManageTask && !offline ? <><TeamCardPriorityControl key={`priority:${selected.id}`} workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId ?? undefined} card={selected} onReload={reload} onSaved={() => setNotice(t('savedPriority'))} />
             <TeamCardColumnControl canStartAgent={!!rights.canStartAgent}
               disabled={!canManage || !!selected.runningSince || !!selected.memberRun || workerBusy || moving || positions.busy}
@@ -1115,7 +1133,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               }}>
                 {!profile && <option value="" disabled>{t('pickAgent')}</option>}
                 {agents.map((agent) => <option key={agent.id} value={agent.id}>{lookup.label(agent)}</option>)}</select>
-                {profile ? <AgentIdentity agent={profile} /> : preferredAgentId &&
+                {profile ? <AgentIdentity agent={profile} /> : preferredAgentId && sharedAgent?.source !== 'card' &&
                   <small role="status">{t('missingProfile')}</small>}</label>}
               {!offline && <AgentAvailability key={profile?.id} agent={profile} lookup={lookup} team disabled={workerBusy} />}
               {ownMemberId && Array.isArray(agentList) && <MemberAgentProfile key={ownMemberId + '/' + selected.id}
@@ -1123,29 +1141,29 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                   setAgentList(current => Array.isArray(current) ? [...current, saved] : current);
                   chooseAgent(saved.id);
                 }} />}
-              {profile?.kind === 'codex' && <details className="remote-worker-model" key={selected.id + profile.id}>
-                <summary>{t('modelLabel')} {modelOverride.trim() || profile.model || t('defaultCli')}</summary>
-                <label>{t('modelRun')}<input maxLength={96} disabled={workerBusy || offline}
-                  value={modelOverride} placeholder={profile.model || t('defaultCli')} autoComplete="off" spellCheck={false}
-                  onChange={(event) => setModelOverride(event.currentTarget.value)} /></label>
-              </details>}
+              {start.missing && <p className="field-help" role="status">{cardAgentCopy(language)('setUpHere', { agent: agentKindName(start.missing, language) })}</p>}
+              {start.several && <p className="field-help" role="status">{cardAgentCopy(language)('several', { agent: teamAgentName(language, sharedAgent!.setting) })}</p>}
+              {start.differs && <p className="field-help" role="status">{cardAgentCopy(language)('differs', { agent: teamAgentName(language, sharedAgent!.setting) })}</p>}
+              {profile && profile.kind !== 'custom' && <MemberRunModel key={selected.id + profile.id} language={language} profile={profile} model={runModel} effort={runEffort}
+                disabled={workerBusy || offline} onModel={model => setRunSetup(current => ({ ...current, model }))}
+                onEffort={effort => setRunSetup(current => ({ ...current, effort }))} />}
               {ownMemberId && profile?.kind === 'codex' && profile.enabled && board.supportsRunSupplements && !offline &&
                 !workerBusy && !selected.memberRun && !selected.runningSince && !selected.completedAt &&
                 (!selected.assigneeMemberId || selected.assigneeMemberId === ownMemberId) &&
                 profile.args?.every(arg => arg === '--ignore-user-config' || arg === '--skip-git-repo-check') &&
-                <label className="run-supplement-choice" key={JSON.stringify([ownMemberId, selected.id, selected.revision, profile.id, modelOverride])}>
+                <label className="run-supplement-choice" key={JSON.stringify([ownMemberId, selected.id, selected.revision, profile.id, runModel, runEffort])}>
                   <input ref={supplementOptIn} type="checkbox" />{supplementLabels(language)('opt')}
                 </label>}
               {ownMemberId && !selected.workflowStep && selected.coordination && selected.runGate?.dependencies.length === 1 && <TeamFollowStart
                 key={`follow:${ownMemberId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
                 card={selected} cards={board.cards} profile={programBlocked ? undefined : profile} offline={offline} hasCheckout={Boolean(checkoutPath)}
-                paused={board.projectPauseState !== 'active'} modelOverride={modelOverride.trim()} />}
+                paused={board.projectPauseState !== 'active'} modelOverride={runModel.trim()} effort={runEffort} />}
               {ownMemberId && !offline && !references.ids.has(selected.id) && <TeamRunKnowledge key={`knowledge:${ownMemberId}:${selected.id}:${visibleMemberRun?.id}`}
                 workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId} cardId={selected.id} revision={selected.revision}
                 language={language} disabled={workerBusy} failure={workerError} choice={knowledgeChoice} />}
               <TeamStepStart workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId} cardId={selected.id}
                 revision={selected.revision} language={language} step={selected.workflowStep} profileId={selectedAgentId ?? ''}
-                model={modelOverride} disabled={offline || workerBusy || board.projectPauseState !== 'active'}>
+                model={runModel + runEffort} disabled={offline || workerBusy || board.projectPauseState !== 'active'}>
               {workflowStep => <div className="remote-member-worker-actions"><button type="button" className="primary-button" disabled={references.ids.has(selected.id) || workflowStep === null || offline || selected.runGate?.canStart === false || board.projectPauseState !== 'active' || !ownMemberId || !checkoutPath || !selectedAgentId || programBlocked || workerBusy || visibleMemberRun?.state === 'reserved' || visibleMemberRun?.state === 'dispatching' || visibleMemberRun?.state === 'running'} onClick={async () => {
                 if (!ownMemberId || !selectedAgentId || programBlocked || workflowStep === null) return;
                 const actorIdAtStart = ownMemberId;
@@ -1159,7 +1177,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                     ...(workflowStep && { workflowStep }),
                     ...(allowSupplements && { allowSupplements: true as const }),
                     ...(knowledgeChoice.current.length > 0 && { knowledge: knowledgeChoice.current }),
-                    ...(profile?.kind === 'codex' && modelOverride.trim() ? { model: modelOverride.trim() } : {}) });
+                    ...(profile && profile.kind !== 'custom' && runModel.trim() ? { model: runModel.trim() } : {}), ...(runEffort && { effort: runEffort }) });
                   setWorkerActivity((current) => {
                     const previous = current[selected.id];
                     const base = previous?.actorId === actorIdAtStart && previous.runId === result.runId

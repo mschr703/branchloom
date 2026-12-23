@@ -41,6 +41,11 @@ const reasons: [RegExp, string[]][] = [
     'The card has changed in the meantime. Load the current version, then decide again.',
     'La carte a été modifiée entre-temps. Chargez la version actuelle, puis décidez à nouveau.',
     '卡片已被更改。请加载当前版本后再决定。', 'Карточка тем временем изменилась. Загрузите текущую версию и решите заново.']],
+  [/^A team member has reserved this card for a run on their device\.$/, [
+    'Ein Teammitglied hat diese Karte für einen Lauf auf dem eigenen Gerät reserviert. Warte, bis der Lauf endet.',
+    'A team member has reserved this card for a run on their own device. Wait until the run ends.',
+    'Un membre de l’équipe a réservé cette carte pour une exécution sur son appareil. Attendez la fin.',
+    '一名团队成员已为自己设备上的运行预留此卡片。请等待运行结束。', 'Участник команды занял эту карточку для запуска на своём устройстве. Дождитесь его окончания.']],
   [/^Team card is unavailable\.$/, [
     'Diese Karte ist im Team nicht mehr verfügbar.', 'This card is no longer available in the team.',
     'Cette carte n’est plus disponible dans l’équipe.', '团队中已无法使用此卡片。', 'Эта карточка больше недоступна в команде.']],

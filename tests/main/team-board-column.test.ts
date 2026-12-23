@@ -101,7 +101,9 @@ it('preserves local automation and queue locks and never starts the configured a
   const agentId = store.agents().find(agent => agent.kind === 'codex')!.id;
   const configured = store.updateColumn({ id: change.columnId, agentId, autoStart: true, model: 'private-model', effort: 'high' });
   const board = await remote.board(scope);
-  expect(board.columns[0]).toEqual({ id: change.columnId, name: 'To Do', startsAgent: true, tint: 'default', revision: 1 });
+  // Program, model and level only. The profile behind them stays on the host.
+  expect(board.columns[0]).toEqual({ id: change.columnId, name: 'To Do', startsAgent: true, tint: 'default', revision: 1,
+    agent: { kind: 'codex', model: 'private-model', effort: 'high' } });
   await expect(remote.changeBoardColumn(change)).rejects.toThrow(TEAM_COLUMN_CONFLICT);
   store.db.prepare("INSERT INTO project_queues (project_id,state,updated_at) VALUES (?,'running',?) ON CONFLICT(project_id) DO UPDATE SET state='running'")
     .run(scope.projectId, new Date().toISOString());

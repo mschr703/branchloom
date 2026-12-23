@@ -4,6 +4,10 @@ import { boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
 import { isShortcut } from '../shortcuts';
 import { useBoardCardDrag } from '../use-board-card-drag';
+import { TEAM_AGENT_UNRELEASED } from '../../shared/team-card-agent';
+import { teamAgentName, teamAgentOf } from '../team-card-agent-view';
+import { cardAgentCopy } from './card-agent-language';
+import { hostBlocksMove, TeamAgentMoveHint } from './TeamAgentMoveHint';
 import { useTeamReferences } from './TeamCardReferences';
 
 type Item = CollaborativeTeamBoard['cards'][number];
@@ -37,9 +41,10 @@ function MoveChoice({ card, target, columns, cancel, confirm, language }: {
           {columns.map(column => <option key={column.id} value={column.id}>{column.name}</option>)}
         </select>
       </label>
+      {selected && <TeamAgentMoveHint language={language} columns={columns} card={card} columnId={id} reference={reference} />}
       {selected?.startsAgent && !reference && <p className="team-card-start-warning" role="status">{t('teamMoveStarts')}</p>}
       <div><button type="button" className="text-button" onClick={cancel}>{t('cancel')}</button>
-        <button type="submit" className="primary-button" disabled={!selected}>{t('move')}</button></div>
+        <button type="submit" className="primary-button" disabled={!selected || hostBlocksMove(card, selected, reference)}>{t('move')}</button></div>
     </form>
   </dialog>;
 }
@@ -79,7 +84,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
   }, [board, movedId]);
   useEffect(() => {
     if (!feedback || feedback.failed) return;
-    const timer = setTimeout(() => setFeedback(null), 2800);
+    const timer = setTimeout(() => setFeedback(null), feedback.text.length > 90 ? 6000 : 2800);
     return () => clearTimeout(timer);
   }, [feedback]);
 
@@ -99,7 +104,11 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
       setMovedId(card.id);
       const state = result.agentLaunch?.state;
       const suffix = state === 'started' ? t('autoStarted') : state === 'failed' ? t('startFailed') : state ? t('startRequested') : '';
-      setFeedback({ text: t('moved', card.title, target.name, suffix), failed: state === 'failed', quiet: !state });
+      // A fixed agent goes along. Say it once when it takes the place of the one in the new column.
+      const view = teamAgentOf({ columns }, card, to);
+      const kept = view?.replaces ? ' ' + cardAgentCopy(language)('moved', { card: card.title, agent: teamAgentName(language, view.setting),
+        other: teamAgentName(language, view.replaces), column: target.name }) : '';
+      setFeedback({ text: t('moved', card.title, target.name, suffix) + kept, failed: state === 'failed', quiet: !state && !kept });
       return true;
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason);
@@ -107,6 +116,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
         : message.includes('Pause the project queue') ? t('teamMoveBusy')
         : message.includes('Coordinator is unavailable') ? t('teamMoveUnknown')
         : message.includes('worker is unavailable') ? t('teamMoveWorker')
+        : message.includes(TEAM_AGENT_UNRELEASED) ? cardAgentCopy(language)('hostBlocks', { agent: card.agent ? teamAgentName(language, card.agent) : '' })
         : t('cannotMove', card.title);
       setFeedback({ text, failed: true });
       return false;

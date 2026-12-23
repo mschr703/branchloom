@@ -1,3 +1,4 @@
+import { teamAgentName } from '../team-card-agent-view';
 import type { TeamMemberRunSummary as VisibleRun } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
 import { codeLimitText } from '../team-code-limit';
@@ -28,7 +29,7 @@ export function TeamMemberRunSummary({ run, actorName, collisionAssessment }: {
   const collisions = collisionAssessment?.runId === run.id ? collisionAssessment : null;
   return <section className="team-member-run-summary" aria-label={t('Mitgliederlauf')}>
     <div className="team-member-run-summary-line"><span className={`team-member-run-signal${active ? ' is-active' : ''}`} aria-hidden="true" />
-      <strong>{stopPending ? `${t('Stopp angefordert')} · ${t('wartet auf Mitglied')}` : t(teamMemberRunStateLabel(run.state))}</strong><span>{actorName || t('Mitglied {0}', run.actorId.slice(0, 8))} · {t('Gerät {0}', run.deviceId.slice(0, 8))}</span></div>
+      <strong>{stopPending ? `${t('Stopp angefordert')} · ${t('wartet auf Mitglied')}` : t(teamMemberRunStateLabel(run.state))}</strong><span>{actorName || t('Mitglied {0}', run.actorId.slice(0, 8))} · {t('Gerät {0}', run.deviceId.slice(0, 8))}{run.agent && ' · ' + teamAgentName(language, run.agent)}</span></div>
     <p>{stopPending ? t('Die Anfrage ist beim Koordinator gespeichert. Der lokale Prozess ist noch nicht als beendet bestätigt; die Karte bleibt belegt.') : active ? t('Status zuletzt vom Koordinator bestätigt; bei Verbindungsabbruch kann der lokale Lauf weiterarbeiten.') :
       t('Der Laufstatus ist gemeldet. Code und Tests wurden hier noch nicht übernommen oder geprüft.')}</p>
     {run.exitCode !== null ? <small>{t('Exit-Code {0}', run.exitCode)}</small> : null}

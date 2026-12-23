@@ -27,6 +27,22 @@ Niemand prüft seine eigene Arbeit: Ist der feste Agent zugleich der unabhängig
 
 Ist der feste Agent abgeschaltet oder nicht mehr eingerichtet, startet kein anderer an seiner Stelle. Die Karte und ein angehaltener Ablauf nennen den Grund. Ein Verschieben, das ihn starten würde, wird zurückgenommen.
 
+## Im Team
+
+In einem Teamprojekt gilt die feste Wahl für alle. Setzen und zurücknehmen darf sie, wer im Projekt Aufgaben verwalten darf. Solange auf der Karte ein Agent arbeitet, bleibt sie gesperrt. Haben zwei Personen gleichzeitig gewählt, gilt die erste Wahl, die zweite Person sieht den neuen Stand und entscheidet noch einmal.
+
+Das Team sieht Programm, Modell, Denkstufe und wer gewählt hat. Profilname, Befehl und Ordner bleiben auf dem Gerät, zu dem sie gehören. Ein eigenes Programm lässt sich für eine Teamkarte nicht festlegen, weil andere es nicht einrichten können.
+
+**Zuständig**, **Agent** und **Ausführendes Gerät** stehen getrennt an der Karte. Eine Wahl macht niemanden zuständig und reserviert kein Gerät.
+
+- **Auf dem Gerät des Team-Owners** startet erst etwas, wenn der Owner den Agenten an der Karte freigibt. Wählt jemand anderes neu, ist wieder eine Freigabe nötig. Bis dahin lässt sich die Karte nicht in eine Spalte verschieben, die dort sofort einen Agenten startet.
+- **Auf dem eigenen Gerät** startet ein Mitglied mit dem eigenen Profil für dieses Programm. Modell und Denkstufe kommen von der Karte. Passen mehrere Profile, wählt die Person eines. Fehlt eines, lässt es sich dort einrichten. Ein anderes Programm geht nur als bewusste Wahl für diese Karte, und die Karte sagt vorher, dass es abweicht.
+- **Eine Spalte** empfiehlt Mitgliedern ihren Agenten nur. Eine eigene Auswahl bleibt.
+
+Am Lauf steht für alle das Programm, das wirklich gestartet ist, mit Modell und Denkstufe. Ältere Apps melden das nicht, dann nennt der Lauf nur die Person.
+
+Wurde ein Agent festgelegt, bevor das Projekt geteilt war, gilt diese Wahl im Team nicht. Die Karte bietet dem Owner an, sie für alle festzulegen.
+
 ## Grenzen
 
-Die Wahl liegt nur auf diesem Gerät und gehört nicht zum Projektexport. In Teamprojekten folgen Karten weiter ihrer Spalte.
+Außerhalb eines Teams liegt die Wahl nur auf diesem Gerät. Zum Projektexport gehört sie nie. Ein Teamserver ohne Unterstützung für feste Agenten zeigt weder das Bedienfeld noch die Wahl.

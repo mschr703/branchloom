@@ -58,6 +58,9 @@ import type { ActiveTeamInvitation, AssignableTeamRole, TeamMember, TeamRole, Te
 import { TEAM_RUN_SYSTEM_MESSAGE_BODY, TEAM_MEMBER_COLORS, memberColor } from './team-workspace';
 import { sharedTeamTitle } from './sensitive-content';
 import { checkedTeamLabels } from './team-board-labels';
+import { checkedFixedAgent, checkedTeamAgent, sameTeamAgent, TEAM_AGENT_ANSWERS, TEAM_AGENT_BYTES, TEAM_AGENT_UNRELEASED, TEAM_AGENT_UNSUPPORTED,
+  type TeamAgentSetting, type TeamCardAgent,
+  type TeamCardAgentChange, type TeamCardAgentReceipt } from '../shared/team-card-agent';
 import { TEAM_PLAN_SNAPSHOT_LIMIT, type TeamPlanSnapshot, type TeamPlanSnapshotTarget } from '../shared/team-plan-snapshot';
 import { checkedSnapshotReply, checkedSnapshotTarget, SNAPSHOT_TOO_LARGE } from './team-plan-copy';
 import { checkedCoordinationText, validCoordinationExpectations } from './team-coordination';
@@ -260,6 +263,7 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
   labels?: TeamLabel[];
   supportsCardDetails?: boolean;
   supportsBoardChanges?: boolean;
+  supportsCardAgents?: boolean;
   supportsTableEdits?: boolean;
   supportsCardArchive?: boolean;
   pendingArchiveRequests?: boolean;
@@ -275,8 +279,10 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
     coordination?: TeamCoordinationLink; runGate?: TeamRunGate; workflowStep?: StepRef; workflowBound?: boolean;
     supplement?: SupplementLink;
     reviewSource?: ReviewSource;
+    /** The agent fixed for this card. Without it the card follows its column. */
+    agent?: TeamCardAgent;
     plannedDueDate: string | null; completedAt: string | null;
-    memberRun: { runId: string; actorId: string; actorName: string;
+    memberRun: { runId: string; actorId: string; actorName: string; agent?: TeamAgentSetting;
       state: 'reserved' | 'dispatching' | 'running'; updatedAt: string; stopRequestedAt: string | null } | null }>;
   recentMemberRuns: Array<{ runId: string; cardId: string; actorId: string; actorName: string;
     state: 'succeeded' | 'failed'; updatedAt: string; exitCode: number | null }>;
@@ -737,6 +743,7 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     !Array.isArray(item.recentMemberRuns) || item.recentMemberRuns.length > 5) {
     throw new Error('Coordinator returned an invalid team board.');
   }
+  const agents = item.supportsCardAgents === true;
   const columns = item.columns.map((raw) => {
     const column = record(raw);
     if (!column || typeof column.id !== 'string' || !UUID.test(column.id) ||
@@ -745,12 +752,13 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
       throw new Error('Coordinator returned an invalid team board.');
     }
     const basic = { id: column.id, name: column.name, startsAgent: column.startsAgent === true };
-    if (item.supportsColumnSettings !== true) return basic;
+    const agent = agents && column.agent !== undefined ? { agent: checkedTeamAgent(column.agent) } : {};
+    if (item.supportsColumnSettings !== true) return { ...basic, ...agent };
     if (!validColumnRevision(column.revision) || !validColumnTint(column.tint))
       throw new Error('Coordinator returned an invalid team board.');
     if ((column.purpose !== undefined && !validColumnPurpose(column.purpose)))
       throw new Error('Coordinator returned an invalid team board.');
-    return { ...basic, revision: column.revision, tint: column.tint, ...columnLook(column) };
+    return { ...basic, revision: column.revision, tint: column.tint, ...columnLook(column), ...agent };
   });
   const columnIds = new Set(columns.map((column) => column.id));
   const archive = item.supportsCardArchive === true && item.cardArchiveVersion === ARCHIVE_VERSION;
@@ -798,6 +806,7 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     return { id: card.id, columnId: card.columnId, title: card.title,
       ...(archive && validArchiveStamp(card.archiveStamp) ? { archiveStamp: card.archiveStamp } : {}),
       ...(labels ? { labels } : {}),
+      ...(agents && card.agent !== undefined ? { agent: checkedCardAgent(card.agent) } : {}),
       ...(typeof card.workflowBound === 'boolean' ? { workflowBound: card.workflowBound } : {}),
       ...(card.workflowStep !== undefined ? { workflowStep: checkedStepRef(card.workflowStep) } : {}),
       ...(card.runGate !== undefined ? { runGate: checkedTeamRunGate(card.runGate, card.id) } : {}),
@@ -814,7 +823,8 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
       assigneeMemberId: card.assigneeMemberId as string | null,
       memberRun: run ? { runId: run.runId as string, actorId: run.actorId as string,
         actorName: run.actorName as string, state: run.state as 'reserved' | 'dispatching' | 'running',
-        updatedAt: run.updatedAt as string, stopRequestedAt: run.stopRequestedAt as string | null ?? null } : null };
+        updatedAt: run.updatedAt as string, stopRequestedAt: run.stopRequestedAt as string | null ?? null,
+        ...(run.agent !== undefined ? { agent: checkedTeamAgent(run.agent) } : {}) } : null };
   });
   const recentMemberRuns = item.recentMemberRuns.map((raw) => {
     const run = record(raw);
@@ -838,6 +848,7 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     ...(item.supportsRunSupplements === true ? { supportsRunSupplements: true } : {}),
     ...(item.supportsReviewTasks === true ? { supportsReviewTasks: true } : {}),
     ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
+    ...(agents ? { supportsCardAgents: true } : {}),
     ...(item.supportsColumnSettings === true ? { supportsColumnSettings: true } : {}),
     ...(validColumnOrder(item.columnOrderRevision) ? { columnOrderRevision: item.columnOrderRevision } : {}),
     ...(item.supportsColumnPlan === true && item.supportsColumnSettings === true && validColumnOrder(item.columnOrderRevision) ? { supportsColumnPlan: true } : {}),
@@ -852,6 +863,14 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     queueState: item.queueState as TeamBoardSnapshot['queueState'],
     projectPauseState: item.projectPauseState as TeamBoardSnapshot['projectPauseState'],
     truncated: item.truncated, ...(item.totalCards !== undefined ? { totalCards: Number(item.totalCards) } : {}), recentMemberRuns };
+}
+
+function checkedCardAgent(value: unknown): TeamCardAgent {
+  const item = record(value);
+  const { by, at, hostReady, ...setting } = item ?? {};
+  if (!item || typeof by !== 'string' || !UUID.test(by) || typeof at !== 'string' || !Number.isFinite(Date.parse(at))
+    || (hostReady !== undefined && typeof hostReady !== 'boolean')) throw new Error('Coordinator returned an invalid team board.');
+  return { ...checkedFixedAgent(setting), by, at, ...(hostReady !== undefined && { hostReady }) };
 }
 
 function validReviewMove(value: unknown, state: unknown, at: unknown, revision?: number): boolean {
@@ -1067,6 +1086,7 @@ function checkedMemberRun(value: unknown, projectId: string, includeBrief: boole
     item.changedPaths.some((path: unknown) => typeof path !== 'string' || path.length > 300)) {
     throw new Error('Coordinator returned an invalid team member run.');
   }
+  if (item.agent !== undefined) item.agent = checkedTeamAgent(item.agent);
   item.stopRequestedAt ??= null;
   if (item.knowledge !== undefined) item.knowledge = checkedRunEvidence(item.knowledge);
   if (includeBrief) {
@@ -2180,7 +2200,7 @@ export class TeamRemoteClient {
   }
 
   async reserveMemberRun(input: { workspaceId: string; projectId: string; cardId: string; deviceId: string; expectedMemberId?: string;
-    expectedRevision: number; mutationId: string; coordinationVersion?: number; stepDigest?: string; repository?: RunRepository }):
+    expectedRevision: number; mutationId: string; coordinationVersion?: number; stepDigest?: string; repository?: RunRepository; agent?: TeamAgentSetting }):
     Promise<{ run: TeamMemberRun; repeated: boolean; coordination?: TeamCoordinationRef; stepDigest?: string; repository?: RunRepository }> {
     if (![input.projectId, input.cardId, input.deviceId, input.mutationId].every((value) => UUID.test(value)) ||
       !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new Error('Invalid member run request.');
@@ -2188,6 +2208,7 @@ export class TeamRemoteClient {
     const value = record(await this.authenticated(input.workspaceId,
       `/v1/projects/${input.projectId}/cards/${input.cardId}/member-runs`,
       { deviceId: input.deviceId, expectedRevision: input.expectedRevision, mutationId: input.mutationId, repository,
+        ...(input.agent && { agent: checkedTeamAgent(input.agent) }),
         coordinationVersion: input.coordinationVersion, stepDigest: input.stepDigest }, MAX_RESPONSE, input.expectedMemberId));
     if (!value || typeof value.repeated !== 'boolean' || (repository && (value.coordination !== undefined || value.stepDigest !== undefined)))
       throw new Error('Coordinator returned an invalid member run reservation.');
@@ -3207,6 +3228,18 @@ export class TeamRemoteClient {
       revision: value.revision as number, repeated: value.repeated };
   }
 
+  async setCardAgent(input: TeamCardAgentChange): Promise<TeamCardAgentReceipt> {
+    const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision, mutationId } = input;
+    if (![projectId, cardId, expectedMemberId, mutationId].every((id) => UUID.test(id)) ||
+      !Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new Error('Invalid team card agent.');
+    const agent = input.agent && checkedFixedAgent(input.agent);
+    const value = record(await this.projectRead(input, `/v1/projects/${projectId}/cards/${cardId}/agent`,
+      { workspaceId, projectId, expectedMemberId, cardId, expectedRevision, mutationId, agent }, 15_000, TEAM_AGENT_BYTES));
+    if (!value || value.cardId !== cardId || value.revision !== expectedRevision + 1 || typeof value.repeated !== 'boolean' ||
+      !sameTeamAgent(value.agent === null ? null : checkedFixedAgent(value.agent), agent)) throw new Error('Coordinator returned an invalid card agent result.');
+    return { cardId, revision: value.revision, agent, repeated: value.repeated };
+  }
+
   async cardArchive(input: ArchiveQuery): Promise<TeamArchivePage> {
     const query = checkedArchiveQuery(input);
     const path = '/v1/projects/' + query.projectId + '/card-archive' + (query.before ? '?before=' + query.before : '');
@@ -3650,6 +3683,7 @@ export class TeamRemoteClient {
     if (response.status === 409 && (path.endsWith('/joint-results') || path.endsWith('/column') || path.endsWith('/columns/plan'))) {
       const detail = record(await limitedJson(response, 2_048).catch(() => null));
       if (detail?.error === 'Required review pending.') throw Error(pendingReview);
+      if (detail?.error === TEAM_AGENT_UNRELEASED) throw Error(TEAM_AGENT_UNRELEASED);
     }
     if ([404,405,501].includes(response.status) && path.endsWith('/board-reviews'))
       throw Error('Bitte den Teamserver aktualisieren.');
@@ -3697,6 +3731,11 @@ export class TeamRemoteClient {
       if (response.status === 400) throw new Error('Der Teamserver hat die Änderung abgelehnt. Bitte prüfe die Auswahl.');
     }
     if (response.status === 401 || response.status === 403) throw new TeamRemoteAccessDeniedError(response.status);
+    if (!response.ok && /\/cards\/[^/]+\/agent$/.test(path) && [404, 405, 409, 423, 501].includes(response.status)) {
+      const reason = record(await limitedJson(response, 2_048).catch(() => null))?.error;
+      throw Error(TEAM_AGENT_ANSWERS.includes(reason) ? reason as string
+        : response.status === 409 || response.status === 423 ? 'Team data changed. Reload before retrying.' : TEAM_AGENT_UNSUPPORTED);
+    }
     if (!response.ok && /\/coordination(?:\/(?:read|messages|ordered))?$/.test(path)) {
       if ([404, 405, 501].includes(response.status))
         throw new Error('Dieser Teamserver unterstützt noch keine Agentenabsprachen. Bitte den Teamserver aktualisieren.');
