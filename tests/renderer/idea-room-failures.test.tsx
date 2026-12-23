@@ -68,7 +68,7 @@ it.each(languages)('says why a note cannot be divided in %s', async language => 
 });
 
 it.each([['de', 'Die Notiz braucht einen Titel, bevor sie auf das Whiteboard kommt.'], ['en', 'The note needs a title before it can go on the whiteboard.'],
-  ['fr', 'La note a besoin d’un titre avant d’aller sur le tableau blanc.'], ['zh-CN', '笔记需要标题才能放到白板上。'], ['ru', 'Чтобы поместить заметку на доску, дайте ей название.']] as const)(
+  ['fr', 'La note a besoin d’un titre avant d’aller sur le tableau blanc.'], ['zh-CN', '笔记需要标题才能放到白板上。'], ['ru', 'Чтобы поместить заметку на холст, дайте ей название.']] as const)(
   'asks in %s for the title that the whiteboard needs', async (language, wording) => {
     const host = await open(language, { ideas: async () => [note('one', ' ')], whiteboard: async () => ({ nodes: [], edges: [] }) });
     const button = [...host.querySelectorAll<HTMLButtonElement>('.ideas-note-foot button')].find(item => item.textContent?.trim() === ideasCopy[language].whiteboard)!;
@@ -102,4 +102,54 @@ it.each(languages)('explains an English report of the idea tools in %s and keeps
   expect(ideaTransferProblem(wrapped, language, false)).toBe(told(language, reason));
   expect(ideaToolProblem(new Error('disk is on fire'), language)).toContain('disk is on fire');
   expect(ideaTransferProblem(new Error('disk is on fire'), language, false)).toBe('disk is on fire');
+});
+
+/** Where a report stands on the page, seen from another part of it. */
+const before = (one: Element, other: Element) => !!(one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+it('says above the list that the notes could not be loaded and brings the report into view', async () => {
+  const scrolled: unknown[] = [];
+  HTMLElement.prototype.scrollIntoView = function (options) { scrolled.push([this.getAttribute('role'), options]); };
+  try {
+    const host = await open('de', { ideas: refuse('Idea not found in this project') });
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(before(host.querySelector('[role="alert"]')!, host.querySelector('.ideas-flow')!)).toBe(true);
+    expect(scrolled).toEqual([['alert', { block: 'nearest' }]]);
+    // Nobody knows whether there are notes, so the page does not call the collection empty.
+    expect(host.textContent).not.toContain(ideasCopy.de.empty);
+  } finally { Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'); }
+});
+
+it('confirms a saved note above the list', async () => {
+  const host = await open('de', { saveIdea: async () => note('one', 'Sow') });
+  await press(host, '.ideas-note-open');
+  await act(async () => { host.querySelector('.ideas-editor')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  const confirmed = [...host.querySelectorAll('[role="status"]')].find(item => item.textContent === ideasCopy.de.savedLocal)!;
+  expect(before(confirmed, host.querySelector('.ideas-flow')!)).toBe(true);
+});
+
+it('keeps a report about the new card where the card is made', async () => {
+  const host = await open('de', { previewIdeaCardConversion: refuse('Idea card conversion is invalid.') });
+  await press(host, '.ideas-note-open');
+  await press(host, '.ideas-convert-controls > button');
+  expect(said(host)).toEqual([told('de', 'Idea card conversion is invalid.')]);
+  expect(before(host.querySelector('.ideas-convert')!, host.querySelector('[role="alert"]')!)).toBe(true);
+  await press(host, '.ideas-note:last-child .ideas-note-open');
+  expect(said(host)).toEqual([]);
+});
+
+it('calls the whiteboard in Russian the way the button does', () => {
+  expect(ideasCopy.ru.whiteboard).toBe('На холст');
+  expect(ideaRoomPhrases.message('ru', 'Die Notiz braucht einen Titel, bevor sie auf das Whiteboard kommt.')).toContain('на холст');
+});
+
+it('says below a note why it did not reach the whiteboard, until the next step', async () => {
+  const host = await open('de', { ideas: async () => [note('one', 'Sow'), note('two', ' ')], whiteboard: async () => ({ nodes: [], edges: [] }) });
+  const last = [...host.querySelectorAll('.ideas-note-foot')].at(-1)!;
+  await act(async () => [...last.querySelectorAll('button')].find(item => item.textContent?.trim() === ideasCopy.de.whiteboard)!.click());
+  const [problem, ...others] = host.querySelectorAll('[role="alert"]');
+  expect(others).toEqual([]);
+  expect(problem!.parentElement).toBe(last.parentElement);
+  await press(host, '.ideas-note-open');
+  expect(said(host)).toEqual([]);
 });

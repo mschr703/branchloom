@@ -542,7 +542,7 @@ export function TeamCardDraftEditor({ workspaceId, projectId, cardId, cardTitle,
     }} onCompositionStart={startComposition} onCompositionEnd={(event) => endComposition(event.currentTarget)}
       disabled={!ready} readOnly={!canEdit || conflictText !== null} maxLength={20_000}
       aria-label={label(conflictText !== null ? 'copyLabel' : canEdit ? 'editLabel' : 'readLabel')}
-      placeholder={t ? (canEdit ? t('write') : '') : 'Was soll das Team an dieser Karte planen?'} />
+      placeholder={t ? (canEdit ? t('write') : '') : label('ask')} />
     {!canEdit ? <p className="team-workspace-muted">{label('readOnly')}</p> : null}
     {children}
     </div>

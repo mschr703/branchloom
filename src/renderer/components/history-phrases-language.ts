@@ -194,6 +194,8 @@ export const historyText = phraseBook({
   'Weniger Ereignisse': ['Fewer events', 'Moins d’événements', '显示较少事件', 'Меньше событий'],
   'Weitere Ereignisse anzeigen ({0})': ['Show more events ({0})', 'Afficher plus d’événements ({0})', '显示更多事件（{0}）', 'Показать ещё события ({0})'],
   'Changelog konnte nicht in die Zwischenablage kopiert werden.': ['The changelog could not be copied to the clipboard.', 'Impossible de copier le changelog dans le presse-papiers.', '无法将更改日志复制到剪贴板。', 'Не удалось скопировать журнал изменений в буфер обмена.'],
+  Commits: ['Commits', 'Commits', '提交', 'Коммиты'],
+  Commit: ['Commit', 'Commit', '提交', 'Коммит'],
   'Git-Commits': ['Git commits', 'Commits Git', 'Git 提交', 'Коммиты Git'],
   'Git-Pushes': ['Git pushes', 'Pushs Git', 'Git 推送', 'Отправка в Git'],
   Prüffehler: ['Check error', 'Erreur de vérification', '检查出错', 'Ошибка проверки'],

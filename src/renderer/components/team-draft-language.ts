@@ -42,6 +42,7 @@ const copy = {
     'Abandonner la saisie locale non envoyée et charger le brouillon enregistré ?', '要放弃未发送的本地输入并加载已保存的草稿吗？', 'Отменить неотправленный ввод и загрузить сохранённый черновик?'],
   loadSaved: ['Gespeicherten Stand laden', 'Load saved version', 'Charger la version enregistrée', '加载已保存的版本', 'Загрузить сохранённую версию'],
   syncNow: ['Jetzt synchronisieren', 'Save now', 'Enregistrer maintenant', '立即保存', 'Сохранить сейчас'],
+  ask: ['Was soll das Team an dieser Karte planen?', 'What should the team plan for this card?', 'Que doit prévoir l’équipe pour cette carte ?', '团队应为此卡片规划什么？', 'Что команде запланировать для этой карточки?'],
   reconnect: ['Erneut verbinden', 'Reconnect', 'Se reconnecter', '重新连接', 'Подключиться снова'],
 } satisfies Record<string, [string, string, string, string, string]>;
 

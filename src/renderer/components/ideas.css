@@ -75,7 +75,7 @@
 :root[data-theme] .ideas-note-move .icon-button { width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; border: 0; background: transparent; color: var(--muted); }
 :root[data-theme] .ideas-note-move .icon-button:not(:disabled):hover { background: var(--surface-3, var(--surface-2)); color: var(--text); }
 :root[data-theme] .ideas-note-move .icon-button:disabled { opacity: .3; }
-.ideas-note-problem { grid-column: 1 / -1; margin: 6px 0 0; color: var(--danger); font-size: 13px; }
+.ideas-note-problem { grid-column: 2 / -1; margin: 6px 0 0; color: var(--danger); font-size: 13px; }
 .ideas-note[data-drop]::after { content: ''; position: absolute; right: 0; left: 0; height: 2px; background: var(--focus); pointer-events: none; }
 .ideas-note[data-drop=before]::after { top: -1px; }
 .ideas-note[data-drop=after]::after { bottom: -1px; }

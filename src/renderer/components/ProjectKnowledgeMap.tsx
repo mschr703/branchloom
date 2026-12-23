@@ -11,6 +11,7 @@ import { knowledgeMapFileForHit, knowledgeMapPageForCard, projectKnowledgeMapPag
 import { defaultKnowledgeFocus, initialKnowledgeNetworkViewport, knowledgeNeighborhood, layoutKnowledgeNetwork } from '../knowledge-network-layout';
 import { failureText } from '../failure-text';
 import { languageLocale } from '../language';
+import { canvasLabels, namedEdges } from './canvas-language';
 import { memoryIn, useMemoryText, type MemoryPhrase, type MemoryText } from './memory-phrases-language';
 import '@xyflow/react/dist/style.css';
 import './project-knowledge-map.css';
@@ -27,8 +28,8 @@ interface Props {
 const sessionStates = { running: 'läuft', exited: 'beendet', failed: 'fehlgeschlagen', stopped: 'gestoppt' } as const satisfies Record<Session['state'], MemoryPhrase>;
 const nodeKinds = { task: 'Aufgabe', conversation: 'Agentenlauf', file: 'Kontextdatei', folder: 'Kontextordner', commit: 'Git-Stand', code: 'Indexierte Datei', note: 'Memory-Notiz' } as const;
 
-function nodeLabel(t: MemoryText, kind: keyof typeof nodeKinds, title: string, detail: string, agent?: AgentPreset) {
-  return <div className="knowledge-map-node-label"><span>{t(nodeKinds[kind])}</span><strong title={title}>{agent ? <AgentIdentity agent={agent} /> : title}</strong><small>{detail}</small></div>;
+function nodeData(t: MemoryText, kind: keyof typeof nodeKinds, title: string, detail: string, agent?: AgentPreset) {
+  return { title, label: <div className="knowledge-map-node-label"><span>{t(nodeKinds[kind])}</span><strong title={title}>{agent ? <AgentIdentity agent={agent} /> : title}</strong><small>{detail}</small></div> };
 }
 
 const referenceNodeId = (reference: CardContextReference) => `source:${reference.kind}:${reference.target}`;
@@ -74,18 +75,18 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
     const x = (index % 2) * 560;
     const y = Math.floor(index / 2) * 340;
     const taskId = `task:${group.card.id}`;
-    nodes.push({ id: taskId, position: { x: x + 106, y }, data: { label: nodeLabel(t, 'task', group.card.title, `${t('{0} {0|Lauf|Läufe}', group.sessions.length)} · ${t('{0} {0|Quelle|Quellen}', group.references.length)}`) },
+    nodes.push({ id: taskId, position: { x: x + 106, y }, data: nodeData(t, 'task', group.card.title, `${t('{0} {0|Lauf|Läufe}', group.sessions.length)} · ${t('{0} {0|Quelle|Quellen}', group.references.length)}`),
       type: 'default', draggable: false, className: `knowledge-map-node task${selectedId === taskId ? ' selected' : ''}` });
     for (const [runIndex, session] of group.sessions.entries()) {
       const runId = `conversation:${session.id}`;
       const agent = agentsById.get(session.agentId);
-      nodes.push({ id: runId, position: { x: x + runIndex * 238, y: y + 112 }, data: { label: nodeLabel(t, 'conversation', agent?.name ?? t('Agent'), new Date(session.endedAt ?? session.startedAt).toLocaleDateString(languageLocale(t.language)), arrangement === 'structure' ? agent : undefined) },
+      nodes.push({ id: runId, position: { x: x + runIndex * 238, y: y + 112 }, data: nodeData(t, 'conversation', agent?.name ?? t('Agent'), new Date(session.endedAt ?? session.startedAt).toLocaleDateString(languageLocale(t.language)), arrangement === 'structure' ? agent : undefined),
         type: 'default', draggable: false, className: `knowledge-map-node conversation${selectedId === runId ? ' selected' : ''}` });
       edges.push({ id: `${taskId}-${runId}`, source: taskId, target: runId, type: 'smoothstep', className: 'knowledge-map-link' });
       const note = noteByRun.get(session.id);
       if (note) {
         const noteId = `note:${note.id}`;
-        nodes.push({ id: noteId, position: { x: x + runIndex * 238, y: y + 180 }, data: { label: nodeLabel(t, 'note', note.title, t('Verweis im gespeicherten Notizkopf')) },
+        nodes.push({ id: noteId, position: { x: x + runIndex * 238, y: y + 180 }, data: nodeData(t, 'note', note.title, t('Verweis im gespeicherten Notizkopf')),
           type: 'default', draggable: false, className: `knowledge-map-node note${selectedId === noteId ? ' selected' : ''}` });
         edges.push({ id: `${runId}-${noteId}`, source: runId, target: noteId, type: 'smoothstep', className: 'knowledge-map-link note' });
       }
@@ -99,8 +100,8 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
       if (!seenSources.has(sourceId)) {
         seenSources.add(sourceId);
         nodes.push({ id: sourceId, position: { x: x + referenceIndex * 238, y: y + 252 },
-          data: { label: nodeLabel(t, reference.kind as 'file' | 'folder', reference.target,
-            reference.available ? t('{0} {0|Aufgabe|Aufgaben} verknüpft', sourceCounts.get(sourceId)!) : t('Quelle derzeit nicht verfügbar')) },
+          data: nodeData(t, reference.kind as 'file' | 'folder', reference.target,
+            reference.available ? t('{0} {0|Aufgabe|Aufgaben} verknüpft', sourceCounts.get(sourceId)!) : t('Quelle derzeit nicht verfügbar')),
           type: 'default', draggable: false, className: `knowledge-map-node source${!reference.available ? ' unavailable' : ''}${selectedId === sourceId ? ' selected' : ''}` });
       }
       edges.push({ id: `${taskId}-${sourceId}`, source: taskId, target: sourceId, type: 'smoothstep', className: `knowledge-map-link source${!reference.available ? ' unavailable' : ''}` });
@@ -123,14 +124,14 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
   const gitY = layer === 'code' ? 20 : Math.ceil(groups.length / 2) * 340 + 48;
   const commitId = sources?.headCommit ? `commit:${sources.headCommit.sourceId}` : null;
   if (commitId && layer !== 'work') nodes.push({ id: commitId, position: { x: 300, y: gitY },
-    data: { label: nodeLabel(t, 'commit', sources!.headCommit!.title, sources!.headCommit!.sourceId.slice(0, 12)) },
+    data: nodeData(t, 'commit', sources!.headCommit!.title, sources!.headCommit!.sourceId.slice(0, 12)),
     type: 'default', draggable: false, className: `knowledge-map-node commit${selectedId === commitId ? ' selected' : ''}` });
   for (const [index, file] of shownCodeFiles.entries()) {
     const id = `source:file:${file.path}`;
     const existing = nodes.find((node) => node.id === id);
     if (existing) existing.className = `${existing.className ?? ''} indexed`;
     else nodes.push({ id, position: { x: (index % 3) * 300 + 20, y: gitY + 118 + Math.floor(index / 3) * 94 },
-      data: { label: nodeLabel(t, 'code', file.path, `Git ${sources!.gitRef!.slice(0, 12)}`) },
+      data: nodeData(t, 'code', file.path, `Git ${sources!.gitRef!.slice(0, 12)}`),
       type: 'default', draggable: false, className: `knowledge-map-node source indexed${selectedId === id ? ' selected' : ''}` });
     if (commitId) edges.push({ id: `${commitId}-${id}`, source: commitId, target: id, type: 'smoothstep',
       className: 'knowledge-map-link indexed' });
@@ -152,7 +153,7 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
     }
     for (const edge of edges) edge.type = 'straight';
   }
-  return { nodes, edges, shownCodeFiles };
+  return { nodes, edges: namedEdges(t.language, edges, nodes.map(({ id, data }) => ({ id, title: String(data.title) }))), shownCodeFiles };
 }
 
 export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCard, onOpenSession, onOpenNote }: Props) {
@@ -378,7 +379,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
     {reveal?.kind === 'commit' && !indexLoading && !allNodes.some((node) => node.id === `commit:${reveal.sourceId}`) ? <p className="knowledge-map-source-status" role="status">{t('Dieser Git-Stand ist im aktuellen Graph-Ausschnitt nicht mehr vorhanden. Index bitte aktualisieren.')}</p> : null}
     {nodes.length ? <div className={`knowledge-map-layout ${arrangement}${focusedNetwork ? ' focus-view' : ''}`}>
       <div ref={canvas} className="knowledge-map-canvas" role="region" aria-label={t('Beziehungskarte aus Aufgaben, Agentenläufen, Memory-Notizen und Git-Quellen')}>
-        <ReactFlow key={layoutKey} nodes={nodes} edges={edges} defaultViewport={initialViewport} fitView={!focusedNetwork || (focusDepth === 1 && nodes.length <= 5)} fitViewOptions={{ padding: '7%', maxZoom: 1.1 }}
+        <ReactFlow key={layoutKey} ariaLabelConfig={canvasLabels(t.language)} nodes={nodes} edges={edges} defaultViewport={initialViewport} fitView={!focusedNetwork || (focusDepth === 1 && nodes.length <= 5)} fitViewOptions={{ padding: '7%', maxZoom: 1.1 }}
           onInit={(instance) => { flow.current = instance; }} minZoom={.15} maxZoom={2.5} zoomOnScroll={false} zoomOnDoubleClick={false}
           nodesDraggable={false} nodesConnectable={false} edgesFocusable={false}
           onNodeClick={(_, node) => inspectSource(node.id)} onNodeDoubleClick={(_, node) => {

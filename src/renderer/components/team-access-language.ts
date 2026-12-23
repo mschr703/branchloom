@@ -626,6 +626,7 @@ const labels = {
     'zh-CN': '”。请选择其他项目创建新团队。',
     ru: '». Чтобы создать ещё одну команду, выберите другой проект.',
   },
+  quoted: { de: '„{0}“', en: '“{0}”', fr: '« {0} »', 'zh-CN': '“{0}”', ru: '«{0}»' },
   thisProject: { de: 'Dieses Projekt', en: 'This project', fr: 'Ce projet', 'zh-CN': '此项目', ru: 'Этот проект' },
   localHost: {
     de: 'wird auf diesem Gerät gehostet. Du bestimmst, wen du einlädst.',

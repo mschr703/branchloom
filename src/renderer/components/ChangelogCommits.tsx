@@ -62,7 +62,7 @@ export function ChangelogCommits({ result, gitAuthor, onOpenCommit, cardLabel, c
     };
   });
   const partialFiles = result.commits.some((commit) => commit.files?.length !== commit.fileCount || !commit.files);
-  return <ChangelogList key={result.projectId} items={items} title="Commits" singular="Commit"
+  return <ChangelogList key={result.projectId} items={items} title={t('Commits')} singular={t('Commit')}
     scope={result.head && <><GitBranch size={14} aria-hidden="true" />HEAD{result.scope === 'saved-worktrees' && ' + Worktrees'}</>}
     checkedAt={result.checkedAt} filter={JSON.stringify([result.scope, result.period, gitAuthor])}
     searchHint={t('Nach Betreff, Git-Autor, Agent, Hash, Karte oder Dateipfad suchen')}

@@ -129,7 +129,7 @@ export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpen
       <dl>
         {commit.authorName && <><dt>{t('Git-Autor')}</dt><dd>{commit.authorName}</dd></>}
         <dt>{t('Zeitpunkt')}</dt><dd>{fullTime(commit.committedAt, t.language)}</dd>
-        <dt>Commit</dt><dd><ChangelogRevision key={commit.hash} hash={commit.hash} /></dd>
+        <dt>{t('Commit')}</dt><dd><ChangelogRevision key={commit.hash} hash={commit.hash} /></dd>
         <dt>{t('Quelle')}</dt><dd>{branchOnly ? t('Karten-Worktree') : t('Projekt-HEAD')}</dd>
       </dl>
       {result.pushReceipts?.filter((p) => p.hash === commit.hash).map((push, i) =>
@@ -147,7 +147,7 @@ export function ChangelogInspector({ result, detail, onClose, onOpenCard, onOpen
         <p>{t('{0} weitere Dateien wurden nicht geladen.', commit.fileCount - commit.files.length)}</p>}
     </>;
   }
-  return <ChangelogDrawer title={selected.kind === 'run' ? t('Agentenlauf') : selected.kind === 'commit' ? 'Commit' : 'Git'}
+  return <ChangelogDrawer title={selected.kind === 'run' ? t('Agentenlauf') : selected.kind === 'commit' ? t('Commit') : 'Git'}
     onClose={onClose} onBack={trail.length ? () => setTrail(trail.slice(0, -1)) : undefined} focusKey={selected}>
     {content(selected)}
   </ChangelogDrawer>;

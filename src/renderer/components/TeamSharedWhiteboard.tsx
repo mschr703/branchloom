@@ -43,6 +43,7 @@ import { useProposalView, useWhiteboardProposal } from './WhiteboardProposal';
 import { useProposalText } from './whiteboard-proposal-language';
 import type { ProposedLook } from '../whiteboard-proposal-parts';
 import { failureText as message } from '../failure-text';
+import { canvasLabels, namedEdges } from './canvas-language';
 import { useTeamWhiteboardPhrases, type TeamWhiteboardPhrase, type TeamWhiteboardPhrases } from './team-whiteboard-phrases-language';
 import { inWords, type Trouble } from './team-whiteboard-trouble';
 import '@xyflow/react/dist/style.css';
@@ -690,8 +691,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       source: edgeDraft.sourceId, target: edgeDraft.targetId, label: edgeAppearance.label || undefined,
       className: `team-wb-edge wb-unsaved-edge ${edgeAppearance.lineStyle}`, selectable: false,
       markerEnd: edgeAppearance.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, color: 'var(--accent)' } : undefined });
-    return edges;
-  }, [snapshot, edgeDraft, edgeAppearance, currentLink, levelMove.changing]);
+    return namedEdges(t.language, edges, snapshot?.nodes ?? []);
+  }, [t.language, snapshot, edgeDraft, edgeAppearance, currentLink, levelMove.changing]);
   const editableNodes = useMemo(() => {
     if (!selectedEditable || linkedCardId || !draft || draft.id !== selectedId || editing !== selectedId) return highlightedNodes;
     const multiline = draft.shape === 'note' || draft.shape === 'text';
@@ -1647,7 +1648,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           else if (shapes.some(item => item.id === shape)) placeShape(shape as WhiteboardNodeShape, point);
         }}>
         {connector.preview}{connector.chooser}{connector.navigation}
-        {loading ? <p className="team-wb-canvas-message">{t('Whiteboard wird geladen…')}</p> : snapshot ? <ReactFlow nodes={shownFlow.nodes} edges={shownFlow.edges} nodeTypes={nodeTypes} edgeTypes={whiteboardEdgeTypes} elementsSelectable={!comparing}
+        {loading ? <p className="team-wb-canvas-message">{t('Whiteboard wird geladen…')}</p> : snapshot ? <ReactFlow ariaLabelConfig={canvasLabels(t.language)} nodes={shownFlow.nodes} edges={shownFlow.edges} nodeTypes={nodeTypes} edgeTypes={whiteboardEdgeTypes} elementsSelectable={!comparing}
           onNodesChange={changes => {
             // While edits are compared, a click on the canvas must not change the selection they belong to.
             if (comparing) review.measure(changes);

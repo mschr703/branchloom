@@ -33,7 +33,7 @@ function Receipt({ entry, onOpenCard, close }: {
       <dt>{t('Quelle')}</dt><dd>{entry.source}</dd>
       <dt>{action}</dt><dd>{fullTime(entry.at, t.language)}</dd>
       {entry.reportBase && <><dt>{t('Ausgangsstand')}</dt><dd><ChangelogRevision hash={entry.reportBase} /></dd></>}
-      <dt>Commit</dt><dd><ChangelogRevision hash={entry.commit} /></dd>
+      <dt>{t('Commit')}</dt><dd><ChangelogRevision hash={entry.commit} /></dd>
     </dl>
     {entry.checks && <ReportedChecks commit={entry.commit} status={entry.checks} />}
     <h4>{t('Beteiligte Karten')}</h4>

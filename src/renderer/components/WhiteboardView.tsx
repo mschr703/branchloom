@@ -50,6 +50,7 @@ import { columnDrop, columnEnd, columnMembers, previewColumns, type ColumnDrop, 
 import { createWhiteboardSectionNodes, WhiteboardSectionNode } from './WhiteboardSectionLayer';
 import { MAX_WHITEBOARD_FREE_LINE_LENGTH } from '../../shared/whiteboard-free-line';
 import { failureText as message } from '../failure-text';
+import { canvasLabels, namedEdges } from './canvas-language';
 import { useWhiteboardPhrases, type WhiteboardPhrase, type WhiteboardPhrases } from './whiteboard-phrases-language';
 import '@xyflow/react/dist/style.css';
 import './whiteboard.css';
@@ -605,14 +606,14 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
       <small>{newNodeDraft.requiresReview ? tx('AI-Vorschlag · erst nach deiner Prüfung speichern') : autoSaving ? tx('Wird gespeichert…') : tx('Speichert automatisch, sobald du schreibst')}</small>
     </div> },
     className: `wb-node wb-node-note wb-shape-${newNodeDraft.shape}${newNodeDraft.contentKind === 'checklist' ? ' wb-node-checklist' : ''} wb-unsaved-node`, selectable: false, connectable: false }] : positionedNodes, [positionedNodes, newNodeDraft, showRepository, busy, measured, moving, focusEditor, autoSaving, tx, shapeOptions]);
-  const flowEdges = useMemo<Edge[]>(() => showRepository ? overview?.edges.map((item) => ({ id: `${item.sourceId}>${item.targetId}`, source: item.sourceId, target: item.targetId,
-    type: 'straight', className: 'wb-proposal-edge' })) ?? [] : [...board.edges.map((item) => ({ id: item.id, source: item.sourceId, target: item.targetId, label: item.label || undefined,
+  const flowEdges = useMemo<Edge[]>(() => showRepository ? namedEdges(t.language, overview?.edges.map((item) => ({ id: `${item.sourceId}>${item.targetId}`, source: item.sourceId, target: item.targetId,
+    type: 'straight', className: 'wb-proposal-edge' })) ?? [], overview?.nodes ?? []) : namedEdges(t.language, [...board.edges.map((item) => ({ id: item.id, source: item.sourceId, target: item.targetId, label: item.label || undefined,
     type: 'boxLine', style: { strokeDasharray: item.lineStyle === 'dashed' ? '6 4' : 'none' },
     markerEnd: item.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--muted)' } : undefined,
     className: `wb-edge${item.planState === 'draft' ? ' wb-edge-draft' : ''}${areaIds.includes(item.sourceId) && areaIds.includes(item.targetId) ? ' wb-edge-selection' : ''}${levelMove.changing.has(item.id) ? ' wb-edge-changing' : ''}` })), ...(newEdgeDraft ? [{ id: 'whiteboard-unsaved-edge', source: newEdgeDraft.sourceId, target: newEdgeDraft.targetId,
     label: newEdgeDraft.label || undefined, type: 'boxLine', style: { strokeDasharray: newEdgeDraft.lineStyle === 'dashed' ? '6 4' : 'none' },
     markerEnd: newEdgeDraft.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--accent)' } : undefined,
-    className: 'wb-unsaved-edge' }] : [])], [board.edges, overview, showRepository, newEdgeDraft, areaIds, levelMove.changing]);
+    className: 'wb-unsaved-edge' }] : [])], board.nodes), [t.language, board.edges, board.nodes, overview, showRepository, newEdgeDraft, areaIds, levelMove.changing]);
   const { open: comparing, preview: previewReview } = review;
   // A floating chat would hide what is being compared. It moves beside the canvas and stays there for the rest of this conversation.
   const [comparedInChat, setComparedInChat] = useState(false);
@@ -1995,7 +1996,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           }
         }} onDrop={dropOnCanvas}>
         {connector.preview}{connector.chooser}{connector.navigation}
-        {loading ? <div className="wb-loading">{tx('Whiteboard wird geladen…')}</div> : <ReactFlow nodes={shownFlow.nodes} edges={shownFlow.edges} nodeTypes={whiteboardNodeTypes} edgeTypes={whiteboardEdgeTypes} {...connector.flowProps}
+        {loading ? <div className="wb-loading">{tx('Whiteboard wird geladen…')}</div> : <ReactFlow ariaLabelConfig={canvasLabels(t.language)} nodes={shownFlow.nodes} edges={shownFlow.edges} nodeTypes={whiteboardNodeTypes} edgeTypes={whiteboardEdgeTypes} {...connector.flowProps}
           onNodesChange={changes => {
             // While edits are compared, a click on the canvas must not change the selection they belong to.
             if (review.open) review.measure(changes);

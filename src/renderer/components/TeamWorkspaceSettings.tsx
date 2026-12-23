@@ -724,7 +724,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
         {onCreateProject ? <button type="button" className="secondary-button" onClick={onCreateProject}>{t.addProject}</button> : null}</div>
         : hosted ? <p className="team-entry-note">{t.alreadyHosted}{hosted.name}{t.anotherProject}</p>
         : <form className="team-workspace-form team-workspace-create" onSubmit={(event) => void create(event)}>
-      <p className="team-workspace-muted">{projectName ? `„${projectName}“` : t.thisProject} {t.localHost}</p>
+      <p className="team-workspace-muted">{projectName ? t.quoted.replace('{0}', () => projectName) : t.thisProject} {t.localHost}</p>
       <label>{t.teamName}<input value={workspaceName} onChange={(event) => setWorkspaceName(event.currentTarget.value)} maxLength={80} required placeholder={t.exampleTeam} /></label>
       <label>{t.yourName}<input value={ownerName} onChange={(event) => setOwnerName(event.currentTarget.value)} maxLength={80} required placeholder="Max" /></label>
       <button type="submit" className="primary-button" disabled={busy || !!trashIssue || !ownerName.trim() || !workspaceName.trim()}>{t.createHere} <ArrowRight size={16} /></button>
@@ -789,7 +789,7 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
           </li>)}</ul></> : null}
     </section> : null}
     {mode === 'invite' && workspaceId && ((remote && !deviceOnly) || (hosted?.workspaceId === workspaceId && hosted.projectId === projectId)) ? <div className="team-workspace-hosted">
-      <p className="team-workspace-muted">{t.scopeHint} {projectName ? `„${projectName}“` : t.scopeProject}.</p>
+      <p className="team-workspace-muted">{t.scopeHint} {projectName ? t.quoted.replace('{0}', () => projectName) : t.scopeProject}.</p>
       {deviceOnly && tailnetControls}
       <InvitationCapacity state={seats} />
       <div className="team-workspace-invite"><label>{t.role}<select aria-describedby="team-invite-role-hint" value={role} disabled={busy} onChange={(event) => {
