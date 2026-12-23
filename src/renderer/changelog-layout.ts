@@ -45,7 +45,8 @@ export function timelineScale(result: ProjectChangelog, runs: ChangelogAgentRun[
   const end = Math.max(start + minute, last);
   const x = (at: number) => clamp((at - start) / (end - start), 1) * width;
   const ticks = [start];
-  for (let t = rounded + step; t < end; t += step) {
+  // The end has its own mark. One more within its last minute would show the same time twice.
+  for (let t = rounded + step; t <= end - minute; t += step) {
     const minGap = new Date(start).toDateString() === new Date(end).toDateString() ? 70 : 124;
     if (x(t) - x(ticks.at(-1)!) > minGap && width - x(t) > minGap) ticks.push(t);
   }

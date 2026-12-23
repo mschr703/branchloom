@@ -23,6 +23,14 @@ describe('project history timeline', () => {
     expect(brief!.left + brief!.offset).toBeCloseTo(320 * (1 - 10 / 86400));
   });
 
+  it('never prints the same minute twice at the end of the scale', () => {
+    const minutes = (start: string, end: string) => timelineScale(report, [{ ...run, startedAt: start, endedAt: end }], [], 820)
+      .ticks.map(at => new Date(at).toISOString().slice(11, 16));
+    // The run ends 45 seconds after a full minute, so that mark and the end would both read 07:32.
+    expect(minutes('2026-03-21T07:28:10Z', '2026-03-21T07:32:45Z')).toEqual(['07:27', '07:29', '07:30', '07:31', '07:32']);
+    expect(minutes('2026-03-21T07:27:00Z', '2026-03-21T07:33:00Z')).toEqual(['07:27', '07:28', '07:29', '07:30', '07:31', '07:32', '07:33']);
+  });
+
   it('keeps distinct profiles with identical labels and renamed runs separate', () => {
     const second = { ...run, id: 'two', agentId: 'p-2' };
     const old = { ...run, id: 'three', agentName: 'Früherer Name' };
