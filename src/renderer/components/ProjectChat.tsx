@@ -2,7 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { feedCopy } from './agent-feed-copy';
 import { projectChatText } from './project-chat-language';
 import { languageLocale } from '../language';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpLeft, ArrowUpRight, ArrowUp, ChevronDown, History, Lightbulb, ListChecks, LockKeyhole, Plus, Trash2, Clock3 } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { DraftTurn } from '../../shared/task-draft';
@@ -58,20 +58,24 @@ interface ChatIdeaDraft { answer: IdeaReply; title: string; body: string;
   category: IdeaCategory; turns: DraftTurn[]; createToken: string; saveAttempted: boolean }
 interface Proposal { draft: ProjectChatSuggestion; reply: ProjectChatReply; request: string }
 
-/** A shared project is only ordered with the rights of its owner on this device. `null` means that they are out of reach. */
-function useChatPlanningScope(projectId: string, workspaceId: string | undefined, wanted: boolean): PlanningScope | null | undefined {
-  const [team, setTeam] = useState<{ key: string; memberId: string | null }>();
-  const key = projectId + ':' + workspaceId;
+/** Planning and prompts share one owner check. A return to a previous thread needs a fresh result. */
+function useChatPlanningScope(projectId: string, link: ProjectSnapshot['team'], threadId: string | null, wanted: boolean): PlanningScope | null | undefined {
+  const workspaceId = link?.workspaceId;
+  const request = useMemo(() => ({ projectId, workspaceId, threadId, wanted }), [projectId, workspaceId, threadId, wanted]);
+  const [team, setTeam] = useState<{ request: typeof request; memberId: string | null }>();
   useEffect(() => {
-    if (!wanted || !workspaceId) return;
+    if (!request.wanted || !request.workspaceId) return;
     let valid = true;
-    const show = (memberId: string | null) => { if (valid) setTeam({ key, memberId }); };
-    void Promise.resolve(window.studio.hostedTeamMemberActivity?.(projectId)).then(row => show(row?.ownerMemberId ?? null), () => show(null));
+    const show = (memberId: string | null) => { if (valid) setTeam({ request, memberId }); };
+    void Promise.resolve().then(() => window.studio.hostedTeamMemberActivity?.(request.projectId))
+      .then(row => show(row?.ownerMemberId ?? null), () => show(null));
     return () => { valid = false; };
-  }, [key, wanted]);
-  if (!workspaceId) return { projectId };
-  if (team?.key !== key) return undefined;
-  return team.memberId ? { projectId, team: { workspaceId, expectedMemberId: team.memberId } } : null;
+  }, [request]);
+  if (!link) return { projectId };
+  if (!workspaceId || workspaceId.trim() !== workspaceId) return null;
+  if (team?.request !== request) return undefined;
+  const id = team.memberId;
+  return typeof id === 'string' && id && id.trim() === id ? { projectId, team: { workspaceId, expectedMemberId: id } } : null;
 }
 
 const sourceCount = (turn: ConversationTurn) => (turn.sources?.length ?? 0) + (turn.overview?.length ?? 0);
@@ -149,7 +153,9 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const separateDraft = !!message.trim() && !!(followRun || runScope);
   const latest = turns.at(-1);
   const fromIdeas = latest?.organizeFrom === 'ideas';
-  const planningScope = useChatPlanningScope(projectId, snapshot.team?.workspaceId, !!latest?.organize);
+  const showPrompts = active && agentReady && !runScope && !followRun && !queueRequest
+    && (workspaceId === undefined || workspaceId === snapshot.team?.workspaceId);
+  const planningScope = useChatPlanningScope(projectId, snapshot.team, threadId, active && (!!latest?.organize || showPrompts));
   // Legacy histories carry no recipient. Require consent before continuing them, too.
   const checkRecipient = !!recipient && ((!!message.trim() && draftKey !== recipient.key)
     || (!!latest && (historyKey ?? latest.recipientKey) !== recipient.key));
@@ -564,10 +570,11 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         </div>
         {problem && <p className="inline-error" role="alert">{chatProblemText(problem, language)}</p>}
         <form className={locked ? 'project-chat-compose is-locked' : 'project-chat-compose'} onSubmit={event => void ask(event)}>
-          {active && agentReady && !runScope && !followRun && !queueRequest && !snapshot.team &&
-            <ManagerPrompts key={projectId + ':' + (threadId ?? '')} scope={{projectId}} project={snapshot.project.name}
+          {showPrompts && planningScope &&
+            <ManagerPrompts key={JSON.stringify([projectId, threadId, planningScope.team?.workspaceId, planningScope.team?.expectedMemberId])}
+              mode={snapshot.team ? 'host' : undefined} scope={planningScope} project={snapshot.project.name}
               hasCards={snapshot.cards.some(row => !row.archivedAt && !row.completedAt)} partial={snapshot.cards.length > 300}
-              disabled={busy} text={message} onDraft={suggestQuestion} onPlanApplied={onPlanApplied} />}
+              disabled={busy || (!!snapshot.team && !canDiscuss)} text={message} onDraft={suggestQuestion} onPlanApplied={onPlanApplied} />}
           {runScope && <button className="project-chat-card-reference" type="button" disabled={busy}
             onClick={() => setRunScope(undefined)} title={scopedCard?.title}>{feedCopy(language)('runContext')} · #{runScope.sessionId.slice(0, 8)} ×</button>}
           {followUp && <button className="project-chat-card-reference" type="button"
