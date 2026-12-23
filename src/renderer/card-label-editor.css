@@ -16,6 +16,8 @@
 .card-label-editor li[aria-selected='true'] bdi { font-weight: 600; }
 .card-label-new { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
 .card-label-new strong { color: var(--text); font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
+.team-card-labels { display: grid; gap: 6px; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
+.team-card-labels > p { margin: 0; }
 .card-label-editor > small { color: var(--muted); font-size: 11px; line-height: 1.35; }
 .card-label-editor .card-label-error { color: var(--danger); }
 .card-label-editor button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

@@ -101,6 +101,9 @@ import { checkedColumnOrder, checkedColumnOrderReceipt, validColumnOrder,
   type TeamColumnOrder, type TeamColumnOrderReceipt } from '../shared/team-board-column';
 import { checkedColumnPlanReceipt, checkedTeamColumnPlan, columnLook, TEAM_COLUMN_PLAN_BYTES, validColumnPurpose,
   type ColumnPlanReceipt, type TeamColumnPlan } from '../shared/column-plan';
+import { checkedTeamLabelCommand, checkedTeamLabelList, checkedTeamLabelReceipt, TEAM_LABEL_BYTES,
+  type TeamLabel, type TeamLabelCommand, type TeamLabelReceipt } from '../shared/team-labels';
+import { PROJECT_LABEL_REFUSED } from '../shared/project-labels';
 import { checkedReviewCommand, checkedReviewReceipt, checkedReviewSource, type ReviewSource,
   type ReviewTaskCommand } from '../shared/manager-review-task';
 import { ARCHIVE_INVALID, ARCHIVE_LIMIT, ARCHIVE_LOCKED, ARCHIVE_VERSION, validArchiveStamp,
@@ -245,6 +248,9 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
   supportsColumnSettings?: boolean;
   columnOrderRevision?: string;
   supportsColumnPlan?: boolean;
+  supportsLabels?: boolean;
+  /** Labels shared with the project. */
+  labels?: TeamLabel[];
   supportsCardDetails?: boolean;
   supportsBoardChanges?: boolean;
   supportsTableEdits?: boolean;
@@ -828,6 +834,7 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     ...(item.supportsColumnSettings === true ? { supportsColumnSettings: true } : {}),
     ...(validColumnOrder(item.columnOrderRevision) ? { columnOrderRevision: item.columnOrderRevision } : {}),
     ...(item.supportsColumnPlan === true && item.supportsColumnSettings === true && validColumnOrder(item.columnOrderRevision) ? { supportsColumnPlan: true } : {}),
+    ...(item.supportsLabels === true ? { supportsLabels: true, labels: checkedTeamLabelList(item.labels) } : {}),
     ...(item.supportsCardDetails === true ? { supportsCardDetails: true } : {}),
     ...(item.supportsTableEdits === true ? { supportsTableEdits: true } : {}),
     ...(archive ? { supportsCardArchive: true } : {}),
@@ -1887,9 +1894,9 @@ export class TeamRemoteClient {
       `/v1/projects/${input.projectId}/cards`, { columnId: input.columnId,
         title: input.title.trim(), mutationId: input.mutationId, ...details }, MAX_RESPONSE, session.memberId, 15_000, session); }
     catch (error) {
-      // HTTP 400 and 413 are definitive rejections: the server transaction never created a card.
+      // HTTP 400, 413 and a missing label are definitive rejections: the server transaction never created a card.
       if (this.cardCreateOutbox && error instanceof Error &&
-        ['Coordinator request failed (HTTP 400).', CARD_DETAILS_TOO_LARGE].includes(error.message))
+        ['Coordinator request failed (HTTP 400).', CARD_DETAILS_TOO_LARGE, PROJECT_LABEL_REFUSED.changed].includes(error.message))
         await this.cardCreateOutbox.reject(scope);
       throw error;
     }
@@ -3200,6 +3207,16 @@ export class TeamRemoteClient {
     return checkedColumnPlanReceipt(result);
   }
 
+  async changeLabels(input: TeamLabelCommand): Promise<TeamLabelReceipt> {
+    const command = checkedTeamLabelCommand(input);
+    const { workspaceId, projectId, expectedMemberId } = command;
+    const session = await this.checkoutSession(workspaceId);
+    if (expectedMemberId !== session.memberId) throw new TeamRemoteAccessDeniedError(403);
+    const result = await this.authenticated(workspaceId, `/v1/projects/${projectId}/labels`, { ...command }, TEAM_LABEL_BYTES, expectedMemberId, 15_000, session);
+    await this.checkoutSession(workspaceId, session);
+    return checkedTeamLabelReceipt(result);
+  }
+
   async changeBoardColumn(input: TeamColumnChange): Promise<TeamColumnReceipt> {
     const change = checkedColumnChange(input);
     if (change.name !== undefined && sharedTeamTitle(change.name) !== change.name) throw Error('Invalid request body');
@@ -3548,6 +3565,11 @@ export class TeamRemoteClient {
       if (response.status === 423) throw Error(TEAM_ORDER_LOCKED);
       if (path.endsWith('/manager/order') && response.status === 409) throw Error(TEAM_ORDER_CHANGED);
       if (path.endsWith('/manager/order') && response.status === 400) throw Error(TEAM_ORDER_INVALID);
+    }
+    if (response.status === 409 && (path.endsWith('/labels') || path.endsWith('/cards'))) {
+      const detail = record(await limitedJson(response, 2_048).catch(() => null));
+      const refused = Object.values<string>(PROJECT_LABEL_REFUSED).find(code => code === detail?.error);
+      if (refused) throw Error(refused);
     }
     if (response.status === 409 && (path.endsWith('/joint-results') || path.endsWith('/column') || path.endsWith('/columns/plan'))) {
       const detail = record(await limitedJson(response, 2_048).catch(() => null));

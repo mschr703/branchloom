@@ -12,14 +12,16 @@ export interface ProjectLabel {
   revision: number;
   /** All cards with this label, and how many of them are archived or in the trash. */
   cards: number; stored: number;
+  /** Whether everyone in the team project sees this label. Off until somebody shares it. */
+  shared: boolean;
 }
-/** Without an ID the label is new and has no revision yet. */
-export interface ProjectLabelChange { projectId: string; id: string | null; name: string; color: LabelColor; revision: number | null }
+/** Without an ID the label is new and has no revision yet. Without `shared` that stays as it is. */
+export interface ProjectLabelChange { projectId: string; id: string | null; name: string; color: LabelColor; revision: number | null; shared?: boolean }
 /** `cards` is the number that was confirmed. */
 export interface ProjectLabelRemoval { projectId: string; id: string; revision: number; cards: number }
 
 export const PROJECT_LABEL_REFUSED = { changed: 'PROJECT_LABEL_CHANGED', taken: 'PROJECT_LABEL_TAKEN', full: 'PROJECT_LABEL_CARD_FULL',
-  limit: 'PROJECT_LABEL_LIMIT', invalid: 'PROJECT_LABEL_INVALID' } as const;
+  limit: 'PROJECT_LABEL_LIMIT', invalid: 'PROJECT_LABEL_INVALID', unsafe: 'PROJECT_LABEL_UNSAFE', unavailable: 'PROJECT_LABEL_UNAVAILABLE' } as const;
 
 export const labelKey = (name: string) => name.trim().toLocaleLowerCase('de-DE');
 export const validLabelColor = (value: unknown): value is LabelColor => LABEL_COLORS.some(color => color === value);

@@ -408,6 +408,7 @@ export interface StudioAPI {
   changeTeamBoard(input: import('./team-board-change').TeamBoardChange): Promise<import('./team-board-change').TeamBoardReceipt>;
   changeTeamColumn(input: import('./team-board-column').TeamColumnChange): Promise<import('./team-board-column').TeamColumnReceipt>;
   reorderTeamColumn(input: import('./team-board-column').TeamColumnOrder): Promise<import('./team-board-column').TeamColumnOrderReceipt>;
+  changeTeamLabels(input: import('./team-labels').TeamLabelCommand): Promise<import('./team-labels').TeamLabelReceipt>;
   applyTeamColumnPlan(input: import('./column-plan').TeamColumnPlan): Promise<import('./column-plan').ColumnPlanReceipt>;
   teamCardArchive(input: import('./team-card-archive').ArchiveQuery): Promise<import('./team-card-archive').TeamArchivePage>;
   changeTeamCardArchive(input: import('./team-card-archive').TeamArchiveChange): Promise<import('./team-card-archive').TeamArchiveReceipt>;

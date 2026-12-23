@@ -3,18 +3,24 @@ import type Database from 'better-sqlite3';
 import { cardLabels } from '../shared/card-metadata';
 import { labelKey, labelName, PROJECT_LABEL_LIMIT, PROJECT_LABEL_REFUSED, validLabelColor,
   type LabelColor, type ProjectLabel, type ProjectLabelChange, type ProjectLabelRemoval } from '../shared/project-labels';
+import { checkedTeamLabels } from './team-board-labels';
 import { assertNoTeamMemberRun } from './team-workspace';
 
-type Row = { id: string; name: string; name_key: string; color: LabelColor; revision: number };
-const { changed, taken, full, limit, invalid } = PROJECT_LABEL_REFUSED;
+type Row = { id: string; name: string; name_key: string; color: LabelColor; revision: number; shared: number };
+const { changed, taken, full, limit, invalid, unsafe } = PROJECT_LABEL_REFUSED;
 
 /** A card keeps the names themselves. This list gives each name of a project a lasting ID and a color. */
 export function installProjectLabels(db: Database.Database): void {
-  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_labels'").get()) return;
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_labels'").get()) {
+    if (!(db.pragma('table_info(project_labels)') as { name: string }[]).some(column => column.name === 'shared'))
+      db.exec('ALTER TABLE project_labels ADD COLUMN shared INTEGER NOT NULL DEFAULT 0');
+    return;
+  }
   db.transaction(() => {
     db.exec(`CREATE TABLE project_labels (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       name TEXT NOT NULL, name_key TEXT NOT NULL, color TEXT NOT NULL DEFAULT 'default', revision INTEGER NOT NULL DEFAULT 1,
+      shared INTEGER NOT NULL DEFAULT 0,
       UNIQUE(project_id, name_key)
     )`);
     const cards = db.prepare("SELECT project_id, labels_json FROM cards WHERE labels_json <> '[]' ORDER BY created_at, id")
@@ -31,7 +37,7 @@ function stored(json: string): string[] {
 }
 
 const rows = (db: Database.Database, projectId: string) =>
-  db.prepare('SELECT id, name, name_key, color, revision FROM project_labels WHERE project_id = ?').all(projectId) as Row[];
+  db.prepare('SELECT id, name, name_key, color, revision, shared FROM project_labels WHERE project_id = ?').all(projectId) as Row[];
 
 /** Lists names that reached a card. Beyond the limit a card keeps its label, it just has no color. */
 export function rememberLabels(db: Database.Database, projectId: string, names: readonly string[], color: LabelColor = 'default'): void {
@@ -54,7 +60,7 @@ export function projectLabelList(db: Database.Database, projectId: string): Proj
     const count = uses.get(key) ?? { cards: 0, stored: 0 };
     uses.set(key, { cards: count.cards + 1, stored: count.stored + (card.archived_at ? 1 : 0) });
   }
-  return rows(db, projectId).map(({ name_key, ...row }) => ({ ...row, ...(uses.get(name_key) ?? { cards: 0, stored: 0 }) }))
+  return rows(db, projectId).map(({ name_key, shared, ...row }) => ({ ...row, shared: shared === 1, ...(uses.get(name_key) ?? { cards: 0, stored: 0 }) }))
     .sort((a, b) => a.name.localeCompare(b.name, 'de-DE'));
 }
 
@@ -82,18 +88,24 @@ export function saveProjectLabel(db: Database.Database, input: ProjectLabelChang
   const { projectId, id, color, revision } = input;
   if (!validLabelColor(color)) throw Error(invalid);
   const name = labelName(input.name), key = labelKey(name);
+  const share = (before: boolean) => {
+    const shared = input.shared ?? before;
+    if (shared && !checkedTeamLabels([name])) throw Error(unsafe);
+    return shared ? 1 : 0;
+  };
   return db.transaction(() => {
     const all = rows(db, projectId);
     if (all.some(row => row.name_key === key && row.id !== id)) throw Error(taken);
     if (id === null) {
       if (all.length >= PROJECT_LABEL_LIMIT) throw Error(limit);
       const created = randomUUID();
-      db.prepare('INSERT INTO project_labels (id, project_id, name, name_key, color) VALUES (?, ?, ?, ?, ?)').run(created, projectId, name, key, color);
+      db.prepare('INSERT INTO project_labels (id, project_id, name, name_key, color, shared) VALUES (?, ?, ?, ?, ?, ?)').run(created, projectId, name, key, color, share(false));
       return listed(db, projectId, created);
     }
     const row = current(db, projectId, id, revision);
+    const shared = share(row.shared === 1);
     if (row.name !== name) replaceOnCards(db, projectId, row.name_key, name);
-    db.prepare('UPDATE project_labels SET name = ?, name_key = ?, color = ?, revision = revision + 1 WHERE id = ?').run(name, key, color, id);
+    db.prepare('UPDATE project_labels SET name = ?, name_key = ?, color = ?, shared = ?, revision = revision + 1 WHERE id = ?').run(name, key, color, shared, id);
     return listed(db, projectId, id);
   }).immediate();
 }

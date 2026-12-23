@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { CARD_DETAILS_INVALID, checkedCardDetails, emptyCardDetails, type TeamCardDetails } from '../shared/new-card';
 import { READ_DESCRIPTION, withheldCardDescription } from './team-card-brief';
+import { sharedLabelNames } from './team-labels';
 import { requireTeamProjectCapability } from './team-workspace';
 
 export function installCardDetails(db: Database.Database): void {
@@ -19,5 +20,9 @@ export function newCardDetails(db: Database.Database, credential: string, projec
     if (withheldCardDescription(details.description)) throw Error(CARD_DETAILS_INVALID);
   }
   return { ...details, hash: emptyCardDetails(details) ? '' :
-    createHash('sha256').update(JSON.stringify([details.description, details.priority])).digest('hex') };
+    createHash('sha256').update(JSON.stringify([details.description, details.priority, ...(details.labelIds ? [details.labelIds] : [])])).digest('hex') };
 }
+
+/** The fields for the new card. A label that is no longer shared refuses the card, so it never starts with fewer. */
+export const newCardFields = (db: Database.Database, projectId: string, { labelIds, ...fields }: TeamCardDetails) =>
+  labelIds ? { ...fields, labels: sharedLabelNames(db, projectId, labelIds) } : fields;

@@ -72,7 +72,8 @@ export class TeamCardCreateOutboxStore {
         if (previous.mutationId !== item.mutationId || previous.columnId !== item.columnId ||
           previous.title !== item.title || previous.before?.childCardId !== item.before?.childCardId ||
           previous.before?.expectedChildRevision !== item.before?.expectedChildRevision ||
-          previous.details?.description !== item.details?.description || previous.details?.priority !== item.details?.priority)
+          previous.details?.description !== item.details?.description || previous.details?.priority !== item.details?.priority ||
+          previous.details?.labelIds?.join() !== item.details?.labelIds?.join())
           throw new Error('Resolve the pending team card before creating another.');
         return;
       }

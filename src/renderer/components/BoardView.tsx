@@ -631,7 +631,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
         cards: snapshot.cards.filter((card) => card.columnId === column.id && !card.archivedAt).length }))}
       save={saveColumns} details={(columnId, leave) => columnFlow(columnId, (cardId) => leave(() => { setManagedColumn(undefined); openBoardCard(cardId); }))}
       onClose={() => setManagedColumn(undefined)} returnTo={() => columnSettingsButton(managedColumn)} /> : null}
-    {labelView === 'list' && <ProjectLabelManager labels={projectLabels} project={snapshot.project.name} language={language}
+    {labelView === 'list' && <ProjectLabelManager labels={projectLabels} project={snapshot.project.name} language={language} place={snapshot.team ? 'host' : 'own'}
       save={change => changeLabels(() => window.studio.saveProjectLabel({ projectId: snapshot.project.id, ...change }))}
       remove={({ id, revision, cards }) => changeLabels(() => window.studio.deleteProjectLabel({ projectId: snapshot.project.id, id, revision, cards }))}
       onClose={() => setLabelView(undefined)} returnTo={() => columnSettingsButton()} />}

@@ -3,6 +3,8 @@ import { Plus } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { PendingTeamCardCreate } from '../../main/team-card-create-outbox';
 import { CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE, emptyCardDetails } from '../../shared/new-card';
+import { labelKey, PROJECT_LABEL_REFUSED } from '../../shared/project-labels';
+import type { TeamLabel } from '../../shared/team-labels';
 import { boardLabels } from '../board-language';
 import type { LanguagePreference } from '../language';
 import { useUiLanguage } from '../ui-language';
@@ -10,6 +12,7 @@ import { failureText } from '../failure-text';
 import { teamFailure } from '../team-failure';
 import { emptyTask, TaskComposer } from './TaskComposer';
 import { taskComposerText, taskFailure } from './task-composer-language';
+import { isLabelProblem, labelProblem } from './project-label-language';
 import { cardCreateLabels } from './team-card-create-language';
 
 export type TeamCardCreateHandle = { openInColumn(columnId: string): void };
@@ -18,7 +21,7 @@ type TeamCardCreateProps = {
   workspaceId: string; projectId: string; expectedMemberId: string; board: CollaborativeTeamBoard; canCreate: boolean; canPropose: boolean;
   /** Whether this member may read descriptions here. Without it they cannot write one either. */
   canDescribe?: boolean; projectName?: string;
-  onOpenWhiteboard: () => void; onCreated: (cardId: string) => Promise<void>; offline?: boolean;
+  onOpenWhiteboard: () => void; onCreated: (cardId: string) => Promise<void>; onLabelsChanged?: () => Promise<unknown>; offline?: boolean;
   ref?: Ref<TeamCardCreateHandle>; onAvailabilityChange?: (ready: boolean) => void; language?: LanguagePreference;
 };
 
@@ -29,7 +32,7 @@ export function TeamCardCreateControl(props: TeamCardCreateProps) {
 
 /** Direct acceptance is reserved for owner/admin; editors use the Whiteboard proposal route. */
 function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCreate, canPropose, canDescribe = false, projectName = '', onOpenWhiteboard, onCreated,
-  ref, onAvailabilityChange, language, offline = false }: TeamCardCreateProps) {
+  onLabelsChanged, ref, onAvailabilityChange, language, offline = false }: TeamCardCreateProps) {
   const uiLanguage = useUiLanguage();
   const t = boardLabels(language ?? uiLanguage), c = cardCreateLabels(language ?? uiLanguage), text = taskComposerText(language ?? uiLanguage);
   const headerButton = useRef<HTMLButtonElement>(null);
@@ -61,6 +64,22 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
   }
   useImperativeHandle(ref, () => ({ openInColumn: openForm }));
 
+  // A label made here is usable before the board has loaded again.
+  const [added, setAdded] = useState<TeamLabel[]>([]);
+  const listed = (label: TeamLabel) => board.labels?.some(item => item.id === label.id);
+  if (added.some(listed)) setAdded(added.filter(label => !listed(label)));
+  const known = [...board.labels ?? [], ...added.filter(label => !listed(label))];
+  const named = (name: string) => known.find(label => labelKey(label.name) === labelKey(name));
+  // The draft holds names. Their ids tell a renamed label from a deleted one.
+  const ids = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (open && board.supportsLabels && !draft.labels.every(named)) {
+      setDraft(current => ({ ...current, labels: [...new Set(current.labels.flatMap(name =>
+        (named(name) ?? known.find(label => label.id === ids.current.get(labelKey(name))))?.name ?? []))] }));
+      setFormError(labelProblem(Error(PROJECT_LABEL_REFUSED.changed), language ?? uiLanguage));
+    }
+    for (const label of known) ids.current.set(labelKey(label.name), label.id);
+  });
   const denied = t('denied');
   const readPending = useCallback(async () => {
     const item = await window.studio.pendingTeamCardCreate({ workspaceId, projectId, expectedMemberId });
@@ -104,10 +123,17 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
       try {
         const saved = await readPending();
         if (!saved) {
+          if (isLabelProblem(reason)) {
+            await onLabelsChanged?.().catch(() => undefined);
+            if (!mounted.current) return;
+            setAdded([]);
+          }
           if (command.before) { setPending(null); setOrderRejected(true); setOpen(false); return; }
           setPending(null); setOpen(true);
-          setDraft({ ...emptyTask(command.columnId, command.title), ...command.details });
-          setFormError([CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE].includes(failureText(reason)) ? taskFailure(reason, language ?? uiLanguage)
+          const { labelIds, ...details } = command.details ?? {};
+          setDraft({ ...emptyTask(command.columnId, command.title), ...details,
+            labels: labelIds?.flatMap(id => known.find(label => label.id === id)?.name ?? []) ?? [] });
+          setFormError(isLabelProblem(reason) ? labelProblem(reason, language ?? uiLanguage) : [CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE].includes(failureText(reason)) ? taskFailure(reason, language ?? uiLanguage)
             : c('retryForm', teamFailure(reason, language ?? uiLanguage))); return;
         }
         setPending(saved);
@@ -120,7 +146,8 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
     const title = draft.title.trim();
     if (!open || !ready || !title || !safeColumns.some(column => column.id === draft.columnId) || sending.current) return;
     opener.current = null;
-    const details = { description: draft.description.trimEnd(), priority: draft.priority };
+    const labelIds = (board.supportsLabels ? draft.labels : []).flatMap(name => named(name)?.id ?? []);
+    const details = { description: draft.description.trimEnd(), priority: draft.priority, ...(labelIds.length ? { labelIds } : {}) };
     const command: PendingTeamCardCreate = { workspaceId, projectId, memberId: expectedMemberId, columnId: draft.columnId, title,
       mutationId: crypto.randomUUID(), cardId: null, ...(board.supportsCardDetails && !emptyCardDetails(details) && { details }) };
     setPending(command);
@@ -150,7 +177,12 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
       {board.queueState === 'running' ? <p className="team-card-create-hint">{c('pauseFirst')}</p> : null}
       {open && <TaskComposer project={projectName} columns={safeColumns} draft={draft} language={language ?? uiLanguage} locked={offline} busy={busy}
         change={update => { setDraft(update); setFormError(''); }} details={!!board.supportsCardDetails} describe={canDescribe}
-        readers={text(canDescribe ? 'readers' : 'notReader')} files={{ refused: text('filesTeam') }} execution={<p>{text('executionTeam')}</p>}
+        readers={text(!canDescribe ? 'notReader' : board.supportsLabels ? 'readersLabels' : 'readers')} files={{ refused: text('filesTeam') }} execution={<p>{text('executionTeam')}</p>}
+        labels={board.supportsLabels && board.supportsCardDetails ? { catalog: known, create: async (name, color) => {
+          const { label } = await window.studio.changeTeamLabels({ workspaceId, projectId, expectedMemberId, action: 'save', id: null, name, color, revision: null });
+          if (label) setAdded(list => [...list, label]);
+          return !!label;
+        } } : undefined}
         warning={board.queueState === 'running' ? c('pauseFirst') : undefined} blocked={board.queueState === 'running'} error={formError}
         submit={() => void submit()} discard={() => { setOpen(false); setDraft(emptyTask('')); }} onClose={() => setOpen(false)}
         returnTo={() => opener.current?.isConnected ? opener.current : headerButton.current} />}</>}

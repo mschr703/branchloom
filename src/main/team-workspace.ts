@@ -1,5 +1,5 @@
 import { requireReviewableLaunch, requireShareableBoardReviews } from './board-reviews';
-import { installCardDetails, newCardDetails } from './team-card-details';
+import { installCardDetails, newCardDetails, newCardFields } from './team-card-details';
 import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { profileNameKey, validProfileName } from '../shared/team-profile';
@@ -1063,7 +1063,7 @@ export function createTeamCard(store: StudioStore, input: { credential: string; 
     if (column.autoStart) throw new Error('Choose a column without automatic agent start.');
     if (store.projectQueue(input.projectId).state === 'running')
       throw new Error('Pause the project queue before creating a team card.');
-    const card = store.createCard({ projectId: input.projectId, columnId: input.columnId, title, ...details });
+    const card = store.createCard({ projectId: input.projectId, columnId: input.columnId, title, ...newCardFields(store.db, input.projectId, details) });
     store.db.prepare(`INSERT INTO team_card_creations
       (workspace_id, mutation_id, actor_id, project_id, column_id, title, card_id, details_hash, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(actor.workspaceId, input.mutationId, actor.id,

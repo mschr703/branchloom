@@ -30,6 +30,7 @@ function columnForm() {
   const acknowledgeTeamCardCreate = vi.fn().mockResolvedValue(undefined);
   const onCreated = vi.fn().mockResolvedValue(undefined);
   const available = vi.fn();
+  const onLabelsChanged = vi.fn(async (): Promise<unknown> => undefined);
   Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     pendingTeamCardCreate, createTeamCard, acknowledgeTeamCardCreate } });
@@ -47,7 +48,7 @@ function columnForm() {
     root.render(<>
       <button type="button" className="plus" onClick={() => handle.current?.openInColumn(review.id)}>+</button>
       <TeamCardCreateControl ref={handle} workspaceId="workspace" projectId={projectId} board={current} expectedMemberId={memberId}
-        canCreate={canCreate} canDescribe={canDescribe} canPropose offline={offline} onCreated={onCreated} onOpenWhiteboard={() => undefined}
+        canCreate={canCreate} canDescribe={canDescribe} canPropose offline={offline} onCreated={onCreated} onLabelsChanged={onLabelsChanged} onOpenWhiteboard={() => undefined}
         onAvailabilityChange={available} />
     </>);
   });
@@ -60,8 +61,57 @@ function columnForm() {
   });
   const submit = () => document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   return { host, render, available, open, input, select, enter, submit, unmount,
-    pendingTeamCardCreate, createTeamCard, acknowledgeTeamCardCreate, onCreated };
+    pendingTeamCardCreate, createTeamCard, acknowledgeTeamCardCreate, onCreated, onLabelsChanged };
 }
+
+const teamLabel = (id: string, name: string) => ({ id, name, color: 'default', revision: 1, cards: 0, stored: 0 });
+const withLabels = (...labels: ReturnType<typeof teamLabel>[]) => ({ ...twoColumns, supportsCardDetails: true, supportsLabels: true, labels }) as CollaborativeTeamBoard & typeof twoColumns;
+const chips = () => [...document.querySelectorAll('.task-composer .card-label-editor-chip')].map(chip => chip.textContent);
+const pick = async (name: string) => {
+  await act(async () => document.querySelector<HTMLInputElement>('.task-composer [role=combobox]')!.focus());
+  await act(async () => [...document.querySelectorAll<HTMLElement>('.task-composer [role=option]')].find(option => option.textContent === name)!.click());
+};
+
+it('creates a card with the chosen shared labels', async () => {
+  const f = columnForm();
+  await f.render(withLabels(teamLabel('l1', 'Bug'), teamLabel('l2', 'Sound')));
+  await f.open('todo');
+  await f.enter('Coin check');
+  await pick('Sound');
+  await act(async () => { f.submit(); });
+  expect(f.createTeamCard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'Coin check', details: { description: '', priority: 'none', labelIds: ['l2'] } }));
+});
+
+it('takes a deleted label out of the draft, follows a renamed one and says so before anything is sent', async () => {
+  const f = columnForm();
+  await f.render(withLabels(teamLabel('l1', 'Bug'), teamLabel('l2', 'Sound')));
+  await f.open('todo');
+  await f.enter('Coin check');
+  await pick('Bug');
+  await pick('Sound');
+  await f.render(withLabels(teamLabel('l2', 'Audio')));
+  expect(chips()).toEqual(['Audio']);
+  expect(document.querySelector('.task-composer [role=alert]')!.textContent).toContain('Hier steht der neue Stand');
+  expect(f.input().value).toBe('Coin check');
+  await act(async () => { f.submit(); });
+  expect(f.createTeamCard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ details: { description: '', priority: 'none', labelIds: ['l2'] } }));
+});
+
+it('loads the labels again when the server refused one and keeps the rest of the draft', async () => {
+  const f = columnForm();
+  f.createTeamCard.mockRejectedValueOnce(Error('PROJECT_LABEL_CHANGED'));
+  await f.render(withLabels(teamLabel('l1', 'Bug'), teamLabel('l2', 'Sound')));
+  await f.open('todo');
+  await f.enter('Coin check');
+  await pick('Bug');
+  await pick('Sound');
+  await act(async () => { f.submit(); });
+  expect(f.onLabelsChanged).toHaveBeenCalledOnce();
+  await f.render(withLabels(teamLabel('l2', 'Sound')));
+  expect(f.input().value).toBe('Coin check');
+  expect(chips()).toEqual(['Sound']);
+  expect(document.querySelector('.task-composer [role=alert]')!.textContent).toContain('Hier steht der neue Stand');
+});
 
 it('uses one form and one outbox for all column buttons, keeps the title and restores focus on Escape', async () => {
   const f = columnForm();

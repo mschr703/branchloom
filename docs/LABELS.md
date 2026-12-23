@@ -26,6 +26,19 @@ Der direkte Import ins Board übernimmt benannte Labels mit ihrer Farbe. Helle u
 
 Heißt ein Trello-Label wie ein Label im Projekt oder wie ein anderes Label desselben Boards, zeigt die Vorschau beide unter **Gleichnamige Labels**. Dort entscheidest du je Label, ob es zusammengeführt wird oder unter eigenem Namen dazukommt. Beim Zusammenführen gelten Name und Farbe aus dem Projekt. Kommt nach der Vorschau ein gleichnamiges Label dazu, wird nichts importiert und die Vorschau fragt erneut.
 
+## Im Team
+
+Labels sind zuerst privat. Das Team sieht weder ihren Namen noch, dass es sie gibt.
+
+- **Freigeben:** Wer das Projekt hostet, öffnet **Alle Labels**, bearbeitet ein Label und wählt **Für alle im Teamprojekt sichtbar**. Danach sehen alle mit Zugriff auf das Projekt den Namen, die Farbe und die Karten mit diesem Label. Die Freigabe gilt je Label und lässt sich dort wieder zurücknehmen. Namen mit geschütztem Text, zum Beispiel Zugangsdaten, lassen sich nicht freigeben.
+- **Zuweisen und anlegen:** Das dürfen alle, die im Projekt Aufgaben verwalten dürfen, direkt an der Teamkarte und im Formular **Neue Karte**. Im Team angelegte Labels sind sofort freigegeben.
+- **Umbenennen, Farbe ändern und löschen:** Das dürfen Owner und Projekt-Admins. Sie sehen auch, wie viele Karten im Archiv oder Papierkorb betroffen sind.
+- **Nur ansehen:** Alle anderen sehen Labels, Liste und Filter ohne Bedienung.
+
+Der Server prüft bei jeder Änderung Rechte und Stand. War jemand schneller, bleibt alles unverändert und die Ansicht zeigt den neuen Stand. Private Labels einer Karte bleiben erhalten, wenn das Team ihre freigegebenen Labels ändert. Heißt ein neues Teamlabel wie ein privates, lehnt der Server den Namen ab, ohne den Grund zu nennen.
+
+Fällt ein Label weg, während jemand eine neue Karte ausfüllt, nimmt das Formular es heraus und sagt das. Titel und Beschreibung bleiben stehen, eine Karte entsteht erst nach dem nächsten Klick. Ältere Teamserver kennen Labels noch nicht. Dann fehlen die Felder.
+
 ## Speicherung
 
-Die Karte selbst speichert die Namen. Die Liste des Projekts ergänzt ID, Farbe und Stand. Beim ersten Start übernimmt Branchloom alle Namen, die schon auf Karten stehen, ohne Farbe. Ein Projektpaket enthält die Labels mit Namen und Farbe.
+Die Karte selbst speichert die Namen. Die Liste des Projekts ergänzt ID, Farbe, Freigabe und Stand. Beim ersten Start übernimmt Branchloom alle Namen, die schon auf Karten stehen, ohne Farbe. Ein Projektpaket enthält die Labels mit Namen und Farbe. Freigaben fürs Team nimmt es nicht mit.

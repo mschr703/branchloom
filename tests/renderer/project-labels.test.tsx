@@ -173,10 +173,34 @@ it('creates a label in the list and explains a name that is already used', async
 });
 
 it('shows only the list to someone who may not change labels', async () => {
-  const ui = await manager({ readOnly: true });
+  const ui = await manager({ rights: 'none' });
   expect(ui.text()).toContain('Bug');
   expect(ui.button('Bug bearbeiten')).toBeUndefined();
   expect(ui.input('Neues Label')).toBeUndefined();
+});
+
+it('lets a member create labels without offering to change the others', async () => {
+  const ui = await manager({ rights: 'create', place: 'team' });
+  expect(ui.text()).toContain('Umbenennen und löschen können Owner und Projekt-Admins');
+  expect(ui.button('Bug bearbeiten')).toBeUndefined();
+  await ui.type(ui.input('Neues Label'), 'Ton');
+  await ui.click('Anlegen');
+  expect(ui.save).toHaveBeenCalledWith({ id: null, name: 'Ton', color: 'default', revision: null });
+});
+
+it('shares a label only after the host ticked it and says what the team then sees', async () => {
+  const ui = await manager({ place: 'host', labels: catalog.map((label, index) => ({ ...label, shared: index === 1 })) });
+  expect([...document.querySelectorAll('.label-manager li')].map(row => row.textContent!.includes('Im Team sichtbar'))).toEqual([false, true, false]);
+  await ui.click('Bug bearbeiten');
+  expect(ui.text()).toContain('Alle sehen dann den Namen, die Farbe und die Karten mit diesem Label');
+  expect(ui.button('Speichern').disabled).toBe(true);
+  await act(async () => ui.input('Für alle im Teamprojekt sichtbar').click());
+  await ui.click('Speichern');
+  expect(ui.save).toHaveBeenCalledWith({ id: catalog[0]!.id, name: 'Bug', color: catalog[0]!.color, shared: true, revision: catalog[0]!.revision });
+});
+
+it('says in the team view that nothing has been shared yet', async () => {
+  expect((await manager({ place: 'team', labels: [] })).text()).toContain('noch kein Label freigegeben');
 });
 
 it('shows which selected cards have a label and applies only what was changed', async () => {

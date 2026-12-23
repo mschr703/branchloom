@@ -995,6 +995,7 @@ function installIpc(): void {
   bind('changeTeamBoard', (input: Parameters<StudioAPI['changeTeamBoard']>[0]) => teamRemoteClient.changeBoard(input));
   bind('changeTeamColumn', (input: Parameters<StudioAPI['changeTeamColumn']>[0]) => teamRemoteClient.changeBoardColumn(input));
   bind('reorderTeamColumn', (input: Parameters<StudioAPI['reorderTeamColumn']>[0]) => teamRemoteClient.reorderBoardColumn(input));
+  bind('changeTeamLabels', (input: Parameters<StudioAPI['changeTeamLabels']>[0]) => teamRemoteClient.changeLabels(input));
   bind('applyTeamColumnPlan', (input: Parameters<StudioAPI['applyTeamColumnPlan']>[0]) => teamRemoteClient.applyColumnPlan(input));
   bind('teamCardArchive', (input: Parameters<StudioAPI['teamCardArchive']>[0]) => teamRemoteClient.cardArchive(input));
   bind('changeTeamCardArchive', (input: Parameters<StudioAPI['changeTeamCardArchive']>[0]) => teamRemoteClient.changeCardArchive(input));

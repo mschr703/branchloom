@@ -244,6 +244,7 @@ const studio: StudioAPI = {
   changeTeamBoard: (input) => invoke('changeTeamBoard', input),
   changeTeamColumn: (input) => invoke('changeTeamColumn', input),
   reorderTeamColumn: (input) => invoke('reorderTeamColumn', input),
+  changeTeamLabels: (input) => invoke('changeTeamLabels', input),
   applyTeamColumnPlan: (input) => invoke('applyTeamColumnPlan', input),
   teamCardArchive: (input) => invoke('teamCardArchive', input),
   changeTeamCardArchive: (input) => invoke('changeTeamCardArchive', input),

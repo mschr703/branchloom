@@ -35,7 +35,7 @@ type Props = {
   readers?: string;
   describe?: boolean;
   /** The labels of the project. Without them a new task cannot have any. */
-  labels?: { catalog: readonly ProjectLabel[]; create?: (name: string, color: LabelColor) => Promise<boolean> };
+  labels?: { catalog: readonly Pick<ProjectLabel, 'id' | 'name' | 'color'>[]; create?: (name: string, color: LabelColor) => Promise<boolean> };
   /** Who will see the files. `refused` says why none can be attached. */
   files: { note: string } | { refused: string };
   /** Shown next to the button. With `blocked` nothing can be created until it is gone. */

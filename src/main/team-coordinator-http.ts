@@ -28,6 +28,9 @@ import { changeTeamColumn, columnOrderRevision, reorderTeamColumn, teamBoardColu
 import { TEAM_COLUMN_BYTES, TEAM_COLUMN_CONFLICT } from '../shared/team-board-column';
 import { TEAM_COLUMN_PLAN_BYTES } from '../shared/column-plan';
 import { applyTeamColumnPlan } from './column-plan';
+import { TEAM_LABEL_BYTES } from '../shared/team-labels';
+import { PROJECT_LABEL_REFUSED } from '../shared/project-labels';
+import { changeTeamLabels, sharedCardLabels, teamLabelCatalog } from './team-labels';
 import { teamCardReferences } from './team-card-references';
 import { REFERENCE_LOCKED } from './card-reference-lock';
 import { checkedReferenceRequest, REFERENCE_INVALID } from '../shared/card-reference';
@@ -234,6 +237,8 @@ export class TeamCoordinatorHttp {
   private readonly instance = randomBytes(16).toString('base64url');
   private readonly memberTransfers: TeamMemberTransferStore;
   private readonly managerBriefBusy = new Set<string>();
+  private readonly labelSource = (projectId: string, ids: readonly string[]) => (this.sharedLabels ?? ((project: string, cards: readonly string[]) =>
+    sharedCardLabels(this.store.db, project, cards)))(projectId, ids);
 
   constructor(private readonly store: StudioStore,
     private readonly startAgent?: (cardId: string, agentId: string) => { id: string },
@@ -242,7 +247,7 @@ export class TeamCoordinatorHttp {
     private readonly managerExecutor: PlannerExecutor | null = executePlanner,
     private readonly hostedAccountsRequired = false,
     private readonly allowProjectWrite?: (projectId: string, expectedRevision?: string) => boolean,
-    // Optional source of labels explicitly shared with the project. Local card metadata stays private.
+    // Replaces the source of labels shared with the project. By default these are the ones shared one by one.
     private readonly sharedLabels?: (projectId: string, ids: readonly string[]) => ReadonlyMap<string, unknown>,
     private readonly boardMaintenance?: TeamBoardMaintenance) {
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
@@ -480,7 +485,7 @@ export class TeamCoordinatorHttp {
       if (planSnapshot && request.method === 'GET') {
         if (!UUID.test(planSnapshot[1]!) || request.url !== path || request.headers['transfer-encoding'] ||
           Number(request.headers['content-length'] ?? 0) !== 0) throw Error('Invalid request body');
-        return reply(response, 200, readTeamPlanSnapshot(this.store, actorCredential, planSnapshot[1]!, this.now(), this.sharedLabels));
+        return reply(response, 200, readTeamPlanSnapshot(this.store, actorCredential, planSnapshot[1]!, this.now(), this.labelSource));
       }
       const deputy = /^\/v1\/projects\/([0-9a-f-]{36})\/manager\/deputy$/.exec(path);
       if (deputy && (request.method === 'GET' || request.method === 'POST')) {
@@ -1129,8 +1134,8 @@ export class TeamCoordinatorHttp {
             .pluck().get(board[1]!) as number;
           const visibleCardIds = snapshot.cards.map((card) => card.id);
           const labels = new Map<string, string[]>();
-          const shared = this.sharedLabels?.(board[1]!, visibleCardIds);
-          if (shared) for (const id of visibleCardIds) {
+          const shared = this.labelSource(board[1]!, visibleCardIds);
+          for (const id of visibleCardIds) {
             const values = checkedTeamLabels(shared.get(id));
             if (values?.length) labels.set(id, values);
           }
@@ -1179,6 +1184,8 @@ export class TeamCoordinatorHttp {
           return { ...snapshot, totalCards, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
             supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns),
             columnOrderRevision: columnOrderRevision(this.store.db, board[1]!),
+            supportsLabels: true, labels: teamLabelCatalog(this.store.db, board[1]!, (reader.role === 'owner' || reader.role === 'admin') &&
+              teamMemberHasProjectCapability(this.store.db, reader.id, board[1]!, 'manage_task')),
             supportsBoardChanges: true, supportsWorkflowPlans: true, supportsTableEdits: true, supportsCardArchive: true,
             supportsRunSupplements: true,
             cardArchiveVersion: ARCHIVE_VERSION,
@@ -1527,6 +1534,18 @@ export class TeamCoordinatorHttp {
         if (!result.repeated) this.broadcastCard(assignment[1]!, assignment[2]!, result.revision);
         return;
       }
+      const labelChange = /^\/v1\/projects\/([0-9a-f-]{36})\/labels$/.exec(path);
+      if (request.method === 'POST' && labelChange) {
+        if (request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        if (this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
+        const input = await body(request, TEAM_LABEL_BYTES);
+        if (input.projectId !== labelChange[1]) throw Error('Invalid request body');
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        const { cardId, ...receipt } = changeTeamLabels(this.store, actorCredential, input);
+        reply(response, 200, receipt);
+        if (cardId) this.broadcastCard(labelChange[1]!, cardId, receipt.revision!);
+        return;
+      }
       const boardColumns = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/columns(\/plan)?$/.exec(path);
       if (request.method === 'POST' && boardColumns) {
         const id = boardColumns[1]!;
@@ -1628,6 +1647,8 @@ export class TeamCoordinatorHttp {
         reply(response, 429, { error: message });
       } else if (message.startsWith('Eine Pflichtprüfung ist noch offen.')) {
         reply(response, 409, { error: 'Required review pending.' });
+      } else if (Object.values<string>(PROJECT_LABEL_REFUSED).includes(message)) {
+        reply(response, 409, { error: message });
       } else if (message === TEAM_COLUMN_CONFLICT) {
         reply(response, 409, { error: message });
       } else if (message === 'Card changed. Reload before applying this team action.') {

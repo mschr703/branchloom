@@ -5,7 +5,7 @@ import { labelColorName, projectLabelText } from './project-label-language';
 import './label-mark.css';
 
 /** The labels of the open project. A card itself only holds their names. */
-export const ProjectLabelsContext = createContext<readonly ProjectLabel[]>([]);
+export const ProjectLabelsContext = createContext<readonly Pick<ProjectLabel, 'name' | 'color'>[]>([]);
 export const useLabelColor = () => {
   const labels = useContext(ProjectLabelsContext);
   return (name: string): LabelColor => labels.find(item => labelKey(item.name) === labelKey(name))?.color ?? 'default';

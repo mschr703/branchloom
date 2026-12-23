@@ -1,5 +1,5 @@
 import { Check, X } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { LABEL_NAME_LIMIT, labelKey, labelName, type LabelColor, type ProjectLabel } from '../../shared/project-labels';
 import { addCardLabel } from '../card-labels';
 import type { LanguagePreference } from '../language';
@@ -10,7 +10,7 @@ import '../card-label-editor.css';
 
 /** Search, pick several or create. The card keeps the names, the project keeps their color. */
 export function CardLabelField({ labels, catalog, language, disabled, onChange, onCreate }: {
-  labels: string[]; catalog: readonly ProjectLabel[]; language: LanguagePreference; disabled?: boolean; onChange: (labels: string[]) => void;
+  labels: string[]; catalog: readonly Pick<ProjectLabel, 'id' | 'name' | 'color'>[]; language: LanguagePreference; disabled?: boolean; onChange: (labels: string[]) => void;
   /** Adds a label with its color to the project. Resolves to false when that did not work and was already explained. */
   onCreate?: (name: string, color: LabelColor) => Promise<boolean>;
 }) {
@@ -22,7 +22,7 @@ export function CardLabelField({ labels, catalog, language, disabled, onChange, 
   const [color, setColor] = useState<LabelColor>('default');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<HTMLUListElement>(null), field = useRef<HTMLDivElement>(null);
   const typed = text.trim(), key = labelKey(text);
   const found = catalog.filter(item => labelKey(item.name).includes(key));
   const exact = catalog.find(item => labelKey(item.name) === key);
@@ -30,6 +30,17 @@ export function CardLabelField({ labels, catalog, language, disabled, onChange, 
   const markOf = (name: string) => catalog.find(item => labelKey(item.name) === labelKey(name))?.color ?? 'default';
 
   useLayoutEffect(() => { list.current?.children[active]?.scrollIntoView?.({ block: 'nearest' }); }, [active]);
+
+  // Leaving the field folds its list away and moves what is below. The button that was pressed keeps its click.
+  const unfolded = open || !!typed;
+  useEffect(() => {
+    if (!unfolded) return;
+    const hold = (event: PointerEvent) => {
+      if (event.target instanceof Element && !field.current?.contains(event.target)) event.target.closest('button')?.setPointerCapture?.(event.pointerId);
+    };
+    document.addEventListener('pointerdown', hold, true);
+    return () => document.removeEventListener('pointerdown', hold, true);
+  }, [unfolded]);
 
   function put(name: string) {
     try { onChange(addCardLabel(labels, name)); setText(''); setActive(-1); setError(''); return true; }
@@ -66,7 +77,7 @@ export function CardLabelField({ labels, catalog, language, disabled, onChange, 
       setActive(current => event.key === 'ArrowDown' ? (current + 1) % found.length : (current <= 0 ? found.length : current) - 1);
     } else if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && (typed || active >= 0)) { event.preventDefault(); enter(); }
   }
-  return <div className="card-label-editor" onBlur={event => {
+  return <div ref={field} className="card-label-editor" onBlur={event => {
     if (event.currentTarget.contains(event.relatedTarget)) return;
     setOpen(false); setActive(-1);
     // A known name is taken over on the way to the save button. A new one stays visible as not created yet.
