@@ -8,6 +8,7 @@ import { teamSpecialistAssignments, teamSpecialistSteps, type TeamSpecialistNote
 import { codexTokenUsage, type CodexTokenUsage } from '../shared/usage';
 import { MAX_DEVICE_MANAGER_CARDS, type DeviceManagerCard, type DeviceManagerInput, type DeviceManagerResult } from '../shared/device-manager-cli';
 import type { CodexPipeProcess } from './codex-pipe-process';
+import { beginModelCall } from './model-calls';
 import { checkedCoordinationText } from './team-coordination';
 import { isVisualReviewer, launchIsolatedCodexReview } from './visual-review-cli';
 
@@ -300,7 +301,13 @@ export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'
       writeFileSync(join(cwd, 'schema.json'), JSON.stringify(schema), { mode: 0o600, flag: 'wx' });
       child = effort ? launchIsolatedCodexReview(agent, cwd, prompt, 'text', effort) : launchIsolatedCodexReview(agent, cwd, prompt, 'text');
     } catch { throw new Error(failure); }
-    return await receive(child, signal, validate, onUsage, onStarted, limit);
+    const call = beginModelCall();
+    let tokens: CodexTokenUsage | null = null;
+    try {
+      const answer = await receive(child, signal, validate, usage => { tokens = usage; onUsage?.(usage); }, onStarted, limit);
+      call.end(true, tokens);
+      return answer;
+    } finally { call.end(false, tokens); }
   } finally {
     try { if (cwd) rmSync(cwd, { force: true, recursive: true, maxRetries: 3 }); }
     catch { throw new Error('DEVICE_MANAGER_CLEANUP'); }

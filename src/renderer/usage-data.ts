@@ -1,5 +1,5 @@
 import type { AgentPreset } from '../shared/types';
-import type { UsageOrigin, UsageSession, UsageSessionPage } from '../shared/usage';
+import { modelCallPurposes, type ModelCall, type ModelCallPurpose, type UsageOrigin, type UsageSession, type UsageSessionPage } from '../shared/usage';
 import { includeTokens, type TokenTotals } from './token-usage';
 
 export type UsagePeriod = 7 | 30;
@@ -38,6 +38,7 @@ export interface TimeTotals {
   waitingRuns: number;
   waitingMs: number;
 }
+export interface ModelCallTotals { purpose: ModelCallPurpose; calls: number; failed: number; tokens?: TokenTotals }
 export interface UsageDay {
   key: string;
   label: string;
@@ -182,6 +183,22 @@ export function axisTop(highest: number): number {
   if (highest <= 1) return 1;
   const scale = 10 ** Math.floor(Math.log10(highest));
   return [1, 2, 4, 6, 8, 10].find(step => step * scale >= highest)! * scale;
+}
+
+/** Model calls outside of runs in the same period, or on one local day of it. Purposes keep a fixed order. */
+export function modelCallTotals(calls: readonly ModelCall[], now: number, period: UsagePeriod, day?: string | null): ModelCallTotals[] {
+  const first = usageStart(now, period).getTime();
+  const totals = new Map<ModelCallPurpose, ModelCallTotals>();
+  for (const { purpose, startedAt, completed, tokens } of calls) {
+    const started = Date.parse(startedAt);
+    if (!(started >= first && started <= now) || day && localDay(new Date(started)) !== day) continue;
+    const total = totals.get(purpose) ?? { purpose, calls: 0, failed: 0 };
+    total.calls += 1;
+    if (!completed) total.failed += 1;
+    if (tokens) total.tokens = includeTokens(total.tokens, tokens);
+    totals.set(purpose, total);
+  }
+  return modelCallPurposes.flatMap(purpose => totals.get(purpose) ?? []);
 }
 
 /** Only locally stored session facts are aggregated. Terminal text is never treated as provider telemetry. */

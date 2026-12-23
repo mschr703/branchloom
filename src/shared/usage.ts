@@ -113,4 +113,16 @@ export interface UsageSession {
   launch?: { provider: string; model: string | null; effort: string | null };
 }
 
-export interface UsageSessionPage { sessions: UsageSession[]; truncated: boolean }
+export const modelCallPurposes = ['manager', 'planning', 'ideas', 'whiteboard', 'design', 'review', 'other'] as const;
+export type ModelCallPurpose = typeof modelCallPurposes[number];
+
+/** One question to a model outside of agent runs, such as a reply of the manager. Never part of a run or of its figures. */
+export interface ModelCall {
+  purpose: ModelCallPurpose;
+  startedAt: string;
+  durationMs: number;
+  completed: boolean;
+  tokens?: CodexTokenUsage;
+}
+
+export interface UsageSessionPage { sessions: UsageSession[]; truncated: boolean; calls?: ModelCall[] }

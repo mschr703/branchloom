@@ -1,6 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import type { StudioStore } from './store';
 import { CodexJsonlOutput } from './codex-jsonl';
+import { beginModelCall, withModelCalls } from './model-calls';
 import { recordCodexObservedEvents } from './codex-observed-events';
 
 /** Visible Usage acceptance with synthetic SQLite data and no provider call. */
@@ -57,6 +58,8 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
   store.db.prepare("INSERT INTO agent_question_answers (id, project_id, answer, created_at) VALUES ('usage-answer', ?, 'Synthetic', ?)").run(project.id, minute(10));
   store.db.prepare(`INSERT INTO agent_questions (id, project_id, card_id, session_id, request_id, card_revision, question, asked_at, answer_id)
     VALUES ('usage-question', ?, ?, ?, 'usage-request', 1, 'Synthetic', ?, 'usage-answer')`).run(project.id, direct.cardId, direct.id, minute(5));
+  await withModelCalls(store.db, 'discussProject', { projectId: project.id }, async () => beginModelCall().end(true, { inputTokens: 700, cachedInputTokens: 0, outputTokens: 77 }));
+  await withModelCalls(store.db, 'discussIdea', { projectId: project.id }, async () => beginModelCall().end(false, null));
   const source = store.usageSessions({ projectId: project.id, since: new Date(Date.now() - 86_400_000).toISOString() });
   if (source.sessions.length !== 4 || source.sessions.find((item) => item.id === old.id)?.origin !== 'unknown'
     || source.sessions.find((item) => item.id === queued.id)?.origin !== 'queue'
@@ -106,6 +109,9 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
     // One run was active for 15 of its 20 minutes, the other single run ended at once.
     if (!time.includes('Durchschnittlich aktiv7 minEinzelläufe: 2') || !time.includes('gewartet5 minLäufe mit Fragen: 1') || !time.includes('Messbare Läufe: 2 von 4')
       || !document.querySelector('.usage-runs').textContent.includes('davon 5 min gewartet')) throw new Error('Working or waiting time is wrong: ' + time);
+    const calls = document.querySelector('.usage-calls')?.textContent ?? '';
+    if (!calls.includes('Alle Aufrufe2777 Token') || !calls.includes('Manager1777 Token') || !calls.includes('Ideenraum1Token nicht erfasst')
+      || !calls.includes('Aufrufe mit Messwert: 1 von 2')) throw new Error('Calls outside of runs are wrong: ' + calls);
     const changed = document.querySelector('.usage-changes')?.textContent ?? '';
     if (!changed.includes('Geänderte Dateien2') || !changed.includes('Davon in mehreren Läufen: 1') || !changed.includes('Hinzugefügte Zeilen1.210')
       || !changed.includes('Entfernte Zeilen35') || !changed.includes('Verglichene Läufe: 2 von 4')) throw new Error('Git comparison or its coverage is wrong: ' + changed);

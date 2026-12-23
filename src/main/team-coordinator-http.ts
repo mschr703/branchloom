@@ -105,6 +105,7 @@ import { JOINT_MAX_BODY } from './team-joint-files';
 import { suggestManagerRelations } from './team-manager-relations';
 import type { TeamManagerCheck, TeamManagerProof } from '../shared/team-manager-coordination';
 import { listTeamManagerReplies, requestTeamManagerReply, teamManagerReplySource } from './team-manager-replies';
+import { withModelCalls } from './model-calls';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import type { TeamPlanBundleInput, TeamWhiteboardSelectionMember } from '../shared/team-whiteboard';
 import { activeTailnetIPv4, isTailnetIPv4 } from './team-review-tailnet';
@@ -245,6 +246,11 @@ export class TeamCoordinatorHttp {
     private readonly sharedLabels?: (projectId: string, ids: readonly string[]) => ReadonlyMap<string, unknown>,
     private readonly boardMaintenance?: TeamBoardMaintenance) {
     this.memberTransfers = new TeamMemberTransferStore(store.db, dirname(store.worktreeBase));
+  }
+
+  /** A request over the network has no local sender. These calls run on this device, so they count for its project here. */
+  private countedManager(projectId: string): PlannerExecutor {
+    return invocation => withModelCalls(this.store.db, 'requestTeamManagerReply', projectId, () => this.managerExecutor!(invocation));
   }
 
   /** Recheck live rights and the exact completed run before and after receiving bytes. */
@@ -901,7 +907,7 @@ export class TeamCoordinatorHttp {
           expectedManagerRevision: value.expectedManagerRevision as number | undefined,
           expectedManagerId: value.expectedManagerId as string | undefined,
           includeDescriptions: value.includeDescriptions as boolean | undefined,
-        }, this.managerExecutor));
+        }, this.managerExecutor && this.countedManager(managerReplies[1]!)));
       }
       if (managerReplySource && request.method === 'GET') {
         const topic = requestUrl.searchParams.get('topic');
@@ -1297,7 +1303,7 @@ export class TeamCoordinatorHttp {
         try {
           const advice = await suggestManagerRelations(this.store, { credential: actorCredential,
             workspaceId: actor.workspaceId, projectId, expectedManagerId: value.expectedManagerId as string,
-            expectedManagerRevision: value.expectedManagerRevision as number }, this.managerExecutor);
+            expectedManagerRevision: value.expectedManagerRevision as number }, this.countedManager(projectId));
           // Earlier clients validate the exact response shape. Never retry a billable analysis to negotiate support.
           if (request.headers['x-branchloom-manager-order'] === '1') return reply(response, 200, advice);
           return reply(response, 200, advice.map(({ suggestedPredecessorId: _hint, ...legacy }) => legacy));
@@ -1316,7 +1322,7 @@ export class TeamCoordinatorHttp {
         this.managerBriefBusy.add(projectId);
         try {
           return reply(response, 200, await createTeamManagerBrief(this.store,
-            { credential: actorCredential, projectId }, this.managerExecutor));
+            { credential: actorCredential, projectId }, this.countedManager(projectId)));
         } finally { this.managerBriefBusy.delete(projectId); }
       }
       if (memberEvents && request.method === 'GET') {

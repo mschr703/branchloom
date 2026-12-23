@@ -24,6 +24,7 @@
 .usage-figures dd { margin: 4px 0 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .usage-figures dd.is-missing { color: var(--muted); font-size: 13px; font-weight: 400; }
 .usage-figures dd.usage-basis { margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 400; }
+.usage-calls { margin: 32px 0 0; }
 .usage-figures > p { max-width: 88ch; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .usage-sources > .usage-origin { margin-top: 0; }
 .usage-analysis { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); gap: 32px; }

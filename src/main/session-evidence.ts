@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { recordLocalManagerResult } from './team-manager-results';
+import { installModelCalls } from './model-calls';
 import { installRunGitLines, readRunGitLines, saveRunGitLines } from './run-git-lines';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -52,6 +53,7 @@ export function installSessionEvidence(db: Database.Database): void {
   if (!columns.some(column => column.name === 'git_commit')) db.exec('ALTER TABLE session_run_memory ADD COLUMN git_commit TEXT');
   if (!columns.some(column => column.name === 'git_state')) db.exec('ALTER TABLE session_run_memory ADD COLUMN git_state TEXT');
   installRunGitLines(db);
+  installModelCalls(db);
 }
 
 function git(cwd: string, args: string[]): string | null {

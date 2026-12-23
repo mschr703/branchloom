@@ -1,4 +1,5 @@
 import { codexTokenUsage, USAGE_PAGE_LIMIT, type RunTime, type UsageSession, type UsageSessionPage } from '../shared/usage';
+import { readModelCalls } from './model-calls';
 import type { StudioStore } from './store';
 
 type UsageRow = Omit<UsageSession, 'tokens' | 'memory' | 'work' | 'launch' | 'changes' | 'time'> & {
@@ -76,6 +77,7 @@ export function readUsageSessions(store: StudioStore, input: { projectId: string
   };
   return {
     truncated: rows.length > USAGE_PAGE_LIMIT,
+    calls: readModelCalls(store.db, input.projectId, input.since),
     sessions: rows.slice(0, USAGE_PAGE_LIMIT).map(row => {
       const { mode: _mode, input_tokens, cached_input_tokens, output_tokens, sources, characters,
       commands, file_changes, tools, subagents, cache_write_tokens, partial, provider, model, effort,

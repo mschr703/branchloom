@@ -1,9 +1,11 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WorkflowProposal } from '../shared/types';
 import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
+import { CodexJsonlOutput } from './codex-jsonl';
+import { beginModelCall } from './model-calls';
 import { readProjectReadmeContext } from './project-context';
 import { reviewRulePromptContext } from './review-rules';
 import { StudioStore } from './store';
@@ -17,24 +19,31 @@ const MAX_PLANNER_OUTPUT = 200_000;
 export interface PlannerInvocation { executable: string; args: string[]; cwd: string; outputPath: string; stdin?: string }
 export type PlannerExecutor = (invocation: PlannerInvocation) => Promise<void>;
 
-/** No shell, no inherited project MCP configuration, and a hard timeout. */
+/** No shell, no inherited project MCP configuration, and a hard timeout. The answer comes in a file, events are only read for their token count. */
 export const executePlanner: PlannerExecutor = (invocation) => new Promise<void>((resolve, reject) => {
-  const child = execFile(invocation.executable, invocation.args, {
+  const call = beginModelCall();
+  const events = new CodexJsonlOutput();
+  const child = spawn(invocation.executable, invocation.args.flatMap(arg => arg === 'exec' ? [arg, '--json'] : [arg]), {
     cwd: invocation.cwd,
     timeout: PLANNER_TIMEOUT_MS,
-    maxBuffer: 2 * 1024 * 1024,
     windowsHide: true,
     shell: false,
-  }, (error) => {
-    if (error) reject(new Error(`Workflow agent failed or timed out (${String((error as NodeJS.ErrnoException).code ?? 'unknown')}). Review its CLI login and model settings.`));
-    else resolve();
+    stdio: ['pipe', 'pipe', 'ignore'],
   });
+  const finish = (code: number | string | null) => {
+    call.end(code === 0, events.tokenUsage());
+    if (code === 0) resolve();
+    else reject(new Error(`Workflow agent failed or timed out (${String(code ?? 'unknown')}). Review its CLI login and model settings.`));
+  };
+  child.on('error', (error: NodeJS.ErrnoException) => finish(error.code ?? null));
+  child.on('close', finish);
+  child.stdout.setEncoding('utf8').on('data', (chunk: string) => { events.feed(chunk); });
   // Codex reads the prompt from stdin when args end in '-'. Close the pipe
   // immediately after writing it, also for calls using a positional prompt.
   // Early CLI failures can close stdin before a large prompt has been written;
   // the process callback above reports the failure without an unhandled EPIPE.
-  child.stdin?.on('error', () => undefined);
-  child.stdin?.end(invocation.stdin ?? '');
+  child.stdin.on('error', () => undefined);
+  child.stdin.end(invocation.stdin ?? '');
 });
 
 function outputSchema(columnIds: string[]): Record<string, unknown> {

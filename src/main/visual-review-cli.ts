@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
 import { visualCheckErrors } from '../shared/card-checks';
 import { deviceManagerEfforts, type DeviceManagerEffort } from '../shared/device-manager';
+import { codexTokenUsage, type CodexTokenUsage } from '../shared/usage';
+import { beginModelCall } from './model-calls';
 import type { AgentPreset } from '../shared/types';
 import { resolveAgentLauncher, resolveExecutable } from './cli';
 import { CodexPipeProcess } from './codex-pipe-process';
@@ -87,6 +89,8 @@ function review(text: string): Review {
 
 /** Consume only one completed answer in memory. Tool events, diagnostics and raw JSON never become session logs. */
 function readReview(child: CodexPipeProcess, signal: AbortSignal, cwd: string): Promise<Review> {
+  const call = beginModelCall();
+  let tokens: CodexTokenUsage | null = null;
   return new Promise((resolve, reject) => {
     let pending = '', size = 0, stopped = '';
     let answer: Review | undefined;
@@ -115,7 +119,11 @@ function readReview(child: CodexPipeProcess, signal: AbortSignal, cwd: string): 
       if (event.type === 'thread.started' && !started) return;
       if (event.type === 'turn.started' && !started) { started = true; return; }
       if (!started || completed) throw new Error();
-      if (event.type === 'turn.completed' && answer) { completed = true; return; }
+      if (event.type === 'turn.completed' && answer) {
+        tokens = codexTokenUsage(event.usage?.input_tokens, event.usage?.cached_input_tokens, event.usage?.output_tokens);
+        completed = true;
+        return;
+      }
       if (!['item.started', 'item.updated', 'item.completed'].includes(event.type)) throw new Error();
       if (event.item.type === 'reasoning') return;
       if (event.item.type !== 'agent_message' || answer) throw new Error();
@@ -134,7 +142,9 @@ function readReview(child: CodexPipeProcess, signal: AbortSignal, cwd: string): 
       clearTimeout(timeout);
       clearTimeout(grace);
       signal.removeEventListener('abort', abort);
-      if (exitCode === 0 && !stopped && completed && answer && !pending.trim()) resolve(answer);
+      const succeeded = exitCode === 0 && !stopped && completed && answer && !pending.trim();
+      call.end(Boolean(succeeded), tokens);
+      if (succeeded) resolve(answer!);
       else reject(new Error(stopped || failure));
     }
     child.onExit(({ exitCode }) => finish(exitCode));

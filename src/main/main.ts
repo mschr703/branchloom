@@ -30,6 +30,7 @@ import { isCardReference } from './card-reference-lock';
 import { cardProofReview } from './card-proof-review';
 import { CardSpecialistService } from './card-specialist-service';
 import { recordLocalTeamUsage, readLocalTeamUsage } from './local-team-usage';
+import { withModelCalls } from './model-calls';
 import { CardDisclosureCheckService } from './card-disclosure-check';
 import { dismissDisclosureNotice } from './disclosure-monitor';
 import { designInvitationsEnabled, dismissDesignInvitation, setDesignInvitationsEnabled } from './design-invitations';
@@ -515,7 +516,7 @@ function installIpc(): void {
   const bind = <K extends keyof StudioAPI>(name: K, handler: (...args: never[]) => unknown): void => {
     ipcMain.handle(`studio:${String(name)}`, (event, ...args: unknown[]) => {
       if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('Ungültiger IPC-Absender.');
-      return updateActivity.invoke(name, args[0], () => (handler as (...values: unknown[]) => unknown)(...args));
+      return updateActivity.invoke(name, args[0], () => withModelCalls(db.db, name, args[0], () => (handler as (...values: unknown[]) => unknown)(...args)));
     });
   };
   bind('releaseUpdateState', () => releaseUpdater.snapshot());

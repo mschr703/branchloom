@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { UsageSession, UsageSessionPage } from '../../shared/usage';
 import { includeTokens } from '../token-usage';
-import { formatUsageDuration, projectUsage, recentUsageSessions, tokensPerHour, usageOrigin, usageOutcome, usagePageOnDay, usageRunDurationMs, usageStart, type AgentUsage, type CardUsage, type ProjectUsage, type UsagePeriod } from '../usage-data';
+import { formatUsageDuration, modelCallTotals, projectUsage, recentUsageSessions, tokensPerHour, usageOrigin, usageOutcome, usagePageOnDay, usageRunDurationMs, usageStart, type AgentUsage, type CardUsage, type ModelCallTotals, type ProjectUsage, type UsagePeriod } from '../usage-data';
 import { UsageHistory, type UsageMeasure } from './UsageHistory';
 import { UsageFilterBar, UsageRuns } from './UsageRuns';
 import { filterUsagePage, sortUsageRuns, type UsageFilters, type UsageSort } from '../usage-filter';
@@ -176,6 +176,27 @@ export function UsageChanges({ usage }: { usage: ProjectUsage }) {
   </section>;
 }
 
+/** Questions to a model that belong to no run. They stay out of every figure above. */
+export function UsageCalls({ totals, filtered }: { totals: ModelCallTotals[]; filtered: boolean }) {
+  const language = useUiLanguage();
+  const format = (value: number) => activityFormats[language].numbers.format(value);
+  const sum = (value: (total: ModelCallTotals) => number) => totals.reduce((result, total) => result + value(total), 0);
+  const tokensOf = (total: ModelCallTotals) => total.tokens ? total.tokens.inputTokens + total.tokens.outputTokens : 0;
+  const measured = sum(total => total.tokens?.measuredRuns ?? 0);
+  const failed = sum(total => total.failed);
+  const row = (key: UsageTextKey, calls: number, readings: number, tokens: number) => <div key={key}><dt>{usageText(language, key)}</dt><dd>{format(calls)}</dd>
+    <dd className="usage-basis">{readings ? usageText(language, 'tokenValue', { n: format(tokens) }) : usageText(language, 'tokensMissing')}</dd></div>;
+  return <section className="usage-figures usage-calls" aria-label={usageText(language, 'calls')}>
+    <div className="usage-section-head"><h3>{usageText(language, 'calls')}</h3>
+      {totals.length > 0 && <span>{usageText(language, 'measuredCalls', { a: measured, b: sum(total => total.calls) })}</span>}</div>
+    {totals.length > 0 ? <dl>{row('allCalls', sum(total => total.calls), measured, sum(tokensOf))}
+      {totals.map(total => row(`${total.purpose}Calls`, total.calls, total.tokens?.measuredRuns ?? 0, tokensOf(total)))}</dl>
+      : <p className="usage-empty">{usageText(language, 'noCalls')}</p>}
+    <p>{[usageText(language, 'callsNote'), failed > 0 && usageText(language, 'failedCalls', { n: format(failed) }),
+      filtered && usageText(language, 'callsUnfiltered')].filter(Boolean).join(' ')}</p>
+  </section>;
+}
+
 export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOpenWorkflow, onOpenCard, onOpenSession }: Props) {
   const language = useUiLanguage();
   const t = activityText[language];
@@ -265,6 +286,7 @@ export function UsagePanel({ snapshot, now, initialPeriod = 7, onShowAgent, onOp
         {t.show} {Math.min(40, shown.cards.length - visibleCards)} {t.moreTasks}
       </button> : null}
     </section>
+    {page?.calls && <UsageCalls totals={modelCallTotals(page.calls, now, period, day)} filtered={Object.keys(filters).length > 0} />}
     <p className="usage-provenance">{t.provenance}</p>
     </>}
   </section>;
