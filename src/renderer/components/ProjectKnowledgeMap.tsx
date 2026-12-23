@@ -129,7 +129,9 @@ export function knowledgeMapFlow(groups: ReturnType<typeof projectKnowledgeMapPa
     row.sort((a, b) => a.position.x - b.position.x || a.id.localeCompare(b.id));
     for (let index = 1; index < row.length; index++) row[index]!.position.x = Math.max(row[index]!.position.x, row[index - 1]!.position.x + 238);
   }
-  const shownCodeFiles = layer === 'work' ? [] : visibleKnowledgeCodeFiles(sources, groups.flatMap((group) => group.references), fileQuery, layer === 'code' ? 12 : 8);
+  const selectedPath = selectedId.startsWith('source:file:') ? selectedId.slice('source:file:'.length) : undefined;
+  const shownCodeFiles = layer === 'work' ? [] : visibleKnowledgeCodeFiles(sources,
+    groups.flatMap(group => group.references), fileQuery, layer === 'code' ? 12 : 8, selectedPath);
   const gitY = layer === 'code' ? 20 : Math.ceil(groups.length / 2) * 340 + 48;
   const commitId = sources?.headCommit ? `commit:${sources.headCommit.sourceId}` : null;
   if (commitId && layer !== 'work') nodes.push({ id: commitId, position: { x: 300, y: gitY },
@@ -395,7 +397,6 @@ function ProjectMap({ snapshot: project, indexRevision, visible = true, reveal, 
     setPendingIndex(undefined);
     setFilter(previous.filter);
     setTopicId(previous.topicId);
-    setOverview((previous.viewport?.zoom ?? 1) <= topicOverviewZoom);
     setPage(destination);
     setLayer(previous.layer);
     setArrangement(previous.arrangement);
@@ -408,7 +409,10 @@ function ProjectMap({ snapshot: project, indexRevision, visible = true, reveal, 
     setSelectionHistory(previous.selectionHistory);
     setRevealMessage('');
     // The canvas can stay mounted when only the inspector changed.
-    if (previous.layout === layoutKey && previous.viewport) void flow.current?.setViewport(previous.viewport);
+    if (previous.layout === layoutKey && previous.viewport) {
+      setOverview(previous.viewport.zoom <= topicOverviewZoom);
+      void flow.current?.setViewport(previous.viewport);
+    }
     toolbar.current?.focus();
   }
 
@@ -543,7 +547,11 @@ function ProjectMap({ snapshot: project, indexRevision, visible = true, reveal, 
         <ReactFlow key={canvasVersion + ':' + layoutKey} ariaLabelConfig={canvasLabels(t.language)} nodes={nodes} edges={edges} defaultViewport={savedViewport ?? initialViewport}
           fitView={!savedViewport && (!focusedNetwork || (focusDepth === 1 && nodes.length <= 5))} fitViewOptions={{ padding: '7%', maxZoom: 1.1 }}
           onMoveEnd={(_, viewport) => setOverview(viewport.zoom <= topicOverviewZoom)}
-          onInit={(instance) => { flow.current = instance; }} minZoom={.15} maxZoom={2.5} zoomOnScroll={false} zoomOnDoubleClick={false}
+          onInit={(instance) => {
+            flow.current = instance;
+            // A new page or a narrower window can change the layout and invalidate the saved zoom.
+            setOverview(instance.getViewport().zoom <= topicOverviewZoom);
+          }} minZoom={.15} maxZoom={2.5} zoomOnScroll={false} zoomOnDoubleClick={false}
           nodesDraggable={false} nodesConnectable={false} edgesFocusable={false}
           onNodeClick={(_, node) => inspectSource(node.id)} onNodeDoubleClick={(_, node) => {
             if (node.id.startsWith('task:')) onOpenCard?.(node.id.slice(5));
