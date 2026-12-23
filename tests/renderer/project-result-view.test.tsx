@@ -612,6 +612,12 @@ it('reads only authorized team evidence and clears it when the member changes', 
     api.projectStaticPreviewAvailability, api.projectStaticPreviewStatus, api.integrationQueue]) expect(call).not.toHaveBeenCalled();
 });
 
+it.each([['local', {}], ['team', { snapshot: null }]] as const)('leads to the web preview from the results of a %s project', async (kind, options) => {
+  const { onBrowser } = await mount(studio(), kind === 'team' ? { ...options, remote } : options);
+  const link = () => [...document.querySelectorAll('footer button')].find(item => item.textContent === 'Webvorschau') as HTMLElement | undefined;
+  await act(async () => link()!.click()); expect(onBrowser).toHaveBeenCalledOnce();
+});
+
 it('drops a team response if the account loses access during the read', async () => {
   const api = studio();
   api.teamWorkspace.mockResolvedValueOnce({ projects: [{ id: projectId, canStartAgent: true }],

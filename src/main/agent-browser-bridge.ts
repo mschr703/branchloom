@@ -19,10 +19,13 @@ function respond(response: ServerResponse, status: number, payload: unknown): vo
 }
 
 /** One grant per run. A page reader and an offline preview use mutually exclusive capabilities. */
+/** The one address a run may use, and whether it was the preview of its card. */
+interface Address { sessionId: string; origin: string; own: boolean }
+
 export class AgentBrowserBridge {
   private server: Server | null = null;
   private port = 0;
-  private readonly grants = new Map<string, { sessionId: string; origin: string; used: number; steps: number; inFlight: boolean;
+  private readonly grants = new Map<string, Address & { used: number; steps: number; inFlight: boolean;
     preview?: { cardId: string; agentId: string; approval: string } }>();
   private controls?: PreviewControlService;
   setPreviewControls(controls: PreviewControlService) { this.controls = controls; }
@@ -102,7 +105,7 @@ The user approved inspection of ${policy.origin} for this project. This is a fre
     if (approval !== undefined) this.requirePreview(session.cardId, session.agentId, approval);
     this.revoke(sessionId);
     const token = randomBytes(32).toString('base64url');
-    this.grants.set(token, { sessionId, origin: policy.origin, used: 0, steps: 0, inFlight: false,
+    this.grants.set(token, { sessionId, origin: policy.origin, own: this.cardOn(Number(new URL(policy.origin).port)) === session.cardId, used: 0, steps: 0, inFlight: false,
       preview: approval ? { cardId: session.cardId, agentId: session.agentId, approval } : undefined });
     return { BRANCHLOOM_AGENT_BROWSER_URL: `http://127.0.0.1:${this.port}/v1/agent-browser`, BRANCHLOOM_AGENT_BROWSER_TOKEN: token };
   }
@@ -162,7 +165,7 @@ The user approved inspection of ${policy.origin} for this project. This is a fre
       const session = this.store.session(grant.sessionId);
       const policy = agentBrowserPolicy(this.store, session.projectId);
       if (session.state !== 'running' || !policy.enabled || !policy.origin || policy.origin !== grant.origin || grant.used >= MAX_READS_PER_SESSION || grant.inFlight) throw new Error('Browser inspection is unavailable, busy or exhausted.');
-      this.requireOwnPreview(policy.origin, session.cardId);
+      this.requireOwnPreview(grant, session.cardId);
       grant.used += 1;
       grant.inFlight = true;
       ownsRead = true;
@@ -170,6 +173,7 @@ The user approved inspection of ${policy.origin} for this project. This is a fre
         try {
           const current = this.store.session(grant.sessionId);
           const currentPolicy = agentBrowserPolicy(this.store, current.projectId);
+          this.requireOwnPreview(grant, current.cardId);
           return this.available && token !== undefined && this.grants.get(token) === grant && current.state === 'running'
             && currentPolicy.enabled && currentPolicy.origin === policy.origin;
         } catch { return false; }
@@ -187,12 +191,18 @@ The user approved inspection of ${policy.origin} for this project. This is a fre
   }
 
   private foreign(port: number, cardId: string): boolean { const owner = this.cardOn(port); return owner !== null && owner !== cardId; }
-  private requireOwnPreview(origin: string, cardId: string): void {
-    if (this.foreign(Number(new URL(origin).port), cardId)) throw new Error('This address belongs to the preview of another card.');
+  /** An address that was the preview of this card ends with it. Whatever answers there later was never allowed. */
+  private requireOwnPreview(grant: Address, cardId: string): void {
+    const owner = this.cardOn(Number(new URL(grant.origin).port));
+    if (owner === cardId) { grant.own = true; return; }
+    if (owner !== null) throw new Error('This address belongs to the preview of another card.');
+    if (!grant.own) return;
+    this.live?.close(grant.sessionId);
+    throw new Error('The preview at this address has ended. The user has to allow the address of the new one.');
   }
 
   /** One step on the page of this run. The right is checked before the step, during it and before anything goes back. */
-  private async step(request: IncomingMessage, response: ServerResponse, token: string, grant: { sessionId: string; origin: string; steps: number; inFlight: boolean }): Promise<void> {
+  private async step(request: IncomingMessage, response: ServerResponse, token: string, grant: Address & { steps: number; inFlight: boolean }): Promise<void> {
     let wish: AgentBrowserStep;
     try { wish = checkedAgentBrowserStep(JSON.parse(await body(request))); }
     catch { respond(response, 400, { error: 'Unknown browser step.' }); return; }
@@ -200,13 +210,13 @@ The user approved inspection of ${policy.origin} for this project. This is a fre
       const session = this.store.session(grant.sessionId), policy = agentBrowserPolicy(this.store, session.projectId);
       return this.available && this.live && this.grants.get(token) === grant && session.state === 'running' && policy.enabled && policy.origin === grant.origin && policy.rights ? { session, rights: policy.rights } : null;
     };
-    const allowed = () => { try { const now = current(); return now !== null && stepAllowed(now.rights, wish); } catch { return false; } };
+    const allowed = () => { try { const now = current(); if (!now) return false; this.requireOwnPreview(grant, now.session.cardId); return stepAllowed(now.rights, wish); } catch { return false; } };
     let started = false, written = false;
     const record = (outcome: AgentBrowserStepRecord['outcome'], done?: Awaited<ReturnType<LiveBrowser['run']>>) => { written = true; recordAgentBrowserStep(this.store, grant.sessionId, wish, outcome, done); };
     try {
       const now = current();
       if (!now || grant.inFlight || grant.steps >= MAX_STEPS_PER_SESSION) throw new Error('Browser steps are unavailable, busy or exhausted.');
-      this.requireOwnPreview(grant.origin, now.session.cardId);
+      this.requireOwnPreview(grant, now.session.cardId);
       grant.steps++;
       if (!stepAllowed(now.rights, wish)) {
         record('refused');

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, FolderOpen, GitCommitHorizontal, GitMerge, History, MessagesSquare, PanelsTopLeft, RefreshCw, X } from 'lucide-react';
+import { ArrowUpRight, FolderOpen, GitCommitHorizontal, GitMerge, Globe2, History, MessagesSquare, PanelsTopLeft, RefreshCw, X } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { ProjectChangelog } from '../../shared/changelog';
 import type { IntegrationItem } from '../../shared/integration-queue';
@@ -16,6 +16,7 @@ import type { LanguagePreference } from '../language';
 import { openCurrentCardPreview } from '../card-preview-open';
 import { readTeamHistory, type TeamHistory } from '../team-changelog';
 import { codeLimitFor, codeLimitText } from '../team-code-limit';
+import { viewName } from '../project-views';
 import { projectActivityText } from '../team-project-language';
 import { readConfirmedProject } from './useTeamProjectRead';
 import { projectResultCopy } from './project-result-copy';
@@ -70,7 +71,7 @@ function Rows<T>({ values, t, children }: { values: T[]; t: Copy; children: (val
 function Dialog({ props, refresh, busy, children, showLinks = true }: {
   props: ViewProps; refresh?: () => void; busy?: boolean; children: ReactNode; showLinks?: boolean;
 }) {
-  const { t, projectName, onClose, onFeed, onChanges, onDesign } = props;
+  const { t, projectName, onClose, onFeed, onChanges, onDesign, onBrowser } = props;
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -100,6 +101,8 @@ function Dialog({ props, refresh, busy, children, showLinks = true }: {
         <History size={16} aria-hidden="true" />{t.history}</button>}
       {onDesign && <button type="button" className="text-button" onClick={onDesign}>
         <PanelsTopLeft size={16} aria-hidden="true" />{t.designs}</button>}
+      {onBrowser && <button type="button" className="text-button" onClick={onBrowser}>
+        <Globe2 size={16} aria-hidden="true" />{viewName('browser', props.language)}</button>}
       <button type="button" className="text-button project-result-feed" onClick={onFeed}>
         <MessagesSquare size={16} aria-hidden="true" />{t.feed}</button>
     </footer>}

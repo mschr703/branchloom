@@ -1305,7 +1305,7 @@ export function App() {
       feed={feed} onQuestion={openFeedQuestion} onWork={showWorkItem}
       onClose={closeResults} onFeed={showFeed} onOpenCard={openFeedCard}
       onCheck={(id, reportId) => goFromResults(() => navigateToQaReport(id, reportId))}
-      onBrowser={localSnapshot ? () => goFromResults(() => setView('browser')) : undefined}
+      onBrowser={() => goFromResults(() => setView('browser'))}
       onChanges={() => goFromResults(() => setView('changelog'))}
       onDesign={() => goFromResults(() => setView('design'))} /></Suspense>}
       {selectedProject && (remoteBoard || localSnapshot) ? <ProjectChatHost key={'chat:' + pageKey}

@@ -33,6 +33,7 @@ Die Seite darf nicht mehr als der Agent. Führt ein Klick ohne das Recht „Zu a
 - Ohne Lesen gilt keines der anderen Rechte, und sie bleiben aus, wenn du Lesen später wieder erlaubst.
 - Jedes Speichern beendet den Zugriff laufender Agenten sofort und schließt ihre Seite. Neu gestartete Kartenläufe bekommen die neuen Rechte.
 - Gehört der Port inzwischen zur Vorschau einer anderen Karte, bleibt er gesperrt, auch beim Lesen.
+- War die Adresse die Vorschau dieser Karte, endet der Zugriff mit ihr, auch mitten im Lauf. Ein Neustart der Vorschau bekommt meist einen neuen Port, den du dann neu freigibst. Was später unter der alten Adresse antwortet, erreicht dieser Lauf nicht mehr.
 
 Jeder Lauf hat höchstens eine offene Seite mit einer neuen Sitzung im Arbeitsspeicher. Sie schließt mit dem Lauf und nach fünf Minuten ohne Schritt. Pro Lauf sind 60 Schritte möglich, einer nach dem anderen.
 

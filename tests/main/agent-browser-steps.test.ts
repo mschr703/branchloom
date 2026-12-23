@@ -60,6 +60,7 @@ describe('steps of a running card agent', () => {
   let root: string, store: StudioStore, projectId: string, cardId: string, sessionId: string, bridge: AgentBrowserBridge, env: Record<string, string>, ran: AgentBrowserStep[];
   const page = { url: `${HERE}/shop?key=1`, title: 'Shop', text: 'Text of the page', truncated: false, readAt: 'now', state: 'abcdef012345', elements: [], blocked: [] };
   const live = { run: vi.fn<LiveBrowser['run']>(), close: vi.fn<LiveBrowser['close']>() };
+  const inspect = vi.fn(async (_origin: string, _path: string, _allowed: () => boolean): Promise<never> => { throw new Error('not here'); });
   const allow = (rights?: AgentBrowserRights, origin = HERE, enabled = true) => { setAgentBrowserPolicy(store, { projectId, enabled, origin, rights }); };
   const connect = () => { env = bridge.environment(sessionId); };
   const step = async (body: unknown, init: RequestInit = {}) => { const answer = await fetch(`${env.BRANCHLOOM_AGENT_BROWSER_URL}/step`, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), ...init,
@@ -73,7 +74,7 @@ describe('steps of a running card agent', () => {
     const agent = store.saveAgent({ name: 'Synthetic CLI', kind: 'custom', command: process.execPath, args: [], model: null, enabled: true });
     sessionId = store.createSession({ cardId, agentId: agent.id }).id;
     ran = []; live.close.mockReset(); live.run.mockReset().mockImplementation(async (_run, wish, allowed) => { expect(allowed()).toBe(true); ran.push(wish); return { page, name: wish.action === 'click' ? 'Kaufen' : wish.action === 'type' ? 'Name' : '' }; });
-    bridge = new AgentBrowserBridge(store, async () => { throw new Error('not here'); }); bridge.setLiveBrowser(live); await bridge.start();
+    bridge = new AgentBrowserBridge(store, inspect); bridge.setLiveBrowser(live); await bridge.start();
   });
   afterEach(() => { bridge.close(); store.close(); rmSync(root, { recursive: true, force: true }); });
 
@@ -148,6 +149,28 @@ describe('steps of a running card agent', () => {
     const read = await fetch(env.BRANCHLOOM_AGENT_BROWSER_URL!, { headers: { Authorization: `Bearer ${env.BRANCHLOOM_AGENT_BROWSER_TOKEN}` } });
     expect(await read.json()).toEqual({ error: 'This address belongs to the preview of another card.' });
     owner = cardId; expect((await step(click)).status).toBe(200);
+  });
+
+  it.each([['seen when the run started', true], ['started during the run', false]])('end with the preview of this card (%s), even if something else answers there later', async (_when, before) => {
+    let owner: string | null = before ? cardId : null; bridge.setPreviewPorts(port => port === 41001 ? owner : null);
+    allow(only({ click: true })); connect();
+    owner = cardId; if (!before) expect((await step(click)).status).toBe(200);
+    owner = null; live.run.mockClear();
+    const answer = await step(click); expect(answer.status).toBe(409); expect(answer.body.error).toContain('has ended'); expect(live.run).not.toHaveBeenCalled();
+    const read = await fetch(env.BRANCHLOOM_AGENT_BROWSER_URL!, { headers: { Authorization: `Bearer ${env.BRANCHLOOM_AGENT_BROWSER_TOKEN}` } });
+    expect((await read.json() as { error: string }).error).toContain('has ended');
+    owner = cardId; expect((await step(click)).status).toBe(200);
+  });
+
+  it('hand over nothing if the preview ends in the middle of a step', async () => {
+    let owner: string | null = cardId; bridge.setPreviewPorts(port => port === 41001 ? owner : null);
+    allow(only({ click: true })); connect();
+    let during = true; live.run.mockImplementationOnce(async (_run, _wish, allowed) => { owner = null; during = allowed(); return { page, name: 'Kaufen' }; });
+    expect((await step(click)).status).toBe(409); expect(during).toBe(false);
+    // What the page showed last is gone as well.
+    live.close.mockClear(); await step(click); expect(live.close).toHaveBeenCalledWith(sessionId);
+    owner = cardId; inspect.mockImplementationOnce(async (_origin, _path, allowed) => { owner = null; during = allowed(); throw new Error('stopped'); }); during = true;
+    await fetch(env.BRANCHLOOM_AGENT_BROWSER_URL!, { headers: { Authorization: `Bearer ${env.BRANCHLOOM_AGENT_BROWSER_TOKEN}` } }); expect(during).toBe(false);
   });
 
   it('are explained to the agent exactly as allowed', () => {
