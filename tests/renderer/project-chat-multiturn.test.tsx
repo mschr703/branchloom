@@ -69,7 +69,7 @@ it('keeps each answer linked to its own evidence and preserves an edited draft u
       .find((button) => button.textContent === 'Neue Fassung übernehmen')!.click(); });
     expect(draftTitle.value).toBe('Draft second-card');
     expect(mount.textContent).not.toContain('Dein bearbeiteter Entwurf bleibt erhalten');
-    expect(mount.querySelector('.project-chat-draft-origin')?.textContent).toContain('task:second-card');
+    expect(mount.querySelector('.project-chat-draft-origin')?.textContent).toContain('Aufgabe · Source second-card');
     await act(async () => { setValue(mount.querySelectorAll<HTMLTextAreaElement>('.project-chat-draft textarea')[1]!, 'Check UI\nReview access'); });
     await act(async () => { [...mount.querySelectorAll('button')]
       .find((button) => button.textContent === 'Karte bewusst erstellen')!.click(); });

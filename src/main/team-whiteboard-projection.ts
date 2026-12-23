@@ -154,11 +154,12 @@ export function checkedTeamWhiteboardReceipt(value: TeamWhiteboardMutationResult
 
 /** Optional v1 additions must be bounded and belong to this exact project before reaching React Flow. */
 export function checkedTeamWhiteboardProjection(value: TeamWhiteboardSnapshot): TeamWhiteboardSnapshot {
-  const { projectId, revision, sections, lines, columnsEnabled, boardMapEnabled, changeSetsEnabled, levelsEnabled, boardAutoFill } = value;
+  const { projectId, revision, sections, lines, columnsEnabled, boardMapEnabled, changeSetsEnabled, cardBoxesEnabled, levelsEnabled, boardAutoFill } = value;
   const sectionIds = new Set<string>(), lineIds = new Set<string>();
   valid(columnsEnabled === undefined || columnsEnabled === true);
   valid(boardMapEnabled === undefined || boardMapEnabled === true);
   valid(changeSetsEnabled === undefined || changeSetsEnabled === true);
+  valid(cardBoxesEnabled === undefined || cardBoxesEnabled === true);
   valid(levelsEnabled === undefined || levelsEnabled === true);
   if (boardAutoFill !== undefined) {
     valid(boardMapEnabled && boardAutoFill && typeof boardAutoFill === 'object' && !Array.isArray(boardAutoFill));
@@ -191,6 +192,7 @@ export function checkedTeamWhiteboardProjection(value: TeamWhiteboardSnapshot): 
     ...(levelsEnabled && { levelsEnabled }),
     ...(boardMapEnabled && { boardMapEnabled }),
     ...(changeSetsEnabled && { changeSetsEnabled }),
+    ...(cardBoxesEnabled && { cardBoxesEnabled }),
     ...(boardAutoFill && { boardAutoFill: { enabled: boardAutoFill.enabled, version: boardAutoFill.version,
       ...(boardAutoFill.blocked && { blocked: boardAutoFill.blocked }) } }),
     ...(columnsEnabled && checkedSections && { columnsEnabled }),

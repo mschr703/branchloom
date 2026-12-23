@@ -4,7 +4,7 @@ import type { WhiteboardChange, WhiteboardEdgeValues, WhiteboardNodeValues } fro
 import { whiteboardColumnNodeSize } from '../shared/whiteboard-geometry';
 import { whiteboardPorts } from './components/WhiteboardConnector';
 
-type Board = { nodes: readonly WhiteboardNode[]; edges: readonly WhiteboardEdge[] };
+export type ProposalBoard = { nodes: readonly WhiteboardNode[]; edges: readonly WhiteboardEdge[]; /** The open cards, where a new box can show one. */ cards?: { has(id: string): boolean } };
 type Shown = Partial<WhiteboardNodeValues & WhiteboardEdgeValues>;
 export type ProposalMark = 'move' | 'edit' | 'add' | 'remove';
 export interface ProposalPart {
@@ -15,6 +15,8 @@ export interface ProposalPart {
   before?: Shown; after?: Shown;
   /** Connections that leave together with a box. */
   lines?: number;
+  /** The new box shows a card that exists. */
+  card?: true;
 }
 
 const GROUPS = ['move', 'edit', 'add', 'remove', 'line'];
@@ -25,7 +27,7 @@ const only = (values: object, place: boolean): Shown => Object.fromEntries(Objec
 const removals = (changes: readonly WhiteboardChange[]) => new Set(changes.filter(change => change.kind === 'delete-node').map(change => change.id));
 
 /** What a person can accept on its own. Anything whose box or connection is gone is left out. */
-export function proposalParts(changes: readonly WhiteboardChange[], board: Board, titleOf: (node: WhiteboardNode) => string): ProposalPart[] {
+export function proposalParts(changes: readonly WhiteboardChange[], board: ProposalBoard, titleOf: (node: WhiteboardNode) => string): ProposalPart[] {
   const nodes = new Map(board.nodes.map(node => [node.id, node]));
   const edges = new Map(board.edges.map(edge => [edge.id, edge]));
   const added = new Map(changes.filter(change => change.kind === 'create-node').map(change => [change.id, change.title]));
@@ -38,7 +40,7 @@ export function proposalParts(changes: readonly WhiteboardChange[], board: Board
   };
   return changes.flatMap((change): ProposalPart[] => {
     const { id } = change;
-    if (change.kind === 'create-node') return [{ key: 'add:' + id, group: 'add', title: change.title, boxes: [id], needs: [], after: { description: change.description ?? '' } }];
+    if (change.kind === 'create-node') return [{ key: 'add:' + id, group: 'add', title: change.title, boxes: [id], needs: [], after: { description: change.description ?? '' }, ...(change.cardId !== undefined && { card: true as const }) }];
     if (change.kind === 'create-edge') return line('connect:' + id, change.sourceId, change.targetId, { after: { label: change.label ?? '' } });
     if (change.kind === 'update-node') {
       const name = title(id);
@@ -61,7 +63,7 @@ export function proposalParts(changes: readonly WhiteboardChange[], board: Board
 }
 
 /** The set without the parts a person turned off, or that went away since. Whatever depends on them goes too. */
-export function chosenChanges(changes: readonly WhiteboardChange[], off: ReadonlySet<string>, board: Board): WhiteboardChange[] {
+export function chosenChanges(changes: readonly WhiteboardChange[], off: ReadonlySet<string>, board: ProposalBoard): WhiteboardChange[] {
   const nodes = new Set(board.nodes.map(node => node.id));
   const edges = new Map(board.edges.map(edge => [edge.id, edge]));
   const removed = removals(changes);
@@ -89,14 +91,15 @@ export function chosenChanges(changes: readonly WhiteboardChange[], off: Readonl
 }
 
 /** Whether the set can still be saved on this board. Every place that saves it makes the same comparison. */
-export function fitsBoard(changes: readonly WhiteboardChange[], board: Pick<Board, 'nodes' | 'edges'>): boolean {
+export function fitsBoard(changes: readonly WhiteboardChange[], board: ProposalBoard): boolean {
   const nodes = new Map(board.nodes.map(node => [node.id, node]));
   const edges = new Map(board.edges.map(edge => [edge.id, edge]));
   const deleted = new Set(changes.filter(change => change.kind === 'delete-node' || change.kind === 'delete-edge').map(change => change.id));
   const added = new Set(changes.filter(change => change.kind === 'create-node').map(change => change.id));
   const present = (id: string) => added.has(id) || (nodes.has(id) && !deleted.has(id));
   return changes.every(change => {
-    if (change.kind === 'create-node') return !nodes.has(change.id);
+    if (change.kind === 'create-node') return !nodes.has(change.id) && (change.cardId === undefined || (board.cards?.has(change.cardId) ?? true)
+      && !board.nodes.some(({ reference, boardId }) => reference?.kind === 'card' && reference.cardId === change.cardId && (boardId ?? null) === (change.boardId ?? null)));
     if (change.kind === 'create-edge') return present(change.sourceId) && present(change.targetId)
       && ![...edges.values()].some(edge => !deleted.has(edge.id) && edge.sourceId === change.sourceId && edge.targetId === change.targetId);
     const item = change.kind === 'update-node' || change.kind === 'delete-node' ? nodes.get(change.id) : edges.get(change.id);
@@ -116,8 +119,8 @@ const ownLook: ProposedLook = ({ title, description, shape }) => ({ className: '
   data: { label: <ProposedContent title={title} description={description} /> } });
 
 /** The canvas as it would look afterwards. A moved box leaves an outline where it is now. */
-export function previewProposal<N extends Node>(flow: { nodes: N[]; edges: Edge[] }, changes: readonly WhiteboardChange[], board: Board,
-  marks: Record<ProposalMark, string>, sizes: ReadonlyMap<string, { width: number; height: number }>, look = ownLook): { nodes: Array<N | Node>; edges: Edge[] } {
+export function previewProposal<N extends Node>(flow: { nodes: N[]; edges: Edge[] }, changes: readonly WhiteboardChange[], board: ProposalBoard,
+  marks: Record<ProposalMark, string> & { card?: string }, sizes: ReadonlyMap<string, { width: number; height: number }>, look = ownLook): { nodes: Array<N | Node>; edges: Edge[] } {
   const by = new Map(changes.map(change => [change.id, change]));
   const saved = new Map(board.nodes.map(node => [node.id, node]));
   const added = changes.filter(change => change.kind === 'create-node');
@@ -155,7 +158,7 @@ export function previewProposal<N extends Node>(flow: { nodes: N[]; edges: Edge[
   });
   return {
     nodes: [...outlines, ...nodes, ...added.map((change): Node => {
-      const box = look({ title: change.title, description: change.description ?? '', shape: change.shape ?? 'card' });
+      const box = look({ title: change.title, description: (change.cardId === undefined ? change.description : marks.card) ?? '', shape: change.shape ?? 'card' });
       return { id: change.id, ...still, ...ports.get(change.id), position: { x: change.x, y: change.y }, measured: sizes.get(change.id), ...box,
         className: mark(box.className, 'add'), style: tag('add') as Node['style'] };
     })],

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
 import type { Edge, Node, NodeChange, ReactFlowInstance } from '@xyflow/react';
-import type { WhiteboardEdge, WhiteboardNode } from '../../shared/types';
+import type { WhiteboardNode } from '../../shared/types';
 import type { WhiteboardChange } from '../../shared/whiteboard-changes';
 import { useUiLanguage } from '../ui-language';
-import { chosenChanges, fitsBoard, previewProposal, proposalParts, type ProposalPart, type ProposedLook } from '../whiteboard-proposal-parts';
+import { chosenChanges, fitsBoard, previewProposal, proposalParts, type ProposalBoard, type ProposalPart, type ProposedLook } from '../whiteboard-proposal-parts';
 import { namedEdges } from './canvas-language';
 import { useProposalText } from './whiteboard-proposal-language';
 import { motionTime } from '../whiteboard-motion';
@@ -13,7 +13,7 @@ type Offer = { scope: string; changes: WhiteboardChange[]; off: ReadonlySet<stri
 const nothing: ReadonlySet<string> = new Set();
 
 /** Edits a person is comparing. They belong to one selection and end with it. */
-export function useWhiteboardProposal(scope: string, board: { nodes: readonly WhiteboardNode[]; edges: readonly WhiteboardEdge[] },
+export function useWhiteboardProposal(scope: string, board: ProposalBoard,
   titleOf: (node: WhiteboardNode) => string, look?: ProposedLook) {
   const { marks } = useProposalText(), language = useUiLanguage();
   const [offer, setOffer] = useState<Offer | null>(null);
@@ -78,6 +78,7 @@ export function useProposalView(review: ProposalReview, canvas: RefObject<HTMLEl
 function PartDetail({ part }: { part: ProposalPart }) {
   const t = useProposalText();
   const { before, after } = part;
+  if (part.card) return <small>{t.marks.card}</small>;
   if (part.group === 'add') return after?.description ? <small>{after.description}</small> : null;
   if (part.group === 'remove') return part.lines ? <small>{t.lines}: {part.lines}</small> : null;
   if (part.group === 'line') return <small>{before && <del>{before.label || t.marks.remove}</del>}{before && after && ' '}{after && <ins>{after.label || t.marks.add}</ins>}</small>;

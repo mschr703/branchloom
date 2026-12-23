@@ -4,7 +4,8 @@ import { MAX_WHITEBOARD_CHANGES, MAX_WHITEBOARD_CHANGES_BYTES, type WhiteboardCh
 import { whiteboardInside } from './whiteboard-levels';
 
 /** The place in a column is remembered as the box above, because the host sets the coordinates there. */
-type NodeState = Partial<WhiteboardNodeValues> & { sectionId?: string | null; above?: string | null; boardId?: string | null; subBoard?: boolean };
+type NodeState = Partial<WhiteboardNodeValues> & { sectionId?: string | null; above?: string | null; boardId?: string | null; subBoard?: boolean;
+  /** A box that shows a card. Its words belong to the card and can change at any time. */ cardId?: string };
 type EdgeState = Partial<WhiteboardEdgeValues> & { sourceId?: string; targetId?: string };
 type ColumnState = { title?: string; x?: number; y?: number };
 type Part<T> = { id: string; before: T | null; after: T | null };
@@ -32,6 +33,7 @@ const members = (board: TeamWhiteboardSnapshot, sectionId: string, except: strin
   .sort((a, b) => a.y - b.y || (a.id < b.id ? -1 : 1));
 const above = (board: TeamWhiteboardSnapshot, node: Pick<TeamWhiteboardNode, 'id' | 'sectionId' | 'y'>) =>
   node.sectionId ? members(board, node.sectionId, node.id).filter(item => item.y < node.y).at(-1)?.id ?? null : null;
+const cardOf = ({ reference }: TeamWhiteboardNode) => reference?.kind === 'card' ? reference.cardId : undefined;
 const isColumn = (board: TeamWhiteboardSnapshot, id: string) => board.sections?.some(item => item.id === id && item.layout === 'column');
 
 function nodeState(board: TeamWhiteboardSnapshot, node: TeamWhiteboardNode): NodeState {
@@ -115,7 +117,7 @@ export function teamWhiteboardStep(operation: TeamWhiteboardOperation, board: Te
         if (change.kind === 'delete-node' ? !removeNode(change.id) : change.kind === 'delete-edge' && !removeEdge(change.id)) return null;
         if (change.kind === 'create-node') step.nodes.push({ id: change.id, before: null,
           after: { ...pick(change, NODE), title: change.title.trim(), description: change.description?.trim() ?? '',
-            sectionId: change.sectionId ?? null, boardId: change.boardId ?? null } });
+            sectionId: change.sectionId ?? null, boardId: change.boardId ?? null, ...(change.cardId && { cardId: change.cardId }) } });
         else if (change.kind === 'create-edge') step.edges.push({ id: change.id, before: null, after: pick(change, [...EDGE, 'sourceId', 'targetId']) });
         else if (change.kind === 'update-node') step.nodes.push(...edited<NodeState>(change.id, change.base, { ...pick(change, NODE),
           ...(change.title !== undefined && { title: change.title.trim() }), ...(change.description !== undefined && { description: change.description.trim() }) }));
@@ -171,15 +173,18 @@ export function teamStepOperation(step: TeamWhiteboardStep, direction: TeamStepD
     const current = board.nodes.find(node => node.id === id);
     if (!from) {
       if (current || !to || to.subBoard || (to.sectionId && !isColumn(board, to.sectionId))
-        || (to.boardId && !board.nodes.some(node => node.id === to.boardId && node.subBoard))) return null;
+        || (to.boardId && !board.nodes.some(node => node.id === to.boardId && node.subBoard))
+        || (to.cardId && board.nodes.some(node => cardOf(node) === to.cardId && (node.boardId ?? null) === (to.boardId ?? null)))) return null;
       const { sectionId, boardId, above: _, subBoard: __, ...values } = to;
       changes.push({ kind: 'create-node', id, title: '', x: 0, ...values, y: height(to, id), ...(sectionId && { sectionId }), ...(boardId && { boardId }) });
       continue;
     }
     if (!current || (current.planState !== 'draft' && !current.subBoard) || current.localAttachment) return null;
     // Inside a column only the order is a person's choice.
-    const { x, y, above: upper, ...rest } = from;
-    const expected = !from.sectionId ? { ...rest, x, y } : rest;
+    const { x, y, above: upper, cardId, ...own } = from;
+    if (cardId && cardOf(current) !== cardId) return null;
+    const { title: _, description: __, ...rest } = own, state = cardId ? rest : own;
+    const expected = !from.sectionId ? { ...state, x, y } : state;
     if (!fits(current, Object.fromEntries(Object.entries(expected).filter(([, value]) => value !== undefined)))
       || (from.sectionId && upper !== undefined && above(board, current) !== upper)) return null;
     if (!to && current.subBoard) {
@@ -187,7 +192,7 @@ export function teamStepOperation(step: TeamWhiteboardStep, direction: TeamStepD
       const used = whiteboardInside(board, id).total > 0 || board.edges.some(edge => edge.sourceId === id || edge.targetId === id);
       return used ? null : { kind: 'delete-board', id, expectedRevision: current.revision, contents: 0 };
     }
-    if (!to) changes.push({ kind: 'delete-node', id, expectedUpdatedAt: current.updatedAt });
+    if (!to) changes.push({ kind: 'delete-node', id, expectedUpdatedAt: current.updatedAt, ...(cardId && { cardId }) });
     else if (to.sectionId !== undefined) {
       if (to.sectionId && !isColumn(board, to.sectionId)) return null;
       return { kind: 'place-node', id, expectedRevision: current.revision, expectedBoardRevision: board.revision,

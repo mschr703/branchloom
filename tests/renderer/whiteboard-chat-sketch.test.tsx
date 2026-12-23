@@ -49,7 +49,7 @@ const titles = () => [...host.querySelectorAll('.wb-proposal li button')].map(it
 const find = <T extends HTMLElement = HTMLElement>(selector: string) => host.querySelector<T>(selector);
 const button = (text: string, within = '') => [...host.querySelectorAll<HTMLButtonElement>(within + ' button')].find(item => item.textContent?.includes(text)) ?? null;
 const click = async (target: HTMLElement | null) => { if (!target) throw new Error('missing control'); await act(async () => target.click()); };
-const show = (sketch?: SketchRequest) => act(async () => root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Automat' }, cards: [] } as unknown as ProjectSnapshot}
+const show = (sketch?: SketchRequest, cards: object[] = []) => act(async () => root.render(<WhiteboardView snapshot={{ project: { id: 'p', name: 'Automat' }, cards, columns: [], agents: [], sessions: [], queue: { state: 'off' } } as unknown as ProjectSnapshot}
   mutate={async <T,>(action: () => Promise<T>) => action()} onOpenCard={() => undefined} sketch={sketch} onSketchClosed={closed} />));
 
 beforeEach(() => {
@@ -142,11 +142,22 @@ describe('a sketch from the project chat on the whiteboard', () => {
   });
 
   it('draws saved and proposed connections alike, ending at both boxes', async () => {
-    saved = { ...saved, edges: [{ id: 'alt', projectId: 'p', sourceId: 'Rand', targetId: 'Alt', label: '', lineStyle: 'solid', endMarker: 'arrow', planState: 'draft', createdAt: at, updatedAt: at }] };
+    saved = { ...saved, edges: [{ id: 'alt', projectId: 'p', sourceId: 'Rand', targetId: 'Alt', label: '', lineStyle: 'solid', endMarker: 'arrow', planState: 'draft', cardId: null, createdAt: at, updatedAt: at }] };
     await show(request('Ablauf'));
     expect(props().edges).toHaveLength(2);
     expect(new Set(props().edges.map(item => item.type))).toEqual(new Set(['boxLine']));
     expect(props().edgeTypes).toHaveProperty('boxLine');
+  });
+
+  it('puts the note for an empty whiteboard away while a sketch is compared', async () => {
+    saved = { ...saved, nodes: [] };
+    await show();
+    expect(find('.wb-welcome')).not.toBeNull();
+    await show(request('Automat'));
+    expect(titles()).toContain('Einwurf');
+    expect(find('.wb-welcome')).toBeNull();
+    await click(button('Verwerfen', '.wb-proposal'));
+    expect(find('.wb-welcome')).not.toBeNull();
   });
 
   it('stays clear of lines that were drawn by hand', async () => {
@@ -158,5 +169,44 @@ describe('a sketch from the project chat on the whiteboard', () => {
   it('ignores the sketch of another project', async () => {
     await show(request('Fremd', 'other'));
     expect(find('.wb-proposal')).toBeNull();
+  });
+
+  describe('with cards that exist', () => {
+    const open = { id: 'c1', title: 'Münzschlitz bauen' }, frame = () => act(() => new Promise<void>(done => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
+    const linked = (cardId: string, y = 400) => ({ ...node('Box ' + cardId, 0), y, reference: { kind: 'card' as const, cardId } });
+    const plan = (...cards: string[]): SketchRequest => ({ ...request('Plan'), sketch: { boxes: cards.map(cardId => ({ title: 'Früher ' + cardId, text: '', shape: 'card', cardId })), lines: [{ from: 0, to: 1, label: '' }] } });
+    const boxes = () => [...host.querySelectorAll('.wb-proposal li')].map(item => item.textContent);
+
+    it('places open cards and draws an ordinary box for an archived one', async () => {
+      await show(plan('c1', 'gone'), [open, { id: 'gone', title: 'Alt', archivedAt: at }]);
+      expect(boxes()).toEqual(['Plan', 'Münzschlitz bauenVorhandene Karte', 'Früher gone', 'Münzschlitz bauen → Früher goneNeu']);
+      await click(button('Übernehmen · 4'));
+      expect(apply.mock.calls[0]![0].changes.map((change: { cardId?: string }) => change.cardId)).toEqual([undefined, 'c1', undefined, undefined]);
+    });
+
+    it('marks a card that is archived while someone still compares', async () => {
+      const sketch = plan('c1', 'c2'), other = { id: 'c2', title: 'Preisschild' };
+      await show(sketch, [open, other]);
+      expect(button('Übernehmen')!.disabled).toBe(false);
+      await show(sketch, [open]);
+      expect(boxes()[2]).toContain('Inzwischen geändert');
+      expect(button('Übernehmen')!.disabled).toBe(true);
+    });
+
+    it('opens on the boxes that a new line joins, and says when nothing is missing', async () => {
+      saved = { ...saved, nodes: [...saved.nodes, linked('c1'), linked('c2', 700)] };
+      await show(plan('c1', 'c2'), [open]);
+      await frame();
+      expect(boxes()).toHaveLength(1);
+      expect(props().fitViewOptions).toMatchObject({ nodes: [{ id: 'Box c1' }, { id: 'Box c2' }] });
+      saved = { ...saved, edges: [{ id: 'there', projectId: 'p', sourceId: 'Box c1', targetId: 'Box c2', label: '', lineStyle: 'solid', endMarker: 'arrow', planState: 'draft', cardId: null, createdAt: at, updatedAt: at }] };
+      await act(async () => root.unmount());
+      root = createRoot(host);
+      await show(plan('c1', 'c2'), [open]);
+      expect(find('.wb-proposal')).toBeNull();
+      expect(host.textContent).toContain('Diese Skizze liegt schon auf dem Whiteboard.');
+      expect(props().nodes.filter(item => item.selected).map(item => item.id)).toEqual(['Box c1']);
+      expect(closed).toHaveBeenCalledTimes(1);
+    });
   });
 });

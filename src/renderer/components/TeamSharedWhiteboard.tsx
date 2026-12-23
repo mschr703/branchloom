@@ -41,6 +41,7 @@ import { WhiteboardUndo } from './WhiteboardUndo';
 import { TeamWhiteboardAiDiscussion } from './TeamWhiteboardAiDiscussion';
 import { useProposalView, useWhiteboardProposal, WhiteboardProposal } from './WhiteboardProposal';
 import { sketchBoxIds, sketchChanges, type SketchRequest } from '../chat-sketch-layout';
+import { useSketchCards } from '../use-sketch-cards';
 import { SketchHandoff } from '../sketch-handoff';
 import { teamSketchText } from './team-sketch-language';
 import { useProposalText } from './whiteboard-proposal-language';
@@ -1205,7 +1206,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   function unsupported(operation: TeamWhiteboardOperation) {
     // A project setting is never a draft and must never be replayed from the draft outbox.
     if (operation.kind === 'set-board-auto-fill') return true;
-    if (operation.kind === 'change-set') return !snapshot?.changeSetsEnabled;
+    if (operation.kind === 'change-set') return !snapshot?.changeSetsEnabled || (!snapshot.cardBoxesEnabled && operation.changes.some(change => 'cardId' in change && change.cardId !== undefined));
     if (usesTeamLevels(operation) && !snapshot?.levelsEnabled) return true;
     return operation.kind === 'sync-board-cards' ? !snapshot?.boardMapEnabled : usesTeamColumns(operation) && !snapshot?.columnsEnabled;
   }
@@ -1379,12 +1380,15 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   }
 
   // The app asked about unsaved work here before it handed the drawing over.
+  const sketchCards = useSketchCards(handoff?.sketch, { workspaceId, projectId, memberId });
   useEffect(() => {
     const sketch = handoff?.sketch;
-    if (sketch?.projectId !== projectId || shownSketch.current === sketch || !whole || loading || busy) return;
-    const saved = new Set(sketchBoxIds(sketch)), there = whole.nodes.find(node => saved.has(node.id));
-    const problem: TeamWhiteboardPhrase | null = there ? 'Diese Skizze liegt schon auf dem Whiteboard.' : !canEdit ? 'Für dieses Projekt hast du Leserechte.'
-      : !whole.changeSetsEnabled ? 'Dieser Team-Server kann noch keine Skizze übernehmen. Er braucht zuerst eine neuere Version.' : null;
+    if (sketch?.projectId !== projectId || shownSketch.current === sketch || !whole || !sketchCards || loading || busy) return;
+    const changes = sketchChanges(sketch, whole, whole.cardBoxesEnabled ? sketchCards : undefined);
+    const saved = new Set(sketchBoxIds(sketch)), there = whole.nodes.find(node => saved.has(node.id)
+      || (!changes.length && !node.boardId && node.reference?.kind === 'card' && node.reference.cardId === sketch.sketch.boxes[0]!.cardId));
+    const problem = there ? proposalText.present : !canEdit ? 'Für dieses Projekt hast du Leserechte.' satisfies TeamWhiteboardPhrase
+      : !whole.changeSetsEnabled ? 'Dieser Team-Server kann noch keine Skizze übernehmen. Er braucht zuerst eine neuere Version.' satisfies TeamWhiteboardPhrase : null;
     if (problem) {
       shownSketch.current = sketch;
       if (there) { returnedNode.current = there.id; void refresh(); }
@@ -1400,8 +1404,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     shownSketch.current = sketch;
     connector.stop(); levelMove.close(); clearColumnSelection();
     setToolPaletteOpen(false); setEditing(''); setNewShape(null); setEdgeDraft(null); setSelectedEdgeId(''); setNotice('');
-    review.offer(sketchChanges(sketch, whole));
-  }, [handoff?.sketch, projectId, whole, loading, busy, canEdit, boardId, selectedIds]);
+    review.offer(changes);
+  }, [handoff?.sketch, sketchCards, projectId, whole, loading, busy, canEdit, boardId, selectedIds]);
 
   async function applyProposal() {
     const changes = review.chosen;

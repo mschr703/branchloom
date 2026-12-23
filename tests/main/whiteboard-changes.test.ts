@@ -198,4 +198,75 @@ describe('several Whiteboard edits saved as one', () => {
     deleteWhiteboardNode(store, { projectId, id: boxes[0]!.id });
     expect(board().nodes).toHaveLength(count - 1);
   });
+
+  describe('a box for a card that exists', () => {
+    function withCard() {
+      const f = fixture(), columnId = f.store.snapshot(f.projectId).columns[0]!.id;
+      const card = f.store.createCard({ projectId: f.projectId, columnId, title: 'Automat bauen', description: 'Am Bahnhof.' });
+      const box = (extra: object = {}): WhiteboardChange => ({ kind: 'create-node', id: randomUUID(), title: 'Anderer Titel', x: 0, y: 200, cardId: card.id, ...extra });
+      return { ...f, columnId, card, box };
+    }
+
+    it('shows the card itself, can be connected in the same set and leaves with one undo', () => {
+      const { store, projectId, card, box, add, board } = withCard();
+      const history = new WhiteboardHistory(store), slot = add('Einwurf'), linked = box(), saved = store.card(card.id);
+      history.record(projectId, () => applyWhiteboardChanges(store, { projectId, changes: [linked, { kind: 'create-edge', id: randomUUID(), sourceId: slot.id, targetId: linked.id }] }));
+      expect(board().nodes.find(node => node.id === linked.id)).toMatchObject({ title: 'Automat bauen', description: '', reference: { kind: 'card', cardId: card.id }, planState: 'draft' });
+      expect(board().edges).toMatchObject([{ sourceId: slot.id, targetId: linked.id }]);
+      expect(store.card(card.id)).toEqual(saved);
+      history.step({ projectId, direction: 'undo' });
+      expect(board()).toMatchObject({ nodes: [{ id: slot.id }], edges: [] });
+      expect(store.card(card.id)).toEqual(saved);
+    });
+
+    it('saves nothing when the card is gone, archived, elsewhere or already there', () => {
+      const { store, projectId, columnId, card, box, add, board, apply } = withCard();
+      const elsewhere = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-other-'));
+      roots.push(elsewhere);
+      const other = store.createProject({ name: 'Other', path: elsewhere }).id;
+      const foreign = store.createCard({ projectId: other, columnId: store.snapshot(other).columns[0]!.id, title: 'Fremd' });
+      const old = store.createCard({ projectId, columnId, title: 'Alt' });
+      store.setCardArchived({ id: old.id, archived: true });
+      for (const cardId of [randomUUID(), foreign.id, old.id]) {
+        expect(() => apply({ kind: 'create-node', id: randomUUID(), title: 'Neu', x: 0, y: 0 }, box({ cardId }))).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+        expect(board().nodes).toEqual([]);
+      }
+      expect(() => apply(box(), box())).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+      add('Automat', { reference: { kind: 'card', cardId: card.id } });
+      expect(() => apply(box())).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+      expect(board().nodes).toHaveLength(1);
+      // The overview and a board inside it can both show the card.
+      const inside = add('Bahnhof', { subBoard: true, planState: undefined });
+      apply(box({ boardId: inside.id }));
+      expect(board().nodes).toHaveLength(3);
+      expect(() => apply(box({ boardId: inside.id }))).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+    });
+
+    it('can place the card in a column, also inside a sub-board', () => {
+      const { store, projectId, box, add, board, apply } = withCard();
+      const inside = add('Bahnhof', { subBoard: true, planState: undefined });
+      const column = (boardId: string | null) => createWhiteboardSection(store, { projectId, title: 'Ablauf', x: 900, y: 0, layout: 'column', boardId });
+      const main = column(null), deep = column(inside.id);
+      apply(box({ sectionId: main.id }), box({ sectionId: deep.id, boardId: inside.id }));
+      expect(board().nodes.filter(node => node.reference).map(node => [node.boardId ?? null, node.sectionId])).toEqual([[null, main.id], [inside.id, deep.id]]);
+    });
+
+    it('takes no text that nobody could change there, and only a real card ID', () => {
+      const { box, board, apply } = withCard();
+      for (const extra of [{ description: 'Text' }, { cardId: null }, { cardId: '' }, { cardId: 7 }]) expect(() => apply(box(extra))).toThrow(WHITEBOARD_CHANGES_UNSUPPORTED);
+      expect(board().nodes).toEqual([]);
+    });
+
+    it('is only removed by a set that names its card', () => {
+      const { store, card, box, board, apply } = withCard();
+      apply(box());
+      const [{ id, updatedAt }] = board().nodes as unknown as [{ id: string; updatedAt: string }];
+      const remove = (cardId?: string): WhiteboardChange => ({ kind: 'delete-node', id, expectedUpdatedAt: updatedAt, ...(cardId && { cardId }) });
+      expect(() => apply(remove())).toThrow(WHITEBOARD_CHANGES_UNSUPPORTED);
+      expect(() => apply(remove(randomUUID()))).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+      apply(remove(card.id));
+      expect(board().nodes).toEqual([]);
+      expect(store.card(card.id).title).toBe('Automat bauen');
+    });
+  });
 });

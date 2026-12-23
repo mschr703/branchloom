@@ -107,4 +107,19 @@ describe('the parts of a proposed set', () => {
     expect(fitsBoard(again, board)).toBe(false);
     expect(fitsBoard([{ kind: 'delete-edge', id: 'ab', expectedUpdatedAt: at }, ...again], board)).toBe(true);
   });
+
+  it('says which new box is a card, and stops fitting once that card is gone or already there', () => {
+    const placed: WhiteboardChange[] = [{ kind: 'create-node', id: 'n', title: 'Automat bauen', x: 0, y: 200, cardId: 'card' }];
+    expect(proposalParts(placed, board, item => item.title)).toMatchObject([{ key: 'add:n', card: true, title: 'Automat bauen' }]);
+    expect(proposalParts(changes, board, item => item.title)[2]).not.toHaveProperty('card');
+    const shown = previewProposal({ nodes: [], edges: [] }, placed, board, { move: '', edit: '', add: 'Neu', remove: '', card: 'Vorhandene Karte' }, new Map(),
+      ({ title, description }) => ({ data: { label: title, description } }));
+    expect(shown.nodes.at(-1)!.data).toEqual({ label: 'Automat bauen', description: 'Vorhandene Karte' });
+    const there = (extra: object = {}): WhiteboardNode => ({ ...node('x', 0), reference: { kind: 'card', cardId: 'card' }, ...extra });
+    expect(fitsBoard(placed, board)).toBe(true);
+    expect(fitsBoard(placed, { ...board, cards: new Set(['card']) })).toBe(true);
+    expect(fitsBoard(placed, { ...board, cards: new Set() })).toBe(false);
+    expect(fitsBoard(placed, { ...board, nodes: [there()] })).toBe(false);
+    expect(fitsBoard(placed, { ...board, nodes: [there({ boardId: 'inside' })] })).toBe(true);
+  });
 });

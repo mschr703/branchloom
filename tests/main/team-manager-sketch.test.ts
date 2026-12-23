@@ -1,8 +1,8 @@
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { setTeamCapabilityGrant } from '../../src/main/team-workspace';
 import { teamManagerFixture as fixture, type Actor } from './team-manager-fixture';
 
-const box = (id: string, title: string, shape: string | null = 'step', text = '') => ({ box: id, title, text, shape });
+const box = (id: string, title: string, shape: string | null = 'step', text = '', card: string | null = null) => ({ box: id, title, text, shape, card });
 const line = (from: string, to: string, label = '') => ({ from, to, label });
 const flow = { sketchTitle: 'Ablauf am Automaten', suggestionBoxes: [box('N1', 'Münze einwerfen'), box('N2', 'Reicht das Geld?', 'decision'), box('N3', 'Dose ausgeben', 'step', 'Mit Geräusch.')],
   suggestionLines: [line('N1', 'N2'), line('N2', 'N3', 'ja')] };
@@ -104,4 +104,52 @@ it('checks a drawing from the team server before the app shows it', async () => 
   await expect(client.listTeamManagerReplies({ ...f.scope(f.viewer), topicCardId: null })).rejects.toThrow('invalid manager reply');
   for (const broken of [null, 'x', { ...drawn, title: 7 }, { ...drawn, title: ' ' }, { ...drawn, boxes: drawn.boxes.slice(0, 1) }, { ...drawn, boxes: [null, null] }, { title: 'x' }])
     await expect(read(broken)).rejects.toThrow('invalid manager reply');
+});
+
+describe('with cards that exist', () => {
+  const number = (prompt: string, title: string) => new RegExp(`"(C\\d+)"[^\\]}]*"${title}"`, 'u').exec(prompt)![1]!;
+  const linked = (prompt: string) => ({ ...flow, suggestionBoxes: [box('N1', 'Automat', 'decision', 'Preis offen.', number(prompt, 'Cola-Maschine')), box('N2', 'Dose ausgeben')], suggestionLines: [line('N1', 'N2')] });
+
+  it.each([true, false])('links the box to the card and proves the answer with it, descriptions %s', async describes => {
+    const f = await fixture();
+    const reply = await f.ask('Zeichne den Ablauf mit unseren Karten', [linked], { actor: describes ? f.host : f.editor, describes });
+    expect(reply.sketch!.boxes).toEqual([{ title: 'Cola-Maschine', text: '', shape: 'card', cardId: f.card.id }, { title: 'Dose ausgeben', text: '', shape: 'step' }]);
+    expect(reply.citedCards!.map(card => card.id)).toEqual([f.card.id]);
+    expect(reply).not.toHaveProperty('unproven');
+    const [shown] = await f.client(f.host as Actor).listTeamManagerReplies({ ...f.scope(f.host as Actor), topicCardId: null });
+    expect(shown!.sketch).toEqual(reply.sketch);
+  });
+
+  it('keeps a title back that looks like a secret', async () => {
+    const f = await fixture(), secret = 'ghp_' + 'a1B2'.repeat(9), card = f.create('Zugang ' + secret);
+    const reply = await f.ask('Zeichne den Ablauf', [prompt => {
+      expect(prompt).not.toContain(secret);
+      return { ...flow, suggestionBoxes: [box('N1', 'Zugang', 'step', '', number(prompt, '\\[Sensitive title hidden\\]')), box('N2', 'Dose ausgeben')], suggestionLines: [] };
+    }]);
+    expect(reply.sketch!.boxes[0]).toMatchObject({ title: '[Sensitive title hidden]', cardId: card.id });
+    expect(JSON.stringify(f.list(f.host))).not.toContain(secret);
+  });
+
+  it('knows the card of its latest drawing by the ID on the board', async () => {
+    const f = await fixture();
+    await f.ask('Zeichne den Ablauf', [linked]);
+    await f.ask('Füge das Wechselgeld hinzu', [{ basis: 'talk' }]);
+    const [earlier] = JSON.parse(/^Earlier manager replies: (\[.*\])$/mu.exec(f.prompts[1]!)![1]!) as { drawn: { suggestionBoxes: { card: string | null }[] } }[];
+    expect(f.prompts[1]).toContain('"Cola-Maschine"');
+    expect(earlier!.drawn.suggestionBoxes.map(item => item.card)).toEqual([expect.stringMatching(/^C\d+$|^[0-9a-f-]{36}$/u), null]);
+    f.store.setCardArchived({ id: f.card.id, archived: true });
+    await f.ask('Und jetzt?', [{ basis: 'talk' }]);
+    expect(/^Earlier manager replies: (.*)$/mu.exec(f.prompts[2]!)![1]).not.toContain(`"card":"${f.card.id}"`);
+  });
+
+  it('reads the card in a drawing from the team server only as an ID', async () => {
+    const f = await fixture();
+    await f.ask('Zeichne den Ablauf', [linked], { actor: f.editor, describes: false });
+    const read = async (cardId: unknown) => {
+      f.store.db.prepare("UPDATE team_manager_replies SET finding_json=json_set(finding_json, '$.sketch.boxes[0].cardId', json(?))").run(JSON.stringify(cardId));
+      return (await f.client(f.viewer).listTeamManagerReplies({ ...f.scope(f.viewer), topicCardId: null }))[0]!.sketch!.boxes[0];
+    };
+    expect(await read(f.card.id)).toHaveProperty('cardId', f.card.id);
+    for (const cardId of [7, '', { id: f.card.id }, 'x'.repeat(300)]) expect(await read(cardId)).not.toHaveProperty('cardId');
+  });
 });

@@ -153,4 +153,28 @@ describe('a set of team Whiteboard edits', () => {
     expect(checkedTeamWhiteboardReceipt(receipt, projectId, operation)).toEqual(receipt);
     for (const changed of [undefined, 0, 2]) expect(() => checkedTeamWhiteboardReceipt({ ...receipt, changed }, projectId, operation)).toThrow('invalid');
   });
+
+  it('puts an open card of the project beside its other boxes, for everybody', async () => {
+    const { store, projectId, board, send, add, editor, invite, server, client, scope } = fixture();
+    const columnId = store.snapshot(projectId).columns[0]!.id, card = store.createCard({ projectId, columnId, title: 'Automat bauen', description: 'Geheim.' });
+    const slot = add('Einwurf'), id = randomUUID();
+    const box = (extra: object = {}): WhiteboardChange => ({ kind: 'create-node', id, title: 'Anderer Titel', x: 0, y: 200, cardId: card.id, ...extra });
+    expect(board().cardBoxesEnabled).toBe(true);
+    expect(checkedTeamWhiteboardProjection({ ...board(), cardBoxesEnabled: undefined })).not.toHaveProperty('cardBoxesEnabled');
+    expect(() => checkedTeamWhiteboardProjection({ ...board(), cardBoxesEnabled: 'yes' as unknown as true })).toThrow();
+    const url = await server.start(), viewer = invite('viewer');
+    const as = ({ member, credential }: typeof viewer) => client(url, { memberId: member.id, credential });
+    await as(editor).mutateWhiteboard({ ...scope, mutationId: randomUUID(), operation: set(box(), { kind: 'create-edge', id: randomUUID(), sourceId: slot.id, targetId: id }) });
+    const seen = await as(viewer).whiteboard(scope);
+    expect(seen.nodes.find(node => node.id === id)).toMatchObject({ title: 'Automat bauen', description: '', linkedTask: { cardId: card.id, columnId }, planState: 'draft' });
+    expect(JSON.stringify(seen)).not.toContain('Geheim');
+    // Somebody else has placed or archived it since.
+    expect(() => send(set(box({ id: randomUUID() })))).toThrow('changed');
+    const old = store.createCard({ projectId, columnId, title: 'Alt' });
+    store.setCardArchived({ id: old.id, archived: true });
+    expect(() => send(set({ kind: 'create-node', id: randomUUID(), title: 'Neu', x: 0, y: 0 }, box({ id: randomUUID(), cardId: old.id })))).toThrow('changed');
+    expect(() => send(set(box({ id: randomUUID(), description: 'Text' })))).toThrow('Invalid');
+    expect(() => send({ kind: 'create-node', title: 'Einzeln', x: 0, y: 0, cardId: card.id })).toThrow('Invalid');
+    expect(board().nodes).toHaveLength(2);
+  });
 });

@@ -315,4 +315,55 @@ describe('steps on a sub-board', () => {
     expect(() => take('undo')).toThrow('changed');
     expect(node(slot.id)).toMatchObject({ title: 'Münzeinwurf', boardId: machine.id });
   });
+
+  it('takes a box for a card off the whiteboard again and brings it back, whatever the card is called by then', () => {
+    const { store, projectId, act, take, board, add, steps } = fixture();
+    const card = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'Automat bauen' });
+    const slot = add('Einwurf'), id = randomUUID(), plain = randomUUID();
+    act({ kind: 'change-set', changes: [{ kind: 'create-node', id, title: 'Automat bauen', x: 0, y: 200, cardId: card.id }, { kind: 'create-node', id: plain, title: 'Rückgeld', x: 300, y: 200 },
+      { kind: 'create-edge', id: randomUUID(), sourceId: slot.id, targetId: id }, { kind: 'create-edge', id: randomUUID(), sourceId: id, targetId: plain }] });
+    expect(steps().undo).toHaveLength(1);
+    store.updateCard({ id: card.id, title: 'Automat aufstellen' });
+    expect(take('undo')).toBe(true);
+    expect(board()).toMatchObject({ nodes: [{ id: slot.id }], edges: [] });
+    expect(store.card(card.id)).toMatchObject({ title: 'Automat aufstellen', archivedAt: null });
+    expect(take('redo')).toBe(true);
+    expect(board().nodes.find(node => node.id === id)).toMatchObject({ title: 'Automat aufstellen', reference: { kind: 'card', cardId: card.id }, x: 0, y: 200 });
+    expect(board().edges).toHaveLength(2);
+  });
+
+  it('brings the box back where the card has another one only inside a board', () => {
+    const { store, projectId, act, take, board, send } = fixture();
+    const card = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'Automat bauen' });
+    const inside = send({ kind: 'create-node', title: 'Bahnhof', x: 400, y: 0, subBoard: true }).node!;
+    act({ kind: 'change-set', changes: [{ kind: 'create-node', id: randomUUID(), title: 'Automat bauen', x: 0, y: 200, cardId: card.id }] });
+    expect(take('undo')).toBe(true);
+    send({ kind: 'change-set', changes: [{ kind: 'create-node', id: randomUUID(), title: 'Automat bauen', x: 0, y: 0, boardId: inside.id, cardId: card.id }] });
+    expect(take('redo')).toBe(true);
+    expect(board().nodes.filter(item => item.reference?.kind === 'card').map(item => item.boardId ?? null).sort()).toEqual([inside.id, null].sort());
+  });
+
+  it('leaves a box alone that no longer stands for the card', () => {
+    const { store, projectId, act, board, steps } = fixture();
+    const card = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'Automat bauen' });
+    act({ kind: 'change-set', changes: [{ kind: 'create-node', id: randomUUID(), title: 'Automat bauen', x: 0, y: 200, cardId: card.id }] });
+    const step = steps().undo.at(-1)!, now = board();
+    expect(teamStepOperation(step, 'undo', now)).toMatchObject({ kind: 'change-set' });
+    for (const reference of [null, { kind: 'card' as const, cardId: randomUUID() }])
+      expect(teamStepOperation(step, 'undo', { ...now, nodes: now.nodes.map(item => ({ ...item, reference })) })).toBeNull();
+  });
+
+  it('leaves the box of a card where someone moved it or placed it in the meantime', () => {
+    const { store, projectId, act, take, board, send, node } = fixture();
+    const card = store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title: 'Automat bauen' }), id = randomUUID();
+    act({ kind: 'change-set', changes: [{ kind: 'create-node', id, title: 'Automat bauen', x: 0, y: 200, cardId: card.id }] });
+    send({ kind: 'update-node', id, expectedRevision: node(id).revision, x: 80 });
+    expect(take('undo')).toBe(false);
+    send({ kind: 'update-node', id, expectedRevision: node(id).revision, x: 0 });
+    expect(take('undo')).toBe(true);
+    // The whole team can put it back from the board as well.
+    send({ kind: 'sync-board-cards', cardIds: [card.id] });
+    expect(take('redo')).toBe(false);
+    expect(board().nodes).toHaveLength(1);
+  });
 });

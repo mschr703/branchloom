@@ -49,6 +49,13 @@ it('lists the boxes with their connections and hands them to the whiteboard only
   expect(onSaveCanvas).not.toHaveBeenCalled();
 });
 
+it('says which box is a card that exists', async () => {
+  const [first, ...others] = sketch.boxes;
+  discuss.mockReset().mockResolvedValueOnce({ ...answer('Plan'), suggestion: { ...answer('Plan').suggestion!, sketch: { ...sketch, boxes: [{ ...first!, shape: 'card', cardId: 'c1' }, ...others] } } });
+  await say('Zeichne ihn mit unseren Karten');
+  expect([...draft().querySelectorAll('.project-chat-sketch > li')].map(item => item.textContent)).toEqual(['EinwurfVorhandene Karte→ Reicht das Geld?', 'Reicht das Geld?Preis am Schildja → Ausgabe', 'Ausgabe']);
+});
+
 it('sends the open sketch along so that the manager can correct it, but not a saved one', async () => {
   expect(discuss.mock.calls[0]![0]).not.toHaveProperty('sketch');
   await say('Mach es kürzer');
@@ -59,6 +66,13 @@ it('sends the open sketch along so that the manager can correct it, but not a sa
   discuss.mockResolvedValueOnce({ ...answer(''), suggestion: null });
   await say('Danke');
   expect(discuss.mock.calls[2]![0]).not.toHaveProperty('sketch');
+});
+
+it('names the sources of the draft the way the answer does', async () => {
+  const source = { kind: 'task' as const, sourceId: '57580d5c-0000-4000-8000-000000000000', title: 'Münzschlitz bauen', cardId: 'slot' };
+  discuss.mockReset().mockResolvedValueOnce({ ...answer('Mit Quelle'), sources: [source] as unknown as ProjectChatReply['sources'] });
+  await say('Und mit meiner Karte?');
+  expect(draft().querySelector('.project-chat-draft-origin')!.textContent).toBe('Aus der Antwort mit Aufgabe · Münzschlitz bauen');
 });
 
 it('can still become one note', async () => {

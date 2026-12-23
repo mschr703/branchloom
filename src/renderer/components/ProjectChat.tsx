@@ -544,7 +544,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             <div className="project-chat-idea-actions"><button type="button" className="secondary-button" disabled={busy || saved || !draft.title.trim()} onClick={() => void showSketch()}>{saved ? t.savedBoard : workspaceId ? onTeam('Auf dem Team-Whiteboard ansehen') : t.showSketch}</button>
               {onSaveCanvas && !saved && <button type="button" className="text-button" disabled={busy} onClick={() => { setDraft({ ...draft, sketch: undefined }); setDraftEdited(true); }}>{t.oneNote}</button>}</div>
           </> : <p>{t.editHint}</p>}
-          {draftReply?.sources.length ? <p className="project-chat-draft-origin">{t.from} {draftReply.sources.map((source) => `${source.kind}:${source.sourceId}`).join(', ')}</p> : null}
+          {draftReply?.sources.length ? <p className="project-chat-draft-origin">{t.from} {draftReply.sources.map((source) => `${kindName[source.kind]} · ${source.title}`).join(', ')}</p> : null}
           <label>{t.title}<input value={draft.title} disabled={busy} maxLength={draft.kind === 'canvas' ? 120 : 160}
             onChange={(event) => { setDraft({ ...draft, title: event.target.value }); setDraftEdited(true); setSaved(false); }} /></label>
           <label>{t.description}<textarea rows={sketch ? 2 : 5} maxLength={8_000} disabled={busy} value={draft.body}

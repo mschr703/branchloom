@@ -1,4 +1,5 @@
 import { MAX_WHITEBOARD_CHANGES, WHITEBOARD_CHANGES_CONFLICT, WHITEBOARD_CHANGES_UNSUPPORTED, type WhiteboardChange } from '../shared/whiteboard-changes';
+import type { WhiteboardNode } from '../shared/types';
 import type { StudioStore } from './store';
 import { createWhiteboardEdge, createWhiteboardNode, deleteWhiteboardEdge, deleteWhiteboardNode, updateWhiteboardEdge,
   updateWhiteboardNode, whiteboardSnapshot, type ColumnWrite } from './whiteboard';
@@ -9,9 +10,9 @@ const EDGE = ['label', 'lineStyle', 'endMarker'] as const;
 const FIELDS: Record<WhiteboardChange['kind'], { required: readonly string[]; optional?: readonly string[]; edits?: readonly string[] }> = {
   // Connections go first, so a pair can be joined again and a box can leave within the same set.
   'delete-edge': { required: ['expectedUpdatedAt'] },
-  'delete-node': { required: ['expectedUpdatedAt'] },
+  'delete-node': { required: ['expectedUpdatedAt'], optional: ['cardId'] },
   'update-node': { required: ['base'], edits: NODE },
-  'create-node': { required: ['title', 'x', 'y'], optional: [...NODE, 'sectionId', 'boardId'] },
+  'create-node': { required: ['title', 'x', 'y'], optional: [...NODE, 'sectionId', 'boardId', 'cardId'] },
   'update-edge': { required: ['base'], edits: EDGE },
   'create-edge': { required: ['sourceId', 'targetId'], optional: EDGE },
 };
@@ -22,6 +23,7 @@ export interface WhiteboardChangeRules { node?(id: string): void; edge?(id: stri
 
 const unsupported = () => new Error(WHITEBOARD_CHANGES_UNSUPPORTED);
 const conflict = () => new Error(WHITEBOARD_CHANGES_CONFLICT);
+const cardOf = ({ reference }: WhiteboardNode) => reference?.kind === 'card' ? reference.cardId : undefined;
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 export function checkedWhiteboardChanges(value: unknown): WhiteboardChange[] {
@@ -32,7 +34,9 @@ export function checkedWhiteboardChanges(value: unknown): WhiteboardChange[] {
     const { required, optional = [], edits = [] } = FIELDS[change.kind as WhiteboardChange['kind']];
     if (typeof change.id !== 'string' || !UUID.test(change.id) || seen.has(change.id)
       || required.some(key => change[key] === undefined)
-      || Object.keys(change).some(key => !['kind', 'id', ...required, ...optional, ...edits].includes(key))) throw unsupported();
+      || Object.keys(change).some(key => !['kind', 'id', ...required, ...optional, ...edits].includes(key))
+      // A card brings its own text, and nobody could change another one there.
+      || (change.cardId !== undefined && (typeof change.cardId !== 'string' || !change.cardId || !!change.description))) throw unsupported();
     seen.add(change.id);
     if (!edits.length) continue;
     const changed = edits.filter(key => Object.hasOwn(change, key));
@@ -63,8 +67,11 @@ export function applyWhiteboardChanges(store: StudioStore, input: { projectId: s
         // The sub-board the box was meant for is gone.
         if (change.boardId && !nodes.get(change.boardId)?.subBoard) throw conflict();
         if (change.sectionId) rules.section?.(change.sectionId);
-        const { kind: _, id, ...values } = change;
-        nodes.set(id, createWhiteboardNode(store, { projectId, ...values, planState: 'draft' }, rules.write, id));
+        const { kind: _, id, cardId, ...values } = change;
+        // By now it may be archived, or someone has placed it on this level.
+        if (cardId !== undefined && (!store.db.prepare('SELECT 1 FROM cards WHERE id = ? AND project_id = ? AND archived_at IS NULL').get(cardId, projectId)
+          || [...nodes.values()].some(node => cardOf(node) === cardId && (node.boardId ?? null) === (change.boardId ?? null)))) throw conflict();
+        nodes.set(id, createWhiteboardNode(store, { projectId, ...values, ...(cardId !== undefined && { reference: { kind: 'card', cardId } }), planState: 'draft' }, rules.write, id));
       } else if (change.kind === 'create-edge') {
         const pair = [change.sourceId, change.targetId];
         if (pair[0] === pair[1]) throw unsupported();
@@ -75,10 +82,11 @@ export function applyWhiteboardChanges(store: StudioStore, input: { projectId: s
       } else if (change.kind === 'update-node' || change.kind === 'delete-node') {
         const node = existing(nodes, change);
         rules.node?.(change.id);
-        const linked = node.reference?.kind === 'card';
+        const linked = cardOf(node) !== undefined;
         if (change.kind === 'delete-node') {
-          // The card keeps its box until a person takes it off the canvas. So does a sub-board with everything in it.
-          if (linked || node.subBoard) throw unsupported();
+          if (change.cardId !== undefined && change.cardId !== cardOf(node)) throw conflict();
+          // A card keeps its box until a person takes it off the canvas, so the set has to name it. A sub-board stays with everything in it.
+          if ((linked && change.cardId === undefined) || node.subBoard) throw unsupported();
           if ([...edges.values()].some(edge => edge.sourceId === change.id || edge.targetId === change.id)) throw conflict();
           deleteWhiteboardNode(store, { projectId, id: change.id }, rules.write);
           nodes.delete(change.id);

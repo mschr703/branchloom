@@ -342,7 +342,7 @@ function projectWhiteboardSnapshot(store: StudioStore, input: { projectId: strin
   if (store.db.prepare('SELECT 1 FROM whiteboard_free_lines WHERE project_id = ? LIMIT 1 OFFSET ?')
     .get(input.projectId, MAX_WHITEBOARD_FREE_LINES)) throw new Error('Whiteboard snapshot is too large for team preview.');
   const result = checkedTeamWhiteboardProjection({ projectId: input.projectId, revision: revision(store, input.projectId),
-    columnsEnabled: true, boardMapEnabled: true, changeSetsEnabled: true, levelsEnabled: true, boardAutoFill: teamBoardAutoFill(store.db, input.projectId),
+    columnsEnabled: true, boardMapEnabled: true, changeSetsEnabled: true, cardBoxesEnabled: true, levelsEnabled: true, boardAutoFill: teamBoardAutoFill(store.db, input.projectId),
     sections: board.sections ?? [], lines: whiteboardFreeLines(store, input.projectId),
     nodes: board.nodes.map((node) => {
       const linked = node.reference?.kind === 'card' ? sharedCards.get(node.reference.cardId) : null;

@@ -19,6 +19,8 @@ export interface TeamWhiteboardSnapshot {
   columnsEnabled?: true;
   boardMapEnabled?: true;
   changeSetsEnabled?: true;
+  /** A set can place a card that exists and take its box off again. */
+  cardBoxesEnabled?: true;
   /** Sub-boards. Only for an app that asks for them. Without it, everything in the answer lies on the main board. */
   levelsEnabled?: true;
   /** Omitted by coordinators that do not manage automatic card placement. */

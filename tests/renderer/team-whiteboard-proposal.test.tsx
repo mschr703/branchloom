@@ -390,4 +390,92 @@ describe('comparing a sketch from the conversation', () => {
     await emit({ type: 'connected' });
     expect(canvas()).toEqual(['Einwurf', 'Preis', ...ids]);
   });
+
+  describe('with cards that exist', () => {
+    const teamBoard = vi.fn(), linked = (cardId: string, extra: object = {}) => node('Box ' + cardId, 900, { reference: { kind: 'card', cardId }, ...extra });
+    const plan = (...cards: string[]): SketchRequest => ({ ...sketch, sketch: { boxes: [{ title: 'Start', text: '', shape: 'step' }, ...cards.map(cardId => ({ title: 'Früher ' + cardId, text: '', shape: 'card' as const, cardId }))],
+      lines: cards.map((_, i) => ({ from: 0, to: i + 1, label: '' })) } });
+    const boxes = () => [...host.querySelectorAll('.wb-proposal li')].map(item => item.textContent);
+    const sent = () => (mutate.mock.calls[0]![0] as { operation: { changes: WhiteboardChange[] } }).operation.changes;
+    beforeEach(() => {
+      saved = { ...saved, cardBoxesEnabled: true };
+      teamBoard.mockReset().mockResolvedValue({ cards: [{ id: 'c1', title: 'Münzschlitz bauen' }], columns: [], truncated: false });
+      Object.assign(window.studio, { teamBoard });
+    });
+
+    it('places the card itself, with the title it has now', async () => {
+      await start(drawn(plan('c1')));
+      expect(teamBoard).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'w', projectId: 'p', expectedMemberId: 'me' });
+      expect(boxes()).toEqual(['Ablauf', 'Start', 'Münzschlitz bauenVorhandene Karte', 'Start → Münzschlitz bauenNeu']);
+      await click(button('Übernehmen · 4'));
+      expect(sent()[2]).toMatchObject({ kind: 'create-node', title: 'Münzschlitz bauen', description: '', shape: 'card', cardId: 'c1' });
+      expect(sent()[1]).not.toHaveProperty('cardId');
+    });
+
+    it('reads no cards for the sketch of another project', async () => {
+      await start(drawn({ ...plan('c1'), projectId: 'other' }));
+      expect(teamBoard).not.toHaveBeenCalled();
+    });
+
+    it('draws an ordinary box for a card that is no longer open', async () => {
+      await start(drawn(plan('c1', 'gone')));
+      expect(boxes().slice(1, 4)).toEqual(['Start', 'Münzschlitz bauenVorhandene Karte', 'Früher gone']);
+    });
+
+    it.each([['the board is longer than what the server sends', { cards: [], columns: [], truncated: true }], ['the board cannot be read', null]])('leaves the check to the server when %s', async (_name, result) => {
+      if (result) teamBoard.mockResolvedValue(result); else teamBoard.mockRejectedValue(new Error('Coordinator is unavailable.'));
+      await start(drawn(plan('c1')));
+      expect(boxes()[2]).toBe('Früher c1Vorhandene Karte');
+    });
+
+    it('waits for the cards, and only for those of the sketch that is open', async () => {
+      const first = Promise.withResolvers<object>();
+      teamBoard.mockReturnValueOnce(first.promise);
+      await start(drawn(plan('c1')));
+      expect(find('.wb-proposal')).toBeNull();
+      const second = { ...plan('c1'), title: 'Zweiter' };
+      await act(async () => root.render(drawn(second)));
+      expect(boxes().slice(0, 3)).toEqual(['Zweiter', 'Start', 'Münzschlitz bauenVorhandene Karte']);
+      await act(async () => first.resolve({ cards: [], columns: [], truncated: false }));
+      expect(boxes()[2]).toBe('Münzschlitz bauenVorhandene Karte');
+      // What was read for the one before may be out of date by now.
+      const third = Promise.withResolvers<object>();
+      teamBoard.mockReturnValueOnce(third.promise);
+      await act(async () => root.render(drawn({ ...second, title: 'Dritter' })));
+      expect(boxes()[0]).toBe('Zweiter');
+      await act(async () => third.resolve({ cards: [{ id: 'c1', title: 'Münzeinwurf' }], columns: [], truncated: false }));
+      expect([boxes()[0], boxes()[2]]).toEqual(['Dritter', 'MünzeinwurfVorhandene Karte']);
+    });
+
+    it('does without the cards on an older team server, and does not send them there later either', async () => {
+      saved = { ...saved, cardBoxesEnabled: undefined };
+      const change: WhiteboardChange = { kind: 'create-node', id: 'n', title: 'Karte', x: 0, y: 0, cardId: 'c1' };
+      waiting = [{ mutationId: 'm1', state: 'uncertain', operation: { kind: 'change-set', changes: [change] } }, { mutationId: 'm2', state: 'uncertain', operation: { kind: 'change-set', changes: [{ ...change, cardId: undefined }] } }];
+      await start(drawn(plan('c1')));
+      expect(boxes()[2]).toBe('Früher c1');
+      const again = () => [...host.querySelectorAll<HTMLButtonElement>('.team-wb-outbox button')].filter(item => item.textContent === 'Erneut senden').map(item => item.disabled);
+      expect(again()).toEqual([true, false]);
+      saved = { ...saved, cardBoxesEnabled: true };
+      await board({});
+      expect(again()).toEqual([false, false]);
+    });
+
+    it('leads the lines to the boxes that are there, and shows them when nothing is missing', async () => {
+      const both = { ...plan('c1', 'c2'), sketch: { ...plan('c1', 'c2').sketch, boxes: plan('c1', 'c2').sketch.boxes.slice(1), lines: [{ from: 0, to: 1, label: '' }] } };
+      saved = { ...saved, nodes: [...saved.nodes, { ...linked('c1', { boardId: 'inside' }), id: 'deeper' }, linked('c1'), linked('c2', { y: 400 })] };
+      mutate.mockResolvedValue({ projectId: 'p', revision: 1, repeated: false, changed: 1 });
+      await start(drawn(both));
+      expect(boxes()).toHaveLength(1);
+      await click(button('Übernehmen · 1'));
+      expect(sent()).toMatchObject([{ kind: 'create-edge', sourceId: 'Box c1', targetId: 'Box c2' }]);
+      saved = { ...saved, edges: [{ ...line, id: 'there', sourceId: 'Box c1', targetId: 'Box c2' }] };
+      await board({});
+      close.mockReset();
+      await act(async () => root.render(drawn({ ...both })));
+      expect(find('.wb-proposal')).toBeNull();
+      expect(note()).toBe('Diese Skizze liegt schon auf dem Whiteboard.');
+      expect(props().nodes.find(item => item.selected)?.id).toBe('Box c1');
+      expect(close).toHaveBeenCalledOnce();
+    });
+  });
 });

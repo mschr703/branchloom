@@ -58,7 +58,7 @@ it('keeps suggested questions editable and sends only after Ctrl+Enter while sou
     expect(discussProject).toHaveBeenCalledOnce();
     expect(onBoardDiscussion).toHaveBeenCalledOnce();
     expect(mount.textContent).toContain('Review navigation');
-    expect(mount.textContent).toContain('task:task-1');
+    expect(mount.textContent).toContain('Aus der Antwort mit Aufgabe · Review navigation');
     expect(mount.querySelector<HTMLInputElement>('.project-chat-draft input')?.value).toBe('Navigation decision');
     expect(onSaveTask).not.toHaveBeenCalled();
     const info = mount.querySelector<HTMLButtonElement>('.project-chat-info')!;

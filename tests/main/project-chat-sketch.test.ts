@@ -11,7 +11,7 @@ import { sketchChanges } from '../../src/renderer/chat-sketch-layout';
 import { MAX_SKETCH_BOXES, readSketch } from '../../src/shared/chat-sketch';
 import type { ProjectChatInput } from '../../src/shared/project-chat';
 
-const box = (id: string, title: string, shape: string | null = 'step', text = '') => ({ box: id, title, text, shape });
+const box = (id: string, title: string, shape: string | null = 'step', text = '', card: string | null = null) => ({ box: id, title, text, shape, card });
 const line = (from: string, to: string, label = '') => ({ from, to, label });
 const boxes = [box('N1', 'Münze einwerfen'), box('N2', 'Reicht das Geld?', 'decision'), box('N3', 'Dose ausgeben', 'step', 'Mit Geräusch.'), box('N4', 'Rest anzeigen')];
 const lines = [line('N1', 'N2'), line('N2', 'N3', 'ja'), line('N2', 'N4', 'nein'), line('N4', 'N1')];
@@ -114,4 +114,60 @@ it('saves the previewed sketch in one step that can be taken back, below what is
   expect(Math.min(...saved.nodes.filter(node => node.id !== old.id).map(node => node.y))).toBeGreaterThan(old.y + 110);
   steps.step({ projectId: project.id, direction: 'undo' });
   expect(whiteboardSnapshot(store, project.id).nodes.map(node => node.title)).toEqual(['Alt']);
+});
+
+describe('a sketch with cards that exist', () => {
+  function withCards() {
+    const f = fixture(), columnId = f.store.snapshot(f.project.id).columns[0]!.id;
+    const [slot, output] = ['Münzschlitz bauen', 'Dosen ausgeben'].map(title => f.store.createCard({ projectId: f.project.id, columnId, title })) as unknown as [{ id: string }, { id: string }];
+    /** The board ID that the agent sees for a card. */
+    const number = (prompt: string, title: string) => new RegExp(`"(C\\d+)"[^\\]}]*"${title}"`, 'u').exec(prompt)![1]!;
+    return { ...f, columnId, slot, output, number };
+  }
+
+  it('links a box to the card it stands for, under its own title and without a second text', async () => {
+    const f = withCards(), first = await f.ask({});
+    const { reply, prompt } = await f.ask({ basis: 'project', suggestionLines: [line('N1', 'N2')],
+      suggestionBoxes: [box('N1', 'Schlitz', 'decision', 'Doppelt', f.number(first.prompt, 'Münzschlitz bauen')), box('N2', 'Rückgeld')] });
+    expect(reply.suggestion!.sketch!.boxes).toEqual([{ title: 'Münzschlitz bauen', text: '', shape: 'card', cardId: f.slot.id }, { title: 'Rückgeld', text: '', shape: 'step' }]);
+    // The card in the drawing is what the answer rests on.
+    expect(reply.sources.map(source => source.cardId)).toContain(f.slot.id);
+    expect(reply).not.toHaveProperty('unproven');
+    expect(prompt).toContain('stands for a card');
+  });
+
+  it('draws an ordinary box for a card that it does not know, that is archived or that already has one', async () => {
+    const f = withCards(), first = await f.ask({}), slot = f.number(first.prompt, 'Münzschlitz bauen');
+    f.store.setCardArchived({ id: f.output.id, archived: true });
+    const { reply } = await f.ask({ suggestionBoxes: [box('N1', 'Schlitz', 'step', '', slot), box('N2', 'Noch einmal', 'step', '', slot), box('N3', 'Fremd', 'step', '', 'C99'), box('N4', 'Alt', 'step', '', 'task:' + f.output.id)] });
+    expect(reply.suggestion!.sketch!.boxes.map(item => [item.title, item.cardId])).toEqual([['Münzschlitz bauen', f.slot.id], ['Noch einmal', undefined], ['Fremd', undefined], ['Alt', undefined]]);
+  });
+
+  it('knows archived cards when the question is about all of them, and places none', async () => {
+    const f = withCards();
+    f.store.setCardArchived({ id: f.output.id, archived: true });
+    const turns: ProjectChatInput['turns'] = [{ role: 'user', text: 'Zeichne alle Karten im Projekt, auch die archivierten.' }];
+    const number = f.number((await f.ask({}, { turns })).prompt, 'Dosen ausgeben');
+    const { reply } = await f.ask({ suggestionBoxes: [box('N1', 'Ausgabe', 'step', '', number), box('N2', 'Rückgeld')] }, { turns });
+    expect(reply.suggestion!.sketch!.boxes).toEqual([{ title: 'Ausgabe', text: '', shape: 'step' }, { title: 'Rückgeld', text: '', shape: 'step' }]);
+  });
+
+  it('still knows the cards of the open sketch on a board that is too long to hand over', async () => {
+    const f = withCards();
+    for (let i = 0; i < 305; i++) f.store.createCard({ projectId: f.project.id, columnId: f.columnId, title: 'Automaten Ablauf ' + i });
+    const sketch = { title: 'Ablauf', boxes: [{ title: 'Münzschlitz bauen', text: '', shape: 'card' as const, cardId: f.slot.id }, { title: 'Rückgeld', text: '', shape: 'step' as const }], lines: [] };
+    expect((await f.ask({})).prompt).not.toMatch(/"C\d+"[^\]}]*"Münzschlitz bauen"/u);
+    const { prompt } = await f.ask({}, { sketch });
+    const given = JSON.parse(/^Current sketch: (.*)$/mu.exec(prompt)![1]!) as { suggestionBoxes: { card: string | null }[] };
+    expect(given.suggestionBoxes.map(item => item.card)).toEqual([f.number(prompt, 'Münzschlitz bauen'), null]);
+  });
+
+  it('hands the cards back under the IDs that the agent knows, and forgets one that is gone', async () => {
+    const f = withCards(), sketch = { title: 'Ablauf', boxes: [{ title: 'Münzschlitz bauen', text: '', shape: 'card' as const, cardId: f.slot.id }, { title: 'Dosen ausgeben', text: '', shape: 'card' as const, cardId: f.output.id }], lines: [] };
+    f.store.setCardArchived({ id: f.output.id, archived: true });
+    const { prompt } = await f.ask({}, { sketch });
+    const given = JSON.parse(/^Current sketch: (.*)$/mu.exec(prompt)![1]!) as { suggestionBoxes: { card: string | null }[] };
+    expect(given.suggestionBoxes.map(item => item.card)).toEqual([f.number(prompt, 'Münzschlitz bauen'), null]);
+    expect(prompt.split('Current sketch: ')[1]).not.toContain(f.output.id);
+  });
 });

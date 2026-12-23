@@ -163,8 +163,12 @@ function parseReply(raw: string, { sources, board, ideas, agents, happened, scop
     const hit = byKey.get(id);
     return hit?.kind === 'task' ? changeable.cards.find(card => card.id === hit.cardId && !card.archivedAt) : undefined;
   }, changeable.references, changeable.columns);
-  // The card that would change supports the answer.
-  for (const { id } of change?.cards ?? []) cited.set(`task:${id}`, byKey.get(`task:${id}`)!);
+  const sketch = item.suggestionKind === 'canvas' ? readSketch(item.suggestionBoxes, item.suggestionLines, id => {
+    const hit = byKey.get(id);
+    return hit?.kind === 'task' && hit.cardId && !hit.archived ? { id: hit.cardId, title: hit.title } : undefined;
+  }) : undefined;
+  // The card that would change supports the answer, and so does one in the drawing.
+  for (const id of [...change?.cards.map(card => card.id) ?? [], ...sketch?.boxes.flatMap(box => box.cardId ?? []) ?? []]) cited.set(`task:${id}`, byKey.get(`task:${id}`)!);
   const activeCards = board?.rows.filter(row => row.note !== 'archived').length ?? 0;
   const order = orderedIdeas(item, ideas, activeCards);
   const organize = organizeGoal(item.organizeGoal, order.meant ? Infinity : activeCards);
@@ -176,7 +180,6 @@ function parseReply(raw: string, { sources, board, ideas, agents, happened, scop
     problem: scope === 'general' ? undefined : unknown.length ? `cited IDs that were not supplied (${JSON.stringify(unknown.slice(0, 5))})`
       : 'made a statement about this project without citing the supplied source behind it' };
   const kind = item.suggestionKind as 'none' | ProjectChatSuggestion['kind'];
-  const sketch = kind === 'canvas' ? readSketch(item.suggestionBoxes, item.suggestionLines) : undefined;
   const listedSteps = (steps as string[]).map(step => step.trim()).filter(Boolean);
   const suggestion: ProjectChatSuggestion | null = kind === 'change' ? change?.suggestion ?? null : scope !== 'general' && !run && kind !== 'none' && item.suggestionTitle.trim() && (item.suggestionBody.trim() || sketch)
     ? { kind, title: item.suggestionTitle.trim(), body: item.suggestionBody.trim(), ...(sketch
@@ -283,7 +286,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   // The board lists every card anyway. Only the ones with their plan text are worth repeating.
   const detailed = sources.filter(hit => !compact?.has(hit.sourceId));
   const board = snapshot && boardContext(snapshot.cards, snapshot.columns, question.text, { references: snapshot.references, arrivals: columnArrivals(store.db, input.projectId),
-    archived: asksForProjectPlan(question.text), keep: [...detailed.flatMap(hit => hit.kind === 'task' && hit.cardId ? [hit.cardId] : []), ...(Array.isArray(input.change?.cardIds) ? input.change.cardIds : [])] });
+    archived: asksForProjectPlan(question.text), keep: [...detailed.flatMap(hit => hit.kind === 'task' && hit.cardId ? [hit.cardId] : []), ...(Array.isArray(input.change?.cardIds) ? input.change.cardIds : []), ...sketch?.boxes.flatMap(box => box.cardId ?? []) ?? []] });
   const own = !!snapshot && localProject(store, input.projectId);
   const recent = [question.text, ...conversation.questions.slice(-2)];
   const ideas = own ? ideaContext(listIdeas(store, input.projectId), question.text, conversation.questions.slice(-2), mentionsIdeas(recent)) : undefined;
@@ -337,7 +340,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
     `Index state: ${JSON.stringify({ state: index.state, indexedAt: index.indexedAt, gitRef: index.gitRef, warning: index.warning })}`,
     `Sources: ${JSON.stringify(context)}`,
     ...(change ? [`Open change: ${JSON.stringify(change)}`] : []),
-    ...(sketch ? [`Current sketch: ${JSON.stringify({ suggestionTitle: sketch.title, ...describeSketch(sketch) })}`] : []),
+    ...(sketch ? [`Current sketch: ${JSON.stringify({ suggestionTitle: sketch.title, ...describeSketch(sketch, id => numbers.get(id)) })}`] : []),
     `Conversation: ${JSON.stringify(turns.map(({ role, text }) => ({ role, text })))}`,
   ].join('\n\n');
   const reply = await answered(prompt, { sources: detailed, board, ideas, agents, happened, scope, run: input.run !== undefined, changeable });

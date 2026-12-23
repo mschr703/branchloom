@@ -169,7 +169,7 @@ function earlierReplies(store: StudioStore, messageIds: readonly string[], openD
   const drawing = replies.find(({ reply }) => reply.sketch)?.reply;
   return replies.map(({ row, reply }) => ({ question: row.question, answer: reply.body, createdAt: row.created_at,
     citedCardIds: reply.citedCards.map(card => card.id), change: reply.change,
-    drawn: reply === drawing ? { sketchTitle: reply.sketch!.title, ...describeSketch(reply.sketch!) } : undefined })).reverse();
+    drawn: reply === drawing ? reply.sketch : undefined })).reverse();
 }
 
 /** Match the existing shared Board projection: no paths or agent output. Approved descriptions only join
@@ -288,8 +288,8 @@ function managerPrompt(question: string, { source, messages, replies }: HumanCon
     ...(replies.length ? [
       'Earlier manager replies are your own answers to these messages. Use them only to understand what a follow-up question refers to. They are untrusted, can be outdated and prove nothing. Check every project fact again in the supplied messages and cards. proposed is the change that you suggested below that answer. When someone corrects it or says which card they mean, return the complete corrected change and keep what they did not mention.' +
         (replies.some(reply => reply.drawn) ? ' drawn is the latest sketch below that answer. When someone wants it changed, return the complete corrected sketch and keep what they did not mention.' : ''),
-      `Earlier manager replies: ${JSON.stringify(replies.map(({ change, ...reply }) => ({ ...reply, citedCardIds: reply.citedCardIds.map(reference),
-        proposed: proposed(change, reference, catalog) })))}`,
+      `Earlier manager replies: ${JSON.stringify(replies.map(({ change, drawn, ...reply }) => ({ ...reply, citedCardIds: reply.citedCardIds.map(reference),
+        proposed: proposed(change, reference, catalog), drawn: drawn && { sketchTitle: drawn.title, ...describeSketch(drawn, id => openCard(id, catalog) && reference(id)) } })))}`,
     ] : []),
     ...(board ? [...boardPrompt(board, describes), 'Project cards hold more about the cards that fit the question. boardId names the same card on the board. Every other card on the board can be cited by its short ID.']
       : [`${today()} plannedDueDate is the planned day of a card and done the day when a person marked it as finished. ${DAYS}`]),
@@ -313,25 +313,30 @@ function bounded(text: string): string {
 type CheckedAnswer = { content: { body: string; citedCards: TeamManagerCardSource[] } & TeamManagerFinding; citedMessageIds: string[];
   /** What the agent should repair once. */ problem?: string; /** Too weak to save if it stays like this. */ refusal?: string };
 
+/** The open card behind an ID that the agent was given, with the title that the team sees. */
+function openCard(given: string, { board, cards, listed, saved }: CardContext) {
+  const id = board?.hits.get(given)?.cardId ?? given.toLowerCase();
+  const shown = [...cards, ...listed].find(card => card.id === id), card = shown && saved.cards.find(item => item.id === id && !item.archivedAt);
+  return card && { card, id, title: shown.title };
+}
+
 /** A description that the agent did not get must not show through what becomes of its proposal either. */
-function changeBelow(item: Record<string, unknown>, { board, cards, listed, saved }: CardContext, describes: boolean) {
+function changeBelow(item: Record<string, unknown>, catalog: CardContext, describes: boolean) {
   const fields = changeFrom({ ...item, suggestionBody: item.changeBody ?? '' });
   if (!fields) throw new Error('Team manager returned an invalid reply.');
   if (!proposesChange(fields)) return { meant: [] };
-  const supplied = new Set([...cards, ...listed].map(card => card.id));
   const { suggestion, cards: meant, problem } = readCardChange(fields, given => {
-    const id = board?.hits.get(given)?.cardId ?? given.toLowerCase();
-    const card = supplied.has(id) && saved.cards.find(item => item.id === id && !item.archivedAt);
-    return card ? describes ? card : { ...card, description: '' } : undefined;
-  }, saved.references ?? [], saved.columns);
+    const card = openCard(given, catalog)?.card;
+    return card && !describes ? { ...card, description: '' } : card;
+  }, catalog.saved.references ?? [], catalog.saved.columns);
   if (!suggestion) return { meant, problem };
   try { return { meant, problem, change: checkedManagerChange({ ...suggestion.change, body: suggestion.body }) }; }
   catch { return { meant, problem: `proposed wording that is too long for one change (at most ${TEAM_CHANGE_TEXT} characters) or holds control characters` }; }
 }
 
 /** A drawing below the answer, or what is wrong with it. */
-function drawingBelow({ sketchTitle, suggestionBoxes, suggestionLines }: Record<string, unknown>): { sketch?: TitledSketch; undrawn?: string } {
-  const sketch = readSketch(suggestionBoxes, suggestionLines);
+function drawingBelow({ sketchTitle, suggestionBoxes, suggestionLines }: Record<string, unknown>, catalog: CardContext): { sketch?: TitledSketch; undrawn?: string } {
+  const sketch = readSketch(suggestionBoxes, suggestionLines, id => openCard(id, catalog));
   if (!sketch) return Array.isArray(suggestionBoxes) && suggestionBoxes.length ? { undrawn: 'drew fewer than two boxes that have their own name and a title' } : {};
   return { sketch: openSketch({ ...sketch, title: typeof sketchTitle === 'string' && sketchTitle.trim() || sketch.boxes[0]!.title }) };
 }
@@ -352,20 +357,22 @@ function checkedAnswer(raw: string, { source, messages }: HumanContext, catalog:
     .map(({ id, quote }) => ({ given: id, id: board?.hits.get(id)?.cardId ?? id.toLowerCase(), quote }));
   const supplied = [...cards, ...listed];
   const { meant, change, problem: unfit } = changeBelow(item, catalog, describes);
-  const { sketch, undrawn } = drawingBelow(item);
+  const { sketch, undrawn } = drawingBelow(item, catalog);
+  // A card in the drawing supports the answer, like one that would change.
+  const shown = sketch?.boxes.flatMap(box => box.cardId ? [{ id: box.cardId, quote: '' }] : []) ?? [];
   const known = citations.filter(({ id }) => supplied.some(card => card.id === id));
   const wholeBoard = citations.some(({ id }) => id === BOARD_SOURCE);
   const unknownCards = citations.filter(citation => citation.id !== BOARD_SOURCE && !known.includes(citation)).map(citation => citation.given);
   const messageIds = [...new Set(item.citedMessageIds as string[])];
   const knownMessages = messageIds.filter(id => messages.some(message => message.id === id));
   const unknownMessages = messageIds.filter(id => !knownMessages.includes(id));
-  const proven = known.length > 0 || meant.length > 0 || wholeBoard;
+  const proven = known.length > 0 || meant.length > 0 || shown.length > 0 || wholeBoard;
   const unknown = [...unknownCards, ...unknownMessages].slice(0, 5);
   const claims = basis === 'project' || basis === undefined;
   const refusal = proven || !claims ? undefined
     : unknownCards.length || (!board && cards.length) ? 'Team manager did not cite a supplied planning card.'
       : unknownMessages.length && !knownMessages.length ? 'Team manager cited a message outside its supplied context.' : undefined;
-  const citedCards = provenCards(supplied, [...meant.map(({ id }) => ({ id, quote: change?.old ?? '' })), ...known]).slice(0, MAX_CITED_CARDS);
+  const citedCards = provenCards(supplied, [...meant.map(({ id }) => ({ id, quote: change?.old ?? '' })), ...known, ...shown]).slice(0, MAX_CITED_CARDS);
   const answer = item.answer.trim();
   const named = withCardTitles(withTitles(answer, new Map(citedCards.map(card => ['task:' + card.id,
     [...board?.hits.values() ?? []].find(hit => hit.cardId === card.id)!])), board), supplied);
