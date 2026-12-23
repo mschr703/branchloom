@@ -233,11 +233,11 @@
 }
 .team-shared-whiteboard .team-wb-heading { flex-wrap: wrap; }
 .team-shared-whiteboard .team-wb-status { flex-wrap: wrap; flex-shrink: 1; }
-.team-wb-status .wb-key-list { left: 0; right: auto; }
+/* The status sits at either end of the heading, so the list hangs from the heading and stays inside the window. */
+.team-wb-status .wb-key-menu { position: static; }
 .wb-key-menu button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 @media (max-height: 780px), (max-width: 600px) {
   .sketch-tools .sketch-shortcuts { padding-block: 4px; }
-  .team-wb-status .wb-key-list { left: -65px; }
 }
 
 /* Laid over the board so that a finished save never moves an element. */

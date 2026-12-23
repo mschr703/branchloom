@@ -26,6 +26,7 @@ import type { TeamPlanRequest, TeamWhiteboardMutationResult, TeamWhiteboardNode,
 import { NO_TEAM_STEPS, rememberTeamStep, teamStepOperation, teamWhiteboardStep, tookTeamStep, type TeamStepDirection } from '../../shared/team-whiteboard-steps';
 import { TeamWhiteboardBatch } from './TeamWhiteboardBatch';
 import { TeamPlanBundleComposer } from './TeamPlanBundleComposer';
+import { useKeyHints } from './ShortcutKeys';
 import { whiteboardFit, WhiteboardShortcuts, useWhiteboardKeys } from './WhiteboardShortcuts';
 import { WhiteboardUndo } from './WhiteboardUndo';
 import { TeamWhiteboardAiDiscussion } from './TeamWhiteboardAiDiscussion';
@@ -187,6 +188,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   canAcceptPlan = false, onOpenCard, openNodeId, registerLeaveGuard, projectMembers }: TeamSharedWhiteboardProps) {
   const tx = useWorkspaceText();
   const hints = useWhiteboardHints();
+  const { hint, aria } = useKeyHints();
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
   const [snapshot, setSnapshot] = useState<TeamWhiteboardSnapshot | null>(null);
@@ -1171,7 +1173,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     try {
       const result = await window.studio.mutateTeamWhiteboard({ workspaceId, projectId, expectedMemberId: memberId, mutationId, operation });
       if (generation.current !== scope) return;
-      const applied = proposalText.teamApplied + (keepStep(operation, result) ? ' ' + proposalText.teamUndo : '');
+      const applied = proposalText.teamApplied + (keepStep(operation, result) && proposalText.teamUndo ? ' ' + proposalText.teamUndo : '');
       const removed = new Set(changes.filter(change => change.kind === 'delete-node').map(change => change.id));
       const created = changes.filter(change => change.kind === 'create-node').map(change => change.id);
       const ids = [...selectedIdsRef.current.filter(id => !removed.has(id)), ...created].sort();
@@ -1284,8 +1286,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       {marked.length > 1 ? (canAcceptPlan || canProposePlan) && <button type="button" disabled={batchDisabled} onClick={() => setBatchOpen(true)}>
         <LayoutList size={18} aria-hidden="true" /><span>{tx('Sammelvorschau')}</span></button>
         : marked.length ? <>
-          {writable && linkNodes.length > 1 && <button type="button" disabled={!connector.available} onClick={toggleConnector} aria-keyshortcuts="V"
-            title={tx('Verbinden') + ' (V) · ' + hints.connect}><Link2 size={18} aria-hidden="true" /><span>{tx('Verbinden')}</span></button>}
+          {writable && linkNodes.length > 1 && <button type="button" disabled={!connector.available} onClick={toggleConnector} aria-keyshortcuts={aria('wb:connect')}
+            title={tx('Verbinden') + hint('wb:connect') + ' · ' + hints.connect}><Link2 size={18} aria-hidden="true" /><span>{tx('Verbinden')}</span></button>}
           {linkedCardId && onOpenCard && <button type="button" onClick={() => onOpenCard(linkedCardId)}>
             <ArrowRight size={18} aria-hidden="true" /><span>{tx('Karte')}</span></button>}
           {removable && <ConfirmRemoval key={selected.id + '/' + selected.revision} label="Entwurf" short={tx('Entfernen')}

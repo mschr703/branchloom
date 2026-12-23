@@ -164,10 +164,10 @@ it('resets everything at once and can take that back', async () => {
 });
 
 it('survives damaged and outdated saved values', async () => {
-  for (const saved of ['{', 'null', '[]', '"x"', { search: 'Mod+J' }, { search: [7, 'nope'] }, { gone: ['Mod+J'] }, { 'wb:fit': ['Mod+J'] }]) {
+  for (const saved of ['{', 'null', '[]', '"x"', { search: 'Mod+J' }, { search: [7, 'nope'] }, { gone: ['Mod+J'] }, { linkNote: ['Mod+J'] }]) {
     const s = await start(saved);
     expect(s.shortcutKeys('search'), JSON.stringify(saved)).toEqual(['Mod+K']);
-    expect(s.shortcutKeys('wb:fit')).toEqual(['F']);
+    expect(s.shortcutKeys('linkNote')).toEqual(['Mod+K']);
   }
   // A combination that is no longer allowed is dropped, the rest stays.
   expect((await start({ search: ['Mod+C', 'Mod+J'] })).shortcutKeys('search')).toEqual(['Mod+J']);

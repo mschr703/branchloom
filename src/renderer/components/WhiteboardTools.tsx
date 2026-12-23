@@ -1,9 +1,12 @@
+import type { ShortcutId } from '../shortcuts';
+import { useUiLanguage } from '../ui-language';
 import { useWorkspaceText } from '../workspace-language';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckSquare2, Columns2, Diamond, Image, Keyboard, Minus, Plus, Spline, Square, SquareDashedMousePointer, StickyNote, TextCursorInput, Workflow, X } from 'lucide-react';
 import type { WhiteboardNodeShape } from '../../shared/types';
 import { useWhiteboardHints } from './whiteboard-tool-language';
+import { ShortcutKeys, useKeyHints } from './ShortcutKeys';
 import { openWhiteboardKeys } from './WhiteboardShortcuts';
 import './whiteboard-tools.css';
 
@@ -25,13 +28,14 @@ export function WhiteboardSelectAll({ total, selected, onSelect, onClear, team }
 }) {
   const tx = useWorkspaceText();
   const hints = useWhiteboardHints();
+  const { hint, aria } = useKeyHints();
   const all = total > 0 && selected === total;
   const label = all && onClear ? tx('Auswahl aufheben') : tx('Alle auswählen');
-  const title = !total ? hints.empty : label + (all && onClear ? '' : ' (Ctrl A)');
+  const title = !total ? hints.empty : label + (all && onClear ? '' : hint('wb:selectAll'));
   const [rail, setRail] = useState<Element | null>(null);
   // An empty board keeps the button reachable and answers with the reason instead of staying silent.
   return <><button type="button" className={team ? 'team-wb-select-all' : 'wb-select-all'}
-    disabled={total > 0 && !onSelect} aria-disabled={!total || undefined} title={title} aria-keyshortcuts="Control+A Meta+A"
+    disabled={total > 0 && !onSelect} aria-disabled={!total || undefined} title={title} aria-keyshortcuts={aria('wb:selectAll')}
     aria-label={label} aria-description={!total ? hints.empty : selected ? hints.selected + ' · ' + selected : undefined}
     aria-pressed={all} onBlur={() => setRail(null)}
     onClick={event => { if (!total) setRail(event.currentTarget.closest('.sketch-tools')); else if (all && onClear) onClear(); else onSelect?.(); }}>
@@ -48,7 +52,9 @@ export function WhiteboardTools(props: ToolProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const palette = useRef<HTMLDivElement>(null);
   const prefix = team ? 'team-wb' : 'wb';
-  const keys: Partial<Record<Tool, string>> = { note: 'N', text: 'T', column: 'C', checklist: 'K', line: 'L' };
+  const language = useUiLanguage();
+  const { hint, aria } = useKeyHints();
+  const keys: Partial<Record<Tool, ShortcutId>> = { note: 'wb:note', text: 'wb:text', column: 'wb:column', checklist: 'wb:list', line: 'wb:line' };
   const adding = !disabled && !props.connecting && (team || !props.drawing);
   const paletteId = prefix + '-tool-palette';
 
@@ -66,8 +72,9 @@ export function WhiteboardTools(props: ToolProps) {
     trigger.current?.focus({ preventScroll: true });
   }
   function tool(id: Tool, name: string, label: string, icon: ReactNode, onClick: () => void, enabled = adding) {
+    const key = keys[id];
     return <button key={id} type="button" className={prefix + '-tool-shortcut'} data-tool={id} disabled={!enabled}
-      title={name + (keys[id] ? ' (' + keys[id] + ')' : '') + tx(' · klicken oder ziehen')} aria-keyshortcuts={keys[id]} aria-label={name} aria-pressed={id === 'line' && !team ? props.drawing : undefined}
+      title={name + (key ? hint(key) : '') + tx(' · klicken oder ziehen')} aria-keyshortcuts={key && aria(key)} aria-label={name} aria-pressed={id === 'line' && !team ? props.drawing : undefined}
       draggable={enabled} onDragStart={(event) => { event.dataTransfer.setData(dragType, id); event.dataTransfer.effectAllowed = 'copy'; }}
       onClick={onClick}>{icon}<span>{label}</span></button>;
   }
@@ -82,7 +89,7 @@ export function WhiteboardTools(props: ToolProps) {
     <div className="sketch-shortcuts">
       {props.selection}
       <button className={prefix + '-tool-connect'} type="button" aria-pressed={props.connecting} disabled={props.connectDisabled} onClick={props.onConnect}
-        aria-keyshortcuts="V" aria-label={tx('Verbinden')} title={tx('Verbinden') + ' (V) · ' + hints.connect}><Spline /><span>{tx('Verbinden')}</span></button>
+        aria-keyshortcuts={aria('wb:connect')} aria-label={tx('Verbinden')} title={tx('Verbinden') + hint('wb:connect') + ' · ' + hints.connect}><Spline /><span>{tx('Verbinden')}</span></button>
       <button ref={trigger} className={prefix + '-tool-add'} type="button" disabled={!adding} aria-label={tx('Elemente hinzufügen')}
         aria-expanded={open} aria-controls={paletteId} title={tx('Elemente hinzufügen')} onClick={() => onOpenChange(!open)}><Plus /><span>{tx('Mehr')}</span></button>
       <hr />
@@ -104,7 +111,7 @@ export function WhiteboardTools(props: ToolProps) {
       {props.children}
       <button type="button" className="sketch-key-help" onClick={event => {
         close(); openWhiteboardKeys(event.currentTarget);
-      }}><Keyboard size={16} aria-hidden="true" />{tx('Tastenkürzel')}<kbd>?</kbd></button>
+      }}><Keyboard size={16} aria-hidden="true" />{tx('Tastenkürzel')}<ShortcutKeys id="wb:help" language={language} /></button>
     </div>}
   </div>;
 }

@@ -13,6 +13,7 @@ import { WHITEBOARD_CHANGES_CONFLICT } from '../../shared/whiteboard-changes';
 import { useWhiteboardHints } from './whiteboard-tool-language';
 import { WhiteboardBoardMap } from './WhiteboardBoardMap';
 import { WhiteboardLocalBatch } from './WhiteboardLocalBatch';
+import { useKeyHints } from './ShortcutKeys';
 import { whiteboardFit, WhiteboardShortcuts, useWhiteboardKeys } from './WhiteboardShortcuts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlow, Background, Controls, MiniMap, MarkerType, NodeChangeset, NodeResizer, Position, SelectionMode, useNodesState, type Connection, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
@@ -1670,6 +1671,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
     if (latestProjectId.current === projectId) setBoard(next);
   }
   const hints = useWhiteboardHints();
+  const { hint, aria } = useKeyHints();
   const shortcutsEnabled = readyForCanvasAction && !connector.picking && !toolPaletteOpen;
   // Applied edits can be taken back while their selection is still open.
   const stepsEnabled = shortcutsEnabled || (selectArea && !busy && !loading && !autoSaving && !areaBusy && !batchOpen && !review.open);
@@ -1723,7 +1725,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, openN
             {selectedNode?.contentKind === 'image' ? <button type="button" disabled={busy || contentDirty || geometryPending} onClick={() => void replaceImage()}><ImageIcon size={18} aria-hidden="true" /><span>{tx('Ersetzen')}</span></button> : null}
             {selectedSection ? <><button type="button" disabled={busy} draggable={!busy} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, 'note'); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => addNode('note')}><StickyNote size={18} aria-hidden="true" /><span>{tx('Notiz')}</span></button><button type="button" disabled={busy} draggable={!busy} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, 'checklist'); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => addChecklistNode()}><CheckSquare2 size={18} aria-hidden="true" /><span>{tx('Liste')}</span></button><button type="button" disabled={busy} draggable={!busy} onDragStart={(event) => { event.dataTransfer.setData(shapeDragType, 'image'); event.dataTransfer.effectAllowed = 'copy'; }} onClick={() => void chooseImage()}><ImageIcon size={18} aria-hidden="true" /><span>{tx('Bild')}</span></button></> : null}
             {selectedNode && board.nodes.length > 1 && <button type="button" disabled={!connector.available} aria-pressed={connector.picking}
-              onClick={toggleConnector} aria-keyshortcuts="V" title={tx('Verbinden') + ' (V) · ' + hints.connect}><Link2 size={18} /><span>{tx('Verbinden')}</span></button>}
+              onClick={toggleConnector} aria-keyshortcuts={aria('wb:connect')} title={tx('Verbinden') + hint('wb:connect') + ' · ' + hints.connect}><Link2 size={18} /><span>{tx('Verbinden')}</span></button>}
             {selectedNode?.materialUrl ? <button type="button" onClick={() => void openMaterial()}><ExternalLink size={18} aria-hidden="true" /><span>{tx('Öffnen')}</span></button> : null}
             {selectedNode?.planState === 'draft' ? <button type="button" disabled={busy || contentDirty || geometryPending} onClick={acceptNodeDraft}><CheckSquare2 size={18} aria-hidden="true" /><span>{tx('Plan')}</span></button> : null}
             {selectedNode?.reference?.kind === 'card' ? <button type="button" onClick={() => { if (selectedNode.reference?.kind === 'card') onOpenCard(selectedNode.reference.cardId); }}><ArrowRight size={18} aria-hidden="true" /><span>{tx('Karte')}</span></button> : canPromoteSelectedNode ? <button type="button" onClick={() => { setPromoteOpen(true); setTimeout(() => focusDetail('promote'), 0); }}><ArrowRight size={18} aria-hidden="true" /><span>Board</span></button> : null}

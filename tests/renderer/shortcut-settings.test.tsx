@@ -40,8 +40,8 @@ it('lists every shortcut by area and says which ones are fixed', async () => {
   expect([...host.querySelectorAll('h4')].map(item => item.textContent)).toEqual(['Überall', 'Auf dem Board', 'Beim Schreiben', 'Im Terminal', 'Ansichten öffnen', 'Auf dem Whiteboard']);
   expect(row('Im Projekt suchen').querySelector('kbd')?.textContent).toBe('Strg K');
   expect(row('Board öffnen').textContent).toContain('Nicht belegt');
-  expect(row('Alles einpassen').textContent).toContain('Fest');
-  expect(button(row('Alles einpassen'), 'Ändern')).toBeUndefined();
+  expect(row('In einer Notiz eine andere Notiz verknüpfen').textContent).toContain('Fest');
+  expect(button(row('In einer Notiz eine andere Notiz verknüpfen'), 'Ändern')).toBeUndefined();
 });
 
 it('finds actions by name and by key', async () => {

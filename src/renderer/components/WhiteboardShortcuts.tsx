@@ -1,36 +1,31 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Keyboard, Redo2, Scan, SquareDashedMousePointer, Undo2 } from 'lucide-react';
+import { isShortcut } from '../shortcuts';
+import { useUiLanguage } from '../ui-language';
 import { useWorkspaceText } from '../workspace-language';
+import { ShortcutKeys, useKeyHints } from './ShortcutKeys';
 import { useWhiteboardHints } from './whiteboard-tool-language';
 
 // React Flow interprets numeric padding in pixels. Leave room on every side, even in a narrow pane.
 export const whiteboardFit = { padding: '8%', maxZoom: 1 } as const;
 
-type Actions = {
-  selectAll?: () => void; fit: () => void; note?: () => void; text?: () => void; column?: () => void;
-  list?: () => void; line?: () => void; connect?: () => void; escape?: () => void; undo?: () => void; redo?: () => void;
-};
+const commands = ['selectAll', 'fit', 'note', 'text', 'column', 'list', 'line', 'connect', 'undo', 'redo'] as const;
+type Actions = { [command in typeof commands[number] | 'escape']?: () => void };
 
 export function openWhiteboardKeys(from: Element) {
   from.closest('.wb-view,.team-shared-whiteboard')?.querySelector<HTMLButtonElement>('.wb-key-trigger')?.click();
 }
 
-type KeyPress = Pick<KeyboardEvent, 'target' | 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'repeat'
+type KeyPress = Pick<KeyboardEvent, 'target' | 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'repeat'
   | 'defaultPrevented' | 'preventDefault' | 'stopPropagation'>;
 
 function runKey(event: KeyPress, view: Element, actions: Actions) {
   const { target } = event;
-  if (event.defaultPrevented || event.repeat || event.altKey || !(target instanceof Element) ||
+  if (event.defaultPrevented || event.repeat || !(target instanceof Element) ||
     target.closest('input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[role=dialog],.sketch-palette,.wb-inspector,.team-wb-inspector,.wb-board-map')) return;
-  const key = event.key.toLowerCase();
-  const ctrl = event.ctrlKey || event.metaKey;
-  const commands: Record<string, (() => void) | undefined> = {
-    n: actions.note, t: actions.text, c: actions.column, l: actions.line, v: actions.connect, f: actions.fit, k: actions.list, escape: actions.escape,
-  };
-  const action = ctrl ? (key === 'z' ? event.shiftKey ? actions.redo : actions.undo
-    : event.shiftKey ? undefined : key === 'a' ? actions.selectAll : key === 'y' ? actions.redo : undefined)
-    : key === '?' ? () => openWhiteboardKeys(view)
-      : !event.shiftKey && Object.hasOwn(commands, key) ? commands[key] : undefined;
+  const command = commands.find(name => isShortcut(`wb:${name}`, event));
+  const action = command ? actions[command] : isShortcut('wb:help', event) ? () => openWhiteboardKeys(view)
+    : event.key === 'Escape' && !(event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) ? actions.escape : undefined;
   if (!action) return;
   event.preventDefault();
   event.stopPropagation();
@@ -69,7 +64,9 @@ export function useWhiteboardKeys(actions: Actions, enabled = true) {
 
 export function WhiteboardShortcuts({ actions, team = false, steps = !team }: { actions: Actions; team?: boolean; steps?: boolean }) {
   const tx = useWorkspaceText();
+  const language = useUiLanguage();
   const hints = useWhiteboardHints();
+  const { hint, aria } = useKeyHints();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -79,13 +76,11 @@ export function WhiteboardShortcuts({ actions, team = false, steps = !team }: { 
     document.addEventListener('pointerdown', away, true);
     return () => document.removeEventListener('pointerdown', away, true);
   }, []);
-  const rows: Array<[keyof Actions, string, string]> = [
-    ['selectAll', 'Ctrl A', tx('Alle Boxen auswählen')], ['fit', 'F', tx('Alles einpassen')],
-    ['note', 'N', tx('Notiz hinzufügen')], ['text', 'T', tx('Text hinzufügen')],
-    ['column', 'C', tx('Spalte hinzufügen')], ['list', 'K', tx('Aufgabenliste hinzufügen')],
-    ['line', 'L', tx('Linie zeichnen')], ['connect', 'V', tx('Verbinden')],
-    ['undo', 'Ctrl Z', hints.undo], ['redo', 'Ctrl Shift Z', hints.redo],
-  ];
+  const names: Record<typeof commands[number], string> = {
+    selectAll: tx('Alle Boxen auswählen'), fit: tx('Alles einpassen'), note: tx('Notiz hinzufügen'), text: tx('Text hinzufügen'),
+    column: tx('Spalte hinzufügen'), list: tx('Aufgabenliste hinzufügen'), line: tx('Linie zeichnen'), connect: tx('Verbinden'),
+    undo: hints.undo, redo: hints.redo,
+  };
   return <div ref={root} className="wb-key-menu" onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hide();
   }} onKeyDown={event => {
@@ -94,18 +89,18 @@ export function WhiteboardShortcuts({ actions, team = false, steps = !team }: { 
     }
   }}>
     <button ref={trigger} className="wb-key-trigger" type="button" aria-expanded={open}
-      title={tx('Tastenkürzel') + ' (?)'} aria-label={tx('Tastenkürzel')} onClick={() => {
+      title={tx('Tastenkürzel') + hint('wb:help')} aria-keyshortcuts={aria('wb:help')} aria-label={tx('Tastenkürzel')} onClick={() => {
         trigger.current?.focus({ preventScroll: true });
         setOpen(value => !value);
       }}><Keyboard size={18}/></button>
     <div hidden={!open} className="wb-key-list" role="group" aria-label={tx('Tastenkürzel')}>
       <strong>{tx('Tastenkürzel')}</strong>
-      {rows.filter(([id]) => (!team || !['list', 'line'].includes(id)) && (steps || !['undo', 'redo'].includes(id))).map(([id, key, label]) =>
+      {commands.filter(id => (!team || !['list', 'line'].includes(id)) && (steps || !['undo', 'redo'].includes(id))).map(id =>
         <button type="button" key={id} disabled={!actions[id]} onClick={() => {
           hide(); trigger.current?.focus({ preventScroll: true }); actions[id]?.();
         }}>{id === 'fit' ? <Scan size={15}/> : id === 'selectAll' ? <SquareDashedMousePointer size={15}/>
           : id === 'undo' ? <Undo2 size={15}/> : id === 'redo' ? <Redo2 size={15}/> : null}
-          <span>{label}</span><kbd>{key}</kbd></button>)}
+          <span>{names[id]}</span><ShortcutKeys id={`wb:${id}`} language={language} /></button>)}
     </div>
   </div>;
 }

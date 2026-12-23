@@ -20,14 +20,16 @@ Dieselbe Taste darf in Bereichen, die nie gleichzeitig zuhören, Verschiedenes t
 | Beim Schreiben | Senden mit Strg+Enter | Mit Strg oder Alt, oder eine F-Taste |
 | Im Terminal | Terminal verlassen mit F6 | F-Tasten oder Strg mit Umschalt. Alles andere gehört dem laufenden Programm. |
 | Ansichten öffnen | Nichts | Wie „Überall“ |
-| Auf dem Whiteboard | Feste Tasten | Noch nicht änderbar |
+| Auf dem Whiteboard | Notiz mit N, Text mit T, Spalte mit C, Liste mit K, Linie mit L, Verbinden mit V, Einpassen mit F, alle auswählen mit Strg+A, Rückgängig mit Strg+Z, Wiederholen mit Strg+Umschalt+Z oder Strg+Y, Übersicht mit ? | Auch einzelne Buchstaben, aber nicht Enter, Leertaste, Pfeile und Entf |
 
 - Kürzel aus „Überall“ wirken auch beim Schreiben, aber nie in einem Terminal. In der Webvorschau erkennt Branchloom nur das Kürzel der Projektsuche, alle anderen Tasten bekommt die Webseite.
 - Solange eine Eingabehilfe Zeichen zusammensetzt, etwa für Chinesisch oder Japanisch, löst kein Kürzel etwas aus. Zum Aufnehmen muss die direkte Eingabe aktiv sein.
 - Auf kyrillischen Tastaturen zählt der Platz der Taste, auf lateinischen der aufgedruckte Buchstabe. AltGr und Strg mit Alt sind ausgeschlossen, weil Windows beides nicht unterscheidet.
+- Auf dem Whiteboard gelten die Tasten, solange du auf der Fläche arbeitest, nie beim Schreiben in einer Box oder im Chat. Knöpfe und Hinweise nennen immer die Taste, die gerade gilt.
 - Tasten von Windows, vom Fenstermenü und von der Textbearbeitung sind gesperrt, zum Beispiel Strg+C, Strg+Z, Strg+R und Alt+F4.
 - Das Terminal behält immer mindestens ein Kürzel zum Verlassen. Sonst käme man mit der Tastatur nicht mehr heraus.
 
 ## Noch nicht einstellbar
 
-- Die Tasten des Whiteboards und Strg+K zum Verknüpfen in einer Notiz sind fest. Sie stehen in der Liste und zählen bei der Konfliktprüfung mit. Nur das Verknüpfen gewinnt in seinem eigenen Textfeld gegen die Projektsuche.
+- Strg+K zum Verknüpfen in einer Notiz ist fest. Es steht in der Liste und zählt bei der Konfliktprüfung mit. In seinem eigenen Textfeld gewinnt es gegen die Projektsuche.
+- Auf dem Whiteboard beendet Esc immer Auswahl und Verbinden. Strg+V fügt dort immer ein Bild ein.

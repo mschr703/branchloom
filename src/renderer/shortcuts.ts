@@ -19,7 +19,7 @@ interface Shortcut {
   /** Without a key, nobody could reach what comes next. */
   required?: true;
 }
-const whiteboard = (id: ShortcutId, ...keys: Combo[]): Shortcut => ({ id, area: 'whiteboard', keys, fixed: true });
+const whiteboard = (id: ShortcutId, ...keys: Combo[]): Shortcut => ({ id, area: 'whiteboard', keys });
 
 /** Every new action starts without a key. An update must not give a known key a new meaning. */
 const table: Shortcut[] = [
@@ -48,17 +48,20 @@ const reserved = new Set(['Mod+C', 'Mod+V', 'Mod+Shift+V', 'Mod+Shift+C', 'Mod+X
   'Mod+Shift+I', 'Mod+W', 'Mod+Q', 'Mod+M', 'Mod+H', 'Mod+0', 'Mod+Plus', 'Mod+-', 'F10', 'F11', 'F12', 'Alt+F4', 'Alt+Space', 'Alt+Enter',
   'Alt+ArrowLeft', 'Alt+ArrowRight', 'Alt+F', 'Alt+E', 'Alt+V', 'Alt+W', 'Alt+H', 'Mod+ArrowLeft', 'Mod+ArrowRight', 'Mod+Shift+ArrowLeft',
   'Mod+Shift+ArrowRight', 'Mod+Home', 'Mod+End', 'Mod+Delete', 'Shift+Insert', 'Shift+Delete', 'Mod+Insert']);
+/** The canvas holds no text, so these keys are free to act on boxes there. */
+const onCanvas = new Set(['Mod+A', 'Mod+Z', 'Mod+Shift+Z', 'Mod+Y']);
 const functionKey = /(?:^|\+)F\d+$/;
 const navigationKey = /^(?:Shift\+)?(?:Enter|Space|Arrow\w+|Home|End|Page\w+)$/;
 
 export type ShortcutProblem = { kind: 'taken'; combo: Combo; by: ShortcutId }
-  | { kind: 'reserved' | 'modifier' | 'navigation' | 'shell' | 'required'; combo: Combo };
+  | { kind: 'reserved' | 'modifier' | 'navigation' | 'canvas' | 'shell' | 'required'; combo: Combo };
 type Saved = Partial<Record<ShortcutId, Combo[]>>;
 
 function unsuitable({ area }: Shortcut, combo: Combo): ShortcutProblem | null {
-  if (reserved.has(combo)) return { kind: 'reserved', combo };
+  if (reserved.has(combo) && !(area === 'whiteboard' && onCanvas.has(combo))) return { kind: 'reserved', combo };
   if (area === 'terminal') return functionKey.test(combo) || combo.startsWith('Mod+Shift+') ? null : { kind: 'shell', combo };
   if (area === 'board') return navigationKey.test(combo) ? { kind: 'navigation', combo } : null;
+  if (area === 'whiteboard') return navigationKey.test(combo) || combo === 'Delete' ? { kind: 'canvas', combo } : null;
   return functionKey.test(combo) || /^(?:Mod|Alt)\+/.test(combo) ? null : { kind: 'modifier', combo };
 }
 
@@ -146,7 +149,7 @@ export const restoreShortcuts = (before: ReturnType<typeof resetAllShortcuts>) =
 /** Up to two free combinations close to the one that did not work. */
 export function freeShortcuts(id: ShortcutId, combo: Combo): Combo[] {
   const key = combo.replace(/^(?:Mod\+|Alt\+)?(?:Shift\+)?/, '');
-  const near = [`Mod+Shift+${key}`, `Alt+${key}`, `Alt+Shift+${key}`, 'F8', 'F9', 'F7'];
+  const near = [...(shortcutArea(id) === 'whiteboard' ? [`Shift+${key}`] : []), `Mod+Shift+${key}`, `Alt+${key}`, `Alt+Shift+${key}`, 'F8', 'F9', 'F7'];
   return near.filter(option => isCombo(option) && !shortcutProblem(id, option)).slice(0, 2);
 }
 
