@@ -112,7 +112,7 @@ export interface ProjectPackagePreview {
   version?: 1 | 2 | 3; templates?: number; links?: number;
 }
 export interface ProjectPackageExportResult { file: string; columns: number; cards: number; notes: number; workflows: number }
-export interface ProjectSnapshot { projectLabels?: import('./project-labels').ProjectLabel[]; columnOrderRevision?: string; references?: string[]; cardAgents?: Record<string, import('./card-agent-choice').CardAgentChoice>; earlierCardAgents?: Record<string, import('./card-agent-choice').CardAgentChoice>; cardWorkspaces?: Record<string, import('./card-workspace').CardWorkspaceChoice>; phaseRules?: Record<string, import('./phase-rules').PhaseRules>; phaseWaits?: Record<string, import('./phase-rules').PhaseWait>; /** Cards whose column a person confirmed with a passage of the card. Neither a run nor a check stands behind it. */ stateSources?: Record<string, { passage: string; at: string }>; trash?: { count: number; columnIds: string[] }; basisRestrictions?: Record<string, import('./worktree-basis').BasisResumeRestriction>; manualIssues?: import('./workflow-plan').WorkflowManualIssue[]; /** What each card waits for. Cards without a prerequisite are left out. */ cardWaits?: Record<string, import('./card-waits').CardWait[]>; directLinks?: import('./parallel-runs').WorkflowEdge[]; workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
+export interface ProjectSnapshot { projectLabels?: import('./project-labels').ProjectLabel[]; columnOrderRevision?: string; references?: string[]; cardAgents?: Record<string, import('./card-agent-choice').CardAgentChoice>; earlierCardAgents?: Record<string, import('./card-agent-choice').CardAgentChoice>; cardWorkspaces?: Record<string, import('./card-workspace').CardWorkspaceChoice>; phaseRules?: Record<string, import('./team-phase-rules').TeamPhaseRules>; phaseWaits?: Record<string, import('./phase-rules').PhaseWait>; /** Cards in a column with approval whose last run was one of a team member. */ phaseRuns?: Record<string, string>; /** Those of them that a member's agent works on right now. */ phaseBusy?: string[]; /** Cards whose column a person confirmed with a passage of the card. Neither a run nor a check stands behind it. */ stateSources?: Record<string, { passage: string; at: string }>; trash?: { count: number; columnIds: string[] }; basisRestrictions?: Record<string, import('./worktree-basis').BasisResumeRestriction>; manualIssues?: import('./workflow-plan').WorkflowManualIssue[]; /** What each card waits for. Cards without a prerequisite are left out. */ cardWaits?: Record<string, import('./card-waits').CardWait[]>; directLinks?: import('./parallel-runs').WorkflowEdge[]; workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
 export interface SessionEvent { sessionId: string; cardId: string; type: 'output' | 'state' | 'evidence'; data: string; state?: SessionState }
 export interface BrowserBounds { x: number; y: number; width: number; height: number }
 export interface BrowserTabState { id: string; url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; error: string | null; card?: { id: string; title: string }; /** The page is in a window of its own. */ window?: true }
@@ -382,6 +382,8 @@ export interface StudioAPI {
   localTeamMemberActivity(input: { workspaceId: string; projectId: string }): Promise<Record<string, import('../main/team-member-activity-buffer').LocalTeamMemberActivity>>;
   startTeamMemberAgent(input: { workspaceId: string; projectId: string; cardId: string; expectedMemberId: string;
     expectedRevision: number; agentId: string; model?: string; effort?: ColumnEffort; allowSupplements?: true;
+    /** The column of the card only allows reading. The team server refuses a start that does not say so. */
+    readOnly?: true;
     /** Released references chosen for this run. The device reads their texts again before it starts. */
     knowledge?: import('./card-reference').ReferenceChoice[];
     workflowStep?: import('./team-worker-step').WorkerStep }): Promise<import('../main/team-member-worker').TeamMemberWorkerResult>;
@@ -416,6 +418,7 @@ export interface StudioAPI {
   assignTeamCard(input: { workspaceId: string; projectId: string; cardId: string; assigneeMemberId: string | null;
     expectedRevision: number; mutationId: string }): Promise<{ cardId: string; assigneeMemberId: string | null;
     revision: number; repeated: boolean }>;
+  setTeamPhaseRules(input: import('./team-phase-rules').TeamRulesChange): Promise<import('./team-phase-rules').TeamRulesReceipt>;
   setTeamCardBase(input: import('./team-card-base').TeamCardBaseChange): Promise<import('./team-card-base').TeamCardBaseReceipt>;
   /** From the own checkout. `base` asks whether it is there and whether its branch moved on. */
   teamBaseBranches(input: { workspaceId: string; projectId: string; expectedMemberId?: string; base?: import('./team-card-base').TeamBaseSetting }): Promise<import('./team-card-base').TeamBaseBranches>;
@@ -435,7 +438,7 @@ export interface StudioAPI {
   acceptTeamCardDescription(input: import('./team-card-description').DescriptionAccept): Promise<import('./team-card-description').DescriptionReceipt>;
   changeTeamCardTrash(input: import('./team-card-trash').TeamTrashCommand): Promise<import('./team-card-trash').TeamTrashReceipt>;
   moveTeamCard(input: { workspaceId: string; projectId: string; cardId: string; columnId: string; expectedAutoStart?: boolean;
-    expectedRevision: number; mutationId: string }): Promise<{ cardId: string; columnId: string; revision: number;
+    expectedRevision: number; mutationId: string; approval?: { runId: string | null } }): Promise<{ cardId: string; columnId: string; revision: number;
     repeated: boolean; agentLaunch: import('../main/team-workspace').TeamAgentLaunch | null }>;
   teamCardBrief(input: import('./team-card-brief').TeamCardBriefRequest): Promise<import('./team-card-brief').TeamCardBrief | null>;
   teamCardDraft(input: DraftReadTarget): Promise<import('../main/team-card-draft').TeamCardDraft>;

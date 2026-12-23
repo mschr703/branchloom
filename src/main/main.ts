@@ -982,6 +982,7 @@ function installIpc(): void {
       const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, roleContext, knowledge, knowledgeSources: input.knowledge,
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
+        ...(input.readOnly === true && { readOnly: true as const }),
         workflowStep: input.workflowStep,
         designProofCollector: selected ? undefined : designProofCollector,
         checkoutSession: { memberId: actor.memberId, assertCurrent },
@@ -1028,6 +1029,7 @@ function installIpc(): void {
   bind('proposeTeamCardPlanning', (input: Parameters<StudioAPI['proposeTeamCardPlanning']>[0]) => teamRemoteClient.proposeCardPlanning(input));
   bind('decideTeamCardPlanning', (input: Parameters<StudioAPI['decideTeamCardPlanning']>[0]) => teamRemoteClient.decideCardPlanning(input));
   bind('assignTeamCard', (input: Parameters<StudioAPI['assignTeamCard']>[0]) => teamRemoteClient.assignCard(input));
+  bind('setTeamPhaseRules', (input: Parameters<StudioAPI['setTeamPhaseRules']>[0]) => teamRemoteClient.changePhaseRules(input));
   bind('setTeamCardBase', (input: Parameters<StudioAPI['setTeamCardBase']>[0]) => teamRemoteClient.setCardBase(input));
   bind('teamBaseBranches', (input: Parameters<StudioAPI['teamBaseBranches']>[0]) => agentSetup.baseBranches(input));
   bind('setTeamCardAgent', (input: Parameters<StudioAPI['setTeamCardAgent']>[0]) => teamRemoteClient.setCardAgent(input));

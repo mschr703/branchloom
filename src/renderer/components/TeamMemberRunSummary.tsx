@@ -40,6 +40,10 @@ export function TeamMemberRunSummary({ run, actorName, collisionAssessment }: {
     </p>}
     {run.knowledge && <p>{t.rich('Mitgegebenes Projektwissen: {0}', run.knowledge.map(({ id, title, releasedAt }, index) =>
       <span key={id}>{index ? ', ' : ''}<bdi>{title}</bdi> ({t('Freigabe vom {0}', t.date(releasedAt, { dateStyle: 'medium' }))})</span>))}</p>}
+    {run.state === 'succeeded' && run.phaseMove && <p>
+      {t('Nach der Laufmeldung automatisch nach „{0}“ verschoben', run.phaseMove.column)} · <time dateTime={run.phaseMove.movedAt}>{t.date(run.phaseMove.movedAt)}</time>
+      {' · '}{t('Kartenrevision {0}. Der Wechsel erteilt keine Freigabe.', run.phaseMove.committedRevision)}
+    </p>}
     {run.changedPaths.length > 0 ? <details className="team-member-run-paths"><summary>{t('{0} gemeldete {0|Datei|Dateien} ansehen', run.changedPaths.length)}</summary>
       <p>{t('Relative Pfade vom Mitgliedergerät; Inhalt und Git-Diff liegen weiterhin dort.')}</p>
       <ul>{run.changedPaths.map((path) => <li key={path}><code>{path}</code></li>)}</ul>

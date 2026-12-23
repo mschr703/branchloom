@@ -145,6 +145,62 @@ export const teamReports: Record<string, readonly [string, string, string, strin
     'This team server does not know an own base for cards yet. Please update the team server.',
     'Ce serveur d’équipe ne connaît pas encore les bases par carte. Mettez-le à jour.',
     '此团队服务器尚不支持为卡片设置基础。请更新团队服务器。', 'Этот сервер команды ещё не знает отдельной базы для карточек. Обновите его.'],
+  // The rules of a team column
+  'This team server cannot share the rules of a column yet.': [
+    'Dieser Teamserver kennt Regeln für Spalten noch nicht. Bitte den Teamserver aktualisieren.',
+    'This team server does not know rules for columns yet. Please update the team server.',
+    'Ce serveur d’équipe ne connaît pas encore les règles de colonne. Mettez-le à jour.',
+    '此团队服务器尚不支持列规则。请更新团队服务器。', 'Этот сервер команды ещё не знает правил столбцов. Обновите его.'],
+  'This team column lets a card go on only with an approval.': [
+    'Aus dieser Spalte gehen Karten nur mit einer Freigabe weiter. Öffne die Karte und gib sie dort frei.',
+    'Cards leave this column only with an approval. Open the card and approve it there.',
+    'Les cartes ne quittent cette colonne qu’avec un accord. Ouvrez la carte et donnez-le.',
+    '卡片只有经批准才能离开此列。请打开卡片并在那里批准。', 'Карточки уходят из этого столбца только с разрешения. Откройте карточку и дайте его там.'],
+  'This team column only allows reading. Update the app or reload the board before starting an agent.': [
+    'Diese Spalte erlaubt nur Lesen. Lade das Board neu und starte dann noch einmal. Hilft das nicht, aktualisiere Branchloom.',
+    'This column only allows reading. Reload the board, then start again. If that does not help, update Branchloom.',
+    'Cette colonne n’autorise que la lecture. Rechargez le tableau, puis relancez. Si cela ne suffit pas, mettez Branchloom à jour.',
+    '此列仅允许读取。请重新加载看板后再次启动。如果仍然无效，请更新 Branchloom。', 'Этот столбец разрешает только чтение. Обновите доску и запустите снова. Если не поможет, обновите Branchloom.'],
+  'Choose an agent for this team column first.': [
+    'Diese Spalte hat noch keinen Agenten. Ohne ihn lässt sich kein Start anbieten.',
+    'This column has no agent yet. Without one, no start can be offered.',
+    'Cette colonne n’a pas encore d’agent. Sans lui, aucun démarrage ne peut être proposé.',
+    '此列还没有智能体，因此无法提供启动。', 'У этого столбца ещё нет агента. Без него запуск предложить нельзя.'],
+  'Only Codex and Claude can be limited to reading in a team column.': [
+    '„Nur lesen“ geht nur bei Codex und Claude. Diese Spalte hat einen anderen Agenten.',
+    '“Read only” works only with Codex and Claude. This column has another agent.',
+    '« Lecture seule » ne fonctionne qu’avec Codex et Claude. Cette colonne a un autre agent.',
+    '“只读”仅适用于 Codex 和 Claude，而此列使用其他智能体。', '«Только чтение» работает лишь с Codex и Claude. У этого столбца другой агент.'],
+  'A team column that only allows reading leaves no change to go on with.': [
+    'Eine Spalte, die nur Lesen erlaubt, hinterlässt keine Änderung. Von selbst geht die Karte deshalb nicht weiter.',
+    'A column that only allows reading leaves no change. That is why the card does not go on by itself.',
+    'Une colonne en lecture seule ne laisse aucune modification. La carte n’avance donc pas d’elle-même.',
+    '只读列不会留下更改，因此卡片不会自动继续。', 'Столбец только для чтения не оставляет изменений. Поэтому карточка сама дальше не идёт.'],
+  'The next team column has to be further to the right.': [
+    'Die nächste Spalte muss weiter rechts liegen. Wähle eine andere.',
+    'The next column has to be further to the right. Choose another one.',
+    'La colonne suivante doit se trouver plus à droite. Choisissez-en une autre.',
+    '下一列必须更靠右。请选择其他列。', 'Следующий столбец должен быть правее. Выберите другой.'],
+  'No card goes by itself to the last team column or to one that starts an agent.': [
+    'Von selbst geht im Team keine Karte in die letzte Spalte oder in eine, die sofort einen Agenten startet. Wähle eine andere.',
+    'In a team, no card goes by itself to the last column or to one that starts an agent at once. Choose another one.',
+    'En équipe, aucune carte ne passe seule dans la dernière colonne ni dans une colonne qui lance aussitôt un agent. Choisissez-en une autre.',
+    '在团队中，卡片不会自动进入最后一列或会立即启动智能体的列。请选择其他列。', 'В команде карточка не переходит сама в последний столбец или в тот, что сразу запускает агента. Выберите другой.'],
+  'Pause the project queue before changing the rules of a team column in its route.': [
+    'Der Projektlauf nutzt diese Spalte gerade. Pausiere ihn, bevor du ihre Regeln änderst.',
+    'The project run is using this column right now. Pause it before you change its rules.',
+    'L’exécution du projet utilise cette colonne. Mettez-la en pause avant de changer ses règles.',
+    '项目运行正在使用此列。请先暂停，再更改其规则。', 'Запуск проекта сейчас использует этот столбец. Приостановите его, прежде чем менять правила.'],
+  'Only the owner can allow this on the device that runs the project.': [
+    'Das kann nur der Owner in seiner App erlauben, denn es gilt für sein Gerät.',
+    'Only the owner can allow this in their own app, because it applies to that device.',
+    'Seul le propriétaire peut l’autoriser dans son application, car cela concerne son appareil.',
+    '只有所有者能在自己的应用中允许此操作，因为它作用于其设备。', 'Разрешить это может только владелец в своём приложении, ведь это касается его устройства.'],
+  'No device of this team starts agents by itself.': [
+    'In diesem Team startet kein Gerät von selbst Agenten. Biete den Start stattdessen an.',
+    'No device in this team starts agents by itself. Offer the start instead.',
+    'Aucun appareil de cette équipe ne démarre d’agent de lui-même. Proposez plutôt le démarrage.',
+    '此团队中没有设备会自动启动智能体。请改为提供启动。', 'В этой команде ни одно устройство не запускает агентов само. Вместо этого предложите запуск.'],
   // Moving, planning and the calendar
   'Pause the project queue and finish the active run before moving this card.': [
     'Pausiere die Warteschlange und warte auf das Ende des Laufs, bevor du diese Karte verschiebst.',

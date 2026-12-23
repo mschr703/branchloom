@@ -122,6 +122,45 @@ it('starts with the chosen model and level and tells the team only the program, 
   expect(reserve).toHaveBeenCalledWith(expect.objectContaining({ agent: { kind: 'custom', model: null, effort: null } }));
 }, 30_000);
 
+it('keeps a run to reading where the column only allows that, and does not believe a changed file', async () => {
+  const start = async (script: string, readOnly: boolean, confirmed = readOnly) => {
+    const f = fixture(), received = join(f.root, 'received.json');
+    writeFileSync(join(f.root, 'synthetic-agent.cjs'), `require('node:fs').writeFileSync(${JSON.stringify(received)}, JSON.stringify(process.argv.slice(2)));${script}`);
+    if (confirmed) f.run.readOnly = true;
+    const agent = { ...f.input.agent, kind: 'claude' as const, args: [join(f.root, 'synthetic-agent.cjs'), '--dangerously-skip-permissions'] };
+    const reserve = vi.spyOn(f.remote, 'reserveMemberRun'), report = vi.spyOn(f.remote, 'reportMemberRun');
+    const result = runTeamMemberWorker({ ...f.input, agent, remote: f.remote, ...(readOnly && { readOnly: true as const }) });
+    return { f, result, reserve, report, args: () => JSON.parse(readFileSync(received, 'utf8')) as string[] };
+  };
+  const reading = await start('', true);
+  expect(await reading.result).toMatchObject({ state: 'succeeded', changedPaths: [] });
+  expect(reading.reserve).toHaveBeenCalledWith(expect.objectContaining({ access: 'read-only' }));
+  expect(reading.args()).not.toContain('--dangerously-skip-permissions');
+  expect(reading.args()).toContain('--disallowedTools=mcp__*');
+  expect(reading.args().at(-1)).toContain('This column only allows reading.');
+
+  const wrote = await start("require('node:fs').writeFileSync('changed.txt', 'x');", true);
+  expect(await wrote.result).toMatchObject({ state: 'failed', exitCode: 0, startError: expect.stringContaining('only allowed reading') });
+  expect(wrote.report).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'failed', changedPaths: ['changed.txt'] }));
+
+  const free = await start('', false);
+  await free.result;
+  expect(free.reserve.mock.calls[0]![0]).not.toHaveProperty('access');
+  expect(free.args()).toContain('--dangerously-skip-permissions');
+  // What the server confirmed and what this device would start have to be the same.
+  for (const [asked, confirmed] of [[true, false], [false, true]] as const) {
+    const wrong = await start('', asked, confirmed);
+    await expect(wrong.result).rejects.toThrow('invalid member run');
+    expect(wrong.f.calls).not.toContain('claim');
+  }
+}, 30_000);
+
+it('refuses a program that cannot be kept to reading before it reserves the card', async () => {
+  const f = fixture();
+  await expect(runTeamMemberWorker({ ...f.input, remote: f.remote, readOnly: true })).rejects.toThrow('cannot keep this program to reading');
+  expect(f.calls).toEqual([]);
+});
+
 it('rejects another member reservation before creating a worktree', async () => {
   const f = fixture();
   const memberId = randomUUID();

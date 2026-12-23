@@ -416,7 +416,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     const team = snapshot.team;
     const moved = team ? await mutate(() => window.studio.moveTeamCard({
       workspaceId: team.workspaceId, projectId: snapshot.project.id, cardId: card.id, columnId,
-      mutationId: crypto.randomUUID(), expectedRevision: team.revisions[card.id]!, expectedAutoStart: destination.autoStart,
+      mutationId: crypto.randomUUID(), expectedRevision: team.revisions[card.id]!, expectedAutoStart: destination.autoStart, ...(approval && { approval: { runId: approval.sessionId } }),
     })) : await mutate(() => window.studio.moveCard({ id: card.id, columnId, approval }));
     if (!moved) { setAnnouncement(t('cannotMove', card.title)); return false; }
     setMovedCardId(card.id);

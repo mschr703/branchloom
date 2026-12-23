@@ -110,6 +110,7 @@ export const teamRunText = phraseBook({
   'Start von {0}': ['Started from {0}', 'Départ de {0}', '从 {0} 开始', 'Старт от {0}'],
   'Exit-Code {0}': ['Exit code {0}', 'Code de sortie {0}', '退出码 {0}', 'Код выхода {0}'],
   'Nach gemeinsamer Feldprüfung automatisch nach „Review“ verschoben': ['Moved to “Review” automatically after the joint field check', 'Déplacée automatiquement vers « Review » après la vérification commune des champs', '共同字段检查后已自动移至“Review”', 'Автоматически перемещено в «Review» после совместной проверки полей'],
+  'Nach der Laufmeldung automatisch nach „{0}“ verschoben': ['Moved to “{0}” automatically after the run report', 'Déplacée automatiquement vers « {0} » après le signalement de l’exécution', '运行上报后已自动移至“{0}”', 'Автоматически перемещено в «{0}» после сообщения о запуске'],
   'Nach der Laufmeldung automatisch nach „Review“ verschoben': ['Moved to “Review” automatically after the run report', 'Déplacée automatiquement vers « Review » après le signalement de l’exécution', '运行上报后已自动移至“Review”', 'Автоматически перемещено в «Review» после сообщения о запуске'],
   'Kartenrevision {0}. Der Wechsel erteilt keine Freigabe.': ['Card revision {0}. The move does not grant approval.', 'Révision {0} de la carte. Ce déplacement ne vaut pas validation.', '卡片修订版 {0}。此移动不代表批准。', 'Ревизия карточки {0}. Перемещение не означает одобрения.'],
   'Mitgegebenes Projektwissen: {0}': ['Project knowledge provided: {0}', 'Connaissances du projet fournies : {0}', '已提供的项目知识：{0}', 'Переданные знания о проекте: {0}'],

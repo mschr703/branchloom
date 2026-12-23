@@ -83,10 +83,23 @@ it('needs an agent for a start and a program that can be kept from writing', asy
   expect(host.textContent).toContain('nur bei Codex und Claude');
 });
 
-it('offers no approval in a team project', async () => {
-  await show(snapshot({ team: { workspaceId: 'w' } } as never));
-  expect([...select('Wenn eine Karte hier ankommt').options].map(item => item.value)).toEqual(['none', 'auto']);
-  expect(select('Wie es danach weitergeht')).toBeNull();
+it('offers the same rules in a team project and says who set them and that they rest', async () => {
+  const shared = (rules: object) => snapshot({ team: { workspaceId: 'w' }, phaseRules: { plan: { ...plain, ...rules } } } as never);
+  await show(shared({ next: 'move', nextColumnId: 'build', by: 'Mira', resting: true }));
+  expect([...select('Wenn eine Karte hier ankommt').options].map(item => item.textContent)).toEqual(['Nichts starten', 'Start anbieten, jemand gibt ihn frei', 'Agent sofort auf dem Gerät des Owners starten']);
+  expect(select('Wie es danach weitergeht').value).toBe('move');
+  expect(host.textContent).toContain('Festgelegt von Mira.');
+  await act(async () => [...host.querySelectorAll('button')].find(item => item.textContent === 'Regel weiter gelten lassen')!.click());
+  // The same four fields again. What the board only tells is not part of a rule.
+  expect(save).toHaveBeenCalledExactlyOnceWith({ projectId: 'p1', columnId: 'plan', rules: { ...plain, next: 'move', nextColumnId: 'build' }, expected: { ...plain, next: 'move', nextColumnId: 'build' } });
+});
+
+it('waits for the run of a member before the owner lets the card go on', async () => {
+  const state = (more: object) => leaving({ team: { workspaceId: 'w' }, ...more } as never);
+  await notice(state({}));
+  expect(host.querySelector('button')!.textContent).toBe('Freigeben und nach „Umsetzung“ verschieben');
+  await notice(state({ phaseBusy: ['c2'] }));
+  expect(host.querySelector('button')).toBeNull();
 });
 
 const wide = (more: Partial<ProjectSnapshot> = {}) => snapshot({ columns: [column('todo', 'To Do', 0), column('plan', 'Planung', 1, { agentId: 'a1' }),

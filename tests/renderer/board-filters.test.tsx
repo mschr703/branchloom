@@ -367,6 +367,14 @@ describe('board filters and archive visibility', () => {
       await act(async () => { document.querySelector<HTMLButtonElement>('.card-move-actions .primary-button')!.click(); });
       expect(moveTeamCard).toHaveBeenCalledWith({ workspaceId: 'workspace', projectId: 'p', cardId: 'active',
         columnId: 'done', expectedRevision: 4, expectedAutoStart: false, mutationId: expect.any(String) });
+      // A column that wants an approval gets it from the dialog, for the run that the board shows.
+      moveTeamCard.mockClear();
+      await act(async () => { root.render(createElement(BoardView, { snapshot: { ...snapshot, team: { workspaceId: 'workspace', revisions: { active: 4 } }, phaseRuns: { active: 'run-1' },
+        phaseRules: { todo: { start: 'none', access: 'profile', next: 'approval', nextColumnId: null } } }, mutate: async <T,>(action: () => Promise<T>) => action(), onNavigate })); });
+      await act(async () => { host.querySelector<HTMLButtonElement>('.card-quick-trigger')!.click(); });
+      await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('.card-quick-actions button')].find((button) => button.textContent?.includes('Verschieben'))!.click(); });
+      await act(async () => { document.querySelector<HTMLButtonElement>('.card-move-actions .primary-button')!.click(); });
+      expect(moveTeamCard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ columnId: 'done', approval: { runId: 'run-1' } }));
     } finally {
       await act(async () => { root.unmount(); });
       if (previousAct) Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', previousAct);

@@ -35,13 +35,16 @@ export function sharedCardAgents(db: Database.Database, projectId: string, start
     [cardId, { kind, model, effort, by, at, ...(startsHere && { hostReady: ready === 1 }) }]));
 }
 
-/** The agent a column of this device uses. It names the program, the model and the level, never the profile. */
+/** The agent of a column. On a device it is the owner's, named by program, model and level but never by profile. Elsewhere it is the one the team chose. */
 export function sharedColumnAgents(db: Database.Database, projectId: string): Map<string, TeamAgentSetting> {
   const rows = db.prepare(`SELECT b.id, a.kind, COALESCE(b.model, a.model) AS model, b.effort FROM columns b
     JOIN agents a ON a.id = b.agent_id WHERE b.project_id = ? AND a.enabled = 1`).all(projectId) as Array<TeamAgentSetting & { id: string }>;
-  return new Map(rows.map(({ id, kind, model, effort }) => [id, { kind,
+  const named = db.prepare(`SELECT s.column_id, s.kind, s.model, s.effort FROM team_column_agents s JOIN columns b ON b.id = s.column_id
+    WHERE b.project_id = ? AND b.agent_id IS NULL`).all(projectId) as Array<TeamAgentSetting & { column_id: string }>;
+  const shared = named.map(({ column_id, ...agent }): [string, TeamAgentSetting] => [column_id, agent]);
+  return new Map([...shared, ...rows.map(({ id, kind, model, effort }): [string, TeamAgentSetting] => [id, { kind,
     model: kind !== 'custom' && validTeamModel(model) && !redactSensitiveText(model).redacted ? model : null,
-    effort: effort && agentLevels(kind).includes(effort) ? effort : null }]));
+    effort: effort && agentLevels(kind).includes(effort) ? effort : null }])]);
 }
 
 /** The agent an automatic column starts on this device. Without the owner's release nothing takes the place of a fixed one. */

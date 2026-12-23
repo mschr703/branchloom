@@ -1,6 +1,7 @@
 import { checkedBoardChange, BOARD_CHANGE_BUSY, BOARD_CHANGE_STALE, type TeamBoardReceipt } from '../shared/team-board-change';
 import type { StudioStore } from './store';
 import { busyCards } from './team-coordination';
+import { inTeamWords } from './team-phase-rules';
 import { requireTeamProjectCapability } from './team-workspace';
 
 /** One transaction and one receipt for the entire selection. No dispatch or agent launch path. */
@@ -39,8 +40,8 @@ export function applyTeamBoardChange(store: StudioStore, credential: string, inp
     if (action === 'move') {
       // Reuse the local bulk path: append in the preview order, record each real column
       // transition, increment each affected revision once and never start an agent.
-      store.bulkUpdateCards({ projectId, action: 'move', columnId, cardIds: ids,
-        expectedRevisions: Object.fromEntries(cards.map(c => [c.cardId, c.revision])) });
+      inTeamWords(() => store.bulkUpdateCards({ projectId, action: 'move', columnId, cardIds: ids,
+        expectedRevisions: Object.fromEntries(cards.map(c => [c.cardId, c.revision])) }));
     } else {
       const order = db.prepare(`SELECT id FROM cards WHERE project_id = ? AND column_id = ? AND archived_at IS NULL
         ORDER BY position, created_at, id`).all(projectId, columnId) as Array<{ id: string }>;

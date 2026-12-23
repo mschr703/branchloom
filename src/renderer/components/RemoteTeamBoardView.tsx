@@ -33,7 +33,7 @@ import { ProjectLabelManager } from './ProjectLabelManager';
 import { TeamCardLabels } from './TeamCardLabels';
 import { projectLabelText } from './project-label-language';
 import type { TeamLabel, TeamLabelAction } from '../../shared/team-labels';
-import { AlignLeft, ClipboardCheck, Columns3, Files, History, MessageCircle, Pencil, Pin, Plus, Search, Tag } from 'lucide-react';
+import { AlignLeft, ClipboardCheck, Columns3, Files, History, LockKeyhole, MessageCircle, Pencil, Pin, Plus, Search, Tag } from 'lucide-react';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
 import type { TeamMemberRun, TeamMemberRunEvent } from '../../main/team-workspace';
 import type { TeamMemberCollisionAssessment } from '../../main/team-member-collisions';
@@ -93,6 +93,11 @@ import { supplementLabels } from './team-run-supplement-language';
 import { TeamMemberStopControl } from './TeamMemberStopControl';
 import { TeamMemberResultPreview } from './TeamMemberResultPreview';
 import { TeamStepStart } from './TeamStepStart';
+import { canOnlyRead } from '../../shared/phase-rules';
+import { readsOnly } from '../team-phase-view';
+import { PhaseMark } from './PhaseRules';
+import { phaseRulesCopy } from './phase-rules-language';
+import { TeamPhaseNotice, TeamPhaseRulesSettings } from './TeamPhaseRules';
 import { TeamFollowNotice, TeamFollowStart } from './TeamFollowStart';
 import { TeamManagerAttention } from './TeamManagerAttention';
 import { codeLimitFor, codeLimitText, type CodeLimit } from '../team-code-limit';
@@ -172,6 +177,7 @@ export function SharedCardSummary({ card, members, observedAt, people, offline =
     <strong>{shownText(language, card.title)}</strong>
     <BoardCardLabels labels={card.labels} id={'team-labels-' + card.id} />
     <TeamQuestionHint language={language} cardId={card.id} link={card.coordination} />
+    {!offline && card.phase?.wait && <span className="joint-report-hint"><LockKeyhole size={13} aria-hidden="true" /> {phaseRulesCopy(language, true)(card.phase.wait === 'start' ? 'tileStart' : 'tileWaits')}</span>}
     {!offline && card.supplement && ['offered','review','rework'].includes(card.supplement.state) &&
       <span className="joint-report-hint">{supplementLabels(language)(card.supplement.state)}</span>}
     {!offline && card.coordination?.reportSharedAt && <span className="joint-report-hint">
@@ -690,7 +696,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   }, [notice]);
   const lookup = useAgentAvailability(selected && ownMemberId && rights?.canStartAgent && !offline ? agents : [],
     JSON.stringify([workspaceId, projectId, ownMemberId, selected?.id]), true);
-  const programBlocked = lookup.blocked(profile);
+  const reads = Boolean(board && selected && readsOnly(board.columns, selected.columnId));
+  const cannotRead = reads && Boolean(profile && !canOnlyRead(profile.kind));
+  const programBlocked = lookup.blocked(profile) || cannotRead;
   const openRequests = pendingPlanning.filter(item => item.cardId === selectedId).length;
   const create = useRef<TeamCardCreateHandle>(null);
   const [createReady, setCreateReady] = useState(false);
@@ -748,7 +756,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     visibleCards: matching, columns: board?.columns ?? [], language, busyCardIds: busyWorkerCards,
     enabled: canArrange, busy: moving || positions.busy, onMove: positions.move,
   });
-  const { drag, movable, allowed, control, feedback: moveFeedback, onKeyDown, openMove, movedId } = useTeamBoardMoves({
+  const { drag, movable, allowed, control, feedback: moveFeedback, onKeyDown, openMove, moveNow, movedId } = useTeamBoardMoves({
     workspaceId, projectId, memberId: ownMemberId, board, language, reload,
     enabled: canManage && !selection.selecting && !positions.busy && !tableSaving,
     canStart: !!rights?.canStartAgent, busyCardIds: busyWorkerCards, onSending: setMoving,
@@ -907,6 +915,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           await window.studio.applyTeamColumnPlan({ workspaceId, projectId, expectedMemberId: ownMemberId, expectedOrder: board.columnOrderRevision!, columns });
         } finally { await reload(); }
       }}
+      details={board.supportsPhaseRules && typeof window.studio.setTeamPhaseRules === 'function' ? columnId => <TeamPhaseRulesSettings language={language}
+        scope={{ workspaceId, projectId, expectedMemberId: ownMemberId }} columns={board.columns} cards={board.cards} column={board.columns.find(column => column.id === columnId)!}
+        teamAgents={Boolean(board.teamColumnAgents)} canEdit={showSettings && editable} reload={reload} /> : undefined}
       onClose={() => setManagedColumn(undefined)} returnTo={() => columnSettingsButton(managedColumn)} />}
     {labelsOpen && board?.labels && ownMemberId && <ProjectLabelManager key={'labels:' + ownMemberId + projectId} place="team" labels={board.labels} rights={labelRights}
       project={board.projectName} language={language}
@@ -959,7 +970,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           event.preventDefault();
           event.dataTransfer.dropEffect = 'move';
         }} onDrop={event => void drag.onDrop(event, column.id)}>
-        <header className="column-header"><div className="column-heading"><div className="column-title"><ColumnGrip column={column} /><ColumnIndicator symbol={column.symbol} agent={column.startsAgent ? 'automatic' : undefined} label={column.startsAgent ? t('auto') : t('noColumnAgent')} /><h3 title={column.purpose}>{column.name}</h3><span className="count-pill">{cards.length}</span></div></div>
+        <header className="column-header"><div className="column-heading"><div className="column-title"><ColumnGrip column={column} /><ColumnIndicator symbol={column.symbol} agent={column.startsAgent ? 'automatic' : undefined} label={column.startsAgent ? t('auto') : t('noColumnAgent')} /><h3 title={column.purpose}>{column.name}</h3><PhaseMark team language={language} rules={column.rules} /><span className="count-pill">{cards.length}</span></div></div>
           {(showSettings || showCreate) && <div className="column-header-actions">
             {showSettings && ownMemberId && (hasColumnPlan ? <button className="column-settings-trigger" type="button" aria-label={t('configure', column.name)}
               aria-haspopup="dialog" aria-expanded={managedColumn === column.id} title={t('configureColumn')} onClick={() => setManagedColumn(column.id)}>
@@ -1044,6 +1055,9 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         people={presence.get(selected.id)} members={members} onOpenRun={showExecution} />}
       <CardTabs key={selected.id} label={detailText('tabs')} more={detailText('more')} selected={part} onSelect={choosePart} tabs={[
         { id: 'details', label: detailText('details'), icon: AlignLeft, content: <>
+          {!selected.completedAt && <TeamPhaseNotice key={'phase:' + selected.id} language={language} columns={board.columns} card={selected} reference={references.ids.has(selected.id)}
+            approve={movable(selected) ? to => moveNow(selected, to) : undefined} reachable={allowed}
+            start={rights.canStartAgent && !offline ? showExecution : undefined} />}
           {ownMemberId && <TeamCardDescription key={ownMemberId} scope={{ workspaceId, projectId, expectedMemberId: ownMemberId, cardId: selected.id }}
             revision={selected.revision} language={language} readable={!offline && !rights.archived}
             reviewable={!offline && !!board.supportsDescriptionReview && typeof window.studio.teamCardDescription === 'function'}
@@ -1106,9 +1120,10 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                 onEditing={setSupplementEditing} onSent={() => void reload().catch(() => undefined)} />}
             {ownMemberId && <TeamRunSupplement workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId}
               cardId={selected.id} link={selected.supplement} offline={offline} onChanged={() => void reload()} />}
+            {reads && selected.coordination && rights.canStartAgent && <p className="field-help">{phaseRulesCopy(language, true)('noFollow')}</p>}
             {selected.coordination && ownMemberId && <TeamRepairControl workspaceId={workspaceId} projectId={projectId}
               memberId={ownMemberId} cardId={selected.id} groupId={selected.coordination.id} profile={profile}
-              hasCheckout={Boolean(checkoutPath)} offline={offline} disabled={board.projectPauseState !== 'active'}
+              hasCheckout={Boolean(checkoutPath)} offline={offline} disabled={reads || board.projectPauseState !== 'active'}
               onOpenCard={switchDetail} />}
             {rights.canStartAgent === false && rights.canEditDraft && !offline && !workerBusy && board.projectPauseState === 'active' &&
               members?.some(member => member.id === ownMemberId && member.projectAccess === 'edit' && member.canEditDraft &&
@@ -1149,6 +1164,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               {start.missing && <p className="field-help" role="status">{cardAgentCopy(language)('setUpHere', { agent: agentKindName(start.missing, language) })}</p>}
               {start.several && <p className="field-help" role="status">{cardAgentCopy(language)('several', { agent: teamAgentName(language, sharedAgent!.setting) })}</p>}
               {start.differs && <p className="field-help" role="status">{cardAgentCopy(language)('differs', { agent: teamAgentName(language, sharedAgent!.setting) })}</p>}
+              {cannotRead && <p className="field-help" role="status">{phaseRulesCopy(language, true)('onlySome')}</p>}
               {profile && profile.kind !== 'custom' && <MemberRunModel key={selected.id + profile.id} language={language} profile={profile} model={runModel} effort={runEffort}
                 disabled={workerBusy || offline} onModel={model => setRunSetup(current => ({ ...current, model }))}
                 onEffort={effort => setRunSetup(current => ({ ...current, effort }))} />}
@@ -1161,7 +1177,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                 </label>}
               {ownMemberId && !selected.workflowStep && selected.coordination && selected.runGate?.dependencies.length === 1 && <TeamFollowStart
                 key={`follow:${ownMemberId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId}
-                card={selected} cards={board.cards} profile={programBlocked ? undefined : profile} offline={offline} hasCheckout={Boolean(checkoutPath)}
+                card={selected} cards={board.cards} profile={programBlocked ? undefined : profile} offline={offline} canStartAgent={!reads} hasCheckout={Boolean(checkoutPath)}
                 paused={board.projectPauseState !== 'active'} modelOverride={runModel.trim()} effort={runEffort} />}
               {ownMemberId && !offline && !references.ids.has(selected.id) && <TeamRunKnowledge key={`knowledge:${ownMemberId}:${selected.id}:${visibleMemberRun?.id}`}
                 workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId} cardId={selected.id} revision={selected.revision}
@@ -1181,6 +1197,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
                     expectedRevision: selected.revision, expectedMemberId: actorIdAtStart, agentId: selectedAgentId,
                     ...(workflowStep && { workflowStep }),
                     ...(allowSupplements && { allowSupplements: true as const }),
+                    ...(reads && { readOnly: true as const }),
                     ...(knowledgeChoice.current.length > 0 && { knowledge: knowledgeChoice.current }),
                     ...(profile && profile.kind !== 'custom' && runModel.trim() ? { model: runModel.trim() } : {}), ...(runEffort && { effort: runEffort }) });
                   setWorkerActivity((current) => {

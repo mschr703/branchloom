@@ -36,7 +36,7 @@ import { cardAgentChoices, earlierCardAgents, installCardAgentChoices } from './
 import { installTeamCardAgents } from './team-card-agent';
 import { installTeamCardBases } from './team-card-base';
 import { cardWorkspaces, installCardWorkspaces } from './card-workspace';
-import { installPhaseRules, phaseWaits, projectPhaseRules, requirePhaseApproval, stepNeedsApproval } from './phase-rules';
+import { installPhaseRules, phaseRuns, phaseWaits, projectPhaseRules, requirePhaseApproval, stepNeedsApproval } from './phase-rules';
 import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
@@ -614,6 +614,7 @@ export class StudioStore {
     const workspaces = cardWorkspaces(this.db, projectId);
     const columns = (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(projectId) as ColumnRow[]).map(column);
     const rules = projectPhaseRules(this.db, projectId, columns), waits = phaseWaits(this, projectId);
+    const shared = Object.entries(phaseRuns(this, projectId)).flatMap(([id, run]) => run?.shared ? [{ id, run }] : []), busy = shared.filter(item => item.run.running).map(item => item.id);
     const confirmed = stateSources(this.db, projectId);
     return {
       project: this.project(projectId),
@@ -624,6 +625,8 @@ export class StudioStore {
       ...(Object.keys(workspaces).length ? { cardWorkspaces: workspaces } : {}),
       ...(Object.keys(rules).length ? { phaseRules: rules } : {}),
       ...(Object.keys(waits).length ? { phaseWaits: waits } : {}),
+      ...(shared.length ? { phaseRuns: Object.fromEntries(shared.map(({ id, run }) => [id, run.id])) } : {}),
+      ...(busy.length ? { phaseBusy: busy } : {}),
       ...(Object.keys(confirmed).length ? { stateSources: confirmed } : {}),
       columnOrderRevision: columnOrderRevision(this.db, projectId),
       columns,

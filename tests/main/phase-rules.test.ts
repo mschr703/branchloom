@@ -149,17 +149,14 @@ describe('rules of one phase', () => {
     store.close();
   });
 
-  it('keeps only the rights of this device in a team project', () => {
+  it('keeps every rule when the project is shared with a team', () => {
     const { store, project, card, rule, enter } = fixture();
     rule({ start: 'ask', access: 'read-only' });
     store.db.prepare("INSERT INTO team_workspaces (id, name, created_at) VALUES ('w', 'Team', '2026-01-01')").run();
     store.db.prepare("INSERT INTO team_projects (project_id, workspace_id, added_at) VALUES (?, 'w', '2026-01-01')").run(project.id);
-    expect(store.snapshot(project.id).phaseRules).toEqual({ [store.snapshot(project.id).columns[2]!.id]: { ...plain, access: 'read-only' } });
+    expect(store.snapshot(project.id).phaseRules).toEqual({ [store.snapshot(project.id).columns[2]!.id]: { ...plain, start: 'ask', access: 'read-only' } });
     enter();
-    expect(phaseWaits(store, project.id)).toEqual({});
-    expect(card.id).toBeTruthy();
-    expect(() => rule({ start: 'ask' })).toThrow('Teamprojekt');
-    // The host could switch the automatic start of a shared column before there were rules.
+    expect(phaseWaits(store, project.id)[card.id]).toMatchObject({ kind: 'start' });
     expect(rule({ start: 'auto' }).start).toBe('auto');
     expect(rule({ start: 'none' }).start).toBe('none');
     expect(rule({ access: 'profile' })).toEqual(plain);

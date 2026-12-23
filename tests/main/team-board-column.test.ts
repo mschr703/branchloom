@@ -48,15 +48,18 @@ async function fixture(guard?: (id: string, revision?: string) => boolean) {
   return { store, columns, owner, launch, scope, remote, change, joinTeam, post, base };
 }
 
+/** What everybody may read about a column without rules of its own. */
+const plain = { start: 'none', access: 'profile', next: 'project', nextColumnId: null };
+
 it('round-trips an owner edit through the coordinator without exposing launch settings or changing guest boards', async () => {
   const { store, scope, remote, change, launch } = await fixture();
   const original = store.column(change.columnId);
   const view = await remote.board(scope);
   expect(view.supportsColumnSettings).toBe(true);
-  expect(view.columns[0]).toEqual({ id: original.id, name: original.name, startsAgent: false, tint: 'default', revision: 0 });
+  expect(view.columns[0]).toEqual({ id: original.id, name: original.name, startsAgent: false, tint: 'default', revision: 0, rules: plain });
   const saved = await remote.changeBoardColumn(change);
   expect(saved).toEqual({ columnId: original.id, name: 'Ready', tint: 'coral', revision: 1 });
-  expect((await remote.board(scope)).columns[0]).toEqual({ id: original.id, name: 'Ready', startsAgent: false, tint: 'coral', revision: 1 });
+  expect((await remote.board(scope)).columns[0]).toEqual({ id: original.id, name: 'Ready', startsAgent: false, tint: 'coral', revision: 1, rules: plain });
   expect(store.column(original.id)).toEqual({ ...original, name: 'Ready', tint: 'coral' });
   expect(teamBoardSnapshot(store, scope.projectId).columns[0]).toEqual({ id: original.id, name: 'Ready', startsAgent: false });
   await expect(remote.changeBoardColumn(change)).rejects.toThrow(TEAM_COLUMN_CONFLICT);
@@ -103,7 +106,7 @@ it('preserves local automation and queue locks and never starts the configured a
   const board = await remote.board(scope);
   // Program, model and level only. The profile behind them stays on the host.
   expect(board.columns[0]).toEqual({ id: change.columnId, name: 'To Do', startsAgent: true, tint: 'default', revision: 1,
-    agent: { kind: 'codex', model: 'private-model', effort: 'high' } });
+    agent: { kind: 'codex', model: 'private-model', effort: 'high' }, rules: { ...plain, start: 'auto' } });
   await expect(remote.changeBoardColumn(change)).rejects.toThrow(TEAM_COLUMN_CONFLICT);
   store.db.prepare("INSERT INTO project_queues (project_id,state,updated_at) VALUES (?,'running',?) ON CONFLICT(project_id) DO UPDATE SET state='running'")
     .run(scope.projectId, new Date().toISOString());

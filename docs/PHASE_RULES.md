@@ -43,14 +43,33 @@ Ein Workflow hält vor dem Schritt an, der eine Karte aus so einer Spalte weiter
 
 Im Spaltenkopf zeigt ein Schloss, dass hier deine Freigabe nötig ist, ein Pfeil, dass Karten von selbst weitergehen, und ein Auge, dass Agenten hier nur lesen. Beim Zeigen darauf stehen alle Regeln der Spalte. Das Startzeichen für den sofortigen Start bleibt daneben sichtbar.
 
+## Im Team
+
+In einem Teamprojekt gelten die Regeln einer Spalte für alle. Jeder sieht sie im Spaltenkopf, in den Einstellungen der Spalte und an der Karte. Ändern können sie nur der Owner und Admins, die Karten verwalten dürfen. Dabei steht, wer sie zuletzt festgelegt hat. Name, Farbe und Regeln einer Spalte haben einen gemeinsamen Stand: Hat inzwischen jemand anderes etwas daran geändert, wird die eigene Änderung abgelehnt und das Board neu geladen.
+
+| Regel | Was im Team gilt |
+| --- | --- |
+| **Start anbieten** | Die Karte zeigt **wartet auf Start**. Der Owner gibt den Start in seiner App für sein Gerät frei. Ein Mitglied, das Agenten starten darf, startet auf dem eigenen Gerät. Der erste Start beendet das Warten für alle. |
+| **Agent sofort starten** | Der Agent startet auf dem Gerät des Owners. Nur der Owner kann das einschalten, in seiner App. |
+| **Nur lesen** | Gilt auf jedem Gerät. Ein Mitglied kann hier nur mit Codex oder Claude Code starten. Folgestarts und Reparaturläufe gehen in so einer Spalte nicht. Aufheben kann die Regel nur der Owner in seiner App. |
+| **Nach belegter Änderung von selbst weiter** | Gilt nach einem erfolgreichen Lauf eines Mitglieds, der eine neue Änderung hinterlässt. Der Bericht des Laufs nennt die Spalte, in die die Karte ging. Auf dem Gerät des Owners gilt weiter nur ein Einzellauf mit Codex. |
+| **Nur mit Freigabe weiter** | Freigeben kann, wer Karten verwalten darf, an der Karte oder über **Verschieben**. Die Sammelauswahl verschiebt solche Karten nicht. Die Freigabe gilt nur für den Lauf, den man gesehen hat. |
+
+Verliert die Person, die **von selbst weiter** eingestellt hat, ihre Rechte, ruht dieses Weitergehen. Die Karten bleiben liegen, bis jemand mit Rechten **Regel weiter gelten lassen** wählt.
+
+Mit einem Teamserver in der Cloud läuft kein Gerät für alle. Dort gibt es keinen sofortigen Start. Owner und Admins legen dafür unter **Agent dieser Spalte** Programm, Modell und Denkstufe fest. Das ist auf jedem Gerät als Vorschlag eingestellt und startet nichts. Dort können sie **Nur lesen** auch wieder aufheben.
+
+Ein älterer Teamserver kennt die Regeln nicht. Dann zeigt das Board keine an. Eine ältere App bekommt für eine Spalte mit **Nur lesen** keinen Start und kann keine Karte aus einer Spalte mit Freigabe weiterschieben.
+
 ## Entscheidungen
 
 Karten, die auf eine Freigabe zum Start oder zum Weitergehen warten, stehen auch unter **Entscheidungen**, im Projekt und über alle Projekte. Von dort öffnet sich die Karte. Freigegeben wird immer in der Karte.
 
 ## Grenzen
 
-- Die Regeln liegen auf diesem Gerät und bleiben beim Umbenennen und Umsortieren an ihrer Spalte. Beides startet nichts. **Aufbau kopieren** nimmt sie nicht mit.
+- Die Regeln eines eigenen Projekts liegen auf diesem Gerät. Sie bleiben beim Umbenennen und Umsortieren an ihrer Spalte. Beides startet nichts. **Aufbau kopieren** nimmt sie nicht mit.
 - Wird die nächste Spalte gelöscht oder nach links sortiert, bleibt die Karte bei **von selbst weiter** liegen. Eine Freigabe schlägt dann die nächste Spalte rechts vor.
 - Nutzt eine laufende Warteschlange die Spalte, muss sie vor einer Änderung pausieren. Nach einer Änderung verlangt der nächste Start der Warteschlange eine neue Bestätigung.
-- In einem Teamprojekt gibt es **Start anbieten** und **Wie es danach weitergeht** noch nicht. **Nur lesen** gilt dort für Läufe auf diesem Gerät.
+- Im Team startet niemand einen Agenten auf dem Gerät einer anderen Person. Auch eine Freigabe gibt keine Rechte an fremden Profilen oder Abos.
+- **Agentenzüge** und die Leiste am Board nennen ein automatisches Weitergehen im Team bisher nur, wenn es in die Prüfspalte führt. In allen anderen Fällen steht es im Bericht des Laufs an der Karte.
 - Referenzen, archivierte und abgeschlossene Karten warten nie auf einen Start.

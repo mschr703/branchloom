@@ -102,6 +102,8 @@ import { setTeamCardAgent, sharedCardAgents, sharedColumnAgents } from './team-c
 import { TEAM_AGENT_BUSY, TEAM_AGENT_BYTES, TEAM_AGENT_REUSED, TEAM_AGENT_UNCHANGED, TEAM_AGENT_UNRELEASED } from '../shared/team-card-agent';
 import { setTeamCardBase, sharedCardBases } from './team-card-base';
 import { TEAM_BASE_ANSWERS, TEAM_BASE_BUSY, TEAM_BASE_BYTES } from '../shared/team-card-base';
+import { TEAM_PHASE_APPROVAL, TEAM_READ_ONLY, TEAM_RULE_REFUSED, TEAM_RULES_BYTES } from '../shared/team-phase-rules';
+import { changeTeamPhaseRules, sharedCardPhases, sharedColumnRules, sharedPhaseRefusal } from './team-phase-rules';
 import { teamManagerCoordination } from './team-manager-coordination';
 import { boardReviewData, reviewContext } from './board-reviews';
 import { PLANNING_CHANGED, planningDigest, projectPlanningData } from './project-planning-store';
@@ -1178,20 +1180,21 @@ export class TeamCoordinatorHttp {
           const completedAt = new Map(rows.map((row) => [row.id, row.completed_at]));
           const active = this.store.db.prepare(`SELECT run.id AS runId, run.card_id AS cardId,
               run.actor_id AS actorId, member.display_name AS actorName, run.state, run.updated_at AS updatedAt,
-              run.stop_requested_at AS stopRequestedAt, run.agent_json AS agentJson, run.base_branch AS baseBranch
+              run.stop_requested_at AS stopRequestedAt, run.agent_json AS agentJson, run.base_branch AS baseBranch, run.read_only AS readOnly
             FROM team_member_runs run JOIN team_members member ON member.id = run.actor_id
             WHERE run.project_id = ? AND run.state IN ('reserved','dispatching','running')
               AND (run.state != 'reserved' OR run.expires_at > ?)`)
             .all(board[1]!, new Date(this.now()).toISOString()) as Array<{ runId: string; cardId: string;
-              actorId: string; actorName: string; updatedAt: string; stopRequestedAt: string | null; agentJson: string | null; baseBranch: string | null;
+              actorId: string; actorName: string; updatedAt: string; stopRequestedAt: string | null; agentJson: string | null; baseBranch: string | null; readOnly: number;
               state: 'reserved' | 'dispatching' | 'running' }>;
           const memberRuns = new Map(active.map((item) => [item.cardId,
             { runId: item.runId, actorId: item.actorId, actorName: item.actorName,
               state: item.state, updatedAt: item.updatedAt, stopRequestedAt: item.stopRequestedAt, ...runAgent(item.agentJson),
-              ...(item.baseBranch && { baseBranch: item.baseBranch }) }]));
+              ...(item.baseBranch && { baseBranch: item.baseBranch }), ...(item.readOnly && { readOnly: true }) }]));
           const cardBases = sharedCardBases(this.store.db, board[1]!);
           const cardAgents = sharedCardAgents(this.store.db, board[1]!, !this.hostedAccountsRequired);
           const columnAgents = sharedColumnAgents(this.store.db, board[1]!);
+          const phases = sharedCardPhases(this.store, board[1]!), rules = sharedColumnRules(this.store, board[1]!);
           const recentMemberRuns = visibleCardIds.length ? this.store.db.prepare(`SELECT run.id AS runId,
               run.card_id AS cardId, run.actor_id AS actorId, member.display_name AS actorName,
               run.state, run.updated_at AS updatedAt, run.exit_code AS exitCode
@@ -1204,10 +1207,12 @@ export class TeamCoordinatorHttp {
               updatedAt: string; exitCode: number | null }> : [];
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
-            supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true,
+            supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true, supportsPhaseRules: true,
+            ...(this.hostedAccountsRequired && { teamColumnAgents: true }),
             ...(repositoryRequired(this.store.db, board[1]!) && { repositoryBases: true }),
-            columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns).map((column) =>
-              columnAgents.has(column.id) ? { ...column, agent: columnAgents.get(column.id) } : column),
+            columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns).map((column) => ({ ...column,
+              ...(columnAgents.has(column.id) && { agent: columnAgents.get(column.id) }),
+              rules: rules[column.id] })),
             columnOrderRevision: columnOrderRevision(this.store.db, board[1]!),
             supportsLabels: true, labels: teamLabelCatalog(this.store.db, board[1]!, (reader.role === 'owner' || reader.role === 'admin') &&
               teamMemberHasProjectCapability(this.store.db, reader.id, board[1]!, 'manage_task')),
@@ -1223,6 +1228,7 @@ export class TeamCoordinatorHttp {
             ...(labels.has(card.id) ? { labels: labels.get(card.id) } : {}),
             ...(cardAgents.has(card.id) ? { agent: cardAgents.get(card.id) } : {}),
             ...(cardBases.has(card.id) ? { base: cardBases.get(card.id) } : {}),
+            ...(phases.has(card.id) ? { phase: phases.get(card.id) } : {}),
             ...(groups[card.id] ? { coordination: groups[card.id] } : {}),
             ...(supplements.has(card.id) ? { supplement: supplements.get(card.id) } : {}),
             ...(reviewSources.has(card.id) ? { reviewSource: reviewSources.get(card.id) } : {}),
@@ -1253,7 +1259,7 @@ export class TeamCoordinatorHttp {
         const value = await body(request);
         const result = reserveTeamMemberRun(this.store, { credential: actorCredential,
           projectId: memberRuns[1]!, cardId: memberRuns[2]!, deviceId: value.deviceId as string,
-          repository: value.repository as RunRepository | undefined, agent: value.agent,
+          repository: value.repository as RunRepository | undefined, agent: value.agent, access: value.access,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
           stepDigest: value.stepDigest as string | undefined,
           coordinationVersion: value.coordinationVersion as number | undefined }, new Date(), this.hostedAccountsRequired);
@@ -1591,6 +1597,15 @@ export class TeamCoordinatorHttp {
         if (cardId) this.broadcastCard(labelChange[1]!, cardId, receipt.revision!);
         return;
       }
+      const columnRules = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/columns\/rules$/.exec(path);
+      if (request.method === 'POST' && columnRules) {
+        if (request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        if (this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
+        const input = await body(request, TEAM_RULES_BYTES);
+        if (input.projectId !== columnRules[1]) throw Error('Invalid request body');
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        return reply(response, 200, changeTeamPhaseRules(this.store, actorCredential, input, this.hostedAccountsRequired));
+      }
       const boardColumns = /^\/v1\/projects\/([0-9a-f-]{36})\/board\/columns(\/plan)?$/.exec(path);
       if (request.method === 'POST' && boardColumns) {
         const id = boardColumns[1]!;
@@ -1619,7 +1634,7 @@ export class TeamCoordinatorHttp {
         const result = moveTeamCard(this.store, { credential: actorCredential,
           projectId: move[1]!, cardId: move[2]!, columnId: value.columnId as string,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
-          expectedAutoStart: value.expectedAutoStart as boolean | undefined, agentStarterAvailable: Boolean(this.startAgent) });
+          expectedAutoStart: value.expectedAutoStart as boolean | undefined, approval: value.approval as { runId: string | null } | undefined, agentStarterAvailable: Boolean(this.startAgent) });
         let launch = result.agentLaunch;
         if (!result.repeated && launch) {
           const actor = authenticateTeamMember(this.store.db, actorCredential);
@@ -1637,7 +1652,7 @@ export class TeamCoordinatorHttp {
       }
       reply(response, 404, { error: 'Route is unavailable' });
     } catch (error) {
-      const message = error instanceof Error ? error.message : '';
+      const message = sharedPhaseRefusal(error) ?? (error instanceof Error ? error.message : '');
       if (error instanceof ProjectWriteDenied) {
         reply(response, 403, { error: 'Project write is not permitted.' });
       } else if (message === LIVE_LIMIT || message === LIVE_DENIED || message === LIVE_CHANGED) {
@@ -1786,6 +1801,8 @@ export class TeamCoordinatorHttp {
         reply(response, 423, { error: message });
       } else if (message === PROJECT_PAUSE_MESSAGE) {
         reply(response, 423, { error: PROJECT_PAUSE_MESSAGE });
+      } else if (message === TEAM_PHASE_APPROVAL || message === TEAM_READ_ONLY || Object.values<string>(TEAM_RULE_REFUSED).includes(message)) {
+        reply(response, 409, { error: message });
       } else if (message === TEAM_AGENT_BUSY || message === TEAM_BASE_BUSY) {
         reply(response, 423, { error: message });
       } else if (TEAM_BASE_ANSWERS.includes(message) || message === TEAM_AGENT_UNCHANGED || message === TEAM_AGENT_UNRELEASED || message === TEAM_AGENT_REUSED ||
