@@ -38,17 +38,22 @@ function valid(input: GoogleCalendarRequest) {
   switch (input.action) {
     case 'connect': case 'close': case 'revoke': case 'status': case 'resetCreation': case 'resetCalendar': return true;
     case 'publish': case 'remove': case 'forget':
-      return calendarUuid(input.eventId) && Number.isSafeInteger(input.expectedRevision) && input.expectedRevision > 0;
+      return calendarUuid(input.eventId) && Number.isSafeInteger(input.expectedRevision) && input.expectedRevision > 0 &&
+        (input.action === 'publish' || (typeof input.expectedLink === 'string' && /^[a-f0-9]{64}$/.test(input.expectedLink)));
     default: return false;
   }
 }
 
-function state(index: CalendarIndex, scope: string, expiresAt: number): GoogleCalendarState {
+// A confirmation belongs to one copy in one view. Recreating it can leave the team revision unchanged.
+const version = (active: Binding, link: CalendarLink) => hash([active.owner, active.account, link.scope, link.copyId]);
+
+function state(index: CalendarIndex, active: Binding): GoogleCalendarState {
   return {
-    expiresAt,
+    expiresAt: active.google.expiresAt,
     calendar: index.creating ? 'creating' : index.calendarId ? 'ready' : 'new',
-    links: index.links.filter(link => link.scope === scope).map(link => ({
-      eventId: link.eventId, revision: link.saved?.revision ?? null, pending: Boolean(link.pending || link.removing),
+    links: index.links.filter(link => link.scope === active.scope).map(link => ({
+      eventId: link.eventId, version: version(active, link),
+      revision: link.saved?.revision ?? null, pending: Boolean(link.pending || link.removing),
     })),
   };
 }
@@ -190,7 +195,10 @@ export class GoogleCalendar {
       } else if (input.action === 'resetCalendar') {
         if (!index.calendarId || active.missingCalendar !== index.calendarId) throw new GoogleCalendarError('invalid');
         const api = new GoogleCalendarApi(active.google.accessToken, this.request, signal);
-        if (await api.calendarExists(index.calendarId)) throw new GoogleCalendarError('conflict');
+        if (await api.calendarExists(index.calendarId)) {
+          active.missingCalendar = undefined;
+          throw new GoogleCalendarError('conflict');
+        }
         await this.access(input, active.session);
         signal.throwIfAborted();
         await this.store.save({ ...index, calendarId: null, links: [] });
@@ -212,7 +220,7 @@ export class GoogleCalendar {
       }
       await this.verify(input, active.session);
       signal.throwIfAborted();
-      return { ok: true, connection: state(index, active.scope, active.google.expiresAt) };
+      return { ok: true, connection: state(index, active) };
     } catch (error) {
       const issue = signal.aborted ? 'cancelled' : error instanceof GoogleCalendarError ? error.code : 'unavailable';
       if (this.binding?.owner === owner && (issue === 'access' || issue === 'expired' ||
@@ -235,7 +243,8 @@ export class GoogleCalendar {
     };
     signal.throwIfAborted();
     let link = index.links.find(item => item.scope === scope && item.eventId === input.eventId);
-    if (!link && input.action !== 'publish') throw new GoogleCalendarError('stale');
+    if (input.action !== 'publish' && (!link || input.expectedLink !== version(active, link)))
+      throw new GoogleCalendarError('stale');
     const forget = async () => {
       index.links = index.links.filter(item => item !== link);
       await this.store.save(index);
@@ -309,17 +318,23 @@ export class GoogleCalendar {
       link.pending = { digest: digest(change), marker: freshId(), revision: event.revision };
     }
     await this.store.save(index);
-    try { await check(); }
-    catch (error) {
-      // No request left this device. Retain any older unresolved receipt, but never invent a new one.
-      link.pending = previous;
-      if (!link.saved && !previous) await forget();
-      else await this.store.save(index);
+    let sent = false;
+    let written: GoogleCopy;
+    try {
+      await check();
+      const data = { ...change, marker: link.pending.marker };
+      sent = true;
+      written = link.saved ? await api.update(calendarId, link.copyId, link.saved.etag, data) :
+        await api.insert(calendarId, link.copyId, data);
+    } catch (error) {
+      // An explicit rejection leaves no new receipt. An older unresolved attempt still matters.
+      if (!sent || (error instanceof GoogleCalendarError && ['denied', 'expired', 'missing'].includes(error.code))) {
+        link.pending = previous;
+        if (!link.saved && !previous) await forget();
+        else await this.store.save(index);
+      }
       throw error;
     }
-    const data = { ...change, marker: link.pending.marker };
-    const written = link.saved ? await api.update(calendarId, link.copyId, link.saved.etag, data) :
-      await api.insert(calendarId, link.copyId, data);
     link.removing = false;
     link.saved = { ...link.pending, revision: event.revision, etag: written.etag };
     link.pending = null;

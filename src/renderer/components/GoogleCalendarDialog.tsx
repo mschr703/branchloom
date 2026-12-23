@@ -73,7 +73,12 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
     let request: GoogleCalendarRequest;
     if (action === 'publish' || action === 'remove' || action === 'forget') {
       if (!selected || blocked || unavailable) return;
-      request = { ...tab, action, eventId: selected.id, expectedRevision: selected.revision };
+      const event = { ...tab, eventId: selected.id, expectedRevision: selected.revision };
+      if (action === 'publish') request = { ...event, action };
+      else {
+        if (!link) return;
+        request = { ...event, action, expectedLink: link.version };
+      }
     } else request = { ...tab, action };
     const current = ++generation.current;
     setIssue(null); setNotice(null); setConfirm(null); setPending(action);
@@ -83,6 +88,7 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
       if (!result.ok) {
         setIssue(result.issue);
         if (result.issue === 'missingCalendar') setMissingCalendar(true);
+        if (action === 'resetCalendar' && result.issue === 'conflict') setMissingCalendar(false);
         if (result.issue === 'expired' || result.issue === 'access') {
           setConnection(null); setSelection(null);
         } else if ((action === 'publish' || action === 'remove') &&
@@ -93,8 +99,11 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
           if (check?.ok) {
             setConnection(check.connection);
             if (!check.connection || check.connection.calendar === 'creating') setSelection(null);
-          } else if (check && (check.issue === 'expired' || check.issue === 'access')) {
-            setConnection(null); setSelection(null); setIssue(check.issue);
+          } else {
+            // An unconfirmed deletion must never look like an ordinary read-only check.
+            setConnection(null); setSelection(null);
+            if (check) setIssue(check.issue);
+            await window.studio.googleCalendar({ ...tab, action: 'close' }).catch(() => undefined);
           }
         }
         return;
@@ -208,7 +217,9 @@ function CalendarWindow({ snapshot, stale, tab, dismiss }: Props & {
         {!unavailable && link && <button data-confirm="remove" type="button" className="secondary-button" disabled={!!pending || blocked}
           onClick={() => setConfirm('remove')}>{t.remove}</button>}
         {!unavailable && selected && invited(selected) && <button type="button" className="primary-button" disabled={!!pending || blocked}
-          onClick={() => void send('publish')}>{!link ? t.add : link.revision === selected.revision ? t.check : t.update}</button>}
+          onClick={() => void send('publish')}>
+          {!link ? t.add : link.pending ? t.retry : link.revision === selected.revision ? t.check : t.update}
+        </button>}
       </footer>
       <div className="google-calendar-disconnect">
         {!unavailable && link && <button data-confirm="forget" type="button" className="text-button" disabled={!!pending || blocked}

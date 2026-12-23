@@ -63,7 +63,11 @@ function copyOf(body: unknown, id: string): GoogleCopy | 'deleted' | 'conflict' 
   // A lost write reply leaves no known ETag. Never adopt user annotations as our own.
   if (event.description || event.location || event.attachments || event.conferenceData || event.source ||
       event.colorId || event.transparency === 'transparent' || record(event.reminders).useDefault === false) return 'conflict';
-  const marker = record(record(event.extendedProperties).private).branchloomWrite;
+  const properties = record(event.extendedProperties);
+  const local = record(properties.private);
+  if (Object.keys(local).some(key => key !== 'branchloomWrite') || Object.keys(record(properties.shared)).length)
+    return 'conflict';
+  const marker = local.branchloomWrite;
   const start = record(event.start);
   const end = record(event.end);
   if (!isKey(marker) || event.visibility !== 'private' || event.status === 'tentative' ||
@@ -84,7 +88,8 @@ function eventUrl(calendarId: string, id: string, method: 'GET' | 'POST' | 'PATC
   const path = calendars + '/' + encodeURIComponent(calendarId) + '/events' + (method === 'POST' ? '' : '/' + id);
   const query = new URLSearchParams();
   if (method !== 'DELETE') query.set('fields', eventFields + (recovering ?
-    ',description,location,attachments(fileId),conferenceData(conferenceId),source(title),colorId,transparency,reminders(useDefault)' : ''));
+    ',extendedProperties/shared,description,location,attachments(fileId),conferenceData(conferenceId),' +
+    'source(title),colorId,transparency,reminders(useDefault)' : ''));
   if (method !== 'GET') query.set('sendUpdates', 'none');
   return path + '?' + query;
 }

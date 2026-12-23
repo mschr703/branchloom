@@ -67,7 +67,7 @@ it('lets a viewer publish only an assigned event and rechecks coordinator access
       });
     const draft = { ...publish, title: 'Viewer draft', startsAt: '2026-12-10T09:15:00.000Z' };
     expect(await calendar.run(draft)).toEqual({ ok: true, connection: { expiresAt: expect.any(Number), calendar: 'ready',
-      links: [{ eventId: event.id, revision: event.revision, pending: false }] } });
+      links: [{ eventId: event.id, revision: event.revision, pending: false, version: expect.stringMatching(/^[0-9a-f]{64}$/) }] } });
     expect(copy).toMatchObject({ summary: event.title, start: { dateTime: event.startsAt }, visibility: 'private' });
 
     const { event: changed } = await writer.saveCalendarEvent({ ...scope, ...meeting, eventId: event.id,

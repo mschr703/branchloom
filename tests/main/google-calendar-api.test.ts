@@ -57,7 +57,27 @@ it('reads one bounded event and normalizes both offsets of the autumn DST transi
   expect(result.query).toEqual({ fields: expect.stringContaining('extendedProperties/private') });
   expect(result.query.fields).toContain('attendees(responseStatus)');
   expect(result.query.fields).not.toMatch(/email|description|creator|\*/i);
+  expect(result.query.fields).not.toContain('extendedProperties/shared');
 });
+
+it('requests both private and shared properties when recovering a lost write response', async () => {
+  const { api, call } = fixture(event);
+  expect(await api.read(calendarId, id, true)).toEqual({ ...change, etag });
+  const result = call();
+  expect(result).toMatchObject({ method: 'GET', path: events + '/' + id });
+  expect(result.query.fields?.split(',')).toEqual(expect.arrayContaining([
+    'extendedProperties/private', 'extendedProperties/shared',
+  ]));
+});
+
+it.each([
+  ['private', { private: { ...event.extendedProperties.private, note: 'Added elsewhere' } }],
+  ['shared', { ...event.extendedProperties, shared: { note: 'Added elsewhere' } }],
+] as const)('rejects extra %s properties during recovery even when the write marker matches',
+  async (_, extendedProperties) => {
+    const { api } = fixture({ ...event, extendedProperties });
+    expect(await api.read(calendarId, id, true)).toBe('conflict');
+  });
 
 it.each(['POST', 'PATCH'])('sends only the selected fields by %s with no invitations', async (method) => {
   const { api, call } = fixture(event, method === 'POST' ? 201 : 200);

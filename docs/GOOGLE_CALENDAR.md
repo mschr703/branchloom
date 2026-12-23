@@ -24,6 +24,8 @@ An encrypted index in the desktop profile keeps track of the calendar and event 
 
 Branchloom saves a [client-generated event ID](https://developers.google.com/workspace/calendar/api/v3/reference/events/insert) before sending an event. If the reply is lost, check the event again with the same account on this device. Branchloom checks that ID before attempting another write. It never schedules a background retry.
 
+If a removal was interrupted, choose **Delete Google copy** to finish removing the event or **Copy event again** to keep it if it still exists. The latter can update the Google copy. A previous confirmation cannot remove or unlink a replacement copy. If another app added [event properties](https://developers.google.com/workspace/calendar/api/guides/extended-properties) while the response was missing, review the conflict in Google Calendar.
+
 If calendar creation itself was interrupted, first check Google Calendar for an existing Branchloom calendar. Resetting the creation attempt may leave an extra calendar. If the linked calendar is missing, Branchloom checks again before resetting. Confirming a reset forgets **all** links to that calendar for the account in this desktop profile, across projects. It does not delete anything at Google.
 
 ## Enable a desktop build
