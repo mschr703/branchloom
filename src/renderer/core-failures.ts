@@ -10,6 +10,8 @@ import type { Phrases } from './phrase-book';
 import { startMessages } from './start-message-language';
 import { taskTool } from './task-tool-failures';
 import { toolMessages } from './tool-message-language';
+import { whiteboardFailure } from './whiteboard-failures';
+import { whiteboardMessages } from './whiteboard-message-language';
 
 /** What the main process reports in English only: German, French, Chinese, Russian. The message itself stays
  * English, because code and tests compare it. Values such as names and paths are never translated. */
@@ -279,7 +281,7 @@ const revision = {
 } as const satisfies Failures;
 
 /** Every failure by its English wording. */
-export const coreFailures: Failures = { ...preview, ...integration, ...revision, ...memberResult, ...memberRun, ...taskTool, ...boardFailure, ...accessFailure, ...conversationFailure };
+export const coreFailures: Failures = { ...preview, ...integration, ...revision, ...memberResult, ...memberRun, ...taskTool, ...boardFailure, ...accessFailure, ...conversationFailure, ...whiteboardFailure };
 
 /** Failures that come in German only and are not tied to one view, by their German wording. */
-export const coreMessages: Phrases = { ...cardMessages, ...queueMessages, ...boardMessages, ...startMessages, ...toolMessages, ...conversationMessages };
+export const coreMessages: Phrases = { ...cardMessages, ...queueMessages, ...boardMessages, ...startMessages, ...toolMessages, ...conversationMessages, ...whiteboardMessages };

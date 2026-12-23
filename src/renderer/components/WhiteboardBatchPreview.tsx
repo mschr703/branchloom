@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, CircleHelp, FileText, GitPullRequest, Link2, ListChecks, X } from 'lucide-react';
+import { failureText } from '../failure-text';
+import { shownFailure } from '../phrase-book';
+import { useUiLanguage } from '../ui-language';
 import { useWorkspaceText } from '../workspace-language';
 import './whiteboard-batch-preview.css';
 
@@ -39,6 +42,7 @@ const groups = [
 export function WhiteboardBatchPreview<T>(props: BatchProps<T>) {
   const { rows, columns, mode, disabled, onClose } = props;
   const tx = useWorkspaceText();
+  const language = useUiLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const active = useRef(false);
@@ -53,7 +57,7 @@ export function WhiteboardBatchPreview<T>(props: BatchProps<T>) {
   const [preview, setPreview] = useState<Entry<T>[]>([]);
   const [completed, setCompleted] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ title: string; reason: string } | 'reopen' | null>(null);
   const [attempted, setAttempted] = useState(false);
   const candidates = rows.filter(row => row.kind === 'task');
   const chosen = candidates.filter(row => checked.includes(row.id));
@@ -76,6 +80,7 @@ export function WhiteboardBatchPreview<T>(props: BatchProps<T>) {
       latest.columns.some(item => item.id === columnId && item.name === name) &&
       latest.rows.some(item => item.id === row.id && item.version === row.version && item.kind === 'task' && item.title === row.title);
   };
+  const failure = error === 'reopen' ? tx('Bitte das Whiteboard neu öffnen.') : error && error.title + ' · ' + shownFailure(language, error.reason);
   const changedText = tx('Die Auswahl hat sich geändert. Bitte erneut prüfen.');
   const stale = mode !== initialMode || (reviewing && !done && !disabled &&
     preview.slice(completed).some(item => !unchanged(item.row, item.columnName, props)));
@@ -85,7 +90,7 @@ export function WhiteboardBatchPreview<T>(props: BatchProps<T>) {
     if (running.current || disabled || done || stale || !column || confirm !== reviewing || (!confirm && !chosen.length)) return;
     running.current = true;
     stop.current = false; setStopping(false); setVerified(0);
-    setBusy(true); props.onBusyChange?.(true); setError('');
+    setBusy(true); props.onBusyChange?.(true); setError(null);
     let working = '';
     let failed = false;
     try {
@@ -115,11 +120,11 @@ export function WhiteboardBatchPreview<T>(props: BatchProps<T>) {
       }
     } catch (reason) {
       failed = true;
-      if (active.current) setError(working + ' · ' + (reason instanceof Error ? reason.message : String(reason)));
+      if (active.current) setError({ title: working, reason: failureText(reason) });
     } finally {
       if ((confirm || failed) && active.current) {
         try { await current.current.onSettled(); }
-        catch { if (active.current) setError(tx('Bitte das Whiteboard neu öffnen.')); }
+        catch { if (active.current) setError('reopen'); }
       }
       running.current = false;
       if (active.current) { setBusy(false); current.current.onBusyChange?.(false); }
@@ -147,7 +152,7 @@ export function WhiteboardBatchPreview<T>(props: BatchProps<T>) {
       </> : <>
         {candidates.length > 0 && <label className="wb-batch-target">{tx('Zielspalte')}
           <select data-wb-batch="column" disabled={busy || !columns.length} value={column?.id ?? ''}
-            onChange={event => { setColumnId(event.target.value); setError(''); }}>
+            onChange={event => { setColumnId(event.target.value); setError(null); }}>
             <option value="">{columns.length ? tx('Spalte wählen') : tx('Keine Spalte ohne Autostart verfügbar')}</option>
             {columns.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
@@ -165,7 +170,7 @@ export function WhiteboardBatchPreview<T>(props: BatchProps<T>) {
               const content = <span><bdi>{row.title}</bdi>{row.detail && <small>{row.detail}</small>}</span>;
               return kind === 'task' ? <label className="wb-batch-row" key={row.id}>
                 <input type="checkbox" data-wb-batch="choose" checked={checked.includes(row.id)} disabled={busy}
-                  onChange={() => { toggle(row.id); setError(''); }} />{content}
+                  onChange={() => { toggle(row.id); setError(null); }} />{content}
               </label> : <div className="wb-batch-row" key={row.id}>{content}</div>;
             })}
           </section>;
@@ -174,12 +179,12 @@ export function WhiteboardBatchPreview<T>(props: BatchProps<T>) {
           : tx('Für neue Aufgaben wähle freie Bereiche oder Schritte.')}</p>}
       </>}
     </div>
-    {error || stale || (disabled && !done) ? <p role="alert">{stale ? changedText : error || props.status || tx('Vorschau derzeit nicht verfügbar.')}</p> : null}
+    {error || stale || (disabled && !done) ? <p role="alert">{stale ? changedText : failure || props.status || tx('Vorschau derzeit nicht verfügbar.')}</p> : null}
     <footer>
       {busy && <button type="button" className="text-button" disabled={stopping} data-wb-batch="stop"
         onClick={() => { stop.current = true; setStopping(true); }}>{tx('Nach diesem Eintrag anhalten')}</button>}
       {reviewing && !busy && !attempted && <button className="text-button" type="button" disabled={busy}
-        onClick={() => { setPreview([]); setError(''); }}>{tx('Auswahl ändern')}</button>}
+        onClick={() => { setPreview([]); setError(null); }}>{tx('Auswahl ändern')}</button>}
       {attempted && <span role="status">{!done && (error || stale) ? tx('Bestätigt') : request ? tx('Eingereicht') : tx('Erstellt')} · {completed}/{preview.length}</span>}
       {done || !reviewing && !candidates.length || stale && attempted ?
         <button type="button" className="primary-button" disabled={busy} onClick={onClose}>{tx('Schließen')}</button>

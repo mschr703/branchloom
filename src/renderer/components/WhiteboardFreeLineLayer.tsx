@@ -1,6 +1,7 @@
 import { ViewportPortal } from '@xyflow/react';
 import type { KeyboardEvent, MouseEvent, PointerEvent } from 'react';
 import { MAX_WHITEBOARD_FREE_LINE_LENGTH } from '../../shared/whiteboard-free-line';
+import { useWhiteboardPhrases } from './whiteboard-phrases-language';
 import './whiteboard-free-line-layer.css';
 
 export interface WhiteboardFreeLineView {
@@ -55,6 +56,7 @@ export function freeLinePath(line: WhiteboardFreeLineDraftView) {
 }
 
 function FreeLine({ line, selected, draft, onSelect }: { line: WhiteboardFreeLineView | WhiteboardFreeLineDraftView; selected: boolean; draft: boolean; onSelect?: (id: string) => void }) {
+  const t = useWhiteboardPhrases();
   const length = Math.hypot(line.x2 - line.x1, line.y2 - line.y1);
   if (!Number.isFinite(length) || length > MAX_WHITEBOARD_FREE_LINE_LENGTH) return null;
   const geometry = freeLinePath(line);
@@ -75,7 +77,7 @@ function FreeLine({ line, selected, draft, onSelect }: { line: WhiteboardFreeLin
     {geometry.arrow ? <path className="wb-free-line-arrow" d={geometry.arrow} /> : null}
     {line.label ? <text className="wb-free-line-label" x={geometry.labelX} y={geometry.labelY} textAnchor="middle">{line.label}</text> : null}
     {!draft && id && onSelect ? <path className="wb-free-line-hit" d={geometry.hit} strokeWidth={14} role="button" tabIndex={0}
-      aria-label={line.label ? `Freie Linie: ${line.label}` : 'Freie Linie'} aria-pressed={selected}
+      aria-label={line.label ? t('Freie Linie: {0}', line.label) : t('Freie Linie')} aria-pressed={selected}
       onPointerDown={stopPointer} onClick={stopClick} onKeyDown={selectByKeyboard} /> : null}
   </svg>;
 }

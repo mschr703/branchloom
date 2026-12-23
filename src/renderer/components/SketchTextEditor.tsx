@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import type { Node, OnNodesChange, ReactFlowInstance } from '@xyflow/react';
+import { useWhiteboardPhrases } from './whiteboard-phrases-language';
 
 type TextFields = { title: string; description: string };
 type Editor = HTMLTextAreaElement | HTMLInputElement;
@@ -128,8 +129,9 @@ export function SketchTextEditor({ value, multiline, readOnly, onChange, onFinis
   value: TextFields; multiline: boolean; readOnly?: boolean; typed?: string; onChange: (fields: TextFields) => void; onFinish: () => void;
   focusEditor: (field: Editor | null) => void;
 }) {
+  const t = useWhiteboardPhrases();
   const Field = multiline ? NoteText : TitleText;
-  return <Field className="sketch-text-editor nodrag nopan nowheel" aria-label={multiline ? 'Notiz bearbeiten' : 'Beschriftung bearbeiten'}
+  return <Field className="sketch-text-editor nodrag nopan nowheel" aria-label={t(multiline ? 'Notiz bearbeiten' : 'Beschriftung bearbeiten')}
     rows={multiline ? 3 : 1} readOnly={readOnly} ref={focusEditor} value={value} typed={typed} onChange={onChange}
     onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
     onKeyDown={(event) => {

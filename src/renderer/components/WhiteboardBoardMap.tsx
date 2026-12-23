@@ -4,6 +4,9 @@ import type { ProjectSnapshot, WhiteboardSnapshot } from '../../shared/types';
 import type { TeamBoardAutoFill } from '../../shared/team-whiteboard';
 import { whiteboardCardPreview } from '../../shared/whiteboard-board-map';
 import type { useTeamBoardAutoFill } from '../use-team-board-auto-fill';
+import { failureText } from '../failure-text';
+import { shownFailure } from '../phrase-book';
+import { useUiLanguage } from '../ui-language';
 import { useWorkspaceText } from '../workspace-language';
 import './whiteboard-board-map.css';
 
@@ -21,6 +24,7 @@ function automatic(key: string) {
 
 export function WhiteboardBoardMap({ snapshot, board, disabled, onBusyChange, onReload }: Props) {
   const tx = useWorkspaceText();
+  const language = useUiLanguage();
   const projectId = snapshot.project.id;
   const key = 'branchloom:whiteboard-board-cards:v1:' + projectId;
   const [auto, setAuto] = useState(() => automatic(key));
@@ -52,12 +56,12 @@ export function WhiteboardBoardMap({ snapshot, board, disabled, onBusyChange, on
       await onReload(manual && result.added > 0);
       setAdded(result.added);
     } catch (reason) {
-      setError(tx('Übernahme fehlgeschlagen') + ' · ' + (reason instanceof Error ? reason.message : String(reason)));
+      setError(failureText(reason));
     } finally {
       running.current = false;
       setBusy(false); onBusyChange(false);
     }
-  }, [blocked, onBusyChange, onReload, preview.available, projectId, tx]);
+  }, [blocked, onBusyChange, onReload, preview.available, projectId]);
 
   // A Whiteboard edit alone must not undo the user's deletion or retry a failed write.
   const revision = useMemo(() => JSON.stringify([
@@ -79,7 +83,8 @@ export function WhiteboardBoardMap({ snapshot, board, disabled, onBusyChange, on
   }
 
   if (snapshot.team) return null;
-  return <BoardMapPanel preview={preview} disabled={disabled} busy={busy} added={added} error={error} onSync={cardIds => void sync(true, cardIds)}>
+  return <BoardMapPanel preview={preview} disabled={disabled} busy={busy} added={added}
+    error={error && tx('Übernahme fehlgeschlagen') + ' · ' + shownFailure(language, error)} onSync={cardIds => void sync(true, cardIds)}>
     <label><input type="checkbox" data-wb-board-map="auto" checked={auto} disabled={busy || (!auto && (disabled || full))}
       onChange={event => changeAutomatic(event.currentTarget.checked)} />
       {tx('Beim Öffnen und bei Board-Änderungen automatisch ergänzen')}

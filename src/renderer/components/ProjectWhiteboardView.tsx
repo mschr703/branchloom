@@ -4,6 +4,8 @@ import type { Mutate } from './shared';
 import type { SketchRequest } from '../chat-sketch-layout';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { TeamSharedWhiteboard } from './TeamSharedWhiteboard';
+import { failureText } from '../failure-text';
+import { useWhiteboardPhrases } from './whiteboard-phrases-language';
 
 const LocalWhiteboardView = lazy(() => import('./WhiteboardView').then((module) => ({ default: module.WhiteboardView })));
 type Hosted = { workspaceId: string; memberId: string; canEdit: boolean; canProposePlan: boolean; canAcceptPlan: boolean; board: CollaborativeTeamBoard | null };
@@ -16,6 +18,7 @@ export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea
   /** Only a local whiteboard shows a sketch from the private chat. */
   sketch?: SketchRequest | null; onSketchClosed?: () => void;
 }) {
+  const t = useWhiteboardPhrases();
   const projectId = snapshot.project.id;
   const [route, setRoute] = useState<Route>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -39,17 +42,17 @@ export function ProjectWhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea
         if (!workspace.member?.id) throw new Error('Team-Mitglied konnte nicht bestätigt werden.');
         setRoute({ kind: 'hosted', value: { workspaceId: hosted.workspaceId, memberId: workspace.member.id, canEdit: project.canEditDraft,
           canProposePlan: project.canProposePlan, canAcceptPlan: project.canAcceptPlan, board } });
-      } catch (reason) { if (active) setRoute({ kind: 'error', message: reason instanceof Error ? reason.message : String(reason) }); }
+      } catch (reason) { if (active) setRoute({ kind: 'error', message: failureText(reason) }); }
     })();
     return () => { active = false; };
   }, [projectId, attempt]);
-  if (route.kind === 'loading') return <p className="content-message" role="status">Whiteboard wird geöffnet…</p>;
-  if (route.kind === 'error') return <div className="content-message" role="alert"><p>Gemeinsames Whiteboard nicht erreichbar: {route.message}</p>
-    <button type="button" className="secondary-button" onClick={() => setAttempt((value) => value + 1)}>Erneut versuchen</button></div>;
+  if (route.kind === 'loading') return <p className="content-message" role="status">{t('Whiteboard wird geöffnet…')}</p>;
+  if (route.kind === 'error') return <div className="content-message" role="alert"><p>{t('Gemeinsames Whiteboard nicht erreichbar: {0}', t.message(route.message))}</p>
+    <button type="button" className="secondary-button" onClick={() => setAttempt((value) => value + 1)}>{t('Erneut versuchen')}</button></div>;
   if (route.kind === 'hosted') return <TeamSharedWhiteboard key={`${route.value.workspaceId}:${projectId}:${route.value.memberId}`} workspaceId={route.value.workspaceId}
     projectId={projectId} memberId={route.value.memberId} board={route.value.board} canEdit={route.value.canEdit} canProposePlan={route.value.canProposePlan} canAcceptPlan={route.value.canAcceptPlan}
     onOpenCard={onOpenCard} openNodeId={openNodeId} registerLeaveGuard={registerLeaveGuard} />;
-  return <Suspense fallback={<p className="content-message" role="status">Whiteboard wird geladen…</p>}>
+  return <Suspense fallback={<p className="content-message" role="status">{t('Whiteboard wird geladen…')}</p>}>
     <LocalWhiteboardView snapshot={snapshot} mutate={mutate} onOpenCard={onOpenCard} onOpenIdea={onOpenIdea} onOpenAgents={onOpenAgents} openNodeId={openNodeId} registerLeaveGuard={registerLeaveGuard} sketch={sketch} onSketchClosed={onSketchClosed} />
   </Suspense>;
 }

@@ -879,7 +879,7 @@ describe('Whiteboard planning surface', () => {
       await act(async () => { column.value = 'todo'; column.dispatchEvent(new Event('change', { bubbles: true })); });
       expect(host.querySelector('[aria-label="Übernahmevorschau"]')).toBeNull();
       await act(async () => { button('Übernahmevorschau prüfen')!.click(); });
-      expect(host.querySelector('.wb-promotion-error')?.textContent).toContain('Pause the project queue');
+      expect(host.querySelector('.wb-promotion-error')?.textContent).toBe('Pausiere die Warteschlange, bevor du vom Whiteboard aus eine Karte in To Do anlegst.');
       expect(promoteWhiteboardNodeToCard).not.toHaveBeenCalled();
       await act(async () => { column.value = 'planning'; column.dispatchEvent(new Event('change', { bubbles: true })); });
       await act(async () => { button('Übernahmevorschau prüfen')!.click(); });

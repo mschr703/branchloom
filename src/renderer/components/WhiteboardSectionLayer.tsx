@@ -3,6 +3,7 @@ import { GripVertical, Pencil, Plus } from 'lucide-react';
 import { useWorkspaceText } from '../workspace-language';
 import { NodeResizer, type Node, type NodeProps } from '@xyflow/react';
 import type { WhiteboardNode, WhiteboardSection } from '../../shared/types';
+import { whiteboardPhrases, type WhiteboardPhrases } from './whiteboard-phrases-language';
 import './whiteboard-section-layer.css';
 
 export type WhiteboardSectionData = {
@@ -18,11 +19,12 @@ export type WhiteboardSectionData = {
 export type WhiteboardSectionFlowNode = Node<WhiteboardSectionData, 'whiteboardSection'>;
 
 /** Sections mark a place on the board; the store moves members atomically with a section. */
-export function createWhiteboardSectionNodes({ sections, nodes, selectedSectionId, onResize, onRename, onNote, disabled, columnLabel }: {
+export function createWhiteboardSectionNodes({ sections, nodes, selectedSectionId, onResize, onRename, onNote, disabled, columnLabel, t = whiteboardPhrases.speak('de') }: {
   onRename?: WhiteboardSectionData['onRename'];
   onNote?: WhiteboardSectionData['onNote'];
   disabled?: boolean;
   columnLabel?: string;
+  t?: WhiteboardPhrases;
   sections: WhiteboardSection[];
   nodes: WhiteboardNode[];
   selectedSectionId: string | null;
@@ -38,7 +40,7 @@ export function createWhiteboardSectionNodes({ sections, nodes, selectedSectionI
       style: { width: section.width, height: section.height },
       className: section.layout === 'column' ? 'wb-section-node wb-column-node' : 'wb-section-node',
       dragHandle: section.layout === 'column' ? '.wb-column-heading' : undefined,
-      ariaLabel: section.layout === 'column' ? `${columnLabel ?? 'Spalte'} ${section.title}, ${itemCount}` : `Bereich ${section.title}, ${itemCount} ${itemCount === 1 ? 'Element' : 'Elemente'}${selected ? ', ausgewählt' : ''}`,
+      ariaLabel: section.layout === 'column' ? `${columnLabel ?? 'Spalte'} ${section.title}, ${itemCount}` : t('Bereich {0}, {1} {1|Element|Elemente}', section.title, itemCount) + (selected ? `, ${t('ausgewählt')}` : ''),
       draggable: true,
       connectable: false,
       selectable: true,

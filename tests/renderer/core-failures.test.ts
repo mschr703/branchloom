@@ -8,6 +8,7 @@ import { coreFailures } from '../../src/renderer/core-failures';
 import { coreFailure, phraseBook } from '../../src/renderer/phrase-book';
 import { startMessages } from '../../src/renderer/start-message-language';
 import { toolMessages } from '../../src/renderer/tool-message-language';
+import { whiteboardMessages } from '../../src/renderer/whiteboard-message-language';
 
 const book = phraseBook({ Karte: ['Card', 'Carte', '卡片', 'Карточка'] } as const);
 const languages = ['de', 'en', 'fr', 'zh-CN', 'ru'] as const;
@@ -90,6 +91,6 @@ it('only knows failures the main process still reports', () => {
     'Der Befehl „{0}“ ist fehlgeschlagen (Code {1}).\n{2}': '“ ist fehlgeschlagen${code === null ? \'\' : ` (Code ${code})`}.\\n',
     'Obergrenze dieses Geräts erreicht: {0} von {1} Plätzen belegt.': "DEVICE_FULL = 'Obergrenze dieses Geräts erreicht'",
   };
-  const gone = [...Object.keys(coreFailures), ...Object.keys(boardMessages), ...Object.keys(queueMessages), ...Object.keys(startMessages), ...Object.keys(toolMessages), ...Object.keys(conversationMessages)].filter(wording => assembled[wording] ? !source.includes(assembled[wording]) : !wording.split(/\{\d\}/).every(reported));
+  const gone = [...Object.keys(coreFailures), ...Object.keys(boardMessages), ...Object.keys(queueMessages), ...Object.keys(startMessages), ...Object.keys(toolMessages), ...Object.keys(conversationMessages), ...Object.keys(whiteboardMessages)].filter(wording => assembled[wording] ? !source.includes(assembled[wording]) : !wording.split(/\{\d\}/).every(reported));
   expect(gone).toEqual([]);
 });
