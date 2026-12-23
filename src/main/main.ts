@@ -76,6 +76,7 @@ import { TeamLocalService } from './team-local-service';
 import { DeviceManagerService } from './device-manager';
 import { ProjectPlanningService } from './project-planning-service';
 import { PersonalPrompts } from './personal-prompts';
+import { desktopTeamPrompts } from './team-prompts-desktop';
 import { projectChatSettings, requireProjectRecipient } from './project-chat-recipient';
 import { acceptTeamTrelloIdeas, previewTeamTrelloIdeas } from './team-trello-import';
 import { BoardReviewService } from './board-review-service';
@@ -1835,6 +1836,11 @@ function installIpc(): void {
   bind('acceptReviewedPlan', (input: Parameters<StudioAPI['acceptReviewedPlan']>[0]) => acceptReviewedPlan(db, input));
   bind('discussTaskDraft', (input: Parameters<StudioAPI['discussTaskDraft']>[0]) => discussTaskDraft(db, input));
   const personalPrompts = new PersonalPrompts(db, teamRemoteClient, new TeamSecretStorage(userDataDirectory, safeStorage, 'personal-prompts'));
+  bind('teamPrompts', (input: Parameters<StudioAPI['teamPrompts']>[0]) => {
+    if (process.platform === 'linux' && ['basic_text','unknown'].includes(safeStorage.getSelectedStorageBackend()))
+      return { error: 'unavailable' as const };
+    return desktopTeamPrompts(personalPrompts, teamRemoteClient, input);
+  });
   bind('personalPrompts', (input: Parameters<StudioAPI['personalPrompts']>[0]) => {
     if (process.platform === 'linux' && ['basic_text','unknown'].includes(safeStorage.getSelectedStorageBackend()))
       return { error: 'unavailable' as const };

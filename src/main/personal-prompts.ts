@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { personalPromptLimit, promptIcons, promptNameLimit, promptPreview, promptTextLimit, validPromptText,
   type PersonalPrompt, type PersonalPromptLibrary, type PersonalPromptRequest, type PersonalPromptResult } from '../shared/personal-prompts';
-import { scanModelContext } from './sensitive-content';
-import { containsKnownCredential } from './team-member-content-scan';
+import type { TeamPromptScope } from '../shared/team-prompts';
+import { sensitivePromptText as sensitive } from './team-prompts-safety';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import type { TeamSecretStorage } from './team-secret-storage';
@@ -15,9 +15,10 @@ const changed = {error:'changed'} as const;
 const invalid = {error:'invalid'} as const;
 const unsafe = {error:'unsafe'} as const;
 
-function sensitive(text:string) {
-  return containsKnownCredential(text) || !!scanModelContext([{field:'Prompt',text}]).length ||
-    /(?:[a-z]:[\\/]|\\\\[^\\\s]+\\|file:\/\/|(?:^|[\s("'=])(?:~?\/|\.\.[\\/])[\w.-]+[\\/])/iu.test(text);
+function libraryKey({ projectId, team }: PersonalPromptRequest) {
+  return 'personal-prompts/v1/' + createHash('sha256').update(JSON.stringify([
+    projectId, team?.workspaceId, team?.expectedMemberId,
+  ])).digest('hex');
 }
 
 function checkedPrompt(value:PersonalPrompt):PersonalPrompt | undefined {
@@ -82,14 +83,30 @@ export class PersonalPrompts {
     return {revision:parsed.revision,prompts};
   }
 
+  private stored(key: string) {
+    return this.store.db.prepare('SELECT value_json FROM settings WHERE key=?').pluck().get(key) as string | undefined;
+  }
+
+  async teamCopy(scope: TeamPromptScope, id: string, revision: string) {
+    const { projectId, workspaceId, expectedMemberId } = scope;
+    const input = { projectId, team: { workspaceId, expectedMemberId }, action: 'read' } as const;
+    const key = libraryKey(input);
+    const raw = this.stored(key);
+    const result = await this.handle(input);
+    if ('error' in result) return result;
+    if (!('library' in result) || result.library.revision !== revision || raw !== this.stored(key)) return changed;
+    const saved = result.library.prompts.find(prompt => prompt.id === id);
+    if (!saved) return changed;
+    const { name, icon, message } = saved;
+    return { prompt: { name, icon, message }, current: () => raw === this.stored(key) };
+  }
+
   async handle(request:PersonalPromptRequest):Promise<PersonalPromptResult> {
     try {
       const target = await this.context(request);
       if (!target || !await this.protection.isAsyncEncryptionAvailable()) return unavailable;
-      const key = 'personal-prompts/v1/' + createHash('sha256').update(JSON.stringify([
-        request.projectId,request.team?.workspaceId,request.team?.expectedMemberId,
-      ])).digest('hex');
-      const get = () => this.store.db.prepare('SELECT value_json FROM settings WHERE key=?').pluck().get(key) as string|undefined;
+      const key = libraryKey(request);
+      const get = () => this.stored(key);
       const raw = get();
       const library = await this.read(key,raw);
       if (!library || !await target.verify('decrypted')) return unavailable;
