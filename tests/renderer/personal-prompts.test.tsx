@@ -4,12 +4,14 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { ManagerPrompts } from '../../src/renderer/components/ManagerPrompts';
 import { PersonalPrompts } from '../../src/renderer/components/PersonalPrompts';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 import { personalPromptLimit, promptPreview, type PersonalPrompt, type PersonalPromptRequest, type PersonalPromptResult } from '../../src/shared/personal-prompts';
 
 const existing:PersonalPrompt = {id:'one',name:'Ziel prüfen',icon:'check',message:'Prüfe {card} in {project}.',favorite:true};
+const review = {...existing,name:'Review goal',message:'Review {card} in {project}.'};
 const scope = {projectId:'project',team:{workspaceId:'workspace',expectedMemberId:'owner'}};
 
-async function setup(initial:PersonalPrompt[] = [existing], mode:'chat'|'manage' = 'chat') {
+async function setup(initial:PersonalPrompt[] = [existing], mode:'chat'|'manage' = 'chat', language:'de'|'en' = 'de') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
   let items = initial;
   const personalPrompts = vi.fn(async (request:PersonalPromptRequest):Promise<PersonalPromptResult>=>{
@@ -36,8 +38,10 @@ async function setup(initial:PersonalPrompt[] = [existing], mode:'chat'|'manage'
   const render = (text='',project='Pilot') => act(async()=>root.render(<form onSubmit={event=>{event.preventDefault();submit();}}>
     <ManagerPrompts scope={scope} project={project} text={text} hasCards disabled={false} onDraft={draft} />
   </form>));
-  const manage = (target=scope) => act(async()=>root.render(
-    <PersonalPrompts scope={target} project="Pilot" blocked={false} close={()=>root.render(null)} />
+  const manage = (target=scope,project='Pilot') => act(async()=>root.render(
+    <UiLanguageContext.Provider value={language}>
+      <PersonalPrompts scope={target} project={project} blocked={false} close={()=>root.render(null)} />
+    </UiLanguageContext.Provider>
   ));
   const click=(selector:string)=>act(async()=>document.querySelector<HTMLButtonElement>(selector)!.click());
   const button=(label:string)=>{
@@ -240,4 +244,52 @@ it('drops private inputs and ignores a late save response when the member change
   expect(document.querySelector('dialog')?.textContent).not.toContain('Voriger Entwurf');
   expect(document.querySelector('dialog input')).toBeNull();
   expect(document.querySelector('dialog')?.textContent).toContain('Neuer Prompt');
+});
+
+it('keeps unsaved edits and shows the new project name after a rename in prompt management',async()=>{
+  const {choose,input,manage,personalPrompts}=await setup([review],'manage','en');
+  await choose(review.name);
+  await choose('Edit');
+  await input('input','Draft title');
+  await input('textarea','Check {selection} in {project}.');
+  await manage({...scope,team:{...scope.team}},'Orchard');
+  expect(document.querySelector('dialog header bdi')?.textContent).toBe('Orchard');
+  expect(document.querySelector<HTMLInputElement>('dialog input')?.value).toBe('Draft title');
+  expect(document.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe('Check {selection} in {project}.');
+  expect(personalPrompts).toHaveBeenCalledTimes(1);
+});
+
+it('updates {project} in the management preview without losing typed values on rename',async()=>{
+  const {choose,input,manage,personalPrompts}=await setup([review],'manage','en');
+  await choose(review.name);
+  await input('input','Catalog');
+  const preview=()=>document.querySelector('.personal-prompt-preview p')?.textContent;
+  expect(preview()).toBe('Review Catalog in Pilot.');
+  await manage(scope,'Orchard');
+  expect(preview()).toBe('Review Catalog in Orchard.');
+  expect(document.querySelector<HTMLInputElement>('dialog input[required]')?.value).toBe('Catalog');
+  expect(personalPrompts).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  {change:'member',next:{...scope,team:{...scope.team,expectedMemberId:'guest'}}},
+  {change:'project',next:{...scope,projectId:'other-project'}},
+  {change:'workspace',next:{...scope,team:{...scope.team,workspaceId:'other-workspace'}}},
+])('drops private inputs and ignores a late save when the $change changes but the project name stays the same',async({next})=>{
+  const {choose,input,manage,personalPrompts}=await setup([review],'manage','en');
+  await input('input[type=search]','Review');
+  await choose(review.name);
+  await choose('Edit');
+  await input('input','Previous draft');
+  let finish!:(value:PersonalPromptResult)=>void;
+  personalPrompts.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  await choose('Save');
+  personalPrompts.mockResolvedValueOnce({library:{revision:'next',prompts:[{...review,name:'Next prompt',message:'Summarize.'}]}});
+  await manage(next);
+  expect(personalPrompts).toHaveBeenLastCalledWith({...next,action:'read'});
+  expect(document.querySelector<HTMLInputElement>('dialog input[type=search]')?.value).toBe('');
+  expect(document.querySelector('dialog textarea')).toBeNull();
+  await act(async()=>finish({library:{revision:'late',prompts:[{...review,name:'Previous draft'}]}}));
+  expect(document.querySelector('dialog')?.textContent).not.toContain('Previous draft');
+  expect(document.querySelector('.personal-prompt-list')?.textContent).toBe('Next prompt');
 });

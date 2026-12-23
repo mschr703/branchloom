@@ -23,8 +23,8 @@ const empty:Draft = {name:'',icon:'note',message:'',favorite:false};
 
 export function PersonalPrompts(props:Props) {
   const {scope, project, insert} = props;
-  // Discard local inputs and invalidate pending responses when the library or its destination changes.
-  const key = JSON.stringify([scope.projectId,scope.team?.workspaceId,scope.team?.expectedMemberId,project,!!insert]);
+  // A rename updates the management preview in place. Chat insertions still need a fresh confirmation.
+  const key = JSON.stringify([scope.projectId,scope.team?.workspaceId,scope.team?.expectedMemberId,insert ? project : null]);
   return <PromptDialog key={key} {...props} />;
 }
 

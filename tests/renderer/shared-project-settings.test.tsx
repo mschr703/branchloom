@@ -163,6 +163,39 @@ it('opens a private library on demand for a reader without a chat target, even a
   expect(props.onOpenTeam).not.toHaveBeenCalled();
 });
 
+it('updates the project name on focus without losing unsaved prompt edits and closes on revocation', async () => {
+  const { api, render } = setup();
+  const personalPrompts = vi.fn().mockResolvedValue({ library: { revision: null, prompts: [] } });
+  const postTeamProjectMessage = vi.fn();
+  vi.stubGlobal('studio', { ...api, personalPrompts, postTeamProjectMessage });
+  await render();
+  await act(async () => libraryButton()!.click());
+  const dialogProject = () => libraryDialog()?.querySelector('header bdi')?.textContent;
+  expect(dialogProject()).toBe(project.name);
+  await act(async () => libraryDialog()!.querySelector<HTMLButtonElement>('.secondary-button')!.click());
+  const type = (selector: string, value: string) => act(async () => {
+    const field = libraryDialog()!.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await type('input', 'Private review');
+  await type('textarea', 'Review {project} before release');
+
+  const renamed = { member, projects: [{ ...project, name: 'Renamed project' }] };
+  api.teamWorkspace.mockResolvedValue(renamed);
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(dialogProject()).toBe('Renamed project');
+  expect(libraryDialog()?.querySelector('input')?.value).toBe('Private review');
+  expect(libraryDialog()?.querySelector('textarea')?.value).toBe('Review {project} before release');
+
+  api.teamWorkspace.mockResolvedValue({ ...renamed, member: { ...member, revokedAt: '2026-01-01' } });
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(libraryDialog()).toBeNull();
+  expect(personalPrompts).toHaveBeenCalledExactlyOnceWith({ action: 'read', projectId: scope.projectId,
+    team: { workspaceId: scope.workspaceId, expectedMemberId: member.id } });
+  expect(postTeamProjectMessage).not.toHaveBeenCalled();
+});
+
 it('removes private prompts on account change, revocation or archival and discards late results', async () => {
   const { api, props, render } = setup();
   let resolve!: (value: object) => void;
