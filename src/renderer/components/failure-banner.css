@@ -1,0 +1,5 @@
+.app-failure > span { min-width: 0; max-height: min(30vh, 200px); overflow: auto; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.app-failure > button { flex: none; align-self: flex-start; width: 28px; height: 28px; padding: 0; border-radius: 7px; line-height: 1; cursor: pointer; }
+.app-failure > button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.app-failure[popover] { position: fixed; inset: auto 16px 16px auto; width: min(488px, calc(100vw - 32px)); margin: 0; box-shadow: 0 8px 24px #0003; }
+.app-failure[popover]:not(:popover-open) { display: none; }

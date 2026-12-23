@@ -39,6 +39,9 @@ import { viewForSearchKind, type ProjectSearchResult, type SearchKind } from './
 import { currentTheme, persistTheme, themeColorScheme, type ThemePreference } from './theme';
 import { UiLanguageContext } from './ui-language';
 import { currentLanguage, languageText, persistLanguage, shellText, type LanguageKey, type LanguagePreference } from './language';
+import { failureMessage } from './failure-message';
+import { failureText } from './failure-text';
+import { FailureBanner } from './components/FailureBanner';
 import { decisionNavigationStatus, useDecisionInboxIndicator } from './decision-navigation';
 import type { GlobalInboxItem } from '../shared/global-inbox';
 import { useVisibleTeamPresence } from './use-visible-team-presence';
@@ -722,7 +725,7 @@ export function App() {
       // A rejected action may still have persisted a paused workflow or a
       // partial diagnostic state. Show that state without hiding the error.
       try { await refresh(); } catch { /* Keep the original action error. */ }
-      setError(messageOf(reason));
+      setError(failureMessage(reason, language));
       return null;
     }
   }
@@ -1246,7 +1249,7 @@ export function App() {
       {localSnapshot && <ProjectConflictMonitor key={localSnapshot.project.id} projectId={localSnapshot.project.id}
         sessions={localSnapshot.sessions} running={localSnapshot.runPause.running}
         onOpenCard={id => navigateToEntity('card', id)} />}
-      {error ? <div className="error-banner" role="alert"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label={text.dismissError}>×</button></div> : null}
+      {error ? <FailureBanner key={error} text={error} dismissLabel={text.dismissError} onDismiss={() => setError('')} /> : null}
       {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
       <div className={chatWindow.side || besideResults ? 'project-stage has-side-chat' : 'project-stage'} ref={chatWindow.stage}>
       <ConversationPlanProvider pageKey={accessLost ? null : pageKey} workflows={view === 'workflows'} open={() => {
@@ -1419,7 +1422,4 @@ export function App() {
   </UiLanguageContext.Provider>;
 }
 
-export function messageOf(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
+export const messageOf = failureText;
