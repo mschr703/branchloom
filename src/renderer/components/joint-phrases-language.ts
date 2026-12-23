@@ -316,7 +316,7 @@ export const jointText = phraseBook({
   'Die Auswahl enthält den geladenen Ausschnitt des Boards.': ['The choice covers the loaded part of the board.', 'Le choix porte sur la partie chargée du tableau.', '可选范围为看板已加载的部分。', 'Выбор ограничен загруженной частью доски.'],
   'Es sind bereits acht Vorgänger hinterlegt.': ['Eight prerequisites are already set.', 'Huit prérequis sont déjà définis.', '已设置八个前置任务。', 'Уже задано восемь предшественников.'],
   'Vorgänger {0} lösen …': ['Remove prerequisite {0}…', 'Retirer le prérequis {0}…', '移除前置任务 {0}…', 'Убрать предшественника {0}…'],
-  'Verknüpfungen aus Vorlagen, dem Whiteboard und Teilaufgaben bleiben erhalten.': ['Links from templates, the whiteboard and subcards are kept.', 'Les liens issus des modèles, du tableau blanc et des sous-cartes sont conservés.', '来自模板、白板和子卡片的关联会保留。', 'Связи из шаблонов, с доски и из подкарточек сохраняются.'],
+  'Verknüpfungen aus Vorlagen, dem Whiteboard und Teilaufgaben bleiben erhalten.': ['Links from templates, the whiteboard and subcards are kept.', 'Les liens issus des modèles, du tableau blanc et des sous-cartes sont conservés.', '来自模板、白板和子卡片的关联会保留。', 'Связи из шаблонов, с холста и из подкарточек сохраняются.'],
   danach: ['then', 'puis', '然后', 'затем'],
   'Verknüpfung lösen': ['Remove link', 'Supprimer le lien', '移除关联', 'Удалить связь'],
   'Der Plan hat sich geändert. Wähle den Vorgänger erneut.': ['The plan has changed. Choose the prerequisite again.', 'Le plan a changé. Choisissez à nouveau le prérequis.', '计划已更改。请重新选择前置任务。', 'План изменился. Выберите предшественника заново.'],

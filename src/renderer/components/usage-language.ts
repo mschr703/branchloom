@@ -141,7 +141,7 @@ const texts = {
   managerCalls: { de: 'Manager', en: 'Manager', fr: 'Gestionnaire', 'zh-CN': '管理器', ru: 'Менеджер' },
   planningCalls: { de: 'Planung', en: 'Planning', fr: 'Planification', 'zh-CN': '规划', ru: 'Планирование' },
   ideasCalls: { de: 'Ideenraum', en: 'Ideas', fr: 'Idées', 'zh-CN': '创意空间', ru: 'Идеи' },
-  whiteboardCalls: { de: 'Whiteboard', en: 'Whiteboard', fr: 'Tableau blanc', 'zh-CN': '白板', ru: 'Доска' },
+  whiteboardCalls: { de: 'Whiteboard', en: 'Whiteboard', fr: 'Tableau blanc', 'zh-CN': '白板', ru: 'Холст' },
   designCalls: { de: 'Design', en: 'Design', fr: 'Design', 'zh-CN': '设计', ru: 'Дизайн' },
   reviewCalls: { de: 'Prüfung', en: 'Review', fr: 'Vérification', 'zh-CN': '检查', ru: 'Проверка' },
   otherCalls: { de: 'Sonstige', en: 'Other', fr: 'Autres', 'zh-CN': '其他', ru: 'Прочее' },

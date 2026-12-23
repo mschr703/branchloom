@@ -399,7 +399,7 @@ const labels = {
     en: 'The host’s Codex CLI model provider receives the selected message, up to seven earlier messages from this topic, up to three manager replies to them and up to 300 open shared cards with title, column and planning, but without descriptions. Your question and the AI reply are saved and visible to all project members.',
     fr: 'Le fournisseur du modèle de la CLI Codex de l’hôte reçoit le message choisi, jusqu’à sept messages antérieurs du sujet, jusqu’à trois réponses du gestionnaire à ces messages et jusqu’à 300 cartes partagées ouvertes avec titre, colonne et planification, mais sans description. Votre question et la réponse de l’IA sont enregistrées et visibles par tous les membres du projet.',
     'zh-CN': '主机的 Codex CLI 模型提供商将收到所选消息、此话题中最多七条早期消息、管理器对这些消息的最多三条回复，以及最多 300 张未归档共享卡片的标题、列和计划信息，不含描述。你的问题和 AI 回复将保存，并对所有项目成员可见。',
-    ru: 'Поставщик модели Codex CLI на хосте получит выбранное сообщение, до семи предыдущих сообщений темы, до трёх ответов менеджера на них и до 300 открытых общих карточек с названием, колонкой и планом, но без описаний. Вопрос и ответ ИИ сохраняются и видны всем участникам проекта.',
+    ru: 'Поставщик модели Codex CLI на хосте получит выбранное сообщение, до семи предыдущих сообщений темы, до трёх ответов менеджера на них и до 300 открытых общих карточек с названием, столбцом и планом, но без описаний. Вопрос и ответ ИИ сохраняются и видны всем участникам проекта.',
   },
   answering: { de: 'Antwort angefordert …', en: 'Reply requested…', fr: 'Réponse demandée…', 'zh-CN': '已请求回复…', ru: 'Ответ запрошен…' },
   managerAttemptStarted: {

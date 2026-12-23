@@ -29,7 +29,7 @@ const labels = {
   clearRefresh: line('Auswahl leeren und Git erneut prüfen', 'Clear selection and recheck Git', 'Effacer la sélection et revérifier Git',
     '清空选择并重新检查 Git', 'Сбросить выбор и проверить Git снова'),
   revision: line('Auftragsänderung', 'Task revision', 'Révision de la tâche', '任务修订', 'Изменение задания'),
-  whiteboard: line('Verknüpfte Whiteboard-Inhalte', 'Linked whiteboard content', 'Contenu lié du tableau blanc', '关联的白板内容', 'Связанное содержимое доски'),
+  whiteboard: line('Verknüpfte Whiteboard-Inhalte', 'Linked whiteboard content', 'Contenu lié du tableau blanc', '关联的白板内容', 'Связанное содержимое холста'),
 };
 
 export const cardMemoryLanguage = (language: LanguagePreference) => ({

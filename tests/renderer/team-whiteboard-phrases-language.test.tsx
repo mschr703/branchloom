@@ -174,7 +174,7 @@ it.each([['de', 'Lokale ausstehende Änderungen können nicht gelesen werden: Di
   ['en', 'Pending local changes cannot be read: Saved team Whiteboard changes could not be decrypted.'],
   ['fr', 'Impossible de lire les modifications locales en attente : Impossible de déchiffrer les modifications enregistrées du tableau blanc.'],
   ['zh-CN', '无法读取本地待发送的更改：无法解密已保存的白板更改。'],
-  ['ru', 'Не удалось прочитать локальные неотправленные изменения: Не удалось расшифровать сохранённые изменения доски.']] as const)('explains in %s why the waiting changes cannot be read', async (language, shown) => {
+  ['ru', 'Не удалось прочитать локальные неотправленные изменения: Не удалось расшифровать сохранённые изменения холста.']] as const)('explains in %s why the waiting changes cannot be read', async (language, shown) => {
   const host = await open(language, { pendingTeamWhiteboardMutations: refuse('Saved team Whiteboard changes could not be decrypted.') });
   // French keeps its colons and question marks on the line with a narrow space.
   expect([...host.querySelectorAll('[role="alert"]')].map(item => item.textContent!.replace(/[\u00a0\u202f]/g, ' '))).toContain(shown);

@@ -19,7 +19,7 @@ const labels = {
     'These cards leave the board for everyone. Trello ideas are open again afterwards, and whiteboard boxes are drafts again.',
     'Ces cartes quittent le tableau pour tout le monde. Les idées Trello sont ensuite de nouveau ouvertes et les blocs du tableau blanc redeviennent des brouillons.',
     '这些卡片将从所有人的看板中移除。之后 Trello 创意会重新变为待处理，白板上的方框会恢复为草稿。',
-    'Эти карточки исчезнут с доски для всех. Идеи из Trello снова станут открытыми, а блоки на холсте снова станут черновиками.'),
+    'Эти карточки исчезнут с холста для всех. Идеи из Trello снова станут открытыми, а блоки на холсте снова станут черновиками.'),
   back: line('Zurück in den Ideenraum', 'Back to Ideas', 'Retour dans Idées', '返回“想法”', 'Обратно в «Идеи»'),
   stay: line('Bleiben auf dem Board', 'Stay on the board', 'Restent sur le tableau', '保留在看板上', 'Остаются на доске'),
   edited: line('seitdem geändert', 'changed since then', 'modifiée depuis', '之后已更改', 'изменена с тех пор'),

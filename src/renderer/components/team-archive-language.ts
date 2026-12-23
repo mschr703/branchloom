@@ -13,7 +13,7 @@ const copy = {
     '卡片将从看板中移除，其历史记录和位置仍会保留。', 'Карточка исчезнет с доски. Её история и позиция сохранятся.'],
   restoreHint: ['Die Karte kehrt in ihre Spalte zurück. Es startet kein Agent.',
     'The card returns to its column. No agent starts.', 'La carte revient dans sa colonne. Aucun agent ne démarre.',
-    '卡片将恢复到原来的列。不会启动智能体。', 'Карточка вернётся в свою колонку. Агент не запустится.'],
+    '卡片将恢复到原来的列。不会启动智能体。', 'Карточка вернётся в свой столбец. Агент не запустится.'],
   done: ['Karte archiviert.', 'Card archived.', 'Carte archivée.', '卡片已归档。', 'Карточка в архиве.'],
   restored: ['Karte wiederhergestellt.', 'Card restored.', 'Carte restaurée.', '卡片已恢复。', 'Карточка восстановлена.'],
   propose: ['Archivierung vorschlagen', 'Suggest archiving', 'Proposer l’archivage', '建议归档', 'Предложить архивацию'],

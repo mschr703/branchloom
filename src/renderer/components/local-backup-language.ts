@@ -8,7 +8,7 @@ const copy = {
     'The unencrypted package includes columns, cards with acceptance criteria, private notes and workflows. It excludes ideas, the whiteboard, attachments and project files.',
     'Le fichier non chiffré contient les colonnes, les cartes et leurs critères d’acceptation, les notes privées et les workflows. Il exclut les idées, le tableau blanc, les pièces jointes et les fichiers du projet.',
     '未加密的项目包包含列、卡片及其验收标准、私人笔记和工作流。项目包不包含想法、白板、附件和项目文件。',
-    'Незашифрованный пакет содержит столбцы, карточки с критериями приёмки, личные заметки и рабочие процессы. Идеи, доска Whiteboard, вложения и файлы проекта в пакет не входят.'),
+    'Незашифрованный пакет содержит столбцы, карточки с критериями приёмки, личные заметки и рабочие процессы. Идеи, холст, вложения и файлы проекта в пакет не входят.'),
   read: line('Lokale Sicherung · Nur lesen', 'Local backup · Read only', 'Sauvegarde locale · Lecture seule', '本地备份 · 只读', 'Локальная копия · Только чтение'),
   failed: line('Dieser Teil der Sicherung lässt sich nicht laden.', 'This part of the backup could not be loaded.',
     'Impossible de charger cette partie de la sauvegarde.', '无法加载这部分备份。', 'Не удалось загрузить эту часть копии.'),

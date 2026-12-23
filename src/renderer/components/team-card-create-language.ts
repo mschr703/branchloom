@@ -4,7 +4,7 @@ const copy = {
   columnGone: ['Diese Spalte ist nicht mehr verfügbar. Wähle eine andere.', 'This column is no longer available. Choose another.',
     'Cette colonne n’est plus disponible. Choisissez-en une autre.', '此列已不可用。请选择其他列。', 'Этот столбец больше недоступен. Выберите другой.'],
   propose: ['Neue Aufgabe vorschlagen:', 'Suggest a new task:', 'Proposer une nouvelle tâche :', '建议新任务：', 'Предложить новую задачу:'],
-  proposeAction: ['Im Whiteboard entwerfen', 'Draft on the whiteboard', 'Esquisser sur le tableau blanc', '在白板上起草', 'Набросать на доске'],
+  proposeAction: ['Im Whiteboard entwerfen', 'Draft on the whiteboard', 'Esquisser sur le tableau blanc', '在白板上起草', 'Набросать на холсте'],
   orderRejected: ['Die Anlage mit Vorgänger wurde abgelehnt. Prüfe den aktuellen Ablauf vor einer neuen Freigabe.',
     'Creating the card with a predecessor was rejected. Check the current workflow before approving again.',
     'La création avec un prédécesseur a été refusée. Vérifiez le déroulement actuel avant une nouvelle approbation.',
@@ -25,14 +25,14 @@ const copy = {
   pauseFirst: ['Projektlauf zuerst anhalten.', 'Pause the project run first.', 'Mettez d’abord l’exécution du projet en pause.', '请先暂停项目运行。', 'Сначала приостановите запуск проекта.'],
   retryForm: ['{0} Angaben prüfen und erneut anlegen.', '{0} Check your entries and create it again.', '{0} Vérifiez vos saisies et créez-la à nouveau.', '{0} 请检查输入后重新创建。', '{0} Проверьте данные и создайте снова.'],
 
-  planBoxes: ['Verknüpfte Whiteboard-Planboxen', 'Linked plan boxes on the whiteboard', 'Cases de plan liées sur le tableau blanc', '白板上关联的规划框', 'Связанные блоки плана на доске'],
-  planBoxesFailed: ['Planboxen konnten nicht geladen werden.', 'Plan boxes could not be loaded.', 'Les cases de plan n’ont pas pu être chargées.', '无法加载规划框。', 'Не удалось загрузить блоки плана.'],
+  planBoxes: ['Verknüpfte Whiteboard-Planboxen', 'Linked plan boxes on the whiteboard', 'Blocs de plan liés sur le tableau blanc', '白板上关联的规划框', 'Связанные блоки плана на холсте'],
+  planBoxesFailed: ['Planboxen konnten nicht geladen werden.', 'Plan boxes could not be loaded.', 'Les blocs de plan n’ont pas pu être chargés.', '无法加载规划框。', 'Не удалось загрузить блоки плана.'],
   retry: ['Erneut versuchen', 'Try again', 'Réessayer', '重试', 'Повторить'],
-  openBox: ['Planbox öffnen', 'Open plan box', 'Ouvrir la case de plan', '打开规划框', 'Открыть блок плана'],
-  openBoxNumber: ['Planbox {0} öffnen', 'Open plan box {0}', 'Ouvrir la case de plan {0}', '打开规划框 {0}', 'Открыть блок плана {0}'],
+  openBox: ['Planbox öffnen', 'Open plan box', 'Ouvrir le bloc de plan', '打开规划框', 'Открыть блок плана'],
+  openBoxNumber: ['Planbox {0} öffnen', 'Open plan box {0}', 'Ouvrir le bloc de plan {0}', '打开规划框 {0}', 'Открыть блок плана {0}'],
   boxDraft: ['Entwurf · nicht übernommen', 'Draft · not approved', 'Brouillon · non approuvé', '草稿 · 未确认', 'Черновик · не утверждён'],
   boxAccepted: ['Übernommen', 'Approved', 'Approuvée', '已确认', 'Утверждён'],
-  moreBoxes: ['{0} weitere Planboxen im Whiteboard', '{0} more plan boxes on the whiteboard', '{0} autres cases de plan sur le tableau blanc', '白板上还有 {0} 个规划框', 'Ещё блоков плана на доске: {0}'],
+  moreBoxes: ['{0} weitere Planboxen im Whiteboard', '{0} more plan boxes on the whiteboard', '{0} autres blocs de plan sur le tableau blanc', '白板上还有 {0} 个规划框', 'Ещё блоков плана на холсте: {0}'],
 } satisfies Record<string, [string, string, string, string, string]>;
 
 const index = { de: 0, en: 1, fr: 2, 'zh-CN': 3, ru: 4 } as const;
