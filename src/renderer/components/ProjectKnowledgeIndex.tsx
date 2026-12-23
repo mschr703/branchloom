@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useKnowledgeNavigationText } from './knowledge-navigation-language';
 import { ArrowUpRight, RefreshCw, Search } from 'lucide-react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus, ProjectMemorySourceDetail, ProjectMemorySourceKind } from '../../shared/project-memory-index';
@@ -22,13 +23,17 @@ interface Props {
   onOpenNote?: (noteId: string) => void;
 }
 
-export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onOpenNote }: Props) {
+export function ProjectKnowledgeIndex(props: Props) {
+  return <ProjectIndex key={JSON.stringify([props.snapshot.project.id, props.snapshot.team?.workspaceId])} {...props} />;
+}
+
+function ProjectIndex({ snapshot, onOpenCard, onOpenSession, onOpenNote }: Props) {
   const t = useMemoryText();
   const projectId = snapshot.project.id;
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<ProjectMemorySourceKind | 'all'>('all');
   const [view, setView] = useState<'map' | 'sources'>('map');
-  const [reveal, setReveal] = useState<(ProjectMemoryHit & { token: number }) | null>(null);
+  const [reveal, setReveal] = useState<React.ComponentProps<typeof ProjectKnowledgeMap>['reveal']>(null);
   const [status, setStatus] = useState<ProjectMemoryIndexStatus | null>(null);
   const revokeComparison = useCallback(() => {
     setStatus(current => current?.projectId === projectId && current.localTaskComparison
@@ -42,20 +47,32 @@ export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onO
   const [refreshing, setRefreshing] = useState(false);
   const refreshId = useRef(0);
   const [error, setError] = useState('');
-  const revision = useMemo(() => `${snapshot.cards.length}:${snapshot.cards.reduce((latest, card) => card.updatedAt > latest ? card.updatedAt : latest, '')}:${snapshot.sessions.filter((session) => session.state !== 'running').length}`, [snapshot.cards, snapshot.sessions]);
-  const selected = hits.find((hit) => `${hit.kind}:${hit.sourceId}` === selectedId) ?? null;
+  const nav = useKnowledgeNavigationText();
+  const [unavailable, setUnavailable] = useState(false);
+  const [recheck, setRecheck] = useState(0);
+  const action = useRef(0);
+  // A deletion and an insertion can have the same count and latest timestamp.
+  const revision = useMemo(() => JSON.stringify([
+    snapshot.cards.map(card => [card.id, card.updatedAt, card.archivedAt]),
+    snapshot.sessions.filter(run => run.state !== 'running').map(run => [run.id, run.endedAt, run.lastOutputAt]),
+  ]), [snapshot.cards, snapshot.sessions]);
+  const selected = hits.find(hit => `${hit.kind}:${hit.sourceId}` === selectedId) ?? null;
 
-  useEffect(() => { setQuery(''); setKind('all'); setView('map'); setReveal(null); setSelectedId(''); setDetail(null); setStatus(null); setHits([]); setLoading(true); }, [projectId]);
-
-  useEffect(() => {
-    let active = true;
+  useLayoutEffect(() => {
+    action.current++;
     setDetail(null); setDetailError('');
-    if (selected?.kind !== 'code' && selected?.kind !== 'commit') return () => { active = false; };
+    if (selected?.kind !== 'code' && selected?.kind !== 'commit') return;
+    let active = true;
     void window.studio.readProjectMemorySource({ projectId, kind: selected.kind, sourceId: selected.sourceId })
-      .then((value) => { if (active) { setDetail(value); if (!value) setDetailError('Diese Quelle ist im aktuellen Index nicht mehr vorhanden.'); } })
+      .then(value => {
+        if (!active) return;
+        if (value?.kind === selected.kind && value.sourceId === selected.sourceId && value.gitRef === selected.gitRef)
+          setDetail(value);
+        else setDetailError('Diese Quelle ist im aktuellen Index nicht mehr vorhanden.');
+      })
       .catch((reason: unknown) => { if (active) setDetailError(failureText(reason)); });
     return () => { active = false; };
-  }, [projectId, selected?.kind, selected?.sourceId]);
+  }, [projectId, selected]);
 
   useEffect(() => {
     void refresh(false);
@@ -64,14 +81,34 @@ export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onO
 
   useEffect(() => {
     if (view !== 'sources') return;
+    const check = () => { if (!document.hidden) setRecheck(value => value + 1); };
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [view]);
+
+  useLayoutEffect(() => {
+    action.current++;
+    setHits([]); setLoading(true);
+    if (view !== 'sources' || refreshing) return;
     let active = true;
     const timer = window.setTimeout(() => {
       void window.studio.searchProjectMemoryIndex({ projectId, query, kind })
-        .then((result) => { if (active) { setStatus(result.status); setHits(result.hits); setLoading(false); } })
-        .catch((reason: unknown) => { if (active) { setError(failureText(reason)); setLoading(false); } });
+        .then(result => {
+          if (!active) return;
+          if (result.status.projectId !== projectId) throw Error();
+          setStatus(result.status); setHits(result.hits); setLoading(false);
+          const missing = !!selectedId && !result.hits.some(hit => `${hit.kind}:${hit.sourceId}` === selectedId);
+          if (missing) setSelectedId('');
+          setUnavailable(missing);
+        })
+        .catch(() => { if (active) { setStatus(null); setUnavailable(true); setSelectedId(''); setLoading(false); } });
     }, query ? 140 : 0);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [projectId, query, kind, refreshing, view]);
+    return () => { active = false; action.current++; window.clearTimeout(timer); };
+  }, [projectId, query, kind, revision, refreshing, view, recheck]);
 
   async function refresh(force = true) {
     if (force && refreshing) return;
@@ -86,9 +123,34 @@ export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onO
     } finally { if (id === refreshId.current) setRefreshing(false); }
   }
 
-  function sourceAction(hit: ProjectMemoryHit) {
-    if (hit.kind === 'conversation' && hit.sessionId && onOpenSession) onOpenSession(hit.sessionId);
-    else if (hit.kind === 'task' && hit.cardId && onOpenCard) onOpenCard(hit.cardId);
+  function revealSource({ kind, sourceId, path, cardId, sessionId, gitRef }: ProjectMemoryHit) {
+    setReveal({ kind, sourceId, path, cardId, sessionId, gitRef, token: ++action.current });
+    setView('map');
+  }
+
+  async function sourceAction(hit: ProjectMemoryHit, graph = false) {
+    const id = ++action.current;
+    try {
+      const result = await window.studio.searchProjectMemoryIndex({ projectId, query, kind });
+      if (id !== action.current) return;
+      if (result.status.projectId !== projectId) throw Error();
+      setStatus(result.status);
+      const current = result.hits.find(item =>
+        item.kind === hit.kind && item.sourceId === hit.sourceId && item.cardId === hit.cardId &&
+        item.sessionId === hit.sessionId && item.path === hit.path && item.gitRef === hit.gitRef &&
+        item.updatedAt === hit.updatedAt && item.title === hit.title && item.snippet === hit.snippet && item.archived === hit.archived);
+      if (current) {
+        if (graph) revealSource(current);
+        else if (current.kind === 'conversation' && current.sessionId) onOpenSession?.(current.sessionId);
+        else if (current.kind === 'task' && current.cardId) onOpenCard?.(current.cardId);
+        return;
+      }
+      setHits(result.hits);
+    } catch {
+      if (id !== action.current) return;
+      setStatus(null); setHits([]);
+    }
+    setUnavailable(true); setSelectedId('');
   }
 
   return <section className="project-knowledge-index" aria-label={t('Automatischer Projektindex')}>
@@ -97,17 +159,19 @@ export function ProjectKnowledgeIndex({ snapshot, onOpenCard, onOpenSession, onO
     {status?.warning ? <p className="knowledge-index-warning" role="status">{t.message(status.warning)}</p> : null}
     {status?.state === 'partial' ? <p className="knowledge-index-limit">{t('{0} von {1} geeigneten Codedateien erfasst. Nicht erfasste Inhalte liefern keine Treffer.', status.codeFilesIndexed, status.codeFilesSeen)}</p> : null}
     {error ? <p className="knowledge-index-warning error" role="alert">{t.message(error)}</p> : null}
-    {view === 'map' ? <>
-      <LocalKnowledgeSearch key={projectId} projectId={projectId} revision={JSON.stringify([revision, status?.indexedAt])}
+    {view === 'map' && <LocalKnowledgeSearch projectId={projectId} revision={JSON.stringify([revision, status?.indexedAt])}
         localTaskComparison={!refreshing && status?.projectId === projectId && status.localTaskComparison === true}
         onComparisonRevoked={revokeComparison}
-        onOpenCard={onOpenCard} onOpenSession={onOpenSession} onReveal={hit => setReveal({ ...hit, token: Date.now() })} />
-      <ProjectKnowledgeMap snapshot={snapshot} indexRevision={status?.indexedAt} reveal={reveal}
+        onOpenCard={onOpenCard} onOpenSession={onOpenSession} onReveal={revealSource} />}
+    <div hidden={view !== 'map'}>
+      <ProjectKnowledgeMap snapshot={snapshot} visible={view === 'map'} indexRevision={status?.indexedAt} reveal={reveal}
         onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenNote={onOpenNote} />
-    </> : <>
+    </div>
+    {view === 'sources' && <>
+    {unavailable && <p className="knowledge-index-warning" role="status">{nav('Die Quelle ist nicht mehr verfügbar. Wähle einen aktuellen Treffer.')}</p>}
     <div className="knowledge-index-controls"><label><Search size={17} aria-hidden="true" /><input value={query} maxLength={160} onChange={(event) => { setQuery(event.target.value); setSelectedId(''); }} aria-label={t('Projektwissen durchsuchen')} placeholder={t('Was wurde zu … gemacht?')} /></label><div role="group" aria-label={t('Quelle filtern')}>{filters.map((item) => <button key={item} type="button" aria-pressed={kind === item} onClick={() => { setKind(item); setSelectedId(''); }}>{item === 'all' ? t('Alle') : t(kindLabels[item])}</button>)}</div></div>
     <div className="knowledge-index-body"><div className="knowledge-index-results" aria-label={t('Quellentreffer')}>{loading ? <p>{t('Quellen werden geladen…')}</p> : hits.length ? hits.map((hit) => <button key={`${hit.kind}:${hit.sourceId}`} type="button" className={selectedId === `${hit.kind}:${hit.sourceId}` ? 'knowledge-index-result selected' : 'knowledge-index-result'} aria-current={selectedId === `${hit.kind}:${hit.sourceId}` ? 'true' : undefined} onClick={() => setSelectedId(`${hit.kind}:${hit.sourceId}`)}><span>{t(kindLabels[hit.kind])} · {new Date(hit.updatedAt).toLocaleDateString(languageLocale(t.language))}</span><strong>{hit.title}</strong><small>{shownExcerpt(t.language, hit) || t('Kein Textauszug verfügbar.')}</small></button>) : <p>{query ? t('Keine passenden Quellen gefunden.') : t('Noch keine indexierten Quellen. Aufgaben und Agentenläufe erscheinen nach dem ersten gespeicherten Schritt.')}</p>}</div>
-      <aside className="knowledge-index-detail" aria-label={t('Quellbeleg')}>{selected ? <><span>{t(kindLabels[selected.kind])}</span><h3>{selected.title}</h3>{selected.path ? <code>{selected.path}</code> : null}{selected.gitRef ? <small>{t('Commitstand {0}', selected.gitRef.slice(0, 12))} · {t('Arbeitsdateien können inzwischen anders aussehen.')}</small> : null}{selected.kind === 'code' || selected.kind === 'commit' ? detail ? <pre>{detail.body}</pre> : <p>{t.message(detailError) || t('Gespeicherter Quellausschnitt wird geladen…')}</p> : <p>{shownExcerpt(t.language, selected) || t('Kein Textauszug verfügbar.')}</p>}{(selected.kind === 'task' && onOpenCard || selected.kind === 'conversation' && onOpenSession) ? <button className="secondary-button" type="button" onClick={() => sourceAction(selected)}>{t('Quelle öffnen')} <ArrowUpRight size={15} aria-hidden="true" /></button> : null}<button className="secondary-button knowledge-index-reveal" type="button" onClick={() => { setReveal({ ...selected, token: Date.now() }); setView('map'); }}>{selected.kind === 'conversation' ? t('Aufgabenbezug im Graphen zeigen') : t('Im Graphen zeigen')} <ArrowUpRight size={15} aria-hidden="true" /></button></> : <><h3>{t('Quellen statt Vermutungen')}</h3><p>{t('Wähle einen Treffer. Jede Aussage hier verweist auf eine gespeicherte Aufgabe, einen Agentenlauf oder einen konkreten Git-Stand.')}</p></>}</aside></div>
-    <p className="knowledge-index-foot">{t('Die Suche läuft lokal und sucht Wörter. Semantische Ähnlichkeit und automatische Zusammenfassungen sind noch nicht aktiv.')}</p></>}
+      <aside className="knowledge-index-detail" aria-label={t('Quellbeleg')}>{selected ? <><span>{t(kindLabels[selected.kind])}</span><h3>{selected.title}</h3>{selected.path ? <code>{selected.path}</code> : null}{selected.gitRef ? <small>{t('Commitstand {0}', selected.gitRef.slice(0, 12))} · {t('Arbeitsdateien können inzwischen anders aussehen.')}</small> : null}{selected.kind === 'code' || selected.kind === 'commit' ? detail ? <pre>{detail.body}</pre> : <p>{t.message(detailError) || t('Gespeicherter Quellausschnitt wird geladen…')}</p> : <p>{shownExcerpt(t.language, selected) || t('Kein Textauszug verfügbar.')}</p>}{(selected.kind === 'task' && onOpenCard || selected.kind === 'conversation' && onOpenSession) ? <button className="secondary-button" type="button" onClick={() => void sourceAction(selected)}>{t('Quelle öffnen')} <ArrowUpRight size={15} aria-hidden="true" /></button> : null}<button className="secondary-button knowledge-index-reveal" type="button" onClick={() => void sourceAction(selected, true)}>{selected.kind === 'conversation' ? t('Aufgabenbezug im Graphen zeigen') : t('Im Graphen zeigen')} <ArrowUpRight size={15} aria-hidden="true" /></button></> : <><h3>{t('Quellen statt Vermutungen')}</h3><p>{t('Wähle einen Treffer. Jede Aussage hier verweist auf eine gespeicherte Aufgabe, einen Agentenlauf oder einen konkreten Git-Stand.')}</p></>}</aside></div>
+    <p className="knowledge-index-foot">{nav('Die Wortsuche bleibt auf diesem Gerät. Sie stellt keine Verknüpfungen her.')}</p></>}
   </section>;
 }
