@@ -196,6 +196,7 @@ import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
 import { LeftoverMonitor } from './leftover-processes';
 import { agentForEntry, setCardAgentChoice } from './card-agent-choice';
+import { cardWorkspaceView, setCardWorkspace } from './card-workspace-view';
 import { AnswerPauseMonitor, continueCodexSession, endAnswerPause, markPausedSessions, setAnswerPauseMinutes } from './answer-pause';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
@@ -1558,10 +1559,11 @@ function installIpc(): void {
     const before = db.card(input.id);
     const column = db.column(input.columnId);
     const autoAgentId = agentForEntry(db, before.id, column);
-    if (autoAgentId) checkPlanCardInputs(db, before.id, false);
+    const useWorktree = Boolean(autoAgentId) && startsInOwnFolder(db, before.id);
+    if (autoAgentId) checkPlanCardInputs(db, before.id, useWorktree);
     const moved = db.moveCard(input);
     if (autoAgentId) {
-      try { runner?.start({ cardId: moved.id, agentId: autoAgentId }); }
+      try { runner?.start({ cardId: moved.id, agentId: autoAgentId, useWorktree }); }
       catch (error) {
         // A failed launch must not make the board look as though an agent ran.
         db.moveCard({ id: moved.id, columnId: before.columnId });
@@ -1836,7 +1838,8 @@ function installIpc(): void {
   app.once('before-quit', () => { gitFetches.stop(); folderCleanup.stop(); endCardScripts(); });
   bind('gitDefaults', (projectId: string) => gitDefaults(db, projectId));
   bind('saveGitDefaults', (input: Parameters<StudioAPI['saveGitDefaults']>[0]) => saveGitDefaults(db, input));
-  bind('cardStartsInOwnFolder', (cardId: string) => startsInOwnFolder(db, cardId));
+  bind('cardWorkspace', (cardId: string) => cardWorkspaceView(db, cardId));
+  bind('setCardWorkspace', (input: Parameters<StudioAPI['setCardWorkspace']>[0]) => setCardWorkspace(db, input));
   bind('cardFolders', (projectId: string) => cardFolders(db, projectId));
   bind('removeCardFolder', (input: Parameters<StudioAPI['removeCardFolder']>[0]) => removeCardFolder(db, input));
   bind('cardScripts', (projectId: string) => cardScripts(db, projectId));

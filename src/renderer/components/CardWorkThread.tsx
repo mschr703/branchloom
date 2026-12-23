@@ -50,7 +50,7 @@ export function CardWorkThread({ snapshot, card, event, evidence, onQuestion, on
   const [stopping, setStopping] = useState(false);
   const busy = submitting || stopping;
   const [error, setError] = useState('');
-  const [useTree, setUseTree] = useState(true);
+  const [useTree, setUseTree] = useState(snapshot.cardWorkspaces?.[cardId]?.folder !== 'project');
   const [ack, setAck] = useState('');
   const [version, setVersion] = useState(0);
   const [acceptedRun, setAcceptedRun] = useState<string>();

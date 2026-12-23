@@ -2,12 +2,14 @@ import type { Card, ProjectQueue, ProjectSnapshot } from './types';
 import type { ProjectCodexWorkflowAccess } from './project-agent-rights';
 import type { IntegrationPolicy } from './integration-queue';
 import { cardAgent, stepFollowsColumn } from './card-agent-choice';
+import { stepUsesOwnFolder } from './card-workspace';
 
 export interface QueueStartReview {
   project: { id: string; name: string; path: string };
   route: { id: string; name: string; steps: string[]; usesCodex: boolean; agentStepsWithoutApproval: number; agentStepsWithApproval: number };
   /** `fixedAgent`: this card brings its own agent for the steps that only follow their column. */
-  candidates: Array<{ id: string; title: string; fixedAgent?: string }>;
+  /** `ownFolder`: this card works in its own folder although a step does not ask for one. */
+  candidates: Array<{ id: string; title: string; fixedAgent?: string; ownFolder?: true }>;
   gitDependencyWarning: string | null;
   codexMode: ProjectCodexWorkflowAccess['mode'];
   integrationMode: IntegrationPolicy['mode'];
@@ -48,7 +50,8 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
       }) },
     candidates: candidates.map(({ id, title }) => {
       const fixed = fixedAgent(id);
-      return { id, title, ...(fixed && { fixedAgent: [fixed.agent?.name ?? 'Entfernter Agent', fixed.model, fixed.effort].filter(Boolean).join(' · ') }) };
+      return { id, title, ...(fixed && { fixedAgent: [fixed.agent?.name ?? 'Entfernter Agent', fixed.model, fixed.effort].filter(Boolean).join(' · ') }),
+        ...(route.steps.some(step => !step.useWorktree && stepUsesOwnFolder(step, false, snapshot.cardWorkspaces?.[id]?.folder)) && { ownFolder: true as const }) };
     }),
     gitDependencyWarning: null,
     codexMode: codex.mode, integrationMode: integration.mode,

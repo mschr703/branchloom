@@ -19,6 +19,8 @@ import { reviewCardWorktree } from './git-worktree';
 import { requireReviewableLaunch } from './board-reviews';
 import { leaveSlotLine, waitForSlot } from './device-runs';
 import { agentForStep, recordStepAgentReplacement } from './card-agent-choice';
+import { cardWorkspace } from './card-workspace';
+import { stepUsesOwnFolder } from '../shared/card-workspace';
 
 /** Last-line gate: the marker in the initial instruction or an earlier echo is not completion. */
 export function hasCompletionMarker(output: string): boolean {
@@ -90,7 +92,7 @@ export class WorkflowEngine {
       // Check rights before inspecting the destination of a resumed checkout change.
       if (flow.plan) assertWorkflowPlanProfile(this.store, flow);
       for (const cardId of flow.cardIds)
-        checkPlanCardInputs(this.store, cardId, !!flow.steps[flow.currentStep]?.useWorktree);
+        checkPlanCardInputs(this.store, cardId, this.inOwnFolder(flow, cardId));
     }
     return this.claim(input);
   }
@@ -106,6 +108,11 @@ export class WorkflowEngine {
     this.heldClaims.delete(input.id);
     this.pump(input.id, review);
     return this.store.workflow(input.id);
+  }
+
+  private inOwnFolder(workflow: Workflow, cardId: string): boolean {
+    const step = workflow.steps[workflow.currentStep];
+    return Boolean(step) && stepUsesOwnFolder(step!, workflow.plan, cardWorkspace(this.store.db, cardId)?.folder);
   }
 
   private checkPlanStep(workflow: Workflow): void {
@@ -315,7 +322,7 @@ export class WorkflowEngine {
             continue;
           }
           const gate = step.agentId || step.parallel
-            ? cardRunGate(this.store, card.id, step.parallel || step.useWorktree ? undefined : null) : null;
+            ? cardRunGate(this.store, card.id, step.parallel || this.inOwnFolder(workflow, card.id) ? undefined : null) : null;
           // A missing slot is no error. The route stays on and begins before the card moves.
           if (gate && (gate.canStart || gate.waitsForSlot || step.parallel)
             && (step.agentId || gate.runningCount >= gate.capacity) && waitForSlot(this.store.db, { workflowId: id }, gate)) {
@@ -341,7 +348,7 @@ export class WorkflowEngine {
             if (workflow.plan && step.agentId) attempt = this.rounds.reserve(workflow);
             // The round already verified its inputs. Individual and legacy routes must do so
             // before a column move, including a manual step with no process to launch.
-            if (!attempt) checkPlanCardInputs(this.store, card.id, !!step.useWorktree);
+            if (!attempt) checkPlanCardInputs(this.store, card.id, this.inOwnFolder(workflow, card.id));
             if (cardClaim) cardClaim.move(workflow, step.columnId);
             else if (card.columnId !== step.columnId) this.store.moveCard({ id: card.id, columnId: step.columnId });
           } catch (error) {
@@ -368,7 +375,7 @@ export class WorkflowEngine {
             this.store.clearWorkflowStartError(id);
             // Further cards of this route line up again behind other waiting work.
             leaveSlotLine(this.store.db, { workflowId: id });
-            const session = this.runner.start({ cardId: card.id, agentId, prompt, mode: 'one-shot', useWorktree: step.useWorktree === true,
+            const session = this.runner.start({ cardId: card.id, agentId, prompt, mode: 'one-shot', useWorktree: this.inOwnFolder(workflow, card.id),
               ...(attempt && { beforeRoundSpawn: attempt.beforeRoundSpawn }),
               ...(cardClaim && { beforePlanSpawn: (sessionId: string) => {
                 assertNoWorkflowRound(this.store.db, workflow.projectId);

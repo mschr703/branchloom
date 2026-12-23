@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { FETCH_MINUTES, type GitBranch, type GitDefaults, type GitDefaultsView, type GitFetchState, type SaveGitDefaults } from '../shared/git-defaults';
+import { cardWorkspace } from './card-workspace';
 import type { StudioStore } from './store';
 import { gitEnvironment, gitOptions, oid } from './worktree-inspection';
 
@@ -36,9 +37,9 @@ export function writeSetting(store: StudioStore, key: string, value: unknown): v
   store.db.prepare('INSERT INTO settings(key,value_json) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json').run(key, JSON.stringify(value));
 }
 
-const isBranch = (value: unknown): value is string => typeof value === 'string' && value.length <= 300
+export const isBranch = (value: unknown): value is string => typeof value === 'string' && value.length <= 300
   && /^refs\/(?:heads|remotes\/[^/]+)\/[^\s~^:?*[\\\u0000-\u001f\u007f]+$/.test(value) && !/\.\.|@\{|\/\/|\/$|\.lock(?:\/|$)|\/\./.test(value);
-const shortName = (ref: string) => ref.replace(/^refs\/(?:heads|remotes)\//, '');
+export const branchName = (ref: string) => ref.replace(/^refs\/(?:heads|remotes)\//, '');
 
 function checked(value: unknown): GitDefaults | null {
   const input = value as GitDefaults | null;
@@ -71,18 +72,20 @@ export function checkedOutRef(root: string): string | null {
   try { return git(root, 'symbolic-ref', '--quiet', 'HEAD'); } catch { return null; }
 }
 
+export const branchExists = (root: string, ref: string): boolean => commitOf(root, ref) !== null;
+
 function branches(root: string): GitBranch[] {
   return git(root, 'for-each-ref', `--count=${MAX_BRANCHES}`, '--sort=refname', '--format=%(refname)%09%(symref)', 'refs/heads', 'refs/remotes').split('\n').flatMap(line => {
     const [ref = '', pointer] = line.split('\t');
     // Card branches start from a base. They are not one themselves.
-    return pointer || !isBranch(ref) || ref.startsWith('refs/heads/jarvis/card-') ? [] : [{ ref, name: shortName(ref), remote: ref.startsWith('refs/remotes/') }];
+    return pointer || !isBranch(ref) || ref.startsWith('refs/heads/jarvis/card-') ? [] : [{ ref, name: branchName(ref), remote: ref.startsWith('refs/remotes/') }];
   });
 }
 
 export function gitDefaults(store: StudioStore, projectId: string): GitDefaultsView {
   const repository = repositoryOf(store.project(projectId).path), defaults = defaultsOf(store, repository.id);
   const current = checkedOutRef(repository.root);
-  return { projectId, repositoryId: repository.id, repositoryPath: repository.root, defaults, checkedOut: current && shortName(current),
+  return { projectId, repositoryId: repository.id, repositoryPath: repository.root, defaults, checkedOut: current && branchName(current),
     branches: branches(repository.root), baseMissing: defaults.baseRef !== null && commitOf(repository.root, defaults.baseRef) === null,
     fetch: fetchStateOf(store, repository.id) };
 }
@@ -102,21 +105,29 @@ export function saveGitDefaults(store: StudioStore, input: SaveGitDefaults): Git
 
 export interface CardBase { ref: string; name: string; commit: string }
 
-/** The chosen base branch, or null if cards follow the branch of the project folder. */
-export function cardBase(store: StudioStore, projectId: string): CardBase | null {
+/** The base branch of this card or of the repository, or null if it is the branch of the project folder. */
+export function cardBase(store: StudioStore, projectId: string, cardId?: string): CardBase | null {
+  const chosen = cardId ? cardWorkspace(store.db, cardId)?.baseRef : null;
   // Asked often, and most people never choose one. Then no Git process is needed.
-  if (!store.db.prepare("SELECT 1 FROM settings WHERE key GLOB 'git_defaults:*' AND value_json LIKE '%\"baseRef\":\"refs/%' LIMIT 1").get()) return null;
+  if (!chosen && !store.db.prepare("SELECT 1 FROM settings WHERE key GLOB 'git_defaults:*' AND value_json LIKE '%\"baseRef\":\"refs/%' LIMIT 1").get()) return null;
   let repository: Repository;
   try { repository = repositoryOf(store.project(projectId).path); } catch { return null; }
-  const { baseRef } = defaultsOf(store, repository.id);
+  const baseRef = chosen ?? defaultsOf(store, repository.id).baseRef;
   if (!baseRef || baseRef === checkedOutRef(repository.root)) return null;
   const commit = commitOf(repository.root, baseRef);
-  if (!commit) throw new Error(`Den Basisbranch „${shortName(baseRef)}“ gibt es nicht mehr. Bitte in den Git-Vorgaben des Projekts neu wählen.`);
-  return { ref: baseRef, name: shortName(baseRef), commit };
+  if (!commit) throw new Error(`Den Basisbranch „${branchName(baseRef)}“ gibt es nicht mehr. Bitte ${chosen ? 'an der Karte' : 'in den Git-Vorgaben des Projekts'} neu wählen.`);
+  return { ref: baseRef, name: branchName(baseRef), commit };
 }
 
-/** A card that already ran keeps the kind of folder it used last. The default decides only for the first run. */
-export function startsInOwnFolder(store: StudioStore, cardId: string): boolean {
+/** For several cards of one project. Cards without an own base share one look at the repository. */
+export function cardBases(store: StudioStore, projectId: string): (cardId: string) => CardBase | null {
+  let shared: CardBase | null | undefined;
+  return cardId => cardWorkspace(store.db, cardId)?.baseRef ? cardBase(store, projectId, cardId) : shared === undefined ? shared = cardBase(store, projectId) : shared;
+}
+
+/** The choice of the card comes first. Without one, a card that already ran keeps the kind of folder it used last, and the default decides only for the first run. */
+export function startsInOwnFolder(store: StudioStore, cardId: string, chosen = cardWorkspace(store.db, cardId)?.folder ?? null): boolean {
+  if (chosen) return chosen === 'own';
   const card = store.card(cardId);
   let repository: Repository;
   try { repository = repositoryOf(store.project(card.projectId).path); } catch { return false; }

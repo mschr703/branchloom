@@ -123,7 +123,7 @@ async function judge(store: StudioStore, record: CardWorktree): Promise<{ keep: 
     const unseen = hidden(await git(record.path, indexCommand, deadline, MAX_INDEX), await seenBy(record.path, ignored, deadline), extras, ignored);
     if (unseen) return { keep: unseen };
     const source = await head(record.path, deadline), places = [await head(root, deadline)];
-    const base = cardBase(store, record.projectId);
+    const base = cardBase(store, record.projectId, record.cardId);
     if (base) places.push(base.commit);
     // The branch stays in any case. Its commits must be part of what the project works with nonetheless.
     if ((await git(root, ['rev-list', '--max-count=1', source, ...places.map(commit => `^${commit}`), '--'], deadline)).trim()) return { keep: 'unmerged' };

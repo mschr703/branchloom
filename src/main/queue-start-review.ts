@@ -66,7 +66,7 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
   const testConfig = store.db.prepare('SELECT script_name FROM integration_test_config WHERE project_id = ?')
     .get(input.projectId) as { script_name: string } | undefined;
   const token = createHash('sha256').update(JSON.stringify({ review, project: snapshot.project,
-    columns: snapshot.columns, cards: snapshot.cards, workflows: snapshot.workflows, agents: snapshot.agents, cardAgents: snapshot.cardAgents,
+    columns: snapshot.columns, cards: snapshot.cards, workflows: snapshot.workflows, agents: snapshot.agents, cardAgents: snapshot.cardAgents, cardWorkspaces: snapshot.cardWorkspaces,
     queue: snapshot.queue, runPause: snapshot.runPause, dependencies, approvals, codex, integration,
     autoTestScriptHash: autoTest?.hash ?? null, testScript: testConfig?.script_name ?? null,
     autoQaProfileHash: autoQaPolicy?.hash ?? null, qaProfile: qaProfile?.fingerprint ?? null })).digest('hex');

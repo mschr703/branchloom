@@ -33,7 +33,7 @@ async function inspect(store: StudioStore, input: CardBasisTarget) {
   const common = (await git(targetRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir'], deadline)).trim();
   await verifiedCardWorktree(store, record, targetRoot, common, deadline);
   // With a chosen base branch the card follows that one. The project folder only has to stand still.
-  const base = cardBase(store, input.projectId);
+  const base = cardBase(store, input.projectId, input.cardId);
   const [folderHead, prefix, branch] = await Promise.all([
     head(targetRoot, deadline), git(project.path, ['rev-parse', '--show-prefix'], deadline),
     git(targetRoot, ['rev-parse', '--symbolic-full-name', 'HEAD'], deadline),

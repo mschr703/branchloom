@@ -1,6 +1,6 @@
 import type { ConflictRadarPeer, ConflictRadarResult, ProjectConflictIssue, ProjectConflictPair, ProjectConflictRadarResult } from '../shared/conflict-radar';
 import type { Session } from '../shared/types';
-import { cardBase } from './git-defaults';
+import { cardBases } from './git-defaults';
 import type { StudioStore } from './store';
 import { changedPaths, CHECK_BUDGET_MS, git, head, overlap, samePath, verifiedCardWorktree, verifiedWorktree } from './worktree-inspection';
 import { inspectBasis, localProject } from './worktree-basis';
@@ -28,14 +28,13 @@ export async function reviewCardWorktreeConflicts(store: StudioStore, cardId: st
   let ownPaths: Set<string> | null = null;
   let ownReason: string | null = null;
   let targetHead = '';
-  let since: string | undefined;
+  const baseOf = cardBases(store, card.projectId);
   try {
-    since = cardBase(store, card.projectId)?.commit;
     targetRoot = (await git(project.path, ['rev-parse', '--show-toplevel'], deadline)).trim();
     targetCommon = (await git(targetRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir'], deadline)).trim();
     targetHead = (await git(targetRoot, ['rev-parse', '--verify', 'HEAD'], deadline)).trim();
     const path = await verifiedCardWorktree(store, own, targetRoot, targetCommon, deadline);
-    ownPaths = await changedPaths(path, targetRoot, deadline, since);
+    ownPaths = await changedPaths(path, targetRoot, deadline, baseOf(cardId)?.commit);
   } catch (error) { ownReason = error instanceof Error ? error.message : 'Git-Prüfung fehlgeschlagen.'; }
 
   const peers: ConflictRadarPeer[] = [];
@@ -46,7 +45,7 @@ export async function reviewCardWorktreeConflicts(store: StudioStore, cardId: st
       if (!ownPaths) throw new Error(ownReason ?? 'Diese Karte konnte nicht geprüft werden.');
       const path = await verifiedCardWorktree(store, record, targetRoot, targetCommon, deadline);
       if (await samePath(own.path, path)) throw new Error('Beide Karten teilen denselben Worktree.');
-      const otherPaths = await changedPaths(path, targetRoot, deadline, since);
+      const otherPaths = await changedPaths(path, targetRoot, deadline, baseOf(record.cardId)?.commit);
       const commonPaths = overlap(ownPaths, otherPaths);
       peers.push({ cardId: record.cardId, cardTitle: title, sessionId: null, state: commonPaths.length ? 'overlap' : 'clear', changedCount: otherPaths.size, commonPaths: commonPaths.slice(0, 30), commonCount: commonPaths.length, reason: null });
     } catch (error) {
@@ -76,13 +75,12 @@ export async function reviewCardConflicts(store: StudioStore, cardId: string, ru
   let ownReason: string | null = null;
   let targetRoot = '';
   let targetCommon = '';
-  let since: string | undefined;
+  const baseOf = cardBases(store, card.projectId);
   try {
-    since = cardBase(store, card.projectId)?.commit;
     targetRoot = (await git(project.path, ['rev-parse', '--show-toplevel'], deadline)).trim();
     targetCommon = (await git(targetRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir'], deadline)).trim();
     const path = await verifiedWorktree(store, current, targetRoot, targetCommon, deadline);
-    ownPaths = await changedPaths(path, targetRoot, deadline, since);
+    ownPaths = await changedPaths(path, targetRoot, deadline, baseOf(cardId)?.commit);
   } catch (error) { ownReason = error instanceof Error ? error.message : 'Git-Prüfung fehlgeschlagen.'; }
 
   const peers: ConflictRadarPeer[] = [];
@@ -94,7 +92,7 @@ export async function reviewCardConflicts(store: StudioStore, cardId: string, ru
       if (!peer.worktreePath) throw new Error('Andere Sitzung verwendet keinen isolierten Worktree.');
       const path = await verifiedWorktree(store, peer, targetRoot, targetCommon, deadline);
       if (await samePath(current.worktreePath!, peer.worktreePath)) throw new Error('Beide Sitzungen teilen denselben Worktree.');
-      const otherPaths = await changedPaths(path, targetRoot, deadline, since);
+      const otherPaths = await changedPaths(path, targetRoot, deadline, baseOf(peer.cardId)?.commit);
       const commonPaths = overlap(ownPaths, otherPaths);
       peers.push({ cardId: peer.cardId, cardTitle, sessionId: peer.id, state: commonPaths.length ? 'overlap' : 'clear', changedCount: otherPaths.size, commonPaths: commonPaths.slice(0, 30), commonCount: commonPaths.length, reason: null });
     } catch (error) {
@@ -120,9 +118,8 @@ export async function reviewProjectConflicts(store: StudioStore, projectId: stri
   let targetCommon: string;
   let projectHead: string;
   let prefix: string;
-  let since: string | undefined;
+  const baseOf = cardBases(store, projectId);
   try {
-    since = cardBase(store, projectId)?.commit;
     targetRoot = (await git(project.path, ['rev-parse', '--show-toplevel'], deadline)).trim();
     targetCommon = (await git(targetRoot, ['rev-parse', '--path-format=absolute', '--git-common-dir'], deadline)).trim();
     projectHead = await head(targetRoot, deadline);
@@ -146,11 +143,12 @@ export async function reviewProjectConflicts(store: StudioStore, projectId: stri
       try { title = store.card(session.cardId).title; } catch { /* Report the Git issue below if present. */ }
       try {
         const path = await verifiedWorktree(store, session, targetRoot, targetCommon, deadline);
+        const since = baseOf(session.cardId)?.commit;
         if (local) {
           const record = store.cardWorktree(session.cardId);
           if (!record || record.path !== path) throw new Error('Karten-Worktree hat sich geändert.');
           const { paths, basis } = await inspectBasis(store, record, since ?? projectHead, prefix, deadline, session.id);
-          return { session, title, path, paths, basis, reason: null };
+          return { session, title, path, paths, basis, from: since ?? projectHead, reason: null };
         }
         return { session, title, path, paths: await changedPaths(path, targetRoot, deadline, since), reason: null };
       } catch (error) {
@@ -159,7 +157,7 @@ export async function reviewProjectConflicts(store: StudioStore, projectId: stri
     }));
     for (const result of results) {
       inspected.push(result);
-      if (result.basis && result.basis.comparedFrom !== (since ?? projectHead)) basisChanges.push(result.basis);
+      if (result.basis && result.basis.comparedFrom !== result.from) basisChanges.push(result.basis);
       if (result.reason) addIssue(result.session.cardId, result.title, result.reason);
     }
   }

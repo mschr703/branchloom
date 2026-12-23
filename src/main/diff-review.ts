@@ -139,7 +139,7 @@ function readCardDiff(store: StudioStore, cardId: string, input: CardDiffView): 
   const review = reviewCardWorktree(store, cardId);
   if (!review) return null;
   const { path, sourceHead } = review;
-  const base = cardBase(store, store.card(cardId).projectId);
+  const base = cardBase(store, store.card(cardId).projectId, cardId);
   const targetBranch = base?.name ?? review.targetBranch, targetHead = base?.commit ?? review.targetHead;
   const baseHead = git(path, ['merge-base', targetHead, sourceHead]).trim();
   if (!/^[a-f0-9]{40,64}$/.test(baseHead)) throw new Error('Gemeinsamer Git-Ausgangspunkt nicht gefunden. Bitte direkt in Git prüfen.');

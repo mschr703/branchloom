@@ -110,7 +110,7 @@ export interface ProjectPackagePreview {
   version?: 1 | 2 | 3; templates?: number; links?: number;
 }
 export interface ProjectPackageExportResult { file: string; columns: number; cards: number; notes: number; workflows: number }
-export interface ProjectSnapshot { projectLabels?: import('./project-labels').ProjectLabel[]; columnOrderRevision?: string; references?: string[]; cardAgents?: Record<string, import('./card-agent-choice').CardAgentChoice>; /** Cards whose column a person confirmed with a passage of the card. Neither a run nor a check stands behind it. */ stateSources?: Record<string, { passage: string; at: string }>; trash?: { count: number; columnIds: string[] }; basisRestrictions?: Record<string, import('./worktree-basis').BasisResumeRestriction>; manualIssues?: import('./workflow-plan').WorkflowManualIssue[]; directLinks?: import('./parallel-runs').WorkflowEdge[]; workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
+export interface ProjectSnapshot { projectLabels?: import('./project-labels').ProjectLabel[]; columnOrderRevision?: string; references?: string[]; cardAgents?: Record<string, import('./card-agent-choice').CardAgentChoice>; cardWorkspaces?: Record<string, import('./card-workspace').CardWorkspaceChoice>; /** Cards whose column a person confirmed with a passage of the card. Neither a run nor a check stands behind it. */ stateSources?: Record<string, { passage: string; at: string }>; trash?: { count: number; columnIds: string[] }; basisRestrictions?: Record<string, import('./worktree-basis').BasisResumeRestriction>; manualIssues?: import('./workflow-plan').WorkflowManualIssue[]; directLinks?: import('./parallel-runs').WorkflowEdge[]; workflowRound?: import('./workflow-round').WorkflowRoundStatus; team?: { workspaceId: string; revisions: Record<string, number> }; project: Project; columns: Column[]; cards: Card[]; agents: AgentPreset[]; sessions: Session[]; interruptedSessions?: InterruptedSessionReview[]; workflows: Workflow[]; notes: MemoryNote[]; queue: ProjectQueue; runPause: ProjectRunPause }
 export interface SessionEvent { sessionId: string; cardId: string; type: 'output' | 'state' | 'evidence'; data: string; state?: SessionState }
 export interface BrowserBounds { x: number; y: number; width: number; height: number }
 export interface BrowserTabState { id: string; url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean; error: string | null }
@@ -853,7 +853,8 @@ export interface StudioAPI {
   previewCardWorktreeCleanup(cardId: string): Promise<import('./worktree-cleanup').WorktreeCleanupPreview | null>;
   gitDefaults(projectId: string): Promise<import('./git-defaults').GitDefaultsView>;
   saveGitDefaults(input: import('./git-defaults').SaveGitDefaults): Promise<import('./git-defaults').GitDefaultsView>;
-  cardStartsInOwnFolder(cardId: string): Promise<boolean>;
+  cardWorkspace(cardId: string): Promise<import('./card-workspace').CardWorkspaceView>;
+  setCardWorkspace(input: { projectId: string; cardId: string; choice: import('./card-workspace').CardWorkspaceChoice }): Promise<import('./card-workspace').CardWorkspaceView>;
   cardFolders(projectId: string): Promise<import('./worktree-removal').CardFoldersView>;
   removeCardFolder(input: import('./worktree-removal').RemoveCardFolder): Promise<import('./worktree-removal').RemovalOutcome>;
   cardScripts(projectId: string): Promise<import('./card-scripts').CardScriptsView>;

@@ -15,7 +15,7 @@ Gibt es den gewählten Branch nicht mehr, startet kein neuer Arbeitsordner. Bran
 
 ## Eigener Arbeitsordner für neue Karten
 
-Die Vorgabe schaltet beim ersten Lauf einer Karte **Isolierten Git-Worktree verwenden** ein. Eine Karte, die schon gelaufen ist, behält ihre bisherige Art. Bei jedem Start lässt sich das ändern.
+Mit der Vorgabe arbeitet der erste Lauf einer Karte in einem eigenen Ordner. Das gilt für den Start an der Karte und für Spalten, die beim Verschieben starten. Eine Karte, die schon gelaufen ist, behält ihre bisherige Art. Ordner und Basisbranch lassen sich [je Karte](CARD_WORKSPACE.md) anders wählen.
 
 ## Zusätzliche Dateien für neue Arbeitsordner
 
@@ -81,4 +81,4 @@ Bei mehreren Servern gilt der Server des Basisbranches, sonst `origin`. Ist beid
 
 ## Prüfung
 
-`npx vitest run tests/main/git-defaults.test.ts tests/main/git-fetch.test.ts tests/renderer/project-git-defaults.test.tsx tests/renderer/use-own-folder.test.tsx tests/main/worktree-extras.test.ts tests/renderer/project-folder-extras.test.tsx tests/main/worktree-removal.test.ts tests/renderer/project-card-folders.test.tsx tests/main/card-scripts.test.ts tests/renderer/project-card-scripts.test.tsx` verwendet künstliche lokale Repositories ohne Netzwerk und ohne echtes Konto.
+`npx vitest run tests/main/git-defaults.test.ts tests/main/git-fetch.test.ts tests/renderer/project-git-defaults.test.tsx tests/main/worktree-extras.test.ts tests/renderer/project-folder-extras.test.tsx tests/main/worktree-removal.test.ts tests/renderer/project-card-folders.test.tsx tests/main/card-scripts.test.ts tests/renderer/project-card-scripts.test.tsx` verwendet künstliche lokale Repositories ohne Netzwerk und ohne echtes Konto.

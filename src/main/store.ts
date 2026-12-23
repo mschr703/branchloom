@@ -33,6 +33,7 @@ import { installDeviceRuns } from './device-runs';
 import { installAnswerPauses } from './answer-pause';
 import { installSessionProcesses } from './session-processes';
 import { cardAgentChoices, installCardAgentChoices } from './card-agent-choice';
+import { cardWorkspaces, installCardWorkspaces } from './card-workspace';
 import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
@@ -382,6 +383,7 @@ export class StudioStore {
     installAnswerPauses(this.db);
     installSessionProcesses(this.db);
     installCardAgentChoices(this.db);
+    installCardWorkspaces(this.db);
     installWorkflowPlans(this.db);
     installWorkflowRounds(this.db);
     installTeamWorkflowPlans(this.db);
@@ -593,12 +595,14 @@ export class StudioStore {
     const trash = team ? undefined : trashSummary(this.db, projectId);
     const references = referenceIds(this.db, projectId);
     const cardAgents = cardAgentChoices(this.db, projectId);
+    const workspaces = cardWorkspaces(this.db, projectId);
     const confirmed = stateSources(this.db, projectId);
     return {
       project: this.project(projectId),
       ...(trash ? { trash } : {}),
       ...(references.length ? { references } : {}),
       ...(Object.keys(cardAgents).length ? { cardAgents } : {}),
+      ...(Object.keys(workspaces).length ? { cardWorkspaces: workspaces } : {}),
       ...(Object.keys(confirmed).length ? { stateSources: confirmed } : {}),
       columnOrderRevision: columnOrderRevision(this.db, projectId),
       columns: (this.db.prepare('SELECT * FROM columns WHERE project_id = ? ORDER BY position, id').all(projectId) as ColumnRow[]).map(column),

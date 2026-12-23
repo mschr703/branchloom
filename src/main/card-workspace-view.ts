@@ -1,0 +1,41 @@
+import type { CardWorkspaceChoice, CardWorkspaceView } from '../shared/card-workspace';
+import { cardWorkspace, saveCardWorkspace } from './card-workspace';
+import { branchExists, branchName, cardBase, git, gitDefaults, isBranch, startsInOwnFolder } from './git-defaults';
+import type { StudioStore } from './store';
+
+const nothing: CardWorkspaceChoice = { folder: null, baseRef: null };
+
+/** What the next run of this card would do. It reads Git and creates neither a folder nor a branch. */
+export function cardWorkspaceView(store: StudioStore, cardId: string): CardWorkspaceView {
+  const card = store.card(cardId), choice = cardWorkspace(store.db, cardId) ?? nothing;
+  const view: CardWorkspaceView = { cardId, repository: false, choice, own: startsInOwnFolder(store, cardId), standardOwn: startsInOwnFolder(store, cardId, null),
+    ranBefore: store.latestSession(cardId) !== null, standardBase: null, base: null, baseMissing: null, checkedOut: null, existing: store.cardWorktree(cardId) !== null, branches: [] };
+  let repository: ReturnType<typeof gitDefaults>;
+  try { repository = gitDefaults(store, card.projectId); } catch { return view; }
+  const { defaults, checkedOut, branches, repositoryPath } = repository;
+  const wanted = choice.baseRef ?? defaults.baseRef;
+  Object.assign(view, { repository: true, checkedOut, branches, standardBase: defaults.baseRef ? branchName(defaults.baseRef) : checkedOut });
+  try {
+    view.base = cardBase(store, card.projectId, cardId) ?? { name: checkedOut ?? 'HEAD', commit: git(repositoryPath, 'rev-parse', '--verify', 'HEAD') };
+  } catch { view.baseMissing = wanted ? branchName(wanted) : checkedOut ?? 'HEAD'; }
+  return view;
+}
+
+/** Saves where later runs of this card work. It starts nothing, and folders and branches stay as they are. */
+export function setCardWorkspace(store: StudioStore, input: { projectId: string; cardId: string; choice: CardWorkspaceChoice }): CardWorkspaceView {
+  if (!input || typeof input.cardId !== 'string' || typeof input.projectId !== 'string') throw new Error('Diese Karte ist nicht verfügbar.');
+  const { folder, baseRef } = input.choice ?? {};
+  if (![null, 'own', 'project'].includes(folder) || (baseRef !== null && !isBranch(baseRef))) throw new Error('Diese Arbeitsumgebung ist ungültig.');
+  const card = store.card(input.cardId);
+  if (card.projectId !== input.projectId) throw new Error('Die Karte gehört nicht zum gewählten Projekt.');
+  if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
+  const before = cardWorkspace(store.db, card.id) ?? nothing;
+  if (folder === 'own' || baseRef) {
+    const { repositoryPath } = gitDefaults(store, card.projectId);
+    if (baseRef && baseRef !== before.baseRef && !branchExists(repositoryPath, baseRef)) throw new Error('Diesen Branch gibt es nicht.');
+  }
+  // A folder keeps its base. Only when that branch is gone, comparing and updating need another one.
+  if (baseRef !== before.baseRef && store.cardWorktree(card.id) && !cardWorkspaceView(store, card.id).baseMissing) throw new Error('Diese Karte hat schon einen Arbeitsordner. Seine Basis bleibt.');
+  saveCardWorkspace(store.db, card.id, { folder, baseRef });
+  return cardWorkspaceView(store, card.id);
+}

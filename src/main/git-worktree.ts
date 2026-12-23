@@ -87,7 +87,7 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
     if (!sameDirectory(old.sourceRoot, sourceRoot)) throw new Error('Der gespeicherte Worktree gehört nicht mehr zu diesem Projekt.');
     // Branchloom removed this folder and kept its branch. A branch deleted since then starts anew.
     const kept = spawnSync('git', ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: sourceRoot, windowsHide: true }).status === 0;
-    git(sourceRoot, ['worktree', 'add', ...(kept ? [path, branch] : ['-b', branch, path, cardBase(store, project.id)?.commit ?? 'HEAD'])], 120_000);
+    git(sourceRoot, ['worktree', 'add', ...(kept ? [path, branch] : ['-b', branch, path, cardBase(store, project.id, card.id)?.commit ?? 'HEAD'])], 120_000);
     verifyExisting(old, sourceRoot, path);
     applyFolderExtras(store, { cardId, sourceRoot, path });
     folderIsBack(store, cardId);
@@ -101,7 +101,7 @@ export function ensureCardWorktree(store: StudioStore, cardId: string): { path: 
   } else {
     // Checked again right before use. A commit instead of a name gives the card branch no upstream,
     // so a plain push cannot reach the base branch.
-    const start = cardBase(store, project.id)?.commit ?? 'HEAD';
+    const start = cardBase(store, project.id, card.id)?.commit ?? 'HEAD';
     // Generated UUID path and branch, argument array, no shell and no -B/--force.
     // A failed checkout is left untouched so valuable partial files are not lost.
     git(sourceRoot, ['worktree', 'add', '-b', branch, path, start], 120_000);
