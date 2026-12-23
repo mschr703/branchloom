@@ -874,7 +874,7 @@ export interface StudioAPI {
   previewFolderExtra(input: { projectId: string; path: string }): Promise<import('./worktree-extras').ExtraPreview>;
   saveFolderExtras(input: import('./worktree-extras').SaveFolderExtras): Promise<import('./worktree-extras').FolderExtrasView>;
   fetchGitRemote(projectId: string): Promise<import('./git-defaults').GitDefaultsView>;
-  previewPrDraft(cardId: string): Promise<PrDraftPreview | null>;
+  previewPrDraft(cardId: string, language?: import('./answer-language').AnswerLanguage): Promise<PrDraftPreview | null>;
   previewCardDiff(cardId: string, view?: CardDiffView): Promise<CardDiffPreview | null>;
   expandCardDiff(input: ExpandCardDiff): Promise<ExpandedCardDiff>;
   listReviewComments(cardId: string): Promise<ReviewComment[]>;

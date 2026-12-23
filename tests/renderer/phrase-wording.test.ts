@@ -1,12 +1,13 @@
 import { expect, it } from 'vitest';
 import type { Phrases } from '../../src/renderer/phrase-book';
+import { prDraftLines } from '../../src/shared/pr-draft-language';
 
 type Shelf = Record<string, { book?: Phrases } | Phrases | undefined>;
 const shelves = import.meta.glob<Shelf>('../../src/renderer/**/*-language.ts', { eager: true });
 const isPhrases = (value: unknown): value is Phrases => !!value && typeof value === 'object'
   && Object.values(value).length > 0 && Object.values(value).every(entry => Array.isArray(entry) && entry.length === 4 && entry.every(text => typeof text === 'string'));
 const books = Object.entries(shelves).flatMap(([file, shelf]) => Object.values(shelf)
-  .map(value => value && 'book' in value ? value.book : value).filter(isPhrases).map(book => [file.split('/').at(-1)!, book] as const));
+  .map(value => value && 'book' in value ? value.book : value).filter(isPhrases).map(book => [file.split('/').at(-1)!, book] as const)).concat([['pr-draft-language.ts', prDraftLines]]);
 
 /** `{0|card|cards}` may differ between languages, the values themselves may not. */
 const values = (text: string) => [...new Set([...text.matchAll(/\{(\d)/g)].map(match => match[1]))].sort().join();

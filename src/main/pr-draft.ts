@@ -4,6 +4,8 @@ import type { StudioStore } from './store';
 import { cardQaReports } from './card-qa';
 import { reviewCardWorktree } from './git-worktree';
 import { diagnosticSource } from './browser-policy';
+import { answerLanguage } from '../shared/answer-language';
+import { prDraftIn } from '../shared/pr-draft-language';
 
 function git(cwd: string, args: string[]): string {
   const result = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], {
@@ -22,20 +24,21 @@ function code(value: string): string {
   return `\`${oneLine(value).replaceAll('`', '\\`')}\``;
 }
 
-function qaCheckoutNote(report: CardQaReport, sourceHead: string): string {
+function qaCheckoutNote(report: CardQaReport, sourceHead: string, line: ReturnType<typeof prDraftIn>['line']): string {
   const evidence = report.gitEvidence;
-  if (!evidence) return ' · Checkout-Gitstand nicht erfasst';
-  if (evidence.state === 'unavailable') return ' · Checkout-Gitstand nicht prüfbar';
-  if (evidence.state === 'changed') return ' · Checkout-HEAD wechselte während der QA';
-  if (evidence.state === 'dirty') return ' · Checkout mit nicht committeten Änderungen';
+  if (!evidence) return line('Checkout-Gitstand nicht erfasst');
+  if (evidence.state === 'unavailable') return line('Checkout-Gitstand nicht prüfbar');
+  if (evidence.state === 'changed') return line('Checkout-HEAD wechselte während der QA');
+  if (evidence.state === 'dirty') return line('Checkout mit nicht committeten Änderungen');
   if (evidence.scope === 'card-worktree' && evidence.startHead === sourceHead && evidence.endHead === sourceHead) {
-    return ` · Karten-Worktree bei ${code(sourceHead.slice(0, 12))} sauber beobachtet`;
+    return line('Karten-Worktree bei {0} sauber beobachtet', code(sourceHead.slice(0, 12)));
   }
-  return ' · QA-Checkout stimmt nicht mit dem PR-Quell-HEAD überein';
+  return line('QA-Checkout stimmt nicht mit dem PR-Quell-HEAD überein');
 }
 
 /** A read-only, editable starting point. QA observations are deliberately not attributed to a Git commit. */
-export function previewPrDraft(store: StudioStore, cardId: string): PrDraftPreview | null {
+export function previewPrDraft(store: StudioStore, cardId: string, language?: unknown): PrDraftPreview | null {
+  const { line, report: known } = prDraftIn(answerLanguage(language));
   const card = store.card(cardId);
   const review = reviewCardWorktree(store, cardId);
   if (!review) return null;
@@ -49,30 +52,30 @@ export function previewPrDraft(store: StudioStore, cardId: string): PrDraftPrevi
     .split('\0').filter(Boolean);
   const reports = cardQaReports(store, cardId).slice(0, 5);
   const lines = [
-    `# ${oneLine(card.title) || 'Änderung'}`,
-    '', '## Ausgangspunkt',
-    `- Karte: ${code(card.id)}`,
-    `- Quelle: ${code(review.branch)} bei ${code(review.sourceHead.slice(0, 12))}`,
-    `- Ziel: ${code(review.targetBranch ?? '(detached)')} bei ${code(review.targetHead.slice(0, 12))}`,
-    `- ${review.ahead} Commit(s) voraus${review.behind ? `, ${review.behind} zurück; Branches sind divergiert` : ''}.`,
-    '', '## Kartenauftrag',
-    ...((card.description.trim() || 'Kein Kartenauftrag hinterlegt.').slice(0, 2_000).split(/\r?\n/).map((line) => `> ${line}`)),
-    '', '## Commits',
-    ...commits.map((line) => `- ${line}`),
-    ...(review.ahead > commits.length ? [`- … ${review.ahead - commits.length} weitere Commit(s) nicht aufgeführt.`] : []),
-    '', '## Geänderte Dateien',
+    `# ${oneLine(card.title) || line('Änderung')}`,
+    '', `## ${line('Ausgangspunkt')}`,
+    `- ${line('Karte: {0}', code(card.id))}`,
+    `- ${line('Quelle: {0} bei {1}', code(review.branch), code(review.sourceHead.slice(0, 12)))}`,
+    `- ${line('Ziel: {0} bei {1}', code(review.targetBranch ?? '(detached)'), code(review.targetHead.slice(0, 12)))}`,
+    `- ${review.behind ? line('{0} Commit(s) voraus, {1} zurück; Branches sind divergiert.', review.ahead, review.behind) : line('{0} Commit(s) voraus.', review.ahead)}`,
+    '', `## ${line('Kartenauftrag')}`,
+    ...((card.description.trim() || line('Kein Kartenauftrag hinterlegt.')).slice(0, 2_000).split(/\r?\n/).map((text) => `> ${text}`)),
+    '', `## ${line('Commits')}`,
+    ...commits.map((text) => `- ${text}`),
+    ...(review.ahead > commits.length ? [`- ${line('… {0} weitere Commit(s) nicht aufgeführt.', review.ahead - commits.length)}`] : []),
+    '', `## ${line('Geänderte Dateien')}`,
     ...paths.slice(0, 60).map((path) => `- ${code(path)}`),
-    ...(paths.length > 60 ? [`- … ${paths.length - 60} weitere Datei(en) nicht aufgeführt.`] : []),
-    ...(paths.length === 0 ? ['- Keine Datei im Vergleich ermittelt.'] : []),
-    '', '## Prüfungen',
-    '- Automatisierte Tests: noch nicht für diesen PR-Entwurf nachgewiesen.',
-    '- Code-Review: noch nicht für diesen PR-Entwurf nachgewiesen.',
+    ...(paths.length > 60 ? [`- ${line('… {0} weitere Datei(en) nicht aufgeführt.', paths.length - 60)}`] : []),
+    ...(paths.length === 0 ? [`- ${line('Keine Datei im Vergleich ermittelt.')}`] : []),
+    '', `## ${line('Prüfungen')}`,
+    `- ${line('Automatisierte Tests: noch nicht für diesen PR-Entwurf nachgewiesen.')}`,
+    `- ${line('Code-Review: noch nicht für diesen PR-Entwurf nachgewiesen.')}`,
     ...(reports.length ? [
-      '- Lokale Browser-QA an dieser Karte (Dev-Server-Auslieferung **nicht an diesen Commit gebunden**):',
-      ...reports.map((report) => `  - ${oneLine(report.endedAt)} · ${report.status} · ${report.viewportWidth || '?'} × ${report.viewportHeight || '?'} · ${code(diagnosticSource(report.requestedUrl) ?? 'URL nicht lesbar')}${qaCheckoutNote(report, review.sourceHead)}${report.screenshotAvailable ? ' · Screenshot nur lokal in Branchloom' : ''}`),
-    ] : ['- Lokale Browser-QA: kein gespeicherter Bericht an dieser Karte.']),
-    ...(review.sourceStatus.length ? ['', '> Hinweis: Der Worktree hat nicht committete Änderungen. Sie sind nicht Teil dieses Entwurfs.'] : []),
-    ...(review.blockers.length ? ['', `> Merge-Status: ${review.blockers.map(oneLine).join(' ')}`] : []),
+      `- ${line('Lokale Browser-QA an dieser Karte (Dev-Server-Auslieferung **nicht an diesen Commit gebunden**):')}`,
+      ...reports.map((report) => `  - ${oneLine(report.endedAt)} · ${report.status} · ${report.viewportWidth || '?'} × ${report.viewportHeight || '?'} · ${code(diagnosticSource(report.requestedUrl) ?? line('URL nicht lesbar'))} · ${qaCheckoutNote(report, review.sourceHead, line)}${report.screenshotAvailable ? ` · ${line('Screenshot nur lokal in Branchloom')}` : ''}`),
+    ] : [`- ${line('Lokale Browser-QA: kein gespeicherter Bericht an dieser Karte.')}`]),
+    ...(review.sourceStatus.length ? ['', `> ${line('Hinweis: Der Worktree hat nicht committete Änderungen. Sie sind nicht Teil dieses Entwurfs.')}`] : []),
+    ...(review.blockers.length ? ['', `> ${line('Merge-Status: {0}', review.blockers.map((text) => known(oneLine(text))).join(' '))}`] : []),
   ];
   return { cardId, sourceHead: review.sourceHead, targetHead: review.targetHead, text: lines.join('\n'), reportCount: reports.length };
 }

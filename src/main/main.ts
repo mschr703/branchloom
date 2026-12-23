@@ -1863,7 +1863,7 @@ function installIpc(): void {
   bind('previewFolderExtra', (input: Parameters<StudioAPI['previewFolderExtra']>[0]) => previewFolderExtra(db, input));
   bind('saveFolderExtras', (input: Parameters<StudioAPI['saveFolderExtras']>[0]) => saveFolderExtras(db, input));
   bind('fetchGitRemote', async (projectId: string) => { await fetchRemote(db, projectId); return gitDefaults(db, projectId); });
-  bind('previewPrDraft', (cardId: string) => previewPrDraft(db, cardId));
+  bind('previewPrDraft', (cardId: string, language?: string) => previewPrDraft(db, cardId, language));
   bind('previewCardDiff', (cardId: string, view: Parameters<StudioAPI['previewCardDiff']>[1]) => previewCardDiff(db, cardId, view));
   bind('expandCardDiff', (input: Parameters<StudioAPI['expandCardDiff']>[0]) => expandCardDiff(db, input));
   bind('listReviewComments', (cardId: string) => listReviewComments(db, cardId));

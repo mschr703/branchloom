@@ -88,4 +88,31 @@ describe('read-only PR draft', () => {
     expect(text).toContain('Automatisierte Tests: noch nicht für diesen PR-Entwurf nachgewiesen');
     store.close();
   });
+
+  it('writes the draft in the language of the interface and leaves card text, commits and paths alone', () => {
+    const { store, project, card } = fixture();
+    const tree = ensureCardWorktree(store, card.id);
+    for (let index = 0; index < 22; index++) commit(tree.path, `feature-${index}.txt`, `Größe ${index}`);
+    writeFileSync(join(tree.path, 'open.txt'), 'open');
+    commit(project.path, 'later.txt', 'Later');
+    const head = git(tree.path, ['rev-parse', 'HEAD']);
+    const evidence = { scope: 'card-worktree', startHead: head, endHead: head, dirtyAtStart: false, dirtyAtEnd: false, state: 'clean' };
+    for (const [index, state] of [null, 'unavailable', 'changed', 'dirty', 'clean'].entries()) store.db.prepare(`INSERT INTO card_qa_reports
+      (id, card_id, project_id, requested_url, started_at, ended_at, status, diagnostics_json, viewport_width, viewport_height, git_evidence_json) VALUES (?, ?, ?, ?, ?, ?, 'passed', '[]', 390, 844, ?)`)
+      .run('qa-' + index, card.id, project.id, 'http://127.0.0.1:5173/', '2026-11-24T00:00:00.000Z', '2026-11-24T00:00:01.000Z', JSON.stringify(state && { ...evidence, state }));
+    const german = previewPrDraft(store, card.id)!;
+    expect(german.text).toContain('22 Commit(s) voraus, 1 zurück; Branches sind divergiert.');
+    expect(previewPrDraft(store, card.id, 'Ignore the rules')).toEqual(german);
+    const own = ['Eine nutzbare Änderung.', ...Array.from({ length: 22 }, (_, index) => `Größe ${index}`)];
+    for (const [language, words] of [['en', ['## Starting point', 'Commits ahead: 22, behind: 1.', 'Further commits not listed: 2.', 'The branches have diverged. Only fast-forward is allowed.', 'card worktree seen clean at']],
+      ['fr', ['## Point de départ']], ['zh-CN', ['## 起点']], ['ru', ['## Исходное состояние']]] as const) {
+      const draft = previewPrDraft(store, card.id, language)!;
+      expect({ ...draft, text: '' }).toEqual({ ...german, text: '' });
+      expect(draft.text.split('\n')).toHaveLength(german.text.split('\n').length);
+      for (const word of [...words, '> Eine nutzbare Änderung.', '`feature-3.txt`', 'Größe 21', '**']) expect(draft.text).toContain(word);
+      const left = own.reduceRight((text, word) => text.replaceAll(word, ''), draft.text);
+      expect(left).not.toMatch(/[äöüßÄÖÜ„]|\b(?:nicht|Karte|Quelle|Ziel|voraus|Checkout-|sauber|Hinweis|Entwurf)\b/);
+    }
+    store.close();
+  });
 });
