@@ -23,8 +23,8 @@ export function validProjectLabel(value: unknown): value is string {
 }
 
 // Screen both directions before text crosses the client boundary. The server also checks sharedTeamTitle.
+const privatePath = /(?:\bfile:|\\|[a-z]:\/|[.~]\/|(?:^|[^\p{L}\p{N}])\/\S|\/\.)/iu;
 const privateProjectPatterns = [
-  /(?:\bfile:|\\|[a-z]:\/|[.~]\/|(?:^|[^\p{L}\p{N}])\/\S|\/\.)/iu,
   /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/i,
   /(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})/,
   credentialAssignment,
@@ -35,24 +35,41 @@ const privateProjectPatterns = [
 ];
 
 const relativePath = /\/\S+[/.]\S/;
+const directoryPrefix = /^(?:docs?|src|lib|config|users|home|projects?|private|tmp|work)\//i;
 
-// A stack name may combine brands or acronyms with slashes. Keep this exception out of free text.
+function calendarDate(word: string) {
+  const match = /^(\d{1,2})\/(\d{1,2})\/([1-9]\d{3})$/.exec(word);
+  if (!match) return false;
+  const day = Number(match[1]), month = Number(match[2]) - 1;
+  const date = new Date(Date.UTC(Number(match[3]), month, day));
+  return date.getUTCMonth() === month && date.getUTCDate() === day;
+}
+
+// Only recognize complete labels. A slash inside a file path must stay visible to the path checks.
 function stackName(word: string) {
-  if (/^(?:docs?|src|lib|config|users|home|projects?|private|tmp|work)\//i.test(word)) return false;
+  if (directoryPrefix.test(word)) return false;
+  if (/^(?:node|react|vue)\/(?:express|next|nuxt|nest)\.js$/i.test(word)) return true;
   const parts = word.split('/');
+  if (parts.every(part => /^(?:frontend|backend|infra(?:structure)?|devops|api|ui|ux)$/i.test(part))) return true;
   return parts.every(part => /^\p{L}[\p{L}\p{N}]*(?:\.js)?$/u.test(part) && /\p{Lu}/u.test(part)) &&
     (parts.length === 2 || parts.some(part => /\p{L}\p{Lu}/u.test(part)));
 }
 
 export function containsPrivateProjectName(value: string) {
-  return privateProjectPatterns.some(pattern => pattern.test(value)) ||
-    value.split(/\s+/).some(word => relativePath.test(word) && !stackName(word));
+  if (privateProjectPatterns.some(pattern => pattern.test(value))) return true;
+  const words = value.split(/\s+/);
+  const hasDirectory = words.some(word => directoryPrefix.test(word));
+  return words.some(word => {
+    // A folder name can include spaces before a date or a technology label.
+    if (/^[CF]#\/\.NET$/i.test(word) || calendarDate(word)) return hasDirectory;
+    return privatePath.test(word) || (relativePath.test(word) && !stackName(word));
+  });
 }
 
 export function validProjectDescription(value: unknown): value is string {
   return typeof value === 'string' && value.length <= projectDescriptionLimit && value === value.trim() &&
     !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) && !relativePath.test(value) &&
-    !privateProjectPatterns.some(pattern => pattern.test(value));
+    !privatePath.test(value) && !privateProjectPatterns.some(pattern => pattern.test(value));
 }
 
 function exact(value: unknown, fields: string[]): value is Record<string, unknown> {

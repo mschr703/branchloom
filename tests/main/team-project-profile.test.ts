@@ -148,7 +148,19 @@ it('rejects local paths, private content, unknown fields and malformed images wi
   expect((await remote.projectProfile(scope)).revision).toBe(0);
 });
 
-it.each(['React/Next.js', 'Node/Express.js', 'iOS/iPadOS/macOS'])('reads and saves the project name %s', async name => {
+const projectLabels = ['node/express.js', 'C#/.NET', 'Frontend/Backend/Infra', 'Release 24/12/2026'];
+
+it('keeps technology combinations and valid dates readable only as complete labels', () => {
+  const scope = { projectId: randomUUID(), workspaceId: randomUUID(), expectedMemberId: randomUUID() };
+  for (const name of ['F#/.NET', 'react/next.js', 'UI/Backend/DevOps', 'Release 29/02/2024']) {
+    const profile = { projectId: scope.projectId, name, revision: 1, picture: null };
+    expect(checkedProjectProfile(profile, scope)).toEqual(profile);
+    expect(() => checkedProjectProfile({ ...profile, name: name + '/notes.md' }, scope)).toThrow();
+    expect(() => checkedProjectProfile({ ...profile, description: name }, scope)).toThrow();
+  }
+});
+
+it.each(['React/Next.js', 'Node/Express.js', 'iOS/iPadOS/macOS', ...projectLabels])('reads and saves the project name %s', async name => {
   const { store, project, scope, remote } = await fixture();
   const { projectId, workspaceId } = scope;
   const setLegacyName = store.db.prepare('UPDATE projects SET name = ? WHERE id = ?');
@@ -163,12 +175,17 @@ it.each(['React/Next.js', 'Node/Express.js', 'iOS/iPadOS/macOS'])('reads and sav
   expect(saved).toEqual({ ...profile, revision: 1 });
   expect(store.project(projectId).name).toBe(name);
   expect(await remote.projectProfile(scope)).toEqual(saved);
+  expect((await remote.workspace(workspaceId)).projects).toMatchObject([{ id: projectId, name }]);
 });
 
 const privateProjectNames = [
   'docs/plan.md', 'src/app.js', 'sample/.env', 'docs/../notes', 'Src/Index.js', 'Documents/Notes.md', 'Work/API/Client',
   '../sample/notes', './draft', 'docs/sample/notes', '..\\sample\\notes', '.\\draft', 'docs\\notes',
   'C:/sample/notes', 'BLB1.' + randomUUID(),
+  'src/Release 24/12/2026', 'Docs/Platform C#/.NET', 'docs/24/12/2026', '/24/12/2026', '31/04/2026', '29/02/2025', '12/13/2025', 'node/index.js', 'C#/.NET/config',
+  'src/express.js', 'C#/.env', 'Frontend/Backend/config.json', 'Release 24/12/2026/notes.md',
+  'node/express.js ../sample/notes', 'C#/.NET BLB1.' + randomUUID(),
+  'Frontend/Backend/Infra /opt/sample/notes', 'Release 24/12/2026 api_key=' + 'x'.repeat(22),
 ];
 
 it('rejects paths and access codes as project names on write and on receipt', async () => {
@@ -207,7 +224,7 @@ it('rejects unsafe or malformed descriptions on write and on receipt', async () 
   const profile = { projectId: scope.projectId, name: 'Board', picture: null, revision: 0 };
   for (const description of [' untrimmed ', 'a'.repeat(161), 'a\nb', 'a\u2028b', 'a\u202eb', 'sk-' + 'X'.repeat(32),
     'Notes in C:\\work\\sample\\notes', 'See /opt/sample/notes', 'file:///local/notes', '~/draft', '\\\\host\\share',
-    'See ../sample/notes', '.\\notes', 'See ./notes', 'See C:/work/draft', 'iOS/iPadOS/macOS']) {
+    'See ../sample/notes', '.\\notes', 'See ./notes', 'See C:/work/draft', 'iOS/iPadOS/macOS', ...projectLabels]) {
     const request = { ...scope, change: { ...change, description } };
     expect((await call(request)).status).toBe(400);
     await expect(remote.projectProfile(request)).rejects.toThrow();
@@ -295,7 +312,8 @@ it('rejects invalid details in either direction and never passes through unsafe 
   const base = { name: project.name, picture: null };
   const invalid = [null, [], 42, { ...details, color: 'url(example)' }, { ...details, extra: true }, { goal: '' },
     { ...details, goal: 'two\nlines' }, { ...details, standards: 'X'.repeat(161) }, { ...details, goal: 'file:///local/notes' },
-    { ...details, standards: 'See ../sample/notes' }, { ...details, goal: 'api_key=' + 'x'.repeat(22) }];
+    { ...details, standards: 'See ../sample/notes' }, { ...details, goal: 'api_key=' + 'x'.repeat(22) },
+    { ...details, goal: 'C#/.NET' }, { ...details, standards: 'Release 24/12/2026' }];
   for (const fields of invalid) {
     const change = { ...base, expectedRevision: 0, details: fields };
     expect((await call({ ...scope, change })).status).toBe(400);
