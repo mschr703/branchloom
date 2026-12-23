@@ -57,11 +57,10 @@ export function visibleKnowledgeCodeFiles(sources: ProjectMemoryMapSources | nul
 }
 
 /** Only saved card IDs are edges. Text similarity never creates a relationship. */
-export function projectKnowledgeMapPage(
+function orderedKnowledgeMapGroups(
   snapshot: Pick<ProjectSnapshot, 'project' | 'cards' | 'sessions'>,
-  requestedPage = 0,
   references: CardContextReference[] = [],
-): KnowledgeMapPage {
+): KnowledgeMapGroup[] {
   const cards = snapshot.cards.filter((card) => card.projectId === snapshot.project.id);
   const byCard = new Map(cards.map((card) => [card.id, [] as Session[]]));
   const refsByCard = new Map(cards.map((card) => [card.id, [] as CardContextReference[]]));
@@ -73,13 +72,21 @@ export function projectKnowledgeMapPage(
     if (reference.projectId !== snapshot.project.id || !['file', 'folder'].includes(reference.kind)) continue;
     refsByCard.get(reference.cardId)?.push(reference);
   }
-  const groups = cards.map((card) => ({
+  return cards.map((card) => ({
     card,
     sessions: byCard.get(card.id)!.sort((a, b) => (b.endedAt ?? b.startedAt).localeCompare(a.endedAt ?? a.startedAt) || a.id.localeCompare(b.id)),
     references: refsByCard.get(card.id)!.sort((a, b) => b.addedAt.localeCompare(a.addedAt) || a.id.localeCompare(b.id)),
   })).sort((a, b) => Number(b.sessions.length > 0) - Number(a.sessions.length > 0)
     || (b.sessions[0]?.endedAt ?? b.sessions[0]?.startedAt ?? b.card.updatedAt).localeCompare(a.sessions[0]?.endedAt ?? a.sessions[0]?.startedAt ?? a.card.updatedAt)
     || a.card.id.localeCompare(b.card.id));
+}
+
+export function projectKnowledgeMapPage(
+  snapshot: Pick<ProjectSnapshot, 'project' | 'cards' | 'sessions'>,
+  requestedPage = 0,
+  references: CardContextReference[] = [],
+): KnowledgeMapPage {
+  const groups = orderedKnowledgeMapGroups(snapshot, references);
   const pages = Math.max(1, Math.ceil(groups.length / CARDS_PER_PAGE));
   const page = Number.isFinite(requestedPage) ? Math.max(0, Math.min(pages - 1, Math.floor(requestedPage))) : 0;
   const visible = groups.slice(page * CARDS_PER_PAGE, (page + 1) * CARDS_PER_PAGE);
@@ -97,11 +104,8 @@ export function projectKnowledgeMapPage(
 
 /** Locate a saved task in the same bounded ordering used by the graph. */
 export function knowledgeMapPageForCard(snapshot: Pick<ProjectSnapshot, 'project' | 'cards' | 'sessions'>, cardId: string): number | null {
-  const pages = projectKnowledgeMapPage(snapshot).pages;
-  for (let page = 0; page < pages; page++) {
-    if (projectKnowledgeMapPage(snapshot, page).groups.some((group) => group.card.id === cardId)) return page;
-  }
-  return null;
+  const index = orderedKnowledgeMapGroups(snapshot).findIndex((group) => group.card.id === cardId);
+  return index < 0 ? null : Math.floor(index / CARDS_PER_PAGE);
 }
 
 /** Search hits use repository paths; the graph may remove the project subdirectory prefix. */
