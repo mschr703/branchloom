@@ -1,13 +1,13 @@
-import { useCallback, useRef, useState, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import type { Node, OnNodesChange, ReactFlowInstance } from '@xyflow/react';
 
 type TextFields = { title: string; description: string };
 type Editor = HTMLTextAreaElement | HTMLInputElement;
 
-export function noteText({ title, description }: TextFields) {
+function noteText({ title, description }: TextFields) {
   return description ? title + '\n' + description : title;
 }
-export function noteFields(value: string): TextFields {
+function noteFields(value: string): TextFields {
   const [first = '', ...rest] = value.replace(/\r\n?/g, '\n').split('\n');
   if (first.length > 120) rest.unshift(first.slice(120));
   return { title: first.slice(0, 120), description: rest.join('\n').slice(0, 2000) };
@@ -31,9 +31,11 @@ export function useSketchEditor(flow: RefObject<ReactFlowInstance | null>, draft
   const [editing, setEditing] = useState('');
   const input = useRef<Editor | null>(null);
   const caret = useRef<[number, number] | null>(null);
+  const [typed, setTyped] = useState('');
   const continueEditing = (id: string) => {
     const field = input.current;
     if (!field || field !== document.activeElement) return;
+    setTyped(field.value);
     caret.current = [field.selectionStart ?? field.value.length, field.selectionEnd ?? field.value.length];
     setEditing(id);
   };
@@ -82,16 +84,51 @@ export function useSketchEditor(flow: RefObject<ReactFlowInstance | null>, draft
       if (frame) cancelAnimationFrame(frame);
     };
   }, [flow]);
-  return { editing, setEditing, focusEditor, continueEditing, onNodesChange, measured, moving };
+  return { editing, setEditing, focusEditor, continueEditing, typed, onNodesChange, measured, moving };
 }
 
-export function SketchTextEditor({ value, multiline, readOnly, onChange, onFinish, focusEditor }: {
-  value: TextFields; multiline: boolean; readOnly?: boolean; onChange: (fields: TextFields) => void; onFinish: () => void;
+/** What stands in a field while it is being written. The canvas draws a box again a moment after each key, and a saved note
+ * has no empty last line. Neither may take away what was just typed. A text from elsewhere, such as undo, is shown at once. */
+function useTypedText(given: string, kept: (text: string) => string, typed?: string) {
+  const [text, setText] = useState(() => typed !== undefined && kept(typed) === given ? typed : given);
+  const sent = useRef<string[]>([]);
+  const before = useRef(given);
+  useLayoutEffect(() => {
+    if (before.current === given) return;
+    before.current = given;
+    const own = sent.current.indexOf(given);
+    if (own >= 0) sent.current.splice(0, own + 1);
+    else { sent.current = []; setText(given); }
+  }, [given]);
+  return [text, (next: string) => { setText(next); sent.current.push(kept(next)); }] as const;
+}
+
+const keptNote = (text: string) => noteText(noteFields(text));
+const keptTitle = (text: string) => text.replace(/[\r\n]+/g, ' ');
+
+/** A note is one text to write in and a title with a description to store. */
+export function NoteText({ value, onChange, typed, ...field }: Omit<ComponentProps<'textarea'>, 'value' | 'onChange'> & {
+  value: TextFields; onChange: (fields: TextFields) => void; /** What stood in the field this one takes over from. */ typed?: string;
+}) {
+  const [text, write] = useTypedText(noteText(value), keptNote, typed);
+  return <textarea maxLength={2121} {...field} value={text} onChange={event => { write(event.currentTarget.value); onChange(noteFields(event.currentTarget.value)); }} />;
+}
+
+function TitleText({ value, onChange, typed, ...field }: ComponentProps<typeof NoteText>) {
+  const [text, write] = useTypedText(value.title, keptTitle, typed);
+  return <textarea maxLength={120} {...field} value={text} onChange={event => {
+    const title = keptTitle(event.currentTarget.value);
+    write(title); onChange({ title, description: value.description });
+  }} />;
+}
+
+export function SketchTextEditor({ value, multiline, readOnly, onChange, onFinish, focusEditor, typed }: {
+  value: TextFields; multiline: boolean; readOnly?: boolean; typed?: string; onChange: (fields: TextFields) => void; onFinish: () => void;
   focusEditor: (field: Editor | null) => void;
 }) {
-  return <textarea className="sketch-text-editor nodrag nopan nowheel" aria-label={multiline ? 'Notiz bearbeiten' : 'Beschriftung bearbeiten'}
-    rows={multiline ? 3 : 1} maxLength={multiline ? 2121 : 120} readOnly={readOnly} ref={focusEditor}
-    value={multiline ? noteText(value) : value.title}
+  const Field = multiline ? NoteText : TitleText;
+  return <Field className="sketch-text-editor nodrag nopan nowheel" aria-label={multiline ? 'Notiz bearbeiten' : 'Beschriftung bearbeiten'}
+    rows={multiline ? 3 : 1} readOnly={readOnly} ref={focusEditor} value={value} typed={typed} onChange={onChange}
     onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
     onKeyDown={(event) => {
       if (!event.nativeEvent.isComposing && (event.key === 'Escape' || (event.key === 'Enter' && !multiline))) {
@@ -99,7 +136,5 @@ export function SketchTextEditor({ value, multiline, readOnly, onChange, onFinis
         event.currentTarget.closest<HTMLElement>('.react-flow__node')?.focus({ preventScroll: true });
       }
     }}
-    onBlur={onFinish}
-    onChange={(event) => onChange(multiline ? noteFields(event.currentTarget.value)
-      : { title: event.currentTarget.value.replace(/[\r\n]+/g, ' '), description: value.description })} />;
+    onBlur={onFinish} />;
 }

@@ -1,4 +1,4 @@
-import { useSketchEditor, SketchTextEditor, noteText, noteFields } from './SketchTextEditor';
+import { useSketchEditor, NoteText, SketchTextEditor } from './SketchTextEditor';
 import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whiteboardPorts } from './WhiteboardConnector';
 import { WhiteboardSelectAll, WhiteboardTools } from './WhiteboardTools';
 import { useWhiteboardHints } from './whiteboard-tool-language';
@@ -227,7 +227,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const [newPosition, setNewPosition] = useState<{ x: number; y: number; sectionId?: string }>({ x: 100, y: 100 });
   const [toolPaletteOpen, setToolPaletteOpen] = useState(false);
   const flowApi = useRef<ReactFlowInstance<Node, Edge> | null>(null);
-  const { editing, setEditing, focusEditor, continueEditing, onNodesChange, measured, moving } = useSketchEditor(flowApi, draftNodeId, changeSaved);
+  const { editing, setEditing, focusEditor, continueEditing, typed, onNodesChange, measured, moving } = useSketchEditor(flowApi, draftNodeId, changeSaved);
   const newDraftRef = useRef({ title: newTitle, description: newDescription, shape: newShape });
   newDraftRef.current = { title: newTitle, description: newDescription, shape: newShape };
   const [edgeDraft, setEdgeDraft] = useState<{ sourceId: string; targetId: string; sourceRevision: number; targetRevision: number } | null>(null);
@@ -637,21 +637,20 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     const multiline = draft.shape === 'note' || draft.shape === 'text';
     return highlightedNodes.map((node) => node.id !== selectedId ? node : { ...node,
       data: { ...node.data, description: multiline ? '' : draft.description,
-        editor: <SketchTextEditor value={draft} multiline={multiline} readOnly={Boolean(pending) && !busy} focusEditor={focusEditor}
+        editor: <SketchTextEditor value={draft} multiline={multiline} readOnly={Boolean(pending) && !busy} focusEditor={focusEditor} typed={typed}
           onChange={(fields) => setDraft((current) => current?.id === node.id ? { ...current, ...fields } : current)}
           onFinish={() => setEditing('')} /> } });
-  }, [selectedEditable, linkedCardId, draft, selectedId, editing, highlightedNodes, pending, busy, focusEditor]);
+  }, [selectedEditable, linkedCardId, draft, selectedId, editing, highlightedNodes, pending, busy, focusEditor, typed]);
   const boxes = useMemo<Node[]>(() => newShape ? [...highlightedNodes, { id: draftNodeId, type: 'sharedBox', measured,
     position: moving ?? (snapshot && draftColumn ? columnAppend(snapshot, draftColumn) : newPosition),
     ...(draftColumn && whiteboardColumnNodeSize({})),
     className: `team-wb-node team-wb-new-draft shape-${newShape}` + (draftColumn ? ' team-wb-column-member has-width has-height' : ''),
     selectable: false, connectable: false, draggable: writable && !busy && !pending,
     data: { label: newTitle, description: '', shape: newShape, editor: newShape === 'note' || newShape === 'text'
-      ? <textarea ref={focusEditor} className="team-wb-inline-input nodrag nopan" readOnly={!writable || (!!pending && !busy)} aria-label={`${shapes.find((item) => item.id === newShape)?.label} schreiben`}
-          placeholder="Hier schreiben…" rows={3} maxLength={2121} value={noteText({ title: newTitle, description: newDescription })}
+      ? <NoteText ref={focusEditor} className="team-wb-inline-input nodrag nopan" readOnly={!writable || (!!pending && !busy)} aria-label={`${shapes.find((item) => item.id === newShape)?.label} schreiben`}
+          placeholder="Hier schreiben…" rows={3} value={{ title: newTitle, description: newDescription }}
           onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
-          onChange={(event) => { const fields = noteFields(event.currentTarget.value);
-            setNewTitle(fields.title); setNewDescription(fields.description); }} />
+          onChange={(fields) => { setNewTitle(fields.title); setNewDescription(fields.description); }} />
       : <input ref={focusEditor} className="team-wb-inline-input nodrag nopan" readOnly={!writable || (!!pending && !busy)} aria-label={`${shapes.find((item) => item.id === newShape)?.label} beschriften`}
           placeholder={`${shapes.find((item) => item.id === newShape)?.label} beschriften…`} maxLength={120} value={newTitle}
           onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}
