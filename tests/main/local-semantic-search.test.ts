@@ -98,6 +98,46 @@ it('lists only verified local embedding models and exposes bounded metadata', as
   }
 });
 
+function modelfileFixture(modelfile: string) {
+  const state = fixture();
+  state.tags.mockImplementation(() => Response.json({ models: [installed] }));
+  state.show.mockImplementation(() => Response.json({ ...local, modelfile }));
+  return state;
+}
+
+it('handles generated comments, quoted templates and local Windows paths together', async () => {
+  const blob = 'FROM D:\\sample folder\\blobs\\sha256-' + '3'.repeat(64);
+  const rows = ['# FROM sample:latest', blob, 'TEMPLATE """Body', 'FROM template', 'end"""',
+    'LICENSE "Synthetic', 'FROM notice"', 'MESSAGE user "Sample', 'FROM message"', 'PARAMETER num_ctx 1024'];
+  const { service, input } = modelfileFixture(rows.join('\r\n'));
+  expect((await service.search(input)).ids).toHaveLength(5);
+});
+
+it.each(['"', '"""'])('lists and uses a local model despite FROM in a multiline LICENSE quoted with %s', async quote => {
+  const modelfile = `${local.modelfile}\nLICENSE ${quote}Synthetic notice\nFROM the sample collection\nEnd of notice${quote}`;
+  const { service, input, embed } = modelfileFixture(modelfile);
+  expect(await service.searchModels()).toEqual([{ ...model, size: installed.size, license: 'MIT' }]);
+  expect((await service.search(input)).ids).toHaveLength(5);
+  expect(embed).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['a path in a template', 'TEMPLATE """Text\n' + local.modelfile + '\n"""'],
+  ['ambiguous text after a quote', `${local.modelfile}\nLICENSE "Text" # more\nFROM remote\nLICENSE "End"`],
+  ['ambiguous text after a multiline quote', `${local.modelfile}\nLICENSE """Text\nend""" # more\nFROM remote\nLICENSE """End"""`],
+  ['two local sources', `${local.modelfile}\nLICENSE "Synthetic\nnotice"\n${local.modelfile}`],
+  ['a remote source after the license', `${local.modelfile}\nLICENSE """Synthetic\nnotice"""\nFROM remote`],
+  ['a local source only inside the license', `LICENSE "Synthetic\n${local.modelfile}\nnotice"`],
+  ['a remote source with a local path inside the license', `FROM remote\nLICENSE """Synthetic\n${local.modelfile}\nnotice"""`],
+  ['an unclosed double quote', `${local.modelfile}\nLICENSE "Synthetic\nnotice`],
+  ['an unclosed triple quote', `${local.modelfile}\nLICENSE """Synthetic\nnotice`],
+])('refuses to list or use a model with %s', async (_, modelfile) => {
+  const { service, input, embed } = modelfileFixture(modelfile);
+  expect(await service.searchModels()).toEqual([]);
+  await expect(service.search(input)).rejects.toThrow('MODEL');
+  expect(embed).not.toHaveBeenCalled();
+});
+
 it('finds an embedding model after 99 chat models and checks at most 100 tags, four at a time', async () => {
   const { store, input, tags, show, transport } = fixture();
   const chat = Array.from({ length: 99 }, (_, i) => ({ ...installed, name: 'chat-' + i }));

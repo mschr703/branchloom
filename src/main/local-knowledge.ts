@@ -16,6 +16,37 @@ const localName = (name: unknown): name is string => typeof name === 'string' &&
   /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,99}$/.test(name) && !/[:/]\/|\.\.|(^|[.:_/-])cloud($|[.:_/-])/i.test(name);
 const digest = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
+// Read the single source in Ollama's generated Modelfile. Quoted values can span lines
+// and contain text that looks like a directive, including a complete local path.
+function modelSource(modelfile: string): string | undefined {
+  let source: string | undefined;
+  let closing = '';
+  for (const raw of modelfile.split(/\r\n?|\n/)) {
+    let text = raw.trim();
+    if (!closing) {
+      if (!text || text.startsWith('#')) continue;
+      const command = /^([a-z]+)[ \t]+(.+)$/i.exec(text);
+      if (!command) return;
+      const name = command[1]!.toLowerCase();
+      text = command[2]!;
+      if (name === 'from') {
+        if (source !== undefined) return;
+        source = text;
+        continue;
+      }
+      // MESSAGE and PARAMETER have a role or key before the quoted value.
+      if (name === 'message' || name === 'parameter') text = text.replace(/^\S+[ \t]+/, '');
+      if (!text.startsWith('"')) continue;
+      closing = text.startsWith('"""') ? '"""' : '"';
+      text = text.slice(closing.length);
+    }
+    // A closing delimiter with trailing text could hide another source. Reject ambiguous input.
+    if (text.endsWith(closing)) closing = '';
+    else if (text.includes(closing)) return;
+  }
+  return closing ? undefined : source;
+}
+
 /** The tag digest identifies the manifest. FROM points to a different, local layer. */
 function localBlob(info: Record<string, unknown>, model: KnowledgeModel, capability: Capability) {
   if (cloud(info) || !record(info.details) || info.details.format !== 'gguf' ||
@@ -23,9 +54,8 @@ function localBlob(info: Record<string, unknown>, model: KnowledgeModel, capabil
     (info.digest !== undefined && info.digest !== model.digest) ||
     !Array.isArray(info.capabilities) || !info.capabilities.includes(capability) ||
     typeof info.modelfile !== 'string') return;
-  const from = info.modelfile.split(/[\r\n]/).filter(line => /^\s*FROM\b/i.test(line));
-  if (from.length !== 1) return;
-  const path = from[0]!.trim().replace(/^FROM\s+/i, '').replaceAll('\\', '/');
+  const path = modelSource(info.modelfile)?.replaceAll('\\', '/');
+  if (!path) return;
   if (!/^(?:[a-z]:)?\/(?!\/)/i.test(path) || path.split('/').includes('..')) return;
   return /\/blobs\/sha256-([a-f0-9]{64})$/.exec(path)?.[1];
 }
