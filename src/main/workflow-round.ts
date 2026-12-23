@@ -195,7 +195,7 @@ export class WorkflowRounds {
     const reserved = db.transaction(() => {
       if (!this.authorized(round)) return false;
       db.prepare(`INSERT INTO workflow_round_attempts (activation_id, workflow_id, step_index, approved, started_at)
-        VALUES (?, ?, ?, ?, ?)`).run(round.id, flow.id, index, Number(step.requireApproval), new Date().toISOString());
+        VALUES (?, ?, ?, ?, ?)`).run(round.id, flow.id, index, Number(reviewed!.requireApproval), new Date().toISOString());
       return true;
     }).immediate();
     if (!reserved) throw new Error('Die Arbeitsrunde ist beendet.');

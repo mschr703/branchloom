@@ -2,7 +2,7 @@ import { canOnlyRead, type PhasePreview, type PhaseRules } from '../shared/phase
 import { cardAgentChoice, launchSettings } from './card-agent-choice';
 import { isCardReference } from './card-reference-lock';
 import { wireframeStartBlockReason } from './card-wireframe-gate';
-import { directReviewRoute } from './direct-auto-review';
+import { destinationAfterTurn } from './direct-auto-review';
 import { startsInOwnFolder } from './git-defaults';
 import { cardRunGate } from './parallel-runs';
 import { phaseRules, readOnlyRefusal } from './phase-rules';
@@ -18,12 +18,12 @@ const reasonOf = (check: () => unknown): string[] => {
 export function phasePreview(store: StudioStore, input: { projectId: string; columnId: string; cardId: string | null }): PhasePreview {
   const column = store.column(input.columnId), card = input.cardId ? store.card(input.cardId) : null;
   if (column.projectId !== input.projectId || (card && card.projectId !== input.projectId)) throw new Error('Diese Auswahl gehört nicht zum gewählten Projekt.');
-  const rules = phaseRules(store, column.id), route = directReviewRoute(store, input.projectId);
-  const target = route.enabled && route.targetColumnId && route.targetColumnId !== column.id && rules.access !== 'read-only' ? store.column(route.targetColumnId) : null;
+  const rules = phaseRules(store, column.id), named = (id: string) => ({ id, name: store.column(id).name });
+  const after = rules.access === 'read-only' ? null : destinationAfterTurn(store, input.projectId, column.id);
   const open = card ? pendingBoardReviews(store.db, card.projectId, card.id) : 0;
   return { entry: entryOf(store, column, card, rules),
-    turnEnd: target ? { outcome: 'moves', column: { id: target.id, name: target.name } } : { outcome: 'stays' },
-    leave: open ? { outcome: 'reviewed', open } : { outcome: 'free' } };
+    turnEnd: after ? { outcome: 'moves', column: named(after.targetId) } : { outcome: rules.next === 'approval' ? 'waits' : 'stays' },
+    leave: rules.next === 'approval' ? { outcome: 'approval', column: rules.nextColumnId ? named(rules.nextColumnId) : null } : open ? { outcome: 'reviewed', open } : { outcome: 'free' } };
 }
 
 function entryOf(store: StudioStore, column: ReturnType<StudioStore['column']>, card: ReturnType<StudioStore['card']> | null, rules: PhaseRules): PhasePreview['entry'] {

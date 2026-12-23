@@ -14,6 +14,7 @@ import type { SessionRunner } from '../../src/main/cli';
 import { StudioStore } from '../../src/main/store';
 import type { PhaseRules } from '../../src/shared/phase-rules';
 
+const plain: PhaseRules = { start: 'none', access: 'profile', next: 'project', nextColumnId: null };
 const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); });
 
@@ -46,13 +47,13 @@ function fixture() {
 describe('rules of one phase', () => {
   it('starts without rules and keeps the automatic start that was already set', () => {
     const { store, project, work, rule } = fixture();
-    expect(phaseRules(store, work.id)).toEqual({ start: 'none', access: 'profile' });
+    expect(phaseRules(store, work.id)).toEqual(plain);
     expect(store.snapshot(project.id).phaseRules).toBeUndefined();
     store.updateColumn({ id: work.id, autoStart: true });
-    expect(phaseRules(store, work.id)).toEqual({ start: 'auto', access: 'profile' });
+    expect(phaseRules(store, work.id)).toEqual({ ...plain, start: 'auto' });
     rule({ access: 'read-only' });
     expect(store.column(work.id).autoStart).toBe(true);
-    expect(store.snapshot(project.id).phaseRules).toEqual({ [work.id]: { start: 'auto', access: 'read-only' } });
+    expect(store.snapshot(project.id).phaseRules).toEqual({ [work.id]: { ...plain, start: 'auto', access: 'read-only' } });
     store.close();
   });
 
@@ -72,10 +73,10 @@ describe('rules of one phase', () => {
     rule({ start: 'ask' });
     store.updateColumn({ id: work.id, agentId: null, autoStart: false });
     expect(phaseRules(store, work.id).start).toBe('none');
-    expect(rule({ access: 'read-only' })).toEqual({ start: 'none', access: 'read-only' });
+    expect(rule({ access: 'read-only' })).toEqual({ ...plain, access: 'read-only' });
     enter();
     store.updateColumn({ id: work.id, agentId: agent.id });
-    expect(phaseRules(store, work.id)).toEqual({ start: 'none', access: 'read-only' });
+    expect(phaseRules(store, work.id)).toEqual({ ...plain, access: 'read-only' });
     expect(store.snapshot(project.id).phaseWaits ?? {}).toEqual({});
     store.close();
   });
@@ -84,15 +85,30 @@ describe('rules of one phase', () => {
     const { store, project, first, work, agent, rule } = fixture();
     const expected = phaseRules(store, work.id);
     rule({ start: 'ask' });
-    expect(() => setPhaseRules(store, { projectId: project.id, columnId: work.id, rules: { start: 'auto', access: 'profile' }, expected })).toThrow('inzwischen geändert');
+    expect(() => setPhaseRules(store, { projectId: project.id, columnId: work.id, rules: { ...plain, start: 'auto' }, expected })).toThrow('inzwischen geändert');
     expect(() => rule({ access: 'everything' as never })).toThrow('ungültig');
     expect(() => rule({ start: 'ask' }, first.id)).toThrow('Agenten');
-    expect(() => setPhaseRules(store, { projectId: 'other', columnId: work.id, rules: { start: 'none', access: 'profile' }, expected: phaseRules(store, work.id) })).toThrow('Projekt');
+    expect(() => setPhaseRules(store, { projectId: 'other', columnId: work.id, rules: plain, expected: phaseRules(store, work.id) })).toThrow('Projekt');
     const gemini = agent('Gem', 'gemini');
     store.updateColumn({ id: work.id, agentId: gemini.id });
     expect(() => rule({ access: 'read-only' })).toThrow('Gem');
-    expect(phaseRules(store, work.id)).toEqual({ start: 'ask', access: 'profile' });
+    expect(phaseRules(store, work.id)).toEqual({ ...plain, start: 'ask' });
     store.close();
+  });
+
+  it('does not offer a card that arrived in the very moment the rule was set', () => {
+    vi.useFakeTimers({ now: new Date('2026-01-05T10:00:00.000Z'), toFake: ['Date'] });
+    try {
+      const { store, project, first, work, card, rule } = fixture();
+      store.moveCard({ id: card.id, columnId: work.id });
+      rule({ start: 'ask' });
+      expect(phaseWaits(store, project.id)).toEqual({});
+      vi.setSystemTime(new Date('2026-01-05T10:00:01.000Z'));
+      store.moveCard({ id: card.id, columnId: first.id });
+      store.moveCard({ id: card.id, columnId: work.id });
+      expect(phaseWaits(store, project.id)[card.id]).toMatchObject({ kind: 'start' });
+      store.close();
+    } finally { vi.useRealTimers(); }
   });
 
   it('keeps the rules after a restart, renaming and sorting, and starts nothing with them', () => {
@@ -103,7 +119,7 @@ describe('rules of one phase', () => {
     store.reorderColumn({ id: work.id, direction: 'left' });
     store.close();
     const next = new StudioStore(path);
-    expect(phaseRules(next, work.id)).toEqual({ start: 'ask', access: 'read-only' });
+    expect(phaseRules(next, work.id)).toEqual({ ...plain, start: 'ask', access: 'read-only' });
     expect(next.snapshot(project.id).sessions).toEqual([]);
     // The card was already there. A rule does not work backwards.
     expect(phaseWaits(next, project.id)).toEqual({});
@@ -117,6 +133,9 @@ describe('rules of one phase', () => {
     expect(() => rule({ access: 'read-only' })).toThrow('Warteschlange');
     store.updateColumn({ id: columns[3]!.id, agentId: builder.id });
     expect(rule({ access: 'read-only' }, columns[3]!.id).access).toBe('read-only');
+    // The queue takes its cards from here. Its start showed which steps need an approval.
+    const todo = columns.find(column => column.name === 'To Do')!;
+    expect(() => rule({ next: 'approval', nextColumnId: work.id }, todo.id)).toThrow('Warteschlange');
     store.close();
   });
 
@@ -135,7 +154,7 @@ describe('rules of one phase', () => {
     rule({ start: 'ask', access: 'read-only' });
     store.db.prepare("INSERT INTO team_workspaces (id, name, created_at) VALUES ('w', 'Team', '2026-01-01')").run();
     store.db.prepare("INSERT INTO team_projects (project_id, workspace_id, added_at) VALUES (?, 'w', '2026-01-01')").run(project.id);
-    expect(store.snapshot(project.id).phaseRules).toEqual({ [store.snapshot(project.id).columns[2]!.id]: { start: 'none', access: 'read-only' } });
+    expect(store.snapshot(project.id).phaseRules).toEqual({ [store.snapshot(project.id).columns[2]!.id]: { ...plain, access: 'read-only' } });
     enter();
     expect(phaseWaits(store, project.id)).toEqual({});
     expect(card.id).toBeTruthy();
@@ -143,7 +162,7 @@ describe('rules of one phase', () => {
     // The host could switch the automatic start of a shared column before there were rules.
     expect(rule({ start: 'auto' }).start).toBe('auto');
     expect(rule({ start: 'none' }).start).toBe('none');
-    expect(rule({ access: 'profile' })).toEqual({ start: 'none', access: 'profile' });
+    expect(rule({ access: 'profile' })).toEqual(plain);
     store.close();
   });
 });

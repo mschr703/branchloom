@@ -1,12 +1,13 @@
 import { agentCaption, type AgentCaption } from './agent-caption';
 import { decisionCopy } from './components/decision-language';
+import { phaseRulesCopy } from './components/phase-rules-language';
 import { workflowLabels } from './components/workflow-language';
 import type { LanguagePreference } from './language';
 import type { ProjectSnapshot } from '../shared/types';
 
 export interface DecisionItem {
   id: string;
-  kind: 'workflow' | 'queue' | 'session';
+  kind: 'workflow' | 'queue' | 'session' | 'card';
   category: 'approval' | 'manual' | 'review' | 'paused';
   title: string;
   reason: string;
@@ -82,7 +83,14 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       updatedAt: item.interruptedAt, workflowId: null, sessionId: item.sessionId, cardId: item.cardId,
     };
   });
-  if (snapshot.queue.state !== 'paused') return [...interruptions, ...workflows];
+  const waiting = Object.entries(snapshot.phaseWaits ?? {}).sort(([, a], [, b]) => b.since.localeCompare(a.since)).flatMap(([cardId, wait]): DecisionItem[] => {
+    const card = cards.get(cardId), agent = wait.kind === 'start' ? agents.get(wait.agentId)?.name : null;
+    return card ? [{ id: `card:${cardId}`, kind: 'card', category: 'approval', title: card.title, reason: '',
+      context: [columns.get(wait.columnId)?.name, agent].filter(Boolean).join(' · ') || null,
+      nextAction: phaseRulesCopy(language)(wait.kind === 'start' ? 'decisionStart' : 'decisionLeave'),
+      updatedAt: wait.since, workflowId: null, sessionId: null, cardId }] : [];
+  });
+  if (snapshot.queue.state !== 'paused') return [...interruptions, ...waiting, ...workflows];
   const active = snapshot.workflows.find((workflow) => workflow.id === snapshot.queue.activeWorkflowId);
   return [
     {
@@ -97,6 +105,7 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       sessionId: null, cardId: null,
     },
     ...interruptions,
+    ...waiting,
     ...workflows,
   ];
 }

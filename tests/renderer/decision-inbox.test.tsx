@@ -32,6 +32,18 @@ describe('decision inbox', () => {
     expect(html).toContain('Freigabe prüfen');
     expect(html).not.toContain('Entscheidungen aller Projekte');
   });
+  it('lists a card that waits for the approval of its start or of going on', () => {
+    const items = decisionItems({ ...snapshot, workflows: [], queue: { ...snapshot.queue, state: 'off' }, phaseWaits: {
+      card: { kind: 'leave', columnId: 'planning', since: date, sessionId: 'run' } } });
+    expect(items).toMatchObject([{ id: 'card:card', kind: 'card', category: 'approval', title: 'Karte prüfen', context: 'Planning', cardId: 'card', updatedAt: date }]);
+    expect(items[0]!.nextAction).toContain('Weitergehen');
+    expect(decisionItems({ ...snapshot, workflows: [], queue: { ...snapshot.queue, state: 'off' }, phaseWaits: {
+      card: { kind: 'start', columnId: 'planning', since: date, entry: 'e', agentId: 'agent' } } })[0]).toMatchObject({ context: 'Planning · Synthetischer Agent', nextAction: expect.stringContaining('Start') });
+    const html = renderToStaticMarkup(createElement(DecisionInbox, { snapshot: { ...snapshot, workflows: [], queue: { ...snapshot.queue, state: 'off' }, phaseWaits: {
+      card: { kind: 'leave', columnId: 'planning', since: date, sessionId: 'run' } } }, onOpenWorkflow: () => undefined, onOpenQueue: () => undefined } as never));
+    expect(html).toContain('Freigabe an der Karte');
+    expect(html).toContain('Karte öffnen');
+  });
   it('shows only persisted paused states and excludes skipped workflows', () => {
     const items = decisionItems({
       ...snapshot,

@@ -6,6 +6,7 @@ import { cardRunGate, runDependencyRows } from './parallel-runs';
 import { projectRunPause } from './project-pause';
 import { profileReader } from './workflow-plan';
 import { workflowRoundGeneration } from './workflow-round-ledger';
+import { stepNeedsApproval } from './phase-rules';
 import { planInputBlocker } from './workflow-manual-review';
 import { checkPlanInputs } from './workflow-plan-inputs';
 export { openRoundQuestion } from './workflow-plan-inputs';
@@ -86,12 +87,13 @@ export function reviewRound(store: StudioStore, projectId: string, runId: string
     })) task.boundary = 'blocked';
     else for (const [index, step] of flow.steps.entries()) {
       if (!step.agentId) { task.boundary = 'manual'; break; }
-      if (step.requireApproval && !limits.approveSteps) { task.boundary = 'approval'; break; }
+      const requireApproval = stepNeedsApproval(store, flow, index);
+      if (requireApproval && !limits.approveSteps) { task.boundary = 'approval'; break; }
       const profile = readProfile(step);
       if (!profile || profile.digest !== bindings.get(flow.id, index))
         throw new Error('Prüfe zuerst die Profilzuordnung für „' + card.title + '“.');
       task.steps.push({ stage: store.column(step.columnId).name, profile, instruction: flow.plan.instructions[index] ?? '',
-        useWorktree: !!step.useWorktree, requireApproval: step.requireApproval });
+        useWorktree: !!step.useWorktree, requireApproval });
       if (flow.haltpoint?.afterStepIndex === index) { task.boundary = 'haltpoint'; break; }
     }
     if (task.boundary === 'haltpoint' || (!limits.continueIndependent && task.boundary && task.boundary !== 'done')) stopping = true;

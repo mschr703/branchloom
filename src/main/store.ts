@@ -34,7 +34,7 @@ import { installAnswerPauses } from './answer-pause';
 import { installSessionProcesses } from './session-processes';
 import { cardAgentChoices, installCardAgentChoices } from './card-agent-choice';
 import { cardWorkspaces, installCardWorkspaces } from './card-workspace';
-import { installPhaseRules, phaseWaits, projectPhaseRules } from './phase-rules';
+import { installPhaseRules, phaseWaits, projectPhaseRules, requirePhaseApproval, stepNeedsApproval } from './phase-rules';
 import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
@@ -1015,13 +1015,14 @@ export class StudioStore {
     const rows = this.db.prepare('SELECT id, card_id, kind, before_value, after_value, recorded_at FROM card_schedule_events WHERE card_id = ? ORDER BY recorded_at DESC, rowid DESC LIMIT 100').all(cardId) as Array<{ id: string; card_id: string; kind: CardScheduleEvent['kind']; before_value: string | null; after_value: string | null; recorded_at: string }>;
     return rows.map((row) => ({ id: row.id, cardId: row.card_id, kind: row.kind, before: row.before_value, after: row.after_value, recordedAt: row.recorded_at }));
   }
-  moveCard(input: { id: string; columnId: string }): Card {
+  moveCard(input: Parameters<import('../shared/types').StudioAPI['moveCard']>[0]): Card {
     const old = this.card(input.id);
     if (old.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
     assertNoTeamMemberRun(this.db, old.id);
     const destination = this.column(input.columnId);
     if (destination.projectId !== old.projectId) throw new Error('Cannot move a card to another project');
     return this.db.transaction(() => {
+      requirePhaseApproval(this, old, destination, input.approval);
       if (destination.id !== old.columnId) requireBoardReviews(this.db, old.projectId, old.id, destination.name);
       const value = { ...old, columnId: destination.id, position: (this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE column_id = ?').get(destination.id) as { next: number }).next, updatedAt: now() };
       this.db.prepare('UPDATE cards SET column_id = ?, position = ?, updated_at = ? WHERE id = ?').run(value.columnId, value.position, value.updatedAt, input.id);
@@ -1082,6 +1083,7 @@ export class StudioStore {
         const record = this.db.prepare('INSERT INTO card_column_events (id, card_id, from_column_id, to_column_id, from_column_name, to_column_name, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
         let position = (this.db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE column_id = ?').get(destination!.id) as { next: number }).next;
         for (const item of cards) if (item.columnId !== destination!.id) {
+          requirePhaseApproval(this, item, destination!);
           requireBoardReviews(this.db, input.projectId, item.id, destination!.name);
           update.run(destination!.id, position++, stamp, shared ? 1 : 0, item.id);
           record.run(randomUUID(), item.id, item.columnId, destination!.id, this.column(item.columnId).name, destination!.name, stamp);
@@ -1482,7 +1484,7 @@ export class StudioStore {
     const progress = this.workflowProgress(value.id, value.currentStep);
     const pauseReason: NonNullable<Workflow['pauseReason']> = value.haltpoint?.state === 'reached'
       ? 'haltpoint'
-      : step?.requireApproval && !this.isStepApproved(value.id, value.currentStep)
+      : stepNeedsApproval(this, value) && !this.isStepApproved(value.id, value.currentStep)
       ? 'approval'
       : progress.some((item) => item.state === 'manual_wait')
         ? 'manual'

@@ -7,6 +7,8 @@ import { recordCodexObservedEvents } from '../../src/main/codex-observed-events'
 import { directAutoReviewOutcome, directReviewRoute, reserveDirectAutoReview,
   setDirectReviewRoute, settleDirectAutoReview } from '../../src/main/direct-auto-review';
 import { reserveCardSession } from '../../src/main/parallel-runs';
+import { phaseRules, setPhaseRules } from '../../src/main/phase-rules';
+import type { PhaseRules } from '../../src/shared/phase-rules';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { recordGitCaptureSettled, recordProcessExited, sessionFinalization } from '../../src/main/session-finalization';
 import { StudioStore } from '../../src/main/store';
@@ -259,4 +261,68 @@ describe('explicit automatic Review routing for direct Codex one-shot cards', ()
       } finally { f.store.close(); }
     });
   }
+});
+
+describe('going on by the rule of a column after a proven change', () => {
+  const rule = (f: ReturnType<typeof fixture>, change: Partial<PhaseRules>, index = 2) => {
+    const columnId = f.columns[index]!.id, expected = phaseRules(f.store, columnId);
+    return setPhaseRules(f.store, { projectId: f.project.id, columnId, rules: { ...expected, ...change }, expected });
+  };
+  const run = async (f: ReturnType<typeof fixture>, input: Parameters<typeof finish>[2] = {}) => {
+    const session = reserve(f);
+    launch(f, session.id);
+    reserveDirectAutoReview(f.store, session.id);
+    await finish(f, session.id, input);
+    settleDirectAutoReview(f.store, session.id);
+    return directAutoReviewOutcome(f.store, session.id);
+  };
+  const at = (f: ReturnType<typeof fixture>) => f.columns.findIndex(column => column.id === f.store.card(f.card.id).columnId);
+
+  it('moves the card once without a review column of the project', async () => {
+    const f = fixture();
+    try {
+      rule(f, { next: 'move', nextColumnId: f.columns[3]!.id });
+      expect(await run(f)).toMatchObject({ state: 'moved' });
+      expect(at(f)).toBe(3);
+    } finally { f.store.close(); }
+  });
+
+  it('leaves the card where it is without a proven change', async () => {
+    const f = fixture();
+    try {
+      rule(f, { next: 'move', nextColumnId: f.columns[3]!.id });
+      expect(await run(f, { change: false })).toMatchObject({ state: 'skipped', reason: 'no-change' });
+      expect(at(f)).toBe(2);
+    } finally { f.store.close(); }
+  });
+
+  it('goes before the review column of the project', async () => {
+    const f = fixture();
+    try {
+      setDirectReviewRoute(f.store, { projectId: f.project.id, enabled: true, targetColumnId: f.columns[3]!.id, expectedRevision: 0 });
+      rule(f, { next: 'stay' });
+      expect(await run(f)).toBeNull();
+      expect(at(f)).toBe(2);
+      rule(f, { next: 'approval', nextColumnId: f.columns[3]!.id });
+      expect(await run(f)).toBeNull();
+      expect(at(f)).toBe(2);
+    } finally { f.store.close(); }
+  });
+
+  it('does not follow a rule that changed or lost its column while the agent was working', async () => {
+    for (const change of [(f: ReturnType<typeof fixture>) => void rule(f, { next: 'stay', nextColumnId: null }), (f: ReturnType<typeof fixture>) => void f.store.deleteColumn(f.columns[3]!.id)]) {
+      const f = fixture();
+      try {
+        rule(f, { next: 'move', nextColumnId: f.columns[3]!.id });
+        const session = reserve(f);
+        launch(f, session.id);
+        reserveDirectAutoReview(f.store, session.id);
+        change(f);
+        await finish(f, session.id);
+        expect(settleDirectAutoReview(f.store, session.id)).toBeNull();
+        expect(directAutoReviewOutcome(f.store, session.id)).toMatchObject({ state: 'skipped', reason: 'route' });
+        expect(at(f)).toBe(2);
+      } finally { f.store.close(); }
+    }
+  });
 });

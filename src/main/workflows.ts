@@ -1,4 +1,5 @@
 import { basisSessionBlocker, basisWorkflowBlocker } from './worktree-basis-receipts';
+import { stepNeedsApproval } from './phase-rules';
 import type { Session, Workflow } from '../shared/types';
 import { planInputBlocker, recordManualPlanResult } from './workflow-manual-review';
 import { WorkflowCardClaim, staleCardReview } from './workflow-card-review';
@@ -163,7 +164,7 @@ export class WorkflowEngine {
         // Resuming a boundary is not approval of the next step. Its own
         // approval gate remains independent and may pause the route again.
         this.store.releaseReachedWorkflowHaltpoint(old.id);
-      } else if (old.state === 'paused' && step?.requireApproval && !this.store.isStepApproved(old.id, old.currentStep)) {
+      } else if (old.state === 'paused' && stepNeedsApproval(this.store, old) && !this.store.isStepApproved(old.id, old.currentStep)) {
         this.store.approveStep(old.id, old.currentStep);
       } else if (old.state === 'paused' && progress.some((row) => row.state === 'manual_wait')) {
         if (this.store.confirmManualWait(old.id, old.currentStep)) recordManualPlanResult(this.store, old);
@@ -272,7 +273,7 @@ export class WorkflowEngine {
         if (!this.deviceOnline()) { this.store.setWorkflowState(id, 'paused'); return; }
         const step = workflow.steps[workflow.currentStep];
         if (!step) { this.store.setWorkflowState(id, 'done'); return; }
-        if (step.requireApproval && !this.store.isStepApproved(id, workflow.currentStep) && !this.rounds.approves(workflow)) {
+        if (stepNeedsApproval(this.store, workflow) && !this.store.isStepApproved(id, workflow.currentStep) && !this.rounds.approves(workflow)) {
           const queueActivationId = queueRouteStepPreapproved(this.store, workflow, workflow.currentStep);
           if (queueActivationId)
             this.store.approveStep(id, workflow.currentStep, queueActivationId);

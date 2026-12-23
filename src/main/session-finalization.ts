@@ -108,7 +108,8 @@ export function markDirectSessionForReview(store: StudioStore, input: {
     if (target.autoStart) throw new Error('Automatisch startende Zielspalte ist für die manuelle Review-Vormerkung nicht geeignet.');
     if (obviousTerminalColumnName(target.name) || !store.db.prepare('SELECT 1 FROM columns WHERE project_id = ? AND position > ? LIMIT 1')
       .get(input.projectId, target.position)) throw new Error('Abschluss-Spalte ist für die Review-Vormerkung nicht geeignet.');
-    const moved = store.moveCard({ id: input.cardId, columnId: target.id });
+    // The person confirmed exactly this run and this state of the card.
+    const moved = store.moveCard({ id: input.cardId, columnId: target.id, approval: { cardUpdatedAt: input.expectedCardUpdatedAt, sessionId: session.id } });
     const changed = store.db.prepare('UPDATE session_finalizations SET review_marked_at = ?, review_column_id = ? WHERE session_id = ? AND review_marked_at IS NULL')
       .run(new Date().toISOString(), target.id, session.id);
     if (changed.changes !== 1) throw new Error('Review-Vormerkung wurde bereits ausgeführt.');

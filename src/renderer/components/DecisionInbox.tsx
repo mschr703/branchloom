@@ -260,7 +260,7 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
               <p className="decision-next">{item.reason && <strong>{t.next}: </strong>}{item.nextAction}</p>
             </div>
             <div className="decision-actions">
-              <button className="secondary-button" type="button" onClick={() => { if (item.kind === 'queue') onOpenQueue(); else if (item.kind === 'session' && item.sessionId) onOpenSession(item.sessionId); else if (item.workflowId) onOpenWorkflow(item.workflowId); }}>{item.kind === 'queue' ? t.goQueue : item.kind === 'session' ? t.history : t.goFlow} <ArrowRight size={15} aria-hidden="true" /></button>
+              <button className="secondary-button" type="button" onClick={() => { if (item.kind === 'queue') onOpenQueue(); else if (item.kind === 'card' && item.cardId) onOpenCard(item.cardId); else if (item.kind === 'session' && item.sessionId) onOpenSession(item.sessionId); else if (item.workflowId) onOpenWorkflow(item.workflowId); }}>{item.kind === 'queue' ? t.goQueue : item.kind === 'card' ? t.openCard : item.kind === 'session' ? t.history : t.goFlow} <ArrowRight size={15} aria-hidden="true" /></button>
               {item.kind === 'queue' && item.workflowId ? <button className="decision-subaction" type="button" onClick={() => onOpenWorkflow(item.workflowId!)}>{t.activeFlow}</button> : null}
               {item.kind === 'session' && item.cardId ? <button className="decision-subaction" type="button" onClick={() => onOpenCard(item.cardId!)}>{t.cardFiles}</button> : null}
               {item.kind === 'session' && item.sessionId ? <button className="decision-subaction" type="button" onClick={() => onAcknowledgeSession(item.sessionId!)}>{t.complete}</button> : null}

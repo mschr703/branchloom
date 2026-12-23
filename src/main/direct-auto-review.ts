@@ -2,9 +2,10 @@ import { basisSessionBlocker } from './worktree-basis-receipts';
 import type Database from 'better-sqlite3';
 import type { Card } from '../shared/types';
 import type { DirectAutoReviewOutcome, DirectReviewRoute } from '../shared/direct-auto-review';
-import { obviousTerminalColumnName } from '../shared/review-destination';
 import type { StudioStore } from './store';
 import { sessionFinalization } from './session-finalization';
+import { phaseRules } from './phase-rules';
+import { safeReviewDestination } from './review-destination';
 
 interface RouteRow { project_id: string; enabled: number; target_column_id: string | null; revision: number; updated_at: string }
 interface CandidateRow { session_id: string; project_id: string; source_column_id: string | null; target_column_id: string | null;
@@ -31,14 +32,6 @@ export function installDirectAutoReview(db: Database.Database): void {
     reason TEXT CHECK (reason IS NULL OR reason IN ('process','git','no-change','turn','revision','route','session','move')),
     resolved_at TEXT
   );`);
-}
-
-/** Without a semantic column role, the rightmost stage is treated as terminal. */
-function safeReviewDestination(store: StudioStore, projectId: string, targetId: string): boolean {
-  const target = store.column(targetId);
-  if (target.projectId !== projectId || target.autoStart || obviousTerminalColumnName(target.name)) return false;
-  return Boolean(store.db.prepare('SELECT 1 FROM columns WHERE project_id = ? AND position > ? LIMIT 1')
-    .get(projectId, target.position));
 }
 
 export function directReviewRoute(store: StudioStore, projectId: string): DirectReviewRoute {
@@ -78,19 +71,28 @@ export function setDirectReviewRoute(store: StudioStore, input: {
   }).immediate();
 }
 
+/** The rule of the column goes before the review column of the project. A column's own rule carries revision 0. */
+export function destinationAfterTurn(store: StudioStore, projectId: string, columnId: string): { targetId: string; revision: number } | null {
+  const { next, nextColumnId } = phaseRules(store, columnId), route = directReviewRoute(store, projectId);
+  const found = next === 'move' && nextColumnId ? { targetId: nextColumnId, revision: 0 }
+    : next === 'project' && route.enabled && route.targetColumnId ? { targetId: route.targetColumnId, revision: route.revision } : null;
+  return found && found.targetId !== columnId && safeReviewDestination(store, projectId, found.targetId)
+    && (next === 'project' || store.column(found.targetId).position > store.column(columnId).position) ? found : null;
+}
+
 /** Capture the user's route and the exact card revision before the CLI starts. */
 export function reserveDirectAutoReview(store: StudioStore, sessionId: string): void {
   const session = store.session(sessionId);
-  const route = directReviewRoute(store, session.projectId);
-  if (!route.enabled || !route.targetColumnId || store.projectQueue(session.projectId).state === 'running') return;
   const card = store.card(session.cardId);
+  const destination = destinationAfterTurn(store, session.projectId, card.columnId);
+  if (!destination || store.projectQueue(session.projectId).state === 'running') return;
   const revision = store.db.prepare('SELECT content_revision FROM session_card_revisions WHERE session_id = ? AND card_id = ?')
     .get(sessionId, card.id) as { content_revision: number } | undefined;
   if (!revision) return;
   store.db.prepare(`INSERT OR IGNORE INTO session_auto_review_candidates
     (session_id, project_id, source_column_id, target_column_id, route_revision, card_updated_at, content_revision)
     VALUES (?, ?, ?, ?, ?, ?, ?)`)
-    .run(sessionId, session.projectId, card.columnId, route.targetColumnId, route.revision, card.updatedAt, revision.content_revision);
+    .run(sessionId, session.projectId, card.columnId, destination.targetId, destination.revision, card.updatedAt, revision.content_revision);
 }
 
 export function directAutoReviewOutcome(store: StudioStore, sessionId: string): DirectAutoReviewOutcome | null {
@@ -133,9 +135,9 @@ export function settleDirectAutoReview(store: StudioStore, sessionId: string): C
       if (turn?.kind !== 'turn-completed'
         || !store.db.prepare("SELECT 1 FROM codex_observed_events WHERE session_id = ? AND kind = 'turn-started' AND id < ? LIMIT 1").get(sessionId, turn.id)
         || store.db.prepare("SELECT 1 FROM codex_observed_events WHERE session_id = ? AND kind = 'error' LIMIT 1").get(sessionId)) return skip('turn');
-      const route = directReviewRoute(store, session.projectId);
-      if (!row.target_column_id || !route.enabled || route.revision !== row.route_revision
-        || route.targetColumnId !== row.target_column_id || !safeReviewDestination(store, session.projectId, row.target_column_id)
+      if (!row.source_column_id) return skip('revision');
+      const destination = destinationAfterTurn(store, session.projectId, row.source_column_id);
+      if (!row.target_column_id || !destination || destination.targetId !== row.target_column_id || destination.revision !== row.route_revision
         || store.projectQueue(session.projectId).state === 'running') return skip('route');
       const target = store.column(row.target_column_id);
       const card = store.card(session.cardId);

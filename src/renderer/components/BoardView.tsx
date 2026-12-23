@@ -17,7 +17,8 @@ import { ColumnCards } from './ColumnCards';
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { FixedAgentHint, FixedAgentMoved } from './CardAgentChoice';
 import { WorkspaceMoveHint } from './CardWorkspace';
-import { PhaseMoveHint } from './PhaseRules';
+import { moveApproval, type PhaseApproval } from '../../shared/phase-rules';
+import { PhaseMark, PhaseMoveHint } from './PhaseRules';
 import { phaseRulesCopy } from './phase-rules-language';
 import { cardAgentCopy } from './card-agent-language';
 import { agentOfCard } from '../../shared/card-agent-choice';
@@ -400,7 +401,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     </ColumnFlowSettings>;
   }
 
-  async function moveCard(card: Card, columnId: string): Promise<boolean> {
+  async function moveCard(card: Card, columnId: string, approval?: PhaseApproval): Promise<boolean> {
     if (card.archivedAt || card.columnId === columnId) return false;
     const destination = columns.find((column) => column.id === columnId);
     if (!destination) return false;
@@ -409,7 +410,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     const moved = team ? await mutate(() => window.studio.moveTeamCard({
       workspaceId: team.workspaceId, projectId: snapshot.project.id, cardId: card.id, columnId,
       mutationId: crypto.randomUUID(), expectedRevision: team.revisions[card.id]!, expectedAutoStart: destination.autoStart,
-    })) : await mutate(() => window.studio.moveCard({ id: card.id, columnId }));
+    })) : await mutate(() => window.studio.moveCard({ id: card.id, columnId, approval }));
     if (!moved) { setAnnouncement(t('cannotMove', card.title)); return false; }
     setMovedCardId(card.id);
     const launch = 'agentLaunch' in moved ? moved.agentLaunch?.state : destination.autoStart && destination.agentId ? 'started' : null;
@@ -699,7 +700,7 @@ function BoardColumn({ keepOpen, show, reportedRuns, coordinationByCard, languag
   reportedRuns: ReadonlyMap<string, string>;
   coordinationByCard?: HostedTeamMemberActivity['coordinationByCard']; language: LanguagePreference;
   column: Column; columns: Column[]; cards: Card[]; snapshot: ProjectSnapshot; projectMembers: TeamProjectMember[] | null; workflowEvidence: Record<string, WorkflowRunEvidence>; emptyMessage: string | null; onSelect: (id: string) => void; commands: LocalCardCommands;
-  onMove: (card: Card, columnId: string) => Promise<boolean>;
+  onMove: (card: Card, columnId: string, approval?: PhaseApproval) => Promise<boolean>;
   onReorder: (card: Card, direction: 'up' | 'down') => Promise<void>;
   settingsOpen: boolean; onSettings: () => void;
   onDrop: (event: React.DragEvent<HTMLElement>, columnId: string) => void;
@@ -719,7 +720,7 @@ function BoardColumn({ keepOpen, show, reportedRuns, coordinationByCard, languag
   return <ColumnFrame column={column} language={language} dropTarget={isDropTarget} dragging={!!draggingCardId}
     empty={!cards.length && !activeOrder.length} keepOpen={settingsOpen || !!children || keepOpen}
     data-column-id={column.id} data-tint={column.tint ?? 'default'} data-run-mode={column.agentId ? column.autoStart ? 'automatic' : 'manual-agent' : 'manual'} onDragOver={(event) => { if (event.dataTransfer.types.includes('text/card-id')) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } }} onDrop={(event) => onDrop(event, column.id)} aria-label={t('columnTitle', column.name)}>
-    <header className="column-header"><div className="column-heading"><div className="column-title"><ColumnGrip column={column} /><ColumnIndicator symbol={column.symbol} agent={columnAgent && (column.autoStart ? 'automatic' : 'manual')} label={columnAgent ? column.autoStart ? t('auto') : t('onDemand') : t('noColumnAgent')} /><h3 title={column.purpose}>{column.name}</h3><span className="count-pill">{cards.length}</span></div>{columnAgent ? <span className="column-run-summary"><AgentIdentity agent={columnAgent} /> · {column.autoStart ? t('onMove') : snapshot.phaseRules?.[column.id]?.start === 'ask' ? phaseRulesCopy(language)('headerAsk') : t('manual')}</span> : null}</div><div className="column-header-actions"><button className="column-settings-trigger" type="button" aria-label={t('configure', column.name)} aria-haspopup="dialog" aria-expanded={settingsOpen} title={t('configureColumn')} onClick={onSettings}><Pencil size={16} aria-hidden="true" /></button>{canCreate ? <button className="column-header-add" type="button" aria-label={t('newCardIn', column.name)} title={t('newCard')} onClick={onCreate}><Plus size={16} aria-hidden="true" /></button> : null}</div></header>
+    <header className="column-header"><div className="column-heading"><div className="column-title"><ColumnGrip column={column} /><ColumnIndicator symbol={column.symbol} agent={columnAgent && (column.autoStart ? 'automatic' : 'manual')} label={columnAgent ? column.autoStart ? t('auto') : t('onDemand') : t('noColumnAgent')} /><h3 title={column.purpose}>{column.name}</h3><PhaseMark language={language} rules={snapshot.phaseRules?.[column.id]} /><span className="count-pill">{cards.length}</span></div>{columnAgent ? <span className="column-run-summary"><AgentIdentity agent={columnAgent} /> · {column.autoStart ? t('onMove') : t('manual')}</span> : null}</div><div className="column-header-actions"><button className="column-settings-trigger" type="button" aria-label={t('configure', column.name)} aria-haspopup="dialog" aria-expanded={settingsOpen} title={t('configureColumn')} onClick={onSettings}><Pencil size={16} aria-hidden="true" /></button>{canCreate ? <button className="column-header-add" type="button" aria-label={t('newCardIn', column.name)} title={t('newCard')} onClick={onCreate}><Plus size={16} aria-hidden="true" /></button> : null}</div></header>
     <div className="column-body">
       <ColumnCards cards={cards} show={show} language={language}>{card => {
         const index = activeOrder.findIndex((item) => item.id === card.id);
@@ -761,7 +762,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   reportedRun?: string;
   coordination?: import('../../shared/team-coordination').TeamCoordinationLink; language: LanguagePreference;
   card: Card; column: Column; columns: Column[]; snapshot: ProjectSnapshot; projectMembers: TeamProjectMember[] | null; workflowSignal: BoardWorkflowSignal | null;
-  onSelect: (id: string) => void; commands: LocalCardCommands; onMove: (card: Card, columnId: string) => Promise<boolean>;
+  onSelect: (id: string) => void; commands: LocalCardCommands; onMove: (card: Card, columnId: string, approval?: PhaseApproval) => Promise<boolean>;
   onReorder: (card: Card, direction: 'up' | 'down') => Promise<void>;
   onCardDragStart: (event: React.DragEvent<HTMLButtonElement>, card: Card) => void;
   onCardDragEnd: () => void; isDragOrigin: boolean;
@@ -794,6 +795,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
   const assignedAgent = snapshot.agents.find((item) => item.id === (runningSession?.agentId ?? (card.archivedAt ? null : cardAgent?.agentId)));
   const destination = destinations.find((item) => item.id === destinationId);
   const destinationAgent = destination && agentOfCard(snapshot, card, destination.id)?.agent;
+  const approval = destination && moveApproval(snapshot, card, destination.id);
 
   useEffect(() => { if (moveOpen) destinationSelect.current?.focus(); }, [moveOpen]);
   useEffect(() => {
@@ -826,7 +828,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
     event.preventDefault();
     if (!destination || moving) return;
     setMoving(true);
-    const moved = await onMove(card, destination.id);
+    const moved = await onMove(card, destination.id, approval);
     setMoving(false);
     if (moved) setMoveOpen(false);
   }
@@ -857,7 +859,7 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
           : reference ? <ReferenceMark language={language} />
           : reportedRun ? reportedRun
           : pause ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {pause.paused} · {pause.openQuestion}</>
-          : assignedAgent && snapshot.phaseWaits?.[card.id] ? <><AgentIdentity agent={assignedAgent} /> {phaseRulesCopy(language)('tileWaits')}</>
+          : snapshot.phaseWaits?.[card.id] ? <>{assignedAgent && <><AgentIdentity agent={assignedAgent} /> </>}{phaseRulesCopy(language)('tileWaits')}</>
           : latestSession?.state === 'failed' || latestSession?.state === 'stopped'
             ? <>{latestAgent ? <AgentIdentity agent={latestAgent} /> : t('agent')} · {latestSession.state === 'failed' ? t('failed') : t('stopped')}</>
             : assignedAgent ? <><AgentIdentity agent={assignedAgent} /> {cardAgent?.source === 'card' ? '· ' + cardAgentCopy(language)(cardAgent.problem ? 'unavailable' : 'fixedShort') : column.autoStart ? '· ' + t('onMove') : '· ' + t('ready')}</>
@@ -871,6 +873,6 @@ function BoardCard({ reportedRun, coordination, language, card, column, columns,
       {!card.archivedAt && previousTitle ? <button type="button" disabled={reordering} onClick={() => { dismiss(); void submitReorder('up'); }}><ArrowUp size={15} aria-hidden="true" /> {t('before', previousTitle)}</button> : null}
       {!card.archivedAt && nextTitle ? <button type="button" disabled={reordering} onClick={() => { dismiss(); void submitReorder('down'); }}><ArrowDown size={15} aria-hidden="true" /> {t('after', nextTitle)}</button> : null}
     </>}</LocalCardMenu>
-    {moveOpen && destination ? createPortal(<form className="card-move-form card-move-popover" style={movePosition} id={`board-move-${card.id}`} onSubmit={(event) => void submitMove(event)} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMove(); } }}><label htmlFor={`board-destination-${card.id}`}>{t('targetFor', card.title)}</label><select ref={destinationSelect} id={`board-destination-${card.id}`} value={destinationId} disabled={moving} onChange={(event) => setDestinationId(event.target.value)}>{destinations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><FixedAgentHint language={language} snapshot={snapshot} card={card} columnId={destination.id} />{destination.autoStart && destination.agentId && !reference ? <WorkspaceMoveHint language={language} snapshot={snapshot} card={card} /> : null}{reference ? null : <PhaseMoveHint language={language} snapshot={snapshot} column={destination} />}{destination.autoStart && destination.agentId && !reference ? <p className="card-move-warning" id={`board-move-warning-${card.id}`}>{t('autoWarning')} {destinationAgent ? <AgentIdentity agent={destinationAgent} /> : t('columnAgent')}{t('autoSuffix')}</p> : null}<div className="card-move-actions"><button className="primary-button small" type="submit" disabled={moving} aria-describedby={destination.autoStart && destination.agentId && !reference ? `board-move-warning-${card.id}` : undefined}>{t('moveTo', destination.name)}</button><button className="secondary-button small" type="button" onClick={closeMove} disabled={moving}>{t('cancel')}</button></div></form>, document.body) : null}
+    {moveOpen && destination ? createPortal(<form className="card-move-form card-move-popover" style={movePosition} id={`board-move-${card.id}`} onSubmit={(event) => void submitMove(event)} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMove(); } }}><label htmlFor={`board-destination-${card.id}`}>{t('targetFor', card.title)}</label><select ref={destinationSelect} id={`board-destination-${card.id}`} value={destinationId} disabled={moving} onChange={(event) => setDestinationId(event.target.value)}>{destinations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><FixedAgentHint language={language} snapshot={snapshot} card={card} columnId={destination.id} />{destination.autoStart && destination.agentId && !reference ? <WorkspaceMoveHint language={language} snapshot={snapshot} card={card} /> : null}<PhaseMoveHint language={language} snapshot={snapshot} card={card} column={destination} />{destination.autoStart && destination.agentId && !reference ? <p className="card-move-warning" id={`board-move-warning-${card.id}`}>{t('autoWarning')} {destinationAgent ? <AgentIdentity agent={destinationAgent} /> : t('columnAgent')}{t('autoSuffix')}</p> : null}<div className="card-move-actions"><button className="primary-button small" type="submit" disabled={moving} aria-describedby={destination.autoStart && destination.agentId && !reference ? `board-move-warning-${card.id}` : undefined}>{approval ? phaseRulesCopy(language)('approveMove') : t('moveTo', destination.name)}</button><button className="secondary-button small" type="button" onClick={closeMove} disabled={moving}>{t('cancel')}</button></div></form>, document.body) : null}
   </div>;
 }

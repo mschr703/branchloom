@@ -8,6 +8,8 @@
 .phase-rules-steps small { display: block; font-size: 13px; }
 .phase-rules-steps ul { margin: 4px 0 0; padding-left: 18px; }
 .phase-start { display: grid; justify-items: start; gap: 10px; margin-bottom: 8px; font-size: 14px; }
+.phase-start:focus { outline: none; }
+.phase-start:empty { margin: 0; }
 .phase-start p { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 600px) {
   .phase-rules-choices { grid-template-columns: minmax(0, 1fr); }

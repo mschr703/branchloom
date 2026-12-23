@@ -30,7 +30,7 @@ import { reserveDirectAutoReview, settleDirectAutoReview } from './direct-auto-r
 import { recordSessionProcess } from './session-processes';
 import { launchSettings } from './card-agent-choice';
 import { CodexPipeProcess, type AgentProcess } from './codex-pipe-process';
-import { codexReadOnlyArgs, readOnlyAgent, readOnlyNote } from './phase-access';
+import { codexReadOnlyArgs, codexWithoutHelpers, readOnlyAgent, readOnlyNote } from './phase-access';
 import { phaseRules } from './phase-rules';
 import { approvedCardWireframeContext } from './card-wireframe';
 import { approvedDesignContext } from './design-guide';
@@ -335,6 +335,7 @@ export class SessionRunner {
     if (worktree && componentContext) cardComponentChoiceContext(this.store, card.id, worktree.cwd);
     const runGit = captureRunGit(worktree?.cwd ?? project.path, worktree ? 'card-worktree' : 'project');
     if (memory?.target) assertMemoryCheckout(memory.target, worktree?.cwd ?? project.path, runGit.head);
+    const codexNarrow = onlyReads && agent.kind === 'codex' ? codexWithoutHelpers(launcher, input.mode === 'one-shot' ? null : agent.args, worktree?.cwd ?? project.path) : [];
     const row = reserveCardSession(this.store, { cardId: card.id, agentId, worktreePath: worktree?.path,
       codexEphemeral: agent.kind === 'codex' && input.mode === 'one-shot' });
     let finalFile: { directory: string; path: string } | null = null;
@@ -373,7 +374,7 @@ export class SessionRunner {
       browserEnv = withoutHelpers ? {} : this.browserBridge?.environment(row.id, input.previewApproval) ?? {};
       const codexAccess = input.mode === 'one-shot' && agent.kind === 'codex'
         ? projectCodexWorkflowAccess(this.store, project.id).mode : 'workspace';
-      args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent),
+      args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow,
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile
           ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides)
@@ -501,6 +502,7 @@ export class SessionRunner {
     if (worktree) cardComponentChoiceContext(this.store, card.id, worktree.cwd);
     if (previous.worktreePath && worktree?.path !== previous.worktreePath) throw new Error('Der ursprüngliche Karten-Worktree stimmt nicht mehr überein.');
     const runGit = captureRunGit(worktree?.cwd ?? project.path, worktree ? 'card-worktree' : 'project');
+    const codexNarrow = onlyReads ? codexWithoutHelpers(launcher, [], worktree?.cwd ?? project.path) : [];
     // Serialize the last receipt check with the session claim. Another connection may have
     // advanced the checkout while Git or the launcher was being inspected.
     const row = this.store.db.transaction(() => {
@@ -518,7 +520,7 @@ export class SessionRunner {
       // event. The picker remains available when no ID is proven or the user
       // chooses it. Neither path selects --last or sends an old prompt.
       attempted = true;
-      child = spawnPty(launcher.executable, [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'resume', ...(onlyReads ? codexReadOnlyArgs : []), ...(exactId ? [exactId] : ['--include-non-interactive'])], {
+      child = spawnPty(launcher.executable, [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), ...codexNarrow, 'resume', ...(onlyReads ? codexReadOnlyArgs : []), ...(exactId ? [exactId] : ['--include-non-interactive'])], {
         cwd: worktree?.cwd ?? project.path,
         env: { ...process.env, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...NO_TEAM_AGENT_ACCESS, TERM: 'xterm-256color' } as Record<string, string>,
         cols: 100, rows: 30,

@@ -3,6 +3,7 @@ import type { ProjectCodexWorkflowAccess } from './project-agent-rights';
 import type { IntegrationPolicy } from './integration-queue';
 import { cardAgent, stepFollowsColumn } from './card-agent-choice';
 import { stepUsesOwnFolder } from './card-workspace';
+import { wantsApproval } from './phase-rules';
 
 export interface QueueStartReview {
   project: { id: string; name: string; path: string };
@@ -35,18 +36,20 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
   if (!route) throw new Error('Die gewählte Route existiert nicht mehr. Wähle eine aktuelle Vorlage.');
   const follows = !snapshot.team && route.steps.some(step => stepFollowsColumn(step, snapshot.columns.find(item => item.id === step.columnId)));
   const fixedAgent = (cardId: string) => cardAgent(follows ? snapshot.cardAgents?.[cardId] : null, undefined, snapshot.agents);
+  const approved = route.steps.map((step, index) => step.requireApproval || (index ? [route.steps[index - 1]!] : candidates)
+    .some(({ columnId }) => wantsApproval(snapshot.phaseRules, snapshot.columns, columnId, step.columnId)));
   return {
     project: { id: snapshot.project.id, name: snapshot.project.name, path: snapshot.project.path },
     route: { id: route.id, name: route.name, usesCodex: route.steps.some((step) => snapshot.agents.find((item) => item.id === step.agentId)?.kind === 'codex')
         || snapshot.cards.some(card => !card.archivedAt && fixedAgent(card.id)?.agent?.kind === 'codex'),
-      agentStepsWithoutApproval: route.steps.filter((step) => step.agentId && !step.requireApproval).length,
-      agentStepsWithApproval: route.steps.filter((step) => step.agentId && step.requireApproval).length,
-      steps: route.steps.map((step) => {
+      agentStepsWithoutApproval: route.steps.filter((step, index) => step.agentId && !approved[index]).length,
+      agentStepsWithApproval: route.steps.filter((step, index) => step.agentId && approved[index]).length,
+      steps: route.steps.map((step, index) => {
         const column = snapshot.columns.find((item) => item.id === step.columnId)?.name ?? 'Entfernte Spalte';
         const preset = step.agentId ? snapshot.agents.find((item) => item.id === step.agentId) : null;
         const agent = step.agentId ? preset?.name ?? 'Entfernter Agent' : 'manuell';
         const model = step.model ?? preset?.model;
-        return `${column} · ${agent}${model ? ` · ${model}` : ''}${step.effort ? ` · ${step.effort}` : ''}${step.requireApproval ? ' · Freigabe' : ''}${step.qualityReview ? ' · unabhängiger Review' : ''}`;
+        return `${column} · ${agent}${model ? ` · ${model}` : ''}${step.effort ? ` · ${step.effort}` : ''}${approved[index] ? ' · Freigabe' : ''}${step.qualityReview ? ' · unabhängiger Review' : ''}`;
       }) },
     candidates: candidates.map(({ id, title }) => {
       const fixed = fixedAgent(id);

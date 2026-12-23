@@ -1,4 +1,4 @@
-export type GlobalInboxKind = 'workflow' | 'queue' | 'session' | 'plan' | 'diff' | 'qa' | 'design' | 'disclosure' | 'guest';
+export type GlobalInboxKind = 'workflow' | 'queue' | 'session' | 'plan' | 'diff' | 'qa' | 'design' | 'disclosure' | 'guest' | 'card';
 export type GlobalInboxCategory = 'all' | 'approval' | 'manual' | 'review' | 'paused';
 
 export interface GlobalInboxItem {

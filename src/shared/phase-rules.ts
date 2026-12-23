@@ -1,4 +1,5 @@
-import type { AgentPreset, ColumnEffort } from './types';
+import { obviousTerminalColumnName } from './review-destination';
+import type { AgentPreset, Card, Column, ColumnEffort, ProjectSnapshot } from './types';
 
 /** What a column of this device does with a card. Changing it never starts, stops or moves anything. */
 export interface PhaseRules {
@@ -6,10 +7,22 @@ export interface PhaseRules {
   start: 'none' | 'ask' | 'auto';
   /** `read-only` narrows every run in this column. A column never widens the rights of an agent. */
   access: 'profile' | 'read-only';
+  /**
+   * How the card goes on. `project` follows the review column of the project, `stay` leaves it to the person,
+   * `move` takes it on after a proven change, `approval` lets it go on only when the person approves.
+   */
+  next: 'project' | 'stay' | 'move' | 'approval';
+  /** The phase after this one, for `move` and `approval`. Empty again when that column is removed. */
+  nextColumnId: string | null;
 }
 
-/** An entry that waits for the person. `entry` names this one arrival, so an approval counts once. */
-export interface PhaseWait { kind: 'start'; columnId: string; entry: string; since: string; agentId: string }
+/** A card that waits for the person. `entry` names one arrival, so the approval of a start counts once. */
+export type PhaseWait =
+  | { kind: 'start'; columnId: string; since: string; entry: string; agentId: string }
+  | { kind: 'leave'; columnId: string; since: string; sessionId: string };
+
+/** What the person saw when they let a card go on. It does not count for a card that changed since. */
+export interface PhaseApproval { cardUpdatedAt: string; sessionId: string | null }
 
 export interface PhasePreview {
   entry: {
@@ -22,13 +35,32 @@ export interface PhasePreview {
     /** What would stop the start right now. */
     blockers: string[];
   };
-  turnEnd: { outcome: 'stays' } | { outcome: 'moves'; column: { id: string; name: string } };
-  leave: { outcome: 'free' } | { outcome: 'reviewed'; open: number };
+  turnEnd: { outcome: 'stays' | 'waits' } | { outcome: 'moves'; column: { id: string; name: string } };
+  leave: { outcome: 'free' } | { outcome: 'approval'; column: { id: string; name: string } | null } | { outcome: 'reviewed'; open: number };
 }
 
 /** Rules as a snapshot shows them. Without an entry only the automatic start of the column counts. */
 export const columnRules = (rules: Record<string, PhaseRules> | undefined, column: { id: string; autoStart: boolean }): PhaseRules =>
-  rules?.[column.id] ?? { start: column.autoStart ? 'auto' : 'none', access: 'profile' };
+  rules?.[column.id] ?? { start: column.autoStart ? 'auto' : 'none', access: 'profile', next: 'project', nextColumnId: null };
+
+/** Going on needs an approval, going back never does. */
+export function wantsApproval(rules: Record<string, PhaseRules> | undefined, columns: readonly Pick<Column, 'id' | 'position'>[], fromId: string, toId: string): boolean {
+  const place = (id: string) => columns.find(column => column.id === id)?.position ?? 0;
+  return rules?.[fromId]?.next === 'approval' && place(toId) > place(fromId);
+}
+
+/** Columns a card can go on to. By itself it never reaches the last column or one that starts an agent. */
+export function laterColumns(columns: readonly Column[], from: Pick<Column, 'position'>, byItself = false): Column[] {
+  const later = columns.filter(column => column.position > from.position).sort((a, b) => a.position - b.position);
+  return byItself ? later.filter((column, index) => index < later.length - 1 && !column.autoStart && !obviousTerminalColumnName(column.name)) : later;
+}
+
+/** The approval for one move, bound to the card and the run on screen. Undefined when the move needs none. */
+export function moveApproval(snapshot: Pick<ProjectSnapshot, 'phaseRules' | 'columns' | 'sessions'>, card: Pick<Card, 'id' | 'columnId' | 'updatedAt'>, toId: string): PhaseApproval | undefined {
+  if (!wantsApproval(snapshot.phaseRules, snapshot.columns, card.columnId, toId)) return undefined;
+  const latest = snapshot.sessions.filter(session => session.cardId === card.id).sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+  return { cardUpdatedAt: card.updatedAt, sessionId: latest?.id ?? null };
+}
 
 /** Only these programs have switches that keep them from changing files. */
 export const canOnlyRead = (kind: AgentPreset['kind']): boolean => kind === 'codex' || kind === 'claude';

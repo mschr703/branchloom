@@ -1,6 +1,7 @@
 import type { GlobalInboxItem, GlobalInboxPage, GlobalInboxQuery } from '../shared/global-inbox';
 import type { StudioStore } from './store';
 import { designInvitationSources } from './design-invitations';
+import { waitingCards, workflowLeaves } from './phase-rules';
 
 const PAGE_SIZE = 100;
 const MAX_OFFSET = 9_900;
@@ -30,7 +31,7 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
   const rows = store.db.prepare(`WITH all_items AS (
     SELECT 'workflow:' || w.id AS id, 'workflow' AS kind,
       CASE
-        WHEN json_extract(w.steps_json, '$[' || w.current_step || '].requireApproval') = 1
+        WHEN (json_extract(w.steps_json, '$[' || w.current_step || '].requireApproval') = 1 OR EXISTS (${workflowLeaves}))
           AND NOT EXISTS (SELECT 1 FROM workflow_step_approvals a WHERE a.workflow_id = w.id AND a.step_index = w.current_step) THEN 'approval'
         WHEN EXISTS (SELECT 1 FROM workflow_progress wp WHERE wp.workflow_id = w.id AND wp.step_index = w.current_step AND wp.state = 'manual_wait') THEN 'manual'
         WHEN EXISTS (SELECT 1 FROM workflow_progress wp WHERE wp.workflow_id = w.id AND wp.step_index = w.current_step AND wp.state = 'needs_review') THEN 'review'
@@ -105,6 +106,11 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
       JOIN projects p ON p.id = tc.project_id
     LEFT JOIN guest_inbox_acknowledgements ack ON ack.project_id = tc.project_id AND ack.comment_id = tc.id
     WHERE c.archived_at IS NULL AND ack.comment_id IS NULL
+    UNION ALL
+    SELECT 'card:' || q.card_id || ':' || COALESCE(q.session_id, q.entry), 'card', 'approval', p.id, p.name, q.card_id, substr(q.title, 1, 160),
+      CASE q.kind WHEN 'start' THEN 'Wartet in „' || substr(q.column_name, 1, 80) || '“ auf deine Freigabe zum Start.'
+        ELSE 'Wartet in „' || substr(q.column_name, 1, 80) || '“ auf deine Freigabe zum Weitergehen.' END, q.since, NULL
+    FROM (${waitingCards}) q JOIN projects p ON p.id = q.project_id
   )
   SELECT * FROM all_items
   WHERE (? = '' OR instr(review_search_fold(project_name), ?) > 0 OR instr(review_search_fold(title), ?) > 0 OR instr(review_search_fold(detail), ?) > 0)

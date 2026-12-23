@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionRunner } from '../../src/main/cli';
-import { readOnlyAgent } from '../../src/main/phase-access';
+import { codexWithoutHelpers, readOnlyAgent } from '../../src/main/phase-access';
 import { phaseRules, setPhaseRules } from '../../src/main/phase-rules';
 import { StudioStore } from '../../src/main/store';
 import type { AgentPreset } from '../../src/shared/types';
@@ -32,18 +32,25 @@ function fixture(kind: AgentPreset['kind'], args: string[] = [], access: 'profil
   const store = new StudioStore(join(root, 'studio.sqlite'));
   const project = store.createProject({ name: 'Beispielprojekt', path: root });
   const [first, , work] = store.snapshot(project.id).columns;
-  const card = store.createCard({ projectId: project.id, columnId: first!.id, title: 'Plan the menu' });
-  setPhaseRules(store, { projectId: project.id, columnId: work!.id, rules: { start: 'none', access }, expected: phaseRules(store, work!.id) });
-  const agent = store.saveAgent({ name: 'Chef', kind, command: process.execPath, args, model: null, enabled: true });
+  const card = store.createCard({ projectId: project.id, columnId: first!.id, title: 'Plan the search' });
+  const expected = phaseRules(store, work!.id);
+  setPhaseRules(store, { projectId: project.id, columnId: work!.id, rules: { ...expected, access }, expected });
+  const agent = store.saveAgent({ name: 'Nadia', kind, command: process.execPath, args, model: null, enabled: true });
+  servers(root, '[]');
   const bridge = { instructions: () => '\nSEND CARD DETAILS BY HTTP', environment: () => ({ BRANCHLOOM_CARD_METADATA_TOKEN: 'secret' }), revoke() {} };
   const runner = new SessionRunner(store, () => undefined, () => undefined, bridge as never);
-  return { store, project, card, agent, runner, first: first!, work: work!, enter: () => store.moveCard({ id: card.id, columnId: work!.id }) };
+  return { root, store, project, card, agent, runner, first: first!, work: work!, enter: () => store.moveCard({ id: card.id, columnId: work!.id }) };
 }
+
+/** The agent is Node itself. Asked for `mcp list --json` it runs this file of the project folder. */
+const servers = (root: string, output: string) => writeFileSync(join(root, 'mcp'), `process.stdout.write(${JSON.stringify(output)})`);
+const personal = JSON.stringify([{ name: 'notes', enabled: true }, { name: 'team files', enabled: false }]);
+const helpersOff = ['--disable', 'apps', '--disable', 'plugins'];
 
 describe('a column that only allows reading', () => {
   it('replaces every switch for rights in a Codex profile', () => {
-    expect(readOnlyAgent(preset('codex', ['--search', '--sandbox', 'danger-full-access', '-a', 'on-request', '--add-dir', '/data', '-c', 'approval_policy="never"', '-c', 'tools.web_search=true', '--yolo'])).args)
-      .toEqual(['--search', '-c', 'tools.web_search=true', '--sandbox', 'read-only', '--ask-for-approval', 'never']);
+    expect(readOnlyAgent(preset('codex', ['--search', '--sandbox', 'danger-full-access', '-a', 'on-request', '--add-dir', '/data', '-c', 'approval_policy="never"', '-c', 'tools.web_search=true', '--enable', 'apps', '--enable', 'goals', '-c', 'features.plugins=true', '--yolo'])).args)
+      .toEqual(['--search', '-c', 'tools.web_search=true', '--enable', 'goals', '--sandbox', 'read-only', '--ask-for-approval', 'never']);
     expect(readOnlyAgent(preset('codex', ['--sandbox=workspace-write', '-s=workspace-write', '-sworkspace-write', '-anever', '--ask-for-approval=never', '--config=sandbox_mode="workspace-write"', '--approve-for-me', '--full-auto', '--dangerously-bypass-approvals-and-sandbox'])).args)
       .toEqual(['--sandbox', 'read-only', '--ask-for-approval', 'never']);
   });
@@ -89,21 +96,56 @@ describe('a column that only allows reading', () => {
   it('starts nothing with an agent that cannot be kept from writing', () => {
     const { store, card, agent, runner, enter } = fixture('gemini');
     enter();
-    expect(() => runner.start({ cardId: card.id, agentId: agent.id })).toThrow('„Chef“');
+    expect(() => runner.start({ cardId: card.id, agentId: agent.id })).toThrow('„Nadia“');
     expect(mock.launches).toEqual([]);
     expect(store.latestSession(card.id)).toBeNull();
     runner.dispose(); store.close();
   });
 
+  it('turns off the MCP servers of the personal Codex configuration for this run only', () => {
+    const { root, store, card, agent, runner, enter } = fixture('codex');
+    servers(root, personal);
+    enter();
+    const first = runner.start({ cardId: card.id, agentId: agent.id });
+    expect(mock.launches.at(-1)!.args.slice(0, 6)).toEqual(['-c', 'mcp_servers={notes={enabled=false},"team files"={enabled=false}}', ...helpersOff]);
+    store.finishSession(first.id, 'exited', 0);
+    // A single run does not load the personal configuration at all.
+    runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot', prompt: 'Look around' });
+    expect(mock.launches.at(-1)!.args.slice(0, 4)).toEqual(helpersOff);
+    expect(mock.launches.at(-1)!.args).toContain('--ignore-user-config');
+    runner.dispose(); store.close();
+  });
+
+  it('starts nothing when Codex cannot name its MCP servers', () => {
+    for (const output of ['', '{}', '[{"command":"x"}]']) {
+      const { root, store, card, agent, runner, enter } = fixture('codex');
+      servers(root, output);
+      enter();
+      expect(() => runner.start({ cardId: card.id, agentId: agent.id })).toThrow('MCP-Server');
+      expect(mock.launches).toEqual([]);
+      expect(store.latestSession(card.id)).toBeNull();
+      runner.dispose(); store.close();
+    }
+  });
+
+  it('asks Codex with the configuration that the profile adds', () => {
+    const root = mkdtempSync(join(tmpdir(), 'branchloom-access-'));
+    roots.push(root);
+    writeFileSync(join(root, 'codex.cjs'), 'process.stdout.write(JSON.stringify([{ name: process.argv.slice(2).join(" ") }]))');
+    expect(codexWithoutHelpers({ executable: process.execPath, prefixArgs: [join(root, 'codex.cjs')] }, ['--search', '-p', 'work', '-c', 'mcp_servers.x.command="y"', '--config=a=1'], root)[1])
+      .toBe('mcp_servers={"-p work -c mcp_servers.x.command=\\"y\\" --config=a=1 mcp list --json"={enabled=false}}');
+  });
+
   it('continues a Codex conversation with the rights of the column the card is in now', () => {
-    const { store, card, agent, runner, first, enter } = fixture('codex');
+    const { root, store, card, agent, runner, first, enter } = fixture('codex');
+    servers(root, personal);
     const thread = '01a20afb-b90e-7e43-aabe-7d0a76dc3b63';
     const before = store.createSession({ cardId: card.id, agentId: agent.id });
     store.linkCodexThread(before.id, thread);
     store.finishSession(before.id, 'failed', 1);
     enter();
     const resumed = runner.resumeCodex({ sessionId: before.id });
-    expect(mock.launches.at(-1)!.args).toEqual(['resume', '--sandbox', 'read-only', '--ask-for-approval', 'never', thread]);
+    expect(mock.launches.at(-1)!.args).toEqual(['-c', 'mcp_servers={notes={enabled=false},"team files"={enabled=false}}', ...helpersOff, 'resume', '--sandbox', 'read-only', '--ask-for-approval', 'never', thread]);
     store.finishSession(resumed.id, 'exited', 0);
     store.moveCard({ id: card.id, columnId: first.id });
     runner.resumeCodex({ sessionId: before.id });

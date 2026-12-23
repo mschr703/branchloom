@@ -684,7 +684,7 @@ export interface StudioAPI {
   deleteCardCriterion(input: { cardId: string; criterionId: string }): Promise<CardCriterion[]>;
   linkCardCriterionEvidence(input: { cardId: string; criterionId: string; kind: CardCriterionEvidenceKind; sourceId: string; note: string }): Promise<CardCriterion[]>;
   unlinkCardCriterionEvidence(input: { cardId: string; criterionId: string; evidenceId: string }): Promise<CardCriterion[]>;
-  moveCard(input: { id: string; columnId: string }): Promise<Card>;
+  moveCard(input: { id: string; columnId: string; approval?: import('./phase-rules').PhaseApproval }): Promise<Card>;
   /** Fixes an agent for one card, or lets the card follow its column again with null. */
   setCardAgentChoice(input: { projectId: string; cardId: string; choice: import('./card-agent-choice').CardAgentChoice | null }): Promise<import('./card-agent-choice').CardAgentChoice | null>;
   bulkUpdateCards(input: BulkCardAction): Promise<Card[]>;

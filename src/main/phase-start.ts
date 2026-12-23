@@ -12,7 +12,7 @@ export async function approvePhaseStart(store: StudioStore, runner: Pick<Session
   if (!input || typeof input.projectId !== 'string' || typeof input.cardId !== 'string' || typeof input.entry !== 'string') throw new Error('Diese Karte ist nicht verfügbar.');
   const agentId = () => {
     const wait = phaseWaits(store, input.projectId)[input.cardId];
-    if (wait?.entry !== input.entry) throw new Error('Diese Karte wartet nicht mehr auf den Start.');
+    if (wait?.kind !== 'start' || wait.entry !== input.entry) throw new Error('Diese Karte wartet nicht mehr auf den Start.');
     return phaseAgent(store, input.cardId, store.column(wait.columnId))!;
   };
   agentId();

@@ -1559,7 +1559,7 @@ function installIpc(): void {
   bind('addCardContextReference', (input: Parameters<StudioAPI['addCardContextReference']>[0]) => addCardContextReference(db, input));
   bind('previewCardContextReference', (input: Parameters<StudioAPI['previewCardContextReference']>[0]) => previewCardContextReference(db, input));
   bind('removeCardContextReference', (input: Parameters<StudioAPI['removeCardContextReference']>[0]) => removeCardContextReference(db, input));
-  bind('moveCard', (input: { id: string; columnId: string }) => {
+  bind('moveCard', (input: Parameters<StudioAPI['moveCard']>[0]) => {
     const before = db.card(input.id);
     const column = db.column(input.columnId);
     const autoAgentId = agentForEntry(db, before.id, column);
@@ -1570,7 +1570,7 @@ function installIpc(): void {
       try { runner?.start({ cardId: moved.id, agentId: autoAgentId, useWorktree }); }
       catch (error) {
         // A failed launch must not make the board look as though an agent ran.
-        db.moveCard({ id: moved.id, columnId: before.columnId });
+        db.moveCard({ id: moved.id, columnId: before.columnId, approval: { cardUpdatedAt: db.card(moved.id).updatedAt, sessionId: db.latestSession(moved.id)?.id ?? null } });
         throw error;
       }
     }
