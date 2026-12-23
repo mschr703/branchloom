@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gitDefaults, saveGitDefaults } from '../../src/main/git-defaults';
 import { fetchProblem, fetchRemote, GitFetchSchedule } from '../../src/main/git-fetch';
+import { fetchEnvironment } from '../../src/main/git-fetch-environment';
 import { StudioStore } from '../../src/main/store';
 import type { GitDefaults } from '../../src/shared/git-defaults';
 
@@ -127,6 +130,8 @@ describe('fetching a repository', () => {
 
   it('names the reason without repeating addresses or credentials', () => {
     expect(fetchProblem("fatal: could not read Username for 'https://token@example.invalid': terminal prompts disabled")).toBe('sign-in');
+    // What newer versions of Git say as soon as they must not ask.
+    expect(fetchProblem('fatal: unable to get password from user')).toBe('sign-in');
     expect(fetchProblem('git@example.invalid: Permission denied (publickey).')).toBe('sign-in');
     expect(fetchProblem('Host key verification failed.')).toBe('sign-in');
     expect(fetchProblem('fatal: unable to access: The requested URL returned error: 403')).toBe('sign-in');
@@ -135,6 +140,154 @@ describe('fetching a repository', () => {
     expect(fetchProblem("fatal: '/x' does not appear to be a git repository")).toBe('missing');
     expect(fetchProblem('remote: Repository not found.')).toBe('missing');
     expect(fetchProblem('something else')).toBe('failed');
+  });
+});
+
+describe('fetching without a window', () => {
+  const quote = (path: string) => `'${path.replaceAll('\\', '/')}'`;
+  /** Stands in for ssh. It notes its arguments and then runs the server's side right here. */
+  function program(root: string, name: string, body: string) {
+    const file = join(root, 'tools', name);
+    mkdirSync(join(root, 'tools'), { recursive: true });
+    writeFileSync(file, `#!/bin/sh\n${body}\n`); chmodSync(file, 0o755);
+    return file;
+  }
+  const answering = (log: string) => `printf '%s\\n' "$*" >> ${quote(log)}\nfor last; do :; done\neval "$last"`;
+  /** Takes back the helpers of this computer, so that only the ones of the test count. */
+  const ownHelpersOnly = (path: string) => git(path, 'config', '--add', 'credential.helper', '');
+  afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+  it.each([
+    ['the setting core.sshCommand', (path: string, tool: string) => git(path, 'config', 'core.sshCommand', `${quote(tool)} -i synthetic`), 'ssh', '-i synthetic -oBatchMode=yes'],
+    ['GIT_SSH', (_: string, tool: string) => vi.stubEnv('GIT_SSH', tool), 'ssh', '-oBatchMode=yes'],
+    ['GIT_SSH_COMMAND', (_: string, tool: string) => vi.stubEnv('GIT_SSH_COMMAND', quote(tool)), 'ssh', '-oBatchMode=yes'],
+    ['plink', (path: string, tool: string) => git(path, 'config', 'core.sshCommand', quote(tool)), 'plink', '-batch'],
+  ])('keeps the own program from %s and forbids it to ask', async (_, use, name, start) => {
+    const { root, path, remote, store, project, push } = fixture(), log = join(root, 'ssh.log');
+    use(path, program(root, name, answering(log)));
+    git(path, 'remote', 'set-url', 'origin', `ssh://synthetic.invalid${remote.startsWith('/') ? '' : '/'}${remote.replaceAll('\\', '/')}`);
+    const commit = push('two\n');
+    expect(await fetchRemote(store, project.id, new Date(), true)).toMatchObject({ problem: null });
+    expect(git(path, 'rev-parse', 'refs/remotes/origin/main')).toBe(commit);
+    expect(readFileSync(log, 'utf8')).toMatch(new RegExp(`^${start} `));
+  });
+
+  it('does not start an unknown SSH program by itself, only when the person fetches', async () => {
+    const { root, path, remote, store, project } = fixture(), log = join(root, 'ssh.log');
+    git(path, 'config', 'core.sshCommand', quote(program(root, 'company-login', answering(log))));
+    git(path, 'remote', 'set-url', 'origin', `ssh://synthetic.invalid${remote.startsWith('/') ? '' : '/'}${remote.replaceAll('\\', '/')}`);
+    expect(await fetchRemote(store, project.id, new Date(), true)).toMatchObject({ problem: 'program' });
+    expect(existsSync(log)).toBe(false);
+    expect(await fetchRemote(store, project.id)).toMatchObject({ problem: null });
+    expect(existsSync(log)).toBe(true);
+  });
+
+  it('reads the program out of a command the way Git does', () => {
+    const { path } = fixture();
+    const command = (value: string, variant = '') => {
+      vi.stubEnv('GIT_SSH_COMMAND', value); vi.stubEnv('GIT_SSH_VARIANT', variant);
+      const { env } = fetchEnvironment(path, true);
+      return env.GIT_ALLOW_PROTOCOL!.includes('ssh') ? env.GIT_SSH_COMMAND : null;
+    };
+    expect(command('"C:/Program Files/OpenSSH/ssh.exe" -i key')).toBe('"C:/Program Files/OpenSSH/ssh.exe" -i key -oBatchMode=yes');
+    expect(command('C:\\\\Windows\\\\System32\\\\OpenSSH\\\\ssh.exe')).toBe('C:\\\\Windows\\\\System32\\\\OpenSSH\\\\ssh.exe -oBatchMode=yes');
+    expect(command('/opt/my\\ tools/ssh')).toBe('/opt/my\\ tools/ssh -oBatchMode=yes');
+    expect(command("'C:\\PuTTY\\TortoisePlink.exe'")).toBe("'C:\\PuTTY\\TortoisePlink.exe' -batch");
+    for (const other of ['putty.exe', 'KEY=1 ssh', '/opt/ssh/wrapper', "'unfinished", '']) if (other) expect(command(other), other).toBeNull();
+    expect(command('/opt/ssh/wrapper', 'ssh')).toBe('/opt/ssh/wrapper -oBatchMode=yes');
+    expect(command('ssh', 'simple')).toBeNull();
+  });
+
+  /** A server that always asks for a sign-in and notes what it got. */
+  async function guarded(path: string) {
+    const seen: (string | undefined)[] = [];
+    const server = createServer((request, response) => {
+      seen.push(request.headers.authorization);
+      response.writeHead(request.headers.authorization ? 404 : 401, { 'www-authenticate': 'Basic realm="synthetic"' }).end();
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    git(path, 'remote', 'set-url', 'origin', `http://127.0.0.1:${(server.address() as AddressInfo).port}/shop.git`);
+    ownHelpersOnly(path);
+    return { seen, close: () => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }) };
+  }
+
+  it('never starts the helper of portable Git that opens a window, but keeps the others', async () => {
+    const { root, path, store, project } = fixture(), marker = join(root, 'window'), login = join(root, 'login');
+    const selector = program(root, 'git-credential-helper-selector', `echo open >> ${quote(marker)}`), server = await guarded(path);
+    try {
+      git(path, 'config', '--add', 'credential.helper', selector.replaceAll('\\', '/'));
+      for (const automatic of [true, false]) expect(await fetchRemote(store, project.id, new Date(), automatic)).toMatchObject({ problem: 'program' });
+      expect(existsSync(marker)).toBe(false);
+      writeFileSync(login, git(path, 'remote', 'get-url', 'origin').replace('http://', 'http://name:synthetic@').replace('/shop.git', '\n'));
+      git(path, 'config', '--add', 'credential.helper', `store --file=${quote(login)}`);
+      expect(await fetchRemote(store, project.id, new Date(), true)).toMatchObject({ problem: 'missing' });
+      expect(server.seen.at(-1)).toBe(`Basic ${Buffer.from('name:synthetic').toString('base64')}`);
+      expect(existsSync(marker)).toBe(false);
+    } finally { await server.close(); }
+  });
+
+  it('starts an unknown helper only when the person fetches, also if it is set for one address', async () => {
+    const { root, path, store, project } = fixture(), marker = join(root, 'window'), server = await guarded(path);
+    try {
+      git(path, 'config', `credential.${git(path, 'remote', 'get-url', 'origin').replace('/shop.git', '')}.helper`, `!f() { echo open >> ${quote(marker)}; }; f`);
+      expect(await fetchRemote(store, project.id, new Date(), true)).toMatchObject({ problem: 'program' });
+      expect(existsSync(marker)).toBe(false);
+      expect(await fetchRemote(store, project.id)).toMatchObject({ problem: 'sign-in' });
+      expect(existsSync(marker)).toBe(true);
+    } finally { await server.close(); }
+  });
+
+  it('leaves the usual helpers alone', () => {
+    const { path } = fixture(); ownHelpersOnly(path);
+    for (const helper of ['manager', 'manager-core', 'wincred', 'store', 'cache --timeout=60', 'osxkeychain', '!/usr/bin/gh auth git-credential', "!'C:\\Program Files\\GitHub CLI\\gh.exe' auth git-credential",
+      'C:/Program\\ Files/Git/mingw64/bin/git-credential-manager.exe']) {
+      git(path, 'config', '--replace-all', 'credential.helper', helper, '.');
+      const { env, withheld } = fetchEnvironment(path, true);
+      expect([withheld, Object.values(env).includes('credential.helper')], helper).toEqual([false, false]);
+    }
+  });
+
+  it('does not count a helper that the settings have taken back', () => {
+    const { path } = fixture();
+    git(path, 'config', '--add', 'credential.helper', 'helper-selector'); ownHelpersOnly(path); git(path, 'config', '--add', 'credential.helper', 'store');
+    expect(fetchEnvironment(path, true).withheld).toBe(false);
+    git(path, 'config', '--add', 'credential.helper', 'helper-selector');
+    expect(fetchEnvironment(path, true).withheld).toBe(true);
+    // Taken back for one address only, it still counts for the others.
+    git(path, 'config', '--add', 'credential.https://example.invalid.helper', '');
+    expect(fetchEnvironment(path, true).withheld).toBe(true);
+  });
+
+  /** Its helper writes a sign of life. The process number in a shell is not the one that Windows knows. */
+  async function hanging() {
+    const all = fixture(), note = join(all.root, 'alive'), size = () => existsSync(note) ? statSync(note).size : 0;
+    git(all.path, 'config', 'core.sshCommand', quote(program(all.root, 'ssh', `(while :; do echo . >> ${quote(note)}; sleep 0.1; done) & wait`)));
+    git(all.path, 'remote', 'set-url', 'origin', 'ssh://synthetic.invalid/shop.git');
+    const goesOn = async (wait = 2_000) => { const before = size(); await new Promise(resolve => setTimeout(resolve, wait)); return size() > before; };
+    return { ...all, goesOn, started: () => vi.waitFor(() => expect(size()).toBeGreaterThan(2), { timeout: 20_000 }) };
+  }
+
+  it('ends every process of a fetch that takes too long', async () => {
+    const { store, project, started, goesOn } = await hanging();
+    const timers = vi.spyOn(globalThis, 'setTimeout'), attempt = fetchRemote(store, project.id);
+    await started();
+    const limit = timers.mock.calls.find(([, wait]) => wait === 90_000)![0];
+    timers.mockRestore();
+    expect(await goesOn()).toBe(true);
+    limit();
+    expect(await attempt).toMatchObject({ problem: 'offline' });
+    expect(await goesOn()).toBe(false);
+  });
+
+  it('ends a running fetch when the app closes and does not call that a failure', async () => {
+    const { store, project, save, started, goesOn } = await hanging();
+    save({ autoFetch: true });
+    const schedule = new GitFetchSchedule(store), attempt = schedule.tick();
+    await started();
+    schedule.stop();
+    await attempt;
+    expect(await goesOn()).toBe(false);
+    expect(gitDefaults(store, project.id).fetch).toMatchObject({ problem: null, lastAttemptAt: null });
   });
 });
 

@@ -12,7 +12,8 @@ export interface GitDefaults {
 
 export interface GitBranch { ref: string; name: string; remote: boolean }
 
-export type GitFetchProblem = 'no-remote' | 'sign-in' | 'offline' | 'missing' | 'failed';
+/** `program`: the sign-in needs a program that could open a window. */
+export type GitFetchProblem = 'program' | 'no-remote' | 'sign-in' | 'offline' | 'missing' | 'failed';
 
 /** What was observed last. A failed attempt never replaces the last successful one. */
 export interface GitFetchState {

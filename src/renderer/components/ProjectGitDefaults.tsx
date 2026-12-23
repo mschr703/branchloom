@@ -5,7 +5,7 @@ import { gitDefaultsText, messageOf } from './git-defaults-language';
 import { ProjectFolderExtras } from './ProjectFolderExtras';
 import './project-git-defaults.css';
 
-const problems = { 'no-remote': 'no-remote', 'sign-in': 'sign-in', offline: 'offline', missing: 'missing-remote', failed: 'unknown' } as const satisfies Record<GitFetchProblem, string>;
+const problems = { 'no-remote': 'no-remote', 'sign-in': 'sign-in', offline: 'offline', missing: 'missing-remote', program: 'program', failed: 'unknown' } as const satisfies Record<GitFetchProblem, string>;
 
 export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: string; language?: LanguagePreference }) {
   const t = gitDefaultsText(language);

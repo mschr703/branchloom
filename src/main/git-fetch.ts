@@ -1,12 +1,14 @@
-import { execFile } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import type { GitFetchProblem, GitFetchState } from '../shared/git-defaults';
 import { checkedOutRef, defaultsOf, enabledFetches, fetchStateOf, git, repositoryOf, saveFetchState, type Repository } from './git-defaults';
+import { fetchEnvironment } from './git-fetch-environment';
 import type { StudioStore } from './store';
-import { gitEnvironment, gitOptions } from './worktree-inspection';
+import { gitOptions } from './worktree-inspection';
 
 const TIMEOUT_MS = 90_000;
 const LONGEST_WAIT_MS = 6 * 60 * 60_000;
 const running = new Map<string, Promise<GitFetchState>>();
+const processes = new Set<{ end: () => void }>();
 
 const config = (root: string, key: string) => { try { return git(root, 'config', '--get', key); } catch { return ''; } };
 
@@ -20,28 +22,43 @@ function remoteOf(store: StudioStore, repository: Repository): string | null {
   return remotes.find(name => name === upstream) ?? remotes.find(name => name === 'origin') ?? (remotes.length === 1 ? remotes[0]! : null);
 }
 
-/** Works in the background, so nothing may open a window or wait for an answer. */
-function environment(root: string): NodeJS.ProcessEnv {
-  const own = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^GIT_(?:SSH|SSL_|PROXY)/i.test(key)));
-  const ownSsh = own.GIT_SSH || own.GIT_SSH_COMMAND || config(root, 'core.sshCommand');
-  return { ...gitEnvironment(), ...own, ...(ownSsh ? {} : { GIT_SSH_COMMAND: 'ssh -oBatchMode=yes' }),
-    GIT_ALLOW_PROTOCOL: 'file:git:http:https:ssh', GIT_ASKPASS: '', SSH_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never', GCM_INTERACTIVE: 'never', LC_ALL: 'C', LANGUAGE: '' };
-}
-
 /** Git's own message can contain addresses and credentials, so only its meaning is kept. */
 export function fetchProblem(message: string): GitFetchProblem {
   if (/repository .*not found|not found.*repository|does not appear to be a git repository|error: 404/i.test(message)) return 'missing';
-  if (/could not read (?:username|password)|authentication failed|permission denied|terminal prompts disabled|host key verification failed|error: 40[13]/i.test(message)) return 'sign-in';
+  if (/transport '[^']*' not allowed/i.test(message)) return 'program';
+  if (/could not read (?:username|password)|unable to get password from user|authentication failed|permission denied|terminal prompts disabled|host key verification failed|error: 40[13]/i.test(message)) return 'sign-in';
   if (/could not resolve|connection (?:refused|timed out|reset|closed)|network is unreachable|could ?n.t connect|failed to connect|timed out|unable to access/i.test(message)) return 'offline';
   return 'failed';
 }
 
-function run(repository: Repository, remote: string): Promise<GitFetchProblem | null> {
+/** Git starts ssh and its helpers as processes of their own. Ending only Git would leave them waiting. */
+function endTree(child: ChildProcess): void {
+  if (!child.pid || child.exitCode !== null) return;
+  if (process.platform === 'win32') spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill());
+  else try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+}
+
+type Outcome = GitFetchProblem | 'ended' | null;
+function run(repository: Repository, remote: string, automatic: boolean): Promise<Outcome> {
   // The explicit target keeps every local branch and tag untouched, whatever the repository has configured.
-  const args = [...gitOptions, '-c', 'credential.interactive=false', 'fetch', '--quiet', '--no-tags', '--no-prune', '--no-write-fetch-head', '--no-recurse-submodules',
+  const args = [...gitOptions, 'fetch', '--quiet', '--no-tags', '--no-prune', '--no-write-fetch-head', '--no-recurse-submodules',
     '--refmap=', '--', remote, `+refs/heads/*:refs/remotes/${remote}/*`];
-  return new Promise(resolve => execFile('git', args, { cwd: repository.root, env: environment(repository.root), encoding: 'utf8', timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true },
-    (error, _stdout, stderr) => resolve(error ? error.killed ? 'offline' : fetchProblem(stderr) : null)));
+  const { env, withheld } = fetchEnvironment(repository.root, automatic);
+  return new Promise(resolve => {
+    // A group of its own outside Windows, so that it can be ended as a whole.
+    const child = spawn('git', args, { cwd: repository.root, env, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
+    let message = '', early: Outcome | undefined;
+    const stop = (outcome: Outcome) => { early ??= outcome; endTree(child); };
+    const entry = { end: () => stop('ended') }, limit = setTimeout(() => stop('offline'), TIMEOUT_MS);
+    const finish = (code: number | null) => {
+      clearTimeout(limit); processes.delete(entry);
+      const problem = code === 0 ? null : early ?? fetchProblem(message);
+      resolve(problem === 'sign-in' && withheld ? 'program' : problem);
+    };
+    processes.add(entry);
+    child.stderr.setEncoding('utf8').on('data', (text: string) => { if (message.length < 64 * 1024) message += text; });
+    child.on('error', () => finish(null)).on('close', finish);
+  });
 }
 
 function nextAt(minutes: number, before: GitFetchState, failed: boolean, now: number): string {
@@ -51,13 +68,14 @@ function nextAt(minutes: number, before: GitFetchState, failed: boolean, now: nu
 }
 
 /** Reads new commits of the remote into its remote branches. Never merges, switches or changes a file. */
-export function fetchRemote(store: StudioStore, projectId: string, now = new Date()): Promise<GitFetchState> {
+export function fetchRemote(store: StudioStore, projectId: string, now = new Date(), automatic = false): Promise<GitFetchState> {
   const repository = repositoryOf(store.project(projectId).path);
   const active = running.get(repository.id);
   if (active) return active;
   const attempt = (async () => {
     const remote = remoteOf(store, repository);
-    const problem = remote ? await run(repository, remote) : 'no-remote';
+    const problem = remote ? await run(repository, remote, automatic) : 'no-remote';
+    if (problem === 'ended') return fetchStateOf(store, repository.id);
     const before = fetchStateOf(store, repository.id), { autoFetch, fetchMinutes } = defaultsOf(store, repository.id), time = now.toISOString();
     const state: GitFetchState = { remote, lastSuccessAt: problem ? before.lastSuccessAt : time, lastAttemptAt: time, problem,
       nextAt: autoFetch ? nextAt(fetchMinutes, before, problem !== null, now.getTime()) : null };
@@ -87,6 +105,7 @@ export class GitFetchSchedule {
     this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    for (const { end } of processes) end();
   }
 
   async tick(now = new Date()): Promise<void> {
@@ -103,7 +122,7 @@ export class GitFetchSchedule {
         try { id = repositoryOf(project.path).id; } catch { continue; }
         if (!due.delete(id)) continue;
         this.absent.delete(id);
-        try { await this.fetch(this.store, project.id, now); } catch { /* The next minute tries again. */ }
+        try { await this.fetch(this.store, project.id, now, true); } catch { /* The next minute tries again. */ }
         if (this.stopped || !due.size) return;
       }
       for (const id of due) this.absent.set(id, now.getTime() + 60 * 60_000);

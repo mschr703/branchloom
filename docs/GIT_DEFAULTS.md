@@ -38,7 +38,7 @@ Unter Linux und macOS lässt sich ein Ordner nur verknüpfen, wenn die Regel in 
 
 Auf Wunsch ruft Branchloom alle 5, 15 oder 60 Minuten neue Commits ab, solange die App offen ist. **Jetzt abrufen** geht jederzeit. Der Abruf schreibt nur die Branches des Servers unter `refs/remotes`. Er ändert keine Datei, keinen eigenen Branch und keinen Tag, löscht nichts, führt nichts zusammen und startet keine Hooks des Repositories.
 
-Branchloom fragt dabei nicht nach Zugangsdaten. Verlangt der Server eine Anmeldung, steht das in den Vorgaben. Dann einmal `git fetch` im Terminal ausführen und dort anmelden. Nach einem Fehler wartet Branchloom jedes Mal doppelt so lange, höchstens sechs Stunden. Der letzte erfolgreiche Abruf bleibt sichtbar.
+Branchloom fragt dabei nicht nach Zugangsdaten und öffnet kein Fenster. Eigene SSH-Befehle bleiben gültig und laufen ohne Rückfragen. Ein unbekanntes Programm für die Anmeldung startet beim automatischen Abruf nicht, die Auswahlhilfe des portablen Git (`helper-selector`) nie. Dauert ein Abruf länger als 90 Sekunden oder schließt du die App, beendet Branchloom ihn samt seinen Hilfsprogrammen. Verlangt der Server eine Anmeldung, steht das in den Vorgaben. Dann einmal `git fetch` im Terminal ausführen und dort anmelden. Nach einem Fehler wartet Branchloom jedes Mal doppelt so lange, höchstens sechs Stunden. Der letzte erfolgreiche Abruf bleibt sichtbar.
 
 Bei mehreren Servern gilt der Server des Basisbranches, sonst `origin`. Ist beides nicht eindeutig, ruft Branchloom nichts ab und sagt das.
 
