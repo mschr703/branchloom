@@ -146,4 +146,24 @@ describe('local program setup', () => {
       }
     } finally { rmSync(root, { force: true, recursive: true }); }
   });
+
+  it.skipIf(process.platform !== 'win32')('discovers Claude Code in its WinGet package when Windows allowed no link', () => {
+    const root = mkdtempSync(join(tmpdir(), 'branchloom-package-'));
+    try {
+      const env = { LOCALAPPDATA: root, PATH: '', Path: '' };
+      const place = (folder: string) => {
+        const file = join(root, 'Microsoft', 'WinGet', folder, 'claude.exe');
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, 'synthetic placeholder');
+        return file;
+      };
+      place(join('Packages', 'Other.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe'));
+      expect(resolveAgentLauncher('claude', env)).toBeNull();
+      const packaged = place(join('Packages', 'Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe'));
+      expect(resolveAgentLauncher('claude', env)).toEqual({ executable: packaged, prefixArgs: [] });
+      expect(resolveAgentLauncher('codex', env)).toBeNull();
+      const linked = place('Links');
+      expect(resolveAgentLauncher('claude', env)).toEqual({ executable: linked, prefixArgs: [] });
+    } finally { rmSync(root, { force: true, recursive: true }); }
+  });
 });

@@ -18,8 +18,12 @@ export function resolveExecutable(command: string, env: NodeJS.ProcessEnv = proc
   if (process.platform === 'win32' && env.LOCALAPPDATA && isAbsolute(env.LOCALAPPDATA)
       && /^(codex|claude)(?:\.exe)?$/i.test(command)) {
     const binary = command.replace(/\.exe$/i, '') + '.exe';
-    const linked = join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', binary);
-    if (existsSync(linked) && statSync(linked).isFile()) return linked;
+    const winget = join(env.LOCALAPPDATA, 'Microsoft', 'WinGet');
+    const places = [join(winget, 'Links', binary)];
+    // Windows lets many accounts create no links. WinGet then adds the package folder to PATH instead.
+    if (/^claude\.exe$/i.test(binary)) places.push(join(winget, 'Packages', 'Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe', binary));
+    const installed = places.find(file => existsSync(file) && statSync(file).isFile());
+    if (installed) return installed;
     if (/^codex$/i.test(command)) {
       // Some WinGet packages install only this shim. Never return the wrapper
       // itself as a fallback executable, even when the current PATH is stale.
