@@ -1360,6 +1360,40 @@ it('clears cached messages when the coordinator denies a later read', async () =
   } finally { await view.unmount(); }
 });
 
+it('ignores a late chat page after mute reports revoked access until a fresh read succeeds', async () => {
+  vi.useFakeTimers();
+  const page = (body: string, name: string) => ({ messages: [sample({ body })], supportsManagerQuestions: false,
+    activity: { lifetimeMs: 5_000, people: [{ id: 'editor', name, visibleForMs: 5_000 }], manager: false } });
+  let release!: (result: ReturnType<typeof page>) => void;
+  const delayed = new Promise<ReturnType<typeof page>>(resolve => { release = resolve; });
+  const teamDiscussionPage = vi.fn().mockResolvedValueOnce(page('First message', 'Sam'))
+    .mockReturnValueOnce(delayed).mockResolvedValueOnce(page('Fresh message', 'Lina'));
+  const setTeamTopicMute = vi.fn().mockRejectedValueOnce(new Error('Team access was revoked'));
+  const { host, root, view, unmount } = mount({ teamDiscussionPage, setTeamTopicMute });
+  const expectBlocked = () => {
+    expect(host.querySelector('.team-discussion-messages, .team-typing')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Teamkonto');
+  };
+  try {
+    await act(async () => { root.render(view()); });
+    expect(host.textContent).toContain('First message');
+    expect(host.querySelector('.team-typing')?.textContent).toContain('Sam');
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-discussion-refresh')!.click(); });
+    expect(teamDiscussionPage).toHaveBeenCalledTimes(2);
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-discussion-mute')!.click(); });
+    expect(setTeamTopicMute).toHaveBeenCalledOnce();
+    expectBlocked();
+    await act(async () => { release(page('Delayed message', 'Sam')); });
+    expectBlocked();
+
+    await act(async () => { host.querySelector<HTMLButtonElement>('[role="alert"] + button')!.click(); });
+    expect(teamDiscussionPage).toHaveBeenCalledTimes(3);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain('Fresh message');
+    expect(host.querySelector('.team-typing')?.textContent).toContain('Lina');
+  } finally { await unmount(); vi.useRealTimers(); }
+});
+
 it('preserves local unsent text during a failed refresh but disables send until authorized again', async () => {
   const listTeamProjectMessages = vi.fn().mockResolvedValueOnce([sample()])
     .mockRejectedValueOnce(new Error('Coordinator disconnected')).mockResolvedValueOnce([sample()]);

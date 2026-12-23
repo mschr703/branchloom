@@ -325,6 +325,17 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         blocked={busy || managerBusy || Boolean(pending || planningSource || body)} />}
   </div>;
 
+  const hideConversation = useCallback((message: string) => {
+    // A read started before access was denied cannot authorize this conversation again.
+    ++fetchSequence.current;
+    setActivity(undefined);
+    setTopicIds([]); setCardSearch(null);
+    setCatalog(undefined); catalogVersion.current = undefined;
+    setMessages([]); setManagerReplies([]); setManagerSelected(null); setMutedTopics([]);
+    setPlanningSource(null);
+    setLoading(false); setReadError(message);
+  }, []);
+
   const load = useCallback(async () => {
     const scope = generation.current;
     const sequence = ++fetchSequence.current;
@@ -420,17 +431,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       return true;
     } catch (reason) {
       if (scope !== generation.current || sequence !== fetchSequence.current) return;
-      // A revoked project must not keep showing cached conversation text.
-      setActivity(undefined);
-      setTopicIds([]); setCardSearch(null);
-      setCatalog(undefined); catalogVersion.current = undefined;
-      setMessages([]); setManagerReplies([]); setManagerSelected(null); setMutedTopics([]);
-      setPlanningSource(null);
-      setLoading(false); setReadError(`${t.chatOffline}: ${errorText(reason)}`);
-      // Preserve the member's own local draft across a transient outage. The
-      // composer cannot send again until an authorized read succeeds.
+      // Keep local drafts until a fresh authorized read makes the composer available again.
+      hideConversation(`${t.chatOffline}: ${errorText(reason)}`);
     }
-  }, [workspaceId, projectId, memberId, topicCardId, canPost]);
+  }, [workspaceId, projectId, memberId, topicCardId, canPost, hideConversation]);
 
   useLayoutEffect(() => {
     generation.current += 1;
@@ -506,7 +510,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         await requestManagerFor(result.message, text);
       }
     } catch (reason) {
-      if (scope === generation.current && accountDenied(reason)) setReadError(errorText(reason));
+      if (scope === generation.current && accountDenied(reason)) hideConversation(errorText(reason));
       else if (scope === generation.current) setError(`${errorText(reason)} ${t.retryHint}`);
     } finally { if (scope === generation.current) setBusy(false); }
   }
@@ -612,7 +616,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         { detail: { workspaceId, projectId } }));
     } catch (reason) {
       if (scope === generation.current) {
-        if (accountDenied(reason)) setReadError(errorText(reason));
+        if (accountDenied(reason)) hideConversation(errorText(reason));
         else setError(errorText(reason));
       }
     } finally { if (scope === generation.current) setMuteBusy(false); }
@@ -648,7 +652,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       await load();
     } catch (reason) {
       if (scope === generation.current) {
-        if (accountDenied(reason)) { setReadError(errorText(reason)); return; }
+        if (accountDenied(reason)) { hideConversation(errorText(reason)); return; }
         if (managerAttempt.current !== attempt) return;
         clearManagerActivity();
         const detail = errorText(reason);
@@ -936,6 +940,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
             <button type="button" disabled={busy || Boolean(readError)} onClick={() => void send()}>{t.resend}</button> :
             <p>{t.checkSource}</p>}
           {discardConfirm ? <><button type="button" disabled={busy} className="team-discussion-discard" onClick={() => {
+            const scope = generation.current;
             setBusy(true);
             void window.studio.discardTeamProjectMessage({ workspaceId, projectId, expectedMemberId: memberId, mutationId: pending.mutationId })
               .then(() => {
@@ -943,9 +948,10 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
                 pendingRef.current = null; setPending(null); setBody(''); setDiscardConfirm(false); setError('');
                 setNotice(t.discarded);
               }).catch((reason) => {
-                if (accountDenied(reason)) setReadError(errorText(reason));
+                if (scope !== generation.current) return;
+                if (accountDenied(reason)) hideConversation(errorText(reason));
                 else setError(errorText(reason));
-              }).finally(() => setBusy(false));
+              }).finally(() => { if (scope === generation.current) setBusy(false); });
           }}>{t.confirmDiscard}</button><button type="button" onClick={() => setDiscardConfirm(false)}>{t.cancel}</button></>
             : <button type="button" disabled={busy} onClick={() => setDiscardConfirm(true)}>{t.discard}</button>}</div></div> : null}
       {error ? <p className="team-discussion-error" role="alert">{error}</p> : null}
