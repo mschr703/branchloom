@@ -1,4 +1,5 @@
 import type { LanguagePreference } from '../language';
+import { jointText } from './joint-phrases-language';
 import { workflowLabels } from './workflow-language';
 import { boardLabels, boardCount } from '../board-language';
 import { useState } from 'react';
@@ -34,7 +35,7 @@ export function TeamRunDependencies({ card, cards, offline, onOpenCard, language
         {onOpenCard && cards.some(c => c.id === id) ? <button type="button" onClick={() => onOpenCard(id)}>
           <bdi>{name(cards, id)}</bdi><ArrowUpRight size={14} aria-hidden="true" /></button> : <strong>{name(cards, id)}</strong>}
         <small>{source[dep.source]} · #{id.slice(0, 6)}{dep.runId && t('runId') + dep.runId.slice(0, 8)}</small>
-        <p>{dep.detail}</p></div></li>;
+        <p>{jointText.message(language, dep.detail)}</p></div></li>;
     })}</ul>
   </section>;
 }

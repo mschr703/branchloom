@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ChevronRight } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import { TEAM_ORDER_CHANGED, TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED, type TeamRunOrderChange } from '../../shared/team-run-order';
+import { useJointText, type JointPhrase } from './joint-phrases-language';
 import './team-run-order-editor.css';
 
 type Card = CollaborativeTeamBoard['cards'][number];
@@ -24,10 +25,11 @@ export function TeamRunOrderEditor(props: Props) {
 }
 
 function Editor({ card, board, workspaceId, projectId, memberId, onReload, initiallyOpen, onEditing, onSaving, offline }: Props) {
+  const t = useJointText();
   const [selection, setSelection] = useState<Selection | null>(null);
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
+  const [notice, setNotice] = useState<JointPhrase | null>(null);
+  const [error, setError] = useState<JointPhrase | null>(null);
   const anchor = useId();
   const select = useRef<HTMLSelectElement>(null);
 
@@ -50,10 +52,10 @@ function Editor({ card, board, workspaceId, projectId, memberId, onReload, initi
   const stale = selection && (!current || current.revision !== selection.command.expectedPrerequisiteRevision
     || card.revision !== selection.command.expectedChildRevision || current.title !== selection.parent
     || card.title !== selection.title || related.has(current.id) !== (selection.command.action === 'remove'));
-  const close = () => { setSelection(null); setError(''); select.current?.focus(); };
+  const close = () => { setSelection(null); setError(null); select.current?.focus(); };
 
   function choose(action: 'add' | 'remove', other?: Card) {
-    setError(''); setNotice('');
+    setError(null); setNotice(null);
     setSelection(other ? { command: { action, confirmed: true, workspaceId, projectId, expectedMemberId: memberId,
       childCardId: card.id, prerequisiteCardId: other.id, expectedChildRevision: card.revision,
       expectedPrerequisiteRevision: other.revision, mutationId: crypto.randomUUID() }, title: card.title, parent: other.title } : null);
@@ -61,7 +63,7 @@ function Editor({ card, board, workspaceId, projectId, memberId, onReload, initi
 
   async function save() {
     if (!selection || !current || stale || lock || saving || busy(current)) return;
-    setSaving(true); setError(''); setNotice('');
+    setSaving(true); setError(null); setNotice(null);
     try {
       await window.studio.changeTeamRunOrder(selection.command);
       setSelection(null);
@@ -81,35 +83,34 @@ function Editor({ card, board, workspaceId, projectId, memberId, onReload, initi
 
   if (!others.length || card.completedAt) return null;
   return <details className="team-order-editor" open={initiallyOpen}>
-    <summary><ChevronRight size={14} aria-hidden="true" />Reihenfolge ändern</summary>
-    {lock && <p>Die Reihenfolge lässt sich ändern, wenn beide Karten frei sind und das Projekt aktiv ist.</p>}
-    {available.length > 0 && <label htmlFor={anchor}>Diese Karte wartet auf
+    <summary><ChevronRight size={14} aria-hidden="true" />{t('Reihenfolge ändern')}</summary>
+    {lock && <p>{t('Die Reihenfolge lässt sich ändern, wenn beide Karten frei sind und das Projekt aktiv ist.')}</p>}
+    {available.length > 0 && <label htmlFor={anchor}>{t('Diese Karte wartet auf')}
       <select id={anchor} ref={select} disabled={lock || saving} value={selection?.command.action === 'add' ? current?.id ?? '' : ''}
         onChange={event => choose('add', available.find(c => c.id === event.target.value))}>
-        <option value="">Vorgänger auswählen …</option>
+        <option value="">{t('Vorgänger auswählen …')}</option>
         {available.map(c => <option value={c.id} key={c.id} disabled={busy(c)}>{label(c)}</option>)}
       </select>
     </label>}
-    {board.truncated && <p>Die Auswahl enthält den geladenen Ausschnitt des Boards.</p>}
-    {links.length >= 8 && <p>Es sind bereits acht Vorgänger hinterlegt.</p>}
+    {board.truncated && <p>{t('Die Auswahl enthält den geladenen Ausschnitt des Boards.')}</p>}
+    {links.length >= 8 && <p>{t('Es sind bereits acht Vorgänger hinterlegt.')}</p>}
     {!selection && editable.map(c => <button key={c.id} type="button" className="text-button" disabled={saving || lock || busy(c)}
-      onClick={() => choose('remove', c)}>Vorgänger {label(c)} lösen …</button>)}
-    {links.some(d => d.source !== 'manual') && <p>Verknüpfungen aus Vorlagen, dem Whiteboard und Teilaufgaben bleiben erhalten.</p>}
+      onClick={() => choose('remove', c)}>{t('Vorgänger {0} lösen …', label(c))}</button>)}
+    {links.some(d => d.source !== 'manual') && <p>{t('Verknüpfungen aus Vorlagen, dem Whiteboard und Teilaufgaben bleiben erhalten.')}</p>}
     {selection && <div>
       <div className="team-order-direction"><bdi>{selection.parent}</bdi>
-        <span><ArrowDown size={14} aria-hidden="true" /> {selection.command.action === 'add' ? 'danach' : 'Verknüpfung lösen'}</span>
+        <span><ArrowDown size={14} aria-hidden="true" /> {selection.command.action === 'add' ? t('danach') : t('Verknüpfung lösen')}</span>
         <bdi>{selection.title}</bdi></div>
-      {stale ? <p role="alert">Der Plan hat sich geändert. Wähle den Vorgänger erneut.</p> :
-        <p>{selection.command.action === 'add' ? 'Der Agent dieser Karte wartet auf einen bestätigten Abschluss des Vorgängers.'
-          : 'Die manuelle Voraussetzung entfällt. Andere Abhängigkeiten gelten weiter.'}
-          {' '}Die Änderung startet keinen Agenten und kopiert keine Dateien.</p>}
+      {stale ? <p role="alert">{t('Der Plan hat sich geändert. Wähle den Vorgänger erneut.')}</p> :
+        <p>{selection.command.action === 'add' ? t('Der Agent dieser Karte wartet auf einen bestätigten Abschluss des Vorgängers.')
+          : t('Die manuelle Voraussetzung entfällt. Andere Abhängigkeiten gelten weiter.')} {t('Die Änderung startet keinen Agenten und kopiert keine Dateien.')}</p>}
       <div className="team-order-actions">
         <button type="button" className="secondary-button small" disabled={saving || lock || !!stale || !current || busy(current)}
-          onClick={() => void save()}>{selection.command.action === 'add' ? 'Reihenfolge bestätigen' : 'Verknüpfung lösen'}</button>
-        <button type="button" className="text-button" disabled={saving} onClick={close}>Abbrechen</button>
+          onClick={() => void save()}>{selection.command.action === 'add' ? t('Reihenfolge bestätigen') : t('Verknüpfung lösen')}</button>
+        <button type="button" className="text-button" disabled={saving} onClick={close}>{t('Abbrechen')}</button>
       </div>
     </div>}
-    {error && <p role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
+    {error && <p role="alert">{t(error)}</p>}
+    {notice && <p role="status">{t(notice)}</p>}
   </details>;
 }

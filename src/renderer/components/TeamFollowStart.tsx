@@ -4,6 +4,7 @@ import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { FollowActivity, FollowProject as Project, FollowScope, FollowView } from '../../shared/team-follow';
 import { FOLLOW_MINUTES } from '../../shared/team-follow-start';
 import type { AgentPreset } from '../../shared/types';
+import { useJointText, type JointPhrase, type JointText } from './joint-phrases-language';
 import './team-follow-start.css';
 
 type Card = CollaborativeTeamBoard['cards'][number];
@@ -17,14 +18,14 @@ const localLabel = {
   waiting: 'Wartet auf Übergabe', dispatching: 'Start wird vorbereitet', running: 'Läuft auf diesem Gerät',
   reporting: 'Abschluss wird gemeldet', stopping: 'Stopp angefordert', stopped: 'Lokal gestoppt',
   failed: 'Folgestart fehlgeschlagen', succeeded: 'Erfolg gemeldet', unconfirmed: 'Rückmeldung unbestätigt',
-};
+} as const satisfies Record<string, JointPhrase>;
 const serverLabel = {
   available: 'Aus', waiting: 'Wartet auf Übergabe', ready: 'Übergabe bestätigt', reserved: 'Start reserviert',
   running: 'Läuft', spent: 'Freigabe verbraucht', stopped: 'Freigabe aufgehoben', expired: 'Abgelaufen', stale: 'Stand geändert',
-};
+} as const satisfies Record<string, JointPhrase>;
 const active = (local: FollowActivity | null) => local && ['waiting', 'dispatching', 'running', 'reporting', 'stopping'].includes(local.phase);
 const canInterrupt = (local: FollowActivity) => ['waiting', 'dispatching', 'running'].includes(local.phase);
-const clock = (ms: number) => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const clock = (t: JointText, ms: number) => t.date(ms, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const inScope = (item: FollowScope, scope: Project | FollowScope) => item.workspaceId === scope.workspaceId &&
   item.projectId === scope.projectId && item.memberId === scope.memberId && (!('cardId' in scope) || item.cardId === scope.cardId);
 
@@ -128,6 +129,7 @@ function useFollow(scope: Project | FollowScope, offline: boolean, saving = fals
 }
 
 function Stop({ scope, permitId, revoke = false }: { scope: FollowScope; permitId: string; revoke?: boolean }) {
+  const t = useJointText();
   const [state, setState] = useState<'idle' | 'pending' | 'requested' | 'failed'>('idle');
   const busy = useRef(false);
   async function stop() {
@@ -148,19 +150,20 @@ function Stop({ scope, permitId, revoke = false }: { scope: FollowScope; permitI
   return <>
     <button className="text-button team-follow-stop" type="button" onClick={() => void stop()}
       disabled={state === 'pending' || state === 'requested'}>
-      <Square size={13} aria-hidden="true" />{state === 'requested' ? 'Stopp angefordert' :
-        revoke ? 'Freigabe aufheben' : 'Folgestart stoppen'}
+      <Square size={13} aria-hidden="true" />{state === 'requested' ? t('Stopp angefordert') :
+        revoke ? t('Freigabe aufheben') : t('Folgestart stoppen')}
     </button>
-    {state === 'failed' && <span role="alert">Stopp ist nicht bestätigt. Prüfe den Lauf und versuche es erneut.</span>}
+    {state === 'failed' && <span role="alert">{t('Stopp ist nicht bestätigt. Prüfe den Lauf und versuche es erneut.')}</span>}
   </>;
 }
 
 function Deadline({ expiresAt, serverTime }: { expiresAt: string; serverTime?: string }) {
+  const t = useJointText();
   const end = Date.parse(expiresAt);
   if (!Number.isFinite(end)) return null;
   const left = serverTime ? Math.ceil((end - Date.parse(serverTime)) / 60_000) : null;
-  return <span className="team-follow-time">Bis <time dateTime={expiresAt}>{clock(end)} Uhr</time>
-    {left !== null && Number.isFinite(left) && (left > 0 ? ' · noch bis zu ' + left + ' Min.' : ' · Frist erreicht')}</span>;
+  return <span className="team-follow-time">{t.rich('Bis {0}', <time dateTime={expiresAt}>{t('{0} Uhr', clock(t, end))}</time>)}
+    {left !== null && Number.isFinite(left) && (left > 0 ? ` · ${t('noch bis zu {0} Min.', left)}` : ` · ${t('Frist erreicht')}`)}</span>;
 }
 
 export function TeamFollowNotice(props: NoticeProps) {
@@ -169,6 +172,7 @@ export function TeamFollowNotice(props: NoticeProps) {
 }
 
 function Notice({ workspaceId, projectId, memberId, onOpenCard, cards }: NoticeProps) {
+  const t = useJointText();
   const scope = useMemo(() => ({ workspaceId, projectId, memberId }), [workspaceId, projectId, memberId]);
   const { local, failed } = useFollow(scope, true);
   const card = local && cards?.find(card => card.id === local.cardId);
@@ -178,12 +182,12 @@ function Notice({ workspaceId, projectId, memberId, onOpenCard, cards }: NoticeP
     && (!local.runId || local.runId === run.runId) ? [local.permitId, run.runId, run.state].join('/') : null;
   useEffect(() => { if (wake) window.dispatchEvent(new Event(activityChanged)); }, [wake]);
   if (!local || !active(local)) return null;
-  const title = card?.title || 'Karte #' + local.cardId.slice(0, 6);
-  return <section className="team-follow-notice" aria-label="Folgestart auf diesem Gerät">
-    <span role="status"><strong>Folgestart</strong> · {failed ? 'Stand unbestätigt' : localLabel[local.phase]}</span>
+  const title = card?.title || t('Karte {0}', '#' + local.cardId.slice(0, 6));
+  return <section className="team-follow-notice" aria-label={t('Folgestart auf diesem Gerät')}>
+    <span role="status"><strong>{t('Folgestart')}</strong> · {failed ? t('Stand unbestätigt') : t(localLabel[local.phase])}</span>
     <Deadline expiresAt={local.expiresAt} />
     <button className="text-button team-follow-open" type="button" onClick={() => onOpenCard(local.cardId)} title={title}>
-      <bdi>{title}</bdi> öffnen <ArrowUpRight size={14} aria-hidden="true" />
+      {t.rich('{0} öffnen', <bdi>{title}</bdi>)} <ArrowUpRight size={14} aria-hidden="true" />
     </button>
     {canInterrupt(local) && <Stop key={local.permitId} scope={local} permitId={local.permitId} />}
   </section>;
@@ -209,6 +213,7 @@ function standardProfile(profile?: AgentPreset) {
 
 function Control({ workspaceId, projectId, memberId, card, source, profile, modelOverride, hasCheckout,
   paused, offline, canStartAgent = true }: Props & { source: Card }) {
+  const t = useJointText();
   const cardId = card.id;
   const scope = useMemo(() => ({ workspaceId, projectId, memberId, cardId }), [workspaceId, projectId, memberId, cardId]);
   const [minutes, setMinutes] = useState(5);
@@ -228,9 +233,9 @@ function Control({ workspaceId, projectId, memberId, card, source, profile, mode
     !card.completedAt && !source.completedAt && sourceRun?.state === 'running' && !sourceRun.stopRequestedAt &&
     current.sourceId === sourceRun.runId && current.sourceRevision === source.revision && current.cardRevision === card.revision;
   const model = modelOverride.trim();
-  const problem = paused ? 'Das Projekt ist angehalten.' : !hasCheckout ? 'Wähle zuerst deine lokale Git-Kopie.' :
-    !standardProfile(profile) ? 'Wähle ein aktives Codex-CLI-Standardprofil ohne eigene Startoptionen.' :
-      model && !/^[a-z0-9][a-z0-9._-]{0,95}$/i.test(model) ? 'Prüfe die Modellkennung für Codex.' : '';
+  const problem = paused ? t('Das Projekt ist angehalten.') : !hasCheckout ? t('Wähle zuerst deine lokale Git-Kopie.') :
+    !standardProfile(profile) ? t('Wähle ein aktives Codex-CLI-Standardprofil ohne eigene Startoptionen.') :
+      model && !/^[a-z0-9][a-z0-9._-]{0,95}$/i.test(model) ? t('Prüfe die Modellkennung für Codex.') : '';
   async function authorize() {
     if (!current || !available || problem || !profile || submitting.current || uncertain === current.sourceId) return;
     submitting.current = true;
@@ -256,53 +261,48 @@ function Control({ workspaceId, projectId, memberId, card, source, profile, mode
     const pending = server?.phase === 'running' && server.discussionPending && server.runId
       && (!here || (here.phase === 'running' && (!here.runId || here.runId === server.runId)))
       && (!card.memberRun || card.memberRun.runId === server.runId);
-    return <section className="team-follow-start team-follow-active" aria-label="Automatischer Folgestart">
-      <span role="status"><strong>Folgestart</strong> · {here ? localLabel[here.phase] :
-        detached && waiting ? 'Nur am Server freigegeben' : serverLabel[current!.phase]}
-        {server && !server.mine && ' · Anderes Gerät'}</span>
+    return <section className="team-follow-start team-follow-active" aria-label={t('Automatischer Folgestart')}>
+      <span role="status"><strong>{t('Folgestart')}</strong> · {here ? t(localLabel[here.phase]) :
+        detached && waiting ? t('Nur am Server freigegeben') : t(serverLabel[current!.phase])}
+        {server && !server.mine && ` · ${t('Anderes Gerät')}`}</span>
       {end && <Deadline expiresAt={end} serverTime={server?.serverTime} />}
-      {pending && <span role="status" className="team-follow-discussion">Vor der Erfolgsmeldung müssen alle Fragen
-        beantwortet sein. Der Agent muss die Antworten auf seine eigenen Fragen abrufen.</span>}
-      {detached && <span>{waiting ? 'Dieses Gerät wartet nicht mehr auf die Übergabe.'
-        : 'Der Lauf ist auf diesem Gerät unbestätigt. Prüfe den letzten Bericht.'}
-        {' '}Nach einem Neustart startet Branchloom den Lauf nicht erneut.</span>}
-      {(offline || failed) && <span>Serverstand unbestätigt</span>}
+      {pending && <span role="status" className="team-follow-discussion">{t('Vor der Erfolgsmeldung müssen alle Fragen beantwortet sein. Der Agent muss die Antworten auf seine eigenen Fragen abrufen.')}</span>}
+      {detached && <span>{waiting ? t('Dieses Gerät wartet nicht mehr auf die Übergabe.')
+        : t('Der Lauf ist auf diesem Gerät unbestätigt. Prüfe den letzten Bericht.')} {t('Nach einem Neustart startet Branchloom den Lauf nicht erneut.')}</span>}
+      {(offline || failed) && <span>{t('Serverstand unbestätigt')}</span>}
       {permit && <Stop key={permit} scope={scope} permitId={permit} revoke={!localActive && waiting} />}
     </section>;
   }
   if (uncertain && (!current || current.sourceId === uncertain && available))
-    return <p role="alert" className="team-follow-start">Freigabe unbestätigt. Prüfe den Lauf im Board. Es gibt keinen automatischen Neuversuch.</p>;
+    return <p role="alert" className="team-follow-start">{t('Freigabe unbestätigt. Prüfe den Lauf im Board. Es gibt keinen automatischen Neuversuch.')}</p>;
   if (!available || !current) {
     const here = local && (!current || local.permitId === current.permitId);
-    const label = here ? localLabel[local.phase] : current && current.phase !== 'available' ? serverLabel[current.phase] : null;
-    return label ? <p role="status" className="team-follow-start">Folgestart · {label}
-      {!here && current?.phase === 'stopped' && current.runId && '. Der Abschluss des Laufs ist noch nicht bestätigt.'}
+    const label = here ? t(localLabel[local.phase]) : current && current.phase !== 'available' ? t(serverLabel[current.phase]) : null;
+    return label ? <p role="status" className="team-follow-start">{t('Folgestart')} · {label}{!here && current?.phase === 'stopped' && current.runId && `. ${t('Der Abschluss des Laufs ist noch nicht bestätigt.')}`}
     </p> : null;
   }
   const preview = JSON.stringify([current.seal, current.sourceId, current.revision, current.baseCommit, current.baseRevision,
     source.title, card.title, source.revision, card.revision, profile, model, paused, hasCheckout]);
   const until = Date.parse(current.serverTime) + minutes * 60_000;
   return <details key={preview} className="team-follow-start">
-    <summary><ChevronRight size={14} aria-hidden="true" />Automatischer Folgestart<span>Aus</span></summary>
+    <summary><ChevronRight size={14} aria-hidden="true" />{t('Automatischer Folgestart')}<span>{t('Aus')}</span></summary>
     <div>
-      <p>Nach der Erfolgsmeldung und einer aktuellen Übergabenotiz von <bdi>{source.title}</bdi> (Lauf #{current.sourceId.slice(0, 8)})
-        startet <bdi>{card.title}</bdi> einmal auf diesem Gerät. Die Absprache muss unverändert sein.</p>
+      <p>{t.rich('Nach der Erfolgsmeldung und einer aktuellen Übergabenotiz von {0} (Lauf #{1}) startet {2} einmal auf diesem Gerät. Die Absprache muss unverändert sein.', <bdi>{source.title}</bdi>, current.sourceId.slice(0, 8), <bdi>{card.title}</bdi>)}</p>
       {problem || !profile ? <p role="status">{problem}</p> : <>
         <dl>
-          <dt>Git-Basis</dt><dd>Eigene Arbeitskopie ab <code title={current.baseCommit}>{current.baseCommit.slice(0, 12)}</code></dd>
-          <dt>Codex-Profil</dt><dd><bdi>{profile.name}</bdi></dd>
-          <dt>Modell</dt><dd><bdi>{model || profile.model || 'CLI-Standard'}</bdi></dd>
+          <dt>{t('Git-Basis')}</dt><dd>{t.rich('Eigene Arbeitskopie ab {0}', <code title={current.baseCommit}>{current.baseCommit.slice(0, 12)}</code>)}</dd>
+          <dt>{t('Codex-Profil')}</dt><dd><bdi>{profile.name}</bdi></dd>
+          <dt>{t('Modell')}</dt><dd><bdi>{model || profile.model || t('CLI-Standard')}</bdi></dd>
         </dl>
-        <label>Zeitlimit
+        <label>{t('Zeitlimit')}
           <select value={minutes} onChange={event => setMinutes(Number(event.target.value))} disabled={saving}>
-            {FOLLOW_MINUTES.map(m => <option key={m} value={m}>{m} Min.</option>)}
+            {FOLLOW_MINUTES.map(m => <option key={m} value={m}>{t('{0} Min.', m)}</option>)}
           </select>
-          <span>Warten und Lauf{Number.isFinite(until) && ' bis ca. ' + clock(until) + ' Uhr'}</span>
+          <span>{Number.isFinite(until) ? t('Warten und Lauf bis ca. {0} Uhr', clock(t, until)) : t('Warten und Lauf')}</span>
         </label>
-        <p>Der Lauf nutzt dein Codex-Kontingent und kann Kosten verursachen. Branchloom erstellt keinen Commit
-          und übernimmt keine Dateien. Nach Ausfall oder Neustart gibt es keinen automatischen Neuversuch.</p>
+        <p>{t('Der Lauf nutzt dein Codex-Kontingent und kann Kosten verursachen. Branchloom erstellt keinen Commit und übernimmt keine Dateien. Nach Ausfall oder Neustart gibt es keinen automatischen Neuversuch.')}</p>
         <button type="button" className="secondary-button small team-follow-authorize" disabled={saving}
-          onClick={() => void authorize()}>{saving ? 'Freigabe wird geprüft …' : 'Einmal auf diesem Gerät freigeben'}</button>
+          onClick={() => void authorize()}>{saving ? t('Freigabe wird geprüft …') : t('Einmal auf diesem Gerät freigeben')}</button>
       </>}
     </div>
   </details>;

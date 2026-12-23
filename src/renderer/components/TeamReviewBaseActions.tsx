@@ -3,6 +3,7 @@ import { ArrowRight, Check } from 'lucide-react';
 import type { JointOpen, JointOverview } from '../../shared/team-joint-result';
 import { reviewBaseMessages, type ReviewBasePreview, type ReviewBaseSharing, type ReviewBasePromote } from '../../shared/team-review-base';
 import { reviewBaseMessage } from '../review-base-message';
+import { useJointText, type JointPhrase, type JointText } from './joint-phrases-language';
 import './team-review-base-actions.css';
 
 export type ReviewTransition = { commit: string; revision: number; local: boolean };
@@ -46,8 +47,8 @@ const progress = {
   read: 'Freigaben werden geprüft …', grant: 'Zustimmung wird gespeichert …',
   withdraw: 'Zustimmung wird zurückgezogen …', stage: 'Dateien und Git-Stand werden lokal geprüft …',
   preview: 'Branch und Berechtigungen werden geprüft …',
-};
-const receipt = (at: string) => new Date(at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+} as const satisfies Record<Pending, JointPhrase>;
+const receipt = (t: JointText, at: string) => t.date(at, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 /** The existing permission only covers the owner's branch. A second device requires separate consent. */
 export function TeamReviewBaseActions(props: Props) {
@@ -66,6 +67,7 @@ export function TeamReviewBaseActions(props: Props) {
 }
 
 function ReviewSteps({ status, target, disabled, paused, created, names, onTransition, onPromote }: Props) {
+  const t = useJointText();
   const { commit, memberId } = target;
   const { owner, baseCommit } = status;
   const [sharing, setSharing] = useState<ReviewBaseSharing | null>();
@@ -85,7 +87,7 @@ function ReviewSteps({ status, target, disabled, paused, created, names, onTrans
   const paired = !!(sharing?.mine || sharing?.peer);
   const awaitingPeer = paired && !sharing?.staged;
   const ready = owner && created && sharing !== undefined && !awaitingPeer;
-  const peer = sharing && <bdi>{names.get(sharing.peerId) ?? 'Teammitglied'} · #{sharing.peerId.slice(0, 6)}</bdi>;
+  const peer = sharing && <bdi>{names.get(sharing.peerId) ?? t('Teammitglied')} · #{sharing.peerId.slice(0, 6)}</bdi>;
   const mayGrant = sharing && !sharing.mine && (!owner || created);
 
   function accept(view: ReviewBaseSharing | null) {
@@ -181,29 +183,27 @@ function ReviewSteps({ status, target, disabled, paused, created, names, onTrans
   }
 
   if (!owner && sharing === null) return null;
-  const state = sharing?.staged ? 'Kopie vorbereitet' : sharing?.mine && sharing.peer
-    ? 'Beide zugestimmt' : sharing?.mine ? 'Wartet auf Zustimmung' : sharing?.peer ? 'Zustimmung offen' : null;
-  return <section className="review-base" aria-label="Nächster Projektstand">
+  const state = sharing?.staged ? t('Kopie vorbereitet') : sharing?.mine && sharing.peer
+    ? t('Beide zugestimmt') : sharing?.mine ? t('Wartet auf Zustimmung') : sharing?.peer ? t('Zustimmung offen') : null;
+  return <section className="review-base" aria-label={t('Nächster Projektstand')}>
     <button type="button" ref={button} className="review-base-toggle" aria-expanded={open} disabled={!!busy}
       onClick={() => { setOpen(!open); setPreview(null); setGrant(null); }}>
-      <span>Mit diesem Stand weiterarbeiten</span>
+      <span>{t('Mit diesem Stand weiterarbeiten')}</span>
       {state && <span>{state}</span>}<ArrowRight size={16} aria-hidden="true" />
     </button>
     {open && <div ref={anchor} tabIndex={-1} className="review-base-body">
-      {notice && <p role="alert">{notice} <button type="button" className="text-button" disabled={locked}
-        onClick={() => void act('read')}>Erneut prüfen</button></p>}
-      {busy && <p role="status">{progress[busy]}</p>}
-      {!notice && sharing === undefined && !busy && <p role="status">Freigaben werden geprüft …</p>}
+      {notice && <p role="alert">{t.message(notice)} <button type="button" className="text-button" disabled={locked}
+        onClick={() => void act('read')}>{t('Erneut prüfen')}</button></p>}
+      {busy && <p role="status">{t(progress[busy])}</p>}
+      {!notice && sharing === undefined && !busy && <p role="status">{t('Freigaben werden geprüft …')}</p>}
       {preview && ready ? <>
         <div className="review-base-path"><code title={baseCommit}>{baseCommit.slice(0, 12)}</code>
-          <ArrowRight size={15} aria-label="wird ersetzt durch" /><code title={commit}>{commit.slice(0, 12)}</code>
-          <span>{files} {files === 1 ? 'Datei' : 'Dateien'}</span></div>
-        <p>Neue Agentenläufe in diesem Projekt verwenden dann <code>{preview.branch}</code> als Ausgangsstand.
-          Branchloom legt eine eigene Arbeitskopie an. Dein bisheriger Ordner bleibt unverändert.</p>
-        <p>{sharing?.staged ? <>{peer} kann die vorbereitete Kopie anschließend aktivieren.</> :
-          'Andere Geräte brauchen den Commit im eigenen Git. Er wird beim Wechsel nicht hochgeladen.'}</p>
-        <p className="review-base-impact">Bisherige Dateifreigaben und gemeinsame Berichte dieses Projekts laufen ab.
-          Während eines aktiven Laufs ist kein Wechsel möglich.</p>
+          <ArrowRight size={15} aria-label={t('wird ersetzt durch')} /><code title={commit}>{commit.slice(0, 12)}</code>
+          <span>{t('{0} {0|Datei|Dateien}', files)}</span></div>
+        <p>{t.rich('Neue Agentenläufe in diesem Projekt verwenden dann {0} als Ausgangsstand. Branchloom legt eine eigene Arbeitskopie an. Dein bisheriger Ordner bleibt unverändert.', <code>{preview.branch}</code>)}</p>
+        <p>{sharing?.staged ? t.rich('{0} kann die vorbereitete Kopie anschließend aktivieren.', peer) :
+          t('Andere Geräte brauchen den Commit im eigenen Git. Er wird beim Wechsel nicht hochgeladen.')}</p>
+        <p className="review-base-impact">{t('Bisherige Dateifreigaben und gemeinsame Berichte dieses Projekts laufen ab. Während eines aktiven Laufs ist kein Wechsel möglich.')}</p>
         <div className="joint-actions">
           <button type="button" className="primary-button review-base-promote" disabled={locked || paused}
             onClick={() => {
@@ -212,44 +212,43 @@ function ReviewSteps({ status, target, disabled, paused, created, names, onTrans
                 setPreview(null); setNotice('Die Vorschau ist abgelaufen. Prüfe den Stand erneut.'); return;
               }
               onPromote({ ...target, approval: preview.approval }, preview.expectedRevision);
-            }}>Projektstand für alle ändern</button>
+            }}>{t('Projektstand für alle ändern')}</button>
           <button type="button" className="text-button" disabled={locked}
-            onClick={() => { setPreview(null); button.current?.focus(); }}>Abbrechen</button>
+            onClick={() => { setPreview(null); button.current?.focus(); }}>{t('Abbrechen')}</button>
         </div>
       </> : grant && sharing ? <>
-        <p>Die Beiträge zu <code>{commit.slice(0, 12)}</code> dürfen für dieses Projekt auch
-          {owner ? <> auf dem Gerät von {peer}</> : ' auf deinem Gerät'} gespeichert werden. Das betrifft {files} {files === 1 ? 'Datei' : 'Dateien'}
-          {' '}aus den beiden Karten. Die Git-Basis muss bereits auf beiden Geräten vorhanden sein.</p>
-        <p>Beide Personen müssen zustimmen. Ein Widerruf holt bereits gespeicherte Dateien nicht zurück.</p>
+        <p>{owner ? t.rich('Die Beiträge zu {0} dürfen für dieses Projekt auch auf dem Gerät von {1} gespeichert werden. Das betrifft {2} {2|Datei|Dateien} aus den beiden Karten. Die Git-Basis muss bereits auf beiden Geräten vorhanden sein.', <code>{commit.slice(0, 12)}</code>, peer, files)
+          : t.rich('Die Beiträge zu {0} dürfen für dieses Projekt auch auf deinem Gerät gespeichert werden. Das betrifft {1} {1|Datei|Dateien} aus den beiden Karten. Die Git-Basis muss bereits auf beiden Geräten vorhanden sein.', <code>{commit.slice(0, 12)}</code>, files)}</p>
+        <p>{t('Beide Personen müssen zustimmen. Ein Widerruf holt bereits gespeicherte Dateien nicht zurück.')}</p>
         <div className="joint-actions">
           <button type="button" className="secondary-button review-base-confirm" disabled={locked || paused}
-            onClick={() => void act('grant')}>{owner ? 'Kopie für das zweite Gerät erlauben' : 'Kopie auf diesem Gerät erlauben'}</button>
-          <button type="button" disabled={locked} className="text-button" onClick={() => setGrant(null)}>Abbrechen</button>
+            onClick={() => void act('grant')}>{owner ? t('Kopie für das zweite Gerät erlauben') : t('Kopie auf diesem Gerät erlauben')}</button>
+          <button type="button" disabled={locked} className="text-button" onClick={() => setGrant(null)}>{t('Abbrechen')}</button>
         </div>
       </> : sharing !== undefined && !notice ? <>
-        {owner && !created && <p>Lege zuerst den geprüften Branch auf diesem Gerät an. Ein bereits vorhandener Branch wird erneut geprüft.</p>}
+        {owner && !created && <p>{t('Lege zuerst den geprüften Branch auf diesem Gerät an. Ein bereits vorhandener Branch wird erneut geprüft.')}</p>}
         {sharing && <>
           <div className="review-base-path"><code title={commit}>{commit.slice(0, 12)}</code>
-            <span>mit {peer}</span><span>Freigaben bis {receipt(sharing.expiresAt)}</span></div>
-          <p>{sharing.staged ? owner ? 'Das zweite Gerät hat die Kopie bestätigt. Prüfe jetzt den Wechsel.'
-            : <><Check size={14} aria-hidden="true" /> Auf diesem Gerät vorbereitet. Sobald der Projektstand wechselt, kannst du die Kopie verwenden.</>
-            : sharing.mine && sharing.peer ? owner ? 'Der zweite Autor muss die Kopie noch auf seinem Gerät vorbereiten.'
-              : 'Prüfe und speichere die freigegebenen Dateien in einer separaten Arbeitskopie. Dein bisheriger Ordner bleibt unverändert.'
-            : sharing.mine ? 'Du hast zugestimmt. Die zweite Zustimmung fehlt noch.'
-            : 'Eine getrennte Kopie auf dem zweiten Gerät braucht eine eigene Freigabe für beide Beiträge.'}</p>
+            <span>{t.rich('mit {0}', peer)}</span><span>{t('Freigaben bis {0}', receipt(t, sharing.expiresAt))}</span></div>
+          <p>{sharing.staged ? owner ? t('Das zweite Gerät hat die Kopie bestätigt. Prüfe jetzt den Wechsel.')
+            : <><Check size={14} aria-hidden="true" /> {t('Auf diesem Gerät vorbereitet. Sobald der Projektstand wechselt, kannst du die Kopie verwenden.')}</>
+            : sharing.mine && sharing.peer ? owner ? t('Der zweite Autor muss die Kopie noch auf seinem Gerät vorbereiten.')
+              : t('Prüfe und speichere die freigegebenen Dateien in einer separaten Arbeitskopie. Dein bisheriger Ordner bleibt unverändert.')
+            : sharing.mine ? t('Du hast zugestimmt. Die zweite Zustimmung fehlt noch.')
+            : t('Eine getrennte Kopie auf dem zweiten Gerät braucht eine eigene Freigabe für beide Beiträge.')}</p>
           <div className="joint-actions">
             {mayGrant && <button type="button" className="secondary-button small review-base-grant" disabled={locked || paused}
-              onClick={() => setGrant(sharing.seal)}>Kopie erlauben …</button>}
+              onClick={() => setGrant(sharing.seal)}>{t('Kopie erlauben …')}</button>}
             {!owner && sharing.mine && sharing.peer && !sharing.staged && <button type="button"
               className="primary-button review-base-stage" disabled={locked || paused} onClick={() => void act('stage')}>
-              Auf diesem Gerät vorbereiten</button>}
+              {t('Auf diesem Gerät vorbereiten')}</button>}
             {sharing.mine && <button type="button" className="text-button review-base-revoke" disabled={locked}
-              onClick={() => void act('withdraw')}>Zustimmung zurückziehen</button>}
+              onClick={() => void act('withdraw')}>{t('Zustimmung zurückziehen')}</button>}
           </div>
         </>}
         {ready && <button type="button" className={paired ? 'secondary-button review-base-prepare' : 'text-button review-base-prepare'}
           disabled={locked || paused} onClick={() => void act('preview')}>
-          {sharing && !paired ? 'Ohne zweite Kopie über eigenes Git fortfahren …' : 'Projektstand prüfen …'}</button>}
+          {sharing && !paired ? t('Ohne zweite Kopie über eigenes Git fortfahren …') : t('Projektstand prüfen …')}</button>}
       </> : null}
     </div>}
   </section>;
