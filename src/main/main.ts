@@ -766,6 +766,8 @@ function installIpc(): void {
     if (input?.view === null && !await teamConnections.get(input.workspaceId)) return [];
     return teamRemoteClient.setProjectPresence(input);
   });
+  bind('teamGithubDeadlines', (input: Parameters<StudioAPI['teamGithubDeadlines']>[0]) => teamRemoteClient.githubDeadlines(input));
+  bind('noteTeamGithubDeadline', (input: Parameters<StudioAPI['noteTeamGithubDeadline']>[0]) => teamRemoteClient.noteGithubDeadline(input));
   bind('changeTeamMemberRole', (input: Parameters<StudioAPI['changeTeamMemberRole']>[0]) => teamRemoteClient.changeMemberRole(input));
   bind('changeTeamMemberColor', (input: Parameters<StudioAPI['changeTeamMemberColor']>[0]) => teamRemoteClient.changeMemberColor(input));
   bind('teamBoard', async (input: Parameters<StudioAPI['teamBoard']>[0]) => {

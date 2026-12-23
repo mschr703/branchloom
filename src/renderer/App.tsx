@@ -48,6 +48,7 @@ import { failureMessage } from './failure-message';
 import { shownFailure } from './phrase-book';
 import { failureText } from './failure-text';
 import { FailureBanner } from './components/FailureBanner';
+import { GithubDeadlineNotice } from './components/GithubDeadlineNotice';
 import type { BrowserOwner } from '../shared/browser-space';
 import { decisionNavigationStatus, useDecisionInboxIndicator } from './decision-navigation';
 import type { GlobalInboxItem } from '../shared/global-inbox';
@@ -1290,6 +1291,7 @@ export function App() {
       {localSnapshot && <ProjectConflictMonitor key={localSnapshot.project.id} projectId={localSnapshot.project.id}
         sessions={localSnapshot.sessions} running={localSnapshot.runPause.running}
         onOpenCard={id => navigateToEntity('card', id)} />}
+      <GithubDeadlineNotice teams={teamProjects.checked} />
       <RequestedPlanning language={language} onApplied={refresh} />
       {error ? <FailureBanner key={error} text={shownFailure(language, error)} dismissLabel={text.dismissError} onDismiss={() => setError('')} /> : null}
       {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
@@ -1423,7 +1425,11 @@ export function App() {
       projects={projects} activeId={projectId} connections={teamProjects.connections} teamProjects={teamProjects.projects}
       checked={teamProjects.checked}
       activeShared={activeTeamProject && connection ? { ...activeTeamProject, personal: Boolean(connection.personal) } : null}
-      close={() => identity.open(null)} refresh={() => setTeamEpoch(v => v + 1)}
+      close={() => {
+        // A team may have waited for the account that was just connected.
+        if (identity.target?.page === 'github') teamProjects.refresh();
+        identity.open(null);
+      }} refresh={() => setTeamEpoch(v => v + 1)}
       beforeTransfer={canLeaveProject}
       onTransferred={target => {
         // The modal already checked the editor's leave guard before preparing the plan.

@@ -140,6 +140,7 @@ import { PROJECT_PAUSE_MESSAGE } from './project-pause';
 import type { CardPriority } from '../shared/types';
 import { validCalendarDate } from '../shared/card-schedule';
 import { memberGithubReason, validGithubId, validGithubLogin, type MemberGithub } from '../shared/account-github';
+import { checkedGithubDeadlineChange, checkedGithubDeadlines, validInstant } from '../shared/team-github-deadline';
 import { isTeamPresenceView, type TeamPresenceMember, type TeamPresenceView } from '../shared/team-presence';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -311,6 +312,8 @@ export interface TeamProjectMember {
   canShareResult?: boolean;
   /** Only a service that confirms accounts sends it, and only to the owner and to this person. */
   github?: MemberGithub;
+  /** Code rights depend on a confirmed account from this date on, and none is confirmed yet. Same readers. */
+  githubDue?: string;
   colorKey?: TeamMemberColor;
   colorRevision?: number;
   lastCardChangeAt?: string | null;
@@ -708,6 +711,13 @@ function codeMarks(item: Record<string, unknown>): Pick<TeamMember, 'planningOnl
     (planningOnly && (codePaused || item.role !== 'developer')) ||
     ((planningOnly || codePaused) && (item.canStartAgent === true || item.canShareResult === true))) return null;
   return { ...(planningOnly && { planningOnly }), ...(codePaused && { codePaused }) };
+}
+
+/** Until when a member can still confirm a GitHub account without losing code rights. */
+function dueMark({ githubDue }: Record<string, unknown>): { githubDue?: string } {
+  if (githubDue === undefined) return {};
+  if (!validInstant(githubDue)) throw new Error('Coordinator returned an invalid team member.');
+  return { githubDue };
 }
 
 function checkedMember(value: unknown): TeamMember {
@@ -1398,7 +1408,20 @@ export class TeamRemoteClient {
     const offers = record(value.protocolCapabilities);
     return { member, projects, ...(workspaceName === undefined ? {} : { workspaceName: workspaceName.trim() }),
       ...(offers?.planningRole === 1 && { planningRole: true as const }),
-      ...(offers?.githubInvites === 1 && { githubInvites: true as const }) };
+      ...(offers?.githubInvites === 1 && { githubInvites: true as const }),
+      ...(offers?.githubDeadlines === 1 && { githubDeadlines: true as const }), ...dueMark(value.member as Record<string, unknown>) };
+  }
+
+  /** Owner only. The service names every member who may handle code, with or without a change. */
+  async githubDeadlines({ workspaceId, expectedMemberId, change }: Parameters<StudioAPI['teamGithubDeadlines']>[0]): ReturnType<StudioAPI['teamGithubDeadlines']> {
+    if (!UUID.test(expectedMemberId)) throw new Error('Invalid GitHub date.');
+    return checkedGithubDeadlines(await this.authenticated(workspaceId, '/v1/workspace/github-deadlines',
+      change && { ...checkedGithubDeadlineChange(change) }, MAX_RESPONSE, expectedMemberId));
+  }
+
+  async noteGithubDeadline({ workspaceId, expectedMemberId, dueAt }: Parameters<StudioAPI['noteTeamGithubDeadline']>[0]): Promise<void> {
+    if (!UUID.test(expectedMemberId) || !validInstant(dueAt)) throw new Error('Invalid GitHub date.');
+    await this.authenticated(workspaceId, '/v1/workspace/github-deadlines', { action: 'seen', dueAt }, MAX_RESPONSE, expectedMemberId);
   }
 
   async cardBrief(input: TeamCardBriefRequest): Promise<TeamCardBrief | null> {
@@ -2987,7 +3010,7 @@ export class TeamRemoteClient {
         projectAccess: member.projectAccess, canEditDraft: member.canEditDraft,
         canManageTask: member.canManageTask, canStartAgent: member.canStartAgent,
         ...(typeof member.canShareResult === 'boolean' ? { canShareResult: member.canShareResult } : {}),
-        ...(github && { github: { id: github.id as string, login: github.login as string } }),
+        ...(github && { github: { id: github.id as string, login: github.login as string } }), ...dueMark(member),
         colorKey: memberColor(member.id, member.colorKey as string | undefined),
         colorRevision: member.colorRevision === undefined ? undefined : member.colorRevision as number,
         lastCardChangeAt: member.lastCardChangeAt === undefined ? undefined : member.lastCardChangeAt as string | null,

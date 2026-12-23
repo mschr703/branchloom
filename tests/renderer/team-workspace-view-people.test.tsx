@@ -274,3 +274,20 @@ it('gives a planning-only member an open activity view and no way into results t
   expect(host.querySelector('.joint-trigger')).toBeNull();
   for (const call of [guarded.teamJointOverview, guarded.reviewBaseHistory]) expect(call).not.toHaveBeenCalled();
 });
+
+it('offers dates for GitHub only to an owner whose service enforces them', async () => {
+  const { api, host } = await setup();
+  const teamGithubDeadlines = vi.fn().mockResolvedValue([{ memberId: teammate.id, displayName: 'Bea', role: 'developer', state: 'open' }]);
+  Object.assign(api, { teamGithubDeadlines });
+  await poll();
+  expect(host.querySelector('.github-deadlines')).toBeNull();
+  api.teamWorkspace.mockResolvedValue({ ...workspace, githubDeadlines: true });
+  await poll();
+  expect(host.querySelector('.github-deadlines')!.textContent).toContain('1 ohne Frist');
+  expect(teamGithubDeadlines).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'team', expectedMemberId: 'a' });
+  api.teamWorkspace.mockResolvedValue({ ...workspace, githubDeadlines: true, member: { ...teammate, workspaceId: scope.workspaceId } });
+  await poll();
+  await poll();
+  expect(host.querySelector('.github-deadlines')).toBeNull();
+  expect(teamGithubDeadlines).toHaveBeenCalledOnce();
+});

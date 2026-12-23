@@ -5,6 +5,8 @@ import { requireProjectMember } from '../project-member';
 import { AccountActions } from './AccountEntry';
 import { accountText } from './account-language';
 import { githubText } from './account-github-language';
+import { githubDeadlineText } from './github-deadline-language';
+import { TeamGithubDeadlines } from './TeamGithubDeadlines';
 import { teamAccessText, teamRoleName } from './team-access-language';
 import { shownFailure } from '../phrase-book';
 import { teamFailure } from '../team-failure';
@@ -348,6 +350,8 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
             </div>
             <span className="team-member-role">{teamRoleName(language, member)}</span>
             {project?.github && <small className="team-member-github">GitHub: <bdi>{project.github.login}</bdi></small>}
+            {project?.githubDue && <small className="team-member-github">{githubDeadlineText(language)('until', {
+              date: new Date(project.githubDue).toLocaleDateString(languageLocale(language), { dateStyle: 'medium' }) })}</small>}
           </div>
           {hasAccess ? <TeamPeopleActivity member={profile} activity={activity} onOpenCard={onOpenCard} />
             : <span className="team-member-evidence" />}
@@ -725,6 +729,8 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
             offline={managerOffline} onChanged={refreshMembers} />}
         {workArea === 'members' && !managerOffline && !archived && memberId &&
           <ProjectRepositories {...scoped} expectedMemberId={memberId} covered={!!access} />}
+        {workArea === 'members' && workspace.githubDeadlines && owner && !managerOffline && !archived &&
+          <TeamGithubDeadlines workspaceId={workspaceId} expectedMemberId={memberId} onChanged={refreshMembers} />}
         {workArea === 'members' && <TeamMemberOverview {...scoped} hosted={hosted} projectMembers={members}
           rosterError={rosterError} currentMemberId={memberId} fallbackMember={workspace.member}
           onRoleChanged={archived ? undefined : refreshMembers} onRefresh={refreshMembers} presence={presence} presenceState={presenceState}

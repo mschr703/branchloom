@@ -32,7 +32,7 @@ On such a server, **GitHub connection required** stands directly below the role 
 
 The invited person first sees the team, project, role and condition, and confirms the GitHub account only then. The name for the team follows after that. If the connection is removed in the meantime, the server refuses the code without using it up. The person can connect again and continue on the same page.
 
-**Planning only** lets someone edit drafts and suggest plans. Source code, code results and agent starts stay blocked, even with a connected GitHub account. People who joined earlier keep their access.
+**Planning only** lets someone edit drafts and suggest plans. Source code, code results and agent starts stay blocked, even with a connected GitHub account. People who joined earlier keep their access until the owner sets a date for them.
 
 ### Change a role later
 
@@ -41,6 +41,14 @@ Owners can move a member to **Planning only** in **Team → Members**, or back t
 Planning only ends code rights in Branchloom at once. Access that already exists on GitHub is not touched. Revoke it separately if needed. After a return to another role, agent starts and repositories are granted again on purpose.
 
 If a member removes their GitHub connection, their code actions pause in teams that require it. The list says so, and the member finds **Connect GitHub** right there. Planning and team access remain. A repository invitation starts with the confirmed account, and another account is refused before GitHub sends anything.
+
+### Give earlier members a date
+
+If the server offers it, owners find **GitHub for code rights** in **Team → Members**. It lists members from before the condition and lets you set the same date for some or all of them, 7, 14 or 30 days ahead. Nobody is locked out without notice, and nothing changes before that date.
+
+Each of these members sees the date on every page, with **Connect GitHub** next to it. **Remind me tomorrow** hides the notice until the next day. The owner sees when the notice was first shown. An older version of the app cannot show it, so tell the person yourself if it still says that the notice was not shown.
+
+Anyone without a confirmed account on that date keeps planning and team access, while their code actions pause. They continue once an account is confirmed. Results already shared and agent starts already allowed do not come back by themselves. A date can be extended or removed, but never made earlier. An extension ends a running pause until the new date. Without a date the condition no longer applies to that member.
 
 ## Keep a reading copy of a project
 
