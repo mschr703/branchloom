@@ -16,6 +16,7 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
     baseTitle: card.title, baseRevision: card.revision });
   const [operation, setOperation] = useState<'saving' | 'loading' | null>(null);
   const [error, setError] = useState('');
+  const [conflict, setConflict] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const pending = useRef<{ title: string; expectedRevision: number; mutationId: string } | null>(null);
@@ -25,6 +26,7 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   useEffect(() => {
+    setConflict(false);
     setEdit((current) => {
       if (current.cardId !== card.id || current.title === current.baseTitle) {
         return { cardId: card.id, title: card.title, baseTitle: card.title, baseRevision: card.revision };
@@ -35,7 +37,11 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
 
   const protectedTitle = card.title === '[Sensitive title hidden]';
   const changed = edit.title.trim() !== edit.baseTitle;
-  const stale = card.revision !== edit.baseRevision;
+  // Moving a card also raises its revision. Only another title makes this entry outdated.
+  // An uncertain save keeps its original revision, so repeating it stays the same request.
+  const baseRevision = !uncertain && operation !== 'saving' && card.id === edit.cardId && card.title === edit.baseTitle
+    ? card.revision : edit.baseRevision;
+  const stale = card.revision !== baseRevision;
   const valid = Boolean(edit.title.trim()) && edit.title.trim().length <= 160;
   const locked = operation !== null || offline;
   const dirty = !protectedTitle && (changed || uncertain || operation === 'saving');
@@ -46,10 +52,11 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
     event.preventDefault();
     if (locked || protectedTitle || !changed || !valid || (stale && !uncertain)) return;
     const request = pending.current?.title === edit.title.trim() &&
-      pending.current.expectedRevision === edit.baseRevision ? pending.current :
-      { title: edit.title.trim(), expectedRevision: edit.baseRevision, mutationId: crypto.randomUUID() };
+      pending.current.expectedRevision === baseRevision ? pending.current :
+      { title: edit.title.trim(), expectedRevision: baseRevision, mutationId: crypto.randomUUID() };
     pending.current = request;
-    setOperation('saving'); setError('');
+    setEdit((current) => ({ ...current, baseRevision }));
+    setOperation('saving'); setError(''); setConflict(false);
     try {
       const saved = await window.studio.setTeamCardTitle({ workspaceId, projectId, expectedMemberId, cardId: card.id, ...request });
       if (!mounted.current) return;
@@ -66,7 +73,13 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
       const transportUnknown = lostConnection(message);
       if (!transportUnknown) pending.current = null;
       setUncertain(transportUnknown);
-      setError(message.includes('Card changed') ? t('titleChanged') : transportUnknown ? t('titleUncertain') : message);
+      if (/(?:Card|Team data) changed/.test(message)) {
+        setConflict(true);
+        setOperation('loading');
+        // With the fresh card the entry can be saved again, or the other title becomes visible.
+        try { await onReload(); }
+        catch { /* The entry and its explanation stay. */ }
+      } else setError(transportUnknown ? t('titleUncertain') : message);
     } finally { setOperation(null); }
   }
 
@@ -81,7 +94,7 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
       pending.current = null;
       setUncertain(false);
       setConfirmReplace(false);
-      setError('');
+      setError(''); setConflict(false);
     } catch { setError(t('titleKept')); }
     finally { setOperation(null); }
   }
@@ -95,16 +108,16 @@ export function TeamCardTitleControl({ workspaceId, projectId, expectedMemberId,
           if (locked) return;
           const title = event.currentTarget.value;
           setEdit((current) => ({ ...current, title }));
-          pending.current = null; setUncertain(false); setError('');
+          pending.current = null; setUncertain(false); setError(''); setConflict(false);
           setConfirmReplace(false);
         }} />
         <button type="submit" className="secondary-button small" disabled={locked || !changed || !valid || (stale && !uncertain)}>
           {t(uncertain ? 'verify' : 'titleApply')}</button></div>
       {stale && changed && !uncertain ? <p className="team-card-title-stale" role="status">{t('titleStale')}</p> : null}
-      {(stale || error) ? <><button type="button" className="text-button" disabled={locked}
+      {(stale || error || conflict) ? <><button type="button" className="text-button" disabled={locked}
         onClick={() => void refresh()}>{t(confirmReplace ? 'titleDiscard' : 'reload')}</button>
         {confirmReplace ? <p className="team-card-title-stale" role="status">{t('titleDiscardHint')}</p> : null}</> : null}
-      {error ? <p className="inline-error" role="alert">{error}</p> : null}
+      {error || conflict ? <p className="inline-error" role="alert">{error || t('titleChanged')}</p> : null}
     </>}
   </form>;
 }
