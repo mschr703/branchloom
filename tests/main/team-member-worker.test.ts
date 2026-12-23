@@ -224,9 +224,11 @@ it('counts a long task the way Windows does and starts nothing that would not fi
   try { await expect(runTeamMemberWorker({ ...g.input, agent: withNote(g.input), remote: g.remote })).rejects.toThrow('Member task prompt is too long.'); }
   finally { system.windows = false; }
   expect(g.calls).toEqual(['reserve', 'cancel']);
+  // The same task runs where this limit does not exist. Windows itself refuses the line, whatever the app counts.
   const elsewhere = fixture();
   elsewhere.run.cardBrief = g.run.cardBrief;
-  expect((await runTeamMemberWorker({ ...elsewhere.input, agent: withNote(elsewhere.input), remote: elsewhere.remote })).state).toBe('succeeded');
+  expect((await runTeamMemberWorker({ ...elsewhere.input, agent: withNote(elsewhere.input), remote: elsewhere.remote })).state)
+    .toBe(process.platform === 'win32' ? 'failed' : 'succeeded');
 }, 30_000);
 
 it.each([['the quotation marks', '"', 600, 0], ['the profile', 'x', 1, 6_000]])('says that nothing started when %s make a task with an agreement too long', async (_what, sign, count, profile) => {
