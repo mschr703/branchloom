@@ -10,6 +10,7 @@ import { planningDescription } from './planning-description';
 import { projectPauseRequested } from './project-pause';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
+import { arrangeTeamIdeas } from './team-idea-order';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { acceptTeamWhiteboardPromotion, previewTeamWhiteboardPromotion, readTeamWhiteboard } from './team-whiteboard';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
@@ -81,7 +82,7 @@ function inventory(store: StudioStore, projectId: string, credential: string, in
       column: row.list_name ? sharedTeamTitle(row.list_name) : 'Trello', priority: 'none', after: [],
       ...(includeDescriptions && planningDescription(row.description)) });
   }
-  const result = { cards, ideaColumns, digest: hash.digest('hex'), excluded, canPlan, canApply };
+  const result = { cards: arrangeTeamIdeas(db, projectId, cards), ideaColumns, digest: hash.digest('hex'), excluded, canPlan, canApply };
   if (includeDescriptions && Buffer.byteLength(JSON.stringify(result)) > 32 * 1024 * 1024)
     throw Error(TEAM_ORDER_INVALID);
   return { trello, actorId: actor.id, boardColumns, result };

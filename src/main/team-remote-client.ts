@@ -1,6 +1,7 @@
 import { pendingReview, teamReviewPayload } from './board-reviews';
 import { checkedTeamIdeaList, checkedTeamIdeaText, checkedTeamTrelloChange, checkedTeamTrelloResult } from './team-trello-ideas';
-import type { TeamIdeaList, TeamIdeaText, TeamTrelloChange, TeamTrelloResult, TeamTrelloScope } from '../shared/team-trello';
+import type { TeamIdeaList, TeamIdeaOrder, TeamIdeaText, TeamTrelloChange, TeamTrelloResult, TeamTrelloScope } from '../shared/team-trello';
+import { checkedTeamIdeaOrder } from './team-idea-order';
 import { checkedReturnedIdeas, checkedTeamTransfer, TEAM_TRANSFER_ANSWER_BYTES } from './team-idea-transfer';
 import type { IdeaTransfer, ReturnedIdea } from '../shared/idea-transfer';
 import { checkedBoardReviewData, type BoardReviewChange } from '../shared/board-reviews';
@@ -2406,6 +2407,14 @@ export class TeamRemoteClient {
     if (record(record(await this.projectRead(input, '/v1/workspace'))?.protocolCapabilities)?.ideaList !== 1) return undefined;
     return checkedTeamIdeaList(await this.projectRead(input, '/v1/projects/' + input.projectId + '/trello-ideas', undefined, 30_000, 16 * 1024 * 1024),
       input.projectId);
+  }
+
+  /** Only the list tells whether this team server can keep an order. Without that right the view never gets here. */
+  async orderTeamIdea({ workspaceId, projectId, expectedMemberId, ...move }: TeamTrelloScope & Omit<TeamIdeaOrder, 'action'>): Promise<void> {
+    if (![workspaceId, expectedMemberId, projectId].every(coordinationId)) throw Error(TEAM_ORDER_INVALID);
+    const answer = record(await this.projectRead({ workspaceId, expectedMemberId }, '/v1/projects/' + projectId + '/trello-ideas',
+      checkedTeamIdeaOrder({ action: 'order', ...move }), 15_000, 256));
+    if (answer?.projectId !== projectId || answer.ordered !== true) throw Error(TEAM_ORDER_INVALID);
   }
 
   async teamIdeaText(input: TeamTrelloScope & { ideaId: string }): Promise<TeamIdeaText> {

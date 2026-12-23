@@ -1,5 +1,5 @@
 import { teamRepositories } from './project-repository-store';
-import { requireTeamTrelloAccess, TEAM_TRELLO_BYTES, teamIdeaList, teamIdeaText, teamTrelloIdeas } from './team-trello-ideas';
+import { orderTeamIdea, requireTeamTrelloAccess, TEAM_TRELLO_BYTES, teamIdeaList, teamIdeaText, teamTrelloIdeas } from './team-trello-ideas';
 import { readTeamTransfer, TEAM_TRANSFER_BYTES, undoTeamTransfer } from './team-idea-transfer';
 import { repositoryChanged, type RunRepository } from './project-repository-run';
 import type { Change as RepositoryChange } from './project-repository-data';
@@ -412,7 +412,7 @@ export class TeamCoordinatorHttp {
         requireTeamTrelloAccess(this.store, id, actorCredential);
         const command = await body(request, TEAM_TRELLO_BYTES);
         if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
-        return reply(response, 200, teamTrelloIdeas(this.store, id, command, actorCredential));
+        return reply(response, 200, (command.action === 'order' ? orderTeamIdea : teamTrelloIdeas)(this.store, id, command, actorCredential));
       }
       const ideaTransfer = /^\/v1\/projects\/([0-9a-f-]{36})\/idea-transfer$/.exec(path);
       if (ideaTransfer && (request.method === 'GET' || request.method === 'POST')) {

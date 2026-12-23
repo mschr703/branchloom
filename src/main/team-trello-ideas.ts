@@ -8,6 +8,7 @@ import { projectPauseRequested } from './project-pause';
 import { teamIdeaPlanning } from './project-planning-team-ideas';
 import type { StudioStore } from './store';
 import { safeArchiveTitle } from './team-archive-requests';
+import { checkedTeamIdeaOrder, installTeamIdeaOrder, placeTeamIdea, TEAM_IDEA_ORDER } from './team-idea-order';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability, type TeamMember } from './team-workspace';
 
@@ -23,6 +24,7 @@ export function installTeamTrelloIdeas(db: Database.Database) {
     card_id TEXT REFERENCES cards(id) ON DELETE SET NULL, promoted_at TEXT, promoted_by TEXT REFERENCES team_members(id),
     UNIQUE(project_id, source_id), UNIQUE(card_id)
   )`);
+  installTeamIdeaOrder(db);
   // Only the last confirmed set of a project can be taken back. Identifiers only, never a title or text.
   db.exec(`CREATE TABLE IF NOT EXISTS team_idea_transfers (
     project_id TEXT PRIMARY KEY REFERENCES team_projects(project_id) ON DELETE CASCADE,
@@ -82,10 +84,13 @@ export function checkedTeamTrelloResult(raw: unknown, change: TeamTrelloChange):
   return { known: result.known, skipped: result.skipped, created: result.created };
 }
 
+/** Whoever may release plans also takes care of the shared backlog. */
+const mayRelease = (db: Database.Database, actor: TeamMember, projectId: string) => (actor.role === 'owner' || actor.role === 'admin') &&
+  (['accept_plan', 'manage_task'] as const).every(right => teamMemberHasProjectCapability(db, actor.id, projectId, right));
+
 export function requireTeamTrelloAccess(store: StudioStore, projectId: string, credential: string) {
   const actor = requireTeamProjectCapability(store.db, credential, projectId, 'accept_plan');
-  if ((actor.role !== 'owner' && actor.role !== 'admin') ||
-      !teamMemberHasProjectCapability(store.db, actor.id, projectId, 'manage_task')) throw Error(TEAM_ORDER_DENIED);
+  if (!mayRelease(store.db, actor, projectId)) throw Error(TEAM_ORDER_DENIED);
   return actor;
 }
 
@@ -130,16 +135,17 @@ function mayReadIdeaTexts(db: Database.Database, actor: TeamMember, projectId: s
 const excerptLength = 240;
 type StoredIdea = { id: string; title: string; list: string | null; collectedAt: string; taken: number; cardId: string | null; description: string };
 
-/** Every collected idea in its Trello order, including those already on the board. */
+/** Every collected idea in its Trello order or the one the team chose, including those already on the board. */
 export function teamIdeaList(store: StudioStore, projectId: string, credential: string): TeamIdeaList {
   const { db } = store;
   return db.transaction((): TeamIdeaList => {
-    const texts = mayReadIdeaTexts(db, requireTeamProjectCapability(db, credential, projectId, 'read'), projectId);
+    const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
+    const texts = mayReadIdeaTexts(db, actor, projectId);
     const rows = db.prepare(`SELECT t.id, t.title, t.list_name AS list, t.created_at AS collectedAt, c.id AS cardId,
         (t.promoted_at IS NOT NULL OR t.card_id IS NOT NULL OR i.source_id IS NOT NULL) AS taken, ${texts ? 't.description' : "''"} AS description
       FROM team_trello_ideas t LEFT JOIN trello_imports i ON i.project_id=t.project_id AND i.source_id=t.source_id
       LEFT JOIN cards c ON c.id=coalesce(t.card_id, i.card_id) AND c.project_id=t.project_id AND c.archived_at IS NULL
-      WHERE t.project_id=? ORDER BY t.rowid`).iterate(projectId) as Iterable<StoredIdea>;
+      WHERE t.project_id=? ORDER BY ${TEAM_IDEA_ORDER}`).iterate(projectId) as Iterable<StoredIdea>;
     const ideas = Array.from(rows, ({ id, title, list, collectedAt, taken, cardId, description }): TeamIdeaRow => {
       const row = { id, title: safeArchiveTitle(title), list: list && safeArchiveTitle(list), collectedAt, taken: !!taken, ...(cardId && { cardId }) };
       if (!description.trim()) return row;
@@ -149,8 +155,18 @@ export function teamIdeaList(store: StudioStore, projectId: string, credential: 
       // A list or a paragraph loses its shape in one line, so the full text is worth opening too.
       return { ...row, excerpt, ...((excerpt.length < text.length || /\S\s*\n\s*\S/.test(description)) && { more: true as const }) };
     });
-    return { projectId, texts, ideas };
+    return { projectId, texts, ...(mayRelease(db, actor, projectId) && { arrange: true as const }), ideas };
   })();
+}
+
+/** The place is no edit. A reviewed plan stays valid, and neither a pause nor a running queue is touched. */
+export function orderTeamIdea(store: StudioStore, projectId: string, raw: unknown, credential: string) {
+  const change = checkedTeamIdeaOrder(raw);
+  return store.db.transaction(() => {
+    requireTeamTrelloAccess(store, projectId, credential);
+    placeTeamIdea(store.db, projectId, change);
+    return { projectId, ordered: true as const };
+  }).immediate();
 }
 
 export function teamIdeaText(store: StudioStore, projectId: string, id: string, credential: string): TeamIdeaText {
@@ -167,7 +183,8 @@ const line = (value: unknown, max: number): value is string => typeof value === 
 /** Keeps the known fields only, so that a newer team server may send more. */
 export function checkedTeamIdeaList(raw: unknown, projectId: string): TeamIdeaList {
   const value = raw as TeamIdeaList | null;
-  if (!value || value.projectId !== projectId || typeof value.texts !== 'boolean' || !Array.isArray(value.ideas) || value.ideas.length > limit)
+  if (!value || value.projectId !== projectId || typeof value.texts !== 'boolean' ||
+      value.arrange !== undefined && value.arrange !== true || !Array.isArray(value.ideas) || value.ideas.length > limit)
     throw Error(TEAM_ORDER_INVALID);
   const seen = new Set<string>();
   const ideas = value.ideas.map((row): TeamIdeaRow => {
@@ -180,7 +197,7 @@ export function checkedTeamIdeaList(raw: unknown, projectId: string): TeamIdeaLi
     const { id, title, list, collectedAt, taken, cardId, excerpt, more, hidden } = row;
     return { id, title, list, collectedAt, taken, ...(cardId && { cardId }), ...(excerpt && { excerpt }), ...(more && { more }), ...(hidden && { hidden }) };
   });
-  return { projectId, texts: value.texts, ideas };
+  return { projectId, texts: value.texts, ...(value.arrange && { arrange: true }), ideas };
 }
 
 export function checkedTeamIdeaText(raw: unknown, id: string): TeamIdeaText {

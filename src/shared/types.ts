@@ -609,6 +609,8 @@ export interface StudioAPI {
   /** Undefined when the team server cannot list the collected ideas yet. */
   teamIdeas(input: import('./team-trello').TeamTrelloScope): Promise<import('./team-trello').TeamIdeaList | undefined>;
   teamIdeaText(input: import('./team-trello').TeamTrelloScope & { ideaId: string }): Promise<import('./team-trello').TeamIdeaText>;
+  /** Only where the list says that this person may arrange it. */
+  orderTeamIdea(input: import('./team-trello').TeamTrelloScope & Omit<import('./team-trello').TeamIdeaOrder, 'action'>): Promise<void>;
   teamTransfer(input: import('./team-trello').TeamTransferRequest): Promise<import('./idea-transfer').IdeaTransfer | null | undefined>;
   previewTeamTrelloIdeas(input: import('./team-trello').TeamTrelloInput): Promise<TrelloImportPreview>;
   acceptTeamTrelloIdeas(input: import('./team-trello').TeamTrelloAccept): Promise<{created:number; skipped:number}>;

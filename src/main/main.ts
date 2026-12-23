@@ -1323,6 +1323,7 @@ function installIpc(): void {
   bind('convertIdeaToCard', (input: Parameters<StudioAPI['convertIdeaToCard']>[0]) => convertIdeaToCard(db, input));
   bind('teamIdeas', (input: Parameters<StudioAPI['teamIdeas']>[0]) => sharedIdeas(db, teamRemoteClient, input));
   bind('teamIdeaText', (input: Parameters<StudioAPI['teamIdeaText']>[0]) => teamRemoteClient.teamIdeaText(input));
+  bind('orderTeamIdea', (input: Parameters<StudioAPI['orderTeamIdea']>[0]) => teamRemoteClient.orderTeamIdea(input));
   bind('teamTransfer', (input: Parameters<StudioAPI['teamTransfer']>[0]) => sharedTransfer(db, teamRemoteClient, input));
   bind('previewTeamTrelloIdeas', (input: Parameters<StudioAPI['previewTeamTrelloIdeas']>[0]) => previewTeamTrelloIdeas(teamRemoteClient, input, trello));
   bind('acceptTeamTrelloIdeas', (input: Parameters<StudioAPI['acceptTeamTrelloIdeas']>[0]) => acceptTeamTrelloIdeas(teamRemoteClient, input, trello));

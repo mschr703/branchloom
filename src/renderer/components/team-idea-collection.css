@@ -30,6 +30,18 @@ button.team-idea-title:hover strong { color: var(--accent); }
 .team-ideas .text-button:not(.idea-transfer *) { min-height: 28px; padding: 2px 0; font-size: 13px; }
 .team-ideas :is(button, input, select, .team-idea-text):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .team-idea-more { margin-top: 8px; }
+.team-ideas header .team-idea-arrange { margin-left: auto; }
+.team-ideas .team-idea-lost { padding-bottom: 8px; color: var(--danger); }
+/* Arranging is a mode of its own, so the list stays quiet while reading. */
+.team-ideas > ul.arranging > li { position: relative; cursor: grab; }
+.team-ideas > ul > li.dragging { opacity: .55; }
+.team-ideas > ul > li[data-drop]::after { content: ''; position: absolute; right: 0; left: 0; height: 2px; background: var(--focus); pointer-events: none; }
+.team-ideas > ul > li[data-drop=before]::after { top: -1px; }
+.team-ideas > ul > li[data-drop=after]::after { bottom: -1px; }
+.team-idea-move { display: flex; flex: none; align-items: center; order: -1; margin-top: -4px; color: var(--muted); }
+:root[data-theme] .team-idea-move .icon-button { width: 30px; min-width: 30px; height: 30px; min-height: 30px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+:root[data-theme] .team-idea-move .icon-button:not(:disabled):hover { background: var(--surface-3, var(--surface-2)); color: var(--text); }
+:root[data-theme] .team-idea-move .icon-button:disabled { opacity: .3; }
 @container (max-width: 560px) {
   .team-idea-filter { flex-direction: column; align-items: stretch; gap: 8px; }
   .team-idea-filter input { flex: none; }
@@ -38,6 +50,13 @@ button.team-idea-title:hover strong { color: var(--accent); }
   .team-ideas > ul > li { flex-direction: column; align-items: stretch; gap: 2px; }
   .team-ideas ul.readable .team-idea-origin { padding-left: 20px; }
   .team-idea-origin { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: none; }
-  button.team-idea-title { min-height: 44px; margin-block: -8px; align-items: center; }
+  .team-ideas > ul.arranging > li { flex-flow: row wrap; align-items: center; }
+  .arranging .team-idea-main { flex: 1 1 100%; }
+  .arranging .team-idea-origin { flex: 1; min-width: 0; }
+  .team-idea-move { order: 1; margin-block: -6px; }
+  :root[data-theme] .team-idea-move .icon-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+  /* The touch area grows without pushing a title of two lines into the text below. */
+  button.team-idea-title { position: relative; }
+  button.team-idea-title::before { content: ''; position: absolute; inset: -12px 0; }
   .team-ideas .text-button:not(.idea-transfer *) { min-height: 44px; align-items: center; }
 }

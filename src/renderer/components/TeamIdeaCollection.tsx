@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { ArrowRight, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import type { TeamIdeaList, TeamIdeaRow, TeamTrelloScope } from '../../shared/team-trello';
 import { languageLocale } from '../language';
@@ -6,6 +6,7 @@ import { boardLabels } from '../board-language';
 import { knownFilters, matchesKnown, type KnownFilter } from '../idea-filters';
 import { useUiLanguage } from '../ui-language';
 import { IdeaTransferUndo } from './IdeaTransferUndo';
+import { useTeamIdeaOrder } from './TeamIdeaMove';
 import { ideasCopy } from './ideas-language';
 import { planningText } from './project-planning-language';
 import { teamKnowledgeText } from './team-knowledge-language';
@@ -35,14 +36,17 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
   const [source, setSource] = useState('all');
   const [known, setKnown] = useState<KnownFilter>('all');
   const [limit, setLimit] = useState(PAGE);
+  const [arranging, setArranging] = useState(false);
+  const [lost, setLost] = useState(false);
   useEffect(() => {
     if (typeof window.studio.teamIdeas !== 'function') return;
     let active = true, loadedAt = 0;
     async function load() {
       loadedAt = Date.now();
+      const before = order.changes();
       try {
         const { data } = await readConfirmedProject({ workspaceId, projectId, expectedMemberId }, scope => window.studio.teamIdeas(scope));
-        if (active) setResult({ list: data });
+        if (active && before === order.changes()) setResult({ list: data });
       } catch { if (active) setResult({ failed: true }); }
     }
     // The list can be large, so it follows the window instead of a timer. The page around it keeps checking the access.
@@ -66,6 +70,15 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
   const hits = ideas.filter(idea => shownIn(idea, stage) && (source === 'all' || 'list:' + idea.list === source) && matchesKnown(idea, knownOptions ? known : 'all') &&
     (!term || [idea.title, idea.excerpt].some(text => text?.toLowerCase().includes(term))));
   const reload = () => setEpoch(value => value + 1);
+  const order = useTeamIdeaOrder({ shown: hits, send: (ideaId, targetId, after) => window.studio.orderTeamIdea({ workspaceId, projectId, expectedMemberId, ideaId, targetId, after }),
+    onMove(place, index) {
+      setLost(false);
+      setResult(current => current?.list ? { list: { ...current.list, ideas: place(current.list.ideas) } } : current);
+      setLimit(value => Math.max(value, index + 1));
+    },
+    onLost() { setLost(true); reload(); } });
+  // Only open ideas wait for a decision. The board has its own order.
+  const mayArrange = !!list?.arrange && stage === 'open' && (arranging || hits.length > 1), active = mayArrange && arranging;
 
   if (result?.failed) return <section className="team-ideas" aria-label={trello('collection')}><p role="alert">{trello('listGone')}{' '}
     <button type="button" className="text-button" onClick={reload}>{t.retry}</button></p></section>;
@@ -77,6 +90,8 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
   return <section className="team-ideas" aria-label={trello('collection')}>
     <header>
       <h2>{trello('collection')} <span>{ideas.length}</span></h2>
+      {mayArrange && <button type="button" className="text-button team-idea-arrange" onClick={() => { setArranging(!active); setLost(false); }}>
+        {trello(active ? 'arranged' : 'arrange')}</button>}
       <button type="button" className="icon-button" onClick={reload} aria-label={common('refresh')} title={common('refresh')}><RefreshCw size={15} aria-hidden /></button>
     </header>
     <div className="team-idea-filter">
@@ -102,14 +117,19 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
     {wayBack}
     {knownOptions && <small className="team-idea-rule">{trello('ownReview')}</small>}
     {!list!.texts && <small className="team-idea-rule">{trello('textsFor')}</small>}
-    {!hits.length ? <p role="status">{t.noMatches}</p> : <ul className={list!.texts ? 'readable' : undefined}>{hits.slice(0, limit).map(idea =>
-      <TeamIdea key={idea.id} idea={idea} scope={{ workspaceId, projectId, expectedMemberId }} locale={locale} onOpenCard={onOpenCard} />)}</ul>}
+    {active && <small className="team-idea-rule">{trello('orderFor')}</small>}
+    {lost && <p role="alert" className="team-idea-lost">{trello('orderLost')}</p>}
+    <p className="sr-only" aria-live="polite">{active && order.placed}</p>
+    {!hits.length ? <p role="status">{t.noMatches}</p> : <ul ref={order.list} className={[list!.texts && 'readable', active && 'arranging'].filter(Boolean).join(' ') || undefined}>{hits.slice(0, limit).map(idea =>
+      <TeamIdea key={idea.id} idea={idea} scope={{ workspaceId, projectId, expectedMemberId }} locale={locale} onOpenCard={onOpenCard}
+        {...(active && { row: order.row(idea), controls: order.controls(idea) })} />)}</ul>}
     {hits.length > limit && <button type="button" className="text-button team-idea-more" onClick={() => setLimit(value => value + PAGE)}>
       {common('more')} <span>{hits.length - limit}</span></button>}
   </section>;
 }
 
-function TeamIdea({ idea, scope, locale, onOpenCard }: { idea: TeamIdeaRow; scope: TeamTrelloScope; locale: string; onOpenCard?: Props['onOpenCard'] }) {
+function TeamIdea({ idea, scope, locale, onOpenCard, row, controls }: { idea: TeamIdeaRow; scope: TeamTrelloScope; locale: string; onOpenCard?: Props['onOpenCard'];
+  row?: ComponentProps<'li'>; controls?: ReactNode }) {
   const language = useUiLanguage();
   const t = ideasCopy[language], trello = teamTrelloText(language);
   const { review } = idea;
@@ -132,7 +152,7 @@ function TeamIdea({ idea, scope, locale, onOpenCard }: { idea: TeamIdeaRow; scop
   }
   const Chevron = open ? ChevronDown : ChevronRight;
   const { cardId } = idea;
-  return <li>
+  return <li {...row}>
     <div className="team-idea-main">
       {idea.more ? <button type="button" className="team-idea-title" aria-expanded={open} onClick={toggle}>
         <Chevron size={15} aria-hidden /><strong><bdi>{idea.title}</bdi></strong></button>
@@ -149,5 +169,6 @@ function TeamIdea({ idea, scope, locale, onOpenCard }: { idea: TeamIdeaRow; scop
       {cardId && onOpenCard && <button type="button" className="text-button" aria-label={t.cardLink.replace('{title}', () => idea.title)}
         onClick={() => onOpenCard(cardId)}>{t.openCard} <ArrowRight size={14} aria-hidden /></button>}
     </div>
+    {controls}
   </li>;
 }

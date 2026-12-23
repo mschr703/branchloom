@@ -15,8 +15,9 @@ export type TeamIdeaRow = {
   /** What this person decided while planning. It comes from this device and never travels to the team server. */
   review?:{ kind?:import('./project-planning').PlanningKind; area?:string; priority?:import('./types').CardPriority };
 };
-/** texts tells whether this reader may open descriptions at all. */
-export type TeamIdeaList = { projectId:string; texts:boolean; ideas:TeamIdeaRow[] };
+/** texts tells whether this reader may open descriptions at all, arrange whether they may change the order for everyone. */
+export type TeamIdeaList = { projectId:string; texts:boolean; arrange?:true; ideas:TeamIdeaRow[] };
+export type TeamIdeaOrder = { action:'order'; ideaId:string; targetId:string; after:boolean };
 export type TeamIdeaText = { id:string; description:string };
 export type TeamTrelloScope = { projectId:string; workspaceId:string; expectedMemberId:string };
 export type TeamTrelloInput = TeamTrelloScope & (
