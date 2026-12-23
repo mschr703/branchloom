@@ -57,7 +57,7 @@ export function ProjectPlanningButton({ scope, language, disabled, limitation, c
   useRequestedPlanning(scope, !disabled && !limitation && !chatGoal, () => setOpened({ key }));
   if (typeof window === 'undefined' || typeof window.studio?.projectPlanning !== 'function') return null;
   const locale = language ?? uiLanguage;
-  const title = planningText(locale, scope.source === 'ideas')(organize ? 'organize' : chatGoal ? 'fromChat' : scope.source === 'ideas' ? 'collection' : 'title');
+  const title = planningText(locale, scope.source === 'ideas')(organize ? 'organize' : chatGoal ? 'fromChat' : scope.source === 'ideas' && !chosen?.length ? 'collection' : 'title');
   return <>
     <button className={className + ' pp-open'} type="button" disabled={disabled} aria-haspopup="dialog" title={boardMenu ? title : undefined}
       onClick={event => {
