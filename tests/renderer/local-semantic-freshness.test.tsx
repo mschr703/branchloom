@@ -28,7 +28,7 @@ async function fixture(panel = false) {
     searchProjectMemoryIndex: vi.fn(async (input: ProjectMemorySearchInput) => input.activeTasksOnly ? read() : page([])),
     localKnowledgeSearchModels: vi.fn().mockResolvedValue([model]),
     searchLocalKnowledge: vi.fn<(input: SemanticSearchRequest) => Promise<SemanticSearchResult>>().mockReturnValue(comparison.promise),
-    stopLocalKnowledge: vi.fn().mockResolvedValue(undefined),
+    askLocalKnowledge: vi.fn(), stopLocalKnowledge: vi.fn().mockResolvedValue(undefined),
   };
   vi.stubGlobal('studio', api);
   const host = document.body.appendChild(document.createElement('div'));
@@ -37,7 +37,7 @@ async function fixture(panel = false) {
     await act(async () => { root.unmount(); });
     host.remove(); vi.unstubAllGlobals();
   });
-  const results = vi.fn(), revoked = vi.fn();
+  const results = vi.fn(), revoked = vi.fn(), open = vi.fn(), reveal = vi.fn();
   let token = 0;
   const refresh = async () => {
     await act(async () => {
@@ -50,7 +50,7 @@ async function fixture(panel = false) {
   const boxes = () => Array.from(host.querySelectorAll<HTMLInputElement>('input[type=checkbox]'));
   if (panel) {
     await act(async () => {
-      root.render(<LocalKnowledgeSearch projectId="p" revision="v1" localTaskComparison onReveal={vi.fn()} />);
+      root.render(<LocalKnowledgeSearch projectId="p" revision="v1" localTaskComparison onOpenCard={open} onReveal={reveal} />);
     });
     await click(button('Ähnliche Karten'));
   } else await refresh();
@@ -62,7 +62,7 @@ async function fixture(panel = false) {
     });
   }
   await click(button('Alle auswählen'));
-  return { api, host, read, refresh, results, revoked, comparison, select, boxes, button };
+  return { api, host, read, refresh, results, revoked, comparison, select, boxes, button, open, reveal };
 }
 
 it.each(['focus', 'Enter'])('rechecks the preview on %s and preserves choices across reordering', async trigger => {
@@ -184,4 +184,50 @@ it.each(['removed', 'blocked', 'failed', 'revoked'])('cancels the request and ig
   await comparison.finish({ ids: ['a'] });
   expect(results).not.toHaveBeenCalled();
   expect(api.searchLocalKnowledge).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { action: 'Quelle öffnen', change: 'removed' },
+  { action: 'Im Graphen zeigen', change: 'edited' },
+])('drops only the $change preview selection after a rejected keyword jump via $action', async ({ action, change }) => {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  const { host, api, read, boxes, open, reveal } = await fixture(true);
+  const keyword = { ...first, snippet: 'Keyword excerpt with Marker' };
+  let words = [keyword, second];
+  api.searchProjectMemoryIndex.mockImplementation(async ({ kind, activeTasksOnly }) =>
+    activeTasksOnly ? read() : page(kind === 'task' ? words : []));
+  const search = host.querySelector<HTMLInputElement>('input[type=search]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Marker');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(160); });
+
+  const preview = () => host.querySelector('.local-semantic-search')!;
+  const selected = () => boxes().filter(box => box.checked).map(box => box.value);
+  const hit = Array.from(host.querySelectorAll('ul[aria-label="Fundstellen"] li'))
+    .find(row => row.querySelector('bdi')?.textContent === first.title)!;
+  expect(hit.textContent).toContain(keyword.snippet);
+  expect(preview().textContent).toContain(first.snippet);
+  expect(selected()).toEqual([first.sourceId, second.sourceId]);
+
+  const updated = { ...first, title: 'Revised title', snippet: 'Current Marker excerpt', updatedAt: '2026-03-02T10:00:00Z' };
+  words = change === 'removed' ? [second] : [{ ...updated, snippet: 'Marker in the updated word index' }, second];
+  read.mockResolvedValue(page(change === 'removed' ? [second] : [updated, second]));
+  await click(Array.from(hit.querySelectorAll('button')).find(button => button.textContent?.trim() === action)!);
+
+  expect(open).not.toHaveBeenCalled();
+  expect(reveal).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain(keyword.snippet);
+  expect(host.textContent).not.toContain(first.title);
+  expect(host.textContent).not.toContain(first.snippet);
+  expect(selected()).toEqual([second.sourceId]);
+  if (change === 'removed') expect(boxes().map(box => box.value)).toEqual([second.sourceId]);
+  else {
+    expect(preview().textContent).toContain(updated.snippet);
+    expect(boxes().find(box => box.value === first.sourceId)?.checked).toBe(false);
+  }
+  expect(api.searchLocalKnowledge).not.toHaveBeenCalled();
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
 });

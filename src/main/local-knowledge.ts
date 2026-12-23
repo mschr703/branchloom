@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { MAX_KNOWLEDGE_QUESTION, MAX_KNOWLEDGE_SOURCES, MAX_SEMANTIC_TASKS, type KnowledgeAnswer, type KnowledgeModel,
   type KnowledgeRequest, type KnowledgeTarget, type SearchModel, type SemanticSearchRequest,
   type SemanticSearchResult } from '../shared/local-knowledge';
@@ -80,7 +81,7 @@ async function boundedJSON(response: Response, limit: number) {
   } finally { reader.releaseLock(); }
 }
 
-function excerpts(store: StudioStore, input: LocalRequest, embedding: boolean) {
+function excerpts(store: StudioStore, input: LocalRequest, embedding: boolean, taskVersions: Map<string, string>) {
   const { projectId, query, sources } = input;
   if (!Array.isArray(sources) || !sources.length || sources.length > (embedding ? MAX_SEMANTIC_TASKS : MAX_KNOWLEDGE_SOURCES) ||
     typeof query !== 'string' || query.length > 160) throw Error('KNOWLEDGE_STALE');
@@ -108,10 +109,19 @@ function excerpts(store: StudioStore, input: LocalRequest, embedding: boolean) {
       hit.updatedAt !== source.updatedAt || hit.archived !== source.archived) throw Error('KNOWLEDGE_STALE');
     const card = store.card(hit.cardId);
     if (card.projectId !== projectId || card.title !== hit.title || trashed.get(card.id)) throw Error('KNOWLEDGE_STALE');
-    if (hit.kind === 'task' && readProjectMemorySource(store, { projectId, kind: 'task', sourceId: hit.sourceId })?.body !==
-      taskSearchBody(card.description, card.priority, card.labels)) throw Error('KNOWLEDGE_STALE');
+    if (hit.kind === 'task') {
+      const body = taskSearchBody(card.description, card.priority, card.labels);
+      if (hit.updatedAt !== card.updatedAt ||
+        readProjectMemorySource(store, { projectId, kind: 'task', sourceId: hit.sourceId })?.body !== body)
+        throw Error('KNOWLEDGE_STALE');
+      // A refresh can replace the indexed body without changing the timestamp or the visible excerpt.
+      const version = createHash('sha256')
+        .update(JSON.stringify([card.columnId, card.archivedAt, card.completedAt])).update(body).digest('hex');
+      if (taskVersions.has(card.id) && taskVersions.get(card.id) !== version) throw Error('KNOWLEDGE_STALE');
+      taskVersions.set(card.id, version);
+    }
     if (semantic) {
-      if (hit.archived || card.archivedAt !== null || hit.updatedAt !== card.updatedAt ||
+      if (hit.archived || card.archivedAt !== null ||
         hit.path !== null || hit.gitRef !== null || hit.sessionId !== null || hit.cardId !== hit.sourceId ||
         hit.title.length > 600 || hit.snippet.length > 240) throw Error('KNOWLEDGE_STALE');
       checkSemanticText(hit.title);
@@ -208,12 +218,13 @@ export class LocalKnowledge {
     this.running.set(projectId, { requestId, controller });
     try {
       const embedding = capability === 'embedding';
-      const sources = excerpts(this.store, input, embedding);
+      const taskVersions = new Map<string, string>();
+      const sources = excerpts(this.store, input, embedding, taskVersions);
       const approved = JSON.stringify(input);
       const recheck = () => {
         signal.throwIfAborted();
         if (JSON.stringify(input) !== approved) throw Error('KNOWLEDGE_STALE');
-        excerpts(this.store, input, embedding);
+        excerpts(this.store, input, embedding, taskVersions);
       };
       const verifyModel = async () => {
         const installed = await this.installed(signal);

@@ -77,6 +77,52 @@ it('opens an empty private composer, selects a local profile and sends only deli
   expect(f.onPrivateWork).toHaveBeenLastCalledWith(true);
 });
 
+it('preserves the card selected before the first agent and submits the untouched draft only on Enter', async () => {
+  const f = await fixture();
+  const draft = 'Review the waterwheel.\nWhich change comes next?';
+  const card = () => f.host.querySelectorAll('select')[1]!;
+  await f.type(draft);
+  await f.type('card', card());
+  expect(card().value).toBe('card');
+  const waiting = Promise.withResolvers<PrivateChatView>();
+  f.api.mockReturnValueOnce(waiting.promise);
+  await f.type('agent', f.host.querySelector('select')!);
+  expect(f.api).toHaveBeenLastCalledWith({ ...f.scope, action: 'select', agentId: 'agent', ticket: 'ticket' });
+  // The refreshed list has a different first card with the same title.
+  await act(async () => waiting.resolve({ ...f.profile, ticket: 'selected', agentId: 'agent',
+    cards: [{ id: 'other', title: 'Waterwheel', column: 'Review' }, ...f.profile.cards] }));
+  expect(card().value).toBe('card');
+  expect(f.field().value).toBe(draft);
+  expect(f.api.mock.calls.map(([command]) => command.action)).toEqual(['open', 'select']);
+  await f.enter();
+  expect(f.api).toHaveBeenLastCalledWith({ ...f.scope, action: 'ask', ticket: 'selected',
+    agentId: 'agent', question: draft, cardId: 'card', confirmed: true, language: 'de' });
+  expect(f.api.mock.calls.filter(([command]) => command.action === 'ask')).toHaveLength(1);
+});
+
+it.each([true, false])('blocks submission if agent selection loses the chosen card (replacement available %s)', async replacement => {
+  const draft = 'What changed on this card?';
+  const f = await fixture(draft);
+  await f.type('card', f.host.querySelectorAll('select')[1]!);
+  f.api.mockResolvedValueOnce({ ...f.profile, ticket: 'selected', agentId: 'agent',
+    cards: replacement ? [{ id: 'other', title: 'Waterwheel', column: 'Review' }] : [] });
+  await f.type('agent', f.host.querySelector('select')!);
+  expect(f.field().value).toBe(draft);
+  const send = sendButton(f.field())!.button;
+  expect(send.disabled).toBe(true);
+  await act(async () => send.click());
+  await f.enter();
+  expect(f.api.mock.calls.some(([command]) => command.action === 'ask')).toBe(false);
+  expect(f.field().value).toBe(draft);
+  if (replacement) {
+    await f.type('other', f.host.querySelectorAll('select')[1]!);
+    expect(f.api.mock.calls.some(([command]) => command.action === 'ask')).toBe(false);
+    await f.enter();
+    expect(f.api).toHaveBeenLastCalledWith({ ...f.scope, action: 'ask', ticket: 'selected',
+      agentId: 'agent', question: draft, cardId: 'other', confirmed: true, language: 'de' });
+  }
+});
+
 it('retains the explicit handoff as a draft, then hides all private text on loss of project access', async () => {
   const f = await fixture('Private draft', true);
   expect(f.api).toHaveBeenCalledOnce();
@@ -204,16 +250,36 @@ it('stays quiet behind another tab and shows an answer only after checking acces
   expect(document.activeElement).toBe(f.field());
 });
 
+it('waits for access to the returned conversation when an answer crosses two tab changes', async () => {
+  const f = await fixture('Private question', true);
+  const answer = Promise.withResolvers<PrivateChatView>();
+  f.api.mockReturnValueOnce(answer.promise);
+  await f.enter();
+  await f.show(undefined, '', false);
+  await f.show();
+  const access = Promise.withResolvers<null>();
+  f.api.mockReturnValueOnce(access.promise);
+  await act(async () => answer.resolve({ ...f.profile, ticket: 'reply', answer: 'New answer' }));
+  expect(f.api).toHaveBeenLastCalledWith({ ...f.scope, action: 'check', ticket: 'reply' });
+  expect(f.host.textContent).not.toContain('New answer');
+  await act(async () => access.resolve(null));
+  expect(f.host.textContent).toContain('New answer');
+  expect(f.api.mock.calls.filter(([command]) => command.action === 'ask')).toHaveLength(1);
+});
+
 it('starts over on request and keeps only the unsent question', async () => {
   const f = await fixture('First question', true);
   const restart = () => [...f.host.querySelectorAll('button')].find(row => row.textContent === 'Neues Gespräch');
   expect(restart()).toBeUndefined();
   await f.enter();
   await f.type('Unsent follow-up');
+  await f.type('card', f.host.querySelectorAll('select')[1]!);
+  expect(f.host.querySelectorAll('select')[1]!.value).toBe('card');
   await act(async () => restart()!.click());
   expect(f.api).toHaveBeenLastCalledWith({ ...f.scope, action: 'open' });
   expect(f.host.textContent).not.toMatch(/First question|Only this reader/);
   expect(f.field().value).toBe('Unsent follow-up');
+  expect(f.host.querySelectorAll('select')[1]!.value).toBe('');
 });
 
 it('starts empty for another member and ends the previous conversation', async () => {

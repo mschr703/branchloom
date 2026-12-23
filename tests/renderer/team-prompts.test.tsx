@@ -8,7 +8,7 @@ import { teamPromptText } from '../../src/renderer/components/team-prompt-langua
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { LanguagePreference } from '../../src/renderer/language';
 import type { RoleScope } from '../../src/shared/custom-roles';
-import { personalPromptLimit, type PersonalPrompt, type PersonalPromptRequest } from '../../src/shared/personal-prompts';
+import { personalPromptLimit, type PersonalPrompt, type PersonalPromptRequest, type PersonalPromptResult } from '../../src/shared/personal-prompts';
 import type { TeamPromptEntry, TeamPromptInput, TeamPromptLibrary, TeamPromptResult } from '../../src/shared/team-prompts';
 
 const uuid = (n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -48,7 +48,7 @@ async function setup({entries=[published,mine],admin=false,prompts=[saved],langu
   entries?:TeamPromptEntry[]; admin?:boolean; prompts?:PersonalPrompt[]; language?:LanguagePreference; project?:RoleScope;
 }={}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
-  const personalPrompts = vi.fn(async (request:PersonalPromptRequest)=>{
+  const personalPrompts = vi.fn(async (request:PersonalPromptRequest):Promise<PersonalPromptResult>=>{
     if (request.action==='save') prompts=[...prompts,{...request.prompt,id:uuid(10)}];
     return {library:{revision,prompts}};
   });
@@ -149,13 +149,107 @@ it('searches and sorts locally, then opens a rechecked publication as an unsaved
   expect(document.querySelector<HTMLInputElement>('dialog input')?.value).toBe(published.prompt.name);
   expect(document.querySelector('textarea')?.value).toBe(published.prompt.message);
   expect(document.querySelector<HTMLInputElement>('input[type=checkbox]')?.checked).toBe(false);
-  expect(personalPrompts).toHaveBeenCalledTimes(1);
+  expect(personalPrompts.mock.calls).toEqual([[{...scope,action:'read'}],[{...scope,action:'read'}]]);
   await click('Save');
   expect(personalPrompts).toHaveBeenLastCalledWith({...scope,action:'save',revision,
     prompt:{...published.prompt,favorite:false}});
   expect(teamPrompts).toHaveBeenCalledTimes(2);
   expect(insert).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
+});
+
+it('rechecks the private revision after a failed proposal and keeps edits across a second conflict',async()=>{
+  const {teamPrompts,personalPrompts,submit,insert}=await setup();
+  const confirm=vi.fn(()=>false);
+  vi.stubGlobal('confirm',confirm);
+  await click(saved.name);
+  await click('Suggest as a team template');
+  teamPrompts.mockResolvedValueOnce({error:'changed'});
+  await click('Send copy for review');
+  expect(document.querySelector('dialog [role=alert]')).not.toBeNull();
+  await click('Reload');
+  await click(published.prompt.name);
+
+  const other={...saved,name:'Edited elsewhere'};
+  personalPrompts.mockResolvedValueOnce({library:{revision:uuid(30),prompts:[other]}});
+  await click('Open private copy');
+  expect(personalPrompts.mock.calls).toEqual([[{...scope,action:'read'}],[{...scope,action:'read'}]]);
+  expect(document.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe(published.prompt.message);
+  const draft={name:'Local checklist',message:'Review {project} and {card}.',icon:'idea',favorite:false};
+  await type('input',draft.name);
+  await type('textarea',draft.message);
+  await click('Idea');
+  personalPrompts.mockResolvedValueOnce({error:'changed'});
+  await click('Save');
+  expect(personalPrompts).toHaveBeenLastCalledWith({...scope,action:'save',revision:uuid(30),prompt:draft});
+
+  personalPrompts.mockResolvedValueOnce({library:{revision:uuid(31),prompts:[{...other,name:'Updated again'}]}});
+  await click('Reload');
+  expect(confirm).not.toHaveBeenCalled();
+  expect(text()).toContain('Private copy · not saved yet');
+  expect(document.querySelector<HTMLInputElement>('dialog input')?.value).toBe(draft.name);
+  expect(document.querySelector('textarea')?.value).toBe(draft.message);
+  expect(button('Idea').getAttribute('aria-pressed')).toBe('true');
+  expect(personalPrompts.mock.calls.map(([request])=>request.action)).toEqual(['read','read','save','read']);
+  expect(personalPrompts).toHaveBeenLastCalledWith({...scope,action:'read'});
+  expect(teamPrompts.mock.calls.map(([request])=>request.operation.action)).toEqual(['propose','read','read']);
+  expect(submit).not.toHaveBeenCalled();
+  expect(insert).not.toHaveBeenCalled();
+
+  await click('Save');
+  expect(personalPrompts).toHaveBeenCalledTimes(5);
+  expect(personalPrompts).toHaveBeenLastCalledWith({...scope,action:'save',revision:uuid(31),prompt:draft});
+  expect(teamPrompts).toHaveBeenCalledTimes(3);
+  expect(submit).not.toHaveBeenCalled();
+  expect(insert).not.toHaveBeenCalled();
+});
+
+it.each(['open','reload'])('hides the copy if the private access check fails on %s',async stage=>{
+  const {personalPrompts,teamPrompts,submit,insert}=await setup();
+  await click('Team templates');
+  await click(published.prompt.name);
+  if (stage==='reload') {
+    await click('Open private copy');
+    await type('textarea','Unsaved local wording');
+    personalPrompts.mockResolvedValueOnce({error:'changed'});
+    await click('Save');
+  }
+  personalPrompts.mockResolvedValueOnce({error:'unavailable'});
+  await click(stage==='open' ? 'Open private copy' : 'Reload');
+  expect(personalPrompts).toHaveBeenLastCalledWith({...scope,action:'read'});
+  expect(document.querySelector('dialog [role=alert]')).not.toBeNull();
+  expect(document.querySelector('dialog textarea')).toBeNull();
+  expect(find('Save')).toBeUndefined();
+  for (const hidden of [saved.name,saved.message,published.prompt.name,published.prompt.message,'Unsaved local wording']) {
+    expect(text()).not.toContain(hidden);
+  }
+  expect(personalPrompts.mock.calls.filter(([request])=>request.action==='save')).toHaveLength(stage==='open' ? 0 : 1);
+  expect(teamPrompts.mock.calls.every(([request])=>request.operation.action==='read')).toBe(true);
+  expect(submit).not.toHaveBeenCalled();
+  expect(insert).not.toHaveBeenCalled();
+});
+
+it('ignores a late private library check for a copy after switching projects',async()=>{
+  const {personalPrompts,render}=await setup();
+  await click('Team templates');
+  await click(published.prompt.name);
+  const pendingRead=Promise.withResolvers<PersonalPromptResult>();
+  personalPrompts.mockReturnValueOnce(pendingRead.promise);
+  await click('Open private copy');
+  expect(personalPrompts.mock.calls).toEqual([[{...scope,action:'read'}],[{...scope,action:'read'}]]);
+  expect(document.querySelector('dialog textarea')).toBeNull();
+
+  const next={...scope,projectId:uuid(32)};
+  personalPrompts.mockResolvedValueOnce({library:{revision:null,prompts:[]}});
+  await render(next);
+  expect(personalPrompts).toHaveBeenLastCalledWith({...next,action:'read'});
+  await click('New prompt');
+  await type('textarea','Draft for the next project');
+  await act(async()=>pendingRead.resolve({library:{revision:uuid(33),prompts:[saved]}}));
+  expect(document.querySelector('textarea')?.value).toBe('Draft for the next project');
+  expect(text()).not.toContain(published.prompt.name);
+  expect(text()).not.toContain(saved.name);
+  expect(personalPrompts.mock.calls.every(([request])=>request.action==='read')).toBe(true);
 });
 
 it.each([

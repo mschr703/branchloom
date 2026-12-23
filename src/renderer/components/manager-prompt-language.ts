@@ -8,6 +8,8 @@ export const managerPrompts = ['board', 'models', 'ideas', 'repeats'] as const;
 export type ManagerPrompt = typeof managerPrompts[number];
 
 const words = {
+  missingCard: line('Karte nicht mehr verfügbar. Bitte neu wählen.', 'Card unavailable. Choose again.',
+    'Carte indisponible. Choisissez à nouveau.', '卡片已不可用，请重新选择。', 'Карточка недоступна. Выберите заново.'),
   library: line('Meine Prompts','My prompts','Mes modèles','我的提问模板','Мои запросы'),
   open: line('Prompts', 'Prompts', 'Suggestions', '提问模板', 'Запросы'),
   search: line('Befehl suchen', 'Search commands', 'Rechercher une commande', '搜索命令', 'Поиск команд'),

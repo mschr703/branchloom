@@ -26,7 +26,7 @@ import { mentionsBoard } from './chat-board-context';
 import { ProjectChatInfo } from './ProjectChatInfo';
 import { CardCaptureCompare } from './ProjectResultCaptures';
 import { ProjectPlanningButton } from './ProjectPlanning';
-import { ManagerPrompts } from './ManagerPrompts';
+import { ManagerPrompts, useManagerPromptChoice } from './ManagerPrompts';
 import { ConversationPlanButton } from './ConversationPlan';
 import { withShortcut } from '../shortcut-language';
 import { ariaShortcut, isShortcut } from '../shortcuts';
@@ -156,6 +156,8 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   const showPrompts = active && agentReady && !runScope && !followRun && !queueRequest
     && (workspaceId === undefined || workspaceId === snapshot.team?.workspaceId);
   const planningScope = useChatPlanningScope(projectId, snapshot.team, threadId, active && (!!latest?.organize || showPrompts));
+  const promptChoice = useManagerPromptChoice(message, planningScope === undefined ? undefined :
+    JSON.stringify([projectId, threadId, planningScope?.team?.workspaceId, planningScope?.team?.expectedMemberId, recipient?.key]));
   // Legacy histories carry no recipient. Require consent before continuing them, too.
   const checkRecipient = !!recipient && ((!!message.trim() && draftKey !== recipient.key)
     || (!!latest && (historyKey ?? latest.recipientKey) !== recipient.key));
@@ -572,7 +574,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
         <form className={locked ? 'project-chat-compose is-locked' : 'project-chat-compose'} onSubmit={event => void ask(event)}>
           {showPrompts && planningScope &&
             <ManagerPrompts key={JSON.stringify([projectId, threadId, planningScope.team?.workspaceId, planningScope.team?.expectedMemberId])}
-              mode={snapshot.team ? 'host' : undefined} scope={planningScope} project={snapshot.project.name}
+              mode={snapshot.team ? 'host' : undefined} scope={planningScope} project={snapshot.project.name} choice={promptChoice}
               hasCards={snapshot.cards.some(row => !row.archivedAt && !row.completedAt)} partial={snapshot.cards.length > 300}
               disabled={busy || (!!snapshot.team && !canDiscuss)} text={message} onDraft={suggestQuestion} onPlanApplied={onPlanApplied} />}
           {runScope && <button className="project-chat-card-reference" type="button" disabled={busy}

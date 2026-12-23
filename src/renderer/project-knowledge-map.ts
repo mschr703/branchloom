@@ -43,17 +43,24 @@ export function visibleKnowledgeSessionNotes(groups: readonly KnowledgeMapGroup[
   return { links, hidden };
 }
 
-/** Prefer indexed files that a visible task explicitly uses; other files remain discoverable. */
-export function visibleKnowledgeCodeFiles(sources: ProjectMemoryMapSources | null, references: readonly CardContextReference[], query = '', limit = 8): ProjectMemoryMapSources['codeFiles'] {
+/** Prefer indexed files that a visible task explicitly uses. Keep a selected match when references arrive late. */
+export function visibleKnowledgeCodeFiles(sources: ProjectMemoryMapSources | null, references: readonly CardContextReference[],
+  query = '', limit = 8, selectedPath?: string): ProjectMemoryMapSources['codeFiles'] {
   if (!sources) return [];
   const term = query.trim().toLocaleLowerCase();
   const fileRefs = new Set(references.filter((reference) => reference.kind === 'file').map((reference) => reference.target.replaceAll('\\', '/').toLocaleLowerCase()));
   const folderRefs = references.filter((reference) => reference.kind === 'folder').map((reference) => `${reference.target.replaceAll('\\', '/').replace(/\/$/, '').toLocaleLowerCase()}/`);
-  return sources.codeFiles.filter((file) => !term || file.path.toLocaleLowerCase().includes(term))
+  const matches = sources.codeFiles.filter((file) => !term || file.path.toLocaleLowerCase().includes(term))
     .sort((a, b) => {
       const priority = (path: string) => fileRefs.has(path.toLocaleLowerCase()) ? 0 : folderRefs.some((folder) => path.toLocaleLowerCase().startsWith(folder)) ? 1 : 2;
       return priority(a.path) - priority(b.path) || a.path.localeCompare(b.path);
-    }).slice(0, limit);
+    });
+  const visible = matches.slice(0, limit);
+  if (selectedPath && visible.length && !visible.some(file => file.path === selectedPath)) {
+    const selected = matches.find(file => file.path === selectedPath);
+    if (selected) visible[visible.length - 1] = selected;
+  }
+  return visible;
 }
 
 /** Only saved card IDs are edges. Text similarity never creates a relationship. */

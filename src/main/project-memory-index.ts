@@ -270,11 +270,16 @@ function saveState(store: StudioStore, projectId: string, input: Omit<StateRow, 
 // Resolve the current card before ranking or limiting matches. Two edits can share a timestamp.
 // A recent item exposes just the first 220 characters. A match, detail or model input needs the entire text.
 const currentBody = 'memory_task_body(c.description, c.priority, c.labels_json)';
+// A move can change a task's date without changing its indexed text. Use the live date before LIMIT.
+const sourceCard = `LEFT JOIN cards c ON s.kind = 'task' AND c.id = s.source_id AND c.project_id = s.project_id`;
+// If only the prefix still matches, the preview belongs to the old revision until it is reindexed.
+const sourceTime = `CASE WHEN c.id IS NULL OR c.updated_at = s.updated_at THEN s.updated_at
+  WHEN s.body = ${currentBody} THEN c.updated_at ELSE s.updated_at END`;
 function visibleIndexRow(preview: boolean) {
   const match = preview ? `substr(s.body, 1, 220) = substr(${currentBody}, 1, 220)` : `s.body = ${currentBody}`;
-  return `(s.kind != 'task' OR EXISTS (
-    SELECT 1 FROM cards c WHERE c.id = s.source_id AND c.project_id = s.project_id AND c.title = s.title
-      AND NOT EXISTS (SELECT 1 FROM local_card_trash WHERE card_id = c.id) AND ${match}))`;
+  // SQLite can evaluate both sides of AND. Never pass a missing left-join row to memory_task_body.
+  return `CASE WHEN s.kind != 'task' THEN 1 WHEN c.id IS NULL THEN 0
+    ELSE c.title = s.title AND NOT EXISTS (SELECT 1 FROM local_card_trash WHERE card_id = c.id) AND ${match} END`;
 }
 
 type Counts = ProjectMemoryIndexStatus['counts'];
@@ -287,7 +292,7 @@ function visibleCounts(db: Database.Database, projectId: string): Counts {
   const cached = lastCounts.get(db);
   if (cached?.projectId === projectId && cached.version === version) return { ...cached.counts };
   const counts: Counts = { task: 0, conversation: 0, commit: 0, code: 0 };
-  for (const item of db.prepare(`SELECT s.kind, COUNT(*) AS count FROM project_memory_sources s
+  for (const item of db.prepare(`SELECT s.kind, COUNT(*) AS count FROM project_memory_sources s ${sourceCard}
     WHERE s.project_id = ? AND ${visibleIndexRow(true)} GROUP BY s.kind`).all(projectId) as Array<{ kind: 'task' | 'commit' | 'code'; count: number }>) counts[item.kind] = item.count;
   counts.conversation = (db.prepare(`SELECT COUNT(*) AS count FROM sessions s JOIN cards c ON c.id = s.card_id
     WHERE s.project_id = ? AND s.state != 'running' AND s.output != '' AND ${memorySessionFilter}`).get(projectId) as { count: number }).count;
@@ -399,16 +404,18 @@ export function searchProjectMemoryIndex(store: StudioStore, input: ProjectMemor
   if (!['all', 'task', 'conversation', 'commit', 'code'].includes(kind)) throw new Error('Ungültige Quelle.');
   const sourceRef = currentIndex(store, input.projectId)?.git_ref ?? null;
   const rows = expression
-    ? store.db.prepare(`SELECT s.kind, s.source_id, s.title, s.updated_at, s.git_ref, s.source_path,
+    ? store.db.prepare(`SELECT s.kind, s.source_id, s.title, ${sourceTime} AS updated_at, s.git_ref, s.source_path,
         snippet(project_memory_source_fts, 1, '', '', ' … ', 22) AS snippet
-        FROM project_memory_source_fts JOIN project_memory_sources s ON s.id = project_memory_source_fts.rowid
+        FROM project_memory_source_fts JOIN project_memory_sources s ON s.id = project_memory_source_fts.rowid ${sourceCard}
         WHERE project_memory_source_fts MATCH ? AND s.project_id = ? AND (? = 'all' OR s.kind = ?) AND (s.kind='task' OR s.git_ref=?)
           AND ${visibleIndexRow(false)}
-        ORDER BY bm25(project_memory_source_fts), s.updated_at DESC LIMIT 24`).all(expression, input.projectId, kind, kind, sourceRef) as SourceRow[]
-    : store.db.prepare(`SELECT kind, source_id, title, updated_at, git_ref, source_path, substr(body, 1, 220) AS snippet
-        FROM project_memory_sources s WHERE project_id = ? AND (? = 'all' OR kind = ?) AND (kind='task' OR git_ref=?)
+        ORDER BY bm25(project_memory_source_fts), ${sourceTime} DESC LIMIT 24`).all(expression, input.projectId, kind, kind, sourceRef) as SourceRow[]
+    : store.db.prepare(`SELECT s.kind, s.source_id, s.title, ${sourceTime} AS updated_at, s.git_ref, s.source_path,
+        substr(s.body, 1, 220) AS snippet
+        FROM project_memory_sources s ${sourceCard}
+        WHERE s.project_id = ? AND (? = 'all' OR s.kind = ?) AND (s.kind='task' OR s.git_ref=?)
           AND ${visibleIndexRow(true)}
-        ORDER BY updated_at DESC LIMIT 24`).all(input.projectId, kind, kind, sourceRef) as SourceRow[];
+        ORDER BY ${sourceTime} DESC LIMIT 24`).all(input.projectId, kind, kind, sourceRef) as SourceRow[];
   const hits = rows.map(sourceHit);
   if (kind === 'all' || kind === 'conversation') {
     const sessions = expression ? searchSessionTranscripts(store.db, input.projectId, input.query, 'memory').map((hit) => ({ sessionId: hit.sessionId, cardId: hit.cardId, title: hit.cardTitle, snippet: hit.snippet, updatedAt: hit.startedAt }))
@@ -450,8 +457,8 @@ export function projectMemoryMapSources(store: StudioStore, projectId: string): 
 export function readProjectMemorySource(store: StudioStore, input: ProjectMemorySourceInput): ProjectMemorySourceDetail | null {
   store.project(input.projectId);
   if (!['task', 'commit', 'code'].includes(input.kind) || typeof input.sourceId !== 'string' || input.sourceId.length > 600) throw new Error('Ungültige Quelle.');
-  const row = store.db.prepare(`SELECT kind, source_id AS sourceId, title, body, updated_at AS updatedAt,
-    git_ref AS gitRef, source_path AS path FROM project_memory_sources s
+  const row = store.db.prepare(`SELECT s.kind, s.source_id AS sourceId, s.title, s.body, ${sourceTime} AS updatedAt,
+    s.git_ref AS gitRef, s.source_path AS path FROM project_memory_sources s ${sourceCard}
     WHERE s.project_id = ? AND s.kind = ? AND s.source_id = ? AND ${visibleIndexRow(false)}`).get(input.projectId, input.kind, input.sourceId) as ProjectMemorySourceDetail | undefined;
   if (row && row.kind !== 'task' && (!row.gitRef || row.gitRef !== currentIndex(store, input.projectId)?.git_ref)) return null;
   return row ?? null;

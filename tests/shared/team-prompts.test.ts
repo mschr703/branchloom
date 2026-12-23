@@ -78,3 +78,49 @@ it('checks the actual change behind each new receipt and accepts current state o
   const replay = { ...reviewed, entries: [], receipt: { ...receipt, repeated: true } };
   expect(checkedTeamPromptLibrary(replay, approve)).toEqual(replay);
 });
+
+const published: TeamPromptEntry = { ...entry, state: 'published', revision: 2 };
+const replay = { ...library, canPublish: true, receipt: { ...receipt, repeated: true } };
+const decision = (action: 'publish' | 'decline' | 'withdraw' | 'remove', revision = action === 'remove' ? 2 : 1): TeamPromptRequest =>
+  ({ ...scope, operation: { ...mutation, action, id: entry.id, revision } });
+
+it('allows replay after publication or later removal, but never a return to pending', () => {
+  const approval = decision('publish');
+  for (const entries of [[published], [], [{ ...entry, id: randomUUID() }]]) {
+    const response = { ...replay, entries };
+    expect(checkedTeamPromptLibrary(response, approval)).toEqual(response);
+  }
+  expect(() => checkedTeamPromptLibrary(replay, approval)).toThrow();
+  expect(() => checkedTeamPromptLibrary({ ...replay, entries: [] }, decision('publish', 2))).toThrow();
+});
+
+it.each(['decline', 'withdraw', 'remove'] as const)('never restores the original ID on a repeated %s', action => {
+  const request = decision(action);
+  for (const current of [entry, published]) {
+    expect(() => checkedTeamPromptLibrary({ ...replay, entries: [current] }, request)).toThrow();
+  }
+  const next = { ...replay, entries: [{ ...entry, id: randomUUID() }] };
+  expect(checkedTeamPromptLibrary(next, request)).toEqual(next);
+  expect(() => checkedTeamPromptLibrary(next, decision(action, action === 'remove' ? 1 : 2))).toThrow();
+});
+
+it('uses current reviewer permissions on retries and still permits authors to replay their own actions', () => {
+  const reader = { ...replay, entries: [], canPublish: false };
+  for (const action of ['publish', 'decline', 'remove'] as const)
+    expect(() => checkedTeamPromptLibrary(reader, decision(action))).toThrow();
+  for (const canPublish of [false, true]) {
+    const response = { ...reader, canPublish };
+    expect(checkedTeamPromptLibrary(response, decision('withdraw'))).toEqual(response);
+    for (const entries of [[entry], [published], []]) {
+      const current = { ...response, entries };
+      expect(checkedTeamPromptLibrary(current, remote)).toEqual(current);
+    }
+  }
+});
+
+it.each([['pending', 2], ['published', 1], ['published', 3]] as const)(
+  'rejects an impossible %s revision %i even on reads and proposal retries', (state, revision) => {
+    const entries = [{ ...entry, state, revision }];
+    expect(() => checkedTeamPromptLibrary({ ...library, entries }, read)).toThrow();
+    expect(() => checkedTeamPromptLibrary({ ...replay, entries }, remote)).toThrow();
+  });

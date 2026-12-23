@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useEffect, useRef, useState } from 'react';
+import type { Viewport } from '@xyflow/react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { sessionMemoryDraft } from '../../src/renderer/activity-transcript';
@@ -9,15 +10,29 @@ import type { ProjectSnapshot, Session } from '../../src/shared/types';
 vi.mock('@xyflow/react', () => ({
   Position: { Left: 'left', Right: 'right' },
   Controls: () => null,
-  ReactFlow: ({ nodes, edges, onMoveEnd }: {
+  ReactFlow({ nodes, edges, defaultViewport, onInit, onMoveEnd }: {
     nodes: { id: string }[]; edges: { source: string; target: string }[];
-    onMoveEnd: (event: null, viewport: { zoom: number }) => void;
-  }) => <div data-flow>
-    <button data-zoom-out onClick={() => onMoveEnd(null, { zoom: 0.3 })} />
-    <button data-zoom-in onClick={() => onMoveEnd(null, { zoom: 1.1 })} />
-    {nodes.map(node => <span key={node.id} data-node={node.id} />)}
-    {edges.map(({ source, target }) => <span key={source + target} data-link={source + '/' + target} />)}
-  </div>,
+    defaultViewport: Viewport;
+    onInit: (api: { getViewport: () => Viewport; setViewport: (value: Viewport) => Promise<boolean> }) => void;
+    onMoveEnd: (event: null, viewport: Viewport) => void;
+  }) {
+    // The initial viewport belongs to this canvas. A subsequent move updates both the API and the visible zoom.
+    const viewport = useRef(defaultViewport);
+    const [zoom, setZoom] = useState(defaultViewport.zoom);
+    async function setViewport(value: Viewport) {
+      viewport.current = value;
+      setZoom(value.zoom);
+      onMoveEnd(null, value);
+      return true;
+    }
+    useEffect(() => { onInit({ getViewport: () => viewport.current, setViewport }); }, []);
+    return <div data-flow data-zoom={zoom}>
+      <button data-zoom-out onClick={() => void setViewport({ ...viewport.current, zoom: 0.3 })} />
+      <button data-zoom-in onClick={() => void setViewport({ ...viewport.current, zoom: 1.1 })} />
+      {nodes.map(node => <span key={node.id} data-node={node.id} />)}
+      {edges.map(({ source, target }) => <span key={source + target} data-link={source + '/' + target} />)}
+    </div>;
+  },
 }));
 
 const day = '2026-03-29';
@@ -229,4 +244,48 @@ it('finds a shared reference on a different page when the first card loses its a
   await click('.knowledge-map-return');
   expect(title()).toBe('research');
   expect(host.querySelector('.knowledge-map-pagination')?.textContent).toContain('2/2');
+});
+
+it.each([
+  { moved: true, page: '1/1', zoom: 1, expanded: 'false' },
+  { moved: false, page: '2/2', zoom: 0.3, expanded: 'true' },
+])('matches the topic list to the actual zoom of $zoom on return to page $page', async expected => {
+  vi.stubGlobal('innerWidth', 1440);
+  const { host, click, render, title } = await setup();
+  const data = project();
+  const start = { ...data, cards: data.cards.filter(card => card.id !== 'f').map(card => ({ ...card, planningArea: 'Rivers' })),
+    sessions: data.sessions.filter(run => run.cardId !== 'f'), notes: [] };
+  const zoom = () => Number(host.querySelector<HTMLElement>('[data-flow]')?.dataset.zoom);
+  const expanded = () => host.querySelector('.knowledge-topic-toggle')?.getAttribute('aria-expanded');
+  const depth = () => host.querySelector<HTMLSelectElement>('.knowledge-map-scope select')!;
+  await render(start);
+  await click('[aria-label="Weitere Aufgaben zeigen"]');
+  await click('.knowledge-map-scope button', 'Gesamtbild');
+  await click('.knowledge-map-list button', 'Card e');
+  await click('.knowledge-map-scope button', 'Umgebung');
+  await act(async () => {
+    depth().value = '2';
+    depth().dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await click('[data-zoom-out]');
+  expect(title()).toBe('Card e');
+  expect(host.querySelector('.knowledge-map-pagination')?.textContent).toContain('2/2');
+  expect(zoom()).toBe(0.3);
+  expect(expanded()).toBe('true');
+
+  await render(start, 'b');
+  expect(title()).toBe('Card b');
+  expect(expanded()).toBe('false');
+  if (expected.moved) {
+    await render({ ...start, cards: start.cards.filter(card => card.id !== 'a'),
+      sessions: start.sessions.filter(run => run.cardId !== 'a') }, 'b');
+  }
+  await click('.knowledge-map-return');
+  expect(title()).toBe('Card e');
+  expect(host.querySelector('.knowledge-map-pagination')?.textContent).toContain(expected.page);
+  expect(depth().value).toBe('2');
+  expect(zoom()).toBe(expected.zoom);
+  expect(expanded()).toBe(expected.expanded);
+  if (expected.moved) await click('.knowledge-topic-toggle');
+  expect(host.querySelector('.knowledge-topic-options input[value="area:rivers"]')).not.toBeNull();
 });

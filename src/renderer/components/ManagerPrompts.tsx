@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronDown, CornerDownLeft, Search, X } from 'lucide-react';
 import type { PlanningScope } from '../../shared/project-planning';
 import { useUiLanguage } from '../ui-language';
@@ -8,7 +8,25 @@ import { PersonalPrompts } from './PersonalPrompts';
 import { TeamPromptSources } from './TeamPromptSources';
 import './manager-prompts.css';
 
+/** Kept by the composer when a tab unmounts the picker. Never retain source names or checked rows. */
+export function useManagerPromptChoice(text: string, context: string | undefined) {
+  const language = useUiLanguage();
+  const [picked, setPicked] = useState<{ context: string; kind: ManagerPrompt; edited: boolean }>();
+  useLayoutEffect(() => {
+    if (!picked) return;
+    if (!text.trim() || (context !== undefined && picked.context !== context)) setPicked(undefined);
+    else if (!picked.edited && text !== managerPromptText(language)(`${picked.kind}Question`))
+      setPicked({ ...picked, edited: true });
+  }, [text, context, picked, language]);
+  return {
+    kind: picked?.context === context ? picked?.kind : undefined,
+    edited: picked?.edited,
+    choose: (kind?: ManagerPrompt) => setPicked(context && kind ? { context, kind, edited: false } : undefined),
+  };
+}
+
 type Props = {
+  choice?: ReturnType<typeof useManagerPromptChoice>;
   scope: PlanningScope;
   project: string;
   hasCards: boolean;
@@ -24,7 +42,7 @@ type Props = {
 
 /** Only fills a draft. The composer still owns sending and consent. */
 export function ManagerPrompts({scope, project, hasCards, partial, disabled, text, pristine, mode = 'device',
-  mayPlanIdeas = true, onDraft, onPlanApplied}: Props) {
+  mayPlanIdeas = true, choice, onDraft, onPlanApplied}: Props) {
   const language = useUiLanguage();
   const t = managerPromptText(language);
   const id = useId();
@@ -32,13 +50,15 @@ export function ManagerPrompts({scope, project, hasCards, partial, disabled, tex
   const search = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [library, setLibrary] = useState(false);
-  const [chosen, setChosen] = useState<ManagerPrompt>();
+  const [local, setLocal] = useState<ManagerPrompt>();
+  const chosen = choice ? choice.kind : local;
+  const setChosen = choice?.choose ?? setLocal;
   const [query, setQuery] = useState('');
   const [selection, setSelection] = useState<ManagerPrompt>();
   const occupied = !!text && !pristine;
-  useEffect(() => { if (!text) setChosen(undefined); }, [text]);
+  useEffect(() => { if (!text) setLocal(undefined); }, [text]);
   const sourceKind = scope.team && (chosen === 'ideas' || chosen === 'models') ? chosen : undefined;
-  const showSources = sourceKind && text === t(`${sourceKind}Question`);
+  const showSources = sourceKind && !choice?.edited && text === t(`${sourceKind}Question`);
   function hint(key: ManagerPrompt) {
     if (!scope.team && key === 'ideas') return t('ownIdeas');
     if ((!scope.team || mode === 'host') && key === 'models') return t('ownModels');

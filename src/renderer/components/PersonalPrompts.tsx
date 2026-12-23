@@ -23,6 +23,11 @@ type Problem = Extract<PersonalPromptResult,{error:string}>['error'];
 const icons = { note:StickyNote, idea:Lightbulb, check:ListChecks, question:CircleHelp, code:CodeXml };
 const empty:Draft = {name:'',icon:'note',message:'',favorite:false};
 
+function samePrompt(source:PersonalPrompt | undefined, current:PersonalPrompt | undefined) {
+  return !!source && !!current && source.id===current.id && source.name===current.name &&
+    source.message===current.message && source.icon===current.icon && source.favorite===current.favorite;
+}
+
 export function PersonalPrompts(props:Props) {
   const {scope, project, insert} = props;
   // A rename updates the management preview in place. Chat insertions still need a fresh confirmation.
@@ -39,6 +44,7 @@ function PromptDialog(props:Props) {
   const team = scope.team && typeof window.studio.teamPrompts==='function' ? scope.team : undefined;
   const [teamOpen,setTeamOpen] = useState(false);
   const [teamCopy,setTeamCopy] = useState(false);
+  const [recovery,setRecovery] = useState<'reloaded' | 'separate'>();
   const title = useId();
   const missing = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -69,17 +75,39 @@ function PromptDialog(props:Props) {
     if (!locked.current && (!editor || window.confirm(t('discard')))) close();
   }
   function show(id?:string) {
-    select(id); edit(undefined); setTeamCopy(false); setValues({}); setDeleting(false); setProblem(undefined);
+    select(id); edit(undefined); setTeamCopy(false); setRecovery(undefined);
+    setValues({}); setDeleting(false); setProblem(undefined);
   }
-  async function run(request:PersonalPromptRequest) {
+  function fail(reason:Problem) {
+    if (reason==='unavailable') {
+      // Access or protected storage could not be verified. Do not redisplay a cached preview on retry.
+      show(); setQuery(''); setLibrary(undefined);
+    }
+    setProblem(reason);
+  }
+
+  function resumeDraft(fresh:PersonalPromptLibrary, draft:Draft) {
+    // Reuse an ID only if the stored original has not changed under an unsaved edit.
+    const original = library?.prompts.find(item=>item.id===draft.id);
+    const latest = fresh.prompts.find(item=>item.id===draft.id);
+    if (draft.id && !samePrompt(original,latest)) {
+      const { name, icon, message, favorite } = draft;
+      edit({name,icon,message,favorite}); select(undefined); setRecovery('separate');
+    } else {
+      edit(draft); setRecovery(previous=>previous==='separate' ? previous : 'reloaded');
+    }
+  }
+
+  async function run(request:PersonalPromptRequest, copy?:Draft) {
     if (locked.current || (request.action==='prepare' && (!insert || blocked))) return;
     locked.current = true;
     const token = ++generation.current;
-    setBusy(true); setProblem(undefined);
+    setBusy(true);
+    if (!stale) setProblem(undefined);
     try {
       const response = await window.studio.personalPrompts(request);
       if (token!==generation.current) return;
-      if ('error' in response) { setProblem(response.error); return; }
+      if ('error' in response) { fail(response.error); return; }
       if ('text' in response) {
         if (request.action!=='prepare' || response.text!==preview?.text) return setProblem('changed');
         if (current.current.insert && !current.current.blocked) {
@@ -88,9 +116,16 @@ function PromptDialog(props:Props) {
         }
         return;
       }
-      setLibrary(response.library);
-      show(request.action==='save' ? request.prompt.id ?? response.library.prompts.at(-1)?.id : undefined);
-    } catch { if (token===generation.current) setProblem('unavailable'); }
+      const fresh = response.library;
+      setLibrary(fresh); setProblem(undefined);
+      if (request.action==='read' && copy) {
+        setTeamCopy(true); edit(copy);
+      } else if (request.action==='read' && editor) {
+        resumeDraft(fresh,editor);
+      } else {
+        show(request.action==='save' ? request.prompt.id ?? fresh.prompts.at(-1)?.id : undefined);
+      }
+    } catch { if (token===generation.current) fail('unavailable'); }
     finally { if (token===generation.current) { locked.current=false; setBusy(false); } }
   }
   useLayoutEffect(() => {
@@ -118,15 +153,19 @@ function PromptDialog(props:Props) {
         if (destination==='reload') void run({...scope,action:'read'});
       }}
       copy={({name,icon,message})=>{
-        show(); setTeamOpen(false); setTeamCopy(true);
-        edit({name,icon,message,favorite:false});
+        show(); setTeamOpen(false); setLibrary(undefined);
+        void run({...scope,action:'read'},{name,icon,message,favorite:false});
       }} /> : <>
     {problem && <p role="alert">{t(problem)} {stale && <button type="button" className="text-button" autoFocus disabled={busy}
-      onClick={()=>{ if (!editor || window.confirm(t('discard'))) void run({...scope,action:'read'}); }}>{t('reload')}</button>}</p>}
+      onClick={()=>void run({...scope,action:'read'})}>{t('reload')}</button>}</p>}
     {busy && !library && <progress aria-label={t('library')} />}
     {library && !stale && <fieldset className="personal-prompts-content" disabled={busy}>
       {editor ? <>
         {teamCopy && <small role="status">{teamText('unsaved')}</small>}
+        {recovery && <p className="personal-prompt-recovery" role="status">{t(recovery)}</p>}
+        {full && !editor.id && <p role="alert">{t('full')}{' '}
+          <button type="button" className="text-button" onClick={()=>void run({...scope,action:'read'})}>{t('reload')}</button>
+        </p>}
         <label>{t('name')}<input autoFocus value={editor.name} maxLength={promptNameLimit} autoComplete="off"
           onChange={event=>edit({...editor,name:event.target.value})} /></label>
         <div className="personal-prompt-actions" role="group" aria-label={t('icon')}>
@@ -151,7 +190,7 @@ function PromptDialog(props:Props) {
         <small>{t('privacy')}</small>
         <div className="personal-prompt-actions">
           <button type="button" className="secondary-button" onClick={()=>show(selected)}>{t('cancel')}</button>
-          <button type="button" className="primary-button" disabled={!editor.name.trim() || !validPromptText(editor.message)}
+          <button type="button" className="primary-button" disabled={(full && !editor.id) || !editor.name.trim() || !validPromptText(editor.message)}
             onClick={()=>void run({...scope,action:'save',revision:library.revision,prompt:editor})}>{t('save')}</button>
         </div>
       </> : active && preview && library.revision ? <>

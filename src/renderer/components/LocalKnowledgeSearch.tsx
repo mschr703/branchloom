@@ -24,8 +24,10 @@ interface Props {
   onReveal: (hit: ProjectMemoryHit) => void;
 }
 
-function stop(target: KnowledgeTarget | null) {
-  if (target) void window.studio.stopLocalKnowledge(target).catch(() => undefined);
+interface PendingQuestion { target?: KnowledgeTarget }
+
+function stop(question: PendingQuestion | null) {
+  if (question?.target) void window.studio.stopLocalKnowledge(question.target).catch(() => undefined);
 }
 
 function sameSource(before: Source, after: Source) {
@@ -73,7 +75,7 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
   const [running, setRunning] = useState(false);
   const [issue, setIssue] = useState('');
   const [reply, setReply] = useState<KnowledgeAnswer & { sources: Source[] }>();
-  const request = useRef<KnowledgeTarget | null>(null);
+  const request = useRef<PendingQuestion | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const short = !!query.trim() && !/[\p{L}\p{N}]{2}/u.test(query.normalize('NFKD').replace(/\p{M}/gu, ''));
   const words = result?.hits ?? [];
@@ -116,7 +118,10 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
     const ranking = check ? check.ranking ?? ranked : [];
     let destination: Source | undefined;
     // Keep Escape within the search when the triggering button leaves the DOM.
-    if (check?.open) input.current?.focus();
+    if (check?.open) {
+      input.current?.focus();
+      if (comparing) setPreview(value => value + 1);
+    }
     if (check) setChecking(true);
     try {
       const kinds: Source['kind'][] = filter === 'all' ? ['task', 'conversation'] : [filter];
@@ -141,7 +146,8 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
       const find = (before: Source) => (before.semantic ? confirmed : current).find(after => sameSource(before, after));
       if (hits.some(hit => !find(hit)) || confirmed.length !== ranking.length) setChanged(true);
       if (selected.some(hit => !find(hit))) { discardSelection(); return; }
-      if (check.open) destination = find(check.open);
+      if (!check.open) return true;
+      destination = find(check.open);
     } catch {
       if (id === generation.current) {
         setResult({ hits: [], failed: true }); setRanked([]);
@@ -200,14 +206,17 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
   }
   async function send() {
     if (!canSend || !model || request.current) return;
-    const target = { projectId, requestId: crypto.randomUUID() };
-    request.current = target;
+    const pending: PendingQuestion = {};
+    request.current = pending;
     setRunning(true); clearReply();
     try {
-      const answer = await window.studio.askLocalKnowledge({ ...target, confirmed: true, model, query,
+      // The visible selection can change between picking a source and pressing Send.
+      if (!await load({}) || request.current !== pending) return;
+      pending.target = { projectId, requestId: crypto.randomUUID() };
+      const answer = await window.studio.askLocalKnowledge({ ...pending.target, confirmed: true, model, query,
         question: question.trim(), sources: selected.map(({ kind, sourceId, title, snippet, updatedAt, archived, semantic }) =>
           ({ kind, sourceId, title, snippet, updatedAt, archived, ...(semantic && { semantic }) })) });
-      if (request.current !== target) return;
+      if (request.current !== pending) return;
       if (!answer.citations.length || new Set(answer.citations).size !== answer.citations.length ||
         answer.citations.some(n => !Number.isInteger(n) || !selected[n - 1])) {
         setIssue(t('invalid')); return;
@@ -216,7 +225,7 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
       setReply({ ...answer, sources: selected });
       await load({});
     } catch (reason) {
-      if (request.current !== target) return;
+      if (request.current !== pending) return;
       const code = String(reason);
       if (code.includes('KNOWLEDGE_STALE')) {
         discardHits(); setChanged(true);
@@ -228,7 +237,7 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
       setIssue(t(code.includes('KNOWLEDGE_BLOCKED') ? 'blocked' :
         code.includes('KNOWLEDGE_BUSY') ? 'busy' : code.includes('KNOWLEDGE_ANSWER') ? 'invalid' : 'unavailable'));
     } finally {
-      if (request.current === target) { request.current = null; setRunning(false); }
+      if (request.current === pending) { request.current = null; setRunning(false); }
     }
   }
   const direct = (hit: Source) => hit.kind === 'task' ? onOpenCard : onOpenSession;
@@ -304,7 +313,7 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
         <label>{t('question')}<textarea value={question} maxLength={MAX_KNOWLEDGE_QUESTION} rows={2} disabled={running}
           onChange={event => { setQuestion(event.target.value); clearReply(); }} /></label>
         <p>{t('consent')}</p>
-        {running ? <div><span role="status">{t('running')}</span>
+        {running ? <div>{!checking && <span role="status">{t('running')}</span>}
           <button className="secondary-button small" type="button" onClick={cancel}>{t('stop')}</button></div> :
           <button type="button" className="primary-button small" disabled={!canSend} onClick={() => void send()}>{t('send')}</button>}
         {issue && <p role="status">{issue}</p>}

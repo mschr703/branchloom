@@ -12,7 +12,8 @@ import { ModelAnswerText } from './ModelAnswerText';
 import { ProjectPlanningButton } from './ProjectPlanning';
 import { projectChatText } from './project-chat-language';
 import { ManagerGap } from './ManagerGap';
-import { ManagerPrompts } from './ManagerPrompts';
+import { ManagerPrompts, useManagerPromptChoice } from './ManagerPrompts';
+import { managerPromptText } from './manager-prompt-language';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import './cloud-private-chat.css';
 
@@ -79,6 +80,8 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
   const activeRef = useRef(active);
   activeRef.current = active;
   const request = useRef(0);
+  const pendingCheck = useRef<symbol | undefined>(undefined);
+  const visit = useRef(0);
   const ticket = useRef<string | undefined>(undefined);
   const stopping = useRef(false);
   const offered = useRef(initialQuestion);
@@ -87,7 +90,8 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
   const agent = view?.profiles.find(p => p.id === view.agentId);
   const card = view?.cards.find(c => c.id === cardId);
   const limit = !!view && view.attempts >= view.limit;
-  const maySend = !!agent && !busy && !paused && !limit && !!question.trim() && question.length <= maxQuestion && (!cardId || !!card);
+  const promptChoice = useManagerPromptChoice(question, JSON.stringify([agent?.id, cardId, view?.ticket]));
+  const maySend = active && !!agent && !busy && !paused && !limit && !!question.trim() && question.length <= maxQuestion && (!cardId || !!card);
   const promptScope = [workspaceId, projectId, memberId].every(id => id && id.trim() === id);
   const held = !!question.trim() || !!history.length || busy === 'ask' || busy === 'stop';
   useLayoutEffect(() => { onPrivateWork(held); return () => onPrivateWork(false); }, [held, onPrivateWork]);
@@ -105,6 +109,7 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
   }
   const failed = (reason: unknown, ...expected: string[]) => expected.some(code => String(reason).includes(code));
   function end(reason: unknown) {
+    pendingCheck.current = undefined;
     request.current++;
     void close();
     ticket.current = undefined;
@@ -112,21 +117,27 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
     if (failed(reason, codes.denied)) setQuestion('');
     setError(explain(reason, unavailable));
   }
-  /** Only a refusal ends the conversation. During an outage it is hidden until access is confirmed again. */
+  /** A ticket can survive several tab visits. Only the latest visible check may resume the chat. */
   async function check() {
     const current = ticket.current;
-    if (!current) return;
+    if (!current || !activeRef.current || document.hidden || pendingCheck.current) return;
+    const checkId = Symbol();
+    pendingCheck.current = checkId;
+    const valid = () => pendingCheck.current === checkId && ticket.current === current && activeRef.current && !document.hidden;
     try {
       await window.studio.cloudPrivateChat({ ...scope, action: 'check', ticket: current });
-      if (ticket.current === current && activeRef.current) setPaused(undefined);
+      if (valid()) setPaused(undefined);
     } catch (reason) {
-      if (ticket.current !== current) return;
+      if (!valid()) return;
       if (failed(reason, codes.denied, codes.changed)) end(reason);
       else setPaused('offline');
+    } finally {
+      if (pendingCheck.current === checkId) pendingCheck.current = undefined;
     }
   }
   async function send(command: Extract<PrivateChatRequest, { action: 'open' | 'select' | 'ask' }>) {
     const version = ++request.current;
+    const started = visit.current;
     stopping.current = false;
     setBusy(command.action); setError('');
     try {
@@ -134,9 +145,16 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
       if (request.current !== version) { if (next) void close(next.ticket); return; }
       if (!next || next.workspaceId !== workspaceId || next.projectId !== projectId || next.memberId !== memberId ||
         (command.action !== 'open' && next.agentId !== command.agentId)) throw Error(codes.denied);
+      if (ticket.current !== next.ticket) pendingCheck.current = undefined;
       ticket.current = next.ticket;
-      setView(next); setBusy(undefined); setPaused(activeRef.current ? undefined : 'checking');
-      if (command.action !== 'ask') { setHistory([]); setCardId(''); return; }
+      const verify = !activeRef.current || document.hidden || started !== visit.current;
+      setView(next); setBusy(undefined); setPaused(verify ? 'checking' : undefined);
+      if (verify) void check();
+      if (command.action !== 'ask') {
+        setHistory([]);
+        if (command.action === 'open') setCardId('');
+        return;
+      }
       const answer = next.answer;
       if (!answer || !agent) throw Error(codes.changed);
       if (stopping.current) { setError(t.cancelled); return; }
@@ -167,15 +185,15 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
     return () => { request.current++; void close(); ticket.current = undefined; };
   }, [scope]);
   useLayoutEffect(() => {
-    if (!active) { setPaused('checking'); return; }
-    let checking = false;
     const poll = () => {
-      if (checking || document.hidden) return;
-      checking = true;
-      void check().finally(() => { checking = false; });
+      if (active && !document.hidden) { void check(); return; }
+      visit.current++;
+      pendingCheck.current = undefined;
+      setPaused('checking');
     };
     poll();
-    const timer = setInterval(poll, 4_000);
+    if (!active) return;
+    const timer = setInterval(() => void check(), 4_000);
     document.addEventListener('visibilitychange', poll);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', poll); };
   }, [scope, active]);
@@ -233,9 +251,10 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
           {view.profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name} · Codex{profile.model && ' · ' + profile.model}</option>)}
         </select>
         {!view.profiles.length && <MemberAgentProfile forManager disabled={!!busy} onSaved={() => void open()} />}
-        {!paused && !!view.cards.length && <select aria-label={teamPeopleText[language].card} value={cardId} disabled={!!busy}
+        {!paused && (!!view.cards.length || !!cardId) && <select aria-label={teamPeopleText[language].card} value={cardId} disabled={!!busy}
           onChange={event => setCardId(event.currentTarget.value)}>
           <option value="">{none}</option>
+          {cardId && !card && <option value={cardId} disabled>{managerPromptText(language)('missingCard')}</option>}
           {view.cards.map(entry => <option key={entry.id} value={entry.id}>{entry.title} · {entry.column} · #{entry.id.slice(0, 6)}</option>)}
         </select>}
       </div>
@@ -245,7 +264,7 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
       <small>{[context, phrase(descriptionNote[view.descriptions]), t.warning].join(language === 'zh-CN' ? '' : ' ')}</small>
       {active && !paused && agent && promptScope && projectName?.trim() && <ManagerPrompts mode="cloud" key={JSON.stringify([agent.id, cardId])}
         scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }} project={projectName}
-        hasCards={view.cards.length > 0} partial={view.truncated} mayPlanIdeas={view.mayOrder === true}
+        choice={promptChoice} hasCards={view.cards.length > 0} partial={view.truncated} mayPlanIdeas={view.mayOrder === true}
         disabled={!!busy || limit || (!!cardId && !card)} text={question} onPlanApplied={onPlanApplied}
         onDraft={draft => { setQuestion(draft); input.current?.focus(); }} />}
       <textarea id="cloud-private-message" ref={input} rows={3} value={question} maxLength={maxQuestion}

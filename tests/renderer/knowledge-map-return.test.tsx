@@ -1,17 +1,17 @@
 // @vitest-environment jsdom
 import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Viewport } from '@xyflow/react';
+import type { Node, Viewport } from '@xyflow/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ProjectMemoryHit } from '../../src/shared/project-memory-index';
-import type { ProjectSnapshot } from '../../src/shared/types';
+import type { CardContextReference, ProjectSnapshot } from '../../src/shared/types';
 import { ProjectKnowledgeMap } from '../../src/renderer/components/ProjectKnowledgeMap';
 
 let flow: { getViewport: () => Viewport; setViewport: (value: Viewport) => Promise<boolean> };
 vi.mock('@xyflow/react', () => ({
   Position: { Left: 'left', Right: 'right' },
   Controls: () => null,
-  ReactFlow({ defaultViewport, onInit }: { defaultViewport: Viewport; onInit: (api: typeof flow) => void }) {
+  ReactFlow({ defaultViewport, onInit, nodes }: { defaultViewport: Viewport; onInit: (api: typeof flow) => void; nodes: Node[] }) {
     useEffect(() => {
       // Each keyed canvas has its own viewport. Updating a discarded instance must not pass the test.
       let viewport = defaultViewport;
@@ -21,7 +21,7 @@ vi.mock('@xyflow/react', () => ({
       };
       onInit(flow);
     }, []);
-    return null;
+    return <>{nodes.map(node => <div key={node.id} className={node.className}>{String(node.data.title)}</div>)}</>;
   },
 }));
 
@@ -207,6 +207,46 @@ it('keeps task B selected when the previously inspected folder has been detached
   if (host.querySelector(previous)) await click(previous);
   expect(heading()).toBe('Task b');
   expect(host.textContent).not.toContain(folder);
+});
+
+it('keeps the selected Git file in the twelve visible files when new task references load on return', async () => {
+  const gitRef = 'abc123';
+  const codeFiles = Array.from('abcdefghijklm', letter => ({
+    path: letter + '.ts', sourceId: letter + '.ts', updatedAt: date,
+  }));
+  window.studio.projectMemoryMapSources = async () => ({ gitRef, headCommit: null, codeFiles, totalCodeFiles: codeFiles.length });
+  window.studio.readProjectMemorySource = async ({ sourceId }) => ({
+    kind: 'code', sourceId, path: sourceId, title: sourceId, body: 'Saved file ' + sourceId, gitRef, updatedAt: date,
+  });
+  await render();
+  await click('.knowledge-map-layers button', 'Git-Quellen');
+  await click('.knowledge-map-list button', 'l.ts');
+  expect(heading()).toBe('l.ts');
+  expect(host.querySelector('.knowledge-map-list')?.textContent).not.toContain('m.ts');
+
+  await render(task('f', 1));
+  expect(heading()).toBe('Task f');
+  const pending = Promise.withResolvers<CardContextReference[]>();
+  const references = vi.fn(async (cardId: string) => cardId === 'a' ? pending.promise : []);
+  window.studio.cardContextReferences = references;
+  await click(previous);
+  expect(references).toHaveBeenCalledWith('a');
+  await act(async () => {
+    pending.resolve([{ id: 'ref', projectId: project.project.id, cardId: 'a', kind: 'file', target: 'm.ts', addedAt: date, available: true }]);
+  });
+
+  expect(host.querySelectorAll('.knowledge-map-canvas .knowledge-map-node')).toHaveLength(12);
+  expect(host.querySelector('.knowledge-map-canvas .knowledge-map-node.selected')?.textContent).toBe('l.ts');
+  expect(host.querySelectorAll('.knowledge-map-list button')).toHaveLength(12);
+  expect(host.querySelector('.knowledge-map-list button[aria-current="true"]')?.textContent).toBe('l.ts');
+  expect(heading()).toBe('l.ts');
+  expect(host.querySelector('.knowledge-map-list')?.textContent).toContain('m.ts');
+
+  await filter('.knowledge-map-file-search input', 'm.ts');
+  expect(host.querySelectorAll('.knowledge-map-list button')).toHaveLength(1);
+  expect(host.querySelector('.knowledge-map-list button')?.textContent).toBe('m.ts');
+  expect(host.querySelector('.knowledge-map-canvas')?.textContent).not.toContain('l.ts');
+  expect(heading()).not.toBe('l.ts');
 });
 
 it('does not skip a saved commit while the inventory reloads after returning from the sources tab', async () => {

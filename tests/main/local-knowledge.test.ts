@@ -150,3 +150,56 @@ it('cancels only the named request and permits another explicit attempt', async 
   await expect(pending).rejects.toThrow('STOPPED');
   await expect(service.ask({ ...input, requestId: randomUUID() })).resolves.toMatchObject({ citations: [2, 1] });
 });
+
+it('detects a move even when the new card revision has the same timestamp and words', async () => {
+  const { service, store, input, card, transport } = fixture();
+  const task = input.sources[0]!;
+  const columnId = store.snapshot(input.projectId).columns[1]!.id;
+  transport.mockResolvedValueOnce(Response.json({ models: [installed] })).mockImplementationOnce(async () => {
+    store.moveCard({ id: card.id, columnId });
+    store.db.prepare('UPDATE cards SET updated_at=? WHERE id=?').run(task.updatedAt, card.id);
+    syncTasks(store, input.projectId);
+    return Response.json(local);
+  }).mockResolvedValueOnce(Response.json(reply([1])));
+  await expect(service.ask({ ...input, sources: [task] })).rejects.toThrow('STALE');
+  expect(transport).toHaveBeenCalledTimes(2);
+  expect(store.card(card.id)).toMatchObject({ columnId, updatedAt: task.updatedAt });
+});
+
+it.each(['show', 'chat'])('rejects a literal task hit moved during /%s and accepts a fresh selection', async phase => {
+  const { service, store, input, card, transport } = fixture();
+  const { projectId, query } = input;
+  const previous = '2025-01-02T03:04:05.000Z';
+  store.db.prepare('UPDATE cards SET updated_at=? WHERE id=?').run(previous, card.id);
+  syncTasks(store, projectId);
+  function selectTask(): KnowledgeSource {
+    const { sourceId, title, snippet, updatedAt } = searchProjectMemoryIndex(store, { projectId, query, kind: 'task' })
+      .hits.find(hit => hit.sourceId === card.id)!;
+    return { kind: 'task', sourceId, title, snippet, updatedAt };
+  }
+  const selected = selectTask();
+  expect(selected.updatedAt).toBe(previous);
+  const columnId = store.snapshot(projectId).columns[1]!.id;
+  const respond = transport.getMockImplementation()!;
+  let moved = false;
+  transport.mockImplementation(async (url, init) => {
+    if (!moved && String(url).endsWith('/' + phase)) {
+      // The card revision changes while the indexed words and title stay the same.
+      store.moveCard({ id: card.id, columnId });
+      moved = true;
+    }
+    return String(url).endsWith('/chat') ? Response.json(reply([1])) : respond(url, init);
+  });
+  await expect(service.ask({ ...input, sources: [selected] })).rejects.toThrow('STALE');
+  const current = store.card(card.id);
+  expect(current.columnId).toBe(columnId);
+  expect(current.updatedAt).not.toBe(previous);
+  expect(transport.mock.calls.filter(([url]) => String(url).endsWith('/chat'))).toHaveLength(phase === 'show' ? 0 : 1);
+
+  syncTasks(store, projectId);
+  const fresh = selectTask();
+  expect(fresh).toEqual({ ...selected, updatedAt: current.updatedAt });
+  await expect(service.ask({ ...input, requestId: randomUUID(), sources: [fresh] })).resolves.toEqual({
+    answer: 'See the marker.', citations: [1],
+  });
+});

@@ -79,9 +79,9 @@ Branchloom prüft die freigegebenen Auszüge beim Vergleichen erneut. Änderunge
 
 Wähle **Lokal fragen** und markiere bis zu fünf Fundstellen. Hier können auch ausdrücklich ausgewählte Ausschnitte abgeschlossener Agentenläufe aus der Wortsuche einfließen. Prüfe mit **Ollama-Modelle prüfen** die lokal installierten Modelle und wähle für die Antwort ein Sprachmodell. Das Suchmodell und das Antwortmodell werden getrennt ausgewählt.
 
-**An Ollama senden** übergibt die Frage und die ausgewählten Auszüge an die lokale Instanz. Die nummerierten Quellen unter der Antwort führen zu den gewählten Fundstellen. Prüfe dort Aussagen über Entscheidungen oder Abhängigkeiten. **Stoppen** bricht die Anfrage ab. Eine verspätete Antwort wird verworfen.
+**An Ollama senden** prüft die Auswahl erneut, bevor die lokale Instanz die Frage und die Auszüge erhält. Fehlt eine Quelle oder hat sie sich geändert, bleibt deine Frage zum Bearbeiten stehen. Prüfe die aktuellen Treffer und sende die Frage bei Bedarf erneut. Die nummerierten Quellen unter der Antwort führen zu den gewählten Fundstellen. Prüfe dort Aussagen über Entscheidungen oder Abhängigkeiten. **Stoppen** bricht die Anfrage ab. Eine verspätete Antwort wird verworfen.
 
-Unter einer Antwort öffnet die Quellennummer die Karte oder den Lauf. **Im Graphen zeigen** wechselt in den zugehörigen Ausschnitt. Die App prüft die gewählten Fundstellen erneut, bevor sie eine Antwort zeigt oder einem Treffer folgt. Sie prüft auch beim Wechsel zurück ins Fenster. Hat sich ein Beleg geändert oder ist er weggefallen, blendet sie die betroffene Antwort aus. Wähle die Quellen dann neu aus. Eine erneute Prüfung startet kein Modell.
+Unter einer Antwort öffnet die Quellennummer die Karte oder den Lauf. **Im Graphen zeigen** wechselt in den zugehörigen Ausschnitt. Die App prüft die gewählten Fundstellen erneut, bevor sie eine Antwort zeigt oder einem Treffer folgt. Sie prüft auch beim Wechsel zurück ins Fenster. Hat sich ein Beleg geändert oder ist er weggefallen, blendet sie die betroffene Antwort aus. Das gilt auch, wenn du eine ausgewählte Karte während der Anfrage verschiebst oder wenn sich ihr Text außerhalb des sichtbaren Ausschnitts ändert. Das Modell erhält weiterhin nur die ausgewählten Auszüge. Wähle die Quellen dann neu aus. Eine erneute Prüfung startet kein Modell.
 
 Liegt eine Karte im Papierkorb, erscheinen weder sie noch ihre Läufe in der Projektsuche. Nach dem Wiederherstellen sind sie wieder auffindbar. Archivierte Karten bleiben in der Wortsuche gekennzeichnet.
 
@@ -89,7 +89,7 @@ Liegt eine Karte im Papierkorb, erscheinen weder sie noch ihre Läufe in der Pro
 
 Im Bereich **Beziehungen** zeigt **Themenhinweise** bis zu drei andere aktive Karten mit demselben Planungsbereich oder Label. Unter dem Titel steht jeweils die Übereinstimmung. In einem Teamprojekt zählen nur freigegebene Labels. Die gestrichelte Abgrenzung trennt diese Hinweise von den gespeicherten Verbindungen. Das Öffnen eines Hinweises erzeugt keine Abhängigkeit.
 
-Nach einem Sprung aus der Suche oder aus einem Themenhinweis führt **Zum vorigen Ausschnitt** zur früheren Auswahl mit ihren Filtern zurück. Bei gleichem Aufbau bleiben Zoom und Position erhalten. Ist eine Aufgabe auf eine andere Seite gerückt, folgt die Ansicht ihrer ID. Für die Navigation entlang gespeicherter Verbindungen gibt es weiterhin **Zurück zur Quelle**. Der Verlauf gehört zur offenen Projektansicht und wird beim Projektwechsel gelöscht.
+Nach einem Sprung aus der Suche oder aus einem Themenhinweis führt **Zum vorigen Ausschnitt** zur früheren Auswahl mit ihren Filtern zurück. Bei gleichem Aufbau bleiben Zoom und Position erhalten. Ändert sich der Aufbau, richtet sich die Themenliste nach dem neuen Zoom. Eine ausgewählte Git-Datei bleibt im Ausschnitt, solange sie zum Filter passt und noch im selben Git-Stand enthalten ist. Ist eine Aufgabe auf eine andere Seite gerückt, folgt die Ansicht ihrer ID. Für die Navigation entlang gespeicherter Verbindungen gibt es weiterhin **Zurück zur Quelle**. Der Verlauf gehört zur offenen Projektansicht und wird beim Projektwechsel gelöscht.
 
 ### Arbeitsquellen filtern
 

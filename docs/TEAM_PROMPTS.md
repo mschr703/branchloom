@@ -13,6 +13,8 @@ In the private project chat, choose an agent and open **Prompts**. Search by tit
 
 Choose columns or titles **before editing** the suggested question. Review the selection and insert it into the draft. If the selection has changed or access is lost, the app leaves the question alone. Once inserted, the excerpt is ordinary text. Edit or remove it before sending. Check the recipient, selected card and the chat’s usual context, which may include previous exchanges. Only sending the message starts the request.
 
+When you switch back to an unchanged question in the same team chat, wait for the access check to finish. Reopen the source list to see current titles and select them again. If a selected card is no longer available after you choose an agent, pick another card or explicitly choose to continue without one before sending.
+
 ## Suggest a template
 
 1. Save a personal prompt and open it. Use `{project}`, `{card}` or `{selection}` for details that should be supplied later.
@@ -26,5 +28,9 @@ Any active member with project access can suggest a copy. Until publication, onl
 In **Team templates**, expand a pending entry and read its text. Project owners and admins with task management and plan approval permissions can publish or decline the suggestion. Publishing needs a separate confirmation, including for your own suggestions. The original author must still have access at publication.
 
 Everyone in the project can now see the template. **Open private copy** opens a new personal draft. Review it and save it if you want to keep it. Publication and copying never send a chat message or start an agent. Removing a published template stops further use from the team list. People keep their own saved copies.
+
+### When another window changes the library
+
+If a save reports a change, choose **Reload**. Review your draft and press **Save** again. If another window edited or removed the original, saving creates a separate private copy. Changes to other prompts leave your original selected for editing. Opening a team template as a private copy also checks the latest local library. A project or account change clears the editor.
 
 There is room for 50 published templates and 50 pending suggestions per project, with up to 8 pending per author. The coordinator stores shared copies in its project database and keeps a request receipt without the message after removal. Your personal library continues to use protected storage on this device. Both the desktop client and the team host must support team templates. An older host may still support personal prompts while the team list is unavailable.

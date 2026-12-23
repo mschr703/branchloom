@@ -83,32 +83,38 @@ export function checkedTeamPromptLibrary(value: unknown, input: TeamPromptReques
   let mine = 0;
   for (const entry of value.entries) {
     if (!exact(entry, ['id', 'revision', 'authorId', 'state', 'prompt']) || !uuid(entry.id) ||
-        ids.has(entry.id) || !uuid(entry.authorId) || !revision(entry.revision) || !template(entry.prompt)) return invalid();
+        ids.has(entry.id) || !uuid(entry.authorId) || !template(entry.prompt)) return invalid();
     ids.add(entry.id);
-    if (entry.state === 'published') published++;
-    else if (entry.state !== 'pending' || (!value.canPublish && entry.authorId !== value.memberId)) return invalid();
-    else if (entry.authorId === value.memberId) mine++;
+    if (entry.state === 'published') {
+      if (entry.revision !== 2) return invalid();
+      published++;
+    } else {
+      if (entry.state !== 'pending' || entry.revision !== 1 || (!value.canPublish && entry.authorId !== value.memberId))
+        return invalid();
+      if (entry.authorId === value.memberId) mine++;
+    }
   }
   if (mine > teamPromptPendingLimit || published > teamPromptLimit || ids.size - published > teamPromptLimit) return invalid();
   const op = input.operation;
   const receipt = value.receipt;
-  if (op.action === 'read') {
-    if (receipt !== null) return invalid();
-  } else if (!exact(receipt, ['mutationId', 'repeated']) || receipt.mutationId !== op.mutationId ||
-             typeof receipt.repeated !== 'boolean') return invalid();
   const library = value as TeamPromptLibrary;
-  // A retry can legitimately see a later publication or removal. A first reply must prove the change.
-  if (op.action !== 'read' && !library.receipt?.repeated) {
-    if (op.action === 'propose') {
-      if (!library.entries.some(entry => entry.authorId === library.memberId && entry.state === 'pending' &&
-          entry.prompt.name === op.prompt.name && entry.prompt.icon === op.prompt.icon &&
-          entry.prompt.message === op.prompt.message)) return invalid();
-    } else {
+  if (op.action === 'read') return receipt === null ? library : invalid();
+  if (!exact(receipt, ['mutationId', 'repeated']) || receipt.mutationId !== op.mutationId ||
+      typeof receipt.repeated !== 'boolean') return invalid();
+  const repeated = receipt.repeated;
+  if (op.action === 'propose') {
+    // The host assigns the ID. On retry the original copy may already be published or gone.
+    if (!repeated && !library.entries.some(entry => entry.authorId === library.memberId && entry.state === 'pending' &&
+        entry.prompt.name === op.prompt.name && entry.prompt.icon === op.prompt.icon &&
+        entry.prompt.message === op.prompt.message)) return invalid();
+  } else {
+    // The coordinator checks current permissions even when replaying an earlier decision.
+    if (op.action !== 'withdraw' && !library.canPublish) return invalid();
+    if (op.revision !== (op.action === 'remove' ? 2 : 1)) return invalid();
+    if (op.action === 'publish') {
       const current = library.entries.find(entry => entry.id === op.id);
-      if (op.action !== 'withdraw' && !library.canPublish) return invalid();
-      if (op.action === 'publish' ? current?.state !== 'published' || current.revision !== op.revision + 1 : current)
-        return invalid();
-    }
+      if (current ? current.state !== 'published' : !repeated) return invalid();
+    } else if (ids.has(op.id)) return invalid();
   }
   return library;
 }
