@@ -30,6 +30,12 @@ Wartet eine Karte auf andere (siehe [Wartet auf](PARALLEL_RUNS.md#wartet-auf)), 
 - Hat der Agent keinen Bericht hinterlassen, gehen nur die Angaben aus Git mit. Aus einem Lauf mit Fehler geht nichts mit. Einen gestoppten Lauf zählt Branchloom nur, wenn du die Vorgängerkarte selbst freigegeben hast.
 - In der Vorschau heißt der Teil **Ergebnisse der Vorgängerkarten** und lässt sich abwählen.
 
+### Wenn der Code der Vorgängerkarte fehlt
+
+Ist die Arbeit einer Vorgängerkarte noch nicht im Arbeitsordner dieser Karte, fragt das Kartenfenster vor dem Start. **Erst übernehmen** öffnet die Vorgängerkarte dort, wo du ihren Ordner in das Projekt übernimmst. Ist nur der Arbeitsordner dieser Karte älter als das Projekt, führt **Erst aktualisieren** zu seiner Aktualisierung. **Trotzdem starten** geht auch, dann erfährt der Agent, welcher Code fehlt und dass er ihn nicht noch einmal bauen soll. Das gilt, bis sich an der Vorgängerkarte etwas ändert.
+
+Ziehst du die Karte in eine Spalte, die sofort startet, oder klickst du auf **Freigeben und starten**, startet in diesem Fall nichts, die Karte bleibt, wo sie ist, und eine Meldung nennt den Grund. Im Kartengespräch, bei einem Agentenwechsel und in einem Workflow fragt Branchloom nicht nach, der Agent erfährt es aber. Karten mit einer Team-Absprache sind ausgenommen, dort regelt die Absprache die Reihenfolge.
+
 ## Grenzen
 
 - **Geprüft, laut Agent** ist seine eigene Aussage. Sie belegt keinen Test, erfüllt kein [Abnahmekriterium](CARD_ACCEPTANCE.md) und gibt keine Karte frei.

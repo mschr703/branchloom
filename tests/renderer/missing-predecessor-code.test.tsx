@@ -1,0 +1,160 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CardPanel } from '../../src/renderer/components/CardPanel';
+import { failureMessage } from '../../src/renderer/failure-message';
+import type { LanguagePreference } from '../../src/renderer/language';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
+import type { CardStartRequest, MissingPredecessorCode, StartPackagePreview } from '../../src/shared/start-package';
+import type { ProjectSnapshot } from '../../src/shared/types';
+
+// The terminal of the last run takes the keyboard when it appears.
+vi.mock('../../src/renderer/components/SessionTerminal', () => ({ SessionTerminal: ({ autoFocus = true }: { autoFocus?: boolean }) => <textarea className="terminal" ref={(field) => { if (autoFocus) field?.focus(); }} /> }));
+
+const at = '2026-01-01T00:00:00.000Z';
+const base = { projectId: 'garden', columnId: 'todo', description: '', priority: 'none' as const, labels: [], position: 0, createdAt: at, updatedAt: at, archivedAt: null };
+const card = { ...base, id: 'harvest', title: 'Erntetag anzeigen' }, before = { ...base, id: 'beds', title: 'Beete anlegen' };
+const agent = { id: 'worker', kind: 'custom' as const, name: 'Beispielagent', command: 'sample', args: [], model: null, enabled: true };
+const snapshot = { project: { id: 'garden', name: 'Garten', path: '/synthetic', createdAt: at },
+  columns: [{ id: 'todo', projectId: 'garden', name: 'To Do', position: 0, autoStart: false, agentId: 'worker', model: null, effort: null }],
+  cards: [card, before], agents: [agent], sessions: [], workflows: [], notes: [],
+  queue: { projectId: 'garden', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null } } as unknown as ProjectSnapshot;
+const missing = (change: Partial<MissingPredecessorCode> = {}): MissingPredecessorCode => ({ cardId: 'beds', title: 'Beete anlegen', reason: 'apart', accepted: false, ...change });
+let host: HTMLElement, root: Root, found: MissingPredecessorCode[], canStart: boolean;
+const preview = vi.fn(async (_input: CardStartRequest): Promise<StartPackagePreview> => ({ text: 'Work on this card.', characters: 18, surplus: 0, attachments: 0, left: [],
+  parts: [{ id: 'title', characters: 18 }], missingCode: found }));
+const startSession = vi.fn(async (_input: CardStartRequest) => ({ id: 'run' })), openCard = vi.fn(), openWorktree = vi.fn();
+
+const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(600); });
+const show = async (language: LanguagePreference = 'de') => {
+  await act(async () => root.render(<UiLanguageContext.Provider value={language}>
+    <CardPanel card={card} snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onClose={() => undefined} onOpenCard={openCard} onOpenWorktree={openWorktree} />
+  </UiLanguageContext.Provider>));
+  await settle();
+};
+const question = () => host.querySelector<HTMLElement>('.missing-code');
+const button = (name: string) => [...host.querySelectorAll('button')].find((item) => item.textContent!.trim() === name);
+const click = async (name: string) => { await act(async () => button(name)!.click()); await settle(); };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  found = [missing()]; canStart = true;
+  for (const call of [preview, startSession, openCard, openWorktree]) call.mockClear();
+  const known: Record<string, unknown> = { previewCardStart: preview, startSession,
+    locateAgents: async () => [{ profileId: 'worker', kind: agent.kind, command: agent.command, available: true, status: 'found', version: null }],
+    cardWorkspace: async (cardId: string) => ({ cardId, repository: true, choice: { folder: null, baseRef: null }, own: true, standardOwn: true, ranBefore: false, standardBase: null, base: { name: 'main', commit: 'a'.repeat(40) }, baseMissing: null,
+      checkedOut: null, existing: false, branches: [], inTeam: false, repositoryBases: false }),
+    cardRunGate: async () => ({ cardId: 'harvest', projectId: 'garden', capacity: 2, runningCount: 0, running: [], dependency: null, dependencies: [], blockers: [], canStart }) };
+  vi.stubGlobal('studio', new Proxy({}, { get: (_target, name) => known[String(name)] ?? (String(name).startsWith('on') ? () => () => undefined : () => new Promise(() => undefined)) }));
+  host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe('code of an earlier card that this start would not find', () => {
+  it('asks in place of the start button and leads to where the code is taken over', async () => {
+    await show();
+    expect(question()!.textContent).toContain('Code der Vorgängerkarte fehlt');
+    expect(question()!.textContent).toContain('„Beete anlegen“ ist noch nicht ins Projekt übernommen.');
+    expect(button('Agent starten')).toBeUndefined();
+    await click('Erst übernehmen');
+    expect(openWorktree).toHaveBeenCalledExactlyOnceWith('beds');
+    expect(startSession).not.toHaveBeenCalled();
+  });
+
+  it('starts without it only on that click, and says for which cards', async () => {
+    found = [missing(), missing({ cardId: 'water', title: 'Bewässerung', reason: 'uncommitted' })];
+    await show();
+    expect(question()!.textContent).toContain('Code von 2 Vorgängerkarten fehlt');
+    expect(question()!.textContent).toContain('„Bewässerung“ hat im eigenen Arbeitsordner noch Änderungen ohne Commit.');
+    await click('Trotzdem starten');
+    expect(startSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'harvest', withoutCode: ['beds', 'water'] }));
+  });
+
+  it('does not ask twice about the same state, but still says so', async () => {
+    found = [missing({ accepted: true })];
+    await show();
+    expect(question()).toBeNull();
+    expect(host.querySelector('.card-start-preview')!.textContent).toContain('Der Code von „Beete anlegen“ fehlt weiterhin. Du hast den Start ohne ihn bestätigt.');
+    await click('Agent starten');
+    expect(startSession.mock.calls[0]![0]).not.toHaveProperty('withoutCode');
+  });
+
+  it('sends an outdated folder of this card to its own update instead', async () => {
+    found = [missing({ reason: 'behind' })];
+    await show();
+    expect(question()!.textContent).toContain('„Beete anlegen“ ist im Projekt, aber der Arbeitsordner dieser Karte ist älter.');
+    expect(button('Erst übernehmen')).toBeUndefined();
+    await click('Erst aktualisieren');
+    expect(openWorktree).not.toHaveBeenCalled();
+    expect(document.activeElement!.textContent).toBe('Git-Worktree prüfen');
+  });
+
+  it('says what to do about loose changes in the project folder and looks again when the person comes back', async () => {
+    found = [missing({ reason: 'project' })];
+    await show();
+    expect(question()!.textContent).toContain('Die Änderungen aus „Beete anlegen“ liegen ohne Commit im Projektordner.');
+    expect(button('Erst übernehmen')).toBeUndefined();
+    expect(button('Trotzdem starten')).toBeDefined();
+    found = [];
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    await settle();
+    expect(question()).toBeNull();
+    expect(button('Agent starten')).toBeDefined();
+  });
+
+  it('does not ask while the card cannot start anyway', async () => {
+    canStart = false;
+    await show();
+    expect(question()).toBeNull();
+    expect(button('Agent starten')!.disabled).toBe(true);
+  });
+
+  it('opens the card itself where nothing can jump to the folder', async () => {
+    await act(async () => root.render(<CardPanel card={card} snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onClose={() => undefined} onOpenCard={openCard} />));
+    await settle();
+    await click('Erst übernehmen');
+    expect(openCard).toHaveBeenCalledExactlyOnceWith('beds');
+  });
+
+  it('keeps the keyboard where the code is merged, also next to the terminal of an earlier run', async () => {
+    const session = { id: 'run', projectId: 'garden', cardId: 'harvest', agentId: 'worker', command: 'sample', cwd: '/synthetic', worktreePath: null, state: 'exited', output: '', exitCode: 0, startedAt: at, endedAt: at };
+    await act(async () => root.render(<CardPanel card={card} snapshot={{ ...snapshot, sessions: [session] } as unknown as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()}
+      onClose={() => undefined} onOpenCard={openCard} focusWorktree={{ target: 'integration', token: 1 }} />));
+    await settle();
+    expect(host.querySelector('.terminal')).not.toBeNull();
+    expect(document.activeElement!.textContent).toContain('Integrationswarteschlange');
+  });
+
+  it.each([
+    ['en', 'Code of the prerequisite card is missing', 'Merge it first', 'Start anyway'],
+    ['fr', 'Le code de la carte prérequise manque', 'L’intégrer d’abord', 'Lancer quand même'],
+    ['zh-CN', '缺少前置卡片的代码', '先合并', '仍然启动'],
+    ['ru', 'Нет кода предшествующей карточки', 'Сначала перенести', 'Всё равно запустить'],
+  ] as const)('asks in %s and keeps the title of the card as it is', async (language, title, first, anyway) => {
+    found = (['apart', 'uncommitted', 'project', 'behind', 'unknown'] as const).map((reason, index) => missing({ cardId: `c${index}`, reason }));
+    await show(language);
+    expect(question()!.querySelectorAll('li')).toHaveLength(5);
+    expect(new Set([...question()!.querySelectorAll('li')].map((item) => item.textContent)).size).toBe(5);
+    expect(question()!.textContent!.replaceAll('Beete anlegen', '')).not.toMatch(/Vorgänger|Commit im|übernommen|Arbeitsordner/);
+    found = [missing()];
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    await settle();
+    expect(question()!.querySelector('strong')!.textContent).toBe(title);
+    expect(button(first)).toBeDefined();
+    expect(button(anyway)).toBeDefined();
+  });
+
+  it('explains a refused start in the language of the reader', () => {
+    const own = 'Der Code der Vorgängerkarte „Beete anlegen“ fehlt im Arbeitsordner. Übernimm ihn zuerst oder starte diese Karte in ihrem Kartenfenster ohne ihn.';
+    const failed = (call: string, language: LanguagePreference) => failureMessage(new Error(`Error invoking remote method 'studio:${call}': Error: ${own}`), language);
+    expect(failed('moveCard', 'de')).toBe(own);
+    for (const language of ['en', 'fr', 'zh-CN', 'ru'] as const) for (const call of ['moveCard', 'startSession', 'approvePhaseStart']) {
+      expect(failed(call, language)).toContain('Beete anlegen');
+      expect(failed(call, language)).not.toMatch(/Vorgängerkarte|Arbeitsordner|fehlt/);
+    }
+  });
+});

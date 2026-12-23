@@ -26,6 +26,8 @@ Eine Karte gilt als **von Hand erledigt**, wenn sie als erledigt markiert ist od
 
 Eine Freigabe gilt für genau das, was bestätigt wurde. Sie entfällt, wenn sich der Inhalt der erledigten Karte ändert, wenn sie wieder geöffnet wird oder erneut läuft und wenn die Verbindung entfernt und neu angelegt wird. Dann fragt Branchloom noch einmal. Die Freigabe allein startet keinen Agenten. Hat die Warteschlange oder ein Workflow vor dieser Karte angehalten, setzt du sie danach selbst fort.
 
+Frei heißt noch nicht, dass der Code des Vorgängers schon im Arbeitsordner liegt. Fehlt er, fragt das Kartenfenster vor dem Start. Was der Agent von den Vorgängern erfährt, steht unter [Übergabe](RUN_HANDOFF.md#wenn-eine-andere-karte-darauf-aufbaut).
+
 Wird eine Karte frei, meldet das Board das, auch wenn dazwischen eine andere Ansicht offen war. Zusätzlich lässt sich dafür ein [Hinweis oder Ton](NOTIFICATIONS.md) einschalten.
 
 ## Im Team

@@ -6,6 +6,7 @@ import { cardBase, commitOf, git } from './git-defaults';
 import { cardRunGate } from './parallel-runs';
 import { includes, pastRuns } from './run-handoff';
 import type { StudioStore } from './store';
+import { coordinationForCard } from './team-coordination';
 import { cleanStatus } from './worktree-basis-guards';
 import { standingExtras } from './worktree-extras';
 
@@ -107,4 +108,17 @@ export function missingPredecessorCode(store: StudioStore, cardId: string, ownFo
     const found = code.get(card.cardId);
     return found?.reason ? [{ cardId: card.cardId, title: card.title, reason: found.reason, accepted: confirmed.get(cardId, card.cardId) === stateOf(found) }] : [];
   });
+}
+
+/** Before a single start the person decides. `withoutCode` names the cards they agreed to go on without, and that holds until those cards change. */
+export function assertPredecessorCode(store: StudioStore, cardId: string, ownFolder: boolean, withoutCode: readonly string[] = []): void {
+  // A team agreement decides about the order of its cards itself.
+  if (coordinationForCard(store, cardId)) return;
+  const cards = predecessors(store, cardId), code = predecessorCode(store, cardId, ownFolder, cards);
+  const open = missingPredecessorCode(store, cardId, ownFolder, cards, code).filter((item) => !item.accepted);
+  const refused = open.find((item) => !withoutCode.includes(item.cardId));
+  if (refused) throw new Error(`Der Code der Vorgängerkarte „${refused.title}“ fehlt im Arbeitsordner. Übernimm ihn zuerst oder starte diese Karte in ihrem Kartenfenster ohne ihn.`);
+  const save = store.db.prepare(`INSERT INTO missing_code_confirmations (card_id, prerequisite_card_id, state, confirmed_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(card_id, prerequisite_card_id) DO UPDATE SET state = excluded.state, confirmed_at = excluded.confirmed_at`);
+  for (const item of open) save.run(cardId, item.cardId, stateOf(code.get(item.cardId)!), new Date().toISOString());
 }

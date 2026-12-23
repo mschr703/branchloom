@@ -152,6 +152,23 @@ describe('one text for every way to start a card', () => {
     expect(f.runner.previewStart({ ...window, prompt: 'Nur Beet 1' }).missingCode).toEqual([]);
   }, 60_000);
 
+  it('approved start after another card: refuses while its code is missing, and starts once it is there', async () => {
+    const f = fixture();
+    const { merge } = await finishedBefore(f);
+    const column = f.columns[1]!;
+    f.store.updateColumn({ id: column.id, agentId: f.codex.id });
+    const expected = { start: 'none', access: 'profile', next: 'project', nextColumnId: null } as const;
+    setPhaseRules(f.store, { projectId: f.project.id, columnId: column.id, rules: { ...expected, start: 'ask' }, expected });
+    f.store.moveCard({ id: f.card.id, columnId: column.id });
+    const wait = phaseWaits(f.store, f.project.id)[f.card.id] as { entry: string };
+    const approve = () => approvePhaseStart(f.store, f.runner, { projectId: f.project.id, cardId: f.card.id, entry: wait.entry });
+    await expect(approve()).rejects.toThrow('Der Code der Vorgängerkarte „Beete planen“ fehlt im Arbeitsordner.');
+    expect(f.delivered()).toHaveLength(1);
+    merge();
+    await approve();
+    expect(reported((await f.settled(2))[1]!)).toBe(1);
+  }, 60_000);
+
   it('workflow step and conversation after another card: nobody is asked, the agent is told', async () => {
     const f = fixture();
     await finishedBefore(f);

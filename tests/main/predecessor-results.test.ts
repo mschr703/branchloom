@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { changeCardWait, releaseCardWaits } from '../../src/main/card-waits';
 import { ensureCardWorktree, mergeCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
 import { reserveCardSession } from '../../src/main/parallel-runs';
-import { missingPredecessorCode } from '../../src/main/predecessor-code';
+import { assertPredecessorCode, missingPredecessorCode } from '../../src/main/predecessor-code';
 import { editRunHandoff, recordAgentHandoff } from '../../src/main/run-handoff';
 import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
 import { cardStartParts, composeStart, type StartRequest } from '../../src/main/start-package';
@@ -322,5 +322,33 @@ describe('the code of the card before', () => {
     rmSync(join(f.repo, '.git'), { recursive: true, force: true });
     expect(f.missing(false)).toEqual([]);
     expect(f.start().text).toContain('New: Beds know their harvest day.');
+  });
+});
+
+describe('the question before a single start', () => {
+  it('refuses until the person decided, and remembers the decision for exactly this state', async () => {
+    const f = fixture();
+    await f.run(f.first.id, { own: true, commit: 'harvest.ts' });
+    f.finish(f.first.id, f.next.id);
+    const check = (without?: string[]) => () => assertPredecessorCode(f.store, f.next.id, false, without);
+    expect(check()).toThrow('„Plan the beds“');
+    expect(check(['another-card'])).toThrow('„Plan the beds“');
+    expect(check()).toThrow('Vorgängerkarte');
+    expect(check([f.first.id])).not.toThrow();
+    f.restart();
+    expect(check()).not.toThrow();
+    expect(missingPredecessorCode(f.store, f.next.id, false)).toMatchObject([{ cardId: f.first.id, reason: 'apart', accepted: true }]);
+    // The agent is told every time.
+    expect(f.start().text).toContain('not merged into the project yet');
+    const tree = f.store.cardWorktree(f.first.id)!.path;
+    writeFileSync(join(tree, 'season.ts'), 'later\n'); git(tree, 'add', '.'); git(tree, 'commit', '-qm', 'Add season');
+    expect(check()).toThrow('„Plan the beds“');
+    f.merge(f.first.id);
+    expect(check()).not.toThrow();
+  });
+
+  it('stays quiet for a card that waits for nothing', () => {
+    const f = fixture();
+    expect(() => assertPredecessorCode(f.store, f.first.id, true)).not.toThrow();
   });
 });

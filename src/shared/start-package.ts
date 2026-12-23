@@ -66,4 +66,6 @@ export interface CardStartRequest {
   previewApproval?: string;
   memory?: CardMemorySelection;
   leaveOut?: StartPartChoice[];
+  /** Cards before this one the person goes on without, although their code is missing. */
+  withoutCode?: string[];
 }

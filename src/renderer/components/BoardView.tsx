@@ -360,6 +360,11 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     setSelectedId(cardId);
   }
 
+  function openCardWorktree(cardId: string) {
+    openBoardCard(cardId);
+    setCheckTarget({ kind: 'worktree', cardId, target: 'integration', token: Date.now() });
+  }
+
   function showBoardCard(cardId: string) {
     const card = snapshot.cards.find((item) => item.id === cardId);
     if (!card) return;
@@ -662,7 +667,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
       focusDisclosureReview={checkTarget?.cardId === selected.id && checkTarget.kind === 'disclosure' ? checkTarget : null}
       teamReviewFocus={reviewTarget?.cardId === selected.id ? reviewTarget : null} onTeamCardChanged={onTeamCardChanged}
       ownerMemberId={memberActivity?.ownerMemberId}
-      onClose={closeBoardCard} onOpenCard={openBoardCard} onOpenIdea={onOpenIdea} onOpenWhiteboard={onOpenWhiteboard} onOpenDesign={onOpenDesign} onOpenDesignOverview={onOpenDesignOverview} onOpenBrowser={onOpenBrowser} focusSession={focusSession} focusSessionId={focusSessionId} focusReviewComment={openCard?.id === selected.id && openCard.reviewCommentId ? { id: openCard.reviewCommentId, token: openCard.token } : null}
+      onClose={closeBoardCard} onOpenCard={openBoardCard} onOpenWorktree={openCardWorktree} onOpenIdea={onOpenIdea} onOpenWhiteboard={onOpenWhiteboard} onOpenDesign={onOpenDesign} onOpenDesignOverview={onOpenDesignOverview} onOpenBrowser={onOpenBrowser} focusSession={focusSession} focusSessionId={focusSessionId} focusReviewComment={openCard?.id === selected.id && openCard.reviewCommentId ? { id: openCard.reviewCommentId, token: openCard.token } : null}
       focusWorktree={checkTarget?.cardId === selected.id && checkTarget.kind === 'worktree' && !snapshot.team && !selected.archivedAt
         ? checkTarget : undefined}
       focusQaSetup={openCard?.id === selected.id && openCard.qaSetup ? openCard.token : undefined} focusQaReport={openCard?.id === selected.id && openCard.qaReportId ? { id: openCard.qaReportId, token: openCard.token } : null} /> : null}

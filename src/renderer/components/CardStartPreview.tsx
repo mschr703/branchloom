@@ -1,17 +1,20 @@
 import { useEffect, useReducer, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { optionalStartParts, startPartIds, type CardStartRequest, type OptionalStartPart, type StartPackagePreview, type StartPartInfo } from '../../shared/start-package';
+import { optionalStartParts, startPartIds, type CardStartRequest, type MissingPredecessorCode, type OptionalStartPart, type StartPackagePreview, type StartPartInfo } from '../../shared/start-package';
 import { languageLocale } from '../language';
 import { startPreviewText, useStartPreviewText } from './card-start-language';
 import './card-start-preview.css';
 
 const isOptional = (id: string): id is OptionalStartPart => (optionalStartParts as readonly string[]).includes(id);
 const nothing: OptionalStartPart[] = [];
+const allThere: MissingPredecessorCode[] = [];
 
 /** Shows what a start would hand over. Without a request, or in an app that cannot tell yet, it stays away. */
 export function useStartPreview(request: CardStartRequest | null, revision: string, disabled: boolean): {
   /** Exactly what the preview was asked for, to start with. */
   request: CardStartRequest | null; blocked: boolean; reset: () => void; view: ReactNode;
+  /** Code of earlier cards this start would not find, as long as nobody decided about it. */
+  missing: readonly MissingPredecessorCode[]; refresh: () => void;
 } {
   const t = useStartPreviewText();
   const [choice, setChoice] = useState<{ cardId: string; leaveOut: OptionalStartPart[] } | null>(null);
@@ -32,21 +35,30 @@ export function useStartPreview(request: CardStartRequest | null, revision: stri
     return () => { active = false; window.clearTimeout(timer); };
   }, [asked, revision, again]);
 
-  const reset = () => setChoice(null);
   // While someone writes, the last answer stays in place. It counts only for the very start it was read for.
   const cardId = request?.cardId, known = asked && answer && (JSON.parse(answer.asked) as CardStartRequest).cardId === cardId ? answer : null;
-  if (!asked) return { request: start, blocked: false, reset, view: null };
-  if (!known) return { request: start, blocked: false, reset, view: <p className="card-start-preview field-help" role="status">{t('Vorschau wird gelesen…')}</p> };
-  if ('error' in known) return { request: start, blocked: false, reset, view: <p className="card-start-preview inline-error" role="alert">{t.message(known.error)}</p> };
+  const missing = known && 'preview' in known ? known.preview.missingCode.filter(({ accepted }) => !accepted) : allThere;
+  const waiting = missing.length > 0;
+  // A commit or a merge outside of this window can settle the question.
+  useEffect(() => {
+    if (!waiting) return;
+    window.addEventListener('focus', readAgain);
+    return () => window.removeEventListener('focus', readAgain);
+  }, [waiting]);
+  const shared = { request: start, blocked: false, reset: () => setChoice(null), missing, refresh: readAgain };
+  if (!asked) return { ...shared, view: null };
+  if (!known) return { ...shared, view: <p className="card-start-preview field-help" role="status">{t('Vorschau wird gelesen…')}</p> };
+  if ('error' in known) return { ...shared, view: <p className="card-start-preview inline-error" role="alert">{t.message(known.error)}</p> };
 
   const { preview } = known;
   const amount = (count: number) => count.toLocaleString(languageLocale(t.language));
   // A part that stays behind keeps its place, so it can be taken along again.
   const rows: StartPartInfo[] = startPartIds.flatMap((id) => preview.parts.find((part) => part.id === id)
     ?? (preview.left.some((part) => part.id === id) ? { id, characters: 0 } : []));
+  const accepted = preview.missingCode.filter((item) => item.accepted).map(({ title }) => t('„{0}“', title));
   const toggle = (id: OptionalStartPart, take: boolean) =>
     setChoice({ cardId: cardId!, leaveOut: take ? leaveOut.filter((item) => item !== id) : [...leaveOut, id] });
-  return { request: start, blocked: known.asked === asked && preview.surplus > 0, reset, view: <div className="card-start-preview">
+  return { ...shared, blocked: known.asked === asked && preview.surplus > 0, view: <div className="card-start-preview">
     <details onToggle={(event) => { if (event.currentTarget.open) readAgain(); }}>
       <summary><ChevronRight size={14} aria-hidden="true" /><span role="status">
         {t('Der Agent bekommt: {0} · {1} Zeichen', startPreviewText.short(t.language, preview.parts), amount(preview.characters))}</span></summary>
@@ -64,6 +76,7 @@ export function useStartPreview(request: CardStartRequest | null, revision: stri
       <strong id="card-start-text">{t('Genauer Text')}</strong>
       <pre tabIndex={0} role="region" aria-labelledby="card-start-text">{preview.text}</pre>
     </details>
+    {accepted.length > 0 && <p className="field-help">{t('Der Code von {0} fehlt weiterhin. Du hast den Start ohne ihn bestätigt.', new Intl.ListFormat(languageLocale(t.language)).format(accepted))}</p>}
     {!preview.parts.some((part) => part.id === 'criteria') && <p className="field-help">{t('Die Karte hat noch keine Abnahmekriterien. Damit weiß der Agent genauer, wann er fertig ist.')}</p>}
     {preview.attachments > 0 && <p className="field-help">{t('{0} {0|Anhang geht|Anhänge gehen} nicht mit. Lege Dateien, die der Agent lesen soll, im Projekt ab und verknüpfe sie hier.', preview.attachments)}</p>}
     {preview.surplus > 0 && <p className="inline-error" role="alert">

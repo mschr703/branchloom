@@ -133,6 +133,7 @@ import { folderExtras, previewFolderExtra, saveFolderExtras } from './worktree-e
 import { cardPullRequest, linkCardPullRequest, pullRequestUrl, readCardPullRequest } from './card-pull-request';
 import { cardFolders, FolderCleanupSchedule, removeCardFolder } from './worktree-removal';
 import { prepareCardFolder } from './card-folder-preparation';
+import { assertPredecessorCode } from './predecessor-code';
 import { approveCardScript, cardScripts, endCardScript, endCardScripts, removeCardScript, reviewCardScript, runningCardScript } from './card-scripts';
 import { fetchRemote, GitFetchSchedule } from './git-fetch';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, setIntegrationPolicy } from './integration-queue';
@@ -1629,7 +1630,10 @@ function installIpc(): void {
     const column = db.column(input.columnId);
     const autoAgentId = agentForEntry(db, before.id, column);
     const useWorktree = Boolean(autoAgentId) && startsInOwnFolder(db, before.id);
-    if (autoAgentId) checkPlanCardInputs(db, before.id, useWorktree);
+    if (autoAgentId) {
+      checkPlanCardInputs(db, before.id, useWorktree);
+      assertPredecessorCode(db, before.id, useWorktree);
+    }
     const moved = db.moveCard(input);
     if (autoAgentId) {
       try { runner?.start({ cardId: moved.id, agentId: autoAgentId, useWorktree }); }
@@ -1724,8 +1728,9 @@ function installIpc(): void {
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
     return runner?.previewStart({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, leaveOut, directCardStart: true });
   });
-  bind('startSession', async ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval, leaveOut }: Parameters<StudioAPI['startSession']>[0]) => {
+  bind('startSession', async ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval, leaveOut, withoutCode }: Parameters<StudioAPI['startSession']>[0]) => {
     await leftoverMonitor?.refresh(cardId);
+    assertPredecessorCode(db, cardId, useWorktree === true, withoutCode);
     if (useWorktree === true) await prepareCardFolder(db, cardId);
     const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
     return runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, leaveOut, directCardStart: true });

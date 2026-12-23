@@ -33,6 +33,7 @@ import { CardAttachments } from './CardAttachments';
 import { CardContextPanel } from './CardContextPanel';
 import { CardMemoryPicker } from './CardMemoryPicker';
 import { useStartPreview } from './CardStartPreview';
+import { MissingPredecessorCode } from './MissingPredecessorCode';
 import { CARD_MEMORY_STALE, type CardMemorySelection } from '../../shared/card-memory';
 import { CardComponentChoicePanel } from './CardComponentChoicePanel';
 import { CardAcceptancePanel } from './CardAcceptancePanel';
@@ -101,7 +102,7 @@ interface Props {
   onTeamCardChanged?: () => Promise<void>;
   /** Set where this device hosts the team of the project and holds its owner access. */
   ownerMemberId?: string;
-  card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; focusWorktree?: { target: 'basis' | 'integration'; token: number }; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null; focusDesignReview?: { id: string; token: number } | null
+  card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; /** Opens a card where its folder is merged into the project. */ onOpenWorktree?: (cardId: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; focusWorktree?: { target: 'basis' | 'integration'; token: number }; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null; focusDesignReview?: { id: string; token: number } | null
 }
 
 /** Silence is a prompt to inspect a direct interactive run, never completion evidence. */
@@ -129,7 +130,7 @@ export function CardConversationActions({ card, onOpenWorkChat, onOpenPrivateCha
   </>;
 }
 
-export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged, ownerMemberId }: Props) {
+export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, onOpenHistory, coordinationByCard, card, snapshot, mutate, onClose, onOpenCard, onOpenWorktree = onOpenCard, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenBrowser, focusSession, focusSessionId, focusReviewComment, focusQaReport, focusDesignReview, focusDisclosureReview, focusQaSetup, focusWorktree, onOpenDesignOverview, teamReviewFocus, onTeamCardChanged, ownerMemberId }: Props) {
   const language = useUiLanguage();
   const t = cardPanelCopy[language];
   const preview = useCardPreview(card, { onFull: onOpenBrowser && (() => { if (closePanel()) onOpenBrowser(); }), target: () => ({
@@ -319,7 +320,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     ...(chosenAgent.kind === 'codex' ? { mode: codexStartMode } : {}),
     ...(memory ? { memory } : {}),
     ...(ownText && !includeDescription ? { leaveOut: ['description'] } : {}),
-  }, JSON.stringify([card.updatedAt, session?.id, session?.state, contextRevision]), starting);
+  }, JSON.stringify([card.updatedAt, session?.id, session?.state, contextRevision, snapshot.cardWaits?.[card.id]]), starting);
   const chooseMemory = useCallback((selection: CardMemorySelection | null) => {
     setMemoryChoice(selection ? { key: memoryKey, selection } : null);
     setMemoryNotice('');
@@ -331,14 +332,14 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     }
   }, [memoryChoice, memory]);
   useEffect(() => { setMemoryNotice(''); }, [card.id]);
-  async function startAgent() {
+  async function startAgent(withoutCode?: string[]) {
     const { request: start } = startPreview;
     if (!start || starting || tooLong || startPreview.blocked || previewChoice.blocked || lookup.blocked(chosenAgent)) return;
     setStarting(true);
     setMemoryNotice('');
     setMemoryChoice(null);
     try {
-      const session = await mutate(() => window.studio.startSession(start).catch((error: unknown) => {
+      const session = await mutate(() => window.studio.startSession(withoutCode ? { ...start, withoutCode } : start).catch((error: unknown) => {
         // Only this preflight failure proves there was no session. Electron prefixes IPC errors.
         if (memory && error instanceof Error && error.message.endsWith(CARD_MEMORY_STALE)) return 'stale' as const;
         throw error;
@@ -357,7 +358,11 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const acceptRunGate = useCallback((next: CardRunGate | null) => setRunGate(next), []);
   const parallelWarning = parallelStartWarning(runGate, useWorktree);
   const startBlocked = tooLong || startPreview.blocked || !runGate || runGate.cardId !== card.id || !runGate.canStart || Boolean(parallelWarning) || lookup.blocked(chosenAgent);
-
+  const cannotStart = starting || Boolean(card.archivedAt) || !chosenAgent || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked;
+  // Nobody has to decide about a start that has to wait anyway.
+  const missingCode = runGate?.cardId === card.id && runGate.canStart ? startPreview.missing : [];
+  const speakButtons = <><button type="button" className={voice.state === 'recording' ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || voice.state === 'opening' || voice.state === 'working'} onClick={voice.toggle} title={voice.state === 'recording' ? t.stopRecording : t.voice}>{voice.state === 'recording' ? <MicOff size={17} /> : <Mic size={17} />}{voice.state === 'working' ? t.transcribing : voice.state === 'recording' ? t.stopRecording : t.speak}</button>
+    {voice.state !== 'idle' && <button type="button" className="text-button" aria-label={voiceText(language).cancelRecording} onClick={voice.cancel}>{voiceText(language).cancel}</button>}</>;
 
   async function saveCard(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -590,8 +595,11 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
           : <CardMemoryPicker key={memoryKey} request={request} onChange={chooseMemory} />)}
         {memoryNotice && !hasRunningSession && <p className="inline-note" role="status">{t[memoryNotice]}</p>}
         {startPreview.view}
-        <div className="agent-actions"><button className="primary-button" type="button" disabled={starting || Boolean(card.archivedAt) || !chosenAgent || !workspace.ready || hasRunningSession || startBlocked || previewChoice.blocked} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : t.start}</button><button type="button" className={voice.state === 'recording' ? 'voice-button recording' : 'voice-button'} disabled={Boolean(card.archivedAt) || voice.state === 'opening' || voice.state === 'working'} onClick={voice.toggle} title={voice.state === 'recording' ? t.stopRecording : t.voice}>{voice.state === 'recording' ? <MicOff size={17} /> : <Mic size={17} />}{voice.state === 'working' ? t.transcribing : voice.state === 'recording' ? t.stopRecording : t.speak}</button>
-          {voice.state !== 'idle' && <button type="button" className="text-button" aria-label={voiceText(language).cancelRecording} onClick={voice.cancel}>{voiceText(language).cancel}</button>}</div>
+        {missingCode.length > 0 ? <MissingPredecessorCode missing={missingCode} disabled={cannotStart} starting={starting} startLabel={t.starting}
+          onOpen={(id) => { if (description === card.description || window.confirm(t.discardDescription)) onOpenWorktree(id); }}
+          onUpdate={() => { basisRef.current?.focus({ preventScroll: true }); basisRef.current?.scrollIntoView?.({ block: 'start' }); }}
+          onStart={() => void startAgent(missingCode.map(({ cardId }) => cardId))}>{speakButtons}</MissingPredecessorCode>
+          : <div className="agent-actions"><button className="primary-button" type="button" disabled={cannotStart} onClick={() => void startAgent()}><Play size={16} /> {starting ? t.starting : t.start}</button>{speakButtons}</div>}
         {starting && useWorktree ? <CardScriptRun cardId={card.id} /> : null}
         <AgentHandoffPanel key={`handoff-${card.id}`} card={card} sourceSession={session} targetAgentId={chosenAgentId} useWorktree={useWorktree} queueRunning={snapshot.queue?.state === 'running'} mutate={mutate} />
         {voice.error && <p className="inline-error" role="alert">{voice.error}</p>}
@@ -606,7 +614,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         })}</select></label> : null}
         {workflowHaltpoints.map((flow) => <p className="section-copy" role="status" key={flow.id}><strong>{flow.name}:</strong> {(flow.haltpoint!.state === 'reached' ? t.haltReached : t.haltRequested).replace('{step}', String(flow.haltpoint!.afterStepIndex + 1))}</p>)}
         {session ? <>
-          <Suspense fallback={<div className="terminal-empty">{t.terminalLoading}</div>}><SessionTerminal key={session.id} session={session} allowInput={sessionInputMode === 'interactive'} ariaLabel={sessionInputMode === 'interactive' ? t.terminalInteractive : t.terminalReadonly} /></Suspense>
+          <Suspense fallback={<div className="terminal-empty">{t.terminalLoading}</div>}><SessionTerminal key={session.id} session={session} autoFocus={!focusWorktree} allowInput={sessionInputMode === 'interactive'} ariaLabel={sessionInputMode === 'interactive' ? t.terminalInteractive : t.terminalReadonly} /></Suspense>
           {inactiveMinutes !== null ? <div className="card-session-inactivity" role="status"><div><strong>{t.inactive.replace('{minutes}', String(inactiveMinutes))}</strong><p>{t.inactiveHint}</p></div><button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> {t.stop}</button></div> : null}
           <SessionRecoveryPanel key={`recovery-${session.id}-${basisRestriction ?? ''}`} session={session} card={card} columns={snapshot.columns} mutate={mutate} />
           {session.state === 'running' ? <div className="terminal-controls">{sessionInputMode === 'interactive'
@@ -659,6 +667,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
             setConflictBusy(false); setConflictError('');
             setWorktreeReview(undefined); setCleanupPreview(undefined); setWorktreeBusy(false);
             setWorktreeError(''); setConflictRadar(null); setShowDiffReview(false);
+            startPreview.refresh();
           }} />}
         {worktreeReview === null ? <p className="inline-note">{t.noWorktree}</p> : null}
         {worktreeReview ? <div className="stacked-form"><p className="section-copy"><strong>{worktreeReview.branch}</strong><br />{t.worktree}: <code>{worktreeReview.path}</code><br />{t.target}: <code>{worktreeReview.targetPath}</code> ({worktreeReview.targetBranch ?? t.detached})<br />{t.commits.replace('{ahead}', String(worktreeReview.ahead)).replace('{behind}', String(worktreeReview.behind))}</p>
