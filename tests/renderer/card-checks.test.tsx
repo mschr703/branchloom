@@ -107,6 +107,23 @@ it('inspects the full image locally without granting consent or running a model'
   expect(api.startVisualCheck).not.toHaveBeenCalled();
 });
 
+it('opens the image check directly and gives the focus back to that button', async () => {
+  const { host, api, click } = await setup();
+  const [first, image] = [...host.querySelectorAll<HTMLButtonElement>('.card-check-trigger')];
+  expect([first, image].map(button => button?.textContent)).toEqual(['Zweitmeinung', 'Bildprüfung']);
+  image!.focus();
+  await act(async () => image!.click());
+  expect(host.querySelector('[data-check="design"]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(host.querySelector('.card-check-preview')?.getAttribute('src')).toBe(preview.image);
+  expect(api.startVisualCheck).not.toHaveBeenCalled();
+  (document.activeElement as HTMLElement).blur();
+  await click('[aria-label="Zweitmeinung schließen"]');
+  expect(document.activeElement).toBe(image);
+  // The other button still begins with the evidence.
+  await act(async () => first!.click());
+  expect(host.querySelector('[data-check="proof"]')?.getAttribute('aria-pressed')).toBe('true');
+});
+
 it('reads evidence locally, rechecks it and copies the question only to the selected draft', async () => {
   const { host, api, open, click, choose, draft } = await setup();
   expect(api.cardProofReview).not.toHaveBeenCalled();

@@ -1,10 +1,9 @@
 .card-header-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 6px; }
-.card-header-tools .text-button.card-check-trigger,
 .card-header-tools .text-button.card-replay-jump {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; margin: 0;
   min-height: 32px; font-size: 13px; font-weight: 500; color: var(--muted);
 }
-.card-header-tools .text-button.card-check-trigger { color: var(--text); }
+.card-check-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .card-header-tools .text-button:hover { text-decoration: underline; text-underline-offset: 4px; }
 dialog.card-check-dialog {
   width: min(568px, calc(100vw - 32px)); max-height: min(88dvh, 840px); margin: auto;
@@ -80,7 +79,7 @@ dialog.card-check-dialog {
 @media (max-width: 540px) {
   dialog.card-check-dialog { padding: 16px; width: calc(100vw - 20px); max-height: calc(100dvh - 28px); }
   .card-check-dialog[open] { gap: 12px; }
-  .card-check-dialog .card-check-tabs { gap: 12px; }
+  .card-check-dialog .card-check-tabs { gap: 8px; }
   .card-check-dialog .card-check-tabs button[data-check] { font-size: 13px; gap: 4px; }
   .card-check-dialog[open] :is(button[type],select), .card-header-tools button.text-button { min-height: 44px; }
   .card-check-dialog .icon-button { width: 44px; }
@@ -121,7 +120,6 @@ dialog.card-check-dialog {
 }
 @media (max-width: 480px) {
   .card-check-dialog .card-check-tabs button[data-check] svg { display: none; }
-  .card-check-dialog .card-check-tabs { gap: 10px; }
 }
 @media (min-height: 820px) {
   dialog.card-check-dialog { max-height: min(94dvh, 950px); }

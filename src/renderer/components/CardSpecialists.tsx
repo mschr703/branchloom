@@ -25,10 +25,10 @@ const descriptions = {
 const observed = (t: CardText, text: string) => t.message(text)
   .replace(/mögliche Zugangsdaten|vertrauliche Pfade|Hinweise im Protokoll|Prüflücken|eine Zahl|einen Wahrheitswert|eine Liste|ein Objekt/g, kind => t.message(kind));
 
-export function useCardSpecialists(card: Card, paused: boolean, enabled: boolean) {
+export function useCardSpecialists(card: Card, paused: boolean) {
   const t = useCardText();
   const { id: cardId, projectId } = card;
-  const available = enabled && typeof window.studio.cardSpecialists === 'function';
+  const available = typeof window.studio.cardSpecialists === 'function';
   const [preview, setPreview] = useState<CardSpecialistPreview>();
   const [problem, setProblem] = useState('');
   const [activity, setActivity] = useState<'saving' | 'asking' | 'stopping'>();

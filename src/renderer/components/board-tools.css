@@ -24,7 +24,7 @@
 :root[data-theme] .board-project-masthead .board-more-tools-content > button:hover,
 :root[data-theme] .board-project-masthead .board-view-tabs > button:hover { background: var(--surface-2); }
 .board-archive-pending { color: var(--text); font-weight: 600; }
-:root[data-theme] .board-page .board-filters .review-toggle { justify-content: center; padding: 0; min-width: 34px; }
+:root[data-theme] .board-page .board-filters .review-toggle { justify-content: center; padding: 0 12px; }
 :root[data-theme] .board-page .board-active-filters {
   display: inline-flex;
   align-items: center;

@@ -6,6 +6,8 @@ import type { BoardReview, BoardReviewRequest, BoardReviewState } from '../../sr
 import type { ProjectSnapshot } from '../../src/shared/types';
 import { BoardView } from '../../src/renderer/components/BoardView';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
+import { BoardReviews, ReviewCardLink } from '../../src/renderer/components/BoardReviews';
+import { useBoardReviewData } from '../../src/renderer/components/useBoardReviewData';
 
 const stamp = '2026-03-01T10:00:00Z';
 const projectId = '00000000-0000-4000-8000-000000000001';
@@ -101,6 +103,29 @@ afterEach(async () => {
   localStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it.each([false, true])('says next to the filter what the button opens (team=%s)', async team => {
+  await mount(team);
+  expect(element('.review-toggle').textContent).toBe('Prüfer');
+  expect(element('.review-toggle').querySelector('.sr-only')).toBeNull();
+});
+
+it.each([
+  { name: 'a card without a reviewer', cardId: 'card-0', canEdit: true, row: ['Prüfer hinzufügen', 'Fachprüfung'] },
+  { name: 'a card with a reviewer', cardId: 'card-2', canEdit: true, row: ['Funktion', 'Fachprüfung'] },
+  { name: 'somebody who only reads', cardId: 'card-0', canEdit: false, row: ['Fachprüfung'] },
+])('shows the other checks next to the reviewers for $name', async ({ cardId, canEdit, row }) => {
+  state = { ...state, canEdit };
+  const Host = () => {
+    const model = useBoardReviewData({ projectId }, cards, 'de', false);
+    return <BoardReviews model={model} cards={cards} visible={cards} columns={columns} preferenceId={projectId} blocked={false}>
+      <dl><ReviewCardLink id={cardId} asFact><button type="button">Fachprüfung</button></ReviewCardLink></dl></BoardReviews>;
+  };
+  Object.defineProperty(window, 'studio', { configurable: true, value: { boardReviews: api } });
+  await act(async () => root.render(<Host />));
+  expect(element('dl').querySelectorAll('.card-overview-reviewers > dt')).toHaveLength(1);
+  expect([...element('dl').querySelectorAll('button')].map(button => button.textContent)).toEqual(row);
 });
 
 it.each([false, true])('selects across Kanban and table, prevents duplicates and undoes only new reviews (team=%s)', async team => {

@@ -28,7 +28,7 @@ import type { ConflictRadarResult } from '../../shared/conflict-radar';
 import { CARD_PRIORITIES } from '../../shared/card-metadata';
 import type { Mutate } from './shared';
 import { ReviewCardLink } from './BoardReviews';
-import { CardChecks } from './CardChecks';
+import { CardChecks, hasCardChecks } from './CardChecks';
 import { CardAttachments } from './CardAttachments';
 import { CardContextPanel } from './CardContextPanel';
 import { CardMemoryPicker } from './CardMemoryPicker';
@@ -479,19 +479,6 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
               JSON.stringify(labels) !== JSON.stringify(card.labels) || prompt.trim();
             if (!dirty || window.confirm(board('discard'))) onOpenHistory(card.id);
           }}>{viewName('changelog', language)}</button>}
-          <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
-            focusDesignReview={directDesign?.cardId === card.id ? directDesign : focusDesignReview}
-            focusDisclosureReview={directDesign?.cardId === card.id ? null : focusDisclosureReview}
-            focusReportId={(criterionQaFocus ?? focusQaReport)?.id} hasPrompt={Boolean(prompt.trim())}
-            paused={snapshot.runPause?.state === 'paused' || snapshot.runPause?.state === 'requested'}
-            onOpenQa={() => setCheckFocus({ cardId: card.id, field: 'qa' })}
-            onOpenTests={workspaceId === null ? () => setCheckFocus({ cardId: card.id, field: 'replay' }) : undefined}
-            onDraft={(question, target) => {
-              if (lastCard.current.id !== card.id) return;
-              setAgentId(target);
-              setPrompt(old => old.includes(question) ? old : [old, question].filter(Boolean).join('\n\n'));
-              setCheckFocus({ cardId: card.id, field: 'prompt' });
-            }} />
           {preview.button}
           <button className="text-button card-replay-jump" type="button" onClick={() => { bugReplayRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }); bugReplayRef.current?.focus({ preventScroll: true }); }}>{workspaceId === null ? roleCopy(language)('user') : t.replays}</button></div></div><button ref={closeButtonRef} className="icon-button" type="button" aria-label={t.close} onClick={closePanel}><X size={19} /></button></header>
       <div className="drawer-content">
@@ -501,7 +488,21 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <CardOverview card={card} column={cardColumn} columnAgent={defaultAgent ?? undefined} agentFixed={cardAgent?.source === 'card'} latestSession={overviewSession} onResumed={async () => { await mutate(async () => null); }}
           assigneeContent={<HostedCardAssigneeControl key={card.id} projectId={card.projectId} cardId={card.id} assigneeMemberId={card.assigneeMemberId}
             updatedAt={card.updatedAt} onRevision={recordRevision} />}
-          reviewerContent={!card.archivedAt && <ReviewCardLink id={card.id} asFact />}
+          reviewerContent={!card.archivedAt && <ReviewCardLink id={card.id} asFact>
+            {hasCardChecks() && <CardChecks key={card.id} card={card} agents={snapshot.agents} agentId={chosenAgentId}
+              focusDesignReview={directDesign?.cardId === card.id ? directDesign : focusDesignReview}
+              focusDisclosureReview={directDesign?.cardId === card.id ? null : focusDisclosureReview}
+              focusReportId={(criterionQaFocus ?? focusQaReport)?.id} hasPrompt={Boolean(prompt.trim())}
+              paused={snapshot.runPause?.state === 'paused' || snapshot.runPause?.state === 'requested'}
+              onOpenQa={() => setCheckFocus({ cardId: card.id, field: 'qa' })}
+              onOpenTests={workspaceId === null ? () => setCheckFocus({ cardId: card.id, field: 'replay' }) : undefined}
+              onDraft={(question, target) => {
+                if (lastCard.current.id !== card.id) return;
+                setAgentId(target);
+                setPrompt(old => old.includes(question) ? old : [old, question].filter(Boolean).join('\n\n'));
+                setCheckFocus({ cardId: card.id, field: 'prompt' });
+              }} />}
+          </ReviewCardLink>}
           whiteboardContent={onOpenWhiteboard ? <CardWhiteboardLinks cardId={card.id} onOpenWhiteboard={onOpenWhiteboard} /> : null}
           sourceContent={onOpenIdea ? <CardIdeaSources projectId={card.projectId} cardId={card.id} onOpenIdea={onOpenIdea} /> : null} />
         <CardPlanningEditor card={card} mutate={mutate} />

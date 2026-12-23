@@ -103,7 +103,7 @@ describe('card dialog accessibility', () => {
     { chats: ['Privat besprechen'] },
     { chats: ['Im Team besprechen'] },
     { chats: ['Privat besprechen', 'Im Team besprechen'] },
-  ])('keeps chat, review, preview, replay and close in keyboard order with $chats', ({ chats }) => {
+  ])('keeps chat, preview, replay and close in keyboard order with $chats', ({ chats }) => {
     const review = vi.fn();
     vi.stubGlobal('studio', { cardProofReview: review });
     try {
@@ -114,18 +114,35 @@ describe('card dialog accessibility', () => {
         onOpenTeamChat: chats.includes('Im Team besprechen') ? vi.fn() : undefined,
       }));
       const controls = [...area.querySelectorAll<HTMLButtonElement>('.drawer-header button')];
-      expect(controls).toHaveLength(chats.length + 4);
+      expect(controls).toHaveLength(chats.length + 3);
       for (const button of controls) {
         expect(button.disabled).toBe(false);
         expect(button.type).toBe('button');
         expect(button.tabIndex).toBe(0);
       }
       expect(controls.slice(0, chats.length).map(button => button.textContent?.trim())).toEqual(chats);
-      expect(controls[chats.length]?.matches('.card-check-trigger[aria-haspopup="dialog"]')).toBe(true);
-      expect(controls[chats.length + 1]?.matches('.card-preview-toggle[aria-pressed="false"]')).toBe(true);
-      expect(controls[chats.length + 2]?.matches('.card-replay-jump')).toBe(true);
-      expect(controls[chats.length + 3]?.getAttribute('aria-label')).toBe('Karte schließen');
+      expect(controls[chats.length]?.matches('.card-preview-toggle[aria-pressed="false"]')).toBe(true);
+      expect(controls[chats.length + 1]?.matches('.card-replay-jump')).toBe(true);
+      expect(controls[chats.length + 2]?.getAttribute('aria-label')).toBe('Karte schließen');
       expect(review).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it.each([
+    { name: 'an open card', archivedAt: null, checks: true, buttons: ['Zweitmeinung', 'Bildprüfung'] },
+    { name: 'an archived card', archivedAt: '2026-09-01T10:00:00.000Z', checks: true, buttons: null },
+    { name: 'a program without checks', archivedAt: null, checks: false, buttons: null },
+  ])('keeps every check of $name in the row of the reviewers', ({ archivedAt, checks, buttons }) => {
+    vi.stubGlobal('studio', checks ? { cardProofReview: vi.fn() } : {});
+    try {
+      const area = document.createElement('div');
+      area.innerHTML = renderToStaticMarkup(createElement(CardPanel, {
+        card: { ...card, archivedAt }, snapshot, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined,
+      }));
+      const row = area.querySelector('.card-overview-facts > .card-overview-reviewers');
+      expect(row && [...row.querySelectorAll('button')].map(button => button.textContent)).toEqual(buttons);
+      if (buttons) expect(row!.querySelector('dt')?.textContent).toBe('Prüfer');
+      expect(area.querySelectorAll('.card-check-trigger')).toHaveLength(buttons?.length ?? 0);
     } finally { vi.unstubAllGlobals(); }
   });
 

@@ -3756,19 +3756,20 @@ function createWindow(): void {
               const keyboardLast = keyboardControls.at(-1);
               const privateChat = [...keyboardDialog.querySelectorAll('.card-header-tools button')]
                 .find(button => button.textContent.trim() === 'Privat besprechen');
-              const reviewTrigger = keyboardDialog.querySelector('.card-header-tools .card-check-trigger[aria-haspopup="dialog"]');
+              const reviewTrigger = keyboardDialog.querySelector('.card-overview-reviewers .card-check-trigger[aria-haspopup="dialog"]');
               const replayJump = keyboardDialog.querySelector('.card-header-tools .card-replay-jump');
               const workChat = [...keyboardDialog.querySelectorAll('.card-header-tools button')]
                 .find(button => button.textContent.trim() === 'Kartengespräch');
               const historyJump = [...keyboardDialog.querySelectorAll('.card-header-tools button')]
                 .find(button => button.textContent.trim() === 'Verlauf');
               const previewToggle = keyboardDialog.querySelector('.card-header-tools .card-preview-toggle');
-              const expectedHeader = [workChat, privateChat, historyJump, reviewTrigger, previewToggle, replayJump, keyboardClose];
+              const expectedHeader = [workChat, privateChat, historyJump, previewToggle, replayJump, keyboardClose];
               const headerControls = keyboardControls.filter(item => item.closest('.drawer-header'));
               if (!keyboardLast || keyboardFirst === keyboardLast || headerControls.length !== expectedHeader.length ||
                 expectedHeader.some((button, index) => !(button instanceof HTMLButtonElement) || button.type !== 'button' ||
                   button.tabIndex !== 0 || headerControls[index] !== button || keyboardControls[index] !== button))
-                throw new Error('Karten-Tastaturtest: Erwartete Reihenfolge in der Kopfzeile: Kartengespräch, Privat besprechen, Verlauf, Zweitmeinung, Vorschau, Nutzertester, Schließen.');
+                throw new Error('Karten-Tastaturtest: Erwartete Reihenfolge in der Kopfzeile: Kartengespräch, Privat besprechen, Verlauf, Vorschau, Nutzertester, Schließen.');
+              if (!keyboardControls.includes(reviewTrigger)) throw new Error('Karten-Tastaturtest: Zweitmeinung fehlt in der Zeile „Prüfer“.');
               for (const button of expectedHeader) {
                 button.focus();
                 if (document.activeElement !== button) throw new Error('Karten-Tastaturtest: Kein Fokus auf ' +

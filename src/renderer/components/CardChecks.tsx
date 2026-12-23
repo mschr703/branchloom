@@ -16,7 +16,8 @@ import { useCheckText } from './check-phrases-language';
 import './card-checks.css';
 
 type Mode = 'proof' | 'design' | 'disclosure' | 'specialists';
-type CheckRequest = { mode: 'design' | 'disclosure'; id: string; token: number };
+/** Without an id the dialog begins with the latest capture. */
+type CheckRequest = { mode: 'design' | 'disclosure'; id?: string; token: number };
 type Props = {
   card: Card;
   agents: AgentPreset[];
@@ -37,16 +38,19 @@ function automatic(projectId: string) {
   try { return localStorage.getItem(idFor(projectId)) === 'on'; } catch { return false; }
 }
 
+export const hasCardChecks = () => typeof window !== 'undefined' && typeof window.studio?.cardProofReview === 'function';
+
 /** Only a local, read-only inventory may refresh by itself. Image transfer always needs a separate click. */
 export function CardChecks(props: Props) {
   const t = useCheckText();
   const { card } = props;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
   useLayoutEffect(() => {
     // Removing a modal from the drawer can otherwise leave keyboard focus on the document.
-    if (wasOpen.current && !open && document.activeElement === document.body) trigger.current?.focus({ preventScroll: true });
+    if (wasOpen.current && !open && document.activeElement === document.body) (opener.current ?? trigger.current)?.focus({ preventScroll: true });
     wasOpen.current = open;
   }, [open]);
   const [request, setRequest] = useState<CheckRequest | null>(null);
@@ -57,16 +61,16 @@ export function CardChecks(props: Props) {
   useEffect(() => {
     if (!requestId || requestToken === undefined) return;
     setRequest({ mode: requestMode, id: requestId, token: requestToken });
+    opener.current = null;
     setOpen(true);
   }, [requestMode, requestId, requestToken]);
   const [auto, setAuto] = useState(() => automatic(card.projectId));
   const [proof, setProof] = useState<CardProofCheck>();
   const [problem, setProblem] = useState('');
   const [generation, setGeneration] = useState(0);
-  const enabled = !card.archivedAt && typeof window !== 'undefined' && typeof window.studio?.cardProofReview === 'function';
-  const specialists = useCardSpecialists(card, props.paused, enabled);
+  const specialists = useCardSpecialists(card, props.paused);
   useEffect(() => {
-    if (!enabled || ((!auto || props.paused) && !open)) return;
+    if ((!auto || props.paused) && !open) return;
     let live = true;
     let pending = false;
     const read = async () => {
@@ -83,28 +87,33 @@ export function CardChecks(props: Props) {
     const timer = auto && !props.paused ? setInterval(read, 8_000) : undefined;
     document.addEventListener('visibilitychange', read);
     return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', read); };
-  }, [auto, open, enabled, props.paused, card.id, card.updatedAt, generation]);
+  }, [auto, open, props.paused, card.id, card.updatedAt, generation]);
 
-  if (!enabled) return null;
   function setAutomatic(value: boolean) {
     try {
       localStorage.setItem(idFor(card.projectId), value ? 'on' : 'off');
       setAuto(value); setProblem('');
     } catch { setProblem(t('Diese Einstellung konnte nicht gespeichert werden.')); }
   }
-  return <>
-    <button ref={trigger} type="button" className="text-button card-check-trigger" onClick={() => {
-      setRequest(null); setProof(undefined); setProblem(''); setOpen(true);
-    }} aria-haspopup="dialog" title={t('Zweitmeinung und Fachprüfung für dieses Projekt')}>
+  function show(button: HTMLButtonElement, next: CheckRequest | null) {
+    opener.current = button;
+    setRequest(next); setProof(undefined); setProblem(''); setOpen(true);
+  }
+  return <div className="card-check-links">
+    <button ref={trigger} type="button" className="text-button card-check-trigger" onClick={event => show(event.currentTarget, null)}
+      aria-haspopup="dialog" title={t('Zweitmeinung und Fachprüfung für dieses Projekt')}>
       <ShieldCheck size={16} aria-hidden="true" />
       {specialists.available ? t('Fachprüfung') : auto && proof ? t(labels[proof.state]) : t('Zweitmeinung')}
       {specialists.pending > 0 ? <span>· {t('{0} offen', specialists.pending)}</span>
         : specialists.available && auto && proof && !specialists.preview?.roles.includes('qa') && <span>· {t(labels[proof.state])}</span>}
     </button>
+    <button type="button" className="text-button card-check-trigger" aria-haspopup="dialog"
+      onClick={event => show(event.currentTarget, { mode: 'design', token: Date.now() })}>
+      <Image size={16} aria-hidden="true" />{t('Bildprüfung')}</button>
     {open && <CheckDialog key={request ? request.mode + ':' + request.id + ':' + request.token : 'normal'} {...props} request={request}
       auto={auto} proof={proof} problem={problem} specialists={specialists}
       onDismiss={() => setOpen(false)} onRefresh={() => setGeneration(i => i + 1)} onAuto={setAutomatic} />}
-  </>;
+  </div>;
 }
 
 function ImagePreview({ image }: { image: string }) {
@@ -309,7 +318,7 @@ function CheckDialog({ card, agents, agentId, paused, focusReportId, request, ha
       <button type="button" data-check="proof" aria-pressed={mode === 'proof'} disabled={busy} onClick={() => switchMode('proof')}>
         <ShieldCheck size={16} aria-hidden="true" />{t('Nachweise')}</button>
       <button type="button" data-check="design" aria-pressed={mode === 'design'} disabled={busy} onClick={() => switchMode('design')}>
-        <Image size={16} aria-hidden="true" />{t('Design')}</button>
+        <Image size={16} aria-hidden="true" />{t('Bildprüfung')}</button>
       <button type="button" data-check="disclosure" aria-pressed={mode === 'disclosure'} disabled={busy} onClick={() => switchMode('disclosure')}>
         <LockKeyhole size={15} aria-hidden="true" />{t('Datenschutz')}</button>
       {specialists.available && <button type="button" data-check="specialists" aria-pressed={mode === 'specialists'} disabled={busy}

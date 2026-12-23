@@ -18,10 +18,9 @@
   background: transparent; color: inherit; font: inherit; font-size: 13px; font-weight: 550;
 }
 :root[data-theme] .board-page .board-filters:has(.review-toggle) { flex-shrink: 0; flex-wrap: wrap; }
-.review-toggle { flex: none; background: var(--surface); border-color: var(--border); }
+.review-toggle { flex: none; min-height: 38px; background: var(--surface); border-color: var(--border); }
 .review-toggle:hover { border-color: var(--muted); }
 .review-toggle[aria-expanded=true] { background: var(--accent); color: var(--surface); }
-.review-toggle[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
 .review-rail-wrap { flex: none; min-width: 0; margin: 0 20px 12px 0; container: reviewers / inline-size; }
 .review-rail, .review-line, .review-tools, .review-batch, .review-toast, .review-profile {
   display: flex; align-items: center; gap: 12px; color: var(--text); font-size: 14px;
@@ -59,7 +58,9 @@
   border-radius: 7px; box-shadow: 0 5px 16px #211a1533;
 }
 
-.card-overview-reviewers .text-button { padding: 0; min-height: 24px; }
+.card-overview-reviewers > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+/* Only the buttons of the row. The dialogs that they open have their own. */
+.card-overview-reviewers > dd > .text-button, .card-overview-reviewers .card-check-links > .text-button { padding: 0; min-height: 24px; }
 .card-overview-reviewers .review-marks { padding: 0; }
 .review-marks { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 12px 9px; }
 :root[data-theme] .board-card-wrap:has(> .review-marks) {
@@ -169,7 +170,6 @@
 }
 @media (min-width: 661px) and (max-width: 1110px) {
   .review-toggle { gap: 6px; padding-inline: 8px; }
-  .review-toggle > svg:last-child { display: none; }
   :root[data-theme] .board-page .board-filters:has(.review-toggle) { padding-block: 8px 10px; }
 }
 @media (max-width: 660px) {
@@ -192,7 +192,9 @@
   .review-batch, .review-toast { gap: 6px; font-size: 13px; padding: 8px 10px; }
   .review-batch .review-icon { display: none; }
   .review-body { padding-inline: 16px; }
-  .review-toggle, .review-drawer button, .review-feedback button { min-height: 44px; }
+  .review-toggle, .review-drawer button, .review-feedback button,
+  .card-overview-reviewers > dd > .text-button, .card-overview-reviewers .card-check-links > .text-button { min-height: 44px; }
+  .card-drawer .card-overview-reviewers:not(:has(.review-marks)) > dt { line-height: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .review-toggle, .review-pick, .review-add { transition: background-color 140ms, border-color 140ms; }

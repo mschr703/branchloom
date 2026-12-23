@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Check, CheckCheck, Clock3, Lightbulb, Play, RotateCw, Settings2, Square, SquareCheck, Undo2, UserRoundCheck, X } from 'lucide-react';
 import { boardLabels, boardCount } from '../board-language';
+import { useUiLanguage } from '../ui-language';
 import { boardPreferenceStorage } from '../board-view-preference';
 import { isShortcut } from '../shortcuts';
 import { LoaderCircle } from 'lucide-react';
 import { verdictIcon } from './DesignReviewResult';
+import { reviewCopy } from './board-review-language';
 import { reviewTitles, useDesignReviewText } from './design-review-language';
 import { BoardReviewPanel, ReviewError, ReviewIcon, type ReviewPanel } from './BoardReviewPanel';
 import { ReviewPicker } from './ReviewPicker';
@@ -36,18 +38,19 @@ export function ReviewFilter({ model }: { model: ReviewData }) {
   </label>;
 }
 
-export function ReviewCardLink({ id, asFact }: { id: string; asFact?: boolean }) {
+/** As a fact of the card, the other checks of the card stand next to its reviewers, also where nobody may assign one. */
+export function ReviewCardLink({ id, asFact, children }: { id: string; asFact?: boolean; children?: ReactNode }) {
   const ui = useContext(Reviews);
-  if (!ui?.model.data) return null;
-  const count = ui.model.byCard.get(id)?.length;
-  if (!count && !ui.model.data.canEdit) return null;
-  if (asFact) return <div className="card-overview-reviewers">
-    <dt>{ui.model.t('reviewers')}</dt><dd>{count ? <ReviewMarks id={id} /> :
-      <button type="button" className="text-button" aria-haspopup="dialog" onClick={() => ui.open(id)}>
-        <UserRoundCheck size={15} aria-hidden />{ui.model.t('add')}</button>}</dd>
+  const t = reviewCopy(useUiLanguage());
+  const count = ui?.model.byCard.get(id)?.length;
+  const shown = ui?.model.data && (count || ui.model.data.canEdit) ? ui : null;
+  if (asFact) return (shown || children) && <div className="card-overview-reviewers">
+    <dt>{t('reviewers')}</dt><dd>{shown && (count ? <ReviewMarks id={id} /> :
+      <button type="button" className="text-button" aria-haspopup="dialog" onClick={() => shown.open(id)}>
+        <UserRoundCheck size={15} aria-hidden />{t('add')}</button>)}{children}</dd>
   </div>;
-  return <button type="button" className="text-button" aria-haspopup="dialog" onClick={() => ui.open(id)}>
-    <UserRoundCheck size={16} aria-hidden />{ui.model.t('reviewers')}{count ? ' · ' + count : ''}</button>;
+  return shown && <button type="button" className="text-button" aria-haspopup="dialog" onClick={() => shown.open(id)}>
+    <UserRoundCheck size={16} aria-hidden />{t('reviewers')}{count ? ' · ' + count : ''}</button>;
 }
 
 const statusIcons = { planned: Clock3, ready: Play, approved: Check, stale: RotateCw };
@@ -203,8 +206,7 @@ export function BoardReviews({ model, cards, visible, columns, preferenceId, blo
   });
 
   const toggleControl = ready && <button className="review-toggle" ref={toggleButton} type="button"
-    onClick={toggle} aria-expanded={expanded} title={t('reviewers')}><UserRoundCheck size={17} aria-hidden />
-    <span className="sr-only">{t('reviewers')}</span></button>;
+    onClick={toggle} aria-expanded={expanded}><UserRoundCheck size={17} aria-hidden />{t('reviewers')}</button>;
   const rail = ready && expanded && <div className="review-rail-wrap">
     {data && <div className="review-rail">
       <div className="review-intro"><b>{t('plan')}</b><small>{data.canEdit ? (blocked ? b('selectDone') : t('hint')) : t('readOnly')}</small></div>

@@ -4,6 +4,8 @@ Hat ein Agent seine Karte fertig, liest Branchloom in Git, was sie wirklich geä
 
 Beides steht im Fenster der Prüfer an der Karte unter **Änderung am Design**. Dort lässt sich die Prüfung für diese Karte auch abwählen.
 
+In der Karte stehen alle Prüfungen in der Zeile **Prüfer**: die vorgemerkten Prüfer, die **Fachprüfung** und die **Bildprüfung** eines Screenshots aus der Browser-QA. Auf dem Board öffnet der Knopf **Prüfer** neben dem Filter die Leiste, aus der sich Prüfer auf Karten ziehen lassen.
+
 ## Was gelesen wird
 
 - Bei einer Karte mit eigenem Arbeitsordner zählt alles seit dem Punkt, an dem ihr Branch vom Basisbranch abgezweigt ist. Nach der Übernahme gilt der Stand beim ersten Lauf.
