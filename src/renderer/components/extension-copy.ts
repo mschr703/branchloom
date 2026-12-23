@@ -43,5 +43,18 @@ const copy = {
   cancel: row('Abbrechen','Cancel','Annuler','取消','Отмена'),
   error: row('Erweiterungen konnten nicht aktualisiert werden.','Unable to refresh extensions.','Impossible d’actualiser les extensions.','无法刷新扩展。','Не удалось обновить расширения.'),
   empty: row('Keine passenden Erweiterungen.','No matching extensions.','Aucune extension correspondante.','没有匹配的扩展。','Нет подходящих расширений.'),
+  reset: row('Filter zurücksetzen','Reset filters','Réinitialiser les filtres','重置筛选','Сбросить фильтры'),
+  nothing: row('Noch nichts installiert.','Nothing installed yet.','Rien n’est encore installé.','尚未安装任何内容。','Пока ничего не установлено.'),
+  source: row('Herkunft','Source','Provenance','来源','Источник'),
+  catalogSource: row('Branchloom-Katalog','Branchloom catalog','Catalogue Branchloom','Branchloom 目录','Каталог Branchloom'),
+  version: row('Version','Version','Version','版本','Версия'),
+  bundled: row('Mitgeliefert mit Branchloom','Included with Branchloom','Fournie avec Branchloom','Branchloom 自带','Поставляется с Branchloom'),
+  ownFile: row('Eigene Datei','Your own file','Votre fichier','自己的文件','Собственный файл'),
+  projectRole: row('In diesem Projekt angelegt','Created in this project','Créé dans ce projet','在此项目中创建','Создана в этом проекте'),
+  checks: row('Darauf achtet der Agent','What the agent checks','Ce que l’agent vérifie','智能体检查的内容','Что проверяет агент'),
+  validFor: row('Gilt für dieses Projekt auf diesem Gerät.','Applies to this project on this device.','Valable pour ce projet sur cet appareil.','适用于此设备上的这个项目。','Действует для этого проекта на этом устройстве.'),
+  skillsFailed: row('Skills konnten nicht gelesen werden.','Skills could not be loaded.','Impossible de lire les compétences.','无法读取技能。','Не удалось прочитать навыки.'),
+  rolesFailed: row('Rollen konnten nicht gelesen werden.','Roles could not be loaded.','Impossible de lire les rôles.','无法读取角色。','Не удалось прочитать роли.'),
+  reload: row('Neu laden','Reload','Actualiser','重新加载','Обновить'),
 };
 export const extensionCopy = (language: LanguagePreference) => (key: keyof typeof copy) => copy[key][language];

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import type { Session } from '../../shared/types';
+import { useUiLanguage } from '../ui-language';
+import { terminalText } from './terminal-language';
 import '@xterm/xterm/css/xterm.css';
 import '../session-terminal.css';
 
@@ -16,11 +18,34 @@ interface Props {
   onResize?: (id: string, cols: number, rows: number) => Promise<void>;
 }
 
+/** Saved output is shortened at the front. Returns only the new end, or null if the texts do not belong together. */
+export function newOutput(previous: string, next: string): string | null {
+  if (next.startsWith(previous)) return next.slice(previous.length);
+  const start = next.slice(0, 256);
+  let at = previous.indexOf(start, Math.max(0, previous.length - next.length));
+  for (let tries = 0; at >= 0 && tries < 200; tries++, at = previous.indexOf(start, at + 1))
+    if (next.startsWith(previous.slice(at))) return next.slice(previous.length - at);
+  return null;
+}
+
+/** What a running session has already shown. Only kept while it runs. */
+const shown = new Map<string, string>();
+
+/** The visible control right before the terminal, for example Stop. From there Tab and Shift+Tab work as usual. */
+function controlBefore(terminal: HTMLElement) {
+  return [...document.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, summary, [tabindex="0"]')].filter(item =>
+    terminal.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_PRECEDING && item.tabIndex >= 0 && !item.matches(':disabled')
+    && item.checkVisibility?.() !== false).at(-1);
+}
+
 /** A real VT terminal is needed for interactive CLIs and Codex's resume picker. */
-export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerminal', allowInput = true, autoFocus = true, fontSize = 12, onRenderedText, onInput, onResize }: Props) {
+export function SessionTerminal({ session, ariaLabel, allowInput = true, autoFocus = true, fontSize = 12, onRenderedText, onInput, onResize }: Props) {
+  const t = terminalText(useUiLanguage());
   const containerRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const writtenRef = useRef('');
+  /** Programs ask the terminal for its type or cursor. Replaying an old question must not type the answer into the shell again. */
+  const replayRef = useRef({ fresh: true, active: 0 });
   const runningRef = useRef(session.state === 'running' && allowInput);
   const inputRef = useRef(onInput ?? ((id: string, data: string) => window.studio.writeSessionInput({ sessionId: id, data })));
   const resizeRef = useRef(onResize ?? ((id: string, cols: number, rows: number) => window.studio.resizeSession({ sessionId: id, cols, rows })));
@@ -56,9 +81,17 @@ export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerm
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(container);
+    // The shell needs Tab for itself. Without another key, nobody could leave a running terminal with the keyboard.
+    terminal.attachCustomKeyEventHandler(event => {
+      if (event.key === 'Tab') return runningRef.current;
+      if (event.key !== 'F6' || !runningRef.current || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return true;
+      if (event.type === 'keydown') { event.preventDefault(); controlBefore(container)?.focus(); }
+      return false;
+    });
     if (autoFocus) terminal.focus();
     terminalRef.current = terminal;
     writtenRef.current = '';
+    const replay = replayRef.current = { fresh: true, active: 0 };
     const fitAndResize = () => {
       if (!container.isConnected || container.clientWidth === 0 || container.clientHeight === 0) return;
       fit.fit();
@@ -71,7 +104,7 @@ export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerm
     observer.observe(container);
     fitAndResize();
     const input = terminal.onData((data) => {
-      if (!runningRef.current) return;
+      if (!runningRef.current || replay.active) return;
       void inputRef.current(session.id, data).catch((reason: unknown) => setInputError(reason instanceof Error ? reason.message : String(reason)));
     });
     return () => {
@@ -85,11 +118,19 @@ export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerm
   useEffect(() => {
     const terminal = terminalRef.current;
     if (!terminal) return;
-    const previous = writtenRef.current;
-    const written = session.output.startsWith(previous) ? session.output.slice(previous.length) : session.output;
-    if (!session.output.startsWith(previous)) terminal.reset();
+    const replay = replayRef.current;
+    let written = replay.fresh ? null : newOutput(writtenRef.current, session.output);
+    if (written === null) {
+      if (!replay.fresh) terminal.reset();
+      replay.fresh = false;
+      written = newOutput(shown.get(session.id) ?? '', session.output) ?? session.output;
+      const old = session.output.slice(0, session.output.length - written.length);
+      if (old) { replay.active++; terminal.write(old, () => { replay.active--; }); }
+    }
     terminal.write(written, () => {
-      if (terminalRef.current !== terminal || !renderedTextRef.current) return;
+      if (terminalRef.current !== terminal) return;
+      if (session.state === 'running') shown.set(session.id, session.output); else shown.delete(session.id);
+      if (!renderedTextRef.current) return;
       const buffer = terminal.buffer.active;
       const start = Math.max(0, buffer.length - 1_000);
       const lines: string[] = [];
@@ -97,10 +138,17 @@ export function SessionTerminal({ session, ariaLabel = 'Interaktives Agententerm
       renderedTextRef.current(`${start ? '[Ältere Terminalzeilen ausgelassen.]\n' : ''}${lines.join('\n').trim()}`);
     });
     writtenRef.current = session.output;
-  }, [session.id, session.output]);
+  }, [session.id, session.output, session.state]);
+
+  const leave = session.state === 'running' && allowInput ? t('leave') : '';
+  useEffect(() => {
+    if (leave) terminalRef.current?.textarea?.setAttribute('aria-description', leave);
+    else terminalRef.current?.textarea?.removeAttribute('aria-description');
+  }, [session.id, leave]);
 
   return <>
-    <div className="session-terminal" ref={containerRef} aria-label={ariaLabel} />
-    {inputError ? <p className="inline-error" role="alert">Terminaleingabe fehlgeschlagen: {inputError}</p> : null}
+    <div className="session-terminal" ref={containerRef} aria-label={ariaLabel ?? t('agentTerminal')} />
+    {leave && <small className="session-terminal-leave">{leave}</small>}
+    {inputError ? <p className="inline-error" role="alert">{t('inputFailed')}: {inputError}</p> : null}
   </>;
 }

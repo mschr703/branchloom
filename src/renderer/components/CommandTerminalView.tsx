@@ -6,6 +6,7 @@ import { SessionTerminal } from './LazySessionTerminal';
 import { CircleStop, FolderOpen, Play, TerminalSquare } from 'lucide-react';
 import type { Card, Column, CommandShell, CommandTerminal, CommandTerminalTarget } from '../../shared/types';
 import { OutputErrorPanel } from './OutputErrorPanel';
+import { localTerminalProblem, terminalText } from './terminal-language';
 import '../command-terminal.css';
 
 
@@ -14,7 +15,8 @@ const stateNames = { running: 'Läuft', exited: 'Beendet', failed: 'Fehlgeschlag
 export function CommandTerminalView({ projectId, projectPath, columns, onOpenCard }: { projectId: string; projectPath?: string; columns: Column[]; onOpenCard: (card: Card) => void | Promise<void> }) {
   const tx = useWorkspaceText();
   const shellName = (shell: CommandShell) => shell === 'powershell' ? 'PowerShell' : tx('Eingabeaufforderung');
-  const locale = languageLocale(useUiLanguage());
+  const language = useUiLanguage(), locale = languageLocale(language);
+  const t = terminalText(language);
   const [rows, setRows] = useState<CommandTerminal[]>([]);
   const [targets, setTargets] = useState<CommandTerminalTarget[]>([]);
   const [targetCardId, setTargetCardId] = useState('');
@@ -43,9 +45,9 @@ export function CommandTerminalView({ projectId, projectPath, columns, onOpenCar
       if (!live) return;
       setRows(items);
       setSelectedId(items.find((item) => item.state === 'running')?.id ?? items[0]?.id ?? null);
-    }).catch((reason: unknown) => { if (live) setError(String(reason)); })
+    }).catch((reason: unknown) => { if (live) setError(localTerminalProblem(language, reason)); })
       .finally(() => { if (live) setLoading(false); });
-    void window.studio.commandTerminalTargets(projectId).then((items) => { if (live) setTargets(items); }).catch((reason: unknown) => { if (live) setError(String(reason)); });
+    void window.studio.commandTerminalTargets(projectId).then((items) => { if (live) setTargets(items); }).catch((reason: unknown) => { if (live) setError(localTerminalProblem(language, reason)); });
     const unsubscribe = window.studio.onCommandTerminalEvent((event) => {
       if (!live || event.projectId !== projectId) return;
       setRows((old) => old.map((item) => item.id === event.terminalId
@@ -65,7 +67,7 @@ export function CommandTerminalView({ projectId, projectPath, columns, onOpenCar
       const created = await window.studio.startCommandTerminal({ projectId, shell, cardId: targetCardId || null });
       const items = await window.studio.commandTerminals(projectId);
       if (generation.current === current) { setRows(items); setSelectedId(created.id); }
-    } catch (reason) { if (generation.current === current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch (reason) { if (generation.current === current) setError(localTerminalProblem(language, reason)); }
     finally { if (generation.current === current) setBusy(false); }
   }
 
@@ -77,7 +79,7 @@ export function CommandTerminalView({ projectId, projectPath, columns, onOpenCar
       await window.studio.stopCommandTerminal(selected.id);
       const items = await window.studio.commandTerminals(projectId);
       if (generation.current === current) setRows(items);
-    } catch (reason) { if (generation.current === current) setError(reason instanceof Error ? reason.message : String(reason)); }
+    } catch (reason) { if (generation.current === current) setError(localTerminalProblem(language, reason)); }
     finally { if (generation.current === current) setBusy(false); }
   }
 
@@ -90,7 +92,7 @@ export function CommandTerminalView({ projectId, projectPath, columns, onOpenCar
         onChange={(event) => setTargetCardId(event.target.value)}><option value="">{tx('Projektordner')}</option>
         {targets.map((target) => <option key={target.cardId} value={target.cardId}>{target.cardTitle} · {target.branch}</option>)}
       </select></label>
-      <label>Shell<select aria-label={tx('Shell auswählen')} value={shell} disabled={busy} onChange={(event) => setShell(event.target.value as CommandShell)}>
+      <label>{t('shell')}<select aria-label={tx('Shell auswählen')} value={shell} disabled={busy} onChange={(event) => setShell(event.target.value as CommandShell)}>
         <option value="powershell">Windows PowerShell</option><option value="cmd">{tx('Eingabeaufforderung (cmd)')}</option>
       </select></label>
       <button className="primary-button" type="button" disabled={busy || loading || Boolean(active)} onClick={() => void start()}>
@@ -99,13 +101,13 @@ export function CommandTerminalView({ projectId, projectPath, columns, onOpenCar
       <p className="command-terminal-cwd"><FolderOpen size={16} aria-hidden="true" /><code>{targetPath}</code></p>
     </div>
     {active && selectedId !== active.id ? <button className="secondary-button" type="button" onClick={() => setSelectedId(active.id)}>
-      Zum laufenden Terminal
+      {t('toRunning')}
     </button> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
     {rows.length ? <div className="command-terminal-layout">
       <section className="panel command-terminal-history" aria-label={tx('Terminalverlauf')}><h3>{tx('Letzte Terminals')}</h3>{rows.map((item) => <button className={item.id === selectedId ? 'command-terminal-history-item selected' : 'command-terminal-history-item'} key={item.id} type="button" onClick={() => setSelectedId(item.id)} aria-current={item.id === selectedId ? 'true' : undefined}><TerminalSquare size={16} /><span><strong>{shellName(item.shell)}</strong><small>{item.cardId ? `${tx('Karte')} · ${targets.find((target) => target.cardId === item.cardId)?.cardTitle ?? item.cardId}` : tx('Projektordner')} · {new Date(item.startedAt).toLocaleString(locale)} · {tx(stateNames[item.state])}</small></span></button>)}</section>
       <section className="panel command-terminal-screen" aria-label={tx('Befehlsterminal')}>
-        {selected ? <><div className="command-terminal-screen-header"><div><strong>{shellName(selected.shell)}</strong><span>{selected.cardId ? `${tx('Karten-Worktree')} · ${selected.worktreePath ?? tx('Pfad unbekannt')}` : `${tx('Projektordner')} · ${projectPath ?? tx('Pfad nicht angezeigt')}`} · {tx(stateNames[selected.state])}{selected.exitCode !== null ? ' · Exit-Code ' + selected.exitCode : ''}</span></div>{selected.state === 'running' ? <button className="secondary-button small" type="button" disabled={busy} onClick={() => void stop()}><CircleStop size={15} /> {tx('Stoppen')}</button> : null}</div><Suspense fallback={<p>{tx('Terminal wird geladen…')}</p>}><SessionTerminal session={selected} ariaLabel={tx('Interaktives Befehlsterminal')} onInput={(id, data) => window.studio.writeCommandTerminal({ terminalId: id, data })} onResize={(id, cols, rows) => window.studio.resizeCommandTerminal({ terminalId: id, cols, rows })} /></Suspense>{selected.state !== 'running' ? <OutputErrorPanel key={selected.id} projectId={projectId} sourceKind="command" sourceId={selected.id} columns={columns} onCreated={onOpenCard} /> : null}</> : null}
+        {selected ? <><div className="command-terminal-screen-header"><div><strong>{shellName(selected.shell)}</strong><span>{selected.cardId ? `${tx('Karten-Worktree')} · ${selected.worktreePath ?? tx('Pfad unbekannt')}` : `${tx('Projektordner')} · ${projectPath ?? tx('Pfad nicht angezeigt')}`} · {tx(stateNames[selected.state])}{selected.exitCode !== null ? ` · ${t('exitCode')} ${selected.exitCode}` : ''}</span></div>{selected.state === 'running' ? <button className="secondary-button small" type="button" disabled={busy} onClick={() => void stop()}><CircleStop size={15} /> {tx('Stoppen')}</button> : null}</div><Suspense fallback={<p>{tx('Terminal wird geladen…')}</p>}><SessionTerminal session={selected} ariaLabel={tx('Interaktives Befehlsterminal')} onInput={(id, data) => window.studio.writeCommandTerminal({ terminalId: id, data }).catch(reason => { throw Error(localTerminalProblem(language, reason)); })} onResize={(id, cols, rows) => window.studio.resizeCommandTerminal({ terminalId: id, cols, rows })} /></Suspense>{selected.state !== 'running' ? <OutputErrorPanel key={selected.id} projectId={projectId} sourceKind="command" sourceId={selected.id} columns={columns} onCreated={onOpenCard} /> : null}</> : null}
       </section>
     </div> : !error && <section className="command-terminal-intro">
       <TerminalSquare size={22} aria-hidden="true" />
@@ -115,7 +117,7 @@ export function CommandTerminalView({ projectId, projectPath, columns, onOpenCar
       </div>
     </section>}
     <details className="command-terminal-help"><summary>{tx('Wie lange läuft ein Terminal?')}</summary>
-      <p>{tx('Pro Projekt kann ein Terminal laufen. Du kannst es hier stoppen. Nach einem App-Neustart gilt eine unterbrochene Sitzung als fehlgeschlagen und startet nicht von selbst erneut.')}</p>
+      <p>{t('localStays')}</p>
     </details>
   </div>;
 }

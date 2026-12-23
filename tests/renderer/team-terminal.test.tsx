@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import type { TeamTerminalEvent } from '../../src/shared/team-terminal';
 import { TeamTerminalView } from '../../src/renderer/components/TeamTerminalView';
+import type { LanguagePreference } from '../../src/renderer/language';
+import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 vi.mock('../../src/renderer/components/SessionTerminal', () => ({
   SessionTerminal: ({ session, onInput, onResize }: {
@@ -44,7 +46,7 @@ function studio() {
   };
 }
 
-async function mount(api = studio(), initial: Partial<typeof scope> = {}) {
+async function mount(api = studio(), initial: Partial<typeof scope> = {}, language: LanguagePreference = 'de') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', api);
   const el = document.createElement('div');
@@ -52,30 +54,30 @@ async function mount(api = studio(), initial: Partial<typeof scope> = {}) {
   const root = createRoot(el);
   const onOpenAgents = vi.fn();
   const onOpenTeam = vi.fn();
-  let guard!: () => boolean;
-  const remove = vi.fn();
-  const register = (callback: () => boolean) => { guard = callback; return remove; };
+  const onOpenProject = vi.fn();
   const render = (next: Partial<typeof scope> = {}) => act(async () => {
-    root.render(<TeamTerminalView {...scope} {...next} onOpenTeam={onOpenTeam} onOpenAgents={onOpenAgents} registerLeaveGuard={register} />);
+    root.render(<UiLanguageContext.Provider value={language}><TeamTerminalView {...scope} {...next} onOpenTeam={onOpenTeam} onOpenAgents={onOpenAgents}
+      projects={[{ workspaceId: 'team', projectId: 'project', projectName: 'Synthetic Island' }]} onOpenProject={onOpenProject} /></UiLanguageContext.Provider>);
   });
   const unmount = () => act(() => root.render(null));
   onTestFinished(() => {
+    // The session outlives the view on purpose. Its process ends here like any other.
+    api.emit({ ...target, type: 'ended', reason: 'stopped', exitCode: null });
     act(() => root.unmount());
     el.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals();
   });
   await render(initial);
-  return { api, render, unmount, remove, guard: () => guard(), onOpenAgents, onOpenTeam };
+  return { api, render, unmount, onOpenAgents, onOpenTeam, onOpenProject };
 }
 
 it('previews the device path, requires specific shell confirmation and uses only transient team I/O', async () => {
-  const { api, guard, unmount, remove } = await mount(studio(), { expectedMemberId: undefined });
+  const { api } = await mount(studio(), { expectedMemberId: undefined });
   expect(api.teamWorkspace).toHaveBeenCalledWith(scope.workspaceId);
   expect(api.previewTeamTerminal).toHaveBeenCalledExactlyOnceWith(scope);
   expect(text()).toContain(preview.checkoutPath);
   expect(text()).toContain('Abweichende Teambasis');
   expect(api.startTeamTerminal).not.toHaveBeenCalled();
   expect((find('.primary-button') as HTMLButtonElement).disabled).toBe(true);
-  expect(guard()).toBe(true);
   await confirm();
   act(() => {
     const select = find('select') as HTMLSelectElement;
@@ -91,18 +93,102 @@ it('previews the device path, requires specific shell confirmation and uses only
   expect(api.resizeTeamTerminal).toHaveBeenCalledExactlyOnceWith({ ...target, cols: 100, rows: 30 });
   for (const call of [api.commandTerminals, api.startCommandTerminal, api.writeSessionInput, api.resizeSession])
     expect(call).not.toHaveBeenCalled();
-  vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-  expect(guard()).toBe(false);
+});
+
+it('keeps the running console while another view is open and shows what happened in the meantime', async () => {
+  const { api, render, unmount } = await mount();
+  await confirm(); await start();
+  api.emit({ ...target, type: 'output', data: 'before ' });
+  const ask = vi.spyOn(window, 'confirm');
+  unmount();
+  api.emit({ ...target, type: 'output', data: 'meanwhile ' });
+  expect(ask).not.toHaveBeenCalled();
   expect(api.stopTeamTerminal).not.toHaveBeenCalled();
-  expect(guard()).toBe(true);
+  await render();
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(find('output').textContent).toBe('before meanwhile ');
+  expect(api.previewTeamTerminal).toHaveBeenCalledOnce();
+  expect(api.startTeamTerminal).toHaveBeenCalledOnce();
+  api.emit({ ...target, type: 'output', data: 'after' });
+  expect(find('output').textContent).toBe('before meanwhile after');
+  await click('#input');
+  expect(api.writeTeamTerminal).toHaveBeenCalledExactlyOnceWith({ ...target, data: 'sample' });
+  await click('.command-terminal-screen-header button');
+  expect(api.stopTeamTerminal).toHaveBeenCalledExactlyOnceWith(target);
+  expect(find('output')).toBeNull();
+});
+
+it('finishes a confirmed start even if the view closes while the folder is checked again', async () => {
+  const { api, render, unmount } = await mount();
+  let resolve!: () => void;
+  api.startTeamTerminal.mockImplementationOnce(() => new Promise(done => { resolve = () => done(undefined); }));
+  await confirm(); await start();
+  unmount();
+  await act(async () => resolve());
+  expect(api.stopTeamTerminal).not.toHaveBeenCalled();
+  await render();
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(find('[data-terminal=console]')).toBeTruthy();
+});
+
+it('says once why the console ended in the meantime and offers a fresh check without starting anything', async () => {
+  const { api, render, unmount } = await mount();
+  await confirm(); await start();
+  api.emit({ ...target, type: 'output', data: 'private' });
+  unmount();
+  api.emit({ ...target, type: 'ended', reason: 'exited', exitCode: 0 });
+  await render();
+  expect(text()).toContain('Die Shell wurde beendet. · Exit-Code 0');
+  expect(text()).not.toContain('private');
+  expect(api.previewTeamTerminal).toHaveBeenCalledTimes(2);
+  expect((find('.primary-button') as HTMLButtonElement).disabled).toBe(true);
+  expect(api.startTeamTerminal).toHaveBeenCalledOnce();
+  unmount(); await render();
+  expect(text()).not.toContain('Die Shell wurde beendet');
+});
+
+it('names the project of a console that runs elsewhere instead of starting a second one', async () => {
+  const { api, render, onOpenProject } = await mount();
+  await confirm(); await start();
+  api.emit({ ...target, type: 'output', data: 'private' });
+  api.previewTeamTerminal.mockResolvedValue({ ...preview, projectId: 'other', terminalId: 'next', checkoutPath: 'second/checkout' });
+  await render({ projectId: 'other' });
+  expect(api.stopTeamTerminal).not.toHaveBeenCalled();
+  expect(api.previewTeamTerminal).toHaveBeenCalledOnce();
+  expect(text()).toContain('Synthetic Island');
+  expect(text()).toContain(preview.checkoutPath);
+  expect(text()).not.toContain('private');
+  await click('.team-terminal-elsewhere .secondary-button');
+  expect(onOpenProject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ workspaceId: 'team', projectId: 'project' }));
+  await click('.team-terminal-elsewhere .text-button');
+  expect(api.stopTeamTerminal).toHaveBeenCalledExactlyOnceWith(target);
+  expect(text()).toContain('second/checkout');
+  expect(text()).not.toContain('Das Terminal wurde gestoppt');
+});
+
+it('releases a preview that never started when the view closes', async () => {
+  const { api, unmount } = await mount();
   unmount();
   expect(api.stopTeamTerminal).toHaveBeenCalledExactlyOnceWith(target);
-  expect(api.unsubscribe).toHaveBeenCalledOnce();
-  expect(remove).toHaveBeenCalledOnce();
+  expect(api.unsubscribe).toHaveBeenCalled();
+});
+
+it.each([['en', 'Local working copy', 'Start terminal'], ['fr', 'Copie de travail locale', 'Ouvrir le terminal'],
+  ['zh-CN', '本地工作副本', '启动终端'], ['ru', 'Локальная рабочая копия', 'Запустить терминал']] as const)('shows the console in %s without German text', async (language, folder, launch) => {
+  const { api, render } = await mount(studio(), {}, language);
+  expect(text()).toContain(folder);
+  expect(find('.primary-button').textContent).toBe(launch);
+  await confirm(); await start();
+  await click('.command-terminal-screen-header button');
+  api.previewTeamTerminal.mockRejectedValueOnce(Error("Error invoking remote method 'studio:x': Error: Wähle unter Agenten eine lokale Git-Arbeitskopie für dieses Teamprojekt."));
+  await click('.team-terminal-actions .secondary-button');
+  expect(find('[role=alert]').textContent).not.toMatch(/Wähle|remote method/);
+  expect(document.body.innerHTML).not.toMatch(/[äöüß]|Agenten|Arbeitskopie|Erneut|gestoppt/);
+  await render();
 });
 
 it('ignores mismatched events and forgets the private display on revocation without auto-restarting', async () => {
-  const { api, guard } = await mount();
+  const { api } = await mount();
   await confirm(); await start();
   for (const key of Object.keys(target)) {
     api.emit({ ...target, [key]: 'other', type: 'output', data: 'ignored' });
@@ -115,7 +201,6 @@ it('ignores mismatched events and forgets the private display on revocation with
   api.emit({ ...target, type: 'output', data: 'late' });
   expect(text()).not.toMatch(/private|late|synthetic\/checkout/);
   expect(find('[role=alert]').textContent).toContain('Berechtigung');
-  expect(guard()).toBe(true);
   expect(api.startTeamTerminal).toHaveBeenCalledOnce();
 });
 

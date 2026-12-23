@@ -11,8 +11,9 @@ export function HeaderTools({ language, active, children }: {
   language: LanguagePreference; active: boolean; children: ReactNode;
 }) {
   if (!active) return children;
-  return <ToolbarMenu className="header-tools" listClassName="header-tools-list" label={label[language]}
-    summary={<SlidersHorizontal size={17} aria-hidden />}>{children}</ToolbarMenu>;
+  // The header follows the visual order on narrow windows. Chromium skips the summary there unless the details element has its own box around it.
+  return <div><ToolbarMenu className="header-tools" listClassName="header-tools-list" label={label[language]}
+    summary={<SlidersHorizontal size={17} aria-hidden />}>{children}</ToolbarMenu></div>;
 }
 
 export function ToolbarMenu({ className, listClassName, label, summary, children }: {

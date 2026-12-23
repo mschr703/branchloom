@@ -45,6 +45,13 @@ dialog.extension-library {
 .extension-library article section {
   grid-column: 2 / -1; padding: 14px 18px; border-radius: 8px; background: var(--surface-2); overflow-wrap: anywhere;
 }
+.extension-library article dl { display: grid; gap: 8px; margin: 0 0 12px; }
+.extension-library article dl > div { display: grid; grid-template-columns: minmax(110px, 22%) minmax(0, 1fr); gap: 4px 16px; }
+.extension-library article dt { color: var(--muted); font-size: 13px; }
+.extension-library article dd { margin: 0; font-size: 14px; }
+.extension-library article section > small { margin-top: 0; }
+.extension-mission { white-space: pre-line; }
+.extension-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .extension-library article ul { padding-inline-start: 18px; margin-block: 6px 12px; }
 .extension-library button, .repository-report summary { cursor: pointer; }
 .extension-library :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -68,6 +75,7 @@ dialog.extension-library {
   .extension-library article { grid-template-columns: auto minmax(0,1fr); gap: 10px; padding: 16px 0; }
   .extension-actions { grid-column: 2; flex-flow: row wrap; }
   .extension-library article section { grid-column: 1 / -1; }
+  .extension-library article dl > div { grid-template-columns: minmax(0, 1fr); }
   .extension-search { gap: 6px; }
   .extension-search select { max-width: 40%; }
 }

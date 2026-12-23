@@ -1,0 +1,7 @@
+.project-terminal-launcher { position: relative; }
+/* Same quiet signal as a running agent in the navigation. */
+.terminal-running {
+  position: absolute; top: 6px; right: 6px; width: 7px; height: 7px;
+  border-radius: 50%; background: #7180a1; box-shadow: 0 0 0 2px var(--surface);
+}
+:root[data-theme='dark'] .terminal-running { background: #afc0e0; }

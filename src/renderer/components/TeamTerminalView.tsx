@@ -1,87 +1,76 @@
-import { Suspense, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SessionTerminal } from './LazySessionTerminal';
-import { CircleStop, FolderOpen, Play, RefreshCw, TerminalSquare } from 'lucide-react';
+import { ArrowRight, CircleStop, FolderOpen, Play, RefreshCw, TerminalSquare } from 'lucide-react';
 import type { CommandShell } from '../../shared/types';
 import type { TeamAgentScope } from '../../shared/team-agent-setup';
-import { teamTerminalMessages as messages, teamTerminalOutputLimit, type TeamTerminalEvent,
-  type TeamTerminalPreview, type TeamTerminalTarget } from '../../shared/team-terminal';
+import { teamTerminalMessages as messages, type TeamTerminalPreview, type TeamTerminalTarget } from '../../shared/team-terminal';
+import { viewName } from '../project-views';
+import { currentTeamTerminal, discardTeamTerminal, releaseTerminal, sameTerminal, startTeamTerminal, stopTeamTerminal,
+  takeTeamTerminalEnd, terminalTarget, useTeamTerminalEnd, useTeamTerminalRun, type TeamTerminalEnd } from '../team-terminal-session';
+import { useUiLanguage } from '../ui-language';
+import { useWorkspaceText } from '../workspace-language';
+import { teamProblemText, teamTerminalEnd, teamTerminalProblem, terminalText, type TeamTerminalProblem } from './terminal-language';
 import '../command-terminal.css';
 import './team-terminal.css';
 
-const names = { powershell: 'Windows PowerShell', cmd: 'Eingabeaufforderung (cmd)' };
-const ended = {
-  revoked: 'Die Berechtigung oder die Arbeitskopie konnte nicht mehr bestätigt werden.',
-  expired: 'Die Vorschau ist abgelaufen. Prüfe den Ordner erneut.',
-  failed: 'Die lokale Shell wurde mit einem Fehler beendet oder konnte nicht gestartet werden.',
-  exited: 'Die Shell wurde beendet.',
-  stopped: 'Das Terminal wurde gestoppt.',
-};
-
-interface Props extends TeamAgentScope {
-  registerLeaveGuard?: (guard: () => boolean) => () => void;
+interface TerminalProject { workspaceId: string; projectId: string; projectName: string }
+interface Props<Project extends TerminalProject> extends TeamAgentScope {
+  /** Names the project of a console that still runs somewhere else. */
+  projects?: Project[];
+  onOpenProject?: (project: Project) => void;
   onOpenAgents: () => void;
   onOpenTeam?: () => void;
 }
 
-function safeError(reason: unknown) {
-  const text = reason instanceof Error ? reason.message : String(reason);
-  return Object.values(messages).find(message => text.endsWith(message)) ?? messages.failed;
-}
-
-function targetOf({ workspaceId, projectId, expectedMemberId, terminalId }: TeamTerminalTarget) {
-  return { workspaceId, projectId, expectedMemberId, terminalId };
-}
-
-function release(ticket: TeamTerminalTarget) {
-  void window.studio.stopTeamTerminal(ticket).catch(() => {});
-}
-
-function matches(target: TeamTerminalTarget, event: TeamTerminalEvent) {
-  return event.workspaceId === target.workspaceId && event.projectId === target.projectId &&
-    event.expectedMemberId === target.expectedMemberId && event.terminalId === target.terminalId;
-}
-
-export function TeamTerminalView(props: Props) {
+export function TeamTerminalView<Project extends TerminalProject>(props: Props<Project>) {
   return <Console key={JSON.stringify([props.workspaceId, props.projectId, props.expectedMemberId])} {...props} />;
 }
 
-function Console({ workspaceId, projectId, expectedMemberId, registerLeaveGuard, onOpenAgents, onOpenTeam }: Props) {
+function Console<Project extends TerminalProject>({ workspaceId, projectId, expectedMemberId, projects, onOpenProject, onOpenAgents, onOpenTeam }: Props<Project>) {
+  const language = useUiLanguage();
+  const t = terminalText(language), tx = useWorkspaceText();
+  const names = { powershell: 'Windows PowerShell', cmd: tx('Eingabeaufforderung (cmd)') };
   const account = useRef(expectedMemberId);
-  const target = useRef<TeamTerminalTarget | null>(null);
-  const active = useRef(false);
+  /** Reserved by the preview. Once started, the session belongs to the window and no longer to this view. */
+  const reserved = useRef<TeamTerminalTarget | null>(null);
   const [preview, setPreview] = useState<TeamTerminalPreview | null>(null);
   const [shell, setShell] = useState<CommandShell>('powershell');
   const [confirmed, setConfirmed] = useState(false);
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'starting' | 'running' | 'stopping' | 'ended'>('loading');
-  const [output, setOutput] = useState('');
-  const [notice, setNotice] = useState('');
+  const [phase, setPhase] = useState<'loading' | 'ready' | 'ended'>('loading');
+  const [ended, setEnded] = useState<TeamTerminalEnd | null>(null);
   const [needsGrant, setNeedsGrant] = useState(false);
-  const [error, setError] = useState('');
+  const [problem, setProblem] = useState<TeamTerminalProblem | null>(null);
+  const [stopFailed, setStopFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const current = useTeamTerminalRun();
+  const lastEnd = useTeamTerminalEnd();
+  const here = (target: TeamTerminalTarget) => target.workspaceId === workspaceId && target.projectId === projectId;
+  const run = current && here(current.preview) ? current : null;
+  const elsewhere = current && !run ? current : null;
 
   function clear() {
-    active.current = false;
-    target.current = null;
-    setPreview(null); setOutput(''); setConfirmed(false); setPhase('ended');
+    reserved.current = null;
+    setPreview(null); setConfirmed(false); setPhase('ended');
   }
 
-  useLayoutEffect(() => registerLeaveGuard?.(() => !active.current ||
-    window.confirm('Beim Verlassen wird das lokale Terminal beendet und die Ausgabe verworfen. Ansicht wechseln?')),
-  [registerLeaveGuard]);
+  // The reason is shown once, no matter which view was open when the console ended.
+  useEffect(() => {
+    if (!lastEnd || !here(lastEnd.target) || expectedMemberId !== undefined && lastEnd.target.expectedMemberId !== expectedMemberId) return;
+    setEnded(lastEnd);
+    takeTeamTerminalEnd(lastEnd);
+  }, [lastEnd]);
 
   useLayoutEffect(() => {
     let live = true;
-    setPhase('loading'); setError(''); setNotice(''); setNeedsGrant(false);
+    const active = currentTeamTerminal();
+    if (active && here(active.preview) && expectedMemberId !== undefined && active.preview.expectedMemberId !== expectedMemberId)
+      discardTeamTerminal();
+    else if (active) { setPhase('ended'); return; }
+    setPhase('loading'); setProblem(null); setNeedsGrant(false);
     const unsubscribe = window.studio.onTeamTerminalEvent(event => {
-      if (!live || !target.current || !matches(target.current, event)) return;
-      if (event.type === 'output') {
-        if (active.current) setOutput(text => (text + event.data).slice(-teamTerminalOutputLimit));
-      } else {
-        clear();
-        const text = ended[event.reason] + (event.exitCode === null ? '' : ' · Exit-Code ' + event.exitCode);
-        if (event.reason === 'revoked' || event.reason === 'failed') setError(text);
-        else setNotice(text);
-      }
+      if (!live || event.type !== 'ended' || !reserved.current || !sameTerminal(reserved.current, event)) return;
+      clear();
+      setEnded({ target: terminalTarget(event), reason: event.reason, exitCode: event.exitCode });
     });
     async function read() {
       try {
@@ -96,15 +85,15 @@ function Console({ workspaceId, projectId, expectedMemberId, registerLeaveGuard,
         if (value.projectId !== projectId || value.workspaceId !== workspaceId ||
           value.expectedMemberId !== account.current || !value.terminalId || !value.checkoutPath || !value.localCommit)
           throw Error(messages.changed);
-        if (!live) { release(targetOf(value)); return; }
-        target.current = targetOf(value);
+        if (!live) return releaseTerminal(value);
+        reserved.current = terminalTarget(value);
         setPreview(value); setPhase('ready');
       } catch (reason) {
         if (!live) return;
-        const message = safeError(reason);
+        const problem = teamTerminalProblem(reason);
         // Only offer the team rights route when that specific member still
         // belongs to the project and the server confirms the missing grant.
-        if (message === messages.access) {
+        if (problem === 'access') {
           try {
             const { member, projects } = await window.studio.teamWorkspace(workspaceId);
             if (!live) return;
@@ -117,102 +106,101 @@ function Console({ workspaceId, projectId, expectedMemberId, registerLeaveGuard,
             }
           } catch { /* The original access error still applies. */ }
         }
-        if (live) { clear(); setError(message); }
+        if (live) { clear(); setProblem(problem); }
       }
     }
     void read();
     return () => {
       live = false; unsubscribe();
-      const ticket = target.current;
-      active.current = false; target.current = null;
-      if (ticket) release(ticket);
+      if (reserved.current) releaseTerminal(reserved.current);
+      reserved.current = null;
     };
-  }, [workspaceId, projectId, refresh]);
+  }, [workspaceId, projectId, refresh, !elsewhere]);
 
   async function start() {
-    const ticket = target.current;
-    if (!ticket || !confirmed || active.current || phase !== 'ready') return;
-    active.current = true;
-    setPhase('starting'); setError('');
-    try {
-      await window.studio.startTeamTerminal({ ...ticket, shell, confirmed: true });
-      if (ticket !== target.current) return release(ticket);
-      setPhase(current => current === 'starting' ? 'running' : current);
-    } catch (reason) {
-      // An interrupted IPC reply cannot prove that the local process failed to start.
-      release(ticket);
-      if (ticket === target.current) { clear(); setError(safeError(reason)); }
-    }
+    if (!preview || !confirmed || !reserved.current || currentTeamTerminal()) return;
+    clear(); setEnded(null); setProblem(null); setStopFailed(false);
+    await startTeamTerminal(preview, shell);
   }
 
   async function stop() {
-    const ticket = target.current;
-    if (!ticket || phase === 'stopping') return;
-    setPhase('stopping');
-    try {
-      await window.studio.stopTeamTerminal(ticket);
-      if (ticket === target.current) { clear(); setNotice(ended.stopped); }
-    } catch {
-      if (ticket === target.current) { setPhase(phase); setError('Stopp nicht bestätigt. Bitte erneut stoppen.'); }
-    }
+    setStopFailed(false);
+    setStopFailed(!await stopTeamTerminal());
   }
 
-  const ticket = target.current;
-  return <section className="standard-page command-terminal-page team-terminal" aria-label="Teamterminal">
-    <div className="view-header"><div><h2>Projekt-Terminal</h2>
-      <p>Nur auf diesem Gerät. Branchloom speichert den Verlauf nicht und teilt ihn nicht im Team.</p>
+  const failed = ended && (ended.reason === 'revoked' || ended.reason === 'failed');
+  const endText = ended && (ended.problem ? teamProblemText(language, ended.problem) : teamTerminalEnd(language, ended.reason, ended.exitCode));
+  const other = elsewhere && projects?.find(item => item.workspaceId === elsewhere.preview.workspaceId && item.projectId === elsewhere.preview.projectId);
+  return <section className="standard-page command-terminal-page team-terminal" aria-label={t('teamTerminal')}>
+    <div className="view-header"><div><h2>{viewName('terminal', language)}</h2>
+      <p>{t('private')}</p>
     </div></div>
-    {error && <p className="inline-error" role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
-    {needsGrant && <p role="status">Für das Terminal brauchst du die Freigabe „Agenten starten“. Wende dich dafür an den Team-Owner.</p>}
-    {phase === 'loading' ? <p role="status">Berechtigung und Arbeitskopie werden geprüft…</p> :
-      preview && ticket ? phase === 'ready' ? <>
-        <div className="command-terminal-start">
-          <div className="team-terminal-folder">
-            <strong>Lokale Arbeitskopie</strong>
-            <p className="command-terminal-cwd"><FolderOpen size={16} aria-hidden="true" />
-              <code><bdi>{preview.checkoutPath}</bdi></code></p>
-            <span>Lokaler HEAD <code title={preview.localCommit}>{preview.localCommit.slice(0, 12)}</code>
-              {preview.baseCommit && preview.baseCommit !== preview.localCommit &&
-                <> · <span className="team-terminal-base">Abweichende Teambasis <code title={preview.baseCommit}>{preview.baseCommit.slice(0, 12)}</code></span></>}
-            </span>
-          </div>
-          <label>Shell<select aria-label="Shell auswählen" value={shell}
-            onChange={event => { setShell(event.target.value as CommandShell); setConfirmed(false); }}>
-            <option value="powershell">{names.powershell}</option><option value="cmd">{names.cmd}</option>
-          </select></label>
-          <label className="team-terminal-confirm"><input type="checkbox" checked={confirmed}
-            onChange={event => setConfirmed(event.target.checked)} />In diesem Ordner starten</label>
-          <button type="button" className="primary-button" disabled={!confirmed} onClick={() => void start()}>
-            <Play size={15} aria-hidden="true" />Terminal starten</button>
+    {(problem || failed || stopFailed) && <p className="inline-error" role="alert">
+      {stopFailed ? t('stopFailed') : problem ? teamProblemText(language, problem) : endText}</p>}
+    {endText && !failed && !run && <p role="status">{endText}</p>}
+    {needsGrant && <p role="status">{t('needsGrant')}</p>}
+    {run ? <section className="command-terminal-screen" aria-label={tx('Befehlsterminal')}>
+      <div className="command-terminal-screen-header">
+        <div><strong>{names[run.shell]}</strong><span>{t('startFolder')} · <bdi>{run.preview.checkoutPath}</bdi></span></div>
+        <button type="button" className="secondary-button small" disabled={run.phase === 'stopping'} onClick={() => void stop()}>
+          <CircleStop size={15} aria-hidden="true" />{run.phase === 'starting' ? t('cancel') : tx('Stoppen')}</button>
+      </div>
+      {run.phase === 'running' ? <Suspense fallback={<p role="status">{tx('Terminal wird geladen…')}</p>}>
+        <SessionTerminal session={{ id: run.preview.terminalId, state: 'running', output: run.output }} ariaLabel={t('teamTerminal')} fontSize={13}
+          onInput={async (id, data) => {
+            const target = currentTeamTerminal()?.preview;
+            if (target?.terminalId !== id) return;
+            try { await window.studio.writeTeamTerminal({ ...terminalTarget(target), data }); }
+            catch (reason) { throw Error(teamProblemText(language, teamTerminalProblem(reason))); }
+          }}
+          onResize={async (id, cols, rows) => {
+            const target = currentTeamTerminal()?.preview;
+            if (target?.terminalId === id) await window.studio.resizeTeamTerminal({ ...terminalTarget(target), cols, rows });
+          }} />
+      </Suspense> : <p role="status">{t(run.phase === 'starting' ? 'checkingAgain' : 'stopping')}</p>}
+    </section> : elsewhere ? <section className="command-terminal-intro team-terminal-elsewhere" aria-label={t('elsewhere')}>
+      <TerminalSquare size={22} aria-hidden="true" />
+      <div>
+        <h3>{other ? <bdi>{other.projectName}</bdi> : t('elsewhere')}</h3>
+        <p>{t('elsewhereWhy')}</p>
+        <p className="command-terminal-cwd"><FolderOpen size={16} aria-hidden="true" /><code><bdi>{elsewhere.preview.checkoutPath}</bdi></code></p>
+        <div className="team-terminal-actions">
+          {other && onOpenProject && <button className="secondary-button" type="button" onClick={() => onOpenProject(other)}>
+            {t('openProject')}<ArrowRight size={15} aria-hidden="true" /></button>}
+          <button className="text-button" type="button" disabled={elsewhere.phase === 'stopping'} onClick={() => void stop()}>
+            {tx('Stoppen')}</button>
         </div>
-        <div className="command-terminal-intro"><TerminalSquare size={22} aria-hidden="true" /><div>
-          <h3>Eigene Befehle</h3>
-          <p>Die Shell läuft mit deinen Windows-Rechten. Befehle können auch Dateien außerhalb der Arbeitskopie ändern.</p>
-          <p>Beim Verlassen der Ansicht endet die Sitzung. Programme können eigene Protokolle anlegen.</p>
-        </div></div>
-      </> : <section className="command-terminal-screen" aria-label="Befehlsterminal">
-        <div className="command-terminal-screen-header">
-          <div><strong>{names[shell]}</strong><span>Startordner · <bdi>{preview.checkoutPath}</bdi></span></div>
-          <button type="button" className="secondary-button small" disabled={phase === 'stopping'} onClick={() => void stop()}>
-            <CircleStop size={15} aria-hidden="true" />{phase === 'starting' ? 'Abbrechen' : 'Stoppen'}</button>
+      </div>
+    </section> : phase === 'loading' ? <p role="status">{t('checking')}</p> : phase === 'ready' && preview ? <>
+      <div className="command-terminal-start">
+        <div className="team-terminal-folder">
+          <strong>{t('folder')}</strong>
+          <p className="command-terminal-cwd"><FolderOpen size={16} aria-hidden="true" />
+            <code><bdi>{preview.checkoutPath}</bdi></code></p>
+          <span>{t('head')} <code title={preview.localCommit}>{preview.localCommit.slice(0, 12)}</code>
+            {preview.baseCommit && preview.baseCommit !== preview.localCommit &&
+              <> · <span className="team-terminal-base">{t('otherBase')} <code title={preview.baseCommit}>{preview.baseCommit.slice(0, 12)}</code></span></>}
+          </span>
         </div>
-        {phase === 'running' ? <Suspense fallback={<p role="status">Terminal wird geladen…</p>}>
-          <SessionTerminal session={{ id: ticket.terminalId, state: 'running', output }} ariaLabel="Lokales Teamterminal" fontSize={13}
-            onInput={async (id, data) => {
-              if (ticket !== target.current || ticket.terminalId !== id) return;
-              try { await window.studio.writeTeamTerminal({ ...ticket, data }); }
-              catch (reason) { throw Error(safeError(reason)); }
-            }}
-            onResize={async (id, cols, rows) => {
-              if (ticket === target.current && ticket.terminalId === id) await window.studio.resizeTeamTerminal({ ...ticket, cols, rows });
-            }} />
-        </Suspense> : <p role="status">{phase === 'starting' ? 'Arbeitskopie wird nochmals geprüft…' : 'Terminal wird beendet…'}</p>}
-      </section> : <div className="team-terminal-actions">
-        <button className="secondary-button" type="button" onClick={() => setRefresh(count => count + 1)}>
-          <RefreshCw size={15} aria-hidden="true" />Erneut prüfen</button>
-        {needsGrant && onOpenTeam ? <button className="text-button" type="button" onClick={onOpenTeam}>Team öffnen</button>
-          : <button className="text-button" type="button" onClick={onOpenAgents}>Agenten öffnen</button>}
-      </div>}
+        <label>{t('shell')}<select aria-label={tx('Shell auswählen')} value={shell}
+          onChange={event => { setShell(event.target.value as CommandShell); setConfirmed(false); }}>
+          <option value="powershell">{names.powershell}</option><option value="cmd">{names.cmd}</option>
+        </select></label>
+        <label className="team-terminal-confirm"><input type="checkbox" checked={confirmed}
+          onChange={event => setConfirmed(event.target.checked)} />{t('confirm')}</label>
+        <button type="button" className="primary-button" disabled={!confirmed} onClick={() => void start()}>
+          <Play size={15} aria-hidden="true" />{tx('Terminal starten')}</button>
+      </div>
+      <div className="command-terminal-intro"><TerminalSquare size={22} aria-hidden="true" /><div>
+        <h3>{t('own')}</h3>
+        <p>{t('rights')}</p>
+        <p>{t('teamStays')}</p>
+      </div></div>
+    </> : <div className="team-terminal-actions">
+      <button className="secondary-button" type="button" onClick={() => { setEnded(null); setRefresh(count => count + 1); }}>
+        <RefreshCw size={15} aria-hidden="true" />{t('recheck')}</button>
+      {needsGrant && onOpenTeam ? <button className="text-button" type="button" onClick={onOpenTeam}>{t('openTeam')}</button>
+        : <button className="text-button" type="button" onClick={onOpenAgents}>{t('openAgents')}</button>}
+    </div>}
   </section>;
 }

@@ -4,7 +4,7 @@ import { LanguageSuggestion } from './components/LanguageSuggestion';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AgentIdentityProvider } from './components/AgentIdentity';
 import { ReviewFollowupProvider } from './components/ReviewFollowups';
-import { Bot, ChevronDown, Cloud, Download, FolderCog, Globe2, MessageCircle, MonitorPlay, Moon, PanelsTopLeft, Pause, Play, Plus, Puzzle, RefreshCw, Search, Settings2, Sun, TerminalSquare, Upload } from 'lucide-react';
+import { Bot, ChevronDown, Cloud, Download, FolderCog, Globe2, MessageCircle, MonitorPlay, Moon, PanelsTopLeft, Pause, Play, Plus, Puzzle, RefreshCw, Search, Settings2, Sun, Upload } from 'lucide-react';
 import type { Project, ProjectOrganization, ProjectPackagePreview, ProjectSnapshot, Session } from '../shared/types';
 import type { IdeaReply } from '../shared/ideas';
 import { BoardView } from './components/BoardView';
@@ -23,6 +23,7 @@ import { useQuestionJump } from './question-jump';
 import { deviceRunCopy } from './components/device-runs-language';
 import { ProjectCalendarView, TeamProjectCalendarView } from './components/ProjectCalendarView';
 import { CommandTerminalView } from './components/CommandTerminalView';
+import { TerminalLauncher } from './components/TerminalLauncher';
 import { MilestonesView } from './components/MilestonesView';
 import { SearchPalette, TeamSearchPalette } from './components/SearchPalette';
 import { ActivityView } from './components/ActivityView';
@@ -136,7 +137,7 @@ export function App() {
     return {
       board: forView('board'), ideas: forView('ideas'), design: forView('design'), whiteboard: forView('whiteboard'),
       memory: forView('memory'), team: forView('team'), calendar: forView('calendar'),
-      workflows: forView('workflows'), terminal: forView('terminal'), chat: forView('chat'),
+      workflows: forView('workflows'), chat: forView('chat'),
     };
   }, []);
   const canLeaveCurrentView = useCallback(() => {
@@ -1055,7 +1056,8 @@ export function App() {
       activity: () => collaboration('activity'),
       changelog: () => <TeamChangelogView {...scope} cardId={historyCardId} onOpenCard={openProjectCard} />,
       agents: () => <SharedAgentView {...scope} libraryTarget={libraryTarget} onOpenConversation={setView} onNavigate={setView} onOpenManager={openTeamManager} />,
-      terminal: () => <TeamTerminalView {...scope} onOpenTeam={() => setView('team')} onOpenAgents={openAgents} registerLeaveGuard={register.terminal} />,
+      terminal: () => <TeamTerminalView {...scope} onOpenTeam={() => setView('team')} onOpenAgents={openAgents}
+        projects={teamProjects.projects} onOpenProject={project => chooseSharedProject(project, 'terminal')} />,
       settings: () => <ProjectSettingsView {...settings} sharedProject={{ ...scope, projectName: target.projectName }}
         onOpenAgents={openAgents} onOpenTeam={() => setView('team')} onOpenWorkflows={() => setView('workflows')} />,
     };
@@ -1165,7 +1167,8 @@ export function App() {
       {selectedProject && <DeviceRunsLink language={language} onOpen={() => setDeviceRunsOpen(true)} />}
     </aside>
 
-    {extensionsOpen && <ExtensionCatalog language={language} onClose={() => setExtensionsOpen(false)}
+    {extensionsOpen && <ExtensionCatalog language={language} project={accessLost ? undefined : !remoteBoard ? projectId ? { projectId } : undefined
+      : remoteMemberId ? { projectId: remoteBoard.projectId, team: { workspaceId: remoteBoard.workspaceId, expectedMemberId: remoteMemberId } } : undefined} onClose={() => setExtensionsOpen(false)}
       onManage={(remoteBoard || localSnapshot) && !accessLost ? panel => {
         if (setView('agents')) {
           setLibraryTarget({panel});
@@ -1223,10 +1226,8 @@ export function App() {
                 ? { ...current, focusCardId: target.cardId, focusToken: (current.focusToken ?? 0) + 1 } : current);
               else setNavigationTarget((old) => ({ kind: 'card', id: target.cardId, token: (old?.token ?? 0) + 1 }));
             }} />
-          {selectedProject && <button className="icon-button project-terminal-launcher" type="button"
-            title={viewName('terminal', language)} aria-label={viewName('terminal', language)}
-            aria-current={view === 'terminal' && !resultPage ? 'page' : undefined}
-            disabled={accessLost} onClick={() => setView('terminal')}><TerminalSquare size={17} aria-hidden /></button>}
+          {selectedProject && <TerminalLauncher language={language} projectId={projectId} shared={remoteBoard}
+            current={view === 'terminal' && !resultPage} disabled={accessLost} onOpen={() => setView('terminal')} />}
           <HeaderTools language={language} active={!!selectedProject}>
             {selectedProject && <>
               <button type="button" disabled={accessLost} aria-current={view === 'agents' && !resultPage ? 'page' : undefined}
