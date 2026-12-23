@@ -23,7 +23,7 @@ describe('theme preference', () => {
     expect(themeToggleLabel('ink')).toBe('Helles Design aktivieren');
   });
 
-  it('shows four named choices and selects the persisted preference', () => {
+  it('shows the named choices and selects the persisted preference', () => {
     const html = renderToStaticMarkup(createElement(ThemeSettings, { theme: 'stone', language: 'en', onChange: () => undefined }));
     expect(html).toMatch(/name="app-theme"[^>]*checked=""[^>]*value="stone"/);
     expect(html).toContain('Quiet neutral');

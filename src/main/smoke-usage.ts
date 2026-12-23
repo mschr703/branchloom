@@ -80,6 +80,8 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
     const choice = await wait(() => [...document.querySelectorAll('.project-switcher-panel .project-switcher-project > button:first-child')]
       .find((item) => item.getAttribute('aria-label') === 'Usage Smoke auswählen'), 'project choice');
     choice.click();
+    // The project picker takes the focus back in the next frame. A window nobody sees may draw that frame a second later.
+    await new Promise((resolve) => requestAnimationFrame(() => resolve()));
     const openActivity = async () => {
       const history = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
         .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Verlauf'), 'history navigation');

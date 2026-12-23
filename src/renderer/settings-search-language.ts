@@ -21,7 +21,7 @@ export const settingTitles = {
 
 /** Everyday words people type for a setting. Titles are searched as well. */
 export const settingWords = {
-  theme: line('Darstellung Aussehen Erscheinungsbild Farbschema Farben hell dunkel Nachtmodus Dunkelmodus Stein Tinte', 'appearance look colors light dark mode night mode ink', 'apparence couleurs clair mode sombre nuit encre', '外观 颜色 浅色 深色 夜间模式 暗色', 'внешний вид оформление цвета светлая тёмная ночной режим'),
+  theme: line('Darstellung Aussehen Erscheinungsbild Farbschema Farben hell dunkel Nachtmodus Dunkelmodus Betriebssystem Stein Nebel Umbra Schiefer Tinte', 'appearance look colors light dark mode night mode system stone mist umber slate ink', 'apparence couleurs clair mode sombre nuit système pierre brume ombre ardoise encre', '外观 颜色 浅色 深色 夜间模式 暗色 跟随系统', 'внешний вид оформление цвета светлая тёмная ночной режим система'),
   language: line('Oberflächensprache Anzeigesprache übersetzen' + anyLanguage, 'interface display translation' + anyLanguage, 'interface affichage traduction' + anyLanguage, '界面 显示 翻译' + anyLanguage, 'интерфейс перевод' + anyLanguage),
   dictation: line('Diktat diktieren Spracheingabe Mikrofon Aufnahme sprechen Transkription Whisper', 'dictate voice input microphone recording speak transcription Whisper', 'dicter saisie vocale micro enregistrement parler transcription', '语音输入 麦克风 录音 说话 转写', 'диктовать голосовой ввод микрофон запись говорить'),
   deviceRuns: line('gleichzeitig parallel Obergrenze Grenze Kapazität Auslastung Plätze Agenten Computer', 'parallel concurrent at the same time limit capacity slots computer load', 'parallèle simultané en même temps limite capacité places ordinateur', '同时 并行 上限 容量 位置 电脑', 'одновременно параллельно предел ограничение мест компьютер нагрузка'),

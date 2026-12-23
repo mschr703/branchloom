@@ -1,8 +1,11 @@
 /* Branchloom: quiet paper surfaces, restrained ink, and color only for actual state.
    Keep the old storage keys and browser partition so existing projects survive the rename. */
+/* styles.css loads later and also sets a typeface, so every design needs this one here. */
+:root[data-theme] { font-family: 'IBM Plex Sans Variable', 'Segoe UI', sans-serif; }
+
 :root,
-:root[data-theme='light'] {
-  font-family: 'IBM Plex Sans Variable', 'Segoe UI', sans-serif;
+:root[data-theme='light'],
+.theme-settings-preview[data-palette='light'] {
   color: #25262a;
   background: #f6f5f2;
   --text: #25262a;
@@ -25,7 +28,8 @@
   --danger-bg: #f8e8e5;
 }
 
-:root[data-theme='dark'] {
+:root[data-theme='dark'],
+.theme-settings-preview[data-palette='dark'] {
   color: #eeece9;
   background: #1d1d1f;
   --text: #eeece9;

@@ -39,7 +39,7 @@ import { type AccountTarget, AccountActions, ProfileTrigger, SharedLanding, Welc
 import { accountText } from './components/account-language';
 import { sessionMemoryDraft } from './activity-transcript';
 import { viewForSearchKind, type ProjectSearchResult, type SearchKind } from './project-search';
-import { currentTheme, persistTheme, themeColorScheme, type ThemePreference } from './theme';
+import { themeColorScheme, useTheme } from './theme';
 import { UiLanguageContext } from './ui-language';
 import { currentLanguage, languageText, persistLanguage, shellText, type LanguageKey, type LanguagePreference } from './language';
 import { failureMessage } from './failure-message';
@@ -268,7 +268,7 @@ export function App() {
   const decisionIndicator = useDecisionInboxIndicator(projectId);
   const [queueNavigationToken, setQueueNavigationToken] = useState(0);
   const [queueCommand, setQueueCommand] = useState<{ projectId: string; text: string; token: number } | null>(null);
-  const [theme, setTheme] = useState<ThemePreference>(currentTheme);
+  const [theme, setTheme, toggleTheme] = useTheme();
   const [language, updateLanguage] = useState<LanguagePreference>(currentLanguage);
   const setLanguage = useCallback((value: LanguagePreference) => {
     persistLanguage(value);
@@ -482,7 +482,6 @@ export function App() {
     document.documentElement.dataset.theme = themeColorScheme(theme);
     document.documentElement.dataset.palette = theme;
     document.documentElement.style.colorScheme = themeColorScheme(theme);
-    persistTheme(theme);
   }, [theme]);
 
   useLayoutEffect(() => {
@@ -1238,7 +1237,7 @@ export function App() {
               <button type="button" className="mobile-extensions" onClick={() => setDeviceRunsOpen(true)}><MonitorPlay size={17} aria-hidden />{deviceRunCopy(language).title}</button>
             </>}
             <button className="icon-button" type="button" title={ui('settings')} aria-label={ui('settings')} disabled={teamEntryBusy} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => openSettings()}><Settings2 size={17} aria-hidden="true" />{selectedProject && ui('settings')}</button>
-            <button className="icon-button theme-toggle" type="button" title={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} aria-label={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} onClick={() => setTheme((previous) => themeColorScheme(previous) === 'dark' ? 'light' : 'dark')}>{themeColorScheme(theme) === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}{selectedProject && ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')}</button>
+            <button className="icon-button theme-toggle" type="button" title={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} aria-label={ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')} onClick={toggleTheme}>{themeColorScheme(theme) === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}{selectedProject && ui(themeColorScheme(theme) === 'dark' ? 'lightMode' : 'darkMode')}</button>
             {projectId || remoteBoard ? <button className="icon-button" type="button" title={ui('refresh')} aria-label={ui('refresh')} onClick={() => { setTeamEpoch((value) => value + 1); void refresh(); }}><RefreshCw size={17} aria-hidden />{ui('refresh')}</button> : null}
           </HeaderTools>
           {connection && selectedProject && !identity.personal ?
