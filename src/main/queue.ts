@@ -1,6 +1,6 @@
 import { basisWorkflowBlocker } from './worktree-basis-receipts';
 import type { AgentPreset, Card, ProjectQueue, QueueState, Session, Workflow } from '../shared/types';
-import { QUEUE_AT_LIMIT, QUEUE_LIMIT_PAUSE } from '../shared/usage-limit';
+import { QUEUE_AT_LIMIT, QUEUE_LIMIT_PAUSE, type LimitWait } from '../shared/usage-limit';
 import type { IntegrationTestEvidence } from '../shared/integration-evidence';
 import { StudioStore } from './store';
 import { WorkflowEngine } from './workflows';
@@ -18,7 +18,7 @@ import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON, queueDead
 import { queueAutoQaCurrent, queueAutoQaSuperseded } from './queue-auto-qa';
 import { limitedWorkflows } from './usage-limit-route';
 import { askAboutLimitWait, limitWaits } from './usage-limit-wait';
-import { queueCanWaitForAutomaticIntegration, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
+import { branchHeads, queueCanWaitForAutomaticIntegration, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 import { agentForStep } from './card-agent-choice';
 import { goesOnWithQueue, keepsQueuePlace, needsPerson, queueTakesSeveral } from './queue-outlook';
 import { PROJECT_FOLDER_BUSY, PROJECT_FOLDER_NEXT, queueWorkflowIds, WAITING_FOR_APPROVAL, WAITING_FOR_CARDS, WAITING_FOR_LIMIT } from '../shared/queue-cards';
@@ -79,6 +79,9 @@ function holdMessage(workflow: Workflow): string {
   return pauseMessage(workflow);
 }
 
+const over = (time: string | null) => time !== null && Date.parse(time) <= Date.now();
+/** Until the card that reached it may go on, no new card starts with the same provider. */
+const stopsNewCards = (wait: LimitWait) => !over(wait.resumeAt ?? wait.resetsAt);
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** A finished card whose result cannot be accepted. `pause` stops a queue with one card, `hold` stays at the card. */
@@ -96,6 +99,8 @@ export class ProjectQueueEngine {
   private readonly due = new Set<string>();
   private readonly failedInARow = new Map<string, number>();
   private disposed = false;
+  /** Where the branches stood, and which usage limits held, when the waiting cards were last looked at. */
+  private readonly seen = new Map<string, string>();
   private readonly retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly deadlineTimers = new Map<string, ReturnType<typeof setTimeout>>();
   constructor(private readonly store: StudioStore, private readonly workflows: WorkflowEngine,
@@ -268,9 +273,17 @@ export class ProjectQueueEngine {
 
   /** Some reasons to wait end without any event in this app. Meant for short intervals. */
   checkWaiting(): void {
-    const projects = this.store.db.prepare("SELECT project_id FROM project_queues WHERE state = 'running' AND pause_reason IN (?, ?)")
-      .pluck().all(WAITING_GIT_INTEGRATION, WAITING_FOR_LIMIT) as string[];
-    for (const projectId of projects) this.pump(projectId);
+    const projects = this.store.db.prepare("SELECT project_id AS id, pause_reason AS reason FROM project_queues WHERE state = 'running' AND pause_reason IN (?, ?, ?)")
+      .all(WAITING_GIT_INTEGRATION, WAITING_FOR_LIMIT, WAITING_FOR_CARDS) as Array<{ id: string; reason: string }>;
+    for (const { id, reason } of projects) {
+      // Looking at every waiting card asks Git many times. A commit or merge outside of this app shows in the branches.
+      if (reason !== WAITING_GIT_INTEGRATION) {
+        const seen = [branchHeads(this.store.project(id).path), ...limitWaits(this.store.db).filter(stopsNewCards).map(wait => wait.sessionId)].join();
+        if (this.seen.get(id) === seen) continue;
+        this.seen.set(id, seen);
+      }
+      this.pump(id);
+    }
   }
 
   onBoardChanged(projectId: string): void { this.pump(projectId); }
@@ -682,8 +695,8 @@ export class ProjectQueueEngine {
     if (this.store.queueLaunchRetry(projectId)) return { waitsFor: null };
     const limited = this.limited(), waits = limitWaits(db);
     const own = new Set(flows.flatMap(flow => flow.cardIds)), open = flows.filter(flow => flow.state !== 'done');
-    // A card at its usage limit lends its place to others, until its time has come and it waits for one itself.
-    const busy = open.filter(flow => !limited.has(flow.id) || waits.some(wait => wait.waitsForSlot && flow.cardIds.includes(wait.cardId)));
+    // A card at its usage limit lends its place to others until its time has come. New cards never overtake it then.
+    const busy = open.filter(flow => !limited.has(flow.id) || waits.some(wait => over(wait.resumeAt) && flow.cardIds.includes(wait.cardId)));
     const taken = busy.length + sessions.filter(session => !own.has(session.cardId)).length;
     // With one card at a time, a test or browser check still counts, also one from before the last pause.
     if (taken >= width || width === 1 && (flows.length || this.checking.has(projectId))) {
@@ -693,10 +706,11 @@ export class ProjectQueueEngine {
     }
     if (width > 1 && (sessions.some(session => !session.worktreePath) || open.some(flow => usesProjectFolder(this.store, flow)))) return { waitsFor: PROJECT_FOLDER_BUSY };
     const template = this.store.workflow(queue.templateWorkflowId!);
-    const stopped = new Set(waits.filter(wait => !wait.resetsAt || Date.parse(wait.resetsAt) > Date.now())
-      .map(wait => this.store.agent(this.store.session(wait.sessionId).agentId).kind));
+    const stopped = new Set(waits.filter(stopsNewCards).map(wait => this.store.agent(this.store.session(wait.sessionId).agentId).kind));
     let next: Card | undefined, limitReached = false;
-    for (const card of this.store.queueCards(projectId)) {
+    const waiting: string[] = [];
+    for (const { card, waits: held } of this.store.queueLine(projectId)) {
+      if (held) { waiting.push(card.id); continue; }
       const provider = stopped.size ? this.firstProvider(template, card.id) : null;
       if (provider && stopped.has(provider)) { limitReached = true; continue; }
       next = card;
@@ -704,13 +718,9 @@ export class ProjectQueueEngine {
     }
     if (!next) {
       if (limitReached) return { waitsFor: WAITING_FOR_LIMIT };
-      let waitsFor: string | null = null;
+      if (waiting.some(id => queueCanWaitForAutomaticIntegration(this.store, projectId, id))) return { waitsFor: WAITING_GIT_INTEGRATION };
       // Running but idle: newly created To-Do cards can be picked up.
-      for (const card of this.store.queueCards(projectId, true)) {
-        waitsFor = WAITING_FOR_CARDS;
-        if (queueCanWaitForAutomaticIntegration(this.store, projectId, card.id)) return { waitsFor: WAITING_GIT_INTEGRATION };
-      }
-      return { waitsFor };
+      return { waitsFor: waiting.length ? WAITING_FOR_CARDS : null };
     }
     const inProject = wantsProjectFolder(this.store, next.id, template.steps);
     if (width > 1 && inProject && (open.length || sessions.length)) return { waitsFor: PROJECT_FOLDER_NEXT };

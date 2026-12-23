@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { vi } from 'vitest';
 import type { WorkflowStep } from '../../src/shared/types';
 import { AgentSpawnError, DONE_MARKER, type CardStart, type SessionRunner } from '../../src/main/cli';
 import { releaseCardWaits } from '../../src/main/card-waits';
@@ -10,8 +11,8 @@ import type { CodexUsageLimit } from '../../src/main/codex-usage-limit';
 import { ensureCardWorktree } from '../../src/main/git-worktree';
 import { reserveCardSession, setProjectRunCapacity } from '../../src/main/parallel-runs';
 import { ProjectQueueEngine, type testCompletedQueueCard } from '../../src/main/queue';
-import { recordSessionLaunch } from '../../src/main/session-evidence';
-import { recordProcessExited } from '../../src/main/session-finalization';
+import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
+import { recordGitCaptureSettled, recordProcessExited } from '../../src/main/session-finalization';
 import { StudioStore } from '../../src/main/store';
 import { UsageLimitMonitor } from '../../src/main/usage-limit-monitor';
 import { WorkflowEngine } from '../../src/main/workflows';
@@ -125,12 +126,26 @@ export function board(options: BoardOptions = {}) {
         windows: minutes === null ? [] : [{ usedPercent: 100, minutes: 300, resetsAt: new Date(state.now + minutes * MINUTE).toISOString() }] });
       return end(title, 1, null);
     },
-    at: async (minutes: number) => { for (let passed = 0; passed < minutes; passed += 1) { state.now += MINUTE; await monitor.poll(); } },
+    at: async (minutes: number) => { for (let passed = 0; passed < minutes; passed += 1) { state.now += MINUTE; if (vi.isFakeTimers()) vi.setSystemTime(state.now); await monitor.poll(); } },
     /** The app was closed and opened again. */
     reopen: () => { queue.dispose(); store.close(); store = new StudioStore(file); wire(); },
   };
 }
 export type Board = ReturnType<typeof board>;
+
+/** A person started an agent on this card without the queue. The process is replaced, what it left in Git is real. */
+export async function runByHand(f: Board, title: string, leaves: { own?: boolean; commit?: string; loose?: string }): Promise<void> {
+  const { store } = f, cardId = f.id(title), tree = leaves.own ? ensureCardWorktree(store, cardId) : null, folder = tree?.path ?? f.path;
+  const { id } = reserveCardSession(store, { cardId, agentId: f.claude.id, worktreePath: tree?.path });
+  recordSessionLaunch(store, { sessionId: id, agentName: f.claude.name, agentKind: 'claude', mode: 'one-shot', configuredModel: null,
+    configuredEffort: null, profileArgumentCount: 0, sources: [], promptDelivery: 'none', git: captureRunGit(folder, tree ? 'card-worktree' : 'project') });
+  if (leaves.commit) f.commit(folder, leaves.commit, title);
+  if (leaves.loose) writeFileSync(join(folder, leaves.loose), title);
+  recordProcessExited(store, id, 0);
+  store.finishSession(id, 'exited', 0);
+  await recordSessionGitResult(store, id, folder);
+  recordGitCaptureSettled(store, id, true);
+}
 
 /** A person moves the card to the finished ones and confirms that the waiting card may start. */
 export function finishByHand(f: Board, title: string, waiting: string): void {

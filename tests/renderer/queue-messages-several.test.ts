@@ -30,6 +30,16 @@ it.each(saved)('knows a reason the queue saves: %s', (text) => {
   expect(new Set([whole, ...foreign.map(language => shownFailure(language, whole))]).size).toBe(5);
 });
 
+it.each([
+  'Die Änderungen von Vorgänger „{0}“ liegen ohne Commit im Projektordner. Vor dem Start dieser Queue-Karte committen.',
+  'Der Arbeitsordner dieser Karte ist älter als das Ergebnis von Vorgänger „{0}“. Vor dem Start dieser Queue-Karte aktualisieren.',
+])('says in every language why the code of a card before would be missing: %s', (text) => {
+  expect(readFileSync(resolve('src/main/queue-git-dependencies.ts'), 'utf8')).toContain(text.replace('{0}', '${title}'));
+  const whole = text.replace('{0}', 'Tomaten'), shown = foreign.map(language => shownFailure(language, whole));
+  expect(new Set([whole, ...shown]).size).toBe(5);
+  for (const item of shown) { expect(item).toContain('Tomaten'); expect(item).not.toMatch(/Vorgänger|Queue-Karte/); }
+});
+
 it('keeps titles and numbers inside a reason', () => {
   const failed = 'Drei Karten nacheinander sind gescheitert, zuletzt „Tomaten“. Es starten keine neuen Karten. Prüfe die Ursache, bevor du die Warteschlange fortsetzt.';
   expect(shownFailure('en', failed)).toBe('Three cards in a row have failed, most recently “Tomaten”. No new cards start. Check the cause before you continue the queue.');

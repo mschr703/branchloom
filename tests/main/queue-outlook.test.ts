@@ -43,6 +43,14 @@ describe('what the queue will do', () => {
       { id: f.id('Karte 2'), title: 'Karte 2', waitsFor: [{ title: 'Karte 1', state: 'release' }] }]);
   });
 
+  it('finds the free cards behind many that wait', () => {
+    const f = board({ cards: 9 });
+    for (let index = 2; index <= 8; index += 1) waits(f, `Karte ${index}`, 'Karte 1');
+    const view = queueOutlook(f.store, f.project.id);
+    expect(view.next.map(card => card.title)).toEqual(['Karte 1', 'Karte 9']);
+    expect(view.waiting).toMatchObject({ more: true, cards: { length: 5 } });
+  });
+
   it('shows only the first cards of a long column and says that there are more', () => {
     const f = board({ cards: 16 });
     for (let index = 9; index <= 16; index += 1) waits(f, `Karte ${index}`, 'Karte 1');

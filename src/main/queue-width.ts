@@ -27,6 +27,13 @@ export function wantsProjectFolder(store: StudioStore, cardId: string, steps: re
   return cardWorkspace(store.db, cardId)?.folder === 'project' && steps.some(step => step.agentId && !step.useWorktree);
 }
 
+/** Whether the first agent the queue starts for this card gets a folder of its own. Without a route yet, only the choice for the card counts. */
+export function queueUsesOwnFolder(store: StudioStore, cardId: string, routeId: string | null): boolean {
+  const first = routeId ? store.workflow(routeId).steps.find(step => step.agentId) : undefined;
+  const folder = cardWorkspace(store.db, cardId)?.folder;
+  return first?.useWorktree === true || folder === 'own' || folder !== 'project' && queueWidth(store, store.card(cardId).projectId).cards > 1;
+}
+
 /** Such a card shares its files with everything else in the project folder, so nothing may run beside it. */
 export function usesProjectFolder(store: StudioStore, workflow: Workflow): boolean {
   return workflow.steps.some(step => step.agentId

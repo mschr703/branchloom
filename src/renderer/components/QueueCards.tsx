@@ -46,9 +46,17 @@ export function QueueWidthField({ projectId, outlook, language, mutate }: { proj
   </div>;
 }
 
+const missingCode = {
+  result: 'Das Ergebnis von „{0}“ ist noch nicht übernommen',
+  project: 'Die Änderungen aus „{0}“ liegen ohne Commit im Projektordner',
+  behind: 'Der Arbeitsordner dieser Karte ist älter als das Ergebnis von „{0}“',
+  unknown: 'Git kann nicht prüfen, ob das Ergebnis von „{0}“ schon da ist',
+} as const satisfies Record<Exclude<QueueCardWait['state'], 'open' | 'release'>, string>;
+
 function waitText(language: LanguagePreference, { title, state }: QueueCardWait): string {
-  return state === 'result' ? queueCardsText.text(language, 'Das Ergebnis von „{0}“ ist noch nicht übernommen', title)
-    : cardWaitsText.text(language, state === 'release' ? 'Freigabe offen: „{0}“ ist erledigt' : 'Wartet auf „{0}“', title);
+  return state === 'open' ? cardWaitsText.text(language, 'Wartet auf „{0}“', title)
+    : state === 'release' ? cardWaitsText.text(language, 'Freigabe offen: „{0}“ ist erledigt', title)
+      : queueCardsText.text(language, missingCode[state], title);
 }
 
 export function QueueWaitingCards({ waiting, language }: { waiting: QueueWaiting; language: LanguagePreference }) {

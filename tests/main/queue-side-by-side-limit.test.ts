@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setCardAgentChoice } from '../../src/main/card-agent-choice';
 import { deviceRunOverview } from '../../src/main/device-run-overview';
 import { globalInboxItems } from '../../src/main/global-inbox';
@@ -8,7 +8,7 @@ import { WAITING_FOR_LIMIT } from '../../src/shared/queue-cards';
 import { QUEUE_AT_LIMIT, QUEUE_LIMIT_PAUSE } from '../../src/shared/usage-limit';
 import { board, closeBoards, type Board } from './queue-side-by-side-fixture';
 
-afterEach(closeBoards);
+afterEach(() => { vi.useRealTimers(); closeBoards(); });
 const TIME = 60_000;
 /** These cards bring Claude Code, the others follow their column with Codex. */
 const byClaude = (f: Board, ...titles: string[]) => {
@@ -71,7 +71,51 @@ describe('the usage limit of a provider while several cards run', () => {
     expect(f.running().sort()).toEqual(['Karte 1', 'Karte 3', 'Karte 4']);
   }, TIME);
 
+  it('starts no new card in the minute before the begun one goes on', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const f = board({ cards: 6, capacity: 3 });
+    f.start();
+    await f.reachLimit('Karte 1');
+    await f.succeed('Karte 2');
+    vi.setSystemTime(f.state.now + 60 * 60_000 + 10_000);
+    f.queue.checkWaiting();
+    expect(f.running()).toEqual(['Karte 3']);
+    expect(f.now()).toMatchObject({ state: 'running', pauseReason: WAITING_FOR_LIMIT });
+  }, TIME);
+
+  it('keeps a place for the begun card once its time has come', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const f = board({ cards: 6, capacity: 3 });
+    f.start();
+    await f.reachLimit('Karte 1');
+    await f.succeed('Karte 2');
+    await f.at(60);
+    f.state.now += 61_000;
+    vi.setSystemTime(f.state.now);
+    f.queue.checkWaiting();
+    expect(f.running()).toEqual(['Karte 3', 'Karte 4']);
+    await f.monitor.poll();
+    expect(f.running().sort()).toEqual(['Karte 1', 'Karte 3', 'Karte 4']);
+  }, TIME);
+
+  it('keeps no place for a second card whose limit still holds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const f = board({ cards: 6, capacity: 3 });
+    byClaude(f, 'Karte 3', 'Karte 4', 'Karte 5', 'Karte 6');
+    f.start();
+    await f.reachLimit('Karte 1', 30);
+    await f.reachLimit('Karte 2', 90);
+    expect(f.running()).toEqual(['Karte 3', 'Karte 4', 'Karte 5']);
+    await f.at(30);
+    vi.setSystemTime(Date.now() + 90_000);
+    await f.succeed('Karte 3');
+    expect(f.running()).toEqual(['Karte 4', 'Karte 5']);
+    await f.succeed('Karte 4');
+    expect(f.running()).toEqual(['Karte 5', 'Karte 6']);
+  }, TIME);
+
   it('gives the next free place to the card whose time has come, before a new one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     const f = board({ cards: 6, capacity: 2 });
     byClaude(f, 'Karte 3', 'Karte 4', 'Karte 5', 'Karte 6');
     f.start();
@@ -173,6 +217,8 @@ describe('the usage limit of a provider while several cards run', () => {
     const f = board({ cards: 4, capacity: 2 });
     f.start();
     await f.reachLimit('Karte 1');
+    f.queue.checkWaiting();
+    expect(f.running()).toEqual(['Karte 2']);
     f.store.db.prepare("UPDATE session_limit_waits SET ask = 'time', resume_at = NULL, resets_at = ?").run(new Date(Date.now() - 1_000).toISOString());
     f.queue.checkWaiting();
     expect(f.running()).toEqual(['Karte 2', 'Karte 3']);

@@ -14,8 +14,12 @@ export interface QueueWidth {
   reason: 'no-git' | 'integrates' | null;
 }
 
-/** `open`: the other card is not finished. `release`: a person finished it and has not let this card go yet. `result`: its result is not part of the project yet. */
-export interface QueueCardWait { title: string; state: 'open' | 'release' | 'result' }
+/**
+ * `open`: the other card is not finished. `release`: a person finished it and has not let this card go yet.
+ * The others say why this card would not find its code: `result`: it is not part of the project yet. `project`: it lies in the project folder
+ * without a commit. `behind`: the folder of this card is older. `unknown`: Git cannot tell.
+ */
+export interface QueueCardWait { title: string; state: 'open' | 'release' | 'result' | 'project' | 'behind' | 'unknown' }
 
 /** The first cards in To Do that wait for others. */
 export interface QueueWaiting {

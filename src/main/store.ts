@@ -40,7 +40,7 @@ import { installTeamProviders } from './team-providers';
 import { installTeamCardBases } from './team-card-base';
 import { cardWorkspaces, installCardWorkspaces } from './card-workspace';
 import { installPhaseRules, phaseRuns, phaseWaits, projectPhaseRules, requirePhaseApproval, stepNeedsApproval } from './phase-rules';
-import { queueUnintegratedDependencies } from './queue-git-dependencies';
+import { queueMissingCode, queueMissingCodeText, type QueueMissingCode } from './queue-git-dependencies';
 import { openQueueHolds } from './queue-holds';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
@@ -168,6 +168,8 @@ interface CardRow { id: string; project_id: string; column_id: string; title: st
 interface AgentRow { id: string; name: string; kind: AgentPreset['kind']; command: string; args_json: string; model: string | null; enabled: number; role: AgentRole | null }
 interface SessionRow { id: string; project_id: string; card_id: string; agent_id: string; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; last_output_at: string | null; worktree_path: string | null; codex_thread_id: string | null; codex_ephemeral: number }
 interface CommandTerminalRow { id: string; project_id: string; shell: CommandShell; state: SessionState; started_at: string; ended_at: string | null; exit_code: number | null; output: string; card_id: string | null; worktree_path: string | null }
+/** `missing` names finished prerequisites whose code is not there yet. Null while another card still has to be finished, then nobody looked. */
+export interface QueueLineCard { card: Card; waits: boolean; missing: QueueMissingCode[] | null }
 export interface CardWorktree { cardId: string; projectId: string; sourceRoot: string; path: string; branch: string; createdAt: string }
 interface WorktreeRow { card_id: string; project_id: string; source_root: string; path: string; branch: string; created_at: string }
 interface WorkflowRow { id: string; project_id: string; name: string; card_ids_json: string; steps_json: string; state: WorkflowState; current_step: number; created_at: string; updated_at: string }
@@ -837,26 +839,26 @@ export class StudioStore {
     const claimed = new Set((this.db.prepare('SELECT card_id FROM queue_runs WHERE project_id = ?').all(projectId) as Array<{ card_id: string }>).map((item) => item.card_id));
     return snapshot.cards.filter((item) => item.columnId === todo.id && !item.archivedAt && !linked.has(item.id) && !claimed.has(item.id)).sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
-  /** To Do in its order, split by whether a card waits for another one. Only cards with a prerequisite need a closer look. */
-  * queueCards(projectId: string, waiting = false): Generator<Card> {
+  /** To Do in its order, and whether a card waits for another one. Only cards with a prerequisite need a closer look, and each one asks Git many times. */
+  * queueLine(projectId: string, routeId = this.projectQueue(projectId).templateWorkflowId): Generator<QueueLineCard> {
     const cards = this.eligibleQueueCards(projectId);
     const linked = new Set(runDependencyRows(this, cards.map((item) => item.id)).map((row) => row.child_card_id));
-    for (const item of cards) if ((linked.has(item.id) && this.queueCardWaits(item.id)) === waiting) yield item;
+    for (const card of cards) {
+      const blocked = linked.has(card.id) && cardRunGate(this, card.id).dependencies.some((item) => item.status === 'blocked');
+      const missing = blocked ? null : linked.has(card.id) ? queueMissingCode(this, card.id, routeId) : [];
+      yield { card, waits: !missing || missing.length > 0, missing };
+    }
   }
-  private firstQueueCards(projectId: string, limit: number, waiting: boolean): Card[] {
+  private firstQueueCards(projectId: string, limit: number, waiting: boolean, routeId?: string): Card[] {
     if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error('Invalid queue preview size.');
     const found: Card[] = [];
-    for (const item of this.queueCards(projectId, waiting)) if (found.push(item) === limit) break;
+    for (const { card, waits } of this.queueLine(projectId, routeId)) if (waits === waiting && found.push(card) === limit) break;
     return found;
   }
-  private queueCardWaits(cardId: string): boolean {
-    return cardRunGate(this, cardId).dependencies.some((dependency) => dependency.status === 'blocked')
-      || queueUnintegratedDependencies(this, cardId).length > 0;
-  }
-  /** What the queue would take next. */
-  runnableQueueCandidates(projectId: string, limit = 5): Card[] { return this.firstQueueCards(projectId, limit, false); }
+  /** What the queue would take next, with its saved route or with this one. */
+  runnableQueueCandidates(projectId: string, limit = 5, routeId?: string): Card[] { return this.firstQueueCards(projectId, limit, false, routeId); }
   /** What it leaves in To Do until another card is finished and taken over. */
-  waitingQueueCandidates(projectId: string, limit = 5): Card[] { return this.firstQueueCards(projectId, limit, true); }
+  waitingQueueCandidates(projectId: string, limit = 5, routeId?: string): Card[] { return this.firstQueueCards(projectId, limit, true, routeId); }
   nextQueueCard(projectId: string): Card | null {
     return this.runnableQueueCandidates(projectId, 1)[0] ?? null;
   }
@@ -867,8 +869,8 @@ export class StudioStore {
       if (queue.state !== 'running' || (queue.activeWorkflowId && !together) || queue.templateWorkflowId !== templateWorkflowId) throw new Error('Warteschlange ist nicht bereit.');
       if (!this.eligibleQueueCards(projectId).some((item) => item.id === cardId)) throw new Error('Karte ist keine freie To-Do-Karte.');
       if (cardRunGate(this, cardId).dependencies.some((item) => item.status === 'blocked')) throw new Error('Die Karte wartet noch auf eine andere Karte.');
-      const gitBlockers = queueUnintegratedDependencies(this, cardId);
-      if (gitBlockers.length) throw new Error(gitBlockers.join(' '));
+      const missing = queueMissingCode(this, cardId, templateWorkflowId);
+      if (missing.length) throw new Error(missing.map(queueMissingCodeText).join(' '));
       const template = this.workflow(templateWorkflowId);
       if (template.plan) throw new Error('Choose a standalone route for the queue.');
       if (template.projectId !== projectId) throw new Error('Workflow-Vorlage gehört zu einem anderen Projekt.');

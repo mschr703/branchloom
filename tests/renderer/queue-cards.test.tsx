@@ -173,6 +173,13 @@ describe('the cards of the queue', () => {
     expect(part('waiting')!.textContent).toContain('Weitere Karten warten ebenfalls.');
   });
 
+  it('says why the code of a finished card would be missing', async () => {
+    const { part } = await page(snapshot({}), outlook({ waiting: { more: false, cards: [{ id: 'b', title: 'Gurken', waitsFor: [
+      { title: 'Tomaten', state: 'project' }, { title: 'Salat', state: 'behind' }, { title: 'Bohnen', state: 'unknown' }] }] } }));
+    expect(rows(part('waiting'))[0]).toContain('Die Änderungen aus „Tomaten“ liegen ohne Commit im Projektordner · '
+      + 'Der Arbeitsordner dieser Karte ist älter als das Ergebnis von „Salat“ · Git kann nicht prüfen, ob das Ergebnis von „Bohnen“ schon da ist');
+  });
+
   it('leaves out the empty lists', async () => {
     const { part } = await page(snapshot({ state: 'off' }));
     expect([part('active'), part('held'), part('waiting')]).toEqual([null, null, null]);
@@ -254,7 +261,7 @@ describe('the start of a queue with several cards', () => {
     await clearShown();
     const { part } = await page(snapshot({ activeWorkflowId: active[0]!, activeWorkflowIds: active }, [...busy,
       flow('a', { id: 'held', state: 'done', queueHold: { reason: failedTest, at } }), flow('a', { id: 'route', state: 'paused', pauseReason: 'user', queueHold: { reason: 'Die Karte ist angehalten. Setze sie fort, wenn sie weiterlaufen soll.', at } })]),
-    outlook({ deviceLimit: 1, waiting: { more: true, cards: [{ id: 'b', title: 'Gurken', waitsFor: [{ title: 'Bohnen', state: 'result' }] }] } }), language);
+    outlook({ deviceLimit: 1, waiting: { more: true, cards: [{ id: 'b', title: 'Gurken', waitsFor: (['result', 'project', 'behind', 'unknown'] as const).map(state => ({ title: 'Bohnen', state })) }] } }), language);
     for (const name of ['width', 'active', 'held', 'next', 'waiting']) expect(leftInGerman(part(name)!, language, queueCardsText, names)).toEqual([]);
     expect(part('held')!.textContent).not.toMatch(/nicht bestanden|angehalten/);
   });

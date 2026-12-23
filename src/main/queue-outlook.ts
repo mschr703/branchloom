@@ -1,9 +1,9 @@
 import type { BegunQueueCard, QueueCardWait, QueueOutlook, QueueWaiting } from '../shared/queue-cards';
 import { queueWorkflowIds } from '../shared/queue-cards';
-import type { Workflow } from '../shared/types';
+import type { Card, Workflow } from '../shared/types';
 import { deviceRunLimit } from './device-runs';
 import { cardRunGate } from './parallel-runs';
-import { unintegratedPredecessors } from './queue-git-dependencies';
+import { queueMissingCode, type QueueMissingCode } from './queue-git-dependencies';
 import { queueWidth } from './queue-width';
 import type { StudioStore } from './store';
 import { limitedWorkflows } from './usage-limit-route';
@@ -39,23 +39,28 @@ export function begunQueueCards(store: StudioStore, projectId: string): BegunQue
   });
 }
 
-function waitsFor(store: StudioStore, cardId: string): QueueCardWait[] {
-  const results = new Set(unintegratedPredecessors(store, cardId).map(item => item.cardId));
+function waitsFor(store: StudioStore, cardId: string, code: QueueMissingCode[]): QueueCardWait[] {
+  const missing = new Map<string, QueueCardWait['state']>(code.map(({ cardId: id, reason }) => [id, reason === 'apart' || reason === 'uncommitted' ? 'result' : reason]));
   return cardRunGate(store, cardId).dependencies.flatMap((item): QueueCardWait[] => {
-    const state = item.status === 'blocked' ? item.hand ? 'release' : 'open' : results.has(item.prerequisiteCardId) ? 'result' : null;
+    const state = item.status === 'blocked' ? item.hand ? 'release' : 'open' : missing.get(item.prerequisiteCardId);
     return state ? [{ title: item.prerequisiteTitle, state }] : [];
   });
 }
 
-/** The first cards that the queue leaves in To Do because they wait for others. */
-export function waitingQueueCards(store: StudioStore, projectId: string): QueueWaiting {
-  const cards = store.waitingQueueCandidates(projectId, SHOWN + 1);
-  return { more: cards.length > SHOWN, cards: cards.slice(0, SHOWN).map(({ id, title }) => ({ id, title, waitsFor: waitsFor(store, id) })) };
+/** The first free cards, and the first ones that the queue leaves in To Do because they wait for others. */
+export function queueOrder(store: StudioStore, projectId: string, limit: number, routeId = store.projectQueue(projectId).templateWorkflowId): { next: Card[]; waiting: QueueWaiting } {
+  const next: Card[] = [], waiting: QueueWaiting = { cards: [], more: false };
+  for (const { card, waits, missing } of store.queueLine(projectId, routeId)) {
+    if (!waits) { if (next.length < limit) next.push(card); }
+    else if (waiting.cards.length === SHOWN) waiting.more = true;
+    else waiting.cards.push({ id: card.id, title: card.title, waitsFor: waitsFor(store, card.id, missing ?? queueMissingCode(store, card.id, routeId)) });
+    if (next.length === limit && waiting.more) break;
+  }
+  return { next, waiting };
 }
 
 /** Only reads. What the queue would do now, without claiming anything. */
 export function queueOutlook(store: StudioStore, projectId: string): QueueOutlook {
-  return { width: queueWidth(store, projectId), deviceLimit: deviceRunLimit(store.db),
-    next: store.runnableQueueCandidates(projectId, SHOWN).map(({ id, title }) => ({ id, title })),
-    waiting: waitingQueueCards(store, projectId) };
+  const { next, waiting } = queueOrder(store, projectId, SHOWN);
+  return { width: queueWidth(store, projectId), deviceLimit: deviceRunLimit(store.db), next: next.map(({ id, title }) => ({ id, title })), waiting };
 }

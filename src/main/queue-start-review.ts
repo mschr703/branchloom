@@ -4,7 +4,7 @@ import { queueStartReview, type QueueStartReview } from '../shared/queue-start-r
 import { integrationPolicy } from './integration-queue';
 import { devEnvironmentProfile } from './dev-environment';
 import { deviceRunLimit } from './device-runs';
-import { begunQueueCards, waitingQueueCards } from './queue-outlook';
+import { begunQueueCards, queueOrder } from './queue-outlook';
 import { queueWidth } from './queue-width';
 import { validateQueueDeadline } from '../shared/queue-deadline';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
@@ -44,11 +44,11 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
   const qaProfile = devEnvironmentProfile(store, input.projectId);
   if (snapshot.queue.autoQa && (!snapshot.queue.autoTest || !autoQaPolicy?.hash || qaProfile?.fingerprint !== autoQaPolicy.hash))
     throw new Error('Automatische Browser-QA: npm-Test und freigegebenes Vorschauprofil erneut prüfen.');
-  const candidates = store.runnableQueueCandidates(input.projectId, 6);
+  const { next: candidates, waiting } = queueOrder(store, input.projectId, 6, input.templateWorkflowId);
   const codex = projectCodexWorkflowAccess(store, input.projectId);
   const integration = integrationPolicy(store, input.projectId);
   const review = queueStartReview(snapshot, input.templateWorkflowId, candidates, codex, integration, input.durationHours, '', input.endAt ?? null, {
-    width: queueWidth(store, input.projectId), deviceLimit: deviceRunLimit(store.db), waiting: waitingQueueCards(store, input.projectId), begun: begunQueueCards(store, input.projectId) });
+    width: queueWidth(store, input.projectId), deviceLimit: deviceRunLimit(store.db), waiting, begun: begunQueueCards(store, input.projectId) });
   if (input.requestStopAtDeadline !== undefined) {
     if (input.requestStopAtDeadline !== true || !review.canRequestStopAtDeadline)
       throw new Error('A stop request requires a new time-limited local queue activation.');

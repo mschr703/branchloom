@@ -8,7 +8,7 @@ import { wireframeStartBlockReason } from './card-wireframe-gate';
 import { knownLeftovers, programName } from './leftover-processes';
 import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { cardRunGate, projectRunCapacity } from './parallel-runs';
-import { queueUnintegratedDependencies, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
+import { queueMissingCode, queueMissingCodeText, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 import { queueWidth } from './queue-width';
 import type { StudioStore } from './store';
 import { limitedQueues, limitedWorkflows } from './usage-limit-route';
@@ -89,7 +89,7 @@ function waitingQueue(store: StudioStore, projectId: string, projectName: string
   if (wait) return { ...entry, reason: wait.reason };
   if (retry) return { ...entry, reason: 'retry', detail: queue.pauseReason };
   if (!free) return queue.pauseReason === WAITING_GIT_INTEGRATION ? { ...entry, reason: 'integration', detail: queue.pauseReason }
-    : { ...entry, reason: 'prerequisite', detail: cardRunGate(store, next.id).blockers.join(' ') || queueUnintegratedDependencies(store, next.id).join(' ') };
+    : { ...entry, reason: 'prerequisite', detail: cardRunGate(store, next.id).blockers.join(' ') || queueMissingCode(store, next.id, queue.templateWorkflowId).map(queueMissingCodeText).join(' ') };
   return { ...entry, reason: queueWidth(store, projectId).cards > 1 ? 'project' : 'queue' };
 }
 

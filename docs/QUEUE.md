@@ -23,7 +23,7 @@ Du schaltest die Warteschlange einmal ein. Sie hält so viele Karten am Laufen, 
 - **Eigener Ordner:** Bei mehreren Karten arbeitet jede in ihrem eigenen [Karten-Worktree](WORKTREES.md), auch wenn die Route das nicht verlangt. Er beginnt beim letzten Commit. Was im Projektordner noch nicht committet ist, fehlt dort.
 - **Belegte Plätze:** Eine Karte belegt ihren Platz vom ersten bis zum letzten Schritt, auch zwischen zwei Schritten. Agenten, die du selbst startest, zählen mit. Ist zusätzlich die [Obergrenze dieses Computers](DEVICE_RUNS.md) erreicht, wartet die Warteschlange auf einen freien Platz.
 - **Fertige Karten** bleiben in der Spalte des letzten Schritts. Sollen sie in **Review** liegen, muss die Route mit einem Schritt in dieser Spalte enden.
-- **Wartende Karten** bleiben in **To Do** liegen. Die Workflow-Seite nennt unter **Wartet noch** den Grund: Die andere Karte ist noch nicht fertig, deine [Freigabe](PARALLEL_RUNS.md#wartet-auf) fehlt, oder das Ergebnis ist noch nicht in das Projekt übernommen. Sobald nichts mehr offen ist, kommt die Karte in ihrer Reihenfolge dran, auch nach einer Freigabe von Hand. Eine wartende Karte hält die Warteschlange nie an.
+- **Wartende Karten** bleiben in **To Do** liegen. Die Workflow-Seite nennt unter **Wartet noch** den Grund: Die andere Karte ist noch nicht fertig, deine [Freigabe](PARALLEL_RUNS.md#wartet-auf) fehlt, oder ihr Code wäre im Arbeitsordner dieser Karte nicht da (siehe [unten](#wenn-code-eines-vorgängers-fehlt)). Sobald nichts mehr offen ist, kommt die Karte in ihrer Reihenfolge dran, auch nach einer Freigabe von Hand. Eine wartende Karte hält die Warteschlange nie an.
 - **Zur Seite gelegt** wird eine Karte, die gescheitert ist oder dich braucht. Die anderen laufen weiter. Der Grund steht auf der Workflow-Seite, unter **Entscheidungen** und im **Eingang**. Behebst du den Grund und setzt den Ablauf der Karte fort, gehört sie wieder zur Warteschlange. **Endgültig überspringen** nimmt sie ganz heraus.
 - **Drei gescheiterte Karten nacheinander** halten die Warteschlange an, damit nicht alle Karten am selben Problem scheitern. Eine erledigte Karte dazwischen beginnt die Zählung neu, ebenso ein neuer Start. Laufende Karten werden dabei nicht abgebrochen.
 - **Tests und Browser-QA** laufen in einem Projekt nacheinander. Bei mehreren Karten belegen sie keinen Platz. Besteht eine fertige Karte ihre Prüfung nicht, wird sie mit dem Grund zur Seite gelegt und zählt nicht als abgeschlossen. Der Hinweis entfällt, wenn du die Karte verschiebst, archivierst oder ihr Ergebnis übernimmst.
@@ -41,18 +41,29 @@ Dann arbeitet die Karte im Projektordner, sofern Route oder Karte nichts anderes
 
 Hast du für eine Karte ausdrücklich den **Projektordner** gewählt, bleibt es auch bei mehreren Karten dabei. Sie behält ihre Reihenfolge, wartet, bis keine andere Karte mehr läuft, und arbeitet dann allein.
 
+### Wenn Code eines Vorgängers fehlt
+
+Eine erledigte Karte heißt noch nicht, dass die nächste ihren Code findet. Sonst würde der Agent ihn noch einmal bauen oder an ihm vorbei arbeiten. Die Warteschlange lässt die Karte deshalb liegen und nennt den Grund:
+
+- **Noch nicht übernommen:** Das Ergebnis liegt im eigenen Ordner der anderen Karte. Prüfe und übernimm es.
+- **Ohne Commit im Projektordner:** Ein eigener Arbeitsordner beginnt beim letzten Commit und enthält diese Änderungen erst nach einem Commit. Arbeitet die wartende Karte selbst im Projektordner, findet sie sie dort und startet.
+- **Der Arbeitsordner dieser Karte ist älter:** Er wurde angelegt, bevor das Ergebnis im Projekt war. Aktualisiere ihn an der Karte.
+- **Git kann es nicht prüfen:** Sieh dir den Git-Stand der anderen Karte an.
+
+Hast du die Karte im Kartenfenster schon einmal mit **Trotzdem starten** begonnen, gilt das auch für die Warteschlange, bis sich die andere Karte ändert. Einen Commit oder eine Übernahme außerhalb von Branchloom bemerkt die laufende Warteschlange nach einigen Sekunden an den Branches.
+
 ### Pausieren, Neustart und Endzeit
 
 - **Warteschlange pausieren** stoppt alle Agenten der Warteschlange. **Pausieren** an einem einzelnen Ablauf stoppt nur diese Karte und legt sie zur Seite.
 - Beim nächsten Start wiederholt die Warteschlange keinen unterbrochenen Lauf. Solche Karten legt sie zur Seite, du setzt sie selbst fort. Karten, die nur zwischen zwei Schritten standen, gehen weiter. Die Startprüfung zeigt vorher unter **Schon begonnen**, was mit welcher Karte geschieht.
 - Nach einem App-Neustart ist die Warteschlange pausiert und kennt ihre begonnenen Karten noch.
 - Zur Endzeit startet kein weiterer Schritt und keine weitere Karte. Ein vereinbarter Stopp gilt für jeden Agenten, den genau dieser Start begonnen hat, nie für einen Lauf, den du selbst gestartet hast.
-- Eine Karte am [Nutzungslimit](DEVICE_RUNS.md#workflows-und-warteschlange) ist kein Fehler. Sie wartet und gibt ihren Platz so lange ab. Neue Karten mit demselben Anbieter beginnen erst nach dem Limit, Karten mit einem anderen Anbieter laufen weiter.
+- Eine Karte am [Nutzungslimit](DEVICE_RUNS.md#workflows-und-warteschlange) ist kein Fehler. Sie wartet und gibt ihren Platz so lange ab. Karten mit einem anderen Anbieter laufen weiter. Ist das Limit vorbei, geht zuerst die begonnene Karte weiter, neue Karten mit demselben Anbieter nehmen ihr den Platz nicht weg. Ist gerade keiner frei, bekommt sie den nächsten.
 
 ### Grenzen
 
 - Übernommen wird nur per Fast-Forward. Ist das Ergebnis einer Karte im Projekt, liegen die gleichzeitig entstandenen Ergebnisse dahinter und sind auseinandergelaufen. Dafür gibt es den [Integrations-Worktree](INTEGRATION_QUEUE.md). Mit dem automatischen npm-Test wird eine solche Karte mit genau diesem Grund zur Seite gelegt.
-- Übernimmst du ein Ergebnis außerhalb von Branchloom, bemerkt die Warteschlange das erst bei der nächsten Änderung am Board oder am nächsten Laufende.
+- Verwirfst du Änderungen im Projektordner, ohne dass sich ein Branch bewegt, bemerkt die Warteschlange das erst bei der nächsten Änderung am Board oder am nächsten Laufende.
 - Die Warteschlange erkennt nicht, ob zwei Karten dieselben Dateien ändern. Lege dafür unter **Wartet auf** eine Reihenfolge fest.
 - Der automatische Neuversuch nach einem Startfehler der CLI gilt je Projekt für eine Karte zur selben Zeit. Bis dahin beginnt keine neue Karte.
 - Geprüft ist das Verhalten mit simulierten Agenten und echten lokalen Git-Projekten, nicht mit mehreren echten Modellagenten nebeneinander.

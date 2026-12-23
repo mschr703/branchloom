@@ -451,7 +451,7 @@ describe('explicit durable project queue', () => {
     const { store, queue, dbPath, project, template, first, stopped } = fixture();
     if (reason === 'reconnect') store.setQueueAutoResumeIdle({ projectId: project.id, enabled: true });
     else store.setQueueAutoResumeAfterRestart({ projectId: project.id, enabled: true });
-    const candidates = vi.spyOn(store, 'queueCards').mockImplementation(function* () { /* No card is free yet. */ });
+    const candidates = vi.spyOn(store, 'queueLine').mockImplementation(function* () { /* No card is free yet. */ });
     const input = { projectId: project.id, templateWorkflowId: template.id, durationHours: 1 as const,
       requestStopAtDeadline: true as const };
     const approved = queueStartPreview(store, input);
