@@ -22,20 +22,59 @@ function fixture() {
     return run.id;
   };
   const lookup = (query: string) => searchProjectMemoryIndex(store, { projectId, query }).hits;
+  const preview = () => searchProjectMemoryIndex(store, { projectId, query: '', kind: 'task', activeTasksOnly: true }).hits;
   const task = (sourceId: string) => readProjectMemorySource(store, { projectId, kind: 'task', sourceId });
   const counts = () => projectMemoryIndexStatus(store, projectId).counts;
-  return { root, store, projectId, add, record, lookup, task, counts };
+  return { root, store, projectId, add, record, lookup, preview, task, counts };
 }
 
+it('ranks a moved task by its live date before limiting the first page', () => {
+  const { store, projectId, add, lookup } = fixture();
+  const first = add('Inspect irrigation');
+  for (let i = 0; i < 24; i++) add('Plot ' + i);
+  store.db.prepare('UPDATE cards SET updated_at=? WHERE project_id=?').run('2025-01-03T00:00:00Z', projectId);
+  store.db.prepare('UPDATE cards SET updated_at=? WHERE id=?').run('2025-01-02T00:00:00Z', first.id);
+  syncTasks(store, projectId);
+  expect(lookup('').map(hit => hit.sourceId)).not.toContain(first.id);
+  const moved = store.moveCard({ id: first.id, columnId: store.snapshot(projectId).columns[1]!.id });
+  expect(lookup('')[0]).toMatchObject({ sourceId: first.id, updatedAt: moved.updatedAt });
+});
+
+it.each(['move', 'archive'])('reports the current task timestamp between %s and index refresh', action => {
+  const { store, projectId, add, lookup, preview, task } = fixture();
+  const card = add('Inspect irrigation');
+  const earlier = '2025-01-02T00:00:00.000Z';
+  store.db.prepare('UPDATE cards SET updated_at=? WHERE id=?').run(earlier, card.id);
+  syncTasks(store, projectId);
+  expect(preview()).toMatchObject([{ sourceId: card.id, updatedAt: earlier }]);
+
+  const current = action === 'move'
+    ? store.moveCard({ id: card.id, columnId: store.snapshot(projectId).columns[1]!.id })
+    : store.setCardArchived({ id: card.id, archived: true });
+  expect(current.updatedAt).not.toBe(earlier);
+  const source = { kind: 'task', sourceId: card.id, updatedAt: current.updatedAt };
+  for (const query of ['gauge', '']) {
+    expect(lookup(query)).toMatchObject([action === 'archive' ? { ...source, archived: true } : source]);
+  }
+  expect(task(card.id)).toMatchObject(source);
+  expect(preview()).toEqual([]);
+
+  syncTasks(store, projectId);
+  if (action === 'move') expect(preview()).toMatchObject([source]);
+  else expect(preview()).toEqual([]);
+});
+
 it('hides a trashed card and its saved run from recent results, word matches and counts until restoration', () => {
-  const { store, projectId, add, record, lookup, task, counts } = fixture();
+  const { store, projectId, add, record, lookup, preview, task, counts } = fixture();
   const card = add('Inspect garden');
   const run = record(card.id);
   syncTasks(store, projectId);
   const both = [card.id, run].sort();
   for (const query of ['', 'gauge']) expect(lookup(query).map(hit => hit.sourceId).sort()).toEqual(both);
+  expect(preview().map(hit => hit.sourceId)).toEqual([card.id]);
   const item = localCardTrash(store, trashRequest(store.card(card.id))).items[0]!;
   for (const query of ['', 'gauge']) expect(lookup(query)).toEqual([]);
+  expect(preview()).toEqual([]);
   expect(task(card.id)).toBeNull();
   expect(counts()).toMatchObject({ task: 0, conversation: 0 });
   localCardTrash(store, { action: 'restore', projectId, cardId: card.id, confirmed: true, stamp: item.stamp });
