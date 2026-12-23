@@ -13,6 +13,7 @@ import { IdeasView } from './components/IdeasView';
 import { AgentView } from './components/AgentView';
 import { ProjectSettingsView, type SettingsSection } from './components/ProjectSettingsView';
 import { TeamPresenceReporter } from './components/TeamPresenceReporter';
+import { RequestedPlanning } from './components/ProjectPlanning';
 import { RemoteTeamBoardView } from './components/RemoteTeamBoardView';
 import { ConversationPlanProvider } from './components/ConversationPlan';
 import { ExtensionCatalog, type LibraryPanel } from './components/ExtensionCatalog';
@@ -49,6 +50,7 @@ import { FailureBanner } from './components/FailureBanner';
 import { decisionNavigationStatus, useDecisionInboxIndicator } from './decision-navigation';
 import type { GlobalInboxItem } from '../shared/global-inbox';
 import type { EventNoticeTarget } from '../shared/event-notices';
+import { requestPlanning } from './requested-planning';
 import { useVisibleTeamPresence } from './use-visible-team-presence';
 import { ProjectConflictMonitor } from './components/ProjectConflictBanner';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
@@ -649,7 +651,16 @@ export function App() {
     setQueueNavigationToken((value) => value + 1);
   }
 
+  function showProposal({ projectId, sourceId, team }: Pick<EventNoticeTarget, 'projectId' | 'sourceId' | 'team'>) {
+    requestPlanning({ projectId, ...(team && { team }), ...(sourceId === 'ideas' && { source: 'ideas' as const }) });
+  }
+
   function openGlobalItem(item: GlobalInboxItem | DeviceRunTarget | EventNoticeTarget) {
+    if (item.kind === 'proposal' && item.team) {
+      void openTeamTarget({ workspaceId: item.team.workspaceId, projectId: item.projectId }, item.sourceId === 'ideas' ? 'ideas' : 'board')
+        .then((opened) => { if (opened) showProposal(item); });
+      return;
+    }
     if (!projects.some((project) => project.id === item.projectId)) {
       setError(text.missingProject);
       return false;
@@ -682,6 +693,7 @@ export function App() {
     else if (item.kind === 'workflow') navigateToEntity('workflow', item.sourceId);
     else if (item.kind === 'session') void openSessionFromMemory(item.sourceId);
     else if (item.kind === 'plan') { if (setView('workflows')) setOpenPlan((old) => ({ id: item.sourceId, token: (old?.token ?? 0) + 1 })); }
+    else if (item.kind === 'proposal') { if (setView(item.sourceId === 'ideas' ? 'ideas' : 'board')) showProposal(item); }
     else if (item.kind === 'diff') navigateToDiffComment(item.sourceId, item.id.slice(5));
     else if (item.kind === 'guest' || item.kind === 'card') navigateToEntity('card', item.sourceId);
     else if (item.kind === 'disclosure') navigateToQaReport(item.sourceId, item.id.slice('disclosure:'.length), 'disclosure');
@@ -1271,6 +1283,7 @@ export function App() {
       {localSnapshot && <ProjectConflictMonitor key={localSnapshot.project.id} projectId={localSnapshot.project.id}
         sessions={localSnapshot.sessions} running={localSnapshot.runPause.running}
         onOpenCard={id => navigateToEntity('card', id)} />}
+      <RequestedPlanning language={language} onApplied={refresh} />
       {error ? <FailureBanner key={error} text={error} dismissLabel={text.dismissError} onDismiss={() => setError('')} /> : null}
       {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
       <div className={chatWindow.side || besideResults ? 'project-stage has-side-chat' : 'project-stage'} ref={chatWindow.stage}>

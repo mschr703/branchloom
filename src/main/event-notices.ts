@@ -6,6 +6,7 @@ import { EVENT_KINDS, NOTICE_SOUNDS, type EventChoice, type EventKind, type Even
   type EventNoticeSignal, type EventNoticeStatus, type EventNoticeTarget } from '../shared/event-notices';
 import { inTeamReminderQuietHours } from '../shared/team-reminder-rules';
 import { noticeSources, type NoticeSource } from './event-notice-source';
+import type { FinishedProposal } from './project-planning-service';
 import type { StudioStore } from './store';
 
 const LOOK_MS = 5_000;
@@ -42,6 +43,7 @@ export class EventNotices {
   private readonly seen = new Map<EventKind, Set<string>>();
   private readonly since = new Map<EventKind, string>();
   private readonly plans = new Set<string>();
+  private proposals: () => readonly FinishedProposal[] = () => [];
   private announced: Array<{ kind: EventKind; key: string }> = [];
   private readonly causes = new Map<string, { rank: number; at: number }>();
   private failed = false;
@@ -70,7 +72,7 @@ export class EventNotices {
   private kinds(): EventKind[] { return EVENT_KINDS.filter((kind) => active(this.preferences.events[kind])); }
 
   private read(kind: EventKind): NoticeSource[] {
-    return noticeSources(this.store, kind, this.since.get(kind) ?? this.now().toISOString(), this.now(), this.plans);
+    return noticeSources(this.store, kind, this.since.get(kind) ?? this.now().toISOString(), this.now(), this.plans, this.proposals());
   }
 
   /** Everything that is already there when an event is turned on counts as known. */
@@ -124,6 +126,9 @@ export class EventNotices {
     this.plans.add(id);
     this.look();
   }
+
+  /** Proposals of the manager live in the memory of the app and are not saved. */
+  follow(proposals: () => readonly FinishedProposal[]): void { this.proposals = proposals; }
 
   look(): void {
     try { this.announce(); }

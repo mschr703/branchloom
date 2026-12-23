@@ -1887,7 +1887,8 @@ function installIpc(): void {
   bind('reviewProjectConflicts', (projectId: string) => reviewProjectConflicts(db, projectId));
   bind('integrationQueue', (projectId: string) => integrationQueue(db, projectId));
   bind('integrationResultFolder', (projectId: string) => integrationResultFolder(db, projectId));
-  const projectPlanningService = new ProjectPlanningService(db, teamRemoteClient, deviceManager);
+  const projectPlanningService = new ProjectPlanningService(db, teamRemoteClient, deviceManager, undefined, () => eventNotices.look());
+  eventNotices.follow(() => projectPlanningService.finished());
   bind('projectPlanning', (input: Parameters<StudioAPI['projectPlanning']>[0]) => projectPlanningService.handle(input));
   const boardReviewService = new BoardReviewService(db, teamRemoteClient);
   configureReleaseUpdater(() => updateActivity.idle(memberWorkerControllers, projectPlanningService,

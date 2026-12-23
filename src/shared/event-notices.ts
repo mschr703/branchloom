@@ -21,15 +21,20 @@ export type EventNoticeChange = Partial<Omit<EventNoticePreferences, 'events'>> 
 
 /** `id` equals the ID of the same work in the inbox, where the inbox lists it too. */
 export interface EventNoticeTarget {
-  kind: 'card' | 'qa' | 'workflow' | 'queue' | 'plan';
+  /** `proposal` is a finished plan of the manager. Its `sourceId` says whether it is about the `board` or the `ideas`. */
+  kind: 'card' | 'qa' | 'workflow' | 'queue' | 'plan' | 'proposal';
   id: string;
   projectId: string;
   sourceId: string;
+  /** Only for a proposal in a team project. */
+  team?: { workspaceId: string; expectedMemberId: string };
 }
 export interface EventNotice {
   key: string;
   kind: EventKind;
+  /** Empty if a team project did not tell its name. */
   projectName: string;
+  /** Empty for a proposal. The window names it in its own language. */
   title: string;
   at: string;
   open: EventNoticeTarget;

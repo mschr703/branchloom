@@ -21,8 +21,10 @@ import { assertSafeModelContext } from './sensitive-content';
 import { TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
 import { designProjectPlan, planningBatches, planningCallLimit, planningRows, type PlannerRunner } from './project-planning-model';
 
-type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'> & Partial<Pick<TeamRemoteClient, 'checkoutSession' | 'cardReferences'>>;
+type Remote = Pick<TeamRemoteClient, 'projectPlanning' | 'checkProjectPlanning'> & Partial<Pick<TeamRemoteClient, 'checkoutSession' | 'cardReferences' | 'workspace'>>;
 type Manager = Pick<DeviceManagerService,'settings'>;
+/** A proposal that waits for a person. It repeats nothing from the goal, the cards or the answer. */
+export type FinishedProposal = PlanningScope & { id:string; projectName?:string; agentId:string; at:string };
 type Job = {
   id:string; scope:PlanningScope; data:PlanningInventory; digest:string; created:number; agent:AgentPreset; goal:string;
   controller:AbortController; completed:number; covered:number;
@@ -30,10 +32,14 @@ type Job = {
   profile?:PlanningProfile;
   status: ProjectPlanningState['status']; error?: ProjectPlanningState['error'];
   suggestions:PlanningSuggestion[]; unclassified:string[];
+  /** Only together with `ready`. */
+  finished?:Pick<FinishedProposal,'projectName'|'at'>;
 };
 const unavailable = 'Project planning unavailable.';
 const invalid = 'Invalid project planning request.';
 const stale = 'Team data changed. Reload before retrying.';
+/** After an hour the board has probably moved on. */
+const lifetime = 60*60_000;
 const validId = (id:unknown) => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
 
 function scopeOf({projectId,team,source}: PlanningScope):PlanningScope {
@@ -100,7 +106,21 @@ export class ProjectPlanningService {
   private applying=false;
   get busy() { return !!this.running || this.applying; }
   constructor(private store:StudioStore, private remote:Remote, private manager?:Manager,
-    private run:PlannerRunner=runIsolatedTextReview) {}
+    private run:PlannerRunner=runIsolatedTextReview, /** A proposal is ready. */ private ready:()=>void=()=>{}) {}
+
+  /** At most one, because this device keeps one proposal at a time. */
+  finished():FinishedProposal[] {
+    const job=this.job;
+    return job?.finished && Date.now()-job.created<=lifetime
+      ? [{...job.scope,id:job.id,agentId:job.agent.id,...job.finished}] : [];
+  }
+
+  private async projectName({projectId,team}:PlanningScope):Promise<string|undefined> {
+    try {
+      return team ? (await this.remote.workspace!(team.workspaceId)).projects.find(project=>project.id===projectId)?.name :
+        this.store.project(projectId).name;
+    } catch { return; }
+  }
 
   private async inventory(scope:PlanningScope, includeDescriptions=false):Promise<PlanningInventory> {
     const {projectId,team,source}=scope;
@@ -183,7 +203,7 @@ export class ProjectPlanningService {
         agent:job.profile ? {...job.agent,model:job.profile.model} : job.agent,effort:job.profile?.effort,columns:data.boardColumns,ideas:!!job.scope.source,
         signal:job.controller.signal,run:this.run,before:()=>this.current(job),
         progress:covered=>{ job.completed++; job.covered=covered; }});
-      const protections=await this.protections(job);
+      const [protections,projectName]=await Promise.all([this.protections(job),this.projectName(job.scope)]);
       await this.current(job);
       job.controller.signal.throwIfAborted();
       const cards=new Map(data.cards.map(card=>[card.id,card]));
@@ -202,6 +222,7 @@ export class ProjectPlanningService {
           reviewerName:reviewer ? agents.find(a=>a.id===reviewer.agent_id && isVisualReviewer(a))?.name : undefined };
       });
       job.unclassified=answer.unclassified;
+      job.finished={at:new Date().toISOString(),...(projectName && {projectName})};
       job.status='ready';
     } catch (reason) {
       if (!job.controller.signal.aborted) {
@@ -213,6 +234,7 @@ export class ProjectPlanningService {
       clearTimeout(deadline);
       if(this.running===job) this.running=undefined;
     }
+    if (job.status==='ready') this.ready();
   }
 
   /** Send one confirmed set. After a lost answer, the current inventory decides instead of an error message. */
@@ -310,7 +332,7 @@ export class ProjectPlanningService {
     if (request.action==='apply') {
       if (this.applying || !job || job.status!=='ready' || job.id!==request.jobId ||
           request.confirmed!==true || typeof request.reorder!=='boolean' || request.digest!==job.digest ||
-          Date.now()-job.created>60*60_000 || projectPauseRequested(this.store,scope.projectId)) throw Error(stale);
+          Date.now()-job.created>lifetime || projectPauseRequested(this.store,scope.projectId)) throw Error(stale);
       const edits=selectedEdits(job,request.edits);
       const choices=scope.source || request.choices || edits.some(edit=>edit.reference) ? checkedChoices(job.suggestions,edits.filter(edit=>scope.source || !sortsOnly(job.data,edit)),request.choices) : [];
       const base = {action:'apply' as const,digest:job.digest,edits,reorder:request.reorder,confirmed:true as const};
@@ -387,7 +409,7 @@ export class ProjectPlanningService {
     if (pending) forgetTransfer(this.store,scope);
     const active=this.job;
     const current=active && sameScope(active.scope,scope) ? active : undefined;
-    if (current && (data.digest!==current.digest || !data.canPlan || Date.now()-current.created>60*60_000))
+    if (current && (data.digest!==current.digest || !data.canPlan || Date.now()-current.created>lifetime))
       this.stop(current,'stale');
     const preferred=!current && data.canPlan && (request.action==='read' || request.action==='discard')
       ? await this.preferred(scope) : undefined;

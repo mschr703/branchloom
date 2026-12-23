@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArrowUpRight, Check, ListTree, Square, X } from 'lucide-react';
 import { planningBatches, planningBatchSize, planningCallLimit, type PlanningScope, type ProjectPlanningRequest, type ProjectPlanningState } from '../../shared/project-planning';
 import type { LanguagePreference } from '../language';
+import { useRequestedPlanning, useUnclaimedPlanning } from '../requested-planning';
 import { useUiLanguage } from '../ui-language';
 import { boardLabels, boardCount } from '../board-language';
 import { reviewCopy } from './board-review-language';
@@ -51,6 +52,7 @@ export function ProjectPlanningButton({ scope, language, disabled, limitation, c
   const uiLanguage = useUiLanguage();
   const [opened, setOpened] = useState<{ key: string; goal?: string }>();
   const key = JSON.stringify([scope.projectId, scope.team?.workspaceId, scope.team?.expectedMemberId, scope.source, limitation]);
+  useRequestedPlanning(scope, !disabled && !limitation && !chatGoal, () => setOpened({ key }));
   if (typeof window === 'undefined' || typeof window.studio?.projectPlanning !== 'function') return null;
   const locale = language ?? uiLanguage;
   const title = planningText(locale, scope.source === 'ideas')(organize ? 'organize' : chatGoal ? 'fromChat' : scope.source === 'ideas' ? 'collection' : 'title');
@@ -64,6 +66,13 @@ export function ProjectPlanningButton({ scope, language, disabled, limitation, c
     {opened?.key === key && opened.goal === chatGoal && createPortal(<PlanningDialog key={key} scope={scope} limitation={limitation} language={locale}
       chatGoal={chatGoal} chosen={chosen} close={() => setOpened(undefined)} onApplied={onApplied} onOpenCard={onOpenCard} />, document.body)}
   </>;
+}
+
+/** A finished proposal was opened from a notification while no view with its board or ideas was there. */
+export function RequestedPlanning({ language, onApplied }: Pick<Props, 'onApplied'> & { language: LanguagePreference }) {
+  const [scope, setScope] = useState<PlanningScope>();
+  useUnclaimedPlanning(setScope);
+  return scope ? createPortal(<PlanningDialog key={JSON.stringify(scope)} scope={scope} language={language} close={() => setScope(undefined)} onApplied={onApplied} />, document.body) : null;
 }
 
 function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: access, chatGoal, chosen, close }: Props & { language: LanguagePreference; close: () => void }) {

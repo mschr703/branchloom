@@ -1,5 +1,6 @@
 import { SILENT_MINUTES, type EventKind, type EventNoticeTarget } from '../shared/event-notices';
 import { projectPauseRequested } from './project-pause';
+import type { FinishedProposal } from './project-planning-service';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON } from './queue-activations';
 import type { StudioStore } from './store';
 
@@ -21,7 +22,8 @@ const LIMIT = 200;
 const OWN_PAUSES = ['Vom Nutzer pausiert', 'Projektweite sichere Pause', IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON];
 
 /** Saved facts only. `since` limits finished events, everything else describes what is true right now. */
-export function noticeSources(store: StudioStore, kind: EventKind, since: string, now: Date, plans: ReadonlySet<string>): NoticeSource[] {
+export function noticeSources(store: StudioStore, kind: EventKind, since: string, now: Date, plans: ReadonlySet<string>,
+  proposals: readonly FinishedProposal[]): NoticeSource[] {
   // After a transfer the local project is only a private backup.
   const moved = store.db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'project_team_transfers'").get()
     ? 'AND NOT EXISTS (SELECT 1 FROM project_team_transfers t WHERE t.project_id = p.id AND t.remote_id IS NOT NULL)' : '';
@@ -59,9 +61,12 @@ export function noticeSources(store: StudioStore, kind: EventKind, since: string
       ];
     }
     case 'plan':
-      return read("r.id, r.request AS title, r.created_at AS at, NULL AS agentId, '' AS cardId", 'reviewed_plans r JOIN projects p ON p.id = r.project_id',
+      return [...proposals.map(({ id, projectId, projectName = '', source, team, agentId, at }): NoticeSource => ({
+        key: `proposal:${id}`, projectId, projectName, title: '', at, agentId, cards: [],
+        open: { kind: 'proposal', id: `proposal:${id}`, projectId, sourceId: source ?? 'board', ...(team && { team }) } })),
+      ...read("r.id, r.request AS title, r.created_at AS at, NULL AS agentId, '' AS cardId", 'reviewed_plans r JOIN projects p ON p.id = r.project_id',
         "r.state = 'open' AND r.id IN (SELECT value FROM json_each(?))", JSON.stringify([...plans])).map((row) => ({ ...card(row, `plan:${row.id}`),
-        cards: [], open: { kind: 'plan', id: `plan:${row.id}`, projectId: row.projectId, sourceId: row.id } }));
+        cards: [], open: { kind: 'plan' as const, id: `plan:${row.id}`, projectId: row.projectId, sourceId: row.id } }))];
     case 'waiting': {
       const paused = (row: Row) => projectPauseRequested(store, row.projectId);
       const flows = read("w.id, w.name AS title, w.updated_at AS at, NULL AS agentId, '' AS cardId", 'workflows w JOIN projects p ON p.id = w.project_id',

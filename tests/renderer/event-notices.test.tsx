@@ -127,6 +127,15 @@ describe('event notices in the notification centre', () => {
     expect(badge()).toBe('1');
   });
 
+  it('names a finished proposal of the manager in the language of the app', async () => {
+    const proposal = (key: string, sourceId: string, projectName = 'Synthetic') => ({ ...notice(key, 'plan', { kind: 'proposal', id: 'proposal:' + key, sourceId }), title: '', projectName });
+    status = { ...status, recent: [proposal('a', 'board'), proposal('b', 'ideas', '')] };
+    await show('en');
+    await act(async () => document.querySelector<HTMLButtonElement>('.notification-trigger')!.click());
+    expect([...document.querySelectorAll('.event-notice-item')].map((item) => [item.querySelector('.notification-item-meta span')!.textContent, item.querySelector('strong')!.textContent]))
+      .toEqual([['Plan is ready · Synthetic', 'Plan the project'], ['Plan is ready', 'Plan from ideas']]);
+  });
+
   it('opens the card from a clicked notification and the list when it stood for several events', async () => {
     status = { ...status, recent: [notice('a', 'question'), notice('b', 'question')] };
     await show();
