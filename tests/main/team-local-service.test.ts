@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { removeFolder } from '../../src/main/remove-folder';
 import { TeamConnectionStore } from '../../src/main/team-connection-store';
 import { TeamJoinAttemptStore } from '../../src/main/team-join-attempt';
 import { TeamLocalService } from '../../src/main/team-local-service';
@@ -11,6 +12,7 @@ import { hostedMemberReceipts, openHostedMemberReview } from '../../src/main/tea
 import type { MemberTransferReceipt } from '../../src/main/team-member-transfer-store';
 import { acceptTeamMemberInvite, requireTeamProjectCapability } from '../../src/main/team-workspace';
 import { StudioStore } from '../../src/main/store';
+import { newTypingBurstId } from '../../src/shared/team-typing';
 
 const secure = {
   isAsyncEncryptionAvailable: async () => true,
@@ -112,7 +114,10 @@ it('preserves an offline owner assignment when an invited member retries a stale
   }
 });
 
-it.each(['editor', 'viewer'] as const)('discards earlier typing when the %s loses and regains draft access between polls', async role => {
+it.each([
+  ['editor', 'UUIDv4'], ['viewer', 'UUIDv4'],
+  ['editor', 'UUIDv8'], ['viewer', 'UUIDv8'],
+] as const)('discards earlier typing when the %s loses and regains draft access between polls (%s)', async (role, version) => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-typing-'));
   const guestRoot = join(root, 'guest');
   mkdirSync(guestRoot);
@@ -128,7 +133,8 @@ it.each(['editor', 'viewer'] as const)('discards earlier typing when the %s lose
     const { memberId } = await guest.beginJoin({ coordinatorUrl: invite.coordinatorUrl,
       inviteSecret: invite.inviteSecret, displayName: 'Member' });
     const scope = { workspaceId: workspace.workspaceId, topicCardId: null };
-    const pulse = { ...scope, projectId: project.id, expectedMemberId: memberId, clientId: randomUUID(), typing: true };
+    const clientId = version === 'UUIDv8' ? newTypingBurstId() : randomUUID();
+    const pulse = { ...scope, projectId: project.id, expectedMemberId: memberId, clientId, typing: true };
     const typing = async (projectId: string) => (await owner.discussionPage({
       ...scope, projectId, expectedMemberId: workspace.members[0]!.id,
     })).activity?.people.map(person => person.id);
@@ -157,12 +163,18 @@ it.each(['editor', 'viewer'] as const)('discards earlier typing when the %s lose
     expect(await typing(project.id)).toEqual([]);
     if (secondId) expect(await typing(secondId)).toEqual([memberId]);
 
+    // Legacy windows reuse their ID. A late renewal of a revoked burst must stay hidden.
     await guest.setDiscussionTyping(pulse);
+    if (version === 'UUIDv8') {
+      expect(await typing(project.id)).toEqual([]);
+      if (secondId) expect(await typing(secondId)).toEqual([memberId]);
+      await guest.setDiscussionTyping({ ...pulse, clientId: newTypingBurstId() });
+    }
     expect(await typing(project.id)).toEqual([memberId]);
   } finally {
     await host.close();
     store.close();
-    rmSync(root, { recursive: true, force: true });
+    removeFolder(root);
   }
 });
 

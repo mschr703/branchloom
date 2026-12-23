@@ -13,7 +13,7 @@ export async function whileReplying<T>(store: StudioStore, projectId: string, to
   finally { if (active.get(projectId) === marker) active.delete(projectId); }
 }
 
-type Pulse = { projectId: string; memberId: string; topic: string | null; listener: string; until: number };
+type Pulse = { projectId: string; memberId: string; topic: string | null; listener: string; burst: boolean; until: number };
 export class DiscussionActivityStore {
   private readonly pulses = new Map<string, Pulse>();
   // Stops can overtake a start or renewal. Keep them separate from the 100 active slots.
@@ -25,14 +25,24 @@ export class DiscussionActivityStore {
   }
 
   // A grant can be restored before anybody polls. Discard old signals at the point of revocation.
-  recheckMember(store: StudioStore, memberId: string, projectId?: string) {
+  recheckMember(store: StudioStore, memberId: string, projectId?: string, now = Date.now()) {
+    this.expire(now);
     const allowed = new Map<string, boolean>();
     for (const [key, pulse] of this.pulses) {
       if (pulse.memberId !== memberId || (projectId && pulse.projectId !== projectId)) continue;
       if (!allowed.has(pulse.projectId))
         allowed.set(pulse.projectId, teamMemberHasProjectCapability(store.db, memberId, pulse.projectId, 'edit_draft'));
-      if (!allowed.get(pulse.projectId)) this.pulses.delete(key);
+      // The client may no longer be allowed to send its stop. A delayed renewal can still be in flight.
+      if (!allowed.get(pulse.projectId)) this.stop(key, pulse.listener, pulse.burst, now);
     }
+  }
+
+  private stop(key: string, listener: string, burst: boolean, now: number) {
+    this.pulses.delete(key);
+    if (!burst) return; // Older clients reuse the same ID for subsequent edits.
+    this.stopped.delete(key);
+    if (this.stopped.size >= 1_000) this.stopped.delete(this.stopped.keys().next().value!);
+    this.stopped.set(key, { listener, until: now + TYPING_LIFETIME_MS });
   }
 
   private expire(now: number) {
@@ -45,19 +55,14 @@ export class DiscussionActivityStore {
     const actor = requireTeamProjectCapability(store.db, credential, projectId, 'edit_draft');
     const key = JSON.stringify([listener, projectId, actor.id, value.clientId]);
     this.expire(now);
-    if (!value.typing) {
-      this.pulses.delete(key);
-      if (isTypingBurstId(value.clientId)) {
-        this.stopped.delete(key);
-        if (this.stopped.size >= 1_000) this.stopped.delete(this.stopped.keys().next().value!);
-        this.stopped.set(key, { listener, until: now + TYPING_LIFETIME_MS });
-      }
-      return;
-    }
+    const burst = isTypingBurstId(value.clientId);
+    if (!value.typing) return this.stop(key, listener, burst, now);
     if (value.topicCardId && !store.db.prepare('SELECT 1 FROM cards WHERE project_id=? AND id=? AND archived_at IS NULL')
       .get(projectId, value.topicCardId)) throw Error('Invalid team project message topic.');
     if (this.stopped.has(key) || (!this.pulses.has(key) && this.pulses.size >= 100)) return;
-    this.pulses.set(key, { projectId, memberId: actor.id, topic: value.topicCardId, listener, until: now + TYPING_LIFETIME_MS });
+    this.pulses.set(key, {
+      projectId, memberId: actor.id, topic: value.topicCardId, listener, burst, until: now + TYPING_LIFETIME_MS,
+    });
   }
 
   read(store: StudioStore, credential: string, projectId: string, topic: string | null, now: number): DiscussionActivity {
