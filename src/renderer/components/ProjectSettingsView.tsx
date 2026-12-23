@@ -14,7 +14,7 @@ import { LocalWorkflowSettings } from './LocalWorkflowSettings';
 import { ProjectAgentRights } from './ProjectAgentRights';
 import { ProjectDirectReviewRoute } from './ProjectDirectReviewRoute';
 import { ProjectGitDefaults } from './ProjectGitDefaults';
-import { SharedProjectSettings, sharedSettingsSections } from './SharedProjectSettings';
+import { SharedProjectSettings, sharedSettingsSections, TeamPersonalPrompts } from './SharedProjectSettings';
 import { ReleaseBuildInfo } from './ReleaseBuildInfo';
 import { revealSetting, SettingsScope, SettingsSearch } from './SettingsSearch';
 import { TeamBoardShare } from './TeamBoardShare';
@@ -149,6 +149,8 @@ export function ProjectSettingsView({ project, teamLinked, sharedProject, langua
           <section id="settings-panel-team" className="app-settings-panel" role="tabpanel" aria-labelledby="settings-tab-team" hidden={active !== 'team'}>
             <div className="app-settings-panel-heading"><h3>{t.sharing}</h3><p>{t.sharingHint}</p>
               <SettingsScope scope="project" language={language} path={project.path} /></div>
+            {active === 'team' && teamLinked && <TeamPersonalPrompts key={project.id}
+              scope={{ projectId: project.id }} name={project.name} language={language} />}
             <TeamBoardShare key={`team-board-${project.id}`} projectId={project.id} language={language} />
           </section>
         </> : null}

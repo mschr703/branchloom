@@ -8,6 +8,7 @@ import { settingsCopy } from './settings-language';
 import { SettingsScope } from './SettingsSearch';
 import { PersonalPrompts } from './PersonalPrompts';
 import { personalPromptText } from './personal-prompt-language';
+import { teamPromptText } from './team-prompt-language';
 import { TeamProjectProfile } from './TeamProjectProfile';
 import './shared-project-settings.css';
 
@@ -49,22 +50,39 @@ async function readSection(section: Section, scope: Required<TeamReadScope>, { m
     automatic: board.columns.every(column => typeof column.startsAgent === 'boolean') ? automatic : null } as const;
 }
 
-function TeamPersonalPrompts({ scope, name, language }: {
-  scope: Required<TeamReadScope>; name: string; language: LanguagePreference;
+export function TeamPersonalPrompts({ scope, name, language }: {
+  scope: Required<TeamReadScope> | { projectId: string }; name: string; language: LanguagePreference;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<Required<TeamReadScope>>();
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const t = personalPromptText(language);
-  const { projectId, workspaceId, expectedMemberId } = scope;
+  async function show() {
+    if ('workspaceId' in scope) return setOpen(scope);
+    // A project hosted here only appears in the local switcher. Resolve its owner on demand.
+    setLoading(true);
+    setFailed(false);
+    try {
+      const hosted = await window.studio.hostedTeamProject(scope.projectId);
+      const owners = hosted?.members.filter(m => m.role === 'owner' && m.revokedAt === null);
+      if (!hosted || hosted.projectId !== scope.projectId || !owners || owners.length !== 1 ||
+          owners[0]!.workspaceId !== hosted.workspaceId) return setFailed(true);
+      setOpen({ projectId: scope.projectId, workspaceId: hosted.workspaceId, expectedMemberId: owners[0]!.id });
+    } catch { setFailed(true); }
+    finally { setLoading(false); }
+  }
   return <>
     <p>
-      <button ref={trigger} type="button" className="secondary-button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <button ref={trigger} type="button" className="secondary-button" aria-haspopup="dialog" disabled={loading} onClick={() => void show()}>
         <LockKeyhole size={15} aria-hidden="true" /> {t('library')}
       </button>{' '}
-      <small>{t('scope')}</small>
+      <small>{t('scope')}. {teamPromptText(language)('sharing')}</small>
     </p>
-    {open && <PersonalPrompts scope={{ projectId, team: { workspaceId, expectedMemberId } }}
-      project={name} blocked={false} close={() => { setOpen(false); trigger.current?.focus(); }} />}
+    {failed && <p role="alert">{t('unavailable')}</p>}
+    {open && <PersonalPrompts scope={{ projectId: open.projectId, team: {
+      workspaceId: open.workspaceId, expectedMemberId: open.expectedMemberId,
+    } }} project={name} blocked={false} close={() => { setOpen(undefined); trigger.current?.focus(); }} />}
   </>;
 }
 
