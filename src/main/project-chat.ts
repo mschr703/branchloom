@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { localRunEvidence } from './local-session-report';
@@ -10,6 +10,7 @@ import type { ProjectMemoryHit } from '../shared/project-memory-index';
 import { describeSketch, MAX_SKETCH_BOXES, readSketch, SKETCH_SHAPES, type ChatSketch } from '../shared/chat-sketch';
 import { resolveAgentLauncher } from './cli';
 import { projectMemoryIndexStatus, refreshProjectMemoryIndex, searchProjectMemoryIndex, taskSearchBody, visibleText } from './project-memory-index';
+import { removeFolder } from './remove-folder';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { validateDraftTurns } from './task-draft';
@@ -349,6 +350,6 @@ async function askAgent(store: StudioStore, recipientKey: string | undefined, pr
     if (!raw || raw.length > 24_000) throw new Error('The project agent returned no bounded answer');
     return raw;
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    removeFolder(directory);
   }
 }

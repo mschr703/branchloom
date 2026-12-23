@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
+import { removeFolder } from './remove-folder';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
@@ -607,5 +608,5 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
       if (attempt) throw new Error('Team cards changed while the manager answered. Request a fresh reply.');
       correction = '';
     }
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally { removeFolder(directory); }
 }

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -349,13 +349,23 @@ describe('device manager response boundary', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('removes its folder where the recursive form of rmSync does nothing, as in Node 24.11 under Windows with an umlaut in the path', async () => {
+    vi.mocked(rmSync).mockImplementationOnce(() => {});
+    const pending = runDeviceManager(input);
+    fake.data(valid);
+    fake.exit({ exitCode: 0 });
+    await expect(pending).resolves.toMatchObject({ answer: answer.answer });
+    expect(existsSync(fake.start.mock.calls[0]![2].cwd)).toBe(false);
+    vi.mocked(rmSync).mockReset();
+  });
+
   it('reports closed errors for launch and cleanup failures', async () => {
     fake.start.mockImplementationOnce(() => { throw new Error('private/path'); });
     await expect(runDeviceManager(input)).rejects.toThrow(closed);
     const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
-    vi.mocked(rmSync).mockImplementationOnce((path, options) => {
-      fs.rmSync(path, options);
-      throw new Error('EBUSY private/path');
+    vi.mocked(rmdirSync).mockImplementationOnce(path => {
+      fs.rmdirSync(path);
+      throw new Error('EIO private/path');
     });
     const failed = runDeviceManager(input);
     fake.data(valid);

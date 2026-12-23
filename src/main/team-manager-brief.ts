@@ -1,8 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { answerLanguage, answerLanguageName, type AnswerLanguage } from '../shared/answer-language';
 import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
+import { removeFolder } from './remove-folder';
 import { assertSafeModelContext, scanModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { readTeamManagerSettings } from './team-manager-settings';
@@ -134,5 +135,5 @@ export async function createTeamManagerBrief(store: StudioStore, input: { creden
     return { projectId: input.projectId, generated: true, summary: answer.summary.trim(), language,
       sources: citedSequences.map((sequence) => bySequence.get(sequence)!)
         .sort((left, right) => left.sequence - right.sequence), observedAt };
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally { removeFolder(directory); }
 }

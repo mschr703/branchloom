@@ -1,4 +1,4 @@
-import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { obviousTerminalColumnName } from '../shared/review-destination';
@@ -8,6 +8,7 @@ import type { TeamManagerAnalysis, TeamManagerProposal } from '../shared/team-ma
 import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
 import { MAX_PLANNING_CONTEXT_CARDS } from './project-card-context';
 import { assertProjectCanStart } from './project-pause';
+import { removeFolder } from './remove-folder';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
 import { checkedCoordinationText } from './team-coordination';
@@ -249,5 +250,5 @@ export async function suggestManagerRelations(store: StudioStore, input: Request
     if (JSON.stringify(candidates(store, request.projectId)) !== JSON.stringify(cards))
       throw new Error('Team cards changed. Request a fresh analysis.');
     return proposals;
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+  } finally { removeFolder(directory); }
 }

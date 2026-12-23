@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { answerTime, deviceManagerErrors as codes } from '../shared/device-manager';
@@ -9,6 +9,7 @@ import { codexTokenUsage, type CodexTokenUsage } from '../shared/usage';
 import { MAX_DEVICE_MANAGER_CARDS, type DeviceManagerCard, type DeviceManagerInput, type DeviceManagerResult } from '../shared/device-manager-cli';
 import type { CodexPipeProcess } from './codex-pipe-process';
 import { beginModelCall } from './model-calls';
+import { removeFolder } from './remove-folder';
 import { checkedCoordinationText } from './team-coordination';
 import { isVisualReviewer, launchIsolatedCodexReview } from './visual-review-cli';
 
@@ -309,7 +310,7 @@ export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'
       return answer;
     } finally { call.end(false, tokens); }
   } finally {
-    try { if (cwd) rmSync(cwd, { force: true, recursive: true, maxRetries: 3 }); }
+    try { if (cwd) removeFolder(cwd); }
     catch { throw new Error('DEVICE_MANAGER_CLEANUP'); }
   }
 }
