@@ -633,7 +633,13 @@ it('preserves the current zoom until a resize leaves the entire column out of vi
   expect(flow.fitView).not.toHaveBeenCalled();
   bounds.mockReturnValue(new DOMRect(0, 0, 320, 500));
   resize();
-  expect(flow.fitView).toHaveBeenCalledExactlyOnceWith({ padding: 0.12, maxZoom: 1, duration: 0 });
+  expect(flow.fitView).toHaveBeenCalledExactlyOnceWith({ padding: '8%', maxZoom: 1, duration: 0 });
+});
+
+it('draws every connection as a line that ends at both boxes', async () => {
+  await setup({ ...board, edges: [{ ...common, id: 'back', sourceId: 'free', targetId: 'first', label: '', lineStyle: 'dashed', endMarker: 'arrow', revision: 1, planState: 'draft', cardId: null }] });
+  expect(flow.current.edges!.map(edge => [edge.id, edge.type])).toEqual([['back', 'boxLine']]);
+  expect(flow.current.edgeTypes).toHaveProperty('boxLine');
 });
 
 it.each([false, true])('respects protected siblings and never moves accepted boxes directly (reviewer %s)', async canAcceptPlan => {

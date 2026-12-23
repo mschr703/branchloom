@@ -6,7 +6,7 @@ import { NodeChangeset, type Edge, type Node } from '@xyflow/react';
 import type { ProjectSnapshot, WhiteboardNode, WhiteboardSnapshot } from '../../src/shared/types';
 import type { WhiteboardChange } from '../../src/shared/whiteboard-changes';
 
-type Flow = { fitViewOptions?: unknown; nodes: Node[]; edges: Edge[]; selectionOnDrag: boolean; elementsSelectable?: boolean; nodesDraggable: boolean;
+type Flow = { fitViewOptions?: unknown; edgeTypes?: object; nodes: Node[]; edges: Edge[]; selectionOnDrag: boolean; elementsSelectable?: boolean; nodesDraggable: boolean;
   onNodesChange(changes: NodeChangeset): void; onSelectionChange(value: { nodes: Array<{ id: string }> }): void };
 const flow = vi.hoisted(() => ({ props: null as unknown }));
 const fitView = vi.hoisted(() => vi.fn().mockResolvedValue(true));
@@ -139,6 +139,14 @@ describe('a sketch from the project chat on the whiteboard', () => {
     await click(button('Verwerfen', '.wb-proposal'));
     await frame();
     expect(fitView).not.toHaveBeenCalled();
+  });
+
+  it('draws saved and proposed connections alike, ending at both boxes', async () => {
+    saved = { ...saved, edges: [{ id: 'alt', projectId: 'p', sourceId: 'Rand', targetId: 'Alt', label: '', lineStyle: 'solid', endMarker: 'arrow', planState: 'draft', createdAt: at, updatedAt: at }] };
+    await show(request('Ablauf'));
+    expect(props().edges).toHaveLength(2);
+    expect(new Set(props().edges.map(item => item.type))).toEqual(new Set(['boxLine']));
+    expect(props().edgeTypes).toHaveProperty('boxLine');
   });
 
   it('stays clear of lines that were drawn by hand', async () => {

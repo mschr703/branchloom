@@ -19,5 +19,5 @@ Die Auswahl bleibt auf diesem Gerät und in diesem Fensterprofil gespeichert. Si
 
 Ebenfalls unter **Einstellungen → App**, nur für dieses Gerät:
 
-- **Bewegung reduzieren** schaltet Animationen und Übergänge in der ganzen App ab. Das gilt sofort. Reduziert dein Betriebssystem Bewegung bereits, folgt Branchloom ihm und der Schalter ist gesperrt. Kamerafahrten im Whiteboard bewegen sich noch.
+- **Bewegung reduzieren** schaltet Animationen und Übergänge in der ganzen App ab. Das gilt sofort. Reduziert dein Betriebssystem Bewegung bereits, folgt Branchloom ihm und der Schalter ist gesperrt.
 - **Grafikbeschleunigung verwenden** ist normalerweise an. Schalte sie aus, wenn das Bild flackert oder leer bleibt. Die Änderung gilt ab dem nächsten Start, darauf weist die Seite hin. Branchloom startet nicht von selbst neu, damit laufende Arbeit weitergeht.

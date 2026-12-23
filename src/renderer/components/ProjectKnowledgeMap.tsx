@@ -378,7 +378,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
     {reveal?.kind === 'commit' && !indexLoading && !allNodes.some((node) => node.id === `commit:${reveal.sourceId}`) ? <p className="knowledge-map-source-status" role="status">{t('Dieser Git-Stand ist im aktuellen Graph-Ausschnitt nicht mehr vorhanden. Index bitte aktualisieren.')}</p> : null}
     {nodes.length ? <div className={`knowledge-map-layout ${arrangement}${focusedNetwork ? ' focus-view' : ''}`}>
       <div ref={canvas} className="knowledge-map-canvas" role="region" aria-label={t('Beziehungskarte aus Aufgaben, Agentenläufen, Memory-Notizen und Git-Quellen')}>
-        <ReactFlow key={layoutKey} nodes={nodes} edges={edges} defaultViewport={initialViewport} fitView={!focusedNetwork || (focusDepth === 1 && nodes.length <= 5)} fitViewOptions={{ padding: .14, maxZoom: 1.1 }}
+        <ReactFlow key={layoutKey} nodes={nodes} edges={edges} defaultViewport={initialViewport} fitView={!focusedNetwork || (focusDepth === 1 && nodes.length <= 5)} fitViewOptions={{ padding: '7%', maxZoom: 1.1 }}
           onInit={(instance) => { flow.current = instance; }} minZoom={.15} maxZoom={2.5} zoomOnScroll={false} zoomOnDoubleClick={false}
           nodesDraggable={false} nodesConnectable={false} edgesFocusable={false}
           onNodeClick={(_, node) => inspectSource(node.id)} onNodeDoubleClick={(_, node) => {
@@ -390,7 +390,7 @@ export function ProjectKnowledgeMap({ snapshot, indexRevision, reveal, onOpenCar
               if (linkedCard) onOpenCard?.(linkedCard.id);
             }
           }}>
-          <Controls showInteractive={false} orientation="horizontal" position="top-right" fitViewOptions={{ padding: .16, maxZoom: 1.15 }} />
+          <Controls showInteractive={false} orientation="horizontal" position="top-right" fitViewOptions={{ padding: '7%', maxZoom: 1.15 }} />
         </ReactFlow>
       </div>
       <aside className="knowledge-map-inspector" aria-label={t('Beziehungsdetails')}>

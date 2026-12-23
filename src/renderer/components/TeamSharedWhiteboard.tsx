@@ -27,7 +27,8 @@ import { NO_TEAM_STEPS, rememberTeamStep, teamStepOperation, teamWhiteboardStep,
 import { TeamWhiteboardBatch } from './TeamWhiteboardBatch';
 import { TeamPlanBundleComposer } from './TeamPlanBundleComposer';
 import { useKeyHints } from './ShortcutKeys';
-import { whiteboardFit, WhiteboardShortcuts, useWhiteboardKeys } from './WhiteboardShortcuts';
+import { whiteboardFit, whiteboardFocus, WhiteboardShortcuts, useWhiteboardKeys } from './WhiteboardShortcuts';
+import { whiteboardEdgeTypes } from './WhiteboardLine';
 import { WhiteboardUndo } from './WhiteboardUndo';
 import { TeamWhiteboardAiDiscussion } from './TeamWhiteboardAiDiscussion';
 import { useProposalView, useWhiteboardProposal } from './WhiteboardProposal';
@@ -622,10 +623,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const flowEdges = useMemo<Edge[]>(() => {
     const edges: Edge[] = (snapshot?.edges ?? []).map(edge => ({
       id: edge.id, source: edge.sourceId, target: edge.targetId,
-      label: edge.label || undefined, type: 'straight', className: `team-wb-edge ${edge.lineStyle}`,
+      label: edge.label || undefined, type: 'boxLine', className: `team-wb-edge ${edge.lineStyle}`,
       markerEnd: edge.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed } : undefined,
     }));
-    if (edgeDraft && currentLink) edges.push({ id: 'team-whiteboard-unsaved-edge', type: 'straight',
+    if (edgeDraft && currentLink) edges.push({ id: 'team-whiteboard-unsaved-edge', type: 'boxLine',
       source: edgeDraft.sourceId, target: edgeDraft.targetId, label: edgeAppearance.label || undefined,
       className: `team-wb-edge wb-unsaved-edge ${edgeAppearance.lineStyle}`, selectable: false,
       markerEnd: edgeAppearance.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, color: 'var(--accent)' } : undefined });
@@ -685,7 +686,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   useEffect(() => {
     if (!snapshot || mapRevision == null || snapshot.revision < mapRevision) return;
     const frame = requestAnimationFrame(() => {
-      void flowApi.current?.fitView({ padding: 0.18, maxZoom: 1 });
+      void flowApi.current?.fitView(whiteboardFit);
       setMapRevision(null);
     });
     return () => cancelAnimationFrame(frame);
@@ -711,7 +712,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           return box.left < bounds.right - 20 && box.right > bounds.left + 20 &&
             box.top < bounds.bottom - 20 && box.bottom > bounds.top + 20;
         });
-        if (!visible) void flowApi.current?.fitView({ padding: 0.12, maxZoom: 1, duration: 0 });
+        if (!visible) void flowApi.current?.fitView({ ...whiteboardFit, duration: 0 });
       });
     });
     observer.observe(canvas);
@@ -1413,7 +1414,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           else if (shapes.some(item => item.id === shape)) placeShape(shape as WhiteboardNodeShape, point);
         }}>
         {connector.preview}{connector.chooser}{connector.navigation}
-        {loading ? <p className="team-wb-canvas-message">Whiteboard wird geladen…</p> : snapshot ? <ReactFlow nodes={shownFlow.nodes} edges={shownFlow.edges} nodeTypes={nodeTypes} elementsSelectable={!comparing}
+        {loading ? <p className="team-wb-canvas-message">Whiteboard wird geladen…</p> : snapshot ? <ReactFlow nodes={shownFlow.nodes} edges={shownFlow.edges} nodeTypes={nodeTypes} edgeTypes={whiteboardEdgeTypes} elementsSelectable={!comparing}
           onNodesChange={changes => {
             // While edits are compared, a click on the canvas must not change the selection they belong to.
             if (comparing) review.measure(changes);
@@ -1453,7 +1454,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           }} nodesDraggable={writable && !unsaved && !busy && !connector.picking} deleteKeyCode={null} zoomOnDoubleClick={false}
           selectionOnDrag={!comparing} selectionMode={SelectionMode.Partial} panOnDrag={comparing ? true : [1, 2]}
           fitView fitViewOptions={openNodeId && selectedId === openNodeId
-            ? { nodes: [{ id: openNodeId }], padding: 0.25, maxZoom: 1.15 } : { maxZoom: 1 }}
+            ? { nodes: [{ id: openNodeId }], ...whiteboardFocus } : whiteboardFit}
           minZoom={0.1} maxZoom={2} attributionPosition="bottom-left">{selectionActions}<Background gap={22} size={1} />
           {snapshot.lines?.length ? <WhiteboardFreeLineLayer lines={snapshot.lines} /> : null}
           <Controls showInteractive={false} fitViewOptions={whiteboardFit}>{canCompare && <WhiteboardUndo undo={shortcuts.undo} redo={shortcuts.redo} />}</Controls></ReactFlow>
@@ -1467,7 +1468,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
             const label = `Auswahl von ${displayName} anzeigen · ${count}`;
             return <button key={memberId} type="button" className="team-wb-presence-person" data-color={color}
               title={label} aria-label={label} onClick={() => {
-                void flowApi.current?.fitView({ nodes: [...nodeIds].map((id) => ({ id })), padding: 0.25, maxZoom: 1.15 });
+                void flowApi.current?.fitView({ nodes: [...nodeIds].map((id) => ({ id })), ...whiteboardFocus });
               }}><bdi>{displayName}</bdi> · {count} ausgewählt <Focus size={14} aria-hidden="true" /></button>;
           })}
         </div>}
@@ -1627,7 +1628,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           canShare={canEdit} unavailable={stale || Boolean(pending) || dirtyDraft || connection !== 'live'}
           proposal={canCompare ? { review, busy: applying, applied: followed?.selection === selectionKey ? proposalApplied : '', onAsk: () => setProposalApplied(''),
             onApply: () => void applyProposal(),
-            onShow: boxes => { void flowApi.current?.fitView({ nodes: boxes.map(id => ({ id })), padding: 0.9, maxZoom: 1.15, duration: motionTime(280) }); } } : undefined} /> : null}
+            onShow: boxes => { void flowApi.current?.fitView({ nodes: boxes.map(id => ({ id })), ...whiteboardFocus, duration: motionTime(280) }); } } : undefined} /> : null}
       </aside>
     </div>
   </section>;

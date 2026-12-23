@@ -65,6 +65,7 @@ describe('the parts of a proposed set', () => {
     expect(shown.edges.map(item => [item.id, item.className, item.label])).toEqual([
       ['ab', 'wb-edge wb-proposed-edge', 'dann'], ['bc', 'wb-edge wb-proposed-edge-remove', undefined], ['cd', 'wb-edge wb-proposed-edge-remove', undefined],
       ['an', 'wb-edge wb-proposed-edge', undefined]]);
+    expect(shown.edges.at(-1)!.type).toBe('boxLine');
   });
 
   it('leaves out what changed or went away since', () => {

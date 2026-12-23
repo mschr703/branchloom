@@ -6,14 +6,15 @@ import { useUiLanguage } from '../ui-language';
 import { useWorkspaceText } from '../workspace-language';
 import { useWhiteboardHints } from './whiteboard-tool-language';
 import { motionTime } from '../whiteboard-motion';
+import { whiteboardFocus } from './WhiteboardShortcuts';
 import './whiteboard-connector.css';
 
 type Point = { id: string; x: number; y: number };
 type Link = { sourceId: string; targetId: string };
 type Appearance = Pick<WhiteboardEdge, 'label' | 'lineStyle' | 'endMarker'>;
 
-/** Choose the two ports from incident links, in one pass for both canvases.
- * A lone inbound or outbound link must not cover the unused opposite port. */
+/** Choose where the two ports of each box sit, in one pass for both canvases.
+ * Lines end at the borders on their own, see WhiteboardLine. */
 export function whiteboardPorts(nodes: Point[], links: Link[]) {
   const sums = new Map(nodes.map(node => [node.id, { node, outX: 0, outY: 0, inX: 0, inY: 0, outgoing: 0 }]));
   for (const link of links) {
@@ -256,7 +257,7 @@ export function useWhiteboardConnector({ projectId, enabled, nodes, edges, onRea
         const node = nodes.find(item => item.id === id);
         return <span key={id}>{index === 1 && <ArrowRight size={14} aria-hidden="true" />}
           <button type="button" className="text-button" disabled={!node} title={node?.title}
-            onClick={() => void flowApi.current?.fitView({ nodes: [{ id }], padding: 0.6, maxZoom: 1.15, duration: motionTime(160) })}>
+            onClick={() => void flowApi.current?.fitView({ nodes: [{ id }], ...whiteboardFocus, duration: motionTime(160) })}>
             <bdi>{node?.title ?? '—'}</bdi>
           </button>
         </span>;

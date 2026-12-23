@@ -8,6 +8,8 @@ import { useWhiteboardHints } from './whiteboard-tool-language';
 
 // React Flow interprets numeric padding in pixels. Leave room on every side, even in a narrow pane.
 export const whiteboardFit = { padding: '8%', maxZoom: 1 } as const;
+/** For going to single boxes. The edge of the canvas stays free, and one box does not fill the screen. */
+export const whiteboardFocus = { padding: '12%', maxZoom: 1.15 } as const;
 
 const commands = ['selectAll', 'fit', 'note', 'text', 'column', 'list', 'line', 'connect', 'undo', 'redo'] as const;
 type Actions = { [command in typeof commands[number] | 'escape']?: () => void };

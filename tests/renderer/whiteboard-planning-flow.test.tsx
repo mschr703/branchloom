@@ -241,7 +241,7 @@ describe('Whiteboard planning surface', () => {
       await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()}
         onOpenCard={() => undefined} openNodeId="target" />); });
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
-      expect(mockFitView).toHaveBeenCalledWith(expect.objectContaining({ nodes: [{ id: 'target' }] }));
+      expect(mockFitView).toHaveBeenCalledWith(expect.objectContaining({ nodes: [{ id: 'target' }], padding: expect.stringMatching(/^\d+%$/) }));
       expect(host.querySelector('.wb-inspector')?.textContent).toContain('Linked task plan');
     } finally {
       await act(async () => { root.unmount(); });
@@ -1347,7 +1347,7 @@ it('previews local pointer connections and preserves untitled descriptions when 
     expect(host.querySelector('.wb-connector-picker')).toBeNull();
     await click('[data-testid="drag-link"]');
     await click('.wb-connector-preview button[title="Target"]');
-    expect(mockFitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'n2' }] }));
+    expect(mockFitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'n2' }], padding: expect.stringMatching(/^\d+%$/) }));
     await click('.wb-connector-preview button[aria-label="Beschriftung"]');
     expect(document.activeElement).toBe(host.querySelector('.wb-inspector [data-wb-field="title"]'));
     expect(host.querySelector('[data-edge-id="whiteboard-unsaved-edge"]')).toBeTruthy();

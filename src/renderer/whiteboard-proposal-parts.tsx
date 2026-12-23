@@ -160,7 +160,7 @@ export function previewProposal<N extends Node>(flow: { nodes: N[]; edges: Edge[
         className: mark(box.className, 'add'), style: tag('add') as Node['style'] };
     })],
     edges: [...edges, ...connected.map((change): Edge => ({ id: change.id, source: change.sourceId, target: change.targetId, label: change.label || undefined,
-      type: 'straight', className: 'wb-edge wb-proposed-edge', selectable: false, focusable: false,
+      type: 'boxLine', className: 'wb-edge wb-proposed-edge', selectable: false, focusable: false,
       markerEnd: change.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--accent)' } : undefined }))],
   };
 }

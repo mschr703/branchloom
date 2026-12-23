@@ -4,12 +4,13 @@ import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
+const fits = vi.hoisted(() => [] as unknown[]);
 vi.mock('@xyflow/react', () => ({
   Position: { Left: 'left', Right: 'right' },
   Background: () => null,
-  Controls: () => null,
-  ReactFlow: ({ nodes, onNodeClick, children }: { nodes: { id: string }[]; onNodeClick: (event: unknown, node: { id: string }) => void; children: ReactNode }) =>
-    <div>{nodes.map((node) => <button key={node.id} type="button" data-node={node.id} onClick={(event) => onNodeClick(event, node)}>{node.id}</button>)}{children}</div>,
+  Controls: ({ fitViewOptions }: { fitViewOptions?: unknown }) => { fits.push(fitViewOptions); return null; },
+  ReactFlow: ({ nodes, onNodeClick, children, fitViewOptions }: { nodes: { id: string }[]; fitViewOptions?: unknown; onNodeClick: (event: unknown, node: { id: string }) => void; children: ReactNode }) => (fits.push(fitViewOptions),
+    <div>{nodes.map((node) => <button key={node.id} type="button" data-node={node.id} onClick={(event) => onNodeClick(event, node)}>{node.id}</button>)}{children}</div>),
 }));
 
 import { ProjectKnowledgeMap } from '../../src/renderer/components/ProjectKnowledgeMap';
@@ -39,6 +40,9 @@ describe('project knowledge source navigation', () => {
       await act(async () => { host.querySelector<HTMLButtonElement>('.knowledge-map-back')!.click(); });
       expect(host.querySelector('.knowledge-map-inspector h3')?.textContent).toBe('Build the view');
       expect(host.querySelector('.knowledge-map-back')).toBeNull();
+      // A plain number would mean pixels, and boxes at the edge would touch it.
+      expect(fits.length).toBeGreaterThan(1);
+      for (const fit of fits) expect(fit).toMatchObject({ padding: expect.stringMatching(/^\d+%$/) });
     } finally {
       await act(async () => { root.unmount(); });
       if (oldApi) Object.defineProperty(window, 'studio', oldApi); else Reflect.deleteProperty(window, 'studio');

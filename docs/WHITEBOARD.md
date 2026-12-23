@@ -48,6 +48,7 @@ Ist das Fenster breit genug, rückt ein offener Chat während des Vergleichs neb
 
 - Klicke einen Anschlusspunkt und dann die gewünschte zweite Box an. Du kannst den Punkt auch direkt auf eine Box ziehen. Mit **Verbinden** wählst du Anfang und Ende alternativ aus einer Liste. Während der Auswahl brichst du mit Escape oder einem Klick auf die freie Fläche ab.
 - Prüfe die Richtung der vorgeschlagenen Linie. Die beiden Namen auf der Fläche führen zu den jeweiligen Endpunkten. Über das Stiftsymbol gelangst du zur Beschriftung. Wähle eine durchgezogene oder gestrichelte Linie und bei Bedarf eine Pfeilspitze. Mit dem Kreuz oder Escape kannst du den Entwurf verwerfen.
+- Eine Linie endet immer an den Rändern der beiden Boxen, auch wenn du sie verschiebst. Verbinden zwei Linien dieselben Boxen hin und zurück, liegen sie nebeneinander.
 - **Verbindung übernehmen** im lokalen Projekt und **Verbindung speichern** im Team speichern die Verbindung als Skizze. Eine Planfreigabe oder Startabhängigkeit erfordert einen eigenen Schritt.
 
 ## Ideen und Skizzen beim Cloud-Transfer

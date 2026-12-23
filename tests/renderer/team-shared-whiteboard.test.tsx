@@ -133,6 +133,7 @@ it('uses the same proportional margin for F and the fit control on a read-only t
     await act(async () => { canvas.dispatchEvent(event); });
     expect(event.defaultPrevented).toBe(true);
     expect(controlsFit).toHaveBeenLastCalledWith({ padding: '8%', maxZoom: 1 });
+    expect(initialFit).toHaveBeenLastCalledWith(controlsFit.mock.lastCall![0]);
     expect(fitView).toHaveBeenLastCalledWith(controlsFit.mock.lastCall![0]);
     expect(view.mutate).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
@@ -286,7 +287,7 @@ it('opens a linked draft in the inspector and frames only its selected box on th
     expect(view.host.querySelector('[data-node="linked"]')?.getAttribute('data-selected')).toBe('true');
     expect(view.host.querySelector('[data-node="other"]')?.getAttribute('data-selected')).toBe('false');
     expect(view.host.querySelector('.team-wb-ai-discussion')).not.toBeNull();
-    expect(initialFit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nodes: [{ id: 'linked' }] }));
+    expect(initialFit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nodes: [{ id: 'linked' }], padding: expect.stringMatching(/^\d+%$/) }));
     await act(async () => view.host.querySelector<HTMLButtonElement>('[data-node="other"]')!.click());
     await act(async () => view.emit({ type: 'connected' }));
     expect(view.host.querySelector('[data-node="other"]')?.getAttribute('data-selected')).toBe('true');
@@ -866,7 +867,7 @@ it('centers a colleague’s current boxes without changing my draft, selecting t
     expect(view.host.querySelector('.team-wb-editing')).toBeNull();
     expect(fitView).not.toHaveBeenCalled();
     await act(async () => jump.click());
-    expect(fitView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nodes: [{ id: 'left' }, { id: 'right' }] }));
+    expect(fitView).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nodes: [{ id: 'left' }, { id: 'right' }], padding: expect.stringMatching(/^\d+%$/) }));
     expect(view.host.querySelector<HTMLTextAreaElement>('.team-wb-inspector form textarea')?.value).toBe('Keep this draft');
     expect(view.selection).toHaveBeenCalledTimes(sent);
     expect(view.mutate).not.toHaveBeenCalled();
@@ -975,7 +976,7 @@ it('previews connections from real port clicks or selectors, excludes local atta
     expect(view.host.querySelector('[data-edge="team-whiteboard-unsaved-edge"]')).toBeTruthy();
     expect(view.host.querySelector('.team-wb-connector')?.textContent).toContain('draft → right');
     await click('.wb-connector-preview button[title="right"]');
-    expect(fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'right' }] }));
+    expect(fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'right' }], padding: expect.stringMatching(/^\d+%$/) }));
     await click('.wb-connector-preview button[aria-label="Beschriftung"]');
     expect(document.activeElement).toBe(view.host.querySelector('.team-wb-connector input'));
     await escape();

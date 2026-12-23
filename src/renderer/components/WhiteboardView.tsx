@@ -16,7 +16,8 @@ import { useWhiteboardHints } from './whiteboard-tool-language';
 import { WhiteboardBoardMap } from './WhiteboardBoardMap';
 import { WhiteboardLocalBatch } from './WhiteboardLocalBatch';
 import { useKeyHints } from './ShortcutKeys';
-import { whiteboardFit, WhiteboardShortcuts, useWhiteboardKeys } from './WhiteboardShortcuts';
+import { whiteboardFit, whiteboardFocus, WhiteboardShortcuts, useWhiteboardKeys } from './WhiteboardShortcuts';
+import { whiteboardEdgeTypes } from './WhiteboardLine';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlow, Background, Controls, MiniMap, MarkerType, NodeChangeset, NodeResizer, Position, SelectionMode, useNodesState, type Connection, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
 import { ArrowLeft, ArrowRight, CheckSquare2, Columns2, ExternalLink, FileText, Folder, FolderTree, Image as ImageIcon, LayoutList, Link2, Minus, MousePointer2, Plus, Ruler, StickyNote, Trash2 } from 'lucide-react';
@@ -518,7 +519,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     if (!flowNodes.some((node) => node.id === openNodeId)) return;
     const frame = requestAnimationFrame(() => {
       if (!flowApi.current) return;
-      void flowApi.current.fitView({ nodes: [{ id: openNodeId }], padding: 0.7, maxZoom: 1.15, duration: 0 });
+      void flowApi.current.fitView({ nodes: [{ id: openNodeId }], ...whiteboardFocus, duration: 0 });
       focusedOpenNode.current = openNodeId;
     });
     return () => cancelAnimationFrame(frame);
@@ -540,7 +541,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           return box.right > rect.left + 20 && box.left < rect.right - 20 &&
             box.bottom > rect.top + 20 && box.top < rect.bottom - 20;
         });
-        if (!visible) void flowApi.current?.fitView({ padding: 0.12, maxZoom: 1, duration: 0 });
+        if (!visible) void flowApi.current?.fitView({ ...whiteboardFit, duration: 0 });
       });
     }
     window.addEventListener('resize', revealBoard);
@@ -564,10 +565,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     className: `wb-node wb-node-note wb-shape-${newNodeDraft.shape}${newNodeDraft.contentKind === 'checklist' ? ' wb-node-checklist' : ''} wb-unsaved-node`, selectable: false, connectable: false }] : positionedNodes, [positionedNodes, newNodeDraft, showRepository, busy, measured, moving, focusEditor, autoSaving, tx, shapeOptions]);
   const flowEdges = useMemo<Edge[]>(() => showRepository ? overview?.edges.map((item) => ({ id: `${item.sourceId}>${item.targetId}`, source: item.sourceId, target: item.targetId,
     type: 'straight', className: 'wb-proposal-edge' })) ?? [] : [...board.edges.map((item) => ({ id: item.id, source: item.sourceId, target: item.targetId, label: item.label || undefined,
-    type: 'straight', style: { strokeDasharray: item.lineStyle === 'dashed' ? '6 4' : 'none' },
+    type: 'boxLine', style: { strokeDasharray: item.lineStyle === 'dashed' ? '6 4' : 'none' },
     markerEnd: item.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--muted)' } : undefined,
     className: `wb-edge${item.planState === 'draft' ? ' wb-edge-draft' : ''}${areaIds.includes(item.sourceId) && areaIds.includes(item.targetId) ? ' wb-edge-selection' : ''}` })), ...(newEdgeDraft ? [{ id: 'whiteboard-unsaved-edge', source: newEdgeDraft.sourceId, target: newEdgeDraft.targetId,
-    label: newEdgeDraft.label || undefined, type: 'straight', style: { strokeDasharray: newEdgeDraft.lineStyle === 'dashed' ? '6 4' : 'none' },
+    label: newEdgeDraft.label || undefined, type: 'boxLine', style: { strokeDasharray: newEdgeDraft.lineStyle === 'dashed' ? '6 4' : 'none' },
     markerEnd: newEdgeDraft.endMarker === 'arrow' ? { type: MarkerType.ArrowClosed, width: 16, height: 16, color: 'var(--accent)' } : undefined,
     className: 'wb-unsaved-edge' }] : [])], [board.edges, overview, showRepository, newEdgeDraft, areaIds]);
   const { open: comparing, preview: previewReview } = review;
@@ -1348,7 +1349,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   function focusDiscussionSource(id: string) {
     if (!board.nodes.some((node) => node.id === id)) return;
     setAreaFocusId(id);
-    void flowApi.current?.fitView({ nodes: [{ id }], padding: 0.9, maxZoom: 1.15, duration: motionTime(280) });
+    void flowApi.current?.fitView({ nodes: [{ id }], ...whiteboardFocus, duration: motionTime(280) });
   }
 
   function focusFoundNode(id: string) {
@@ -1356,7 +1357,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     setNodeFocusId(id);
     if (nodeIndexRef.current) nodeIndexRef.current.open = false;
     nodeIndexRef.current?.querySelector<HTMLElement>('summary')?.focus();
-    void flowApi.current?.fitView({ nodes: [{ id }], padding: 0.9, maxZoom: 1.15, duration: motionTime(180) });
+    void flowApi.current?.fitView({ nodes: [{ id }], ...whiteboardFocus, duration: motionTime(180) });
   }
 
   function stageDiscussionNote(reply: WhiteboardDiscussionReply) {
@@ -1586,11 +1587,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     clearAreaSelection();
     setSelectArea(false);
     setSelected(id); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null);
-    void flowApi.current?.fitView({ nodes: [{ id }], padding: 0.9, maxZoom: 1.1 });
+    void flowApi.current?.fitView({ nodes: [{ id }], ...whiteboardFocus });
   }
 
   function showProposed(boxes: string[]) {
-    void flowApi.current?.fitView({ nodes: boxes.map(id => ({ id })), padding: 0.9, maxZoom: 1.15, duration: motionTime(280) });
+    void flowApi.current?.fitView({ nodes: boxes.map(id => ({ id })), ...whiteboardFocus, duration: motionTime(280) });
   }
 
   function discussionPanel(pending: WhiteboardDiscussionDraft | null) {
@@ -1831,7 +1832,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           }
         }} onDrop={dropOnCanvas}>
         {connector.preview}{connector.chooser}{connector.navigation}
-        {loading ? <div className="wb-loading">{tx('Whiteboard wird geladen…')}</div> : <ReactFlow nodes={shownFlow.nodes} edges={shownFlow.edges} nodeTypes={whiteboardNodeTypes} {...connector.flowProps}
+        {loading ? <div className="wb-loading">{tx('Whiteboard wird geladen…')}</div> : <ReactFlow nodes={shownFlow.nodes} edges={shownFlow.edges} nodeTypes={whiteboardNodeTypes} edgeTypes={whiteboardEdgeTypes} {...connector.flowProps}
           onNodesChange={changes => {
             // While edits are compared, a click on the canvas must not change the selection they belong to.
             if (review.open) review.measure(changes);

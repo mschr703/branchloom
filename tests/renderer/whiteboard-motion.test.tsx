@@ -107,7 +107,7 @@ it('softens the details once per selection, not on every refresh', () => {
 it('keeps every transition in the style sheet behind both switches', () => {
   const sheet = new CSSStyleSheet();
   // jsdom does not know nested @starting-style. It only holds a starting value.
-  sheet.replaceSync(readFileSync('src/renderer/whiteboard-motion.css', 'utf8').replace(/@starting-style .*\n/, ''));
+  sheet.replaceSync(readFileSync('src/renderer/whiteboard-motion.css', 'utf8').replaceAll('\r\n', '\n').replace(/@starting-style .*\n/, ''));
   const [media, ...rest] = [...sheet.cssRules] as [CSSMediaRule, ...CSSStyleRule[]];
   expect(media.conditionText).toBe('(prefers-reduced-motion: no-preference)');
   const moving = [...media.cssRules].filter((rule): rule is CSSStyleRule => 'selectorText' in rule);
