@@ -5,8 +5,9 @@ import { recordedCodexConversation, type CodexRun } from './codex-conversation-r
 import { codexUsageLimit, type CodexUsageLimit } from './codex-usage-limit';
 import { cardRunGate } from './parallel-runs';
 import { sessionProcess } from './session-processes';
+import { continueLimitedRun, limitedStep, type LimitRoutes } from './usage-limit-route';
 import type { StudioStore } from './store';
-import { askAboutLimitWait, closeOutdatedWaits, discardLimitWait, giveNotice, holdForSlot, limitContinueEnabled, limitWait, limitWaits, openLimitWait } from './usage-limit-wait';
+import { askAboutLimitWait, closeLimitWait, closeOutdatedWaits, discardLimitWait, giveNotice, holdForSlot, limitContinueEnabled, limitWait, limitWaits, openLimitWait } from './usage-limit-wait';
 
 const EVERY = 15_000;
 /** Codex redraws its screen all the time while it works. After its limit it is silent. */
@@ -34,6 +35,9 @@ export class UsageLimitMonitor {
   constructor(private readonly store: StudioStore, private readonly runner: LimitRunner, private readonly options: {
     now?: () => number;
     look?: (run: CodexRun) => Promise<Found | null>;
+    limitOf?: typeof codexUsageLimit;
+    /** Without them only runs in a terminal continue. */
+    routes?: LimitRoutes & { online: () => boolean };
     /** Rejects while the earlier process may still be alive. */
     beforeResume?: (sessionId: string) => Promise<void>;
     /** The shown state changed without a start or a stop. */
@@ -59,6 +63,7 @@ export class UsageLimitMonitor {
       if (this.lastPoll === null || now - this.lastPoll > GAP) giveNotice(this.store.db, now);
       this.lastPoll = now;
       closeOutdatedWaits(this.store.db);
+      this.closeOrphans();
       if (limitContinueEnabled(this.store.db)) await this.findLimits();
       for (const { sessionId } of limitWaits(this.store.db)) await this.continueWhenDue(sessionId);
     } finally { this.polling = false; }
@@ -102,6 +107,26 @@ export class UsageLimitMonitor {
     }
   }
 
+  /**
+   * `codex exec` ends by itself at the limit. Called before the workflow learns that its run has ended, so that the
+   * step waits instead of failing. A run without a kept conversation has no record and stays what it is.
+   * Returns whether it waits now.
+   */
+  async runEnded(session: Session): Promise<boolean> {
+    const { db } = this.store;
+    if (session.state !== 'failed' || !session.codexThreadId || !session.codexEphemeral || !limitContinueEnabled(db)
+      || !db.prepare("SELECT 1 FROM workflow_progress WHERE session_id = ? AND state = 'running'").get(session.id)) return false;
+    const limit = await (this.options.limitOf ?? codexUsageLimit)({ conversation: session.codexThreadId, since: session.startedAt }).catch(() => null);
+    // A continued conversation still carries its earlier limit until the first new turn.
+    if (!limit || Date.parse(limit.reachedAt) < Date.parse(session.startedAt) || !db.open || this.store.latestSession(session.cardId)?.id !== session.id) return false;
+    db.transaction(() => {
+      openLimitWait(this.store, session.id, limit);
+      db.prepare("UPDATE sessions SET state = 'stopped' WHERE id = ? AND state = 'failed'").run(session.id);
+    }).immediate();
+    this.store.appendOutput(session.id, '\r\n[Branchloom: Codex hat sein Nutzungslimit erreicht. Der Prozess ist beendet, das Gespräch bleibt gespeichert.]\r\n');
+    return true;
+  }
+
   /** The wait, if its time has come and nobody cancelled it. */
   private due(sessionId: string) {
     const wait = this.store.db.open ? limitWait(this.store.db, sessionId) : null;
@@ -113,9 +138,26 @@ export class UsageLimitMonitor {
     this.options.onChange?.(session);
   }
 
+  /** Parallel cards of one step start together, so the step waits for its last card. */
+  private othersWaitLonger(session: Session): boolean {
+    return limitedStep(this.store, session)?.rows.some(row => row.state === 'running' || row.sessionId !== null && row.sessionId !== session.id
+      && row.state === 'needs_review' && Date.parse(limitWait(this.store.db, row.sessionId)?.resumeAt ?? '') > this.now()) ?? false;
+  }
+
+  /** The workflow of a one-shot run was ended or its card was put aside. There is nothing left to go on with. */
+  private closeOrphans(): void {
+    for (const { sessionId } of limitWaits(this.store.db)) {
+      const session = this.store.session(sessionId);
+      if (session.codexEphemeral && !limitedStep(this.store, session) && closeLimitWait(this.store.db, sessionId, null)) this.options.onChange?.(session);
+    }
+  }
+
   private async continueWhenDue(sessionId: string): Promise<void> {
     if (!this.due(sessionId)) return;
     const session = this.store.session(sessionId);
+    const routes = session.codexEphemeral ? this.options.routes : undefined;
+    // Without a network the workflow would only stop again. It goes on as soon as the device is online.
+    if (routes && !routes.online()) return;
     try {
       await this.options.beforeResume?.(sessionId);
       const wait = this.due(sessionId);
@@ -125,7 +167,10 @@ export class UsageLimitMonitor {
         if (holdForSlot(this.store.db, sessionId)) this.options.onChange?.(session);
         return;
       }
-      continueCodexSession(this.store, this.runner, { sessionId }, 'plan');
+      if (!routes) { continueCodexSession(this.store, this.runner, { sessionId }, 'plan'); return; }
+      if (this.othersWaitLonger(session)) return;
+      continueLimitedRun(this.store, routes, sessionId, 'plan');
+      this.options.onChange?.(session);
     } catch (error) {
       if (this.store.db.open) this.ask(session, 'blocked', error instanceof Error ? error.message : String(error));
     }

@@ -51,7 +51,8 @@ interface Row {
   reachedAt: string; resetsAt: string | null; resumeAt: string | null; ask: LimitAsk | null; detail: string | null;
   round: number; approved: number; waitsForSlot: number;
 }
-export interface SessionLimitWait extends LimitWait { sessionId: string; projectId: string; cardId: string; title: string; changed: boolean }
+/** `changed`: the card moved or its task is a different one. `revised`: only the latter. */
+export interface SessionLimitWait extends LimitWait { sessionId: string; projectId: string; cardId: string; title: string; changed: boolean; revised: boolean }
 
 const LATEST = '(SELECT latest.id FROM sessions latest WHERE latest.card_id = s.card_id ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)';
 
@@ -78,7 +79,7 @@ export function limitWaits(db: Database.Database): SessionLimitWait[] {
   return rows.map(row => {
     const off = row.resumeAt !== null && !row.approved && !enabled;
     return { sessionId: row.sessionId, projectId: row.projectId, cardId: row.cardId, title: row.title,
-      changed: row.columnId !== row.currentColumnId || row.cardRevision !== row.currentRevision,
+      changed: row.columnId !== row.currentColumnId || row.cardRevision !== row.currentRevision, revised: row.cardRevision !== row.currentRevision,
       reachedAt: row.reachedAt, resetsAt: row.resetsAt, resumeAt: off ? null : row.resumeAt, ask: off ? 'off' : row.ask, detail: row.detail,
       waitsForSlot: !off && row.waitsForSlot === 1 };
   });

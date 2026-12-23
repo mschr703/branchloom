@@ -55,7 +55,7 @@ describe('Codex resume controls', () => {
   it('keeps ephemeral card runs local and offers no unusable resume action', () => {
     const rendered = html({ ...snapshot, sessions: [{ ...snapshot.sessions[0]!, codexEphemeral: true,
       codexThreadId: '01a20afb-b90e-7e43-aabe-7d0a76dc3b63' }] });
-    expect(rendered).toContain('kein fortsetzbares Gespräch gespeichert');
+    expect(rendered).toContain('lässt sich nicht als Gespräch öffnen');
     expect(rendered).not.toContain('Dieses Gespräch fortsetzen');
     expect(rendered).not.toContain('Codex-Gespräch auswählen');
     expect(rendered).toContain('Einzellauf · ohne gespeicherten Codex-Chat');

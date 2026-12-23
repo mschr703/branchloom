@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DeviceRunOverview } from '../../shared/device-runs';
 import type { ProjectSnapshot, Session } from '../../shared/types';
 import { CONTINUE_GRACE, type LimitWait } from '../../shared/usage-limit';
 import { notifyInboxChanged } from '../decision-navigation';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
+import { useKeptFocus } from '../use-kept-focus';
 import { useDeviceRuns } from '../useDeviceRuns';
 import { answerPauseCopy } from './answer-pause-language';
 import { limitTime, usageLimitCopy } from './usage-limit-language';
@@ -29,6 +30,11 @@ export function limitReason(language: LanguagePreference, wait: LimitWait): stri
   return [t.asks[wait.ask], wait.detail && shownFailure(language, wait.detail), ahead(wait.resetsAt) && t.free(limitTime(language, wait.resetsAt))].filter(Boolean).join(' ');
 }
 
+/** State and reason in one paragraph. */
+export function limitDescription(language: LanguagePreference, wait: LimitWait): string {
+  return limitSummary(language, wait) + (language === 'zh-CN' ? '。' : '. ') + limitReason(language, wait);
+}
+
 /** The continuation is planned. The person can start it earlier, agree to it, or call it off. */
 export function LimitWaitActions({ language, wait, projectId, sessionId, title, onDone }: {
   language: LanguagePreference; wait: LimitWait; projectId: string; sessionId: string; title: string; onDone: () => void | Promise<unknown>;
@@ -36,14 +42,17 @@ export function LimitWaitActions({ language, wait, projectId, sessionId, title, 
   const t = usageLimitCopy(language);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  async function run(action: () => Promise<unknown>) {
+  const surroundings = useRef<HTMLElement | null>(null);
+  useKeptFocus(surroundings);
+  async function run(action: () => Promise<unknown>, from: HTMLElement) {
+    surroundings.current = from.closest<HTMLElement>('[role="dialog"]');
     setBusy(true); setError('');
     try { await action(); notifyInboxChanged(); await onDone(); }
     catch (reason) { setError(`${t.failed} ${shownFailure(language, reason)}`); }
     finally { setBusy(false); }
   }
   const button = (label: string, kind: 'primary' | 'secondary', action: () => Promise<unknown>, hint?: string) =>
-    <button type="button" className={`${kind}-button small`} disabled={busy} title={hint} aria-label={`${label}: ${title}`} onClick={() => void run(action)}>{label}</button>;
+    <button type="button" className={`${kind}-button small`} disabled={busy} title={hint} aria-label={`${label}: ${title}`} onClick={event => void run(action, event.currentTarget)}>{label}</button>;
   const plan = !wait.resumeAt && ahead(wait.resetsAt) ? wait.resetsAt : null;
   return <>
     {plan ? button(t.plan(limitTime(language, new Date(Date.parse(plan) + CONTINUE_GRACE).toISOString())), 'primary', () => window.studio.planLimitContinue({ projectId, sessionId })) : null}

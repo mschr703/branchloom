@@ -61,6 +61,11 @@ export interface CardStart extends CardStartRequest, Pick<StartRequest, 'stage' 
   readOnly?: boolean; directCardStart?: boolean; memoryGit?: MemoryGitInspection;
   overrides?: { model: string | null; effort: ColumnEffort | null };
   beforeRoundSpawn?: () => void; beforePlanSpawn?: (sessionId: string) => void;
+  /**
+   * Only for one run of Codex. It keeps its conversation, so that it can go on after a usage limit. With an `id` it goes
+   * on there with a short message, or with the whole task again if the card has `changed` since then.
+   */
+  conversation?: { id: string | null; changed?: boolean };
 }
 
 export { savedCardPlanningContext } from '../shared/card-planning-context';
@@ -128,12 +133,13 @@ export async function detectAgents(profiles: AgentPreset[] = [], env: NodeJS.Pro
 }
 
 export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'interactive' | 'one-shot', finalMessagePath?: string,
-  column?: { model: string | null; effort: ColumnEffort | null }, codexAccess: CodexWorkflowAccessMode = 'workspace', readOnly = false): string[] {
+  column?: { model: string | null; effort: ColumnEffort | null }, codexAccess: CodexWorkflowAccessMode = 'workspace', readOnly = false,
+  conversation?: CardStart['conversation']): string[] {
   if (readOnly && (mode !== 'one-shot' || agent.kind !== 'codex')) throw new Error('Independent review requires a one-shot Codex CLI run.');
   if (agent.kind === 'antigravity') return buildAntigravityArgs(agent.args, prompt, mode, column?.model ?? agent.model, column?.effort ?? null);
   const profileArgs = agent.kind === 'codex' && mode === 'one-shot' ? codexWorkflowProfileArgs(agent.args) : [];
   const args = mode === 'one-shot' && agent.kind === 'codex'
-    ? [...(readOnly ? ['-a', 'never'] : []), 'exec', '--json', '--ephemeral', ...(readOnly ? ['--sandbox', 'read-only', '--ignore-user-config']
+    ? [...(readOnly ? ['-a', 'never'] : []), 'exec', '--json', ...(conversation ? [] : ['--ephemeral']), ...(readOnly ? ['--sandbox', 'read-only', '--ignore-user-config']
       : [codexAccess === 'full' ? '--dangerously-bypass-approvals-and-sandbox' : '--approve-for-me']),
       ...(finalMessagePath ? ['--output-last-message', finalMessagePath] : []),
       ...profileArgs.filter((arg) => !readOnly || arg !== '--ignore-user-config')]
@@ -148,6 +154,8 @@ export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'intera
     if (agent.kind === 'claude') args.push('--effort', column.effort);
     else args.push('-c', `model_reasoning_effort=${JSON.stringify(column.effort)}`);
   }
+  // codex exec takes its options only in front of this word.
+  if (mode === 'one-shot' && agent.kind === 'codex' && conversation?.id) args.push('resume', conversation.id);
   // These CLIs accept a positional or -p prompt in one-shot mode and exit when
   // the turn ends. A custom adapter can place {prompt} in one of its args.
   if (mode === 'one-shot' && (agent.kind === 'claude' || agent.kind === 'gemini') && prompt) args.push('-p', prompt);
@@ -188,6 +196,7 @@ export class AgentSpawnError extends Error {
 
 /** The conversation already holds the task and everything done so far. Rights, model and level stay those of the conversation. */
 const CONTINUE_MESSAGE = 'The usage limit has reset. Continue where you left off, in the language of this conversation.';
+const CHANGED_TASK = 'The task has changed since your last turn. Keep what still fits. This is the current task:\n\n';
 
 /** Codex joins keys that arrive within 120 ms. The rest is reserve for a busy computer. */
 const SUBMIT_PAUSE = 250;
@@ -219,7 +228,7 @@ export class SessionRunner {
   constructor(
     private readonly store: StudioStore,
     private readonly emit: (event: SessionEvent) => void,
-    private readonly onFinished: (session: Session, finalMessage: string | null) => void,
+    private readonly onFinished: (session: Session, finalMessage: string | null) => void | Promise<void>,
     private readonly metadataBridge?: AgentCardMetadataBridge | null,
     private readonly browserBridge?: AgentBrowserBridge | null,
     private readonly recordGitResult: typeof recordSessionGitResult = recordSessionGitResult,
@@ -389,10 +398,14 @@ export class SessionRunner {
     if (input.useWorktree !== true && cardWorkspace(this.store.db, card.id)?.team) throw new Error(TEAM_BASE_OWN_FOLDER);
     const launcher = resolveAgentLauncher(agent.command);
     if (!launcher) throw new Error(`Agent executable or supported Node shim not found: ${agent.command}`);
-    const { text: prompt, characters, parts, left, surplus, memory, shared, sharedLaunch, directTask, designContext, componentContext }
-      = this.compose(input, card, agent, onlyReads);
+    if (input.conversation && (agent.kind !== 'codex' || input.mode !== 'one-shot' || input.readOnly)) throw new Error('Only a one-shot Codex run keeps its conversation.');
+    const start = this.compose(input, card, agent, onlyReads);
+    const { memory, shared, sharedLaunch, directTask, designContext, componentContext } = start;
+    const goesOn = Boolean(input.conversation?.id) && !input.conversation!.changed;
+    const { characters, parts, left, surplus } = goesOn ? { characters: 0, parts: [], left: [], surplus: 0 } : start;
     refuseSurplus(surplus);
-    const taskRevision = prompt && !input.readOnly && !left.some((part) => part.id === 'description') ? currentTaskRevision(this.store, card.id) : null;
+    const prompt = goesOn ? CONTINUE_MESSAGE : input.conversation?.id ? CHANGED_TASK + start.text : start.text;
+    const taskRevision = prompt && !goesOn && !input.readOnly && !left.some((part) => part.id === 'description') ? currentTaskRevision(this.store, card.id) : null;
     const preflight = cardRunGate(this.store, card.id, input.useWorktree === true ? undefined : null);
     if (!preflight.canStart) throw new Error(preflight.blockers[0]!);
     if (input.useWorktree === true && preflight.running.some((row) => !row.worktreePath)) {
@@ -447,7 +460,7 @@ export class SessionRunner {
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile
           ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides)
-          : buildAgentArgs(agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers))];
+          : buildAgentArgs(agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, input.conversation))];
       // A terminal on Windows would only end with the number 206.
       refuseSurplus(commandLineSurplus(launcher.executable, args));
     } catch (error) {
@@ -492,12 +505,12 @@ export class SessionRunner {
       // Missing CLIs, nonzero exits and uncertain outcomes never enter retry.
       throw new AgentSpawnError(error instanceof Error ? error.message : String(error));
     }
-    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, agent.kind === 'codex' && input.mode === 'one-shot');
+    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, agent.kind === 'codex' && input.mode === 'one-shot', Boolean(input.conversation));
     this.sessionCheckoutKeys.set(row.id, checkoutKey);
     const mode = input.mode ?? 'interactive';
     const savedOnly = input.prompt === undefined && !input.stage && !input.earlier && !input.handoff && !input.review;
     const has = (...ids: StartPartId[]) => parts.some((part) => ids.includes(part.id));
-    const sources: RunSource[] = !prompt ? [] : [savedOnly ? 'card-text' : 'manual-prompt'];
+    const sources: RunSource[] = !prompt ? [] : goesOn ? ['codex-resume-id'] : [savedOnly ? 'card-text' : 'manual-prompt'];
     if (has('area', 'next-step')) sources.push('saved-card-plan');
     if (taskRevision) sources.push('task-revision');
     if (has('wireframe')) sources.push('approved-wireframe');
@@ -518,7 +531,7 @@ export class SessionRunner {
       recordSessionLaunch(this.store, { sessionId: row.id, agentName: agent.name, agentKind: agent.kind, mode,
         configuredModel: launchOverrides.model ?? agent.model, configuredEffort: launchOverrides.effort,
         profileArgumentCount: agent.args.length, sources, ...(memory ? { memory: memory.receipt } : {}), promptDelivery, git: runGit });
-      if (prompt) recordSessionStartPackage(this.store, row.id, { characters, parts, left });
+      if (prompt && !goesOn) recordSessionStartPackage(this.store, row.id, { characters, parts, left });
       if (input.directCardStart === true && mode === 'one-shot' && agent.kind === 'codex' && !input.readOnly) {
         try { reserveDirectAutoReview(this.store, row.id); }
         catch { /* An optional route can fail closed without losing the real CLI launch. */ }
@@ -551,7 +564,7 @@ export class SessionRunner {
     const previous = this.store.session(input.sessionId);
     assertNoWorkflowRound(this.store.db, previous.projectId);
     if (previous.state === 'running') throw new Error('Laufende Sitzung kann nicht erneut geöffnet werden.');
-    if (previous.codexEphemeral) throw new Error('Dieser Codex-Einzellauf wurde ohne gespeichertes Codex-Gespräch gestartet. Starte für die Karte einen neuen Lauf.');
+    if (previous.codexEphemeral) throw new Error('Dieser Einzellauf lässt sich nicht als Gespräch öffnen. Starte für die Karte einen neuen Lauf.');
     const card = this.store.card(previous.cardId);
     if (coordinationForCard(this.store, card.id)) throw new Error('Für die aktuelle Team-Absprache bitte einen neuen Kartenlauf starten.');
     if (card.archivedAt) throw new Error('Archivierte Karte zuerst wiederherstellen.');
@@ -636,8 +649,8 @@ export class SessionRunner {
     try { this.store.recordAgentCapability(sessionId, capability); } catch { /* The operation remains visible in the session. */ }
   }
 
-  private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, codexJson = false): void {
-    const decoder = codexJson ? new CodexJsonlOutput(row.codexEphemeral === true) : null;
+  private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, codexJson = false, kept = false): void {
+    const decoder = codexJson ? new CodexJsonlOutput(row.codexEphemeral === true && !kept) : null;
     let canPersistObservedEvents = true;
     const persistObservedEvents = () => {
       const events = decoder?.drainEvents() ?? [];
@@ -758,7 +771,7 @@ export class SessionRunner {
           const moved = settleDirectAutoReview(this.store, row.id);
           if (moved) this.emit({ sessionId: row.id, cardId: row.cardId, type: 'evidence', data: 'Card moved to configured Review column' });
         }
-        try { if (!this.disposed && finished) this.onFinished(finished, finalMessage); }
+        try { if (!this.disposed && finished) await this.onFinished(finished, finalMessage); }
         finally { if (!this.disposed) this.onReleased?.(row.id); }
       };
       void finalize().catch(() => { /* An observer error cannot leave an unhandled process-exit rejection. */ });

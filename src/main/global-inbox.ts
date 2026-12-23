@@ -2,6 +2,7 @@ import type { GlobalInboxItem, GlobalInboxPage, GlobalInboxQuery } from '../shar
 import type { StudioStore } from './store';
 import { designInvitationSources } from './design-invitations';
 import { waitingCards, workflowLeaves } from './phase-rules';
+import { limitedQueues, limitedWorkflows } from './usage-limit-route';
 import { undecidedLimits } from './usage-limit-wait';
 
 const PAGE_SIZE = 100;
@@ -45,14 +46,14 @@ export function globalInboxItems(store: StudioStore, input: GlobalInboxQuery = {
     FROM workflows w JOIN projects p ON p.id = w.project_id
     LEFT JOIN queue_run_skips skipped ON skipped.workflow_id = w.id
     LEFT JOIN workflow_start_errors start_error ON start_error.workflow_id = w.id
-    WHERE w.state = 'paused' AND skipped.workflow_id IS NULL
+    WHERE w.state = 'paused' AND skipped.workflow_id IS NULL AND w.id NOT IN (${limitedWorkflows})
     UNION ALL
     SELECT 'queue:' || q.project_id, 'queue', 'paused',
       p.id, p.name, q.project_id, 'Warteschlange pausiert',
       substr(coalesce(nullif(trim(q.pause_reason), ''), 'Route und aktiven Ablauf vor dem Fortsetzen prüfen.'), 1, 300),
       q.updated_at, NULL
     FROM project_queues q JOIN projects p ON p.id = q.project_id
-    WHERE q.state = 'paused'
+    WHERE q.state = 'paused' AND q.project_id NOT IN (${limitedQueues})
     UNION ALL
     SELECT 'session:' || s.id, 'session', 'review',
       p.id, p.name, s.id, 'Unterbrochener Agentenlauf: ' || substr(c.title, 1, 140),

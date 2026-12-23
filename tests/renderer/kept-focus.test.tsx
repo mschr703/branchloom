@@ -2,6 +2,7 @@
 import { act, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { LimitWaitActions } from '../../src/renderer/components/UsageLimit';
 import { CardPanel } from '../../src/renderer/components/CardPanel';
 import { useKeptFocus } from '../../src/renderer/use-kept-focus';
 import type { ProjectSnapshot } from '../../src/shared/types';
@@ -39,6 +40,23 @@ it('leaves the focus alone once the person has moved on', async () => {
 it('stays in the card when the button is gone for good', async () => {
   await render(false); node('start').focus(); await render(true); await render(true, true);
   expect(document.activeElement).toBe(mount.querySelector('aside'));
+});
+
+it('stays in the card when the wait for a usage limit is called off, and returns to the button when that fails', async () => {
+  let settle!: { done: () => void; fail: (reason: Error) => void };
+  vi.stubGlobal('studio', { endLimitWait: () => new Promise<void>((done, fail) => { settle = { done, fail }; }) });
+  const at = '2026-01-01T00:00:00.000Z', wait = { reachedAt: at, resetsAt: at, resumeAt: at, ask: null, detail: null, waitsForSlot: false };
+  const card = (waiting: boolean): void => root.render(<aside role="dialog" tabIndex={-1} onKeyDown={event => { if (event.key === 'Escape') close(); }}>
+    {waiting ? <LimitWaitActions language="de" wait={wait} projectId="project" sessionId="run" title="Karte" onDone={() => card(false)} /> : null}</aside>);
+  await act(async () => card(true));
+  const button = mount.querySelector<HTMLButtonElement>('button[aria-label^="Nicht fortsetzen"]')!;
+  button.focus(); await act(async () => { button.click(); });
+  await act(async () => { settle.fail(new Error('Dieser Lauf wartet nicht mehr auf sein Nutzungslimit.')); });
+  expect(document.activeElement).toBe(button);
+  await act(async () => { button.click(); });
+  await act(async () => { settle.done(); });
+  expect(mount.querySelector('button')).toBeNull();
+  escape(); expect(close).toHaveBeenCalledTimes(1);
 });
 
 it('keeps Shift and Tab inside the opened card while the card itself holds the focus', async () => {

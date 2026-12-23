@@ -1,3 +1,4 @@
+import { usageLimitCopy } from './usage-limit-language';
 import { languageLocale, russianCountForm, type LanguagePreference } from '../language';
 import type { ActivityItem } from '../activity-data';
 import { tokenDetails, type TokenTotals } from '../token-usage';
@@ -285,6 +286,7 @@ const labels = {
   wireframe: { de: 'Wireframe prüfen', en: 'Review wireframe', fr: 'Vérifier la maquette', 'zh-CN': '检查线框图', ru: 'Проверить макет' },
   haltpoint: { de: 'Haltepunkt erreicht', en: 'Checkpoint reached', fr: 'Point d’arrêt atteint', 'zh-CN': '已到达暂停点', ru: 'Достигнута точка остановки' },
   waiting: { de: 'Wartet auf Fortsetzung', en: 'Waiting to resume', fr: 'En attente de reprise', 'zh-CN': '等待继续', ru: 'Ожидание продолжения' },
+  usageLimit: { de: usageLimitCopy('de').reached, en: usageLimitCopy('en').reached, fr: usageLimitCopy('fr').reached, 'zh-CN': usageLimitCopy('zh-CN').reached, ru: usageLimitCopy('ru').reached },
   held: { de: 'Wartet', en: 'Waiting', fr: 'En attente', 'zh-CN': '等待中', ru: 'Ожидает' },
   slotWait: { de: 'Wartet auf Platz', en: 'Waiting for a slot', fr: 'Attend une place', 'zh-CN': '等待位置', ru: 'Ждёт места' },
   slotDevice: { de: 'Wartet auf einen freien Platz auf diesem Gerät', en: 'Waiting for a free slot on this device', fr: 'Attend une place libre sur cet appareil', 'zh-CN': '等待此设备上的空闲位置', ru: 'Ждёт свободного места на этом устройстве' },
@@ -360,7 +362,7 @@ const activityLabels = [
   'paused', 'review', 'confirm', 'approval', 'noneVisible', 'checkStart', 'notStarted', 'wireframe', 'waiting',
   'userPause', 'reviewRun', 'manual', 'nextStep', 'pauseReason', 'lastRun', 'agentRun', 'card', 'archived',
   'live', 'withoutRun', 'unknownTime', 'today', 'yesterday', 'slotWait', 'slotDevice', 'slotProject',
-  'held',
+  'held', 'usageLimit',
 ] as const;
 const generatedLabels = new Map(activityLabels.map(key => [labels[key].de, key]));
 

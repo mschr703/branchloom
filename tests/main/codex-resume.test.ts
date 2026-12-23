@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionRunner } from '../../src/main/cli';
+import { sessionRunEvidence } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 
 const mock = vi.hoisted(() => ({
@@ -131,6 +132,60 @@ describe('explicit Codex conversation picker', () => {
     } finally { runner.dispose(); store.close(); }
   });
 
+  it('keeps the conversation of a one-shot run only when asked, and goes on there without the old task', async () => {
+    const { store, card, agent } = fixture();
+    store.saveAgent({ ...agent, args: [] });
+    let ended = 0;
+    const runner = new SessionRunner(store, () => undefined, () => { ended += 1; }, null, null, async () => false);
+    const end = async (index: number) => {
+      mock.launches[index]!.exit({ exitCode: 1 });
+      await vi.waitFor(() => expect(ended).toBe(index + 1));
+    };
+    const id = '01a20afb-b90e-7e43-aabe-7d0a76dc3b63';
+    const overrides = { model: 'step-model', effort: 'low' as const };
+    const start = (conversation: { id: string | null; changed?: boolean }) =>
+      runner.start({ cardId: card.id, agentId: agent.id, mode: 'one-shot', prompt: 'Synthetic task', overrides, conversation });
+    try {
+      const first = start({ id: null });
+      expect(mock.launches[0]!.args).not.toContain('--ephemeral');
+      expect(mock.launches[0]!.args).not.toContain('resume');
+      expect(mock.launches[0]!.args.at(-1)).toContain('Synthetic task');
+      mock.launches[0]!.data(`{"type":"thread.started","thread_id":"${id}"}\n`);
+      // Still one run of a step, so nobody can open it in a terminal and give it more rights.
+      expect(store.session(first.id)).toMatchObject({ codexEphemeral: true, codexThreadId: id });
+      expect(store.session(first.id).output).toContain(`Codex-Gespräch: ${id}`);
+      await end(0);
+      expect(() => runner.resumeCodex({ sessionId: first.id })).toThrow('lässt sich nicht als Gespräch öffnen');
+
+      const next = start({ id });
+      const { args } = mock.launches[1]!;
+      expect(args.slice(-3)).toEqual(['resume', id, 'The usage limit has reset. Continue where you left off, in the language of this conversation.']);
+      // codex exec takes its options only in front of `resume`.
+      expect(args.slice(0, args.indexOf('resume'))).toEqual(expect.arrayContaining(['exec', '--json', '--approve-for-me', '--output-last-message', '-m', 'step-model', '-c', 'model_reasoning_effort="low"']));
+      expect(args).not.toContain('--ephemeral');
+      expect(args.join(' ')).not.toContain('Synthetic task');
+      expect(sessionRunEvidence(store, { projectId: card.projectId, sessionId: next.id }).launch?.sources).toEqual(['codex-resume-id']);
+      await end(1);
+
+      start({ id, changed: true });
+      expect(mock.launches[2]!.args.at(-3)).toBe('resume');
+      expect(mock.launches[2]!.args.at(-1)).toMatch(/^The task has changed since your last turn\.[\s\S]*Synthetic task/);
+      await end(2);
+    } finally { runner.dispose(); store.close(); }
+  });
+
+  it('keeps no conversation for an interactive run or another agent', () => {
+    const { store, card, agent } = fixture();
+    const other = store.saveAgent({ name: 'Other fixture', kind: 'custom', command: process.execPath, args: ['{prompt}'], model: null, enabled: true });
+    const runner = new SessionRunner(store, () => undefined, () => undefined);
+    const input = { cardId: card.id, agentId: agent.id, mode: 'one-shot' as const, prompt: 'Synthetic task', conversation: { id: null } };
+    try {
+      for (const start of [{ ...input, mode: 'interactive' as const }, { ...input, agentId: other.id }])
+        expect(() => runner.start(start)).toThrow('Only a one-shot Codex run keeps its conversation.');
+      expect(mock.launches).toHaveLength(0);
+    } finally { runner.dispose(); store.close(); }
+  });
+
   it('retains the ephemeral marker after reopening and blocks a false Codex resume', () => {
     const { root, store, card, agent } = fixture();
     const run = store.createSession({ cardId: card.id, agentId: agent.id, codexEphemeral: true });
@@ -141,7 +196,7 @@ describe('explicit Codex conversation picker', () => {
     const runner = new SessionRunner(reopened, () => undefined, () => undefined);
     try {
       expect(reopened.session(run.id).codexEphemeral).toBe(true);
-      expect(() => runner.resumeCodex({ sessionId: run.id })).toThrow('ohne gespeichertes Codex-Gespräch');
+      expect(() => runner.resumeCodex({ sessionId: run.id })).toThrow('lässt sich nicht als Gespräch öffnen');
       expect(mock.launches).toHaveLength(0);
     } finally { runner.dispose(); reopened.close(); }
   });

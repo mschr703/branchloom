@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { ResultModelService } from './result-model-service';
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
-import type { AgentPreset, CommandTerminalEvent, QueueState, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
+import type { AgentPreset, CommandTerminalEvent, QueueState, Session, SessionEvent, StudioAPI, TeamDraftWindowEvent, WorkflowAgentSettings, WorkflowProposal, WorkflowStep } from '../shared/types';
 import type { TeamWhiteboardWindowEvent } from '../shared/team-whiteboard';
 import { TeamBoardWatches } from './team-board-watch';
 import { PersonalAccountClient } from './personal-account';
@@ -218,7 +218,8 @@ import { setPhaseRules } from './phase-rules';
 import { phasePreview } from './phase-preview';
 import { approvePhaseStart } from './phase-start';
 import { UsageLimitMonitor } from './usage-limit-monitor';
-import { endLimitWait, markLimitWaits, planLimitContinue, setLimitContinue } from './usage-limit-wait';
+import { continueLimitedRun, markLimitedWorkflows } from './usage-limit-route';
+import { endLimitWait, limitWait, markLimitWaits, planLimitContinue, setLimitContinue } from './usage-limit-wait';
 import { AnswerPauseMonitor, continueCodexSession, endAnswerPause, markPausedSessions, setAnswerPauseMinutes } from './answer-pause';
 import { setProjectRunPause } from './project-pause';
 import { WorkflowEngine } from './workflows';
@@ -535,13 +536,23 @@ function installIpc(): void {
   agentBrowserBridge?.setProofCollector(designProofCollector);
   const eventNotices = createEventNotices(db, userDataDirectory, () => window);
   app.once('before-quit', () => eventNotices.dispose());
+  const showLimitChange = (session: Session) => {
+    const event: SessionEvent = { sessionId: session.id, cardId: session.cardId, type: 'evidence', data: 'Usage limit decision changed' };
+    if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
+    eventNotices.changed();
+  };
   runner = new SessionRunner(db, (event: SessionEvent) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
     if (event.type === 'state') eventNotices.changed();
     if (event.type === 'state' && event.state !== 'running') leftoverMonitor?.look();
-  }, (session, finalMessage) => {
+  }, async (session, finalMessage) => {
+    // Without a saved wait the run is an ordinary failure.
+    const waits = await usageLimitMonitor?.runEnded(session).catch(() => false);
+    if (!db.db.open) return;
     workflowEngine.onSessionFinished(session, finalMessage);
     queueEngine.onSessionFinished(session);
+    if (waits) showLimitChange(session);
+    else if (session.state === 'failed') eventNotices.changed();
   }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector, () => queueEngine.resumeWaiting());
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
@@ -562,11 +573,7 @@ function installIpc(): void {
   answerPauseMonitor = new AnswerPauseMonitor(db, runner);
   answerPauseMonitor.start();
   usageLimitMonitor = new UsageLimitMonitor(db, runner, { beforeResume: async sessionId => { await leftoverMonitor?.assertGone(sessionId); },
-    onChange: session => {
-      const event: SessionEvent = { sessionId: session.id, cardId: session.cardId, type: 'evidence', data: 'Usage limit decision changed' };
-      if (window && !window.isDestroyed()) window.webContents.send('studio:session-event', event);
-      eventNotices.changed();
-    } });
+    routes: { workflows: workflowEngine, queue: queueEngine, online: () => net.isOnline() }, onChange: showLimitChange });
   usageLimitMonitor.start();
   leftoverMonitor = new LeftoverMonitor(db, sessionId => runner?.hasLiveProcess(sessionId) ?? false);
   leftoverMonitor.look();
@@ -1302,7 +1309,7 @@ function installIpc(): void {
   });
   bind('snapshot', (projectId: string) => db.db.transaction(() => {
     const snapshot = db.snapshot(projectId);
-    return { ...snapshot, sessions: markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions)), workflows: markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows)),
+    return { ...snapshot, sessions: markLimitWaits(db.db, markPausedSessions(db.db, snapshot.sessions)), workflows: markLimitedWorkflows(db.db, markWaitingWorkflows(db.db, reviewedWorkflows(db, projectId, snapshot.workflows))),
       cardWaits: cardWaits(db, projectId), directLinks: directWorkflowLinks(db, projectId, true), manualIssues: workflowManualIssues(db, projectId),
       basisRestrictions: basisResumeRestrictions(db, snapshot.sessions) };
   })());
@@ -1751,6 +1758,9 @@ function installIpc(): void {
   });
   bind('resumeCodexSession', async (input: { sessionId: string; picker?: boolean }) => {
     await leftoverMonitor?.assertGone(input.sessionId);
+    // A one-shot run goes on as the next run of its workflow step and never in a terminal.
+    if (db.session(input.sessionId).codexEphemeral && limitWait(db.db, input.sessionId))
+      return continueLimitedRun(db, { workflows: workflowEngine, queue: queueEngine }, input.sessionId, 'person');
     return runner && continueCodexSession(db, runner, input);
   });
   bind('endLeftoverProcess', async (input: Parameters<StudioAPI['endLeftoverProcess']>[0]) => {
@@ -1833,6 +1843,7 @@ function installIpc(): void {
       }
     }
     const workflow = workflowEngine.setStateFromView(input);
+    if (input.state === 'running') queueEngine.continueAfterLimit(workflow.projectId);
     queueEngine.onBoardChanged(workflow.projectId);
     return workflow;
   });

@@ -17,3 +17,8 @@ export interface LimitWait {
   /** The time has come, but every slot is taken. */
   waitsForSlot: boolean;
 }
+
+/** Begins the reason of every queue that stopped because its card reached the limit. */
+export const QUEUE_AT_LIMIT = 'Codex hat sein Nutzungslimit erreicht. ';
+/** Only a queue that stopped for this reason goes on together with its card. */
+export const QUEUE_LIMIT_PAUSE = `${QUEUE_AT_LIMIT}Die Warteschlange geht zusammen mit ihrer Karte weiter.`;

@@ -3,12 +3,13 @@ import type { CardQaPageCheck, CardQaReport, SessionState } from '../shared/type
 import type { IntegrationState } from '../shared/integration-queue';
 import type { IntegrationTestState } from '../shared/integration-evidence';
 import type { StudioStore } from './store';
+import { plannedWorkflows } from './usage-limit-route';
 
 const STATUS_SQL = `CASE
   WHEN skip.workflow_id IS NOT NULL THEN 'skipped'
   WHEN w.state = 'done' AND w.current_step >= json_array_length(w.steps_json) THEN 'done'
   WHEN w.state = 'running' THEN 'running'
-  WHEN w.state = 'draft' THEN 'pending'
+  WHEN w.state = 'draft' OR w.id IN (${plannedWorkflows}) THEN 'pending'
   ELSE 'needs-attention' END`;
 
 function emptyCounts(): QueueResults['counts'] {

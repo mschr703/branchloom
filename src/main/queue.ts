@@ -1,5 +1,6 @@
 import { basisWorkflowBlocker } from './worktree-basis-receipts';
 import type { ProjectQueue, QueueState, Session, Workflow } from '../shared/types';
+import { QUEUE_AT_LIMIT, QUEUE_LIMIT_PAUSE } from '../shared/usage-limit';
 import type { IntegrationTestEvidence } from '../shared/integration-evidence';
 import { StudioStore } from './store';
 import { WorkflowEngine } from './workflows';
@@ -15,6 +16,8 @@ import { enqueueIntegration, prepareIntegration } from './integration-queue';
 import { integrationEvidence, runIntegrationTest } from './integration-evidence';
 import { IDLE_QUEUE_RESTART_PAUSE_REASON, IDLE_RECONNECT_PAUSE_REASON, queueDeadlineMatchesActiveStart } from './queue-activations';
 import { queueAutoQaCurrent, queueAutoQaSuperseded } from './queue-auto-qa';
+import { limitedWorkflows } from './usage-limit-route';
+import { askAboutLimitWait, limitWait } from './usage-limit-wait';
 import { queueCanWaitForAutomaticIntegration, queueUnintegratedDependencies, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 
 const RETRY_DELAYS_MS = [5_000, 20_000] as const;
@@ -118,6 +121,8 @@ export class ProjectQueueEngine {
       if (template.projectId !== input.projectId) throw new Error('Workflow-Vorlage gehört zu einem anderen Projekt.');
       if (current.activeWorkflowId) {
         const active = this.store.workflow(current.activeWorkflowId);
+        if (this.store.db.prepare(`SELECT 1 FROM (${limitedWorkflows}) WHERE id = ?`).get(active.id))
+          throw new Error('Die aktive Karte wartet auf das Ende des Nutzungslimits. Setze zuerst diese Karte fort.');
         const canDefer = current.continueBlocked === true && active.state === 'paused'
           && ['approval', 'manual', 'review', 'wireframe'].includes(active.pauseReason ?? '')
           && !this.store.activeSessionForProject(input.projectId);
@@ -181,6 +186,11 @@ export class ProjectQueueEngine {
       );
       return;
     }
+    if (current.state === 'running' && linked && current.activeWorkflowId === linked.id
+      && this.store.db.prepare(`SELECT 1 FROM (${limitedWorkflows}) WHERE id = ?`).get(linked.id)) {
+      this.pauseForLimit(current, session.id);
+      return;
+    }
     if (current.state === 'running' && current.activeWorkflowId === this.store.workflowForSession(session.id)?.id) {
       const repeated = detectQueueFailureLoop(this.store, session.projectId);
       if (repeated?.sessionIds[0] === session.id) {
@@ -190,6 +200,27 @@ export class ProjectQueueEngine {
     }
     this.pump(session.projectId);
   }
+
+  /** The card is neither failed nor blocked. What was agreed about the end of this queue still counts. */
+  private pauseForLimit(current: ProjectQueue, sessionId: string): void {
+    const resumeAt = limitWait(this.store.db, sessionId)?.resumeAt;
+    const reason = current.requestStopAtDeadline
+      ? 'Die Zusage, den Agenten zur Endzeit zu stoppen, endet mit dieser Pause. Starte die Warteschlange deshalb selbst neu.'
+      : resumeAt && current.runUntil && Date.parse(current.runUntil) <= Date.parse(resumeAt)
+        ? 'Die Endzeit der Warteschlange liegt vor dem Ende des Limits. Starte sie danach selbst neu.' : null;
+    if (reason && resumeAt) askAboutLimitWait(this.store.db, sessionId, 'blocked', reason);
+    this.pause(current.projectId, reason ? QUEUE_AT_LIMIT + reason : QUEUE_LIMIT_PAUSE);
+  }
+
+  /** The card of this queue goes on after the usage limit. Any other pause stays the decision of the person. */
+  continueAfterLimit(projectId: string): void {
+    const queue = this.store.projectQueue(projectId);
+    if (queue.state !== 'paused' || queue.pauseReason !== QUEUE_LIMIT_PAUSE || !queue.activeWorkflowId
+      || this.store.workflow(queue.activeWorkflowId).state !== 'running') return;
+    try { this.setState({ projectId, state: 'running' }); }
+    catch (error) { this.pause(projectId, `Die Karte arbeitet weiter, die Warteschlange nicht: ${error instanceof Error ? error.message : String(error)}`); }
+  }
+
   onBoardChanged(projectId: string): void { this.pump(projectId); }
 
   /** Call when a slot became free or a limit changed. Work goes on in the order in which it began to wait. */

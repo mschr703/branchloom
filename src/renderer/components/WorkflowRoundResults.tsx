@@ -6,6 +6,7 @@ import { languageLocale, type LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
 import { hasManualIssue } from './WorkflowManualReview';
 import { deviceRunCopy } from './device-runs-language';
+import { limitSummary } from './UsageLimit';
 import { workflowLabels } from './workflow-language';
 import { workflowPlanLabels } from './workflow-plan-language';
 import { workflowRoundLabels } from './workflow-round-language';
@@ -81,6 +82,7 @@ function ResultList({ snapshot, flows, language, onOpenCard, onOpenSession, onSe
       : flow.slotWait ? deviceRunCopy(language).reasons[flow.slotWait]
       : flow.state === 'cancelled' || flow.state === 'done' || flow.state === 'running' ? w(flow.state)
       : waiting.length ? [p('after'), ...waiting].join(' · ')
+      : flow.limitWait ? limitSummary(language, flow.limitWait)
       : flow.startError ? r('blocked')
       : flow.pauseReason === 'haltpoint' ? r('haltpoint')
       : flow.pauseReason === 'review' || flow.pauseReason === 'wireframe' ? r('blocked')

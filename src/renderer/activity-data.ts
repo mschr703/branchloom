@@ -50,6 +50,7 @@ function workflowStatus(workflow: Workflow): { status: ActivityStatus; label: st
   if (workflow.state === 'cancelled') return { status: 'stopped', label: 'Abgebrochen', detail: 'Offene Schritte wurden aus dem Ablauf gelöst' };
   if (workflow.startError) return { status: 'attention', label: 'Start fehlgeschlagen', detail: 'Startbedingungen prüfen' };
   if (workflow.state === 'draft') return { status: 'idle', label: 'Entwurf', detail: 'Noch nicht gestartet' };
+  if (workflow.limitWait) return { status: 'paused', label: 'Wartet', detail: 'Nutzungslimit erreicht' };
   if (workflow.pauseReason === 'wireframe') return { status: 'attention', label: 'Designfreigabe nötig', detail: 'Wireframe prüfen' };
   if (workflow.pauseReason === 'haltpoint') return { status: 'paused', label: 'Haltepunkt erreicht', detail: 'Wartet auf Fortsetzung' };
   if (workflow.pauseReason === 'user') return { status: 'paused', label: 'Pausiert', detail: 'Vom Nutzer pausiert' };

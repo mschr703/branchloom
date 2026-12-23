@@ -7,6 +7,7 @@ import { workflowLabels } from './components/workflow-language';
 import type { LanguagePreference } from './language';
 import { shownFailure } from './phrase-book';
 import type { ProjectSnapshot } from '../shared/types';
+import { QUEUE_AT_LIMIT } from '../shared/usage-limit';
 
 export interface DecisionItem {
   id: string;
@@ -49,7 +50,8 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
   const cards = new Map(snapshot.cards.map((card) => [card.id, card]));
   const agents = new Map(snapshot.agents.map((agent) => [agent.id, agent]));
   const workflows = snapshot.workflows
-    .filter((workflow) => workflow.state === 'paused' && !workflow.queueSkip)
+    // Its card already asks, or says when it goes on.
+    .filter((workflow) => workflow.state === 'paused' && !workflow.queueSkip && !workflow.limitWait)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .map((workflow): DecisionItem => {
       const step = workflow.steps[workflow.currentStep];
@@ -99,8 +101,10 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       context: [usageLimitCopy(language).reached, agents.get(session.agentId)?.name].filter(Boolean).join(' · '),
       nextAction: limitReason(language, wait), updatedAt: wait.reachedAt, workflowId: null, sessionId: session.id, cardId: card.id }] : [];
   });
-  if (snapshot.queue.state !== 'paused') return [...interruptions, ...limits, ...waiting, ...workflows];
+  const others = [...interruptions, ...limits, ...waiting, ...workflows];
+  if (snapshot.queue.state !== 'paused') return others;
   const active = snapshot.workflows.find((workflow) => workflow.id === snapshot.queue.activeWorkflowId);
+  if (active?.limitWait && snapshot.queue.pauseReason?.startsWith(QUEUE_AT_LIMIT)) return others;
   return [
     {
       id: 'queue', kind: 'queue', title: t.pausedQueue,
@@ -113,9 +117,6 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       workflowId: active?.id ?? null,
       sessionId: null, cardId: null,
     },
-    ...interruptions,
-    ...limits,
-    ...waiting,
-    ...workflows,
+    ...others,
   ];
 }

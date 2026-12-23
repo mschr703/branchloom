@@ -151,7 +151,7 @@ export function agentRunReports(snapshot: ProjectSnapshot, language: LanguagePre
       id: 'local:' + id, sessionId: id, projectId, source: 'local', cardId, cardTitle: card.title, canOpenCard: !card.archivedAt,
       agentId, agentName: launch?.agentName || agents.get(agentId) || t.agent,
       at: question?.askedAt ?? end ?? startedAt,
-      state: running ? 'running' : state === 'failed' ? 'attention' : state === 'stopped' ? 'stopped' : 'finished',
+      state: running ? 'running' : session.limitWait?.ask || state === 'failed' ? 'attention' : state === 'stopped' ? 'stopped' : 'finished',
       label: question ? t.question : interrupted ? t.interrupted : session.limitWait ? usageLimitCopy(language).reached : t[state],
       ...(superseded && !running && { superseded: true }),
       ...(!superseded && !card.completedAt && !card.archivedAt && card.nextStep?.trim() && { nextStep: visibleText(card.nextStep).slice(0, 180) }),

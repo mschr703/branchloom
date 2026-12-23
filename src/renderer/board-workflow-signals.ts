@@ -1,9 +1,11 @@
 import type { LanguagePreference } from './language';
 import { boardLabels } from './board-language';
+import { usageLimitCopy } from './components/usage-limit-language';
 import type { Workflow } from '../shared/types';
 import type { WorkflowRunEvidence, WorkflowProgressState } from '../shared/workflow-evidence';
 
-export type BoardStepState = WorkflowProgressState | 'not-recorded';
+/** 'limit': the step waits for the usage limit. The tile itself says when it goes on. */
+export type BoardStepState = WorkflowProgressState | 'not-recorded' | 'limit';
 
 export interface BoardWorkflowSignal {
   workflowId: string;
@@ -21,12 +23,16 @@ export function cardWorkflowSignal(cardId: string, workflows: Workflow[], eviden
   if (!workflow || !workflow.steps.length) return null;
   const recorded = evidence[workflow.id]!;
   const rows = recorded.rows.filter((item) => item.cardId === cardId);
-  const states = workflow.steps.map((_, index) => rows.find((row) => row.stepIndex === index)?.state ?? 'not-recorded');
+  const states = workflow.steps.map((_, index): BoardStepState => {
+    const state = rows.find((row) => row.stepIndex === index)?.state ?? 'not-recorded';
+    return workflow.limitWait && index === workflow.currentStep && state === 'needs_review' ? 'limit' : state;
+  });
   const complete = states.filter((state) => state === 'complete').length;
   const t = boardLabels(language);
   const stateText: Record<BoardStepState, string> = {
     'not-recorded': t('unrecorded'), pending: t('pending'), running: t('workflowRunning'),
     complete: t('workflowDone'), needs_review: t('reviewNeeded'), manual_wait: t('workflowWait'),
+    limit: usageLimitCopy(language).reached,
   };
   const summary = t('progress', workflow.name, complete, states.length,
     states.map((state, index) => t('workflowStep', index + 1, stateText[state])).join(language === 'de' ? '; ' : ' · '));

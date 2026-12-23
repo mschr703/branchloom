@@ -9,7 +9,7 @@ export function BoardWorkflowMarkers({ language = 'de', cardId, signal }: { lang
   const complete = signal.states.filter((state) => state === 'complete').length;
   const attentionState = signal.states.includes('needs_review') ? 'needs_review'
     : signal.states.includes('manual_wait') ? 'manual_wait'
-      : signal.states.includes('running') ? 'running' : null;
+      : signal.states.includes('running') ? 'running' : signal.states.includes('limit') ? 'limit' : null;
   const attentionIndex = attentionState ? signal.states.indexOf(attentionState) : -1;
   const attentionLabel = attentionState === 'needs_review' ? t('reviewNeeded')
     : attentionState === 'manual_wait' ? t('waitingForYou')

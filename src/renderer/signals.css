@@ -35,7 +35,8 @@
 :root[data-theme] .board-workflow-step:last-child { border-radius: 0 2px 2px 0; }
 :root[data-theme] .board-workflow-step.not-recorded { background: color-mix(in srgb, var(--border) 45%, transparent); }
 :root[data-theme] .board-workflow-step.complete { background: #85898d; }
-:root[data-theme] .board-workflow-step.pending { background: #aaa9a5; }
+:root[data-theme] .board-workflow-step.pending,
+:root[data-theme] .board-workflow-step.limit { background: #aaa9a5; }
 :root[data-theme] .board-workflow-step.running { background: #526ca1; }
 :root[data-theme] .board-workflow-step.needs_review,
 :root[data-theme] .board-workflow-step.manual_wait { background: #a66d43; }

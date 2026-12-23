@@ -9,6 +9,7 @@ import { occupiedSessions, pendingExits } from './local-session-occupancy';
 import { cardRunGate, projectRunCapacity } from './parallel-runs';
 import { queueUnintegratedDependencies } from './queue-git-dependencies';
 import type { StudioStore } from './store';
+import { limitedQueues, limitedWorkflows } from './usage-limit-route';
 import { limitContinueEnabled, limitWaits, shownLimitWait } from './usage-limit-wait';
 
 const SHOWN_PAUSED = 50;
@@ -89,9 +90,9 @@ function waitingQueue(store: StudioStore, projectId: string, projectName: string
 /** A run whose process has not ended yet is still listed among the active ones. */
 function pausedRows(store: StudioStore, projects: Map<string, string>, leaving: Set<string>): DevicePaused[] {
   const flows = store.db.prepare(`SELECT id, updated_at AS since FROM workflows WHERE state = 'paused'
-    AND id NOT IN (SELECT workflow_id FROM queue_run_skips)`).all() as Array<{ id: string; since: string }>;
+    AND id NOT IN (SELECT workflow_id FROM queue_run_skips) AND id NOT IN (${limitedWorkflows})`).all() as Array<{ id: string; since: string }>;
   const queues = store.db.prepare(`SELECT project_id AS id, pause_reason AS detail, updated_at AS since FROM project_queues
-    WHERE state = 'paused'`).all() as Array<{ id: string; detail: string | null; since: string }>;
+    WHERE state = 'paused' AND project_id NOT IN (${limitedQueues})`).all() as Array<{ id: string; detail: string | null; since: string }>;
   const sessions = store.db.prepare(`SELECT s.id, s.project_id AS projectId, s.card_id AS cardId, c.title, s.interrupted_at AS since FROM sessions s
     JOIN cards c ON c.id = s.card_id WHERE s.interrupted_at IS NOT NULL AND s.interruption_reviewed_at IS NULL`)
     .all() as Array<{ id: string; projectId: string; cardId: string; title: string; since: string }>;
