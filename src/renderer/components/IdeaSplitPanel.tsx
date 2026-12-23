@@ -67,10 +67,12 @@ export function IdeaSplitPanel({ idea, ideas, language, disabled, onBusy, onOpen
 
 type Parts = Record<'task' | 'rule', { title: string; body: string }>;
 
-function SplitEditor({ title, passages, language, disabled, error, onCancel, onSave }: {
-  title: string; passages: ReturnType<typeof ideaPassages>; language: LanguagePreference; disabled: boolean; error: string; onCancel(): void; onSave(parts: Parts): void;
+export function SplitEditor({ title, passages, language, shared, disabled, error, onCancel, onSave }: {
+  title: string; passages: ReturnType<typeof ideaPassages>; language: LanguagePreference;
+  /** The parts belong to the whole team. */
+  shared?: boolean; disabled: boolean; error: string; onCancel(): void; onSave(parts: Parts): void;
 }) {
-  const t = ideaSplitText(language);
+  const t = ideaSplitText(language, shared);
   const [tasks, setTasks] = useState(new Set<number>());
   const [ruleTitle, setRuleTitle] = useState(title);
   /** The suggestion follows the first ticked passage until the person writes an own title. */

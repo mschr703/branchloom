@@ -2,13 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { IDEA_NOTES_LIMIT } from '../shared/ideas';
 import { TEAM_ORDER_DENIED, TEAM_ORDER_INVALID, TEAM_ORDER_LOCKED } from '../shared/team-run-order';
-import type { TeamIdeaList, TeamIdeaRow, TeamIdeaText, TeamTrelloChange, TeamTrelloItem, TeamTrelloResult } from '../shared/team-trello';
+import type { IdeaPart, IdeaSplitResult, IdeaSplitRole } from '../shared/idea-split';
+import type { TeamIdeaList, TeamIdeaRow, TeamIdeaSplit, TeamIdeaSplitUndo, TeamIdeaText, TeamTrelloChange, TeamTrelloItem, TeamTrelloResult } from '../shared/team-trello';
 import { MAX_WHITEBOARD_NODES } from '../shared/whiteboard-board-map';
 import { projectPauseRequested } from './project-pause';
 import { teamIdeaPlanning } from './project-planning-team-ideas';
 import type { StudioStore } from './store';
 import { safeArchiveTitle } from './team-archive-requests';
 import { checkedTeamIdeaOrder, installTeamIdeaOrder, placeTeamIdea, TEAM_IDEA_ORDER } from './team-idea-order';
+import { divideTeamIdea, installTeamIdeaSplits, reuniteTeamIdea, sameTeamIdeaSplit, teamIdeaSplitRoles } from './team-idea-split';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability, type TeamMember } from './team-workspace';
 
@@ -25,6 +27,7 @@ export function installTeamTrelloIdeas(db: Database.Database) {
     UNIQUE(project_id, source_id), UNIQUE(card_id)
   )`);
   installTeamIdeaOrder(db);
+  installTeamIdeaSplits(db);
   // Only the last confirmed set of a project can be taken back. Identifiers only, never a title or text.
   db.exec(`CREATE TABLE IF NOT EXISTS team_idea_transfers (
     project_id TEXT PRIMARY KEY REFERENCES team_projects(project_id) ON DELETE CASCADE,
@@ -94,6 +97,15 @@ export function requireTeamTrelloAccess(store: StudioStore, projectId: string, c
   return actor;
 }
 
+/** New ideas change what can be planned, so they wait while the project stands still or a queue is running. */
+function requireRoom(store: StudioStore, projectId: string, added: number, credential: string) {
+  if (projectPauseRequested(store, projectId) || store.projectQueue(projectId).state === 'running') throw Error(TEAM_ORDER_LOCKED);
+  const count = store.db.prepare('SELECT count(*) FROM team_trello_ideas WHERE project_id=?').pluck().get(projectId) as number;
+  if (count + added > limit || (count + added + MAX_WHITEBOARD_NODES > limit &&
+      teamIdeaPlanning(store, projectId, { action: 'read', source: 'ideas' }, credential).cards.length + added > limit))
+    throw Error(TEAM_ORDER_INVALID);
+}
+
 /** Import drafts only. The later planning confirmation owns card creation and dependency links. */
 export function teamTrelloIdeas(store: StudioStore, projectId: string, raw: unknown, credential: string): TeamTrelloResult {
   const change = checkedTeamTrelloChange(raw);
@@ -108,13 +120,8 @@ export function teamTrelloIdeas(store: StudioStore, projectId: string, raw: unkn
     const known = requested.filter(id => existing.has(id));
     const result = { known, skipped: known.length, created: 0 };
     if (change.action === 'check' || known.length === requested.length) return result;
-    if (projectPauseRequested(store, projectId) || store.projectQueue(projectId).state === 'running')
-      throw Error(TEAM_ORDER_LOCKED);
     const fresh = change.items.filter(item => !existing.has(item.sourceId));
-    const count = db.prepare('SELECT count(*) FROM team_trello_ideas WHERE project_id=?').pluck().get(projectId) as number;
-    if (count + fresh.length > limit || (count + fresh.length + MAX_WHITEBOARD_NODES > limit &&
-        teamIdeaPlanning(store, projectId, { action: 'read', source: 'ideas' }, credential).cards.length + fresh.length > limit))
-      throw Error(TEAM_ORDER_INVALID);
+    requireRoom(store, projectId, fresh.length, credential);
     const insert = db.prepare(`INSERT INTO team_trello_ideas
       (id, project_id, source_id, title, description, list_name, actor_id, created_at) VALUES (?,?,?,?,?,?,?,?)`);
     const stamp = new Date().toISOString();
@@ -140,14 +147,16 @@ export function teamIdeaList(store: StudioStore, projectId: string, credential: 
   const { db } = store;
   return db.transaction((): TeamIdeaList => {
     const actor = requireTeamProjectCapability(db, credential, projectId, 'read');
-    const texts = mayReadIdeaTexts(db, actor, projectId);
+    const texts = mayReadIdeaTexts(db, actor, projectId), release = mayRelease(db, actor, projectId);
+    const splits = teamIdeaSplitRoles(db, projectId, release);
     const rows = db.prepare(`SELECT t.id, t.title, t.list_name AS list, t.created_at AS collectedAt, c.id AS cardId,
         (t.promoted_at IS NOT NULL OR t.card_id IS NOT NULL OR i.source_id IS NOT NULL) AS taken, ${texts ? 't.description' : "''"} AS description
       FROM team_trello_ideas t LEFT JOIN trello_imports i ON i.project_id=t.project_id AND i.source_id=t.source_id
       LEFT JOIN cards c ON c.id=coalesce(t.card_id, i.card_id) AND c.project_id=t.project_id AND c.archived_at IS NULL
       WHERE t.project_id=? ORDER BY ${TEAM_IDEA_ORDER}`).iterate(projectId) as Iterable<StoredIdea>;
     const ideas = Array.from(rows, ({ id, title, list, collectedAt, taken, cardId, description }): TeamIdeaRow => {
-      const row = { id, title: safeArchiveTitle(title), list: list && safeArchiveTitle(list), collectedAt, taken: !!taken, ...(cardId && { cardId }) };
+      const split = splits.get(id);
+      const row = { id, title: safeArchiveTitle(title), list: list && safeArchiveTitle(list), collectedAt, taken: !!taken, ...(cardId && { cardId }), ...(split && { split }) };
       if (!description.trim()) return row;
       if (suspiciousTeamPlanText(description)) return { ...row, hidden: true };
       const text = description.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim();
@@ -155,7 +164,7 @@ export function teamIdeaList(store: StudioStore, projectId: string, credential: 
       // A list or a paragraph loses its shape in one line, so the full text is worth opening too.
       return { ...row, excerpt, ...((excerpt.length < text.length || /\S\s*\n\s*\S/.test(description)) && { more: true as const }) };
     });
-    return { projectId, texts, ...(mayRelease(db, actor, projectId) && { arrange: true as const }), ideas };
+    return { projectId, texts, ...(release && { arrange: true as const, divide: true as const }), ideas };
   })();
 }
 
@@ -169,6 +178,34 @@ export function orderTeamIdea(store: StudioStore, projectId: string, raw: unknow
   }).immediate();
 }
 
+/** Saves both parts as open shared ideas. No card, no plan and no agent run comes from this. */
+export function splitTeamIdea(store: StudioStore, projectId: string, raw: unknown, credential: string): { projectId: string } & IdeaSplitResult {
+  const parts = checkedTeamIdeaSplit(raw), { ideaId } = parts, { db } = store;
+  return db.transaction(() => {
+    const actor = requireTeamTrelloAccess(store, projectId, credential);
+    const before = sameTeamIdeaSplit(db, projectId, ideaId, parts);
+    if (before) return { projectId, ...before };
+    requireRoom(store, projectId, 2, credential);
+    return { projectId, ...divideTeamIdea(db, projectId, actor.id, ideaId, parts) };
+  }).immediate();
+}
+
+export function undoTeamIdeaSplit(store: StudioStore, projectId: string, raw: unknown, credential: string) {
+  const { ideaId } = checkedTeamIdeaSplitUndo(raw);
+  return store.db.transaction(() => {
+    requireTeamTrelloAccess(store, projectId, credential);
+    requireRoom(store, projectId, 0, credential);
+    reuniteTeamIdea(store.db, projectId, ideaId);
+    return { projectId, restored: true as const };
+  }).immediate();
+}
+
+/** Every change of the shared collection arrives on one path. Whatever is no known action ends in the strict check of the import. */
+export function changeTeamIdea(store: StudioStore, projectId: string, raw: unknown, credential: string) {
+  const action = (raw as { action?: unknown } | null)?.action;
+  return (action === 'order' ? orderTeamIdea : action === 'split' ? splitTeamIdea : action === 'undo-split' ? undoTeamIdeaSplit : teamTrelloIdeas)(store, projectId, raw, credential);
+}
+
 export function teamIdeaText(store: StudioStore, projectId: string, id: string, credential: string): TeamIdeaText {
   const { db } = store;
   if (!mayReadIdeaTexts(db, requireTeamProjectCapability(db, credential, projectId, 'read'), projectId)) throw Error(TEAM_ORDER_DENIED);
@@ -180,11 +217,40 @@ export function teamIdeaText(store: StudioStore, projectId: string, id: string, 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const line = (value: unknown, max: number): value is string => typeof value === 'string' && !!value && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
 
+const fields = (value: unknown, count: number) => !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === count;
+
+function part(value: IdeaPart): IdeaPart {
+  if (!fields(value, 2)) throw Error(TEAM_ORDER_INVALID);
+  const body = text(value.body, true).trim();
+  if (!body) throw Error(TEAM_ORDER_INVALID);
+  return { title: text(value.title), body };
+}
+
+/** The same rules as for an imported idea, checked before transport and again on the team server. */
+export function checkedTeamIdeaSplit(raw: unknown): TeamIdeaSplit {
+  const value = raw as TeamIdeaSplit;
+  if (!fields(raw, 5) || value.action !== 'split' || value.confirmed !== true || !uuid.test(value.ideaId)) throw Error(TEAM_ORDER_INVALID);
+  return { action: 'split', ideaId: value.ideaId, task: part(value.task), rule: part(value.rule), confirmed: true };
+}
+
+export function checkedTeamIdeaSplitUndo(raw: unknown): TeamIdeaSplitUndo {
+  const value = raw as TeamIdeaSplitUndo;
+  if (!fields(raw, 3) || value.action !== 'undo-split' || value.confirmed !== true || !uuid.test(value.ideaId)) throw Error(TEAM_ORDER_INVALID);
+  return value;
+}
+
+function checkedRole(split: IdeaSplitRole): IdeaSplitRole {
+  if (split?.role === 'source' && uuid.test(split.taskId) && uuid.test(split.ruleId) && typeof split.undo === 'boolean')
+    return { role: 'source', taskId: split.taskId, ruleId: split.ruleId, undo: split.undo };
+  if ((split?.role === 'task' || split?.role === 'rule') && uuid.test(split.sourceId)) return { role: split.role, sourceId: split.sourceId };
+  throw Error(TEAM_ORDER_INVALID);
+}
+
 /** Keeps the known fields only, so that a newer team server may send more. */
 export function checkedTeamIdeaList(raw: unknown, projectId: string): TeamIdeaList {
   const value = raw as TeamIdeaList | null;
   if (!value || value.projectId !== projectId || typeof value.texts !== 'boolean' ||
-      value.arrange !== undefined && value.arrange !== true || !Array.isArray(value.ideas) || value.ideas.length > limit)
+      [value.arrange, value.divide].some(flag => flag !== undefined && flag !== true) || !Array.isArray(value.ideas) || value.ideas.length > limit)
     throw Error(TEAM_ORDER_INVALID);
   const seen = new Set<string>();
   const ideas = value.ideas.map((row): TeamIdeaRow => {
@@ -194,10 +260,10 @@ export function checkedTeamIdeaList(raw: unknown, projectId: string): TeamIdeaLi
         row.excerpt !== undefined && (!value.texts || !line(row.excerpt, excerptLength)) ||
         [row.more, row.hidden].some(flag => flag !== undefined && (flag !== true || !value.texts))) throw Error(TEAM_ORDER_INVALID);
     seen.add(row.id);
-    const { id, title, list, collectedAt, taken, cardId, excerpt, more, hidden } = row;
-    return { id, title, list, collectedAt, taken, ...(cardId && { cardId }), ...(excerpt && { excerpt }), ...(more && { more }), ...(hidden && { hidden }) };
+    const { id, title, list, collectedAt, taken, cardId, excerpt, more, hidden, split } = row;
+    return { id, title, list, collectedAt, taken, ...(cardId && { cardId }), ...(excerpt && { excerpt }), ...(more && { more }), ...(hidden && { hidden }), ...(split !== undefined && { split: checkedRole(split) }) };
   });
-  return { projectId, texts: value.texts, ...(value.arrange && { arrange: true }), ideas };
+  return { projectId, texts: value.texts, ...(value.arrange && { arrange: true }), ...(value.divide && { divide: true }), ideas };
 }
 
 export function checkedTeamIdeaText(raw: unknown, id: string): TeamIdeaText {

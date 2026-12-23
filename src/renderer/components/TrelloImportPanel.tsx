@@ -296,7 +296,7 @@ export function TrelloImportPanel({ projectId, columns, mutate, onClose, destina
         </div>}
         <div ref={cardListRef} className="trello-card-list" aria-label={t('list')}>{shown.map((card) => <div className="trello-preview-item" key={card.sourceId}>
           <TrelloCardRow card={card} checked={selectedIds.includes(card.sourceId)} disabled={busy !== null} onToggle={() => toggle(card.sourceId)} />
-          {ideasTarget && card.importedIdeaId ? <button className="text-button" type="button" disabled={busy !== null} onClick={() => void compareSource(card.sourceId)}>{t('compare')}</button> : null}
+          {ideasTarget && card.importedIdeaId && card.sourceChange ? <button className="text-button" type="button" disabled={busy !== null} onClick={() => void compareSource(card.sourceId)}>{t('compare')}</button> : null}
         </div>)}{matchingCount === 0 ? <p className="list-empty">{t('noMatches')}</p> : null}</div>
         {matchingCount > PAGE_SIZE ? <nav className="trello-preview-pages" aria-label={t('pages')}><span>{t('pageOf', { from: currentPage * PAGE_SIZE + 1, to: Math.min((currentPage + 1) * PAGE_SIZE, matchingCount), total: matchingCount, page: currentPage + 1, pages: pageCount })}</span><div><button className="text-button" type="button" disabled={busy !== null || currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t('back')}</button><button className="text-button" type="button" disabled={busy !== null || currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)}>{t('next')}</button></div></nav> : null}
         {comparison ? <section className="trello-source-comparison" aria-label={t('comparison')}>

@@ -13,6 +13,22 @@ const preview: TrelloImportPreview = {
 };
 
 describe('Trello Ideas import flow', () => {
+  it('offers the comparison only for a card whose note is kept on this device', async () => {
+    const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
+    // The first card was divided in the shared collection. It is known, but there is no local note to compare.
+    const cards = [{ ...preview.cards[0]!, importedIdeaId: 'shared' }, { ...preview.cards[0]!, sourceId: 'source-b', importedIdeaId: 'local', sourceChange: 'same' as const }];
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', { trelloConnectionStatus: async () => ({ connected: true, memberName: 'Sample user' }), trelloSignInAvailable: async () => true,
+      trelloBoards: async () => [{ id: 'board-a', name: 'Synthetic Trello board' }], previewTrelloBoardIdeas: async () => ({ ...preview, eligible: 0, duplicates: 2, cards }) });
+    try {
+      await act(async () => { root.render(<TrelloImportPanel projectId="p" columns={columns} mutate={async <T,>(action: () => Promise<T>) => action()} destination="ideas" onClose={vi.fn()} />); });
+      await act(async () => { [...host.querySelectorAll('button')].find((button) => button.textContent?.includes('Karten anzeigen'))!.click(); });
+      const rows = [...host.querySelectorAll('.trello-preview-item')];
+      expect(rows.map((item) => item.textContent?.includes('Bereits im Ideenraum'))).toEqual([true, true]);
+      expect(rows.map((item) => item.querySelectorAll('button').length)).toEqual([0, 1]);
+    } finally { await act(async () => { root.unmount(); }); host.remove(); vi.unstubAllGlobals(); }
+  });
+
   it('collects selected Trello cards as ideas by default and offers the Ideas room afterwards', async () => {
     const host = document.createElement('div');
     document.body.append(host);

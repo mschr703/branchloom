@@ -2,7 +2,7 @@ import type { IdeaTransfer } from '../shared/idea-transfer';
 import type { PlanningChoice, PlanningScope } from '../shared/project-planning';
 import { TEAM_ORDER_INVALID } from '../shared/team-run-order';
 import type { TeamIdeaList, TeamTransferRequest, TeamTrelloScope } from '../shared/team-trello';
-import { finishTransfer, knownChoices, knownReview, pendingTransfer } from './project-planning-held';
+import { finishTransfer, knownChoices, knownReview, pendingTransfer, rememberSharedRules } from './project-planning-held';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 
@@ -13,6 +13,7 @@ const planningScope = ({ projectId, workspaceId, expectedMemberId }: TeamTrelloS
 export async function sharedIdeas(store: StudioStore, remote: Pick<TeamRemoteClient, 'teamIdeas'>, scope: TeamTrelloScope): Promise<TeamIdeaList | undefined> {
   const list = await remote.teamIdeas(scope);
   if (!list) return undefined;
+  rememberSharedRules(store, planningScope(scope), list.ideas.flatMap(idea => idea.split?.role === 'rule' && !idea.taken ? idea.id : []));
   const known = new Map(knownChoices(store, planningScope(scope)).map(row => [row.id, row]));
   return { ...list, ideas: list.ideas.map(idea => {
     const review = idea.taken ? undefined : knownReview(idea.title, known.get(idea.id));

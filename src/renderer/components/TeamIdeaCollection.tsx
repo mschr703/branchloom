@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { ArrowRight, ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import type { TeamIdeaList, TeamIdeaRow, TeamTrelloScope } from '../../shared/team-trello';
+import { ideaPassages } from '../../shared/idea-split';
 import { languageLocale } from '../language';
 import { boardLabels } from '../board-language';
 import { knownFilters, matchesKnown, type KnownFilter } from '../idea-filters';
 import { useUiLanguage } from '../ui-language';
 import { IdeaTransferUndo } from './IdeaTransferUndo';
 import { useTeamIdeaOrder } from './TeamIdeaMove';
+import { TeamIdeaDivide, TeamIdeaParts } from './TeamIdeaSplit';
 import { ideasCopy } from './ideas-language';
+import { ideaSplitText } from './idea-split-language';
 import { planningText } from './project-planning-language';
 import { teamKnowledgeText } from './team-knowledge-language';
 import { teamTrelloText } from './team-trello-import-language';
@@ -38,6 +41,10 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
   const [limit, setLimit] = useState(PAGE);
   const [arranging, setArranging] = useState(false);
   const [lost, setLost] = useState(false);
+  const [dividing, setDividing] = useState<string>();
+  const [done, setDone] = useState<'done' | 'undone'>();
+  /** The idea that gets the focus as soon as the list shows it. */
+  const next = useRef<string>(undefined);
   useEffect(() => {
     if (typeof window.studio.teamIdeas !== 'function') return;
     let active = true, loadedAt = 0;
@@ -57,7 +64,9 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
   }, [workspaceId, projectId, expectedMemberId, version, epoch]);
 
   const list = result?.list, ideas = list?.ideas ?? [];
-  const shownIn = (idea: TeamIdeaRow, value: Stage) => value === 'all' || idea.taken === (value === 'board');
+  // A divided original lives on in its parts. It is neither open nor on the board.
+  const stageOf = (idea: TeamIdeaRow): Stage => idea.split?.role === 'source' ? 'all' : idea.taken ? 'board' : 'open';
+  const shownIn = (idea: TeamIdeaRow, value: Stage) => value === 'all' || stageOf(idea) === value;
   const lists = useMemo(() => {
     const counts = new Map<string, number>();
     for (const idea of ideas) if (idea.list) counts.set(idea.list, (counts.get(idea.list) ?? 0) + (shownIn(idea, stage) ? 1 : 0));
@@ -78,14 +87,34 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
     },
     onLost() { setLost(true); reload(); } });
   // Only open ideas wait for a decision. The board has its own order.
-  const mayArrange = !!list?.arrange && stage === 'open' && (arranging || hits.length > 1), active = mayArrange && arranging;
+  const editing = hits.some(idea => idea.id === dividing);
+  const mayArrange = !!list?.arrange && stage === 'open' && !editing && (arranging || hits.length > 1), active = mayArrange && arranging;
+  function showAll(value: Stage) { setStage(value); setSource('all'); setKnown('all'); setQuery(''); setLimit(PAGE); }
+  function show(id: string, value: Stage) { next.current = id; showAll(value); }
+  useLayoutEffect(() => {
+    const index = next.current ? hits.findIndex(idea => idea.id === next.current) : -1;
+    if (index < 0) return;
+    if (index >= limit) return setLimit(index + 1);
+    next.current = undefined;
+    const item = order.list.current?.children[index] as HTMLElement | undefined;
+    (item?.querySelector<HTMLElement>('button.team-idea-title') ?? item)?.focus();
+  });
+  /** The parts stand where the original was. No filter may hide the result. */
+  const split = async (ideaId: string, parts: Pick<Parameters<typeof window.studio.splitTeamIdea>[0], 'task' | 'rule'>) => {
+    const { ruleId } = await window.studio.splitTeamIdea({ workspaceId, projectId, expectedMemberId, ideaId, ...parts });
+    setDividing(undefined); setDone('done'); show(ruleId, 'open'); reload();
+  };
+  const reunite = async (ideaId: string) => {
+    await window.studio.undoTeamIdeaSplit({ workspaceId, projectId, expectedMemberId, ideaId });
+    setDone('undone'); show(ideaId, 'open'); reload();
+  };
 
   if (result?.failed) return <section className="team-ideas" aria-label={trello('collection')}><p role="alert">{trello('listGone')}{' '}
     <button type="button" className="text-button" onClick={reload}>{t.retry}</button></p></section>;
   const wayBack = result && undo && (stage === 'board' || undo.justTransferred && stage === 'open' || !ideas.length) &&
     <IdeaTransferUndo key={stage} projectId={projectId} team={{ workspaceId, expectedMemberId }} language={language} ideas={version} disabled={undo.disabled}
       onBusy={undo.onBusy} onUndone={async () => undo.onUndone()} onOpenCard={cardId => onOpenCard?.(cardId)}
-      onShowOpen={stage === 'open' ? undefined : () => { setStage('open'); setSource('all'); setKnown('all'); setQuery(''); setLimit(PAGE); }} />;
+      onShowOpen={stage === 'open' ? undefined : () => showAll('open')} />;
   if (!ideas.length) return wayBack || null;
   return <section className="team-ideas" aria-label={trello('collection')}>
     <header>
@@ -119,17 +148,20 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
     {!list!.texts && <small className="team-idea-rule">{trello('textsFor')}</small>}
     {active && <small className="team-idea-rule">{trello('orderFor')}</small>}
     {lost && <p role="alert" className="team-idea-lost">{trello('orderLost')}</p>}
-    <p className="sr-only" aria-live="polite">{active && order.placed}</p>
+    <p className="sr-only" aria-live="polite">{active ? order.placed : done && ideaSplitText(language, true)(done)}</p>
     {!hits.length ? <p role="status">{t.noMatches}</p> : <ul ref={order.list} className={[list!.texts && 'readable', active && 'arranging'].filter(Boolean).join(' ') || undefined}>{hits.slice(0, limit).map(idea =>
       <TeamIdea key={idea.id} idea={idea} scope={{ workspaceId, projectId, expectedMemberId }} locale={locale} onOpenCard={onOpenCard}
-        {...(active && { row: order.row(idea), controls: order.controls(idea) })} />)}</ul>}
+        {...(active && { row: order.row(idea), controls: order.controls(idea) })}
+        parts={idea.split && <TeamIdeaParts split={idea.split} find={id => ideas.find(item => item.id === id)} onShow={item => show(item.id, stageOf(item))} onUndo={() => reunite(idea.id)} onFailed={reload} />}
+        {...(list!.divide && !active && !idea.taken && !idea.split && { divide: { editing: idea.id === dividing, onFailed: reload, onSplit: parts => split(idea.id, parts),
+          onEditing(value) { setDone(undefined); setDividing(value ? idea.id : undefined); } } })} />)}</ul>}
     {hits.length > limit && <button type="button" className="text-button team-idea-more" onClick={() => setLimit(value => value + PAGE)}>
       {common('more')} <span>{hits.length - limit}</span></button>}
   </section>;
 }
 
-function TeamIdea({ idea, scope, locale, onOpenCard, row, controls }: { idea: TeamIdeaRow; scope: TeamTrelloScope; locale: string; onOpenCard?: Props['onOpenCard'];
-  row?: ComponentProps<'li'>; controls?: ReactNode }) {
+function TeamIdea({ idea, scope, locale, onOpenCard, row, controls, parts, divide }: { idea: TeamIdeaRow; scope: TeamTrelloScope; locale: string; onOpenCard?: Props['onOpenCard'];
+  row?: ComponentProps<'li'>; controls?: ReactNode; parts?: ReactNode; divide?: Omit<ComponentProps<typeof TeamIdeaDivide>, 'title' | 'text'> }) {
   const language = useUiLanguage();
   const t = ideasCopy[language], trello = teamTrelloText(language);
   const { review } = idea;
@@ -152,20 +184,24 @@ function TeamIdea({ idea, scope, locale, onOpenCard, row, controls }: { idea: Te
   }
   const Chevron = open ? ChevronDown : ChevronRight;
   const { cardId } = idea;
-  return <li {...row}>
+  // A short text is already complete in the row. Opening it only helps when it can be divided.
+  const openable = idea.more || !!divide && ideaPassages(idea.excerpt ?? '').length > 1;
+  return <li tabIndex={-1} {...row}>
     <div className="team-idea-main">
-      {idea.more ? <button type="button" className="team-idea-title" aria-expanded={open} onClick={toggle}>
+      {openable ? <button type="button" className="team-idea-title" aria-expanded={open} onClick={toggle}>
         <Chevron size={15} aria-hidden /><strong><bdi>{idea.title}</bdi></strong></button>
         : <div className="team-idea-title"><strong><bdi>{idea.title}</bdi></strong></div>}
       {known && <small className="team-idea-known"><bdi>{known}</bdi></small>}
-      {!open && idea.excerpt && <p><bdi>{idea.excerpt}</bdi></p>}
+      {!(open && openable) && idea.excerpt && <p><bdi>{idea.excerpt}</bdi></p>}
       {idea.hidden && <p title={trello('lockedWhy')}>{trello('locked')}</p>}
-      {open && (text === undefined ? <p role="status">{trello('textLoading')}</p>
+      {parts}
+      {open && openable && (text === undefined ? <p role="status">{trello('textLoading')}</p>
         : text === null ? <p role="alert">{trello('textGone')} <button type="button" className="text-button" onClick={() => void read()}>{t.retry}</button></p>
-          : <div className="team-idea-text" tabIndex={0} role="region" aria-label={idea.title}>{text}</div>)}
+          : <>{!divide?.editing && <div className="team-idea-text" tabIndex={0} role="region" aria-label={idea.title}>{text}</div>}
+            {divide && <TeamIdeaDivide title={idea.title} text={text} {...divide} />}</>)}
     </div>
     <div className="team-idea-origin">
-      <small>{[idea.list, idea.taken ? t.inBoard : new Date(idea.collectedAt).toLocaleDateString(locale)].filter(Boolean).join(' · ')}</small>
+      <small>{[idea.list, idea.split?.role === 'source' ? ideaSplitText(language, true)('dividedShort') : idea.taken ? t.inBoard : new Date(idea.collectedAt).toLocaleDateString(locale)].filter(Boolean).join(' · ')}</small>
       {cardId && onOpenCard && <button type="button" className="text-button" aria-label={t.cardLink.replace('{title}', () => idea.title)}
         onClick={() => onOpenCard(cardId)}>{t.openCard} <ArrowRight size={14} aria-hidden /></button>}
     </div>

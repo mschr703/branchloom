@@ -615,6 +615,8 @@ export interface StudioAPI {
   teamIdeas(input: import('./team-trello').TeamTrelloScope): Promise<import('./team-trello').TeamIdeaList | undefined>;
   teamIdeaText(input: import('./team-trello').TeamTrelloScope & { ideaId: string }): Promise<import('./team-trello').TeamIdeaText>;
   /** Only where the list says that this person may arrange it. */
+  splitTeamIdea(input: import('./team-trello').TeamTrelloScope & Omit<import('./team-trello').TeamIdeaSplit, 'action' | 'confirmed'>): Promise<import('./idea-split').IdeaSplitResult>;
+  undoTeamIdeaSplit(input: import('./team-trello').TeamTrelloScope & { ideaId: string }): Promise<void>;
   orderTeamIdea(input: import('./team-trello').TeamTrelloScope & Omit<import('./team-trello').TeamIdeaOrder, 'action'>): Promise<void>;
   teamTransfer(input: import('./team-trello').TeamTransferRequest): Promise<import('./idea-transfer').IdeaTransfer | null | undefined>;
   previewTeamTrelloIdeas(input: import('./team-trello').TeamTrelloInput): Promise<TrelloImportPreview>;

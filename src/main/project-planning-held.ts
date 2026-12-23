@@ -7,6 +7,7 @@ import type { StudioStore } from './store';
 const owner = ({projectId, team}: PlanningScope) => JSON.stringify([projectId, team?.workspaceId, team?.expectedMemberId]);
 const key = (scope: PlanningScope) => 'held-ideas/' + owner(scope);
 const pendingKey = (scope: PlanningScope) => 'pending-ideas/' + owner(scope);
+const rulesKey = (scope: PlanningScope) => 'shared-rules/' + owner(scope);
 const invalid = 'Invalid planning choice.';
 
 function choices(rows: PlanningChoice[]) {
@@ -68,8 +69,22 @@ export function knownReview(title: string, choice?: PlanningChoice): { kind?: Pl
 
 /** Whoever divided a mixed note has already said that this part is a rule. A later explicit choice still wins. */
 function dividedRules(store: StudioStore, scope: PlanningScope): PlanningChoice[] {
-  return scope.team ? [] : [...ideaSplitRoles(store.db, scope.projectId)].filter(([, split]) => split.role === 'rule')
-    .map(([id]) => ({id, kind:'concept', timing:'later', priority:'none'}));
+  const ids = scope.team ? sharedRules(store, scope) : [...ideaSplitRoles(store.db, scope.projectId)].flatMap(([id, split]) => split.role === 'rule' ? id : []);
+  return ids.map(id => ({id, kind:'concept', timing:'later', priority:'none'}));
+}
+
+function sharedRules(store: StudioStore, scope: PlanningScope): string[] {
+  const raw = store.db.prepare('SELECT value_json FROM settings WHERE key=?').pluck().get(rulesKey(scope));
+  return typeof raw === 'string' ? JSON.parse(raw) as string[] : [];
+}
+
+/** The planning answer of the team server has no place for this, and an older app would refuse a new field there.
+ * The shared list is always read first, so its rules are kept here. Identifiers only. */
+export function rememberSharedRules(store: StudioStore, scope: PlanningScope, ids: string[]) {
+  if (JSON.stringify(ids) === JSON.stringify(sharedRules(store, scope))) return;
+  if (!ids.length) store.db.prepare('DELETE FROM settings WHERE key=?').run(rulesKey(scope));
+  else store.db.prepare('INSERT INTO settings(key,value_json) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json')
+    .run(rulesKey(scope), JSON.stringify(ids));
 }
 
 /** Keep no titles, goals, descriptions or reasons. The confirmed topic is the only name that stays.

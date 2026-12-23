@@ -1,3 +1,5 @@
+import type { IdeaPart, IdeaSplitRole } from './idea-split';
+
 export type TeamTrelloItem = { sourceId:string; title:string; description:string; listName:string|null };
 export type TeamTrelloChange =
   | { action:'check'; sourceIds:string[] }
@@ -12,12 +14,17 @@ export type TeamIdeaRow = {
   excerpt?:string; more?:true;
   /** The text looks like access data and stays on the team server. */
   hidden?:true;
+  /** A mixed idea and its two parts. The original is taken, because its text lives on in the parts. */
+  split?:IdeaSplitRole;
   /** What this person decided while planning. It comes from this device and never travels to the team server. */
   review?:{ kind?:import('./project-planning').PlanningKind; area?:string; priority?:import('./types').CardPriority };
 };
-/** texts tells whether this reader may open descriptions at all, arrange whether they may change the order for everyone. */
-export type TeamIdeaList = { projectId:string; texts:boolean; arrange?:true; ideas:TeamIdeaRow[] };
+/** texts tells whether this reader may open descriptions at all, arrange whether they may change the order for everyone,
+ * and divide whether they may split a mixed idea. */
+export type TeamIdeaList = { projectId:string; texts:boolean; arrange?:true; divide?:true; ideas:TeamIdeaRow[] };
 export type TeamIdeaOrder = { action:'order'; ideaId:string; targetId:string; after:boolean };
+export type TeamIdeaSplit = { action:'split'; ideaId:string; task:IdeaPart; rule:IdeaPart; confirmed:true };
+export type TeamIdeaSplitUndo = { action:'undo-split'; ideaId:string; confirmed:true };
 export type TeamIdeaText = { id:string; description:string };
 export type TeamTrelloScope = { projectId:string; workspaceId:string; expectedMemberId:string };
 export type TeamTrelloInput = TeamTrelloScope & (

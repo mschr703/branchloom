@@ -1,6 +1,7 @@
 import { pendingReview, teamReviewPayload } from './board-reviews';
-import { checkedTeamIdeaList, checkedTeamIdeaText, checkedTeamTrelloChange, checkedTeamTrelloResult } from './team-trello-ideas';
-import type { TeamIdeaList, TeamIdeaOrder, TeamIdeaText, TeamTrelloChange, TeamTrelloResult, TeamTrelloScope } from '../shared/team-trello';
+import { checkedTeamIdeaList, checkedTeamIdeaSplit, checkedTeamIdeaSplitUndo, checkedTeamIdeaText, checkedTeamTrelloChange, checkedTeamTrelloResult } from './team-trello-ideas';
+import type { TeamIdeaList, TeamIdeaOrder, TeamIdeaSplit, TeamIdeaSplitUndo, TeamIdeaText, TeamTrelloChange, TeamTrelloResult, TeamTrelloScope } from '../shared/team-trello';
+import type { IdeaSplitResult } from '../shared/idea-split';
 import { checkedTeamIdeaOrder } from './team-idea-order';
 import { checkedReturnedIdeas, checkedTeamTransfer, TEAM_TRANSFER_ANSWER_BYTES } from './team-idea-transfer';
 import type { IdeaTransfer, ReturnedIdea } from '../shared/idea-transfer';
@@ -2412,10 +2413,26 @@ export class TeamRemoteClient {
 
   /** Only the list tells whether this team server can keep an order. Without that right the view never gets here. */
   async orderTeamIdea({ workspaceId, projectId, expectedMemberId, ...move }: TeamTrelloScope & Omit<TeamIdeaOrder, 'action'>): Promise<void> {
+    const answer = await this.changeTeamIdea({ workspaceId, projectId, expectedMemberId }, checkedTeamIdeaOrder({ action: 'order', ...move }));
+    if (answer.ordered !== true) throw Error(TEAM_ORDER_INVALID);
+  }
+
+  async splitTeamIdea({ workspaceId, projectId, expectedMemberId, ...parts }: TeamTrelloScope & Omit<TeamIdeaSplit, 'action' | 'confirmed'>): Promise<IdeaSplitResult> {
+    const change = checkedTeamIdeaSplit({ action: 'split', confirmed: true, ...parts });
+    const { taskId, ruleId } = await this.changeTeamIdea({ workspaceId, projectId, expectedMemberId }, change);
+    if (!coordinationId(taskId) || !coordinationId(ruleId)) throw Error(TEAM_ORDER_INVALID);
+    return { taskId, ruleId };
+  }
+
+  async undoTeamIdeaSplit({ ideaId, ...scope }: TeamTrelloScope & { ideaId: string }): Promise<void> {
+    if ((await this.changeTeamIdea(scope, checkedTeamIdeaSplitUndo({ action: 'undo-split', ideaId, confirmed: true }))).restored !== true) throw Error(TEAM_ORDER_INVALID);
+  }
+
+  private async changeTeamIdea({ workspaceId, projectId, expectedMemberId }: TeamTrelloScope, change: TeamIdeaOrder | TeamIdeaSplit | TeamIdeaSplitUndo) {
     if (![workspaceId, expectedMemberId, projectId].every(coordinationId)) throw Error(TEAM_ORDER_INVALID);
-    const answer = record(await this.projectRead({ workspaceId, expectedMemberId }, '/v1/projects/' + projectId + '/trello-ideas',
-      checkedTeamIdeaOrder({ action: 'order', ...move }), 15_000, 256));
-    if (answer?.projectId !== projectId || answer.ordered !== true) throw Error(TEAM_ORDER_INVALID);
+    const answer = record(await this.projectRead({ workspaceId, expectedMemberId }, '/v1/projects/' + projectId + '/trello-ideas', { ...change }, 15_000, 256));
+    if (answer?.projectId !== projectId) throw Error(TEAM_ORDER_INVALID);
+    return answer;
   }
 
   async teamIdeaText(input: TeamTrelloScope & { ideaId: string }): Promise<TeamIdeaText> {
@@ -3570,6 +3587,7 @@ export class TeamRemoteClient {
       if ([404, 405, 501].includes(response.status)) throw Error('Dieser Teamserver unterstützt noch keine Lesekopie.');
       if (response.status === 413) throw Error(SNAPSHOT_TOO_LARGE);
     }
+    if (response.status === 423 && path.endsWith('/trello-ideas')) throw Error(TEAM_ORDER_LOCKED);
     if (!response.ok && (path.endsWith('/project-planning') || path.endsWith('/idea-transfer'))) {
       if (response.status === 422) throw Error(TEAM_ORDER_CYCLE);
       if (response.status === 423) throw Error(TEAM_ORDER_LOCKED);

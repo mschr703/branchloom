@@ -11,6 +11,7 @@ import { projectPauseRequested } from './project-pause';
 import { sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
 import { arrangeTeamIdeas } from './team-idea-order';
+import { dividedTeamIdeas } from './team-idea-split';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { acceptTeamWhiteboardPromotion, previewTeamWhiteboardPromotion, readTeamWhiteboard } from './team-whiteboard';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
@@ -68,9 +69,11 @@ function inventory(store: StudioStore, projectId: string, credential: string, in
     FROM team_trello_ideas t LEFT JOIN trello_imports i ON i.project_id=t.project_id AND i.source_id=t.source_id
     WHERE t.project_id=? ORDER BY t.rowid`);
   const trello = new Map<string, TrelloIdea>();
-  const boardIds = new Set(board.nodes.map(node => node.id));
+  const boardIds = new Set(board.nodes.map(node => node.id)), divided = dividedTeamIdeas(db, projectId);
   for (const row of sources.iterate(projectId) as Iterable<TrelloIdea>) {
     hash.update(JSON.stringify(row));
+    // Its two parts stand for the original. It is no confirmed transfer.
+    if (divided.has(row.id)) { excluded.locked++; continue; }
     if (row.promoted_at || row.card_id || row.imported) { excluded.completed++; continue; }
     if (boardIds.has(row.id)) throw Error(TEAM_ORDER_INVALID);
     if (suspiciousTeamPlanText(row.title) || (row.list_name && suspiciousTeamPlanText(row.list_name))) {

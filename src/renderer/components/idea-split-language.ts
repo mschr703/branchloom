@@ -38,4 +38,36 @@ const labels = {
   original: line('Ursprüngliche Notiz', 'Original note', 'Note d’origine', '原笔记', 'Исходная заметка'),
 };
 
-export const ideaSplitText = (language: LanguagePreference) => (key: keyof typeof labels) => labels[key][language];
+/** The shared collection speaks of ideas instead of notes and says that everybody gets the result. */
+const team = {
+  intro: line('Steckt beides in dieser Idee, werden daraus zwei. Das Original bleibt unverändert.',
+    'If this idea holds both, it becomes two ideas. The original stays unchanged.',
+    'Si cette idée contient les deux, elle devient deux idées. L’original reste inchangé.',
+    '如果这个创意同时包含两者，可以拆成两个。原创意保持不变。',
+    'Если в идее есть и то и другое, из неё получатся две. Оригинал не изменится.'),
+  save: line('Zwei Ideen anlegen', 'Create two ideas', 'Créer deux idées', '创建两个创意', 'Создать две идеи'),
+  saveHint: line('Beide bleiben offene Ideen für das ganze Team. Eine Karte entsteht erst mit der Übernahme.',
+    'Both stay open ideas for the whole team. A card is only created with the transfer.',
+    'Les deux restent des idées ouvertes pour toute l’équipe. Une carte n’est créée que lors du transfert.',
+    '两者都是整个团队可见的未处理创意，只有在转移后才会创建卡片。', 'Обе останутся открытыми идеями для всей команды. Карточка появится только после переноса.'),
+  undoHint: line('Entfernt die beiden Teile für das ganze Team. Das Original ist danach wieder offen.', 'Removes both parts for the whole team. The original is open again afterwards.',
+    'Supprime les deux parties pour toute l’équipe. L’original redevient ouvert.', '为整个团队删除两个部分，原创意将重新变为未处理。',
+    'Удалит обе части для всей команды. Оригинал снова станет открытым.'),
+  ruleOf: line('Regel aus', 'Rule from', 'Règle tirée de', '规则，来自', 'Правило из'),
+  taskOf: line('Aufgabe aus', 'Task from', 'Tâche tirée de', '任务，来自', 'Задача из'),
+  dividedShort: line('Aufgeteilt', 'Split', 'Séparée', '已拆分', 'Разделена'),
+  done: line('Regel und Aufgabe sind angelegt.', 'Rule and task have been created.', 'La règle et la tâche sont créées.', '规则和任务已创建。', 'Правило и задача созданы.'),
+  undone: line('Die Teilung ist zurückgenommen.', 'The split has been undone.', 'La séparation est annulée.', '已撤销拆分。', 'Разделение отменено.'),
+  lost: line('Die Teilung wurde nicht bestätigt. Prüfe die Verbindung und versuche es erneut.', 'The split was not confirmed. Check your connection and try again.',
+    'La séparation n’a pas été confirmée. Vérifiez votre connexion et réessayez.', '拆分未得到确认。请检查连接后重试。', 'Разделение не подтверждено. Проверьте подключение и повторите попытку.'),
+  blocked: line('Das Projekt ist angehalten oder die Warteschlange läuft. Versuche es danach erneut.', 'The project is paused or its queue is running. Try again afterwards.',
+    'Le projet est en pause ou sa file d’attente est en cours. Réessayez ensuite.', '项目已暂停或队列正在运行。请稍后重试。', 'Проект приостановлен или выполняется очередь. Повторите попытку позже.'),
+};
+
+type Label = keyof typeof labels;
+export function ideaSplitText(language: LanguagePreference, shared: true): (key: Label | keyof typeof team) => string;
+export function ideaSplitText(language: LanguagePreference, shared?: boolean): (key: Label) => string;
+export function ideaSplitText(language: LanguagePreference, shared = false) {
+  const all: Record<string, ReturnType<typeof line>> = shared ? { ...labels, ...team } : labels;
+  return (key: string) => all[key]![language];
+}

@@ -45,8 +45,9 @@ export function acceptTrelloIdeas(store: StudioStore, input: {
     const existingIdea = store.db.prepare('SELECT 1 FROM trello_idea_imports WHERE project_id = ? AND source_id = ?');
     const insert = store.db.prepare('INSERT INTO trello_idea_imports (project_id, source_id, idea_id, imported_at, source_title, source_body) VALUES (?, ?, ?, ?, ?, ?)');
     for (const sourceId of input.sourceIds) {
-      if (existingCard.get(input.projectId, sourceId) || existingIdea.get(input.projectId, sourceId)) { skippedDuplicateIds.push(sourceId); continue; }
       const card = cards.get(sourceId)!;
+      // The preview also knows a card whose two parts wait in the shared collection.
+      if (card.importedIdeaId || existingCard.get(input.projectId, sourceId) || existingIdea.get(input.projectId, sourceId)) { skippedDuplicateIds.push(sourceId); continue; }
       const notes = ideaNotes(card);
       const saved = saveIdea(store, { projectId: input.projectId, title: card.title, body: notes, category: input.category, turns: [] });
       insert.run(input.projectId, sourceId, saved.id, new Date().toISOString(), card.title, notes);

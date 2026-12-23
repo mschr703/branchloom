@@ -75,6 +75,7 @@ import { attachmentAvailable, canOpenAttachment, checkedAttachmentPath, MAX_CARD
 import { installWhiteboard } from './whiteboard';
 import { installWhiteboardImages } from './whiteboard-images';
 import { installTeamWhiteboard } from './team-whiteboard';
+import { TEAM_SPLIT_SOURCES } from './team-idea-split';
 import { installTeamTrelloIdeas } from './team-trello-ideas';
 import { installTeamRunHandoff } from './team-run-handoff';
 import { installTeamFollowStarts } from './team-follow-start';
@@ -1230,7 +1231,7 @@ export class StudioStore {
     this.project(input.projectId);
     const parsed = parseTrelloBoard(input.json);
     const imported = new Map((this.db.prepare('SELECT source_id, card_id FROM trello_imports WHERE project_id = ?').all(input.projectId) as Array<{ source_id: string; card_id: string }>).map((row) => [row.source_id, row.card_id]));
-    const importedIdeas = new Map((this.db.prepare('SELECT source_id, idea_id FROM trello_idea_imports WHERE project_id = ?').all(input.projectId) as Array<{ source_id: string; idea_id: string }>).map((row) => [row.source_id, row.idea_id]));
+    const importedIdeas = new Map((this.db.prepare(`SELECT source_id, idea_id FROM trello_idea_imports WHERE project_id = ? UNION ALL ${TEAM_SPLIT_SOURCES}`).all(input.projectId, input.projectId) as Array<{ source_id: string; idea_id: string }>).map((row) => [row.source_id, row.idea_id]));
     const cards = parsed.cards.map((item) => ({ ...item, importedCardId: imported.get(item.sourceId) ?? null, importedIdeaId: importedIdeas.get(item.sourceId) ?? null }));
     return {
       fingerprint: parsed.fingerprint,
@@ -1274,8 +1275,9 @@ export class StudioStore {
       const lookup = this.db.prepare('SELECT card_id FROM trello_imports WHERE project_id = ? AND source_id = ?');
       const ideaLookup = this.db.prepare('SELECT idea_id FROM trello_idea_imports WHERE project_id = ? AND source_id = ?');
       const insert = this.db.prepare('INSERT INTO trello_imports (project_id, source_id, card_id, imported_at) VALUES (?, ?, ?, ?)');
+      const divided = new Set(this.db.prepare(TEAM_SPLIT_SOURCES).pluck().all(input.projectId));
       for (const sourceId of input.sourceIds) {
-        if (lookup.get(input.projectId, sourceId) || ideaLookup.get(input.projectId, sourceId)) {
+        if (lookup.get(input.projectId, sourceId) || ideaLookup.get(input.projectId, sourceId) || divided.has(sourceId)) {
           skippedDuplicateIds.push(sourceId);
           continue;
         }
