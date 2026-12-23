@@ -2,6 +2,8 @@
    Keep the old storage keys and browser partition so existing projects survive the rename. */
 /* styles.css loads later and also sets a typeface, so every design needs this one here. */
 :root[data-theme] { font-family: 'IBM Plex Sans Variable', 'Segoe UI', sans-serif; }
+/* The line under an active tab. As an inset shadow it left a faint line at its sides wherever Windows scales the window. */
+:root { --tab-line: linear-gradient(currentColor, currentColor) bottom / 100% 2px no-repeat; }
 
 :root,
 :root[data-theme='light'],
