@@ -41,6 +41,7 @@ When it is on, Branchloom registers one task for the signed-in Windows user in t
 - **No connection:** Branchloom tries again for about half a minute. After that, it shows only the last confirmed time, says when that was confirmed and states that the current status could not be checked. It does not show the title.
 - **Quiet hours and lead time:** The same rules as in the bell apply, including clock changes. A reminder that would leave quiet hours after the event has ended is dropped.
 - **Lock screen:** While Windows is locked or its state is unknown, the notification shows only the time.
+- **Do Not Disturb:** Windows then puts the reminder in the notification center without showing it on the screen. On Windows 11, the settings read this state (`NotificationMode`) and say so. On Windows 10, or without a clear answer, only the general sentence stays. Branchloom never changes this Windows setting.
 
 Each event time is announced at most once per device. Snoozing in the bell asks for exactly one more reminder; dismissing it there also stops the notification. The choice is saved before the notification is shown, so a crash can lose one reminder but cannot repeat it. If Windows refuses a notification, the next check tries again and the settings name the problem.
 

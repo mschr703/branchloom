@@ -13,6 +13,8 @@ export interface BackgroundReminderStatus {
   startedByWindowsAt: string | null;
   lastCheck: { at: string; /** Every saved team answered. */ complete: boolean } | null;
   problem: 'schedule' | 'notification' | 'connections' | null;
+  /** Windows said that Do Not Disturb is on. Missing when it is off or unknown. */
+  quiet?: true;
 }
 
 /** Choices made in this window. The main process validates and stores a copy without event text. */

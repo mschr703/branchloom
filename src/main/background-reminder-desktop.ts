@@ -61,7 +61,8 @@ export class ReminderDesktop {
 
   /** `show` returns false until the window can receive a target. `listen` registers this app for clicks in Windows. */
   constructor(private readonly reminders: BackgroundReminders, private readonly startNow: () => Promise<void>,
-    private readonly show: (target: TeamReminderTarget) => boolean, private readonly listen: () => void) {}
+    private readonly show: (target: TeamReminderTarget) => boolean, private readonly listen: () => void,
+    private readonly quiet?: () => boolean | null) {}
 
   start(): void {
     this.schedule(START_MS);
@@ -94,7 +95,11 @@ export class ReminderDesktop {
     this.schedule(Math.max(1_000, Math.min(REGULAR_MS, next ? next.getTime() - Date.now() : REGULAR_MS)));
   }
 
-  status(): Promise<BackgroundReminderStatus> { return this.reminders.status(); }
+  async status(): Promise<BackgroundReminderStatus> { return this.withQuiet(await this.reminders.status()); }
+
+  private withQuiet(status: BackgroundReminderStatus): BackgroundReminderStatus {
+    return status.enabled && this.quiet?.() === true ? { ...status, quiet: true } : status;
+  }
 
   async save(input: BackgroundReminderChoices): Promise<BackgroundReminderStatus> {
     const status = await this.reminders.save(input);
@@ -106,7 +111,7 @@ export class ReminderDesktop {
       void this.startNow().catch(() => undefined);
     }
     void this.look();
-    return status;
+    return this.withQuiet(status);
   }
 
   async startedByWindows(): Promise<void> {

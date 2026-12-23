@@ -5,6 +5,7 @@ import { isAbsolute, join } from 'node:path';
 import { userInfo } from 'node:os';
 import { ReminderDesktop, REMINDER_CHECK, claimProfile, isReminderCheck, runReminderCheck } from './background-reminder-desktop';
 import { reminderReader } from './background-reminder-source';
+import { WindowsQuietMode } from './background-reminder-quiet';
 import { WindowsReminderTask } from './background-reminder-task';
 import { BackgroundReminders, type ReminderToast } from './background-reminders';
 import { TeamConnectionStore } from './team-connection-store';
@@ -87,12 +88,13 @@ function create(connections: TeamConnectionStore, remote: TeamRemoteClient, data
 export function createReminderDesktop(connections: TeamConnectionStore, remote: TeamRemoteClient, database: Database.Database,
   ownProfile: boolean, show: (target: TeamReminderTarget) => boolean): ReminderDesktop {
   const { reminders, task } = create(connections, remote, () => database, ownProfile);
+  const quiet = process.platform === 'win32' ? new WindowsQuietMode({ systemRoot: process.env.SystemRoot ?? 'C:\\Windows' }) : null;
   const desktop = new ReminderDesktop(reminders, async () => { await task?.startNow(); }, show, () => {
     // Also receives the click that started Branchloom, and clicks on notifications from an earlier check.
     if (process.platform === 'win32') Notification.handleActivation((details) => {
       void desktop.activated(details.arguments).catch(() => undefined);
     });
-  });
+  }, () => quiet?.current() ?? null);
   if (task) desktop.start();
   return desktop;
 }

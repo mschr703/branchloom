@@ -93,7 +93,7 @@ describe('open desktop', () => {
   const choices = { preferences: DEFAULT_TEAM_REMINDER_PREFERENCES, language: 'de' as const, dismissed: [], snoozed: {} };
   const target: TeamReminderTarget = { workspaceId: 'w', projectId: 'p', memberId: 'm', eventId: 'e', startsAt: 's' };
 
-  function desktop(status = on, next: Date | null = null) {
+  function desktop(status = on, next: Date | null = null, quiet: () => boolean | null = () => null) {
     const reminders = { status: vi.fn(async () => status), save: vi.fn(async () => status), check: vi.fn(async () => undefined),
       startedByWindows: vi.fn(async () => undefined), next: vi.fn(async () => next), pause: vi.fn(async () => undefined),
       target: vi.fn(async (value: string) => value === 'known' ? target : null) };
@@ -102,7 +102,7 @@ describe('open desktop', () => {
     const listen = vi.fn();
     let ready = true;
     const service = new ReminderDesktop(reminders as unknown as BackgroundReminders, startNow,
-      (item) => { if (ready) sent.push(item); return ready; }, listen);
+      (item) => { if (ready) sent.push(item); return ready; }, listen, quiet);
     return { reminders, sent, startNow, listen, service, setReady: (value: boolean) => { ready = value; } };
   }
 
@@ -193,5 +193,16 @@ describe('open desktop', () => {
     expect(sent).toEqual([target]);
     await service.activated('unknown');
     expect(sent).toHaveLength(1);
+  });
+
+  it('passes on Do Not Disturb only when Windows says so, and does not ask while reminders are off', async () => {
+    const quiet = vi.fn<() => boolean | null>(() => true);
+    expect(await desktop(on, null, quiet).service.status()).toEqual({ ...on, quiet: true });
+    expect(await desktop(on, null, quiet).service.save(choices)).toEqual({ ...on, quiet: true });
+    expect(await desktop(on, null, () => false).service.status()).toEqual(on);
+    expect(await desktop(on, null, () => null).service.status()).toEqual(on);
+    quiet.mockClear();
+    expect(await desktop({ ...on, enabled: false }, null, quiet).service.status()).toEqual({ ...on, enabled: false });
+    expect(quiet).not.toHaveBeenCalled();
   });
 });

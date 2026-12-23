@@ -27,6 +27,7 @@
 .notification-background > p { margin-top: 2px; }
 .notification-background [role='status'] p { margin-top: 5px; }
 .notification-preferences .notification-background-problem { color: var(--danger); }
+.notification-preferences .notification-background-quiet { color: var(--text); }
 .notification-preferences input:disabled { cursor: default; }
 .notification-reminder-open { position: relative; display: grid; gap: 3px; width: 100%; padding: 0 22px 0 0; border: 0; background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
 .notification-reminder-open:hover { color: var(--accent); }

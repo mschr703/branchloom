@@ -98,6 +98,20 @@ describe('reminders after closing Branchloom', () => {
     expect(text()).toContain(expected);
   });
 
+  it('says that Do Not Disturb hides reminders, and claims that it is on only when Windows says so', async () => {
+    current = { ...off, enabled: true, scheduled: true, startedByWindowsAt: startsAt };
+    await settings();
+    expect(text()).toContain('Ist in Windows „Nicht stören“ an');
+    expect(host.querySelector('.notification-background-quiet')).toBeNull();
+    current = { ...current, quiet: true };
+    await act(async () => { host.querySelector<HTMLButtonElement>('.notification-heading-actions button')!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.notification-heading-actions button')!.click(); });
+    expect(host.querySelector('.notification-background-quiet')!.textContent).toContain('In Windows ist „Nicht stören“ an');
+    expect(host.querySelector('.notification-background-quiet')!.closest('[role=status]')).not.toBeNull();
+    expect(text()).not.toContain('Ist in Windows „Nicht stören“ an');
+    expect(text()).toContain('Windows startet die Prüfung');
+  });
+
   it('is not offered as working outside the installed Windows app', async () => {
     current = { ...off, supported: false };
     const box = await settings();

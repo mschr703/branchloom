@@ -38,7 +38,8 @@ export function BackgroundReminderSettings({ status, paused, language, onSave, o
         setBusy(true); setUnsaved(false);
         void onSave(event.currentTarget.checked).catch(() => setUnsaved(true)).finally(() => setBusy(false));
       }} /><span>{t('toggle')}</span></label>
-    <p>{status.supported ? t('how') : t('unsupported')}</p>
-    <div role="status">{problem ? <p className="notification-background-problem">{problem}</p> : state ? <p>{state}</p> : null}</div>
+    <p>{status.supported ? `${t('how')}${active && status.quiet ? '' : ` ${t('quietRule')}`}` : t('unsupported')}</p>
+    <div role="status">{problem ? <p className="notification-background-problem">{problem}</p> : state ? <p>{state}</p> : null}
+      {active && status.quiet && <p className="notification-background-quiet">{t('quiet')}</p>}</div>
   </div>;
 }
