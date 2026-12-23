@@ -44,6 +44,36 @@ const labels = {
     de: 'Nicht gespeichert. Prüfe deine Verbindung und versuche es erneut.', en: 'Not saved. Check your connection and try again.',
     fr: 'Non enregistré. Vérifiez la connexion et réessayez.', 'zh-CN': '未保存。请检查连接后重试。', ru: 'Не сохранено. Проверьте подключение и повторите попытку.',
   },
+  left: { de: '{rest} übrig', en: '{rest} left', fr: 'reste {rest}', 'zh-CN': '剩余 {rest}', ru: 'осталось {rest}' },
+  measured: { de: 'Stand', en: 'as of', fr: 'mesuré le', 'zh-CN': '测量于', ru: 'на' },
+  reset: { de: 'Reset am', en: 'resets on', fr: 'réinitialisation le', 'zh-CN': '重置于', ru: 'сброс' },
+  showUsage: {
+    de: 'Rest deines Codex-Limits zeigen', en: 'Show what is left of your Codex limit', fr: 'Montrer ce qui reste de votre limite Codex',
+    'zh-CN': '显示你的 Codex 剩余额度', ru: 'Показывать остаток вашего лимита Codex',
+  },
+  usageExplain: {
+    de: 'Das gilt nur für dieses Gerät. Codex misst den Rest bei jeder Antwort in Branchloom, auch in deinen anderen Projekten. Die Uhrzeit steht dabei, weil spätere Nutzung bis zur nächsten Messung fehlt. Andere Anbieter liefern noch keinen belegten Wert.',
+    en: 'This applies to this device only. Codex measures the rest with every answer in Branchloom, also in your other projects. The time is shown because later use is missing until the next measurement. Other providers do not supply a proven value yet.',
+    fr: 'Cela vaut uniquement pour cet appareil. Codex mesure le reste à chaque réponse dans Branchloom, y compris dans vos autres projets. L’heure est indiquée, car l’utilisation ultérieure manque jusqu’à la mesure suivante. Les autres fournisseurs ne donnent pas encore de valeur vérifiable.',
+    'zh-CN': '仅适用于此设备。Codex 在 Branchloom 中每次回答时都会测量剩余额度，包括你的其他项目。之后的用量要到下次测量才会计入，因此会显示测量时间。其他服务商尚未提供可核实的数值。',
+    ru: 'Действует только для этого устройства. Codex измеряет остаток при каждом ответе в Branchloom, в том числе в других ваших проектах. Время указано, потому что последующий расход не учтён до следующего измерения. Другие поставщики пока не дают подтверждённого значения.',
+  },
+  usagePreview: { de: 'Das Team würde sehen:', en: 'The team would see:', fr: 'L’équipe verrait :', 'zh-CN': '团队将看到：', ru: 'Команда увидит:' },
+  usageNow: { de: 'Das Team sieht jetzt:', en: 'The team now sees:', fr: 'L’équipe voit maintenant :', 'zh-CN': '团队现在看到：', ru: 'Команда сейчас видит:' },
+  usageMissing: {
+    de: 'Auf diesem Gerät gibt es noch keinen aktuellen Messwert. Er entsteht mit der nächsten Antwort in einem interaktiven Codex-Lauf.',
+    en: 'This device has no current measurement yet. The next answer in an interactive Codex run creates one.',
+    fr: 'Cet appareil n’a pas encore de mesure actuelle. La prochaine réponse dans une exécution interactive de Codex en créera une.',
+    'zh-CN': '此设备还没有最新的测量值。下次在交互式 Codex 运行中得到回答时会生成。',
+    ru: 'На этом устройстве пока нет актуального измерения. Оно появится со следующим ответом в интерактивном запуске Codex.',
+  },
+  usageOffline: {
+    de: 'Auf diesem Gerät ausgeschaltet. Der Teamserver ist gerade nicht erreichbar. Der letzte Wert verschwindet dort mit der nächsten Verbindung, spätestens beim Reset.',
+    en: 'Turned off on this device. The team server cannot be reached right now. The last value disappears there with the next connection, or at the reset at the latest.',
+    fr: 'Désactivé sur cet appareil. Le serveur d’équipe est injoignable pour le moment. La dernière valeur y disparaîtra à la prochaine connexion, au plus tard à la réinitialisation.',
+    'zh-CN': '已在此设备上关闭。目前无法连接团队服务器。最后的数值会在下次连接时从服务器上消失，最迟在重置时消失。',
+    ru: 'Отключено на этом устройстве. Сервер команды сейчас недоступен. Последнее значение исчезнет там при следующем подключении, самое позднее при сбросе.',
+  },
   close: { de: 'Schließen', en: 'Close', fr: 'Fermer', 'zh-CN': '关闭', ru: 'Закрыть' },
 } satisfies Record<string, Record<LanguagePreference, string>>;
 

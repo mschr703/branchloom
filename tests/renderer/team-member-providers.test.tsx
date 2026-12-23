@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamMemberProviders } from '../../src/renderer/components/TeamMemberProviders';
-import type { MemberProvider } from '../../src/shared/team-providers';
+import type { MemberProvider, ProviderUsage, UsageSharing } from '../../src/shared/team-providers';
 
 const scope = { workspaceId: 'team', projectId: 'project', expectedMemberId: 'robin' };
 const at = '2026-12-23T13:20:00.000Z';
@@ -13,10 +13,11 @@ const gemini: MemberProvider = { kind: 'gemini', setUpAt: at, usedAt: null };
 let cleanup = async () => {};
 afterEach(async () => { await cleanup(); vi.unstubAllGlobals(); });
 
-async function show(member: { providers?: MemberProvider[]; providersHidden?: true }, own?: typeof scope) {
+async function show(member: { providers?: MemberProvider[]; providersHidden?: true }, own?: typeof scope, sharing: UsageSharing = { on: false, now: null }) {
   const save = vi.fn(async ({ shown }: { shown: boolean }) => ({ shown }));
   const saved = vi.fn();
-  vi.stubGlobal('studio', { setTeamProviderSharing: save });
+  const share = vi.fn(async ({ on }: { on: boolean }): Promise<UsageSharing> => ({ ...sharing, on }));
+  vi.stubGlobal('studio', { setTeamProviderSharing: save, teamUsageSharing: vi.fn(async () => sharing), setTeamUsageSharing: share });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
   HTMLDialogElement.prototype.close ??= function () { this.open = false; };
@@ -26,7 +27,8 @@ async function show(member: { providers?: MemberProvider[]; providersHidden?: tr
   const render = (next = member) => act(async () => root.render(<TeamMemberProviders member={{ displayName: 'Robin', ...next }} scope={own} onSaved={saved} />));
   await render();
   const click = (element: Element | null | undefined) => act(async () => { (element as HTMLElement).click(); });
-  return { host, save, saved, render, click, open: () => click(host.querySelector('.team-providers button')),
+  const switches = () => [...document.querySelectorAll<HTMLButtonElement>('dialog [role=switch]')];
+  return { host, save, share, saved, usage: () => switches()[1]!, render, click, open: () => click(host.querySelector('.team-providers button')),
     dialog: () => document.querySelector<HTMLDialogElement>('dialog'), toggle: () => document.querySelector<HTMLButtonElement>('dialog [role=switch]') };
 }
 
@@ -75,4 +77,47 @@ it('keeps the shown state when the choice could not be saved', async () => {
   await f.click(f.toggle());
   expect(f.dialog()!.querySelector('[role=alert]')).toBeNull();
   expect(f.toggle()!.getAttribute('aria-checked')).toBe('false');
+});
+
+const usage: ProviderUsage = { measuredAt: at, windows: [{ leftPercent: 62, minutes: 300, resetsAt: '2026-12-23T16:40:00.000Z' },
+  { leftPercent: 81, minutes: 10_080, resetsAt: '2026-12-28T16:40:00.000Z' }] };
+const plain = (element: Element | null | undefined) => element?.textContent?.replace(/\s/g, ' ');
+
+it('shows a shared rest with its window and the time it was measured', async () => {
+  const { host } = await show({ providers: [{ ...codex, usage }, gemini] });
+  const rest = host.querySelector<HTMLElement>('.team-provider-usage')!;
+  expect(plain(rest)).toMatch(/^62 % \(5 Std\.\), 81 % \(7 Tage\) übrig, Stand 23\.12\.26, \d\d:20$/);
+  expect(rest.querySelector('time')!.dateTime).toBe(at);
+  expect(rest.title).toMatch(/^5\sStd\.: Reset am 23\.12\.26, .*\n7\sTage: Reset am 28\.12\.26/);
+  expect(host.querySelectorAll('.team-provider-usage')).toHaveLength(1);
+});
+
+it('shows what would be shared before the member agrees', async () => {
+  const f = await show({ providers: [codex] }, scope, { on: false, now: usage });
+  await f.open();
+  expect(f.usage().getAttribute('aria-checked')).toBe('false');
+  expect(plain(f.dialog())).toContain('Das Team würde sehen: 62 % (5 Std.), 81 % (7 Tage) übrig');
+  expect(f.share).not.toHaveBeenCalled();
+  await f.click(f.usage());
+  expect(f.share).toHaveBeenCalledExactlyOnceWith({ ...scope, on: true });
+  expect(f.usage().getAttribute('aria-checked')).toBe('true');
+  expect(plain(f.dialog())).toContain('Das Team sieht jetzt: 62 %');
+  // Without shown providers there is no place for a rest.
+  await f.click(f.toggle());
+  expect(f.usage().disabled).toBe(true);
+  expect(f.usage().getAttribute('aria-checked')).toBe('false');
+});
+
+it('says that nothing was measured, and that an ended sharing counts although the server is away', async () => {
+  const f = await show({ providers: [codex] }, scope, { on: true, now: null });
+  await f.open();
+  expect(f.dialog()!.textContent).toContain('noch keinen aktuellen Messwert');
+  f.share.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  await f.click(f.usage());
+  expect(f.usage().getAttribute('aria-checked')).toBe('false');
+  expect(f.dialog()!.querySelector('[role=alert]')!.textContent).toContain('Auf diesem Gerät ausgeschaltet');
+  f.share.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  await f.click(f.usage());
+  expect(f.usage().getAttribute('aria-checked')).toBe('false');
+  expect(f.dialog()!.querySelector('[role=alert]')!.textContent).toContain('Nicht gespeichert');
 });

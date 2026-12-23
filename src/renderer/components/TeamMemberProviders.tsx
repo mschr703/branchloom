@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Eye, EyeOff, X } from 'lucide-react';
 import type { TeamProjectMember } from '../../main/team-remote-client';
-import type { ProviderScope } from '../../shared/team-providers';
+import type { ProviderScope, ProviderUsage, UsageSharing } from '../../shared/team-providers';
+import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { agentKindName, AgentProviderMark } from './AgentIdentity';
 import { reportedTime } from './TeamPeopleActivity';
@@ -21,10 +22,11 @@ export function TeamMemberProviders({ member, scope, onSaved }: { member: Member
   // An older team server says nothing about providers. "Not known" would sound like a missing answer of the person.
   if (!providers) return null;
   return <div className="team-providers">
-    {providers.length ? <ul>{providers.map(({ kind, setUpAt, usedAt }) => <li key={kind}
+    {providers.length ? <ul>{providers.map(({ kind, setUpAt, usedAt, usage }) => <li key={kind}
       title={[usedAt ? t('usedHint') : t('unusedHint'), !setUpAt && t('goneHint')].filter(Boolean).join(' ')}>
       <AgentProviderMark kind={kind} /><strong>{agentKindName(kind, language)}</strong>
-      <span>{usedAt ? <>{t('used')} {reportedTime(usedAt, language)}</> : t('setUp')}</span>
+      <span>{usedAt ? <>{t('used')} {reportedTime(usedAt, language)}</> : t('setUp')}{usage && ','}</span>
+      {usage && <UsageRest usage={usage} />}
     </li>)}</ul> : <span>{t(providersHidden ? 'hidden' : 'unknown')}</span>}
     {scope && <button type="button" className="text-button" aria-haspopup="dialog" title={t('changeVisibility')} aria-label={t('changeVisibility')}
       onClick={() => setOpen(true)}>{providersHidden ? <EyeOff size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}{t('visibility')}</button>}
@@ -33,13 +35,32 @@ export function TeamMemberProviders({ member, scope, onSaved }: { member: Member
   </div>;
 }
 
+/** What was left at the last measurement. The time belongs to it, because nobody knows what was used since. */
+function UsageRest({ usage }: { usage: ProviderUsage }) {
+  const language = useUiLanguage();
+  const t = providersText(language);
+  const locale = languageLocale(language);
+  const number = (value: number, format: Intl.NumberFormatOptions) => new Intl.NumberFormat(locale, format).format(value);
+  const windows = usage.windows.map(({ leftPercent, minutes, resetsAt }) => ({
+    left: number(leftPercent / 100, { style: 'percent' }), resetsAt,
+    length: minutes === null ? null : minutes % 1440 ? number(Math.round(minutes / 6) / 10, { style: 'unit', unit: 'hour' })
+      : number(minutes / 1440, { style: 'unit', unit: 'day', unitDisplay: 'long' }),
+  }));
+  const rest = windows.map(({ left, length }) => length ? `${left} (${length})` : left).join(', ');
+  const resets = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' });
+  return <span className="team-provider-usage"
+    title={windows.map(({ length, resetsAt }) => `${length ? `${length}: ` : ''}${t('reset')} ${resets.format(new Date(resetsAt))}`).join('\n')}>
+    {t('left').replace('{rest}', rest)}, {t('measured')} {reportedTime(usage.measuredAt, language)}</span>;
+}
+
 function VisibilityDialog({ scope, shown, onSaved, close }: { scope: ProviderScope; shown: boolean; onSaved?: () => void; close: () => void }) {
   const t = providersText(useUiLanguage());
-  const title = useId(), explanation = useId();
+  const title = useId(), explanation = useId(), usageExplanation = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const [current, setCurrent] = useState(shown);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [sharing, setSharing] = useState<UsageSharing | null>(null);
+  const [busy, setBusy] = useState<'providers' | 'usage' | null>(null);
+  const [failed, setFailed] = useState<'failed' | 'usageOffline' | null>(null);
   useEffect(() => {
     const node = dialog.current!;
     node.showModal();
@@ -47,14 +68,29 @@ function VisibilityDialog({ scope, shown, onSaved, close }: { scope: ProviderSco
   }, []);
   // Another device of the same person can change it meanwhile.
   useEffect(() => setCurrent(shown), [shown]);
+  const readUsage = () => window.studio.teamUsageSharing(scope).then(setSharing, () => setSharing(null));
+  useEffect(() => { void readUsage(); }, []);
   async function toggle() {
     if (busy) return;
-    setBusy(true); setFailed(false);
+    setBusy('providers'); setFailed(null);
     try {
       setCurrent((await window.studio.setTeamProviderSharing({ ...scope, shown: !current })).shown);
       onSaved?.();
-    } catch { setFailed(true); }
-    finally { setBusy(false); }
+    } catch { setFailed('failed'); }
+    // Hiding the providers ends the shared rest too.
+    finally { await readUsage(); setBusy(null); }
+  }
+  async function toggleUsage() {
+    if (busy || !sharing) return;
+    const on = !sharing.on;
+    setBusy('usage'); setFailed(null);
+    try {
+      setSharing(await window.studio.setTeamUsageSharing({ ...scope, on }));
+      onSaved?.();
+    } catch {
+      setSharing({ ...sharing, on: false });
+      setFailed(on ? 'failed' : 'usageOffline');
+    } finally { setBusy(null); }
   }
   return <dialog ref={dialog} className="team-profile-dialog team-providers-dialog" aria-labelledby={title}
     onCancel={event => { event.preventDefault(); close(); }}>
@@ -62,8 +98,14 @@ function VisibilityDialog({ scope, shown, onSaved, close }: { scope: ProviderSco
       <button type="button" className="icon-button" aria-label={t('close')} onClick={close}><X size={18} /></button>
     </header>
     <button type="button" className="team-agent-start" role="switch" aria-checked={current} aria-describedby={explanation}
-      aria-busy={busy} onClick={() => void toggle()}><span aria-hidden="true" />{busy ? t('saving') : t('show')}</button>
+      aria-busy={busy === 'providers'} onClick={() => void toggle()}><span aria-hidden="true" />{busy === 'providers' ? t('saving') : t('show')}</button>
     <div id={explanation}><p>{t('explain')}</p><p>{t('scope')}</p></div>
-    {failed && <p className="inline-error" role="alert">{t('failed')}</p>}
+    {sharing && <>
+      <button type="button" className="team-agent-start" role="switch" aria-checked={current && sharing.on} aria-describedby={usageExplanation}
+        disabled={!current} aria-busy={busy === 'usage'} onClick={() => void toggleUsage()}><span aria-hidden="true" />{busy === 'usage' ? t('saving') : t('showUsage')}</button>
+      <div id={usageExplanation}><p>{t('usageExplain')}</p>
+        <p>{sharing.now ? <>{t(current && sharing.on ? 'usageNow' : 'usagePreview')} <UsageRest usage={sharing.now} /></> : t('usageMissing')}</p></div>
+    </>}
+    {failed && <p className="inline-error" role="alert">{t(failed)}</p>}
   </dialog>;
 }

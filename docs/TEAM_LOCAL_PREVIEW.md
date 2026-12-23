@@ -50,6 +50,8 @@ The team never sees an account, an email address, a plan, a model or the name of
 
 Everyone decides for themselves with **Visibility** in their own row. The choice applies to all of their devices in this team, and hiding deletes what was reported. An agent that works on a team card stays visible there. A device that has not been heard from for 30 days no longer counts, and a team server without this feature shows nothing.
 
+The same dialog can share how much of your Codex limit is left, for example 62 % of five hours and 81 % of seven days. This is off until you turn it on, and it applies to this device only. The dialog first shows what the team would see. Branchloom takes the value from the local records of its own interactive Codex runs and does not ask an account. One-time runs leave no such record. Codex measures with every answer, so the list always names the time. A window disappears at its reset, because nobody knows the rest after that. If you turn the sharing off, hide your providers or leave the team, the value is deleted. Without a connection it ends on this device at once and on the team server with the next contact. Other providers do not supply a proven value yet.
+
 ### Give earlier members a date
 
 If the server offers it, owners find **GitHub for code rights** in **Team → Members**. It lists members from before the condition and lets you set the same date for some or all of them, 7, 14 or 30 days ahead. Nobody is locked out without notice, and nothing changes before that date.

@@ -16,7 +16,7 @@ type Json = Record<string, unknown>;
 const object = (value: unknown): Json | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Json : null;
 const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
 
-async function lastLines(file: string): Promise<string[]> {
+export async function lastLines(file: string): Promise<string[]> {
   const handle = await open(file, 'r');
   try {
     const { size } = await handle.stat();
@@ -28,7 +28,7 @@ async function lastLines(file: string): Promise<string[]> {
   } finally { await handle.close(); }
 }
 
-function windowsOf(limits: Json): LimitWindow[] {
+export function windowsOf(limits: Json): LimitWindow[] {
   return [limits.primary, limits.secondary].flatMap(value => {
     const window = object(value);
     const usedPercent = number(window?.used_percent);

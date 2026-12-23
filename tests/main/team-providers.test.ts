@@ -233,3 +233,63 @@ it('stays quiet with a server that does not know providers and drops what this a
     [{ kind: 'codex', setUpAt: at, usedAt: null }, { kind: 'codex', setUpAt: at, usedAt: null }], Array(21).fill({ kind: 'future', setUpAt: at, usedAt: null })])
     await expect(f.client(f.kim, answer(bad)).projectMembers(f.scope(f.kim))).rejects.toThrow('invalid project roster');
 });
+
+const HOUR = 60 * 60_000;
+const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+const level = (leftPercent: number, ago = 0) => ({ kind: 'codex' as const, measuredAt: later(-ago),
+  windows: [{ leftPercent, minutes: 300, resetsAt: later(HOUR) }, { leftPercent: 81, minutes: 10_080, resetsAt: later(4 * DAY) }] });
+
+it('shows a rest only while a device of the member shares it and forgets it with the next report', async () => {
+  const f = await fixture();
+  const laptop = randomUUID(), desk = randomUUID(), client = f.client(f.robin), scope = f.scope(f.robin);
+  const shown = async () => (await f.roster()).get(f.robin.member.id)!.find(item => item.kind === 'codex')?.usage;
+  await client.memberProviders(scope, { deviceId: laptop, kinds: ['codex', 'gemini'] });
+  expect(await shown()).toBeUndefined();
+  const old = level(62, 10 * 60_000), fresh = level(40);
+  const { kind: _, ...seen } = fresh;
+  await client.memberProviders(scope, { deviceId: laptop, kinds: ['codex'], usage: fresh });
+  await client.memberProviders(scope, { deviceId: desk, kinds: ['codex'], usage: old });
+  expect(await shown()).toEqual(seen);
+  // This device stops sharing. The other one goes on with its own reading.
+  await client.memberProviders(scope, { deviceId: laptop, kinds: ['codex'] });
+  expect((await shown())!.windows[0]!.leftPercent).toBe(62);
+  await client.memberProviders(scope, { shown: false });
+  await client.memberProviders(scope, { shown: true });
+  await client.memberProviders(scope, { deviceId: laptop, kinds: ['codex'] });
+  expect(await shown()).toBeUndefined();
+  expect(f.store.db.prepare('SELECT count(*) FROM team_member_provider_usage').pluck().get()).toBe(0);
+});
+
+it('ends every window at its reset and never dates a reading into the future', async () => {
+  const f = await fixture();
+  const now = Date.now();
+  saveTeamProviders(f.store.db, f.robin.credential, f.project.id, f.robin.member.id,
+    { deviceId: randomUUID(), kinds: ['codex'], usage: { ...level(62), measuredAt: later(30 * 60_000) } }, new Date(now));
+  const usage = (at: number) => memberProviders(f.store.db, f.project.id, new Date(at)).get(f.robin.member.id)![0]!.usage;
+  expect(usage(now)!.measuredAt).toBe(new Date(now).toISOString());
+  expect(usage(now)!.windows).toHaveLength(2);
+  expect(usage(now + 2 * HOUR)!.windows.map(window => window.minutes)).toEqual([10_080]);
+  expect(usage(now + 5 * DAY)).toBeUndefined();
+});
+
+it('takes nothing with a rest but the numbers', async () => {
+  const f = await fixture();
+  const good = level(62), send = (usage: unknown, kinds: unknown = ['codex']) => f.raw(f.robin, undefined, { deviceId: randomUUID(), kinds, usage });
+  const [first] = good.windows;
+  for (const usage of [null, [], { ...good, plan: 'pro' }, { ...good, kind: 'claude' }, { ...good, measuredAt: 'heute' }, { ...good, windows: [] },
+    { ...good, windows: Array(5).fill(first) }, { ...good, windows: [{ ...first, leftPercent: 101 }] }, { ...good, windows: [{ ...first, leftPercent: 1.5 }] },
+    { ...good, windows: [{ ...first, minutes: 0 }] }, { ...good, windows: [{ ...first, resetsAt: null }] }, { ...good, windows: [{ ...first, account: 'x' }] },
+    { ...good, windows: [{ ...first, resetsAt: later(40 * DAY) }] },
+    // A date may carry a comment. It would reach the whole team.
+    { ...good, windows: [{ ...first, resetsAt: `${new Date(later(HOUR)).toUTCString()} (Pro)` }] }])
+    expect((await send(usage)).status, JSON.stringify(usage)).toBe(400);
+  expect((await send(good, ['gemini'])).status).toBe(400);
+  expect((await send(good)).status).toBe(200);
+  const answer = (usage: unknown): typeof fetch => async (input, init) => {
+    const body = await (await fetch(input, init)).json() as { members: Array<Record<string, unknown>> };
+    body.members[0]!.providers = [{ kind: 'codex', setUpAt: later(0), usedAt: null, usage }];
+    return Response.json(body);
+  };
+  await expect(f.client(f.kim, answer({ measuredAt: later(0), windows: [{ leftPercent: 900, minutes: 300, resetsAt: later(HOUR) }] }))
+    .projectMembers(f.scope(f.kim))).rejects.toThrow('invalid project roster');
+});

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { checkedProviderChange, type MemberProvider, type ProviderKind, type ProviderSharing } from '../shared/team-providers';
+import { checkedProviderChange, type MemberProvider, type ProviderKind, type ProviderReport, type ProviderSharing } from '../shared/team-providers';
 import { FIXABLE_KINDS, type AgentKind } from '../shared/team-card-agent';
 import { requireTeamProjectCapability } from './team-workspace';
 
@@ -14,6 +14,13 @@ export function installTeamProviders(db: Database.Database): void {
     kinds_json TEXT NOT NULL,
     reported_at TEXT NOT NULL,
     PRIMARY KEY (member_id, device_id)
+  );
+  CREATE TABLE IF NOT EXISTS team_member_provider_usage (
+    member_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    usage_json TEXT NOT NULL,
+    PRIMARY KEY (member_id, device_id),
+    FOREIGN KEY (member_id, device_id) REFERENCES team_member_providers(member_id, device_id) ON DELETE CASCADE
   );
   CREATE TABLE IF NOT EXISTS team_hidden_providers (
     member_id TEXT PRIMARY KEY REFERENCES team_members(id) ON DELETE CASCADE
@@ -36,12 +43,21 @@ export function memberProviders(db: Database.Database, projectId: string, now = 
     return provider;
   };
   const newer = (a: string | null, b: string) => a && a > b ? a : b;
-  const reports = db.prepare(`SELECT r.member_id AS memberId, r.kinds_json AS kinds, r.reported_at AS at FROM team_member_providers r
+  const reports = db.prepare(`SELECT r.member_id AS memberId, r.kinds_json AS kinds, r.reported_at AS at, u.usage_json AS usage FROM team_member_providers r
+    LEFT JOIN team_member_provider_usage u ON u.member_id = r.member_id AND u.device_id = r.device_id
     JOIN team_members m ON m.id = r.member_id JOIN team_projects p ON p.workspace_id = m.workspace_id
-    WHERE p.project_id = ? AND r.reported_at > ?`).all(projectId, since(now)) as Array<{ memberId: string; kinds: string; at: string }>;
-  for (const { memberId, kinds, at } of reports) for (const kind of JSON.parse(kinds) as ProviderKind[]) {
+    WHERE p.project_id = ? AND r.reported_at > ?`).all(projectId, since(now)) as Array<{ memberId: string; kinds: string; at: string; usage: string | null }>;
+  for (const { memberId, kinds, at, usage } of reports) {
+    for (const kind of JSON.parse(kinds) as ProviderKind[]) {
+      const provider = entry(memberId, kind);
+      provider.setUpAt = newer(provider.setUpAt, at);
+    }
+    if (!usage) continue;
+    const { kind, measuredAt, windows } = JSON.parse(usage) as NonNullable<ProviderReport['usage']>;
+    // After its reset nobody knows the rest of a window.
+    const open = windows.filter(window => Date.parse(window.resetsAt) > now.getTime());
     const provider = entry(memberId, kind);
-    provider.setUpAt = newer(provider.setUpAt, at);
+    if (open.length && !(provider.usage && provider.usage.measuredAt > measuredAt)) provider.usage = { measuredAt, windows: open };
   }
   const uses = db.prepare(`SELECT r.actor_id AS memberId, json_extract(r.agent_json, '$.kind') AS kind, MAX(e.occurred_at) AS at
       FROM team_member_runs r JOIN team_member_run_events e ON e.run_id = r.id AND e.kind = 'running'
@@ -94,6 +110,13 @@ export function saveTeamProviders(db: Database.Database, credential: string, pro
     db.prepare(`INSERT INTO team_member_providers (member_id, device_id, kinds_json, reported_at) VALUES (?, ?, ?, ?)
       ON CONFLICT(member_id, device_id) DO UPDATE SET kinds_json = excluded.kinds_json, reported_at = excluded.reported_at`)
       .run(memberId, change.deviceId, JSON.stringify(change.kinds), now.toISOString());
+    db.prepare('DELETE FROM team_member_provider_usage WHERE member_id = ? AND device_id = ?').run(memberId, change.deviceId);
+    if (change.usage) {
+      // The clock of a device can be fast. A value from the future would beat every later one.
+      const measuredAt = new Date(Math.min(now.getTime(), Date.parse(change.usage.measuredAt))).toISOString();
+      db.prepare('INSERT INTO team_member_provider_usage (member_id, device_id, usage_json) VALUES (?, ?, ?)')
+        .run(memberId, change.deviceId, JSON.stringify({ ...change.usage, measuredAt }));
+    }
     db.prepare('DELETE FROM team_member_providers WHERE reported_at <= ?').run(since(now));
     db.prepare(`DELETE FROM team_member_providers WHERE member_id = @memberId AND device_id NOT IN (
       SELECT device_id FROM team_member_providers WHERE member_id = @memberId ORDER BY reported_at DESC, device_id LIMIT ${DEVICES})`).run({ memberId });

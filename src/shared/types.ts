@@ -305,6 +305,9 @@ export interface StudioAPI {
   setTeamProjectPresence(input: { workspaceId: string; projectId: string; clientId: string; view: import('./team-presence').TeamPresenceView | null; cardId?: string | null }): Promise<import('./team-presence').TeamPresenceMember[]>;
   /** Whether the team sees which providers this person has set up. Only the person itself decides. */
   setTeamProviderSharing(input: import('./team-providers').ProviderScope & import('./team-providers').ProviderSharing): Promise<import('./team-providers').ProviderSharing>;
+  /** The rest of the usage limits. Only this device can share it, and only after the person said so here. */
+  teamUsageSharing(input: import('./team-providers').ProviderScope): Promise<import('./team-providers').UsageSharing>;
+  setTeamUsageSharing(input: import('./team-providers').ProviderScope & { on: boolean }): Promise<import('./team-providers').UsageSharing>;
   teamGithubDeadlines(input: { workspaceId: string; expectedMemberId: string; change?: import('./team-github-deadline').GithubDeadlineChange }): Promise<import('./team-github-deadline').GithubDeadlineMember[]>;
   /** Tells the owner that this device showed the date to the person. */
   noteTeamGithubDeadline(input: { workspaceId: string; expectedMemberId: string; dueAt: string }): Promise<void>;
