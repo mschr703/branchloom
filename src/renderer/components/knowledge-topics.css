@@ -1,0 +1,38 @@
+.knowledge-topics {
+  width: 100%;
+  min-width: 0;
+  padding-top: 10px;
+  border-top: 1px dashed var(--muted);
+  overflow-wrap: anywhere;
+}
+.knowledge-topics h4 { margin: 0 0 3px; color: var(--text); font-size: 13px; font-weight: 600; }
+.knowledge-topics ul { margin: 3px 0 0; padding: 0; list-style: none; }
+.knowledge-topics button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+}
+.knowledge-topics button > span { display: grid; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
+.knowledge-topics button:not(:focus-visible) > span > bdi {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.knowledge-topics button > svg { flex: none; color: var(--soft); }
+.knowledge-topics small { color: var(--soft); font-size: 12px; }
+.knowledge-topics button:hover { background: var(--surface-2); }
+.knowledge-topics button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
