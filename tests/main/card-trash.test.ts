@@ -12,6 +12,9 @@ import { saveIdea } from '../../src/main/ideas';
 import { linkIdeaMatch, previewIdeaMatches } from '../../src/main/idea-matches';
 import { localCardReferences } from '../../src/main/card-reference';
 import { projectPlanningData } from '../../src/main/project-planning-store';
+import { CardPages } from '../../src/main/card-page';
+import { TeamCardPages } from '../../src/main/team-card-page';
+import { teamCardKey } from '../../src/shared/browser-space';
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-trash-'));
@@ -160,6 +163,19 @@ it('removes an unlinked card with its criteria for good, only from the trash and
   expect(reopened.db.prepare('SELECT count(*) FROM cards').pluck().get()).toBe(0);
   expect(reopened.db.pragma('foreign_key_check')).toEqual([]);
   f.share();
+});
+
+it('does not take the last page next to a card for linked work', () => {
+  const { store, card, projectId, purge, effects } = fixture();
+  const ports = { cardOn: () => null };
+  new CardPages(store, { card: () => null }, ports, () => null).visited(card.id, 'https://example.com/plan');
+  new TeamCardPages(store.db, ports, () => null, async () => null)
+    .visited(teamCardKey({ workspaceId: 'team', projectId, memberId: 'owner' }, card.id), 'https://example.com/plan');
+  for (const table of ['card_pages', 'team_card_pages'])
+    expect(store.db.prepare(`SELECT count(*) FROM ${table} WHERE card_id=?`).pluck().get(card.id), table).toBe(1);
+  expect(effects()).toMatchObject({ other: false });
+  const { stamp } = localCardTrash(store, trashRequest(store.card(card.id))).items[0]!;
+  expect(purge(stamp).items).toEqual([]);
 });
 
 it('keeps the marker of a reference card in the trash and forgets it with the card', () => {

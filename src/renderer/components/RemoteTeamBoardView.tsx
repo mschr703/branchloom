@@ -62,6 +62,7 @@ import { CardTabs } from './CardTabs';
 import { cardDetailLabels } from './card-detail-language';
 import { detailCopy } from './TeamCardBrief';
 import { TeamCardDescription } from './TeamCardDescription';
+import { useTeamCardPreview } from './TeamCardPreview';
 import { TeamDescriptionHistory } from './TeamDescriptionHistory';
 import { TeamQuestionHint } from './TeamQuestionHint';
 import { TeamCoordinationPanel } from './TeamCoordinationPanel';
@@ -157,7 +158,9 @@ interface RemoteTeamBoardProps {
   expectedMemberId?: string;
   workspaceId: string; projectId: string; projectName: string;
   teamPresence?: TeamPresenceMember[];
-  onOpenChat?: (cardId: string) => void;
+  /** A draft waits in the conversation until the person sends it. */
+  onOpenChat?: (cardId: string, draft?: string) => void;
+  onOpenBrowser?: () => void;
   onOpenHistory?: (cardId: string) => void;
   onOpenDesignProofs?: (cardId: string, memberId: string) => void;
   onTeam: (nodeId?: string) => void; onOpenWhiteboard?: () => void;
@@ -206,7 +209,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
   return <MemberBoard key={session.epoch} {...props} initialCardId={session.cardId} restart={restart} />;
 }
 
-function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, onOpenHistory, onOpenWhiteboard, teamPresence,
+function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, onOpenBrowser, onOpenHistory, onOpenWhiteboard, teamPresence,
   focusCardId, focusToken, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
@@ -290,8 +293,14 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     if (teamReviewFocus) setReviewFocus(teamReviewFocus);
   }, [focusToken, focusCardId, teamReviewFocus?.cardId, teamReviewFocus?.requestId, teamReviewFocus?.token, selectCard]);
 
+  const talkAbout = onOpenChat && rights?.canEditDraft && !rights.archived && !(error && isTransportOutage(error)) ? onOpenChat : undefined;
+  const preview = useTeamCardPreview({ workspaceId, projectId, memberId: ownMemberId, card: board?.cards.find(card => card.id === selectedId) }, {
+    talk: talkAbout && selectedId ? text => talkAbout(selectedId, text) : undefined,
+    full: onOpenBrowser && (() => { if ((!hasDraft || window.confirm(t('discard'))) && mayLeave.current()) onOpenBrowser(); }) });
+  const mayLeave = useRef(preview.mayLeave);
+  mayLeave.current = preview.mayLeave;
   const switchDetail = useCallback((target: string | null) => {
-    if (target !== selectedId && hasDraft && !window.confirm(t('discard'))) return;
+    if (target !== selectedId && (hasDraft && !window.confirm(t('discard')) || !mayLeave.current())) return;
     selectCard(target);
     // The drawer can open a filtered card directly. Only a card outside the snapshot needs a focused read.
     if (target && !board?.cards.some((card) => card.id === target)) setReloadToken((value) => value + 1);
@@ -324,7 +333,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     return () => { tableGuard.current = () => true; setTableSaving(false); };
   }, []);
   useLayoutEffect(() => registerLeaveGuard?.(() =>
-    (!hasDraft || window.confirm(t('discard'))) && tableGuard.current()),
+    (!hasDraft || window.confirm(t('discard'))) && mayLeave.current() && tableGuard.current()),
   [hasDraft, language, registerLeaveGuard]);
   const chooseBoardLayout = (next: BoardLayout) => {
     if (boardLayout !== next && !tableGuard.current()) return;
@@ -1056,9 +1065,10 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       aria-modal={besideChat ? undefined : true} aria-label={t('cardTitle', shownText(language, selected.title))}
       onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); closeDetails(); } }}
       onMouseDown={(event) => { if (event.target === event.currentTarget) closeDetails(); }}>
+      {preview.pane}
       <aside className="remote-team-card-detail">
       <header><div><small>{t('sharedId')}{teamCardNumbers(board.cards).get(selected.id)?.slice(1)}{!matching.includes(selected) && t('outside')} · {board.columns.find(column => column.id === selected.columnId)?.name}
-        {selected.assigneeMemberId && memberNames[selected.assigneeMemberId] && <> · <bdi>{memberNames[selected.assigneeMemberId]}</bdi></>}</small><h3 ref={detailTitle} tabIndex={-1}>{shownText(language, selected.title)}</h3>
+        {selected.assigneeMemberId && memberNames[selected.assigneeMemberId] && <> · <bdi>{memberNames[selected.assigneeMemberId]}</bdi></>}</small><h3 ref={detailTitle} tabIndex={-1}>{shownText(language, selected.title)}</h3>{preview.tools}
       </div><span className="remote-card-head-actions">
         {!moving && !positions.busy && !selection.selecting && <TeamCardActions key={'actions:' + selected.id} card={selected} language={language}
           move={movable(selected) ? () => openMove(selected) : undefined} {...cardChanges(selected)} />}

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BrowserOwner } from '../../src/shared/browser-space';
+import { teamCardKey, type BrowserOwner, type TeamBrowserOwner } from '../../src/shared/browser-space';
 
 type Guard = (details: { url: string }, callback: (answer: { cancel: boolean }) => void) => void;
 interface FakeSession { partition: string; cookieCount: number; cleared: number; guard: Guard | null; permission: ((contents: unknown, name: string, answer: (allowed: boolean) => void) => void) | null; check: (() => boolean) | null; downloads: number }
@@ -306,6 +306,40 @@ describe('removing the browser data of one project', () => {
     await expect(browser.forget({ owner: shop } as never)).rejects.toThrow('nicht bestätigt');
     await expect(browser.forget({ owner: { kind: 'none' }, confirmed: true })).rejects.toThrow('Projekt');
     expect(cleared()).toEqual([]); expect(urls(browser)).toEqual(['https://shop.example/']);
+  });
+});
+
+describe('the pages of shared cards', () => {
+  const ada = team('ada') as TeamBrowserOwner, key = teamCardKey(ada, 'a'), shared = (url: string, cardId = key) => ({ cardId, runId: null, title: 'Suche', url });
+  const cleared = () => [...mocked.sessions.values()].filter(own => own.cleared).map(own => own.partition);
+
+  it('have a session of their own, also next to a local card with the same ID', async () => {
+    const browser = start();
+    await browser.openCard(shop, { cardId: 'a', runId: null, title: 'Lokal', url: 'http://127.0.0.1:5173/' }); await browser.openCard(ada, shared('http://127.0.0.1:5173/'));
+    expect(partitions().size).toBe(2); expect([...partitions()].every(name => !name.startsWith('persist:'))).toBe(true);
+    expect(browser.state().space.key).toBe('team:w1:shop:ada'); expect(browser.state().tabs.map(tab => tab.card?.id)).toEqual([key]);
+    expect((await browser.use(shop)).tabs.map(tab => tab.card?.id)).toEqual(['a']);
+  });
+
+  it('close with the access to their project, in the app and in their windows, and leave the rest alone', async () => {
+    const browser = start(), closed: string[] = [], frame = (name: string) => () => ({ update: () => undefined, focus: () => undefined, close: () => { closed.push(name); } });
+    await browser.openCard(shop, { cardId: 'a', runId: null, title: 'Lokal', url: 'https://shop.example/' }); browser.float('a', frame('local') as never);
+    await browser.use(ada); await browser.navigate('https://team.example/');
+    await browser.openCard(ada, shared('https://team.example/b', teamCardKey(ada, 'b'))); browser.float(teamCardKey(ada, 'b'), frame('shared') as never);
+    await browser.openCard(ada, shared('https://team.example/a')); expect(window.attached).toHaveLength(1);
+    const cards = mocked.views.slice(2).map(view => view.partition), marked = browser.mark(key, false).catch(() => null);
+    await browser.endCards(owner => owner.kind === 'team' && owner.memberId === 'ada');
+    expect(await marked).toBeNull(); expect(closed).toEqual(['shared']); expect(cleared().sort()).toEqual([...cards].sort());
+    expect(mocked.views.map(view => view.webContents.destroyed)).toEqual([false, false, true, true]);
+    expect(urls(browser)).toEqual(['https://team.example/']); expect(browser.state().url).toBe('https://team.example/'); expect(browser.state().windows).toHaveLength(1);
+    expect(() => browser.float(key, frame('late') as never)).toThrow('Öffne zuerst');
+    // With access again, the card starts over without the old login.
+    await browser.openCard(ada, shared('https://team.example/a')); expect(cards).not.toContain(mocked.views.at(-1)!.partition);
+  });
+
+  it('do not load a project only to find that it has none', async () => {
+    let browser = start(); await browser.use(ada); await browser.navigate('https://team.example/'); browser.dispose(); mocked.views.length = 0; browser = start();
+    await browser.endCards(() => true); expect(mocked.views).toHaveLength(0); await browser.use(ada); expect(urls(browser)).toEqual(['https://team.example/']);
   });
 });
 

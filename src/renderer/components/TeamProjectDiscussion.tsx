@@ -14,6 +14,7 @@ import { useChatPortraits } from './use-chat-portraits';
 import { AgentSetupLine } from './AgentSetup';
 import { TeamManagerDialog, teamManagerSetup } from './TeamManagerSettingsPanel';
 import { ManagerNavigation, managerEntry, type ManagerNavigate } from './ManagerNavigation';
+import { TEAM_MESSAGE_LIMIT } from '../../shared/team-message';
 import { isManagerQuestion, markedForOwner, type TeamDiscussionCatalog, type TeamProjectMessage } from '../../shared/team-project-discussion';
 import { ManagerQuestions, type QuestionFocus } from './ManagerQuestions';
 import { questionLabel } from './manager-question-language';
@@ -37,7 +38,7 @@ import { liveSupplement } from '../../shared/team-run-supplement';
 import { DirectRunSupplement } from './DirectRunSupplement';
 import './team-project-discussion.css';
 
-const MAX_BODY = 2_000;
+const MAX_BODY = TEAM_MESSAGE_LIMIT;
 const PICKER_PAGE = 50;
 const pickerLabels = {
   de: { more: 'Weitere Karten anzeigen', partial: 'Die Suche umfasst nur einen Teil der Karten.' },
@@ -587,7 +588,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     if (intent && (checkingDevice || (!manager && !managerUnavailable))) return;
     handled.current = token;
     setDirect(undefined);
-    if (draft.length > 600 || (topicCardId && !topicCards.some(c => c.id === topicCardId)) ||
+    if (draft.length > (intent ? 600 : MAX_BODY) || (topicCardId && !topicCards.some(c => c.id === topicCardId)) ||
       (intent && (!topicCardId || !runId || !focusedCard || !focusBoard))) {
       setNotice(t.draftChanged); return;
     }

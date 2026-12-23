@@ -200,8 +200,8 @@ export function App() {
   } | null>(null);
   const [managerFocus, setManagerFocus] = useState(0);
   const [openManagerFor, setOpenManagerFor] = useState<{ workspaceId: string; projectId: string } | null>(null);
-  function openCardChat(cardId: string, scope: 'private' | 'team') {
-    setChatCard(current => ({ cardId, token: (current?.token ?? 0) + 1 }));
+  function openCardChat(cardId: string, scope: 'private' | 'team', draft?: string) {
+    setChatCard(current => ({ cardId, token: (current?.token ?? 0) + 1, ...(draft && { draft }) }));
     chatWindow.onBoardDiscussion();
     setChatScope(scope); setChatDockOpen(true);
   }
@@ -1067,7 +1067,7 @@ export function App() {
           if (!accessLost && memberId === scope.expectedMemberId && setView('design'))
             setTeamProofFocus({ workspaceId: scope.workspaceId, projectId: scope.projectId, cardId, memberId });
         }}
-        onOpenChat={(id) => openCardChat(id, 'team')} onOpenWhiteboard={() => showWhiteboard()}
+        onOpenChat={(id, draft) => openCardChat(id, 'team', draft)} onOpenBrowser={() => setView('browser')} onOpenWhiteboard={() => showWhiteboard()}
         onTeam={(nodeId) => { if (nodeId) showWhiteboard(nodeId); else setView('team'); }} />,
       ideas: () => <SharedIdeasView {...scope} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} onOpenCard={openProjectCard} />,
       whiteboard: () => collaboration('whiteboard'),

@@ -1,10 +1,10 @@
 import { join } from 'node:path';
 import { app, BrowserWindow, ipcMain, screen, type IpcMainInvokeEvent, type WebContentsView } from 'electron';
+import type { OpenCardPageInput } from '../shared/card-page';
 import type { CardPageWindowInput, PageWindowAPI } from '../shared/page-window';
 import type { BrowserBounds, BrowserState, BrowserTabState } from '../shared/types';
 import type { PageFrame, StudioBrowser } from './browser';
 import { clampBrowserBounds } from './browser-policy';
-import type { CardPages } from './card-page';
 import { WindowPlace } from './window-place';
 
 const STEP = 28;
@@ -80,7 +80,7 @@ class PageWindow implements PageFrame {
 export class PageWindows {
   private readonly windows = new Map<string, PageWindow>();
 
-  constructor(private readonly parts: { browser(): StudioBrowser | null; pages: Pick<CardPages, 'open'> }) {
+  constructor(private readonly parts: { browser(): StudioBrowser | null; pages: { open(input: OpenCardPageInput): Promise<unknown> } }) {
     const bind = <K extends Exclude<keyof PageWindowAPI, 'onState'>>(name: K, act: (cardId: string, window: PageWindow, ...args: Parameters<PageWindowAPI[K]>) => unknown): void => {
       ipcMain.handle(`page-window:${name}`, (event, ...args) => { const [cardId, window] = this.sender(event); return act(cardId, window, ...args as Parameters<PageWindowAPI[K]>); });
     };

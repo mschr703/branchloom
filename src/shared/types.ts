@@ -551,10 +551,10 @@ export interface StudioAPI {
   openCardPreview(input: { cardId: string; expectedRunId: string }): Promise<import('./dev-environment').CardDevEnvironment>;
   cardPage(cardId: string): Promise<import('./card-page').CardPageState>;
   cardPageWindow(input: import('./page-window').CardPageWindowInput): Promise<BrowserState>;
-  openCardPage(input: { cardId: string; address: string | null }): Promise<import('./card-page').CardPageState>;
+  openCardPage(input: import('./card-page').OpenCardPageInput): Promise<import('./card-page').CardPageState>;
   markCardPage(input: import('./page-mark').PageMarkInput): Promise<import('./page-mark').PageMark | null>;
   cancelPageMark(): Promise<void>;
-  setProjectStartPage(input: { projectId: string; address: string | null }): Promise<string | null>;
+  setProjectStartPage(input: import('./card-page').StartPageInput): Promise<string | null>;
   startCardDevEnvironment(input: { cardId: string; expectedProfileFingerprint: string }): Promise<import('./dev-environment').CardDevEnvironment>;
   stopCardDevEnvironment(runId: string): Promise<import('./dev-environment').CardDevEnvironment>;
   devAccountOverview(input: { projectId: string; cardId: string }): Promise<import('./dev-account').DevAccountOverview>;

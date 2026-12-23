@@ -9,3 +9,7 @@ export interface CardPageState {
   canStart: boolean;
   home: string | null;
 }
+/** Without an address the card decides. Only a shared card needs its title here, a local one is known by its ID. */
+export interface OpenCardPageInput { cardId: string; address: string | null; title?: string }
+/** `team` names the shared project and who uses it on this device. */
+export interface StartPageInput { projectId: string; address: string | null; team?: { workspaceId: string; memberId: string } }

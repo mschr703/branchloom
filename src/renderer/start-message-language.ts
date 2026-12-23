@@ -105,6 +105,9 @@ export const startMessages = {
   // Page of a card
   'Die Vorschau dieser Karte läuft nicht. Starte sie oder gib eine ganze Adresse ein.': ['The preview of this card is not running. Start it or enter a full address.', 'L’aperçu de cette carte n’est pas lancé. Démarrez-le ou saisissez une adresse complète.', '此卡片的预览未运行。请启动它或输入完整地址。', 'Предпросмотр этой карточки не запущен. Запустите его или введите полный адрес.'],
   'Diese Adresse gehört zur Vorschau einer anderen Karte.': ['This address belongs to the preview of another card.', 'Cette adresse appartient à l’aperçu d’une autre carte.', '此地址属于另一张卡片的预览。', 'Этот адрес относится к предпросмотру другой карточки.'],
+  'Gib eine ganze Adresse ein, zum Beispiel localhost:5173.': ['Enter a full address, for example localhost:5173.', 'Saisissez une adresse complète, par exemple localhost:5173.', '请输入完整地址，例如 localhost:5173。', 'Введите полный адрес, например localhost:5173.'],
+  'Du hast auf dieses Teamprojekt keinen Zugriff mehr.': ['You no longer have access to this team project.', 'Vous n’avez plus accès à ce projet d’équipe.', '你已无权访问此团队项目。', 'У вас больше нет доступа к этому командному проекту.'],
+  'Diese Karte gibt es nicht.': ['This card does not exist.', 'Cette carte n’existe pas.', '此卡片不存在。', 'Такой карточки нет.'],
   'Die Webvorschau ist nicht verfügbar.': ['The web preview is not available.', 'L’aperçu web n’est pas disponible.', '网页预览不可用。', 'Просмотр сайта недоступен.'],
   'Diese Seite lässt sich nicht markieren. Lade sie neu und versuche es noch einmal.': ['This page cannot be marked. Reload it and try again.', 'Cette page ne peut pas être annotée. Rechargez-la et réessayez.', '无法在此页面上标记。请重新加载后再试。', 'На этой странице нельзя сделать отметку. Перезагрузите её и повторите попытку.'],
   'Diese Auswahl gibt es nicht.': ['This choice does not exist.', 'Ce choix n’existe pas.', '此选项不存在。', 'Такого варианта нет.'],

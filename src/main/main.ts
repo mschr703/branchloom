@@ -112,6 +112,8 @@ import { BrowserSessionPersistence } from './browser-persistence';
 import { cardPreviewPorts, openCardPreview } from './card-preview-browser';
 import { CardPages } from './card-page';
 import { markCardPage } from './page-mark';
+import { joinCardPages, TeamCardPages } from './team-card-page';
+import { teamCardOf } from '../shared/browser-space';
 import { PageWindows } from './page-window';
 import { qaGitPoint } from './qa-git-evidence';
 import { detectAgents, SessionRunner } from './cli';
@@ -307,7 +309,7 @@ let designInspector: DesignInspector | null = null;
 let trelloSignIn: TrelloSignIn | null = null;
 let agentCardMetadataBridge: AgentCardMetadataBridge | null = null;
 let agentBrowserBridge: AgentBrowserBridge | null = null;
-let cardPages: CardPages | null = null;
+let cardPages: ReturnType<typeof joinCardPages> | null = null;
 let teamAgentBridge: TeamAgentBridge | null = null;
 let releaseUpdater: ReleaseUpdateController;
 let releaseCheckTimer: NodeJS.Timeout | null = null;
@@ -542,7 +544,9 @@ function installIpc(): void {
   devEnvironmentRunner = devRunner;
   const previewPorts = cardPreviewPorts(db, devRunner);
   agentBrowserBridge?.setPreviewPorts(previewPorts.cardOn);
-  const pages = cardPages = new CardPages(db, devRunner, previewPorts, () => browser);
+  const teamPages = new TeamCardPages(db.db, previewPorts, () => browser, async workspaceId => (await teamConnections.get(workspaceId))?.memberId ?? null);
+  const pages = cardPages = joinCardPages(new CardPages(db, devRunner, previewPorts, () => browser), teamPages);
+  teamConnections.watch(workspaceId => { void teamPages.connectionChanged(workspaceId); });
   const previewControls = installPreviewControls(db, agentBrowserBridge, devRunner, id => runner?.hasLiveProcess(id) === true);
   queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,
     (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId), runner);
@@ -755,7 +759,7 @@ function installIpc(): void {
   bind('revokeHostedMember', (input: Parameters<StudioAPI['revokeHostedMember']>[0]) => teamRemoteClient.revokeHostedMember(input));
   bind('resumeTeamJoin', () => teamRemoteClient.resumeJoin());
   bind('cancelTeamJoin', () => teamRemoteClient.cancelPendingJoin());
-  bind('teamWorkspace', (workspaceId: string) => teamRemoteClient.workspace(workspaceId));
+  bind('teamWorkspace', (workspaceId: string) => teamPages.watch(workspaceId, teamRemoteClient.workspace(workspaceId)));
   bind('teamProjectProfile', (input: Parameters<StudioAPI['teamProjectProfile']>[0]) => teamRemoteClient.projectProfile(input));
   bind('teamMemberProfile', (input: Parameters<StudioAPI['teamMemberProfile']>[0]) => teamRemoteClient.memberProfile(input));
   bind('saveTeamMemberProfile', (input: Parameters<StudioAPI['saveTeamMemberProfile']>[0]) =>
@@ -1511,7 +1515,7 @@ function installIpc(): void {
   bind('openCardPage', (input: Parameters<StudioAPI['openCardPage']>[0]) => pages.open(input));
   bind('markCardPage', (input: Parameters<StudioAPI['markCardPage']>[0]) => {
     if (!browser) throw new Error('Die Webvorschau ist nicht verfügbar.');
-    return markCardPage({ card: id => db.card(id), worktree: id => db.cardWorktree(id)?.path ?? null, run: id => devRunner.card(id), point: id => qaGitPoint(db, db.card(id)), browser }, input);
+    return markCardPage({ card: id => teamCardOf(id) ?? db.card(id), worktree: id => db.cardWorktree(id)?.path ?? null, run: id => teamCardOf(id) ? null : devRunner.card(id), point: id => qaGitPoint(db, db.card(id)), browser }, input);
   });
   bind('cancelPageMark', () => browser?.cancelMark());
   const pageWindows = new PageWindows({ browser: () => browser, pages });
@@ -2212,7 +2216,7 @@ function installIpc(): void {
   bind('browserUse', (owner: Parameters<StudioAPI['browserUse']>[0]) => { if (owner?.kind === 'project') db.project(owner.projectId); return browser?.use(owner); });
   bind('browserForget', async (input: Parameters<StudioAPI['browserForget']>[0]) => {
     const state = await browser?.forget(input);
-    if (input.owner.kind === 'project') cardPages?.forget(input.owner.projectId);
+    cardPages?.forget(input.owner);
     return state;
   });
   bind('browserEarlier', (input: Parameters<StudioAPI['browserEarlier']>[0]) => browser?.earlier(input));

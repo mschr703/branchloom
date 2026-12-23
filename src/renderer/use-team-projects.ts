@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SavedTeamConnection } from '../main/team-connection-store';
+import { teamAccessDenied } from '../shared/team-access';
 
 export interface SharedProjectTarget {
   workspaceId: string;
@@ -84,7 +85,7 @@ export function useTeamProjects(epoch: number) {
             }
           } catch (reason) {
             unavailable++;
-            if (/Team access was revoked|Team account changed|team workspace is not saved|HTTP 40[13]/i.test(String(reason))) {
+            if (teamAccessDenied(reason)) {
               checked.set(workspaceId, null);
             } else if (/Coordinator is unavailable|HTTP 5\d\d/.test(String(reason))) {
               // Keep the last list only for a transport failure on the same saved membership.

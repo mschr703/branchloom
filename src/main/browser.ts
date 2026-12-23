@@ -7,7 +7,7 @@ import { clampBrowserBounds, diagnosticSource, isLocalDevUrl, isSafeBrowserUrl, 
 import { BrowserSessionPersistence, MAX_BROWSER_TABS, type SavedBrowserSession } from './browser-persistence';
 import { PagePicker, type PickedSpot } from './page-mark';
 import { BrowserSessions, EARLIER_PARTITION, type CardPreviewPorts } from './browser-sessions';
-import { browserOwnerKey, CARD_PREVIEW_ENDED, type BrowserOwner, type CardPreviewTab, type EarlierBrowser, type EarlierBrowserInput, type ForgetBrowserInput } from '../shared/browser-space';
+import { browserOwnerKey, browserOwnerOf, CARD_PREVIEW_ENDED, type BrowserOwner, type CardPreviewTab, type EarlierBrowser, type EarlierBrowserInput, type ForgetBrowserInput } from '../shared/browser-space';
 
 const NOT_OPEN = 'Öffne zuerst die Vorschau dieser Karte.';
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
@@ -198,6 +198,19 @@ export class StudioBrowser {
     return this.state();
   }
 
+  /** Closes the card pages of everyone who lost their access, in the app and in windows of their own. Their sessions end too. */
+  async endCards(ended: (owner: BrowserOwner) => boolean): Promise<void> {
+    for (const space of [...this.spaces.values()]) {
+      const owner = browserOwnerOf(space.key);
+      if (!owner || !ended(owner)) continue;
+      const cards = space.tabs.filter(tab => tab.card);
+      if (cards.length) this.cancelBugCapture();
+      for (const tab of cards) this.remove(space, tab);
+      if (cards.length) { this.layout(); this.publish(); }
+      await this.sessions.clearCards(space.key);
+    }
+  }
+
   /** Opens a page for a card in the project it belongs to, with a session for this card alone. */
   async openCard(owner: BrowserOwner, preview: CardPreviewTab): Promise<BrowserState> {
     const url = normalizeBrowserAddress(preview.url);
@@ -343,18 +356,22 @@ export class StudioBrowser {
 
   closeTab(id: string): BrowserState {
     this.cancelBugCapture();
-    const index = this.tabs.findIndex((tab) => tab.id === id);
-    if (index < 0) throw new Error('Browser-Tab nicht gefunden.');
-    const tab = this.tabs[index]!;
-    if (this.attachedTabId === id) this.detach(tab);
-    this.closeFrame(tab);
-    this.tabs.splice(index, 1);
-    if (this.activeTabId === id) this.activeTabId = this.tabs[Math.min(index, this.tabs.length - 1)]?.id ?? null;
+    const tab = this.tabs.find((item) => item.id === id);
+    if (!tab) throw new Error('Browser-Tab nicht gefunden.');
+    this.remove(this.space, tab);
     this.layout();
-    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
     this.schedulePersist();
     this.publish();
     return this.state();
+  }
+
+  private remove(space: Space, tab: Tab): void {
+    const index = space.tabs.indexOf(tab);
+    if (this.attachedTabId === tab.id) this.detach(tab);
+    this.closeFrame(tab);
+    space.tabs.splice(index, 1);
+    if (space.activeTabId === tab.id) space.activeTabId = space.tabs[Math.min(index, space.tabs.length - 1)]?.id ?? null;
+    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
   }
 
   async navigate(address: string): Promise<BrowserState> {

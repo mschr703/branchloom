@@ -82,7 +82,8 @@ export class PagePicker {
 }
 
 export interface PageMarkParts {
-  card(cardId: string): { id: string; projectId: string };
+  /** Throws for a card that does not exist. */
+  card(cardId: string): unknown;
   worktree(cardId: string): string | null;
   run(cardId: string): CardDevEnvironment | null;
   point(cardId: string): Promise<{ head: string | null; dirty: boolean | null }>;

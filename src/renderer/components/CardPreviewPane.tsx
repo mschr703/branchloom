@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Maximize2, Minimize2, MonitorPlay, PictureInPicture2, RotateCw, X } from 'lucide-react';
 import type { CardPageState } from '../../shared/card-page';
-import { browserOwnerKey, CARD_PREVIEW_ENDED } from '../../shared/browser-space';
+import { browserOwnerKey, CARD_PREVIEW_ENDED, type TeamBrowserOwner } from '../../shared/browser-space';
 import type { DevEnvironmentProfile } from '../../shared/dev-environment';
 import type { BrowserState, Card } from '../../shared/types';
 import { failureText } from '../failure-text';
@@ -13,7 +13,7 @@ import { cardPageCopy, pageProblem } from './card-page-language';
 import './card-preview-pane.css';
 
 export type { MarkTarget } from './CardPageMark';
-type PreviewCard = Pick<Card, 'id' | 'projectId' | 'title'> & { archivedAt?: string | null };
+type PreviewCard = Pick<Card, 'id' | 'projectId' | 'title'> & { archivedAt?: string | null; /** Set for a shared card. Its `id` is the `teamCardKey` then. */ team?: TeamBrowserOwner };
 
 /** The page next to a card. It opens on request only, belongs to this one card and closes with it. */
 export function useCardPreview(card: PreviewCard, { onFull, target }: { onFull?: (() => void) | undefined; /** Asked anew each time, because runs start and end. */ target?: (() => MarkTarget) | undefined } = {}): { open: boolean; /** A note on a marked spot waits to be sent. */ unsent: boolean; runId: string | null; show: () => void; button: ReactNode; pane: ReactNode } {
@@ -31,17 +31,18 @@ function CardPreviewPane({ card, onClose, onStarted, onFull, marks, target }: { 
   const language = useUiLanguage(), t = cardPageCopy(language);
   const [latest, setLatest] = useState<BrowserState | null>(null), [page, setPage] = useState<CardPageState | null>(null), [profile, setProfile] = useState<DevEnvironmentProfile | null>(null);
   const [address, setAddress] = useState(''), [error, setError] = useState(''), [starting, setStarting] = useState<'asked' | 'runs' | null>(null), [enlarged, setEnlarged] = useState(false);
+  const owner = browserOwnerKey(card.team ?? { kind: 'project', projectId: card.projectId });
   const pane = useRef<HTMLElement>(null), viewport = useRef<HTMLDivElement>(null), field = useRef<HTMLInputElement>(null), live = useRef(true);
   // Only the page of this card may appear here. Another card or project can have used the browser meanwhile.
   const away = latest?.windows?.find(item => item.card?.id === card.id) ?? null;
-  const tab = away ?? (latest?.space.key === browserOwnerKey({ kind: 'project', projectId: card.projectId }) ? latest.tabs.find(item => item.id === latest.activeTabId && item.card?.id === card.id) ?? null : null);
+  const tab = away ?? (latest?.space.key === owner ? latest.tabs.find(item => item.id === latest.activeTabId && item.card?.id === card.id) ?? null : null);
   const run = page?.run?.managed && page.run.state === 'ready' ? page.run : null, own = Boolean(tab && run && tab.url.startsWith(new URL('/', run.url).href));
   const fail = (reason: unknown) => { if (live.current) setError(failureText(reason)); };
   useBrowserViewport(viewport, Boolean(tab?.url && !tab.error && !away), fail);
 
   async function visit(target: string | null) {
     setError('');
-    try { const next = await window.studio.openCardPage({ cardId: card.id, address: target }); if (live.current) setPage(next); }
+    try { const next = await window.studio.openCardPage({ cardId: card.id, address: target, ...(card.team && { title: card.title }) }); if (live.current) setPage(next); }
     catch (reason) { fail(reason); }
   }
 
@@ -52,7 +53,7 @@ function CardPreviewPane({ card, onClose, onStarted, onFull, marks, target }: { 
     void Promise.all([window.studio.cardPage(card.id), window.studio.browserState()]).then(async ([known, browser]) => {
       if (!live.current) return;
       setPage(known); setLatest(browser);
-      const there = browser.windows?.some(item => item.card?.id === card.id) || browser.space.key === browserOwnerKey({ kind: 'project', projectId: card.projectId }) && browser.tabs.some(item => item.id === browser.activeTabId && item.card?.id === card.id && item.url && !item.error);
+      const there = browser.windows?.some(item => item.card?.id === card.id) || browser.space.key === owner && browser.tabs.some(item => item.id === browser.activeTabId && item.card?.id === card.id && item.url && !item.error);
       if (there) return;
       if (known.next.url) await visit(null);
       else field.current?.focus();
@@ -92,7 +93,7 @@ function CardPreviewPane({ card, onClose, onStarted, onFull, marks, target }: { 
 
   async function keepHome(target: string | null) {
     setError('');
-    try { const home = await window.studio.setProjectStartPage({ projectId: card.projectId, address: target }); if (live.current) setPage(old => old && { ...old, home }); }
+    try { const home = await window.studio.setProjectStartPage({ projectId: card.projectId, address: target, ...(card.team && { team: { workspaceId: card.team.workspaceId, memberId: card.team.memberId } }) }); if (live.current) setPage(old => old && { ...old, home }); }
     catch (reason) { fail(reason); }
   }
 
@@ -111,7 +112,8 @@ function CardPreviewPane({ card, onClose, onStarted, onFull, marks, target }: { 
 
   return <section ref={pane} tabIndex={-1} className={enlarged ? 'card-preview-pane enlarged' : 'card-preview-pane'} aria-label={t('label', card.title)} onKeyDown={event => {
     if (event.key !== 'Escape') return;
-    event.stopPropagation();
+    // Otherwise a card in a dialog would close together with its preview.
+    event.preventDefault(); event.stopPropagation();
     if (marks.waiting) marks.cancel(); else if (enlarged) setEnlarged(false); else onClose();
   }}>
     <div className="card-preview-bar">
@@ -135,7 +137,7 @@ function CardPreviewPane({ card, onClose, onStarted, onFull, marks, target }: { 
           <button type="button" className="text-button" onClick={() => move('dock')}>{t('dock')}</button></div></div>
         : tab?.error ? <div><p role="alert">{pageProblem(language, { url: tab.url, error: tab.error })}</p>
           <button type="button" className="secondary-button" onClick={() => void visit(tab.error === CARD_PREVIEW_ENDED ? null : tab.url)}>{t('retry')}</button>{run ? null : starter}</div>
-        : !tab?.url && page ? <div><h3>{t('choose')}</h3><p>{t('chooseHint')}</p>{starter}<p>{t('noWeb')}</p></div> : null}
+        : !tab?.url && page ? <div><h3>{t('choose')}</h3><p>{t('chooseHint')}{card.team ? ` ${t('ownDevice')}` : ''}</p>{starter}<p>{t('noWeb')}</p></div> : null}
     </div>
     <footer>
       {tab?.url ? <p>{source ? `${source}. ` : ''}{t('session')}</p> : <p>{page?.home ? t('homeHint') : ''}</p>}
