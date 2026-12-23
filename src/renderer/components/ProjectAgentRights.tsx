@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CodexWorkflowAccessMode } from '../../shared/project-agent-rights';
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { projectSettingsCopy } from './project-settings-language';
 import './project-agent-rights.css';
 
@@ -51,7 +52,7 @@ export function ProjectAgentRights({ projectId, language = 'de' }: { projectId: 
       </div> : null}
       <div className="project-agent-rights-actions"><button type="submit" className="secondary-button" disabled={loading || saving || mode === savedMode || (mode === 'full' && !acknowledged)}>{saving ? t.saving : t.saveRights}</button><small>{t.pauseQueue}</small></div>
     </form>
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {notice ? <p className="inline-note" role="status">{t[notice]}</p> : null}
   </section>;
 }

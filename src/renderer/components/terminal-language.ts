@@ -1,5 +1,6 @@
 import { teamTerminalMessages, type TeamTerminalEvent } from '../../shared/team-terminal';
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 
 type Row = Record<LanguagePreference, string>;
 const row = (de: string, en: string, fr: string, zh: string, ru: string): Row => ({ de, en, fr, 'zh-CN': zh, ru });
@@ -114,5 +115,5 @@ const localProblems = [
 /** Known messages follow the app language. Anything else stays readable in the original. */
 export function localTerminalProblem(language: LanguagePreference, reason: unknown) {
   const text = (reason instanceof Error ? reason.message : String(reason)).replace(/^Error invoking remote method '[^']+': /u, '').replace(/^Error: /u, '');
-  return localProblems.find(problem => problem.de === text)?.[language] ?? text;
+  return localProblems.find(problem => problem.de === text)?.[language] ?? shownFailure(language, text);
 }

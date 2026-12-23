@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ExtraPreview, FolderExtras, FolderExtrasView } from '../../shared/worktree-extras';
 import { languageLocale, type LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { folderExtrasText } from './folder-extras-language';
 import { messageOf } from './git-defaults-language';
 
@@ -46,7 +47,7 @@ export function ProjectFolderExtras({ projectId, language = 'de' }: { projectId:
     } finally { if (open.current) setBusy(false); }
   }
 
-  if (!view) return error ? <p className="inline-error" role="alert">{error}</p> : null;
+  if (!view) return error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null;
   const extras = (skip?: string): FolderExtras => {
     const list = (kind: 'copy' | 'link') => view.chosen.filter(item => item.kind === kind && item.path !== skip).map(item => item.path);
     return { copies: list('copy'), links: list('link') };
@@ -67,7 +68,7 @@ export function ProjectFolderExtras({ projectId, language = 'de' }: { projectId:
 
   return <section className="project-folder-extras" aria-labelledby={`folder-extras-${projectId}`} aria-busy={busy || undefined}>
     <header><div><h4 id={`folder-extras-${projectId}`}>{t('title')}</h4><p>{t('hint')}</p></div><span role="status">{saved ? t('saved') : ''}</span></header>
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {view.chosen.length ? <ul className="project-folder-extras-list">{view.chosen.map(item => <li key={item.path} data-extra={item.path}>
       <div><strong><bdi>{item.path}</bdi></strong><p>{t(item.kind === 'copy' ? 'copied' : 'linked')}{item.problem === 'missing' ? '' : ` · ${amount(item)}`}</p>
         {item.problem ? <p className="project-folder-extras-warning">{t(item.problem)} {t(item.problem === 'missing' ? 'without' : 'stops')}</p> : <><p>{t(item.kind === 'copy' ? 'copyMeans' : 'linkMeans')}</p>{details(item)}</>}</div>

@@ -4,18 +4,23 @@ import { languageLocale, type LanguagePreference } from '../language';
 import { workflowLabels } from './workflow-language';
 import { cardAgentCopy } from './card-agent-language';
 import { cardWorkspaceCopy } from './card-workspace-language';
+import { queueStartText, type QueueStartText } from './queue-start-phrases-language';
 import type { Mutate } from './shared';
 import './queue-start-preview.css';
 
-const agentStepCount = (count: number) => `${count} ${count === 1 ? 'Agentenschritt' : 'Agentenschritte'}`;
-function routeApprovalSummary(review: QueueStartReview): string {
-  if (review.autoApproveRouteSteps) return 'Agentenschritte dieser Queue-Route vorab freigegeben';
+function routeApprovalSummary(s: QueueStartText, review: QueueStartReview): string {
+  if (review.autoApproveRouteSteps) return s('Agentenschritte dieser Queue-Route vorab freigegeben');
   const { agentStepsWithoutApproval: without, agentStepsWithApproval: withApproval } = review.route;
-  if (without && withApproval) return `${agentStepCount(without)} ohne Einzelklick, ${agentStepCount(withApproval)} mit Freigabe`;
-  if (without) return `${agentStepCount(without)} ohne Einzelklick konfiguriert`;
-  if (withApproval) return 'Einzelne Agentenfreigaben bleiben nötig';
-  return 'Keine Agentenschritte in dieser Route';
+  if (without && withApproval) return s('{0} {0|Agentenschritt|Agentenschritte} ohne Einzelklick, {1} {1|Agentenschritt|Agentenschritte} mit Freigabe', without, withApproval);
+  if (without) return s('{0} {0|Agentenschritt|Agentenschritte} ohne Einzelklick konfiguriert', without);
+  return withApproval ? s('Einzelne Agentenfreigaben bleiben nötig') : s('Keine Agentenschritte in dieser Route');
 }
+
+/** A step starts with the name of its column. Only what branchloom puts behind it is translated, even if a column has the same name. */
+const stepLine = (s: QueueStartText, step: string) => step.split(' · ').map((part, index) => {
+  if (index === 0) return part === 'Entfernte Spalte' ? s(part) : part;
+  return part === 'manuell' || part === 'Entfernter Agent' || part === 'Freigabe' || part === 'unabhängiger Review' ? s(part) : part;
+}).join(' · ');
 
 interface Props {
   projectId: string; templateId: string; hours: number; endAt?: string; language?: LanguagePreference; mutate: Mutate; onClose: () => void;
@@ -28,6 +33,7 @@ export function QueueStartPreview(props: Props) {
 
 function QueueStartDialog({ projectId, templateId, hours, endAt, language = 'de', mutate, onClose }: Props) {
   const t = workflowLabels(language);
+  const s = queueStartText.speak(language);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const startingRef = useRef(false);
@@ -109,11 +115,11 @@ function QueueStartDialog({ projectId, templateId, hours, endAt, language = 'de'
 
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !starting) onClose(); }}>
     <section className="dialog queue-start-review" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="queue-start-title">
-      <header className="queue-start-heading"><div><h2 id="queue-start-title" ref={headingRef} tabIndex={-1}>Projektlauf prüfen</h2><p>Erst mit „Starten“ wird eine neue Karte beansprucht.</p></div><button className="icon-button" type="button" onClick={onClose} disabled={starting} aria-label="Schließen">×</button></header>
+      <header className="queue-start-heading"><div><h2 id="queue-start-title" ref={headingRef} tabIndex={-1}>{s('Projektlauf prüfen')}</h2><p>{s('Erst mit „Starten“ wird eine neue Karte beansprucht.')}</p></div><button className="icon-button" type="button" onClick={onClose} disabled={starting} aria-label={s('Schließen')}>×</button></header>
       {review ? <>
         <dl className="queue-start-facts">
-          <div><dt>Projekt</dt><dd><strong>{review.project.name}</strong><small title={review.project.path}>{review.project.path}</small></dd></div>
-          <div><dt>Route</dt><dd><strong>{review.route.name}</strong><small>{review.route.steps.join(' → ') || 'Keine Schritte konfiguriert'}</small></dd></div>
+          <div><dt>{s('Projekt')}</dt><dd><strong>{review.project.name}</strong><small title={review.project.path}>{review.project.path}</small></dd></div>
+          <div><dt>{s('Route')}</dt><dd><strong>{review.route.name}</strong><small>{review.route.steps.map(step => stepLine(s, step)).join(' → ') || s('Keine Schritte konfiguriert')}</small></dd></div>
           <div><dt>{t('timeWindow')}</dt><dd>
             {review.endAt ? t('untilTime', new Date(review.endAt).toLocaleString(languageLocale(language)))
               : review.durationHours ? t('fromConfirmation', t(review.durationHours === 1 ? 'hour' : review.durationHours === 4 ? 'fourHours' : 'eightHours'))
@@ -127,23 +133,23 @@ function QueueStartDialog({ projectId, templateId, hours, endAt, language = 'de'
               {t(requestStop ? 'deadlineStopHint' : 'afterDeadline')}
             </small>}
           </dd></div>
-          <div><dt>Agentenrechte</dt><dd>{review.route.usesCodex ? review.codexMode === 'full' ? 'Codex: Voller CLI-Zugriff' : 'Codex: Projektmodus' : 'Kein Codex-Schritt in dieser Route'}<small>{review.route.usesCodex && review.codexMode === 'full' ? 'Der Codex-Prozess kann mit deinen Benutzerrechten auch außerhalb des Projektordners handeln.' : 'Andere installierte Agenten nutzen ihre eigenen CLI-Einstellungen.'}</small></dd></div>
-          <div><dt>Schrittfreigaben</dt><dd>{routeApprovalSummary(review)}<small>Manuelle Schritte, Wireframe-Freigaben, Fehler und Rückfragen halten weiter an.</small></dd></div>
-          <div><dt>Folgeaktionen</dt><dd>{review.autoIntegrateUnreviewed ? 'Lokaler Fast-Forward nach unabhängigem Agentenreview und Queue-Test, ohne menschliche Einzelfreigabe' : review.integrationMode === 'automatic' ? 'Integration nur mit vorhandenen Review- und Testbelegen' : 'Integration bleibt manuell'}<small>{review.autoIntegrateUnreviewed ? 'Der letzte Routenschritt zeigt oben den separaten Codex-Reviewer. Er läuft schreibgeschützt; sein Urteil und aktuelle Git-/Testbelege gelten nur für diesen Queue-Start. Branchloom pusht nicht.' : 'Branchloom pusht keine Commits.'}</small></dd></div>
-          <div><dt>Test nach Karte</dt><dd>{review.autoTest ? 'Freigegebenes npm-Skript vor der nächsten Karte' : 'Kein automatischer npm-Test'}<small>{review.autoTest ? 'Fehlender sauberer Karten-Commit oder Testfehler hält die Queue an.' : 'Tests können weiter einzeln im Kartendrawer gestartet werden.'}</small></dd></div>
-          <div><dt>Browser-QA nach Test</dt><dd>{review.autoQa ? 'Freigegebenes Karten-Vorschauprofil · lokale Startseite · Desktop' : 'Kein automatischer Seitenaufruf'}<small>{review.autoQa ? 'Der lokale Dev-Server läuft mit deinen Benutzerrechten; die Seite führt JavaScript aus. Fehler halten die Queue an.' : 'Browser-QA kann weiter einzeln gestartet werden.'}</small></dd></div>
+          <div><dt>{s('Agentenrechte')}</dt><dd>{review.route.usesCodex ? review.codexMode === 'full' ? s('Codex: Voller CLI-Zugriff') : s('Codex: Projektmodus') : s('Kein Codex-Schritt in dieser Route')}<small>{review.route.usesCodex && review.codexMode === 'full' ? s('Der Codex-Prozess kann mit deinen Benutzerrechten auch außerhalb des Projektordners handeln.') : s('Andere installierte Agenten nutzen ihre eigenen CLI-Einstellungen.')}</small></dd></div>
+          <div><dt>{s('Schrittfreigaben')}</dt><dd>{routeApprovalSummary(s, review)}<small>{s('Manuelle Schritte, Wireframe-Freigaben, Fehler und Rückfragen halten weiter an.')}</small></dd></div>
+          <div><dt>{s('Folgeaktionen')}</dt><dd>{review.autoIntegrateUnreviewed ? s('Lokaler Fast-Forward nach unabhängigem Agentenreview und Queue-Test, ohne menschliche Einzelfreigabe') : review.integrationMode === 'automatic' ? s('Integration nur mit vorhandenen Review- und Testbelegen') : s('Integration bleibt manuell')}<small>{review.autoIntegrateUnreviewed ? s('Der letzte Routenschritt zeigt oben den separaten Codex-Reviewer. Er läuft schreibgeschützt; sein Urteil und aktuelle Git-/Testbelege gelten nur für diesen Queue-Start. Branchloom pusht nicht.') : s('Branchloom pusht keine Commits.')}</small></dd></div>
+          <div><dt>{s('Test nach Karte')}</dt><dd>{review.autoTest ? s('Freigegebenes npm-Skript vor der nächsten Karte') : s('Kein automatischer npm-Test')}<small>{review.autoTest ? s('Fehlender sauberer Karten-Commit oder Testfehler hält die Queue an.') : s('Tests können weiter einzeln im Kartendrawer gestartet werden.')}</small></dd></div>
+          <div><dt>{s('Browser-QA nach Test')}</dt><dd>{review.autoQa ? s('Freigegebenes Karten-Vorschauprofil · lokale Startseite · Desktop') : s('Kein automatischer Seitenaufruf')}<small>{review.autoQa ? s('Der lokale Dev-Server läuft mit deinen Benutzerrechten; die Seite führt JavaScript aus. Fehler halten die Queue an.') : s('Browser-QA kann weiter einzeln gestartet werden.')}</small></dd></div>
         </dl>
-        <div className="queue-start-scope"><strong>Nächste freie Karten</strong>{review.candidates.length
-          ? <ol>{review.candidates.slice(0, 5).map((card) => <li key={card.id}>{card.title}{card.fixedAgent && <small> · {cardAgentCopy(language)('fixedShort')}: {card.fixedAgent}</small>}{card.ownFolder && <small> · {cardWorkspaceCopy(language)('own')}</small>}</li>)}</ol>
-          : <p>Keine freie Karte vorhanden. Die Queue wartet nach dem Start auf neue To-Do-Karten.</p>}
-          {review.candidates.length > 5 ? <small>Weitere freie Karten können innerhalb des freigegebenen Zeitraums folgen.</small> : null}
+        <div className="queue-start-scope"><strong>{s('Nächste freie Karten')}</strong>{review.candidates.length
+          ? <ol>{review.candidates.slice(0, 5).map((card) => <li key={card.id}>{card.title}{card.fixedAgent && <small> · {cardAgentCopy(language)('fixedShort')}: {stepLine(s, ` · ${card.fixedAgent}`).slice(3)}</small>}{card.ownFolder && <small> · {cardWorkspaceCopy(language)('own')}</small>}</li>)}</ol>
+          : <p>{s('Keine freie Karte vorhanden. Die Queue wartet nach dem Start auf neue To-Do-Karten.')}</p>}
+          {review.candidates.length > 5 ? <small>{s('Weitere freie Karten können innerhalb des freigegebenen Zeitraums folgen.')}</small> : null}
         </div>
-        {review.gitDependencyWarning ? <p className="queue-start-policy" role="status">Vor dem nächsten Kartenstart: {review.gitDependencyWarning}</p> : null}
-        <p className="queue-start-policy">{review.continueBlocked ? 'Blockierte Karten dürfen für unabhängige Aufgaben zurückgestellt werden.' : 'Bei einer blockierten Karte hält die Queue an.'} {review.autoResumeIdle ? 'Eine ruhende Queue darf nach einem beobachteten Netzwechsel weiterlaufen.' : 'Nach einem Netzverlust bleibt die Queue angehalten.'} {review.autoResumeAfterRestart ? 'Eine ruhende Queue darf nach App-Neustart innerhalb ihrer Endzeit weiterlaufen.' : 'Nach App-Neustart bleibt die Queue angehalten.'} {review.autoQa ? 'Nach npm-Test darf die freigegebene Kartenvorschau für lokale Browser-QA starten; die Seite führt JavaScript aus.' : 'Es startet keine automatische Browser-QA.'}</p>
-        {review.queueState === 'paused' && review.pauseReason ? <p className="queue-start-policy" role="status">Vorheriger Halt: {review.pauseReason}</p> : null}
-      </> : !error ? <p role="status">Aktuellen Projektstand laden …</p> : null}
-      {error ? <div className="queue-start-error"><p className="inline-error" role="alert">{error}</p>{!review ? <button type="button" className="secondary-button small" onClick={() => { setRequestStop(false); setRetry(value => value + 1); }}>Erneut laden</button> : null}</div> : null}
-      <footer className="dialog-actions"><button type="button" className="secondary-button" disabled={starting} onClick={onClose}>Zurück</button><button type="button" className="primary-button" disabled={!ready || starting} onClick={() => void start()}>{starting || (review && !ready) ? 'Prüfe…' : 'Queue starten'}</button></footer>
+        {review.gitDependencyWarning ? <p className="queue-start-policy" role="status">{s('Vor dem nächsten Kartenstart: {0}', s.message(review.gitDependencyWarning))}</p> : null}
+        <p className="queue-start-policy">{review.continueBlocked ? s('Blockierte Karten dürfen für unabhängige Aufgaben zurückgestellt werden.') : s('Bei einer blockierten Karte hält die Queue an.')} {review.autoResumeIdle ? s('Eine ruhende Queue darf nach einem beobachteten Netzwechsel weiterlaufen.') : s('Nach einem Netzverlust bleibt die Queue angehalten.')} {review.autoResumeAfterRestart ? s('Eine ruhende Queue darf nach App-Neustart innerhalb ihrer Endzeit weiterlaufen.') : s('Nach App-Neustart bleibt die Queue angehalten.')} {review.autoQa ? s('Nach npm-Test darf die freigegebene Kartenvorschau für lokale Browser-QA starten; die Seite führt JavaScript aus.') : s('Es startet keine automatische Browser-QA.')}</p>
+        {review.queueState === 'paused' && review.pauseReason ? <p className="queue-start-policy" role="status">{s('Vorheriger Halt: {0}', s.message(review.pauseReason))}</p> : null}
+      </> : !error ? <p role="status">{s('Aktuellen Projektstand laden …')}</p> : null}
+      {error ? <div className="queue-start-error"><p className="inline-error" role="alert">{s.message(error)}</p>{!review ? <button type="button" className="secondary-button small" onClick={() => { setRequestStop(false); setRetry(value => value + 1); }}>{s('Erneut laden')}</button> : null}</div> : null}
+      <footer className="dialog-actions"><button type="button" className="secondary-button" disabled={starting} onClick={onClose}>{s('Zurück')}</button><button type="button" className="primary-button" disabled={!ready || starting} onClick={() => void start()}>{starting || (review && !ready) ? s('Prüfe…') : s('Queue starten')}</button></footer>
     </section>
   </div>;
 }

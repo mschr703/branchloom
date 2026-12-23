@@ -2,12 +2,10 @@ import { useState } from 'react';
 import type { DeviceRunOverview } from '../../shared/device-runs';
 import type { LanguagePreference } from '../language';
 import { notifyInboxChanged } from '../decision-navigation';
+import { shownFailure } from '../phrase-book';
 import { answerPauseCopy } from './answer-pause-language';
 
 const PRESETS = [1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 240];
-
-export const plainMessage = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason))
-  .replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 export function AnswerPauseChoice({ language, overview, onSaved, labelledBy }: {
   language: LanguagePreference; overview: DeviceRunOverview | null; onSaved: (next: DeviceRunOverview) => void; labelledBy: string;
@@ -19,7 +17,7 @@ export function AnswerPauseChoice({ language, overview, onSaved, labelledBy }: {
   async function save(value: string) {
     setBusy(true); setError('');
     try { onSaved(await window.studio.setAnswerPauseMinutes({ minutes: value ? Number(value) : null })); }
-    catch (reason) { setError(`${t.saveFailed} ${plainMessage(reason)}`); }
+    catch (reason) { setError(`${t.saveFailed} ${shownFailure(language, reason)}`); }
     finally { setBusy(false); }
   }
   return <div className="device-run-limit answer-pause-choice">
@@ -41,7 +39,7 @@ export function ResumePausedRun({ language, sessionId, title, onResumed }: {
   async function resume() {
     setBusy(true); setError('');
     try { await window.studio.resumeCodexSession({ sessionId }); notifyInboxChanged(); await onResumed(); }
-    catch (reason) { setError(`${t.resumeFailed} ${plainMessage(reason)}`); }
+    catch (reason) { setError(`${t.resumeFailed} ${shownFailure(language, reason)}`); }
     finally { setBusy(false); }
   }
   return <>

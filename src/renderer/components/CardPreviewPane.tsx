@@ -5,6 +5,7 @@ import { browserOwnerKey, CARD_PREVIEW_ENDED } from '../../shared/browser-space'
 import type { DevEnvironmentProfile } from '../../shared/dev-environment';
 import type { BrowserState, Card } from '../../shared/types';
 import { failureText } from '../failure-text';
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { useBrowserViewport } from '../use-browser-viewport';
 import { PageMarkButton, PageMarkNote, usePageMarks, type MarkTarget, type PageMarks } from './CardPageMark';
@@ -126,7 +127,7 @@ function CardPreviewPane({ card, onClose, onStarted, onFull, marks, target }: { 
       <button type="button" className="icon-button card-preview-enlarge" aria-label={t(enlarged ? 'shrink' : 'enlarge')} title={t(enlarged ? 'shrink' : 'enlarge')} onClick={() => setEnlarged(!enlarged)}>{enlarged ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</button></>}
       <button type="button" className="icon-button" aria-label={t('close')} title={t('close')} onClick={onClose}><X size={17} /></button>
     </div>
-    {error ? <p className="card-preview-error" role="alert">{error}</p> : null}
+    {error ? <p className="card-preview-error" role="alert">{shownFailure(language, error)}</p> : null}
     {target ? <PageMarkNote marks={marks} target={target()} onDrafted={showCard} /> : null}
     <div className="card-preview-viewport" ref={viewport}>
       {starting ? <p role="status">{t('starting')}</p>

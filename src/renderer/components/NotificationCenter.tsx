@@ -12,6 +12,7 @@ import type { ReleaseUpdateState } from '../../shared/release-update';
 import type { TeamProjectMessage } from '../../shared/team-project-discussion';
 import type { AgentPreset } from '../../shared/types';
 import { languageLocale, russianCountForm, type LanguagePreference } from '../language';
+import { inboxEntry } from './inbox-entry-language';
 import { notificationCopy } from './notification-language';
 import { eventNoticeCopy } from './event-notice-language';
 import { planningText } from './project-planning-language';
@@ -874,9 +875,10 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
       {shownPage && shownPage.items.length === 0 ? <p className="notification-empty">{t.empty}</p> : null}
       {shownPage?.items.slice(0, 5).map((item) => {
         const fresh = !seen.includes(notificationFingerprint(item));
+        const text = inboxEntry(language, item);
         return <button key={item.id} type="button" className="notification-item" onClick={() => { markSeen([item]); setOpen(false); onOpenItem(item); }}>
           <span className="notification-item-meta"><span>{t[item.kind]} · {item.projectName}</span>{fresh ? <span className="notification-new">{t.fresh}</span> : null}</span>
-          <strong>{item.title}</strong><span className="notification-item-detail">{item.detail}</span>
+          <strong>{text.title}</strong><span className="notification-item-detail">{text.detail}</span>
           <ArrowRight size={14} aria-hidden="true" />
         </button>;
       })}

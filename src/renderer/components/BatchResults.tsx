@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, GitMerge } from 'lucide-react';
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import type { ResultBatchApproval, ResultBatchCard, ResultBatchPreview, ResultBatchReceipt } from '../../shared/result-batch';
 import { presentationText } from './presentation-text';
 import './result-actions.css';
@@ -48,7 +49,7 @@ export function BatchResults({ projectId, language, onIntegrated, version }: {
       if (token !== task.current) return;
       setOptions(rows);
       if (rows.length === 2) setSelected(rows.map(row => row.cardId));
-    }).catch(error => { if (token === task.current) setProblem(String(error.message)); });
+    }).catch(error => { if (token === task.current) setProblem(String(error)); });
     return () => { task.current++; };
   }, [projectId, expanded, attempt]);
 
@@ -71,7 +72,7 @@ export function BatchResults({ projectId, language, onIntegrated, version }: {
       }
     } catch (error) {
       if (token === task.current) {
-        setProblem(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : t('fail'));
+        setProblem(error instanceof Error ? error.message : t('fail'));
         setPlan(undefined);
       }
     } finally { if (token === task.current) setBusy(undefined); }
@@ -80,7 +81,7 @@ export function BatchResults({ projectId, language, onIntegrated, version }: {
     <button className="result-action-title" type="button" aria-expanded={expanded} disabled={!!busy}
       onClick={() => setExpanded(!expanded)}><GitMerge size={16} />{t('merge')}<ChevronRight size={16} /></button>
     {expanded && <div className="batch-selection">
-      {problem ? <><p role="alert">{problem}</p>
+      {problem ? <><p role="alert">{shownFailure(language, problem)}</p>
         <button type="button" className="text-button" onClick={() => setAttempt(n => n + 1)}>{t('fail')}</button></>
         : !options ? <p role="status">{t('wait')}</p> : options.length < 2 ? <p>{t('missing')}</p>
         : plan ? <>

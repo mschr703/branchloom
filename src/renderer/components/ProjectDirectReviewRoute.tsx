@@ -3,6 +3,7 @@ import type { Column } from '../../shared/types';
 import type { DirectReviewRoute } from '../../shared/direct-auto-review';
 import { obviousTerminalColumnName } from '../../shared/review-destination';
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { projectSettingsCopy } from './project-settings-language';
 import './project-direct-review-route.css';
 
@@ -70,7 +71,7 @@ export function ProjectDirectReviewRoute({ projectId, language }: { projectId: s
       {deletedSavedTarget ? <p role="alert">{t.deletedTarget}</p> : null}
       <button type="submit" className="secondary-button" disabled={loading || saving || !dirty || enabled && !targetColumnId}>{saving ? t.saving : t.saveReview}</button>
     </form>
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {notice ? <p className="inline-note" role="status">{t.reviewSaved}</p> : null}
   </section>;
 }

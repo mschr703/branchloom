@@ -3,6 +3,7 @@ import { decisionCopy } from './components/decision-language';
 import { phaseRulesCopy } from './components/phase-rules-language';
 import { workflowLabels } from './components/workflow-language';
 import type { LanguagePreference } from './language';
+import { shownFailure } from './phrase-book';
 import type { ProjectSnapshot } from '../shared/types';
 
 export interface DecisionItem {
@@ -64,7 +65,7 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
       return {
         id: `workflow:${workflow.id}`, kind: 'workflow', category: workflow.pauseReason === 'approval' || workflow.pauseReason === 'manual' || workflow.pauseReason === 'review' ? workflow.pauseReason : 'paused',
         title: `${pause.title}: ${workflow.name}`,
-        reason: [workflow.startError?.message, workflow.pauseReason === 'review' ? t.restartWarning : null].filter(Boolean).join(' '),
+        reason: [workflow.startError && shownFailure(language, workflow.startError.message), workflow.pauseReason === 'review' ? t.restartWarning : null].filter(Boolean).join(' '),
         agentCaption: caption,
         context: caption?.text ?? ([stepLabel, withoutAgent, cardsLabel].filter(Boolean).join(' · ') || null),
         nextAction: pause.next, updatedAt: workflow.updatedAt,
@@ -96,7 +97,7 @@ export function decisionItems(snapshot: ProjectSnapshot, language: LanguagePrefe
     {
       id: 'queue', kind: 'queue', title: t.pausedQueue,
       category: 'paused',
-      reason: snapshot.queue.pauseReason?.trim() || '',
+      reason: snapshot.queue.pauseReason ? shownFailure(language, snapshot.queue.pauseReason.trim()) : '',
       context: active ? `${w('activeRoute')} ${active.name}` : null,
       nextAction: active?.state === 'paused' && !active.queueSkip
         ? t.queueActiveHint : t.queueHint,

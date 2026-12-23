@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import './project-folder-field.css';
 
@@ -17,7 +18,8 @@ export function ProjectFolderField({ id, value, onChange, onSelected, onError }:
   onSelected?: (path: string) => void;
   onError: (message: string) => void;
 }) {
-  const text = folderText[useUiLanguage()];
+  const language = useUiLanguage();
+  const text = folderText[language];
   const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState('');
 
@@ -46,6 +48,6 @@ export function ProjectFolderField({ id, value, onChange, onSelected, onError }:
       <input id={id} required value={value} onChange={(event) => onChange(event.target.value)} placeholder={text.placeholder} />
       <button className="secondary-button" type="button" disabled={choosing} onClick={() => void chooseFolder()}>{choosing ? text.choosing : text.choose}</button>
     </div>
-    {error ? <p className="inline-error" role="alert">{text.failure}: {error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{text.failure}: {shownFailure(language, error)}</p> : null}
   </div>;
 }

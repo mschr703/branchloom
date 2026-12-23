@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CardPullRequest as Card, CardPullRequestReading, PullRequestStatus } from '../../shared/card-pull-request';
 import { languageLocale } from '../language';
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { pullRequestText, type PullRequestCopy } from './card-pull-request-language';
 import { messageOf } from './git-defaults-language';
@@ -80,7 +81,7 @@ export function CardPullRequest({ cardId }: { cardId: string }) {
   return <section ref={section} tabIndex={-1} className="card-pull-request" aria-label={t('title')} aria-busy={busy || undefined}>
     <div className="section-heading"><h3>{t('title')}</h3></div>
     <p className="section-copy">{card && !card.repository ? t('noRepository') : t('hint')}</p>
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {!card ? <div><button type="button" className="secondary-button" aria-disabled={busy || undefined} onClick={() => void read()}>{t(busy ? 'reading' : 'again')}</button></div> : null}
     {card?.repository ? <>
       {!known && !status ? <p>{t('noBranch')}</p> : null}

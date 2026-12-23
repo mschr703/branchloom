@@ -4,6 +4,7 @@ import type { Card, ProjectSnapshot } from '../../shared/types';
 import type { CardConversation, CardConversationTurn, SendCardMessageInput } from '../../shared/card-conversation';
 import type { AgentFeedItem } from '../agent-feed-types';
 import { readableCardReply } from '../agent-run-reports';
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { workBlockedText, workCopy } from './work-chat-copy';
 import { feedCopy } from './agent-feed-copy';
@@ -189,7 +190,7 @@ export function CardWorkThread({ snapshot, card, event, evidence, onQuestion, on
       {!snapshot.team && <CardCaptureCompare projectId={snapshot.project.id} card={card} language={language} />}
     </div>
     <div className="work-write">
-      {error && <div role="alert">{error} <button type="button" onClick={reset}>{t('retry')}</button></div>}
+      {error && <div role="alert">{shownFailure(language, error)} <button type="button" onClick={reset}>{t('retry')}</button></div>}
       {data && <div className="work-agent">
         {!data.sessionId && (agents.length > 1 || (!agent && agents.length > 0)) ?
           <select aria-label={t('agent')} value={agent?.id ?? ''} disabled={busy} onChange={e => {

@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, GitBranch, Plus, Redo2, Trash2, Undo2 } from 'lucid
 import { AGENT_ROLES, type AgentPreset, type AgentRole } from '../../shared/types';
 import { PLAN_LIMITS, validateWorkflowPlan, workflowPlanAgentReady, type WorkflowPlan, type WorkflowPlanStep, type WorkflowPlanTask, type WorkflowSuggestionScope } from '../../shared/workflow-plan';
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { agentOptionLabel, agentRoleName } from './AgentIdentity';
 import { linkLabels } from './workflow-link-language';
 import { changeDraftLink, useWorkflowDraft } from './workflow-draft';
@@ -167,7 +168,7 @@ export function WorkflowPlanEditor({ language, columns, agents, initialPlan, cop
       <button type="button" className="secondary-button" onClick={() => recovery.open(plan)}>{recovery.label}</button>
     </div>}
     {copied && <p>{d('detached')}{plan.tasks.some(row => row.steps.some(step => step.unassigned)) && ' ' + d('assign')}</p>}
-    {error && !recovery && <p role="alert">{error}</p>}
+    {error && !recovery && <p role="alert">{shownFailure(language, error)}</p>}
     <div className="wf-plan-split">
       <div className="wf-plan-overview">
         <div className="wf-plan-tools wf-draft-history">

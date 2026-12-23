@@ -1,5 +1,11 @@
+import { boardFailure } from './board-failures';
+import { boardMessages } from './board-message-language';
+import { cardMessages } from './components/card-message-language';
+import { queueMessages } from './components/queue-message-language';
 import { memberResult } from './member-result-failures';
 import { memberRun } from './member-run-failures';
+import type { Phrases } from './phrase-book';
+import { startMessages } from './start-message-language';
 import { taskTool } from './task-tool-failures';
 
 /** What the main process reports in English only: German, French, Chinese, Russian. The message itself stays
@@ -270,4 +276,7 @@ const revision = {
 } as const satisfies Failures;
 
 /** Every failure by its English wording. */
-export const coreFailures: Failures = { ...preview, ...integration, ...revision, ...memberResult, ...memberRun, ...taskTool };
+export const coreFailures: Failures = { ...preview, ...integration, ...revision, ...memberResult, ...memberRun, ...taskTool, ...boardFailure };
+
+/** Failures that come in German only and are not tied to one view, by their German wording. */
+export const coreMessages: Phrases = { ...cardMessages, ...queueMessages, ...boardMessages, ...startMessages };

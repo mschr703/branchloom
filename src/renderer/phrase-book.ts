@@ -1,5 +1,5 @@
 import { Fragment, createElement, useMemo, type ReactNode } from 'react';
-import { coreFailures } from './core-failures';
+import { coreFailures, coreMessages } from './core-failures';
 import { failureText } from './failure-text';
 import { languageLocale, type LanguagePreference } from './language';
 import { teamFailure } from './team-failure';
@@ -65,12 +65,35 @@ function match(patterns: Pattern[], text: string): readonly [string, string[]] |
 
 const failureColumn = { de: 0, fr: 1, 'zh-CN': 2, ru: 3 } as const satisfies Record<Exclude<LanguagePreference, 'en'>, number>;
 let failurePatterns: Pattern[] | undefined;
+let messagePatterns: Pattern[] | undefined;
 
-/** Some failures exist in English only, so people who read German need them translated as well. */
+/** The wording this report belongs to, and the values in it. */
+const known = (wordings: Phrases, patterns: () => Pattern[], own: string) => Object.hasOwn(wordings, own) ? [own, []] as const : match(patterns(), own);
+
+/** A value after a colon or in front of a sentence can be a report itself. Names stand in quotes and stay as they are. */
+const inner = (language: LanguagePreference, key: string, values: readonly string[]) => values.map((value, index) =>
+  value && new RegExp(`(?:^|[:.)–] )\\{${index}\\}`).test(key) ? coreFailure(language, value) ?? value : value);
+
+function oneReport(language: LanguagePreference, own: string): string | undefined {
+  const english = known(coreFailures, () => failurePatterns ??= patternsOf(Object.keys(coreFailures)), own);
+  const [key, values] = english ?? known(coreMessages, () => messagePatterns ??= patternsOf(Object.keys(coreMessages)), own) ?? [];
+  if (key === undefined || !values) return undefined;
+  const wording = english ? language === 'en' ? key : coreFailures[key]![failureColumn[language]]
+    : language === 'de' ? key : coreMessages[key]![column[language]];
+  return fill(language, wording, inner(language, key, values)).join('');
+}
+
+/** What the main process reports in one language only, said in the language of the reader. Several reports can stand in a row. */
 export function coreFailure(language: LanguagePreference, own: string): string | undefined {
-  if (language === 'en') return undefined;
-  const [key, values] = Object.hasOwn(coreFailures, own) ? [own, []] : match(failurePatterns ??= patternsOf(Object.keys(coreFailures)), own) ?? [];
-  return key === undefined ? undefined : fill(language, coreFailures[key]![failureColumn[language]], values!).join('');
+  const whole = oneReport(language, own);
+  if (whole !== undefined) return whole;
+  // Every sentence has to be known. Otherwise the text would end up in two languages.
+  for (const { index } of [...own.matchAll(/(?<=[.!?]) (?=\p{Lu})/gu)].slice(0, 12).reverse()) {
+    const first = oneReport(language, own.slice(0, index));
+    const rest = first === undefined ? undefined : coreFailure(language, own.slice(index + 1));
+    if (rest !== undefined) return first + (language === 'zh-CN' ? '' : ' ') + rest;
+  }
+  return undefined;
 }
 
 /** `messages` holds what the main process says in German. Its wording with values is recognised, that of the book is not. */
@@ -85,13 +108,19 @@ export function phraseBook<const Book extends Phrases>(book: Book, messages: Phr
   function message(language: LanguagePreference, reason: unknown): string {
     const own = failureText(reason);
     const failure = coreFailure(language, own);
-    if (failure !== undefined) return failure;
+    if (failure !== undefined && failure !== own) return failure;
     if (language !== 'de') {
       if (Object.hasOwn(messages, own) || Object.hasOwn(book, own)) return wording(language, own);
-      const known = match(patterns ??= patternsOf(Object.keys(messages)), own);
-      if (known) return fill(language, wording(language, known[0]), known[1]).join('');
+      const found = match(patterns ??= patternsOf(Object.keys(messages)), own);
+      if (found) return fill(language, wording(language, found[0]), found[1]).join('');
     }
     return own.includes(' · ') ? own.split(' · ').map(part => message(language, part)).join(' · ') : teamFailure(own, language);
+  }
+
+  /** A text the main process built from this wording. What people wrote in it stays, unless `report` says otherwise. */
+  function retell(language: LanguagePreference, key: Key, own: string, report = (value: string) => value): string | undefined {
+    const found = own === key ? [key, []] as const : match([[key, messagePattern(key)]], own);
+    return found && (language === 'de' ? own : fill(language, wording(language, key), found[1].map(value => value && report(value))).join(''));
   }
 
   /** The dictionary in one language, for text that is put together outside a component. */
@@ -108,5 +137,10 @@ export function phraseBook<const Book extends Phrases>(book: Book, messages: Phr
     return useMemo(() => speak(language), [language]);
   }
 
-  return { book, text, message, speak, useText };
+  return { book, text, message, retell, speak, useText };
 }
+
+const plain = phraseBook({});
+
+/** What went wrong in the language of the reader, for a view that keeps its other texts elsewhere. */
+export const shownFailure = (language: LanguagePreference, reason: unknown): string => plain.message(language, reason);

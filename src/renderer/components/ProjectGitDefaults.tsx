@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FETCH_MINUTES, type GitDefaults, type GitDefaultsView, type GitFetchProblem } from '../../shared/git-defaults';
 import { languageLocale, type LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { gitDefaultsText, messageOf } from './git-defaults-language';
 import { ProjectCardFolders } from './ProjectCardFolders';
 import { ProjectCardScripts } from './ProjectCardScripts';
@@ -57,7 +58,7 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
   const missing = view?.baseMissing ? defaults!.baseRef!.replace(/^refs\/(?:heads|remotes)\//, '') : null;
   return <section className="project-git-defaults" aria-labelledby={`git-defaults-${projectId}`} aria-busy={busy !== null || undefined}>
     <header><div><h3 id={`git-defaults-${projectId}`}>{t('title')}</h3><p>{t('hint')}</p></div><span role="status">{saved ? t('saved') : ''}</span></header>
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {!view && !error ? <p>{t('loading')}</p> : null}
     {view && defaults && fetch ? <>
       <div className="project-git-defaults-field">

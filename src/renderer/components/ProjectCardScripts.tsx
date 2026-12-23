@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CardScriptsView, ScriptKind, ScriptReview, WaitingCard } from '../../shared/card-scripts';
 import { languageLocale, type LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { cardScriptsText } from './card-scripts-language';
 import { messageOf } from './git-defaults-language';
 
@@ -28,7 +29,7 @@ export function ProjectCardScripts({ projectId, language = 'de' }: { projectId: 
     catch (reason) { if (open.current) setError(messageOf(reason)); }
     finally { if (open.current) setBusy(false); }
   }
-  if (!view) return error ? <p className="inline-error" role="alert">{error}</p> : null;
+  if (!view) return error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null;
   const target = ({ kind, text, card }: Draft) => ({ projectId, repositoryId: view.repositoryId, kind, text, ...(card ? { cardId: card.cardId } : {}) });
   const check = (next: Draft) => run(async () => {
     const review = await window.studio.reviewCardScript(target(next));
@@ -76,7 +77,7 @@ export function ProjectCardScripts({ projectId, language = 'de' }: { projectId: 
   };
   return <section className="project-card-scripts" aria-labelledby={`card-scripts-${projectId}`} aria-busy={busy || undefined}>
     <header><div><h4 id={`card-scripts-${projectId}`}>{t('title')}</h4><p>{t('hint')}</p></div></header>
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {part('prepare')}{part('stop')}
   </section>;
 }

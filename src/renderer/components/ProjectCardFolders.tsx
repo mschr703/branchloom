@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CardFolder, CardFoldersView } from '../../shared/worktree-removal';
 import { languageLocale, type LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { CardScriptRun } from './CardScriptRun';
 import { cardFoldersText } from './card-folders-language';
 import { messageOf } from './git-defaults-language';
@@ -43,7 +44,7 @@ export function ProjectCardFolders({ projectId, language = 'de', children }: { p
   return <section className="project-card-folders" aria-labelledby={`card-folders-${projectId}`} aria-busy={busy !== null || undefined}>
     <header><div><h4 id={`card-folders-${projectId}`}>{t('title')}</h4><p>{t('hint')}</p></div>
       <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void run('check', async () => { await look(); return ''; })}>{t(busy === 'check' ? 'checking' : view ? 'again' : 'check')}</button></header>
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {view && !view.folders.length ? <p role="status">{t('none')}</p> : null}
     {view?.folders.length ? <ul className="project-folder-extras-list">{view.folders.map(item => <li key={item.cardId} data-card={item.cardId}>
       <div><strong><bdi>{item.title}</bdi></strong><p>{t(item.keep ?? 'free')}</p>{!item.keep && item.uploaded === false ? <p>{t('local')}</p> : null}{item.keep === 'unfinished' ? <p><bdi>{item.path}</bdi></p> : null}<p>{t('used', day(item.lastUsedAt))}</p>

@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { MAX_DEVICE_RUNS, type DeviceRunOverview } from '../../shared/device-runs';
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { useDeviceRuns } from '../useDeviceRuns';
-import { AnswerPauseChoice, plainMessage } from './AnswerPause';
+import { AnswerPauseChoice } from './AnswerPause';
 import { answerPauseCopy } from './answer-pause-language';
 import { QuestionJumpSetting } from './QuestionJumpSetting';
 import { deviceRunCopy } from './device-runs-language';
@@ -17,7 +18,7 @@ export function DeviceRunLimit({ language, overview, onSaved, labelledBy }: {
   async function save(value: string) {
     setBusy(true); setError('');
     try { onSaved(await window.studio.setDeviceRunLimit({ limit: value ? Number(value) : null })); }
-    catch (reason) { setError(`${t.saveFailed} ${plainMessage(reason)}`); }
+    catch (reason) { setError(`${t.saveFailed} ${shownFailure(language, reason)}`); }
     finally { setBusy(false); }
   }
   return <div className="device-run-limit">

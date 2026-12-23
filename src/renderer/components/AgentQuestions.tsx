@@ -1,3 +1,4 @@
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { ResumePausedRun } from './AnswerPause';
 import { decisionCopy } from './decision-language';
@@ -175,7 +176,7 @@ export function AgentQuestions({ projectId, focusQuestion, onFocusConsumed, onOp
       <button className="decision-subaction" type="button" disabled={loading || busy} onClick={() => void refresh()}>{t.refresh}</button>
     </div>
     {loading && <p role="status">{t.loadingQuestions}</p>}
-    {error && <p className="inline-error" role="alert">{error}</p>}
+    {error && <p className="inline-error" role="alert">{shownFailure(language, error)}</p>}
     {notice && <p className="inline-note" role="status">{notice}</p>}
     {open.length > 0 && <div className="agent-question-list">
       {canGroup && <p>{t.questionHint}</p>}

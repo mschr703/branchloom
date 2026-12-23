@@ -14,6 +14,7 @@ import { CalendarDays, CircleAlert, LoaderCircle } from 'lucide-react';
 import type { Card, CardPriority, Column, Session } from '../../shared/types';
 import type { TeamProjectMember } from '../../main/team-remote-client';
 import { languageLocale, type LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { cardPlanningArea, groupPlannerCards, latestCardSession, type PlannerGrouping, type PlannerSort } from '../planner-table-model';
 import './planner-table-view.css';
 
@@ -122,7 +123,7 @@ export function PlannerTableView({ commands, reportedRuns, coordinationByCard, c
 
   return <section className="planner-table-view" aria-label={t('tasksTable')}>
     {notice ? <p className="planner-table-feedback" role="status">{notice}</p> : null}
-    {priorityError ? <p className="inline-error" role="alert">{priorityError}</p> : null}
+    {priorityError ? <p className="inline-error" role="alert">{shownFailure(language, priorityError)}</p> : null}
     {groupBy === 'area' ? <p className="planner-table-source">{t('areaHint')}</p> : null}
     {sortBy === 'due' ? <p className="planner-table-source">{t('dateHint')}</p> : null}
     {groups.length === 0 ? <p className="planner-table-empty">{t('noTasks')}</p> : null}
@@ -166,7 +167,7 @@ export function PlannerTableView({ commands, reportedRuns, coordinationByCard, c
                 : <span className={`planner-table-priority is-${card.priority}`}>{t(card.priority)}</span>}</td>
             </tr>{isEditing ? <tr className="planner-table-edit-row"><td colSpan={5}><PlannerForm language={language} title={card.title}
               draft={editing} focus={editingFocus} saving={saving} disabled={!changed || Boolean(card.archivedAt)}
-              error={error} onSubmit={event => void savePlanning(event, card)} onChange={setEditing}
+              error={shownFailure(language, error)} onSubmit={event => void savePlanning(event, card)} onChange={setEditing}
               onCancel={() => { setEditing(null); setError(''); }} /></td></tr> : null}</Fragment>;
           })}</tbody>
         </table>

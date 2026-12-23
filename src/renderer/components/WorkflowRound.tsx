@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ProjectSnapshot, Workflow } from '../../shared/types';
 import { MAX_ROUND_STARTS, type WorkflowRoundPreview } from '../../shared/workflow-round';
 import { languageLocale, type LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { agentRoleName } from './AgentIdentity';
 import { levelName } from './AgentSetup';
 import type { Mutate } from './shared';
@@ -146,7 +147,7 @@ export function WorkflowRound({ snapshot, flows, language, profileLabels, mutate
           </> : <p role="status">{t('none')}</p>}
         </>}
         <p>{t('costs')}</p>
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert">{shownFailure(language, error)}</p>}
         <div className="wf-plan-tools">
           {preview ? <button className="primary-button" type="button" onClick={() => void apply()} disabled={busy || count === 0}>{t('start')}</button>
             : <button className="secondary-button" type="button" onClick={() => void review()}

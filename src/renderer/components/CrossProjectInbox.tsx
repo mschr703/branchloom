@@ -1,6 +1,8 @@
 import { useUiLanguage } from '../ui-language';
 import { decisionCopy } from './decision-language';
 import { languageLocale } from '../language';
+import { shownFailure } from '../phrase-book';
+import { inboxEntry } from './inbox-entry-language';
 import { notificationCopy } from './notification-language';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Inbox } from 'lucide-react';
@@ -119,22 +121,22 @@ export function CrossProjectInbox({ onOpen, onOpenTeamPlanRequest }: { onOpen: (
       <label>{t.searchAll}<input type="search" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t.searchProjects} /></label>
       <label>{t.reason}<select value={category} onChange={(event) => setCategory(event.target.value as GlobalInboxCategory)}><option value="all">{t.all}</option><option value="approval">{t.approval}</option><option value="review">{t.review}</option><option value="manual">{t.manual}</option><option value="paused">{t.paused}</option></select></label>
     </div>
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {notice ? <p className="inline-note" role="status">{notice}</p> : null}
     {updateAvailable ? <p className="inline-note" role="status">{t.changed} <button type="button" className="decision-subaction" onClick={() => void reload()}>{t.reload}</button></p> : null}
     {!visiblePage && !error ? <p className="section-copy" role="status">{t.loadingAll}</p> : null}
     {onOpenTeamPlanRequest && (category === 'all' || category === 'approval') ? <GlobalTeamPlanRequests query={query} onOpen={onOpenTeamPlanRequest} /> : null}
     {visiblePage?.items.length === 0 ? <div className="decision-empty"><Inbox size={18} aria-hidden="true" />{t.noMore}</div> : null}
-    {visiblePage?.items.length ? <div className="decision-list" aria-label={t.openAll}>{visiblePage.items.map((item) => <article className="decision-item" data-global-inbox-id={item.id} key={item.id}>
+    {visiblePage?.items.length ? <div className="decision-list" aria-label={t.openAll}>{visiblePage.items.map((item) => ({ item, text: inboxEntry(language, item) })).map(({ item, text }) => <article className="decision-item" data-global-inbox-id={item.id} key={item.id}>
       <div className="decision-item-body">
         <div className="decision-meta">
           <span className="decision-kind">{labels[item.kind]}{item.kind === 'workflow' && ` · ${t[item.category]}`}</span>
           <span className="decision-project">{t.projectLabel}: {item.projectName}</span>
           <time dateTime={item.recordedAt}>{new Date(item.recordedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}</time>
         </div>
-        <h3>{item.title}</h3>
+        <h3>{text.title}</h3>
         {item.agentId && <p className="decision-context"><AgentIdentity agentId={item.agentId} /></p>}
-        <p>{item.detail}</p>
+        <p>{text.detail}</p>
       </div>
       <div className="decision-actions">
         <button className="secondary-button" type="button" onClick={() => onOpen(item)}>{item.kind === 'design' ? t.capture : item.kind === 'disclosure' ? t.check : t.openSource} <ArrowRight size={15} aria-hidden="true" /></button>

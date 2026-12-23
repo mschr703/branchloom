@@ -9,6 +9,7 @@ import { useVoiceClip } from '../use-voice-clip';
 import { voiceText } from '../voice-language';
 import { languageLocale } from '../language';
 import { workCopy } from './work-chat-copy';
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { cardAgentLabel, cardDiagnostic, cardPanelCopy } from './card-panel-language';
 import { trashBoardCard, type TrashChange } from '../card-trash-source';
@@ -549,7 +550,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
               done={() => { onClose(); if (snapshot.team) void refreshTeamCard().catch(() => undefined); }} />}
           </>}
         </div>
-        {archiveError ? <p className="inline-error" role="alert">{archiveError}</p> : null}
+        {archiveError ? <p className="inline-error" role="alert">{shownFailure(language, archiveError)}</p> : null}
         <details className="card-detail-group"><summary>{t.planning}</summary><div className="card-detail-group-content">
         <CardSchedulePanel card={card} mutate={mutate} />
         <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={card.wireframeRequired} disabled={Boolean(card.archivedAt) || session?.state === 'running'} onChange={(event) => void mutate(() => window.studio.updateCard({ id: card.id, wireframeRequired: event.target.checked }))} /> {t.wireframe}</span></label>
@@ -645,8 +646,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <p className="section-copy">{t.reviewHint}</p>
         <div className="agent-actions"><button className="secondary-button" type="button" disabled={worktreeBusy} onClick={() => void reviewWorktree()}>{worktreeBusy ? t.checking : t.checkGit}</button><button className="secondary-button" type="button" aria-expanded={showDiffReview} onClick={() => setShowDiffReview((open) => !open)}>{showDiffReview ? t.closeDiff : t.diff}</button><button className="secondary-button" type="button" disabled={conflictBusy || worktreeBusy} onClick={() => void reviewConflicts()}>{conflictBusy ? t.checking : t.compare}</button></div>
         {session?.state === 'running' ? <p className="run-meta">{t.refreshHint}</p> : null}
-        {worktreeError ? <p className="inline-error" role="alert">{worktreeError}</p> : null}
-        {conflictError ? <p className="inline-error" role="alert">{t.conflict}: {conflictError}</p> : null}
+        {worktreeError ? <p className="inline-error" role="alert">{shownFailure(language, worktreeError)}</p> : null}
+        {conflictError ? <p className="inline-error" role="alert">{t.conflict}: {shownFailure(language, conflictError)}</p> : null}
         {conflictRadar ? <ConflictRadarNotice result={conflictRadar} /> : null}
         {workspaceId === null && !card.archivedAt && <WorktreeBasis key={`${card.id}:${sessions[0]?.id}:${sessions[0]?.state}`} projectId={card.projectId} cardId={card.id}
           onAdvanced={() => {

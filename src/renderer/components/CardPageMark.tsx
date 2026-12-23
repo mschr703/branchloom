@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
 import type { PageMark } from '../../shared/page-mark';
 import { failureText } from '../failure-text';
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { pageMarkCopy, pageMarkText } from './page-mark-language';
 
@@ -42,7 +43,7 @@ export function PageMarkNote({ marks, target, onDrafted }: { marks: PageMarks; t
   const language = useUiLanguage(), t = pageMarkCopy(language), field = useRef<HTMLTextAreaElement>(null), [busy, setBusy] = useState(false);
   const { waiting, mark, note, notice, error } = marks;
   useEffect(() => { if (mark) field.current?.focus(); }, [mark]);
-  if (error) return <p className="card-preview-error" role="alert">{error}</p>;
+  if (error) return <p className="card-preview-error" role="alert">{shownFailure(language, error)}</p>;
   if (waiting) return <div className="card-mark-waiting"><p role="status">{t('hint')}</p><button type="button" className="secondary-button small" onClick={() => marks.start(true)}>{t('whole')}</button>
     <button type="button" className="text-button" onClick={marks.cancel}>{t('cancel')}</button></div>;
   if (!mark) return notice ? <p className="card-mark-notice" role="status">{notice}</p> : null;

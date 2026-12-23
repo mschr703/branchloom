@@ -1,6 +1,7 @@
 import { useUiLanguage } from '../ui-language';
 import { workflowLabels } from './workflow-language';
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { AgentIdentity, agentOptionLabel } from './AgentIdentity';
 import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { deviceManagerEfforts } from '../../shared/device-manager';
@@ -204,7 +205,7 @@ export function WorkflowPlanner({ language: preference, snapshot, mutate, openPl
     {unsupportedPlanner ? <p className="inline-error" role="alert">{t('codexOnly')}</p> : null}
     {missingCli ? <p className="inline-error" role="alert">{t('missingPrefix')}<AgentIdentity agent={selected} role="planning" />{t('missingSuffix')}</p> : null}
     <form className="planner-request" onSubmit={(event) => void plan(event)}><label htmlFor="workflow-request">{t('goal')}</label><textarea id="workflow-request" rows={4} maxLength={8000} value={request} disabled={busy !== null} onChange={(event) => { setRequest(event.target.value); setNotice(''); }} placeholder={t('goalHint')} /><div className="planner-request-actions"><details className="workflow-context-disclosure"><summary>{t('data')}</summary><p>{t('dataHint')}</p></details><button className="primary-button" type="submit" disabled={!loaded || busy !== null || !selected?.enabled || Boolean(unsupportedPlanner) || Boolean(missingCli) || !request.trim()}>{busy === 'plan' ? <LoaderCircle className="spin" size={15} /> : <ListTree size={15} />} {t('propose')}</button></div></form>
-    {error ? <p className="inline-error" role="alert">{error}</p> : null}
+    {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     {notice ? <p className="planner-notice" role="status">{notice}</p> : null}
     {plans.length ? <label className="field-label">{t('savedPlans')}<select value={selectedPlanId ?? ''} onChange={(event) => { const next = plans.find((item) => item.id === event.target.value); setSelectedPlanId(event.target.value); if (next) setRequest(next.request); }}>{plans.map((item) => <option key={item.id} value={item.id}>{item.proposal.title} · {item.state === 'open' ? t('open') : item.state === 'accepted' ? t('acceptedMark') : t('older')}</option>)}</select></label> : null}
     {changedRequest ? <p className="inline-note" role="status">{t('changed')}</p> : null}

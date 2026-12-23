@@ -1,5 +1,6 @@
 import { languageLocale, type LanguagePreference } from '../language';
 import { RoleLibraryPanel } from './RoleLibraryPanel';
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { agentLabels } from './agent-language';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -235,7 +236,7 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
         <small>{t('rightsNote')}</small></summary>
     <section className="agent-metadata-policy" aria-label={t('metadataRights')}>
       <div className="agent-metadata-policy-head"><div><h3>{t('metadata')}</h3><p>{t('metadataHint')}</p></div><label className="agent-metadata-toggle"><input type="checkbox" checked={metadataEnabled === true} disabled={metadataEnabled === null || metadataPending} onChange={(event) => void setMetadataPermission(event.target.checked)} /><span>{t('allow')}</span></label></div>
-      {metadataError ? <p className="inline-error" role="alert">{metadataError}</p> : null}
+      {metadataError ? <p className="inline-error" role="alert">{shownFailure(language, metadataError)}</p> : null}
       {metadataAvailable === false ? <p className="agent-metadata-unavailable" role="status">{t('metadataUnavailable')}</p> : null}
       {metadataAudit.length > 0 ? <details className="agent-metadata-history"><summary>{t('history')} {metadataAudit.length}</summary><ol>{metadataAudit.slice(0, 10).map((item) => <li key={item.id}><time dateTime={item.changedAt}>{new Date(item.changedAt).toLocaleString(languageLocale(language))}</time><strong><AgentIdentity agentId={item.agentId} name={item.agentName} /></strong><span>{snapshot.cards.find((card) => card.id === item.cardId)?.title ?? t('card')}</span><small>{t('priority')} {board(item.beforePriority)} → {board(item.afterPriority)}{t('labels')} {item.beforeLabels.join(', ') || t('none')} → {item.afterLabels.join(', ') || t('none')}</small><p>{item.reason}</p><small>{t('session')} {item.sessionId}</small></li>)}</ol></details> : <p className="agent-metadata-empty">{t('noChanges')}</p>}
     </section>
@@ -246,7 +247,7 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
         <small>{t('observed')}</small></summary>
       <div className="agent-capability-panel">
       <p className="panel-subtitle">{t('evidenceNote')}</p>
-      {evidenceError ? <p className="inline-error" role="alert">{evidenceError}</p> : null}
+      {evidenceError ? <p className="inline-error" role="alert">{shownFailure(language, evidenceError)}</p> : null}
       {snapshot.agents.length ? <><label className="agent-capability-select">{t('showFor')}<select value={selectedAgentId} onChange={(event) => setSelectedAgentId(event.target.value)}>{snapshot.agents.map((agent) => <option key={agent.id} value={agent.id}>{agentOptionLabel(agent, agent.role, language)}</option>)}</select></label>
         {snapshot.agents.filter((agent) => agent.id === selectedAgentId).map((agent) => <AgentCapabilityRows key={agent.id} agent={agent} evidence={evidence} />)}</> : <p className="list-empty">{t('createProfile')}</p>}
       </div>

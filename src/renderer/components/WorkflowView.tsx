@@ -10,6 +10,7 @@ import { ArrowRight, GitBranch, Pause, Pencil, Play, Plus, Trash2 } from 'lucide
 import type { Card, Column, ColumnEffort, ProjectSnapshot, Workflow, WorkflowStep } from '../../shared/types';
 import type { QueueResults } from '../../shared/queue-results';
 import { languageLocale, type LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import type { Mutate } from './shared';
 import { WorkflowPlanner } from './WorkflowPlanner';
 import { WorkflowManualReview, hasManualIssue, reviewedStep } from './WorkflowManualReview';
@@ -41,21 +42,22 @@ export function workflowPauseCopy(reason: Workflow['pauseReason'], language: Lan
 export function workflowPauseDescription(workflow: Workflow, language: LanguagePreference = 'de'): string {
   const t = workflowLabels(language);
   if (workflow.startError && /Team-(?:Absprache|Memory)/i.test(workflow.startError.message))
-    return workflow.startError.message + t('checkMemory');
+    return shownFailure(language, workflow.startError.message) + t('checkMemory');
   if (workflow.startError && (workflow.pauseReason === 'review' || workflow.pauseReason === 'manual'))
-    return workflow.startError.message;
+    return shownFailure(language, workflow.startError.message);
   return workflow.startError
-    ? t('startError', workflow.startError.message)
+    ? t('startError', shownFailure(language, workflow.startError.message))
     : workflowPauseCopy(workflow.pauseReason, language).description;
 }
 
 export function QueuePreview({ language: preference, cards, loading, error, skipBlocked = false }: { language?: LanguagePreference; cards: Card[]; loading: boolean; error: string | null; skipBlocked?: boolean }) {
   const currentLanguage = useUiLanguage();
-  const t = workflowLabels(preference ?? currentLanguage);
+  const language = preference ?? currentLanguage;
+  const t = workflowLabels(language);
   return <div className="queue-preview" aria-label={t('candidates')}>
     <strong>{skipBlocked ? t('readyCandidates') : t('candidates')}</strong>
     {loading ? <p className="section-copy" role="status">{t('loading')}</p>
-      : error ? <p className="inline-note" role="status">{error}</p>
+      : error ? <p className="inline-note" role="status">{shownFailure(language, error)}</p>
         : cards.length ? <ol>{cards.map((card) => <li key={card.id}>{card.title}</li>)}</ol>
           : <p className="section-copy">{skipBlocked ? t('blocked') : t('emptyQueue')}</p>}
     <p className="section-copy">{t('previewHint')}</p>
@@ -294,7 +296,7 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       <QueuePreview language={language} cards={queuePreview?.projectId === snapshot.project.id ? queuePreview.cards : []} loading={queuePreview?.projectId !== snapshot.project.id} error={queuePreview?.projectId === snapshot.project.id ? queuePreview.error : null} skipBlocked={snapshot.queue.continueBlocked === true} />
       {!hasTodoColumn ? <p className="inline-note" role="status">{t('requiresTodo')}</p> : null}
       {snapshot.queue.activeWorkflowId ? <p className="section-copy">{t('activeRoute')} <a href={`#workflow-${snapshot.queue.activeWorkflowId}`}>{snapshot.workflows.find((workflow) => workflow.id === snapshot.queue.activeWorkflowId)?.name ?? t('openWorkflow')}</a>{t('reviewInterrupted')}</p> : null}
-      {snapshot.queue.pauseReason ? <p className="inline-note" role="status">{snapshot.queue.pauseReason}</p> : null}
+      {snapshot.queue.pauseReason ? <p className="inline-note" role="status">{shownFailure(language, snapshot.queue.pauseReason)}</p> : null}
       {snapshot.queue.state !== 'running' && snapshot.queue.activeWorkflowId && snapshot.workflows.find((item) => item.id === snapshot.queue.activeWorkflowId)?.state === 'paused' ? <div className="workflow-actions"><span>{t('skipBlocked')}</span><button className="secondary-button small" type="button" onClick={() => setSkipWorkflowId(snapshot.queue.activeWorkflowId)}>{t('skipActive')}</button></div> : null}
         {snapshot.queue.state !== 'running' && queueActions}
       <QueueResultsPanel results={queueReport?.projectId === snapshot.project.id ? queueReport.results : null} error={queueReport?.projectId === snapshot.project.id ? queueReport.error : null} onRetry={() => setQueueReportRetry((value) => value + 1)} onOpenCard={onOpenCard} onOpenSession={onOpenSession} />

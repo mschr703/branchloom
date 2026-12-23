@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { ProjectSnapshot, Workflow, WorktreeReview } from '../../shared/types';
 import type { RoundTaskResult, WorkflowRoundResults as Report } from '../../shared/workflow-round-results';
 import { languageLocale, type LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { hasManualIssue } from './WorkflowManualReview';
 import { deviceRunCopy } from './device-runs-language';
 import { workflowLabels } from './workflow-language';
@@ -116,7 +117,7 @@ function ResultList({ snapshot, flows, language, onOpenCard, onOpenSession, onSe
             onClick={() => onOpenSession(attempt.sessionId!)}>{t('session')} · #{attempt.sessionId.slice(0, 8)}</button>}
         </div>)}
         <p><strong>{t('current')} · {now}</strong></p>
-        {flow.startError && flow.state !== 'cancelled' && flow.state !== 'done' && <p>{flow.startError.message}</p>}
+        {flow.startError && flow.state !== 'cancelled' && flow.state !== 'done' && <p>{shownFailure(language, flow.startError.message)}</p>}
         {row.savedIntegration && <p>{t('ledger')} · {t(row.savedIntegration)}</p>}
         {card && !card.archivedAt && (row.hasWorktree || row.savedIntegration) &&
           <Checkout row={row} language={language} onOpenWorktree={onOpenWorktree} />}

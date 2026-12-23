@@ -3,6 +3,7 @@ import { ArrowUpRight, Pencil, Trash2 } from 'lucide-react';
 import type { ProjectSnapshot, Workflow } from '../../shared/types';
 import type { ApplyWorkflowPlan, SavedWorkflowPlan, WorkflowPlanTask, WorkflowPlan, WorkflowProfileReview } from '../../shared/workflow-plan';
 import { languageLocale, type LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import type { Mutate } from './shared';
 import { agentRoleName } from './AgentIdentity';
 import { levelName } from './AgentSetup';
@@ -306,7 +307,7 @@ function Applied({ snapshot, language, mutate, pauseCopy, onOpenCard, onOpenSess
         <WorkflowPlanRoute columns={snapshot.columns} agents={snapshot.agents} language={language} task={task} current={ended || current.state === 'done' ? undefined : current.currentStep} />
         <p role="status">{waiting.length ? [t('after'), ...waiting.map(id => flows.find(row => row.id === id)?.plan?.task)].join(' · ')
           : current.state === 'paused' ? pause.description : w(current.state)}</p>
-        {!ended && current.startError && <p role="alert">{current.startError.message}</p>}
+        {!ended && current.startError && <p role="alert">{shownFailure(language, current.startError.message)}</p>}
         {!ended && <WorkflowManualReview key={current.id} language={language} snapshot={snapshot} flow={current} mutate={mutate} />}
         <div className="wf-plan-tools">
           {!ended && current.state !== 'done' && <StepAction key={[current.id, current.currentStep, current.updatedAt, current.state, current.cardReview?.stamp].join('/')}

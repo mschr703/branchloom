@@ -6,6 +6,7 @@ import type { Card, ProjectSnapshot } from '../../shared/types';
 import { boardLabels } from '../board-language';
 import { trashBoardCard, type TrashChange } from '../card-trash-source';
 import type { LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { cardPanelCopy } from './card-panel-language';
 import { canChangeReferences, CardReferenceDialog, type ReferenceAction } from './CardReference';
 import { referenceText } from './card-reference-language';
@@ -94,7 +95,7 @@ export function LocalCardMenu({ card, commands, disabled, children }: {
       onAnnounce(t(action === 'copy' ? 'copied' : 'worktreeOpened', card.title));
       close();
     } catch (reason) {
-      setError(t(action === 'copy' ? 'copyError' : 'worktreeFailed', reason instanceof Error ? reason.message : String(reason)));
+      setError(t(action === 'copy' ? 'copyError' : 'worktreeFailed', shownFailure(language, reason)));
     } finally { setBusy(false); }
   }
 

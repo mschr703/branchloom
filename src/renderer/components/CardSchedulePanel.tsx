@@ -3,6 +3,7 @@ import type { Card } from '../../shared/types';
 import type { CardScheduleEvent } from '../../shared/card-schedule';
 import type { Mutate } from './shared';
 import { languageLocale, type LanguagePreference } from '../language';
+import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { cardPanelCopy } from './card-panel-language';
 import './card-schedule-panel.css';
@@ -70,7 +71,7 @@ export function CardSchedulePanel({ card, mutate }: { card: Card; mutate: Mutate
         <button type="button" className="secondary-button small" disabled={busy || Boolean(card.archivedAt)} onClick={() => void changeCompletion()}>{card.completedAt ? t.reopen : t.mark}</button>
       </div>
       {events.length ? <details className="card-schedule-history"><summary>{t.history} · {events.length}{events.length === 100 ? '+' : ''}</summary><ol>{events.map((event) => <li key={event.id}><time dateTime={event.recordedAt}>{new Date(event.recordedAt).toLocaleString(locale)}</time><span>{eventDescription(event, language)}</span></li>)}</ol></details> : null}
-      {error ? <p className="inline-error" role="alert">{error}</p> : null}
+      {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}
     </div>
   </details>;
 }

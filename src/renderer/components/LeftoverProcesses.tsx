@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { DeviceLeftover, DeviceRunOverview } from '../../shared/device-runs';
 import type { LanguagePreference } from '../language';
-import { plainMessage } from './AnswerPause';
+import { shownFailure } from '../phrase-book';
 import { leftoverCopy } from './leftover-language';
 
 interface Props {
@@ -18,7 +18,7 @@ export function LeftoverProcesses({ language, items, time, onEnded, onReload }: 
   async function end(item: DeviceLeftover) {
     setBusy(true); setError({ sessionId: '', text: '' });
     try { onEnded(await window.studio.endLeftoverProcess({ projectId: item.projectId, sessionId: item.sessionId })); }
-    catch (reason) { setError({ sessionId: item.sessionId, text: `${t.failed} ${plainMessage(reason)}` }); void onReload(); }
+    catch (reason) { setError({ sessionId: item.sessionId, text: `${t.failed} ${shownFailure(language, reason)}` }); void onReload(); }
     finally { setBusy(false); setAsked(null); }
   }
   if (!items.length) return null;

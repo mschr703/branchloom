@@ -342,14 +342,14 @@ describe('queue start preview', () => {
     await act(async () => root?.render(<WorkflowView snapshot={board} mutate={async <T,>(action: () => Promise<T>) => action()}
       language={language} queueCommand={{ text, token: 1 }} onQueueCommandHandled={handled} />));
     expect(handled).toHaveBeenCalledOnce();
-    expect(host?.textContent).toContain('Projektlauf prüfen');
+    expect(host?.textContent).toContain(language === 'de' ? 'Projektlauf prüfen' : 'Check the project run');
     expect(host?.textContent).toContain(period);
     expect(host?.textContent).toContain(language === 'de' ? 'keine weiteren Schritte oder Karten' : 'no more steps or cards');
     const endAt = hours ? undefined : new Date(2026, 10, 26, 20).toISOString();
     expect(preview).toHaveBeenCalledWith({ projectId: 'project', templateWorkflowId: route.id, durationHours: hours, endAt });
     expect(start).not.toHaveBeenCalled();
     vi.setSystemTime(new Date(2026, 10, 26, 16));
-    await act(async () => button('Queue starten').click());
+    await act(async () => button(language === 'de' ? 'Queue starten' : 'Start queue').click());
     expect(start).toHaveBeenCalledWith({ projectId: 'project', state: 'running', templateWorkflowId: route.id,
       durationHours: hours, endAt, reviewToken: 'synthetic-token' });
   });

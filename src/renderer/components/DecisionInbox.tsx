@@ -1,6 +1,8 @@
 import { useUiLanguage } from '../ui-language';
 import { decisionCopy } from './decision-language';
 import { languageLocale } from '../language';
+import { shownFailure } from '../phrase-book';
+import { reviewEntry } from './inbox-entry-language';
 import { notificationCopy } from './notification-language';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AgentCaption } from './AgentCaption';
@@ -58,18 +60,18 @@ export function ReviewInboxList({ items, hasMore, busy, loadingMore, onOpenPlan,
     disclosure: { label: labels.disclosure, action: t.check, open: (item: ReviewInboxItem) => onOpenQaReport(item.sourceId, item.id, 'disclosure') },
   };
   return <section className="decision-review-section" aria-label={t.reviews}><h3>{t.reviews}</h3><p>{t.noApproval}</p>
-    <div className="decision-list">{items.map((item) => <article className="decision-item decision-review-item"
+    <div className="decision-list">{items.map((item) => ({ item, text: reviewEntry(language, item) })).map(({ item, text }) => <article className="decision-item decision-review-item"
       data-disclosure-id={item.kind === 'disclosure' ? item.id : undefined}
       data-qa-report-id={item.kind === 'qa' ? item.id : undefined} data-design-report-id={item.kind === 'design' ? item.id : undefined} key={`${item.kind}:${item.id}`}>
       <div className="decision-item-body"><div className="decision-meta"><span className="decision-kind">
         {actions[item.kind].label}{item.kind === 'qa' && (item.qaStatus === 'failed' ? t.failure : t.aborted)}
       </span><time dateTime={item.createdAt}>{pauseTime(item.createdAt, locale)}</time></div>
-        <h4>{item.sourceTitle}</h4><p className="decision-context">{item.location}</p><p>{item.body}</p></div>
+        <h4>{item.sourceTitle}</h4><p className="decision-context">{text.location}</p><p>{text.body}</p></div>
       <div className="decision-actions">
         <button className="secondary-button" type="button" onClick={() => actions[item.kind].open(item)}>{actions[item.kind].action} <ArrowRight size={15} aria-hidden="true" /></button>
         <button className="decision-subaction" type="button"
           aria-label={item.kind === 'design' || item.kind === 'disclosure' ? t.hideFor.replace('{title}', () => item.sourceTitle)
-            : (item.kind === 'guest' ? t.ackRead : t.ackReview).replace('{item}', () => `${actions[item.kind].label} · ${item.location}`)}
+            : (item.kind === 'guest' ? t.ackRead : t.ackReview).replace('{item}', () => `${actions[item.kind].label} · ${text.location}`)}
           disabled={Boolean(busy)} onClick={() => onAcknowledge(item)}>
           {busy === `${item.kind}:${item.id}` ? t.saving : item.kind === 'design' || item.kind === 'disclosure' ? t.dismiss : item.kind === 'guest' ? t.read : t.reviewed}
         </button>
@@ -237,7 +239,7 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
         <option value="all">{t.all}</option><option value="approval">{t.approval}</option><option value="review">{t.review}</option><option value="manual">{t.manual}</option><option value="paused">{t.paused}</option>
       </select></label>
     </div> : null}
-    {teamRequestError ? <p className="inline-error" role="alert">{t.teamFailed}: {teamRequestError}</p> : null}
+    {teamRequestError ? <p className="inline-error" role="alert">{t.teamFailed}: {shownFailure(language, teamRequestError)}</p> : null}
     {visibleTeamRequests.length ? <section className="decision-review-section" aria-label={t.teamPlans}>
       <h3>{t.teamPlans}</h3><p>{t.teamHint}</p>
       <div className="decision-list">{visibleTeamRequests.map((request) => <article className="decision-item" key={request.id}>
@@ -247,7 +249,7 @@ export function DecisionInbox({ snapshot, focusQuestion, onFocusConsumed, teamRe
       </article>)}</div></section> : null}
 
     {!reviews && !reviewError ? <p className="section-copy" role="status">{t.loadingReviews}</p> : null}
-    {reviewError ? <p className="inline-error" role="alert">{t.reviewFailed}: {reviewError}</p> : null}
+    {reviewError ? <p className="inline-error" role="alert">{t.reviewFailed}: {shownFailure(language, reviewError)}</p> : null}
     {reviewNotice ? <p className="inline-note" role="status">{reviewNotice}</p> : null}
     {reviewUpdateAvailable && scope === 'project' ? <p className="inline-note" role="status">{t.changed} <button type="button" className="decision-subaction" onClick={() => void reloadReviews()}>{t.reload}</button></p> : null}
     {reviews && !reviewError && !teamRequestError && !visible.length && !visibleReviews.length && !visibleTeamRequests.length
