@@ -130,12 +130,12 @@ it('removes a link and keeps the focus in the field', async () => {
 
 it('releases a finished card for this one and takes it back', async () => {
   await field(board({ order: [wait('sign', 'confirm')] }));
-  expect(host.textContent).toContain('Freigeben startet nichts.');
+  expect(host.textContent).toContain('Freigeben allein startet nichts.');
   await click(button('Freigeben'));
   expect(releaseCardWaits).toHaveBeenCalledExactlyOnceWith({ prerequisiteCardId: 'sign', revision: 3, cardIds: ['order'], released: true });
   await field(board({ order: [wait('sign', 'done', { releasedAt: '2026-01-05T09:30:00.000Z' })] }));
   expect(rows()[0]).toMatch(/^TürschildFreigegeben am 05\.01\.2026/u);
-  expect(host.textContent).not.toContain('Freigeben startet nichts.');
+  expect(host.textContent).not.toContain('Freigeben allein startet nichts.');
   await click(button('Zurücknehmen'));
   expect(releaseCardWaits).toHaveBeenLastCalledWith({ prerequisiteCardId: 'sign', revision: 3, cardIds: ['order'], released: false });
 });
@@ -171,11 +171,10 @@ it('only shows the links of an archived card', async () => {
   expect(button('Nicht mehr auf „Türschild“ warten')).toBeUndefined();
 });
 
-it('keeps the links of a team project editable and leaves the state to the team', async () => {
-  await field(board({ order: [wait('sign', null), wait('login', null)] }));
-  expect(rows()).toEqual(['TürschildErledigt', 'AnmeldungIn Arbeit']);
-  expect(button('Freigeben')).toBeUndefined();
-  expect(button('Nicht mehr auf „Türschild“ warten')).toBeTruthy();
+it('names who released a card for the team', async () => {
+  await field(board({ order: [wait('sign', 'done', { releasedAt: '2026-01-05T09:30:00.000Z', by: 'Ben' })] }));
+  expect(rows()[0]).toMatch(/^TürschildFreigegeben am 05\.01\.2026, \d\d:\d\d von Ben$/u);
+  expect(button('Zurücknehmen')).toBeTruthy();
 });
 
 it('shows on the card front what is missing, first the open cards and then the release', async () => {
@@ -190,7 +189,7 @@ it('shows on the card front what is missing, first the open cards and then the r
   expect(host.textContent).toBe('Frei, Vorgänger erledigt');
 });
 
-it('stays silent on the front once the card itself was started, finished or archived, and in a team project', async () => {
+it('stays silent on the front once the card itself was started, finished or archived', async () => {
   const free = { order: [wait('menu', 'done')] }, open = { order: [wait('menu', 'open')] };
   await line(board(free, { sessions: [{ cardId: 'order' }] as never }));
   expect(host.innerHTML).toBe('');
@@ -199,8 +198,6 @@ it('stays silent on the front once the card itself was started, finished or arch
     expect(host.innerHTML).toBe('');
   }
   await line(board(open, { references: ['order'] }));
-  expect(host.innerHTML).toBe('');
-  await line(board({ order: [wait('menu', null)] }));
   expect(host.innerHTML).toBe('');
 });
 

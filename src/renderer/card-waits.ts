@@ -1,33 +1,64 @@
 import type { CardWait } from '../shared/card-waits';
 import { finishedColumnName } from '../shared/review-destination';
-import type { Card, ProjectSnapshot } from '../shared/types';
 
 export const WAIT_LIMIT = 8;
 
-const inFinishedColumn = (snapshot: ProjectSnapshot, card: Card) => finishedColumnName(snapshot.columns.find(column => column.id === card.columnId)?.name ?? '');
-/** Work is still ahead, so it matters what the card waits for. */
-export const awaitsWork = (snapshot: ProjectSnapshot, card: Card) => !snapshot.references?.includes(card.id) && !card.archivedAt && !card.completedAt && !inFinishedColumn(snapshot, card);
+export interface WaitCard { id: string; title: string; columnId: string; position: number; archivedAt?: string | null; completedAt?: string | null }
+export interface ShownWait extends CardWait {
+  /** The run of a member behind the result. */
+  runId?: string;
+  /** Not on the loaded team board. Without its content nobody can answer for it here. */
+  away?: 'archive' | 'trash' | 'partial';
+}
+/** What the field, the front of a card and the question above the board need. An own project has it in its snapshot, a team board in `teamWaitBoard`. */
+export interface WaitBoard {
+  project: { id: string };
+  columns: { id: string; name: string }[];
+  cards: WaitCard[];
+  references?: string[];
+  cardWaits?: Record<string, ShownWait[]>;
+  sessions: { cardId: string; state: string }[];
+  /** Only a part of the cards is loaded. */
+  partial?: boolean;
+}
 
-export const waitsOf = (snapshot: ProjectSnapshot, cardId: string): CardWait[] => snapshot.cardWaits?.[cardId] ?? [];
-export const waitingFor = (snapshot: ProjectSnapshot, cardId: string): Card[] =>
+export interface WaitActions {
+  link: (cardId: string, prerequisiteCardId: string, waits: boolean) => Promise<unknown>;
+  /** Missing where nobody can answer for a finished card right now. */
+  release?: (wait: Pick<CardWait, 'cardId' | 'revision'>, cardIds: string[], released: boolean) => Promise<unknown>;
+  /** Why the links of a card stay as they are for now. */
+  held?: (card: WaitCard) => 'rights' | 'busy' | 'offline' | undefined;
+}
+/** In an own project the person decides everything. */
+export const ownWaitActions: WaitActions = {
+  link: (cardId, prerequisiteCardId, waits) => window.studio.changeCardWait({ cardId, prerequisiteCardId, waits }),
+  release: ({ cardId, revision }, cardIds, released) => window.studio.releaseCardWaits({ prerequisiteCardId: cardId, revision, cardIds, released }),
+};
+
+const inFinishedColumn = (snapshot: WaitBoard, card: WaitCard) => finishedColumnName(snapshot.columns.find(column => column.id === card.columnId)?.name ?? '');
+/** Work is still ahead, so it matters what the card waits for. */
+export const awaitsWork = (snapshot: WaitBoard, card: WaitCard) => !snapshot.references?.includes(card.id) && !card.archivedAt && !card.completedAt && !inFinishedColumn(snapshot, card);
+
+export const waitsOf = (snapshot: WaitBoard, cardId: string): ShownWait[] => snapshot.cardWaits?.[cardId] ?? [];
+export const waitingFor = (snapshot: WaitBoard, cardId: string): WaitCard[] =>
   snapshot.cards.filter(card => awaitsWork(snapshot, card) && waitsOf(snapshot, card.id).some(wait => wait.cardId === cardId));
 
-/** Null where the card waits for nothing or the team decides. */
+/** Null where the card waits for nothing. */
 export function waitStage(waits: CardWait[]): 'waiting' | 'free' | null {
-  if (!waits.length || waits.some(wait => wait.state === null)) return null;
+  if (!waits.length) return null;
   return waits.every(wait => wait.state === 'done') ? 'free' : 'waiting';
 }
 
 /** What the front of a card says. Once work began or ended, it says that instead. */
-export function shownWaitStage(snapshot: ProjectSnapshot, card: Card): ReturnType<typeof waitStage> {
+export function shownWaitStage(snapshot: WaitBoard, card: WaitCard): ReturnType<typeof waitStage> {
   const stage = awaitsWork(snapshot, card) ? waitStage(waitsOf(snapshot, card.id)) : null;
   return stage === 'free' && snapshot.sessions.some(session => session.cardId === card.id) ? null : stage;
 }
 
-export interface WaitCandidate { card: Card; column: string; /** It already waits for this card, directly or through others. */ circle: boolean }
+export interface WaitCandidate { card: WaitCard; column: string; /** It already waits for this card, directly or through others. */ circle: boolean }
 
 /** Every card this one could wait for. What is still ahead comes first. */
-export function waitCandidates(snapshot: ProjectSnapshot, card: Card): WaitCandidate[] {
+export function waitCandidates(snapshot: WaitBoard, card: WaitCard): WaitCandidate[] {
   const chosen = new Set(waitsOf(snapshot, card.id).map(wait => wait.cardId));
   const behind = new Set([card.id]);
   // The set grows while it is walked, so the whole chain is followed.
@@ -38,12 +69,12 @@ export function waitCandidates(snapshot: ProjectSnapshot, card: Card): WaitCandi
     .sort((a, b) => Number(b.ahead) - Number(a.ahead) || (place.get(a.card.columnId) ?? 0) - (place.get(b.card.columnId) ?? 0) || a.card.position - b.card.position);
 }
 
-export interface PendingRelease { cardId: string; title: string; revision: number; cards: Card[] }
+export interface PendingRelease { cardId: string; title: string; revision: number; cards: WaitCard[] }
 
 /** Cards a person finished, each with the cards that wait for the confirmation. */
-export function pendingReleases(snapshot: ProjectSnapshot): PendingRelease[] {
+export function pendingReleases(snapshot: WaitBoard): PendingRelease[] {
   const found = new Map<string, PendingRelease>();
-  for (const card of snapshot.cards) if (awaitsWork(snapshot, card)) for (const wait of waitsOf(snapshot, card.id)) if (wait.state === 'confirm') {
+  for (const card of snapshot.cards) if (awaitsWork(snapshot, card)) for (const wait of waitsOf(snapshot, card.id)) if (wait.state === 'confirm' && !wait.away) {
     const entry = found.get(wait.cardId) ?? { cardId: wait.cardId, title: wait.title, revision: wait.revision, cards: [] };
     entry.cards.push(card);
     found.set(wait.cardId, entry);
@@ -59,7 +90,7 @@ export function boardMemory(projectId: string): BoardMemory {
 }
 
 /** Notes which cards stopped waiting since the last look. */
-export function noticeFreeCards(snapshot: ProjectSnapshot): void {
+export function noticeFreeCards(snapshot: WaitBoard): void {
   const memory = boardMemory(snapshot.project.id);
   const running = new Set(snapshot.sessions.filter(session => session.state === 'running').map(session => session.cardId));
   const waiting = new Set<string>(), free = new Set<string>();

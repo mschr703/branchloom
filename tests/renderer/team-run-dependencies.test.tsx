@@ -105,15 +105,15 @@ it.each(['Kanban', 'Tabelle'])('prevents a worker start in %s until the current 
   const { board, api } = install([parent, child]);
   await act(async () => root.render(<RemoteTeamBoardView {...scope} projectName={board.projectName} onTeam={vi.fn()} />));
   const tile = button(`[data-card-id="${child.id}"] .task-card`);
-  expect(tile.textContent).toContain('Wartet auf Inventar');
-  expect(tile.getAttribute('aria-describedby')?.split(' ')).toContain('team-dependency-' + child.id);
+  expect(tile.textContent).toContain('Wartet auf „Inventar“');
+  expect(tile.getAttribute('aria-describedby')?.split(' ')).toContain('board-card-waits-' + child.id);
   if (layout === 'Tabelle') {
     await click([...host.querySelectorAll<HTMLButtonElement>('.board-layout-switch button')].find(item => item.textContent === layout)!);
     await click(button(`tr[data-card-id="${child.id}"] .team-planner-table-task button`));
   } else await click(tile);
   await chooseAgent();
   expect(api.locateAgents).toHaveBeenCalledWith({ profileIds: [agentId], refresh: false });
-  expect(host.querySelector('.team-run-links')?.textContent).toContain(TEAM_RUN_WAITING.question);
+  expect(host.querySelector('.card-waits-list')?.textContent).toContain(TEAM_RUN_WAITING.question);
   expect(start().disabled).toBe(true);
   await click(start());
   expect(api.startTeamMemberAgent).not.toHaveBeenCalled();
@@ -121,8 +121,8 @@ it.each(['Kanban', 'Tabelle'])('prevents a worker start in %s until the current 
   api.teamBoard.mockResolvedValue({ ...board, cards: [parent, released] });
   await pollBoard();
   expect(start().disabled).toBe(false);
-  expect(host.querySelector('.team-run-links')?.textContent).toContain('Lauf #' + ready.runId!.slice(0, 8));
-  expect(host.querySelector('.team-run-blocker')).toBeNull();
+  expect(host.querySelector('.card-waits-list')?.textContent).toContain('Lauf #' + ready.runId!.slice(0, 8));
+  expect(host.querySelector('.card-waits-line')?.textContent).toBe('Frei, Vorgänger erledigt');
   expect(api.startTeamMemberAgent).not.toHaveBeenCalled();
 
   api.teamBoard.mockResolvedValue(board);
@@ -149,20 +149,20 @@ it.each(['Kanban', 'Tabelle'])('links a filtered-out prerequisite in %s, preserv
   });
   expect(host.querySelector(`[data-card-id="${parent.id}"]`)).toBeNull();
   const opener = button(`[data-card-id="${child.id}"] ${layout === 'Tabelle' ? '.team-planner-table-task button' : '.task-card'}`);
-  expect(opener.textContent).toContain('Wartet auf ' + parent.title);
+  expect(opener.textContent).toContain('Wartet auf „' + parent.title + '“');
   const hints = opener.getAttribute('aria-describedby')?.split(' ') ?? [];
-  expect(hints).toEqual(expect.arrayContaining(['team-dependency-' + child.id, 'team-question-' + child.id]));
+  expect(hints).toEqual(expect.arrayContaining(['board-card-waits-' + child.id, 'team-question-' + child.id]));
   for (const hint of hints) expect(document.getElementById(hint)?.textContent).toBeTruthy();
   await click(opener);
-  const link = button('.team-run-links button');
+  const link = button('.card-waits-list button');
   expect(link.textContent).toBe(parent.title);
-  expect(host.querySelector('.team-run-links')?.textContent).toContain('Whiteboard');
+  expect(host.querySelector('.card-waits-list')?.textContent).toContain('Whiteboard');
   link.focus();
   expect(document.activeElement).toBe(link);
   await click(link);
   expect(host.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Karte ' + parent.title);
   expect(api.teamMemberRunForCard).toHaveBeenLastCalledWith({ ...scope, cardId: parent.id });
-  expect(host.querySelector('.team-run-links')).toBeNull();
+  expect(host.querySelector('.card-waits-list')).toBeNull();
   await chooseAgent();
   expect(start().disabled).toBe(false);
   expect(api.startTeamMemberAgent).not.toHaveBeenCalled();
@@ -186,12 +186,12 @@ it('keeps unsaved team agreements in place until the member confirms leaving for
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor(), 'Unfinished agreement');
     editor()!.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await click(button('.team-run-links button'));
+  await click(button('.card-waits-list button'));
   expect(confirm).toHaveBeenCalledOnce();
   expect(editor()?.value).toBe('Unfinished agreement');
   expect(host.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Karte ' + child.title);
   confirm.mockReturnValue(true);
-  await click(button('.team-run-links button'));
+  await click(button('.card-waits-list button'));
   expect(confirm).toHaveBeenCalledTimes(2);
   expect(editor()).toBeNull();
   expect(host.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Karte ' + parent.title);
@@ -205,19 +205,19 @@ it('removes links and start permission from a cached board until the current tea
     focusCardId={child.id} onTeam={vi.fn()} />));
   await chooseAgent();
   expect(start().disabled).toBe(false);
-  expect(button('.team-run-links button').textContent).toBe(parent.title);
+  expect(button('.card-waits-list button').textContent).toBe(parent.title);
   api.teamBoard.mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
   await pollBoard();
-  expect(host.querySelector('.team-run-links')?.textContent).toContain('letzter Stand');
-  expect(host.querySelector('.team-run-links button')).toBeNull();
+  expect(host.querySelector('.card-waits')?.textContent).toContain('Letzter bekannter Stand.');
+  expect(host.querySelector('.card-waits-list button')).toBeNull();
   expect(start().disabled).toBe(true);
   await click(start());
   expect(api.startTeamMemberAgent).not.toHaveBeenCalled();
   api.teamBoard.mockResolvedValue({ ...board, cards: [parent, child] });
   await pollBoard();
-  expect(button('.team-run-links button').textContent).toBe(parent.title);
+  expect(button('.card-waits-list button').textContent).toBe(parent.title);
   expect(start().disabled).toBe(true);
-  expect(host.querySelector('.team-run-links')?.textContent).toContain(TEAM_RUN_WAITING.question);
+  expect(host.querySelector('.card-waits-list')?.textContent).toContain(TEAM_RUN_WAITING.question);
 });
 
 it('shows only a short reference when a prerequisite is outside the board page and does not invent a link', async () => {

@@ -1,5 +1,6 @@
 .card-waits { display: grid; gap: 8px; min-width: 0; }
 .card-drawer .card-waits { padding: 14px 0 16px; border-bottom: 1px solid var(--border); }
+.remote-team-card-detail .card-waits { margin-bottom: 14px; padding: 2px 0 16px; border-bottom: 1px solid var(--border); }
 .card-waits h3 { margin: 0; color: var(--text); font-size: 13px; font-weight: 600; }
 .card-waits p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .card-waits .inline-error { color: var(--danger); }
@@ -29,8 +30,11 @@
 .card-waits-line > span:first-of-type { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-waits-line:is([data-stage='confirm'], [data-stage='free']) { color: var(--text); }
 .task-card > .card-waits-line { margin-top: 6px; }
+.remote-team-board .task-card > .card-waits-line { margin: 0 0 5px; }
+.team-planner-table-task .card-waits-line { grid-column: 1 / -1; max-width: 100%; margin-top: 3px; }
 .planner-table-task .card-waits-line { grid-column: 2; margin-top: 3px; }
 .card-waits-strip { display: flex; align-items: center; gap: 8px; min-height: 40px; margin-right: 29px; padding: 5px 0; border-bottom: 1px solid var(--border); color: var(--text); font-size: 13px; line-height: 1.45; }
+.remote-team-board .card-waits-strip { margin-bottom: 10px; }
 .card-waits-strip > svg, .card-waits-strip > button { flex: none; }
 .card-waits-strip > span { min-width: 0; overflow-wrap: anywhere; }
 .card-waits-strip > span .text-button { display: inline-block; max-width: 100%; padding: 0; color: var(--text); font-size: inherit; font-weight: 550; line-height: inherit; text-align: left; vertical-align: bottom; white-space: normal; }

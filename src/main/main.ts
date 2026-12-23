@@ -202,7 +202,7 @@ import { directReviewRoute, setDirectReviewRoute } from './direct-auto-review';
 import { reviewedWorkflows } from './workflow-card-review';
 import { directWorkflowLinks, linkWorkflowCards } from './workflow-card-link';
 import { approveCardDependency, cardRunGate, setCardRunDependencies, setProjectRunCapacity } from './parallel-runs';
-import { cardWaits, changeCardWait, releaseCardWaits } from './card-waits';
+import { cardWaits, changeCardWait } from './card-waits';
 import { holdMemberRun, setDeviceRunLimit } from './device-runs';
 import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
@@ -889,6 +889,7 @@ function installIpc(): void {
   bind('prepareJointBranch', (input: Parameters<StudioAPI['prepareJointBranch']>[0]) => jointResults.prepareBranch(input));
   bind('createJointBranch', (input: Parameters<StudioAPI['createJointBranch']>[0]) => jointResults.createBranch(input));
   bind('teamWorkflowPlans', (input: Parameters<StudioAPI['teamWorkflowPlans']>[0]) => teamRemoteClient.teamWorkflowPlans(input));
+  bind('releaseTeamCards', (input: Parameters<StudioAPI['releaseTeamCards']>[0]) => teamRemoteClient.releaseTeamCards(input));
   bind('changeTeamRunOrder', (input: Parameters<StudioAPI['changeTeamRunOrder']>[0]) => teamRemoteClient.changeTeamRunOrder(input));
   bind('teamFollowView', (input: Parameters<StudioAPI['teamFollowView']>[0]) => followPilot.read(input));
   bind('teamFollowActivity', (input: Parameters<StudioAPI['teamFollowActivity']>[0]) => followPilot.activity(input));
@@ -1697,8 +1698,8 @@ function installIpc(): void {
     queueEngine.onBoardChanged(gate.projectId);
     return gate;
   });
-  bind('releaseCardWaits', (input: Parameters<StudioAPI['releaseCardWaits']>[0]) => {
-    const released = releaseCardWaits(db, input);
+  bind('releaseCardWaits', async (input: Parameters<StudioAPI['releaseCardWaits']>[0]) => {
+    const released = await teamLocalService!.releaseCardWaits(input);
     queueEngine.onBoardChanged(released.projectId);
     return released;
   });

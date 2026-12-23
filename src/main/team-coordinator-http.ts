@@ -68,6 +68,9 @@ import { checkedPlanRequest, sharedPlanBytes } from '../shared/team-workflow-pla
 import { changeTeamRunOrder, saveOrderedTeamCoordination, TEAM_ORDER_CYCLE, TEAM_ORDER_CHANGED, TEAM_ORDER_DENIED, TEAM_ORDER_INVALID,
   TEAM_ORDER_LOCKED } from './team-run-order';
 import { checkedTeamRunOrderChange } from '../shared/team-run-order';
+import { handLinks, olderRunGate, TEAM_RELEASE_ANSWERS, TEAM_RELEASE_BUSY, TEAM_RELEASE_BYTES, TEAM_RELEASE_DENIED, TEAM_RELEASE_INVALID } from '../shared/team-card-releases';
+import { releaseTeamCards } from './team-card-releases';
+import type { TeamRunGate } from '../shared/team-run-gate';
 import { checkedTeamCardBefore } from '../shared/team-run-order';
 import { insertTeamCardBefore } from './team-run-order';
 import { selectedWorkerSteps } from './team-workflow-worker';
@@ -237,6 +240,13 @@ function memberManifestHeader(request: IncomingMessage): MemberTransferManifest 
 }
 
 class ProjectWriteDenied extends Error {}
+
+/** Older apps check every word of `runGate`. What they do not know travels in a field of its own. */
+function sentGate(gate: TeamRunGate | undefined) {
+  if (!gate?.dependencies.length) return {};
+  const handFinished = handLinks(gate);
+  return { runGate: olderRunGate(gate), ...(handFinished.length && { handFinished }) };
+}
 
 /** One authenticated coordinator listener, bound to an explicitly selected interface. */
 export class TeamCoordinatorHttp {
@@ -1207,7 +1217,7 @@ export class TeamCoordinatorHttp {
               updatedAt: string; exitCode: number | null }> : [];
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
           return { ...snapshot, totalCards, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
-            supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true, supportsPhaseRules: true,
+            supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true, supportsPhaseRules: true, supportsCardReleases: true,
             ...(this.hostedAccountsRequired && { teamColumnAgents: true }),
             ...(repositoryRequired(this.store.db, board[1]!) && { repositoryBases: true }),
             columns: teamBoardColumns(this.store.db, board[1]!, snapshot.columns).map((column) => ({ ...column,
@@ -1234,7 +1244,7 @@ export class TeamCoordinatorHttp {
             ...(reviewSources.has(card.id) ? { reviewSource: reviewSources.get(card.id) } : {}),
             workflowBound: workflowCards.has(card.id),
             ...(steps.has(card.id) ? { workflowStep: steps.get(card.id) } : {}),
-            ...(gates.get(card.id)?.dependencies.length ? { runGate: gates.get(card.id) } : {}),
+            ...sentGate(gates.get(card.id)),
             assigneeMemberId: assignees.get(card.id) ?? null,
             plannedDueDate: plannedDueDates.get(card.id) ?? null,
             completedAt: completedAt.get(card.id) ?? null,
@@ -1585,6 +1595,12 @@ export class TeamCoordinatorHttp {
         if (!result.repeated) this.broadcastCard(base[1]!, base[2]!, result.revision);
         return;
       }
+      const release = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/release$/.exec(path);
+      if (request.method === 'POST' && release) {
+        const input = await body(request, TEAM_RELEASE_BYTES);
+        if (requestUrl.search || input.projectId !== release[1] || input.cardId !== release[2]) throw Error(TEAM_RELEASE_INVALID);
+        return reply(response, 200, releaseTeamCards(this.store, actorCredential, input, this.hostedAccountsRequired));
+      }
       const labelChange = /^\/v1\/projects\/([0-9a-f-]{36})\/labels$/.exec(path);
       if (request.method === 'POST' && labelChange) {
         if (request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
@@ -1803,6 +1819,8 @@ export class TeamCoordinatorHttp {
         reply(response, 423, { error: PROJECT_PAUSE_MESSAGE });
       } else if (message === TEAM_PHASE_APPROVAL || message === TEAM_READ_ONLY || Object.values<string>(TEAM_RULE_REFUSED).includes(message)) {
         reply(response, 409, { error: message });
+      } else if (message === TEAM_RELEASE_DENIED || TEAM_RELEASE_ANSWERS.includes(message)) {
+        reply(response, message === TEAM_RELEASE_DENIED ? 403 : message === TEAM_RELEASE_INVALID ? 400 : message === TEAM_RELEASE_BUSY ? 423 : 409, { error: message });
       } else if (message === TEAM_AGENT_BUSY || message === TEAM_BASE_BUSY) {
         reply(response, 423, { error: message });
       } else if (TEAM_BASE_ANSWERS.includes(message) || message === TEAM_AGENT_UNCHANGED || message === TEAM_AGENT_UNRELEASED || message === TEAM_AGENT_REUSED ||

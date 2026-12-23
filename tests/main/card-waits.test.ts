@@ -108,7 +108,7 @@ describe('what a card waits for', () => {
     expect(cardWaits(store, project.id)[next.id]).toEqual([
       { cardId: first.id, title: 'Einwurf', source: 'plan', state: 'open', revision: 0 }]);
     share(store, project.id);
-    expect(cardWaits(store, project.id)[next.id]).toMatchObject([{ source: 'plan', state: null }]);
+    expect(cardWaits(store, project.id)[next.id]).toMatchObject([{ source: 'plan', state: 'open' }]);
   });
 });
 
@@ -167,6 +167,8 @@ describe('a card finished by hand', () => {
 
   it.each([
     ['the content of the finished card changes', ({ store, first }: ReturnType<typeof pair>) => { store.updateCard({ id: first.id, description: 'Auch Scheine annehmen.' }); }],
+    ['the finished card waits for another one itself', ({ store, card, first }: ReturnType<typeof pair>) => {
+      changeCardWait(store, { cardId: first.id, prerequisiteCardId: card('Licht').id, waits: true }); }],
     ['an agent ran on the finished card again', ({ run, first }: ReturnType<typeof pair>) => { run(first.id); }],
     ['the finished card was opened again in between', ({ store, column, finish, first }: ReturnType<typeof pair>) => {
       store.moveCard({ id: first.id, columnId: column('Executing') }); finish(first.id); }],
@@ -192,6 +194,14 @@ describe('a card finished by hand', () => {
     const reason = 'Die Team-Absprache dieses Laufs wurde getrennt. Bitte das Ergebnis prüfen.';
     expect(cardWaits(store, project.id)[next.id]).toMatchObject([{ state: 'open', reason }]);
     expect(() => release(first.id, next.id)).toThrow(reason);
+  });
+
+  it('accepts a release although the clock was set back after the link', () => {
+    const { store, first, next, finish, release, state } = pair();
+    store.db.prepare("UPDATE card_run_dependencies SET created_at='2099-01-01T00:00:00.000Z' WHERE child_card_id=?").run(next.id);
+    finish(first.id);
+    expect(release(first.id, next.id).free).toEqual([next.id]);
+    expect(state(next.id)).toEqual(['done']);
   });
 
   it('asks again for a link that was removed and set once more', () => {
@@ -237,18 +247,18 @@ describe('a card finished by hand', () => {
     expect(() => release(info.id, next.id)).toThrow('Referenz');
   });
 
-  it('does not count in a team project yet, neither here nor for the members', () => {
+  it('does not count for a team, which has to answer for itself', () => {
     const { store, project, first, next, finish, release, run } = pair();
     run(first.id);
     finish(first.id);
     release(first.id, next.id);
     share(store, project.id);
     expect(cardRunGate(store, next.id)).toMatchObject({ canStart: false,
-      blockers: ['Vorgänger „Münzeinwurf“ braucht ein belegtes Ergebnis oder eine bewusste QA-Freigabe.'] });
-    expect(cardWaits(store, project.id)[next.id]).toMatchObject([{ cardId: first.id, state: null }]);
+      blockers: ['Vorgänger „Münzeinwurf“ ist erledigt. Gib die Karte unter „Wartet auf“ frei.'] });
+    expect(cardWaits(store, project.id)[next.id]).toMatchObject([{ cardId: first.id, state: 'confirm' }]);
     expect(() => release(first.id, next.id)).toThrow('Teamprojekt');
     expect(teamRunGate(store, project.id, next.id)).toMatchObject({ canStart: false,
-      dependencies: [{ status: 'blocked', detail: TEAM_RUN_WAITING.local }] });
+      dependencies: [{ status: 'blocked', detail: TEAM_RUN_WAITING.local, hand: { releasedAt: null } }] });
   });
 
   it('goes with the card when it is deleted for good', () => {

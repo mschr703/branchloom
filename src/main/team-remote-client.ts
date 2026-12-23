@@ -20,6 +20,8 @@ import { checkedProfileChange, profileBodyLimit, profileChanged, profileInvalid,
 import { checkedProjectProfile, checkedProjectProfileInput, projectProfileTaken, type ProjectProfileInput } from '../shared/team-project-profile';
 import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from '../shared/team-agent-setup';
 import { checkedPlanRequest, checkedPlanLibrary, type TeamPlanLibrary, type TeamWorkflowPlanRequest } from '../shared/team-workflow-plan';
+import { checkedTeamCardRelease, checkedTeamCardReleaseResult, gateWithHands, TEAM_RELEASE_ANSWERS, TEAM_RELEASE_BYTES, TEAM_RELEASE_UNSUPPORTED,
+  type TeamCardRelease, type TeamCardReleaseResult } from '../shared/team-card-releases';
 import { checkedAgreementOrder, checkedTeamRunOrderChange, checkedTeamRunOrderResult, type TeamRunOrderChange, type TeamRunOrderResult,
   TEAM_ORDER_CYCLE, TEAM_ORDER_LOCKED, TEAM_ORDER_CHANGED, TEAM_ORDER_INVALID } from '../shared/team-run-order';
 import { checkedRunHandoff, type TeamRunHandoff } from '../shared/team-run-handoff';
@@ -270,6 +272,8 @@ export interface CollaborativeTeamBoard extends Omit<TeamBoardSnapshot, 'cards' 
   supportsBoardChanges?: boolean;
   supportsCardAgents?: boolean;
   supportsCardBases?: boolean;
+  /** Cards finished by hand can release the next one here. */
+  supportsCardReleases?: boolean;
   /** Connected repositories decide where runs start. A card can only give up an own base there. */
   repositoryBases?: boolean;
   supportsPhaseRules?: boolean;
@@ -767,7 +771,7 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     !Array.isArray(item.recentMemberRuns) || item.recentMemberRuns.length > 5) {
     throw new Error('Coordinator returned an invalid team board.');
   }
-  const agents = item.supportsCardAgents === true, bases = item.supportsCardBases === true;
+  const agents = item.supportsCardAgents === true, bases = item.supportsCardBases === true, releases = item.supportsCardReleases === true;
   const phases = item.supportsPhaseRules === true && item.supportsColumnSettings === true;
   const columns = item.columns.map((raw) => {
     const column = record(raw);
@@ -837,7 +841,8 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
       ...(phases && card.phase !== undefined ? { phase: checkedCardPhase(card.phase) } : {}),
       ...(typeof card.workflowBound === 'boolean' ? { workflowBound: card.workflowBound } : {}),
       ...(card.workflowStep !== undefined ? { workflowStep: checkedStepRef(card.workflowStep) } : {}),
-      ...(card.runGate !== undefined ? { runGate: checkedTeamRunGate(card.runGate, card.id) } : {}),
+      ...(card.runGate !== undefined ? { runGate: releases && card.handFinished !== undefined
+        ? gateWithHands(checkedTeamRunGate(card.runGate, card.id), card.handFinished) : checkedTeamRunGate(card.runGate, card.id) } : {}),
       ...(card.supplement !== undefined ? { supplement: checkedSupplementLink(card.supplement) } : {}),
       ...(item.supportsReviewTasks === true && card.reviewSource !== undefined ? { reviewSource: checkedReviewSource(card.reviewSource) } : {}),
       ...(link ? { coordination: { id: String(link.id), openQuestions: Number(link.openQuestions),
@@ -878,6 +883,7 @@ export function checkedBoard(value: unknown, limit = MAX_TEAM_BOARD_CARDS): Coll
     ...(item.supportsReviewTasks === true ? { supportsReviewTasks: true } : {}),
     ...(item.supportsBoardChanges === true ? { supportsBoardChanges: true } : {}),
     ...(agents ? { supportsCardAgents: true } : {}), ...(bases ? { supportsCardBases: true } : {}),
+    ...(releases ? { supportsCardReleases: true } : {}),
     ...(item.repositoryBases === true ? { repositoryBases: true } : {}),
     ...(phases ? { supportsPhaseRules: true, ...(item.teamColumnAgents === true ? { teamColumnAgents: true } : {}) } : {}),
     ...(item.supportsColumnSettings === true ? { supportsColumnSettings: true } : {}),
@@ -3312,6 +3318,13 @@ export class TeamRemoteClient {
     return { cardId, revision: value.revision, base, repeated: value.repeated };
   }
 
+  /** Releases cards that wait for a card finished by hand, or takes that back. It starts nothing. */
+  async releaseTeamCards(input: TeamCardRelease): Promise<TeamCardReleaseResult> {
+    const change = checkedTeamCardRelease(input);
+    return checkedTeamCardReleaseResult(await this.projectRead(change, `/v1/projects/${change.projectId}/cards/${change.cardId}/release`,
+      { ...change }, 15_000, TEAM_RELEASE_BYTES), change);
+  }
+
   async cardArchive(input: ArchiveQuery): Promise<TeamArchivePage> {
     const query = checkedArchiveQuery(input);
     const path = '/v1/projects/' + query.projectId + '/card-archive' + (query.before ? '?before=' + query.before : '');
@@ -3824,6 +3837,11 @@ export class TeamRemoteClient {
       const reason = record(await limitedJson(response, 2_048).catch(() => null))?.error;
       throw Error(TEAM_BASE_ANSWERS.includes(reason) ? reason as string
         : response.status === 409 || response.status === 423 ? 'Team data changed. Reload before retrying.' : TEAM_BASE_UNSUPPORTED);
+    }
+    if (!response.ok && /\/cards\/[^/]+\/release$/.test(path) && [400, 404, 405, 409, 423, 501].includes(response.status)) {
+      const reason = record(await limitedJson(response, 2_048).catch(() => null))?.error;
+      throw Error(TEAM_RELEASE_ANSWERS.includes(reason) ? reason as string
+        : [400, 409, 423].includes(response.status) ? 'Team data changed. Reload before retrying.' : TEAM_RELEASE_UNSUPPORTED);
     }
     if (!response.ok && /\/coordination(?:\/(?:read|messages|ordered))?$/.test(path)) {
       if ([404, 405, 501].includes(response.status))

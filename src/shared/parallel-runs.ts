@@ -7,7 +7,7 @@ export interface RunDependency {
   approvalNote: string | null;
   reports: Array<{ id: string; endedAt: string }>;
   /** Only for a card that a person finished. */
-  hand?: { releasedAt: string | null; again?: true };
+  hand?: { releasedAt: string | null; by?: string; again?: true };
 }
 
 export interface WorkflowEdge {

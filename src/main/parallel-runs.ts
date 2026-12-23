@@ -164,7 +164,7 @@ export function cardRunDependencies(store: StudioStore, cardId: string, rows = r
     const approvedReport = approval && latest?.endedAt && store.db.prepare(`SELECT 1 FROM card_qa_reports
       WHERE id = ? AND card_id = ? AND status = 'passed' AND content_revision = ? AND started_at > ?`)
       .get(approval.qa_report_id, row.prerequisite_id, row.content_revision, after);
-    const hand = active || reason ? undefined : handFinish(store.db, row, latest?.id ?? null);
+    const hand = active || reason ? undefined : handFinish(store, row);
     const status: RunDependency['status'] = active || reason ? 'blocked' : verifiedWorkflowResult(store, row.prerequisite_id, row.content_revision, latest?.id ?? null)
       ? 'workflow' : approvedReport ? 'approved' : hand?.releasedAt ? 'released' : 'blocked';
     return { prerequisiteCardId: row.prerequisite_id, prerequisiteTitle: row.title, source: row.source, status,
@@ -238,6 +238,11 @@ export function cardRunGate(store: StudioStore, cardId: string, proposedWorktree
   const blockers: string[] = isCardReference(store.db, cardId) ? [REFERENCE_LOCKED] : [];
   for (const edge of workflowPrerequisites(store.db, [cardId])) {
     const dependency = depends.find(item => item.prerequisiteCardId === edge.parent);
+    // The confirmation of the workflow decides here. A release for the finished card is about another link.
+    if (dependency?.hand) {
+      delete dependency.hand;
+      if (dependency.status === 'released') dependency.status = 'blocked';
+    }
     if (!edge.confirmation || !dependency) {
       if (dependency) dependency.status = 'blocked';
       blockers.push('Der vorherige Team-Ablauf ist noch nicht bestätigt.');

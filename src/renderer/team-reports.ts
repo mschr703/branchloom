@@ -201,6 +201,57 @@ export const teamReports: Record<string, readonly [string, string, string, strin
     'No device in this team starts agents by itself. Offer the start instead.',
     'Aucun appareil de cette équipe ne démarre d’agent de lui-même. Proposez plutôt le démarrage.',
     '此团队中没有设备会自动启动智能体。请改为提供启动。', 'В этой команде ни одно устройство не запускает агентов само. Вместо этого предложите запуск.'],
+  // What a team card waits for
+  'Team card release is not permitted.': [
+    'Freigeben dürfen Owner und Admins mit Planfreigabe. Frag den Team-Owner.',
+    'Owners and admins who accept plans can release cards. Ask the team owner.',
+    'Seuls les propriétaires et admins qui valident les plans peuvent valider. Adressez-vous au propriétaire.',
+    '只有可批准计划的所有者和管理员才能放行。请联系团队所有者。', 'Разрешать могут владельцы и администраторы, которые утверждают планы. Обратитесь к владельцу команды.'],
+  'Team card release changed. Reload before retrying.': [
+    'Die Karten haben sich inzwischen geändert. Prüfe den aktuellen Stand und entscheide neu.',
+    'The cards have changed in the meantime. Check the current state, then decide again.',
+    'Les cartes ont changé entre-temps. Vérifiez l’état actuel, puis décidez à nouveau.',
+    '卡片已被更改。请查看当前状态后再决定。', 'Карточки тем временем изменились. Проверьте текущее состояние и решите заново.'],
+  'This team card is not finished yet. It cannot release another card.': [
+    'Diese Karte ist noch nicht erledigt. Sie gibt noch keine andere frei.',
+    'This card is not finished yet. It cannot release another one.',
+    'Cette carte n’est pas encore terminée. Elle ne peut pas en débloquer une autre.',
+    '此卡片尚未完成，不能放行其他卡片。', 'Эта карточка ещё не готова. Другую она пока не освобождает.'],
+  'An agent is still working on one of these team cards. Wait for its run to end.': [
+    'An einer dieser Karten arbeitet noch ein Agent. Warte auf das Ende des Laufs.',
+    'An agent is still working on one of these cards. Wait for its run to end.',
+    'Un agent travaille encore sur l’une de ces cartes. Attendez la fin de l’exécution.',
+    '仍有智能体在处理其中一张卡片。请等待运行结束。', 'С одной из этих карточек ещё работает агент. Дождитесь конца запуска.'],
+  'The agreement of the finished team card needs attention before it can release another card.': [
+    'Die Absprache der erledigten Karte ist noch offen. Klärt sie zuerst.',
+    'The agreement of the finished card is still open. Settle it first.',
+    'L’accord de la carte terminée est encore ouvert. Réglez-le d’abord.',
+    '已完成卡片的约定尚未处理。请先解决。', 'Договорённость готовой карточки ещё открыта. Сначала уладьте её.'],
+  'Invalid team card release.': [
+    'Diese Freigabe passt nicht zum aktuellen Board. Lade neu und versuche es noch einmal.',
+    'This release does not fit the current board. Reload and try again.',
+    'Cette validation ne correspond pas au tableau actuel. Rechargez et réessayez.',
+    '此放行与当前看板不符。请重新加载后再试。', 'Это разрешение не подходит к текущей доске. Обновите её и повторите попытку.'],
+  'This team server cannot release cards finished by hand yet.': [
+    'Dieser Teamserver kann von Hand erledigte Karten noch nicht freigeben. Bitte den Teamserver aktualisieren.',
+    'This team server cannot release cards finished by hand yet. Please update the team server.',
+    'Ce serveur d’équipe ne peut pas encore débloquer les cartes terminées à la main. Mettez-le à jour.',
+    '此团队服务器尚不支持放行手动完成的卡片。请更新团队服务器。', 'Этот сервер команды ещё не умеет разрешать карточки, выполненные вручную. Обновите его.'],
+  'Team run order change is not permitted.': [
+    'Worauf eine Karte wartet, legen Owner und Admins mit Planfreigabe fest. Frag den Team-Owner.',
+    'Owners and admins who accept plans decide what a card waits for. Ask the team owner.',
+    'Les propriétaires et admins qui valident les plans décident de ce qu’une carte attend. Adressez-vous au propriétaire.',
+    '由可批准计划的所有者和管理员决定卡片等待什么。请联系团队所有者。', 'Что ждёт карточка, решают владельцы и администраторы, которые утверждают планы. Обратитесь к владельцу команды.'],
+  'Team run order changed. Reload before retrying.': [
+    'Eine der beiden Karten hat sich inzwischen geändert. Prüfe den aktuellen Stand und wähle dann neu.',
+    'One of the two cards has changed in the meantime. Check the current state, then choose again.',
+    'L’une des deux cartes a changé entre-temps. Vérifiez l’état actuel, puis choisissez à nouveau.',
+    '两张卡片中的一张已被更改。请查看当前状态后再选择。', 'Одна из двух карточек тем временем изменилась. Проверьте текущее состояние и выберите снова.'],
+  'Team run order is locked by an active run.': [
+    'An einer der beiden Karten arbeitet gerade ein Agent, oder das Projekt pausiert. Versuch es danach noch einmal.',
+    'An agent is working on one of the two cards right now, or the project is paused. Try again afterwards.',
+    'Un agent travaille en ce moment sur l’une des deux cartes, ou le projet est en pause. Réessayez ensuite.',
+    '智能体正在处理其中一张卡片，或项目已暂停。请稍后再试。', 'С одной из двух карточек сейчас работает агент, или проект приостановлен. Повторите попытку позже.'],
   // Moving, planning and the calendar
   'Pause the project queue and finish the active run before moving this card.': [
     'Pausiere die Warteschlange und warte auf das Ende des Laufs, bevor du diese Karte verschiebst.',

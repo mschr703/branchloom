@@ -13,13 +13,16 @@ export function installTeamRunHandoff(db: Database.Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS team_member_prerequisites (
     run_id TEXT NOT NULL REFERENCES team_member_runs(id) ON DELETE CASCADE,
     card_id TEXT NOT NULL, predecessor_id TEXT, local_id TEXT, last_member_id TEXT, revision INTEGER NOT NULL,
-    planned_due_date TEXT,
+    planned_due_date TEXT, released_at TEXT,
     PRIMARY KEY (run_id, card_id)
   );`);
   // Host sessions have no frozen member prompt. A historical date cannot be inferred from today's card.
   const columns = db.pragma('table_info(team_member_prerequisites)') as { name: string }[];
   if (!columns.some(column => column.name === 'planned_due_date'))
     db.exec('ALTER TABLE team_member_prerequisites ADD COLUMN planned_due_date TEXT');
+  // The confirmation a run relied on. Without a run or session of the card before it, this is its only basis.
+  if (!columns.some(column => column.name === 'released_at'))
+    db.exec('ALTER TABLE team_member_prerequisites ADD COLUMN released_at TEXT');
 }
 
 /** Bind the exact shared receipts before handing out a launch. No peer prompts or repository paths. */
@@ -30,13 +33,13 @@ export function captureRunHandoff(store: StudioStore, runId: string, gate: TeamR
       VALUES (?,?,?,?,?)`).run(runId, edge.parent, edge.planId, edge.confirmation, edge.manual);
   }
   const insert = store.db.prepare(`INSERT INTO team_member_prerequisites
-    (run_id, card_id, predecessor_id, local_id, last_member_id, revision, planned_due_date)
-    SELECT ?, id, ?, (SELECT id FROM sessions WHERE card_id = c.id ORDER BY started_at DESC, rowid DESC LIMIT 1),
+    (run_id, card_id, predecessor_id, released_at, local_id, last_member_id, revision, planned_due_date)
+    SELECT ?, id, ?, ?, (SELECT id FROM sessions WHERE card_id = c.id ORDER BY started_at DESC, rowid DESC LIMIT 1),
       (SELECT id FROM team_member_runs WHERE card_id = c.id ORDER BY rowid DESC LIMIT 1), content_revision, planned_due_date
     FROM cards c WHERE c.id = ? RETURNING local_id`);
   const localSources = new Map<string, string>();
   for (const dep of gate.dependencies) {
-    const row = insert.get(runId, dep.runId, dep.prerequisiteCardId) as { local_id: string | null };
+    const row = insert.get(runId, dep.runId, dep.status === 'released' ? dep.hand!.releasedAt : null, dep.prerequisiteCardId) as { local_id: string | null };
     if (!dep.runId && row.local_id) localSources.set(dep.prerequisiteCardId, row.local_id);
   }
   return deriveRunHandoff(store, gate, group, localSources);
@@ -131,8 +134,11 @@ export function supersededInputs(db: Database.Database, roots: string[], liveRun
       OR link.group_id IS NOT g.id
       OR (step.run_id IS NOT NULL AND (progress.state IS NOT 'confirmed'
         OR progress.confirmation IS NOT step.confirmation OR progress.step IS NOT progress.total))
-      OR (p.predecessor_id IS NULL AND ((p.local_id IS NULL AND step.manual IS NOT 1) OR c.planned_due_date IS NOT p.planned_due_date
-        OR local.group_id IS NOT g.id OR local.revision IS NOT g.revision))
+      OR (p.predecessor_id IS NULL AND p.released_at IS NULL AND ((p.local_id IS NULL AND step.manual IS NOT 1)
+        OR c.planned_due_date IS NOT p.planned_due_date OR local.group_id IS NOT g.id OR local.revision IS NOT g.revision))
+      OR (p.released_at IS NOT NULL AND (c.planned_due_date IS NOT p.planned_due_date OR NOT EXISTS (
+        SELECT 1 FROM card_dependency_releases answer WHERE answer.child_card_id = child.card_id
+          AND answer.prerequisite_card_id = p.card_id AND answer.released_at = p.released_at)))
       OR (p.predecessor_id IS NOT NULL AND (
         source.id IS NULL OR source.state <> 'succeeded' OR source.exit_code IS NOT 0
         OR (source.card_revision <> p.revision AND moved.run_id IS NULL AND step.plan_id IS NULL)

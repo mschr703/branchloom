@@ -1,14 +1,4 @@
-.team-run-blocker {
-  display: flex;
-  gap: 5px;
-  min-width: 0;
-  align-items: center;
-  font-size: 12px;
-  color: var(--muted);
-  margin-bottom: 5px;
-}
-.team-run-blocker > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.team-run-blocker svg, .team-run-links svg, .team-run-child svg { flex: 0 0 auto; }
+.team-run-links svg, .team-run-child svg { flex: 0 0 auto; }
 .team-run-order, .team-run-links {
   font-size: 13px;
   line-height: 1.5;
@@ -34,4 +24,3 @@
 .team-run-order :is(summary, button):focus-visible, .team-run-links button:focus-visible {
   outline: 2px solid var(--focus); outline-offset: 3px;
 }
-.team-planner-table-task .team-run-blocker { grid-column: 1 / -1; margin: 3px 0 0; max-width: 100%; }

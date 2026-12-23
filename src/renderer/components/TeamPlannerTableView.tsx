@@ -3,8 +3,9 @@ import { boardLabels, boardCount } from '../board-language';
 import { Fragment } from 'react';
 import { useTeamTableEditing, type TableAccess } from './TeamTableEditing';
 import { BoardCardLabels } from './BoardCardLabels';
-import { TeamRunBlocker } from './TeamRunDependencies';
-import { teamReferenceId, useTeamReferences } from './TeamCardReferences';
+import { CardWaitsLine } from './CardWaits';
+import { shownWaitStage, type WaitBoard } from '../card-waits';
+import { TeamReferenceMark, teamReferenceId, useTeamReferences } from './TeamCardReferences';
 import { TeamQuestionHint } from './TeamQuestionHint';
 import { CardPresenceLines } from './RemoteTeamCardActivity';
 import type { TeamPresenceMember } from '../../shared/team-presence';
@@ -27,6 +28,8 @@ interface Props {
   registerLeaveGuard?: (guard: () => boolean, saving: boolean) => () => void;
   board: CollaborativeTeamBoard;
   allCards?: TeamCard[];
+  /** What the cards wait for. */
+  waits?: WaitBoard;
   members: TeamProjectMember[] | null;
   presence?: ReadonlyMap<string, TeamPresenceMember[]>;
   groupBy: TeamPlannerGrouping;
@@ -90,7 +93,7 @@ function memberLabel(card: TeamCard, members: TeamProjectMember[] | null, langua
     color: projectMemberColor(member.id, members) };
 }
 
-export function TeamPlannerTableView({ checkbox, actions, board, allCards = board.cards, members, presence, groupBy, sortBy = 'board', language, onOpenCard,
+export function TeamPlannerTableView({ checkbox, actions, board, allCards = board.cards, waits, members, presence, groupBy, sortBy = 'board', language, onOpenCard,
   canPropose = false, canReview = false, pendingRequests = [], reviewCoverage = 'complete',
   onOpenProposal, onReviewRequest, edit, registerLeaveGuard }: Props) {
   const t = boardLabels(language);
@@ -121,16 +124,18 @@ export function TeamPlannerTableView({ checkbox, actions, board, allCards = boar
               const people = presence?.get(card.id);
               const pending = pendingRequests.filter((request) => request.cardId === card.id);
               const review = reviewTarget(card);
+              const shown = waits?.cards.find(item => item.id === card.id);
               return <Fragment key={card.id}><tr {...review.target} data-card-id={card.id}>
                 <td className="team-planner-table-task">{checkbox?.(card)}<button type="button" aria-describedby={[
                   card.labels?.length ? 'team-labels-' + card.id : null,
                   references?.ids.has(card.id) ? teamReferenceId(card.id) : null,
-                  card.runGate?.canStart === false ? 'team-dependency-' + card.id : null,
+                  waits && shown && shownWaitStage(waits, shown) ? 'board-card-waits-' + card.id : null,
                   card.coordination?.openQuestions ? 'team-question-' + card.id : null,
                   people?.length ? 'team-card-presence-' + card.id : null,
                 ].filter(Boolean).join(' ') || undefined} onClick={() => onOpenCard(card.id)} aria-label={`${shownText(language, card.title)} · ${t('openDetails')}`} {...review.button}><span className="team-planner-table-id">{review.check}#{card.id.slice(0, 6)}</span><strong>{shownText(language, card.title)}</strong>
                   <BoardCardLabels labels={card.labels} id={'team-labels-' + card.id} />
-                  <TeamRunBlocker card={card} cards={allCards} language={language} />
+                  <TeamReferenceMark cardId={card.id} />
+                  {waits && shown && <CardWaitsLine language={language} snapshot={waits} card={shown} />}
                   <TeamQuestionHint cardId={card.id} link={card.coordination} language={language} />
                   <CardPresenceLines cardId={card.id} people={people} members={members} language={language} />
                 </button><ReviewMarks id={card.id} table />{!edits.editor && !review.check && actions?.(card)}</td>

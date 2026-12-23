@@ -190,6 +190,7 @@ export interface StudioAPI {
   prepareJointBranch(input: import('./team-joint-result').JointOpen): Promise<import('./team-joint-result').JointBranchPreview>;
   createJointBranch(input: import('./team-joint-result').JointBranchCreate): Promise<import('./team-joint-result').JointBranchCreated>;
   teamWorkflowPlans(input: import('./team-workflow-plan').TeamWorkflowPlanRequest): Promise<import('./team-workflow-plan').TeamPlanLibrary>;
+  releaseTeamCards(input: import('./team-card-releases').TeamCardRelease): Promise<import('./team-card-releases').TeamCardReleaseResult>;
   changeTeamRunOrder(input: import('./team-run-order').TeamRunOrderChange): Promise<import('./team-run-order').TeamRunOrderResult>;
   insertTeamCardBefore(input: import('./team-run-order').TeamCardBefore): Promise<import('./team-run-order').TeamRunOrderResult>;
   teamFollowView(input: import('./team-follow').FollowScope): Promise<import('./team-follow').FollowView>;

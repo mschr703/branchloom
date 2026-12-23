@@ -195,6 +195,7 @@ const studio: StudioAPI = {
   prepareJointBranch: (input) => invoke('prepareJointBranch', input),
   createJointBranch: (input) => invoke('createJointBranch', input),
   teamWorkflowPlans: (input) => invoke('teamWorkflowPlans', input),
+  releaseTeamCards: (input) => invoke('releaseTeamCards', input),
   changeTeamRunOrder: (input) => invoke('changeTeamRunOrder', input),
   teamFollowView: (input) => invoke('teamFollowView', input),
   teamFollowActivity: (input) => invoke('teamFollowActivity', input),

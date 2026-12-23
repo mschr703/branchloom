@@ -6,6 +6,7 @@ const facts = {
   blocked: 'Wartet auf Vorgänger',
   approved: 'Vorgänger mit ausdrücklicher QA-Freigabe',
   workflow: 'Vorgänger mit belegtem Workflow-Schritt',
+  released: 'Vorgänger von Hand erledigt und für diese Karte freigegeben',
   member: 'Vorgänger mit Erfolgsmeldung vom Gerät',
   reviewTask: 'Prüfaufgabe zur Übergabe von',
   completed: 'Als erledigt markiert',

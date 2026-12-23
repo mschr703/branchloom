@@ -4,7 +4,7 @@ Der Drei-Punkte-Knopf einer Karte öffnet eine kleine Aktionsliste. **Karten-ID 
 
 **Worktree öffnen** erscheint nur, wenn ein gespeicherter Lauf einen Worktree-Pfad ausweist. Vor dem Öffnen prüft der Hauptprozess erneut Projekt und Karte, die gespeicherte Zuordnung, Repository-Identität, Ordner und Karten-Branch. Fehlt der Checkout oder wurde er verändert, bleibt der Dateimanager geschlossen und die Karte zeigt eine Fehlermeldung. Die Aktion legt keinen neuen Worktree an, bearbeitet keine Dateien und führt keinen Git-Merge aus.
 
-**Wartet auf …** öffnet im Kanban und in der Tabelle dasselbe Feld wie im Kartenfenster. Dort legst du fest, welche Karten zuerst fertig sein müssen, und gibst eine von Hand erledigte Karte frei. Regeln und Grenzen stehen unter [Wartet auf](PARALLEL_RUNS.md).
+**Wartet auf …** öffnet im Kanban und in der Tabelle dasselbe Feld wie im Kartenfenster. Dort legst du fest, welche Karten zuerst fertig sein müssen, und gibst eine von Hand erledigte Karte frei. Im Teamboard steht der Eintrag bei Owner und Admins mit Planfreigabe. Alle anderen sehen das Feld in der geöffneten Karte. Regeln und Grenzen stehen unter [Wartet auf](PARALLEL_RUNS.md).
 
 Die Liste unterstützt normale Tab-Navigation. Escape schließt sie und setzt den Fokus auf den Drei-Punkte-Knopf zurück; ein Klick außerhalb schließt sie ebenfalls. Nach dem Schließen des Kartendialogs kehrt der Fokus zur auslösenden Kartenaktion zurück.
 

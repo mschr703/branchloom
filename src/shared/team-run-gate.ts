@@ -1,4 +1,5 @@
 import type { RunDependency } from './parallel-runs';
+import type { TeamHandFinish } from './team-card-releases';
 import { validManagerId } from './team-manager-check-validation';
 
 export const TEAM_RUN_BLOCKED = 'Team card prerequisites are not ready.';
@@ -6,11 +7,15 @@ export const TEAM_RUN_BLOCKED = 'Team card prerequisites are not ready.';
 export interface TeamRunDependency {
   prerequisiteCardId: string;
   source: RunDependency['source'] | 'plan';
-  /** A person's own confirmation on one device is not known to the team. */
-  status: Exclude<RunDependency['status'], 'released'> | 'member';
+  /** `released`: a person finished the card by hand and someone who may accept plans confirmed it for the team. */
+  status: RunDependency['status'] | 'member';
   detail: string;
   /** Only a shared, authenticated member receipt can expose a run link. */
   runId: string | null;
+  /** A person finished the card. Never part of the older gate on the wire, see `olderRunGate`. */
+  hand?: TeamHandFinish;
+  /** What would still be missing without the confirmation. */
+  waits?: string;
 }
 
 /** This is just the dependency check. It conveys no launch permission or integration approval. */
@@ -24,6 +29,7 @@ export interface TeamRunGate {
 export const TEAM_RUN_READY = {
   workflow: 'Der aktuelle Workflow-Schritt des Vorgängers ist belegt.',
   approved: 'Die aktuelle QA des Vorgängers wurde ausdrücklich freigegeben.',
+  released: 'Der Vorgänger ist von Hand erledigt und wurde bewusst freigegeben. Dahinter steht kein Agentenlauf.',
   member: 'Das Gerät meldet den erfolgreichen Vorgängerlauf. Dateien werden nicht automatisch übernommen.',
 } as const;
 export const TEAM_RUN_WAITING = {

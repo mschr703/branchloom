@@ -1,10 +1,12 @@
 import type Database from 'better-sqlite3';
 import { isCardReference } from './card-reference-lock';
+import { agreementHold, finishedByHand, handFinish } from './card-releases';
 import { supersededInputs } from './team-run-handoff';
 import { needsSupplementReview } from './team-run-supplement-store';
 import { currentRunBase } from './team-review-base';
 import { savedCardPlanningContext } from '../shared/card-planning-context';
 import { validManagerProof } from '../shared/team-manager-check-validation';
+import { handCanRelease, withHand } from '../shared/team-card-releases';
 import { TEAM_RUN_BLOCKED, TEAM_RUN_READY, TEAM_RUN_WAITING, type TeamRunDependency, type TeamRunGate } from '../shared/team-run-gate';
 import { cardRunDependencies, pendingWorkflowEdges, runDependencyRows } from './parallel-runs';
 import type { StudioStore } from './store';
@@ -209,13 +211,17 @@ export function teamRunGates(store: StudioStore, projectId: string, cardIds: rea
       if (!evidence) {
         // QA clearance belongs to a specific child. Never share one child's approval with its siblings.
         const local = cardRunDependencies(store, child, [edge]).items[0]!.status;
-        // A person's own confirmation is known on this device only. It does not count for a team.
+        // The confirmation of a person follows below, the same way with and without a run.
         const status = local === 'released' ? 'blocked' : local;
         evidence = { status, detail: status === 'blocked' ? TEAM_RUN_WAITING.local : TEAM_RUN_READY[status], runId: null };
       }
-      gate.dependencies.push({ prerequisiteCardId: id,
-        source: protectedPairs.has(child + '/' + id) ? 'plan' : source, ...evidence });
-      if (evidence.status === 'blocked') gate.canStart = false;
+      const dependency: TeamRunDependency = { prerequisiteCardId: id,
+        source: protectedPairs.has(child + '/' + id) ? 'plan' : source, ...evidence };
+      const hand = handCanRelease(dependency) ? handFinish(store, edge) : undefined;
+      const hold = !hand && handCanRelease(dependency) && finishedByHand(store.db, id) && agreementHold(store, id);
+      if (hold) dependency.detail = TEAM_RUN_WAITING[hold];
+      gate.dependencies.push(hand ? withHand(dependency, hand) : dependency);
+      gate.canStart &&= gate.dependencies.at(-1)!.status !== 'blocked';
     }
     return gates;
   })();

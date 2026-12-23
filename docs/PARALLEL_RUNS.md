@@ -24,11 +24,25 @@ Ein Vorgänger ist durch einen vollständig markierten Workflow-Schritt belegt, 
 
 Eine Karte gilt als **von Hand erledigt**, wenn sie als erledigt markiert ist oder in einer Spalte für fertige Arbeit liegt, etwa **Erledigt** oder **Done**. Dahinter steht weder ein Lauf noch eine Prüfung. Deshalb gibt sie die nächste Karte nicht von selbst frei. Das Board fragt stattdessen einmal für alle Karten, die darauf warten. **Freigeben** lässt sie starten, **Später** blendet die Frage aus, bis sich die erledigte Karte ändert oder Branchloom neu startet. An der Karte selbst geht beides auch einzeln, und eine Freigabe lässt sich dort zurücknehmen. Solange an der erledigten Karte noch ein Agent läuft oder in der Team-Absprache Fragen offen sind, ist keine Freigabe möglich.
 
-Eine Freigabe gilt für genau das, was bestätigt wurde. Sie entfällt, wenn sich der Inhalt der erledigten Karte ändert, wenn sie wieder geöffnet wird oder erneut läuft und wenn die Verbindung entfernt und neu angelegt wird. Dann fragt Branchloom noch einmal. Eine Freigabe startet keinen Agenten. Hat die Warteschlange oder ein Workflow vor dieser Karte angehalten, setzt du sie danach selbst fort.
+Eine Freigabe gilt für genau das, was bestätigt wurde. Sie entfällt, wenn sich der Inhalt der erledigten Karte ändert, wenn sie wieder geöffnet wird oder erneut läuft und wenn die Verbindung entfernt und neu angelegt wird. Dann fragt Branchloom noch einmal. Die Freigabe allein startet keinen Agenten. Hat die Warteschlange oder ein Workflow vor dieser Karte angehalten, setzt du sie danach selbst fort.
 
 Wird eine Karte frei, meldet das Board das, auch wenn dazwischen eine andere Ansicht offen war. Zusätzlich lässt sich dafür ein [Hinweis oder Ton](NOTIFICATIONS.md) einschalten.
 
-In Teamprojekten lassen sich Vorgänger auf dem Gerät mit dem Projekt einstellen. Die Freigabe von Hand gibt es dort noch nicht, denn die anderen Mitglieder könnten sie nicht sehen. Ob eine Teamkarte starten darf, steht weiter an der Teamkarte.
+## Im Team
+
+Dasselbe Feld steht an jeder Teamkarte und auf dem Gerät mit dem Projekt. Wer es ändern darf, öffnet es auch im Kartenmenü von Kanban und Tabelle. Alle Mitglieder sehen, worauf eine Karte wartet und was fehlt. Festlegen und freigeben dürfen Owner und Admins, die in diesem Projekt Aufgaben ändern und Pläne freigeben dürfen. Der Teamdienst prüft das bei jeder Änderung selbst.
+
+Die Freigabe speichert der Teamdienst für alle. An der Karte steht, wer sie wann gegeben hat. Sie gilt für Titel, Beschreibung und Planung der erledigten Karte. Verschieben, Sortieren und Zuweisen ändern daran nichts, ein neuer Lauf, ein erneutes Öffnen oder ein geänderter Text schon. Nicht freigeben lassen sich Schritte eines gemeinsamen Ablaufs, Referenzen, archivierte Karten und Karten mit laufendem Agenten. Dasselbe gilt, solange in der Absprache eine Frage offen ist, die Absprache nicht mehr passt oder sie einen Feldnachweis verlangt.
+
+Wird eine Teamkarte frei, sagt das jedes offene Teamboard. Einen Hinweis oder Ton des Betriebssystems gibt es nur auf dem Gerät, auf dem das Projekt liegt.
+
+Grenzen:
+
+- Vorgänger lassen sich ändern, solange das Projekt aktiv ist, die Warteschlange steht und keine der beiden Karten gerade in Arbeit oder in einem laufenden oder angehaltenen Ablauf ist. Ohne Verbindung zeigt die Karte den letzten bekannten Stand.
+- Ein sehr großes Board lädt nur einen Teil der Karten. Zur Auswahl stehen dann diese. Freigeben lässt sich nur eine erledigte Karte, die geladen ist.
+- Ein Teamdienst ohne diese Funktion speichert weiter Vorgänger, aber keine Freigaben. Die Karte sagt das. Eine ältere App zeigt eine freigegebene Karte weiter als wartend und kann sie nicht starten.
+- Der Erfolg, den das Gerät eines Mitglieds meldet, gibt die nächste Karte für Läufe der Mitglieder frei. Für einen Start auf dem Gerät mit dem Projekt zählt er nicht. Dort fragt Branchloom nach der Freigabe, sobald die Karte erledigt ist.
+- In Projekten mit verbundenen Repositories startet das Gerät eines Mitglieds keine Karte mit Vorgängern. Daran ändert eine Freigabe nichts.
 
 ## Inhaltsrevision und Grenzen
 

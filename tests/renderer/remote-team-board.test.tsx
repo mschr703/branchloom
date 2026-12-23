@@ -2476,8 +2476,7 @@ it.each(['board', 'table', 'stale', 'running', 'denied', 'cancel'])('previews ar
       return;
     }
     await act(async () => trigger!.click());
-    const option = document.querySelector<HTMLButtonElement>('.card-quick-actions button[aria-haspopup="dialog"]')!;
-    expect(option.textContent).toContain('archivieren');
+    const option = [...document.querySelectorAll<HTMLButtonElement>('.card-quick-actions button[aria-haspopup="dialog"]')].find(item => item.textContent!.includes('archivieren'))!;
     if (mode === 'running') {
       expect(option.disabled).toBe(true);
       expect(document.querySelector('.local-archive-lock')?.textContent).toContain('aktiven Lauf');
@@ -2658,7 +2657,14 @@ it.each(['legacy', 'editor', 'archive', 'viewer'])('keeps archive history and di
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
       projectId={projectId} projectName="Board" onTeam={() => undefined} />));
     await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
-    expect(view.host.querySelector('.team-archive-open, .card-quick-trigger')).toBeNull();
+    expect(view.host.querySelector('.team-archive-open')).toBeNull();
+    // An older team server still saves what a card waits for.
+    const trigger = view.host.querySelector<HTMLButtonElement>('.card-quick-trigger');
+    if (mode !== 'legacy') expect(trigger).toBeNull();
+    else {
+      await act(async () => trigger!.click());
+      expect([...document.querySelectorAll('.card-quick-popover button')].map(item => item.textContent)).toEqual(['Wartet auf …']);
+    }
     expect(read).not.toHaveBeenCalled(); expect(write).not.toHaveBeenCalled();
   } finally { await view.cleanup(); }
 });

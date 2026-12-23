@@ -1,5 +1,6 @@
 import { phraseBook } from '../phrase-book';
 import { cardMessages } from './card-message-language';
+import { jointMessages } from './joint-message-language';
 
 export const cardWaitsText = phraseBook({
   'Wartet auf': ['Waits for', 'Attend', '等待', 'Ждёт'],
@@ -9,13 +10,16 @@ export const cardWaitsText = phraseBook({
   'Erledigt, Freigabe fehlt noch': ['Finished, not released yet', 'Terminée, pas encore validée', '已完成，尚未放行', 'Готова, разрешения ещё нет'],
   'Erledigt, seit der Freigabe geändert': ['Finished, changed since the release', 'Terminée, modifiée depuis la validation', '已完成，但放行后有更改', 'Готова, изменена после разрешения'],
   'Freigegeben am {0}': ['Released on {0}', 'Validée le {0}', '已于 {0} 放行', 'Разрешено {0}'],
+  'Freigegeben am {0} von {1}': ['Released on {0} by {1}', 'Validée le {0} par {1}', '已于 {0} 由 {1} 放行', 'Разрешено {0}, {1}'],
   'QA-Freigabe: {0}': ['QA approval: {0}', 'Validation QA : {0}', 'QA 批准：{0}', 'Одобрение QA: {0}'],
   'Ergebnis belegt': ['Proven result', 'Résultat attesté', '结果已有记录', 'Результат подтверждён'],
+  'Lauf #{0}': ['Run #{0}', 'Exécution nº {0}', '运行 #{0}', 'Запуск №{0}'],
+  'Nicht unter den geladenen Karten': ['Not among the loaded cards', 'Absente des cartes chargées', '不在已加载的卡片中', 'Нет среди загруженных карточек'],
   'Im Papierkorb': ['In the trash', 'Dans la corbeille', '在回收站中', 'В корзине'],
   'Im Archiv': ['In the archive', 'Dans les archives', '在归档中', 'В архиве'],
   'Referenz, wird nicht erledigt': ['Reference, never gets finished', 'Référence, ne sera pas terminée', '参考卡片，不会完成', 'Справочная карточка, не выполняется'],
   'als Teilkarte festgelegt': ['set as a subcard', 'défini comme sous-carte', '作为子卡片设定', 'задано как подкарточка'],
-  'im Whiteboard festgelegt': ['set on the whiteboard', 'défini sur le tableau blanc', '在白板中设定', 'задано на доске'],
+  'im Whiteboard festgelegt': ['set on the whiteboard', 'défini sur le tableau blanc', '在白板中设定', 'задано на холсте'],
   'im Workflow-Plan festgelegt': ['set in the workflow plan', 'défini dans le plan du workflow', '在工作流计划中设定', 'задано в плане процесса'],
   Freigeben: ['Release', 'Valider', '放行', 'Разрешить'],
   'Alle {0} freigeben': ['Release all {0}', 'Valider les {0}', '全部放行（{0}）', 'Разрешить все: {0}'],
@@ -26,7 +30,12 @@ export const cardWaitsText = phraseBook({
   'wartet selbst auf diese Karte': ['waits for this card itself', 'attend elle-même cette carte', '它本身在等待此卡片', 'сама ждёт эту карточку'],
   'Keine passende Karte gefunden.': ['No matching card found.', 'Aucune carte correspondante.', '没有找到匹配的卡片。', 'Подходящих карточек нет.'],
   'Eine Karte kann auf höchstens acht andere warten.': ['A card can wait for up to eight others.', 'Une carte peut en attendre huit autres au plus.', '一张卡片最多可等待八张其他卡片。', 'Карточка может ждать не более восьми других.'],
-  'Bis dahin startet hier kein Agent. Freigeben startet nichts.': ['No agent starts here until then. Releasing starts nothing.', 'Aucun agent ne démarre ici d’ici là. Valider ne lance rien.', '在此之前，这里不会启动智能体。放行不会启动任何任务。', 'До этого агент здесь не запустится. Разрешение ничего не запускает.'],
+  'Bis dahin startet hier kein Agent. Freigeben allein startet nichts.': ['No agent starts here until then. Releasing alone starts nothing.', 'Aucun agent ne démarre ici d’ici là. La validation seule ne lance rien.', '在此之前，这里不会启动智能体。仅放行不会启动任何任务。', 'До этого агент здесь не запустится. Само разрешение ничего не запускает.'],
+  'Bis dahin startet hier kein Agent.': ['No agent starts here until then.', 'Aucun agent ne démarre ici d’ici là.', '在此之前，这里不会启动智能体。', 'До этого агент здесь не запустится.'],
+  'Zur Auswahl stehen die geladenen Karten des Boards.': ['You can choose from the cards loaded on the board.', 'Le choix se limite aux cartes chargées du tableau.', '可选择看板上已加载的卡片。', 'Выбирать можно из загруженных карточек доски.'],
+  'Owner und Admins mit Planfreigabe legen fest, worauf eine Karte wartet.': ['Owners and admins who accept plans decide what a card waits for.', 'Les propriétaires et admins qui valident les plans décident de ce qu’une carte attend.', '由可批准计划的所有者和管理员决定卡片等待什么。', 'Что ждёт карточка, решают владельцы и администраторы, которые утверждают планы.'],
+  'Änderbar, sobald kein Agent an der Karte arbeitet und das Projekt aktiv ist.': ['Can be changed once no agent works on the card and the project is active.', 'Modifiable dès qu’aucun agent ne travaille sur la carte et que le projet est actif.', '当没有智能体处理此卡片且项目处于活动状态时即可更改。', 'Можно изменить, когда с карточкой не работает агент и проект активен.'],
+  'Letzter bekannter Stand. Ohne Verbindung lässt sich nichts ändern.': ['Last known state. Nothing can be changed without a connection.', 'Dernier état connu. Rien ne peut être modifié sans connexion.', '这是最后已知状态。没有连接时无法更改。', 'Последнее известное состояние. Без связи ничего изменить нельзя.'],
   'Auf diese Karte {0|wartet|warten}:': ['{0|Card|Cards} waiting for this one:', '{0|Carte|Cartes} en attente de celle-ci :', '等待此卡片的卡片（{0} 张）：', '{0|Эту карточку ждёт|Эту карточку ждут|Эту карточку ждут}:'],
   'Wartet auf „{0}“': ['Waits for “{0}”', 'Attend « {0} »', '等待“{0}”', 'Ждёт «{0}»'],
   'Freigabe offen: „{0}“ ist erledigt': ['Release pending: “{0}” is finished', 'À valider : « {0} » est terminée', '等待放行：“{0}”已完成', 'Нужно разрешение: «{0}» готова'],
@@ -39,4 +48,4 @@ export const cardWaitsText = phraseBook({
   Später: ['Later', 'Plus tard', '稍后', 'Позже'],
   Schließen: ['Close', 'Fermer', '关闭', 'Закрыть'],
   'Das wurde nicht gespeichert.': ['This was not saved.', 'La modification n’a pas été enregistrée.', '未能保存。', 'Изменение не сохранено.'],
-}, cardMessages);
+}, { ...cardMessages, ...jointMessages });

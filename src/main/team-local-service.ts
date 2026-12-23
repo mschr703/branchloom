@@ -15,7 +15,10 @@ import type { CardAgentChoice } from '../shared/card-agent-choice';
 import { cardAgentChoice, setCardAgentChoice } from './card-agent-choice';
 import { setHostCardAgent, type HostCardAgentChange } from './team-card-agent';
 import type { CardWorkspaceChoice, CardWorkspaceView, SharedBaseChoice } from '../shared/card-workspace';
+import { cardWaits, releaseCardWaits } from './card-waits';
 import { cardWorkspaceView, setCardWorkspace } from './card-workspace-view';
+import { releaseTeamCards } from './team-card-releases';
+import type { CardWaitRelease, CardWaitReleased } from '../shared/card-waits';
 import { setHostCardBase } from './team-card-base';
 import { verifyLanProxyOrigin } from './team-lan-proxy';
 import { assessTeamMemberRunCollisions, type TeamMemberCollisionAssessment } from './team-member-collisions';
@@ -211,6 +214,18 @@ export class TeamLocalService {
       memberId: owned.connection.memberId }, { projectId: input.projectId, cardId: input.cardId, ...input.base });
     (this.coordinator ?? this.tailnetCoordinator)?.notifyCardChanged(input.projectId, input.cardId, result.revision);
     return cardWorkspaceView(this.store, input.cardId);
+  }
+
+  /** The confirmation behind a card finished by hand. In a team project the owner gives it for everybody. */
+  async releaseCardWaits(input: CardWaitRelease): Promise<CardWaitReleased> {
+    const projectId = this.store.card(input?.prerequisiteCardId).projectId;
+    const owned = await this.ownedProject(projectId);
+    if (!owned) return releaseCardWaits(this.store, input);
+    releaseTeamCards(this.store, owned.connection.credential, { workspaceId: owned.row.id, projectId, expectedMemberId: owned.connection.memberId,
+      cardId: input.prerequisiteCardId, expectedRevision: input.revision, cardIds: input.cardIds, released: input.released }, false);
+    // This device starts under its own checks, so it names the cards that are free here.
+    const waits = cardWaits(this.store, projectId);
+    return { projectId, free: input.released ? input.cardIds.filter(id => waits[id]?.every(wait => wait.state === 'done')) : [] };
   }
 
   /** Read only confirmed coordinator reports; do not restart a deliberately stopped listener. */
