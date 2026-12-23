@@ -3,10 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { removeFolder } from '../../src/main/remove-folder';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
-import { readActivity, visibleActivity } from '../../src/shared/team-typing';
+import { readActivity, TYPING_LIFETIME_MS, visibleActivity } from '../../src/shared/team-typing';
 import { TeamProjectMessageOutboxStore } from '../../src/main/team-project-message-outbox';
 import { installTeamProjectDiscussion, listTeamDiscussionTopics, listTeamProjectMessages, postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import type { TeamConnectionStore } from '../../src/main/team-connection-store';
@@ -173,6 +174,62 @@ it('shows only authenticated typing in the exact discussion and drops expired or
     expect((await admin.discussionPage(scope)).messages).toEqual([]);
     expect((await admin.discussionPage(scope)).topicCardIds).toEqual([]);
   } finally { await host.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it('ignores reordered starts and renewals for one typing lifetime after a phase stops', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-discussion-phases-'));
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  let clock = Date.now();
+  const host = new TeamCoordinatorHttp(store, undefined, () => clock);
+  try {
+    const project = store.createProject({ name: 'Synthetic project', path: root });
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id, ownerName: 'Owner' });
+    const editor = acceptTeamMemberInvite(store.db,
+      createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Editor');
+    const coordinatorUrl = await host.start();
+    const client = (credential: string, memberId: string) => new TeamRemoteClient({
+      get: async () => ({ coordinatorUrl, credential, memberId }),
+    } as unknown as TeamConnectionStore, {} as TeamJoinAttemptStore, fetch);
+    const author = client(editor.credential, editor.member.id);
+    const observer = client(owner.credential, owner.owner.id);
+    const scope = { projectId: project.id, workspaceId: owner.workspaceId, topicCardId: null };
+    const pulse = (clientId: string, typing: boolean) =>
+      author.setDiscussionTyping({ ...scope, expectedMemberId: editor.member.id, clientId, typing });
+    const typingIds = async () => (await observer.discussionPage({ ...scope, expectedMemberId: owner.owner.id }))
+      .activity?.people.map(person => person.id);
+    const a = '00000000-0000-8000-8000-00000000000a';
+    const b = '00000000-0000-8000-8000-00000000000b';
+    const expiresAt = clock + TYPING_LIFETIME_MS;
+    await pulse(a, false);
+    await pulse(a, true);
+    expect(await typingIds()).toEqual([]);
+    await pulse(b, true);
+    await pulse(a, false);
+    expect(await typingIds()).toEqual([editor.member.id]);
+
+    clock += 1_000;
+    await pulse(b, false);
+    expect(await typingIds()).toEqual([]);
+    await pulse(b, true);
+    expect(await typingIds()).toEqual([]);
+
+    const legacy = randomUUID();
+    await pulse(legacy, true);
+    await pulse(legacy, false);
+    expect(await typingIds()).toEqual([]);
+    await pulse(legacy, true);
+    expect(await typingIds()).toEqual([editor.member.id]);
+    await pulse(legacy, false);
+
+    clock = expiresAt - 1;
+    await pulse(a, true);
+    expect(await typingIds()).toEqual([]);
+    clock += 1;
+    await pulse(b, true);
+    expect(await typingIds()).toEqual([]);
+    await pulse(a, true);
+    expect(await typingIds()).toEqual([editor.member.id]);
+  } finally { await host.close(); store.close(); removeFolder(root); }
 });
 
 it('clears typing only for the demoted editor even if the role is restored before the next poll', async () => {

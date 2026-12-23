@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { TYPING_VISIBILITY_MS, type DiscussionActivity } from '../../shared/team-typing';
+import { newTypingBurstId, TYPING_VISIBILITY_MS, type DiscussionActivity } from '../../shared/team-typing';
 import { russianCountForm, type LanguagePreference } from '../language';
 import './team-typing.css';
 
@@ -16,25 +16,19 @@ export function useTypingSignals({ workspaceId, projectId, memberId, topicCardId
   useEffect(() => {
     if (!enabled || typeof window.studio.setTeamDiscussionTyping !== 'function') return;
     let current: { clientId: string; started: number; pending: boolean } | undefined;
-    let reusableId: string | undefined;
     let idle: ReturnType<typeof setTimeout> | undefined;
     async function send(clientId: string, typing: boolean) {
       try {
         await window.studio.setTeamDiscussionTyping({ workspaceId, projectId, expectedMemberId: memberId,
           clientId, topicCardId, typing });
-        return true;
-      } catch { return false; } // Presence must never block message delivery.
+      } catch { /* Presence must never block message delivery. */ }
     }
     function stop() {
       clearTimeout(idle);
       const previous = current;
       if (!previous) return;
       current = undefined;
-      // Only reuse a window ID after both requests have finished in order.
-      const settled = !previous.pending;
-      void send(previous.clientId, false).then(ok => {
-        if (ok && settled && !current) reusableId = previous.clientId;
-      });
+      void send(previous.clientId, false);
     }
     function visibility() { if (document.hidden) stop(); }
     pulse.current = active => {
@@ -43,12 +37,11 @@ export function useTypingSignals({ workspaceId, projectId, memberId, topicCardId
       idle = setTimeout(stop, 4200);
       const now = performance.now();
       if (current && (current.pending || now - current.started < 2400)) return;
-      const signal = { clientId: current?.clientId ?? reusableId ?? crypto.randomUUID(), started: now, pending: true };
-      reusableId = undefined;
+      const signal = { clientId: current?.clientId ?? newTypingBurstId(), started: now, pending: true };
       current = signal;
       void send(signal.clientId, true).then(() => {
         signal.pending = false;
-        // A stop can reach the coordinator before the start it cancels.
+        // Older coordinators may receive the stop before the start it cancels.
         if (current !== signal) void send(signal.clientId, false);
       });
     };

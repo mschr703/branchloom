@@ -20,6 +20,17 @@ export function visibleActivity(activity: DiscussionActivity): DiscussionActivit
     : { people, manager: activity.manager };
 }
 
+// A UUIDv8 identifies one burst of typing. Legacy windows reuse their UUIDv4
+// after a stop. Keep the three-field request compatible with both coordinators.
+const burstVersion = '8';
+export function newTypingBurstId() {
+  const id = crypto.randomUUID();
+  return id.slice(0, 14) + burstVersion + id.slice(15);
+}
+export function isTypingBurstId(clientId: string) {
+  return clientId[14] === burstVersion;
+}
+
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 export function validPulse(value: Record<string, unknown>): value is TypingPulse {

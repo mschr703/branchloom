@@ -1,6 +1,6 @@
 import type { StudioStore } from './store';
 import { listTeamProjectMembers, requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
-import { TYPING_LIFETIME_MS, type TypingPulse, type DiscussionActivity } from '../shared/team-typing';
+import { isTypingBurstId, TYPING_LIFETIME_MS, type TypingPulse, type DiscussionActivity } from '../shared/team-typing';
 
 // Only an executing manager request can add this indicator. Private device runs never set it.
 const replying = new WeakMap<StudioStore, Map<string, { topic: string | null }>>();
@@ -16,9 +16,12 @@ export async function whileReplying<T>(store: StudioStore, projectId: string, to
 type Pulse = { projectId: string; memberId: string; topic: string | null; listener: string; until: number };
 export class DiscussionActivityStore {
   private readonly pulses = new Map<string, Pulse>();
+  // Stops can overtake a start or renewal. Keep them separate from the 100 active slots.
+  private readonly stopped = new Map<string, { listener: string; until: number }>();
 
   disconnect(listener: string) {
     for (const [key, pulse] of this.pulses) if (pulse.listener === listener) this.pulses.delete(key);
+    for (const [key, stop] of this.stopped) if (stop.listener === listener) this.stopped.delete(key);
   }
 
   // A grant can be restored before anybody polls. Discard old signals at the point of revocation.
@@ -33,18 +36,27 @@ export class DiscussionActivityStore {
   }
 
   private expire(now: number) {
-    for (const [key, pulse] of this.pulses)
-      if (pulse.until <= now || pulse.until - now > TYPING_LIFETIME_MS) this.pulses.delete(key);
+    for (const entries of [this.pulses, this.stopped])
+      for (const [key, { until }] of entries)
+        if (until <= now || until - now > TYPING_LIFETIME_MS) entries.delete(key);
   }
 
   publish(store: StudioStore, credential: string, projectId: string, listener: string, value: TypingPulse, now: number) {
     const actor = requireTeamProjectCapability(store.db, credential, projectId, 'edit_draft');
     const key = JSON.stringify([listener, projectId, actor.id, value.clientId]);
     this.expire(now);
-    if (!value.typing) { this.pulses.delete(key); return; }
+    if (!value.typing) {
+      this.pulses.delete(key);
+      if (isTypingBurstId(value.clientId)) {
+        this.stopped.delete(key);
+        if (this.stopped.size >= 1_000) this.stopped.delete(this.stopped.keys().next().value!);
+        this.stopped.set(key, { listener, until: now + TYPING_LIFETIME_MS });
+      }
+      return;
+    }
     if (value.topicCardId && !store.db.prepare('SELECT 1 FROM cards WHERE project_id=? AND id=? AND archived_at IS NULL')
       .get(projectId, value.topicCardId)) throw Error('Invalid team project message topic.');
-    if (!this.pulses.has(key) && this.pulses.size >= 100) return;
+    if (this.stopped.has(key) || (!this.pulses.has(key) && this.pulses.size >= 100)) return;
     this.pulses.set(key, { projectId, memberId: actor.id, topic: value.topicCardId, listener, until: now + TYPING_LIFETIME_MS });
   }
 

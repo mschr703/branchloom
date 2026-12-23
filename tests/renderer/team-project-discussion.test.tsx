@@ -123,22 +123,38 @@ it('reports actual input without its contents and clears composing on blur, inac
     expect(host.querySelector('.team-typing')?.textContent).toContain('Sam');
     expect(host.querySelector('.team-typing')?.textContent).toContain('Manager');
     await act(async () => { field.focus(); });
+    const uuidV8 = /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    function expectSignal(count: number, typing: boolean, clientId?: string): string {
+      expect(signal).toHaveBeenCalledTimes(count);
+      const args = signal.mock.calls[count - 1]!;
+      expect(args).toStrictEqual([{ workspaceId, projectId, expectedMemberId: memberId, topicCardId: null,
+        clientId: clientId ?? expect.stringMatching(uuidV8), typing }]);
+      return args[0].clientId;
+    }
+
     await typeInto(field, 'Text that stays here');
+    const first = expectSignal(1, true);
     await typeInto(field, 'Text that stays here!');
     expect(signal).toHaveBeenCalledTimes(1);
-    const sent = signal.mock.calls[0]![0];
-    expect(sent).toEqual({ workspaceId, projectId, expectedMemberId: memberId, topicCardId: null,
-      clientId: expect.any(String), typing: true });
     await act(async () => { field.blur(); });
-    expect(signal).toHaveBeenLastCalledWith({ ...sent, typing: false });
+    expectSignal(2, false, first);
     await act(async () => { await vi.advanceTimersByTimeAsync(1300); });
     expect(host.querySelector('.team-typing')?.textContent).not.toContain('Sam');
+
     await typeInto(field, 'Kept locally');
+    const afterBlur = expectSignal(3, true);
+    expect(afterBlur).not.toBe(first);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    await typeInto(field, 'Kept locally!');
+    expectSignal(4, true, afterBlur);
     await act(async () => { await vi.advanceTimersByTimeAsync(4300); });
-    expect(signal).toHaveBeenLastCalledWith({ ...sent, typing: false });
+    expectSignal(5, false, afterBlur);
+
     await typeInto(field, 'Kept locally again');
+    const afterIdle = expectSignal(6, true);
+    expect([first, afterBlur]).not.toContain(afterIdle);
     await act(async () => { root.render(view(false)); });
-    expect(signal).toHaveBeenLastCalledWith({ ...sent, typing: false });
+    expectSignal(7, false, afterIdle);
     expect(host.querySelector('.team-typing')).toBeNull();
   } finally { await unmount(); vi.useRealTimers(); }
 });
