@@ -12,11 +12,15 @@ import { LINK_LOCK, saveFolderExtras } from '../../src/main/worktree-extras';
 import { cardFolders, finishRemoval, FolderCleanupSchedule, removeCardFolder, takeAway } from '../../src/main/worktree-removal';
 import type { GitDefaults } from '../../src/shared/git-defaults';
 
-/** Stands for a link that Windows does not let go of. */
-const stuck = vi.hoisted(() => ({ name: '' }));
+/** Stands for a link that Windows does not let go of, or for a file that another program holds. */
+const stuck = vi.hoisted(() => ({ name: '', check(path: string) { if (this.name && path.endsWith(this.name)) throw Object.assign(new Error('EPERM: synthetic'), { code: 'EPERM', path }); } }));
 vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>();
-  return { ...fs, unlinkSync: (path: string) => { if (stuck.name && path.endsWith(stuck.name)) throw Object.assign(new Error('EPERM: synthetic'), { code: 'EPERM' }); fs.unlinkSync(path); } };
+  return { ...fs, unlinkSync: (path: string) => { stuck.check(path); fs.unlinkSync(path); } };
+});
+vi.mock('node:fs/promises', async original => {
+  const fs = await original<typeof import('node:fs/promises')>();
+  return { ...fs, rm: async (path: string, options: object) => { stuck.check(path); await fs.rm(path, options); } };
 });
 
 const roots: string[] = [], stores: StudioStore[] = [];
@@ -254,6 +258,32 @@ describe('removing a card folder', () => {
     expect(git(path, 'worktree', 'list', '--porcelain')).not.toContain(one.id);
   });
 
+  it.each(['app.txt', 'zone.log'])('goes on later if a program held %s', async file => {
+    const { store, project, card, path } = fixture();
+    put(path, 'zone.log');
+    saveFolderExtras(store, { projectId: project.id, repositoryId: gitDefaults(store, project.id).repositoryId, extras: { copies: ['zone.log'], links: ['packages'] } });
+    const one = card(), tree = ensureCardWorktree(store, one.id), token = (await only(store, project.id)).token!;
+    stuck.name = file;
+    await expect(removeCardFolder(store, { projectId: project.id, cardId: one.id, token, confirmed: true })).rejects.toThrow('Programm');
+    expect(existsSync(join(waiting(tree.path), file))).toBe(true);
+    expect((await only(store, project.id)).keep).toBe('unfinished');
+    stuck.name = '';
+    await new FolderCleanupSchedule(store).tick();
+    expect(existsSync(waiting(tree.path))).toBe(false);
+    expect(git(path, 'worktree', 'list', '--porcelain')).not.toContain(one.id);
+    expect(readFileSync(join(path, 'packages/tool/index.js'), 'utf8')).toBe('shared\n');
+  });
+  it('makes Git forget the folder later if only that step was missing', async () => {
+    const { store, project, card, path } = fixture(), one = card(), tree = ensureCardWorktree(store, one.id), record = store.cardWorktree(one.id)!;
+    takeAway(store, record, true);
+    store.db.prepare("UPDATE settings SET value_json=json_set(value_json, '$.begun', json('true')) WHERE key=?").run(`card_folder_removed:${one.id}`);
+    rmSync(waiting(tree.path), { recursive: true });
+    expect(git(path, 'worktree', 'list', '--porcelain')).toContain(one.id);
+    await new FolderCleanupSchedule(store).tick();
+    expect(git(path, 'worktree', 'list', '--porcelain')).not.toContain(one.id);
+    expect(existsSync(ensureCardWorktree(store, one.id).path)).toBe(true);
+    expect((await only(store, project.id)).keep).toBeNull();
+  });
   it('starts the card anew if its kept branch was deleted meanwhile', async () => {
     const { store, project, card, path } = fixture(), one = card(), tree = ensureCardWorktree(store, one.id);
     await removeCardFolder(store, { projectId: project.id, cardId: one.id, token: (await only(store, project.id)).token!, confirmed: true });
@@ -388,7 +418,7 @@ describe('links in a card folder', () => {
     lock(tree.path);
     const target = { projectId: project.id, cardId: one.id, token: (await only(store, project.id)).token!, confirmed: true } as const;
     stuck.name = 'packages';
-    await expect(removeCardFolder(store, target)).rejects.toThrow('EPERM');
+    await expect(removeCardFolder(store, target)).rejects.toThrow('Programm');
     expect(lockOf(tree.path)).toBe(LINK_LOCK);
     expect(readFileSync(join(tree.path, 'packages/tool/index.js'), 'utf8')).toBe('shared\n');
     expect([existsSync(waiting(tree.path)), (await only(store, project.id)).keep]).toEqual([false, null]);

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, statSync, symlinkSync, unlinkSync, type Dirent } from 'node:fs';
 import { readdir, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { MAX_NAMED, type CardFolder, type CardFoldersView, type KeepReason, type RemovalOutcome, type RemoveCardFolder } from '../shared/worktree-removal';
 import { hasScript, notePreparation, runStopScript, scriptRuns } from './card-scripts';
@@ -31,7 +31,13 @@ function gitNow(cwd: string, ...args: string[]): string {
 }
 
 /** `begun` is set right before the first file is deleted. From then on the folder cannot come back as it was. */
-interface Note { at: string; automatic: boolean; begun?: true; /** Ignored files the person agreed to lose. */ ignored?: string[] }
+interface Note {
+  at: string; automatic: boolean; begun?: true;
+  /** Ignored files the person agreed to lose. */
+  ignored?: string[];
+  /** Git forgot the folder as well. Nothing is left to do. */
+  gone?: true;
+}
 /** Set only when Branchloom itself took the folder away. A folder that is missing for another reason stays an error. */
 export function removedFolder(store: StudioStore, record: CardWorktree): Note | null {
   const note = readSetting(store, key(record.cardId)) as Note | null;
@@ -201,11 +207,22 @@ function unlink(place: string, links: string[]): void {
   if (links.some(link => present(join(place, link)))) throw new Error(`Eine Verknüpfung in ${place} ließ sich nicht lösen. Der Ordner bleibt.`);
 }
 
-/** A last look at the waiting folder. Anything unexpected in it brings it back instead. */
-function begin(store: StudioStore, record: CardWorktree): RemovalOutcome | 'begun' {
-  const place = waitingPlace(record);
-  if (!present(place)) return 'removed';
-  const note = readSetting(store, key(record.cardId)) as Note | null, admin = adminOf(record, place);
+/** Git only forgets an entry whose folder is already gone. As long as it has the entry, it refuses the branch for a new folder. */
+function forget(store: StudioStore, record: CardWorktree): void {
+  const name = basename(waitingPlace(record)), note = readSetting(store, key(record.cardId)) as Note | null;
+  const entry = gitNow(record.sourceRoot, 'worktree', 'list', '--porcelain').split('\n').map(line => line.trim()).find(line => line.startsWith('worktree ') && basename(line) === name);
+  if (entry) gitNow(record.sourceRoot, 'worktree', 'remove', entry.slice('worktree '.length));
+  notePreparation(store, record.cardId, null);
+  writeSetting(store, key(record.cardId), { ...(note ?? { at: new Date().toISOString(), automatic: false }), gone: true } satisfies Note);
+}
+
+/** A last look at the waiting folder. Anything unexpected in it brings it back instead. Otherwise it names the ignored files. */
+function begin(store: StudioStore, record: CardWorktree): RemovalOutcome | string[] {
+  const place = waitingPlace(record), note = readSetting(store, key(record.cardId)) as Note | null;
+  // An earlier attempt may have ended right before its last steps.
+  if (note?.begun && present(place) && !readdirSync(place).length) removeFolder(place);
+  if (!present(place)) { if (!note?.gone) forget(store, record); return 'removed'; }
+  const admin = adminOf(record, place);
   if (!admin) throw new Error(`Git kennt den Ordner ${place} nicht mehr. Branchloom löscht ihn deshalb nicht. Bitte sieh selbst nach.`);
   const extras = standingExtras(store, record.cardId, place);
   let fine: boolean;
@@ -222,37 +239,44 @@ function begin(store: StudioStore, record: CardWorktree): RemovalOutcome | 'begu
     if (holdsLinkLock(admin)) gitNow(record.sourceRoot, 'worktree', 'unlock', place);
     writeSetting(store, key(record.cardId), { ...(note ?? { at: new Date().toISOString(), automatic: false }), begun: true } satisfies Note);
   }
-  return 'begun';
+  return [...extras.copies, ...note?.ignored ?? []];
+}
+/** A program may still hold a file. The next attempt must then recognise the rest: ignored files go before the rules that
+ *  name them, and the file `.git`, which tells whose folder this is, goes last. */
+const inOrder = (ignored: string[], names: string[]) => [...ignored, ...names.filter(name => name !== '.git'), ''];
+/** Names the file that a program still holds. Only the person can end that program. */
+function held(error: unknown): unknown {
+  const { code, path } = error as NodeJS.ErrnoException;
+  return path && ['EBUSY', 'EPERM', 'EACCES'].includes(code ?? '') ? new Error(`Ein Programm benutzt noch ${path}. Bitte beende es und versuch es dann noch einmal.`, { cause: error }) : error;
 }
 const patient = { recursive: true, force: true, maxRetries: 3, retryDelay: 100 };
-function forget(store: StudioStore, record: CardWorktree): void {
-  gitNow(record.sourceRoot, 'worktree', 'remove', waitingPlace(record));
-  notePreparation(store, record.cardId, null);
-}
 const deleting = new Set<string>();
 
 /** Finishes at once, because the card is about to get its folder back. */
 export function finishRemoval(store: StudioStore, record: CardWorktree): RemovalOutcome {
   if (deleting.has(record.cardId)) throw new Error('Der alte Arbeitsordner dieser Karte wird gerade noch entfernt. Bitte versuch es gleich noch einmal.');
-  const state = begin(store, record), place = waitingPlace(record);
-  if (state !== 'begun') return state;
-  unlink(place, seenNow(place).links);
-  removeFolder(place);
-  forget(store, record);
-  return 'removed';
+  try {
+    const first = begin(store, record), place = waitingPlace(record);
+    if (typeof first === 'string') return first;
+    unlink(place, seenNow(place).links);
+    for (const path of inOrder(first, readdirSync(place))) removeFolder(join(place, path));
+    forget(store, record);
+    return 'removed';
+  } catch (error) { throw held(error); }
 }
 /** The same without holding up the app, because a folder may contain very many ignored files. */
 async function finishInBackground(store: StudioStore, record: CardWorktree): Promise<RemovalOutcome> {
   if (deleting.has(record.cardId)) return 'changed';
   deleting.add(record.cardId);
   try {
-    const state = begin(store, record), place = waitingPlace(record);
-    if (state !== 'begun') return state;
+    const first = begin(store, record), place = waitingPlace(record);
+    if (typeof first === 'string') return first;
     unlink(place, (await seenBy(place)).links);
-    await rm(place, patient);
+    for (const path of inOrder(first, readdirSync(place))) await rm(join(place, path), patient);
     forget(store, record);
     return 'removed';
-  } finally { deleting.delete(record.cardId); }
+  } catch (error) { throw held(error); }
+  finally { deleting.delete(record.cardId); }
 }
 
 /** The branch, all runs and all results stay. */
