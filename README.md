@@ -76,7 +76,7 @@ Link a field note to the offline map and to the relevant Git commit. Follow thos
 | Automate a repeatable sequence | [Workflow steps](docs/WORKFLOW_STEPS.md), optional time-limited [queues](docs/QUEUE.md) and explicit approval points. |
 | Answer a blocked agent | The [decision inbox](docs/DECISION_INBOX.md), linked questions, [task revisions](docs/TASK_REVISIONS.md) and supported session resumes. |
 | Review an interface | [Wireframes](docs/CARD_WIREFRAME.md), the [local web preview](docs/BROWSER.md), screenshot evidence and a short [bug replay](docs/BUG_REPLAY.md). |
-| Trace a change | [Activity](docs/ACTIVITY.md), saved [session evidence](docs/SESSION_EVIDENCE.md), Git history and the [integration queue](docs/INTEGRATION_QUEUE.md). |
+| Trace a change | [Activity](docs/ACTIVITY.md), saved [session evidence](docs/SESSION_EVIDENCE.md), the [handoff of a run](docs/RUN_HANDOFF.md), Git history and the [integration queue](docs/INTEGRATION_QUEUE.md). |
 | Check in from a phone | A separate read-only [iPhone companion preview](docs/MOBILE_IOS.md) (internal TestFlight preview; cannot run agents or edit cards) for permitted team information. |
 
 ## Where your work goes

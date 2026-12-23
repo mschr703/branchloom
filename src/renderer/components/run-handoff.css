@@ -1,0 +1,8 @@
+.run-handoff .session-evidence-body { font-size: 14px; line-height: 1.5; }
+.run-handoff > summary span { overflow-wrap: anywhere; }
+.run-handoff .session-evidence-facts { margin-bottom: 12px; }
+.run-handoff .session-evidence-facts dd { white-space: pre-wrap; user-select: text; }
+.run-handoff .session-evidence-facts ul { margin: 6px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.run-handoff form { display: grid; gap: 12px; margin-top: 12px; }
+.run-handoff form textarea { font-weight: 400; }
+.run-handoff form .field-help, .run-handoff form .inline-error { margin: 0; font-variant-numeric: tabular-nums; }

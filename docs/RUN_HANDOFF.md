@@ -1,0 +1,28 @@
+# Übergabe am Ende eines Laufs
+
+Wenn ein Agent an einer Karte arbeitet, schreibt er am Ende eine kurze Übergabe für den nächsten: was jetzt anders ist, was beim Weiterbauen wichtig ist, was er geprüft hat und was noch offen ist. Branchloom ergänzt Commit, geänderte Dateien und Umfang selbst aus Git. Der nächste Lauf **derselben Karte** bekommt beides mit seinem [Startauftrag](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt).
+
+## Woher der Text kommt
+
+- Ein einmaliger Codex-Lauf hängt die Übergabe an seine letzte Nachricht. Branchloom liest sie aus der Datei, in die Codex diese Nachricht schreibt.
+- Jeder andere Agent bekommt im Auftrag eine Anleitung und schickt die Übergabe über dasselbe lokale Werkzeug wie [Rückfragen](AGENT_QUESTIONS.md). Es gilt nur für die eigene laufende Sitzung.
+- Terminaltext wird nie ausgewertet. Schickt der Agent nichts, steht an der Karte **Kein Bericht vom Agenten**, und es bleiben die Angaben aus Git.
+- Bei einer unabhängigen Prüfung und bei Karten mit einer Team-Absprache fragt Branchloom nicht nach einer Übergabe.
+
+Alle vier Texte haben zusammen höchstens 1.600 Zeichen. Über das Werkzeug lehnt Branchloom längere Texte, erkannte Zugangsdaten und private Pfade ab und sagt dem Agenten den Grund, damit er es noch einmal versuchen kann. Eine letzte Nachricht lässt sich nicht wiederholen, dort wird gekürzt und Sensibles ausgeblendet. Pro Lauf gibt es eine Übergabe, eine spätere ersetzt die frühere.
+
+## An der Karte
+
+Unter **Terminal** steht **Übergabe** mit Agent, Zeit, den vier Texten und den Angaben aus Git. Bei mehreren Läufen lassen sich die letzten fünf wählen, die etwas hinterlassen haben. **Ändern** korrigiert die Texte, danach steht dort **Von dir geändert**. **Löschen** entfernt nur die Texte, die Angaben aus Git bleiben. Beides geht erst, wenn der Lauf beendet ist, und nicht an archivierten Karten.
+
+Bricht ein Lauf ab, wird er gestoppt oder endet er mit einem Fehler, steht dort **Nicht abgeschlossen**. Der nächste Lauf erfährt das auch.
+
+## Was der nächste Lauf bekommt
+
+Die neueste Übergabe geht mit höchstens 1.500 Zeichen mit. Sie ist als ungeprüfter Bericht gekennzeichnet, nicht als Anweisung, und der Agent soll sie am Code prüfen. Liegt der genannte Commit nicht im Arbeitsordner, steht das dabei. In der Vorschau vor dem Start heißt der Teil **Früherer Lauf dieser Karte** und lässt sich abwählen. Beim [Agentenwechsel](AGENT_HANDOFF.md) erscheint er stattdessen als eigene Passage, die du bearbeiten kannst. Eine unabhängige Prüfung bekommt ihn nicht.
+
+## Grenzen
+
+- **Geprüft, laut Agent** ist seine eigene Aussage. Sie belegt keinen Test, erfüllt kein [Abnahmekriterium](CARD_ACCEPTANCE.md) und gibt keine Karte frei.
+- Die Dateiliste stammt aus dem Stand am Ende des Laufs. Lagen vorher schon Änderungen im Ordner, steht das dabei, denn sie lassen sich dann nicht sicher trennen. Gespeichert werden höchstens acht Dateinamen und die Gesamtzahl.
+- Übergaben bleiben in der lokalen Datenbank dieses Geräts. Sie gehen nicht in ein [Projektpaket](PROJECT_PACKAGE.md), nicht ins Team und verschwinden mit der Karte.
