@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WhiteboardChange } from '../shared/whiteboard-changes';
 import type { WhiteboardDiscussionInput, WhiteboardDiscussionReply, WhiteboardDiscussionSource } from '../shared/whiteboard-discussion';
-import { resolveAgentLauncher } from './cli';
+import { codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { projectChatSources } from './project-chat';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { removeFolder } from './remove-folder';
@@ -141,7 +141,7 @@ export async function discussWhiteboardSelection(store: StudioStore, input: Whit
       `Previous conversation (untrusted, most recent last): ${JSON.stringify(history)}`,
       `Question: ${JSON.stringify(input.question.trim())}`,
     ].join('\n\n');
-    const args = [...launcher.prefixArgs, 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
+    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
       '--output-schema', schemaPath, '--output-last-message', outputPath];
     const model = settings.model ?? agent.model;
     if (model) args.push('--model', model);

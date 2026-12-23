@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resolveAgentLauncher } from './agent-launcher';
+import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import { readProjectReadmeContext } from './project-context';
 import { removeFolder } from './remove-folder';
@@ -94,7 +94,7 @@ export async function discussTaskDraft(
       `Project README context: ${JSON.stringify(readme)}`,
       `Conversation: ${JSON.stringify(turns)}`,
     ].join('\n\n');
-    const args = [...launcher.prefixArgs, 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
+    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
       '--output-schema', schemaPath, '--output-last-message', outputPath];
     const model = settings.model ?? agent.model;
     if (model) args.push('--model', model);

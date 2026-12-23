@@ -7,7 +7,7 @@ import type { Card, IdeaCardConversionPreview } from '../shared/types';
 import type { DraftTurn } from '../shared/task-draft';
 import { IDEA_NOTES_LIMIT, type Idea, type IdeaCategory, type IdeaPlacementBoardRow, type IdeaPlacementDraft, type IdeaReply,
   type IdeaSelectionPreview, type IdeaSynthesisPreview } from '../shared/ideas';
-import { resolveAgentLauncher } from './agent-launcher';
+import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { installIdeaOrder } from './idea-order';
 import { ideaSplitRoles, installIdeaSplits } from './idea-split';
@@ -578,7 +578,7 @@ export async function discussIdea(
       ...(!selectionMode ? [`Current board card overview (ordered, active cards only; ${boardTruncated ? 'first 80 of more than 80, incomplete' : 'complete'}): ${JSON.stringify(modelBoardCards)}`] : []),
       `Conversation: ${JSON.stringify(turns)}`,
     ].join('\n\n');
-    const args = [...launcher.prefixArgs, 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
+    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
       '--output-schema', schemaPath, '--output-last-message', outputPath];
     const model = settings.model ?? agent.model;
     if (model) args.push('--model', model);

@@ -9,7 +9,7 @@ import type { ChatOverview, ChatSource, ProjectChatBasis, ProjectChatRun, Projec
 import type { ProjectMemoryHit } from '../shared/project-memory-index';
 import type { Card } from '../shared/types';
 import { describeSketch, MAX_SKETCH_BOXES, readSketch, SKETCH_SHAPES, type ChatSketch } from '../shared/chat-sketch';
-import { resolveAgentLauncher } from './cli';
+import { codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { projectMemoryIndexStatus, refreshProjectMemoryIndex, searchProjectMemoryIndex, taskSearchBody, visibleText } from './project-memory-index';
 import { removeFolder } from './remove-folder';
 import { assertSafeModelContext } from './sensitive-content';
@@ -374,7 +374,7 @@ async function askAgent(store: StudioStore, recipientKey: string | undefined, pr
   const outputPath = join(directory, 'reply.json');
   try {
     writeFileSync(schemaPath, JSON.stringify(schema));
-    const args = [...launcher.prefixArgs, 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
+    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
       '--output-schema', schemaPath, '--output-last-message', outputPath];
     const model = settings.model ?? agent.model;
     if (model) args.push('--model', model);
