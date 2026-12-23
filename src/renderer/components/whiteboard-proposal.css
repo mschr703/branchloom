@@ -43,3 +43,8 @@
 :is(.wb-chat-thread, .team-wb-inspector) .wb-proposal-parts { max-height: none; overflow: visible; }
 .team-wb-inspector { --wb-proposal-edge: -18px; }
 :is(.wb-chat-thread, .team-wb-inspector) .wb-proposal footer { position: sticky; bottom: var(--wb-proposal-edge, -22px); padding-block: 8px; background: var(--surface); }
+
+/* Cards listed by the place they go to. */
+.wb-proposal fieldset > p { margin: 0 0 4px; color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.wb-proposal fieldset > p em { color: var(--positive); font-style: normal; font-weight: 600; }
+.wb-proposal li button:disabled { cursor: default; text-decoration: none; }

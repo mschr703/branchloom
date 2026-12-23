@@ -9,6 +9,8 @@ export const WHITEBOARD_COLUMN_MIN_HEIGHT = 180;
 export const WHITEBOARD_COLUMN_TOP = 52;
 export const WHITEBOARD_COLUMN_PADDING = 16;
 export const WHITEBOARD_COLUMN_GAP = 12;
+/** An area or a column cannot grow beyond this. */
+export const WHITEBOARD_SECTION_MAX_HEIGHT = 1800;
 
 /** Automatic dimensions stay nullable in storage so leaving a column restores free sizing. */
 export function whiteboardColumnNodeSize(item: {

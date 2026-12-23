@@ -67,6 +67,8 @@ describe('a proposed set of Whiteboard edits', () => {
     const relabel = readProposal([step('connect', { from: 'B1', to: 'B2', label: 'dann' })], scope);
     expect(relabel).toEqual([{ kind: 'update-edge', id: line.id, base: { label: '' }, label: 'dann' }]);
     expect(describeProposal(relabel, scope)).toEqual([{ action: 'connect', from: 'B1', to: 'B2', label: 'dann' }]);
+    // A column is never part of what an agent draws here, so there is nothing to tell it about one.
+    expect(describeProposal([{ kind: 'create-section', id: 'new', title: 'Konto', x: 0, y: 0, layout: 'column' }], scope)).toEqual([]);
     expect(readProposal([step('connect', { from: 'B1', to: 'B2' })], scope)).toEqual([]);
     expect(readProposal([step('connect', { from: 'B1', to: 'B2', label: 'dann' }), step('disconnect', { from: 'B1', to: 'B2' })], scope))
       .toEqual(relabel);

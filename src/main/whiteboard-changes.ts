@@ -1,7 +1,7 @@
 import { MAX_WHITEBOARD_CHANGES, WHITEBOARD_CHANGES_CONFLICT, WHITEBOARD_CHANGES_UNSUPPORTED, type WhiteboardChange } from '../shared/whiteboard-changes';
 import type { WhiteboardNode } from '../shared/types';
 import type { StudioStore } from './store';
-import { createWhiteboardEdge, createWhiteboardNode, deleteWhiteboardEdge, deleteWhiteboardNode, updateWhiteboardEdge,
+import { createWhiteboardEdge, createWhiteboardNode, createWhiteboardSection, deleteWhiteboardEdge, deleteWhiteboardNode, updateWhiteboardEdge,
   updateWhiteboardNode, whiteboardSnapshot, type ColumnWrite } from './whiteboard';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -12,6 +12,7 @@ const FIELDS: Record<WhiteboardChange['kind'], { required: readonly string[]; op
   'delete-edge': { required: ['expectedUpdatedAt'] },
   'delete-node': { required: ['expectedUpdatedAt'], optional: ['cardId'] },
   'update-node': { required: ['base'], edits: NODE },
+  'create-section': { required: ['title', 'x', 'y', 'layout'], optional: ['boardId'] },
   'create-node': { required: ['title', 'x', 'y'], optional: [...NODE, 'sectionId', 'boardId', 'cardId'] },
   'update-edge': { required: ['base'], edits: EDGE },
   'create-edge': { required: ['sourceId', 'targetId'], optional: EDGE },
@@ -36,6 +37,7 @@ export function checkedWhiteboardChanges(value: unknown): WhiteboardChange[] {
       || required.some(key => change[key] === undefined)
       || Object.keys(change).some(key => !['kind', 'id', ...required, ...optional, ...edits].includes(key))
       // A card brings its own text, and nobody could change another one there.
+      || (change.kind === 'create-section' && change.layout !== 'column')
       || (change.cardId !== undefined && (typeof change.cardId !== 'string' || !change.cardId || !!change.description))) throw unsupported();
     seen.add(change.id);
     if (!edits.length) continue;
@@ -54,6 +56,7 @@ export function applyWhiteboardChanges(store: StudioStore, input: { projectId: s
     const board = whiteboardSnapshot(store, projectId);
     const nodes = new Map(board.nodes.map(node => [node.id, node]));
     const edges = new Map(board.edges.map(edge => [edge.id, edge]));
+    const sections = new Set(board.sections?.map(section => section.id));
     const columns = new Set(board.sections?.filter(section => section.layout === 'column').map(section => section.id));
     const existing = <T extends { updatedAt: string }>(items: Map<string, T>, change: WhiteboardChange): T => {
       const item = items.get(change.id);
@@ -62,11 +65,20 @@ export function applyWhiteboardChanges(store: StudioStore, input: { projectId: s
       return item;
     };
     for (const change of changes) {
-      if (change.kind === 'create-node') {
+      if (change.kind === 'create-section') {
+        // Everyone sees the columns of a team. They have an operation of their own.
+        if (rules.write) throw unsupported();
+        if (store.db.prepare('SELECT 1 FROM whiteboard_sections WHERE id = ?').get(change.id) || (change.boardId && !nodes.get(change.boardId)?.subBoard)) throw conflict();
+        const { kind: _, id, ...values } = change;
+        sections.add(createWhiteboardSection(store, { projectId, ...values }, 'local', id).id);
+      } else if (change.kind === 'create-node') {
         if (store.db.prepare('SELECT 1 FROM whiteboard_nodes WHERE id = ?').get(change.id)) throw conflict();
         // The sub-board the box was meant for is gone.
         if (change.boardId && !nodes.get(change.boardId)?.subBoard) throw conflict();
-        if (change.sectionId) rules.section?.(change.sectionId);
+        if (change.sectionId) {
+          rules.section?.(change.sectionId);
+          if (!sections.has(change.sectionId)) throw conflict();
+        }
         const { kind: _, id, cardId, ...values } = change;
         // By now it may be archived, or someone has placed it on this level.
         if (cardId !== undefined && (!store.db.prepare('SELECT 1 FROM cards WHERE id = ? AND project_id = ? AND archived_at IS NULL').get(cardId, projectId)

@@ -7,7 +7,7 @@ import { isWhiteboardSelectionTask } from '../shared/whiteboard-selection-task';
 import {
   WHITEBOARD_COLUMN_GAP, WHITEBOARD_COLUMN_MIN_HEIGHT, WHITEBOARD_COLUMN_PADDING, WHITEBOARD_COLUMN_TOP,
   WHITEBOARD_COLUMN_WIDTH, WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_POSITION, WHITEBOARD_MAX_WIDTH,
-  WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH, whiteboardColumnNodeSize,
+  WHITEBOARD_MIN_HEIGHT, WHITEBOARD_MIN_WIDTH, WHITEBOARD_SECTION_MAX_HEIGHT, whiteboardColumnNodeSize,
 } from '../shared/whiteboard-geometry';
 import type { StudioStore } from './store';
 import { cardRunGate, validateCardRunDependencyAddition } from './parallel-runs';
@@ -23,7 +23,6 @@ type EdgeRow = { id: string; project_id: string; source_id: string; target_id: s
 export { MAX_WHITEBOARD_NODES };
 export const MAX_WHITEBOARD_EDGES = 1000;
 export const MAX_WHITEBOARD_SECTIONS = 100;
-const MAX_WHITEBOARD_SECTION_HEIGHT = 1800;
 
 const node = (row: NodeRow): WhiteboardNode => {
   const checklist = parseChecklistItems(row.checklist_json);
@@ -369,7 +368,7 @@ export function arrangeWhiteboardColumn(store: StudioStore, projectId: string, s
   const width = Math.max(WHITEBOARD_COLUMN_WIDTH, ...members.map(item => item.width + 2 * WHITEBOARD_COLUMN_PADDING));
   const height = Math.max(WHITEBOARD_COLUMN_MIN_HEIGHT, WHITEBOARD_COLUMN_TOP + WHITEBOARD_COLUMN_PADDING
     + members.reduce((total, item, index) => total + item.height + (index ? WHITEBOARD_COLUMN_GAP : 0), 0));
-  if (height > MAX_WHITEBOARD_SECTION_HEIGHT)
+  if (height > WHITEBOARD_SECTION_MAX_HEIGHT)
     throw new Error('Die Whiteboard-Spalte ist voll. Verkleinere ein Element oder nutze eine weitere Spalte.');
 
   const move = store.db.prepare(`UPDATE whiteboard_nodes SET x = ?, y = ?, updated_at = ?, content_revision = content_revision + ?
@@ -397,7 +396,7 @@ function checkColumnSize(input: { width?: number; height?: number }, width: numb
 }
 
 export function createWhiteboardSection(store: StudioStore, input: { projectId: string; title: string; x: number; y: number; width?: number; height?: number; layout?: 'column'; boardId?: string | null },
-  origin: 'local' | 'team' = 'local'): WhiteboardSection {
+  origin: 'local' | 'team' = 'local', id: string = randomUUID()): WhiteboardSection {
   store.project(input.projectId);
   if (input.layout !== undefined && input.layout !== 'column') throw new Error('Invalid Whiteboard section layout.');
   const column = input.layout === 'column';
@@ -408,12 +407,11 @@ export function createWhiteboardSection(store: StudioStore, input: { projectId: 
   }
   const count = store.db.prepare('SELECT COUNT(*) AS count FROM whiteboard_sections WHERE project_id = ?').get(input.projectId) as { count: number };
   if (count.count >= MAX_WHITEBOARD_SECTIONS) throw new Error(`At most ${MAX_WHITEBOARD_SECTIONS} Whiteboard sections per project.`);
-  const id = randomUUID();
   const stamp = new Date().toISOString();
   store.db.prepare('INSERT INTO whiteboard_sections (id, project_id, title, x, y, width, height, layout, team_column, board_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(id, input.projectId, label(input.title, 'Section title', 120), position(input.x), position(input.y),
       column ? WHITEBOARD_COLUMN_WIDTH : sectionDimension(input.width ?? 340, 260, 1400),
-      column ? WHITEBOARD_COLUMN_MIN_HEIGHT : sectionDimension(input.height ?? 400, 180, MAX_WHITEBOARD_SECTION_HEIGHT),
+      column ? WHITEBOARD_COLUMN_MIN_HEIGHT : sectionDimension(input.height ?? 400, 180, WHITEBOARD_SECTION_MAX_HEIGHT),
       input.layout ?? null, column && origin === 'team' ? 1 : 0, checkedBoardId(store, input.projectId, input.boardId), stamp, stamp);
   return requiredSection(store, input.projectId, id);
 }
@@ -437,7 +435,7 @@ export function updateWhiteboardSection(store: StudioStore, input: { projectId: 
     store.db.prepare('UPDATE whiteboard_sections SET title = ?, x = ?, y = ?, width = ?, height = ?, updated_at = ? WHERE id = ? AND project_id = ?')
       .run(input.title === undefined ? saved.title : label(input.title, 'Section title', 120), x, y,
         input.width === undefined ? saved.width : sectionDimension(input.width, 260, 1400),
-        input.height === undefined ? saved.height : sectionDimension(input.height, 180, MAX_WHITEBOARD_SECTION_HEIGHT), stamp, input.id, input.projectId);
+        input.height === undefined ? saved.height : sectionDimension(input.height, 180, WHITEBOARD_SECTION_MAX_HEIGHT), stamp, input.id, input.projectId);
     const updateNode = store.db.prepare('UPDATE whiteboard_nodes SET x = ?, y = ?, updated_at = ?, content_revision = content_revision + 1 WHERE id = ? AND project_id = ? AND section_id = ?');
     for (const item of moved) {
       write?.beforeMove(item.id);

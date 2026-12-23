@@ -161,6 +161,7 @@ export function describeProposal(changes: readonly WhiteboardChange[], scope: Pr
   return changes.flatMap((change): Array<Record<string, unknown>> => {
     if (change.kind === 'create-node') return [{ action: 'add', box: name(change.id), title: change.title, text: change.description ?? '',
       shape: change.shape ?? 'card', x: change.x, y: change.y }];
+    if (change.kind === 'create-section') return [];
     if (change.kind === 'delete-node') return [{ action: 'remove', box: name(change.id) }];
     if (change.kind === 'create-edge') return [{ action: 'connect', from: name(change.sourceId), to: name(change.targetId), label: change.label ?? '' }];
     if (change.kind === 'update-node') {

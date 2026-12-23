@@ -103,6 +103,7 @@ describe('a set of team Whiteboard edits', () => {
       [{ kind: 'update-node', id: linked.id, base: { title: linked.title }, title: 'Anders' }, 'Invalid'],
       [{ kind: 'create-node', id: randomUUID(), title: 'Neu', x: 0, y: 0, sectionId: randomUUID() }, 'changed'],
       [{ kind: 'create-node', id: randomUUID(), title: 'Neu', x: 0, y: 0, planState: 'accepted' }, 'Invalid'],
+      [{ kind: 'create-section', id: randomUUID(), title: 'Neu', x: 0, y: 0, layout: 'column' }, 'Invalid'],
       [{ kind: 'approve', id: randomUUID() }, 'Invalid'], [move({ id: randomUUID(), x: 0, y: 0 }, 1, 1), 'changed']];
     for (const [change, reason] of refused)
       expect(() => send({ kind: 'change-set', changes: [first, change] }), JSON.stringify(change)).toThrow(reason);

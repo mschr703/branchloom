@@ -251,6 +251,34 @@ describe('several Whiteboard edits saved as one', () => {
       expect(board().nodes.filter(node => node.reference).map(node => [node.boardId ?? null, node.sectionId])).toEqual([[null, main.id], [inside.id, deep.id]]);
     });
 
+    it('comes with a new column in one step', () => {
+      const { store, projectId, columnId, card, box, add, board } = withCard();
+      const history = new WhiteboardHistory(store), second = store.createCard({ projectId, columnId, title: 'Später' });
+      const inside = add('Shop', { subBoard: true, planState: undefined });
+      const column = { kind: 'create-section' as const, id: randomUUID(), title: 'Bezahlen', x: 900, y: 40, layout: 'column' as const, boardId: inside.id };
+      const member = (cardId: string, y: number) => box({ cardId, sectionId: column.id, boardId: inside.id, y });
+      // The order of the edits does not matter.
+      history.record(projectId, () => applyWhiteboardChanges(store, { projectId, changes: [member(card.id, 92), member(second.id, 214), column] }));
+      expect(board().sections).toMatchObject([{ id: column.id, title: 'Bezahlen', x: 900, y: 40, width: 372, height: 52 + 110 + 12 + 110 + 16, layout: 'column', boardId: inside.id }]);
+      expect(board().nodes.filter(node => node.sectionId === column.id)).toMatchObject([{ title: 'Automat bauen', y: 92 }, { title: 'Später', y: 214 }]);
+      history.step({ projectId, direction: 'undo' });
+      expect(board()).toMatchObject({ nodes: [{ id: inside.id }], sections: [] });
+      history.step({ projectId, direction: 'redo' });
+      expect(board().nodes.filter(node => node.sectionId === column.id)).toHaveLength(2);
+    });
+
+    it('leaves no empty column behind when a card no longer fits, and needs every place it names', () => {
+      const { store, projectId, box, add, board, apply } = withCard();
+      const column = (extra: object = {}) => ({ kind: 'create-section', id: randomUUID(), title: 'Bezahlen', x: 0, y: 0, layout: 'column', ...extra }) as WhiteboardChange;
+      expect(() => apply(column(), box({ cardId: randomUUID() }))).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+      expect(() => apply(box({ sectionId: randomUUID() }))).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+      expect(() => apply(column({ boardId: add('Kein Board').id }))).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+      const saved = createWhiteboardSection(store, { projectId, title: 'Konto', x: 0, y: 0 });
+      expect(() => apply(column({ id: saved.id }))).toThrow(WHITEBOARD_CHANGES_CONFLICT);
+      for (const extra of [{ layout: undefined }, { layout: 'grid' }, { width: 900 }, { title: undefined }]) expect(() => apply(column(extra))).toThrow(WHITEBOARD_CHANGES_UNSUPPORTED);
+      expect(board().sections).toEqual([saved]);
+    });
+
     it('takes no text that nobody could change there, and only a real card ID', () => {
       const { box, board, apply } = withCard();
       for (const extra of [{ description: 'Text' }, { cardId: null }, { cardId: '' }, { cardId: 7 }]) expect(() => apply(box(extra))).toThrow(WHITEBOARD_CHANGES_UNSUPPORTED);

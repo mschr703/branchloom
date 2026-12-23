@@ -68,6 +68,21 @@ Neue Karten vom Kanban warten im Whiteboard in der Ablage **Neu vom Board**, die
 - Erledigte und archivierte Karten, Karten in einer Spalte wie „Fertig“ und Referenzkarten warten nicht in der Ablage.
 - **Alle nach Spalten ablegen** legt die Karten auf einmal als Entwürfe auf die Hauptebene, geordnet nach ihrer Kanban-Spalte. Erledigte Karten und Referenzkarten sind dabei, ausgeblendete nicht. Auf Wunsch geschieht das von selbst.
 
+### Plätze vorschlagen lassen
+
+Unten in der Ablage schlägt dein Agent vor, wohin die wartenden Karten passen. Du brauchst dafür dasselbe Codex-Profil wie für Fragen an das Whiteboard. Branchloom zeigt vorher, wer die Frage bekommt.
+
+1. Öffne **Plätze vorschlagen lassen** und schreib auf Wunsch dazu, wie du ordnen möchtest. **Vorschlag holen** nennt die Zahl der Karten. Es sind höchstens 80 auf einmal, die neuesten zuerst. Nach einer Suche gehen nur die Treffer mit.
+2. Der Agent sortiert nach Thema, nicht nach Kanban-Spalte. Er nutzt vorhandene Bereiche, Spalten und Unterboards. Fehlt ein Thema, schlägt er bis zu zwölf neue Spalten vor.
+3. Prüfe den Vorschlag auf der Fläche. Neben ihr steht für jeden Platz, warum die Karten dorthin sollen. Nimm einzelne Karten oder ganze Plätze heraus. Mit **Vorher** und **Nachher** vergleichst du.
+4. **Übernehmen** speichert alles in einem Schritt. **Rückgängig** nimmt ihn als Ganzes zurück. **Verwerfen** ändert nichts.
+
+- Gesendet werden der Projektname, dein Wunsch, Titel, Spalte, Schlagwörter und Planungsbereich der Karten, die Titel der Bereiche, Spalten und Unterboards sowie bis zu zwölf Boxtitel je Platz. Beschreibungen gehen nicht mit. Karten, deren Titel wie ein Passwort oder Schlüssel aussieht, bleiben hier. Branchloom sagt dann, wie viele es sind.
+- Karten ohne klares Thema lässt der Agent weg. Sie warten weiter in der Ablage.
+- Ist eine Spalte voll oder in einem Bereich kein Platz mehr, geht es daneben in einer Spalte mit demselben Namen weiter, zum Beispiel „Konto (2)“.
+- Die Antwort kann etwas dauern, du arbeitest solange weiter. Bearbeitest du gerade etwas, öffnet sich der Vorschlag nicht von selbst. **Vorschlag ansehen** steht dann in der Ablage.
+- Hat sich eine Karte oder ein Platz inzwischen geändert, speichert Branchloom nichts und markiert die Stelle.
+
 ## Boxen lokal und im Team verbinden
 
 - Klicke einen Anschlusspunkt und dann die gewünschte zweite Box an. Du kannst den Punkt auch direkt auf eine Box ziehen. Mit **Verbinden** wählst du Anfang und Ende alternativ aus einer Liste. Während der Auswahl brichst du mit Escape oder einem Klick auf die freie Fläche ab.

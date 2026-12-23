@@ -16,6 +16,7 @@ import { CARD_BOX_WIDTH, cardBoxHeight, cardSpot } from '../../shared/whiteboard
 import { useWhiteboardHints } from './whiteboard-tool-language';
 import { WhiteboardBoardMap } from './WhiteboardBoardMap';
 import { cardDragType, useWhiteboardInbox, WhiteboardInbox, WhiteboardInboxButton } from './WhiteboardInbox';
+import { useArrivingPlaces, useWhiteboardPlaces, WhiteboardPlaces } from './WhiteboardPlaces';
 import { useWhiteboardInboxText } from './whiteboard-inbox-language';
 import { SubBoardFoot, WhiteboardPath } from './WhiteboardPath';
 import { WhiteboardMove } from './WhiteboardMove';
@@ -356,9 +357,11 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const titleOf = useCallback((node: WhiteboardNode) => visibleNodeTitle(node, cardTitles), [cardTitles]);
   const proposalText = useProposalText();
   const openCards = useMemo(() => new Map(snapshot.cards.filter(card => !card.archivedAt).map(card => [card.id, card.title])), [snapshot.cards]);
-  const review = useWhiteboardProposal([projectId, ...[...areaIds].sort()].join('|'), useMemo(() => ({ ...board, cards: openCards }), [board, openCards]), titleOf);
+  const areaReview = useWhiteboardProposal([projectId, ...[...areaIds].sort()].join('|'), useMemo(() => ({ ...board, cards: openCards }), [board, openCards]), titleOf);
+  const places = useWhiteboardPlaces({ projectId, boardId, whole: wholeWithLines, board, waiting: inbox.waiting, titleOf });
+  const review = places.review.open ? places.review : areaReview;
   const [proposalNotice, setProposalNotice] = useState<'applied' | 'present' | null>(null);
-  /** A sketch from the project chat is compared without a selection. */
+  /** A sketch from the project chat and places for waiting cards are compared without a selection. */
   const sketching = review.open && !selectArea;
   const firstView = sketching ? { nodes: [...new Set(review.parts.flatMap(part => part.boxes))].map(id => ({ id })), padding: '12%', maxZoom: 1 } as const : whiteboardFit;
   const shownSketch = useRef<SketchRequest | null>(null);
@@ -712,6 +715,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const unsavedWhiteboardWorkOutsideCardDraft = Boolean(extraDraft || (contentDirty && revisionNotice) || geometryPending || edgeAppearanceDirty || sectionDirty || freeLineDirty
     || (newNodeDraft && newNodeDraft.title.trim()) || newEdgeDraft || freeLineDraft);
   const unsavedWhiteboardWork = Boolean(unsavedWhiteboardWorkOutsideCardDraft || cardDraft || impactCardDraft);
+  useArrivingPlaces(places, readyForCanvasAction && !inboxBlocked && !unsavedWhiteboardWork && !editing && !connector.picking);
   const canLeaveWhiteboard = useCallback(() => {
     if (batchOpen) return false;
     const completed = completedCardNavigation.current;
@@ -1519,14 +1523,22 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     const changes = review.chosen;
     setBusy(true); setError('');
     let failure = '';
-    try { await window.studio.applyWhiteboardChanges({ projectId, changes }); }
-    catch (reason) { failure = message(reason); }
+    try {
+      // A card gets one place on the whole whiteboard, and saving only looks at the level it goes to.
+      if (places.review.open) {
+        const { nodes } = await window.studio.whiteboard(projectId);
+        const placed = new Set(nodes.flatMap(({ reference }) => reference?.kind === 'card' ? [reference.cardId] : []));
+        if (changes.some(change => change.kind === 'create-node' && placed.has(change.cardId ?? ''))) throw new Error(WHITEBOARD_CHANGES_CONFLICT);
+      }
+      await window.studio.applyWhiteboardChanges({ projectId, changes });
+    } catch (reason) { failure = message(reason); }
     try {
       const next = await window.studio.whiteboard(projectId);
       if (latestProjectId.current !== projectId) return;
       setBoard(next);
       if (!failure) {
-        if (sketching) { shownSketch.current?.onSaved?.(); onSketchClosed?.(); }
+        if (places.review.open) places.saved();
+        else if (sketching) { shownSketch.current?.onSaved?.(); onSketchClosed?.(); }
         else followArea(whiteboardLevel(next, boardId));
         review.discard(); setProposalNotice('applied');
       }
@@ -1542,10 +1554,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     shownSketch.current = sketch;
     setNewNodeDraft(null); setNewEdgeDraft(null); setCardDraft(null); setImpactCardDraft(null); setFreeLineDraft(null); setLineMode(false); discardMoveDraft();
     setSelected(null); setSelectedSectionId(null); setSelectedEdge(null); setSelectedFreeLineId(null);
-    setCanvasMode('board'); setProposalNotice(null);
+    setCanvasMode('board'); setProposalNotice(null); places.close();
     const changes = sketchChanges(sketch, { ...board, sections: [...board.sections ?? [], ...freeLines.map(line => ({ x: Math.min(line.x1, line.x2),
       y: Math.min(line.y1, line.y2), width: Math.abs(line.x2 - line.x1), height: Math.abs(line.y2 - line.y1) }))] }, openCards);
-    if (changes.length) { review.offer(changes); return; }
+    if (changes.length) { areaReview.offer(changes); return; }
     // Every card of the sketch has its box and every line is drawn.
     const there = board.nodes.find(({ reference }) => reference?.kind === 'card' && reference.cardId === sketch.sketch.boxes[0]!.cardId)!;
     setSelected(there.id); setProposalNotice('present'); onSketchClosed?.();
@@ -2123,17 +2135,18 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
         </WhiteboardTools> : null}
         {hasInbox ? <WhiteboardInbox inbox={inbox} blocked={inboxBlocked || connector.picking} busy={busy || autoSaving} placed={placedCard} onOpenCard={onOpenCard}
           onPlace={cardId => void placeCard(cardId)} onHide={(cardIds, hidden) => { setPlacedCard(null); void run(() => window.studio.hideWhiteboardCards({ projectId, cardIds, hidden })); }}>
-          {!boardId && <WhiteboardBoardMap key={projectId} snapshot={snapshot} board={whole} label={inboxText.byColumn}
+          {found => <><WhiteboardPlaces places={places} cards={found} agents={snapshot.agents ?? []} blocked={!readyForCanvasAction || inboxBlocked || connector.picking} onOpenAgents={onOpenAgents} />
+            {!boardId && <WhiteboardBoardMap key={projectId} snapshot={snapshot} board={whole} label={inboxText.byColumn}
             disabled={!readyForCanvasAction || unsavedWhiteboardWork || !!areaReply || connector.picking}
-            onBusyChange={setBusy} onReload={async (focus) => { if (focus) fittedCanvas.current = null; await reload(); }} />}
+            onBusyChange={setBusy} onReload={async (focus) => { if (focus) fittedCanvas.current = null; await reload(); }} />}</>}
         </WhiteboardInbox> : null}
         {!loading && overview && overview.nodes.length > 0 ? <div className="wb-source-banner" role="status"><strong>{t('Vorschau aus Git')}</strong><span>{t('{0} von {1} Pfaden', overview.nodes.length, automaticProposal?.nodes.length ?? 0)} · {t('nicht gespeichert')}</span></div> : null}
         {!loading && !showRepository && !review.open && !board.nodes.length && !(board.sections?.length ?? 0) && !newNodeDraft && !freeLineDraft && !(boardId && (freeLines.length || lineMode)) ? <div className="wb-welcome"><strong>{boardId ? levelText.emptyTitle(levels.path.at(-1)!.title) : tx('Hier beginnt der Plan.')}</strong><p>{boardId ? levelText.emptyText : tx('Eine Notiz reicht. Ordne Gedanken frei an, verbinde sie später oder besprich einen ausgewählten Bereich.')}</p><div><button type="button" className="primary-button" onClick={() => addNode('note')}><Plus size={16} aria-hidden="true" /> {t('Notiz beginnen')}</button>{!boardId && <button type="button" className="text-button" onClick={switchCanvasMode}>{tx('Git-Struktur ansehen')}</button>}</div><small>{t('Doppelklick auf die Fläche fügt ebenfalls eine Notiz hinzu.')}</small></div> : null}
         {!loading && showRepository && !overview?.nodes.length ? <div className="wb-empty"><strong>{automaticMapBusy ? t('Git-Struktur wird gelesen…') : automaticMapError ? t('Git-Struktur nicht verfügbar.') : t('Keine geeigneten Git-Pfade.')}</strong><span>{automaticMapError ? t('Die Arbeitsfläche bleibt erhalten. Du kannst zu ihr zurückkehren oder eigene Boxen anlegen.') : t('Nur versionierte Projektpfade erscheinen in dieser Vorschau. Es wird nichts gespeichert.')}</span></div> : null}
       </div>
       {inspectorVisible ? <aside ref={inspectorRef} className="wb-inspector" aria-label={t('Whiteboard-Details')}>
-        {sketching ? <WhiteboardProposal review={{ ...review, discard: () => { review.discard(); onSketchClosed?.(); } }} busy={busy} blocked={false}
-          onApply={() => void applyProposal()} onShow={showProposed} />
+        {sketching ? <WhiteboardProposal review={{ ...review, discard: () => { if (places.review.open) places.close(); else { review.discard(); onSketchClosed?.(); } } }} busy={busy} blocked={false}
+          onApply={() => void applyProposal()} onShow={showProposed} {...(places.review.open && { reasons: places.reasons, note: places.notes })} />
         : showRepository ? <section className="wb-source-inspector"><h3>{t('Git-Struktur')}</h3><p>{t('Die Vorschau liest nur versionierte Pfade. Linien bedeuten „liegt im Ordner“; Importbeziehungen sind damit nicht belegt. Deine Arbeitsfläche wird dabei nicht verändert.')}</p>
           {automaticProposal?.truncated ? <p className="wb-source-warning">{t('Der Scan ist begrenzt. Die vollständige Auswahl zeigt alle erfassten Pfade.')}</p> : null}
           {automaticMapError ? <p className="wb-source-warning" role="status">{t.message(automaticMapError)}</p> : null}

@@ -55,7 +55,8 @@ export function WhiteboardInbox({ inbox, blocked, busy, placed, onPlace, onHide,
   inbox: ReturnType<typeof useWhiteboardInbox>;
   /** Something else is being edited. Unlike a short save, this shows. */ blocked: boolean; busy: boolean;
   /** Where the last card went. */ placed?: { title: string; where?: string } | null;
-  onPlace: (cardId: string) => void; onHide: (cardIds: string[], hidden: boolean) => void; onOpenCard: (cardId: string) => void; children?: ReactNode;
+  onPlace: (cardId: string) => void; onHide: (cardIds: string[], hidden: boolean) => void; onOpenCard: (cardId: string) => void;
+  /** Gets the cards that match the search. */ children?: (found: WaitingCard[]) => ReactNode;
 }) {
   const t = useWhiteboardInboxText();
   const tx = useWorkspaceText();
@@ -118,6 +119,6 @@ export function WhiteboardInbox({ inbox, blocked, busy, placed, onPlace, onHide,
         <ul>{hidden.map(card => <li key={card.id}><span>{card.title}</span>
           <button type="button" className="wb-inbox-icon" data-wb-inbox="show" title={t.show} aria-label={t.showNamed(card.title)} onClick={() => { if (!busy) onHide([card.id], false); }}><Eye size={16} aria-hidden="true" /></button></li>)}</ul></details> : null}
     </div>
-    {children}
+    {children?.(found)}
   </aside>;
 }

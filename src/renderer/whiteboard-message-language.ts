@@ -38,6 +38,8 @@ export const whiteboardMessages = {
   'Board-Karten lassen sich nur in lokalen Projekten ergänzen.': ['Board cards can only be added in local projects.', 'Les cartes du tableau ne peuvent être ajoutées que dans les projets locaux.', '仅本地项目支持添加看板卡片。', 'Добавлять карточки можно только в локальных проектах.'],
   'Karte fehlt in diesem Projekt. Bitte das Board erneut prüfen.': ['A card is missing in this project. Check the board again.', 'Une carte manque dans ce projet. Vérifiez de nouveau le tableau.', '此项目中缺少一张卡片。请重新检查看板。', 'В этом проекте нет одной из карточек. Проверьте доску задач ещё раз.'],
   'Kein freier Platz für weitere Board-Karten.': ['No free space for more board cards.', 'Plus de place pour d’autres cartes du tableau.', '没有空间放置更多看板卡片。', 'Нет свободного места для других карточек.'],
+  'Keine der Karten wartet noch auf einen Platz.': ['None of these cards is still waiting for a place.', 'Aucune de ces cartes n’attend encore une place.', '这些卡片都不再等待安排位置。', 'Ни одна из этих карточек больше не ждёт места.'],
+  'Der Vorschlag war nicht lesbar. Es wurde nichts verändert. Versuche es noch einmal.': ['The suggestion could not be read. Nothing was changed. Try again.', 'La proposition n’était pas lisible. Rien n’a été modifié. Réessayez.', '无法读取该建议。未做任何更改。请重试。', 'Предложение не удалось прочитать. Ничего не изменено. Попробуйте ещё раз.'],
   // Connections
   'Whiteboard-Linienstil ist ungültig.': ['The line style is invalid.', 'Le style de ligne n’est pas valide.', '线条样式无效。', 'Вид линии недопустим.'],
   'Whiteboard-Pfeilende ist ungültig.': ['The arrow end is invalid.', 'L’extrémité de la flèche n’est pas valide.', '箭头端点无效。', 'Конец стрелки недопустим.'],

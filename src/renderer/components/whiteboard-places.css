@@ -1,0 +1,14 @@
+/* A question about the waiting cards, at the end of their tray. */
+.wb-places { flex: none; display: grid; gap: 8px; max-height: 62%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 8px; border-top: 1px solid var(--border); }
+.wb-places > button { width: 100%; justify-content: center; min-height: 34px; font-size: 13px; }
+.wb-places-form { display: grid; gap: 8px; padding: 0 6px; }
+.wb-places-form label { display: grid; gap: 4px; margin: 0; color: var(--text); font-size: 13px; font-weight: 550; }
+.wb-places-form textarea { box-sizing: border-box; width: 100%; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; font-weight: 400; line-height: 1.4; resize: vertical; }
+.wb-places-form > small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.wb-places-form .primary-button { min-height: 34px; justify-content: center; font-size: 13px; }
+.wb-places > p { padding: 0 6px 2px; overflow-wrap: anywhere; }
+.wb-inbox .wb-places > p[role='alert'] { color: var(--danger); }
+.wb-places + .wb-board-map { padding-top: 0; border-top: 0; }
+@container whiteboard (max-width: 920px) {
+  .wb-places > button, .wb-places-form .primary-button { min-height: 44px; }
+}
