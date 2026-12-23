@@ -13,6 +13,8 @@ In the private project chat, choose an agent and open **Prompts**. Search by tit
 
 Choose columns or titles **before editing** the suggested question. Review the selection and insert it into the draft. If the selection has changed or access is lost, the app leaves the question alone. Once inserted, the excerpt is ordinary text. Edit or remove it before sending. Check the recipient, selected card and the chat’s usual context, which may include previous exchanges. Only sending the message starts the request.
 
+When you switch back to an unchanged question in the same team chat, wait for the access check to finish. Reopen the source list to see current titles and select them again. If a selected card is no longer available after you choose an agent, pick another card or explicitly choose to continue without one before sending.
+
 ## Suggest a template
 
 1. Save a personal prompt and open it. Use `{project}`, `{card}` or `{selection}` for details that should be supplied later.
