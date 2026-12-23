@@ -4,6 +4,7 @@ import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX, type TeamWhiteboardAiInput, type Tea
 import { answerTime } from '../shared/device-manager';
 import type { TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
 import type { WhiteboardChange } from '../shared/whiteboard-changes';
+import { whiteboardLevel } from '../shared/whiteboard-levels';
 import { selectionContext } from './whiteboard-selection-context';
 import { assertSafeModelContext } from './sensitive-content';
 import { checkedWhiteboardChanges } from './whiteboard-changes';
@@ -131,14 +132,17 @@ async function current(remote: Remote, input: { workspaceId: string; projectId: 
   if (!project || workspace.member.revokedAt || workspace.member.workspaceId !== input.workspaceId ||
     (needsWrite && !project.canEditDraft))
     throw new Error('Current team project access does not permit this action.');
-  const snapshot = await remote.whiteboard({ workspaceId: input.workspaceId, projectId: input.projectId,
-    expectedMemberId: workspace.member.id });
-  if (snapshot.projectId !== input.projectId) throw new Error('Invalid team project.');
+  const whole = await remote.whiteboard({ workspaceId: input.workspaceId, projectId: input.projectId,
+    expectedMemberId: workspace.member.id, levels: true });
+  if (whole.projectId !== input.projectId) throw new Error('Invalid team project.');
+  // A selection lies on one level. Boxes of another one are not found below.
+  const boardId = whole.nodes.find(node => node.id === input.nodeIds?.[0])?.boardId ?? null;
+  const snapshot = whiteboardLevel(whole, boardId);
   const selection = selected(snapshot, input.nodeIds);
   const ids = new Set(input.nodeIds);
   const protectedSource = snapshot.nodes.some(node => ids.has(node.id) &&
     (node.projectId !== input.projectId || node.localAttachment || localWhiteboardAttachment(node)));
-  return { memberId: workspace.member.id, projectName: project.name, selection, protectedSource, snapshot,
+  return { memberId: workspace.member.id, projectName: project.name, selection, protectedSource, snapshot, boardId,
     canPropose: project.canEditDraft && snapshot.changeSetsEnabled === true,
     boardRevision: snapshot.revision, archived: project.archived,
     sourceFingerprint: fingerprint({ workspaceId: input.workspaceId, projectId: input.projectId,
@@ -216,11 +220,13 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
   const originals = new Map([...aliases].map(([id, alias]) => [alias, id]));
   const links = before.selection.connections.slice(0, 24);
   const { nodes, edges, sections = [] } = before.snapshot;
-  const scope: ProposalScope = { nodes, edges, sections, selected: input.nodeIds, resolve: id => originals.get(id), alias: id => aliases.get(id) ?? '?',
-    fixed: item => item.planState === 'accepted' };
+  const subBoards = new Set(nodes.filter(node => node.subBoard).map(node => node.id));
+  const scope: ProposalScope = { nodes, edges, sections, selected: input.nodeIds, boardId: before.boardId,
+    resolve: id => originals.get(id), alias: id => aliases.get(id) ?? '?', fixed: item => item.planState === 'accepted' && !subBoards.has(item.id) };
   const place = (id: string) => { const { x, y, width, height } = whiteboardPlace(nodes.find(node => node.id === id)!); return [x, y, width, height]; };
   const context = codex ? selectionContext(
-    before.selection.sources.map(({ id, title, description, planState }) => ({ id: aliases.get(id)!, title, description, planState, ...(edits && { place: place(id) }) })),
+    before.selection.sources.map(({ id, title, description, planState }) => ({ id: aliases.get(id)!, title, description, planState, ...(edits && { place: place(id) }),
+      ...(subBoards.has(id) && { subBoard: true }) })),
     links.map(edge => ({ sourceId: aliases.get(edge.sourceId)!, targetId: aliases.get(edge.targetId)!, label: edge.label })))
     : selectionContext(before.selection.sources, links);
   const alias = (id: string) => codex ? aliases.get(id) : context.alias(id);

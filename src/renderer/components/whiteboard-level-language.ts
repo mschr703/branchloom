@@ -10,35 +10,40 @@ const strings = {
     'Boxen', 'Unterboards', 'Bereiche', 'Verbindungen', 'Linien',
     'Ein eigenes Whiteboard in dieser Box. Ein Doppelklick auf die Box öffnet es ebenfalls.',
     'Verschieben', 'Auf eine andere Ebene verschieben', 'Wohin?', 'Neues Unterboard', 'Name', 'Eine Ebene höher: {name}', 'Kommt mit: {list}', 'Verbindungen, die sich ändern', 'danach {line}', 'entfällt',
-    'Bestätigte Startreihenfolgen und Verbindungen mit eigener Karte bleiben auf einer Ebene: {list}. Markiere beide Boxen oder löse zuerst die Verbindung.', 'So tief lassen sich Unterboards nicht verschachteln.', 'Abbrechen'],
+    'Bestätigte Startreihenfolgen und Verbindungen mit eigener Karte bleiben auf einer Ebene: {list}. Markiere beide Boxen oder löse zuerst die Verbindung.', 'So tief lassen sich Unterboards nicht verschachteln.', 'Abbrechen',
+    'Das gilt für alle im Projekt und lässt sich nicht rückgängig machen.', 'Darin liegen freigegebene oder verknüpfte Boxen, lokale Anhänge oder Bereiche, die du nur lesen kannst. Deshalb lässt es sich hier nicht löschen.', 'Dieses Unterboard ist nicht mehr verfügbar. Dein Entwurf ist noch hier.', 'Auf dieser Ebene behalten', 'Der Inhalt des Unterboards hat sich geändert. Sieh ihn dir an und lösche es danach erneut.'],
   en: ['Sub-board', 'Open', 'Open: {name}', 'Back to {name}', 'Whiteboard path', 'More levels', '{name} opened',
     'Empty', '1 element', '{n} elements', '{name} is still empty.', 'There is room for the details here. The arrow at the top left takes you back to where you were.',
     'Remove the sub-board “{name}”?', 'It is empty.', 'It contains: {list}.', 'Undo brings everything back.',
     'Boxes', 'Sub-boards', 'Areas', 'Connections', 'Lines',
     'A whiteboard of its own inside this box. A double click on the box opens it too.',
     'Move', 'Move to another level', 'Where to?', 'New sub-board', 'Name', 'One level up: {name}', 'Comes along: {list}', 'Connections that change', 'then {line}', 'is removed',
-    'Confirmed start orders and connections with a card of their own stay on one level: {list}. Mark both boxes or remove the connection first.', 'Sub-boards cannot be nested this deep.', 'Cancel'],
+    'Confirmed start orders and connections with a card of their own stay on one level: {list}. Mark both boxes or remove the connection first.', 'Sub-boards cannot be nested this deep.', 'Cancel',
+    'This applies to everyone in the project and cannot be undone.', 'It holds approved or linked boxes, local attachments or areas you can only read. That is why it cannot be deleted here.', 'This sub-board is no longer available. Your draft is still here.', 'Keep it on this level', 'The contents of the sub-board have changed. Look at them and then delete it again.'],
   fr: ['Sous-tableau', 'Ouvrir', 'Ouvrir : {name}', 'Retour à {name}', 'Chemin dans le tableau', 'Autres niveaux', '{name} ouvert',
     'Vide', '1 élément', '{n} éléments', '{name} est encore vide.', 'Il y a ici de la place pour les détails. La flèche en haut à gauche vous ramène où vous étiez.',
     'Retirer le sous-tableau « {name} » ?', 'Il est vide.', 'Il contient : {list}.', 'Annuler rétablit tout.',
     'Blocs', 'Sous-tableaux', 'Zones', 'Liaisons', 'Lignes',
     'Un tableau à part dans ce bloc. Un double-clic sur le bloc l’ouvre aussi.',
     'Déplacer', 'Déplacer vers un autre niveau', 'Où ?', 'Nouveau sous-tableau', 'Nom', 'Un niveau plus haut : {name}', 'Suivent : {list}', 'Liaisons qui changent', 'puis {line}', 'supprimée',
-    'Les ordres de départ confirmés et les liaisons ayant leur propre carte restent sur un seul niveau : {list}. Sélectionnez les deux blocs ou retirez d’abord la liaison.', 'Les sous-tableaux ne peuvent pas être imbriqués aussi profondément.', 'Annuler'],
+    'Les ordres de départ confirmés et les liaisons ayant leur propre carte restent sur un seul niveau : {list}. Sélectionnez les deux blocs ou retirez d’abord la liaison.', 'Les sous-tableaux ne peuvent pas être imbriqués aussi profondément.', 'Annuler',
+    'Cela vaut pour tout le projet et ne peut pas être annulé.', 'Il contient des blocs validés ou liés, des pièces jointes locales ou des zones en lecture seule. Il ne peut donc pas être supprimé ici.', 'Ce sous-tableau n’est plus disponible. Votre brouillon est toujours là.', 'Le garder à ce niveau', 'Le contenu du sous-tableau a changé. Vérifiez-le, puis supprimez-le à nouveau.'],
   'zh-CN': ['子白板', '打开', '打开：{name}', '返回{name}', '白板路径', '更多层级', '已打开{name}',
     '空', '1 个元素', '{n} 个元素', '{name}还是空的。', '这里可以放置细节。点击左上角的箭头可返回之前的位置。',
     '移除子白板“{name}”？', '其中没有内容。', '其中包含：{list}。', '撤销可恢复全部内容。',
     '内容框', '子白板', '区域', '连线', '线条',
     '此内容框内有一个独立的白板。双击内容框也可打开。',
     '移动', '移动到其他层级', '移到哪里？', '新建子白板', '名称', '上一层：{name}', '一起移动：{list}', '将改变的连线', '之后为 {line}', '将移除',
-    '已确认的启动顺序和带有卡片的连线必须留在同一层级：{list}。请同时选中两个内容框，或先移除连线。', '子白板不能嵌套这么深。', '取消'],
+    '已确认的启动顺序和带有卡片的连线必须留在同一层级：{list}。请同时选中两个内容框，或先移除连线。', '子白板不能嵌套这么深。', '取消',
+    '此操作对项目中的所有人生效，且无法撤销。', '其中有已批准或已关联的内容框、本地附件或你只能查看的区域，因此无法在此删除。', '此子白板已不可用。你的草稿仍在这里。', '保留在此层级', '子白板的内容已更改。请先查看，然后再次删除。'],
   ru: ['Вложенная доска', 'Открыть', 'Открыть: {name}', 'Назад: {name}', 'Путь на доске', 'Другие уровни', 'Открыто: {name}',
     'Пусто', '1 элемент', 'Элементов: {n}', '{name}: пока пусто.', 'Здесь есть место для подробностей. Стрелка вверху слева вернёт вас туда, где вы были.',
     'Удалить вложенную доску «{name}»?', 'Она пуста.', 'Внутри: {list}.', 'Отмена вернёт всё.',
     'Блоки', 'Вложенные доски', 'Области', 'Связи', 'Линии',
     'Отдельная доска внутри этого блока. Двойной щелчок по блоку тоже открывает её.',
     'Переместить', 'Переместить на другой уровень', 'Куда?', 'Новая вложенная доска', 'Название', 'На уровень выше: {name}', 'Вместе с этим: {list}', 'Связи, которые изменятся', 'затем {line}', 'удаляется',
-    'Подтверждённый порядок запуска и связи со своей карточкой остаются на одном уровне: {list}. Выделите оба блока или сначала удалите связь.', 'Так глубоко вкладывать доски нельзя.', 'Отмена'],
+    'Подтверждённый порядок запуска и связи со своей карточкой остаются на одном уровне: {list}. Выделите оба блока или сначала удалите связь.', 'Так глубоко вкладывать доски нельзя.', 'Отмена',
+    'Это касается всех в проекте, и отменить это нельзя.', 'Внутри есть утверждённые или связанные блоки, локальные вложения или области только для чтения. Поэтому здесь её нельзя удалить.', 'Эта вложенная доска больше недоступна. Ваш черновик всё ещё здесь.', 'Оставить на этом уровне', 'Содержимое вложенной доски изменилось. Проверьте его и удалите доску ещё раз.'],
 } as const;
 
 type Contents = ReturnType<typeof whiteboardInside>;
@@ -49,15 +54,20 @@ export function useWhiteboardLevelText() {
   return useMemo(() => {
     const [board, open, openNamed, back, path, more, opened, empty, one, many, emptyTitle, emptyText,
       remove, removeEmpty, removeList, removeUndo, boxes, boards, sections, connections, lines, about,
-      move, moveTitle, moveWhere, moveNew, moveName, moveUp, moveWith, moveChanged, moveThen, moveGone, moveBlocked, moveDeep, cancel] = strings[language];
+      move, moveTitle, moveWhere, moveNew, moveName, moveUp, moveWith, moveChanged, moveThen, moveGone, moveBlocked, moveDeep, cancel,
+      forAll, teamKept, teamGone, teamStay, teamChanged] = strings[language];
     const listed = (inside: Listed) => ([[boxes, inside.boxes], [boards, inside.boards], [sections, inside.sections], [connections, inside.connections], [lines, inside.lines]] as const)
       .filter(([, n]) => n > 0).map(([label, n]) => label + ' ' + n).join(' · ');
-    return { board, open, path, more, emptyText, about, move, moveTitle, moveWhere, moveNew, moveName, moveChanged, moveGone, moveDeep, cancel,
+    return { board, open, path, more, emptyText, about, move, moveTitle, moveWhere, moveNew, moveName, moveChanged, moveGone, moveDeep, cancel, teamKept, teamGone, teamStay, teamChanged,
       moveUp: (name: string) => fill(moveUp, { name }), moveWith: (items: Listed) => fill(moveWith, { list: listed(items) }),
       moveThen: (line: string) => fill(moveThen, { line }), moveBlocked: (list: string) => fill(moveBlocked, { list }),
       openNamed: (name: string) => fill(openNamed, { name }), back: (name: string) => fill(back, { name }),
       opened: (name: string) => fill(opened, { name }), emptyTitle: (name: string) => fill(emptyTitle, { name }),
       count: ({ direct }: Contents) => !direct ? empty : direct === 1 ? one : fill(many, { n: String(direct) }),
+      teamRemoval: (inside: Contents) => {
+        const list = listed(inside);
+        return (list ? fill(removeList, { list }) : removeEmpty) + ' ' + forAll;
+      },
       removal: (name: string, inside: Contents) => {
         const list = listed(inside);
         return [fill(remove, { name }), list ? fill(removeList, { list }) : removeEmpty, removeUndo].join(' ');

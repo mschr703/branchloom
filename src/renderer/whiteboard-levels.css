@@ -1,2 +1,2 @@
 /* The canvas waits for the right zoom before another level appears. */
-.wb-canvas[data-level-change] .react-flow__renderer { opacity: 0; }
+:is(.wb-canvas, .team-wb-canvas)[data-level-change] .react-flow__renderer { opacity: 0; }

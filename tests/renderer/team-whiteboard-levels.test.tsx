@@ -1,0 +1,428 @@
+// @vitest-environment jsdom
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { act, type ComponentType, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TeamWhiteboardOperation, TeamWhiteboardSnapshot, TeamWhiteboardWindowEvent } from '../../src/shared/team-whiteboard';
+
+type Camera = { x: number; y: number; zoom: number };
+type FlowNode = { id: string; type?: string; className?: string; selected?: boolean; data: object };
+type Fit = { nodes?: Array<{ id: string }> };
+const flow = vi.hoisted(() => ({ camera: { x: 0, y: 0, zoom: 1 } as Camera, fits: [] as Fit[],
+  drop: (() => undefined) as (event: object, node: { id: string; position: { x: number; y: number } }, dragged: object[]) => void }));
+vi.mock('@xyflow/react', async importOriginal => {
+  const React = await import('react');
+  const { NodeChangeset, useNodesState } = await importOriginal<typeof import('@xyflow/react')>();
+  return {
+    NodeChangeset, useNodesState, Handle: () => null, Background: () => null, Controls: ({ children }: { children?: ReactNode }) => children ?? null,
+    Position: { Top: 'top', Bottom: 'bottom', Left: 'left', Right: 'right' }, MarkerType: { ArrowClosed: 'arrow' }, SelectionMode: { Partial: 'partial' },
+    useNodesStore: () => '', useViewportStore: () => '', NodeToolbar: ({ children }: { children: ReactNode }) => children,
+    ReactFlow: ({ nodes, nodeTypes, edges, children, onInit, onNodeClick, onPaneClick, onNodeDragStop }: { onNodeDragStop: typeof flow.drop; nodes: FlowNode[]; edges: Array<{ id: string }>; children: ReactNode; nodeTypes: Record<string, ComponentType<{ id: string; data: object }>>;
+      onInit: (api: unknown) => void; onNodeClick: (event: unknown, node: FlowNode) => void; onPaneClick: (event: unknown) => void }) => {
+      flow.drop = onNodeDragStop;
+      React.useEffect(() => { onInit({
+        fitView: async (options: Fit) => { flow.fits.push(options); flow.camera = { x: -1, y: -1, zoom: .5 }; return true; },
+        getViewport: () => flow.camera, setViewport: async (next: Camera) => { flow.camera = { x: next.x, y: next.y, zoom: next.zoom }; return true; },
+        getInternalNode: () => ({ measured: { width: 220, height: 90 } }), getNode: (id: string) => ({ id }),
+        screenToFlowPosition: (point: object) => point }); }, []);
+      return <div className="react-flow"><div className="react-flow__renderer"><button type="button" data-testid="pane" onClick={onPaneClick} />
+        {nodes.map(node => { const Type = nodeTypes[node.type!]!; return <div key={node.id} data-id={node.id} className={'react-flow__node ' + (node.className ?? '') + (node.selected ? ' selected' : '')}
+          onClick={event => onNodeClick(event, node)}><Type id={node.id} data={node.data} /></div>; })}
+        {edges.map(edge => <i key={edge.id} data-edge={edge.id} />)}</div>{children}</div>;
+    },
+  };
+});
+
+import { TeamSharedWhiteboard } from '../../src/renderer/components/TeamSharedWhiteboard';
+import { StudioStore } from '../../src/main/store';
+import { applyTeamWhiteboardMutation, readTeamWhiteboard } from '../../src/main/team-whiteboard';
+import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace } from '../../src/main/team-workspace';
+import { createWhiteboardFreeLine } from '../../src/main/whiteboard-lines';
+
+// The canvas is simulated. Everything it reads and saves goes through the real rules of the team host.
+let folder: string, store: StudioStore, projectId: string, me: string, other: string, older: boolean;
+let host: HTMLDivElement, root: Root;
+let waiting: Array<{ mutationId: string; operation: TeamWhiteboardOperation; state: string }>, sent: TeamWhiteboardOperation[];
+let emit: (payload: Omit<TeamWhiteboardWindowEvent, 'watchId'> | object) => Promise<void>;
+let hold: Promise<void> | null;
+const reads = vi.fn();
+
+const wait = (ms = 60) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
+const board = (): TeamWhiteboardSnapshot => readTeamWhiteboard(store, { projectId, credential: me, levels: true });
+const send = (operation: TeamWhiteboardOperation, credential = other, mutationId: string = randomUUID()) =>
+  applyTeamWhiteboardMutation(store, { credential, projectId, operation, mutationId });
+const add = (title: string, boardId?: string, x = 0) => send({ kind: 'create-node', title, x, y: 0, ...(boardId && { boardId }) }).node!;
+const machine = (title = 'Automat', boardId?: string) => send({ kind: 'create-node', title, x: 600, y: 0, subBoard: true, ...(boardId && { boardId }) }).node!;
+const saved = (title: string) => board().nodes.find(node => node.title === title);
+const others = async (operation: TeamWhiteboardOperation) => { const { revision } = send(operation); await emit({ event: { type: 'revision', revision } }); await wait(); };
+const find = <T extends HTMLElement = HTMLElement>(selector: string) => host.querySelector<T>(selector);
+const box = (title: string) => [...host.querySelectorAll<HTMLElement>('.team-wb-node')].find(node => node.textContent?.includes(title));
+const titles = () => [...host.querySelectorAll('.team-wb-node strong')].map(node => node.textContent).sort();
+const path = () => find('.wb-path')?.textContent ?? null;
+const button = (name: string | RegExp, within: Element = host) => [...within.querySelectorAll<HTMLButtonElement>('button')]
+  .find(item => [item.textContent?.trim(), item.getAttribute('aria-label')].some(text => text != null && (typeof name === 'string' ? text === name : name.test(text))));
+const press = async (target: Element | null | undefined, detail = 1) => {
+  if (!target) throw new Error('missing control');
+  await act(async () => { target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail })); });
+  await wait();
+};
+const write = async (field: HTMLInputElement | HTMLTextAreaElement | null, value: string) => {
+  if (!field) throw new Error('missing field');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field) as object, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+const drag = async (id: string, x: number, y: number) => {
+  await act(async () => flow.drop({ clientX: x, clientY: y }, { id, position: { x, y } }, [{ id }]));
+  await wait();
+};
+const tool = async (name: string) => { await press(find('.team-wb-tool-add')); await press(button(name, find('.sketch-palette')!)); };
+async function open(extra: object = {}) {
+  await act(async () => root.render(<TeamSharedWhiteboard workspaceId="w" projectId={projectId} memberId="me" board={null} canEdit projectMembers={null} {...extra} />));
+  await emit({ type: 'connected' });
+  await wait();
+}
+
+beforeEach(() => {
+  flow.camera = { x: 0, y: 0, zoom: 1 }; flow.fits = [];
+  Object.defineProperty(Element.prototype, 'animate', { configurable: true, value() {} });
+  folder = mkdtempSync(join(tmpdir(), 'branchloom-team-levels-view-'));
+  store = new StudioStore(join(folder, 'test.sqlite'));
+  projectId = store.createProject({ name: 'Beispielprojekt', path: folder }).id;
+  const owner = createTeamWorkspace(store.db, { workspaceName: 'Team', projectId, ownerName: 'Owner' });
+  [me, other] = ['Ada', 'Ben'].map(name => acceptTeamMemberInvite(store.db,
+    createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor', projectId).secret, name).credential) as [string, string];
+  waiting = []; sent = []; older = false; hold = null; reads.mockReset();
+  let listener: (event: object) => void = () => undefined, watchId = '';
+  emit = payload => act(async () => { listener({ watchId, ...payload }); });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', {
+    teamWhiteboard: async (input: { levels?: boolean }) => { reads(input); return readTeamWhiteboard(store, { projectId, credential: me, levels: !older && input.levels }); },
+    mutateTeamWhiteboard: async ({ mutationId, operation }: { mutationId: string; operation: TeamWhiteboardOperation }) => {
+      sent.push(operation);
+      const entry = { mutationId, operation, state: 'pending' };
+      waiting.push(entry);
+      await hold;
+      try { const result = send(operation, me, mutationId); waiting = waiting.filter(item => item !== entry); return result; }
+      catch (reason) { entry.state = 'conflict'; throw reason; }
+    },
+    pendingTeamWhiteboardMutations: async () => [...waiting],
+    discardTeamWhiteboardMutation: async ({ mutationId }: { mutationId: string }) => { waiting = waiting.filter(item => item.mutationId !== mutationId); },
+    listTeamPlanRequests: async () => [], setTeamWhiteboardSelection: async () => undefined, stopTeamWhiteboardWatch: async () => undefined,
+    startTeamWhiteboardWatch: async (input: { watchId: string }) => { watchId = input.watchId; },
+    onTeamWhiteboardEvent: (callback: typeof listener) => { listener = callback; return () => undefined; } });
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); store.close(); rmSync(folder, { recursive: true, force: true }); });
+
+describe('sub-boards in the team view', () => {
+  it('opens a sub-board, shows only what lies there and returns to the same place', async () => {
+    const city = add('Stadt'), automat = machine();
+    const slot = add('Einwurf', automat.id), price = add('Preis', automat.id, 300);
+    send({ kind: 'create-edge', sourceId: city.id, targetId: automat.id });
+    const inner = send({ kind: 'create-edge', sourceId: slot.id, targetId: price.id }).edge!;
+    send({ kind: 'create-column', title: 'Teile', x: 0, y: 400, boardId: automat.id });
+    await open();
+    expect(reads).toHaveBeenLastCalledWith(expect.objectContaining({ levels: true }));
+    expect(titles()).toEqual(['Automat', 'Stadt']);
+    expect(path()).toBeNull();
+    expect(host.textContent).not.toContain('Teile');
+    expect(box('Automat')!.textContent).toContain('3 Elemente');
+
+    flow.camera = { x: 120, y: -80, zoom: .7 };
+    await press(button('Öffnen: Automat', box('Automat')));
+    expect(path()).toBe('Whiteboard/Automat');
+    expect(titles()).toEqual(['Einwurf', 'Preis']);
+    expect(host.textContent).toContain('Teile');
+    expect([...host.querySelectorAll('[data-edge]')].map(edge => edge.getAttribute('data-edge'))).toEqual([inner.id]);
+    expect(flow.camera).toEqual({ x: -1, y: -1, zoom: .5 });
+    expect(host.querySelector('[aria-live]')?.textContent).toContain('Automat geöffnet');
+
+    flow.camera = { x: 33, y: 44, zoom: 1.5 };
+    await press(button('Zurück zu Whiteboard'));
+    expect(path()).toBeNull();
+    expect(flow.camera).toEqual({ x: 120, y: -80, zoom: .7 });
+    expect(box('Automat')!.classList.contains('selected')).toBe(true);
+    await press(box('Automat'), 2);
+    expect(flow.camera).toEqual({ x: 33, y: 44, zoom: 1.5 });
+    expect(sent).toEqual([]);
+  });
+
+  it('makes a sub-board at once, with its name ready to be typed over, and works inside it', async () => {
+    await open();
+    await tool('Unterboard');
+    expect(sent).toMatchObject([{ kind: 'create-node', title: 'Unterboard', subBoard: true }]);
+    const name = box('')!.querySelector<HTMLInputElement>('input,textarea')!;
+    expect([name.value, name.selectionStart, name.selectionEnd]).toEqual(['Unterboard', 0, 'Unterboard'.length]);
+    await write(name, 'Automat');
+    await wait(760);
+    expect(saved('Automat')).toMatchObject({ subBoard: true });
+    expect(find('.team-wb-inspector h4')!.textContent).toContain('Unterboard');
+    expect(find('.team-wb-inspector')!.textContent).not.toContain('Freigegeben');
+
+    await press(button('Öffnen', find('.team-wb-inspector')!));
+    expect(path()).toBe('Whiteboard/Automat');
+    expect(find('.team-wb-canvas')!.textContent).toContain('Automat ist noch leer.');
+    await press(find('[data-tool="note"]'));
+    await write(find<HTMLTextAreaElement>('.team-wb-new-draft textarea'), 'Einwurf');
+    await wait(760);
+    const inside = saved('Automat')!.id;
+    expect(saved('Einwurf')).toMatchObject({ boardId: inside });
+    // Moving a box before it is saved leaves it on this level.
+    await press(find('[data-testid="pane"]'));
+    await tool('Notiz');
+    await drag('team-whiteboard-new-draft', 40, 700);
+    await write(find<HTMLInputElement>('.team-wb-inspector input'), 'Merkzettel');
+    await wait(760);
+    expect(saved('Merkzettel')).toMatchObject({ boardId: inside, x: 40, y: 700 });
+    await press(find('[data-testid="pane"]'));
+    await tool('Spalte');
+    expect(board().sections).toMatchObject([{ boardId: inside }]);
+    await press(find('[data-testid="pane"]'));
+    await tool('Unterboard');
+    expect(saved('Unterboard')).toMatchObject({ boardId: inside, subBoard: true });
+    expect(waiting).toEqual([]);
+  });
+
+  it('saves text first, then the other level opens by itself', async () => {
+    const automat = machine(), city = add('Stadt');
+    add('Einwurf', automat.id);
+    await open();
+    await press(box('Stadt'));
+    await write(find<HTMLInputElement>('.team-wb-inspector input'), 'Innenstadt');
+    let release = () => {};
+    hold = new Promise(resolve => { release = resolve; });
+    await press(button('Öffnen: Automat'));
+    expect(path()).toBeNull();
+    await act(async () => release());
+    await wait();
+    expect(board().nodes.find(node => node.id === city.id)!.title).toBe('Innenstadt');
+    expect(path()).toBe('Whiteboard/Automat');
+    expect(titles()).toEqual(['Einwurf']);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('stays where it is while an entry has no title to save', async () => {
+    machine(); add('Stadt');
+    await open();
+    await press(box('Stadt'));
+    await write(find<HTMLInputElement>('.team-wb-inspector input'), '');
+    await press(button('Öffnen: Automat'));
+    expect(path()).toBeNull();
+    expect(host.textContent).toContain('nicht gespeicherten Entwurf');
+    expect(sent).toEqual([]);
+  });
+
+  it('names what lies in a sub-board before it is removed for everyone', async () => {
+    const automat = machine(), inner = machine('Münzfach', automat.id);
+    const slot = add('Einwurf', automat.id), price = add('Preis', inner.id);
+    send({ kind: 'create-edge', sourceId: slot.id, targetId: inner.id });
+    await open();
+    await press(box('Automat'));
+    const inspector = find('.team-wb-inspector')!;
+    await press(button('Unterboard löschen', inspector));
+    expect(inspector.textContent).toContain('Boxen 2 · Unterboards 1 · Verbindungen 1');
+    expect(inspector.textContent).toContain('nicht rückgängig');
+    await press(button('Abbrechen', inspector));
+    expect(sent).toEqual([]);
+
+    // Somebody adds a box while the question is open. Its number is new, so it is asked again.
+    await press(button('Unterboard löschen', inspector));
+    await others({ kind: 'create-node', title: 'Rückgeld', x: 0, y: 300, boardId: inner.id });
+    expect(button('Für alle löschen', inspector)).toBeUndefined();
+    await press(button('Unterboard löschen', inspector));
+    expect(inspector.textContent).toContain('Boxen 3');
+    await press(button('Für alle löschen', inspector));
+    expect(board().nodes).toEqual([]);
+    expect(sent).toMatchObject([{ kind: 'delete-board', id: automat.id, contents: 5 }]);
+    expect(price.id).toBeTruthy();
+  });
+
+  it('keeps a change that nobody has seen yet, and explains the conflict', async () => {
+    const automat = machine();
+    await open();
+    await press(box('Automat'));
+    const inspector = find('.team-wb-inspector')!;
+    await press(button('Unterboard löschen', inspector));
+    add('Einwurf', automat.id);
+    await press(button('Für alle löschen', inspector));
+    expect(saved('Einwurf')).toBeDefined();
+    expect(find('.team-wb-outbox')!.textContent).toContain('Unterboard löschen');
+    expect(find('.team-wb-outbox')!.textContent).toContain('Inhalt des Unterboards');
+  });
+
+  it('says why a sub-board stays while it holds accepted work or things a member can only read', async () => {
+    const automat = machine();
+    const slot = add('Einwurf', automat.id);
+    store.db.prepare("UPDATE whiteboard_nodes SET plan_state = 'accepted' WHERE id = ?").run(slot.id);
+    await open();
+    await press(box('Automat'));
+    const inspector = find('.team-wb-inspector')!;
+    expect(button('Unterboard löschen', inspector)).toBeUndefined();
+    expect(inspector.textContent).toContain('freigegebene');
+    store.db.prepare("UPDATE whiteboard_nodes SET plan_state = 'draft' WHERE id = ?").run(slot.id);
+    createWhiteboardFreeLine(store, { projectId, x1: 0, y1: 0, x2: 50, y2: 50, boardId: automat.id });
+    await others({ kind: 'create-node', title: 'Stadt', x: 0, y: 0 });
+    expect(button('Unterboard löschen', inspector)).toBeUndefined();
+    await open({ canAcceptPlan: true });
+    expect(button('Unterboard löschen', inspector)).toBeDefined();
+  });
+
+  it('goes up to the nearest level when somebody removes the open one, and keeps an unsaved box', async () => {
+    const automat = machine(), inner = machine('Münzfach', automat.id);
+    add('Einwurf', automat.id);
+    await open();
+    await press(button('Öffnen: Automat'));
+    await press(button('Öffnen: Münzfach'));
+    expect(path()).toBe('Whiteboard/Automat/Münzfach');
+    await press(find('[data-tool="note"]'));
+    await others({ kind: 'delete-board', id: inner.id, expectedRevision: inner.revision, contents: 0 });
+    expect(path()).toBe('Whiteboard/Automat');
+    expect(titles()).toEqual(['Einwurf']);
+    await write(find<HTMLInputElement>('.team-wb-inspector input'), 'Rückgeld');
+    await wait(760);
+    // It is not saved somewhere else without asking.
+    expect(sent).toEqual([]);
+    expect(find('.team-wb-inspector [role="alert"]')!.textContent).toContain('Unterboard ist nicht mehr verfügbar');
+    await press(button('Auf dieser Ebene behalten'));
+    await wait(760);
+    expect(saved('Rückgeld')).toMatchObject({ boardId: automat.id });
+  });
+
+  it('opens the level of a box that was opened from somewhere else', async () => {
+    const automat = machine(), inner = machine('Münzfach', automat.id);
+    add('Stadt'); add('Preis', inner.id);
+    const slot = add('Einwurf', inner.id);
+    await open({ openNodeId: slot.id });
+    expect(path()).toBe('Whiteboard/Automat/Münzfach');
+    expect(box('Einwurf')!.classList.contains('selected')).toBe(true);
+    expect(flow.fits.at(-1)).toMatchObject({ nodes: [{ id: slot.id }] });
+    expect(find<HTMLInputElement>('.team-wb-inspector input')!.value).toBe('Einwurf');
+    await press(button('Zurück zu Automat'));
+    expect(titles()).toEqual(['Münzfach']);
+    // The same box can be looked up again.
+    await open({ openNodeId: slot.id, openRequest: 2 });
+    expect(path()).toBe('Whiteboard/Automat/Münzfach');
+    expect(box('Einwurf')!.classList.contains('selected')).toBe(true);
+  });
+
+  it('shows the level where an undone step changed something', async () => {
+    const automat = machine();
+    add('Einwurf', automat.id);
+    await open();
+    await press(button('Öffnen: Automat'));
+    await press(box('Einwurf'));
+    await press(button('Entwurf löschen', find('.team-wb-inspector')!));
+    await press(button('Für alle löschen'));
+    expect(saved('Einwurf')).toBeUndefined();
+    await press(button('Zurück zu Whiteboard'));
+    await press(button('Rückgängig'));
+    expect(saved('Einwurf')).toMatchObject({ boardId: automat.id });
+    expect(path()).toBe('Whiteboard/Automat');
+    expect(box('Einwurf')!.classList.contains('selected')).toBe(true);
+
+    await write(find<HTMLInputElement>('.team-wb-inspector input'), 'Münzeinwurf');
+    await wait(760);
+    await press(button('Zurück zu Whiteboard'));
+    await press(button('Rückgängig'));
+    expect(saved('Einwurf')).toBeDefined();
+    expect(path()).toBe('Whiteboard/Automat');
+  });
+
+  it('shows on which level others are working and leads there', async () => {
+    const automat = machine(), city = add('Stadt');
+    const slot = add('Einwurf', automat.id);
+    await open();
+    const watching = (nodeIds: string[]) => emit({ event: { type: 'selection', members: [{ memberId: 'other', clientId: 'x', displayName: 'Ben', nodeIds }] } });
+    await watching([slot.id]);
+    const chip = () => find<HTMLButtonElement>('button.team-wb-presence-person')!;
+    expect(chip().textContent).toContain('Automat');
+    await press(chip());
+    expect(path()).toBe('Whiteboard/Automat');
+    expect(flow.fits.at(-1)).toMatchObject({ nodes: [{ id: slot.id }] });
+    expect(box('Einwurf')!.classList.contains('remote-selected')).toBe(true);
+    await watching([city.id]);
+    expect(chip().textContent).toContain('Whiteboard');
+    await press(chip());
+    expect(path()).toBeNull();
+  });
+
+  it('lets an editor sort a column around a sub-board, which nobody has to approve', async () => {
+    const column = send({ kind: 'create-column', title: 'Teile', x: 0, y: 400 }).section!;
+    send({ kind: 'create-node', title: 'Automat', x: 0, y: 0, subBoard: true, sectionId: column.id });
+    const slot = send({ kind: 'create-node', title: 'Einwurf', x: 0, y: 0, sectionId: column.id }).node!;
+    await open();
+    await press(box('Einwurf'));
+    const up = button('Nach oben')!;
+    expect(up.disabled).toBe(false);
+    await press(up);
+    expect(saved('Automat')!.y).toBeGreaterThan(board().nodes.find(node => node.id === slot.id)!.y);
+  });
+
+  it('does not offer a board card again that already lies on a sub-board', async () => {
+    const automat = machine(), { columns } = store.snapshot(projectId);
+    const card = store.createCard({ projectId, columnId: columns[0]!.id, title: 'Münzfach bauen' } as never);
+    const linked = add('Münzfach', automat.id);
+    store.db.prepare("UPDATE whiteboard_nodes SET reference_kind = 'card', card_id = ?, plan_state = 'accepted' WHERE id = ?").run(card.id, linked.id);
+    const cards = { projectId, columns: columns.map(({ id, name }) => ({ id, name })), cards: [{ id: card.id, columnId: columns[0]!.id, title: 'Münzfach bauen' }] };
+    vi.stubGlobal('studio', { ...window.studio, teamBoard: async () => cards });
+    await open({ board: cards });
+    await press(find('.wb-board-map > button'));
+    expect(find('.wb-board-map-panel')!.textContent).toContain('Alle aktiven Karten sind verknüpft');
+  });
+
+  it('holds back a waiting change that the host does not know any more', async () => {
+    const automat = machine();
+    older = true;
+    waiting = [{ mutationId: randomUUID(), state: 'uncertain', operation: { kind: 'delete-board', id: automat.id, expectedRevision: automat.revision, contents: 0 } }];
+    await open();
+    expect(find('.team-wb-outbox')!.textContent).toContain('unterstützt diese Änderung gerade nicht');
+    expect(button('Erneut senden', find('.team-wb-outbox')!)!.disabled).toBe(true);
+  });
+
+  it('keeps board-wide actions on the main board and lets only editors build', async () => {
+    const automat = machine();
+    await open({ canEdit: false });
+    expect(box('Automat')!.textContent).toContain('Leer');
+    await press(box('Automat'));
+    expect(button('Unterboard löschen')).toBeUndefined();
+    expect(find<HTMLInputElement>('.team-wb-inspector input')!.disabled).toBe(true);
+    await press(button('Öffnen: Automat'));
+    expect(path()).toBe('Whiteboard/Automat');
+    await open({ board: { projectId, columns: [{ id: 'c', name: 'To-do' }], cards: [] }, canAcceptPlan: true });
+    expect(find('.wb-board-map')).toBeNull();
+    await press(button('Zurück zu Whiteboard'));
+    expect(find('.wb-board-map')).not.toBeNull();
+    expect(automat.id).toBeTruthy();
+  });
+
+  it('offers nothing new where the team host does not know levels', async () => {
+    const automat = machine();
+    add('Einwurf', automat.id); add('Stadt');
+    older = true;
+    await open();
+    expect(titles()).toEqual(['Automat', 'Stadt']);
+    expect(button('Öffnen: Automat')).toBeUndefined();
+    await press(find('.team-wb-tool-add'));
+    expect(button('Unterboard', find('.sketch-palette')!)).toBeUndefined();
+    await press(box('Automat'), 2);
+    expect(path()).toBeNull();
+    expect(find('.team-wb-inspector')!.textContent).toContain('Zum Öffnen Branchloom aktualisieren');
+  });
+
+  it('stops nesting where nobody would find the way back', async () => {
+    let at: string | undefined;
+    for (let depth = 1; depth <= 8; depth++) at = machine('E' + depth, at).id;
+    const deepest = add('Ganz unten', at);
+    await open({ openNodeId: deepest.id });
+    await press(find('[data-testid="pane"]'));
+    await press(find('.team-wb-tool-add'));
+    expect(button('Unterboard', find('.sketch-palette')!)!.disabled).toBe(true);
+  });
+});

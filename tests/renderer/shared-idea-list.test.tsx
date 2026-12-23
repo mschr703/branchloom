@@ -137,3 +137,16 @@ it('keeps identical titles separate, opens the exact source and rejects an unver
   expect(f.host.querySelector('.shared-boxes [role=alert]')).toBeTruthy();
   expect(f.api.teamBoard).not.toHaveBeenCalled();
 });
+
+it('lists boxes on sub-boards, but not the sub-boards themselves', async () => {
+  const f = setup();
+  f.api.teamWhiteboard.mockResolvedValue({ ...snapshot, nodes: [
+    { ...entry, id: 'board', title: 'Konzept', planState: 'accepted', subBoard: true },
+    { ...entry, id: 'nested', title: 'Farbwelt', boardId: 'board' },
+  ] });
+  await f.render();
+  expect(f.api.teamWhiteboard).toHaveBeenCalledWith({ workspaceId: 'w', projectId: 'p', levels: true });
+  expect([...f.host.querySelectorAll('.shared-box-title bdi')].map(title => title.textContent)).toEqual(['Farbwelt']);
+  await f.click('.shared-box-title');
+  expect(f.open).toHaveBeenCalledWith('nested');
+});

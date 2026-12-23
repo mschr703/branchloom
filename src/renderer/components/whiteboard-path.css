@@ -1,33 +1,39 @@
 /* As high as the heading of the main board, so the canvas stays in place when a level opens. */
-.wb-heading .wb-path-head { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; }
+.wb-path-head { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; }
 .wb-path-back { grid-row: 1 / span 2; display: grid; place-items: center; width: 34px; height: 34px; margin-left: -6px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); }
 .wb-path-back:hover, .wb-path summary:hover { background: var(--surface-2); color: var(--text); }
 .wb-path ol, .wb-path ul { margin: 0; padding: 0; list-style: none; }
 .wb-path ol { display: flex; align-items: baseline; min-width: 0; }
-.wb-path ol > li { display: flex; align-items: baseline; min-width: 0; flex: 0 1 auto; }
-.wb-path ol > li:last-child { flex-shrink: .4; }
+.wb-path ol > li { display: flex; align-items: baseline; min-width: 0; flex: 0 5 auto; }
+.wb-path ol > li:not(:last-child, :has(> details)) { min-width: 52px; }
+.wb-path ol > li:last-child { flex-shrink: 2; }
 .wb-path ol > li:has(> details) { flex: none; }
 .wb-path ol > li > span { flex: none; padding-inline: 5px; color: var(--muted); font-size: 14px; opacity: .6; }
 .wb-path ol > li > button { min-width: 2.5em; max-width: 190px; }
 .wb-path button { overflow: hidden; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 14px; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
 .wb-path button:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .wb-path button:focus-visible, .wb-path summary:focus-visible, .wb-path-back:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.wb-path h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-path :is(h2, h3) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-path details { position: relative; }
 .wb-path summary { padding: 0 6px; border-radius: 5px; color: var(--muted); font-size: 14px; list-style: none; cursor: pointer; }
 .wb-path summary::-webkit-details-marker { display: none; }
 .wb-path ul { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; display: grid; width: max-content; max-width: min(280px, 70vw); padding: 5px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 12px 28px rgb(20 20 22 / 12%); }
 .wb-path ul button { width: 100%; min-height: 34px; padding: 6px 9px; border-radius: 5px; color: var(--text); }
 .wb-path ul button:hover { background: var(--surface-2); text-decoration: none; }
-.wb-heading .wb-path-head p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-path-head p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* A sub-board looks like a small stack: flat, but clearly more than one sheet. */
 .wb-node-note.wb-node-board { --wb-node-tone: #5f7f8f; }
 .wb-view .react-flow__node-default.wb-node.wb-node-board { width: 236px; }
 .wb-view .react-flow__node-default.wb-node.wb-node-board:not(.selected) { box-shadow: 0 4px 0 -1px var(--surface), 0 4px 0 0 color-mix(in srgb, var(--wb-node-tone) 28%, var(--border)) !important; }
 .wb-view .react-flow__node-default.wb-node.wb-node-board.selected { box-shadow: 0 0 0 2px color-mix(in srgb, var(--wb-node-tone) 24%, transparent), 0 5px 0 0 color-mix(in srgb, var(--wb-node-tone) 40%, var(--border)) !important; }
+.team-wb-node.team-wb-sub-board { --wb-node-tone: #5f7f8f; width: 236px; }
+.team-wb-node.team-wb-sub-board:not(.selected) { box-shadow: 0 4px 0 -1px var(--surface), 0 4px 0 0 color-mix(in srgb, var(--wb-node-tone) 28%, var(--border)); }
+.team-wb-node.team-wb-sub-board.selected { box-shadow: 0 0 0 2px #7565a52e, 0 5px 0 0 color-mix(in srgb, var(--wb-node-tone) 40%, var(--border)); }
+.team-wb-sub-board .team-wb-box-content { max-width: none; }
+.team-wb-sub-board .wb-sub-board-foot { margin: 4px -14px -12px; }
 .wb-sub-board-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px -15px -13px; padding: 6px 8px 6px 15px; border-top: 1px solid color-mix(in srgb, var(--wb-node-tone) 14%, var(--border)); }
-.wb-node-content .wb-sub-board-foot > span { display: block; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+:is(.wb-node-content, .team-wb-box-content) .wb-sub-board-foot > span { display: block; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .wb-sub-board-open { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 3px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-size: 12px; font-weight: 600; }
 .wb-sub-board-open:hover { background: var(--surface-2); }
 .wb-sub-board-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }

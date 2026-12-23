@@ -141,6 +141,7 @@
 .wb-selection-bar > button[aria-pressed=true] { background: color-mix(in srgb, var(--focus) 12%, var(--surface)); }
 .wb-selection-bar > .is-danger { color: color-mix(in srgb, #a84842 78%, var(--text)); }
 .wb-selection-bar .team-wb-remove { align-items: center; padding: 0 4px; }
+.wb-selection-bar .team-wb-remove:has(> p) { width: min(320px, 70vw); padding: 6px 8px; font-size: 12px; line-height: 1.45; }
 .wb-selection-bar:has(.team-wb-remove) > button { display: none; }
 .wb-selection-bar .team-wb-remove button {
   min-height: 36px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 5px;

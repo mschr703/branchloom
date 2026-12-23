@@ -67,7 +67,7 @@ function BackupLevels({ whole }: { whole: Board }) {
     .map(node => ({ id: node.id, way: whiteboardPath(whole.nodes, node.id).map(step => step.title).join(' / ') }))
     .sort((a, b) => a.way.localeCompare(b.way));
   return [{ id: null, way: '' }, ...boards].map(({ id, way }) => {
-    const board = { ...whiteboardLevel(whole, id), lines: whole.lines.filter(line => (line.boardId ?? null) === id) };
+    const board = whiteboardLevel(whole, id);
     return <Fragment key={id ?? ''}>
       {way && <h4 dir="auto">{way}</h4>}
       <BackupBoard board={board} />

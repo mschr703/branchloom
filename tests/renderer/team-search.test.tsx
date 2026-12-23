@@ -59,7 +59,7 @@ it('searches only the authorized team snapshot and opens the exact card, box and
   await render();
   expect(api.teamWorkspace).toHaveBeenCalledWith(target.workspaceId);
   expect(api.teamBoard).toHaveBeenCalledWith({ ...target, expectedMemberId: member.id });
-  expect(api.teamWhiteboard).toHaveBeenCalledWith(target);
+  expect(api.teamWhiteboard).toHaveBeenCalledWith({ ...target, levels: true });
   expect(api.teamCalendarEvents).toHaveBeenCalledWith({ ...target, expectedMemberId: member.id });
   expect(host.querySelector('.search-inline [role="listbox"]')).not.toBeNull();
   expect(document.activeElement).toBe(input());
@@ -245,4 +245,22 @@ it.each(['account', 'permission', 'unknown', 'board', 'invalid', 'missing'])('dr
   expect(host.querySelector('[role=alert]')).toBeTruthy();
   expect(host.textContent).not.toContain(card.title);
   expect(api.snapshot).not.toHaveBeenCalled();
+});
+
+it('finds boxes on sub-boards and says where they lie', async () => {
+  const { api, props, render } = setup();
+  api.teamWhiteboard.mockResolvedValue({ ...drawing, nodes: [node,
+    { ...node, id: 'board', title: 'Konzept', description: '', planState: 'accepted', subBoard: true },
+    { ...node, id: 'nested', title: 'Farbwelt', description: '', boardId: 'board' },
+  ] });
+  await render();
+  await type('farbwelt');
+  expect(options()).toHaveLength(1);
+  expect(options()[0]!.textContent).toContain('Whiteboard · Konzept · Entwurf');
+  await act(async () => options()[0]!.click());
+  expect(props.onOpenWhiteboard).toHaveBeenCalledWith('nested');
+  await type('konzept');
+  // A sub-board has nothing to approve.
+  expect(options()[0]!.textContent).toContain('Konzept');
+  expect(options()[0]!.textContent).not.toMatch(/freigegeben|übernommen/i);
 });

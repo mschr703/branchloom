@@ -17,7 +17,7 @@ export function TeamCardPlanLinks({ workspaceId, projectId, cardId, offline, onO
   useEffect(() => {
     let active = true;
     setLinks(null); setTotal(0); setError(false);
-    if (!offline) void window.studio.teamWhiteboard({ workspaceId, projectId }).then((snapshot) => {
+    if (!offline) void window.studio.teamWhiteboard({ workspaceId, projectId, levels: true }).then((snapshot) => {
       if (!active || snapshot.projectId !== projectId) return;
       const matches = snapshot.nodes.filter((node) => node.reference?.kind === 'card' && node.reference.cardId === cardId);
       setTotal(matches.length);

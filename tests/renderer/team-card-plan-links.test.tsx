@@ -38,6 +38,8 @@ it('opens only the selected canonical card’s directly linked team plan box and
     await render('card-b', true);
     expect(host.querySelector('button')).toBeNull();
     expect(teamWhiteboard).toHaveBeenCalledTimes(2);
+    // The linked box may lie on a sub-board.
+    expect(teamWhiteboard).toHaveBeenLastCalledWith({ workspaceId: 'workspace', projectId: 'project', levels: true });
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 

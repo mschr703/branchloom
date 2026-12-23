@@ -308,6 +308,34 @@ describe('isolated Codex team discussion', () => {
       expect(current.prompt()).toContain('An accepted box or connection cannot be changed');
     });
 
+    it('works on the level of the chosen boxes, where a new box joins them', async () => {
+      const machine = randomUUID();
+      const current = await board(snapshot => {
+        const outer = { ...snapshot.nodes[0]!, id: machine, title: 'Vending machine', planState: 'accepted' as const, subBoard: true as const };
+        for (const node of snapshot.nodes) node.boardId = machine;
+        snapshot.levelsEnabled = true;
+        // A box at the same place on another level must not push the new one aside.
+        snapshot.nodes.push(outer, { ...outer, id: randomUUID(), title: 'Outside', subBoard: undefined, x: 900, y: 0 });
+      });
+      answer({ answer: 'One more box.', citedNodeIds: ['B1'], changes: [step('add', { box: 'N1', title: 'Release', x: 900, y: 0 })] });
+      const reply = await current.ask();
+      expect(current.remote.whiteboard).toHaveBeenLastCalledWith(expect.objectContaining({ levels: true }));
+      expect(reply.proposal).toEqual([{ kind: 'create-node', id: expect.any(String) as string, title: 'Release', description: '', x: 900, y: 0, shape: 'card', boardId: machine }]);
+      expect(current.prompt()).not.toContain('Outside');
+      await expect(current.ask({ ...current.input, nodeIds: [firstId, machine] })).rejects.toThrow('missing or invalid');
+    });
+
+    it('may rename and move a sub-board, but neither remove it nor give it another shape', async () => {
+      const current = await board(snapshot => { Object.assign(snapshot.nodes.find(node => node.id === one)!, { planState: 'accepted', shape: 'card', subBoard: true }); });
+      answer({ answer: 'Renamed.', citedNodeIds: [], changes: [step('edit', { box: 'B1', title: 'Vending machine' }), step('move', { box: 'B1', x: 500, y: 40 })] });
+      expect((await current.ask()).proposal).toMatchObject([{ kind: 'update-node', id: one, title: 'Vending machine', x: 500, y: 40 }]);
+      expect(current.prompt()).toMatch(/"id":"B1"[^}]*"subBoard":true/);
+      for (const change of [step('remove', { box: 'B1' }), step('edit', { box: 'B1', shape: 'note' })]) {
+        answer({ answer: 'I would change this.', citedNodeIds: ['B1'], changes: [change] });
+        expect(await current.ask(), JSON.stringify(change)).toMatchObject({ proposal: [], proposalRefused: true });
+      }
+    });
+
     it('only discusses while the host or the rights do not allow a saved set', async () => {
       for (const older of [true, false]) {
         const current = await board(snapshot => { if (older) delete snapshot.changeSetsEnabled; });

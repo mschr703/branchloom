@@ -132,6 +132,8 @@ it('looks up the exact admin receipt only on a consumed preview', async () => {
   const calls = studio.acceptTeamWhiteboardPromotion.mock.calls;
   expect(calls.map(([item]) => item.nodeId)).toEqual(['a', 'a', 'b']);
   expect(calls[0]).toEqual(calls[1]);
+  // The accepted box may lie on a sub-board.
+  expect(studio.teamWhiteboard).toHaveBeenCalledWith(expect.objectContaining({ levels: true }));
   expect(document.querySelector('[role=status]')?.textContent).toContain('2/2');
 });
 

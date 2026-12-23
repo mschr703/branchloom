@@ -180,7 +180,7 @@ it('uses the confirmed project policy even if this device previously opted in', 
     workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person', mutationId: expect.any(String),
     operation: { kind: 'set-board-auto-fill', enabled: true, expectedVersion: 3 },
   });
-  expect(load).toHaveBeenLastCalledWith({ workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person' });
+  expect(load).toHaveBeenLastCalledWith({ workspaceId: 'ws', projectId: 'p', expectedMemberId: 'person', levels: true });
   expect(projectSwitch().checked).toBe(true);
   await tick();
   expect(teamBoard).toHaveBeenCalledTimes(1); // Only the explicit preview, never a renderer poll.

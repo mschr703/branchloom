@@ -87,7 +87,7 @@ export function TeamWhiteboardBatch({ workspaceId, projectId, memberId, snapshot
       const result = await window.studio.acceptTeamWhiteboardPromotion(input).catch(async reason => {
         // Only look up the exact receipt when the original preview has already been consumed.
         // On an unlinked source a write might still be possible, so leave a retry to the user.
-        const saved = await window.studio.teamWhiteboard(scope).catch(() => null);
+        const saved = await window.studio.teamWhiteboard({ ...scope, levels: true }).catch(() => null);
         const box = saved?.nodes.find(item => item.id === input.nodeId);
         if (turn !== request.current || saved?.projectId !== projectId || box?.planState !== 'accepted' ||
           box.revision <= data.sourceRevision || box.reference?.kind !== 'card') throw reason;

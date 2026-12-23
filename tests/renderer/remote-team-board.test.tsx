@@ -407,7 +407,7 @@ it('opens a directly linked shared plan box from the member board card', async (
     expect(view.host.querySelector('.team-card-plan-links')?.textContent).toContain('Übernommen');
     await act(async () => { link!.click(); });
     expect(onTeam).toHaveBeenCalledWith(nodeId);
-    expect(view.teamWhiteboard).toHaveBeenCalledWith({ workspaceId, projectId });
+    expect(view.teamWhiteboard).toHaveBeenCalledWith({ workspaceId, projectId, levels: true });
   } finally { await view.cleanup(); }
 });
 

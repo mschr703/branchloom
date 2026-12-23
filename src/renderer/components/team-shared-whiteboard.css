@@ -10,6 +10,7 @@
   gap: 12px;
 }
 .team-wb-heading { position: relative; justify-content: space-between; padding: 14px 0 12px; }
+.team-wb-heading > .wb-path-head { flex: 1 1 0; min-width: 0; }
 .team-wb-heading .wb-board-map { margin-inline-start: auto; }
 .team-wb-heading .wb-board-map > button { min-height: 32px; padding: 0 9px; font-size: 13px; }
 .team-wb-heading .wb-board-map-panel { z-index: 20; }
@@ -89,6 +90,7 @@
 }
 .team-wb-presence-person bdi { min-width: 0; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
 .team-wb-presence-person svg { flex: none; }
+.team-wb-presence-person bdi + svg { margin-inline-start: 6px; }
 .team-wb-presence-person::before { flex: none; }
 button.team-wb-presence-person { cursor: pointer; color: var(--text); }
 button.team-wb-presence-person:hover { border-color: var(--text); }
@@ -300,3 +302,7 @@ button.team-wb-presence-person:focus-visible { outline: 2px solid var(--focus); 
 .team-wb-unsent { display: grid; gap: 8px; margin: 0 0 16px; max-width: 64ch; color: var(--text); font-size: 13px; }
 .team-wb-unsent p { margin: 0; color: var(--muted); }
 .team-wb-unsent button { justify-self: start; }
+.team-wb-empty-level p { margin: 5px 0 0; font-size: 13px; }
+.team-wb-empty-level strong { color: var(--text); font-size: 13px; font-weight: 650; }
+.team-wb-remove > p { flex-basis: 100%; margin: 0; }
+.team-wb-open-level { width: 100%; margin: 0 0 14px; }

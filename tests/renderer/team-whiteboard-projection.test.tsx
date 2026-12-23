@@ -41,6 +41,8 @@ const board: TeamWhiteboardSnapshot = {
 it('uses absolute section coordinates and fits line-only boards without adding selectable task nodes', () => {
   expect(sharedGeometry({ ...board, lines: undefined, sections: undefined })).toEqual([]);
   const geometry = sharedGeometry(board);
+  // React Flow only fits the view once it knows every size.
+  expect(geometry.every(node => node.measured?.width === node.width && node.measured?.height === node.height)).toBe(true);
   expect(geometry[0]).toMatchObject({ position: { x: -100, y: 25 }, width: 530, height: 300, data: { title: 'Market', itemCount: 1 } });
   expect(geometry.every(node => !node.draggable && !node.connectable && !node.selectable && !node.focusable)).toBe(true);
   expect(sharedGeometry({ ...board, sections: [], nodes: [] }).map(node => node.position)).toEqual([

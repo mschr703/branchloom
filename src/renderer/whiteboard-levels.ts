@@ -47,23 +47,35 @@ export function changedLevels(before: WhiteboardSnapshot & { lines: readonly Whi
   return [...levels];
 }
 
+/** When the open level is gone, the nearest level above it takes its place. */
+function nearestLevel(trail: readonly string[], nodes: readonly WhiteboardNode[]): WhiteboardNode[] {
+  for (let depth = trail.length; depth--;) {
+    const path = whiteboardPath(nodes, trail[depth]);
+    if (path.length) return path;
+  }
+  return [];
+}
+
+/** The level of the first of these items that a Whiteboard holds. */
+export function levelOf(whole: Omit<WhiteboardSnapshot, 'lines'>, ids: ReadonlySet<string>): string | null | undefined {
+  const ends = new Set(whole.edges.filter(edge => ids.has(edge.id)).map(edge => edge.sourceId));
+  const item = [...whole.nodes, ...whole.sections ?? []].find(({ id }) => ids.has(id) || ends.has(id));
+  return item && (item.boardId ?? null);
+}
+
 /** Which level of the Whiteboard is open, and what every visited level looked like. */
 export function useWhiteboardLevels({ nodes, loaded, canvas, flow }: { nodes: readonly WhiteboardNode[]; loaded: boolean; canvas: Canvas; flow: Flow }) {
   const [trail, setTrail] = useState<readonly string[]>([]);
-  // When the open level is gone, the nearest level above it takes its place.
-  const nearest = useCallback((all: readonly WhiteboardNode[]) => {
-    for (let depth = trail.length; depth--;) {
-      const path = whiteboardPath(all, trail[depth]);
-      if (path.length) return path;
-    }
-    return [];
-  }, [trail]);
-  const path = useMemo(() => nearest(nodes), [nearest, nodes]);
+  /** The same between two renderings, for a read that answers meanwhile. */
+  const wanted = useRef(trail);
+  const go = useCallback((ids: readonly string[]) => { wanted.current = ids; setTrail(ids); }, []);
+  const nearest = useCallback((all: readonly WhiteboardNode[]) => nearestLevel(wanted.current, all), []);
+  const path = useMemo(() => nearestLevel(trail, nodes), [trail, nodes]);
   const boardId = path.at(-1)?.id ?? null;
   const ids = path.map(node => node.id);
   const open = useRef(ids);
   open.current = ids;
-  useEffect(() => { if (loaded && ids.join() !== trail.join()) setTrail(ids); });
+  useEffect(() => { if (loaded && ids.join() !== trail.join()) go(ids); });
 
   const places = useRef(new Map<string | null, Place>());
   const seen = useRef(new Set<string | null>());
@@ -81,14 +93,16 @@ export function useWhiteboardLevels({ nodes, loaded, canvas, flow }: { nodes: re
     const view = flow.current?.getViewport?.();
     if (view && seen.current.has(here)) places.current.set(here, { view, selected: way === 'in' && door ? door : selected });
     move.current = { way, door, focus, origin: way === 'in' ? originOf(canvas, door) : undefined };
-    setTrail(to);
+    go(to);
     if (focus) return null;
     return [places.current.get(target)?.selected, way === 'out' ? door : null]
       .find(id => id && all.some(node => node.id === id && (node.boardId ?? null) === target)) ?? null;
-  }, [canvas, flow]);
+  }, [canvas, flow, go]);
 
-  const reset = useCallback(() => { setTrail([]); places.current.clear(); seen.current.clear(); move.current = null; }, []);
-  return { boardId, path, nearest, show, reset, places, seen, move };
+  const reset = useCallback(() => { go([]); places.current.clear(); seen.current.clear(); move.current = null; }, [go]);
+  /** The level that was opened last, also between two renderings. */
+  const at = useCallback(() => wanted.current.at(-1) ?? null, []);
+  return { boardId, path, nearest, at, show, reset, places, seen, move };
 }
 
 /** Sets the camera of a level that was just opened and shows where it lies: into a box, or back out of it. */

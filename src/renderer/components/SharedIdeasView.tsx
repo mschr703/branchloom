@@ -85,7 +85,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
     try {
       const { data } = await readConfirmedProject({ projectId, ...team }, async (scope, { project }) => {
         if (project.archived || !project.canProposePlan) throw Error();
-        return window.studio.teamWhiteboard(scope);
+        return window.studio.teamWhiteboard({ ...scope, levels: true });
       });
       const node = data.nodes.find(row => row.id === item.savedId);
       if (data.projectId !== projectId || node?.projectId !== projectId || node.title !== item.title ||

@@ -7,12 +7,12 @@ type Placed = { boardId?: string | null };
 type WholeBoard = WhiteboardSnapshot & { lines?: readonly WhiteboardFreeLine[] };
 
 /** What lies on one level. Null is the main board. Both ends of a connection are always on the same level. */
-export function whiteboardLevel<T extends WhiteboardSnapshot>(whole: T, boardId: string | null): T {
+export function whiteboardLevel<T extends WholeBoard>(whole: T, boardId: string | null): T {
   const here = (item: Placed) => (item.boardId ?? null) === boardId;
   const nodes = whole.nodes.filter(here);
   const ids = new Set(nodes.map(node => node.id));
   return { ...whole, nodes, edges: whole.edges.filter(edge => ids.has(edge.sourceId)),
-    ...(whole.sections && { sections: whole.sections.filter(here) }) };
+    ...(whole.sections && { sections: whole.sections.filter(here) }), ...(whole.lines && { lines: whole.lines.filter(here) }) };
 }
 
 /** The sub-boards from the main board down to this one. Empty for the main board and for a board that is gone. */

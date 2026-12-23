@@ -14,7 +14,7 @@ import { useProposalText } from './whiteboard-proposal-language';
 import { WHITEBOARD_CHANGES_CONFLICT } from '../../shared/whiteboard-changes';
 import { useWhiteboardHints } from './whiteboard-tool-language';
 import { WhiteboardBoardMap } from './WhiteboardBoardMap';
-import { WhiteboardPath } from './WhiteboardPath';
+import { SubBoardFoot, WhiteboardPath } from './WhiteboardPath';
 import { WhiteboardMove } from './WhiteboardMove';
 import { useWhiteboardLevelText } from './whiteboard-level-language';
 import { changedLevels, useLevelArrival, useWhiteboardLevels } from '../whiteboard-levels';
@@ -527,8 +527,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
         {item.reference?.kind === 'card' ? <small>{linkedCard ? `Board · ${linkedColumn?.name ?? 'Spalte unbekannt'}${linkedCard.archivedAt ? ' · Archiviert' : ''}` : item.linkedTask ? `Board · ${item.linkedTask.columnName}${item.linkedTask.archived ? ' · Archiviert' : ''}` : 'Karte entfernt'}</small> : null}
         {item.materialUrl ? <small className="wb-node-material">{materialHost(item.materialUrl)} <ExternalLink size={12} aria-hidden="true" /></small> : null}
         {item.reference?.kind === 'folder' || item.reference?.kind === 'file' ? <small>{item.reference.path}</small> : null}
-        {inside && <div className="wb-sub-board-foot"><span>{levelText.count(inside)}</span><button type="button" className="wb-sub-board-open nodrag nopan"
-          aria-label={levelText.openNamed(item.title)} onKeyDown={event => event.stopPropagation()}>{levelText.open}<ArrowRight size={14} aria-hidden="true" /></button></div>}</div></>,
+        {inside && <SubBoardFoot title={item.title} inside={inside} />}</div></>,
     }, className: `wb-node${inColumn ? ' wb-column-member' : ''} wb-node-${item.materialUrl ? 'material' : item.reference?.kind ?? 'note'} wb-shape-${item.shape}${inside ? ' wb-node-board' : item.contentKind === 'checklist' ? ' wb-node-checklist' : item.contentKind === 'image' ? ' wb-node-image' : ''}${item.reference ? ' wb-node-linked' : ''}${item.planState === 'draft' ? ' wb-node-draft' : ''}${areaFocusId === item.id ? ' wb-node-discussion-focus' : ''}${nodeFocusId === item.id ? ' wb-node-search-focus' : ''}` };
     })]));
   }, [tx, shapeOptions, board.nodes, board.edges, newEdgeDraft, lineMode, board.sections, overview, showRepository, snapshot.cards, snapshot.columns, selected, editing, focusEditor, typed, selectedSectionId, busy, autoSaving, selectArea, hasNodeDraft, areaIds, areaFocusId, nodeFocusId, draft, moveDraft, dropped, sizeFields, imageUrls, imageErrors, contents, levelText]);

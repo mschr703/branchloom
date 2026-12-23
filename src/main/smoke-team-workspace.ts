@@ -10,6 +10,7 @@ import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamRemoteClient } from './team-remote-client';
 import { TeamProjectMessageOutboxStore } from './team-project-message-outbox';
 import type { TeamLocalService } from './team-local-service';
+import { exerciseTeamSubBoard } from './smoke-team-levels';
 import { runTeamMemberIntegrationVisibleSmoke } from './smoke-team-member-integration';
 import { runTeamMemberWorker, type TeamMemberRunRemote } from './team-member-worker';
 import { TEAM_WHITEBOARD_AI_MESSAGE_PREFIX } from '../shared/team-whiteboard-ai';
@@ -1056,6 +1057,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       }
       throw new Error('Second member sketch did not reach the visible owner canvas.');
     })()`);
+    await exerciseTeamSubBoard(window, guest, { workspaceId: result.workspaceId, projectId: project.id });
     const whiteboardWatch = new AbortController();
     const guestClientId = randomUUID();
     let watchReady!: () => void;

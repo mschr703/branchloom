@@ -112,6 +112,7 @@ export function teamSearchIndex(projectId: string, board: CollaborativeTeamBoard
   if ((whiteboard && (whiteboard.projectId !== projectId || whiteboard.nodes.some(node => node.projectId !== projectId))) ||
     calendar && (calendar.projectId !== projectId || calendar.events.some(event => event.projectId !== projectId))) throw new Error();
   const columns = new Map(board.columns.map(column => [column.id, column.name]));
+  const boards = new Map((whiteboard?.nodes ?? []).filter(node => node.subBoard).map(node => [node.id, node.title]));
   const date = new Intl.DateTimeFormat(languageLocale(language), { dateStyle: 'medium', timeStyle: 'short' });
   return searchIndex<TeamSearchResult>([
     ...board.cards.map(card => {
@@ -127,7 +128,9 @@ export function teamSearchIndex(projectId: string, board: CollaborativeTeamBoard
     })),
     ...(whiteboard?.nodes ?? []).map(node => ({
       kind: 'whiteboard' as const, id: node.id, title: node.title,
-      context: `Whiteboard · ${node.planState === 'draft' ? t('draft') : t('accepted')}`, snippet: node.description,
+      // Where the box lies. A sub-board has nothing to approve.
+      context: ['Whiteboard', node.boardId && boards.get(node.boardId), !node.subBoard && (node.planState === 'draft' ? t('draft') : t('accepted'))].filter(Boolean).join(' · '),
+      snippet: node.description,
     })),
     ...(calendar?.events ?? []).filter(event => !event.cancelledAt).map(event => ({
       kind: 'event' as const, id: event.id, title: event.title, startsAt: event.startsAt,

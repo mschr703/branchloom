@@ -71,7 +71,8 @@ export function sharedGeometry(snapshot: TeamWhiteboardSnapshot, columns?: Colum
         width: 1, height: 1, position: { x, y }, data: {} });
     }
   }
-  return geometry;
+  // Their size is known. Without it here, React Flow measures them again after every change and "show everything" waits for that.
+  return geometry.map(node => ({ ...node, measured: { width: node.width!, height: node.height! } }));
 }
 
 export function sharedBoxGeometry(node: TeamWhiteboardNode, inColumn = false) {
@@ -79,7 +80,7 @@ export function sharedBoxGeometry(node: TeamWhiteboardNode, inColumn = false) {
   return {
     ...(width != null && { width }),
     ...(height != null && { height }),
-    className: ['team-wb-node', 'shape-' + node.shape, 'state-' + node.planState,
+    className: ['team-wb-node', 'shape-' + node.shape, node.subBoard ? 'team-wb-sub-board' : 'state-' + node.planState,
       inColumn && 'team-wb-column-member', width != null && 'has-width', height != null && 'has-height'].filter(Boolean).join(' '),
   };
 }

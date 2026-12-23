@@ -88,7 +88,7 @@ function TeamSearch(props: TeamProps) {
     const target = { workspaceId, projectId };
     const primary = window.studio.teamBoard(scope);
     const [board, whiteboard, calendar, plans] = await Promise.all([
-      primary, optionalRead(window.studio.teamWhiteboard(target)),
+      primary, optionalRead(window.studio.teamWhiteboard({ ...target, levels: true })),
       onOpenCalendar ? optionalRead(window.studio.teamCalendarEvents(scope)) : undefined,
       primary.then(current => onOpenWorkflow && current.supportsWorkflowPlans
         ? optionalRead(window.studio.teamWorkflowPlans({ ...scope, operation: { action: 'read', select: null } })) : undefined),

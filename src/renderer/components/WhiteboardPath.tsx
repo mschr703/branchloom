@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
 import type { WhiteboardNode } from '../../shared/types';
 import type { whiteboardInside } from '../../shared/whiteboard-levels';
 import { useWhiteboardLevelText } from './whiteboard-level-language';
@@ -9,8 +9,8 @@ import './whiteboard-path.css';
 const SHOWN = 3;
 
 /** Where the open sub-board lies, with the way back. Every name leads to its level. */
-export function WhiteboardPath({ path, inside, onOpen }: {
-  path: readonly WhiteboardNode[]; inside: ReturnType<typeof whiteboardInside>; onOpen: (boardId: string | null) => void;
+export function WhiteboardPath({ path, inside, onOpen, heading: Heading = 'h2' }: {
+  path: readonly WhiteboardNode[]; inside: ReturnType<typeof whiteboardInside>; onOpen: (boardId: string | null) => void; heading?: 'h2' | 'h3';
 }) {
   const text = useWhiteboardLevelText();
   const more = useRef<HTMLDetailsElement>(null);
@@ -32,8 +32,15 @@ export function WhiteboardPath({ path, inside, onOpen }: {
           <summary aria-label={text.more} title={text.more}>…</summary>
           <ul>{hidden.map(level => <li key={level.id}><button type="button" onClick={() => { if (more.current) more.current.open = false; onOpen(level.id); }}>{level.title}</button></li>)}</ul>
         </details><span aria-hidden="true">/</span></li>])}
-      <li aria-current="page"><h2 title={here.title}>{here.title}</h2></li>
+      <li aria-current="page"><Heading title={here.title}>{here.title}</Heading></li>
     </ol></nav>
     <p>{here.description.split('\n')[0] || text.count(inside)}</p>
   </div>;
+}
+
+/** The lower edge of a sub-board on the canvas: how much lies in it, and the way in. */
+export function SubBoardFoot({ title, inside }: { title: string; inside: ReturnType<typeof whiteboardInside> }) {
+  const text = useWhiteboardLevelText();
+  return <div className="wb-sub-board-foot"><span>{text.count(inside)}</span><button type="button" className="wb-sub-board-open nodrag nopan"
+    aria-label={text.openNamed(title)} onKeyDown={event => event.stopPropagation()}>{text.open}<ArrowRight size={14} aria-hidden="true" /></button></div>;
 }

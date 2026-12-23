@@ -1,9 +1,10 @@
 import type { TeamWhiteboardMutationResult, TeamWhiteboardNode, TeamWhiteboardOperation, TeamWhiteboardSnapshot } from './team-whiteboard';
 import { MAX_WHITEBOARD_CHANGES, MAX_WHITEBOARD_CHANGES_BYTES, type WhiteboardChange, type WhiteboardEdgeValues,
   type WhiteboardNodeValues } from './whiteboard-changes';
+import { whiteboardInside } from './whiteboard-levels';
 
 /** The place in a column is remembered as the box above, because the host sets the coordinates there. */
-type NodeState = Partial<WhiteboardNodeValues> & { sectionId?: string | null; above?: string | null };
+type NodeState = Partial<WhiteboardNodeValues> & { sectionId?: string | null; above?: string | null; boardId?: string | null; subBoard?: boolean };
 type EdgeState = Partial<WhiteboardEdgeValues> & { sourceId?: string; targetId?: string };
 type ColumnState = { title?: string; x?: number; y?: number };
 type Part<T> = { id: string; before: T | null; after: T | null };
@@ -30,7 +31,8 @@ const above = (board: TeamWhiteboardSnapshot, node: Pick<TeamWhiteboardNode, 'id
 const isColumn = (board: TeamWhiteboardSnapshot, id: string) => board.sections?.some(item => item.id === id && item.layout === 'column');
 
 function nodeState(board: TeamWhiteboardSnapshot, node: TeamWhiteboardNode): NodeState {
-  return { ...pick(node, NODE), sectionId: node.sectionId ?? null, above: above(board, node) };
+  return { ...pick(node, NODE), sectionId: node.sectionId ?? null, above: above(board, node), boardId: node.boardId ?? null,
+    ...(node.subBoard && { subBoard: true }) };
 }
 
 /** Lists, pictures and links hold more than an edit on the shared Whiteboard can bring back. */
@@ -108,7 +110,8 @@ export function teamWhiteboardStep(operation: TeamWhiteboardOperation, board: Te
       for (const change of operation.changes) {
         if (change.kind === 'delete-node' ? !removeNode(change.id) : change.kind === 'delete-edge' && !removeEdge(change.id)) return null;
         if (change.kind === 'create-node') step.nodes.push({ id: change.id, before: null,
-          after: { ...pick(change, NODE), title: change.title.trim(), description: change.description?.trim() ?? '', sectionId: change.sectionId ?? null } });
+          after: { ...pick(change, NODE), title: change.title.trim(), description: change.description?.trim() ?? '',
+            sectionId: change.sectionId ?? null, boardId: change.boardId ?? null } });
         else if (change.kind === 'create-edge') step.edges.push({ id: change.id, before: null, after: pick(change, [...EDGE, 'sourceId', 'targetId']) });
         else if (change.kind === 'update-node') step.nodes.push(...edited<NodeState>(change.id, change.base, { ...pick(change, NODE),
           ...(change.title !== undefined && { title: change.title.trim() }), ...(change.description !== undefined && { description: change.description.trim() }) }));
@@ -156,17 +159,23 @@ export function teamStepOperation(step: TeamWhiteboardStep, direction: TeamStepD
     const { id } = part, [from, to] = sides(part);
     const current = board.nodes.find(node => node.id === id);
     if (!from) {
-      if (current || !to || (to.sectionId && !isColumn(board, to.sectionId))) return null;
-      const { sectionId, above: _, ...values } = to;
-      changes.push({ kind: 'create-node', id, title: '', x: 0, ...values, y: height(to, id), ...(sectionId && { sectionId }) });
+      if (current || !to || to.subBoard || (to.sectionId && !isColumn(board, to.sectionId))
+        || (to.boardId && !board.nodes.some(node => node.id === to.boardId && node.subBoard))) return null;
+      const { sectionId, boardId, above: _, subBoard: __, ...values } = to;
+      changes.push({ kind: 'create-node', id, title: '', x: 0, ...values, y: height(to, id), ...(sectionId && { sectionId }), ...(boardId && { boardId }) });
       continue;
     }
-    if (!current || current.planState !== 'draft' || current.localAttachment) return null;
+    if (!current || (current.planState !== 'draft' && !current.subBoard) || current.localAttachment) return null;
     // Inside a column only the order is a person's choice.
     const { x, y, above: upper, ...rest } = from;
     const expected = !from.sectionId ? { ...rest, x, y } : rest;
     if (!fits(current, Object.fromEntries(Object.entries(expected).filter(([, value]) => value !== undefined)))
       || (from.sectionId && upper !== undefined && above(board, current) !== upper)) return null;
+    if (!to && current.subBoard) {
+      // By now it may hold the work of others or be part of it.
+      const used = whiteboardInside(board, id).total > 0 || board.edges.some(edge => edge.sourceId === id || edge.targetId === id);
+      return used ? null : { kind: 'delete-board', id, expectedRevision: current.revision, contents: 0 };
+    }
     if (!to) changes.push({ kind: 'delete-node', id, expectedUpdatedAt: current.updatedAt });
     else if (to.sectionId !== undefined) {
       if (to.sectionId && !isColumn(board, to.sectionId)) return null;
@@ -210,7 +219,8 @@ export function tookTeamStep(steps: TeamSteps, direction: TeamStepDirection): Te
   const step = steps[direction].at(-1);
   if (!step) return steps;
   const rest = steps[direction].slice(0, -1);
-  // The host gives a new column a new identity, so an undone one cannot return for the steps after it.
-  if (direction === 'undo') return { undo: rest, redo: step.column && !step.column.before ? [] : [...steps.redo, step] };
+  // The host gives a new column or sub-board a new identity, so an undone one cannot return for the steps after it.
+  const once = (step.column && !step.column.before) || step.nodes.some(part => !part.before && part.after?.subBoard);
+  if (direction === 'undo') return { undo: rest, redo: once ? [] : [...steps.redo, step] };
   return { undo: [...steps.undo, step], redo: rest };
 }

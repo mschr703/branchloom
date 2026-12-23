@@ -15,7 +15,7 @@ type Props = Scope & {
 };
 
 function sharedText(node: TeamWhiteboardNode) {
-  return !node.localAttachment && !node.materialUrl && node.contentKind !== 'image'
+  return !node.subBoard && !node.localAttachment && !node.materialUrl && node.contentKind !== 'image'
     && (!node.reference || node.reference.kind === 'card' || node.reference.kind === 'idea');
 }
 
@@ -23,7 +23,7 @@ function sharedText(node: TeamWhiteboardNode) {
  * idea reference, resolve a file or infer a card link from matching titles. */
 async function readBoxes(scope: Scope) {
   const { workspaceId, projectId } = scope;
-  const snapshot = await window.studio.teamWhiteboard({ workspaceId, projectId });
+  const snapshot = await window.studio.teamWhiteboard({ workspaceId, projectId, levels: true });
   if (snapshot.projectId !== projectId || snapshot.nodes.some(node => node.projectId !== projectId)
     || new Set(snapshot.nodes.map(node => node.id)).size !== snapshot.nodes.length) throw Error();
   const nodes = snapshot.nodes.filter(sharedText);

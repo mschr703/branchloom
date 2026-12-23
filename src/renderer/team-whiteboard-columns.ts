@@ -49,7 +49,7 @@ export function dragPoint(api: ReactFlowInstance | null, event: MouseEvent | Tou
 }
 
 export function protectedMember(node: TeamWhiteboardNode, canAcceptPlan: boolean) {
-  return node.localAttachment || (!canAcceptPlan && node.planState === 'accepted');
+  return node.localAttachment || (!canAcceptPlan && node.planState === 'accepted' && !node.subBoard);
 }
 
 /** Reordering within a column moves only the siblings between the old and new slots.

@@ -19,7 +19,7 @@ function fixture() {
   const member = (name: string) => acceptTeamMemberInvite(store.db,
     createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor', projectId).secret, name).credential;
   const me = member('Ada'), other = member('Ben');
-  const board = () => readTeamWhiteboard(store, { projectId, credential: me });
+  const board = () => readTeamWhiteboard(store, { projectId, credential: me, levels: true });
   const send = (operation: unknown, credential = other) =>
     applyTeamWhiteboardMutation(store, { credential, projectId, operation, mutationId: randomUUID() });
   let steps = NO_TEAM_STEPS, clock = 0;
@@ -189,5 +189,86 @@ describe('taking back own edits on the team Whiteboard', () => {
     const before = { ...board(), nodes: boxes };
     expect(teamWhiteboardStep({ kind: 'change-set', changes: boxes.map(item => ({ kind: 'delete-node', id: item.id, expectedUpdatedAt: item.updatedAt })) },
       before, { projectId: before.projectId, revision: 9, repeated: false, changed: 30 })).toBeNull();
+  });
+});
+
+describe('steps on a sub-board', () => {
+  const inside = (boardId: string) => ({ kind: 'create-node' as const, title: 'Automat', x: 600, y: 0, subBoard: true as const, ...(boardId && { boardId }) });
+
+  it('brings a removed box back to the level it was on', () => {
+    const { act, take, send, node, board } = fixture();
+    const machine = send(inside('')).node!;
+    const slot = send({ kind: 'create-node', title: 'Einwurf', x: 40, y: 0, boardId: machine.id }).node!;
+    const price = send({ kind: 'create-node', title: 'Preis', x: 340, y: 0, boardId: machine.id }).node!;
+    send({ kind: 'create-edge', sourceId: slot.id, targetId: price.id, label: 'dann' });
+    act({ kind: 'delete-node', id: slot.id, expectedRevision: 0 });
+    expect(take('undo')).toBe(true);
+    expect(node(slot.id)).toMatchObject({ title: 'Einwurf', boardId: machine.id });
+    expect(board().edges).toMatchObject([{ sourceId: slot.id, targetId: price.id, label: 'dann' }]);
+    expect(take('redo')).toBe(true);
+    expect(node(slot.id)).toBeUndefined();
+  });
+
+  it('takes back an own new box on a level, but not after it was moved to another one', () => {
+    const { store, act, take, send, node } = fixture();
+    const machine = send(inside('')).node!;
+    const slot = act({ kind: 'create-node', title: 'Einwurf', x: 40, y: 0, boardId: machine.id }).node!;
+    expect(take('undo')).toBe(true);
+    expect(node(slot.id)).toBeUndefined();
+    expect(take('redo')).toBe(true);
+    expect(node(slot.id)).toMatchObject({ boardId: machine.id });
+    store.db.prepare('UPDATE whiteboard_nodes SET board_id = NULL WHERE id = ?').run(slot.id);
+    expect(take('undo')).toBe(false);
+    expect(node(slot.id)).toBeDefined();
+  });
+
+  it('does not bring a box back to a level that is gone', () => {
+    const { act, take, send, board } = fixture();
+    const machine = send(inside('')).node!;
+    const slot = send({ kind: 'create-node', title: 'Einwurf', x: 40, y: 0, boardId: machine.id }).node!;
+    act({ kind: 'delete-node', id: slot.id, expectedRevision: 0 });
+    send({ kind: 'delete-board', id: machine.id, expectedRevision: 0, contents: 0 });
+    expect(take('undo')).toBe(false);
+    expect(board().nodes).toEqual([]);
+  });
+
+  it('removes an own new sub-board while it is empty and unconnected', () => {
+    const { act, take, send, node, steps } = fixture();
+    const first = act(inside('')).node!;
+    expect(take('undo')).toBe(true);
+    expect(node(first.id)).toBeUndefined();
+    // The host gives a sub-board its identity, so the same one cannot return.
+    expect(steps().redo).toEqual([]);
+
+    const second = act(inside('')).node!;
+    const note = send({ kind: 'create-node', title: 'Einwurf', x: 40, y: 0, boardId: second.id }).node!;
+    expect(take('undo')).toBe(false);
+    send({ kind: 'delete-node', id: note.id, expectedRevision: 0 });
+    const beside = send({ kind: 'create-node', title: 'Stadt', x: 0, y: 0 }).node!;
+    const line = send({ kind: 'create-edge', sourceId: beside.id, targetId: second.id }).edge!;
+    expect(take('undo')).toBe(false);
+    send({ kind: 'delete-edge', id: line.id, expectedRevision: 0 });
+    expect(take('undo')).toBe(true);
+    expect(node(second.id)).toBeUndefined();
+  });
+
+  it('restores the name and the place of a sub-board and leaves its contents alone', () => {
+    const { act, take, send, node } = fixture();
+    const machine = send(inside('')).node!;
+    const slot = send({ kind: 'create-node', title: 'Einwurf', x: 40, y: 0, boardId: machine.id }).node!;
+    act({ kind: 'update-node', id: machine.id, expectedRevision: 0, title: 'Kasse', x: 700, base: { title: 'Automat', x: 600 } });
+    expect(node(machine.id)).toMatchObject({ title: 'Kasse', x: 700, subBoard: true });
+    expect(take('undo')).toBe(true);
+    expect(node(machine.id)).toMatchObject({ title: 'Automat', x: 600, subBoard: true });
+    expect(node(slot.id)).toMatchObject({ boardId: machine.id });
+  });
+
+  it('cannot take back the removal of a sub-board, and earlier steps do not skip past it', () => {
+    const { act, take, send, steps } = fixture();
+    const machine = send(inside('')).node!;
+    act({ kind: 'create-node', title: 'Stadt', x: 0, y: 0 });
+    act({ kind: 'delete-board', id: machine.id, expectedRevision: 0, contents: 0 });
+    expect(steps()).toEqual(NO_TEAM_STEPS);
+    expect(take('undo')).toBe(false);
   });
 });

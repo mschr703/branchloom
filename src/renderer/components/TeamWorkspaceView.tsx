@@ -649,7 +649,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
     {status}
     {selectedProject && memberId && <TeamSharedWhiteboard key={memberId} {...scoped} memberId={memberId} board={board}
       projectMembers={members} canEdit={selectedProject.canEditDraft} canProposePlan={selectedProject.canProposePlan}
-      canAcceptPlan={selectedProject.canAcceptPlan} openNodeId={isHere(focusWhiteboard) ? focusWhiteboard!.nodeId : null}
+      canAcceptPlan={selectedProject.canAcceptPlan} openNodeId={isHere(focusWhiteboard) ? focusWhiteboard!.nodeId : null} openRequest={focusWhiteboard?.token}
       registerLeaveGuard={registerLeaveGuard} onOpenCard={openCard} />}
   </>;
 
