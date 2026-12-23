@@ -1,0 +1,28 @@
+import { hasScript, notePreparation, preparation, runCardScript, scriptRuns } from './card-scripts';
+import { repositoryOf } from './git-defaults';
+import { ensureCardWorktree } from './git-worktree';
+import { cardRunGate } from './parallel-runs';
+import type { StudioStore } from './store';
+import { removedFolder } from './worktree-removal';
+
+/** Only for a start by the person at this device. Queues, workflows and team members never get here, so they never start a script. */
+export async function prepareCardFolder(store: StudioStore, cardId: string): Promise<void> {
+  const { projectId } = store.card(cardId);
+  let repositoryId: string;
+  try { repositoryId = repositoryOf(store.project(projectId).path).id; } catch { return; /* The start itself names the reason. */ }
+  if (!hasScript(store, repositoryId, 'prepare')) return;
+  if (scriptRuns(cardId)) throw new Error('Das Vorbereitungsskript dieser Karte läuft noch.');
+  const record = store.cardWorktree(cardId);
+  if (record && !removedFolder(store, record)) {
+    const noted = preparation(store, cardId);
+    if (noted?.state !== 'open') return;
+    // Someone already worked in it without the script, for example the queue.
+    if (store.db.prepare('SELECT 1 FROM sessions WHERE card_id=? AND worktree_path=? AND started_at>=? LIMIT 1').get(cardId, record.path, noted.at)) return notePreparation(store, cardId, null);
+  }
+  if (!cardRunGate(store, cardId).canStart) return;
+  // Noted first, so that a folder whose creation was interrupted is still prepared.
+  notePreparation(store, cardId, 'open');
+  ensureCardWorktree(store, cardId);
+  await runCardScript(store, cardId, 'prepare');
+  notePreparation(store, cardId, 'done');
+}

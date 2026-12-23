@@ -34,6 +34,20 @@ Unveränderte Kopien und Verknüpfungen gelten nicht als Arbeit der Karte. Eine 
 
 Unter Linux und macOS lässt sich ein Ordner nur verknüpfen, wenn die Regel in `.gitignore` nicht mit `/` endet. Git behandelt die Verknüpfung dort als Datei.
 
+## Eigene Skripte
+
+Ein Vorbereitungsskript läuft einmal in einem neuen Arbeitsordner, bevor der erste Agent darin startet, zum Beispiel `npm ci`. Ein Stoppskript läuft im Arbeitsordner, bevor du ihn von Hand entfernst, zum Beispiel `docker compose down`. Beide gelten für ein Repository auf diesem Gerät und kommen nie aus einem Team oder aus einer Datei des Repositories.
+
+**Freigabe.** Jede Zeile ist ein Befehl. **Fassung prüfen** zeigt alle Befehle und jede Datei des Repositories, die der Text nennt. Bei `npm`, `npx`, `pnpm`, `yarn` und `bun` gehört der Abschnitt `scripts` aus `package.json` dazu, bei `make` das `Makefile`. Die Freigabe gilt genau für diesen Text und diese Inhalte. Ist eine der Dateien in einer Karte anders, startet dort nichts. Die Git-Vorgaben nennen dann Karte und Datei und zeigen die neue Fassung zur Prüfung.
+
+Nicht geprüft werden Dateien, die eine genannte Datei selbst aufruft, von Git ignorierte Dateien und Programme außerhalb des Repositories. Eine Freigabe ist deshalb keine Abschottung. Das Skript läuft mit deinen Rechten.
+
+**Start.** Das Vorbereitungsskript startet nur, wenn du die Karte selbst mit eigenem Arbeitsordner startest. Warteschlange, Abläufe, Automatik und Teammitglieder starten kein Skript. Der Ordner, den sie anlegen, gilt danach als benutzt und wird nicht nachträglich vorbereitet. Vorhandene Arbeitsordner bleiben, wie sie sind.
+
+**Fehler und Abbruch.** Schlägt ein Befehl fehl, folgt keiner mehr, der Agent startet nicht und die Meldung zeigt das Ende der Ausgabe. Der nächste Start führt das Skript von vorn aus. Nach 15 Minuten oder beim Schließen der App beendet Branchloom den Befehl samt seinen Unterprozessen. Scheitert ein Stoppskript, bleibt der Ordner. Danach lässt er sich auch **ohne Stoppskript entfernen**.
+
+Solange es ein Stoppskript gibt, entfernt das automatische Aufräumen in diesem Repository keine Ordner. Eine abgeschlossene Karte kann aus dem Team kommen und darf hier kein Skript auslösen.
+
 ## Arbeitsordner aufräumen
 
 **Ordner prüfen** sieht jeden Arbeitsordner des Projekts durch und nennt für jeden einen Grund, warum er bleiben muss, oder dass er weg kann. Weg kann ein Ordner nur, wenn
@@ -67,4 +81,4 @@ Bei mehreren Servern gilt der Server des Basisbranches, sonst `origin`. Ist beid
 
 ## Prüfung
 
-`npx vitest run tests/main/git-defaults.test.ts tests/main/git-fetch.test.ts tests/renderer/project-git-defaults.test.tsx tests/renderer/use-own-folder.test.tsx tests/main/worktree-extras.test.ts tests/renderer/project-folder-extras.test.tsx tests/main/worktree-removal.test.ts tests/renderer/project-card-folders.test.tsx` verwendet künstliche lokale Repositories ohne Netzwerk und ohne echtes Konto.
+`npx vitest run tests/main/git-defaults.test.ts tests/main/git-fetch.test.ts tests/renderer/project-git-defaults.test.tsx tests/renderer/use-own-folder.test.tsx tests/main/worktree-extras.test.ts tests/renderer/project-folder-extras.test.tsx tests/main/worktree-removal.test.ts tests/renderer/project-card-folders.test.tsx tests/main/card-scripts.test.ts tests/renderer/project-card-scripts.test.tsx` verwendet künstliche lokale Repositories ohne Netzwerk und ohne echtes Konto.

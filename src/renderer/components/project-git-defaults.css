@@ -19,11 +19,11 @@
 .project-git-defaults-fetch > div { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .project-git-defaults p.project-git-defaults-problem { margin-top: 4px; color: var(--text); }
 .project-git-defaults input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.project-folder-extras, .project-card-folders { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
-.project-folder-extras > header, .project-card-folders > header { display: flex; align-items: start; justify-content: space-between; gap: 18px; margin-bottom: 14px; }
+.project-folder-extras, .project-card-folders, .project-card-scripts { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border); }
+.project-folder-extras > header, .project-card-folders > header, .project-card-scripts > header { display: flex; align-items: start; justify-content: space-between; gap: 18px; margin-bottom: 14px; }
 .project-folder-extras > header > span { flex: none; color: var(--muted); font-size: 12px; }
-.project-folder-extras h4, .project-card-folders h4 { margin: 0 0 4px; color: var(--text); font-size: 15px; font-weight: 620; }
-.project-folder-extras p, .project-folder-extras dd, .project-card-folders p { max-width: 68ch; overflow-wrap: anywhere; }
+.project-folder-extras h4, .project-card-folders h4, .project-card-scripts h4 { margin: 0 0 4px; color: var(--text); font-size: 15px; font-weight: 620; }
+.project-folder-extras p, .project-folder-extras dd, .project-card-folders p, .project-card-scripts p { max-width: 68ch; overflow-wrap: anywhere; }
 .project-folder-extras-list, .project-folder-extras details ul { margin: 0; padding: 0; list-style: none; }
 .project-folder-extras-list { margin-bottom: 16px; }
 .project-folder-extras > .project-folder-extras-list + p { margin-bottom: 16px; }
@@ -50,3 +50,18 @@
 .project-card-folders-removed { margin-bottom: 12px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .project-card-folders-removed h5 { margin: 0 0 2px; color: var(--text); font-size: 13px; font-weight: 600; }
 .project-card-folders-removed ul { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.project-card-folders > .inline-error, .project-card-scripts > .inline-error { white-space: pre-wrap; }
+.project-card-scripts-part { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--border); }
+.project-card-scripts-part h5 { margin: 0; color: var(--text); font-size: 14px; font-weight: 600; }
+.project-card-scripts-part > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.project-card-scripts-part > .project-card-scripts-edit, .project-card-scripts-part > .project-card-folders-question { display: grid; }
+.project-card-scripts-part > .project-card-scripts-waiting { align-items: center; justify-content: space-between; }
+.project-card-scripts-waiting > p { flex: 1 1 260px; color: var(--text); }
+.project-card-scripts-edit > div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.project-card-scripts-edit label { color: var(--text); font-size: 13px; font-weight: 600; }
+.project-card-scripts textarea { width: 100%; padding: 9px 11px; resize: vertical; font-family: var(--font-mono, monospace); font-size: 13px; line-height: 1.6; }
+.project-card-scripts pre { max-height: 220px; margin: 0; padding: 9px 11px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.project-card-scripts-steps { display: grid; gap: 2px; margin: 0; padding-left: 22px; color: var(--text); font-size: 13px; line-height: 1.6; }
+.project-card-scripts-steps code { overflow-wrap: anywhere; }
+.project-card-scripts summary { width: fit-content; padding: 4px 0; color: var(--text); font-size: 13px; cursor: pointer; }
+.project-card-scripts summary:focus-visible, .project-card-scripts pre:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

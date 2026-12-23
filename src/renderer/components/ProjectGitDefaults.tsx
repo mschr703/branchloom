@@ -3,6 +3,7 @@ import { FETCH_MINUTES, type GitDefaults, type GitDefaultsView, type GitFetchPro
 import { languageLocale, type LanguagePreference } from '../language';
 import { gitDefaultsText, messageOf } from './git-defaults-language';
 import { ProjectCardFolders } from './ProjectCardFolders';
+import { ProjectCardScripts } from './ProjectCardScripts';
 import { ProjectFolderExtras } from './ProjectFolderExtras';
 import './project-git-defaults.css';
 
@@ -80,6 +81,7 @@ export function ProjectGitDefaults({ projectId, language = 'de' }: { projectId: 
         <button type="button" className="secondary-button" disabled={busy !== null} onClick={() => void run('fetch', () => window.studio.fetchGitRemote(projectId))}>{t(busy === 'fetch' ? 'fetching' : 'now')}</button>
       </div>
       <ProjectFolderExtras key={view.repositoryId} projectId={projectId} language={language} />
+      <ProjectCardScripts key={`scripts-${view.repositoryId}`} projectId={projectId} language={language} />
       <ProjectCardFolders projectId={projectId} language={language}>{check('autoCleanup', 'cleanup', 'cleanupHint')}</ProjectCardFolders>
     </> : null}
   </section>;

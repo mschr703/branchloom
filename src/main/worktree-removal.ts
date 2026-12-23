@@ -5,6 +5,7 @@ import { readdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { MAX_NAMED, type CardFolder, type CardFoldersView, type KeepReason, type RemovalOutcome, type RemoveCardFolder } from '../shared/worktree-removal';
+import { hasScript, notePreparation, runStopScript, scriptRuns } from './card-scripts';
 import { cardBase, defaultsOf, readSetting, repositoryOf, writeSetting } from './git-defaults';
 import { removeFolder } from './remove-folder';
 import type { CardWorktree, StudioStore } from './store';
@@ -107,6 +108,7 @@ function hidden(index: string, seen: Seen, extras: StandingExtras, ignored: stri
 interface Offer { token: string; stamp: string; uploaded: boolean; ignored: string[] }
 async function judge(store: StudioStore, record: CardWorktree): Promise<{ keep: KeepReason | null; offer?: Offer }> {
   const before = activity(store, record);
+  if (scriptRuns(record.cardId)) return { keep: 'busy' };
   if (before.blockedBy) return { keep: before.blockedBy === 'busy' ? 'busy' : 'uncertain' };
   try {
     const deadline = Date.now() + CHECK_BUDGET_MS, { root, commonDir } = repositoryOf(store.project(record.projectId).path);
@@ -141,7 +143,9 @@ function about(store: StudioStore, record: CardWorktree): Pick<CardFolder, 'titl
 
 /** Looks at every card folder of the project. Reading only. */
 export async function cardFolders(store: StudioStore, projectId: string): Promise<CardFoldersView> {
-  const view: CardFoldersView = { projectId, folders: [], removed: [] };
+  let stopScript = false;
+  try { stopScript = hasScript(store, repositoryOf(store.project(projectId).path).id, 'stop'); } catch { /* Every folder below then says that it cannot be checked. */ }
+  const view: CardFoldersView = { projectId, stopScript, folders: [], removed: [] };
   for (const record of store.cardWorktreesForProject(projectId)) {
     const { cardId, path, branch } = record, note = removedFolder(store, record);
     if (note && present(waitingPlace(record))) { view.folders.push({ cardId, path: waitingPlace(record), branch, ...about(store, record), keep: 'unfinished', token: null, uploaded: null, ignored: [] }); continue; }
@@ -221,7 +225,10 @@ function begin(store: StudioStore, record: CardWorktree): RemovalOutcome | 'begu
   return 'begun';
 }
 const patient = { recursive: true, force: true, maxRetries: 3, retryDelay: 100 };
-const forget = (record: CardWorktree) => void gitNow(record.sourceRoot, 'worktree', 'remove', waitingPlace(record));
+function forget(store: StudioStore, record: CardWorktree): void {
+  gitNow(record.sourceRoot, 'worktree', 'remove', waitingPlace(record));
+  notePreparation(store, record.cardId, null);
+}
 const deleting = new Set<string>();
 
 /** Finishes at once, because the card is about to get its folder back. */
@@ -231,7 +238,7 @@ export function finishRemoval(store: StudioStore, record: CardWorktree): Removal
   if (state !== 'begun') return state;
   unlink(place, seenNow(place).links);
   removeFolder(place);
-  forget(record);
+  forget(store, record);
   return 'removed';
 }
 /** The same without holding up the app, because a folder may contain very many ignored files. */
@@ -243,7 +250,7 @@ async function finishInBackground(store: StudioStore, record: CardWorktree): Pro
     if (state !== 'begun') return state;
     unlink(place, (await seenBy(place)).links);
     await rm(place, patient);
-    forget(record);
+    forget(store, record);
     return 'removed';
   } finally { deleting.delete(record.cardId); }
 }
@@ -253,13 +260,21 @@ export async function removeCardFolder(store: StudioStore, input: RemoveCardFold
   if (input?.confirmed !== true || typeof input.token !== 'string' || typeof input.cardId !== 'string') return 'changed';
   const record = store.cardWorktree(input.cardId);
   if (!record || record.projectId !== input.projectId || removedFolder(store, record)) return 'changed';
-  const { keep, offer } = await judge(store, record);
-  if (!offer || offer.token !== input.token || (keep !== null && input.ignored !== true)) return 'changed';
+  const agreed = ({ keep, offer }: Awaited<ReturnType<typeof judge>>) => offer && offer.token === input.token && (keep === null || input.ignored === true) ? offer : null;
+  let offer = agreed(await judge(store, record));
+  if (!offer) return 'changed';
+  if (input.withoutScript !== true && hasScript(store, repositoryOf(store.project(record.projectId).path).id, 'stop')) {
+    await runStopScript(store, record.cardId);
+    // The script may have written something. The person agreed only to what the list showed.
+    offer = agreed(await judge(store, record));
+    if (!offer) return 'changed';
+  }
+  const { stamp, ignored } = offer;
   // Under the local writer lock no other window can start a run in between.
   const away = store.db.transaction(() => {
     const now = activity(store, record);
-    if (now.blockedBy || now.stamp !== offer.stamp) return false;
-    takeAway(store, record, automatic, offer.ignored);
+    if (now.blockedBy || now.stamp !== stamp) return false;
+    takeAway(store, record, automatic, ignored);
     return true;
   }).immediate();
   return away ? finishInBackground(store, record) : 'changed';
@@ -293,7 +308,8 @@ export class FolderCleanupSchedule {
         // What was already decided and then interrupted is finished in any case.
         for (const record of all) if (!records.includes(record)) try { await finishInBackground(this.store, record); } catch { /* The list in the settings shows it. */ }
         if (!records.length) continue;
-        try { if (!defaultsOf(this.store, repositoryOf(project.path).id).autoCleanup) continue; } catch { continue; }
+        // A finished card may come from the team. Nothing from there may start a script on this device, so such folders wait for the person.
+        try { const { id } = repositoryOf(project.path); if (!defaultsOf(this.store, id).autoCleanup || hasScript(this.store, id, 'stop')) continue; } catch { continue; }
         for (const record of records) {
           const { finished, lastUsedAt } = about(this.store, record);
           if (!finished || now.getTime() - Date.parse(lastUsedAt) < REST_MS) continue;

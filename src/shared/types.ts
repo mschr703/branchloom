@@ -854,6 +854,10 @@ export interface StudioAPI {
   cardStartsInOwnFolder(cardId: string): Promise<boolean>;
   cardFolders(projectId: string): Promise<import('./worktree-removal').CardFoldersView>;
   removeCardFolder(input: import('./worktree-removal').RemoveCardFolder): Promise<import('./worktree-removal').RemovalOutcome>;
+  cardScripts(projectId: string): Promise<import('./card-scripts').CardScriptsView>;
+  reviewCardScript(input: import('./card-scripts').ReviewCardScript): Promise<import('./card-scripts').ScriptReview>;
+  approveCardScript(input: import('./card-scripts').ApproveCardScript): Promise<import('./card-scripts').CardScriptsView>;
+  removeCardScript(input: { projectId: string; repositoryId: string; kind: import('./card-scripts').ScriptKind }): Promise<import('./card-scripts').CardScriptsView>;
   folderExtras(projectId: string): Promise<import('./worktree-extras').FolderExtrasView>;
   previewFolderExtra(input: { projectId: string; path: string }): Promise<import('./worktree-extras').ExtraPreview>;
   saveFolderExtras(input: import('./worktree-extras').SaveFolderExtras): Promise<import('./worktree-extras').FolderExtrasView>;

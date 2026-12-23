@@ -31,6 +31,8 @@ const copy = {
   question: ['Diesen Ordner entfernen?', 'Remove this folder?', 'Supprimer ce dossier ?', '移除此文件夹？', 'Удалить эту папку?'],
   stays: ['Der Branch {0} und alle Läufe bleiben.', 'The branch {0} and all runs stay.', 'La branche {0} et toutes les exécutions restent.', '分支 {0} 和所有运行记录都会保留。', 'Ветка {0} и все запуски сохранятся.'],
   lost: ['Diese Dateien gibt es vielleicht nur hier. Sie werden endgültig gelöscht:', 'These files may exist only here. They will be deleted for good:', 'Ces fichiers n’existent peut-être qu’ici. Ils seront supprimés définitivement :', '这些文件可能只存在于此处，将被永久删除：', 'Возможно, эти файлы есть только здесь. Они будут удалены навсегда:'],
+  script: ['Vorher läuft dein Stoppskript.', 'Your stop script runs first.', 'Ton script d’arrêt s’exécute d’abord.', '你的停止脚本会先运行。', 'Сначала запустится твой скрипт остановки.'],
+  withoutScript: ['Ohne Stoppskript entfernen', 'Remove without the stop script', 'Supprimer sans le script d’arrêt', '不运行停止脚本直接移除', 'Удалить без скрипта остановки'],
   confirmLost: ['Ordner und diese Dateien löschen', 'Delete the folder and these files', 'Supprimer le dossier et ces fichiers', '删除文件夹和这些文件', 'Удалить папку и эти файлы'],
   confirm: ['Ordner entfernen', 'Remove folder', 'Supprimer le dossier', '移除文件夹', 'Удалить папку'],
   keep: ['Behalten', 'Keep', 'Conserver', '保留', 'Оставить'],

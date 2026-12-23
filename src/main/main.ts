@@ -121,6 +121,8 @@ import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, ver
 import { gitDefaults, saveGitDefaults, startsInOwnFolder } from './git-defaults';
 import { folderExtras, previewFolderExtra, saveFolderExtras } from './worktree-extras';
 import { cardFolders, FolderCleanupSchedule, removeCardFolder } from './worktree-removal';
+import { prepareCardFolder } from './card-folder-preparation';
+import { approveCardScript, cardScripts, endCardScripts, removeCardScript, reviewCardScript } from './card-scripts';
 import { fetchRemote, GitFetchSchedule } from './git-fetch';
 import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, setIntegrationPolicy } from './integration-queue';
 import { commitConflictFreeMerge, divergentIntegration, divergentIntegrationDiff, previewConflictFreeMerge, retryMissingDivergentIntegration, startDivergentIntegration } from './divergent-integration';
@@ -1637,8 +1639,9 @@ function installIpc(): void {
   });
   bind('previewCardMemory', (input: Parameters<StudioAPI['previewCardMemory']>[0]) => previewCardMemoryForCheckout(db, input));
   bind('startSession', async ({ cardId, agentId, prompt, mode, useWorktree, memory, previewApproval }: Parameters<StudioAPI['startSession']>[0]) => {
-    const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
     await leftoverMonitor?.refresh(cardId);
+    if (useWorktree === true) await prepareCardFolder(db, cardId);
+    const memoryGit = memory === undefined ? undefined : await inspectSelectedCardMemory(db, cardId, useWorktree === true, memory);
     return runner?.start({ cardId, agentId, prompt, mode, useWorktree, memory, memoryGit, previewApproval, directCardStart: true });
   });
   bind('resumeCodexSession', async (input: { sessionId: string; picker?: boolean }) => {
@@ -1829,12 +1832,16 @@ function installIpc(): void {
   gitFetches.start();
   const folderCleanup = new FolderCleanupSchedule(db);
   folderCleanup.start();
-  app.once('before-quit', () => { gitFetches.stop(); folderCleanup.stop(); });
+  app.once('before-quit', () => { gitFetches.stop(); folderCleanup.stop(); endCardScripts(); });
   bind('gitDefaults', (projectId: string) => gitDefaults(db, projectId));
   bind('saveGitDefaults', (input: Parameters<StudioAPI['saveGitDefaults']>[0]) => saveGitDefaults(db, input));
   bind('cardStartsInOwnFolder', (cardId: string) => startsInOwnFolder(db, cardId));
   bind('cardFolders', (projectId: string) => cardFolders(db, projectId));
   bind('removeCardFolder', (input: Parameters<StudioAPI['removeCardFolder']>[0]) => removeCardFolder(db, input));
+  bind('cardScripts', (projectId: string) => cardScripts(db, projectId));
+  bind('reviewCardScript', (input: Parameters<StudioAPI['reviewCardScript']>[0]) => reviewCardScript(db, input));
+  bind('approveCardScript', (input: Parameters<StudioAPI['approveCardScript']>[0]) => approveCardScript(db, input));
+  bind('removeCardScript', (input: Parameters<StudioAPI['removeCardScript']>[0]) => removeCardScript(db, input));
   bind('folderExtras', (projectId: string) => folderExtras(db, projectId));
   bind('previewFolderExtra', (input: Parameters<StudioAPI['previewFolderExtra']>[0]) => previewFolderExtra(db, input));
   bind('saveFolderExtras', (input: Parameters<StudioAPI['saveFolderExtras']>[0]) => saveFolderExtras(db, input));

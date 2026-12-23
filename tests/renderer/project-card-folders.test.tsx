@@ -7,7 +7,7 @@ import type { LanguagePreference } from '../../src/renderer/language';
 import type { CardFolder, CardFoldersView, KeepReason, RemovalOutcome, RemoveCardFolder } from '../../src/shared/worktree-removal';
 
 const folder = (cardId: string, keep: KeepReason | null = null): CardFolder => ({ cardId, title: `Task ${cardId}`, path: `/synthetic/worktrees/${cardId}`, branch: `jarvis/card-${cardId}`, finished: false, lastUsedAt: '2026-03-01T10:00:00.000Z', keep, token: keep ? null : `token-${cardId}`, uploaded: keep ? null : true, ignored: [] });
-const view = (folders: CardFolder[], removed: CardFoldersView['removed'] = []): CardFoldersView => ({ projectId: 'p1', folders, removed });
+const view = (folders: CardFolder[], removed: CardFoldersView['removed'] = []): CardFoldersView => ({ projectId: 'p1', stopScript: false, folders, removed });
 const read = vi.fn<(projectId: string) => Promise<CardFoldersView>>();
 const remove = vi.fn<(input: RemoveCardFolder) => Promise<RemovalOutcome>>();
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>;
@@ -44,7 +44,7 @@ describe('card folders in the project settings', () => {
     expect(row('a').textContent).toContain('Diese Dateien gibt es vielleicht nur hier. Sie werden endgültig gelöscht:');
     expect([...row('a').querySelectorAll('li')].map(item => item.textContent)).toEqual(['node_modules/', 'result.log']);
     await click('Ordner und diese Dateien löschen');
-    expect(remove).toHaveBeenCalledExactlyOnceWith({ projectId: 'p1', cardId: 'a', token: 'token-a', confirmed: true, ignored: true });
+    expect(remove).toHaveBeenCalledExactlyOnceWith({ projectId: 'p1', cardId: 'a', token: 'token-a', confirmed: true, ignored: true, withoutScript: false });
   });
 
   it('says which folder the automatic cleanup leaves alone, but still lets the person remove it', async () => {
@@ -73,7 +73,7 @@ describe('card folders in the project settings', () => {
     await click('Ordner von Task a entfernen');
     read.mockResolvedValue(view([folder('b', 'unmerged')], [{ cardId: 'a', title: 'Task a', branch: 'jarvis/card-a', at: '2026-03-02T10:00:00.000Z', automatic: false }]));
     await click('Ordner entfernen');
-    expect(remove).toHaveBeenCalledExactlyOnceWith({ projectId: 'p1', cardId: 'a', token: 'token-a', confirmed: true, ignored: false });
+    expect(remove).toHaveBeenCalledExactlyOnceWith({ projectId: 'p1', cardId: 'a', token: 'token-a', confirmed: true, ignored: false, withoutScript: false });
     expect(row('a')).toBeNull();
     expect(host.textContent).toContain('Task a, 2. März 2026');
   });
@@ -92,6 +92,19 @@ describe('card folders in the project settings', () => {
     await click('Ordner entfernen');
     expect(host.querySelector('[role=alert]')!.textContent).toBe('Ein Programm benutzt den Ordner noch.');
     expect(row('a')).not.toBeNull();
+  });
+
+  it('offers to leave out the stop script only after it failed', async () => {
+    read.mockResolvedValue({ ...view([folder('a')]), stopScript: true });
+    await render(); await click('Ordner prüfen'); await click('Ordner von Task a entfernen');
+    expect(row('a').textContent).toContain('Vorher läuft dein Stoppskript.');
+    expect(button('Ohne Stoppskript entfernen')).toBeUndefined();
+    remove.mockRejectedValueOnce(new Error('Der Befehl „docker compose down“ ist fehlgeschlagen (Code 1).'));
+    await click('Ordner entfernen');
+    expect(host.querySelector('[role=alert]')!.textContent).toContain('docker compose down');
+    await click('Ohne Stoppskript entfernen');
+    expect(remove).toHaveBeenLastCalledWith({ projectId: 'p1', cardId: 'a', token: 'token-a', confirmed: true, ignored: false, withoutScript: true });
+    expect(host.querySelector('[role=alert]')).toBeNull();
   });
 
   it('says when there is no folder at all', async () => {

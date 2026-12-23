@@ -17,8 +17,9 @@ export interface CardFolder {
   ignored: string[];
 }
 export interface RemovedCardFolder { cardId: string; title: string; branch: string; at: string; automatic: boolean }
-export interface CardFoldersView { projectId: string; folders: CardFolder[]; removed: RemovedCardFolder[] }
-export interface RemoveCardFolder { projectId: string; cardId: string; token: string; confirmed: true; ignored?: boolean }
+/** With a stop script, it runs before a folder is removed. */
+export interface CardFoldersView { projectId: string; stopScript: boolean; folders: CardFolder[]; removed: RemovedCardFolder[] }
+export interface RemoveCardFolder { projectId: string; cardId: string; token: string; confirmed: true; ignored?: boolean; /** Leaves out the person's own stop script, for example because it fails. */ withoutScript?: boolean }
 /** More names than this are no longer a list that a person reads. */
 export const MAX_NAMED = 50;
 export type RemovalOutcome = 'removed' | 'changed';
