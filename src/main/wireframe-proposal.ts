@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CardWireframeKey, WireframeProposal } from '../shared/card-wireframe';
@@ -7,6 +7,7 @@ import { checkedWireframeElements } from './card-wireframe';
 import { approvedDesignContext } from './design-guide';
 import { codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { readProjectReadmeContext } from './project-context';
+import { removeFolder } from './remove-folder';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
@@ -93,6 +94,6 @@ export async function proposeCardWireframe(
     if (elements.length < 1 || elements.length > 12) throw new Error('Der Wireframe-Agent lieferte keine passende Anzahl an Elementen.');
     return { title: candidate.title.trim(), elements, sourceCardUpdatedAt: card.updatedAt };
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    removeFolder(directory);
   }
 }

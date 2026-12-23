@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
@@ -12,6 +12,7 @@ import { requireProjectRecipient } from './project-chat-recipient';
 import { installIdeaOrder } from './idea-order';
 import { ideaSplitRoles, installIdeaSplits } from './idea-split';
 import { knownChoices, knownReview } from './project-planning-held';
+import { removeFolder } from './remove-folder';
 import type { StudioStore } from './store';
 import { taskDraftProjectContext, validateDraftTurns } from './task-draft';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
@@ -605,6 +606,6 @@ export async function discussIdea(
         reviewedAnchorUpdatedAt: source.updated_at, reviewedBoard: reviewedBoard(boardCards) }
       : null };
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    removeFolder(directory);
   }
 }

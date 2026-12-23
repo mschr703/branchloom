@@ -1,9 +1,10 @@
 import Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, constants, copyFileSync, createReadStream, existsSync, fsyncSync, lstatSync,
-  mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+  mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Stats } from 'node:fs';
+import { removeFolder } from './remove-folder';
 import { prepareStagedCoordinatorCopy, verifyCoordinatorDatabaseBackup } from './team-coordinator-backup';
 import { assertHostedOwnerSecret } from './team-hosted-owner-secret';
 
@@ -222,7 +223,7 @@ export async function createOfflineHostedBundle(input: { dataDirectory: string; 
     renameSync(staging, destination);
     return await verifyOfflineHostedBundle(destination);
   } finally {
-    if (existsSync(staging)) rmSync(staging, { recursive: true, force: true });
+    removeFolder(staging);
   }
 }
 
@@ -268,5 +269,5 @@ export async function restoreOfflineHostedBundle(input: { bundleDirectory: strin
       .reduce((sum, entry) => sum + statSync(join(target, ...entry.path.split('/'))).size, 0);
     return { directory: target, fileCount: bundle.fileCount, bytes: restoredDatabase.bytes + otherBytes,
       sha256: restoredDatabase.sha256, hashScope: 'restored-database' };
-  } finally { if (existsSync(staging)) rmSync(staging, { recursive: true, force: true }); }
+  } finally { removeFolder(staging); }
 }

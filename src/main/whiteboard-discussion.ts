@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WhiteboardChange } from '../shared/whiteboard-changes';
@@ -6,6 +6,7 @@ import type { WhiteboardDiscussionInput, WhiteboardDiscussionReply, WhiteboardDi
 import { resolveAgentLauncher } from './cli';
 import { projectChatSources } from './project-chat';
 import { requireProjectRecipient } from './project-chat-recipient';
+import { removeFolder } from './remove-folder';
 import { selectionContext } from './whiteboard-selection-context';
 import { assertSafeModelContext } from './sensitive-content';
 import { whiteboardLevel } from '../shared/whiteboard-levels';
@@ -184,7 +185,7 @@ export async function discussWhiteboardSelection(store: StudioStore, input: Whit
       suggestedNodeId: cited ? (reply.suggestedNodeId as string | undefined) ?? '' : '',
       proposal, ...(refused && { proposalRefused: true as const }) };
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    removeFolder(directory);
   }
 }
 

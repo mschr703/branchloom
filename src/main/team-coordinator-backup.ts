@@ -3,6 +3,7 @@ import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { closeSync, constants, copyFileSync, createReadStream, chmodSync, existsSync, fsyncSync, lstatSync,
   mkdirSync, openSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { removeFolder } from './remove-folder';
 
 const DATABASE_NAME = 'team.sqlite';
 const REQUIRED_TABLES = ['projects', 'cards', 'team_workspaces', 'team_members', 'team_projects'];
@@ -210,7 +211,7 @@ export async function restoreCoordinatorDatabaseBackup(input: {
   } finally {
     if (lstatExisting(staging) && dirname(resolve(staging)) === parent) {
       const info = lstatSync(staging);
-      if (info.isDirectory() && !info.isSymbolicLink()) rmSync(staging, { recursive: true, force: true });
+      if (info.isDirectory() && !info.isSymbolicLink()) removeFolder(staging);
     }
   }
 }

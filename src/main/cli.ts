@@ -2,7 +2,7 @@ import { cardRoleContext } from './custom-roles';
 import { resultModelHint } from './result-model-hint';
 import { spawn } from 'node:child_process';
 import { recordUnstartedSession, rejectedBeforeLaunch } from './local-launch-observations';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { codexPackagedArgs, resolveAgentLauncher, type AgentLauncher } from './agent-launcher';
@@ -46,6 +46,7 @@ import { assertSafeModelContext } from './sensitive-content';
 import { assertNoTeamMemberRun } from './team-workspace';
 import type { AgentCardMetadataBridge } from './agent-card-metadata-bridge';
 import type { AgentBrowserBridge } from './agent-browser-bridge';
+import { removeFolder } from './remove-folder';
 import { NO_TEAM_AGENT_ACCESS, teamAgentLaunch, teamCodexArgs, type TeamAgentBridge } from './team-agent-bridge';
 import { coordinationForCard, postLocalCoordination, readLocalCoordination, recordTeamCoordinationLaunch } from './team-coordination';
 
@@ -808,7 +809,7 @@ export class SessionRunner {
     this.finalMessageFiles.delete(sessionId);
     let message: string | null = null;
     try { message = readFileSync(record.path, 'utf8'); } catch { /* No final response was produced. */ }
-    try { rmSync(record.directory, { recursive: true, force: true }); } catch { /* Locked until the child exits. */ }
+    try { removeFolder(record.directory); } catch { /* Locked until the child exits. */ }
     return message;
   }
 }

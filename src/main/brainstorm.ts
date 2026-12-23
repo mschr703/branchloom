@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BRAINSTORM_HISTORY, BRAINSTORM_LIMIT, BRAINSTORM_QUESTION, FEATURE_BODY, FEATURE_TITLE,
@@ -8,6 +8,7 @@ import { conversationProfile } from './conversation-agent';
 import { listIdeas } from './ideas';
 import { assertProjectCanStart } from './project-pause';
 import { compactBoardTitles } from './project-card-context';
+import { removeFolder } from './remove-folder';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { taskDraftProjectContext, validateDraftTurns } from './task-draft';
@@ -160,5 +161,5 @@ export async function brainstormIdeas(store: StudioStore, input: BrainstormInput
       || response.features.length > 3 || Object.keys(response).some(key => !['reply', 'features'].includes(key))) throw new Error(invalid);
     assertSafeModelContext([{ field: 'Antwort', text: response.reply }]);
     return { reply: response.reply.trim(), features: response.features.map(safeFeature) };
-  } finally { active.delete(scope); rmSync(cwd, { recursive: true, force: true }); }
+  } finally { active.delete(scope); removeFolder(cwd); }
 }

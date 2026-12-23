@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveAgentLauncher } from './agent-launcher';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import { readProjectReadmeContext } from './project-context';
+import { removeFolder } from './remove-folder';
 import { StudioStore } from './store';
 import { assertSafeModelContext } from './sensitive-content';
 import type { DraftTurn, TaskDraftReply } from '../shared/task-draft';
@@ -109,6 +110,6 @@ export async function discussTaskDraft(
     try { parsed = JSON.parse(raw); } catch { throw new Error('The task agent returned invalid JSON'); }
     return validateTaskDraftReply(parsed);
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    removeFolder(directory);
   }
 }

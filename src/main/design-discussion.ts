@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DESIGN_QUESTION_LIMIT, DESIGN_RULE_LIMIT, type DesignDiscussion, type DesignGuide, type DesignReply } from '../shared/design-guide';
@@ -11,6 +11,7 @@ import type { ConversationScope } from '../shared/conversation-agent';
 import { checkedRules, currentDesignGuide, saveDesignExchange } from './design-guide';
 import { readProjectReadmeContext } from './project-context';
 import { assertProjectCanStart } from './project-pause';
+import { removeFolder } from './remove-folder';
 import { assertSafeModelContext } from './sensitive-content';
 import { containsKnownCredential } from './team-member-content-scan';
 import type { StudioStore } from './store';
@@ -123,6 +124,6 @@ export async function proposeDesign(store: StudioStore, input: DesignDiscussion,
     return { usage, question, reply: response.reply.trim(), draft: checkedRules({ ...draft, text: response.rules.trim() || draft.text }) };
   } finally {
     active.delete(project.id);
-    rmSync(cwd, { recursive: true, force: true });
+    removeFolder(cwd);
   }
 }

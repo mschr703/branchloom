@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WorkflowProposal } from '../shared/types';
@@ -8,6 +8,7 @@ import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
 import { CodexJsonlOutput } from './codex-jsonl';
 import { beginModelCall } from './model-calls';
 import { readProjectReadmeContext } from './project-context';
+import { removeFolder } from './remove-folder';
 import { reviewRulePromptContext } from './review-rules';
 import { StudioStore } from './store';
 import { validateWorkflowProposal } from './workflow-proposal';
@@ -137,6 +138,6 @@ export async function proposeWorkflow(
     }
     return proposal;
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    removeFolder(directory);
   }
 }

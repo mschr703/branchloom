@@ -9,6 +9,7 @@ import { beginModelCall } from './model-calls';
 import type { AgentPreset } from '../shared/types';
 import { resolveAgentLauncher, resolveExecutable } from './cli';
 import { CodexPipeProcess } from './codex-pipe-process';
+import { removeFolder } from './remove-folder';
 import { checkedCoordinationText } from './team-coordination';
 
 type Review = { observation: string; question: string | null };
@@ -180,7 +181,7 @@ export async function runVisualReview({ agent, png, width, height, signal, langu
     } catch { throw new Error(failure); }
     return await readReview(child, signal, cwd);
   } finally {
-    try { if (cwd) rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }); }
+    try { if (cwd) removeFolder(cwd); }
     catch { throw new Error(visualCheckErrors.cleanup); }
   }
 }

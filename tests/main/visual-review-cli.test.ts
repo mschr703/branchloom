@@ -1,7 +1,7 @@
-import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { visualCheckErrors } from '../../src/shared/card-checks';
 import type { AgentPreset } from '../../src/shared/types';
 import { isVisualReviewer, runVisualReview } from '../../src/main/visual-review-cli';
@@ -161,6 +161,16 @@ describe('opt-in screenshot review', () => {
     await expect(pending).rejects.toThrow('abgebrochen');
   });
 
+  it('removes its folder where the recursive form of rmSync does nothing, as in Node 24.11 under Windows with an umlaut in the path', async () => {
+    vi.mocked(rmSync).mockImplementation(() => {});
+    onTestFinished(() => { vi.mocked(rmSync).mockReset(); });
+    const pending = runVisualReview(input);
+    fake.data(transcript(result));
+    fake.exit({ exitCode: 0 });
+    await expect(pending).resolves.toEqual(result);
+    expect(existsSync(fake.start.mock.calls[0]![2].cwd)).toBe(false);
+  });
+
   it('deletes the image even if Windows holds the child working directory open', async () => {
     const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
     const controller = new AbortController();
@@ -188,9 +198,9 @@ describe('opt-in screenshot review', () => {
 
     const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
     const failed = runVisualReview(input);
-    vi.mocked(rmSync).mockImplementationOnce((path, options) => {
-      fs.rmSync(path, options);
-      throw new Error('EBUSY private/path');
+    vi.mocked(rmdirSync).mockImplementationOnce(path => {
+      fs.rmdirSync(path);
+      throw new Error('EIO private/path');
     });
     fake.data(transcript(result));
     fake.exit({ exitCode: 0 });

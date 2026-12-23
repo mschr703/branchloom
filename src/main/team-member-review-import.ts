@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
-  renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+  renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { removeFolder } from './remove-folder';
 import type { TeamMemberTransferStore, MemberTransferManifest } from './team-member-transfer-store';
 import { containsKnownCredential, scanTeamMemberCommittedContent } from './team-member-content-scan';
 
@@ -229,7 +230,7 @@ export function importTeamMemberResultForReview(input: {
     renameSync(temporary, finalDirectory);
     return displayImport(saved, manifest, join(finalDirectory, 'checkout'), hostHeadAtImport);
   } catch (error) {
-    if (existsSync(temporary)) rmSync(temporary, { recursive: true, force: true });
+    removeFolder(temporary);
     throw error;
   }
 }

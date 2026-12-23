@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { answerLanguageName, type AnswerLanguage } from '../shared/answer-language';
@@ -8,6 +8,7 @@ import type { DevEnvironmentCandidate, DevEnvironmentInspection, GuidedDevEnviro
 import { codexPackagedArgs, resolveAgentLauncher } from './cli';
 import { devEnvironmentProfile, saveDevEnvironmentProfile } from './dev-environment';
 import type { DevEnvironmentRunner } from './dev-environment';
+import { removeFolder } from './remove-folder';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
@@ -172,7 +173,7 @@ export class GuidedDevEnvironment {
         candidateId, createdAt: Date.now() });
       return { id, inspection, candidateId, diagnosis: answer.diagnosis.trim(), nextStep: answer.nextStep.trim(),
         citedEvidenceIds: [...new Set(answer.citedEvidenceIds as string[])], createdAt };
-    } finally { rmSync(directory, { recursive: true, force: true }); }
+    } finally { removeFolder(directory); }
   }
 
   apply(input: { adviceId: string; projectId: string; cardId: string }): ReturnType<typeof saveDevEnvironmentProfile> {
