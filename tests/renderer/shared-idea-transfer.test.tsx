@@ -81,7 +81,7 @@ it('shows the way back right after a transfer and again after the next one', asy
 it('is there for a transfer from the Whiteboard alone, where no Trello idea was ever collected', async () => {
   const f = setup({ ideas: [] });
   await f.render();
-  expect(f.host.querySelector('.team-ideas')).toBeNull();
+  expect(f.host.querySelector('.team-ideas')!.textContent).toContain('Noch keine Trello-Ideen');
   expect(f.panel()).not.toBeNull();
 });
 

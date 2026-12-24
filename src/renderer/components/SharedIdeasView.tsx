@@ -23,16 +23,19 @@ interface Props extends ConversationAccessProps {
   onOpenAgents?: () => void;
   onOpenWhiteboard?: (nodeId: string) => void;
   onOpenCard?: (cardId: string) => void;
+  /** Changes with every refresh of the whole app. */
+  refreshed?: number;
 }
 interface Access { memberId: string; destination: string; writable: boolean; propose: boolean; plan: boolean;
   archived: boolean; limitation: ReturnType<typeof planningLimitation> }
 const questions = new Map<string, string>();
 
-function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onOpenCard, access, registerLeaveGuard }: Props & { access: Access }) {
+function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onOpenCard, refreshed = 0, access, registerLeaveGuard }: Props & { access: Access }) {
   const t = ideasCopy[useUiLanguage()];
   const trello = teamTrelloText(useUiLanguage()), planning = planningText(useUiLanguage(), true);
   const [receipt, setReceipt] = useState<TeamTrelloReceipt>();
   const [imports, setImports] = useState(0);
+  const [reloads, setReloads] = useState(0);
   const [transferred, setTransferred] = useState(false);
   const [chosen, setChosen] = useState<string[]>();
   const key = JSON.stringify([workspaceId, projectId, access.memberId]);
@@ -125,7 +128,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
       {writing && <HostedDraftPreview source="manual" {...team} projectId={projectId}
         onDismiss={() => setWriting(false)} onShared={(id, title) => { setReceipt(undefined); setShared({ id, title }); setPublished(id); setWriting(false); }} />}
     </header>}
-    <TeamIdeaCollection version={imports + published} {...team} projectId={projectId} onOpenCard={onOpenCard}
+    <TeamIdeaCollection version={[imports, reloads, refreshed, published].join()} {...team} projectId={projectId} onOpenCard={onOpenCard}
       undo={access.plan ? { justTransferred: transferred, disabled: busy || writing || !!proposal, onBusy: setBusy, onUndone: () => setPublished(crypto.randomUUID()) } : undefined}
       choice={access.plan ? { ids: chosen, set: setChosen } : undefined} />
     {chosen && <div className="team-idea-chosen">
@@ -134,7 +137,7 @@ function TeamIdeas({ workspaceId, projectId, onOpenAgents, onOpenWhiteboard, onO
       {planner}
     </div>}
     {onOpenWhiteboard && typeof window.studio.teamWhiteboard === 'function' &&
-      <SharedIdeaList key={published} {...team} projectId={projectId} disabled={busy || writing}
+      <SharedIdeaList key={published} {...team} projectId={projectId} disabled={busy || writing} refreshed={refreshed} onReload={() => setReloads(value => value + 1)}
         onOpenWhiteboard={onOpenWhiteboard} onOpenCard={onOpenCard} />}
     <h2>{t.private}</h2>
     <p>{access.writable ? t.privacy :

@@ -1146,7 +1146,7 @@ export function App() {
         }}
         onOpenChat={(id, draft) => openCardChat(id, 'team', draft)} onOpenBrowser={() => setView('browser')} onOpenWhiteboard={() => showWhiteboard()}
         onTeam={(nodeId) => { if (nodeId) showWhiteboard(nodeId); else setView('team'); }} />,
-      ideas: () => <SharedIdeasView {...scope} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} onOpenCard={openProjectCard} />,
+      ideas: () => <SharedIdeasView {...scope} refreshed={teamEpoch} onOpenAgents={openAgents} registerLeaveGuard={register.ideas} onOpenWhiteboard={showWhiteboard} onOpenCard={openProjectCard} />,
       whiteboard: () => collaboration('whiteboard'),
       workflows: () => <TeamWorkflowView key={focus?.token} {...scope} initialPlanId={focus?.planId} onOpenCard={openProjectCard} registerLeaveGuard={register.workflows}
         onOpenAgents={openAgents} onOpenDecisions={() => setView('decisions')} />,

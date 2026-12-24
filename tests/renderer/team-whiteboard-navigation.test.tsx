@@ -19,6 +19,7 @@ import { App } from '../../src/renderer/App';
 
 it('routes a member board card link to the same team whiteboard node', async () => {
   const snapshot = vi.fn(() => new Promise(() => undefined));
+  const teamIdeas = vi.fn(async () => ({ projectId: 'project-a', texts: false, ideas: [] }));
   const mount = document.createElement('div'); document.body.append(mount);
   const root = createRoot(mount);
   const priorApi = Object.getOwnPropertyDescriptor(window, 'studio');
@@ -30,6 +31,7 @@ it('routes a member board card link to the same team whiteboard node', async () 
     teamBoard: async () => ({ columns: [{ id: 'todo', name: 'Offen' }],
       cards: [{ id: 'shared-task', title: 'Aufgabe aus dem Team', columnId: 'todo' }] }),
     teamWhiteboard: async () => ({ projectId: 'project-a', nodes: [] }),
+    teamIdeas,
     teamCalendarEvents: async () => ({ projectId: 'project-a', events: [] }),
     teamMemberRunEvents: async () => ({ events: [], hasMore: false }),
     teamProjectMembers: async () => [{ id: 'guest', role: 'editor', projectAccess: 'edit', roleRevision: 0 }],
@@ -82,6 +84,12 @@ it('routes a member board card link to the same team whiteboard node', async () 
     const quickSettings = tools.querySelector<HTMLElement>('summary[aria-label="Schnelleinstellungen"]')!;
     await act(async () => quickSettings.click());
     expect(tools.open).toBe(true);
+    // The refresh of the app also reaches the open ideas.
+    const reads = teamIdeas.mock.calls.length;
+    expect(reads).toBeGreaterThan(0);
+    await act(async () => tools.querySelector<HTMLButtonElement>('button[aria-label="Aktualisieren"]')!.click());
+    expect(teamIdeas).toHaveBeenCalledTimes(reads + 1);
+    if (!tools.open) await act(async () => quickSettings.click());
     await act(async () => tools.querySelector<HTMLButtonElement>('button[aria-label="Agenten"]')!.click());
     expect(tools.open).toBe(false);
     await act(async () => { await import('../../src/renderer/components/SharedAgentView'); });

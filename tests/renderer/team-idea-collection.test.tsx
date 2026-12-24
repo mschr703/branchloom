@@ -5,6 +5,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { SharedIdeasView } from '../../src/renderer/components/SharedIdeasView';
 import { TeamIdeaCollection } from '../../src/renderer/components/TeamIdeaCollection';
 import { LANGUAGE_OPTIONS, type LanguagePreference } from '../../src/renderer/language';
+import { teamTrelloText } from '../../src/renderer/components/team-trello-import-language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { TeamIdeaList, TeamIdeaRow } from '../../src/shared/team-trello';
 import { filterChoice } from './filter-choice';
@@ -82,13 +83,20 @@ it('opens the full text on request, keeps the search and offers another try afte
   expect(f.host.querySelector('.team-idea-text')).toBeNull();
 });
 
-it('stays out of the way for an older team server and an empty collection', async () => {
-  for (const list of [undefined, { projectId: 'p', texts: true, ideas: [] }]) {
-    const f = setup(list);
-    await f.render();
-    expect(f.host.querySelector('.team-ideas')).toBeNull();
-    expect(f.host.querySelector('.shared-boxes')).not.toBeNull();
-  }
+it('stays out of the way for an older team server', async () => {
+  const f = setup(undefined);
+  await f.render();
+  expect(f.host.querySelector('.team-ideas')).toBeNull();
+  expect(f.host.querySelector('.shared-boxes')).not.toBeNull();
+});
+
+it.each(LANGUAGE_OPTIONS)('has its place before anything was shared, with nothing to filter, in $value', async ({ value }) => {
+  const f = setup({ projectId: 'p', texts: false, ideas: [] }, value);
+  await f.render();
+  const section = f.host.querySelector('.team-ideas')!;
+  expect(section.querySelector('h2')!.textContent).toBe(section.getAttribute('aria-label'));
+  expect([...section.querySelectorAll('p')].map(item => item.textContent)).toEqual([teamTrelloText(value)('noneYet')]);
+  expect(section.querySelectorAll('button, input, select')).toHaveLength(1);
 });
 
 it('drops the list when it can no longer be confirmed and loads it again on request', async () => {

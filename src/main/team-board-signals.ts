@@ -27,7 +27,7 @@ function onBoardWrite(db: Database.Database, listener: Listener): () => void {
       if (typeof projectId === 'string') for (const item of added) item(projectId);
       return null;
     });
-    db.exec(['cards', 'columns'].flatMap((table) => ['INSERT', 'UPDATE', 'DELETE'].map((change) =>
+    db.exec(['cards', 'columns', 'team_trello_ideas'].flatMap((table) => ['INSERT', 'UPDATE', 'DELETE'].map((change) =>
       `CREATE TEMP TRIGGER IF NOT EXISTS team_board_${table}_${change.toLowerCase()} AFTER ${change} ON main.${table}
         BEGIN SELECT team_board_written(${change === 'DELETE' ? 'OLD' : 'NEW'}.project_id); END;`)).concat(
       // A running report repeats every few seconds. Only a new state is worth an immediate reload.

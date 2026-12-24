@@ -11,6 +11,7 @@
 .team-idea-filter select { max-width: 220px; }
 .team-ideas .ideas-stage-filter { padding: 10px 0; }
 .team-ideas :is(p, small) { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.team-ideas > header + p { margin-top: 10px; }
 .team-idea-rule { display: block; padding-bottom: 8px; }
 .team-ideas .idea-transfer { margin-bottom: 0; }
 .team-ideas .idea-group { margin-top: 0; }

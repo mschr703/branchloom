@@ -124,6 +124,22 @@ it('reports a new card, a renamed column and a change made on the host itself', 
   await until(() => board.changes().length === 3, 1_000);
 });
 
+it('tells an open idea page about shared ideas right away', async () => {
+  const board = await watch(colleague.credential);
+  const add = store.db.prepare('INSERT INTO team_trello_ideas (id, project_id, source_id, title, description, actor_id, created_at) VALUES (?,?,?,?,?,?,?)');
+  const id = randomUUID(), at = '2026-12-24T10:00:00.000Z', actor = store.db.prepare('SELECT id FROM team_members').pluck().get();
+  const steps = [() => add.run(id, projectId, 'a'.repeat(24), 'Longer opening hours', '', actor, at),
+    () => store.db.prepare('UPDATE team_trello_ideas SET position = 1 WHERE id = ?').run(id),
+    () => store.db.prepare('DELETE FROM team_trello_ideas WHERE id = ?').run(id)];
+  for (const [index, step] of steps.entries()) {
+    const before = Date.now();
+    step();
+    await until(() => board.changes().length === index + 1, 1_000);
+    expect(board.changes()[index]!.at - before).toBeLessThan(1_000);
+    await pause(600);
+  }
+});
+
 it('keeps another project quiet until its regular check', async () => {
   const other = store.createProject({ name: 'Second project', path: mkdtempSync(join(root, 'second-')) });
   addTeamProject(store.db, owner.credential, other.id);

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, RefreshCw, Search } from 'lucide-react';
 import type { TeamWhiteboardNode } from '../../shared/team-whiteboard';
 import { languageLocale } from '../language';
@@ -10,6 +10,10 @@ import './shared-idea-list.css';
 type Scope = Required<TeamReadScope>;
 type Props = Scope & {
   disabled: boolean;
+  /** Changes with every refresh of the whole app. The search stays. */
+  refreshed?: number;
+  /** The button here refreshes the whole page. */
+  onReload?: () => void;
   onOpenWhiteboard(id: string): void;
   onOpenCard?: (id: string) => void;
 };
@@ -42,7 +46,7 @@ async function readBoxes(scope: Scope) {
 
 export function SharedIdeaList(props: Props) {
   const [epoch, setEpoch] = useState(0);
-  return <SharedBoxes {...props} key={epoch} reload={() => setEpoch(value => value + 1)} />;
+  return <SharedBoxes {...props} key={epoch} reload={() => { setEpoch(value => value + 1); props.onReload?.(); }} />;
 }
 
 function SharedBoxes(props: Props & { reload(): void }) {
@@ -51,7 +55,13 @@ function SharedBoxes(props: Props & { reload(): void }) {
   const t = teamKnowledgeText(language);
   const date = new Intl.DateTimeFormat(languageLocale(language), { dateStyle: 'medium' });
   const scope = { workspaceId, projectId, expectedMemberId };
-  const { data, error } = useTeamProjectRead(scope, readBoxes);
+  const { data, error, refresh } = useTeamProjectRead(scope, readBoxes);
+  const seen = useRef(props.refreshed);
+  useEffect(() => {
+    if (seen.current === props.refreshed) return;
+    seen.current = props.refreshed;
+    refresh();
+  }, [props.refreshed]);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
   const [limit, setLimit] = useState(20);

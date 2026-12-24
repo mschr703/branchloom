@@ -83,22 +83,22 @@ it('answers at once and sends quick moves one after the other', async () => {
 });
 
 it('keeps a move when the list is loaded again before the team server has confirmed it', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.useFakeTimers();
   onTestFinished(() => { vi.useRealTimers(); });
   const f = await setup(four);
   await f.press('Ordnen');
+  // Nobody reports changes here, so the list looks by itself.
+  const later = () => act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
   let release = () => {};
   const send = f.orderTeamIdea.getMockImplementation()!;
   f.orderTeamIdea.mockImplementationOnce(async change => { await new Promise<void>(resolve => { release = resolve; }); await send(change); });
   await f.press('Nach unten: Idea a');
-  vi.setSystemTime(Date.now() + 61_000);
-  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  await later();
   expect(f.teamIdeas).toHaveBeenCalledTimes(2);
   expect(f.titles()).toBe('bacd');
   await act(async () => release());
   expect(f.titles()).toBe('bacd');
-  vi.setSystemTime(Date.now() + 61_000);
-  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  await later();
   expect(f.teamIdeas).toHaveBeenCalledTimes(3);
   expect(f.titles()).toBe('bacd');
 });

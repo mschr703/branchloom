@@ -7,11 +7,13 @@ import { glideBlocks } from '../block-glide';
 import { boardLabels } from '../board-language';
 import { knownFilters, matchesKnown, type KnownFilter } from '../idea-filters';
 import { groupIdeas, ideaGroupings, readIdeaSorting, saveIdeaSorting, type IdeaGrouping } from '../idea-groups';
+import { useTeamProjectNews } from '../team-project-news';
 import { useUiLanguage } from '../ui-language';
 import { ActiveFilters } from './FilterMenu';
 import { ideaFilters } from './IdeaFilters';
 import { IdeaGroups } from './IdeaGroups';
 import { IdeaTransferUndo } from './IdeaTransferUndo';
+import { ListGlide } from './ListGlide';
 import { useTeamIdeaOrder } from './TeamIdeaMove';
 import { TeamIdeaDivide, TeamIdeaParts } from './TeamIdeaSplit';
 import { ideasCopy } from './ideas-language';
@@ -22,10 +24,10 @@ import { teamTrelloText } from './team-trello-import-language';
 import { readConfirmedProject } from './useTeamProjectRead';
 import './team-idea-collection.css';
 
-const PAGE = 24, REFRESH_AFTER = 60_000;
+const PAGE = 24;
 type Stage = 'open' | 'board' | 'all';
 type Props = TeamTrelloScope & {
-  /** Changes after an import or a transfer. The list then loads again and keeps its filters. */
+  /** Changes after an import, a transfer or a refresh of the page. The list then loads again and keeps its filters. */
   version?: string;
   /** Only for whoever may release plans. Right after a transfer the way back also stands above the open ideas. */
   undo?: { justTransferred: boolean; disabled: boolean; onBusy(busy: boolean): void; onUndone(): void };
@@ -53,22 +55,23 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
   const [done, setDone] = useState<'done' | 'undone'>();
   /** The idea that gets the focus as soon as the list shows it. */
   const next = useRef<string>(undefined);
-  useEffect(() => {
+  /** Two reads can overlap. An older answer never replaces a newer one. */
+  const reads = useRef({ asked: 0, shown: 0 });
+  async function load(quiet?: true) {
     if (typeof window.studio.teamIdeas !== 'function') return;
-    let active = true, loadedAt = 0;
-    async function load() {
-      loadedAt = Date.now();
-      const before = order.changes();
-      try {
-        const { data } = await readConfirmedProject({ workspaceId, projectId, expectedMemberId }, scope => window.studio.teamIdeas(scope));
-        if (active && before === order.changes()) setResult({ list: data });
-      } catch { if (active) setResult({ failed: true }); }
-    }
-    // The list can be large, so it follows the window instead of a timer. The page around it keeps checking the access.
-    const focus = () => { if (Date.now() - loadedAt > REFRESH_AFTER) void load(); };
+    const read = ++reads.current.asked, before = order.changes();
+    try {
+      const { data } = await readConfirmedProject({ workspaceId, projectId, expectedMemberId }, scope => window.studio.teamIdeas(scope));
+      if (read <= reads.current.shown || before !== order.changes()) return;
+      reads.current.shown = read;
+      setResult({ list: data });
+    } catch { if (!quiet && read > reads.current.shown) setResult({ failed: true }); }
+  }
+  // Nobody asked for a look in the background, so a failed one changes nothing. The page around the list keeps checking the access.
+  useTeamProjectNews(workspaceId, projectId, () => void load(true));
+  useEffect(() => {
     void load();
-    window.addEventListener('focus', focus);
-    return () => { active = false; window.removeEventListener('focus', focus); };
+    return () => { reads.current.shown = reads.current.asked; };
   }, [workspaceId, projectId, expectedMemberId, version, epoch]);
 
   const list = result?.list, ideas = list?.ideas ?? [];
@@ -151,22 +154,30 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
     <IdeaTransferUndo key={stage} projectId={projectId} team={{ workspaceId, expectedMemberId }} language={language} ideas={version} disabled={undo.disabled}
       onBusy={undo.onBusy} onUndone={async () => undo.onUndone()} onOpenCard={cardId => onOpenCard?.(cardId)}
       onShowOpen={stage === 'open' ? undefined : () => showAll('open')} />;
-  if (!ideas.length) return wayBack || null;
+  if (!list) return wayBack || null;
+  // Somebody else may share or take ideas while the page is open.
+  const glide = <ListGlide on={ideas.map(idea => idea.id + Number(idea.taken)).join()} within=".team-ideas" />;
+  const again = <button type="button" className="icon-button" onClick={reload} aria-label={common('refresh')} title={common('refresh')}><RefreshCw size={15} aria-hidden /></button>;
+  if (!ideas.length) return <section className="team-ideas" aria-label={trello('collection')}>{glide}
+    <header><h2>{trello('collection')}</h2>{again}</header>
+    <p>{trello('noneYet')}</p>
+    {wayBack}
+  </section>;
   const block = (idea: TeamIdeaRow) => <TeamIdea key={idea.id} idea={idea} scope={{ workspaceId, projectId, expectedMemberId }} locale={locale} onOpenCard={onOpenCard} listed={by === 'list'}
     pick={picked && <label className="team-idea-pick">{stageOf(idea) === 'open' && <input type="checkbox" checked={picked.has(idea.id)}
       aria-label={t.select + ' · ' + idea.title} onChange={event => pick([idea], event.target.checked)} />}</label>}
     {...(active && { row: order.row(idea), controls: order.controls(idea) })}
     parts={idea.split && <TeamIdeaParts split={idea.split} find={id => ideas.find(item => item.id === id)} onShow={item => show(item.id, stageOf(item))} onUndo={() => reunite(idea.id)} onFailed={reload} />}
-    {...(list!.divide && !active && !choosing && !idea.taken && !idea.split && { divide: { editing: idea.id === dividing, onFailed: reload, onSplit: parts => split(idea.id, parts),
+    {...(list.divide && !active && !choosing && !idea.taken && !idea.split && { divide: { editing: idea.id === dividing, onFailed: reload, onSplit: parts => split(idea.id, parts),
       onEditing(value) { setDone(undefined); setDividing(value ? idea.id : undefined); } } })} />;
-  return <section className="team-ideas" aria-label={trello('collection')}>
+  return <section className="team-ideas" aria-label={trello('collection')}>{glide}
     <header>
       <h2>{trello('collection')} <span>{ideas.length}</span></h2>
       {choice && !choosing && stage === 'open' && !editing && !active && hits.length > 0 &&
         <button type="button" ref={start} className="text-button team-idea-start" onClick={() => choice.set([])}>{t.select}</button>}
       {mayArrange && <button type="button" className="text-button team-idea-arrange" onClick={() => { setArranging(!active); setLost(false); }}>
         {trello(active ? 'arranged' : 'arrange')}</button>}
-      <button type="button" className="icon-button" onClick={reload} aria-label={common('refresh')} title={common('refresh')}><RefreshCw size={15} aria-hidden /></button>
+      {again}
     </header>
     <div className="team-idea-filter">
       <input type="search" value={query} aria-label={trello('searchIdeas')} placeholder={trello('searchIdeas')}
@@ -187,7 +198,7 @@ export function TeamIdeaCollection({ workspaceId, projectId, expectedMemberId, v
     </div>
     {wayBack}
     {knownOptions && <small className="team-idea-rule">{trello('ownReview')}</small>}
-    {!list!.texts && <small className="team-idea-rule">{trello('textsFor')}</small>}
+    {!list.texts && <small className="team-idea-rule">{trello('textsFor')}</small>}
     {active && <small className="team-idea-rule">{trello('orderFor')}</small>}
     {lost && <p role="alert" className="team-idea-lost">{trello('orderLost')}</p>}
     <p className="sr-only" aria-live="polite">{active ? order.placed : done && ideaSplitText(language, true)(done)}</p>
