@@ -30,6 +30,7 @@ const words = {
     '暂时无法读取你的提问。', 'Ваши промпты сейчас недоступны.'),
   failedTeam: line('Die Prompts vom Team sind gerade nicht lesbar.', 'The team’s prompts cannot be read right now.',
     'Les prompts de l’équipe sont illisibles pour le moment.', '暂时无法读取团队的提问。', 'Промпты команды сейчас недоступны.'),
+  checking: line('Vorlage wird geprüft…', 'Checking the prompt…', 'Vérification du modèle…', '正在检查模板…', 'Проверяем шаблон…'),
   retry: line('Neu laden', 'Reload', 'Actualiser', '重新加载', 'Обновить'),
   back: line('Zur Liste', 'Back to list', 'Retour à la liste', '返回列表', 'К списку'),
   card: line('Karte', 'Card', 'Carte', '卡片', 'Карточка'),

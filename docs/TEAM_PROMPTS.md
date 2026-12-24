@@ -10,6 +10,8 @@ A prompt only fills a draft. Nothing is sent and no agent starts until you send 
 
 If the selected run ends or the chat changes between private and team access while the prompt is open, choose the recipient again. Your entries stay in the form. Losing project access closes the form and clears the entries.
 
+Before opening a draft, Branchloom checks the saved version of a personal prompt or confirms that the team still publishes the same template. The team check sends no filled values. If the template changed, reload the list and review it again.
+
 ## Draft a private question
 
 In the private project chat, choose an agent and open **Prompts**. Search by title or description, use the arrow keys to select a result and press Enter to put the question in the composer. Escape closes the list. An existing draft stays in place. The team conversation has no prompt picker.
