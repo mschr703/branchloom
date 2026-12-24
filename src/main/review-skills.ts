@@ -122,6 +122,9 @@ function checkedCriteria(role: SpecialistRole, criteria: string[]): ReviewCriter
   return { role, criteria };
 }
 
+/** Shared questions follow the same limits as the ones an agent may read here. */
+export function assertShareableCriteria(role: SpecialistRole, criteria: string[]): void { checkedCriteria(role, criteria); }
+
 export function reviewSkillContext(selected: ReviewCriteria[] | undefined) {
   if (!selected?.length) return '';
   const data = selected.map(({ role, criteria }) => checkedCriteria(role, criteria));

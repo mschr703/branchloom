@@ -984,6 +984,8 @@ export interface StudioAPI {
   designCheck<T extends import('./design-check').DesignCheckRequest>(input: T): Promise<import('./design-check').DesignCheckAnswer<T>>;
   teamCardCheck<T extends import('./team-card-check').TeamCheckRequest | import('./team-card-check').TeamSettingsRequest>(input: T): Promise<import('./team-card-check').TeamCheckAnswer<T>>;
   customRoles(input: import('./custom-roles').RoleRequest): Promise<import('./custom-roles').RoleLibrary>;
+  /** What the project's members share. Reading or changing it never installs anything on a device. */
+  teamExtensions(input: import('./team-extensions').TeamExtensionRequest): Promise<import('./team-extensions').TeamExtensionResult>;
   extensionCatalog(): Promise<import('./extensions').ExtensionState[]>;
   changeExtension(input: import('./extensions').ExtensionChange): Promise<import('./extensions').ExtensionState[]>;
   repositoryReport(projectId: string): Promise<import('./extensions').RepositoryStats>;

@@ -10,6 +10,8 @@ import { teamProfile, saveTeamProfile } from './team-profile';
 import { sharedProjectTitle, teamProjectProfile } from './team-project-profile';
 import { checkedTeamPromptRequest, teamPromptFull } from '../shared/team-prompts';
 import { teamPrompts } from './team-prompts';
+import { checkedTeamExtensionRequest, teamExtensionBytes, teamExtensionFull, teamExtensionUnsafe } from '../shared/team-extensions';
+import { teamExtensions } from './team-extensions';
 import { projectProfileTaken, projectProfileConflict } from '../shared/team-project-profile';
 import type { AddressInfo } from 'node:net';
 import { dirname } from 'node:path';
@@ -829,6 +831,19 @@ export class TeamCoordinatorHttp {
         if (input.projectId !== projectId || (!read && input.operation.action === 'read')) throw Error('Invalid request body');
         if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
         return reply(response, 200, teamPrompts(this.store.db, actorCredential, input));
+      }
+      const extensions = /^\/v1\/projects\/([0-9a-f-]{36})\/extensions$/.exec(path);
+      if (extensions && (request.method === 'GET' || request.method === 'POST')) {
+        const projectId = extensions[1]!;
+        if (!UUID.test(projectId) || request.url !== path || request.headers['content-encoding']) throw Error('Invalid request body');
+        const read = request.method === 'GET';
+        if (!read && this.allowProjectWrite && !projectRevision?.trim()) throw new ProjectWriteDenied();
+        const actor = requireTeamProjectCapability(this.store.db, actorCredential, projectId, 'read');
+        const input = checkedTeamExtensionRequest(read ? { projectId, workspaceId: actor.workspaceId,
+          expectedMemberId: actor.id, operation: { action: 'read' } } : await body(request, teamExtensionBytes));
+        if (input.projectId !== projectId || (!read && input.operation.action === 'read')) throw Error('Invalid request body');
+        if (this.hostedAccountsRequired) requireHostedAccount(this.store.db, actorCredential);
+        return reply(response, 200, teamExtensions(this.store.db, actorCredential, input));
       }
       const projectProfile = /^\/v1\/projects\/([0-9a-f-]{36})\/project-profile$/.exec(path);
       if (projectProfile && (request.method === 'GET' || request.method === 'POST')) {
@@ -1782,8 +1797,10 @@ export class TeamCoordinatorHttp {
         reply(response, 409, { error: 'Team data changed. Reload before retrying.', dataState: this.dataState });
       } else if (message === LIVE_LIMIT || message === LIVE_DENIED || message === LIVE_CHANGED) {
         reply(response, message === LIVE_LIMIT ? 429 : message === LIVE_DENIED ? 403 : 409, { error: message });
-      } else if (message === teamPromptFull) {
+      } else if (message === teamPromptFull || message === teamExtensionFull) {
         reply(response, 422, { error: message });
+      } else if (message === teamExtensionUnsafe) {
+        reply(response, 400, { error: message });
       } else if (message === BOARD_STREAM_LIMIT) {
         reply(response, 429, { error: message });
       } else if (message === profileChanged || message === profileTaken || message === PROOF_UNAVAILABLE ||

@@ -17,10 +17,11 @@ import { RequestedPlanning } from './components/ProjectPlanning';
 import { RemoteTeamBoardView } from './components/RemoteTeamBoardView';
 import { ConversationPlanProvider } from './components/ConversationPlan';
 import { SketchHandoff } from './sketch-handoff';
-import { ExtensionCatalog, type LibraryPanel } from './components/ExtensionCatalog';
+import { ExtensionCatalog, MissingExtensions, type LibraryPanel } from './components/ExtensionCatalog';
 import { ProjectDetailsButton, ProjectDialog } from './components/TeamProjectProfile';
 import { projectScopeKey } from './project-marks';
 import { useCloudPlan } from './use-cloud-plan';
+import { useTeamExtensions } from './team-extensions';
 import { DeviceRunsDialog, type DeviceRunTarget } from './components/DeviceRunsDialog';
 import { DeviceRunsLink } from './components/DeviceRunsLink';
 import { questionJumpCopy } from './components/QuestionJumpSetting';
@@ -269,6 +270,11 @@ export function App() {
   // Wait for the link. A project hosted here for a team only changes through that team.
   const projectProfile = teamProfile ?? (!remoteBoard && projectId && localLink && !localLink.workspaceId && !localLink.error ? { projectId } : undefined);
   const canChangeProfile = !teamProfile || connection?.role === 'owner';
+  const extensionProject = accessLost ? undefined : !remoteBoard ? projectId ? { projectId } : undefined
+    : remoteMemberId ? { projectId: remoteBoard.projectId, team: { workspaceId: remoteBoard.workspaceId, expectedMemberId: remoteMemberId } } : undefined;
+  const sharedExtensions = useTeamExtensions(connection && selectedProject && !accessLost
+    ? { workspaceId: connection.workspaceId, projectId: selectedProject, expectedMemberId: connection.memberId } : undefined,
+    extensionProject, !!activeTeamProject?.archived);
   const cloudChat = !!(remoteBoard && showCloud && remoteMemberId && !accessLost && window.studio.supportsDeviceManager?.());
   const teamRequest = useRef(0);
   const joining = useRef<{ workspaceId: string; token: number } | null>(null);
@@ -1251,7 +1257,7 @@ export function App() {
         <ToolbarMenu className="project-actions" listClassName="project-actions-menu"
           summary={<><FolderCog size={16} aria-hidden />{ui('projectActions')}<ChevronDown size={14} aria-hidden /></>}>
           {projectProfile && <ProjectDetailsButton editable={canChangeProfile} onOpen={() => setProjectDetailsOpen(true)} />}
-          {selectedProject && <button type="button" onClick={() => setExtensionsOpen(true)}><Puzzle size={15} aria-hidden /> {extensionsLabel[language]}</button>}
+          {selectedProject && <button type="button" onClick={() => setExtensionsOpen(true)}><Puzzle size={15} aria-hidden /> {extensionsLabel[language]}<MissingExtensions shared={sharedExtensions} language={language} /></button>}
           <button type="button" onClick={() => identity.open({ page: 'teams' })}><Cloud size={15} aria-hidden /> {accountText(language)('teams')}</button>
           <button type="button" onClick={() => setCreatingProject(true)}><Plus size={15} aria-hidden /> {ui('addFolder')}</button>
           <button type="button" onClick={() => void previewProjectPackage()}><Upload size={15} aria-hidden /> {ui('importPackage')}</button>
@@ -1268,8 +1274,7 @@ export function App() {
       {selectedProject && <DeviceRunsLink language={language} onOpen={() => setDeviceRunsOpen(true)} />}
     </aside>
 
-    {extensionsOpen && <ExtensionCatalog language={language} project={accessLost ? undefined : !remoteBoard ? projectId ? { projectId } : undefined
-      : remoteMemberId ? { projectId: remoteBoard.projectId, team: { workspaceId: remoteBoard.workspaceId, expectedMemberId: remoteMemberId } } : undefined} onClose={() => setExtensionsOpen(false)}
+    {extensionsOpen && <ExtensionCatalog language={language} project={extensionProject} shared={sharedExtensions} onClose={() => setExtensionsOpen(false)}
       onManage={(remoteBoard || localSnapshot) && !accessLost ? panel => {
         if (setView('agents')) {
           setLibraryTarget({panel});
@@ -1337,7 +1342,7 @@ export function App() {
               <button type="button" disabled={accessLost} aria-current={view === 'browser' && !resultPage ? 'page' : undefined}
                 onClick={() => setView('browser')} aria-label={viewName('browser', language)}><Globe2 size={17} aria-hidden />{viewName('browser', language)}</button>
               {projectProfile && <ProjectDetailsButton className="mobile-extensions" size={17} editable={canChangeProfile} onOpen={() => setProjectDetailsOpen(true)} />}
-              <button type="button" className="mobile-extensions" onClick={() => setExtensionsOpen(true)}><Puzzle size={17} aria-hidden />{extensionsLabel[language]}</button>
+              <button type="button" className="mobile-extensions" onClick={() => setExtensionsOpen(true)}><Puzzle size={17} aria-hidden />{extensionsLabel[language]}<MissingExtensions shared={sharedExtensions} language={language} /></button>
               <button type="button" className="mobile-extensions" onClick={() => setDeviceRunsOpen(true)}><MonitorPlay size={17} aria-hidden />{deviceRunCopy(language).title}</button>
             </>}
             <button className="icon-button" type="button" title={ui('settings')} aria-label={ui('settings')} disabled={teamEntryBusy} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => openSettings()}><Settings2 size={17} aria-hidden="true" />{selectedProject && ui('settings')}</button>

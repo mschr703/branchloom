@@ -80,6 +80,7 @@ import { DeviceManagerService } from './device-manager';
 import { ProjectPlanningService } from './project-planning-service';
 import { PersonalPrompts } from './personal-prompts';
 import { desktopTeamPrompts } from './team-prompts-desktop';
+import { desktopTeamExtensions } from './team-extensions';
 import { projectChatSettings, requireProjectRecipient } from './project-chat-recipient';
 import { acceptTeamTrelloIdeas, previewTeamTrelloIdeas } from './team-trello-import';
 import { BoardReviewService } from './board-review-service';
@@ -2094,6 +2095,7 @@ function installIpc(): void {
   bind('designCheck', (input: DesignCheckRequest) => designChecks.handle(input));
   bind('teamCardCheck', (input: Parameters<StudioAPI['teamCardCheck']>[0]) => teamReviewAutomation.handle(input));
   bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
+  bind('teamExtensions', (input: Parameters<StudioAPI['teamExtensions']>[0]) => desktopTeamExtensions(teamRemoteClient, input));
   bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));
   const extensions = new DeviceExtensions(db);
   const resultModels = new ResultModelService(db, agentSetup, undefined, undefined,

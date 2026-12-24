@@ -22,6 +22,9 @@ import { checkedProfileChange, profileBodyLimit, profileChanged, profileInvalid,
   validProfileName, validProfilePicture, validProfileRevision, type MemberProfile, type ProfileChange, type ProfileScope } from '../shared/team-profile';
 import { checkedProjectProfile, checkedProjectProfileInput, projectProfileTaken, type ProjectProfileInput } from '../shared/team-project-profile';
 import { checkedTeamPromptLibrary, checkedTeamPromptRequest, teamPromptFull, type TeamPromptRequest } from '../shared/team-prompts';
+import { checkedTeamExtensionRequest, teamExtensionConflict, teamExtensionFull, teamExtensionUnsafe, teamExtensionUnsupported,
+  type TeamExtensionRequest } from '../shared/team-extensions';
+import { assertShareableExtension, readableTeamExtensions } from './team-extensions';
 import { assertShareablePrompt } from './team-prompts-safety';
 import type { TeamAgentBase, TeamAgentScope, PublishTeamAgentBase, TeamAgentStartGrant, TeamAgentStartResult } from '../shared/team-agent-setup';
 import { checkedPlanRequest, checkedPlanLibrary, type TeamPlanLibrary, type TeamWorkflowPlanRequest } from '../shared/team-workflow-plan';
@@ -3096,6 +3099,14 @@ export class TeamRemoteClient {
     }
   }
 
+  async teamExtensions(input: TeamExtensionRequest) {
+    const request = checkedTeamExtensionRequest(input);
+    const { operation } = request;
+    if (operation.action === 'put') assertShareableExtension(operation.item);
+    return readableTeamExtensions(await this.projectRead(request, '/v1/projects/' + request.projectId + '/extensions',
+      operation.action === 'read' ? undefined : { ...request }), request);
+  }
+
   async projectProfile(input: ProjectProfileInput) {
     const request = checkedProjectProfileInput(input);
     if (request.change && sharedTeamTitle(request.change.name) !== request.change.name) throw Error('Invalid request body');
@@ -3861,6 +3872,12 @@ export class TeamRemoteClient {
       if (response.status === 409) throw Error(questionChanged);
     }
     if (response.status === 422 && path.endsWith('/prompt-templates')) throw Error(teamPromptFull);
+    if (!response.ok && path.endsWith('/extensions')) {
+      if ([404, 405, 501].includes(response.status)) throw Error(teamExtensionUnsupported);
+      if (response.status === 409) throw Error(teamExtensionConflict);
+      if (response.status === 422) throw Error(teamExtensionFull);
+      if (response.status === 400) throw Error(teamExtensionUnsafe);
+    }
     if (!response.ok && path.endsWith('/project-profile')) {
       if (response.status === 404) throw Error(profileUnavailable);
       if (response.status === 422) throw Error(projectProfileTaken);

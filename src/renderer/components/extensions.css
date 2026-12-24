@@ -53,6 +53,30 @@ dialog.extension-library {
 .extension-mission { white-space: pre-line; }
 .extension-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .extension-library article ul { padding-inline-start: 18px; margin-block: 6px 12px; }
+/* The project's shared list. A dot and words name the state, so color never carries it alone. */
+.extension-count {
+  margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--surface-3); color: var(--text);
+  font-size: 12px; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums;
+}
+.extension-list .extension-note { margin: 0; padding: 18px 0; }
+.extension-note[role=alert] { color: var(--danger); }
+.extension-library .extension-group { margin: 14px 0 0; padding: 14px 0 0; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
+.extension-library .extension-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin-top: 6px; }
+.extension-library .extension-facts small { margin: 0; }
+.extension-library .extension-state { display: inline-flex; align-items: center; gap: 7px; }
+.extension-state::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--muted); }
+.extension-state[data-state=active]::before { border-color: var(--positive); background: var(--positive); }
+.extension-state:is([data-state=missing],[data-state=differs])::before { border-color: var(--accent); }
+.extension-library .extension-state:is([data-state=missing],[data-state=differs]) { color: var(--text); }
+.extension-share, .extension-setup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.extension-share p { flex: 1 1 100%; }
+.extension-setup { align-items: end; }
+.extension-setup label { display: grid; gap: 4px; flex: 1 1 100%; max-width: 360px; font-size: 13px; color: var(--muted); }
+.extension-setup + .extension-drop, .extension-also { display: flex; margin-top: 12px; }
+.extension-also { align-items: center; gap: 8px; margin-bottom: 12px; font-size: 14px; }
+.extension-yours[open] { padding: 12px 0 4px; }
+.extension-yours summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.extension-yours[open] summary { margin-bottom: 8px; }
 .extension-library button, .repository-report summary { cursor: pointer; }
 .extension-library :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .repository-report ul { display: flex; gap: 8px 20px; flex-wrap: wrap; padding: 8px 0; list-style: none; color: var(--muted); }

@@ -788,6 +788,7 @@ const studio: StudioAPI = {
   designCheck: input => invoke('designCheck', input),
   teamCardCheck: input => invoke('teamCardCheck', input),
   customRoles: input => invoke('customRoles', input),
+  teamExtensions: input => invoke('teamExtensions', input),
   extensionCatalog: () => invoke('extensionCatalog'),
   changeExtension: input => invoke('changeExtension', input),
   repositoryReport: id => invoke('repositoryReport', id),
