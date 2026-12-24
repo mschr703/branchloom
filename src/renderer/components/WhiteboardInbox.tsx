@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Eye, EyeOff, SquareArrowRight, SquareKanban, X } from 'lucide-react';
+import { Eye, EyeOff, Search, SquareArrowRight, SquareKanban, X } from 'lucide-react';
 import type { ProjectSnapshot, WhiteboardSnapshot } from '../../shared/types';
 import { whiteboardInbox, type WaitingCard } from '../../shared/whiteboard-inbox';
 import { useWhiteboardInboxText } from './whiteboard-inbox-language';
@@ -114,7 +114,7 @@ export function WhiteboardInbox({ inbox, team, blocked, busy, placed, onPlace, o
       <button type="button" className="wb-inbox-icon" data-wb-inbox="close" title={t.close} aria-label={t.close} onClick={() => setOpen(false)}><X size={16} aria-hidden="true" /></button></header>
     <p className="wb-inbox-note" role="status">{blocked || (done ? t.placed(done.title, done.where) : waiting.length ? t.hint : '')}</p>
     {waiting.length > 0 && long ? <div className="wb-inbox-search">
-      <input type="search" value={query} aria-label={t.search} placeholder={t.searchFor} onChange={event => { setQuery(event.target.value); setLimit(PORTION); }} />
+      <Search size={15} aria-hidden="true" /><input type="search" value={query} aria-label={t.search} placeholder={t.searchFor} onChange={event => { setQuery(event.target.value); setLimit(PORTION); }} />
       {words && found.length > 1 ? <button type="button" className="text-button" data-wb-inbox="hide-all" disabled={busy} onClick={() => { onHide(found.map(card => card.id), true); setQuery(''); }}>{t.hideAll(found.length)}</button> : null}
     </div> : null}
     <div className="wb-inbox-scroll">

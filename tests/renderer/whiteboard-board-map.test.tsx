@@ -72,7 +72,7 @@ describe('Whiteboard Board map', () => {
     const snapshot = { ...initial, cards: [card('one'), card('info', 'todo', 1)] };
     await act(async () => root.render(<WhiteboardBoardMap snapshot={snapshot} board={{ nodes: [], edges: [], hiddenCardIds: ['info'] }}
       disabled={false} onBusyChange={() => {}} onReload={async () => {}} label="Alle nach Spalten" />));
-    expect(field('preview').textContent).toBe('Alle nach Spalten · 1');
+    expect(field('preview').textContent).toBe('Alle nach Spalten');
     await click('preview');
     expect(Array.from(host.querySelectorAll('.wb-board-map-list li'), title => title.textContent)).toEqual(['Card one']);
     await click('auto');

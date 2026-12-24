@@ -252,6 +252,7 @@ describe('notification center', () => {
     const host = document.createElement('div'); document.body.append(host);
     const root = createRoot(host);
     const onOpenTeamDiscussion = vi.fn();
+    const onTeamUnread = vi.fn();
     const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     const first = message('66666666-6666-4666-8666-666666666666');
@@ -269,24 +270,25 @@ describe('notification center', () => {
     } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
-      await act(async () => { root.render(<NotificationCenter activeProjectId={projectId} onOpenTeamDiscussion={onOpenTeamDiscussion}
+      await act(async () => { root.render(<NotificationCenter activeProjectId={projectId} onOpenTeamDiscussion={onOpenTeamDiscussion} onTeamUnread={onTeamUnread}
         onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
       expect(readTeamBaselines(window.localStorage)).toContain(`${workspaceId}:${memberId}:${projectId}`);
       expect(readSeenTeamMessages(window.localStorage)).toContain(`${workspaceId}:${memberId}:${projectId}:${first.id}`);
-      expect(host.querySelector('.notification-count')).toBeNull();
+      expect(onTeamUnread).toHaveBeenLastCalledWith(null);
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
-      expect(host.querySelector('.notification-count')?.textContent).toBe('1');
+      expect(onTeamUnread).toHaveBeenLastCalledWith(expect.objectContaining({ count: 1 }));
+      expect(host.querySelector('.notification-count')).toBeNull();
       expect(host.textContent).toContain('Team · aktuelles Projekt');
       expect(host.textContent).not.toContain('Review the plan');
       await act(async () => { window.dispatchEvent(new CustomEvent('branchloom:team-discussion-read', {
         detail: { workspaceId, projectId, memberId, messageIds: [first.id, second.id] },
       })); });
-      expect(host.querySelector('.notification-count')).toBeNull();
+      expect(onTeamUnread).toHaveBeenLastCalledWith(null);
       expect(readSeenTeamMessages(window.localStorage)).toContain(`${workspaceId}:${memberId}:${projectId}:${second.id}`);
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
       expect(host.textContent).not.toContain('Team · aktuelles Projekt');
-      expect(host.querySelector('.notification-count')).toBeNull();
+      expect(onTeamUnread).toHaveBeenLastCalledWith(null);
       expect(onOpenTeamDiscussion).not.toHaveBeenCalled();
     } finally {
       await act(async () => { root.unmount(); });
@@ -342,6 +344,7 @@ describe('notification center', () => {
     const previousApi = Object.getOwnPropertyDescriptor(window, 'studio');
     const previousAct = Object.getOwnPropertyDescriptor(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     const onOpenTeamDiscussion = vi.fn();
+    const onTeamUnread = vi.fn();
     window.localStorage.setItem('branchloom:team-discussion-baseline:v1',
       JSON.stringify([`${workspaceId}:${memberId}:${projectId}`]));
     Object.defineProperty(window, 'studio', { configurable: true, value: {
@@ -355,14 +358,14 @@ describe('notification center', () => {
     } });
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
-      await act(async () => { root.render(<NotificationCenter activeProjectId={projectId} onOpenTeamDiscussion={onOpenTeamDiscussion}
+      await act(async () => { root.render(<NotificationCenter activeProjectId={projectId} onOpenTeamDiscussion={onOpenTeamDiscussion} onTeamUnread={onTeamUnread}
         onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
-      expect(host.querySelector('.notification-count')?.textContent).toBe('1');
+      expect(onTeamUnread).toHaveBeenLastCalledWith(expect.objectContaining({ count: 1 }));
       await act(async () => { host.querySelector<HTMLButtonElement>('.notification-trigger')!.click(); });
       expect(host.textContent).toContain('Team · aktuelles Projekt');
       await act(async () => { root.render(<NotificationCenter activeProjectId="99999999-9999-4999-8999-999999999999"
-        onOpenTeamDiscussion={onOpenTeamDiscussion} onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
-      expect(host.querySelector('.notification-count')).toBeNull();
+        onOpenTeamDiscussion={onOpenTeamDiscussion} onTeamUnread={onTeamUnread} onOpenItem={() => undefined} onOpenInbox={() => undefined} />); });
+      expect(onTeamUnread).toHaveBeenLastCalledWith(null);
       expect(host.textContent).not.toContain('Team · aktuelles Projekt');
       expect(host.textContent).not.toContain('Review the plan');
     } finally {

@@ -145,7 +145,8 @@ export function BoardMapPanel({ preview, disabled, busy, onSync, added, error, c
         setOpen(!open);
       }}>
       {error || full || project?.blocked || project?.error ? <CircleAlert size={16} aria-hidden="true" /> : <Columns2 size={16} aria-hidden="true" />}
-      {busy || project?.saving ? tx('Speichert…') : label ?? tx('Board-Karten')}{missing ? ' · ' + missing : ''}
+      {/* The heading of the tray counts the waiting cards. This placement also takes finished ones, so a second number would only confuse. */}
+      {busy || project?.saving ? tx('Speichert…') : label ?? tx('Board-Karten')}{missing && !label ? ' · ' + missing : ''}
     </button>
     {!open && error && <span role="alert" className="sr-only">{error}</span>}
     {open && <div id={panelId} className="wb-board-map-panel" role="group" aria-label={label ?? tx('Board-Karten')} aria-busy={busy || team?.checking || project?.saving}>

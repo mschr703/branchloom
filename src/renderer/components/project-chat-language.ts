@@ -365,6 +365,7 @@ const labels = {
   chatScope: { de: 'Projektgespräch Bereich', en: 'Project chat scope', fr: 'Portée de la discussion', 'zh-CN': '项目聊天范围', ru: 'Область чата проекта' },
   private: { de: 'Privat', en: 'Private', fr: 'Privé', 'zh-CN': '私人', ru: 'Личный' },
   team: { de: 'Team', en: 'Team', fr: 'Équipe', 'zh-CN': '团队', ru: 'Команда' },
+  newTeamMessages: { de: 'Neue Teamnachrichten', en: 'New team messages', fr: 'Nouveaux messages de l’équipe', 'zh-CN': '新的团队消息', ru: 'Новые сообщения команды' },
   privateManager: { de: 'Privater Manager', en: 'Private manager', fr: 'Gestionnaire privé', 'zh-CN': '私人管理器', ru: 'Личный менеджер' },
   teamChat: { de: 'Teamchat', en: 'Team chat', fr: 'Discussion d’équipe', 'zh-CN': '团队聊天', ru: 'Чат команды' },
   closeChat: { de: 'Projektgespräch schließen', en: 'Close project chat', fr: 'Fermer la discussion du projet', 'zh-CN': '关闭项目聊天', ru: 'Закрыть чат проекта' },

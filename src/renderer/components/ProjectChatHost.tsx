@@ -3,6 +3,7 @@ import { feedCopy } from './agent-feed-copy';
 import { projectChatText } from './project-chat-language';
 import { chatWindowText } from './project-chat-window-language';
 import { useProjectChatWindow, type ChangeChatSide } from './useProjectChatWindow';
+import { shortCount } from './ProjectChatLauncher';
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { Bot, LockKeyhole, Maximize2, Minimize2, PanelRightClose, PanelRightOpen, UsersRound, X } from 'lucide-react';
 
@@ -19,13 +20,15 @@ interface Props {
   onAgents?: () => void;
   onReturnToTeam?: () => void;
   unread?: number;
+  /** New messages of other members. */
+  teamUnread?: number;
   onScope?: (scope: 'team' | 'private') => void;
 }
 
 const keys = 'ArrowLeft ArrowRight ArrowUp ArrowDown Home';
 
 /** Keep one non-modal conversation mounted while the user works on the board. */
-export function ProjectChatHost({ page, open, side, onSideChange, onClose, children, scope, onScope, onAgents, onReturnToTeam, unread, projectName, privateManager }: Props) {
+export function ProjectChatHost({ page, open, side, onSideChange, onClose, children, scope, onScope, onAgents, onReturnToTeam, unread, teamUnread, projectName, privateManager }: Props) {
   const language = useUiLanguage();
   const t = projectChatText[language];
   const text = chatWindowText(language);
@@ -39,6 +42,7 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
   const sideAction = text(attached ? 'float' : 'dock');
   const movable = floating && !frame.maximized;
   const maximize = text(frame.maximized ? 'restore' : 'maximize');
+  const news = !!teamUnread && <span className="chat-unread" aria-label={t.newTeamMessages + ' · ' + teamUnread}>{shortCount(teamUnread)}</span>;
   useLayoutEffect(() => {
     const dialog = layer.current!;
     const previous = document.activeElement;
@@ -121,13 +125,13 @@ export function ProjectChatHost({ page, open, side, onSideChange, onClose, child
             <button type="button" aria-current={scope === 'private' ? 'page' : undefined} onClick={() => onScope('private')}>
               <LockKeyhole size={15} aria-hidden="true" />{t.private}</button>
             <button type="button" aria-current={scope === 'team' ? 'page' : undefined} onClick={() => onScope('team')}>
-              <UsersRound size={16} aria-hidden="true" />{t.team}</button>
+              <UsersRound size={16} aria-hidden="true" />{t.team}{news}</button>
           </> : scope === 'agents' ? <button type="button" onClick={onReturnToTeam}>
-            <UsersRound size={16} aria-hidden />{t.team}</button> : privateManager ? <strong><LockKeyhole size={15} aria-hidden="true" />{t.privateManager}</strong>
+            <UsersRound size={16} aria-hidden />{t.team}{news}</button> : privateManager ? <strong><LockKeyhole size={15} aria-hidden="true" />{t.privateManager}</strong>
             : <strong><UsersRound size={17} aria-hidden="true" />{t.teamChat}</strong>}
           {onAgents && <button className="agent-feed-tab" type="button" aria-current={scope === 'agents' ? 'page' : undefined}
             onClick={onAgents}><Bot size={16} aria-hidden />{feedCopy(language)('agents')}
-            {!!unread && <span className="agent-tab-unread">{unread > 99 ? '99+' : unread}</span>}</button>}
+            {!!unread && <span className="agent-tab-unread">{shortCount(unread)}</span>}</button>}
         </nav>}
         {(floating || (attached && onSideChange)) && <div className="project-chat-drag" role="group" tabIndex={movable ? 0 : undefined}
           aria-label={attached ? text('pull') : movable ? text('move') : undefined} aria-keyshortcuts={movable ? keys : undefined}

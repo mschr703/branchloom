@@ -26,12 +26,13 @@
 .wb-inbox p { margin: 0; color: var(--muted); font-size: 13px; }
 .wb-inbox .wb-inbox-note { padding: 2px 14px 10px; overflow-wrap: anywhere; }
 .wb-inbox .wb-inbox-note:empty { padding-bottom: 4px; }
-.wb-inbox-search { display: grid; justify-items: start; gap: 4px; padding: 0 14px 8px; }
+.wb-inbox-search { position: relative; display: grid; justify-items: start; gap: 4px; padding: 0 14px 8px; }
+.wb-inbox-search > svg { position: absolute; left: 23px; top: 9px; color: var(--muted); pointer-events: none; }
 .wb-inbox-search input {
   box-sizing: border-box;
   width: 100%;
-  min-height: 32px;
-  padding: 4px 9px;
+  min-height: 34px;
+  padding: 4px 9px 4px 31px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--surface);

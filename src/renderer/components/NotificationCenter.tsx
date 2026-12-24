@@ -20,6 +20,7 @@ import { EventNoticeSettings } from './EventNoticeSettings';
 import { eventNoticeItem, useEventNotices } from '../event-notices';
 import { INBOX_CHANGED_EVENT } from '../decision-navigation';
 import { scheduleVisibleInboxRefresh } from '../inbox-refresh';
+import { useTeamMessageSignal } from '../team-message-signal';
 import { loadTeamCalendarNotices, type TeamCalendarNotice } from '../team-calendar-notices';
 import { loadTeamRunNotices, teamRunNoticeFingerprint, teamRunNoticeScopeKey,
   type TeamRunNotice } from '../team-run-notices';
@@ -48,6 +49,8 @@ const MAX_TEAM_CONNECTIONS = 12;
 type TeamDiscussionNotice = { workspaceId: string; projectId: string;
   memberId: string; message: TeamProjectMessage };
 type TeamDiscussionScope = { workspaceId: string; projectId: string; memberId: string };
+/** How many messages of other members are new, and where the newest one was written. */
+export type TeamUnread = TeamDiscussionScope & { count: number; topicCardId: string | null };
 
 function teamScopeKey(item: TeamDiscussionScope): string {
   return `${item.workspaceId}:${item.memberId}:${item.projectId}`;
@@ -168,7 +171,7 @@ const preferenceOptions = ['teamMessages', 'teamCardDue', 'agentRuns', 'workflow
 
 type NotificationError = '' | 'calendarError' | 'teamError' | 'runError' | 'eventStale' | 'teamStale' | 'runStale' | 'accessError';
 
-export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussion, onOpenTeamCalendar, onOpenTeamCard,
+export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussion, onOpenTeamCalendar, onOpenTeamCard, onTeamUnread,
   activeProjectId, reminderAccount, teamsReady = true, completedWork = false, language = 'de' }: {
   completedWork?: boolean;
   /** False while the shared projects of this device are still loading. */
@@ -178,6 +181,8 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   onOpenInbox: () => void;
   onOpenTeamDiscussion?: (target: { workspaceId: string; projectId: string; topicCardId: string | null;
     runId?: string }) => void;
+  /** The chat button shows new team messages. The number on the bell leaves them out. */
+  onTeamUnread?: (unread: TeamUnread | null) => void;
   onOpenTeamCalendar?: (target: { workspaceId: string; projectId: string; eventId: string; startsAt: string }) => void;
   onOpenTeamCard?: (target: { workspaceId: string; projectId: string; projectName: string; cardId: string }) => void;
   activeProjectId?: string | null;
@@ -201,6 +206,8 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   const [update, setUpdate] = useState<ReleaseUpdateState | null>(null);
   const [showUpdateDock, setShowUpdateDock] = useState(false);
   const [teamNotices, setTeamNotices] = useState<TeamDiscussionNotice[]>([]);
+  // The last confirmed read. Unlike the list it stays during the next read, so the number on the chat button does not blink.
+  const [chatNotices, setChatNotices] = useState<TeamDiscussionNotice[]>([]);
   const [teamLimited, setTeamLimited] = useState(false);
   const [teamSeen, setTeamSeen] = useState(() => readSeenTeamMessages(availableStorage()));
   const [teamBaselines, setTeamBaselines] = useState(() => readTeamBaselines(availableStorage()));
@@ -331,7 +338,7 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
 
   useEffect(() => {
     if (!activeProjectId || !onOpenTeamDiscussion || typeof window.studio?.teamConnections !== 'function') {
-      setTeamNotices([]); setTeamLimited(false); setTeamError(''); return;
+      setTeamNotices([]); setChatNotices([]); setTeamLimited(false); setTeamError(''); return;
     }
     let alive = true;
     let running = false;
@@ -354,9 +361,9 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
             setTeamSeen((old) => recordSeenTeamMessages(availableStorage(), old, ids));
             setTeamBaselines((old) => recordTeamBaselines(availableStorage(), old, freshScopes.map(teamScopeKey)));
           }
-          setTeamNotices(next.items); setTeamLimited(next.limited);
+          setTeamNotices(next.items); setChatNotices(next.items); setTeamLimited(next.limited);
         }
-      }).catch(() => { if (alive && current === generation) setTeamError('teamError'); })
+      }).catch(() => { if (alive && current === generation) { setChatNotices([]); setTeamError('teamError'); } })
         .finally(() => { running = false; if (rerun && alive) { rerun = false; refresh(); } });
     };
     teamRefresh.current = refresh;
@@ -383,6 +390,10 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
       window.removeEventListener('branchloom:team-discussion-read', read);
       window.removeEventListener('branchloom:team-topic-mute-changed', muteChanged); };
   }, [activeProjectId, Boolean(onOpenTeamDiscussion)]);
+  const reading = useRef(open);
+  reading.current = open;
+  // A new look empties the open list for a moment. Nobody loses the line they are reading.
+  useTeamMessageSignal(onOpenTeamDiscussion && reminderAccount?.workspaceId, activeProjectId, () => { if (!reading.current) teamRefresh.current?.(); });
 
   useEffect(() => {
     if (!activeProjectId || !onOpenTeamDiscussion || !preferences.teamMessages ||
@@ -503,17 +514,24 @@ export function NotificationCenter({ onOpenItem, onOpenInbox, onOpenTeamDiscussi
   const shownPage = page ? { ...page, items: page.items.filter((item) => showInboxNotification(item, preferences)) } : null;
   const unseen = unreadRecentCount(shownPage, seen);
   const updateCount = preferences.updates && hasActionableUpdate(update) ? 1 : 0;
-  const unreadTeam = teamNotices.filter((item) => item.projectId === activeProjectId &&
+  const isNewMessage = (item: TeamDiscussionNotice) => item.projectId === activeProjectId &&
     preferences.teamMessages &&
     teamBaselines.includes(teamScopeKey(item)) &&
-    !teamSeen.includes(teamNoticeFingerprint(item)));
+    !teamSeen.includes(teamNoticeFingerprint(item));
+  const unreadTeam = teamNotices.filter(isNewMessage);
+  const unreadChat = chatNotices.filter(isNewMessage);
+  const newest = unreadChat[0];
+  useEffect(() => {
+    onTeamUnread?.(newest ? { count: unreadChat.length, workspaceId: newest.workspaceId, projectId: newest.projectId,
+      memberId: newest.memberId, topicCardId: newest.message.topicCardId ?? null } : null);
+  }, [newest && teamNoticeFingerprint(newest), unreadChat.length]);
   const unreadRuns = runNotices.filter((item) => item.projectId === activeProjectId &&
     preferences.teamMessages && runBaselines.includes(teamRunNoticeScopeKey(item)) &&
     !runSeen.includes(teamRunNoticeFingerprint(item)));
   // The inbox below already lists some of the same work. One event appears once.
   const newEvents = (eventNotices.status?.recent ?? []).filter((item) => !shownPage?.items.some((other) => other.id === item.open.id) &&
     !seen.includes(notificationFingerprint(eventNoticeItem(item))));
-  const badge = unseen + newEvents.length + unreadTeam.length + unreadRuns.length + calendarNotices.length + dueCards.length + updateCount;
+  const badge = unseen + newEvents.length + unreadRuns.length + calendarNotices.length + dueCards.length + updateCount;
   const label = t.notifications;
   function changePreference(key: Exclude<keyof NotificationPreferences, 'mutedAgentIds'>, value: boolean) {
     setPreferences((current) => {

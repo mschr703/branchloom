@@ -477,7 +477,7 @@ describe('cards from the board beside the shared whiteboard', () => {
     await open({ canAcceptPlan: true });
     expect(find('.team-wb-heading [data-wb-board-map]')).toBeNull();
     const trigger = find('.wb-inbox [data-wb-board-map=preview]')!;
-    expect(trigger.textContent).toBe('Alle nach Spalten ablegen · 1');
+    expect(trigger.textContent).toBe('Alle nach Spalten ablegen');
     await click(trigger);
     expect(find('[data-wb-board-map=project-auto]')).not.toBeNull();
     await click(find('[data-wb-board-map=sync]'));

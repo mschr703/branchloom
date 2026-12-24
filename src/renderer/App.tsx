@@ -4,7 +4,7 @@ import { LanguageSuggestion } from './components/LanguageSuggestion';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AgentIdentityProvider } from './components/AgentIdentity';
 import { ReviewFollowupProvider } from './components/ReviewFollowups';
-import { Bot, ChevronDown, Cloud, Download, FolderCog, Globe2, MessageCircle, MonitorPlay, Moon, PanelsTopLeft, Pause, Play, Plus, Puzzle, RefreshCw, Search, Settings2, Sun, Upload } from 'lucide-react';
+import { Bot, ChevronDown, Cloud, Download, FolderCog, Globe2, MonitorPlay, Moon, PanelsTopLeft, Pause, Play, Plus, Puzzle, RefreshCw, Search, Settings2, Sun, Upload } from 'lucide-react';
 import type { Project, ProjectOrganization, ProjectPackagePreview, ProjectSnapshot, Session } from '../shared/types';
 import type { IdeaReply } from '../shared/ideas';
 import { BoardView } from './components/BoardView';
@@ -58,7 +58,8 @@ import { requestPlanning } from './requested-planning';
 import { useVisibleTeamPresence } from './use-visible-team-presence';
 import { ProjectConflictMonitor } from './components/ProjectConflictBanner';
 import { ProjectSwitcher } from './components/ProjectSwitcher';
-import { NotificationCenter } from './components/NotificationCenter';
+import { NotificationCenter, type TeamUnread } from './components/NotificationCenter';
+import { ProjectChatLauncher } from './components/ProjectChatLauncher';
 import { hasCompletedWork } from './components/CommunityNotice';
 import { codexAtWork, LimitContinueNotice } from './components/UsageLimit';
 import { ManagerPulse } from './components/ManagerPulse';
@@ -195,6 +196,7 @@ export function App() {
   };
   const [workTarget, setWorkTarget] = useState<WorkTarget>();
   const [chatScope, setChatScope] = useState<'private' | 'team' | 'agents'>('agents');
+  const [teamUnread, setTeamUnread] = useState<TeamUnread | null>(null);
   const [cloudQuestion, setCloudQuestion] = useState<{ workspaceId: string; projectId: string; memberId: string; text: string }>();
   const [chatCard, setChatCard] = useState<{
     cardId: string | null; runId?: string | null; token: number; memberId?: string; workspaceId?: string;
@@ -953,6 +955,17 @@ export function App() {
     setChatScope('team');
     return true;
   }
+  /** Leads to the topic of the newest message, unless the person is already looking at it or keeps an unfinished text. */
+  function openNewTeamMessage() {
+    if (!teamUnread || accessLost || teamUnread.projectId !== selectedProject || teamUnread.workspaceId !== selectedWorkspace ||
+        (remoteMemberId && teamUnread.memberId !== remoteMemberId)) return false;
+    const shown = chatScope === 'team' && (chatVisible || view === 'chat');
+    if (shown && (chatCard?.cardId ?? null) === teamUnread.topicCardId) return false;
+    if (guards.current.chat && !guards.current.chat()) return true;
+    if (resultPage) setResultChat(true);
+    openTeamDiscussion(teamUnread);
+    return true;
+  }
   function askPrivately(message: string, run?: ProjectChatRun) {
     if (!localSnapshot || activeProjectId.current !== localSnapshot.project.id) return false;
     if (message) { setFollowUp(message.slice(0, 3600)); setFollowRun(run); }
@@ -1237,16 +1250,15 @@ export function App() {
             title={resultPage ? viewName(view, language) : feedText('project')} aria-label={resultPage ? viewName(view, language) : feedText('project')}>
             <PanelsTopLeft size={16} aria-hidden /><span>{resultPage ? viewName(view, language) : feedText('project')}</span>
           </button>}
-          {selectedProject && <button className="icon-button project-chat-launcher" type="button" aria-haspopup="dialog" title={ui('projectConversation')}
-            aria-label={ui('projectConversation')} aria-description={feed.unread ? feedText('new') + ' · ' + feed.unread : undefined} aria-expanded={view === 'chat' || chatVisible}
+          {selectedProject && <ProjectChatLauncher language={language} team={teamUnread?.count ?? 0} reports={feed.unread} expanded={view === 'chat' || chatVisible}
             disabled={!remoteBoard && (!snapshot || snapshot.project.id !== projectId)} onClick={() => {
+              if (openNewTeamMessage()) return;
               if (chatVisible) closeChat();
               else if (resultPage && chatWindow.onSideChange) setResultChat(true);
               else if (feed.unread && !guards.current.chat) showFeed();
               else setView('chat');
-            }}><MessageCircle size={17} aria-hidden="true" />
-            {feed.unread > 0 && <span className="agent-unread" aria-hidden="true">{feed.unread > 99 ? '99+' : feed.unread}</span>}</button>}
-          <NotificationCenter language={language} activeProjectId={navigationProjectId} onOpenItem={openGlobalItem}
+            }} />}
+          <NotificationCenter language={language} activeProjectId={navigationProjectId} onOpenItem={openGlobalItem} onTeamUnread={setTeamUnread}
             teamsReady={!teamProjects.loading}
             completedWork={hasCompletedWork(localSnapshot)}
             reminderAccount={connection && !accessLost ? { workspaceId: connection.workspaceId, memberId: connection.memberId } : null}
@@ -1332,7 +1344,7 @@ export function App() {
         onAgents={accessLost ? undefined : besideResults ? () => {
           if (chatScope !== 'agents' && guards.current.chat && !guards.current.chat()) return;
           setWorkTarget(undefined); setChatScope('agents');
-        } : showFeed} onReturnToTeam={() => setChatScope('team')} unread={feed.unread}
+        } : showFeed} onReturnToTeam={() => setChatScope('team')} unread={feed.unread} teamUnread={teamUnread?.count}
         privateManager={selectionChat.active || Boolean(remoteBoard && privateManager)} onScope={remoteBoard && (privateManager || (!cloudChat && (chatScope !== 'private' || selectionChat.active))) ? undefined : scope => {
           if (scope !== chatScope && (!guards.current.chat || guards.current.chat())) setChatScope(scope);
         }}>
