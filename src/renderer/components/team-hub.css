@@ -134,6 +134,9 @@
 .team-access-dialog::backdrop { background: rgb(18 18 21 / 30%); }
 .team-access-dialog > header { margin-bottom: 20px; }
 .team-access-dialog h2 { font-size: 20px; }
+.team-remove-dialog h2 { overflow-wrap: anywhere; }
+.team-remove-dialog > p { margin: 0 0 16px; font-size: 14px; line-height: 1.5; }
+.team-remove-dialog .dialog-actions { flex-wrap: wrap; margin-top: 20px; }
 .team-access-dialog header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .team-access-dialog .team-workspace-invite p { margin: 0; }
 .team-access-dialog .team-workspace-code-row label { flex-basis: 210px; }

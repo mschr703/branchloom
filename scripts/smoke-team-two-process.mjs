@@ -1150,7 +1150,7 @@ try {
     if (document.querySelector('.remote-team-board .task-card, .remote-team-card-detail, .team-card-draft textarea')) return false;
     if (document.querySelector('.remote-team-board-error[role=alert]')) return 'board';
     return !document.querySelector('.remote-team-board') &&
-      document.querySelector('.package-notice[role=status] span')?.textContent === 'Dieses Projekt ist nicht mehr für dich freigegeben.'
+      document.querySelector('.package-notice[role=status] span')?.textContent.startsWith('Du hast keinen Zugang mehr zu')
       ? 'directory' : false;
   })()`), 'revoked member board and card cleared', 20_000);
   console.log(cleared === 'directory' ? 'MEMBER_ACCESS_CLEARED_DIRECTORY' : 'MEMBER_ACCESS_CLEARED_BOARD');

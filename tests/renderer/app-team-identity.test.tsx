@@ -235,10 +235,24 @@ it.each(['ended', 'revoked'])('does not mistake a sign-in for the access to a pr
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
   await act(async () => { await Promise.resolve(); });
   expect(host.querySelector('[data-board]')).toBeNull();
-  expect(host.textContent!.includes('Dieses Projekt ist nicht mehr für dich freigegeben.')).toBe(what === 'revoked');
+  expect(host.textContent!.includes('Du hast keinen Zugang mehr zu diesem Team.')).toBe(what === 'revoked');
   // Losing access is no success, so the message does not look like one.
   if (what === 'revoked') expect(host.querySelector('.package-notice')!.getAttribute('data-tone')).toBe('plain');
   expect(host.textContent!.includes('Du bist vom Team abgemeldet')).toBe(what === 'ended');
+  if (what === 'ended') return;
+  // The way back stands right beside the message.
+  const back = [...host.querySelectorAll<HTMLButtonElement>('.package-notice button')].find(button => button.textContent === 'Einladung einlösen')!;
+  const dialog = await openProfile(host, back);
+  expect(dialog.querySelector('.team-code-field input')).toBeTruthy();
+});
+
+it('does not offer an invitation when only the project was taken away', async () => {
+  const { api, host } = await setup([team], false, origin, account);
+  api.teamWorkspace.mockImplementation(async (workspaceId: string) => ({ member: { workspaceId, id: 'me', revokedAt: null }, projects: [] }));
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  await act(async () => { await Promise.resolve(); });
+  expect(host.querySelector('.package-notice')!.textContent).toContain('Dieses Projekt ist nicht mehr für dich freigegeben.');
+  expect(host.querySelector('.package-notice .secondary-button')).toBeNull();
 });
 
 it('starts with the project that was open last, also when it belongs to a team', async () => {

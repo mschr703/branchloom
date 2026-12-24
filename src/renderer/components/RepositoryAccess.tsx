@@ -194,11 +194,14 @@ export function useRepositoryAccess(scope: RepoScope | undefined, teamBusy: bool
     </div>;
   }
 
+  /** Tells whether nothing is left to do. A failure stays readable in the feedback. */
   async function afterRemoval(target: RepoTarget) {
-    if (!removal || !sameTarget(removal, target)) return;
+    if (!removal || !sameTarget(removal, target)) return true;
     setRemoval(undefined);
     const repositoryIds = grantsFor(view, target).filter(g => g.status === 'invited').map(g => g.repositoryId);
-    if (repositoryIds.length) await run({ action: 'revoke', target, repositoryIds });
+    if (!repositoryIds.length) return true;
+    const result = await run({ action: 'revoke', target, repositoryIds });
+    return !!result && !result.problems?.length;
   }
 
   const feedback = key && (message || busy) && session.failure !== 'user' ? <div className="repo-access">
@@ -209,6 +212,6 @@ export function useRepositoryAccess(scope: RepoScope | undefined, teamBusy: bool
     </>}
   </div> : null;
 
-  return { busy, editor, history, feedback, revokePrompt, afterRemoval,
+  return { busy, loading: pending === 'list', editor, history, feedback, revokePrompt, afterRemoval,
     clearRemoval: () => setRemoval(undefined), afterJoin: active ? t('afterJoin') : undefined };
 }

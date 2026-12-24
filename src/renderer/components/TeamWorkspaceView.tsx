@@ -10,7 +10,8 @@ import { TeamGithubDeadlines } from './TeamGithubDeadlines';
 import { teamAccessText, teamRoleName } from './team-access-language';
 import { shownFailure } from '../phrase-book';
 import { teamFailure } from '../team-failure';
-import { isTransportOutage } from '../failure-text';
+import { isTransportOutage, isUnanswered } from '../failure-text';
+import { teamAccessDenied } from '../../shared/team-access';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { HostedTeamWorkspace } from '../../main/team-local-service';
 import type { CollaborativeTeamBoard, TeamProjectMember } from '../../main/team-remote-client';
@@ -58,6 +59,8 @@ import { decisionCopy } from './decision-language';
 import { DecisionParts } from './DecisionParts';
 import { TeamManagerDecisionOverview } from './TeamManagerDecisionOverview';
 import { TeamCalendarView } from './TeamCalendarView';
+import { TeamMemberRemoveButton, TeamMemberRemoveDialog } from './TeamMemberRemove';
+import { JoinAgain } from './JoinAgain';
 import './team-workspace-view.css';
 import './team-member-color.css';
 import './team-hub.css';
@@ -257,6 +260,9 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   const [sort, setSort] = useState<MemberSort | 'online'>('role');
   const [canManageAgents, setCanManageAgents] = useState(false);
   const [query, setQuery] = useState('');
+  const [removing, setRemoving] = useState<{ id: string; displayName: string } | null>(null);
+  const [removed, setRemoved] = useState<{ id: string; displayName: string } | null>(null);
+  const removedNote = useRef<HTMLParagraphElement>(null);
   const activity = useTeamPeopleActivity(snapshot);
   const byId = new Map(projectMembers?.map((row) => [row.id, row]));
   const projectSetup = !hosted && workspaceId && projectId && (agentAccess === 'owner' || agentAccess === 'start');
@@ -280,6 +286,9 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
     const live = hasAccess && activity.locations.has(member.id);
     return { member, local, project, localAccess, hasAccess, live };
   });
+  const gone = removed && !directory?.some(member => member.id === removed.id) ? removed : null;
+  // The row with the menu is gone now. Keep the keyboard next to the list.
+  useEffect(() => { if (gone && document.activeElement === document.body) removedNote.current?.focus(); }, [gone]);
   if (sort === 'online') people?.sort((a, b) => Number(b.live) - Number(a.live));
   const count = people?.length;
   const onlineCount = people?.filter((row) => row.live).length;
@@ -319,6 +328,8 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
             onClick={onRefresh}><RefreshCw size={15} aria-hidden="true" /></button>}
         </div>
       </div>
+      {gone && <p ref={removedNote} className="team-workspace-muted team-member-removed" role="status" tabIndex={-1}>
+        {t.removedMember.replace('{name}', () => gone.displayName)}</p>}
       {people && activity.status !== 'live' && <p className="team-workspace-muted team-people-connection" role="status">
         {activity.status === 'loading' ? t.liveLoading : t.liveUnavailable}
       </p>}
@@ -381,6 +392,7 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
                   workspaceId={workspaceId!} projectId={projectId!} onSaved={onRoleChanged!} />}
                 {shares && <TeamShareSwitch workspaceId={workspaceId!} projectId={projectId!} memberId={currentMemberId!}
                   member={project!} onSaved={onRoleChanged!} />}
+                {(roleHere || roleRemote) && projectId && <TeamMemberRemoveButton onOpen={() => setRemoving({ id: member.id, displayName: member.displayName })} />}
               </div>
             </details>}
           </div>
@@ -396,6 +408,9 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
         {identity && <button type="button" className="secondary-button" onClick={() => identity.open({ page: 'github' })}>{g('connect')}</button>}
       </div>}
     </div>
+    {removing && workspaceId && projectId && currentMemberId && <TeamMemberRemoveDialog key={removing.id} member={removing} local={!!hosted}
+      scope={{ workspaceId, projectId, expectedMemberId: currentMemberId }} onClose={() => setRemoving(null)}
+      onRemoved={() => { setRemoved(removing); onRoleChanged?.(); }} />}
     {projectSetup && <div className="team-people-setup">
       <h3>{t.setup}</h3>
       <TeamAgentSetupPanel key={`${currentMemberId}:${agentAccess}`} workspaceId={workspaceId} projectId={projectId} memberId={currentMemberId || undefined}
@@ -432,6 +447,8 @@ interface Props {
   /** Opens the private conversation with the manager and, with `send`, asks there right away. */
   onAskManager?: AskManager;
   chatOverlayProjectId?: string | null;
+  /** The team server refused this page. The app looks at once whether the whole access is gone. */
+  onRefused?: () => void;
 }
 
 /** The project switcher owns this scope. Never silently substitute another saved team or the first accessible project. */
@@ -448,7 +465,7 @@ export function TeamWorkspaceView(props: Props) {
 
 function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localOwner, area = 'team', onConnected, onSignedOut, onOpenDiscussion,
   onOpenCard, onOpenWhiteboard, onOpenCalendar, registerLeaveGuard, focusPlanRequest, focusDiscussion,
-  focusCalendar, focusWhiteboard, focusManager, handoffFocus, onManagerNavigate, onAskManager, chatOverlayProjectId }: Props & { workspaceId: string; projectId: string }) {
+  focusCalendar, focusWhiteboard, focusManager, handoffFocus, onManagerNavigate, onAskManager, chatOverlayProjectId, onRefused }: Props & { workspaceId: string; projectId: string }) {
   const language = useUiLanguage();
   const t = teamProjectText[language];
   const [access, setAccess] = useState<'start' | 'invite' | 'rights' | null>(null);
@@ -498,6 +515,8 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   const [rosterError, setRosterError] = useState('');
   const [refreshToken, setRefreshToken] = useState(0);
   const refreshMembers = () => setRefreshToken((value) => value + 1);
+  const refused = useRef(onRefused);
+  useLayoutEffect(() => { refused.current = onRefused; });
   const membersVisible = area === 'team' && workArea === 'members';
   const readPresence = useRef(membersVisible);
   useLayoutEffect(() => {
@@ -602,6 +621,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
           setWorkspace(next); setBoard(null); setMembers(null); setPresence([]); setHosted(null); closeManagement();
           setPresenceState('loading'); previousRoster = '';
           setError(projectId ? t.lost : '');
+          if (projectId) refused.current?.();
           return;
         }
         setWorkspace(next);
@@ -643,6 +663,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
         if (!isTransportOutage(message)) {
           setWorkspace(null); setBoard(null); setHosted(null); setMembers(null); closeManagement(); previousRoster = '';
         }
+        if (!isUnanswered(message)) refused.current?.();
       } finally { pending = false; }
     };
     void load();
@@ -657,7 +678,8 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
   const calendar = isHere(focusCalendar) ? focusCalendar : null;
   const requestId = isHere(focusPlanRequest) ? focusPlanRequest!.requestId : null;
   const scoped = { workspaceId, projectId };
-  const status = error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : !workspace ?
+  const status = error ? <><p className="inline-error" role="alert">{shownFailure(language, error)}</p>
+    {!workspace && teamAccessDenied(error) && <JoinAgain />}</> : !workspace ?
     <p className="team-workspace-muted" role="status">{t.connecting}</p> : !selectedProject ?
     <p className="team-workspace-muted">{t.noShared}</p> : null;
 

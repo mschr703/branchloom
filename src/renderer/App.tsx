@@ -23,6 +23,7 @@ import { projectScopeKey } from './project-marks';
 import { useCloudPlan } from './use-cloud-plan';
 import { useEscape } from './use-escape';
 import { useTeamExtensions } from './team-extensions';
+import { JoinAgain } from './components/JoinAgain';
 import { DeviceRunsDialog, type DeviceRunTarget } from './components/DeviceRunsDialog';
 import { DeviceRunsLink } from './components/DeviceRunsLink';
 import { questionJumpCopy } from './components/QuestionJumpSetting';
@@ -314,6 +315,8 @@ export function App() {
   const [importPreview, setImportPreview] = useState<ProjectPackagePreview | null>(null);
   const [importTarget, setImportTarget] = useState({ name: '', path: '' });
   const [notice, setNotice] = useState('');
+  /** The notice that offers the way back into a team. */
+  const [rejoinNotice, setRejoinNotice] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [navigationTarget, setNavigationTarget] = useState<NavigationTarget | null>(null);
   const [openPlan, setOpenPlan] = useState<{ id: string; token: number } | null>(null);
@@ -452,9 +455,12 @@ export function App() {
   useLayoutEffect(() => {
     if (!accessLost || joining.current) return;
     const personal = teamProjects.connections.some(row => row.workspaceId === remoteBoard?.workspaceId && row.personal);
+    // The team itself refused, not only this project. Then a new invitation is the way back.
+    const team = remoteBoard && teamProjects.checked.get(remoteBoard.workspaceId) === null;
+    const message = team ? text.teamAccessEnded(remoteBoard.workspaceName) : text.accessRevoked;
     if (chooseSharedProject(null)) {
       const request = teamRequest.current;
-      const lost = () => { if (request === teamRequest.current) setNotice(text.accessRevoked); };
+      const lost = () => { if (request === teamRequest.current) { setNotice(message); setRejoinNotice(team ? message : ''); } };
       // An expired sign-in looks the same from here. Only the account knows the difference.
       if (personal) void identity.reload().then(account => { if (account) lost(); }, lost);
       else lost();
@@ -907,7 +913,7 @@ export function App() {
     <Suspense fallback={<div className="content-message" role="status">{text.loadingProject}</div>}>
       <TeamWorkspaceView key={`${selectedWorkspace}/${selectedProject}/${area}`} area={area}
         workspaceId={selectedWorkspace} projectId={selectedProject} projectName={placeName ?? undefined}
-        expectedMemberId={remoteMemberId ?? undefined} localOwner={Boolean(projectId && selectedWorkspace)} onEntryBusyChange={onTeamEntryBusyChange}
+        onRefused={remoteBoard ? teamProjects.refresh : undefined} expectedMemberId={remoteMemberId ?? undefined} localOwner={Boolean(projectId && selectedWorkspace)} onEntryBusyChange={onTeamEntryBusyChange}
         onConnected={connectedToTeam} onSignedOut={(id) => {
           setTeamEpoch(value => value + 1);
           setNotice(''); setError('');
@@ -1188,7 +1194,7 @@ export function App() {
     return {
       ...common,
       board: () => <RemoteTeamBoardView {...target} language={language} prompts={quickPrompts(true)} teamReviewFocus={teamReviewFocus} teamPresence={teammates}
-        onOpenHistory={openCardHistory}
+        onRefused={teamProjects.refresh} onOpenHistory={openCardHistory}
         registerLeaveGuard={register.board}
         onOpenDesignProofs={!scope.expectedMemberId || accessLost ? undefined : (cardId, memberId) => {
           if (!accessLost && memberId === scope.expectedMemberId && setView('design'))
@@ -1440,7 +1446,7 @@ export function App() {
         <SignedOutNotice onSignIn={() => identity.open({ page: 'login' })} onHide={identity.hideEnded} />}
       <RequestedPlanning language={language} onApplied={refresh} />
       {error ? <FailureBanner key={error} text={shownFailure(language, error)} dismissLabel={text.dismissError} onDismiss={() => setError('')} /> : null}
-      {notice ? <div className="package-notice" role="status" data-tone={notice === text.accessRevoked || notice === text.teamProjectUnavailable ? 'plain' : undefined}><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
+      {notice ? <div className="package-notice" role="status" data-tone={notice === rejoinNotice || notice === text.accessRevoked || notice === text.teamProjectUnavailable ? 'plain' : undefined}><span>{notice}</span>{notice === rejoinNotice && <JoinAgain />}<button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
       <div className={chatWindow.side || besideResults ? 'project-stage has-side-chat' : 'project-stage'} ref={chatWindow.stage}>
       <TeamNewsContext.Provider value={unreadHere?.topics ?? noTeamNews}><SketchHandoff.Provider value={accessLost ? null : sketchHandoff}><ConversationPlanProvider pageKey={accessLost ? null : pageKey} workflows={view === 'workflows'} open={() => {
         if ((currentView.current === 'workflows' && !canLeaveCurrentView()) || !setView('workflows')) return false;

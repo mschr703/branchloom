@@ -150,7 +150,8 @@
   box-shadow: none;
 }
 .team-people .team-member-menu-content details[open] { padding: 0 10px 12px; }
-.team-people .team-member-menu-content details > summary, .team-people .team-member-menu-content .team-agent-start {
+.team-people .team-member-menu-content details > summary, .team-people .team-member-menu-content .team-agent-start,
+.team-people .team-member-menu-content .team-member-remove {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -164,6 +165,9 @@
   font-weight: 480;
   list-style: none;
 }
+.team-people .team-member-menu-content .team-member-remove { border: 0; border-radius: 6px; background: none; color: var(--danger); font: inherit; font-weight: 480; cursor: pointer; }
+.team-people .team-member-menu-content .team-member-remove:hover { background: var(--surface-2); }
+.team-people .team-member-removed { margin: 0 0 12px; outline: none; }
 .team-people .team-member-menu-content details[open] > summary { margin-inline: -10px; font-weight: 550; }
 .team-people .team-member-menu-content summary > span { position: static; width: auto; height: auto; clip-path: none; }
 .team-people .team-member-menu-content .inline-error { padding-inline: 10px; }
@@ -270,6 +274,7 @@
 @media (pointer: coarse), (max-width: 600px) {
   .team-people .team-members-controls :is(select, input, button),
   .team-people .team-member-actions summary,
+  .team-people .team-member-menu-content .team-member-remove,
   .team-people .team-member-evidence .team-member-card-link { min-height: 44px; }
   .team-people .team-member-menu > summary,
   .team-people .team-members-controls .icon-button { width: 44px; }

@@ -462,7 +462,8 @@ it('hands a connected owner to the parent, then manages remote invitations and r
   const panel = host.querySelector<HTMLElement>('.team-workspace-remote-owner')!;
   expect(panel.querySelector('select')).toBeNull();
   expect(panel.textContent).toContain('Bea');
-  expect(panel.textContent).toContain('ganzen Workspace');
+  expect(panel.textContent).toContain('Zugang zum ganzen Team');
+  expect(host.textContent).not.toMatch(/Workspace|Widerruf/);
   await click('Aus Team entfernen');
   expect(revoke).not.toHaveBeenCalled();
   await click('Entfernen aus dem ganzen Team bestätigen');

@@ -185,6 +185,7 @@ export const shellText = {
   de: {
     teamUnavailable: 'Das Team ist nicht verfügbar. Bitte den Projektzugang prüfen.',
     accessRevoked: 'Dieses Projekt ist nicht mehr für dich freigegeben.',
+    teamAccessEnded: (team?: string) => team ? `Du hast keinen Zugang mehr zum Team „${team}“. Frag den Owner nach einer neuen Einladung.` : 'Du hast keinen Zugang mehr zu diesem Team. Frag den Owner nach einer neuen Einladung.',
     projectUnavailable: 'Projekt nicht verfügbar',
     teamProjectUnavailable: 'Das Teamprojekt ist nicht verfügbar. Bitte den Projektzugang prüfen.',
     desktopOffline: 'Die Desktop-Verbindung ist nicht verfügbar. Bitte Branchloom als App starten.',
@@ -220,6 +221,7 @@ export const shellText = {
   en: {
     teamUnavailable: 'The team is unavailable. Check your project access.',
     accessRevoked: 'You no longer have access to this project.',
+    teamAccessEnded: (team?: string) => team ? `You no longer have access to the team “${team}”. Ask the owner for a new invitation.` : 'You no longer have access to this team. Ask the owner for a new invitation.',
     projectUnavailable: 'Project unavailable',
     teamProjectUnavailable: 'The team project is unavailable. Check your project access.',
     desktopOffline: 'The desktop connection is unavailable. Open the Branchloom desktop app.',
@@ -255,6 +257,7 @@ export const shellText = {
   fr: {
     teamUnavailable: 'L’équipe est indisponible. Vérifiez votre accès au projet.',
     accessRevoked: 'Vous n’avez plus accès à ce projet.',
+    teamAccessEnded: (team?: string) => team ? `Vous n’avez plus accès à l’équipe « ${team} ». Demandez une nouvelle invitation au propriétaire.` : 'Vous n’avez plus accès à cette équipe. Demandez une nouvelle invitation au propriétaire.',
     projectUnavailable: 'Projet indisponible',
     teamProjectUnavailable: 'Le projet d’équipe est indisponible. Vérifiez vos droits d’accès.',
     desktopOffline: 'La connexion à l’application de bureau est indisponible. Ouvrez Branchloom sur votre ordinateur.',
@@ -290,6 +293,7 @@ export const shellText = {
   'zh-CN': {
     teamUnavailable: '团队不可用。请检查你的项目访问权限。',
     accessRevoked: '你已无权访问此项目。',
+    teamAccessEnded: (team?: string) => team ? `你已无权访问团队“${team}”。请向所有者索取新的邀请。` : '你已无权访问此团队。请向所有者索取新的邀请。',
     projectUnavailable: '项目不可用',
     teamProjectUnavailable: '团队项目不可用。请检查你的项目访问权限。',
     desktopOffline: '无法连接到桌面应用。请启动 Branchloom 桌面应用。',
@@ -325,6 +329,7 @@ export const shellText = {
   ru: {
     teamUnavailable: 'Команда недоступна. Проверьте права доступа к проекту.',
     accessRevoked: 'У вас больше нет доступа к этому проекту.',
+    teamAccessEnded: (team?: string) => team ? `У вас больше нет доступа к команде «${team}». Попросите у владельца новое приглашение.` : 'У вас больше нет доступа к этой команде. Попросите у владельца новое приглашение.',
     projectUnavailable: 'Проект недоступен',
     teamProjectUnavailable: 'Проект команды недоступен. Проверьте права доступа к проекту.',
     desktopOffline: 'Нет подключения к настольному приложению. Запустите Branchloom на компьютере.',

@@ -3,6 +3,8 @@ import { BoardTools } from './BoardTools';
 import { ActiveFilters, FilterBar } from './FilterMenu';
 import { boardLabels, boardCount } from '../board-language';
 import { failureText, isTransportOutage, isUnanswered } from '../failure-text';
+import { teamAccessDenied } from '../../shared/team-access';
+import { JoinAgain } from './JoinAgain';
 import { teamFailure } from '../team-failure';
 import { memberRunReport } from '../member-run-report';
 import { ColumnCards } from './ColumnCards';
@@ -146,6 +148,8 @@ interface RemoteTeamBoardProps {
   expectedMemberId?: string;
   workspaceId: string; projectId: string; projectName: string;
   teamPresence?: TeamPresenceMember[];
+  /** The team server refused the board. The app looks at once whether the whole access is gone. */
+  onRefused?: () => void;
   /** A draft waits in the conversation until the person sends it. */
   onOpenChat?: (cardId: string | null, draft?: string) => void;
   /** The team conversation of a card, shown in the card itself. */
@@ -201,7 +205,7 @@ function RemoteProjectBoard(props: RemoteTeamBoardProps) {
   return <MemberBoard key={session.epoch} {...props} initialCardId={session.cardId} restart={restart} />;
 }
 
-function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, talk, onOpenBrowser, onOpenHistory, onOpenWhiteboard, teamPresence,
+function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId: pinnedReader, projectName, onTeam, onOpenChat, talk, onOpenBrowser, onOpenHistory, onOpenWhiteboard, teamPresence, onRefused,
   focusCardId, focusToken, prompts, teamReviewFocus, initialCardId, restart, registerLeaveGuard, onOpenDesignProofs }: RemoteTeamBoardProps & {
     initialCardId?: string; restart: (cardId?: string) => void;
   }) {
@@ -573,6 +577,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     return () => document.removeEventListener('keydown', close);
   }, [selectedId, closeDetails, besideChat]);
 
+  const reportRefusal = useRef(onRefused);
+  useLayoutEffect(() => { reportRefusal.current = onRefused; });
   // Use the same authorized snapshot for deep links, post-write refreshes and polling.
   // A focused card can be outside the loaded part, even immediately after creation.
   const readBoard = useCallback(async (target = focusedCard.current) => {
@@ -644,6 +650,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
         setBoard(null); setRights(null); setCanRequestStop(false); setCanApplyPlanning(false);
         setOwnMemberId(null); selectCard(null); setMembers(null); setMemberNames({}); setQuery('');
       }
+      if (!isUnanswered(message)) reportRefusal.current?.();
       throw reason;
     } finally { if (generation === boardRead.current) boardPending.current = false; }
   }, [workspaceId, projectId, pinnedReader, selectCard, restart, language]);
@@ -930,7 +937,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     {error ? <p className="inline-error remote-team-board-error" role="alert">{offline
       ? <OfflineHelp language={language} key={ownMemberId} workspaceId={workspaceId} memberId={ownMemberId} showsEarlier={Boolean(board)} />
       : refusal}</p> : null}
-    {refused && refresh}
+    {refused && <div className="remote-team-board-refused">{teamAccessDenied(error) && <JoinAgain />}{refresh}</div>}
     {!selected && moveFeedback}{control}
     {managedColumn !== undefined && hasColumnPlan && board && ownMemberId && <ColumnManager team key={'columns:' + ownMemberId + projectId} language={language}
       source={projectName} queue={board.queueState ?? 'off'} revision={board.columnOrderRevision!} focusId={managedColumn ?? undefined}

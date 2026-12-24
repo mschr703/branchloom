@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { RemoteTeamBoardView } from '../../src/renderer/components/RemoteTeamBoardView';
 import { TeamWorkspaceView } from '../../src/renderer/components/TeamWorkspaceView';
+import { AccountActions } from '../../src/renderer/components/AccountEntry';
 
 vi.mock('../../src/renderer/components/TeamWorkspaceSettings', () => ({ TeamWorkspaceSettings: () => null }));
 vi.mock('../../src/renderer/components/TeamMemberReviewInbox', () => ({ TeamMemberReviewInbox: () => null }));
@@ -346,6 +347,26 @@ it('does not silently substitute another project after project access is revoked
   expect(v.host.querySelector('.team-work-area-switch, [aria-label="Zugriff verwalten"]')).toBeNull();
   expect(v.teamBoard).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: 'member' });
   expect(v.teamProjectMembers).toHaveBeenCalledExactlyOnceWith({ ...scope, expectedMemberId: 'member' });
+});
+
+it.each(['board', 'team'] as const)('reports a refusal at once and shows the way back on the %s page', async page => {
+  const v = setup(), onRefused = vi.fn(), open = vi.fn();
+  await v.render(<AccountActions.Provider value={{ open, personal: null }}>{page === 'team'
+    ? <TeamWorkspaceView {...scope} onRefused={onRefused} />
+    : <RemoteTeamBoardView {...scope} onTeam={vi.fn()} onRefused={onRefused} />}</AccountActions.Provider>);
+  const back = () => [...v.host.querySelectorAll('button')].find(button => button.textContent === 'Einladung einlösen' && button.className === 'secondary-button');
+  expect(back()).toBeUndefined();
+  // An outage is no refusal. The page waits and nobody loses anything.
+  v.teamWorkspace.mockRejectedValue(new Error('Coordinator is unavailable.'));
+  await refresh();
+  expect(onRefused).not.toHaveBeenCalled();
+  expect(back()).toBeUndefined();
+  v.teamWorkspace.mockRejectedValue(new Error('Team access was revoked or is unavailable.'));
+  await refresh();
+  expect(onRefused).toHaveBeenCalled();
+  expect(v.host.querySelector('[role=alert]')?.textContent).toContain('neuen Einladung');
+  await act(async () => back()!.click());
+  expect(open).toHaveBeenCalledExactlyOnceWith({ page: 'join' });
 });
 
 it('recovers under the verified new identity when the pinned board rejects before the workspace reply', async () => {
