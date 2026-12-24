@@ -26,6 +26,20 @@
   height: 42px;
   min-width: 0;
 }
+/* The controls have no fixed width, because the profile may also name the cloud access.
+   The field stays in the middle and ends before the first of them. */
+@supports (left: anchor(--beside-search left, 0px)) {
+  @media (min-width: 1091px) {
+    .topbar-search-slot + * { anchor-name: --beside-search; }
+    .topbar-actions .topbar-search-slot {
+      --beside-field: calc((100% - var(--field-width)) / 2);
+      left: max(var(--beside-field), 100% - anchor(--beside-search left, 100%) + 14px);
+      right: max(var(--beside-field), anchor(--beside-search left, 0px) + 14px);
+      width: auto;
+      transform: translateY(-50%);
+    }
+  }
+}
 
 :root[data-theme] .topbar-search-slot .search-trigger {
   width: 100%;

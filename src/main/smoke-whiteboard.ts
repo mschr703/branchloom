@@ -207,6 +207,13 @@ export async function runWhiteboardVisibleSmoke(window: BrowserWindow, store: St
       .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Whiteboard'), 'whiteboard navigation');
     nav.click();
     await wait(() => document.querySelector('.wb-node')?.textContent?.includes('My saved architecture'), 'saved board node');
+    // The open project menu reaches over the canvas. The tools there stay behind it.
+    const projectMenu = document.querySelector('.project-actions summary');
+    projectMenu.click();
+    const menu = document.querySelector('.project-actions-menu').getBoundingClientRect();
+    for (let y = menu.top + 8; y < menu.bottom; y += 16) if (!document.elementFromPoint(menu.right - 4, y)?.closest('.project-actions-menu'))
+      throw new Error('Whiteboard tools cover the open project menu at ' + [menu.right - 4, y]);
+    projectMenu.click();
     if (${gesture}) return true;
     const open = await wait(() => [...document.querySelectorAll('.wb-heading-actions button')]
       .find((item) => item.textContent?.includes('Git-Struktur ansehen')), 'source mode control');

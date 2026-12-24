@@ -2894,6 +2894,22 @@ async function runBoardActualSmoke(smokeWindow: BrowserWindow, smokeStore: Studi
       if (panResult.scrollLeft < 150 || panResult.panning || panResult.dragPreview) throw new Error(`Kanban background pan failed: ${JSON.stringify(panResult)}`);
     }
   }
+  // The profile also names the cloud access. However wide it gets, the search field stays in the middle and ends before the first control.
+  for (const width of [1240, 1300, 1440]) {
+    smokeWindow.setSize(width, 900);
+    const header = await smokeWindow.webContents.executeJavaScript(`(async () => {
+      const field = document.querySelector('.topbar-search-slot'), profile = field?.parentElement.lastElementChild;
+      if (!profile?.matches('.account-trigger, .topbar-profile')) throw new Error('Project header missing.');
+      profile.style.width = '140px';
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const box = field.getBoundingClientRect(), bar = field.closest('.topbar').getBoundingClientRect();
+      const covered = [...field.parentElement.children].filter((item) => item !== field && item.checkVisibility() && item.getBoundingClientRect().left < box.right)
+        .map((item) => item.className || item.tagName);
+      profile.style.width = '';
+      return { width: innerWidth, field: Math.round(box.width), offCenter: Math.round((box.left + box.right - bar.left - bar.right) / 2), covered };
+    })()`);
+    if (header.covered.length || header.offCenter || header.field < 200) throw new Error(`Project search covers the header: ${JSON.stringify(header)}`);
+  }
   smokeWindow.setSize(1440, 900);
   await smokeWindow.webContents.executeJavaScript(`(async () => {
     const wait = async (predicate, label) => {
