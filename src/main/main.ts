@@ -609,6 +609,7 @@ function installIpc(): void {
   const designAutomation = new DesignAutomation(db, designReviews, cardTests, input => runner!.start(input));
   queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,
     (current, projectId, workflowId, cardId) => runAutomaticQueueQa(current, devRunner, projectId, workflowId, cardId), runner, designAutomation);
+  teamLocalService.onBoardChanged(projectId => queueEngine.onBoardChanged(projectId));
   recoveryMonitor = new SessionRecoveryMonitor(db, () => net.isOnline(), (sessionId) => runner?.hasLiveProcess(sessionId) ?? false,
     (projectId) => queueEngine.pauseForConnectionLoss(projectId), () => queueEngine.resumeIdleAfterReconnect());
   recoveryMonitor.start();

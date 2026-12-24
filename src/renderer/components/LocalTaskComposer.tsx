@@ -1,3 +1,4 @@
+import { queueTakesFrom } from '../../shared/queue-route';
 import { useState } from 'react';
 import type { ProjectSnapshot } from '../../shared/types';
 import type { LanguagePreference } from '../language';
@@ -56,7 +57,7 @@ export function LocalTaskComposer({ snapshot, language, columnId, title, refresh
       return true;
     } }}
     files={{ note: t(snapshot.team ? 'filesShared' : 'filesLocal') }}
-    warning={snapshot.queue?.state === 'running' && column?.name.trim().toLowerCase() === 'to do' ? t('queueRuns', column.name) : undefined}
+    warning={column && queueTakesFrom(snapshot.queue?.state, column) ? t('queueRuns', column.name) : undefined}
     error={error} busy={busy} submit={() => void submit()} onClose={onClose} returnTo={returnTo}
     discard={() => {
       drafts.delete(project.id);

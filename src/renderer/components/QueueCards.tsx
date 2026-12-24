@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { queueWorkflowIds, type QueueCardWait, type QueueOutlook, type QueueWaiting, type QueueWidth } from '../../shared/queue-cards';
+import { queueWorkflowIds, waitsForALook, type QueueCardWait, type QueueOutlook, type QueueWaiting, type QueueWidth } from '../../shared/queue-cards';
 import type { ProjectSnapshot, Workflow } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
@@ -98,7 +98,7 @@ export function QueueTakenCards({ snapshot, language, pauseDescription, onOpenCa
   const left = snapshot.workflows.filter(workflow => workflow.queueHold && !workflow.queueSkip)
     .sort((a, b) => b.queueHold!.at.localeCompare(a.queueHold!.at));
   // The agent did its part and nothing went wrong. Only a look is missing.
-  const finished = left.filter(workflow => workflow.state === 'paused' && workflow.pauseReason === 'manual' && !workflow.startError && workflow.currentStep === workflow.steps.length - 1);
+  const finished = left.filter(waitsForALook);
   const held = left.filter(workflow => !finished.includes(workflow));
   const skippable = Boolean(onSkip) && snapshot.queue.state !== 'running' && active.some(workflow => workflow.state === 'paused');
 

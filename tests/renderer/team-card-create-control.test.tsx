@@ -250,9 +250,10 @@ it('prevents column shortcuts from bypassing permissions, auto-start, queue and 
   await f.open('todo');
   expect(f.pendingTeamCardCreate).not.toHaveBeenCalled();
   expect(f.input()).toBeNull();
+  // The queue would start an agent on a card in To Do.
   await f.render({ ...twoColumns, queueState: 'running' });
   await f.open('todo');
-  expect(f.available).toHaveBeenLastCalledWith(false);
+  expect(f.available).toHaveBeenLastCalledWith(true);
   expect(f.input()).toBeNull();
   await f.render();
   await f.open('running');
@@ -317,8 +318,8 @@ it('resumes an uncertain card after remount and a failed board reload without cr
   const onCreated = vi.fn().mockRejectedValueOnce(new Error('Board reload failed.'))
     .mockResolvedValue(undefined);
   const onOpenWhiteboard = vi.fn();
-  const render = (canCreate: boolean, canPropose: boolean, currentBoard = board) =>
-    <TeamCardCreateControl workspaceId="workspace" projectId="project" board={currentBoard} expectedMemberId="owner"
+  const render = (canCreate: boolean, canPropose: boolean, currentBoard = board, canStart = false) =>
+    <TeamCardCreateControl canStart={canStart} workspaceId="workspace" projectId="project" board={currentBoard} expectedMemberId="owner"
       canCreate={canCreate} canPropose={canPropose} onCreated={onCreated} onOpenWhiteboard={onOpenWhiteboard} />;
   let root = createRoot(host);
   try {
@@ -355,6 +356,9 @@ it('resumes an uncertain card after remount and a failed board reload without cr
     expect(host.querySelector('.team-card-create-proposal')).toBeNull();
     await act(async () => { root.render(render(true, false, { ...board, queueState: 'running' })); });
     expect(host.querySelector<HTMLButtonElement>('.team-card-create-trigger')?.disabled).toBe(true);
+    await act(async () => { root.render(render(true, false, { ...board, queueState: 'running' }, true)); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.team-card-create-trigger')!.click(); });
+    expect(document.querySelector('.task-composer')!.textContent).toContain('In „To Do“ kann ein Agent mit dieser Aufgabe beginnen');
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 

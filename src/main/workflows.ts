@@ -1,7 +1,7 @@
 import { isQueueRoute } from '../shared/queue-route';
 import { basisSessionBlocker, basisWorkflowBlocker } from './worktree-basis-receipts';
 import { stepNeedsApproval } from './phase-rules';
-import { queueWorkflowIds } from '../shared/queue-cards';
+import { queueWorkflowIds, waitsForALook } from '../shared/queue-cards';
 import type { Session, Workflow } from '../shared/types';
 import { planInputBlocker, recordManualPlanResult } from './workflow-manual-review';
 import { WorkflowCardClaim, reviewedWorkflows, staleCardReview } from './workflow-card-review';
@@ -85,10 +85,10 @@ export class WorkflowEngine {
     const waiting = this.store.db.prepare(`SELECT DISTINCT w.id FROM workflows w JOIN workflow_progress p ON p.workflow_id = w.id AND p.step_index = w.current_step
       WHERE w.project_id = ? AND w.state = 'paused' AND p.state = 'manual_wait'`).pluck().all(projectId) as string[];
     for (const id of waiting) {
-      const flow = this.store.workflow(id), step = flow.steps[flow.currentStep];
-      if (flow.plan || flow.pauseReason !== 'manual' || flow.cardIds.length !== 1 || !step || step.agentId || flow.currentStep !== flow.steps.length - 1) continue;
-      const card = this.store.card(flow.cardIds[0]!);
-      if (card.archivedAt || this.store.column(card.columnId).position <= this.store.column(step.columnId).position) continue;
+      const flow = this.store.workflow(id);
+      if (flow.plan || !waitsForALook(flow)) continue;
+      const card = this.store.card(flow.cardIds[0]!), last = this.store.column(flow.steps[flow.currentStep]!.columnId);
+      if (card.archivedAt || this.store.column(card.columnId).position <= last.position) continue;
       // Another round may hold the project right now. The next change of the board looks again.
       try { this.setState({ id, state: 'running' }); } catch { /* The route still says that it waits. */ }
     }

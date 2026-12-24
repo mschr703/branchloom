@@ -22,7 +22,6 @@ const copy = {
   check: ['Anlage prüfen', 'Check creation', 'Vérifier la création', '检查创建', 'Проверить создание'],
   openFailed: ['Offene Anlagen konnten nicht geprüft werden. Bis dahin ist keine neue Anlage möglich. {0}', 'Unfinished new cards could not be checked. Until then you cannot create another. {0}',
     'Les créations en cours n’ont pas pu être vérifiées. Aucune nouvelle création n’est possible d’ici là. {0}', '无法检查未完成的新卡片。在此之前无法创建新卡片。{0}', 'Не удалось проверить незавершённые создания. Пока новую карточку создать нельзя. {0}'],
-  pauseFirst: ['Projektlauf zuerst anhalten.', 'Pause the project run first.', 'Mettez d’abord l’exécution du projet en pause.', '请先暂停项目运行。', 'Сначала приостановите запуск проекта.'],
   retryForm: ['{0} Angaben prüfen und erneut anlegen.', '{0} Check your entries and create it again.', '{0} Vérifiez vos saisies et créez-la à nouveau.', '{0} 请检查输入后重新创建。', '{0} Проверьте данные и создайте снова.'],
 
   planBoxes: ['Verknüpfte Whiteboard-Planboxen', 'Linked plan boxes on the whiteboard', 'Blocs de plan liés sur le tableau blanc', '白板上关联的规划框', 'Связанные блоки плана на холсте'],

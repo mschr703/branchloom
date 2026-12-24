@@ -1,3 +1,4 @@
+import { reserveCardSession } from '../../src/main/parallel-runs';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -152,9 +153,9 @@ it('moves, dates and weighs a card together, or not at all', async () => {
   const foreign = f.store.snapshot(elsewhere.id).columns[0]!.id;
   await expect(f.apply(f.host, { plan: { columnId: foreign, priority: 'urgent' } })).rejects.toThrow('Card changed. Reload');
   expect(f.cardNow()).toMatchObject({ columnId: target, priority: 'high' });
-  // The move is refused while the queue runs, so the priority stays as well and the request stays open.
-  f.store.db.prepare("INSERT INTO project_queues (project_id,state,updated_at) VALUES (?,'running',?)").run(f.projectId, new Date().toISOString());
-  await expect(f.accept(f.admin, other)).rejects.toThrow('Pause the project queue');
+  // Nothing changes while an agent works on the card, and the request stays open.
+  reserveCardSession(f.store, { cardId: f.card.id, agentId: f.store.agents()[0]!.id });
+  await expect(f.accept(f.admin, other)).rejects.toThrow('locked by an active run');
   expect(f.cardNow()).toMatchObject({ columnId: target, priority: 'high' });
   expect((await f.list()).items[0]).toMatchObject({ id: other.item.id, status: 'pending' });
 });

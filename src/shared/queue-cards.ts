@@ -1,9 +1,13 @@
-import type { Card, ProjectQueue } from './types';
+import type { Card, ProjectQueue, Workflow } from './types';
 
 /** The routes the queue is working on, in the order in which it took their cards. */
 export function queueWorkflowIds(queue: Pick<ProjectQueue, 'activeWorkflowId' | 'activeWorkflowIds'>): string[] {
   return queue.activeWorkflowIds ?? (queue.activeWorkflowId ? [queue.activeWorkflowId] : []);
 }
+
+/** The agents did their part. The route only waits until a person has looked at its card in the last column. */
+export const waitsForALook = (workflow: Workflow): boolean => workflow.state === 'paused' && workflow.pauseReason === 'manual' && !workflow.startError
+  && workflow.cardIds.length === 1 && workflow.currentStep === workflow.steps.length - 1 && !workflow.steps[workflow.currentStep]!.agentId;
 
 /** How many cards the queue keeps running at once. */
 export interface QueueWidth {

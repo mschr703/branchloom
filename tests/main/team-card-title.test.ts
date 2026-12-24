@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
+import { reserveCardSession } from '../../src/main/parallel-runs';
 import { StudioStore } from '../../src/main/store';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { TeamRemoteClient, checkedBoard } from '../../src/main/team-remote-client';
@@ -62,8 +63,7 @@ it('rejects sensitive titles and active runs before changing the canonical card'
     expect(() => setTeamCardTitle(f.store, { ...command, title: `sk-${'a'.repeat(24)}` }))
       .toThrow('sensitive content');
     expect(() => setTeamCardTitle(f.store, { ...command, title: ' ' })).toThrow('Invalid');
-    f.store.saveProjectQueue({ projectId: f.project.id, state: 'running', templateWorkflowId: null,
-      activeWorkflowId: null, pauseReason: null });
+    reserveCardSession(f.store, { cardId: f.card.id, agentId: f.store.agents()[0]!.id });
     expect(() => setTeamCardTitle(f.store, command)).toThrow('Team card is active');
     expect(f.store.card(f.card.id).title).toBe('Initial title');
   } finally { f.store.close(); }
@@ -112,8 +112,7 @@ it('returns a current title to two board readers and exposes revision conflicts 
       .toMatchObject({ id: f.card.id, title: 'Remote title', revision: 2 });
     expect(checkedBoard(await (await board(f.editor.credential)).json()).cards[0])
       .toMatchObject({ id: f.card.id, title: 'Remote title', revision: 2 });
-    f.store.saveProjectQueue({ projectId: f.project.id, state: 'running', templateWorkflowId: null,
-      activeWorkflowId: null, pauseReason: null });
+    reserveCardSession(f.store, { cardId: f.card.id, agentId: f.store.agents()[0]!.id });
     expect((await write(f.owner.credential, 2, 'Blocked title')).status).toBe(423);
     await expect(remote.setCardTitle({ workspaceId: f.owner.workspaceId, projectId: f.project.id,
       cardId: f.card.id, title: 'Blocked title', expectedRevision: 2, mutationId: randomUUID() }))

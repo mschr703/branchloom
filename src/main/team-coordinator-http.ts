@@ -188,6 +188,8 @@ export class TeamCoordinatorLiveState {
   readonly whiteboardSubscribers = new Set<WhiteboardSubscriber>();
   readonly whiteboardSelections = new Map<string, WhiteboardSelectionRecord>();
   readonly whiteboardLastRevision = new Map<string, number>();
+  /** The host's queue reads the board again. A moved or new card can end a route or be the next one. */
+  boardChanged: ((projectId: string) => void) | null = null;
 }
 
 /** Keep this boundary independent of the UI and caller-selected transport. */
@@ -1211,7 +1213,9 @@ export class TeamCoordinatorHttp {
         const result = createTeamCard(this.store, { credential: actorCredential, projectId: createCard[1]!,
           columnId: value.columnId as string, title: value.title as string,
           mutationId: value.mutationId as string, details: value.details });
-        return reply(response, 200, result);
+        reply(response, 200, result);
+        if (!result.repeated) this.liveState.boardChanged?.(createCard[1]!);
+        return;
       }
       if (request.method === 'GET' && board) {
         const focusValues = requestUrl.searchParams.getAll('focusCardId');
@@ -1576,7 +1580,9 @@ export class TeamCoordinatorHttp {
         const { cardId } = result.item, { agentLaunch } = result;
         reply(response, 200, { ...result, agentLaunch: agentLaunch &&
           this.startMovedCard(input.workspaceId, input.mutationId, cardId, agentLaunch) });
-        return this.broadcastCard(id, cardId, result.revision);
+        this.broadcastCard(id, cardId, result.revision);
+        this.liveState.boardChanged?.(id);
+        return;
       }
       const draft = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/draft$/.exec(path);
       const draftEvents = /^\/v1\/projects\/([0-9a-f-]{36})\/cards\/([0-9a-f-]{36})\/draft\/events$/.exec(path);
@@ -1785,7 +1791,10 @@ export class TeamCoordinatorHttp {
         if (!result.repeated && launch) launch = this.startMovedCard(authenticateTeamMember(this.store.db, actorCredential).workspaceId,
           value.mutationId as string, result.cardId, launch);
         reply(response, 200, { ...result, agentLaunch: launch });
-        if (!result.repeated) this.broadcastCard(move[1]!, move[2]!, result.revision);
+        if (!result.repeated) {
+          this.broadcastCard(move[1]!, move[2]!, result.revision);
+          this.liveState.boardChanged?.(move[1]!);
+        }
         return;
       }
       reply(response, 404, { error: 'Route is unavailable' });
@@ -1949,8 +1958,6 @@ export class TeamCoordinatorHttp {
         reply(response, 423, { error: message });
       } else if (message === 'Team card title contains sensitive content.') {
         reply(response, 400, { error: message });
-      } else if (message === 'Pause the project queue before creating a team card.') {
-        reply(response, 423, { error: message });
       } else if (message === 'Team card creation ID was already used for another action.') {
         reply(response, 409, { error: message });
       } else if (message.includes('reserved this card') || message === 'Team card planning is locked by an active run.' ||

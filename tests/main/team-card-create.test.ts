@@ -177,10 +177,7 @@ it('creates one canonical card for two clients, replays a lost reply after resta
       .rejects.toThrow('revoked');
     store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: null,
       activeWorkflowId: null, pauseReason: null });
-    expect((await post(owner.credential, { columnId: column.id, title: 'Blocked task', mutationId: randomUUID() })).status).toBe(423);
-    await expect(ownerClient.createCard({ workspaceId: owner.workspaceId, projectId: project.id,
-      columnId: column.id, title: 'Blocked remotely', mutationId: randomUUID() }))
-      .rejects.toThrow('Projektlauf zuerst anhalten');
+    expect((await post(owner.credential, { columnId: column.id, title: 'Task for the queue', mutationId: randomUUID() })).status).toBe(200);
     expect((await post(owner.credential, input)).status).toBe(200);
     revokeTeamMember(store.db, owner.credential, editor.member.id);
     expect((await post(editor.credential, input)).status).toBe(401);

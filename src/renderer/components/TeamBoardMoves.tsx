@@ -14,6 +14,7 @@ import { hostBlocksMove, TeamAgentMoveHint } from './TeamAgentMoveHint';
 import { phaseRulesCopy } from './phase-rules-language';
 import { useTeamReferences } from './TeamCardReferences';
 import { TeamPhaseMoveHint } from './TeamPhaseRules';
+import { queueTakesFrom } from '../../shared/queue-route';
 
 type Item = CollaborativeTeamBoard['cards'][number];
 type Lane = CollaborativeTeamBoard['columns'][number];
@@ -67,8 +68,8 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ope
   const [busy, setBusy] = useState(false);
   const [movedId, setMovedId] = useState<string | null>(null);
   const follow = useRef<{ id: string; to: string } | null>(null);
-  const active = Boolean(enabled && memberId && board && board.queueState !== 'running');
-  const columns = board?.columns.filter(c => !c.startsAgent || canStart) ?? [];
+  const active = Boolean(enabled && memberId && board);
+  const columns = board?.columns.filter(c => canStart || !c.startsAgent && !queueTakesFrom(board.queueState, c)) ?? [];
   const allowed = (id: string) => columns.some(c => c.id === id);
   const movable = (card: Item) => active && !busy && !card.memberRun && !card.runningSince && !busyCardIds.includes(card.id) &&
     columns.some(c => c.id !== card.columnId);

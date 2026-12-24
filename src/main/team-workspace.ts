@@ -19,6 +19,8 @@ import { TEAM_BASE_REPOSITORIES } from '../shared/team-card-base';
 import type { TeamAgentBase, TeamAgentStartResult } from '../shared/team-agent-setup';
 import type Database from 'better-sqlite3';
 import type { CardPriority } from '../shared/types';
+import { waitsForALook } from '../shared/queue-cards';
+import { queueTakesFrom } from '../shared/queue-route';
 import { TEAM_MEMBER_COLORS, memberColor, type TeamMemberColor } from '../shared/team-member-color';
 export { TEAM_MEMBER_COLORS, memberColor } from '../shared/team-member-color';
 export type { TeamMemberColor } from '../shared/team-member-color';
@@ -1125,8 +1127,7 @@ export function createTeamCard(store: StudioStore, input: { credential: string; 
     const column = store.column(input.columnId);
     if (column.projectId !== input.projectId) throw new Error('Invalid team card creation column.');
     if (column.autoStart) throw new Error('Choose a column without automatic agent start.');
-    if (store.projectQueue(input.projectId).state === 'running')
-      throw new Error('Pause the project queue before creating a team card.');
+    if (queueTakesFrom(store.projectQueue(input.projectId).state, column)) requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
     const card = store.createCard({ projectId: input.projectId, columnId: input.columnId, title, ...newCardFields(store.db, input.projectId, details) });
     store.db.prepare(`INSERT INTO team_card_creations
       (workspace_id, mutation_id, actor_id, project_id, column_id, title, card_id, details_hash, created_at)
@@ -1167,10 +1168,7 @@ export function setTeamCardTitle(store: StudioStore, input: {
     const card = store.card(input.cardId);
     if (card.projectId !== input.projectId || card.archivedAt) throw new Error('Team card is unavailable.');
     assertNoTeamMemberRun(store.db, card.id);
-    if (store.projectQueue(input.projectId).state === 'running' ||
-      cardSessionOccupied(store.db, card.id) ||
-      store.db.prepare("SELECT 1 FROM workflows WHERE project_id = ? AND state IN ('running', 'paused') AND card_ids_json LIKE ? LIMIT 1")
-        .get(input.projectId, `%"${card.id}"%`))
+    if (cardInWork(store, card))
       throw new Error('Team card is active. Pause the queue and finish its run before changing its title.');
     const current = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
     if (current.content_revision !== input.expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
@@ -1365,15 +1363,20 @@ export function finishTeamAgentLaunch(db: Database.Database, workspaceId: string
   if (changed.changes !== 1) throw new Error('Team agent launch is no longer dispatching.');
 }
 
+/** Whether an agent works on this card or its route still goes on. The queue works on other cards meanwhile, so the rest of the board stays usable. */
+function cardInWork(store: StudioStore, card: { id: string; projectId: string }): boolean {
+  if (cardSessionOccupied(store.db, card.id)) return true;
+  const flows = store.db.prepare("SELECT id FROM workflows WHERE project_id = ? AND state IN ('running', 'paused') AND card_ids_json LIKE ?")
+    .pluck().all(card.projectId, `%"${card.id}"%`) as string[];
+  return flows.map(id => store.workflow(id)).some(flow => !waitsForALook(flow) && !(flow.state === 'paused' && flow.queueHold));
+}
+
 /** Both authorized move paths share the board and revision checks. This step never starts an agent. */
 function moveTeamCardPosition(store: StudioStore, cardId: string, columnId: string, expectedRevision: number, approval?: { runId: string | null }): number {
   const card = store.card(cardId);
   const current = store.db.prepare('SELECT content_revision FROM cards WHERE id = ?').get(card.id) as { content_revision: number };
   if (current.content_revision !== expectedRevision) throw new Error('Card changed. Reload before applying this team action.');
-  if (store.projectQueue(card.projectId).state === 'running' ||
-    cardSessionOccupied(store.db, card.id) ||
-    store.db.prepare("SELECT 1 FROM workflows WHERE project_id = ? AND state IN ('running', 'paused') AND card_ids_json LIKE ? LIMIT 1")
-      .get(card.projectId, `%"${card.id}"%`)) throw new Error('Team card is active. Pause the queue and finish its run before moving it.');
+  if (cardInWork(store, card)) throw new Error('Team card is active. Pause the queue and finish its run before moving it.');
   if (card.columnId === columnId) throw new Error('Team card is already in this column.');
   inTeamWords(() => store.moveCard({ id: card.id, columnId, ...(approval && { approval: { cardUpdatedAt: card.updatedAt, sessionId: approval.runId } }) }));
   if (store.db.prepare('UPDATE cards SET content_revision = content_revision + 1 WHERE id = ? AND column_id = ? AND content_revision = ?')
@@ -1423,6 +1426,7 @@ export function moveTeamCard(store: StudioStore, input: {
       requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
       if (!column.agentId || !input.agentStarterAvailable) throw new Error('Team agent worker is unavailable.');
     }
+    if (queueTakesFrom(store.projectQueue(input.projectId).state, column) && !isCardReference(store.db, card.id)) requireTeamProjectCapability(store.db, input.credential, input.projectId, 'start_agent');
     const agentId = starting && column.agentId ? hostAgentForEntry(store.db, input.projectId, card.id, column.agentId) : null;
     const after = moveTeamCardPosition(store, card.id, column.id, input.expectedRevision, approval);
     store.db.prepare(`INSERT INTO team_card_commands (workspace_id, mutation_id, actor_id, project_id, card_id,

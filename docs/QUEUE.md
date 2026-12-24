@@ -27,6 +27,10 @@ Am 10.12.2026 bestand ein solcher zweistufiger echter Codex-Lauf auf Wegwerfdate
 
 Tests, Browser-QA und die übrigen Regeln stehen weiter unter **Workflows** im Abschnitt **Tests und weitere Regeln**.
 
+### Das gemeinsame Board während des Laufs
+
+Läuft die Warteschlange, bleibt auch das Board eines Teamprojekts bedienbar. Mitglieder mit dem passenden Recht verschieben Karten, legen neue an und ändern Titel. Gesperrt ist nur eine Karte, an der gerade ein Agent arbeitet oder deren Ablauf noch weiterläuft. In **To Do** legt oder zieht nur jemand eine Karte, der in diesem Projekt Agenten starten darf, denn von dort holt sich die Warteschlange ihre Arbeit. Sammelaktionen, das Umsortieren innerhalb einer Spalte, Archiv, Papierkorb und die Spaltenreihenfolge warten weiter, bis sie pausiert.
+
 ## Mehrere Karten gleichzeitig
 
 Du schaltest die Warteschlange einmal ein. Sie hält so viele Karten am Laufen, wie unter **Karten gleichzeitig** eingestellt ist, und holt die nächsten selbst aus **To Do**. Wird eine Karte fertig, startet die nächste freie. Die Zahl geht von 1 bis 4, der Anfangswert ist 2. Es ist dieselbe Grenze wie unter [**Parallele Läufe**](PARALLEL_RUNS.md) an der Karte, eine Änderung gilt sofort an beiden Stellen, auch während die Warteschlange läuft. Eine niedrigere Zahl bricht keine laufende Karte ab.

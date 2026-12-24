@@ -52,6 +52,7 @@ import { publishBoardCardLocation } from '../team-presence-location';
 import { effectiveTeamBoardAssigneeFilter, readTeamBoardAssigneeFilter, saveTeamBoardAssigneeFilter,
   teamBoardAssigneeMatches, type TeamBoardAssigneeFilter } from '../team-board-assignee-filter';
 import { boardPreferenceStorage, readBoardGrouping, readBoardLayout, readBoardTableSort, saveBoardGrouping, saveBoardLayout, saveBoardTableSort, type BoardLayout, type BoardTableSort } from '../board-view-preference';
+import { queueTakesFrom } from '../../shared/queue-route';
 import { TeamCardCreateControl, type TeamCardCreateHandle } from './TeamCardCreateControl';
 import { useTeamBoardMetadataFilters } from './TeamBoardMetadataFilters';
 import { planningLimitation, ProjectPlanningButton } from './ProjectPlanning';
@@ -751,7 +752,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const [moving, setMoving] = useState(false);
   const [labelsOpen, setLabelsOpen] = useState(false);
   const boardSize = useBoardSize();
-  const canManage = editable && !!rights?.canManageTask && board?.queueState !== 'running';
+  const canManage = editable && !!rights?.canManageTask, queueRuns = board?.queueState === 'running';
   const showSettings = Boolean(board?.supportsColumnSettings && ownMemberId && canApplyPlanning && rights?.canManageTask && !rights.archived);
   const hasColumnPlan = Boolean(board?.supportsColumnPlan && board.columnOrderRevision && board.columns.length && ownMemberId) &&
     typeof window.studio.applyTeamColumnPlan === 'function';
@@ -762,7 +763,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     canApplyPlanning && !rights.archived && !offline && typeof window.studio.changeTeamCardArchive === 'function' &&
     typeof window.studio.teamCardArchive === 'function'
     ? { workspaceId, projectId, expectedMemberId: ownMemberId } : null;
-  const canArrange = canManage && !!board?.supportsBoardChanges && typeof window.studio.changeTeamBoard === 'function';
+  const canArrange = canManage && !queueRuns && !!board?.supportsBoardChanges && typeof window.studio.changeTeamBoard === 'function';
   const positions = useTeamBoardPositions({ workspaceId, projectId, memberId: ownMemberId, language, reload,
     enabled: canArrange });
   const selection = useTeamBoardSelection({
@@ -870,12 +871,12 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
             }}><Tag size={16} aria-hidden />{projectLabelText(language)('title')}</button>}
             <BoardSizeButton language={language} />
             {archiveScope && <TeamCardArchive key={'archive:' + archiveScope.expectedMemberId} scope={archiveScope} language={language}
-              disabled={!canManage || selection.selecting || positions.busy || moving} pending={board?.pendingArchiveRequests}
+              disabled={!canManage || queueRuns || selection.selecting || positions.busy || moving} pending={board?.pendingArchiveRequests}
               onSaved={() => { void reload().catch(() => undefined); }} />}
             {archiveScope && hasTrash && <CardTrashButton key={'trash:' + archiveScope.expectedMemberId} team language={language}
               source={sharedTrash(archiveScope, item => (item.archived ? t('archive') + ' · ' : '') + item.columnName)}
               pending={board?.pendingTrashRequests} disabled={selection.selecting || positions.busy || moving}
-              waiting={canManage ? undefined : localArchiveText[language].queue}
+              waiting={canManage && !queueRuns ? undefined : localArchiveText[language].queue}
               onChanged={() => { void reload().catch(() => undefined); }} />}
             {editable && ownMemberId && rights &&
               <ProjectPlanningButton boardMenu limitation={planningLimitation(canApplyPlanning, rights)} scope={{ projectId, team: { workspaceId, expectedMemberId: ownMemberId } }}
@@ -885,7 +886,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       {board && rights && ownMemberId && (rights.canCreateCard || (!offline && rights.canProposePlan && onOpenWhiteboard)) ?
         <TeamCardCreateControl expectedMemberId={ownMemberId} workspaceId={workspaceId} projectId={projectId} board={board}
           ref={create} language={language} offline={offline} onAvailabilityChange={setCreateReady}
-          projectName={projectName} canDescribe={rights.canStartAgent}
+          projectName={projectName} canDescribe={rights.canStartAgent} canStart={rights.canStartAgent}
           canCreate={rights.canCreateCard && !rights.archived} canPropose={rights.canProposePlan && !rights.archived}
           onOpenWhiteboard={() => onOpenWhiteboard?.()} onCreated={openCreated} onLabelsChanged={reload} /> : null}
     </div>
@@ -962,7 +963,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       onReviewRequest={(cardId, requestId) => { selectCard(cardId); setReviewFocus({ cardId, requestId }); }}
       onOpenCard={selectCard} /> : <ColumnOrder columns={board.columns} language={language} revision={board.columnOrderRevision}
         scope={JSON.stringify([workspaceId, projectId, ownMemberId])}
-        enabled={canManage && canApplyPlanning && !!ownMemberId && !offline && !moving && !selection.selecting &&
+        enabled={canManage && !queueRuns && canApplyPlanning && !!ownMemberId && !offline && !moving && !selection.selecting &&
           !positions.busy && !drag.draggingCardId && !hasDraft && !tableSaving && typeof window.studio.reorderTeamColumn === 'function'}
         move={async ({ id, targetColumnId, expectedOrder }) => {
           if (!ownMemberId) return false;
@@ -1111,7 +1112,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           {rights.canManageTask && !offline ? <><TeamCardPriorityControl key={`priority:${selected.id}`} workspaceId={workspaceId} projectId={projectId} expectedMemberId={ownMemberId ?? undefined} card={selected} onReload={reload} onSaved={() => setNotice(t('savedPriority'))} />
             <TeamCardColumnControl canStartAgent={!!rights.canStartAgent}
               disabled={!canManage || !!selected.runningSince || !!selected.memberRun || workerBusy || moving || positions.busy}
-              key={`column:${selected.id}`} workspaceId={workspaceId} projectId={projectId} card={selected} columns={board.columns} onReload={reload} onSaved={(state) => setNotice(state === 'started' ? t('columnStarted') : state ? t('columnCheck') : t('columnSaved'))} /></> : selected.priority !== 'none' && <dl className="team-card-fact">
+              key={`column:${selected.id}`} workspaceId={workspaceId} projectId={projectId} card={selected} columns={board.columns.filter(column => column.id === selected.columnId || rights.canStartAgent || !queueTakesFrom(board.queueState, column))} onReload={reload} onSaved={(state) => setNotice(state === 'started' ? t('columnStarted') : state ? t('columnCheck') : t('columnSaved'))} /></> : selected.priority !== 'none' && <dl className="team-card-fact">
             <dt>{t('priority')}</dt><dd>{t(selected.priority)}</dd></dl>}
           <TeamCardPlanningControl onEditing={setPlanningEditing} key={`planning:${ownMemberId}:${selected.id}`} workspaceId={workspaceId} projectId={projectId}
             card={selected} expectedMemberId={ownMemberId ?? undefined} canApply={canApplyPlanning} offline={offline} onReload={reload} onSaved={() => setNotice(t('savedPlan'))} />

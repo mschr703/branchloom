@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { PendingTeamCardCreate } from '../../main/team-card-create-outbox';
 import { CARD_DETAILS_PROTECTED, CARD_DETAILS_TOO_LARGE, emptyCardDetails } from '../../shared/new-card';
+import { queueTakesFrom } from '../../shared/queue-route';
 import { labelKey, PROJECT_LABEL_REFUSED } from '../../shared/project-labels';
 import type { TeamLabel } from '../../shared/team-labels';
 import { boardLabels } from '../board-language';
@@ -21,6 +22,8 @@ type TeamCardCreateProps = {
   workspaceId: string; projectId: string; expectedMemberId: string; board: CollaborativeTeamBoard; canCreate: boolean; canPropose: boolean;
   /** Whether this member may read descriptions here. Without it they cannot write one either. */
   canDescribe?: boolean; projectName?: string;
+  /** A running queue starts the cards in To Do, so there this member needs the right to start agents. */
+  canStart?: boolean;
   onOpenWhiteboard: () => void; onCreated: (cardId: string) => Promise<void>; onLabelsChanged?: () => Promise<unknown>; offline?: boolean;
   ref?: Ref<TeamCardCreateHandle>; onAvailabilityChange?: (ready: boolean) => void; language?: LanguagePreference;
 };
@@ -31,7 +34,7 @@ export function TeamCardCreateControl(props: TeamCardCreateProps) {
 }
 
 /** Direct acceptance is reserved for owner/admin; editors use the Whiteboard proposal route. */
-function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCreate, canPropose, canDescribe = false, projectName = '', onOpenWhiteboard, onCreated,
+function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCreate, canPropose, canDescribe = false, canStart = false, projectName = '', onOpenWhiteboard, onCreated,
   onLabelsChanged, ref, onAvailabilityChange, language, offline = false }: TeamCardCreateProps) {
   const uiLanguage = useUiLanguage();
   const t = boardLabels(language ?? uiLanguage), c = cardCreateLabels(language ?? uiLanguage), text = taskComposerText(language ?? uiLanguage);
@@ -48,8 +51,9 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
   const [error, setError] = useState('');
   const [formError, setFormError] = useState('');
   const [orderRejected, setOrderRejected] = useState(false);
-  const safeColumns = board.columns.filter((column) => !column.startsAgent);
-  const ready = canCreate && !offline && !loading && !busy && !pending && !error && safeColumns.length > 0 && board.queueState !== 'running';
+  const safeColumns = board.columns.filter((column) => !column.startsAgent && (canStart || !queueTakesFrom(board.queueState, column)));
+  const ready = canCreate && !offline && !loading && !busy && !pending && !error && safeColumns.length > 0;
+  const chosen = safeColumns.find(column => column.id === draft.columnId);
   useLayoutEffect(() => { onAvailabilityChange?.(ready); }, [onAvailabilityChange, ready]);
   useLayoutEffect(() => () => { onAvailabilityChange?.(false); }, [onAvailabilityChange]);
 
@@ -174,7 +178,6 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
         }}>{t('recheck')}</button>
       </div> : <><button type="button" ref={headerButton} className="primary-button team-card-create-trigger" disabled={!ready}
       onClick={() => openForm()}><Plus size={16} aria-hidden="true" />{t('newCard')}</button>
-      {board.queueState === 'running' ? <p className="team-card-create-hint">{c('pauseFirst')}</p> : null}
       {open && <TaskComposer project={projectName} columns={safeColumns} draft={draft} language={language ?? uiLanguage} locked={offline} busy={busy}
         change={update => { setDraft(update); setFormError(''); }} details={!!board.supportsCardDetails} describe={canDescribe}
         readers={text(!canDescribe ? 'notReader' : board.supportsLabels ? 'readersLabels' : 'readers')} files={{ refused: text('filesTeam') }} execution={<p>{text('executionTeam')}</p>}
@@ -183,7 +186,7 @@ function CardCreation({ workspaceId, projectId, expectedMemberId, board, canCrea
           if (label) setAdded(list => [...list, label]);
           return !!label;
         } } : undefined}
-        warning={board.queueState === 'running' ? c('pauseFirst') : undefined} blocked={board.queueState === 'running'} error={formError}
+        warning={chosen && queueTakesFrom(board.queueState, chosen) ? text('queueRuns', chosen.name) : undefined} error={formError}
         submit={() => void submit()} discard={() => { setOpen(false); setDraft(emptyTask('')); }} onClose={() => setOpen(false)}
         returnTo={() => opener.current?.isConnected ? opener.current : headerButton.current} />}</>}
     {pending && error ? <p className="inline-error team-card-create-error" role="alert">{error}</p> : null}

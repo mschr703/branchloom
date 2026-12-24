@@ -38,9 +38,8 @@ type Props = {
   labels?: { catalog: readonly Pick<ProjectLabel, 'id' | 'name' | 'color'>[]; create?: (name: string, color: LabelColor) => Promise<boolean> };
   /** Who will see the files. `refused` says why none can be attached. */
   files: { note: string } | { refused: string };
-  /** Shown next to the button. With `blocked` nothing can be created until it is gone. */
+  /** Shown next to the button. */
   warning?: string;
-  blocked?: boolean;
   error?: string;
   execution: ReactNode;
   busy?: boolean;
@@ -51,7 +50,7 @@ type Props = {
   returnTo?: () => HTMLElement | null | undefined;
 };
 
-export function TaskComposer({ project, columns, draft, change, language, details = true, readers, describe = true, labels, files, warning, blocked = false, error,
+export function TaskComposer({ project, columns, draft, change, language, details = true, readers, describe = true, labels, files, warning, error,
   execution, busy = false, locked = false, submit, discard, onClose, returnTo }: Props) {
   const t = taskComposerText(language), board = boardLabels(language);
   const dialog = useModalDialog(returnTo);
@@ -92,7 +91,7 @@ export function TaskComposer({ project, columns, draft, change, language, detail
   }
   function send(event?: FormEvent) {
     event?.preventDefault();
-    if (off || blocked || adding || !column) return;
+    if (off || adding || !column) return;
     setChecked(true);
     setRefused([]);
     if (draft.title.trim()) submit();
@@ -172,7 +171,7 @@ export function TaskComposer({ project, columns, draft, change, language, detail
           <button type="button" className="danger-button" onClick={discard}>{t('confirmDiscard')}</button>
         </> : <>
           {taskStarted(draft) && <button type="button" className="text-button" disabled={busy} onClick={() => setLeaving(true)}>{t('discard')}</button>}
-          <button type="submit" className="primary-button" disabled={off || blocked || adding > 0 || !column} aria-keyshortcuts={ariaShortcut('send')} title={sendKey && comboLabel(sendKey, language)}>{busy ? board('saving') : board('createTask')}</button>
+          <button type="submit" className="primary-button" disabled={off || adding > 0 || !column} aria-keyshortcuts={ariaShortcut('send')} title={sendKey && comboLabel(sendKey, language)}>{busy ? board('saving') : board('createTask')}</button>
         </>}
       </footer>
     </form>

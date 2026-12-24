@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { reserveCardSession } from '../../src/main/parallel-runs';
 import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
 import { acceptTeamMemberInvite, addTeamProject, createTeamMemberInvite, createTeamWorkspace,
   setTeamCapabilityGrant, setTeamProjectAccess,
@@ -165,11 +166,9 @@ it('authenticates two separate HTTP clients, rejects stale writes, and survives 
     expect((await move(editor.credential, column.id, 3, moveId)).status).toBe(400);
     expect(store.card(card.id).columnId).toBe(nextColumn.id);
     expect((store.db.prepare('SELECT COUNT(*) AS count FROM sessions').get() as { count: number }).count).toBe(0);
-    store.saveProjectQueue({ projectId: project.id, state: 'running', templateWorkflowId: null,
-      activeWorkflowId: null, pauseReason: null });
+    const agent = reserveCardSession(store, { cardId: card.id, agentId: store.agents()[0]!.id });
     expect((await move(owner.credential, column.id, 3, randomUUID())).status).toBe(423);
-    store.saveProjectQueue({ projectId: project.id, state: 'off', templateWorkflowId: null,
-      activeWorkflowId: null, pauseReason: null });
+    store.finishSession(agent.id, 'stopped', null);
     expect(store.card(card.id).columnId).toBe(nextColumn.id);
     const revoke = (key: string) => fetch(`${base}/v1/workspace/members/${editor.member.id}/revoke`,
       { method: 'POST', headers: { Authorization: `Bearer ${key}` } });

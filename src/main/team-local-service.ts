@@ -99,6 +99,12 @@ export class TeamLocalService {
     this.agentStarter = start;
   }
 
+  /** Called after a member or this owner moved or added a card of a project on this device. */
+  onBoardChanged(listener: (projectId: string) => void): void {
+    // The answer to the member comes first. Starting an agent can take a moment.
+    this.liveState.boardChanged = projectId => { setImmediate(() => listener(projectId)); };
+  }
+
   /** Restore the local coordinator after app restart without waiting for the Team page. */
   async resumeSavedHost(): Promise<string | null> {
     const owner = (await this.connections.list()).find((item) => item.role === 'owner' &&

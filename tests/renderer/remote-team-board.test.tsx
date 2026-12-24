@@ -2420,9 +2420,29 @@ it('moves the lifted team card once, updates from the server and ignores drops f
   } finally { await view.cleanup(); }
 });
 
-it.each(['viewer','archived','running','active-card','offline'] as const)('rejects shared drag when %s', async mode => {
+it.each([false, true])('moves cards while the queue runs, into To Do only with the right to start agents: %s', async canStart => {
+  const view = setup(true, canStart), todo = { id: uuid('000000000312'), name: 'To Do', startsAgent: false };
+  view.teamBoard.mockResolvedValue({ ...sharedLanes, columns: [...sharedLanes.columns, todo], queueState: 'running' });
+  const move = vi.fn(async (input: { columnId: string }) => ({ cardId, columnId: input.columnId, revision: 1, agentLaunch: null }));
+  window.studio.moveTeamCard = move as never;
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    const { button, lane, drag } = cardGesture(view);
+    expect(button().draggable).toBe(true);
+    await drag(button(), 'dragstart');
+    await drag(lane(todo.id), 'drop');
+    expect(move).toHaveBeenCalledTimes(canStart ? 1 : 0);
+    if (canStart) return;
+    await drag(button(), 'dragstart');
+    await drag(lane(secondLane.id), 'drop');
+    expect(move).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ columnId: secondLane.id }));
+  } finally { await view.cleanup(); }
+});
+
+it.each(['viewer','archived','active-card','offline'] as const)('rejects shared drag when %s', async mode => {
   const view = setup(mode !== 'viewer');
-  view.teamBoard.mockResolvedValue({ ...sharedLanes, queueState: mode === 'running' ? 'running' : 'off',
+  view.teamBoard.mockResolvedValue({ ...sharedLanes, queueState: 'off',
     cards: [{ ...board.cards[0], runningSince: mode === 'active-card' ? board.observedAt : null }] });
   if (mode === 'archived') view.teamWorkspace.mockResolvedValue({ member: { id: uuid('000000000097'), role: 'owner' },
     projects: [{ id: projectId, archived: true, canManageTask: true, canAcceptPlan: true }] });
@@ -3184,7 +3204,7 @@ it.each(['legacy', 'viewer', 'queue', 'archive'])('does not expose new write con
     await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
       projectId={projectId} projectName="Board" onTeam={() => undefined} />));
     expect(view.host.querySelector('.board-selection-toggle')).toBeNull();
-    if (mode === 'legacy') {
+    if (mode === 'legacy' || mode === 'queue') {
       await act(async () => view.host.querySelector<HTMLButtonElement>('.card-quick-trigger')!.click());
       expect(document.querySelectorAll('.card-quick-actions button')).toHaveLength(1);
       expect(document.querySelector('.card-quick-actions')?.textContent).toContain('Verschieben');
