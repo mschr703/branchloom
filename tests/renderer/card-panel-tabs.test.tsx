@@ -139,7 +139,23 @@ it('keeps the start options closed until something there keeps the agent from st
 });
 
 it('suggests the agent that worked last in the project', async () => {
-  await show({ snapshot: { ...snapshot, sessions: [session('completed', 'other')] } });
+  await show({ snapshot: { ...snapshot, sessions: [session('exited', 'other')] } });
   await act(async () => tabs()[1]!.click());
   expect(host.querySelector<HTMLOptionElement>('.card-start option[value="second"]')!.closest('select')!.value).toBe('second');
+});
+
+it('draws the terminal only while its part is in sight and leaves the focus on a chosen tab', async () => {
+  const terminal = () => host.querySelector<HTMLElement>('[data-testid="terminal"]');
+  await show({ snapshot: { ...snapshot, sessions: [session('exited')] } });
+  expect(openTab()).toBe('Details');
+  expect(terminal()).toBeNull();
+  await act(async () => tabs()[1]!.click());
+  expect(terminal()?.dataset.focus).toBe('false');
+  await act(async () => tabs()[0]!.click());
+  expect(terminal()).toBeNull();
+});
+
+it('hands the keyboard to the terminal when the card opens on a running agent', async () => {
+  await show({ snapshot: { ...snapshot, sessions: [session('running')] } });
+  expect(host.querySelector<HTMLElement>('[data-testid="terminal"]')?.dataset.focus).toBe('true');
 });

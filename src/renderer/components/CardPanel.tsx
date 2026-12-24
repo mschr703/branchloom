@@ -156,14 +156,14 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     : focusSession ? 'agent' : focusDesignReview || focusDisclosureReview || teamReviewFocus?.cardId === card.id ? 'details' : null;
   const link = JSON.stringify([card.id, linkedPart, focusSession, focusSessionId, focusQaSetup, focusWorktree?.token, focusReviewComment?.token,
     focusQaReport?.token, focusDesignReview?.token, focusDisclosureReview?.token, teamReviewFocus?.token]);
-  const [part, setPart] = useState<{ cardId: string; link: string; id: CardPart }>();
+  const [part, setPart] = useState<{ cardId: string; link: string; id: CardPart; chosen?: boolean }>();
   let shownPart = part?.id ?? 'details';
   if (part?.link !== link) {
     if (linkedPart || part?.cardId !== card.id) shownPart = linkedPart
       ?? (snapshot.sessions.some((item) => item.cardId === card.id && item.state === 'running') ? 'agent' : 'details');
     setPart({ cardId: card.id, link, id: shownPart });
   }
-  const openPart = (id: CardPart) => setPart({ cardId: card.id, link, id });
+  const openPart = (id: CardPart) => setPart({ cardId: card.id, link, id, chosen: true });
   const [host, setHost] = useState<{ cardId: string; workspaceId: string | null } | null>(null);
   const [teamRevision, setTeamRevision] = useState<{ cardId: string; revision: number | null } | null>(null);
   const recordWorkspace = useCallback((workspaceId: string | null) => setHost({ cardId: card.id, workspaceId }), [card.id]);
@@ -580,7 +580,8 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         })}</select></label> : null}
         {workflowHaltpoints.map((flow) => <p className="section-copy" role="status" key={flow.id}><strong>{flow.name}:</strong> {(flow.haltpoint!.state === 'reached' ? t.haltReached : t.haltRequested).replace('{step}', String(flow.haltpoint!.afterStepIndex + 1))}</p>)}
         {session ? <>
-          <Suspense fallback={<div className="terminal-empty">{t.terminalLoading}</div>}><SessionTerminal key={session.id} session={session} autoFocus={!focusWorktree} allowInput={sessionInputMode === 'interactive'} ariaLabel={sessionInputMode === 'interactive' ? t.terminalInteractive : t.terminalReadonly} /></Suspense>
+          {/* Out of sight a terminal measures every sign as empty, again and again. That freezes the window. */}
+          {shownPart === 'agent' && <Suspense fallback={<div className="terminal-empty">{t.terminalLoading}</div>}><SessionTerminal key={session.id} session={session} autoFocus={!focusWorktree && !part?.chosen} allowInput={sessionInputMode === 'interactive'} ariaLabel={sessionInputMode === 'interactive' ? t.terminalInteractive : t.terminalReadonly} /></Suspense>}
           {inactiveMinutes !== null ? <div className="card-session-inactivity" role="status"><div><strong>{t.inactive.replace('{minutes}', String(inactiveMinutes))}</strong><p>{t.inactiveHint}</p></div><button type="button" className="danger-button" onClick={() => void mutate(() => window.studio.stopSession(session.id))}><CircleStop size={15} /> {t.stop}</button></div> : null}
           <SessionRecoveryPanel key={`recovery-${session.id}-${basisRestriction ?? ''}`} session={session} card={card} columns={snapshot.columns} mutate={mutate} />
           {session.state === 'running' ? <div className="terminal-controls">{sessionInputMode === 'interactive'

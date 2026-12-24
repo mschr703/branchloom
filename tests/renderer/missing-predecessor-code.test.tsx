@@ -120,13 +120,18 @@ describe('code of an earlier card that this start would not find', () => {
     expect(openCard).toHaveBeenCalledExactlyOnceWith('beds');
   });
 
-  it('keeps the keyboard where the code is merged, also next to the terminal of an earlier run', async () => {
+  it('keeps the keyboard where the code is merged, also when an earlier run left a terminal', async () => {
     const session = { id: 'run', projectId: 'garden', cardId: 'harvest', agentId: 'worker', command: 'sample', cwd: '/synthetic', worktreePath: null, state: 'exited', output: '', exitCode: 0, startedAt: at, endedAt: at };
     await act(async () => root.render(<CardPanel card={card} snapshot={{ ...snapshot, sessions: [session] } as unknown as ProjectSnapshot} mutate={async <T,>(action: () => Promise<T>) => action()}
       onClose={() => undefined} onOpenCard={openCard} focusWorktree={{ target: 'integration', token: 1 }} />));
     await settle();
-    expect(host.querySelector('.terminal')).not.toBeNull();
+    expect(host.querySelector('.terminal')).toBeNull();
     expect(document.activeElement!.textContent).toContain('Integrationswarteschlange');
+    const agentTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) => tab.textContent?.includes('Agent'))!;
+    await act(async () => { agentTab.focus(); agentTab.click(); });
+    await settle();
+    expect(host.querySelector('.terminal')).not.toBeNull();
+    expect(document.activeElement).toBe(agentTab);
   });
 
   it.each([
