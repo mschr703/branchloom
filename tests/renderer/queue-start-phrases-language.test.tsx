@@ -13,7 +13,8 @@ afterEach(clearShown);
 const others = ['en', 'fr', 'zh-CN', 'ru'] as const satisfies readonly LanguagePreference[];
 const members = ['Tomaten', 'Gewächshaus', '/garden'];
 const review: QueueStartReview = {
-  project: { id: 'project', name: 'Gewächshaus', path: '/garden' }, route: { id: 'route', name: 'Tomaten ziehen', steps: ['Freigabe · manuell', 'Tomaten · Codex · gpt · high · Freigabe · unabhängiger Review', 'Entfernte Spalte · Entfernter Agent'], usesCodex: true, agentStepsWithoutApproval: 0, agentStepsWithApproval: 0 },
+  project: { id: 'project', name: 'Gewächshaus', path: '/garden' }, route: { id: 'route', name: 'Tomaten ziehen',
+    otherRights: [{ type: 'files' }, { type: 'mode', mode: 'auto' }, { type: 'refused', argument: '--add-dir' }, { type: 'program' }].map(rights => ({ name: 'Tomaten', rights })), steps: ['Freigabe · manuell', 'Tomaten · Codex · gpt · high · Freigabe · unabhängiger Review', 'Entfernte Spalte · Entfernter Agent'], usesCodex: true, agentStepsWithoutApproval: 0, agentStepsWithApproval: 0 },
   durationHours: 1, endAt: null, codexMode: 'workspace', integrationMode: 'manual', candidates: [], continueBlocked: false, autoResumeIdle: false,
   queueState: 'off', pauseReason: null, token: 'token', width: { cards: 1, set: 1, reason: null }, deviceLimit: null, waiting: { cards: [], more: false }, begun: [],
 } as unknown as QueueStartReview;

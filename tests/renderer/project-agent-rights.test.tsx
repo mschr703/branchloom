@@ -21,6 +21,7 @@ describe('project Codex access settings', () => {
     (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     try {
       await act(async () => { root.render(<ProjectAgentRights projectId="synthetic" />); });
+      expect(host.textContent).toContain('Was andere Agenten dürfen, steht unter „Agenten“ bei ihrem Profil.');
       expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
       await act(async () => { host.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]!.click(); });
       expect(host.textContent).toContain('außerhalb des Projektordners');

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, relative } from 'node:path';
 import { memberWorktreeDestination } from './team-member-device';
 import { StringDecoder } from 'node:string_decoder';
+import { claudeRunArgs } from '../shared/agent-run-rights';
 import type { CodexTokenUsage, RunContextCounts } from '../shared/usage';
 import type { ReferenceChoice } from '../shared/card-reference';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
@@ -371,6 +372,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     throw new Error('The custom local agent must accept the task prompt explicitly.');
   }
   if (input.readOnly) requireReadableAgent(agent);
+  else if (agent?.kind === 'claude') claudeRunArgs(agent.args);
   // Refuse an unknown choice before anything is reserved.
   composeStart([], input.leaveOut);
   await input.checkoutSession?.assertCurrent();

@@ -1,5 +1,6 @@
 import { agentPrograms } from './agent-program';
 import type { Card, ProjectQueue, ProjectSnapshot } from './types';
+import { runRights, type RunRights } from './agent-run-rights';
 import type { ProjectCodexWorkflowAccess } from './project-agent-rights';
 import type { IntegrationPolicy } from './integration-queue';
 import { cardAgent, stepFollowsColumn } from './card-agent-choice';
@@ -13,7 +14,9 @@ const ONE_CARD: QueueStartPlan = { width: { cards: 1, set: 1, reason: null }, de
 
 export interface QueueStartReview extends QueueStartPlan {
   project: { id: string; name: string; path: string };
-  route: { id: string; name: string; steps: string[]; usesCodex: boolean; agentStepsWithoutApproval: number; agentStepsWithApproval: number };
+  route: { id: string; name: string; steps: string[]; usesCodex: boolean; agentStepsWithoutApproval: number; agentStepsWithApproval: number;
+    /** The other profiles that work in this route, with what an automatic run may do with them. */
+    otherRights: Array<{ name: string; rights: RunRights }> };
   /** `fixedAgent`: this card brings its own agent for the steps that only follow their column. */
   /** `unreleased`: the team fixed it, but this device may not start it yet. The queue stops at this card. */
   /** `ownFolder`: this card works in its own folder although a step does not ask for one. */
@@ -43,14 +46,16 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
   if (!route) throw new Error('Die gewählte Route existiert nicht mehr. Wähle eine aktuelle Vorlage.');
   const follows = route.steps.some(step => stepFollowsColumn(step, snapshot.columns.find(item => item.id === step.columnId)));
   const fixedAgent = (cardId: string) => cardAgent(follows ? snapshot.cardAgents?.[cardId] : null, undefined, snapshot.agents);
+  const usedIds = new Set([...route.steps.map(step => step.agentId), ...snapshot.cards.map(card => card.archivedAt ? null : fixedAgent(card.id)?.agent?.id)]);
+  const used = snapshot.agents.filter(agent => usedIds.has(agent.id));
   const approved = route.steps.map((step, index) => step.requireApproval || (index ? [route.steps[index - 1]!] : candidates)
     .some(({ columnId }) => wantsApproval(snapshot.phaseRules, snapshot.columns, columnId, step.columnId)));
   // The stop was agreed for the cards of this start. A card that goes on belongs to an earlier one.
   const onlyNew = plan.begun.length ? plan.begun.every(card => card.setAside) && (plan.width.cards > 1 || plan.begun.length > 1) : !snapshot.queue.activeWorkflowId;
   return {
     project: { id: snapshot.project.id, name: snapshot.project.name, path: snapshot.project.path },
-    route: { id: route.id, name: route.name, usesCodex: route.steps.some((step) => snapshot.agents.find((item) => item.id === step.agentId)?.kind === 'codex')
-        || snapshot.cards.some(card => !card.archivedAt && fixedAgent(card.id)?.agent?.kind === 'codex'),
+    route: { id: route.id, name: route.name, usesCodex: used.some(({ kind }) => kind === 'codex'),
+      otherRights: used.filter(({ kind }) => kind !== 'codex').map(agent => ({ name: agent.name, rights: runRights(agent) })),
       agentStepsWithoutApproval: route.steps.filter((step, index) => step.agentId && !approved[index]).length,
       agentStepsWithApproval: route.steps.filter((step, index) => step.agentId && approved[index]).length,
       steps: route.steps.map((step, index) => {

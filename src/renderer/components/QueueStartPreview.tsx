@@ -7,6 +7,7 @@ import { cardWorkspaceCopy } from './card-workspace-language';
 import { queueCardsText } from './queue-cards-language';
 import { QueueWaitingCards, QueueWidthNote } from './QueueCards';
 import { queueStartText, type QueueStartText } from './queue-start-phrases-language';
+import { runRightsText } from './agent-run-rights-language';
 import type { Mutate } from './shared';
 import './queue-start-preview.css';
 
@@ -138,7 +139,8 @@ function QueueStartDialog({ projectId, templateId, hours, endAt, language = 'de'
               {t(requestStop ? 'deadlineStopHint' : 'afterDeadline')}
             </small>}
           </dd></div>
-          <div><dt>{s('Agentenrechte')}</dt><dd>{review.route.usesCodex ? review.codexMode === 'full' ? s('Codex: Voller CLI-Zugriff') : s('Codex: Projektmodus') : s('Kein Codex-Schritt in dieser Route')}<small>{review.route.usesCodex && review.codexMode === 'full' ? s('Der Codex-Prozess kann mit deinen Benutzerrechten auch außerhalb des Projektordners handeln.') : s('Andere installierte Agenten nutzen ihre eigenen CLI-Einstellungen.')}</small></dd></div>
+          <div><dt>{s('Agentenrechte')}</dt><dd>{review.route.usesCodex ? review.codexMode === 'full' ? s('Codex: Voller CLI-Zugriff') : s('Codex: Projektmodus') : s('Kein Codex-Schritt in dieser Route')}{review.route.usesCodex && review.codexMode === 'full' && <small>{s('Der Codex-Prozess kann mit deinen Benutzerrechten auch außerhalb des Projektordners handeln.')}</small>}
+            {review.route.otherRights.map(({ name, rights }, index) => <small key={index}>{name}: {runRightsText(language, rights)}</small>)}</dd></div>
           <div><dt>{s('Schrittfreigaben')}</dt><dd>{routeApprovalSummary(s, review)}<small>{several ? s('Manuelle Schritte, Wireframe-Freigaben, Fehler und Rückfragen halten nur die betroffene Karte an.') : s('Manuelle Schritte, Wireframe-Freigaben, Fehler und Rückfragen halten weiter an.')}</small></dd></div>
           <div><dt>{s('Folgeaktionen')}</dt><dd>{review.autoIntegrateUnreviewed ? s('Lokaler Fast-Forward nach unabhängigem Agentenreview und Queue-Test, ohne menschliche Einzelfreigabe') : review.integrationMode === 'automatic' ? s('Integration nur mit vorhandenen Review- und Testbelegen') : s('Integration bleibt manuell')}<small>{review.autoIntegrateUnreviewed ? s('Der letzte Routenschritt zeigt oben den separaten Codex-Reviewer. Er läuft schreibgeschützt; sein Urteil und aktuelle Git-/Testbelege gelten nur für diesen Queue-Start. Branchloom pusht nicht.') : s('Branchloom pusht keine Commits.')}</small></dd></div>
           <div><dt>{s('Test nach Karte')}</dt><dd>{review.autoTest ? several ? s('Freigegebenes npm-Skript nach jeder fertigen Karte') : s('Freigegebenes npm-Skript vor der nächsten Karte') : s('Kein automatischer npm-Test')}<small>{review.autoTest ? several ? s('Ohne sauberen Karten-Commit oder bei einem Testfehler wird die Karte zur Seite gelegt.') : s('Fehlender sauberer Karten-Commit oder Testfehler hält die Queue an.') : s('Tests können weiter einzeln im Kartendrawer gestartet werden.')}</small></dd></div>

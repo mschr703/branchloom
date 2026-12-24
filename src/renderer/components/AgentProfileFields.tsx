@@ -6,6 +6,7 @@ import { agentLabels } from './agent-language';
 import { AGENT_ROLES, type AgentPreset } from '../../shared/types';
 import { AGENT_KIND_NAMES, agentKindName, AgentProviderMark, AgentRoleMark, agentRoleName } from './AgentIdentity';
 import { AgentProgramPathButton } from './AgentProgramHelp';
+import { profileRunRights } from './agent-run-rights-language';
 
 export type AgentProfileDraft = Omit<AgentPreset, 'id' | 'args'> & { id?: string; argumentsText: string };
 export const emptyAgentDraft: AgentProfileDraft = {
@@ -32,6 +33,7 @@ export function AgentProfileFields({ draft, onChange, member = false }: {
   const patch = (change: Partial<AgentProfileDraft>) => onChange({ ...draft, ...change });
   const custom = draft.kind === 'custom';
   const ownCommand = !!draft.command.trim() && draft.command.trim() !== memberPrograms[draft.kind];
+  const rights = profileRunRights(language, agentProfileInput(draft));
   const hasValues = ownCommand || !!draft.argumentsText.trim() || !!draft.model?.trim();
   function changeKind(kind: AgentPreset['kind'], keep: boolean) {
     setPending(undefined);
@@ -81,6 +83,7 @@ export function AgentProfileFields({ draft, onChange, member = false }: {
     {member && !custom && <AgentProgramPathButton onPath={command => patch({ command })} />}
     {!custom && <label>{t('model')}<input name="model" value={draft.model ?? ''}
       onChange={event => patch({ model: event.target.value })} placeholder={t('modelId')} /></label>}
+    <p className="field-help agent-run-rights"><strong>{rights.title}</strong><br />{rights.text} {rights.scope}</p>
     {!member && <label className="check-option"><input type="checkbox" checked={draft.enabled}
       onChange={event => patch({ enabled: event.target.checked })} /> {t('enable')}</label>}
   </>;

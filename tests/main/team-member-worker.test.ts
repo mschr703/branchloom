@@ -121,7 +121,7 @@ it('starts with the chosen model and level and tells the team only the program, 
   const agent = { ...f.input.agent, name: 'Privates Konto', kind: 'claude' as const, args: [join(f.root, 'synthetic-agent.cjs'), '--geheim'], model: 'opus' };
   const spies = (['reserveMemberRun', 'claimMemberRun', 'reportMemberRun'] as const).map(name => vi.spyOn(f.remote, name));
   expect((await runTeamMemberWorker({ ...f.input, agent, effort: 'high', remote: f.remote })).state).toBe('succeeded');
-  expect(JSON.parse(readFileSync(received, 'utf8')).slice(0, 5)).toEqual(['--geheim', '--model', 'opus', '--effort', 'high']);
+  expect(JSON.parse(readFileSync(received, 'utf8')).slice(0, 7)).toEqual(['--geheim', '--permission-mode', 'acceptEdits', '--model', 'opus', '--effort', 'high']);
   expect(spies[0]).toHaveBeenCalledWith(expect.objectContaining({ agent: { kind: 'claude', model: 'opus', effort: 'high' } }));
   expect(JSON.stringify(spies.map(spy => spy.mock.calls))).not.toMatch(/Privates Konto|geheim/);
   // An own program is named as such. Its command says nothing to the team.
@@ -131,11 +131,11 @@ it('starts with the chosen model and level and tells the team only the program, 
 }, 30_000);
 
 it('keeps a run to reading where the column only allows that, and does not believe a changed file', async () => {
-  const start = async (script: string, readOnly: boolean, confirmed = readOnly) => {
+  const start = async (script: string, readOnly: boolean, confirmed = readOnly, own = '--dangerously-skip-permissions') => {
     const f = fixture(), received = join(f.root, 'received.json');
     writeFileSync(join(f.root, 'synthetic-agent.cjs'), `require('node:fs').writeFileSync(${JSON.stringify(received)}, JSON.stringify(process.argv.slice(2)));${script}`);
     if (confirmed) f.run.readOnly = true;
-    const agent = { ...f.input.agent, kind: 'claude' as const, args: [join(f.root, 'synthetic-agent.cjs'), '--dangerously-skip-permissions'] };
+    const agent = { ...f.input.agent, kind: 'claude' as const, args: [join(f.root, 'synthetic-agent.cjs'), own] };
     const reserve = vi.spyOn(f.remote, 'reserveMemberRun'), report = vi.spyOn(f.remote, 'reportMemberRun');
     const result = runTeamMemberWorker({ ...f.input, agent, remote: f.remote, ...(readOnly && { readOnly: true as const }) });
     return { f, result, reserve, report, args: () => JSON.parse(readFileSync(received, 'utf8')) as string[] };
@@ -151,17 +151,23 @@ it('keeps a run to reading where the column only allows that, and does not belie
   expect(await wrote.result).toMatchObject({ state: 'failed', exitCode: 0, startError: expect.stringContaining('only allowed reading') });
   expect(wrote.report).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'failed', changedPaths: ['changed.txt'] }));
 
-  const free = await start('', false);
+  const free = await start('', false, false, '--verbose');
   await free.result;
   expect(free.reserve.mock.calls[0]![0]).not.toHaveProperty('access');
-  expect(free.args()).toContain('--dangerously-skip-permissions');
+  expect(free.args()).toEqual(expect.arrayContaining(['--verbose', '--permission-mode', 'acceptEdits']));
   // What the server confirmed and what this device would start have to be the same.
   for (const [asked, confirmed] of [[true, false], [false, true]] as const) {
-    const wrong = await start('', asked, confirmed);
+    const wrong = await start('', asked, confirmed, '--verbose');
     await expect(wrong.result).rejects.toThrow('invalid member run');
     expect(wrong.f.calls).not.toContain('claim');
   }
 }, 30_000);
+
+it('refuses a Claude profile that reaches further than the project folder before it reserves the card', async () => {
+  const f = fixture(), agent = { ...f.input.agent, kind: 'claude' as const, args: [...f.input.agent.args, '--dangerously-skip-permissions'] };
+  await expect(runTeamMemberWorker({ ...f.input, agent, remote: f.remote })).rejects.toThrow('starten nicht mit dem Profilargument --dangerously-skip-permissions');
+  expect(f.calls).toEqual([]);
+});
 
 it('refuses a program that cannot be kept to reading before it reserves the card', async () => {
   const f = fixture();

@@ -24,6 +24,7 @@ import { cardRunGate, reserveCardSession } from './parallel-runs';
 import { buildAntigravityArgs } from './antigravity';
 import { codexWorkflowProfileArgs, projectCodexWorkflowAccess } from './project-agent-rights';
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
+import { claudeRunArgs } from '../shared/agent-run-rights';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import { recordFinalReport } from './local-session-report';
 import { handoffRequests, readHandoff, recordFinalHandoff } from './run-handoff';
@@ -144,7 +145,7 @@ export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'intera
       : [codexAccess === 'full' ? '--dangerously-bypass-approvals-and-sandbox' : '--approve-for-me']),
       ...(finalMessagePath ? ['--output-last-message', finalMessagePath] : []),
       ...profileArgs.filter((arg) => !readOnly || arg !== '--ignore-user-config')]
-    : [...agent.args];
+    : mode === 'one-shot' && agent.kind === 'claude' ? claudeRunArgs(agent.args) : [...agent.args];
   const model = column?.model ?? agent.model;
   if (model) {
     if (agent.kind === 'codex' || agent.kind === 'gemini') args.push('-m', model);

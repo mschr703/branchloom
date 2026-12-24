@@ -16,6 +16,8 @@ import { ReviewSkills } from './ReviewSkills';
 import { ConversationAssignments, type OpenConversation } from './ConversationAssignments';
 import { AgentAssignments, projectAgentAssignments } from './AgentAssignments';
 import { AgentProgramHelp } from './AgentProgramHelp';
+import { runRights } from '../../shared/agent-run-rights';
+import { runRightsLine, runRightsText } from './agent-run-rights-language';
 import { TeamManagerDialog, TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import type { Mutate } from './shared';
 
@@ -181,6 +183,7 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
       {detectError && <p className="inline-error" role="alert">{detectError}</p>}
       {snapshot.agents.length ? <ul className="agent-profile-list">{snapshot.agents.map(agent => {
         const check = detections.find(item => item.profileId === agent.id && item.command === agent.command && item.kind === agent.kind);
+        const rights = runRights(agent);
         return <li key={agent.id}>
           <div className="agent-profile-description">
             <button type="button" className="preset-item" onClick={() => edit(agent)}
@@ -188,6 +191,7 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
               <AgentIdentity agent={agent} /><Pencil size={14} aria-hidden="true" />
             </button>
             <p>{agentKindName(agent.kind, language)} · {agentRoleName(agent.role, language)}{agent.model && ` · ${agent.model}`}</p>
+            <p className="agent-profile-rights" title={runRightsText(language, rights)}>{runRightsLine(language, rights)}</p>
             <span className="agent-profile-state" title={check?.available && agent.enabled ? check.version ?? undefined : agentProfileSummary(agent, check, language)}>
               {!agent.enabled ? t('disabled') : check ? <DiagnosticStatus item={check} /> : t('unchecked')}
             </span>

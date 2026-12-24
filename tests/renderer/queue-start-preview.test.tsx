@@ -204,6 +204,20 @@ describe('queue start preview', () => {
     expect(review.route.usesCodex).toBe(false);
   });
 
+  it('names what every other profile of the route may do', async () => {
+    const claude = (id: string, args: string[]) => ({ ...snapshot.agents[0]!, id, name: id, kind: 'claude' as const, command: 'claude', args });
+    const mixed = { ...route, steps: [...route.steps, ...['Claude Code', 'Claude Code', 'Open Claude'].map((agentId, index) => ({ ...route.steps[0]!, id: `step-${index}`, agentId }))] };
+    const current = { ...snapshot, workflows: [mixed], agents: [...snapshot.agents, claude('Claude Code', []), claude('Open Claude', ['--add-dir', '/data']), claude('Unused', [])] };
+    await mount(() => 'full', undefined, undefined, () => current);
+    const rights = [...host!.querySelectorAll('dt')].find(item => item.textContent === 'Agentenrechte')!.nextElementSibling!;
+    expect(rights.textContent).toContain('Codex: Voller CLI-Zugriff');
+    expect([...rights.querySelectorAll('small')].map(item => item.textContent).slice(1)).toEqual([
+      'Claude Code: Ändert nur Dateien im Projektordner. Andere Befehle, zum Beispiel Tests, laufen nur, wenn du sie in Claude Code freigegeben hast.',
+      'Open Claude: Startet nicht, weil --add-dir mehr als den Projektordner freigibt. Entferne das Argument.']);
+    expect(JSON.stringify(queueStartReview(current, route.id, [candidate], { projectId: 'project', mode: 'full' },
+      { projectId: 'project', mode: 'manual', updatedAt: null }, 1))).not.toContain('/data');
+  });
+
   it('shows configured model and effort on the reviewed route', () => {
     const configured = { ...route, steps: [{ ...route.steps[0]!, model: 'review-model', effort: 'high' as const }] };
     const review = queueStartReview({ ...snapshot, workflows: [configured] }, route.id, [candidate],
