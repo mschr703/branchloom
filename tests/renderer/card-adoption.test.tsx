@@ -8,7 +8,7 @@ import { adoptionText } from '../../src/renderer/components/adoption-language';
 import { obstacleOf } from '../../src/renderer/use-adoption';
 import type { CardDiffPreview } from '../../src/shared/diff-review';
 import type { DivergentIntegration, JoinedChange } from '../../src/shared/divergent-integration';
-import type { IntegrationItem } from '../../src/shared/integration-queue';
+import type { IntegrationItem, SaveCardWork, SavedCardWork } from '../../src/shared/integration-queue';
 import type { Card, ProjectSnapshot } from '../../src/shared/types';
 
 const source = 'a'.repeat(40), target = 'b'.repeat(40), merged = 'c'.repeat(40);
@@ -17,7 +17,7 @@ const card = (id: string, title: string): Card => ({ id, projectId: 'project', c
   createdAt: now, updatedAt: now, archivedAt: null });
 const cards = [card('card', 'Beds'), card('first', 'Pump')];
 const diff = (more: Partial<CardDiffPreview> = {}): CardDiffPreview => ({ cardId: 'card', scope: 'base', ignoreWhitespace: false, sourceHead: source, targetHead: target,
-  targetBranch: 'main', baseHead: target, from: target, head: { commit: source, subject: 'Add beds', at: now }, fingerprint: 'f1', untracked: { count: 0, paths: [] },
+  targetBranch: 'main', baseHead: target, from: target, head: { commit: source, subject: 'Add beds', at: now }, fingerprint: 'f1', open: false, untracked: { count: 0, paths: [] },
   files: [{ path: 'src/beds.ts', status: 'added', added: 1, removed: 0, binary: false, hidden: 0, lines: [{ kind: 'added', text: '+beds', oldLine: null, newLine: 1 }] }], ...more });
 const row = (more: Partial<IntegrationItem> = {}) => ({ id: 5, projectId: 'project', cardId: 'card', sourceKind: 'local-run', transferId: null, targetBranch: 'main',
   sourceHead: source, targetHead: target, cardFingerprint: 'x', state: 'queued', reason: null, createdAt: now, updatedAt: now, integratedHead: null, approvalMode: null, ...more }) as IntegrationItem;
@@ -29,7 +29,7 @@ const diverged = 'Branches sind auseinander gelaufen; nur Fast-Forward ist erlau
 async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview | null; script?: string | null; tests?: ('passed' | 'failed')[]; blocked?: string | null;
   automatic?: boolean; merge?: DivergentIntegration | null; joined?: Partial<DivergentIntegration>; api?: object; running?: boolean; goOn?: boolean } = {}) {
   let queue = world.queue ?? [], script = world.script ?? null, passed: string | null = null, merge = world.merge ?? null, id = 5, mode = world.automatic ? 'automatic' : 'manual';
-  const state = { shown: world.shown === undefined ? diff() : world.shown, blocked: world.blocked ?? null, automatic: false, reviewed: false };
+  const state = { shown: world.shown === undefined ? diff() : world.shown, blocked: world.blocked ?? null, automatic: false, reviewed: false, head: undefined as string | undefined };
   const calls: string[] = [];
   const own = () => queue.find(item => item.cardId === 'card')!;
   const set = (more: Partial<IntegrationItem>) => { queue = queue.map(item => item.cardId === 'card' ? { ...item, ...more } : item); return { ...own() }; };
@@ -42,11 +42,12 @@ async function mount(world: { queue?: IntegrationItem[]; shown?: CardDiffPreview
       test: passed ? { current: true, state: passed, outputTail: 'line of output' } : null })),
     divergentIntegration: vi.fn(async () => queue.length ? merge : null),
     divergentIntegrationDiff: vi.fn(async (): Promise<JoinedChange> => ({ files: 1, hidden: [], diff: 'diff --git a/src/beds.ts b/src/beds.ts\nindex 1..2\n--- a/src/beds.ts\n+++ b/src/beds.ts\n@@ -1 +1 @@\n--- old\n+merged beds' })),
+    saveCardWork: act1('save', (_input: SaveCardWork): SavedCardWork => ({ saved: true, same: true, head: state.head = 'd'.repeat(40) })),
     enqueueIntegration: act1('enqueue', () => { queue = [...queue.filter(item => item.cardId !== 'card'), row({ id: ++id })]; return { ...own() }; }),
     releaseIntegration: vi.fn(async () => true),
     withdrawIntegration: act1('withdraw', (cardId: string) => { queue = queue.filter(item => item.cardId !== cardId); if (cardId === 'card') { merge = null; passed = null; } }),
     prepareIntegration: act1('prepare', () => merge ? set(merge.state === 'ready' ? { state: 'ready', reason: null, sourceHead: merged } : { state: 'blocked', reason: merge.reason })
-      : set(state.blocked ? { state: 'blocked', reason: state.blocked } : { state: 'ready', reason: null, sourceHead: state.shown!.sourceHead, targetHead: state.shown!.targetHead })),
+      : set(state.blocked ? { state: 'blocked', reason: state.blocked } : { state: 'ready', reason: null, sourceHead: state.head ?? state.shown!.sourceHead, targetHead: state.shown!.targetHead })),
     runIntegrationTest: act1('test', () => { passed = world.tests?.shift() ?? 'passed'; return { current: true, state: passed, outputTail: 'line of output' }; }),
     stopIntegrationTest: act1('stop', (_cardId: string) => undefined),
     setIntegrationTestScript: act1('script', ({ scriptName }: { scriptName: string }) => { script = scriptName || null; }),
@@ -203,22 +204,75 @@ describe('the required test', () => {
   });
 });
 
+describe('work without a commit', () => {
+  const open = (more: Partial<CardDiffPreview> = {}) => diff({ sourceHead: target, open: true, ...more });
+
+  it('goes the same way with the same two clicks, because the app saves what is on screen', async () => {
+    const view = await mount({ shown: open() });
+    expect(view.buttons()).toEqual(['Übernehmen']);
+    await view.press('Übernehmen');
+    expect(view.studio.saveCardWork).toHaveBeenCalledExactlyOnceWith({ cardId: 'card', fingerprint: 'f1' });
+    // Nothing on screen has to be read again for that.
+    expect(view.studio.previewCardDiff).toHaveBeenCalledOnce();
+    await view.press('Geprüft, jetzt übernehmen');
+    expect(view.calls).toEqual(['save', 'enqueue', 'prepare', 'review', 'adopt']);
+    expect(view.bar()!.textContent).toBe('In main übernommen');
+  });
+
+  it('shows the changes again when the folder holds something else by now', async () => {
+    const view = await mount({ shown: open(), api: { saveCardWork: vi.fn(async () => ({ saved: false, same: false, head: target })) } });
+    await view.press('Übernehmen');
+    expect(step(view)).toBe('moved');
+    expect(view.calls).toEqual([]);
+    expect(view.studio.previewCardDiff).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks again when somebody goes on in the folder after the confirmation was offered', async () => {
+    const view = await mount({ shown: open(), api: { approveIntegration: vi.fn(async () => row({ state: 'blocked', reason: 'Worktree hat nicht committete Änderungen.' })) } });
+    await view.press('Übernehmen');
+    view.state.shown = open({ fingerprint: 'f2' });
+    await view.press('Geprüft, jetzt übernehmen');
+    expect(step(view)).toBe('moved');
+    await view.press('Angesehen, weiter');
+    expect(view.studio.saveCardWork).toHaveBeenLastCalledWith({ cardId: 'card', fingerprint: 'f2' });
+    expect(step(view)).toBe('confirm');
+  });
+
+  it('opens the folder of the card for something that cannot go along', async () => {
+    const openCardWorktree = vi.fn(async () => undefined);
+    const view = await mount({ shown: open(), api: { openCardWorktree, saveCardWork: vi.fn(async () => { throw new Error('„inner/“ lässt sich nicht mit übernehmen. Verschiebe oder lösche es im Arbeitsordner der Karte.'); }) } });
+    await view.press('Übernehmen');
+    expect(view.bar()!.querySelector('[role=alert]')!.textContent).toContain('„inner/“ lässt sich nicht mit übernehmen');
+    expect(view.buttons()).toEqual(['Ordner öffnen', 'Erneut prüfen']);
+    await view.press('Ordner öffnen');
+    expect(openCardWorktree).toHaveBeenCalledWith({ projectId: 'project', cardId: 'card' });
+  });
+
+  it('names a new file that may hold credentials next to the confirmation', async () => {
+    const files = [...diff().files, { ...diff().files[0]!, path: 'config/.env' }];
+    const view = await mount({ shown: open({ files }) });
+    await view.press('Übernehmen');
+    expect(view.bar()!.textContent).toContain('„config/.env“ kann Zugangsdaten enthalten.');
+  });
+
+  it('is saved before the card is put in line without a look at it', async () => {
+    const view = await mount({ shown: open() });
+    await view.press('Diese Karte vormerken');
+    expect(view.calls).toEqual(['save', 'enqueue']);
+    expect(view.studio.saveCardWork).toHaveBeenCalledWith({ cardId: 'card' });
+  });
+});
+
 describe('what is in the way', () => {
   it.each([
     ['Worktree hat nicht committete Änderungen.', 'commit'], ['Worktree hat nicht committete Änderungen. ' + diverged, 'commit'],
     ['Auf dieser Karte oder im Ziel-Checkout läuft noch ein Agent.', 'agent'], [diverged, 'merge'],
     ['Ziel-Checkout ist nicht sauber. ' + diverged, 'target'], [diverged + ' Im Ziel-Checkout läuft bereits ein Git-Vorgang.', 'other'], ['The latest card run is no longer a successful worktree run.', 'rerun'],
     ['The latest saved browser QA report failed. Review it before integration.', 'qa'],
+    ['„inner/“ lässt sich nicht mit übernehmen. Verschiebe oder lösche es im Arbeitsordner der Karte.', 'files'],
+    ['Hier liegen 900 neue Dateien. Meist fehlt dann ein Ordner wie node_modules in .gitignore.', 'files'],
     ["Error invoking remote method 'studio:approveIntegration': Error: Another card is going into this target branch right now.", 'order'], [null, 'other'],
   ])('%s', (reason, obstacle) => expect(obstacleOf(reason)).toBe(obstacle));
-
-  it('prepares the words for the agent without starting it when a commit is missing', async () => {
-    const view = await mount({ shown: diff({ sourceHead: target }) });
-    await view.press('Übernehmen');
-    expect(view.calls).toEqual([]);
-    await view.press('Agent committen lassen');
-    expect(view.onDraft).toHaveBeenCalledWith('Committe die offenen Änderungen in diesem Ordner. Ändere sonst nichts.');
-  });
 
   it.each([['The latest card run is no longer a successful worktree run.', 'Neuen Lauf vorbereiten', 'agent'],
     ['The latest saved browser QA report failed. Review it before integration.', 'Prüfung ansehen', 'test']])('leads to the right part of the card: %s', async (blocked, label, part) => {

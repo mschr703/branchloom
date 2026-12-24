@@ -6,12 +6,12 @@ Im Reiter **Änderungen** steht oben eine Leiste mit genau einem nächsten Schri
 
 | Lage | Nächster Schritt |
 |---|---|
-| Fertige Karte mit Commits | **Übernehmen** merkt sie vor und lässt Git den Stand prüfen |
+| Fertige Karte | **Übernehmen** merkt sie vor und lässt Git den Stand prüfen. Fehlt noch ein Commit, macht ihn Branchloom |
 | Der Vergleich zeigt nur einen Teil | **Alles zeigen** |
 | Das Projekt verlangt einen Test | Er startet nach **Übernehmen** von selbst. **Abbrechen** stoppt ihn |
 | Test nicht bestanden | **Vom Agenten beheben lassen** oder **Test wiederholen** |
 | Alles belegt | **Geprüft, jetzt übernehmen** nennt den Zielbranch und schreibt |
-| Änderungen ohne Commit | **Agent committen lassen** |
+| Eine Datei lässt sich nicht mitnehmen | Die Leiste nennt sie, **Ordner öffnen** |
 | Offene Dateien im Projektordner | Die Dateien stehen darunter, **Projektordner öffnen** |
 | Im Projekt kam seitdem Neues dazu | Branchloom führt beide Stände [in einem eigenen Ordner](G02_DIVERGENT_INTEGRATION.md) zusammen und zeigt das Ergebnis |
 | Karte und Projekt ändern dieselben Stellen | **Vom Agenten lösen lassen** oder selbst im Ordner |
@@ -24,11 +24,22 @@ Das sind meist zwei Klicks, mit und ohne Test. Der zweite ist die Erklärung, di
 
 Jede Karte geht für sich. Eine, die nicht weiterkommt, hält die anderen nicht auf.
 
+## Arbeit ohne Commit
+
+Claude Code darf in einem automatischen Lauf Dateien ändern, aber [nicht committen](WORKFLOW_STEPS.md). Die Arbeit liegt danach offen im Ordner der Karte. **Übernehmen**, **Diese Karte vormerken**, der automatische Test nach einem Lauf, die Prüfung durch einen Agenten und die gemeinsame Vorschau mehrerer Karten sichern sie deshalb zuerst selbst als Commit.
+
+- Der Commit liegt nur auf dem Branch der Karte. Er heißt wie die Karte und trägt deinen Namen aus Git. Ist dort keiner eingerichtet, steht Branchloom darin. Git-Hooks des Projekts laufen dabei nicht. Der Agent bekommt keine zusätzlichen Rechte.
+- **Übernehmen** sichert genau das, was der Vergleich zeigt. Hat sich im Ordner etwas geändert, zeigt Branchloom erst den neuen Vergleich.
+- Gesichert wird nur nach einem erfolgreich beendeten Lauf, und nicht, solange dort ein Agent arbeitet, ein Konflikt offen ist oder ein Git-Vorgang läuft.
+- Nicht mitgenommen werden ein eigenes Git-Projekt im Ordner, mehr als 500 neue Dateien auf einmal und Dateien, die nur auf dieses Gerät gehören. Die Leiste nennt den Grund.
+- Kann eine neue Datei Zugangsdaten enthalten, etwa `.env`, steht das neben der Bestätigung. Ohne diesen Blick auf den Vergleich, also beim Vormerken und in der Automatik, sichert Branchloom eine solche Karte nicht.
+- **Abbrechen** lässt den Commit auf dem Branch der Karte. Die Arbeit bleibt damit erhalten, das Projekt unverändert.
+
 **Reihenfolge und Regeln** darunter gilt für das ganze Projekt: die Liste der vorgemerkten Karten, das Testskript, die Automatik und die Ergebnismappe.
 
 ## Was geprüft wird
 
-Eine Karte mit erfolgreich beendetem letztem Agentenlauf in ihrem gespeicherten Git-Worktree und neuen Commits lässt sich vormerken. Die Liste speichert die Reihenfolge, den Zielbranch, Karteninhaltsrevision, Quell- und Ziel-Commit und den aktuellen Zustand in der lokalen SQLite-Datei. Sie gilt projektübergreifend für dasselbe Git-Repository und denselben Zielbranch. Unabhängige Agenten in anderen Karten-Worktrees dürfen weiterarbeiten; ein Agent auf der betroffenen Karte oder im Ziel-Checkout sperrt die Übernahme.
+Eine Karte mit erfolgreich beendetem letztem Agentenlauf in ihrem gespeicherten Git-Worktree und Änderungen gegenüber dem Projekt lässt sich vormerken. Offene Dateien werden dabei zum Commit. Die Liste speichert die Reihenfolge, den Zielbranch, Karteninhaltsrevision, Quell- und Ziel-Commit und den aktuellen Zustand in der lokalen SQLite-Datei. Sie gilt projektübergreifend für dasselbe Git-Repository und denselben Zielbranch. Unabhängige Agenten in anderen Karten-Worktrees dürfen weiterarbeiten; ein Agent auf der betroffenen Karte oder im Ziel-Checkout sperrt die Übernahme.
 
 Mit **Übernehmen** und **Erneut prüfen** liest Branchloom die Worktree- und Zielbasis erneut. Die vorhandene Git-Prüfung sperrt schmutzige Arbeitsbäume, laufende Git-Vorgänge und Kollisionen mit ignorierten lokalen Dateien. Ist das Projekt inzwischen weiter als die Karte, führt Branchloom beide Stände nach dem Klick in einem eigenen Ordner zusammen. Der neueste gespeicherte fehlgeschlagene Browser-QA-Bericht sperrt ebenfalls. Ein grüner QA-Bericht belegt nur den begrenzten Browser-Test und nicht die fachliche Freigabe oder die vom Dev-Server ausgelieferte Commit-Version. Der Nutzer kann Abnahmekriterien, QA und Diff-Review in derselben Karte sichten. Ein bewusst konfiguriertes npm-Skript kann in einem isolierten Checkout geprüft werden. Die optionale [Projekt-Queue](QUEUE.md) darf dieses Skript nach einem abgeschlossenen Kartenlauf selbst prüfen; Standard bleibt manuell.
 

@@ -30,6 +30,20 @@ describe('search on the knowledge map', () => {
     expect(find('coins')).toEqual(['Münzen sammeln', 'Kasse am Steg']);
   });
 
+  it('lets the rare word of a question decide, not the one that is on every other card', () => {
+    const players = ['Spieler begrüßen', 'Spieler setzen sich', 'Spieler verlassen das Haus', 'Namen der Spieler zeigen'].map(title => card(title, 'Alles für neue Spieler.', { date: '2026-12-20T10:00:00.000Z' }));
+    const more = Array.from({ length: 12 }, (_, n) => card(`Aufgabe ${n}`, n % 3 ? 'Zaun streichen.' : 'Ein Spieler hilft mit.'));
+    const garden = [...players, ...more, card('Münzen sammeln', 'Drei Stück je Runde.'), card('Münzen am Zaun', 'Liegen im Gras.')];
+    for (const query of ['Wie bekommt der Spieler Geld?', 'How does a player get money?']) expect(find(query, garden).slice(0, 2).sort()).toEqual(['Münzen am Zaun', 'Münzen sammeln']);
+    // A card that has both stays in front of those with one of them.
+    expect(find('Wie bekommt der Spieler Geld?', [...garden, card('Lohn', 'Der Spieler erhält Münzen.')])[0]).toBe('Lohn');
+  });
+
+  it('finds the kind of a thing by the general word', () => {
+    const lake = [card('Möwen am See', 'Drei Stück kreisen.'), card('Entern erlauben'), card('Enten füttern'), card('Steg bauen')];
+    expect(find('Vögel', lake).sort()).toEqual(['Enten füttern', 'Möwen am See']); expect(find('birds', lake)).toContain('Möwen am See');
+  });
+
   it('works across the languages of the app', () => {
     const mixed = [card('Buy coins', 'A shop for guests.'), card('Настройки звука', 'Громкость музыки.'), card('手机控制', '用两个拇指操作'), card('Traduire le menu', 'Trois langues.')];
     expect(find('Geld', mixed)).toEqual(['Buy coins']); expect(find('Einstellungen', mixed)).toEqual(['Настройки звука']); expect(find('настройка', mixed)).toEqual(['Настройки звука']);

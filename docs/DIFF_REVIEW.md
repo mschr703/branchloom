@@ -10,7 +10,7 @@ In einer Karte mit Git-Worktree öffnet **Diff und Kommentare** eine lokale, les
 | **Noch nicht committet** | Vom letzten Commit bis zum jetzigen Stand im Arbeitsordner. |
 | **Letzter Commit** | Nur der letzte Commit des Karten-Branches. |
 
-Unter der Auswahl steht immer, von welchem Stand der Vergleich ausgeht. Die beiden kleineren Vergleiche sagen dazu, dass sie nur einen Teil der Arbeit zeigen. Neue Dateien, die Git noch nicht kennt, fehlen im Vergleich. Branchloom nennt ihre Anzahl und bis zu 50 Namen, aber nicht ihren Inhalt.
+Unter der Auswahl steht immer, von welchem Stand der Vergleich ausgeht. Die beiden kleineren Vergleiche sagen dazu, dass sie nur einen Teil der Arbeit zeigen. Neue Dateien stehen mit ihrem Inhalt dabei, auch wenn Git sie noch nicht kennt. Am Ordner der Karte und an Git ändert das nichts. Was in `.gitignore` steht, bleibt weg. Ein eigenes Git-Projekt im Ordner der Karte lässt sich nicht vergleichen. Bei mehr als 500 neuen Dateien zeigt der Vergleich nur die schon bekannten, denn meist fehlt dann ein Ordner wie `node_modules` in `.gitignore`. In beiden Fällen steht darüber, wie viele fehlen und wie sie heißen, höchstens 50 Namen.
 
 ## Darstellung
 
@@ -30,7 +30,7 @@ Unter **Entscheidungen → Eingegangene Ergebnisse** zeigt **Isoliert prüfen** 
 
 ## Grenzen
 
-Die Vorschau umfasst höchstens 256 KiB Diff-Text, 60 Dateien und 1.200 Zeilen. Bei Überschreitung stoppt sie mit einer Meldung, statt einen unvollständigen Diff als vollständiges Review auszugeben. Unveränderte Stellen lassen sich bis zu 5.000 Zeilen je Datei und 12.000 Zeilen insgesamt öffnen. Binärdateien erscheinen nur mit Hinweis. Ungewöhnliche Pfade, die sich nicht eindeutig zuordnen lassen, erfordern ein manuelles Git-Review.
+Der Vergleich zeigt auf einmal höchstens 256 KiB Text und 1.200 Zeilen. Ist die Änderung größer, stehen die kurzen Dateien offen da, und bei den langen steht **Zeilen zeigen** mit ihrer Zahl. Übernehmen geht auch, ohne jede davon zu öffnen, etwa bei einer `package-lock.json`. Über 5.000 Zeilen je Datei zeigt nur Git oder der Ordner der Karte. Bei mehr als 1.000 Dateien gibt es keinen Vergleich, nur eine Meldung. Für Ergebnisse aus dem Team liegt diese Grenze bei 60 Dateien, 1.200 Zeilen und 256 KiB, weil dort immer alles zu sehen sein muss. Unveränderte Stellen lassen sich bis zu 5.000 Zeilen je Datei und 12.000 Zeilen insgesamt öffnen. Binärdateien erscheinen nur mit Hinweis. Ungewöhnliche Pfade, die sich nicht eindeutig zuordnen lassen, erfordern ein manuelles Git-Review.
 
 ## Kommentare
 

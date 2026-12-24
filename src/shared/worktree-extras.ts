@@ -30,3 +30,7 @@ export interface FolderExtrasView {
   chosen: ChosenExtra[];
 }
 export interface SaveFolderExtras { projectId: string; repositoryId: string; extras: FolderExtras }
+
+const sensitiveName = /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|\.ssh|\.aws|id_(?:rsa|ed25519|ecdsa)|[^/]*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|secret)|credentials?(?:\.[^/]*)?|secrets?(?:\.[^/]*)?)(?:\/|$)/i;
+/** Judged by its name alone. Nobody reads such a file for that. */
+export const mayHoldSecrets = (path: string): boolean => sensitiveName.test(path);

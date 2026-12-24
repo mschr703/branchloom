@@ -45,16 +45,15 @@ describe('card diff review', () => {
     expect(previewCardDiff(store, card.id)).toBeNull();
     const worktree = ensureCardWorktree(store, card.id);
     writeFileSync(join(worktree.path, 'tracked.txt'), 'first\nchanged\n');
-    writeFileSync(join(worktree.path, 'untracked.txt'), 'not in preview');
+    writeFileSync(join(worktree.path, 'untracked.txt'), 'a new file');
     const preview = previewCardDiff(store, card.id)!;
-    expect(preview.files).toHaveLength(1);
-    expect(preview.files[0]?.path).toBe('tracked.txt');
+    expect(preview.files.map((file) => file.path)).toEqual(['tracked.txt', 'untracked.txt']);
     expect(preview.files[0]?.lines).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'removed', oldLine: 2, text: 'second' }),
       expect.objectContaining({ kind: 'added', newLine: 2, text: 'changed' }),
     ]));
-    expect(preview.untracked).toEqual({ count: 1, paths: ['untracked.txt'] });
-    expect(preview.files[0]?.lines.some((line) => line.text.includes('not in preview'))).toBe(false);
+    expect(preview.files[1]?.lines).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'added', newLine: 1, text: 'a new file' })]));
+    expect(preview.untracked).toEqual({ count: 0, paths: [] });
     const saved = createReviewComment(store, { cardId: card.id, fingerprint: preview.fingerprint,
       filePath: 'tracked.txt', side: 'new', line: 2, body: '  Check this wording.  ' });
     expect(saved.body).toBe('Check this wording.');
@@ -85,11 +84,12 @@ describe('card diff review', () => {
     store.close();
   });
 
-  it('fails closed for a diff larger than the preview limit', () => {
+  it('names a file that is larger than the preview limit instead of showing a part of it', () => {
     const { store, card } = fixture();
     const worktree = ensureCardWorktree(store, card.id);
     writeFileSync(join(worktree.path, 'tracked.txt'), 'x'.repeat(300_000));
-    expect(() => previewCardDiff(store, card.id)).toThrow('zu groß');
+    expect(previewCardDiff(store, card.id)!.files).toEqual([
+      { path: 'tracked.txt', lines: [], status: 'modified', added: 1, removed: 2, binary: false, hidden: 0, left: true }]);
     expect(existsSync(join(worktree.path, 'tracked.txt'))).toBe(true);
     store.close();
   });

@@ -1,0 +1,76 @@
+import { spawnSync } from 'node:child_process';
+import type { SaveCardWork, SavedCardWork } from '../shared/integration-queue';
+import { mayHoldSecrets } from '../shared/worktree-extras';
+import { cardContent, MAX_NEW_FILES } from './diff-review';
+import { withoutHooks } from './divergent-integration';
+import { filesInFolder } from './finished-work';
+import { reviewCardWorktree } from './git-worktree';
+import { latestSuccessfulRun } from './integration-queue';
+import { cardSessionOccupied } from './local-session-occupancy';
+import { assertProjectCanStart } from './project-pause';
+import { beforeSaves, recordRunSave, savedContents } from './run-saves';
+import type { StudioStore } from './store';
+import { appliedExtras } from './worktree-extras';
+
+const RUNNING = 'Auf dieser Karte oder im Ziel-Checkout läuft noch ein Agent.';
+
+function git(cwd: string, args: string[], answers: readonly number[] = [0]): { output: string; status: number } {
+  const result = spawnSync('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', windowsHide: true, timeout: 120_000,
+    maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  if (result.error || !answers.includes(result.status ?? -1))
+    throw new Error(`Git-Worktree: ${String(result.stderr || result.error?.message || 'Git-Aufruf fehlgeschlagen').trim().slice(0, 500)}`);
+  return { output: result.stdout.trim(), status: result.status! };
+}
+
+/** The title of the card on one line, as Git expects it. */
+const subject = (title: string) => title.replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, 200) || 'Card changes';
+
+/**
+ * Commits everything a card changed on its own branch, because an agent often may not do that and stops with open files.
+ * No agent gets more rights by it, and the project stays as it is. `fingerprint` names the comparison somebody looked at. Nothing
+ * else is saved then. Without one nobody looked, so a file that may hold credentials waits for a person.
+ */
+export function saveCardWork(store: StudioStore, { cardId, fingerprint }: SaveCardWork): SavedCardWork {
+  const card = store.card(cardId);
+  if (card.archivedAt) throw new Error('Archived cards cannot be queued for integration.');
+  assertProjectCanStart(store, card.projectId);
+  const review = reviewCardWorktree(store, cardId), before = review && cardContent(store, cardId);
+  if (!review || !before) throw new Error('A saved worktree with new commits and an active target branch is required.');
+  const { path, sourceHead } = review, { files, untracked, open } = before.preview;
+  const unchanged = { saved: false, head: sourceHead, same: fingerprint === undefined || before.preview.fingerprint === fingerprint };
+  if (!open || !unchanged.same) return unchanged;
+
+  const busy = review.blockers.find(reason => reason === RUNNING || reason.startsWith('Im Worktree läuft'));
+  if (busy || cardSessionOccupied(store.db, cardId)) throw new Error(busy ?? RUNNING);
+  if (!latestSuccessfulRun(store, cardId, path)) throw new Error('The latest card run must finish successfully in its saved worktree.');
+  if (files.some(file => file.status === 'conflict')) throw new Error('In dieser Karte ist noch ein Git-Konflikt offen.');
+  if (untracked.count > MAX_NEW_FILES) throw new Error(`Hier liegen ${untracked.count} neue Dateien. Meist fehlt dann ein Ordner wie node_modules in .gitignore.`);
+  if (untracked.count) throw new Error(`„${untracked.paths[0]}“ lässt sich nicht mit übernehmen. Verschiebe oder lösche es im Arbeitsordner der Karte.`);
+  const given = appliedExtras(store, cardId), extras = new Set([...given.copies, ...given.links].map(item => item.path));
+  const added = files.filter(file => file.status === 'added').map(file => file.path);
+  const extra = added.find(file => extras.has(file));
+  if (extra) throw new Error(`„${extra}“ gehört nur auf dieses Gerät, steht aber nicht mehr in .gitignore. Trage es dort wieder ein.`);
+  const secret = fingerprint === undefined && added.find(mayHoldSecrets);
+  if (secret) throw new Error(`„${secret}“ kann Zugangsdaten enthalten. Sieh dir die Änderungen an und übernimm die Karte selbst.`);
+
+  withoutHooks(options => {
+    git(path, [...options, 'add', '--all', '--', '.']);
+    if (!git(path, ['diff', '--cached', '--quiet'], [0, 1]).status) return;
+    // Without a name in Git nobody could commit, but this commit is made by Branchloom anyway.
+    let author: string[] = [];
+    try { git(path, ['var', 'GIT_AUTHOR_IDENT']); git(path, ['var', 'GIT_COMMITTER_IDENT']); }
+    catch { author = ['-c', 'user.name=Branchloom', '-c', 'user.email=integration@branchloom.invalid']; }
+    git(path, [...options, ...author, 'commit', '--quiet', '-m', subject(card.title)]);
+  });
+  const head = git(path, ['rev-parse', '--verify', 'HEAD']).output;
+  if (head === sourceHead) return unchanged;
+  const run = store.latestSession(cardId);
+  if (run) {
+    const names = (from: string) => git(path, ['diff', '--name-only', '--no-ext-diff', '-z', from, head]).output.split('\0').filter(Boolean);
+    const now = new Set(names(sourceHead)), earlier = savedContents(store.db, sourceHead);
+    const known = new Map([...earlier].filter(([file]) => !now.has(file)));
+    recordRunSave(store.db, { sessionId: run.id, parent: sourceHead, head, contents: filesInFolder(path, names(beforeSaves(store.db, sourceHead)), known) });
+  }
+  // Somebody may have written into the folder in this very moment. Then the comparison has to be looked at again.
+  return { saved: true, head, same: cardContent(store, cardId)?.content === before.content };
+}

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createReviewComment, expandCardDiff, listReviewComments, previewCardDiff } from '../../src/main/diff-review';
@@ -119,13 +119,73 @@ describe('comparisons of a card checkout', () => {
     ]);
   });
 
-  it('names files Git does not track yet, without ignored ones, and only where they could belong', () => {
-    const { write, commit, preview } = fixture({ 'first.txt': 'one\n', '.gitignore': 'secret.env\n' });
+  it('shows new files with their content before anybody has committed them, without ignored ones', () => {
+    const { store, card, checkout, write, commit, preview } = fixture({ 'first.txt': 'one\n', '.gitignore': 'secret.env\n' });
     write('first.txt', 'two\n'); commit('Change');
-    write('new file.txt', 'x\n'); write('secret.env', 'x\n');
-    expect(preview().untracked).toEqual({ count: 1, paths: ['new file.txt'] });
-    expect(preview({ scope: 'working' }).untracked.count).toBe(1);
-    expect(preview({ scope: 'commit' }).untracked.count).toBe(0);
+    const before = git(checkout, 'status', '--porcelain'), index = readFileSync(git(checkout, 'rev-parse', '--path-format=absolute', '--git-path', 'index').trim());
+    write('new [1] file.txt', 'a\nb\n'); write('empty.txt', ''); write('secret.env', 'x\n');
+    writeFileSync(join(checkout, 'image.bin'), Buffer.from([0, 1, 2]));
+    const shown = preview();
+    expect(shown.files.map(({ path, status, added, binary }) => ({ path, status, added, binary }))).toEqual([
+      { path: 'empty.txt', status: 'added', added: 0, binary: false }, { path: 'first.txt', status: 'modified', added: 1, binary: false },
+      { path: 'image.bin', status: 'added', added: 0, binary: true }, { path: 'new [1] file.txt', status: 'added', added: 2, binary: false }]);
+    expect(changes(shown.files[3]!.lines)).toEqual(['+a', '+b']);
+    expect(shown).toMatchObject({ open: true, untracked: { count: 0, paths: [] } });
+    expect(preview({ scope: 'working' }).files.map(file => file.path)).toEqual(['empty.txt', 'image.bin', 'new [1] file.txt']);
+    expect(preview({ scope: 'commit' }).files.map(file => file.path)).toEqual(['first.txt']);
+    // Looking leaves nothing behind in the folder of the card.
+    expect(readFileSync(git(checkout, 'rev-parse', '--path-format=absolute', '--git-path', 'index').trim())).toEqual(index);
+    expect(before).toBe('');
+    expect(git(checkout, 'status', '--porcelain')).toContain('?? empty.txt');
+
+    const { fingerprint } = shown, view = { scope: 'base' as const, ignoreWhitespace: false };
+    const comment = createReviewComment(store, { cardId: card.id, fingerprint, filePath: 'new [1] file.txt', side: 'new', line: 2, body: 'Why?', view });
+    expect(comment.line).toBe(2);
+    expect(changes(expandCardDiff(store, { ...view, cardId: card.id, fingerprint, paths: ['new [1] file.txt'] }).files[0]!.lines)).toEqual(['+a', '+b']);
+    write('new [1] file.txt', 'a\nc\n');
+    expect(preview().fingerprint).not.toBe(fingerprint);
+  });
+
+  it('only names a new file that is a repository of its own, and says when there is nothing without a commit', () => {
+    const { checkout, write, commit, preview } = fixture({ 'first.txt': 'one\n' });
+    expect(preview()).toMatchObject({ open: false, files: [] });
+    mkdirSync(join(checkout, 'inner')); git(join(checkout, 'inner'), 'init', '-q'); write('inner/file.txt', 'x\n');
+    git(join(checkout, 'inner'), 'add', '-A'); git(join(checkout, 'inner'), 'commit', '-qm', 'Own');
+    write('new.txt', 'x\n');
+    expect(preview()).toMatchObject({ open: true, untracked: { count: 1, paths: ['inner/'] } });
+    expect(preview().files.map(file => file.path)).toEqual(['new.txt']);
+    rmSync(join(checkout, 'inner'), { recursive: true, force: true }); commit('All');
+    expect(preview()).toMatchObject({ open: false, untracked: { count: 0 } });
+  });
+
+  it('shows as much as fits of a large change and opens the rest on request', () => {
+    const { store, card, write, commit, preview } = fixture({ 'small.txt': 'one\n', 'long.txt': numbered(3_000), 'wide.txt': 'one\n' });
+    write('small.txt', 'two\n'); write('long.txt', 'other\n'.repeat(2_000)); write('page.html', numbered(1_500)); write('wide.txt', `${'x'.repeat(300_000)}\n`);
+    for (let index = 0; index < 80; index++) write(`part-${index}.txt`, 'x\n');
+    const shown = preview();
+    expect(shown.files).toHaveLength(84);
+    expect(shown.files.filter(file => file.left).map(({ path, lines, added, removed }) => [path, lines, added, removed])).toEqual([
+      ['long.txt', [], 2_000, 3_000], ['page.html', [], 1_500, 0], ['wide.txt', [], 1, 1]]);
+    expect(changes(shown.files.find(file => file.path === 'small.txt')!.lines)).toEqual(['-one', '+two']);
+    expect(preview({ ignoreWhitespace: true }).fingerprint).toBe(shown.fingerprint);
+    const full = expandCardDiff(store, { cardId: card.id, scope: 'base', ignoreWhitespace: false, fingerprint: shown.fingerprint, paths: ['page.html', 'wide.txt'] });
+    expect(full.files.map(file => [file.path, changes(file.lines).length])).toEqual([['page.html', 1_500], ['wide.txt', 2]]);
+    // The same content as a commit is still the same comparison, apart from where the card stands.
+    commit('All');
+    expect(preview().files).toEqual(shown.files);
+    write('page.html', numbered(1_500, { 700: 'changed' }));
+    const later = preview();
+    expect(later.files.find(file => file.path === 'page.html')).toMatchObject({ left: true, added: 1_500 });
+    expect(later.fingerprint).not.toBe(shown.fingerprint);
+  });
+
+  it('refuses to list a folder that was forgotten in the ignore file', () => {
+    const { checkout, write, preview } = fixture({ 'first.txt': 'one\n' });
+    mkdirSync(join(checkout, 'packages'));
+    for (let index = 0; index < 501; index++) write(`packages/${index}.js`, 'x\n');
+    write('first.txt', 'two\n');
+    // What Git knows stays visible, and the number says why the rest is missing.
+    expect(preview()).toMatchObject({ files: [{ path: 'first.txt' }], untracked: { count: 501 } });
   });
 
   it('reads the same diff whatever the user configured in Git', () => {

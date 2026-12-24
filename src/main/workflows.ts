@@ -22,6 +22,7 @@ import { reviewCardWorktree } from './git-worktree';
 import { requireReviewableLaunch } from './board-reviews';
 import { leaveSlotLine, waitForSlot } from './device-runs';
 import { agentForStep, recordStepAgentReplacement } from './card-agent-choice';
+import { saveCardWork } from './card-work-commit';
 import { cardWorkspace } from './card-workspace';
 import { stepUsesOwnFolder } from '../shared/card-workspace';
 import { stepConversation } from './usage-limit-route';
@@ -398,6 +399,8 @@ export class WorkflowEngine {
           try {
             const stage = this.store.column(step.columnId).name;
             const instruction = workflow.plan?.instructions[workflow.currentStep];
+            // A review compares commits, and the agent before it may not have been allowed to make one.
+            if (step.qualityReview) saveCardWork(this.store, { cardId: card.id });
             const review = step.qualityReview ? reviewCardWorktree(this.store, card.id) : null;
             if (step.qualityReview && (!review || !review.canFastForward))
               throw new Error('Independent review needs a clean card worktree with a new fast-forward commit.');

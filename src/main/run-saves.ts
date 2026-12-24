@@ -1,0 +1,36 @@
+import type Database from 'better-sqlite3';
+
+/** Commits that Branchloom made of what a run left in the folder of its card. The receipt of the run itself stays as it was. */
+export function installRunSaves(db: Database.Database): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS session_run_saves (
+    head TEXT PRIMARY KEY, parent TEXT NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    follows_run INTEGER NOT NULL, saved_at TEXT NOT NULL, contents_json TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_run_saves_session ON session_run_saves(session_id);`);
+}
+
+/** Only a commit right behind the recorded end of a run belongs to it. Somebody may have committed in between. */
+export function recordRunSave(db: Database.Database, { sessionId, parent, head, contents }: { sessionId: string; parent: string; head: string; contents: Record<string, string> }): void {
+  db.prepare(`INSERT OR IGNORE INTO session_run_saves (head, parent, session_id, follows_run, saved_at, contents_json) VALUES (@head, @parent, @sessionId,
+    EXISTS (SELECT 1 FROM session_run_git_result WHERE session_id = @sessionId AND git_head = @parent)
+      OR EXISTS (SELECT 1 FROM session_run_saves WHERE session_id = @sessionId AND head = @parent AND follows_run = 1), @at, @contents)`)
+    .run({ sessionId, parent, head, at: new Date().toISOString(), contents: JSON.stringify(contents) });
+}
+
+/** What the saved files held in the folder. Git for Windows may write them with other line ends later, and they are still the same work. */
+export function savedContents(db: Database.Database, head: string): Map<string, string> {
+  const saved = db.prepare('SELECT contents_json FROM session_run_saves WHERE head = ?').pluck().get(head) as string | undefined;
+  return new Map(Object.entries(saved ? JSON.parse(saved) as Record<string, string> : {}));
+}
+
+/** The commit that holds the work of a run, for a query that names the session `s`. Null as long as nobody saved it. */
+export const RUN_SAVE = `(SELECT head FROM session_run_saves WHERE session_id = s.id AND follows_run = 1 ORDER BY rowid DESC LIMIT 1)`;
+
+/** The commit an agent or a person made last. Saving the same files as a commit does not make other work of them. */
+export function beforeSaves(db: Database.Database, head: string): string {
+  const parent = db.prepare('SELECT parent FROM session_run_saves WHERE head = ?').pluck();
+  const seen = new Set<string>();
+  for (let next: string | undefined = head; next && !seen.has(next); next = parent.get(head) as string | undefined) { seen.add(next); head = next; }
+  return head;
+}

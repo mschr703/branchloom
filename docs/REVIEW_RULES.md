@@ -1,7 +1,7 @@
 # Projektregeln aus Reviews
 
 1. Einen Planvorschlag oder eine Karte mit Code-Diff öffnen und einen konkreten Kommentar speichern.
-2. Am Kommentar **Als Projektregel übernehmen** klicken. Branchloom übernimmt den gespeicherten Kommentartext mit Planzeile beziehungsweise Dateipfad und Diff-Zeile als Quelle. Der Klick startet keinen Agenten.
+2. Am Kommentar **Als Projektregel übernehmen** klicken. Branchloom übernimmt den gespeicherten Kommentartext mit Planzeile beziehungsweise Dateipfad und Diff-Zeile als Quelle. Der Klick startet keinen Agenten. Danach steht am Kommentar, dass er eine Projektregel ist.
 3. Unter **Workflows → Projektregeln aus Reviews** die Regel lesen, bearbeiten, für künftige Planung und Kartenstarts deaktivieren oder nach zweitem Klick entfernen. Die Regeln liegen je Projekt in der lokalen SQLite-Datenbank und bleiben nach einem Neustart erhalten.
 4. Bei einer neuen **Ablauf vorschlagen**-Anfrage erhält der Planer, der nur lesen darf, nur aktivierte Regeln dieses Projekts. Höchstens zehn Regeln und insgesamt 4.000 Zeichen werden in Reihenfolge der letzten Bearbeitung mit Quellen-IDs übergeben. Im Formular wird dieser Datenzugriff angezeigt.
 

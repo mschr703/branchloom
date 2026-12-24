@@ -22,6 +22,7 @@ import { limitedWorkflows } from './usage-limit-route';
 import { askAboutLimitWait, limitWaits } from './usage-limit-wait';
 import { branchHeads, queueCanWaitForAutomaticIntegration, WAITING_GIT_INTEGRATION } from './queue-git-dependencies';
 import { agentForStep } from './card-agent-choice';
+import { saveCardWork } from './card-work-commit';
 import { goesOnWithQueue, keepsQueuePlace, needsPerson, queueTakesSeveral } from './queue-outlook';
 import { PROJECT_FOLDER_BUSY, PROJECT_FOLDER_NEXT, queueWorkflowIds, triesAgain, type QueueRetry, WAITING_FOR_APPROVAL, WAITING_FOR_CARDS, WAITING_FOR_LIMIT } from '../shared/queue-cards';
 import { queueGivesOwnFolder, queueWidth, usesProjectFolder, wantsProjectFolder } from './queue-width';
@@ -55,8 +56,10 @@ export async function testCompletedQueueCard(store: StudioStore, projectId: stri
   // The card was put back into To Do since, and this is new work.
   const earlier = existing !== undefined && existing.source !== 'member-transfer' && existing.at < store.workflow(workflowId).createdAt;
   // Corrections after a review belong to the same card, so its prepared state is renewed.
-  if (!existing || (earlier && existing.state === 'integrated')) enqueueIntegration(store, cardId);
-  else if (!earlier && correctionsAfterReview(store.db, cardId) !== 'done') throw new Error('Für diese Karte existiert bereits ein Integrationsstand. Ihn zuerst manuell prüfen.');
+  const joins = !existing || (earlier && existing.state === 'integrated');
+  if (!joins && !earlier && correctionsAfterReview(store.db, cardId) !== 'done') throw new Error('Für diese Karte existiert bereits ein Integrationsstand. Ihn zuerst manuell prüfen.');
+  if (existing?.source !== 'member-transfer') saveCardWork(store, { cardId });
+  if (joins) enqueueIntegration(store, cardId);
   const prepared = prepareIntegration(store, cardId);
   if (prepared.state !== 'ready') throw new Error(prepared.reason ?? 'Git-Stand ist für den Test nicht bereit.');
   if (store.projectQueue(projectId).state !== 'running' || !queueWorkflowIds(store.projectQueue(projectId)).includes(workflowId)) return;

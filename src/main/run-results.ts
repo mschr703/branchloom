@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { RUN_COMMITS_LIMIT, RUN_RESULTS_LIMIT, type ExpandRunDiff, type RunDiffPreview, type RunDiffRequest, type RunResult } from '../shared/run-results';
 import type { ExpandedCardDiff } from '../shared/diff-review';
 import { USAGE_DAYS } from '../shared/usage';
-import { checkedDiffPaths, expandChanges, readChanges, readCommit, repositoryDiff, type DiffGit } from './diff-review';
+import { checkedDiffPaths, expandChanges, readCommit, readFittingChanges, repositoryDiff, type DiffGit } from './diff-review';
+import { RUN_SAVE } from './run-saves';
 import type { StudioStore } from './store';
 
 /** Commits read in one go. Older runs keep their numbers and only lose the list of their commits. */
@@ -80,16 +81,17 @@ function readRunDiff(store: StudioStore, input: RunDiffRequest): { preview: RunD
   if (!input || typeof input.projectId !== 'string' || typeof input.sessionId !== 'string' || typeof input.ignoreWhitespace !== 'boolean')
     throw new Error('Dieser Vergleich ist unbekannt.');
   const session = store.sessionForProject(input.projectId, input.sessionId);
-  const changes = store.db.prepare(`SELECT e.git_head AS base, g.git_head AS head, g.git_dirty AS open, g.preexisting_changes OR COALESCE(l.mixed, 0) AS mixed
-    FROM session_run_evidence e JOIN session_run_git_result g ON g.session_id = e.session_id
-    LEFT JOIN session_run_git_lines l ON l.session_id = e.session_id WHERE e.session_id = ?`)
+  const changes = store.db.prepare(`SELECT e.git_head AS base, COALESCE(${RUN_SAVE}, g.git_head) AS head, g.git_dirty AND ${RUN_SAVE} IS NULL AS open,
+      g.preexisting_changes OR COALESCE(l.mixed, 0) AS mixed
+    FROM sessions s JOIN session_run_evidence e ON e.session_id = s.id JOIN session_run_git_result g ON g.session_id = s.id
+    LEFT JOIN session_run_git_lines l ON l.session_id = s.id WHERE s.id = ?`)
     .get(session.id) as { base: string | null; head: string; open: number; mixed: number } | undefined;
   if (!changes?.base || changes.base === changes.head || !oid.test(changes.base) || !oid.test(changes.head)) return null;
   const run = repositoryDiff(store.project(session.projectId).path);
   const range = [changes.base, changes.head];
   // A removed branch can take its commits along. Then only the recorded numbers are left.
   try { for (const commit of range) run(['cat-file', '-e', `${commit}^{commit}`], 32_000); } catch { return null; }
-  const { raw, files } = readChanges(run, range, input.ignoreWhitespace);
+  const { raw, files } = readFittingChanges(run, range, input.ignoreWhitespace);
   const { head } = readCommit(run, changes.head);
   const fingerprint = createHash('sha256').update(JSON.stringify([session.id, ...range, raw])).digest('hex');
   return { run, range, preview: { scope: 'base', ignoreWhitespace: input.ignoreWhitespace, sessionId: session.id, from: changes.base, head,

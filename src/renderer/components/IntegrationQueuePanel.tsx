@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Card, QueueState } from '../../shared/types';
 import type { IntegrationItem, IntegrationPolicy } from '../../shared/integration-queue';
 import { useUiLanguage } from '../ui-language';
@@ -27,6 +27,7 @@ export function IntegrationQueuePanel({ card, cards, queueState, revision, onCha
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const heading = useRef<HTMLElement>(null), acted = useRef(false);
   const current = items.find(entry => entry.cardId === card.id);
   const automatic = policy?.mode === 'automatic';
   // The rules of a running queue were agreed on before it started.
@@ -52,13 +53,26 @@ export function IntegrationQueuePanel({ card, cards, queueState, revision, onCha
     return () => { active = false; };
   }, [card.id, card.projectId, revision]);
 
+  // A button is locked while it works and may be gone afterwards. Without a focus Escape would no longer close the card.
+  useEffect(() => {
+    if (busy || !acted.current) return;
+    acted.current = false;
+    if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+  }, [busy]);
+
   async function act(work: () => Promise<unknown>) {
     if (busy) return;
+    acted.current = true;
     setBusy(true); setError('');
     try { await work(); onChanged(); }
     catch (reason) { setError(t.message(reason)); }
     try { show(await load()); } catch { /* The last known state stays visible. */ }
     setBusy(false);
+  }
+  /** What the agent left without a commit is saved on the branch of the card first. */
+  async function putInLine() {
+    await window.studio.saveCardWork({ cardId: card.id });
+    await window.studio.enqueueIntegration(card.id);
   }
   function changePolicy(mode: IntegrationPolicy['mode']) {
     if (mode === 'automatic' && !window.confirm(t('Für dieses Projekt automatisch fast-forward integrieren, sobald die aktuelle Diff-Prüfung und der konfigurierte npm-Test bestanden sind? Branchloom prüft Karte, Git-Ziel und Belege unmittelbar vor jedem Merge erneut.'))) return;
@@ -70,7 +84,7 @@ export function IntegrationQueuePanel({ card, cards, queueState, revision, onCha
   }
 
   const waiting = items.filter(entry => entry.state !== 'integrated').length;
-  return <details className="card-detail-group"><summary>{a('line')}{waiting > 0 && <> · {a('waiting', String(waiting))}</>}</summary>
+  return <details className="card-detail-group"><summary ref={heading}>{a('line')}{waiting > 0 && <> · {a('waiting', String(waiting))}</>}</summary>
     <section className="card-detail-group-content" aria-label={t('Integrationswarteschlange')}>
       <p className="section-copy">{t('Jede fertige Karte kommt für sich in deinen Projektstand. Hängt eine, geht es mit den anderen trotzdem weiter.')}</p>
       {loading ? <p className="inline-note" role="status">{t('Integrationsliste wird geladen…')}</p> : null}
@@ -85,7 +99,8 @@ export function IntegrationQueuePanel({ card, cards, queueState, revision, onCha
         </span>}
       </li>)}</ol> : null}
       {!loading && (!current || current.state === 'integrated') ? <div className="agent-actions">
-        <button className="secondary-button" type="button" disabled={busy} onClick={() => void act(() => window.studio.enqueueIntegration(card.id))}>{t('Diese Karte vormerken')}</button></div> : null}
+        <button className="secondary-button" type="button" disabled={busy} onClick={() => void act(putInLine)}>{t('Diese Karte vormerken')}</button></div> : null}
+      {error ? <p className="inline-error" role="alert">{error}</p> : null}
       {policy ? <>
         <div className="integration-checks">
           <label>{t('Integrationstest des Projekts')} <span>{'npm run'}</span><input value={scriptDraft} maxLength={64} disabled={locked} onChange={event => setScriptDraft(event.target.value)} placeholder="test" /></label>
@@ -100,7 +115,6 @@ export function IntegrationQueuePanel({ card, cards, queueState, revision, onCha
         </div>
       </> : null}
       {items.length ? <IntegrationResultFolder projectId={card.projectId} queueRevision={items.map(entry => `${entry.id}:${entry.state}:${entry.updatedAt}`).join('|')} /> : null}
-      {error ? <p className="inline-error" role="alert">{error}</p> : null}
     </section>
   </details>;
 }

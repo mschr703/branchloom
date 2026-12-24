@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, readlinkSync } from 'node:fs';
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { promisify } from 'node:util';
@@ -9,6 +10,7 @@ import { cardBase } from './git-defaults';
 import { verifiedCardWorktreePath } from './git-worktree';
 import { cardSessionOccupied } from './local-session-occupancy';
 import { countNewLines, readNumstat } from './run-git-lines';
+import { beforeSaves, RUN_SAVE, savedContents } from './run-saves';
 import type { StudioStore } from './store';
 
 const execFileAsync = promisify(execFile);
@@ -44,7 +46,8 @@ interface Range { scope: FinishedWork['scope']; cwd: string; base: string | null
   /** Start of the first run in a folder of its own. */
   first?: string | null }
 
-const runs = `SELECT s.id, s.card_id card, s.worktree_path worktree, e.git_head launch, e.git_dirty dirty, g.git_head head, g.git_dirty rest, l.mixed
+const runs = `SELECT s.id, s.card_id card, s.worktree_path worktree, e.git_head launch, e.git_dirty dirty, COALESCE(${RUN_SAVE}, g.git_head) head,
+    g.git_dirty AND ${RUN_SAVE} IS NULL rest, l.mixed
   FROM sessions s LEFT JOIN session_run_evidence e ON e.session_id = s.id
   LEFT JOIN session_run_git_result g ON g.session_id = s.id LEFT JOIN session_run_git_lines l ON l.session_id = s.id`;
 
@@ -92,14 +95,19 @@ async function revision(read: Git, cwd: string, ...args: string[]): Promise<stri
 }
 
 /** `end` is null while the checkout itself is the end, with everything that is not committed yet. */
-interface Change { cardId: string; scope: FinishedWork['scope']; root: string; prefix: string; base: string; now: string; end: string | null; mixed: boolean; earlier: boolean }
-async function changeOf(read: Git, { cardId, scope, root, prefix, base, now, end, mixed, earlier }: Change, signal: AbortSignal): Promise<FinishedWork | { missing: MissingWork }> {
+interface Change { cardId: string; scope: FinishedWork['scope']; root: string; prefix: string; base: string; now: string; end: string | null; mixed: boolean; earlier: boolean;
+  /** Commit before Branchloom saved the open work. The same files are still the same work after that. */
+  unsaved?: string;
+  /** What the files of the last save held in the folder. */
+  known?: Map<string, string> }
+async function changeOf(read: Git, { cardId, scope, root, prefix, base, now, end, mixed, earlier, unsaved = end ?? now, known = new Map() }: Change, signal: AbortSignal): Promise<FinishedWork | { missing: MissingWork }> {
   const head = end ?? now, compared = end ? [base, head] : [base];
   const options = ['--no-ext-diff', '--no-textconv', '--find-renames', '-z'];
-  const [numstat, names, touched, unknown] = await Promise.all([
+  const [numstat, names, touched, unknown, saved] = await Promise.all([
     read(root, 'diff', '--numstat', ...options, ...compared, '--'), read(root, 'diff', '--name-status', ...options, ...compared, '--'),
     end ? '' : read(root, 'diff', '--name-only', '--no-ext-diff', '-z', 'HEAD', '--'),
     end ? '' : read(root, 'ls-files', '--others', '--exclude-standard', '-z', '--'),
+    unsaved === head ? '' : read(root, 'diff', '--name-only', '--no-ext-diff', '-z', unsaved, ...(end ? [end] : []), '--'),
   ]);
   const counted = readNumstat(numstat);
   if (!counted) return { missing: 'unreadable' };
@@ -113,11 +121,12 @@ async function changeOf(read: Git, { cardId, scope, root, prefix, base, now, end
     files.push({ path: inProject(path), gitPath: path, status: 'added', added: await countNewLines(join(root, path), budget) ?? 0, removed: 0 });
   }
   files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-  const openPaths = [...new Set([...touched.split('\0').filter(Boolean), ...untracked])].sort();
-  const contents = await openContents(root, openPaths, signal);
+  const openPaths = [...new Set([...touched.split('\0'), ...saved.split('\0'), ...untracked])].filter(Boolean).sort();
+  for (const path of [...touched.split('\0'), ...untracked]) known.delete(path);
+  const contents = await (end ? committedContents(root, end, openPaths, known, signal) : openContents(root, openPaths, known, signal));
   if (await revision(read, root, 'rev-parse', '--verify', 'HEAD') !== now) return { missing: 'unreadable' };
-  return { cardId, scope, root, base, head, open: openPaths.length > 0, mixed, earlier, files,
-    fingerprint: createHash('sha256').update(JSON.stringify([cardId, scope, base, head, contents])).digest('hex') };
+  return { cardId, scope, root, base, head, open: !!touched || untracked.length > 0, mixed, earlier, files,
+    fingerprint: createHash('sha256').update(JSON.stringify([cardId, scope, base, unsaved, contents])).digest('hex') };
 }
 
 /** Reads what this card changed, from Git and never from what an agent says about it. Nothing is written and no link is followed. */
@@ -150,7 +159,8 @@ export async function finishedWork(store: StudioStore, cardId: string, deadlineM
       // A merge brings in work of others.
       if (own && base === range.first) mixed ||= (await read(root, 'rev-list', '--count', '--min-parents=2', `${base}..${head}`, '--')).trim() !== '0';
     }
-    return await changeOf(read, { cardId, scope: range.scope, root, prefix, base, now, end: range.end, mixed, earlier: range.runs < total }, signal);
+    return await changeOf(read, { cardId, scope: range.scope, root, prefix, base, now, end: range.end, mixed, earlier: range.runs < total,
+      ...(own && { unsaved: beforeSaves(store.db, head), known: savedContents(store.db, head) }) }, signal);
   } catch { return { missing: 'unreadable' }; }
 }
 
@@ -179,11 +189,12 @@ function statusByPath(raw: string): Map<string, ChangedPath['status']> {
 }
 
 /** Commits name their content themselves. Open files are read here, large ones only by size and time. */
-async function openContents(root: string, paths: string[], signal: AbortSignal): Promise<[path: string, content: string][]> {
+async function openContents(root: string, paths: string[], known: Map<string, string>, signal: AbortSignal): Promise<[path: string, content: string][]> {
   let bytes = MAX_HASHED_BYTES;
   const result: [string, string][] = [];
   for (const path of paths) {
     signal.throwIfAborted();
+    if (known.has(path)) { result.push([path, known.get(path)!]); continue; }
     const file = join(root, path);
     const info = await lstat(file).catch(() => null);
     let content = 'gone';
@@ -192,6 +203,31 @@ async function openContents(root: string, paths: string[], signal: AbortSignal):
       bytes -= info.size;
       content = createHash('sha256').update(await readFile(file)).digest('hex');
     } else if (info) content = `${info.size} ${info.mtimeMs}`;
+    result.push([path, content]);
+  }
+  return result;
+}
+
+/** The same words for the same files right when they are saved, because nothing may change in between. */
+export function filesInFolder(root: string, paths: string[], known: Map<string, string>): Record<string, string> {
+  let bytes = MAX_HASHED_BYTES;
+  return Object.fromEntries(paths.sort().map(path => {
+    if (known.has(path)) return [path, known.get(path)!];
+    const file = join(root, path), info = lstatSync(file, { throwIfNoEntry: false });
+    if (info?.isSymbolicLink()) return [path, 'link ' + readlinkSync(file)];
+    if (!info?.isFile() || info.size > bytes) return [path, info ? `${info.size} ${info.mtimeMs}` : 'gone'];
+    bytes -= info.size;
+    return [path, createHash('sha256').update(readFileSync(file)).digest('hex')];
+  }));
+}
+
+/** The same files after their folder was removed, as Git would write them into one. */
+async function committedContents(root: string, commit: string, paths: string[], known: Map<string, string>, signal: AbortSignal): Promise<[path: string, content: string][]> {
+  const result: [string, string][] = [];
+  for (const path of paths) {
+    signal.throwIfAborted();
+    const content = known.get(path) ?? await execFileAsync('git', ['cat-file', '--filters', `${commit}:${path}`], { cwd: root, encoding: 'buffer', signal,
+      maxBuffer: MAX_HASHED_BYTES, windowsHide: true }).then(({ stdout }) => createHash('sha256').update(stdout).digest('hex'), () => 'gone');
     result.push([path, content]);
   }
   return result;

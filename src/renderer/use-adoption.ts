@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import type { CardDiffPreview } from '../shared/diff-review';
 import type { DivergentIntegration, JoinedChange } from '../shared/divergent-integration';
 import type { IntegrationItem } from '../shared/integration-queue';
+import { mayHoldSecrets } from '../shared/worktree-extras';
 
 /** What has to happen before the work of a card can go into the project. */
-export type Obstacle = 'agent' | 'commit' | 'target' | 'rerun' | 'qa' | 'order' | 'merge' | 'other';
+export type Obstacle = 'agent' | 'commit' | 'files' | 'target' | 'rerun' | 'qa' | 'order' | 'merge' | 'other';
 
 const obstacles: [Obstacle, RegExp][] = [
   ['agent', /läuft noch ein Agent/],
   ['commit', /Worktree hat nicht committete Änderungen/],
+  ['files', /im Arbeitsordner der Karte\.$|in \.gitignore|Git-Konflikt offen/],
   ['target', /Ziel-Checkout ist nicht sauber/],
   ['rerun', /latest card run (must finish|is no longer)/],
   ['qa', /browser QA report failed/],
@@ -26,7 +28,7 @@ export function obstacleOf(reason: unknown): Obstacle {
 const passes = (reason: unknown) => obstacleOf(reason) === 'order' || /Projekt ist sicher angehalten/.test(reasonText(reason));
 
 export type AdoptionStep =
-  | { kind: 'loading' | 'open' | 'moved' | 'checking' | 'merging' | 'adopting' | 'integrating' | 'script' }
+  | { kind: 'loading' | 'open' | 'moved' | 'checking' | 'saving' | 'merging' | 'adopting' | 'integrating' | 'script' }
   | { kind: 'testing'; script: string }
   | { kind: 'testFailed'; script: string; output: string }
   /** `script` is the test that passed for exactly this state. */
@@ -39,10 +41,8 @@ export type AdoptionStep =
   /** Both states could not be joined without a person. `problem` says why Git did not go on in the folder. */
   | { kind: 'merge'; attempt: DivergentIntegration; problem?: unknown }
   | { kind: 'member'; item: IntegrationItem };
-export const adoptionBusy = (step: AdoptionStep) => ['loading', 'checking', 'testing', 'merging', 'adopting'].includes(step.kind);
+export const adoptionBusy = (step: AdoptionStep) => ['loading', 'checking', 'saving', 'testing', 'merging', 'adopting'].includes(step.kind);
 
-/** The words of the main process for changes without a commit. */
-const OPEN_FILES = 'Worktree hat nicht committete Änderungen.';
 /** Only a card that this device put in line itself can be taken out again here. */
 const waiting = (item?: IntegrationItem) => !!item && item.sourceKind !== 'member-transfer' && ['queued', 'ready', 'blocked'].includes(item.state);
 const unfinished = (item?: IntegrationItem) => !!item && item.state !== 'integrated';
@@ -173,9 +173,15 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
   async function prepare(go: (next: AdoptionStep) => void) {
     const before = own(await readQueue());
     if (before && unfinished(before) && before.sourceKind === 'member-transfer') return go({ kind: 'member', item: before });
+    let head = shown?.sourceHead;
+    // Agents often may not commit. The app does it for them, with exactly what is on screen.
+    if (shown?.open) {
+      go({ kind: 'saving' });
+      const saved = await window.studio.saveCardWork({ cardId, fingerprint: shown.fingerprint });
+      if (!saved.same) { reread(); return go({ kind: 'moved' }); }
+      head = saved.head;
+    }
     if (!unfinished(before)) {
-      // Nothing would go into the project yet, although there is something to see.
-      if (shown && shown.sourceHead === shown.baseHead) return go(stuck(OPEN_FILES));
       const queued = await window.studio.enqueueIntegration(cardId);
       place.current = cardId;
       setItem(queued);
@@ -201,7 +207,7 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
     if (attempt) setMergeDiff(await window.studio.divergentIntegrationDiff(cardId));
     else {
       setMergeDiff(undefined);
-      if (row.sourceHead !== shown?.sourceHead || row.targetHead !== shown.targetHead) { reread(); return go({ kind: 'moved' }); }
+      if (row.sourceHead !== head || row.targetHead !== shown?.targetHead) { reread(); return go({ kind: 'moved' }); }
     }
     await evidence(row, !!attempt, go);
   }
@@ -243,7 +249,9 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
   // New work in the folder starts over, also after an adoption.
   const newWork = step.kind === 'done' && !!shown?.files.length && shown !== adoptedFrom.current;
   return {
-    step: newWork ? { kind: 'open' } as const : step, item, inLine: waiting(item), complete, mergeDiff, check,
+    projectId, cardId, step: newWork ? { kind: 'open' } as const : step, item,
+    /** A new file on its way into the project that should not get there unnoticed. */
+    secret: shown?.files.find(file => file.status === 'added' && mayHoldSecrets(file.path))?.path, inLine: waiting(item), complete, mergeDiff, check,
     fail: (reason: unknown) => setStep(stuck(reason)),
     /** The card itself goes on with the same place. */
     keep: () => { place.current = undefined; },
@@ -269,6 +277,8 @@ export function useAdoption({ projectId, cardId, shown, startAtOnce, onStarted, 
       }
       setItem(row);
       if (row.state === 'integrating') return go({ kind: 'integrating' });
+      // Someone went on in the folder after the confirmation was offered.
+      if (row.state !== 'integrated' && obstacleOf(row.reason) === 'commit') { reread(); return go({ kind: 'moved' }); }
       if (row.state !== 'integrated') return go(stuck(row.reason));
       setMergeDiff(undefined); adoptedFrom.current = shown; place.current = undefined;
       go({ kind: 'done', branch });

@@ -22,6 +22,7 @@ async function mount({ mode = 'manual' as 'manual' | 'automatic', rows = [] as I
     integrationPolicy: vi.fn(async () => ({ projectId: 'project', mode: selected, updatedAt: null })),
     setIntegrationPolicy: vi.fn(async (input: { mode: 'manual' | 'automatic' }) => { selected = input.mode; return { projectId: 'project', mode: selected, updatedAt: null }; }),
     setIntegrationTestScript: vi.fn(async (input: { scriptName: string }) => { configuredScript = input.scriptName || null; }),
+    saveCardWork: vi.fn(async (_input: { cardId: string }) => ({ saved: true, same: true, head: 'd'.repeat(40) })),
     enqueueIntegration: vi.fn(async () => { rows.push(row({ state: 'queued' })); }),
     withdrawIntegration: vi.fn(async (cardId: string) => { rows.splice(rows.findIndex(item => item.cardId === cardId), 1); }), ...api,
   };
@@ -86,9 +87,23 @@ describe('the line of a project', () => {
 
   it('puts the card in line without adopting it', async () => {
     const view = await mount();
+    view.button('Diese Karte vormerken')!.focus();
     await act(async () => view.button('Diese Karte vormerken')!.click());
+    // Work the agent left without a commit is saved first. Nobody looked at it here, so no comparison is named.
+    expect(view.studio.saveCardWork).toHaveBeenCalledWith({ cardId: 'card' });
+    expect(view.studio.saveCardWork.mock.invocationCallOrder[0]).toBeLessThan(view.studio.enqueueIntegration.mock.invocationCallOrder[0]!);
     expect(view.studio.enqueueIntegration).toHaveBeenCalledWith('card');
     expect(view.button('Diese Karte vormerken')).toBeUndefined();
+    // The button is gone, but the keyboard is still inside the card.
+    expect(document.activeElement).toBe(view.host.querySelector('summary'));
+  });
+
+  it('does not put a card in line whose work could not be saved', async () => {
+    const view = await mount({ api: { saveCardWork: vi.fn(async () => { throw Error('„config/.env“ kann Zugangsdaten enthalten. Sieh dir die Änderungen an und übernimm die Karte selbst.'); }) } });
+    await act(async () => view.button('Diese Karte vormerken')!.click());
+    expect(view.studio.enqueueIntegration).not.toHaveBeenCalled();
+    expect(view.host.querySelector('[role=alert]')!.textContent).toContain('„config/.env“ kann Zugangsdaten enthalten.');
+    expect(view.button('Diese Karte vormerken')).toBeDefined();
   });
 
   it('keeps the last known line and says what went wrong', async () => {

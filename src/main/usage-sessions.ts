@@ -1,5 +1,6 @@
 import { codexTokenUsage, USAGE_DAYS, USAGE_PAGE_LIMIT, type RunTime, type UsageSession, type UsageSessionPage } from '../shared/usage';
 import { readModelCalls } from './model-calls';
+import { RUN_SAVE } from './run-saves';
 import type { StudioStore } from './store';
 
 type UsageRow = Omit<UsageSession, 'tokens' | 'memory' | 'work' | 'launch' | 'changes' | 'time'> & {
@@ -53,7 +54,7 @@ export function readUsageSessions(store: StudioStore, input: { projectId: string
       t.input_tokens, t.cached_input_tokens, t.output_tokens,
       w.commands, w.file_changes, w.tools, w.subagents, w.cache_write_tokens, w.partial,
       e.mode, e.agent_kind AS provider, e.configured_model AS model, e.configured_effort AS effort,
-      e.git_head AS git_base, g.git_head, g.git_dirty, g.file_count, g.preexisting_changes, l.added, l.removed, l.uncounted, l.mixed, l.keys_json,
+      e.git_head AS git_base, COALESCE(${RUN_SAVE}, g.git_head) AS git_head, g.git_dirty AND ${RUN_SAVE} IS NULL AS git_dirty, g.file_count, g.preexisting_changes, l.added, l.removed, l.uncounted, l.mixed, l.keys_json,
       (SELECT COUNT(*) FROM session_run_memory m WHERE m.session_id = s.id) AS sources,
       (SELECT SUM(m.characters) FROM session_run_memory m WHERE m.session_id = s.id) AS characters
     FROM sessions s JOIN cards c ON c.id = s.card_id AND c.project_id = s.project_id

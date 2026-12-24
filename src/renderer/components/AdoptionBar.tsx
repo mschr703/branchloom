@@ -60,9 +60,9 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
     onClick={() => { clicked.current = true; onClick(); }}>{label}</button>;
   const again = () => void adoption.check();
 
-  let text: ReactNode, note: ReactNode, buttons: ReactNode, more: ReactNode, alert = false, wrong = false;
+  let text: ReactNode, note: ReactNode, warning: ReactNode, buttons: ReactNode, more: ReactNode, alert = false, wrong = false;
   switch (step.kind) {
-    case 'loading': case 'checking': case 'merging': case 'adopting':
+    case 'loading': case 'checking': case 'saving': case 'merging': case 'adopting':
       text = step.kind === 'loading' ? null : t(step.kind);
       buttons = main(t(step.kind === 'adopting' ? 'now' : 'adopt'), () => undefined);
       break;
@@ -91,6 +91,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
       break;
     case 'confirm':
       text = <strong>{t('confirm', step.branch)}</strong>;
+      warning = adoption.secret && t('secrets', adoption.secret);
       note = [adoption.mergeDiff && t('joined', step.branch), step.script && t('passed', step.script)].filter(Boolean).join(' ');
       buttons = main(t('now'), () => void adoption.adopt(step.branch), <GitMerge size={16} aria-hidden />);
       break;
@@ -126,14 +127,14 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
     case 'stuck': {
       const { obstacle, reason, files } = step;
       if (files?.length) more = <div className="adoption-more"><ul>{files.slice(0, 8).map(file => <li key={file}><code>{file}</code></li>)}{files.length > 8 && <li>+{files.length - 8}</li>}</ul></div>;
-      alert = true; wrong = ['other', 'qa', 'rerun'].includes(obstacle);
+      alert = true; wrong = ['other', 'files', 'qa', 'rerun'].includes(obstacle);
       text = obstacle === 'order' ? t('order', target ?? '') : obstacle === 'agent' ? t('running') : obstacle === 'commit' ? t('uncommitted')
         : obstacle === 'target' ? t('openProjectFiles') : reasonText(reason) ? checks.message(reason) : t('stopped');
       const solve = obstacle === 'target' && item ? main(t('projectFolder'), () => void window.studio.openResultDirectory(item.projectId).catch(adoption.fail))
-        : obstacle === 'commit' && onDraft ? main(t('commit'), () => onDraft(t('commitDraft')))
+        : obstacle === 'files' ? main(t('folder'), () => void window.studio.openCardWorktree({ projectId: adoption.projectId, cardId: adoption.cardId }).catch(adoption.fail))
           : obstacle === 'rerun' && onOpenPart ? main(t('rerun'), () => onOpenPart('agent'))
             : obstacle === 'qa' && onOpenPart ? main(t('checks'), () => onOpenPart('test'))
-              : ['commit', 'rerun', 'qa'].includes(obstacle) && onCard ? main(t('onCard'), () => { adoption.keep(); onCard(); }) : null;
+              : ['rerun', 'qa'].includes(obstacle) && onCard ? main(t('onCard'), () => { adoption.keep(); onCard(); }) : null;
       buttons = solve ? <>{solve}{other(t('again'), again)}</> : main(t('again'), again);
     }
   }
@@ -144,7 +145,7 @@ export function AdoptionBar({ adoption, language, branch, running, onShowAll, on
   return <>
     <div className="adoption-bar" ref={bar} role="group" aria-label={t('area')} tabIndex={-1} data-step={step.kind}
       onKeyDown={event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); }}>
-      <p role={alert ? 'alert' : 'status'} data-wrong={wrong || undefined}>{text}{note && <small>{note}</small>}</p>
+      <p role={alert ? 'alert' : 'status'} data-wrong={wrong || undefined}>{text}{warning && <small data-warning>{warning}</small>}{note && <small>{note}</small>}</p>
       {(buttons || leave) && <span className="adoption-buttons">{buttons}{step.kind !== 'done' && leave}</span>}
     </div>
     {more}

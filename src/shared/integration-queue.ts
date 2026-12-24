@@ -21,6 +21,17 @@ export interface IntegrationItem {
   reviewMode?: 'human' | 'queue-unattended' | null;
 }
 
+/** `fingerprint` names the complete comparison the person looked at. */
+export interface SaveCardWork { cardId: string; fingerprint?: string }
+export interface SavedCardWork {
+  /** False when there was nothing to commit. */
+  saved: boolean;
+  /** Commit the card stands on now. */
+  head: string;
+  /** False when the folder holds something else than what was looked at. */
+  same: boolean;
+}
+
 /** The exact member result displayed when the owner gave consent. */
 export interface ExpectedMemberIntegration {
   transferId: string;

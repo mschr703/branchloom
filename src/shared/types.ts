@@ -1022,6 +1022,8 @@ export interface StudioAPI {
     choice: 'manual' | 'agent' | 'custom' | null; customText?: string }): Promise<import('./manual-revision').ManualMergePreview>;
   applyManualRevision(input: { revisionId: string; previewToken: string; resolutionToken?: string; confirm: boolean }): Promise<import('./manual-revision').ManualRevision>;
   enqueueIntegration(cardId: string): Promise<IntegrationItem>;
+  /** Commits the open work of a card on its own branch, so that it can be adopted. */
+  saveCardWork(input: import('./integration-queue').SaveCardWork): Promise<import('./integration-queue').SavedCardWork>;
   /** Takes a card out of the line that is not adopted yet. Nothing in Git changes. */
   withdrawIntegration(cardId: string): Promise<void>;
   /** Gives a place back that was only taken to look at the card. Answers whether there was one. */

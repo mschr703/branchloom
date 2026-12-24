@@ -11,7 +11,7 @@
 .project-stage > .project-result-view > header { padding-block: 8px; }
 .project-stage > .project-result-view > header h2 { font-size: 16px; }
 .project-stage > .project-result-view > .project-result-content {
-  flex: 1; width: 100%; max-width: 1440px; margin-inline: auto; padding-block: 12px 32px;
+  flex: 1; width: 100%; max-width: 1440px; margin-inline: auto; --diff-bottom: 32px; padding-block: 12px var(--diff-bottom);
 }
 .project-stage > .project-result-view > footer { background: transparent; padding-block: 4px; }
 .result-preview-bar, .result-preview-switch, .result-preview-tools, .result-preview-choices {

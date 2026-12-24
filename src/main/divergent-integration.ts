@@ -44,7 +44,7 @@ function samePath(first: string, second: string): boolean {
 }
 
 /** Hooks of the project belong to the person's own commits, not to steps that Branchloom takes in a folder of its own. */
-function withoutHooks<T>(work: (options: string[]) => T): T {
+export function withoutHooks<T>(work: (options: string[]) => T): T {
   const hooks = mkdtempSync(join(tmpdir(), 'branchloom-merge-hooks-'));
   try { return work(['-c', `core.hooksPath=${hooks}`]); }
   finally { try { rmdirSync(hooks); } catch { /* Only an empty app-owned hooks directory is removed. */ } }
