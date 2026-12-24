@@ -266,6 +266,9 @@ export interface StudioAPI {
   openGithubVerification(): Promise<void>;
   changePersonalPassword(input: import('./account-security').PersonalPasswordChange): Promise<void>;
   personalAccount(input: import('./personal-account').AccountAction): Promise<import('./personal-account').PersonalAccount | null>;
+  /** Null unless the last session ended without a sign-out on this device. */
+  endedPersonalAccount(): Promise<import('./personal-account').EndedAccount | null>;
+  dismissEndedPersonalAccount(): Promise<void>;
   inspectAccountInvitation(accountId: string, code: string): Promise<import('./personal-account').AccountInvitation>;
   openMembership(input: import('./personal-account').OpenMembership): Promise<import('../main/team-connection-store').SavedTeamConnection>;
   cloudAccountOrigin(scope?: 'distribution'): Promise<string | null>;

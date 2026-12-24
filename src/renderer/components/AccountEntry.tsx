@@ -2,11 +2,13 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { ArrowRight, CircleUserRound, FolderOpen, KeyRound, Laptop, LogIn, UsersRound } from 'lucide-react';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { sharedProjectChoices } from '../project-choice';
-import type { PersonalAccount } from '../../shared/personal-account';
+import type { EndedAccount, PersonalAccount } from '../../shared/personal-account';
 import { languageText } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
 import { SharedBoardIllustration } from './SharedBoardIllustration';
+import { SignedOutReason } from './SignedOutNotice';
+import { signedOutText } from './signed-out-language';
 import { Portrait, memberMonogram } from './TeamProfile';
 
 export type AccountPage = 'login' | 'register' | 'teams' | 'devices' | 'share' | 'join' | 'localTeam' | 'github';
@@ -19,22 +21,28 @@ export const AccountActions = createContext<{
 export function useAccountEntry() {
   const [target, setTarget] = useState<AccountTarget | null>(null);
   const [personal, setPersonal] = useState<PersonalAccount | null>(null);
+  const [ended, setEnded] = useState<EndedAccount | null>(null);
   const generation = useRef(0);
   const replace = useCallback((account: PersonalAccount | null) => {
     generation.current++;
-    setPersonal(account);
+    setPersonal(account); setEnded(null);
   }, []);
   const reload = useCallback(async () => {
     const key = ++generation.current;
     const value = await window.studio.personalAccount?.({ action: 'current' }) ?? null;
-    if (key === generation.current) setPersonal(value);
+    const gone = value ? null : await window.studio.endedPersonalAccount?.().catch(() => null) ?? null;
+    if (key === generation.current) { setPersonal(value); setEnded(gone); }
     return value;
+  }, []);
+  const hideEnded = useCallback(() => {
+    setEnded(null);
+    void window.studio.dismissEndedPersonalAccount?.().catch(() => undefined);
   }, []);
   useEffect(() => {
     void reload().catch(() => undefined);
     return () => { generation.current++; };
   }, [reload]);
-  return { target, open: setTarget, personal, replace, reload };
+  return { target, open: setTarget, personal, ended, hideEnded, replace, reload };
 }
 
 export function ProfileTrigger({ disabled, fallback }: { disabled: boolean;
@@ -50,7 +58,9 @@ export function ProfileTrigger({ disabled, fallback }: { disabled: boolean;
   </button>;
 }
 
-export function Welcome({ local, join, onImport }: { local: () => void; join: () => void; onImport: () => void }) {
+export function Welcome({ local, join, onImport, signedOut = false }: {
+  local: () => void; join: () => void; onImport: () => void; signedOut?: boolean;
+}) {
   const language = useUiLanguage();
   const t = accountText(language);
   const hub = useContext(AccountActions)!;
@@ -63,10 +73,11 @@ export function Welcome({ local, join, onImport }: { local: () => void; join: ()
         <details><summary>{t('more')}</summary><p className="first-run-detail">{ui('firstRunDetail')}</p></details>
       </section>
       <section className="welcome-paths">
-        <h2>{ui('firstRunTitle')}</h2>
+        <h2>{signedOut ? signedOutText(language)('title') : ui('firstRunTitle')}</h2>
+        {signedOut && <div className="welcome-signed-out" role="status"><SignedOutReason /></div>}
         <div className="first-run-actions">
           <div className="welcome-way">
-            <button type="button" className="welcome-main" onClick={() => hub.open({ page: hub.personal ? 'teams' : 'login' })}>
+            <button type="button" className={'welcome-main' + (signedOut ? ' is-next' : '')} onClick={() => hub.open({ page: hub.personal ? 'teams' : 'login' })}>
               {hub.personal ? <UsersRound /> : <LogIn />}{hub.personal ? t('teams') : t('login')}<ArrowRight />
             </button>
             {hub.personal ? <small>{hub.personal.account.displayName}</small> :

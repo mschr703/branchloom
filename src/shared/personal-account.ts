@@ -25,6 +25,9 @@ export interface PersonalAccount {
   }>;
 }
 
+/** A personal session that ended by itself, after a longer break or from another device. */
+export interface EndedAccount { username: string | null }
+
 export type AccountAction =
   | { action: 'current' }
   | { action: 'register'; username: string; password: string; displayName: string }

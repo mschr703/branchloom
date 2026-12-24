@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { App } from '../../src/renderer/App';
-import type { PersonalAccount } from '../../src/shared/personal-account';
+import type { EndedAccount, PersonalAccount } from '../../src/shared/personal-account';
 
 vi.mock('../../src/renderer/components/RemoteTeamBoardView', () => ({
   RemoteTeamBoardView: ({ projectId }: { projectId: string }) => <input data-board={projectId} />,
@@ -22,11 +22,13 @@ let cleanup: () => Promise<void>;
 afterEach(async () => {
   await cleanup();
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 async function setup(connections: Connection[] = [own], local = false, distribution: string | null = origin,
   initialAccount: PersonalAccount | null = null,
-  initialProjects: { id: string; name: string; archived?: boolean }[] = [{ id: 'project', name: 'Plan' }]) {
+  initialProjects: { id: string; name: string; archived?: boolean }[] = [{ id: 'project', name: 'Plan' }],
+  ended: EndedAccount | null = null) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -42,6 +44,8 @@ async function setup(connections: Connection[] = [own], local = false, distribut
     cloudAccountOrigin: async (scope?: 'distribution') => scope === 'distribution' ? distribution : origin,
     teamConnections: async () => [...connections],
     personalAccount: vi.fn().mockResolvedValue(initialAccount),
+    endedPersonalAccount: vi.fn().mockResolvedValue(ended),
+    dismissEndedPersonalAccount: vi.fn().mockResolvedValue(undefined),
     openMembership: vi.fn(),
     ownedTeamWorkspaces: async () => [],
     teamWorkspace: vi.fn(async (workspaceId: string) => ({
@@ -62,7 +66,7 @@ async function setup(connections: Connection[] = [own], local = false, distribut
   return { api, host };
 }
 
-async function openProfile(host: HTMLElement) {
+async function openProfile(host: HTMLElement, trigger = host.querySelector<HTMLButtonElement>('.account-trigger')!) {
   const prototype = HTMLDialogElement.prototype;
   const previous = Object.getOwnPropertyDescriptors(prototype);
   prototype.showModal = function () { this.open = true; };
@@ -73,7 +77,7 @@ async function openProfile(host: HTMLElement) {
       else Reflect.deleteProperty(prototype, name);
     }
   });
-  await act(async () => host.querySelector<HTMLButtonElement>('.account-trigger')!.click());
+  await act(async () => trigger.click());
   await act(async () => { await vi.dynamicImportSettled(); });
   return host.querySelector<HTMLDialogElement>('.account-hub[open]')!;
 }
@@ -153,6 +157,74 @@ it('drops an expired personal destination when retrying a failed project share',
   expect(dialog.textContent).toContain('Anmelden');
   expect(dialog.textContent).not.toContain('North');
   expect(host.querySelector('.project-switcher-trigger')!.textContent).toContain('Local');
+});
+
+const lastOpened = 'branchloom:last-project';
+const team = { ...own, personal: true as const };
+
+it('says after an expired sign-in what happened and returns to the last project', async () => {
+  localStorage.setItem(lastOpened, JSON.stringify({ workspaceId: 'ws', projectId: 'project', memberId: 'me' }));
+  const connections: Connection[] = [];
+  const { api, host } = await setup(connections, false, origin, null, undefined, { username: 'noa' });
+  Object.assign(api, { personalAccountSupported: async () => true });
+  const welcome = host.querySelector('.first-run')!;
+  expect(welcome.querySelector('h2')!.textContent).toBe('Du bist vom Team abgemeldet');
+  expect(welcome.querySelector('[role="status"]')!.textContent).toContain('dann öffnet sich dein letztes Projekt');
+  expect(host.querySelector('.signed-out-notice')).toBeNull();
+
+  const dialog = await openProfile(host, [...welcome.querySelectorAll('button')].find(button => button.textContent === 'Anmelden')!);
+  const name = dialog.querySelector<HTMLInputElement>('input[name="username"]')!;
+  const password = dialog.querySelector<HTMLInputElement>('input[name="password"]')!;
+  expect(name.value).toBe('noa');
+  expect(document.activeElement).toBe(password);
+  password.value = 'a synthetic password';
+  api.personalAccount.mockResolvedValue(account);
+  api.openMembership.mockImplementation(async () => { connections.push(team); });
+  await act(async () => dialog.querySelector('form')!.requestSubmit());
+  expect(api.openMembership).toHaveBeenCalledWith({ accountId: 'account-a', workspaceId: 'ws', expectedMemberId: 'me' });
+  expect(host.querySelector('[data-board="project"]')).toBeTruthy();
+  expect(host.querySelector('.account-hub, .signed-out-notice, .first-run')).toBeNull();
+});
+
+it('keeps local work open beside the notice, and the notice can be put away', async () => {
+  const { api, host } = await setup([], true, origin, null, undefined, { username: null });
+  const notice = host.querySelector('.signed-out-notice')!;
+  expect(notice.textContent).toContain('Du bist vom Team abgemeldet');
+  expect(notice.textContent).not.toContain('letztes Projekt');
+  expect(host.querySelector('.project-switcher-trigger')!.textContent).toContain('Local');
+  await act(async () => [...notice.querySelectorAll('button')].find(button => button.textContent === 'Ausblenden')!.click());
+  expect(host.querySelector('.signed-out-notice')).toBeNull();
+  expect(api.dismissEndedPersonalAccount).toHaveBeenCalledOnce();
+});
+
+it.each(['ended', 'revoked'])('does not mistake a sign-in for the access to a project when it was %s', async what => {
+  const connections: Connection[] = [team];
+  const { api, host } = await setup(connections, false, origin, account);
+  expect(host.querySelector('[data-board="project"]')).toBeTruthy();
+  api.teamWorkspace.mockRejectedValue(new Error('HTTP 401'));
+  if (what === 'ended') {
+    api.personalAccount.mockImplementation(async () => { connections.length = 0; return null; });
+    api.endedPersonalAccount.mockResolvedValue({ username: 'noa' });
+  }
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  await act(async () => { await Promise.resolve(); });
+  expect(host.querySelector('[data-board]')).toBeNull();
+  expect(host.textContent!.includes('Dieses Projekt ist nicht mehr für dich freigegeben.')).toBe(what === 'revoked');
+  expect(host.textContent!.includes('Du bist vom Team abgemeldet')).toBe(what === 'ended');
+});
+
+it('starts with the project that was open last, also when it belongs to a team', async () => {
+  const first = await setup([own], true);
+  expect(first.host.querySelector('[data-board]')).toBeNull();
+  await cleanup();
+  localStorage.setItem(lastOpened, JSON.stringify({ workspaceId: 'ws', projectId: 'project', memberId: 'me' }));
+  const { host } = await setup([own], true);
+  expect(host.querySelector('[data-board="project"]')).toBeTruthy();
+  await cleanup();
+  localStorage.setItem(lastOpened, JSON.stringify({ workspaceId: 'ws', projectId: 'project', memberId: 'somebody else' }));
+  const other = await setup([own], true);
+  expect(other.host.querySelector('[data-board]')).toBeNull();
+  expect(other.host.querySelector('.project-switcher-trigger')!.textContent).toContain('Local');
 });
 
 it('identifies the configured Cloud welcome screen without inventing a profile', async () => {

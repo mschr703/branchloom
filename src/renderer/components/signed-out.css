@@ -1,0 +1,14 @@
+.signed-out-notice {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+  padding: 10px 28px; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text);
+  font-size: 13px; line-height: 1.5;
+}
+.signed-out-notice > div { flex: 1 1 320px; min-width: 0; }
+.signed-out-notice strong { display: block; font-weight: 600; }
+.signed-out-notice p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.signed-out-notice button { min-height: 36px; font-size: 13px; }
+:root[data-theme] .first-run h2:has(+ .welcome-signed-out) { margin-bottom: 10px; }
+:root[data-theme] .welcome-signed-out p { margin: 0 0 26px; color: var(--muted); font-size: 15px; line-height: 1.6; text-align: left; max-width: 46ch; }
+@media (max-width: 760px) { .signed-out-notice { padding: 10px 16px; } }
+:root[data-theme] .first-run-actions .welcome-main.is-next { background: var(--text); border-color: var(--text); color: var(--bg); }
+:root[data-theme] .first-run-actions .welcome-main.is-next svg:last-child { color: inherit; }

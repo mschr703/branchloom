@@ -48,7 +48,7 @@ async function setup(projects = [{ id: 'project', name: 'Plan' }]) {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+  onTestFinished(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); localStorage.clear(); });
   await act(async () => root.render(<App />));
   const settle = async (ready: () => unknown) => {
     for (let i = 0; i < 10 && !ready(); i++) await act(async () => { await vi.dynamicImportSettled(); });

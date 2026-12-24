@@ -746,6 +746,8 @@ function installIpc(): void {
     if (input?.action === 'logout') { deviceManager.cancel(); teamTerminal.cancel(); clearTeamSessions(); }
     return identity.account(input);
   });
+  bind('endedPersonalAccount', () => identity.ended());
+  bind('dismissEndedPersonalAccount', () => identity.dismissEnded());
   bind('inspectAccountInvitation', (accountId: string, code: string) => identity.inspect(accountId, code));
   bind('openMembership', (input: Parameters<StudioAPI['openMembership']>[0]) => {
     googleCalendar.close();
@@ -6229,6 +6231,7 @@ function createWindow(): void {
             })()`);
             await new Promise<void>((resolve) => { smokeWindow.webContents.once('did-finish-load', () => resolve()); smokeWindow.webContents.reload(); });
             await smokeWindow.webContents.executeJavaScript(`(async () => {
+              for (let attempt = 0; attempt < 100 && !document.querySelector('#project-select'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const select = document.querySelector('#project-select');
               if (!(select instanceof HTMLSelectElement)) throw new Error('Projektauswahl fehlt.');
               const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
@@ -6290,6 +6293,7 @@ function createWindow(): void {
             const memoryHead = execFileSync('git', ['-C', milestonePath, 'rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim();
             await new Promise<void>((resolve) => { smokeWindow.webContents.once('did-finish-load', () => resolve()); smokeWindow.webContents.reload(); });
             await smokeWindow.webContents.executeJavaScript(`(async () => {
+              for (let attempt = 0; attempt < 100 && !document.querySelector('#project-select'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const select = document.querySelector('#project-select');
               if (!(select instanceof HTMLSelectElement)) throw new Error('Projektauswahl fehlt bei Memory-Git-Quelle.');
               const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
@@ -6371,6 +6375,7 @@ function createWindow(): void {
             process.stdout.write('STUDIO_SMOKE_MEMORY_MAP_OK\n');
             await new Promise<void>((resolve) => { smokeWindow.webContents.once('did-finish-load', () => resolve()); smokeWindow.webContents.reload(); });
             await smokeWindow.webContents.executeJavaScript(`(async () => {
+              for (let attempt = 0; attempt < 100 && !document.querySelector('#project-select'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const select = document.querySelector('#project-select');
               const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
               if (!(select instanceof HTMLSelectElement) || !setter) throw new Error('Projektauswahl fehlt nach Memory-Neustart.');
@@ -6400,6 +6405,7 @@ function createWindow(): void {
             const cleanupCard = smokeStore.createCard({ projectId: milestoneProjectId, columnId: smokeStore.snapshot(milestoneProjectId).columns[0]!.id, title: 'Worktree-Aufräumprüfung Smoke' });
             const cleanupWorktree = ensureCardWorktree(smokeStore, cleanupCard.id);
             await smokeWindow.webContents.executeJavaScript(`(async () => {
+              for (let attempt = 0; attempt < 100 && !document.querySelector('#project-select'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const select = document.querySelector('#project-select');
               const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
               if (!(select instanceof HTMLSelectElement) || !setter) throw new Error('Terminal-Worktree: Projektauswahl fehlt.');
@@ -6456,6 +6462,7 @@ function createWindow(): void {
             })()`);
             await new Promise<void>((resolve) => { smokeWindow.webContents.once('did-finish-load', () => resolve()); smokeWindow.webContents.reload(); });
             await smokeWindow.webContents.executeJavaScript(`(async () => {
+              for (let attempt = 0; attempt < 100 && !document.querySelector('#project-select'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const select = document.querySelector('#project-select');
               if (!(select instanceof HTMLSelectElement)) throw new Error('Projektauswahl fehlt bei Worktree-Prüfung.');
               const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;

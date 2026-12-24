@@ -50,6 +50,8 @@ import { shownFailure } from './phrase-book';
 import { failureText } from './failure-text';
 import { FailureBanner } from './components/FailureBanner';
 import { GithubDeadlineNotice } from './components/GithubDeadlineNotice';
+import { SignedOutNotice } from './components/SignedOutNotice';
+import { isLastProject, lastProject, rememberProject, startProject } from './last-project';
 import type { BrowserOwner } from '../shared/browser-space';
 import { decisionNavigationStatus, useDecisionInboxIndicator } from './decision-navigation';
 import type { GlobalInboxItem } from '../shared/global-inbox';
@@ -272,6 +274,10 @@ export function App() {
   const [startDesignChat, setStartDesignChat] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  /** Holds the start back until the last team project is there. A local project would only flash up. */
+  const [resuming, setResuming] = useState(() => Boolean(lastProject()?.workspaceId));
+  const waitsForTeam = useRef(resuming);
+  waitsForTeam.current = resuming;
   const [creatingProject, setCreatingProject] = useState(false);
   const resumeSetup = useRef<AccountTarget | null>(null);
   useEffect(() => { if (!creatingProject) resumeSetup.current = null; }, [creatingProject]);
@@ -340,6 +346,7 @@ export function App() {
     setPendingGlobalItem(null); setTeamReviewFocus(null); setTeamFocusDiscussion(null);
     setNotice(''); setError('');
     setRemoteBoard(null); setProjectId(id); setCalendarTasks(false);
+    if (id) rememberProject({ projectId: id });
   }
 
   function chooseSharedProject(target: SharedProjectTarget | null, destination: View = 'board') {
@@ -412,7 +419,14 @@ export function App() {
 
   useLayoutEffect(() => {
     if (!accessLost || joining.current) return;
-    if (chooseSharedProject(null)) setNotice(text.accessRevoked);
+    const personal = teamProjects.connections.some(row => row.workspaceId === remoteBoard?.workspaceId && row.personal);
+    if (chooseSharedProject(null)) {
+      const request = teamRequest.current;
+      const lost = () => { if (request === teamRequest.current) setNotice(text.accessRevoked); };
+      // An expired sign-in looks the same from here. Only the account knows the difference.
+      if (personal) void identity.reload().then(account => { if (account) lost(); }, lost);
+      else lost();
+    }
     else {
       // Respect the current editor's leave guard. Keep its identity pinned and remove the old label.
       setRemoteBoard(current => current && { ...current, projectName: text.projectUnavailable, workspaceName: undefined });
@@ -424,10 +438,27 @@ export function App() {
   useEffect(() => {
     if (!firstProjectLoad.current || loading || teamProjects.loading) return;
     firstProjectLoad.current = false;
-    if (!teamEpoch && !projectId && !projects.length && !remoteBoard && view === 'board' &&
-      !teamProjects.unavailable && teamProjects.projects.length === 1 && !teamProjects.projects[0]!.archived)
-      setRemoteBoard(teamProjects.projects[0]!);
-  }, [loading, projectId, projects.length, remoteBoard, view, teamEpoch, teamProjects]);
+    const last = resuming ? lastProject() : null;
+    const open = last && teamProjects.projects.find(item => !item.archived && isLastProject(last, item));
+    setResuming(false);
+    if (teamEpoch || remoteBoard || view !== 'board') return;
+    if (open) setRemoteBoard(open);
+    else if (resuming && !projectId && projects.length) setProjectId(startProject(projects));
+    else if (!projectId && !projects.length && !teamProjects.unavailable && teamProjects.projects.length === 1 &&
+      !teamProjects.projects[0]!.archived) setRemoteBoard(teamProjects.projects[0]!);
+  }, [loading, resuming, projectId, projects, remoteBoard, view, teamEpoch, teamProjects]);
+  useEffect(() => {
+    if (!resuming || loading) return;
+    // A team that does not answer must not hold up the local projects.
+    const timer = setTimeout(() => {
+      firstProjectLoad.current = false;
+      setResuming(false);
+      if (!activeRemoteBoard.current) setProjectId(current => current ?? startProject(projects));
+    }, 8_000);
+    return () => clearTimeout(timer);
+  }, [resuming, loading, projects]);
+  useEffect(() => { if (remoteBoard?.projectId && !accessLost) rememberProject({ ...remoteBoard, expectedMemberId: remoteMemberId }); },
+    [remoteBoard?.workspaceId, remoteBoard?.projectId, remoteMemberId, accessLost]);
 
   const openProjectCard = (cardId: string, requestId?: string) => {
     if (!setView('board')) return false;
@@ -523,7 +554,8 @@ export function App() {
     const [items, organization] = await Promise.all([window.studio.projects(), window.studio.projectOrganization()]);
     setProjects(items);
     setProjectOrganization(organization);
-    setProjectId((previous) => activeRemoteBoard.current ? null : previous && items.some((item) => item.id === previous) ? previous : items[0]?.id ?? null);
+    setProjectId((previous) => activeRemoteBoard.current ? null : previous && items.some((item) => item.id === previous) ? previous
+      : waitsForTeam.current ? null : startProject(items));
   }, []);
 
   const refresh = useCallback(async () => {
@@ -781,7 +813,7 @@ export function App() {
     const created = await mutate(() => window.studio.createProject(newProject));
     if (!created) return;
     await loadProjects();
-    setRemoteBoard(null); setProjectId(created.id);
+    setRemoteBoard(null); setProjectId(created.id); rememberProject({ projectId: created.id });
     setCreatingProject(false);
     setNewProject({ name: '', path: '' });
     if (resumeSetup.current) {
@@ -817,7 +849,7 @@ export function App() {
     const created = await mutate(() => window.studio.importProjectPackage({ fingerprint: importPreview.fingerprint, ...importTarget }));
     if (!created) return;
     await loadProjects();
-    setRemoteBoard(null); setProjectId(created.id);
+    setRemoteBoard(null); setProjectId(created.id); rememberProject({ projectId: created.id });
     setImportPreview(null);
     setNotice(text.imported(created.name));
   }
@@ -1149,7 +1181,7 @@ export function App() {
   }
 
   function projectPage() {
-    if (loading || (resolvingTeam && (view === 'team' || view === 'calendar'))) {
+    if (loading || resuming || (resolvingTeam && (view === 'team' || view === 'calendar'))) {
       return <div className="content-message">{ui('loadingProjects')}</div>;
     }
     const routes = shared ? connectedViews(shared) : localSnapshot ? localViews(localSnapshot) : null;
@@ -1172,11 +1204,11 @@ export function App() {
     if (projectId) return <div className="content-message">{ui('loadingWorkspace')}</div>;
     return teamProjects.projects.length ? <SharedLanding title={text.sharedProjects} projects={teamProjects.projects}
       choose={chooseSharedProject} local={() => setCreatingProject(true)} /> : <Welcome local={() => setCreatingProject(true)} join={() => setView('team')}
-      onImport={() => void previewProjectPackage()} />;
+      onImport={() => void previewProjectPackage()} signedOut={Boolean(identity.ended)} />;
   }
 
   const pauseLabel = snapshot?.runPause.state === 'paused' ? ui('resumeProject') : snapshot?.runPause.state === 'requested' ? ui('pauseRequested') : ui('pauseProject');
-  const welcoming = !loading && !selectedProject && !teamProjects.projects.length && view === 'board';
+  const welcoming = !loading && !resuming && !selectedProject && !teamProjects.projects.length && view === 'board';
   return <UiLanguageContext.Provider value={language}>
   <WhiteboardChat.Provider value={selectionChat.bridge}>
   <ReviewFollowupProvider>
@@ -1210,9 +1242,9 @@ export function App() {
         </ToolbarMenu>
       </div> : null}
       {/* The source Electron smoke still drives this non-interactive selector while its UI scripts migrate. */}
-      <select id="project-select" hidden aria-hidden="true" tabIndex={-1} value={projectId ?? ''} onChange={(event) => chooseLocalProject(event.target.value || null)}>
+      {!loading && <select id="project-select" hidden aria-hidden="true" tabIndex={-1} value={projectId ?? ''} onChange={(event) => chooseLocalProject(event.target.value || null)}>
         {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-      </select>
+      </select>}
       {projectId ? <WorkspaceNavigation onResults={accessLost ? undefined : showProject} resultsActive={resultPage} activeView={view} language={language} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onView={setView} onOpenCard={(id) => navigateToEntity('card', id)} status={projectNavigationStatus(localSnapshot, projectId)} teammates={teammates} /> : remoteBoard && remoteBoard.projectId ?
         <SharedProjectNavigation onResults={accessLost ? undefined : showProject} resultsActive={resultPage} activeView={view} language={language} teammates={teammates} onView={setView} />
         : <button type="button" className="nav-item" onClick={() => setView('team')}>{ui('openTeam')}</button>}
@@ -1317,6 +1349,8 @@ export function App() {
         sessions={localSnapshot.sessions} running={localSnapshot.runPause.running}
         onOpenCard={id => navigateToEntity('card', id)} />}
       <GithubDeadlineNotice teams={teamProjects.checked} />
+      {identity.ended && !welcoming && !loading && !resuming &&
+        <SignedOutNotice onSignIn={() => identity.open({ page: 'login' })} onHide={identity.hideEnded} />}
       <RequestedPlanning language={language} onApplied={refresh} />
       {error ? <FailureBanner key={error} text={shownFailure(language, error)} dismissLabel={text.dismissError} onDismiss={() => setError('')} /> : null}
       {notice ? <div className="package-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice('')} aria-label={text.dismissNotice}>×</button></div> : null}
@@ -1444,7 +1478,7 @@ export function App() {
       hidden={!selectedProject || accessLost || chatDockOpen || view === 'chat' || resultPage ||
         creatingProject || searchOpen || !!identity.target || view === 'browser'} />
     {identity.target && <Suspense fallback={null}><AccountHub key={JSON.stringify([identity.target.page, identity.target.projectId])}
-      target={identity.target} personal={identity.personal} replace={identity.replace} reload={identity.reload}
+      target={identity.target} personal={identity.personal} ended={identity.ended} replace={identity.replace} reload={identity.reload}
       projects={projects} activeId={projectId} connections={teamProjects.connections} teamProjects={teamProjects.projects}
       checked={teamProjects.checked}
       activeShared={activeTeamProject && connection ? { ...activeTeamProject, personal: Boolean(connection.personal) } : null}

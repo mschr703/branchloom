@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronRight, Cloud, Folder, Laptop, Plus, RefreshCw, X } from 'lucide-react';
 import type { SavedTeamConnection } from '../../main/team-connection-store';
-import type { AccountAction, PersonalAccount } from '../../shared/personal-account';
+import type { AccountAction, EndedAccount, PersonalAccount } from '../../shared/personal-account';
 import type { Project, StudioAPI } from '../../shared/types';
 import type { SharedProjectTarget, TeamProjects } from '../use-team-projects';
+import { lastProject, type LastProject } from '../last-project';
 import { useUiLanguage } from '../ui-language';
 import { accountText } from './account-language';
 import { useAccountExpiry } from './useAccountExpiry';
@@ -27,7 +28,7 @@ import './account-hub.css';
 type Page = AccountPage | 'manage' | 'edit' | 'publish' | 'logout' | 'confirmLocal' | 'host' | 'transfer' | 'security' | 'redeemBeta';
 type Props = {
   target: AccountTarget; personal: PersonalAccount | null; replace: (value: PersonalAccount | null) => void;
-  reload: () => Promise<PersonalAccount | null>; projects: Project[]; activeId: string | null;
+  ended?: EndedAccount | null; reload: () => Promise<PersonalAccount | null>; projects: Project[]; activeId: string | null;
   activeShared?: (SharedProjectTarget & { personal: boolean }) | null;
   checked?: TeamProjects['checked'];
   connections: SavedTeamConnection[]; teamProjects: SharedProjectTarget[]; close: () => void; refresh: () => void;
@@ -43,7 +44,7 @@ function confirmsTrial(account: PersonalAccount | null, accountId: string, works
     team.access.status === 'active' && Date.parse(team.access.endsAt) > Date.now());
 }
 
-export function AccountHub({ target, personal, replace, reload, projects, activeId, activeShared, checked, connections, teamProjects, close,
+export function AccountHub({ target, personal, ended, replace, reload, projects, activeId, activeShared, checked, connections, teamProjects, close,
   refresh, beforeTransfer, onSignedOut, onTransferred, onCreateLocal, onOpenLocal, onConnected, onOpen }: Props) {
   const language = useUiLanguage();
   const t = accountText(language);
@@ -273,6 +274,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
       else if ((action.action === 'login' || action.action === 'register') && target.page === 'github') go('github');
       else {
         go('teams');
+        if (action.action === 'login') reopen.current = lastProject();
         if (action.action === 'share') setNotice(t('published'));
         if (action.action === 'accept') setNotice(a.joined);
         if (action.action === 'activateBeta') setNotice(t('betaActive'));
@@ -352,6 +354,16 @@ export function AccountHub({ target, personal, replace, reload, projects, active
     });
   }
 
+  // Signing in leads back to where the person was. Without that project the team list stays open.
+  const reopen = useRef<LastProject | null>(null);
+  useEffect(() => {
+    const last = reopen.current;
+    if (busy || !person || !last) return;
+    reopen.current = null;
+    const team = teams.find(row => row.source === 'personal' && row.workspaceId === last.workspaceId && row.memberId === last.memberId);
+    if (team?.projects.some(item => item.id === last.projectId)) open(team, last.projectId);
+  }, [busy, person?.id]);
+
   function choose(team: AccountTeam) {
     if (team.source === 'local') { setSelected(team); go('confirmLocal'); return; }
     if (beforeTransfer()) void run(async () => { await connect(team); setSelected(team); go('transfer'); });
@@ -406,7 +418,7 @@ export function AccountHub({ target, personal, replace, reload, projects, active
         <TeamWorkspaceSettings mode="start" joinOnly startLogin={page === 'login'} onBusyChange={setBusy}
           onConnectionChange={onConnected} onSignedOut={refresh} />
       </>;
-      return <PersonalLogin key={page} busy={busy} submit={submit} register={page === 'register'}
+      return <PersonalLogin key={page} busy={busy} submit={submit} register={page === 'register'} known={ended?.username}
         reset={input => run(async () => {
           const result = await window.studio.personalMfa(input);
           if (result.action !== 'reset') throw new Error('CLOUD_INVALID');

@@ -17,7 +17,8 @@ import { makePortrait, memberMonogram, Portrait } from './TeamProfile';
 
 type Action = { busy: boolean; submit: (action: AccountAction, challenge?: () => void) => Promise<boolean> };
 
-export function PersonalLogin({ register, change, busy, submit, reset, clearError }: Action & {
+export function PersonalLogin({ register, change, busy, submit, reset, clearError, known }: Action & {
+  known?: string | null;
   register: boolean; change: () => void; clearError: () => void;
   reset: (action: Extract<PersonalMfaAction, { action: 'reset' }>) => Promise<boolean>;
 }) {
@@ -58,7 +59,7 @@ export function PersonalLogin({ register, change, busy, submit, reset, clearErro
   return <section className="team-workspace-settings account-form">
     {stage === 'done' && <p role="status">{f('done')}</p>}
     <form key={stage === 'reset' ? 'reset' : 'login'} method="post" className="team-workspace-form" noValidate onSubmit={event => void connect(event)}>
-      <TeamCloudAccountFields origin={origin} busy={busy} signingIn={!register} rejoin={false}
+      <TeamCloudAccountFields origin={origin} busy={busy} signingIn={!register} rejoin={false} known={known}
         onRejoin={() => undefined} personal={t('register')} problem={null} submitLabel={stage === 'reset' ? f('reset') : undefined}>
         {stage === 'factor' && <FactorField disabled={busy} focus />}
         {stage === 'reset' && <><label>{f('backup')}<input type="password" autoComplete="off" disabled={busy}

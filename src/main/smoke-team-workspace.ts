@@ -177,6 +177,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
     if (columns[4]) store.createCard({ projectId: project.id, columnId: columns[4].id,
       title: 'Check release notes', description: 'Confirm that the visible changes are documented.', labels: ['Docs'] });
     const boardReady = await window.webContents.executeJavaScript(`(async () => {
+      for (let attempt = 0; attempt < 120 && !document.querySelector('#project-select'); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 50));
       const select = document.querySelector('#project-select');
       if (!(select instanceof HTMLSelectElement)) throw new Error('Synthetic board selector is missing.');
       const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;

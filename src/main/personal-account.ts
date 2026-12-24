@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { betaTeamCode, type AccountAction, type AccountInvitation, type BetaTeamPreview, type Membership,
+import { betaTeamCode, type AccountAction, type AccountInvitation, type BetaTeamPreview, type EndedAccount, type Membership,
   type OpenMembership, type PersonalAccount } from '../shared/personal-account';
 import { validProfileName, validProfilePicture } from '../shared/team-profile';
 import { cloudInvitePattern, cloudShortCodePattern } from '../shared/team-invite-code';
@@ -18,6 +18,7 @@ import { githubVerification, validGithubId, validGithubLogin, type PersonalGithu
 
 type Session = {
   origin: string; credential: string; accountId: string; expiresAt: string;
+  /** Missing in sessions from before the app kept it. */ username?: string;
   opened: Array<{ workspaceId: string; hash: string }>;
 };
 type Storage = Pick<TeamSecretStorage, 'encryptStringAsync' | 'decryptStringAsync' | 'isAsyncEncryptionAvailable'>;
@@ -108,6 +109,8 @@ function directory(data: unknown, credential: string, expected?: string): Person
 /** One personal session per OS profile. Only the matching team session can reach a project. */
 export class PersonalAccountClient {
   private readonly file: string;
+  /** Remains after a session that ended by itself, until somebody signs in or puts the notice away. */
+  private readonly endedFile: string;
   private preview?: { id: string; account: string; code: string; token: string; expires: number; workspaceId: string;
     role: string; planningOnly?: true; beta?: boolean; attempted?: boolean };
   private pending: Promise<void> = Promise.resolve();
@@ -115,6 +118,7 @@ export class PersonalAccountClient {
     private readonly connections: TeamConnectionStore, private readonly accounts: CloudAccountClient,
     private readonly request: typeof fetch = fetch) {
     this.file = join(userData, 'personal-account.bin');
+    this.endedFile = join(userData, 'personal-account-ended.bin');
   }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -138,15 +142,31 @@ export class PersonalAccountClient {
     } catch { return unavailable(); }
   }
 
-  private async persist(session: Session) {
-    const tmp = this.file + '.' + randomUUID() + '.tmp';
+  private persist(session: Session) { return this.seal(this.file, session); }
+
+  private async seal(file: string, content: object) {
+    const tmp = file + '.' + randomUUID() + '.tmp';
     try {
       if (!await this.storage.isAsyncEncryptionAvailable()) return unavailable();
-      await writeFile(tmp, await this.storage.encryptStringAsync(JSON.stringify(session)), { flag: 'wx', mode: 0o600 });
-      await rename(tmp, this.file);
+      await writeFile(tmp, await this.storage.encryptStringAsync(JSON.stringify(content)), { flag: 'wx', mode: 0o600 });
+      await rename(tmp, file);
     } catch { return unavailable(); }
     finally { await rm(tmp, { force: true }).catch(() => undefined); }
   }
+
+  /** The session that ended without a sign-out here. The team is still there, only the sign-in is gone. */
+  ended(): Promise<EndedAccount | null> {
+    return this.serial(async () => {
+      let sealed: Buffer;
+      try { sealed = await readFile(this.endedFile); } catch { return null; }
+      try {
+        const saved = JSON.parse((await this.storage.decryptStringAsync(sealed)).result);
+        return { username: username(saved?.username) ? saved.username : null };
+      } catch { return { username: null }; }
+    });
+  }
+
+  dismissEnded(): Promise<void> { return this.serial(() => rm(this.endedFile, { force: true })); }
 
   async supported() {
     if (!this.origin || this.origin !== cloudAccountOrigin(this.origin)) return false;
@@ -361,6 +381,7 @@ export class PersonalAccountClient {
         catch (e) {
           if (!(e instanceof Error && e.message === 'CLOUD_EXPIRED')) throw e;
           await this.forget(s);
+          await this.seal(this.endedFile, { username: s.username }).catch(() => undefined);
           return null;
         }
       }
@@ -377,7 +398,8 @@ export class PersonalAccountClient {
           const result = directory(value, value.credential);
           if (result.account.username.toLowerCase() !== data.username.toLowerCase()) return unavailable();
           await this.persist({ credential: value.credential, expiresAt: value.expiresAt, origin: this.origin!,
-            accountId: result.account.id, opened: [] });
+            accountId: result.account.id, username: result.account.username, opened: [] });
+          await rm(this.endedFile, { force: true }).catch(() => undefined);
           return result;
         } catch (e) { await this.call('logout', {}, value.credential).catch(() => undefined); throw e; }
       }

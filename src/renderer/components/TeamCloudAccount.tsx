@@ -62,7 +62,8 @@ export function readCloudCredentials(form: HTMLFormElement, language: LanguagePr
   return { username: username.value, password: password.value };
 }
 
-export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, onRejoin, busy, problem, personal, children, submitLabel }: {
+export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, onRejoin, busy, problem, personal, children, submitLabel, known }: {
+  /** The name of the last account on this device. Then only the password is missing. */ known?: string | null;
   children?: React.ReactNode;
   submitLabel?: string;
   personal?: string;
@@ -84,7 +85,8 @@ export function TeamCloudAccountFields({ origin, signingIn, activation, rejoin, 
     const user = username.current;
     const secret = password.current;
     const second = confirm.current;
-    user?.focus();
+    if (known && signingIn && user && !user.value) user.value = known;
+    (user?.value ? secret : user)?.focus();
     return () => {
       if (user) user.value = '';
       if (secret) secret.value = '';

@@ -240,6 +240,31 @@ it('clears expired personal grants without deleting a replacement credential aft
   expect(await f.store.get(other.workspaceId)).toEqual(other);
 });
 
+it('keeps a notice after a session that ended by itself until somebody signs in or puts it away', async () => {
+  const f = fixture();
+  const end = async () => {
+    f.fetcher.mockResolvedValueOnce(Response.json({}, { status: 401 }));
+    expect(await f.client.account({ action: 'current' })).toBeNull();
+  };
+  await f.client.account(f.login);
+  expect(await f.client.ended()).toBeNull();
+  await end();
+  // The next start of the app reads the same notice.
+  expect(await f.open().ended()).toEqual({ username: 'test_user' });
+  expect(await f.client.account({ action: 'current' })).toBeNull();
+  expect(readFileSync(join(f.dir, 'personal-account-ended.bin')).toString()).not.toContain('test_user');
+
+  await f.client.account(f.login);
+  expect(await f.client.ended()).toBeNull();
+  await f.client.account({ action: 'logout', accountId: f.account.id });
+  expect(await f.client.ended()).toBeNull();
+
+  await f.client.account(f.login);
+  await end();
+  await f.client.dismissEnded();
+  expect(await f.client.ended()).toBeNull();
+});
+
 it('rejects invalid large profile data and validates public fields before crossing IPC', async () => {
   const f = fixture();
   f.secure.isAsyncEncryptionAvailable.mockResolvedValueOnce(false);
