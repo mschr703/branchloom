@@ -25,7 +25,7 @@ export function SharedPromptSettings({ project, language }: { project: SharedPro
   if (!data) return <p role="status">{settingsCopy[language].checkingAccess}</p>;
   if (data.archived) return <p>{settingsSectionText(language)('archivedPrompts')}</p>;
   const { projectId, workspaceId, expectedMemberId } = data.scope;
-  return <PromptSettings key={expectedMemberId} scope={{ projectId, team: { workspaceId, expectedMemberId } }} name={data.name} language={language} />;
+  return <PromptSettings scope={{ projectId, team: { workspaceId, expectedMemberId } }} name={data.name} language={language} />;
 }
 
 /** A project hosted on this device only appears among the local ones. Its prompts belong to the owner of the team. */
@@ -46,7 +46,13 @@ export function HostedPromptSettings({ projectId, ...rest }: Omit<PromptProps, '
     ? <Problem text={words('failedOwn')} language={rest.language} retry={() => setVersion(value => value + 1)} /> : <p role="status">{words('loading')}</p>;
 }
 
-export function PromptSettings({ scope, name, language }: PromptProps) {
+export function PromptSettings(props: PromptProps) {
+  const { projectId, team } = props.scope;
+  const key = JSON.stringify([projectId, team?.workspaceId, team?.expectedMemberId]);
+  return <PromptOverview key={key} {...props} />;
+}
+
+function PromptOverview({ scope, name, language }: PromptProps) {
   const t = settingsSectionText(language), words = quickPromptText(language), personal = personalPromptText(language);
   const [saved, setSaved] = useState<Awaited<ReturnType<typeof readSavedPrompts>>>();
   const [managing, setManaging] = useState(false);
@@ -55,8 +61,11 @@ export function PromptSettings({ scope, name, language }: PromptProps) {
 
   useEffect(() => {
     let live = true;
+    setSaved(undefined);
     void readSavedPrompts(scope).then(next => { if (live) setSaved(next); });
-    return () => { live = false; };
+    const refresh = () => setVersion(value => value + 1);
+    window.addEventListener('focus', refresh);
+    return () => { live = false; window.removeEventListener('focus', refresh); };
   }, [version]);
 
   const row = ({ key, name, message }: { key: string; name: string; message: string }) => <li key={key}><strong><bdi>{name}</bdi></strong><span dir="auto">{message}</span></li>;

@@ -17,6 +17,11 @@ let root: ReturnType<typeof createRoot>;
 const render = (node: React.ReactNode) => act(async () => root.render(node));
 const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent!.trim() === label)!;
 const names = () => [...host.querySelectorAll('li strong')].map(node => node.textContent);
+const focus = () => act(async () => { window.dispatchEvent(new Event('focus')); });
+const renderFor = (expectedMemberId: string) => render(<PromptSettings name="Musterprojekt" language="de"
+  scope={{ projectId: 'p1', team: { workspaceId: 'w1', expectedMemberId } }} />);
+const published = (memberId: string, ...titles: string[]) => ({ library: { projectId: 'p1', workspaceId: 'w1', memberId,
+  entries: titles.map(name => ({ id: name, state: 'published', prompt: { name, message: `Teamtext zu ${name}` } })) } });
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -63,6 +68,46 @@ it.each([
   await render(<HostedPromptSettings projectId="p1" name="Musterprojekt" language="de" />);
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
   expect(studio.personalPrompts).not.toHaveBeenCalled();
+});
+
+it('refreshes personal prompts and drops withdrawn publications on window focus', async () => {
+  studio.personalPrompts.mockResolvedValueOnce(library(own('Plan'))).mockResolvedValue(library(own('Prüfung')));
+  studio.teamPrompts.mockResolvedValueOnce(published('m1', 'Übergabe')).mockResolvedValue(published('m1'));
+  await renderFor('m1');
+  expect(names()).toEqual(['Plan', 'Übergabe']);
+  await focus();
+  expect(names()).toEqual(['Prüfung']);
+  expect(host.textContent).not.toContain('Teamtext zu Übergabe');
+});
+
+it('ignores a late library response after a newer focus refresh', async () => {
+  const late = Promise.withResolvers<ReturnType<typeof published>>();
+  studio.personalPrompts.mockResolvedValue(library());
+  studio.teamPrompts.mockResolvedValueOnce(published('m1')).mockReturnValueOnce(late.promise)
+    .mockResolvedValue(published('m1', 'Aktuell'));
+  await renderFor('m1');
+  await focus();
+  await focus();
+  expect(names()).toEqual(['Aktuell']);
+  await act(async () => late.resolve(published('m1', 'Veraltet')));
+  expect(names()).toEqual(['Aktuell']);
+});
+
+it('clears both lists during a member switch within the same project', async () => {
+  const next = Promise.withResolvers<ReturnType<typeof library>>();
+  studio.personalPrompts.mockResolvedValueOnce(library(own('Plan'))).mockReturnValueOnce(next.promise);
+  studio.teamPrompts.mockResolvedValueOnce(published('m1', 'Übergabe')).mockResolvedValue(published('m2'));
+  await renderFor('m1');
+  expect(names()).toEqual(['Plan', 'Übergabe']);
+  await renderFor('m2');
+  expect(names()).toEqual([]);
+  expect(host.textContent).not.toMatch(/Text zu Plan|Teamtext zu Übergabe/);
+  expect(studio.personalPrompts).toHaveBeenLastCalledWith({ action: 'read', projectId: 'p1',
+    team: { workspaceId: 'w1', expectedMemberId: 'm2' } });
+  expect(studio.teamPrompts).toHaveBeenLastCalledWith({ projectId: 'p1', workspaceId: 'w1',
+    expectedMemberId: 'm2', operation: { action: 'read' } });
+  await act(async () => next.resolve(library(own('Analyse'))));
+  expect(names()).toEqual(['Analyse']);
 });
 
 it('keeps the view of changes for the next start', async () => {
