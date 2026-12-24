@@ -31,6 +31,20 @@ it('draws one frame around an open card and the row of its checks', () => {
   expect(look('.task-card').outline).toContain('solid');
 });
 
+it('keeps the text of a full card off its footer and off its lower edge', () => {
+  const labels = '<span class="task-card-metadata"></span>', footer = '<span class="task-card-footer"></span>';
+  for (const end of [footer, '']) {
+    for (const text of ['<strong></strong>', '<strong></strong><span class="task-card-description"></span>', '<strong></strong><span class="task-card-assignee-row"></span>',
+      `<strong></strong>${labels}`, `<strong></strong>${labels}<span class="task-card-description"></span>`]) {
+      document.body.innerHTML = `<div class="board-card-wrap"><button class="task-card"><span class="task-card-kicker"></span>${text}${end}</button></div>`;
+      // The labels are drawn below everything else, wherever they stand in the markup.
+      const parts = [...document.querySelectorAll('.task-card > :not(.task-card-footer)')], last = document.querySelector('.task-card-metadata') ?? parts.at(-1)!;
+      expect(getComputedStyle(last).marginBottom, text + end).toBe('9px');
+      if (last !== parts.at(-1)) expect(parseFloat(getComputedStyle(parts.at(-1)!).marginBottom) || 0, text + end).toBe(0);
+    }
+  }
+});
+
 it('lays a message of the shared whiteboard over the canvas, so that nothing below it moves', () => {
   document.body.innerHTML = '<section class="team-shared-whiteboard"><div class="team-wb-heading"><p class="team-wb-notice is-note">Neue Entwürfe</p></div></section>';
   expect(look('.team-wb-heading').position).toBe('relative');

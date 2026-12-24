@@ -508,6 +508,8 @@
   line-height: 1.42;
 }
 :root[data-theme] .board-card-wrap > .task-card .task-card-metadata { margin-top: 11px; margin-bottom: 9px; }
+/* A card has a least height. Once its text fills it, only this keeps the text off the footer or the lower edge. */
+:root[data-theme] .board-card-wrap > .task-card:not(:has(> .task-card-metadata)) > :is(:has(+ .task-card-footer), :last-child:not(.task-card-footer)) { margin-bottom: 9px; }
 :root[data-theme] .board-card-wrap > .task-card .task-card-metadata .card-label {
   padding: 2px 6px;
   border: 1px solid color-mix(in srgb, var(--column-edge, var(--border)) 22%, var(--border));
