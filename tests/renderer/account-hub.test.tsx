@@ -919,6 +919,19 @@ it('retries the local directory on the device page without fetching a cloud acco
   expect(api.localTeamDirectory).toHaveBeenCalledTimes(2);
 });
 
+it('keeps the local directory error and retry on the device page across a cloud account switch', async () => {
+  const { host, api, actions, render, click } = setup({ page: 'devices' });
+  api.localTeamDirectory.mockRejectedValueOnce(new Error('Local read failed'));
+  await render();
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('localDirectoryError'));
+  await render({ account: { ...signedIn.account, id: 'second-id' }, teams: [] });
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('localDirectoryError'));
+  await click(a.refresh);
+  expect(api.localTeamDirectory).toHaveBeenCalledTimes(2);
+  expect(actions.reload).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
 it('does not present a cached team allocation as current when refresh failed', async () => {
   const { host, render, actions } = setup({ page: 'teams' }, { ...signedIn, teams: [{ ...mine,
     access: { status: 'active', endsAt: new Date(Date.now() + 600000).toISOString(), used: 3, seats: 5 } }] });
@@ -1076,6 +1089,49 @@ it('waits for a choice when two projects match the invitation name and opens the
   expect(actions.onOpen).toHaveBeenCalledExactlyOnceWith({ ...joinedTarget, projectId: 'second' }, false, false);
 });
 
+const nextAccount: PersonalAccount = { account: { ...signedIn.account, id: 'second-id', username: 'second_user' }, teams: [] };
+
+it('clears the join notice when the account changes before choosing between identically named projects', async () => {
+  const projects = ['first', 'second'].map(id => ({ id, name: invite.projectName }));
+  const { actions, render, host, click } = accepted(projects);
+  await render();
+  await click(t('join'));
+  expect(host.textContent).toContain(a.joined);
+  await render(nextAccount);
+  expect(host.querySelector('.account-directory')?.textContent).toContain('@second_user');
+  expect(host.textContent).not.toContain(a.joined);
+  expect(actions.onOpen).not.toHaveBeenCalled();
+});
+
+it('keeps a local directory failure from a refresh after joining when the cloud account changes', async () => {
+  const { api, render, host, click } = accepted(['first', 'second'].map(id => ({ id, name: invite.projectName })));
+  await render();
+  await click(t('join'));
+  expect(host.textContent).toContain(a.joined);
+  api.localTeamDirectory.mockRejectedValueOnce(new Error('Local read failed'));
+  await click(a.refresh);
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('localDirectoryError'));
+  await render(nextAccount);
+  expect(host.querySelector('.account-directory')?.textContent).toContain('@second_user');
+  expect(host.textContent).not.toContain(a.joined);
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t('localDirectoryError'));
+  await click(a.refresh);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('clears an already visible error opening the joined project when the account changes', async () => {
+  const { api, render, host, click } = accepted();
+  api.teamWorkspace.mockRejectedValueOnce(new Error('CLOUD_UNAVAILABLE'));
+  await render();
+  await click(t('join'));
+  expect(host.textContent).toContain(a.joined);
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(a.offline);
+  await render(nextAccount);
+  expect(host.querySelector('.account-directory')?.textContent).toContain('@second_user');
+  expect(host.textContent).not.toContain(a.joined);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
 it.each(['CLOUD_UNAVAILABLE', "Error invoking remote method 'studio:teamWorkspace': Error: Coordinator is unavailable."])(
   'keeps the joined team and says so when its project cannot be opened yet: %s', async message => {
   const { api, actions, render, host, click } = accepted();
@@ -1110,6 +1166,22 @@ it('opens nothing when the account changes while the joined project is opening',
   expect(host.querySelector('.account-directory')!.textContent).toContain('@max_2');
   expect(host.textContent).not.toContain(a.joined);
   expect(host.textContent).not.toContain(t('opening'));
+});
+
+it('ignores a failed workspace lookup for the previous account after joining', async () => {
+  const { api, actions, render, host, click } = accepted();
+  const lookup = Promise.withResolvers<ReturnType<typeof joinedWorkspace>>();
+  api.teamWorkspace.mockReturnValueOnce(lookup.promise);
+  await render();
+  await click(t('join'));
+  expect(api.teamWorkspace).toHaveBeenCalledExactlyOnceWith(joinedTeam.workspaceId);
+  expect(host.textContent).toContain(t('opening'));
+  await render(nextAccount);
+  await act(async () => { lookup.reject(new Error('CLOUD_UNAVAILABLE')); });
+  expect(host.querySelector('.account-directory')?.textContent).toContain('@second_user');
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).not.toContain(a.joined);
+  expect(actions.onOpen).not.toHaveBeenCalled();
 });
 
 it('discards the previous team name and photo consent when the active account changes in a preview', async () => {
@@ -1235,6 +1307,21 @@ it.each([
   expect(actions.onOpen).not.toHaveBeenCalled();
   expect(actions.onOpenLocal).not.toHaveBeenCalled();
   expect(host.querySelector('[role="alert"]')!.textContent).toBe(t('changed'));
+});
+
+it('reports a local project link failure even if the cloud account changed during the request', async () => {
+  const { host, api, actions, render, click } = setup({ page: 'share', projectId: local.id });
+  api.localTeamDirectory.mockResolvedValue([{ workspaceId: 'device', name: 'Local team', projects: mine.projects }]);
+  const link = Promise.withResolvers<void>();
+  api.addProjectToTeamWorkspace.mockReturnValueOnce(link.promise);
+  await render();
+  await click(host.querySelector('[data-workspace-id="device"]')!);
+  await click(a.confirmAdd);
+  expect(api.addProjectToTeamWorkspace).toHaveBeenCalledExactlyOnceWith({ projectId: local.id, workspaceId: 'device' });
+  await render({ account: { ...signedIn.account, id: 'second-id' }, teams: [] });
+  await act(async () => { link.reject(new Error('Local link failed')); });
+  expect(host.querySelector('[role="alert"]')?.textContent?.trim()).toBeTruthy();
+  expect(actions.onOpenLocal).not.toHaveBeenCalled();
 });
 
 it('cancels a transfer before any remote connection, preview or local link', async () => {
