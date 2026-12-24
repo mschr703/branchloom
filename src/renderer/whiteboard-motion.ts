@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
-import type { Node } from '@xyflow/react';
+import type { Node, ReactFlowInstance } from '@xyflow/react';
 import { reducedMotion } from './motion';
 import './whiteboard-motion.css';
 
@@ -67,3 +67,28 @@ export function useSoftSwap(details: RefObject<HTMLElement | null>, selection: s
     if (!reducedMotion()) details.current?.animate?.([{ opacity: .45 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
   }, [details, selection]);
 }
+
+/** Longer than a double click, so that its second half still meets the box. */
+const CLICK_MS = 260;
+
+/** Opening the details takes room from the right side of the canvas. A box that would lie behind them glides into sight. */
+export function useBesideDetails<Box extends Node>(open: boolean, id: string | null | undefined, flow: RefObject<ReactFlowInstance<Box> | null>, canvas: RefObject<HTMLElement | null>) {
+  const latest = useRef(id);
+  useLayoutEffect(() => { latest.current = id; });
+  useEffect(() => {
+    if (!open || !latest.current) return;
+    const wait = setTimeout(() => {
+      const api = flow.current, surface = canvas.current, box = latest.current ? api?.getInternalNode?.(latest.current) : undefined;
+      if (!api || !surface || !box?.internals || !box.measured.width || surface.querySelector('.react-flow__node.dragging')) return;
+      const { left, right } = surface.getBoundingClientRect(), { x, y } = box.internals.positionAbsolute;
+      const start = api.flowToScreenPosition({ x, y }).x, end = api.flowToScreenPosition({ x: x + box.measured.width, y }).x;
+      // A wide box keeps its beginning in sight.
+      const shift = Math.min(end + EDGE - right, start - left - besideTools(surface));
+      const view = api.getViewport();
+      if (shift > 0) void api.setViewport({ ...view, x: view.x - shift }, { duration: motionTime(180) });
+    }, CLICK_MS);
+    return () => clearTimeout(wait);
+  }, [open, flow, canvas]);
+}
+const EDGE = 20;
+const besideTools = (surface: HTMLElement) => EDGE + (parseFloat(getComputedStyle(surface).getPropertyValue('--sketch-rail')) || 0);

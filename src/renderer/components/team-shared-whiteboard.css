@@ -66,7 +66,7 @@
 .team-wb-outbox-actions button { min-height: 36px; padding: 6px 9px; border: 1px solid var(--border, #dedcd6); border-radius: 7px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .team-wb-outbox-actions button:disabled { opacity: .5; cursor: default; }
 .team-wb-outbox-actions .team-wb-danger { border-color: var(--danger, #963e38); color: var(--danger, #963e38); }
-.team-wb-canvas-message { position: absolute; left: 24px; top: 24px; margin: 0; color: var(--muted, #74747d); }
+.team-wb-canvas-message { position: absolute; left: calc(var(--sketch-rail) + 18px); right: 24px; top: 24px; margin: 0; color: var(--muted, #74747d); }
 .team-wb-node { border: 1px solid #b8b6b8; border-radius: 8px; background: #fff; color: #292a30; box-shadow: 0 2px 8px #2623310e; min-width: 155px; font-size: 13px; text-align: left; }
 .team-wb-node.shape-note, .team-wb-node.shape-text { border-style: dashed; background: #fffdf2; }
 .team-wb-node.shape-decision { border-color: #b49f79; }
@@ -111,7 +111,6 @@ button.team-wb-presence-person:focus-visible { outline: 2px solid var(--focus); 
 }
 .team-wb-actions > button:first-child:not(.team-wb-danger) { background: #353342; color: white; border-color: #353342; }
 .team-wb-actions .team-wb-danger, .team-wb-inspector .team-wb-danger { color: var(--danger, #963e38); background: transparent; border-color: transparent; }
-.team-wb-empty { padding-top: 4px; }
 .team-wb-inspector .team-wb-editing { color: var(--text); font-weight: 550; overflow-wrap: anywhere; }
 .team-wb-promotion { margin-top: 22px; padding-top: 17px; border-top: 1px solid var(--border, #dedcd6); }
 .team-wb-promotion h5 { margin: 0; font-size: 13px; font-weight: 700; }
@@ -273,35 +272,38 @@ button.team-wb-presence-person:focus-visible { outline: 2px solid var(--focus); 
 @media (prefers-reduced-motion: reduce) { .team-wb-new-draft .team-wb-box-content, .team-wb-tool-palette { animation: none; } }
 
 .team-wb-workspace {
-  --sketch-rail: 74px;
   display: grid;
-  grid-template-columns: var(--sketch-rail) minmax(0, 1fr) 272px;
+  grid-template-columns: [tray canvas] minmax(0, 1fr);
   grid-template-rows: clamp(440px, calc(100dvh - 144px), 1024px);
   overflow: clip;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--surface);
 }
-.team-wb-canvas { position: relative; min-width: 0; min-height: 0; container-type: size; background: var(--surface-2); }
-.team-wb-inspector { overflow: auto; min-height: 0; }
+.team-wb-workspace.has-details { grid-template-columns: [tray canvas] minmax(0, 1fr) [details] 272px; }
+.team-wb-canvas { grid-area: 1 / canvas; position: relative; min-width: 0; min-height: 0; container-type: size; background: var(--surface-2); }
+.team-wb-inspector { grid-area: 1 / details; overflow: auto; min-height: 0; }
 .team-wb-canvas .react-flow__controls-button { color: var(--text); background: var(--surface); fill: currentColor; border-color: var(--border); }
 .team-wb-canvas .react-flow__background { opacity: .4; }
-/* The tray with waiting cards stands between the tools and the canvas. Without room for that it lies on the canvas. */
+/* The tray with waiting cards stands beside the canvas. Without room for that it lies on it. */
 .team-wb-heading .wb-inbox-toggle { flex: none; margin-inline-start: auto; min-height: 32px; padding: 0 9px; font-size: 13px; }
-.team-wb-workspace:has(> .wb-inbox:not([hidden])) { grid-template-columns: var(--sketch-rail) 272px minmax(0, 1fr) 272px; }
-@container team-sketch (max-width: 1035px) {
-  .team-wb-workspace:has(> .wb-inbox:not([hidden])) { grid-template-columns: var(--sketch-rail) minmax(0, 1fr) 272px; }
-  .team-wb-workspace:has(> .wb-inbox:not([hidden])) > .team-wb-canvas { grid-area: 1 / 2; }
-  .team-wb-workspace > .wb-inbox { justify-self: start; width: min(320px, 100%); box-shadow: 8px 0 20px rgb(20 20 22 / 10%); }
+.team-wb-workspace:has(> .wb-inbox:not([hidden])) { grid-template-columns: [tray] 272px [canvas] minmax(0, 1fr); }
+.team-wb-workspace.has-details:has(> .wb-inbox:not([hidden])) { grid-template-columns: [tray] 272px [canvas] minmax(0, 1fr) [details] 272px; }
+@container team-sketch (max-width: 920px) {
+  .team-wb-workspace:has(> .wb-inbox:not([hidden])) { grid-template-columns: [tray canvas] minmax(0, 1fr); }
+  .team-wb-workspace.has-details:has(> .wb-inbox:not([hidden])) { grid-template-columns: [tray canvas] minmax(0, 1fr) [details] 272px; }
+  .team-wb-workspace > .wb-inbox {
+    justify-self: start; box-sizing: border-box; width: min(320px, calc(100% - var(--sketch-rail) - 12px)); margin: 12px 0 12px var(--sketch-rail);
+    border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgb(20 20 22 / 12%);
+  }
 }
 @container team-sketch (max-width: 760px) {
-  .team-wb-workspace { grid-template-columns: var(--sketch-rail) minmax(0, 1fr); grid-template-rows: clamp(390px, calc(100dvh - 286px), 620px) auto; }
+  .team-wb-workspace, .team-wb-workspace.has-details, .team-wb-workspace.has-details:has(> .wb-inbox:not([hidden])) { grid-template-columns: [tray canvas details] minmax(0, 1fr); grid-template-rows: clamp(390px, calc(100dvh - 286px), 620px) auto; }
   .team-wb-heading { flex-wrap: wrap; gap: 4px; }
   .team-wb-heading p { display: none; }
-  .team-wb-inspector { grid-column: 1 / -1; border: 0; border-top: 1px solid var(--border); }
+  .team-wb-inspector { grid-area: 2 / details; border: 0; border-top: 1px solid var(--border); }
   .team-wb-outbox li { align-items: start; flex-direction: column; }
   .team-wb-canvas .react-flow__controls-button { width: 44px; height: 44px; }
-  .team-wb-workspace:has(> .wb-inbox:not([hidden])) { grid-template-columns: var(--sketch-rail) minmax(0, 1fr); }
   .team-wb-heading .wb-inbox-toggle { min-height: 44px; }
   .team-wb-workspace .wb-inbox-icon { width: 44px; height: 44px; margin-top: 0; }
   .team-wb-workspace :is(.wb-inbox-search input, .wb-inbox-hidden summary, .wb-inbox .wb-board-map > button) { min-height: 44px; }

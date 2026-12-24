@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { TeamWhiteboardNode, TeamWhiteboardSnapshot } from '../../src/shared/team-whiteboard';
 import type { CollaborativeTeamBoard } from '../../src/main/team-remote-client';
 import { TeamSharedWhiteboard } from '../../src/renderer/components/TeamSharedWhiteboard';
+import { whiteboardFit } from '../../src/renderer/components/WhiteboardShortcuts';
 
 const flow = vi.hoisted(() => ({ current: {} as ReactFlowProps, fitView: vi.fn() }));
 vi.mock('@xyflow/react', async importOriginal => ({
@@ -633,7 +634,7 @@ it('preserves the current zoom until a resize leaves the entire column out of vi
   expect(flow.fitView).not.toHaveBeenCalled();
   bounds.mockReturnValue(new DOMRect(0, 0, 320, 500));
   resize();
-  expect(flow.fitView).toHaveBeenCalledExactlyOnceWith({ padding: '8%', maxZoom: 1, duration: 0 });
+  expect(flow.fitView).toHaveBeenCalledExactlyOnceWith({ ...whiteboardFit, duration: 0 });
 });
 
 it('draws every connection as a line that ends at both boxes', async () => {

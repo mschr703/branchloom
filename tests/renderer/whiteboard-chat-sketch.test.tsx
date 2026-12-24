@@ -33,6 +33,7 @@ vi.mock('@xyflow/react', async importOriginal => {
   };
 });
 
+import { whiteboardFocus } from '../../src/renderer/components/WhiteboardShortcuts';
 import { WhiteboardView } from '../../src/renderer/components/WhiteboardView';
 import type { SketchRequest } from '../../src/renderer/chat-sketch-layout';
 
@@ -133,8 +134,8 @@ describe('a sketch from the project chat on the whiteboard', () => {
     const drawn = props().nodes.slice(2).map(item => ({ id: item.id }));
     expect(drawn).toHaveLength(3);
     // A plain number would mean pixels on this canvas.
-    expect(fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: drawn, padding: expect.stringMatching(/^\d+%$/) }));
-    expect(props().fitViewOptions).toMatchObject({ nodes: drawn, padding: expect.stringMatching(/^\d+%$/) });
+    expect(fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: drawn, padding: whiteboardFocus.padding }));
+    expect(props().fitViewOptions).toMatchObject({ nodes: drawn, padding: whiteboardFocus.padding });
     fitView.mockClear();
     await click(button('Verwerfen', '.wb-proposal'));
     await frame();

@@ -1,6 +1,7 @@
 import { useWorkspaceText, type WorkspacePhrase } from '../workspace-language';
 import { useSketchEditor, NoteText, SketchTextEditor } from './SketchTextEditor';
 import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whiteboardPorts } from './WhiteboardConnector';
+import { WhiteboardFullHandle, WhiteboardFullToggle } from './WhiteboardFull';
 import { WhiteboardSelectAll, WhiteboardTools } from './WhiteboardTools';
 import { useChatBesideCard } from './useChatPlacement';
 import { useSelectionChat, WhiteboardChatPanel } from './WhiteboardChat';
@@ -44,7 +45,8 @@ import { WHITEBOARD_MAX_HEIGHT, WHITEBOARD_MAX_WIDTH, WHITEBOARD_MIN_HEIGHT, WHI
 import { RepoMapPreview } from './RepoMapPreview';
 import { repoMapOverview } from '../repo-map-overview';
 import { discussionNotePosition } from '../whiteboard-selection';
-import { keepMeasured, useCanvasGlide, useSoftSwap, motionTime } from '../whiteboard-motion';
+import { keepMeasured, useBesideDetails, useCanvasGlide, useSoftSwap, motionTime } from '../whiteboard-motion';
+import { useWhiteboardFull } from '../whiteboard-full';
 import { discussionConnectionsCurrent, discussionIdeaSourceState, discussionSourceState, stageWhiteboardRevision, type StagedWhiteboardRevision, type WhiteboardRevisionParts } from '../whiteboard-proposal';
 import { WhiteboardImpactResult } from './WhiteboardImpactResult';
 import { WhiteboardFreeLineLayer, type WhiteboardFreeLineDraftView } from './WhiteboardFreeLineLayer';
@@ -221,6 +223,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const [loading, setLoading] = useState(true);
   const canvasRef = useRef<HTMLDivElement>(null);
   const flowApi = useRef<ReactFlowInstance<Node, Edge> | null>(null);
+  const full = useWhiteboardFull(canvasRef, flowApi);
   // Everything below works on the open level. Only saving, undo and the box finder look at the whole Whiteboard.
   const levels = useWhiteboardLevels({ nodes: whole.nodes, loaded: !loading, canvas: canvasRef, flow: flowApi });
   const { boardId } = levels;
@@ -363,7 +366,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const [proposalNotice, setProposalNotice] = useState<'applied' | 'present' | null>(null);
   /** A sketch from the project chat and places for waiting cards are compared without a selection. */
   const sketching = review.open && !selectArea;
-  const firstView = sketching ? { nodes: [...new Set(review.parts.flatMap(part => part.boxes))].map(id => ({ id })), padding: '12%', maxZoom: 1 } as const : whiteboardFit;
+  const firstView = sketching ? { nodes: [...new Set(review.parts.flatMap(part => part.boxes))].map(id => ({ id })), padding: whiteboardFocus.padding, maxZoom: 1 } as const : whiteboardFit;
   const shownSketch = useRef<SketchRequest | null>(null);
   const citedSourceState = (id: string) => {
     const source = areaReply?.sources.find((item) => item.id === id);
@@ -682,6 +685,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
   const stack = memberColumn ? columnMembers(board.nodes, memberColumn.id) : [];
   const stackIndex = stack.findIndex(node => node.id === selectedNode?.id);
   const inspectorVisible = showRepository || Boolean(sketching || newNodeDraft || newEdgeDraft || selectedNode || (selectedSection && !selectedColumn) || edge || selectArea || lineMode || freeLineDraft || selectedFreeLine || levelMove.open);
+  useBesideDetails(inspectorVisible, selected, flowApi, canvasRef);
   const sectionDirty = Boolean(selectedSection && (sectionFields.title !== selectedSection.title
     || sectionFields.width !== String(selectedSection.width) || sectionFields.height !== String(selectedSection.height)));
   const freeLineDirty = Boolean(selectedFreeLine && freeLineEdit && (freeLineEdit.x1 !== selectedFreeLine.x1
@@ -1948,6 +1952,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     escape: selectArea && !areaBusy ? toggleAreaMode : undefined,
     undo: stepsEnabled && board.history?.undo ? () => void step('undo') : undefined,
     redo: stepsEnabled && board.history?.redo ? () => void step('redo') : undefined,
+    full: full.toggle,
   };
   const keys = useWhiteboardKeys(shortcuts, !showRepository && !loading && !batchOpen);
   const selectAll = <><WhiteboardSelectAll total={board.nodes.length} selected={selectArea ? areaIds.length : 0}
@@ -2021,8 +2026,10 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           aria-label={canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}
           title={canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}
           onClick={switchCanvasMode}><FolderTree size={16} /><span>{canvasMode === 'repository' ? tx('Arbeitsfläche ansehen') : tx('Git-Struktur ansehen')}</span></button> : null}
-        {!showRepository && board.nodes.length ? <button className={selectArea ? 'secondary-button wb-select-active' : 'secondary-button'} type="button" aria-pressed={selectArea} disabled={areaBusy || sketching || connector.picking} onClick={toggleAreaMode}><MousePointer2 size={16} /> {selectArea ? tx('Auswahl beenden') : tx('Bereich wählen')}</button> : null}
+        {!showRepository && board.nodes.length ? <button className={'secondary-button wb-select-toggle' + (selectArea ? ' wb-select-active' : '')} type="button" aria-pressed={selectArea}
+          title={selectArea ? tx('Auswahl beenden') : tx('Bereich wählen')} disabled={areaBusy || sketching || connector.picking} onClick={toggleAreaMode}><MousePointer2 size={16} /> <span>{selectArea ? tx('Auswahl beenden') : tx('Bereich wählen')}</span></button> : null}
         {!showRepository ? <WhiteboardShortcuts actions={shortcuts} /> : null}
+        <WhiteboardFullToggle full={full} />
       </div></div>
     {batchOpen && <WhiteboardLocalBatch key={projectId} snapshot={snapshot} nodes={board.nodes} ids={areaIds}
       disabled={batchDisabled || !selectArea} onClose={() => setBatchOpen(false)} onSettled={refreshBatch} />}
@@ -2031,6 +2038,7 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
     {proposalNotice && !selectArea ? <p className="wb-import-result" role="status">{proposalText[proposalNotice]}</p> : null}
     {mapResult ? <p className="wb-import-result" role="status">{t('Repo-Struktur übernommen: {0} neue Boxen, {1} vorhandene Boxen, {2} neue Verbindungen.', mapResult.createdNodes, mapResult.reusedNodes, mapResult.createdEdges)}</p> : null}
     <div className={`wb-workspace${inspectorVisible ? '' : ' wb-workspace-full'}`}>
+      <WhiteboardFullHandle full={full} />
       <div ref={canvasRef} {...connector.canvasProps} className={`wb-canvas${canvasMode !== 'repository' && !loading ? ' wb-canvas-has-rail' : ''}`} aria-label={t('Whiteboard-Arbeitsfläche')}
         tabIndex={showRepository ? undefined : 0} aria-keyshortcuts={canImportImage ? 'Control+V Meta+V' : undefined} onPaste={pasteOnCanvas}
         onKeyDownCapture={event => {
@@ -2107,9 +2115,9 @@ export function WhiteboardView({ snapshot, mutate, onOpenCard, onOpenIdea, onOpe
           }}
           nodesDraggable={!busy && !showRepository && !selectArea && !sketching && !newEdgeDraft && !connector.picking} minZoom={0.1} fitView fitViewOptions={firstView} zoomOnDoubleClick={false}
           selectionOnDrag={selectArea && !review.open} selectionMode={SelectionMode.Partial} panOnDrag={selectArea && !review.open ? [1, 2] : true} elementsSelectable={!review.open}
-          deleteKeyCode={null} selectionKeyCode={selectArea ? null : 'Shift'} attributionPosition="bottom-left">
+          deleteKeyCode={null} selectionKeyCode={selectArea ? null : 'Shift'} attributionPosition="bottom-right">
           {selectionActions}
-          <Background color="var(--border)" gap={24} size={1} /><Controls showInteractive={false} fitViewOptions={whiteboardFit}>{!showRepository && board.history && <WhiteboardUndo undo={shortcuts.undo} redo={shortcuts.redo} />}</Controls>{!showRepository ? <WhiteboardFreeLineLayer lines={freeLines} draft={freeLineDraft} selectedId={selectedFreeLineId} onSelect={(id) => { if (!mayLeaveNode()) return; discardMoveDraft(); setSelectedFreeLineId(id); setSelected(null); setSelectedEdge(null); setSelectedSectionId(null); setCardDraft(null); }} /> : null}{(overview?.nodes.length ?? board.nodes.length) > 8 ? <MiniMap pannable zoomable maskColor="var(--surface-2)" /> : null}
+          <Background color="var(--border)" gap={24} size={1} /><Controls orientation="horizontal" showInteractive={false} fitViewOptions={whiteboardFit}>{!showRepository && board.history && <WhiteboardUndo undo={shortcuts.undo} redo={shortcuts.redo} />}</Controls>{!showRepository ? <WhiteboardFreeLineLayer lines={freeLines} draft={freeLineDraft} selectedId={selectedFreeLineId} onSelect={(id) => { if (!mayLeaveNode()) return; discardMoveDraft(); setSelectedFreeLineId(id); setSelected(null); setSelectedEdge(null); setSelectedSectionId(null); setCardDraft(null); }} /> : null}{(overview?.nodes.length ?? board.nodes.length) > 8 ? <MiniMap pannable zoomable maskColor="var(--surface-2)" /> : null}
         </ReactFlow>}
         {lineMode && !loading ? <div className="wb-line-draw-surface" aria-label={t('Linie auf der Arbeitsfläche zeichnen')} onPointerDown={startLinePointer} onPointerMove={moveLinePointer} onPointerUp={endLinePointer} onPointerCancel={(event) => { if (linePointer.current === event.pointerId) { linePointer.current = null; setFreeLineDraft(null); } }} /> : null}
         {canvasMode !== 'repository' && !loading ? <WhiteboardTools selection={selectAll} connecting={connector.picking} connectDisabled={!connector.available}

@@ -8,7 +8,9 @@ Ein leeres Whiteboard öffnet auf einer freien Fläche. Mit **Notiz beginnen** k
 
 Unter **Mehr** kannst du einen Weblink einfügen. Branchloom speichert die Adresse und den Herkunftshinweis. Zum Öffnen wählst du **Link im Standardbrowser öffnen**. Beim Anzeigen des Whiteboards lädt die App keine Website und keine externen Bilder. Die lokale Bildvorschau akzeptiert nur eingebettete PNG-Daten. Die Git-Struktur-Vorschau erreichst du über **Git-Struktur ansehen**.
 
-Die Werkzeuge links bleiben immer am selben Platz. In kleinen Fenstern stehen dort nur die Symbole der einzelnen Formen, ihr Name erscheint beim Zeigen. Du kannst Elemente anklicken oder an die gewünschte Stelle ziehen. Bei Bildern öffnet sich die lokale Dateiauswahl.
+Die Werkzeuge liegen links als schmale Leiste auf der Fläche. Zeigst du darauf, öffnet sie sich und nennt Namen und Tasten. Du kannst Elemente anklicken oder an die gewünschte Stelle ziehen. Bei Bildern öffnet sich die lokale Dateiauswahl.
+
+Im **Vollbild** füllt das Whiteboard das ganze App-Fenster. Zieh dafür den kleinen Griff an der Oberkante der Fläche nach oben, oder drück den Knopf mit den zwei Pfeilen oben rechts. Nach unten ziehen, derselbe Knopf oder Escape führen zurück. Was in der Mitte liegt, bleibt dabei in der Mitte. Auch im Team funktioniert das so.
 
 Wähle eine Box, einen Bereich, eine Linie oder eine Verbindung. Die passenden Aktionen erscheinen direkt an der Auswahl, im lokalen Projekt und im Team. Das Kreuz oder Escape hebt die Auswahl auf. **Alle auswählen** markiert alle Boxen und zeigt ihre Anzahl. Auf einem leeren Whiteboard erklärt der Knopf, dass zuerst eine Box nötig ist.
 

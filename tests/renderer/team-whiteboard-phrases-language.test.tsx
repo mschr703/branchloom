@@ -105,7 +105,7 @@ afterEach(async () => { await clearShown(); vi.restoreAllMocks(); vi.useRealTime
 it.each(languages)('says everything about the tools and what is selected in %s', async language => {
   const host = await open(language);
   expect(host.textContent).toContain(say(language, 'Entwürfe fließen erst nach separater Freigabe in Aufgaben und Agentenarbeit.'));
-  expect(inspector(host)).toContain(say(language, 'Gemeinsam skizzieren'));
+  expect(host.querySelector('.team-wb-inspector')).toBeNull();
   expect(rest(host, language)).toEqual([]);
   for (const { id } of [...nodes, { id: 'whiteboard-section:free' }]) {
     await press(host, `[data-node="${id}"]`);
@@ -140,7 +140,7 @@ it.each(languages)('shows who else is there and what only some members may do in
   await tell({ event: { type: 'selection', members: [{ memberId: 'a', clientId: 'a', displayName: 'Alex', nodeIds: ['draft', 'plan'] }, { memberId: 'b', clientId: 'b', displayName: 'Sam', nodeIds: [] }] } });
   expect(host.querySelector('.team-wb-presence')!.textContent).toContain('Alex · ' + say(language, '{0} {0|Box|Boxen} ausgewählt', 2));
   expect(host.querySelector('.team-wb-presence button')!.getAttribute('aria-label')).toBe(`${say(language, 'Auswahl von {0} anzeigen', 'Alex')} · ${say(language, '{0} {0|Box|Boxen}', 2)}`);
-  expect(inspector(host)).toContain(say(language, 'Für dieses Projekt hast du Leserechte.'));
+  expect(host.querySelector('.team-wb-heading')!.textContent).toContain(say(language, 'Für dieses Projekt hast du Leserechte.'));
   expect(rest(host, language)).toEqual([]);
   await press(host, '[data-node="draft"]');
   expect(inspector(host)).toContain(say(language, 'Auch ausgewählt von {0}', 'Alex'));

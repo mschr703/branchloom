@@ -256,7 +256,7 @@ describe('cards from the board beside the shared whiteboard', () => {
   it('places and shows a card beside the tray where the tray lies on the canvas', async () => {
     card('Startseite'); width = 500;
     vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
-      return this.matches('.wb-inbox') ? new DOMRect(0, 0, 320, 600) : new DOMRect(0, 0, 600, 600);
+      return this.matches('.wb-inbox') ? new DOMRect(0, 0, 320, 600) : this.matches('.sketch-tools') ? new DOMRect(10, 100, 46, 400) : new DOMRect(0, 0, 600, 600);
     });
     await open();
     await click(find('[data-wb-inbox=toggle]'));

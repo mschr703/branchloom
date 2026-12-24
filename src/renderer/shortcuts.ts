@@ -8,7 +8,7 @@ export type ShortcutArea = 'app' | 'board' | 'text' | 'terminal' | 'whiteboard';
 export const shortcutViews = ['board', 'ideas', 'whiteboard', 'workflows', 'calendar', 'chat', 'team', 'decisions', 'memory', 'design',
   'agents', 'terminal', 'browser', 'settings'] as const satisfies readonly View[];
 export type ShortcutId = 'search' | `open:${typeof shortcutViews[number]}` | 'moveCard' | 'send' | 'dictate' | 'linkNote' | 'leaveTerminal'
-  | `wb:${'selectAll' | 'fit' | 'note' | 'text' | 'column' | 'list' | 'line' | 'connect' | 'undo' | 'redo' | 'help'}`;
+  | `wb:${'selectAll' | 'fit' | 'note' | 'text' | 'column' | 'list' | 'line' | 'connect' | 'undo' | 'redo' | 'full' | 'help'}`;
 
 interface Shortcut {
   id: ShortcutId; area: ShortcutArea; keys: Combo[];
@@ -34,7 +34,7 @@ const table: Shortcut[] = [
   { id: 'leaveTerminal', area: 'terminal', keys: ['F6'], required: true },
   whiteboard('wb:selectAll', 'Mod+A'), whiteboard('wb:fit', 'F'), whiteboard('wb:note', 'N'), whiteboard('wb:text', 'T'),
   whiteboard('wb:column', 'C'), whiteboard('wb:list', 'K'), whiteboard('wb:line', 'L'), whiteboard('wb:connect', 'V'),
-  whiteboard('wb:undo', 'Mod+Z'), whiteboard('wb:redo', 'Mod+Shift+Z', 'Mod+Y'), whiteboard('wb:help', '?'),
+  whiteboard('wb:undo', 'Mod+Z'), whiteboard('wb:redo', 'Mod+Shift+Z', 'Mod+Y'), whiteboard('wb:full'), whiteboard('wb:help', '?'),
 ];
 const byId = new Map(table.map(entry => [entry.id, entry]));
 export const shortcutIds = table.map(entry => entry.id);

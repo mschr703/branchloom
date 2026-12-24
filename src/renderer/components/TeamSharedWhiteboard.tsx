@@ -1,5 +1,6 @@
 import { useSketchEditor, NoteText, SketchTextEditor } from './SketchTextEditor';
 import { EdgeAppearancePicker, useWhiteboardConnector, useWhiteboardLabels, whiteboardPorts } from './WhiteboardConnector';
+import { WhiteboardFullHandle, WhiteboardFullToggle } from './WhiteboardFull';
 import { WhiteboardSelectAll, WhiteboardTools } from './WhiteboardTools';
 import { useWhiteboardHints } from './whiteboard-tool-language';
 import { useWhiteboardLeaveNotice } from './WhiteboardLeaveNotice';
@@ -22,7 +23,8 @@ import type { WhiteboardNode, WhiteboardNodeShape, WhiteboardSection } from '../
 import { whiteboardColumnNodeSize } from '../../shared/whiteboard-geometry';
 import { useWorkspaceText } from '../workspace-language';
 import { whiteboardStatus } from '../whiteboard-surface';
-import { keepMeasured, useCanvasGlide, useSoftSwap, motionTime } from '../whiteboard-motion';
+import { keepMeasured, useBesideDetails, useCanvasGlide, useSoftSwap, motionTime } from '../whiteboard-motion';
+import { useWhiteboardFull } from '../whiteboard-full';
 import { columnMembers, previewColumns, type ColumnDrop, type ColumnMove } from '../whiteboard-column';
 import { columnAppend, columnPosition, dragPoint, protectedMember, shiftsProtectedMember,
   teamColumnDrop, usesTeamColumns } from '../team-whiteboard-columns';
@@ -67,8 +69,6 @@ const shapes: Array<{ id: WhiteboardNodeShape; label: TeamWhiteboardPhrase; writ
 const shapeDragType = 'application/x-branchloom-team-whiteboard-shape';
 const draftNodeId = 'team-whiteboard-new-draft';
 const selectionTimeoutMs = 15_000;
-/** The details already stand beside this canvas. From this width on, the tray fits there too. */
-const ROOM_FOR_TRAY = 640;
 type NodeFields = Pick<TeamWhiteboardNode, 'title' | 'description' | 'x' | 'y' | 'shape'>;
 type NodeDraft = NodeFields & { id: string; boardId: string | null; expectedRevision: number; base: NodeFields };
 type Pending = { mutationId: string; operation: TeamWhiteboardOperation };
@@ -238,6 +238,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const [loading, setLoading] = useState(true);
   const canvasRef = useRef<HTMLDivElement>(null);
   const flowApi = useRef<ReactFlowInstance<Node, Edge> | null>(null);
+  const full = useWhiteboardFull(canvasRef, flowApi);
   const [flowReady, setFlowReady] = useState(false);
   // Everything below works on the open level. Only undo, card links and the others in the project look at the whole Whiteboard.
   const levels = useWhiteboardLevels({ nodes: whole?.nodes ?? noBoard.nodes, loaded: !loading && !!whole, canvas: canvasRef, flow: flowApi });
@@ -321,7 +322,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   /** Cards beside the canvas. An older host does not know them and keeps the button for the columns. */
   const hasTray = canEdit && !!whole?.cardInbox && !!whole.changeSetsEnabled && !!whole.cardBoxesEnabled;
   const waitingCards = useTeamWaitingCards(hasTray ? whole.cardInbox : undefined, board, outbox, () => window.studio.teamBoard({ workspaceId, projectId, expectedMemberId: memberId }).catch(() => null));
-  const trayState = useInboxTray(projectId, !!whole?.cardInbox?.waiting.length, hasTray && !loading, canvasRef, ROOM_FOR_TRAY);
+  const trayState = useInboxTray(projectId, !!whole?.cardInbox?.waiting.length, hasTray && !loading, canvasRef);
   const tray = { projectId, ...waitingCards, ...trayState, setOpen: (open: boolean) => { trayState.setOpen(open); if (open) waitingCards.readNames(); } };
   const trayText = useWhiteboardInboxText(true);
   const [placedCard, setPlacedCard] = useState<{ id: string; title: string; where?: string } | null>(null);
@@ -779,6 +780,10 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   // While edits are compared, the boxes also glide between before and after.
   const spots = comparing ? shownFlow.nodes.map(({ id, position }) => ({ id, ...position })) : savedSpots;
   useCanvasGlide(canvasRef, spots);
+  // Without anything to say about a choice or a draft, the canvas gets the whole width.
+  const detailsShown = Boolean(levelMove.open || batchOpen || sketching || edgeConflict || (draft && dirtyDraft) || newShape || edgeDraft
+    || selectedIds.length || selectedColumn || selected || selectedEdge);
+  useBesideDetails(detailsShown, selectedId, flowApi, canvasRef);
   useSoftSwap(inspectorRef, [...(movedTo ? [selectedId] : selectedIds), selectedColumnId, selectedEdgeId].join('|'));
   useLayoutEffect(() => {
     if (!movedTo || editing !== selectedId) return;
@@ -1617,6 +1622,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     escape: shortcutsEnabled && selectedIds.length ? () => selectBoxes(false) : undefined,
     undo: canStep && steps.undo.length ? () => void takeStep('undo') : undefined,
     redo: canStep && steps.redo.length ? () => void takeStep('redo') : undefined,
+    full: full.toggle,
   };
   const keys = useWhiteboardKeys(shortcuts);
   const conflicts = outbox.filter(item => item.state === 'conflict').length;
@@ -1671,7 +1677,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       }} />;
   return <section className="team-shared-whiteboard" aria-label={t('Gemeinsames Whiteboard')} {...keys}>
     <div className="team-wb-heading">{boardId && whole ? <WhiteboardPath heading="h3" path={levels.path} inside={whiteboardInside(whole, boardId)} onOpen={next => goToLevel(next)} />
-      : <div><h3>{t('Whiteboard')}</h3><p>{t('Entwürfe fließen erst nach separater Freigabe in Aufgaben und Agentenarbeit.')}</p></div>}
+      : <div><h3>{t('Whiteboard')}</h3><p>{canEdit ? t('Entwürfe fließen erst nach separater Freigabe in Aufgaben und Agentenarbeit.') : t('Für dieses Projekt hast du Leserechte.')}</p></div>}
       {!hasTray ? boardMap : !sketching && <WhiteboardInboxButton inbox={tray} />}
       <div className="team-wb-status">
         <WhiteboardShortcuts team steps={canCompare} actions={shortcuts} />
@@ -1679,7 +1685,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           <span className={'team-wb-status-dot is-' + status.tone} aria-hidden="true" />
           <span className={status.tone === 'live' ? 'sr-only' : undefined}>{statusText}</span>
         </span>
-        <button type="button" onClick={() => void refresh()} aria-label={hints.refresh} title={hints.refresh}><RefreshCw size={16} /></button></div></div>
+        <button type="button" onClick={() => void refresh()} aria-label={hints.refresh} title={hints.refresh}><RefreshCw size={16} /></button>
+        <WhiteboardFullToggle full={full} /></div></div>
     {error ? <p className="team-wb-error" role="alert">{inWords(t, error)}</p> : null}
     {outboxError ? <p className="team-wb-error" role="alert">{inWords(t, outboxError)}</p> : null}
     {leaveNotice}
@@ -1732,7 +1739,11 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
         <button type="button" disabled={requestBusy} onClick={discardAndReload}>{t('Antragsstatus neu laden')}</button></div> : bundlePending ?
           <div className="team-wb-unsaved" role="status">{t('Planungsantrag noch ungeklärt. Prüfe den aktuellen Antrag, bevor du die Auswahl verlässt.')}
             <button type="button" onClick={discardAndReload}>{t('Auswahl verwerfen und Stand laden')}</button></div> : null}
-    <div className="team-wb-workspace" onDragEnd={() => { setInsertion(null); setDropBoardId(null); }}>
+    <div className={'team-wb-workspace' + (detailsShown ? ' has-details' : '')} onDragEnd={() => { setInsertion(null); setDropBoardId(null); }}>
+      <WhiteboardFullHandle full={full} />
+      {hasTray && !sketching && <WhiteboardInbox team inbox={tray} blocked={trayBlocked} busy={trayBusy || !writable} placed={placedCard} onOpenCard={onOpenCard}
+        onPlace={cardId => void placeCard(cardId)} onHide={(cardIds, hidden) => void hideCards(cardIds, hidden)}>
+        {found => <>{whole.columnSetsEnabled && <WhiteboardPlaces team provider={places.provider} places={placesHere} cards={found} blocked={placesBlocked}><TeamPlacesRecipient places={places} /></WhiteboardPlaces>}{boardMap}</>}</WhiteboardInbox>}
       <WhiteboardTools team open={toolPaletteOpen} onOpenChange={setToolPaletteOpen} dragType={shapeDragType}
         onColumn={snapshot?.columnsEnabled ? () => createColumn() : undefined}
         disabled={!writable || !snapshot || busy || Boolean(unsentText || pending || edgeDraft)} onShape={placeShape}
@@ -1749,9 +1760,6 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           onDragStart={event => { event.dataTransfer.setData(shapeDragType, 'board'); event.dataTransfer.effectAllowed = 'copy'; }}
           onClick={() => createSubBoard()}><Layers2 size={17} aria-hidden="true" />{levelText.board}</button>}
       </WhiteboardTools>
-      {hasTray && !sketching && <WhiteboardInbox team inbox={tray} blocked={trayBlocked} busy={trayBusy || !writable} placed={placedCard} onOpenCard={onOpenCard}
-        onPlace={cardId => void placeCard(cardId)} onHide={(cardIds, hidden) => void hideCards(cardIds, hidden)}>
-        {found => <>{whole.columnSetsEnabled && <WhiteboardPlaces team provider={places.provider} places={placesHere} cards={found} blocked={placesBlocked}><TeamPlacesRecipient places={places} /></WhiteboardPlaces>}{boardMap}</>}</WhiteboardInbox>}
       <div className="team-wb-canvas" tabIndex={0} ref={canvasRef} {...connector.canvasProps} aria-label={t('Whiteboard-Zeichenfläche')}
         onKeyDownCapture={event => {
           if (!(event.target instanceof HTMLElement) || !event.target.matches('.react-flow__node') || event.nativeEvent.isComposing) return;
@@ -1841,12 +1849,14 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           selectionOnDrag={!comparing} selectionMode={SelectionMode.Partial} panOnDrag={comparing ? true : [1, 2]}
           fitView fitViewOptions={openNodeId && selectedId === openNodeId
             ? { nodes: [{ id: openNodeId }], ...whiteboardFocus } : whiteboardFit}
-          minZoom={0.1} maxZoom={2} attributionPosition="bottom-left">{selectionActions}<Background gap={22} size={1} />
+          minZoom={0.1} maxZoom={2} attributionPosition="bottom-right">{selectionActions}<Background gap={22} size={1} />
           {snapshot.lines?.length ? <WhiteboardFreeLineLayer lines={snapshot.lines} /> : null}
-          <Controls showInteractive={false} fitViewOptions={whiteboardFit}>{canCompare && <WhiteboardUndo undo={shortcuts.undo} redo={shortcuts.redo} />}</Controls></ReactFlow>
+          <Controls orientation="horizontal" showInteractive={false} fitViewOptions={whiteboardFit}>{canCompare && <WhiteboardUndo undo={shortcuts.undo} redo={shortcuts.redo} />}</Controls></ReactFlow>
           : <p className="team-wb-canvas-message">{t('Whiteboard nicht verfügbar. Lade den vollständigen Stand erneut.')}</p>}
         {boardId && snapshot && !canvasNodes.length && !newShape && <div className="team-wb-canvas-message team-wb-empty-level">
           <strong>{levelText.emptyTitle(levels.path.at(-1)!.title)}</strong><p>{levelText.emptyText}</p></div>}
+        {!boardId && canEdit && snapshot && !canvasNodes.length && !newShape && <div className="team-wb-canvas-message team-wb-empty-level">
+          <strong>{t('Gemeinsam skizzieren')}</strong><p>{tx('Per Klick in die Mitte setzen oder direkt auf die Fläche ziehen.')}</p></div>}
         {peers.length > 0 && <div className="team-wb-presence" role="group" aria-label={t('Andere Mitglieder am Whiteboard')}>
           {peers.map(({ memberId, displayName, nodeIds, elsewhere }) => {
             const color = projectMemberColor(memberId, colorMembers);
@@ -1867,7 +1877,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           })}
         </div>}
       </div>
-      <aside ref={inspectorRef} className="team-wb-inspector" aria-label={t('Whiteboard-Details')}>
+      {detailsShown && <aside ref={inspectorRef} className="team-wb-inspector" aria-label={t('Whiteboard-Details')}>
         {levelMove.open && snapshot && whole ? <WhiteboardMove key={levelMove.open.fresh} move={levelMove} nodes={whole.nodes} busy={!canMove}
           refused={moveRefused ? levelText.moveProtected : undefined} onMove={() => void moveMarked()}
           onCancel={() => { levelMove.close(); setNotice(''); requestAnimationFrame(() => document.querySelector<HTMLElement>('.team-shared-whiteboard [data-wb-move]')?.focus()); }}
@@ -2031,8 +2041,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
                 <ConfirmRemoval key={selectedEdge.id + '/' + selectedEdge.revision} disabled={busy || unsaved}
                   label={t('Verbindung löschen')} onRemove={() => void submit({ kind: 'delete-edge', id: selectedEdge.id, expectedRevision: selectedEdge.revision })} /></div>
             </> : null}</div>
-          : <div className="team-wb-empty"><h4>{t('Gemeinsam skizzieren')}</h4><p>{t('Wähle eine Box. Neue Boxen und Linien sind Entwürfe; Agenten nutzen sie erst nach einer separaten Freigabe. Freie Notizen erzeugen keine Aufgaben.')}</p>
-            <p>{canEdit ? t('Jedes Mitglied mit Entwurfsrecht kann hier mitarbeiten.') : t('Für dieses Projekt hast du Leserechte.')}</p></div>}
+          : null}
         </>}
         {snapshot && selectedIds.length >= 1 ? <TeamWhiteboardAiDiscussion
           key={`${workspaceId}:${projectId}:${memberId}:${talkKey}`}
@@ -2041,7 +2050,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
           proposal={canCompare ? { review, busy: applying, applied: followed?.selection === selectionKey ? proposalApplied : '', onAsk: () => setProposalApplied(''),
             onApply: () => void applyProposal(),
             onShow: showBoxes } : undefined} /> : null}
-      </aside>
+      </aside>}
     </div>
   </section>;
 }

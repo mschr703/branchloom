@@ -107,6 +107,7 @@ describe('taking back own edits in the team view', () => {
     send({ kind: 'create-edge', sourceId: price.id, targetId: output.id, label: 'dann' });
     await open();
     expect(button('Rückgängig')?.disabled).toBe(true);
+    await choose(output.id);
     const softened = vi.fn();
     find('.team-wb-inspector')!.animate = softened;
     await choose(price.id);

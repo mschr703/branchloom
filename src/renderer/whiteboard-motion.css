@@ -13,6 +13,15 @@
     .wb-connection-index[open] > div, .sketch-palette, .wb-connector-picker) {
     animation: wb-panel-enter 130ms ease-out;
   }
+  /* Passing over the tools on the way to somewhere else does not open them. */
+  :root:not([data-motion='reduced']) .sketch-shortcuts { transition: width 190ms cubic-bezier(.2, .7, .3, 1); }
+  :root:not([data-motion='reduced']) .sketch-shortcuts:hover { transition-delay: 130ms; }
+  :root:not([data-motion='reduced']) .sketch-shortcuts .sketch-name { transition: opacity 130ms ease-out; }
+  :root:not([data-motion='reduced']) .sketch-shortcuts:hover .sketch-name { transition-delay: 130ms; }
+
+  :root:not([data-motion='reduced']) :is(.team-wb-inspector, .wb-inspector) { animation: wb-details-enter 150ms ease-out; }
+  @keyframes wb-details-enter { from { opacity: .3; translate: 10px 0; } }
+
   /* The bar is hidden while a box is dragged. It returns softly once the box lies still. */
   :root:not([data-motion='reduced']) .wb-selection-bar { transition: opacity 130ms ease-out; }
   @starting-style { :root:not([data-motion='reduced']) .wb-selection-bar { opacity: 0; } }

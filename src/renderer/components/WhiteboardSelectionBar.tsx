@@ -18,6 +18,7 @@ export function WhiteboardSelectionBar({ ids = [], box, count = 0, label, childr
   const tx = useWorkspaceText();
   const hints = useWhiteboardHints();
   const bar = useRef<HTMLDivElement>(null);
+  const covered = useRef<number>(undefined);
   // Strings keep a pan of the canvas from re-rendering for unrelated nodes. Empty while a box is dragged or unmeasured.
   const bounds = useNodesStore(({ nodeLookup }) => {
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
@@ -37,9 +38,10 @@ export function WhiteboardSelectionBar({ ids = [], box, count = 0, label, childr
     if (!element) return;
     const [x = 0, y = 0, width = 0, height = 0] = box ? [box.x, box.y, box.width, box.height] : bounds.split(' ').map(Number);
     const [left = 0, top = 0, zoom = 1, canvasWidth = 0, canvasHeight = 0] = view.split(' ').map(Number);
+    covered.current ??= parseFloat(getComputedStyle(element).getPropertyValue('--sketch-rail')) || 0;
     const marked = { x: x * zoom + left, y: y * zoom + top, width: width * zoom, height: height * zoom };
     const position = (box || bounds) && selectionBarPosition(marked,
-      { width: element.offsetWidth, height: element.offsetHeight }, { width: canvasWidth, height: canvasHeight });
+      { width: element.offsetWidth, height: element.offsetHeight }, { width: canvasWidth, height: canvasHeight }, covered.current);
     element.style.visibility = position ? '' : 'hidden';
     element.style.opacity = position ? '' : '0';
     if (position) element.style.transform = `translate(${Math.round(position.x)}px, ${Math.round(position.y)}px)`;

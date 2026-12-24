@@ -61,6 +61,7 @@ vi.mock('@xyflow/react', async (importOriginal) => {
 });
 
 import { WHITEBOARD_STEP_CONFLICT } from '../../src/shared/whiteboard-history';
+import { whiteboardFocus } from '../../src/renderer/components/WhiteboardShortcuts';
 import { WhiteboardView } from '../../src/renderer/components/WhiteboardView';
 
 const snapshot = { project: { id: 'p', name: 'Sample' }, cards: [], columns: [{ id: 'todo', name: 'To Do', autoStart: false }], queue: { state: 'off' } } as unknown as ProjectSnapshot;
@@ -241,7 +242,7 @@ describe('Whiteboard planning surface', () => {
       await act(async () => { root.render(<WhiteboardView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()}
         onOpenCard={() => undefined} openNodeId="target" />); });
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
-      expect(mockFitView).toHaveBeenCalledWith(expect.objectContaining({ nodes: [{ id: 'target' }], padding: expect.stringMatching(/^\d+%$/) }));
+      expect(mockFitView).toHaveBeenCalledWith(expect.objectContaining({ nodes: [{ id: 'target' }], padding: whiteboardFocus.padding }));
       expect(host.querySelector('.wb-inspector')?.textContent).toContain('Linked task plan');
     } finally {
       await act(async () => { root.unmount(); });
@@ -1347,7 +1348,7 @@ it('previews local pointer connections and preserves untitled descriptions when 
     expect(host.querySelector('.wb-connector-picker')).toBeNull();
     await click('[data-testid="drag-link"]');
     await click('.wb-connector-preview button[title="Target"]');
-    expect(mockFitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'n2' }], padding: expect.stringMatching(/^\d+%$/) }));
+    expect(mockFitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'n2' }], padding: whiteboardFocus.padding }));
     await click('.wb-connector-preview button[aria-label="Beschriftung"]');
     expect(document.activeElement).toBe(host.querySelector('.wb-inspector [data-wb-field="title"]'));
     expect(host.querySelector('[data-edge-id="whiteboard-unsaved-edge"]')).toBeTruthy();

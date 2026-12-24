@@ -1,0 +1,42 @@
+/* Full screen inside the window. whiteboard-full.ts moves the parts between these two states and reads every size from here. */
+.app-shell[data-wb-full]:not([data-wb-moving]) :is(.sidebar, .main-area > :is(.topbar, .mobile-workspace)) { display: none; }
+.app-shell[data-wb-full] .main-area { position: relative; }
+.app-shell[data-wb-full] .view-area { overflow: hidden; }
+.app-shell[data-wb-full] .view-area > :is(.wb-view, .team-shared-whiteboard) {
+  display: flex; flex-direction: column; gap: 0; box-sizing: border-box; height: 100%; min-height: 0; padding: 0;
+}
+.app-shell[data-wb-full] :is(.wb-view, .team-shared-whiteboard) > * { flex: none; }
+.app-shell[data-wb-full] :is(.wb-view > .wb-heading, .team-wb-heading) { box-sizing: border-box; min-height: 0; margin: 0; padding: 6px 12px; border: 0; row-gap: 0; }
+.app-shell[data-wb-moving] :is(.wb-heading, .team-wb-heading) > div:first-child, .app-shell[data-wb-moving] :is(.wb-heading, .team-wb-heading) > div > p { overflow: hidden; white-space: nowrap; }
+.app-shell[data-wb-full]:not([data-wb-moving]) :is(.wb-heading, .team-wb-heading) > div > p { display: none; }
+.app-shell[data-wb-full] :is(.wb-view > .wb-workspace, .team-shared-whiteboard > .team-wb-workspace) {
+  flex: 1 1 0; height: auto; min-height: 0; grid-template-rows: minmax(0, 1fr) fit-content(42dvh); border-width: 1px 0 0; border-radius: 0;
+}
+.app-shell[data-wb-full] .wb-canvas { height: auto; }
+.app-shell[data-wb-full] :is(.wb-inspector, .team-wb-inspector) { overflow: auto; }
+/* The project search lives in the top bar, and it also opens from the keyboard. */
+.app-shell[data-wb-full]:not([data-wb-moving]) .topbar:has(.topbar-search-slot.is-open) { display: flex; position: absolute; z-index: 40; inset: 0 0 auto; background: var(--surface); }
+
+.wb-workspace, .team-wb-workspace { position: relative; }
+.wb-full-handle {
+  position: absolute; z-index: 14; top: 0; left: 50%; display: grid; place-items: center; width: 64px; height: 12px; margin-left: -32px;
+  border: 1px solid var(--border); border-top: 0; border-radius: 0 0 7px 7px; background: var(--surface);
+  cursor: ns-resize; touch-action: none; user-select: none;
+}
+.wb-full-handle::before { content: ''; width: 24px; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--muted) 55%, var(--surface)); transition: width 120ms ease-out, background-color 120ms ease-out; }
+/* The place to grab is larger than what is drawn. */
+.wb-full-handle::after { content: ''; position: absolute; inset: 0 -14px -10px; }
+.wb-full-handle:is(:hover, [data-pulling])::before { width: 32px; background: var(--text); }
+.wb-heading-actions .wb-full-toggle { justify-content: center; width: 36px; min-height: 36px; padding: 0; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text); cursor: pointer; }
+.wb-heading-actions .wb-full-toggle:hover { background: var(--surface-2); }
+.wb-full-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (pointer: coarse) { .wb-full-handle { width: 88px; margin-left: -44px; } .wb-heading-actions .wb-full-toggle { width: 44px; min-height: 44px; } }
+@media (max-width: 600px) { .wb-heading-actions .wb-full-toggle { width: 44px; } }
+@media (prefers-reduced-motion: reduce) { .wb-full-handle::before { transition: none; } }
+/* On a narrow window the name of the page gives its row to the canvas. An open sub-board keeps its way back. */
+@container whiteboard (max-width: 760px) {
+  .app-shell[data-wb-full]:not([data-wb-moving]) .wb-heading > div:first-child:not(.wb-path-head) { display: none; }
+  /* Everything beside the name fits into one row. */
+  .wb-view .wb-heading-actions { gap: 4px; }
+  .wb-view .wb-heading-actions [data-wb-inbox=toggle] svg { display: none; }
+}

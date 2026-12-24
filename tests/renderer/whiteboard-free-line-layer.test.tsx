@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -50,4 +51,12 @@ describe('Whiteboard free-line layer', () => {
       else Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     }
   });
+});
+
+it('catches the pointer over the whole canvas while a line is drawn', () => {
+  const css = readFileSync('src/renderer/components/whiteboard.css', 'utf8');
+  const place = (selector: string) => css.split(selector + ' {')[1]!.split('}')[0]!.match(/grid-area: ([^;]+);/)?.[1];
+  // Outside the named column of the canvas the surface has no width and no line can start.
+  expect(place('.wb-canvas-has-rail > .react-flow')).toBe('1 / canvas');
+  expect(place('.wb-line-draw-surface')).toBe('1 / canvas');
 });

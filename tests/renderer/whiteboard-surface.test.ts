@@ -36,6 +36,9 @@ describe('actions beside the marked elements', () => {
     expect(selectionBarPosition({ x: 580, y: 150, width: 40, height: 40 }, bar, canvas)).toEqual({ x: 392, y: 92 });
     expect(selectionBarPosition({ x: 20, y: 10, width: 500, height: 385 }, bar, canvas)).toEqual({ x: 170, y: 8 });
     expect(selectionBarPosition({ x: 20, y: 150, width: 40, height: 40 }, { width: 640, height: 48 }, canvas)?.x).toBe(8);
+    // The tools cover the left edge.
+    expect(selectionBarPosition({ x: 0, y: 150, width: 40, height: 40 }, bar, canvas, 70)).toEqual({ x: 70, y: 92 });
+    expect(selectionBarPosition({ x: 200, y: 150, width: 100, height: 60 }, bar, canvas, 70)).toEqual({ x: 150, y: 92 });
   });
 
   it('leaves with a selection that was scrolled out of view', () => {

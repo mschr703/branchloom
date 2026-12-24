@@ -45,6 +45,7 @@ const titles: Record<Exclude<ShortcutId, `open:${string}`>, Record<LanguagePrefe
   'wb:connect': line('Verbinden', 'Connect', 'Relier', '连接', 'Соединить'),
   'wb:undo': line('Rückgängig', 'Undo', 'Annuler', '撤销', 'Отменить'),
   'wb:redo': line('Wiederholen', 'Redo', 'Rétablir', '重做', 'Повторить'),
+  'wb:full': line('Whiteboard im Vollbild', 'Whiteboard in full screen', 'Tableau blanc en plein écran', '白板全屏', 'Холст на весь экран'),
   'wb:help': line('Tasten des Whiteboards zeigen', 'Show whiteboard keys', 'Afficher les touches du tableau blanc', '显示白板快捷键', 'Показать клавиши холста'),
 };
 export const shortcutTitle = (id: ShortcutId, language: LanguagePreference) => id.startsWith('open:')

@@ -722,7 +722,7 @@ describe('moving boxes between levels in the team view', () => {
     expect(saved('Einwurf und Rückgabe')).toMatchObject({ id: slot.id, boardId: automat.id });
     // A click on the canvas closes it, like every other box.
     await press(find('[data-testid="pane"]'));
-    expect(find('.team-wb-inspector')!.textContent).not.toContain('liegt jetzt');
+    expect(find('.team-wb-inspector')).toBeNull();
     expect(waiting).toEqual([]);
   });
 

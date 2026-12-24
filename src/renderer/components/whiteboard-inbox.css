@@ -1,14 +1,13 @@
-/* Cards wait beside the tools, so the way onto the canvas is short. */
-.wb-canvas-has-rail:has(> .wb-inbox:not([hidden])) { --wb-inbox: 272px; grid-template-columns: var(--sketch-rail) var(--wb-inbox) minmax(0, 1fr); }
-.wb-canvas-has-rail:has(> .wb-inbox:not([hidden])) > .react-flow { grid-area: 1 / 3; }
+/* Cards wait beside the canvas. Without room for that, the tray lies on it, next to the tools. */
+.wb-canvas-has-rail:has(> .wb-inbox:not([hidden])) { --wb-inbox: 272px; grid-template-columns: [tray] var(--wb-inbox) [canvas] minmax(0, 1fr); }
 .wb-canvas:has(> .wb-inbox:not([hidden])) > .wb-welcome {
   left: calc(50% + (var(--sketch-rail) + var(--wb-inbox)) / 2);
   width: min(350px, calc(100% - var(--sketch-rail) - var(--wb-inbox) - 36px));
 }
 .wb-inbox {
   position: relative;
-  z-index: 11;
-  grid-area: 1 / 2;
+  z-index: 13;
+  grid-area: 1 / tray;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -100,14 +99,17 @@
 /* The column placement opens upwards and may be wider than the tray. */
 .wb-inbox .wb-board-map { position: static; padding: 8px; border-top: 1px solid var(--border); }
 .wb-inbox .wb-board-map > button { width: 100%; justify-content: center; min-height: 34px; font-size: 13px; }
-.wb-inbox .wb-board-map-panel { top: auto; right: auto; bottom: 56px; left: 8px; width: min(344px, calc(100cqw - var(--sketch-rail) - 24px)); max-height: calc(100% - 72px); }
+.wb-inbox .wb-board-map-panel { top: auto; right: auto; bottom: 56px; left: 8px; width: min(344px, calc(100cqw - 24px)); max-height: calc(100% - 72px); }
 @container whiteboard (max-width: 920px) {
-  .wb-canvas-has-rail:has(> .wb-inbox:not([hidden])) { grid-template-columns: var(--sketch-rail) minmax(0, 1fr); }
-  .wb-canvas-has-rail:has(> .wb-inbox:not([hidden])) > .react-flow { grid-area: 1 / 2; }
+  .wb-canvas-has-rail:has(> .wb-inbox:not([hidden])) { grid-template-columns: [tray canvas] minmax(0, 1fr); }
   .wb-canvas:has(> .wb-inbox:not([hidden])) > .wb-welcome { visibility: hidden; }
-  .wb-canvas-has-rail > .wb-inbox { justify-self: start; width: min(320px, 100%); box-shadow: 8px 0 20px rgb(20 20 22 / 10%); }
+  .wb-canvas-has-rail > .wb-inbox {
+    justify-self: start; box-sizing: border-box; width: min(320px, calc(100% - var(--sketch-rail) - 12px)); margin: 12px 0 12px var(--sketch-rail);
+    border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgb(20 20 22 / 12%);
+  }
   .wb-inbox-icon { width: 44px; height: 44px; margin-top: 0; }
   .wb-inbox-hidden .wb-inbox-icon { margin-top: 0; }
   .wb-inbox-search input, .wb-inbox-hidden summary, .wb-inbox .wb-board-map > button { min-height: 44px; }
+  .wb-inbox-search > svg { top: 14px; }
   .wb-inbox-hidden summary { align-content: center; }
 }

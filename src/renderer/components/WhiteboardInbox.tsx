@@ -18,11 +18,11 @@ function remembered(key: string) {
   try { return localStorage.getItem(key); } catch { return null; }
 }
 
-/** What the open tray leaves free of a canvas. Where both do not fit side by side, it lies on top. */
+/** What the tools and the open tray leave free of a canvas. Where the tray does not fit beside it, it lies on top. */
 export function besideInbox(canvas: DOMRect | undefined): Pick<DOMRect, 'left' | 'top' | 'width' | 'height'> {
   if (!canvas) return { left: 0, top: 0, width: 0, height: 0 };
   const { left, top, right, width, height } = canvas;
-  const start = Math.max(left, document.querySelector('.wb-inbox:not([hidden])')?.getBoundingClientRect().right ?? left);
+  const start = Math.max(left, ...[...document.querySelectorAll('.sketch-tools, .wb-inbox:not([hidden])')].map(item => item.getBoundingClientRect().right || left));
   return right - start < 160 ? { left, top, width, height } : { left: start, top, width: right - start, height };
 }
 
@@ -31,17 +31,17 @@ export function useWhiteboardInbox(snapshot: ProjectSnapshot, board: WhiteboardS
   const projectId = snapshot.project.id;
   const { waiting, hidden } = useMemo(() => whiteboardInbox(projectId, snapshot.columns ?? [], snapshot.cards, board.nodes, board.hiddenCardIds, snapshot.references),
     [projectId, snapshot.columns, snapshot.cards, board.nodes, board.hiddenCardIds, snapshot.references]);
-  return { projectId, waiting, hidden, ...useInboxTray(projectId, waiting.length > 0, loaded, canvas, SIDE_BY_SIDE) };
+  return { projectId, waiting, hidden, ...useInboxTray(projectId, waiting.length > 0, loaded, canvas) };
 }
 export type Inbox = ReturnType<typeof useWhiteboardInbox>;
 
-/** Opens the tray where cards wait and the canvas is at least `room` wide. The person's own choice is kept per project on this device. */
-export function useInboxTray(projectId: string, waits: boolean, loaded: boolean, canvas: RefObject<HTMLElement | null>, room: number) {
+/** Opens the tray where cards wait and the canvas is wide enough. The person's own choice is kept per project on this device. */
+export function useInboxTray(projectId: string, waits: boolean, loaded: boolean, canvas: RefObject<HTMLElement | null>) {
   const key = 'branchloom:whiteboard-inbox:v1:' + projectId;
   const [wide, setWide] = useState<boolean>();
   const [visit, setVisit] = useState({ key: '', open: false });
   const trigger = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => setWide((canvas.current?.clientWidth ?? 0) >= room), [key, loaded, canvas, room]);
+  useLayoutEffect(() => setWide((canvas.current?.clientWidth ?? 0) >= SIDE_BY_SIDE), [key, loaded, canvas]);
   // Decided once per visit and together with the first drawing, so the canvas fits its boxes into the room that is left.
   // A card that arrives later raises the number and moves nothing on the screen.
   const at = loaded && wide !== undefined ? key : '';

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Keyboard, Redo2, Scan, SquareDashedMousePointer, Undo2 } from 'lucide-react';
+import { Keyboard, Maximize2, Redo2, Scan, SquareDashedMousePointer, Undo2 } from 'lucide-react';
 import { isShortcut } from '../shortcuts';
 import { useUiLanguage } from '../ui-language';
 import { useWorkspaceText } from '../workspace-language';
@@ -7,11 +7,12 @@ import { ShortcutKeys, useKeyHints } from './ShortcutKeys';
 import { useWhiteboardHints } from './whiteboard-tool-language';
 
 // React Flow interprets numeric padding in pixels. Leave room on every side, even in a narrow pane.
-export const whiteboardFit = { padding: '8%', maxZoom: 1 } as const;
+// The tools stand on the left edge of the canvas and the zoom controls below.
+export const whiteboardFit = { padding: { top: '8%', right: '8%', bottom: '62px', left: '88px' }, maxZoom: 1 } as const;
 /** For going to single boxes. The edge of the canvas stays free, and one box does not fill the screen. */
-export const whiteboardFocus = { padding: '12%', maxZoom: 1.15 } as const;
+export const whiteboardFocus = { padding: { top: '12%', right: '12%', bottom: '72px', left: '96px' }, maxZoom: 1.15 } as const;
 
-const commands = ['selectAll', 'fit', 'note', 'text', 'column', 'list', 'line', 'connect', 'undo', 'redo'] as const;
+const commands = ['selectAll', 'fit', 'note', 'text', 'column', 'list', 'line', 'connect', 'undo', 'redo', 'full'] as const;
 type Actions = { [command in typeof commands[number] | 'escape']?: () => void };
 
 export function openWhiteboardKeys(from: Element) {
@@ -83,7 +84,7 @@ export function WhiteboardShortcuts({ actions, team = false, steps = !team }: { 
   const names: Record<typeof commands[number], string> = {
     selectAll: tx('Alle Boxen auswählen'), fit: tx('Alles einpassen'), note: tx('Notiz hinzufügen'), text: tx('Text hinzufügen'),
     column: tx('Spalte hinzufügen'), list: tx('Aufgabenliste hinzufügen'), line: tx('Linie zeichnen'), connect: tx('Verbinden'),
-    undo: hints.undo, redo: hints.redo,
+    undo: hints.undo, redo: hints.redo, full: hints.full,
   };
   return <div ref={root} className="wb-key-menu" onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) hide();
@@ -103,7 +104,7 @@ export function WhiteboardShortcuts({ actions, team = false, steps = !team }: { 
         <button type="button" key={id} disabled={!actions[id]} onClick={() => {
           hide(); trigger.current?.focus({ preventScroll: true }); actions[id]?.();
         }}>{id === 'fit' ? <Scan size={15}/> : id === 'selectAll' ? <SquareDashedMousePointer size={15}/>
-          : id === 'undo' ? <Undo2 size={15}/> : id === 'redo' ? <Redo2 size={15}/> : null}
+          : id === 'undo' ? <Undo2 size={15}/> : id === 'redo' ? <Redo2 size={15}/> : id === 'full' ? <Maximize2 size={15}/> : null}
           <span>{names[id]}</span><ShortcutKeys id={`wb:${id}`} language={language} /></button>)}
     </div>
   </div>;

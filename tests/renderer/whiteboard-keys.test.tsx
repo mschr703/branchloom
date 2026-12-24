@@ -88,7 +88,7 @@ it('finds the key on a Cyrillic keyboard and waits for an input method', async (
 
 it('checks new keys against the whiteboard, the app and the canvas', () => {
   const own = shortcutIds.filter(id => id.startsWith('wb:'));
-  expect(own).toHaveLength(11);
+  expect(own).toHaveLength(12);
   for (const id of own) {
     expect(isFixed(id), id).toBe(false);
     for (const combo of shortcutKeys(id)) expect(shortcutProblem(id, combo), id).toBeNull();

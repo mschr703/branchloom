@@ -17,10 +17,11 @@ export function whiteboardStatus({ connection, stale, conflicts, pending }: {
 const barEdge = 8;
 const barGap = 10;
 
-/** Place the actions beside the marked elements, in canvas pixels. Null once the selection left the canvas. */
-export function selectionBarPosition(box: SurfaceBox, bar: Size, canvas: Size): { x: number; y: number } | null {
+/** Place the actions beside the marked elements, in canvas pixels. `covered` is the strip under the tools on the left edge.
+ * Null once the selection left the canvas. */
+export function selectionBarPosition(box: SurfaceBox, bar: Size, canvas: Size, covered = 0): { x: number; y: number } | null {
   if (box.x + box.width < 0 || box.y + box.height < 0 || box.x > canvas.width || box.y > canvas.height) return null;
-  const x = Math.max(barEdge, Math.min(box.x + (box.width - bar.width) / 2, canvas.width - bar.width - barEdge));
+  const x = Math.max(covered || barEdge, Math.min(box.x + (box.width - bar.width) / 2, canvas.width - bar.width - barEdge));
   const above = box.y - bar.height - barGap;
   const below = box.y + box.height + barGap;
   if (above >= barEdge) return { x, y: above };

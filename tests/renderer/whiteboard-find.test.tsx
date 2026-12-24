@@ -26,6 +26,7 @@ vi.mock('@xyflow/react', async () => {
 });
 
 import { setReduceMotion } from '../../src/renderer/motion';
+import { whiteboardFocus } from '../../src/renderer/components/WhiteboardShortcuts';
 import { WhiteboardView } from '../../src/renderer/components/WhiteboardView';
 
 const whiteboardNode = (id: string, title: string, reference: WhiteboardNode['reference'] = null): WhiteboardNode => ({
@@ -63,7 +64,7 @@ describe('Whiteboard box finder', () => {
       expect(results[0]?.textContent).toContain('Küche planen');
       expect(results[0]?.textContent).toContain('Entwurf');
       await act(async () => { results[0]!.click(); });
-      expect(fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'linked' }], padding: expect.stringMatching(/^\d+%$/), duration: 180 }));
+      expect(fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'linked' }], padding: whiteboardFocus.padding, duration: 180 }));
       setReduceMotion(true);
       await act(async () => { results[0]!.click(); });
       expect(fitView).toHaveBeenLastCalledWith(expect.objectContaining({ nodes: [{ id: 'linked' }], duration: 0 }));
