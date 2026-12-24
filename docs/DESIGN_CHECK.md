@@ -54,7 +54,7 @@ Der Test läuft in einer Kopie der Karte, mit allem, was noch nicht committet is
 | Ergebnis | Folge |
 | --- | --- |
 | Bestanden | Die Designprüfung folgt, wenn sie gewollt ist |
-| Fehlgeschlagen | Die Ausgabe steht an der Karte. Ist jemand für die Testprüfung gewählt, sucht er die Ursache. Sonst startet nichts von selbst, und in der Warteschlange wird die Karte mit diesem Grund zur Seite gelegt |
+| Fehlgeschlagen | Das Board zeigt „Test fehlgeschlagen“ an der Karte, bis ein neuer Lauf beginnt, der Test besteht oder jemand die Karte freigibt oder abschließt. Die Ausgabe steht in der Karte. Ist jemand für die Testprüfung gewählt, sucht er die Ursache. Sonst startet nichts von selbst, und in der Warteschlange wird die Karte mit diesem Grund zur Seite gelegt |
 | Von Hand gestoppt | Es startet nichts von selbst |
 | Ohne Ergebnis, weil die Karte den Testbefehl selbst geändert hat oder sich keine Kopie anlegen ließ | Der Grund steht an der Karte, die Designprüfung folgt trotzdem |
 

@@ -413,6 +413,34 @@ it('shows on the board what the reviewer said, without the look of an approval',
   } finally { vi.useRealTimers(); }
 });
 
+it('says on the card that its test has failed, with and without somebody who reads it', async () => {
+  state = { ...state, reviews: [review('card-0', 'qa'), { ...review('card-1', 'qa'), status: 'approved', approvedAt: stamp }] };
+  const failed = (cardId: string, more = {}) => ({ cardId, kind: 'test', state: 'failed', verdict: null, points: 0, testFailed: true, ...more });
+  await mount();
+  await act(async () => { root.render(null); });
+  const show = async (marks: unknown[]) => {
+    await act(async () => { root.render(null); });
+    Object.assign(window.studio, { designCheck: vi.fn().mockResolvedValue(marks) });
+    await act(async () => root.render(<BoardView snapshot={snapshot} mutate={vi.fn()} />));
+  };
+  const marks = () => [...document.querySelectorAll<HTMLElement>('.board-card-wrap')].map(card => [...card.querySelectorAll<HTMLElement>('.review-mark')]);
+  await show([failed('card-0'), failed('card-1'), failed('card-2')]);
+  const [planned, approved, open] = marks();
+  expect(planned!.map(mark => [mark.textContent, mark.title])).toEqual([['Test fehlgeschlagen', 'Funktion · Test fehlgeschlagen · Ada · Vorgemerkt · Vor Abschluss erforderlich']]);
+  // The person knew that when approving the card.
+  expect(approved!.map(mark => mark.textContent)).toEqual(['Funktion']);
+  expect(open!.map(mark => [mark.textContent, mark.title])).toEqual([['Test fehlgeschlagen', 'Funktion · Test fehlgeschlagen']]);
+  await act(async () => open![0]!.click());
+  expect(document.querySelector('.review-drawer')).not.toBeNull();
+  // What somebody found about it stands next to it.
+  await show([failed('card-0', { state: 'done', cause: 'failed', verdict: 'improve', points: 2 }), failed('card-2', { state: 'running', cause: 'failed' })]);
+  expect(marks()[0]!.map(mark => [mark.textContent, mark.title.replace(/\u00a0/g, ' ')])).toEqual([['Test fehlgeschlagen2', 'Funktion · Test fehlgeschlagen · Ada · Vorgemerkt · Prüfer: Ursache gefunden, 2 Punkte · Vor Abschluss erforderlich']]);
+  expect(marks()[2]!.map(mark => mark.title)).toEqual(['Funktion · Test fehlgeschlagen · Prüfer: wird geprüft']);
+  await show([failed('card-2')]);
+  await click('.board-layout-switch button:last-child');
+  expect(element('tr[data-card-id="card-2"] .review-mark').textContent).toBe('Funktion · Test fehlgeschlagen');
+});
+
 it('offers Claude Code only where it can review, and one way to ask for a design review', async () => {
   state = { ...state, agents: [...state.agents, { id: 'claude', name: 'Claude Code', model: null, kind: 'claude' }], reviews: [review('card-0', 'design'), review('card-0', 'qa'), review('card-0', 'ux')],
     reviewers: state.reviewers.map(role => ({ ...role, agentId: 'profile' })) };

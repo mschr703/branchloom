@@ -87,6 +87,36 @@ describe('the test after the work', () => {
     await reviewing(1);
   });
 
+  it('stands on the board as long as the test of the latest work has failed, also after the corrections', async () => {
+    const marks = () => checks.handle({ action: 'reviews', projectId: card.projectId });
+    const red = { cardId: card.cardId, kind: 'test', state: 'failed', verdict: null, points: 0, testFailed: true };
+    await settings({ tests: (await command()).fingerprint });
+    await work(code); await testing(1);
+    expect(await marks()).toEqual([]);
+    runs[0]!.end(1);
+    await reviewing(1);
+    expect(await marks()).toEqual([{ ...red, state: 'running', cause: 'failed' }]);
+    asked[0]!.answer(improve);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    // The agent works on the points, so the test says nothing about the card any more.
+    expect(await marks()).toEqual([]);
+    ended(await card.finish(card.store.latestSession(card.cardId)!, cwd => put(cwd, 'src/price.ts', lines(6, 'newer'))));
+    await testing(2);
+    runs[1]!.end(1);
+    await quiet();
+    expect(asked).toHaveLength(1);
+    expect(await marks()).toEqual([red]);
+    // Whoever finishes the card anyway has decided.
+    card.store.setCardCompleted({ id: card.cardId, completed: true });
+    expect(await marks()).toEqual([]);
+    card.store.setCardCompleted({ id: card.cardId, completed: false });
+    await checks.handle({ action: 'test', projectId: card.projectId, cardId: card.cardId, fingerprint: (await command()).fingerprint });
+    await testing(3);
+    runs[2]!.end();
+    await quiet();
+    expect(await marks()).toEqual([]);
+  });
+
   it('says nothing about later work that got no test', async () => {
     await approve();
     await work(code); await testing(1);

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { Check, CheckCheck, CircleSlash, Clock3, Lightbulb, Play, RotateCw, Settings2, Square, SquareCheck, Undo2, UserRoundCheck, X } from 'lucide-react';
+import { Check, CheckCheck, CircleSlash, CircleX, Clock3, Lightbulb, Play, RotateCw, Settings2, Square, SquareCheck, Undo2, UserRoundCheck, X } from 'lucide-react';
 import type { BoardReview, BoardReviewer } from '../../shared/board-reviews';
 import { boardLabels, boardCount } from '../board-language';
 import { useUiLanguage } from '../ui-language';
@@ -54,10 +54,10 @@ export function ReviewCardLink({ id, asFact, worked, children }: { id: string; a
     <UserRoundCheck size={16} aria-hidden />{t('reviewers')}{count ? ' · ' + count : ''}</button>;
 }
 
-/** What reviewers of members said although nobody planned that review here. */
+/** What reviewers of members said and which test has failed, although nobody planned a review here. */
 const unplanned = (model: ReviewData, id: string) => (model.data?.reviewers ?? []).flatMap(role => {
   const mark = model.markOf(id, role.kind);
-  return mark?.member && !model.byCard.get(id)?.some(item => item.role === role.id) ? [{ role, mark }] : [];
+  return (mark?.member || mark?.testFailed) && !model.byCard.get(id)?.some(item => item.role === role.id) ? [{ role, mark }] : [];
 });
 
 const statusIcons = { planned: Clock3, ready: Play, approved: Check, stale: RotateCw };
@@ -70,15 +70,16 @@ export function ReviewMarks({ id, table }: { id: string; table?: boolean }) {
   const planned = byCard.get(id) ?? [], more = unplanned(ui.model, id);
   if (!planned.length && !more.length) return null;
   const entry = (key: string, role: BoardReviewer | undefined, name: string, mark: ReturnType<typeof markOf>, item?: BoardReview) => {
-    const Icon = mark?.state === 'running' ? LoaderCircle : mark?.verdict ? verdictIcon(mark.verdict, mark.cause) : item ? statusIcons[item.status] : CircleSlash;
-    const said = mark?.state === 'running' ? r('wird geprüft') : mark?.verdict ? [r(reviewTitles(mark.cause)[mark.verdict]), mark.points > 0 && r('{0} {0|Punkt|Punkte}', mark.points)].filter(Boolean).join(', ') : !item && r('Nicht geprüft');
+    const failed = mark?.testFailed && t('testFailed');
+    const Icon = mark?.state === 'running' ? LoaderCircle : failed ? CircleX : mark?.verdict ? verdictIcon(mark.verdict, mark.cause) : item ? statusIcons[item.status] : CircleSlash;
+    const said = mark?.state === 'running' ? r('wird geprüft') : mark?.verdict ? [r(reviewTitles(mark.cause)[mark.verdict]), mark.points > 0 && r('{0} {0|Punkt|Punkte}', mark.points)].filter(Boolean).join(', ') : !item && !failed && r('Nicht geprüft');
     const profile = item && role?.agentId && agents.get(role.agentId);
-    const label = [name, profile && profile.name, item && t(item.status), said && r('Prüfer: {0}', said), item && t(item.required ? 'required' : 'optional')].filter(Boolean).join(' · ');
-    return <button key={key} type="button" data-review-kind={role?.kind ?? 'custom'} title={label}
+    const label = [name, failed, profile && profile.name, item && t(item.status), said && r('Prüfer: {0}', said), item && t(item.required ? 'required' : 'optional')].filter(Boolean).join(' · ');
+    return <button key={key} type="button" data-review-kind={role?.kind ?? 'custom'} data-test-failed={failed ? '' : undefined} title={label}
       className="review-mark" aria-label={label} tabIndex={ui.role ? -1 : undefined} aria-haspopup="dialog"
       onClick={() => ui.open(id)}>
-      <ReviewIcon kind={role?.kind ?? 'custom'} size={14} /><span>{name}</span>
-      {table ? ' · ' + (said || item && t(item.status)) : <>{!!mark?.points && <b>{mark.points}</b>}<Icon size={13} aria-hidden /></>}
+      <ReviewIcon kind={role?.kind ?? 'custom'} size={14} /><span>{!table && failed || name}</span>
+      {table ? ' · ' + (failed || said || item && t(item.status)) : <>{!!mark?.points && <b>{mark.points}</b>}<Icon size={13} aria-hidden /></>}
     </button>;
   };
   // Once a person has approved, the advice before does not matter any more.

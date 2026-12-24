@@ -92,7 +92,7 @@ export class DesignChecks {
     const { projectId } = request;
     if (request.action === 'settings') return designCheckSettings(this.store, projectId);
     if (request.action === 'save') return this.save(request);
-    if (request.action === 'reviews') return reviewMarks(this.store.db, this.store.project(projectId).id).map(mark => this.reviews.pageCall(mark.cardId) === 'running' ? { ...mark, pages: true } : mark);
+    if (request.action === 'reviews') return this.marks(this.store.project(projectId).id);
     if (this.store.card(request.cardId).projectId !== projectId) throw new Error('Diese Karte gehört zu einem anderen Projekt.');
     if (request.action === 'decline') {
       if (request.declined) this.store.db.prepare('INSERT OR IGNORE INTO card_design_choices (card_id, declined_at) VALUES (?, ?)').run(request.cardId, new Date().toISOString());
@@ -104,6 +104,18 @@ export class DesignChecks {
     else if (request.action === 'stop-test') this.tests?.stop(request.cardId);
     else if (request.action !== 'card') throw new Error('Diese Anfrage zur Designprüfung ist unbekannt.');
     return this.card(request.cardId);
+  }
+
+  /** A failed test also stands on the board when nobody has read it, or not again after the corrections. */
+  private marks(projectId: string): DesignReviewMark[] {
+    const marks = reviewMarks(this.store.db, projectId).map((mark): DesignReviewMark => this.reviews.pageCall(mark.cardId) === 'running' ? { ...mark, pages: true } : mark);
+    const tested = this.store.db.prepare('SELECT id FROM cards WHERE project_id = ? AND completed_at IS NULL AND id IN (SELECT card_id FROM card_test_runs)').pluck().all(projectId) as string[];
+    for (const cardId of tested) if (this.automation?.testFailed(cardId)) {
+      const read = marks.find(mark => mark.cardId === cardId && mark.kind === 'test');
+      if (read) read.testFailed = true;
+      else marks.push({ cardId, kind: 'test', state: 'failed', verdict: null, points: 0, testFailed: true });
+    }
+    return marks;
   }
 
   private async review({ projectId, cardId, kind = 'design', language, agentId }: Extract<DesignCheckRequest, { action: 'review' }>): Promise<void> {

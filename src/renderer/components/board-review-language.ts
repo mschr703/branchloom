@@ -38,6 +38,7 @@ const copy = {
   securityHint: ['Welche Eingaben und Rechte muss der Server prüfen?', 'Which inputs and permissions must the server validate?', 'Quelles entrées et permissions le serveur doit-il valider ?', '服务器必须验证哪些输入和权限？', 'Какие данные и права должен проверить сервер?'],
   customHint: ['Worauf soll die Rolle achten?', 'What should this role look for?', 'Que doit vérifier ce rôle ?', '此角色需要关注什么？', 'На что обратить внимание?'],
   required: ['Vor Abschluss erforderlich', 'Required before completion', 'Requis avant clôture', '完成前必须通过', 'Обязательно до завершения'],
+  testFailed: ['Test fehlgeschlagen', 'Test failed', 'Test échoué', '测试失败', 'Тест не пройден'],
   optional: ['Optionale Zweitmeinung', 'Optional second opinion', 'Second avis facultatif', '可选的第二意见', 'Дополнительное мнение'],
   waiting: ['Die Prüfung wartet auf ein Ergebnis.', 'Waiting for a result to review.', 'En attente d’un résultat à vérifier.', '正在等待可供审核的结果。', 'Ожидание результата для проверки.'],
   changed: ['Seit der Freigabe hat sich der Stand geändert.', 'The result changed after approval.', 'Le contenu a changé depuis la validation.', '确认后内容已更改。', 'После одобрения данные изменились.'],

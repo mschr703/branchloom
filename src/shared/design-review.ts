@@ -71,5 +71,7 @@ export interface DesignReviewMark { cardId: string; kind: ReviewKind; state: Des
   cause?: TestCause;
   /** The page is being called, the reviewer has not begun yet. */
   pages?: true;
+  /** The test of the project has failed on the latest work, whoever read it. Without a verdict nobody has. */
+  testFailed?: true;
   /** From the device of a member of the team. Nobody has to have planned such a review. */
   member?: true }

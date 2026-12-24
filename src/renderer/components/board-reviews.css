@@ -85,6 +85,7 @@
   color: var(--review-color); background: var(--review-tint); font: inherit; font-size: 12px; font-weight: 510;
 }
 .review-mark svg { flex: none; }
+:root[data-theme] .review-marks .review-mark[data-test-failed] { color: var(--danger); background: var(--danger-bg); }
 .review-mark b { flex: none; font-weight: 620; font-variant-numeric: tabular-nums; }
 .review-mark span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root[data-theme] .review-mark:hover { box-shadow: inset 0 0 0 1px var(--review-color); }
