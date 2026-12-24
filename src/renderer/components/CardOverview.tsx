@@ -7,6 +7,9 @@ import { usageLimitCopy } from './usage-limit-language';
 import { ApprovedText } from './TeamCardBrief';
 import type { AgentPreset, Card, Column, Session } from '../../shared/types';
 import type { ReactNode } from 'react';
+import { Pencil } from 'lucide-react';
+import { cardDetailLabels } from './card-detail-language';
+import { cardSectionCopy } from './card-sections-language';
 import { useCardText } from './card-phrases-language';
 
 interface Props {
@@ -16,6 +19,11 @@ interface Props {
   /** The agent belongs to this card and not to its column. */
   agentFixed?: boolean;
   latestSession: Session | null;
+  /** Opens the text of the card for editing. */
+  onEdit?: () => void;
+  /** Takes the place of the text while it is being edited. */
+  editor?: ReactNode;
+  editing?: boolean;
   assigneeContent: ReactNode;
   reviewerContent?: ReactNode;
   whiteboardContent?: ReactNode;
@@ -24,7 +32,7 @@ interface Props {
   onResumed?: () => void | Promise<void>;
 }
 
-export function CardOverview({ card, column, columnAgent, agentFixed, latestSession, assigneeContent, reviewerContent, whiteboardContent, sourceContent, onResumed }: Props) {
+export function CardOverview({ card, column, columnAgent, agentFixed, latestSession, onEdit, editor, editing, assigneeContent, reviewerContent, whiteboardContent, sourceContent, onResumed }: Props) {
   const t = useCardText();
   const language = useUiLanguage();
   const stage = column?.name ?? t('Spalte unbekannt');
@@ -39,13 +47,15 @@ export function CardOverview({ card, column, columnAgent, agentFixed, latestSess
       : latestSession?.state === 'failed' ? t('Fehler im letzten Lauf prüfen und nächste Aktion wählen.')
         : latestSession?.state === 'stopped' ? t('Gestoppten Lauf und bisherige Änderungen prüfen.')
           : latestSession?.state === 'exited' ? t('Ergebnis, Änderungen und Nachweise prüfen.')
-            : !card.description.trim() ? t('Ziel und gewünschtes Ergebnis beschreiben.')
-              : columnAgent ? agentFixed ? t('Auftrag und Startvoraussetzungen des fest gewählten Agenten prüfen.') : t('Auftrag und Startvoraussetzungen des Spaltenagenten prüfen.')
-                : t('Nächsten Arbeitsschritt planen; für einen Agentenlauf einen Agenten einrichten.');
+            : card.description.trim() ? null : t('Ziel und gewünschtes Ergebnis beschreiben.');
+
+  const edit = onEdit && <button className="text-button card-overview-edit" type="button" onClick={onEdit}>
+    <Pencil size={14} aria-hidden />{card.description.trim() ? cardDetailLabels(language)('edit') : cardSectionCopy(language)('describe')}</button>;
 
   return <section className="card-overview" aria-label={t('Kartenüberblick')}>
-    {card.description.trim() ? <div className="card-overview-purpose"><ApprovedText key={card.id} text={card.description} language={language} /></div>
-      : <p className="card-overview-purpose">{t('Noch kein Ziel beschrieben.')}</p>}
+    {editor}
+    {editing ? null : card.description.trim() ? <div className="card-overview-purpose"><ApprovedText key={card.id} text={card.description} language={language} />{edit}</div>
+      : <div className="card-overview-purpose"><p>{t('Noch kein Ziel beschrieben.')}</p>{edit}</div>}
     <dl className="card-overview-facts">
       <div><dt>{t('Stand')}</dt><dd>{card.archivedAt ? `${stage} · ${t('Archiviert')}` : runState ? `${stage} · ${runState}` : stage}</dd></div>
       <div><dt>{t('Zuständigkeit')}</dt><dd>{assigneeContent}{columnAgent ? <small>{agentFixed ? t('Fest gewählter Agent für einen Start:') : t('Spaltenagent für einen Start:')} <AgentIdentity agent={columnAgent} /></small> : null}</dd></div>
@@ -57,7 +67,7 @@ export function CardOverview({ card, column, columnAgent, agentFixed, latestSess
       {pause && !card.archivedAt ? <div><dt>{pause.openQuestion}</dt><dd>{pause.saved}
         {onResumed && <div className="card-overview-resume"><ResumePausedRun key={latestSession!.id} language={language} sessionId={latestSession!.id} title={card.title} onResumed={onResumed} /></div>}</dd></div> : null}
       {card.nextStep ? <div><dt>{t('Geplanter Schritt')}</dt><dd>{card.nextStep}</dd></div> : null}
-      {!(pause || limit) || card.archivedAt ? <div><dt>{t('Nächster Hinweis')}</dt><dd>{nextStep}</dd></div> : null}
+      {nextStep && (!(pause || limit) || card.archivedAt) ? <div><dt>{t('Nächster Hinweis')}</dt><dd>{nextStep}</dd></div> : null}
     </dl>
   </section>;
 }

@@ -34,3 +34,4 @@
   .card-tabs-bar :is([role="tab"], .card-tabs-more > button, .card-tabs-measure > span) { min-height: 44px; padding-inline: 10px; }
   .card-tabs-menu button { min-height: 44px; }
 }
+.card-tab-live { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--success, #3f8f5f); }

@@ -1,0 +1,145 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+vi.mock('../../src/renderer/components/LazySessionTerminal', () => ({
+  SessionTerminal: ({ autoFocus }: { autoFocus: boolean }) => <div data-testid="terminal" data-focus={String(autoFocus)} />,
+}));
+import { CardPanel } from '../../src/renderer/components/CardPanel';
+import type { AgentSession, Card, ProjectSnapshot } from '../../src/shared/types';
+
+const stamp = '2026-01-02T10:00:00Z';
+const card: Card = {
+  id: 'card', projectId: 'p', columnId: 'todo', title: 'Brücke bauen', description: 'Aus Holz',
+  labels: ['Welt'], priority: 'none', position: 0, createdAt: stamp, updatedAt: stamp, archivedAt: null,
+};
+const snapshot: ProjectSnapshot = {
+  project: { id: 'p', name: 'Sample', path: 'fixture', createdAt: stamp },
+  columns: [{ id: 'todo', projectId: 'p', name: 'To Do', position: 0, autoStart: false, agentId: null, model: null, effort: null }],
+  cards: [card, { ...card, id: 'other', title: 'Tor bauen' }], sessions: [], workflows: [], notes: [],
+  agents: ['first', 'second'].map((id) => ({ id, kind: 'custom', name: id, command: 'sample', args: [], model: null, enabled: true, role: 'review' })),
+  queue: { projectId: 'p', state: 'off', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null, completedCount: 0, updatedAt: null },
+};
+const session = (state: AgentSession['state'], cardId = 'card', agentId = 'second') => ({
+  id: 'run-' + cardId, projectId: 'p', cardId, agentId, state, startedAt: stamp, endedAt: state === 'running' ? null : stamp,
+  cwd: 'fixture', baseRef: null, prompt: '', exitCode: null, output: '',
+}) as unknown as AgentSession;
+
+let host: HTMLElement, root: Root;
+const updateCard = vi.fn(async (change: Partial<Card>) => ({ ...card, ...change }));
+const gate = { cardId: 'card', canStart: true, dependencies: [], blockers: [] as unknown[], running: [], runningCount: 0, capacity: 2 };
+let studio: Record<string, unknown>;
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  updateCard.mockClear();
+  const empty = async () => [], loading = () => new Promise<never>(() => {});
+  studio = {
+    updateCard, cardRunGate: async () => gate, teamBoardCardComments: empty, bugScenarios: empty, listReviewComments: empty,
+    teamProjectLink: async () => null, hostedTeamMemberRunForCard: async () => null, previewCardDeletion: async () => ({ canDelete: false }),
+    cardWorkspace: async (cardId: string) => ({ cardId, repository: false, choice: { folder: null, baseRef: null }, own: false, standardOwn: false, ranBefore: false, standardBase: null, base: null, branches: [], problem: null }),
+    previewCardStart: async () => ({ text: '', characters: 0, surplus: 0, attachments: 0, missingCode: [], left: [], parts: [] }),
+  };
+  vi.stubGlobal('studio', new Proxy(studio, { get: (known, key: string) => known[key] ?? (key.startsWith('on') ? () => () => {} : loading) }));
+  host = document.body.appendChild(document.createElement('main'));
+  root = createRoot(host);
+});
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+
+type Props = Parameters<typeof CardPanel>[0];
+const show = (props: Partial<Props> = {}) => act(async () => root.render(<CardPanel card={card} snapshot={snapshot}
+  mutate={async (action) => action().catch(() => null)} onClose={vi.fn()} onOpenCard={vi.fn()} {...props} />));
+const tabs = () => [...host.querySelectorAll<HTMLElement>('.card-drawer > .drawer-content > .card-tabs > .card-tabs-bar [role="tab"]')];
+const openTab = () => tabs().find((tab) => tab.getAttribute('aria-selected') === 'true')?.textContent;
+const button = (name: string) => [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === name)!;
+const type = (field: HTMLInputElement | HTMLTextAreaElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+});
+
+it('opens on the details and keeps an unfinished prompt while the parts change', async () => {
+  await show();
+  expect(tabs().map((tab) => tab.textContent)).toEqual(['Details', 'Agent', 'Testen', 'Änderungen']);
+  expect(openTab()).toBe('Details');
+  await act(async () => tabs()[1]!.click());
+  await type(host.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!, 'Mit Geländer');
+  await act(async () => tabs()[0]!.click());
+  await act(async () => tabs()[1]!.click());
+  expect(host.querySelector<HTMLTextAreaElement>('label.field-label > textarea')!.value).toBe('Mit Geländer');
+});
+
+it('opens a card with a running agent on that agent and names the running agent for a screen reader', async () => {
+  await show({ snapshot: { ...snapshot, sessions: [session('running')] } });
+  expect(openTab()).toContain('Agent');
+  expect(tabs()[1]!.querySelector('.card-tab-live')).not.toBeNull();
+  expect(tabs()[1]!.querySelector('.sr-only')?.textContent).toBeTruthy();
+  expect(host.querySelector<HTMLDetailsElement>('details.card-start')?.open).toBe(false);
+});
+
+it('stays on the part someone chose when an agent starts, and starts afresh with another card', async () => {
+  await show();
+  await act(async () => tabs()[2]!.click());
+  await show({ snapshot: { ...snapshot, sessions: [session('running')] } });
+  expect(openTab()).toContain('Testen');
+  await show({ card: snapshot.cards[1]! });
+  expect(openTab()).toBe('Details');
+});
+
+it.each([
+  ['Agent', { focusSession: true }],
+  ['Testen', { focusQaSetup: 0 }],
+  ['Änderungen', { focusWorktree: { token: 1 } }],
+] as [string, Partial<Props>][])('opens %s for a place that is linked there, again after a change of tab', async (name, link) => {
+  await show(link);
+  expect(openTab()).toContain(name);
+  await act(async () => tabs()[0]!.click());
+  expect(openTab()).toBe('Details');
+});
+
+it('saves priority and labels at once and puts them back when saving fails', async () => {
+  await show();
+  const priority = () => host.querySelector<HTMLSelectElement>('.card-metadata-group option[value="urgent"]')!.closest('select')!;
+  const choose = (value: string) => act(async () => { priority().value = value; priority().dispatchEvent(new Event('change', { bubbles: true })); });
+  await choose('urgent');
+  expect(updateCard).toHaveBeenCalledWith({ id: 'card', priority: 'urgent' });
+  await act(async () => host.querySelector<HTMLButtonElement>('.card-metadata-group .card-label-editor-chip button')!.click());
+  expect(updateCard).toHaveBeenLastCalledWith({ id: 'card', labels: [] });
+  updateCard.mockRejectedValueOnce(new Error('offline'));
+  await choose('high');
+  expect(priority().value).toBe('none');
+});
+
+it('opens title and description for editing, discards them on request and saves only what changed', async () => {
+  await show();
+  const form = host.querySelector<HTMLFormElement>('.card-content-editor')!, editor = host.querySelector<HTMLElement>('.card-text-editor')!;
+  expect(editor.hidden).toBe(true);
+  await act(async () => button('Bearbeiten').click());
+  expect(editor.hidden).toBe(false);
+  expect(document.activeElement).toBe(form.querySelector('textarea'));
+  await type(form.querySelector('textarea')!, 'Aus Stein');
+  await act(async () => button('Abbrechen').click());
+  expect(editor.hidden).toBe(true);
+  expect(form.querySelector('textarea')!.value).toBe('Aus Holz');
+  expect(updateCard).not.toHaveBeenCalled();
+  await act(async () => button('Bearbeiten').click());
+  await type(form.querySelector('textarea')!, 'Aus Stein');
+  await act(async () => form.requestSubmit());
+  expect(updateCard).toHaveBeenCalledExactlyOnceWith({ id: 'card', description: 'Aus Stein' });
+  await show({ card: { ...card, description: 'Aus Stein' } });
+  expect(editor.hidden).toBe(true);
+});
+
+it('keeps the start options closed until something there keeps the agent from starting', async () => {
+  await show();
+  const options = () => host.querySelector<HTMLDetailsElement>('details.card-start-options')!;
+  expect(options().open).toBe(false);
+  studio.cardRunGate = async () => ({ ...gate, cardId: 'other', canStart: false, blockers: [] });
+  await show({ card: snapshot.cards[1]! });
+  expect(options().open).toBe(true);
+});
+
+it('suggests the agent that worked last in the project', async () => {
+  await show({ snapshot: { ...snapshot, sessions: [session('completed', 'other')] } });
+  await act(async () => tabs()[1]!.click());
+  expect(host.querySelector<HTMLOptionElement>('.card-start option[value="second"]')!.closest('select')!.value).toBe('second');
+});

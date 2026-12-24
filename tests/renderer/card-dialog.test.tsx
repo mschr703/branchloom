@@ -33,11 +33,10 @@ describe('card dialog accessibility', () => {
     expect(html).toMatch(/aria-label="Breite der geöffneten Karte"[^>]*><\/div><\/aside>/);
     expect(html).toContain('In den Papierkorb');
     expect(html).not.toContain('Karte löschen');
-    expect(html).toContain('<summary>Planung, Kontext und Nachweise</summary>');
+    expect(html).toContain('<summary>Anhänge und Kontext</summary>');
+    expect(html).toContain('<summary>Abnahme und Wireframe</summary>');
     expect(html).toContain('Für diese Spalte ist kein Agent eingestellt');
-    expect(html).toContain('Fehlerabläufe ansehen</button>');
     expect(html).toContain('aria-label="Gespeicherte Fehlerabläufe" tabindex="-1"');
-    expect(html.indexOf('class="text-button card-replay-jump"')).toBeLessThan(html.indexOf('aria-label="Karte schließen"'));
     expect(html).toContain('aria-label="Integrationswarteschlange"');
     expect(html).toContain('Integrationsliste wird geladen');
     expect(html).not.toContain('Fast-Forward bestätigt übernehmen');
@@ -103,7 +102,7 @@ describe('card dialog accessibility', () => {
     { chats: ['Privat besprechen'] },
     { chats: ['Im Team besprechen'] },
     { chats: ['Privat besprechen', 'Im Team besprechen'] },
-  ])('keeps chat, preview, replay and close in keyboard order with $chats', ({ chats }) => {
+  ])('keeps chat, preview and close in keyboard order with $chats', ({ chats }) => {
     const review = vi.fn();
     vi.stubGlobal('studio', { cardProofReview: review });
     try {
@@ -114,7 +113,7 @@ describe('card dialog accessibility', () => {
         onOpenTeamChat: chats.includes('Im Team besprechen') ? vi.fn() : undefined,
       }));
       const controls = [...area.querySelectorAll<HTMLButtonElement>('.drawer-header button')];
-      expect(controls).toHaveLength(chats.length + 3);
+      expect(controls).toHaveLength(chats.length + 2);
       for (const button of controls) {
         expect(button.disabled).toBe(false);
         expect(button.type).toBe('button');
@@ -122,8 +121,7 @@ describe('card dialog accessibility', () => {
       }
       expect(controls.slice(0, chats.length).map(button => button.textContent?.trim())).toEqual(chats);
       expect(controls[chats.length]?.matches('.card-preview-toggle[aria-pressed="false"]')).toBe(true);
-      expect(controls[chats.length + 1]?.matches('.card-replay-jump')).toBe(true);
-      expect(controls[chats.length + 2]?.getAttribute('aria-label')).toBe('Karte schließen');
+      expect(controls[chats.length + 1]?.getAttribute('aria-label')).toBe('Karte schließen');
       expect(review).not.toHaveBeenCalled();
     } finally { vi.unstubAllGlobals(); }
   });

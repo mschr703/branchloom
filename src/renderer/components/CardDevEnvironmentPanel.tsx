@@ -17,6 +17,8 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRu
   const [healthPath, setHealthPath] = useState('/');
   const [healthMarker, setHealthMarker] = useState('');
   const [editing, setEditing] = useState(false);
+  /** Without a profile the checked suggestion comes first. The fields open on request. */
+  const [manual, setManual] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [inspection, setInspection] = useState<DevEnvironmentInspection | null>(null);
@@ -25,7 +27,7 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRu
 
   useEffect(() => {
     let live = true;
-    setProfile(null); setRun(null); setError(''); setEditing(false); setInspection(null); setAdvice(null);
+    setProfile(null); setRun(null); setError(''); setEditing(false); setManual(false); setInspection(null); setAdvice(null);
     void Promise.all([window.studio.devEnvironmentProfile(projectId), window.studio.cardDevEnvironment(cardId), window.studio.devEnvironmentAudit({ projectId, cardId })])
       .then(([saved, latest, entries]) => {
         if (!live) return;
@@ -151,13 +153,14 @@ export function CardDevEnvironmentPanel({ cardId, projectId, archived, startedRu
       {inspection.evidence.length ? <details><summary>{t('Quellen ansehen')}</summary><ul>{inspection.evidence.map((item) => <li key={item.id}>{t.message(item.detail)}</li>)}</ul></details> : null}
       {!advice && inspection.candidates.length === 1 ? <button type="button" className="text-button" disabled={busy} onClick={() => {
         const candidate = inspection.candidates[0]!.profile;
-        setExecutable(candidate.executable); setArgsText(candidate.args.join('\n')); setHealthPath(candidate.healthPath); setHealthMarker(candidate.healthMarker); setEditing(true);
+        setExecutable(candidate.executable); setArgsText(candidate.args.join('\n')); setHealthPath(candidate.healthPath); setHealthMarker(candidate.healthMarker); setEditing(true); setManual(true);
       }}>{t('Kandidat ins Formular übernehmen')}</button> : null}
       {advice ? <><p><strong>{t('Agent:')}</strong> {advice.diagnosis}</p><p>{advice.nextStep}</p>
         {advice.candidateId ? (() => { const candidate = advice.inspection.candidates.find((item) => item.id === advice.candidateId); return candidate ? <div className="card-dev-env-proposal"><p><strong>{t('Vorgeschlagenes Profil')}</strong> · {t.message(candidate.label)}</p><code>{candidate.profile.executable} {candidate.profile.args.join(' ')}</code><small>{t('Prüfpfad {0}', candidate.profile.healthPath)} · {t('Marker {0}', candidate.profile.healthMarker)}</small><button type="button" className="secondary-button" disabled={busy} onClick={() => void applyAdvice()}>{t('Profil übernehmen')}</button><small>{t('Speichert nur das Profil. Der Server startet erst nach einem eigenen Klick.')}</small></div> : null; })() : <p>{t('Kein belegter Profilvorschlag. Das bestehende Profil bleibt erhalten.')}</p>}
       </> : null}
     </div> : null}
-    {editing ? <form className="card-dev-env-form" onSubmit={(event) => void save(event)}>
+    {editing && !profile && !manual ? <button className="text-button card-dev-env-manual" type="button" onClick={() => setManual(true)}>{t('Von Hand einrichten')}</button> : null}
+    {editing ? <form className="card-dev-env-form" hidden={!profile && !manual} onSubmit={(event) => void save(event)}>
       <p>{t('Ein Projektprofil gilt für alle Karten. Es führt erst nach deinem Startklick ein direktes Programm im Karten-Worktree aus.')}</p>
       <label>{t('Programm')}<input value={executable} maxLength={260} onChange={(event) => setExecutable(event.target.value)} placeholder="node" /></label>
       <label>{t('Argumente')} · {t('eine Zeile je Argument')}<textarea value={argsText} rows={5} onChange={(event) => setArgsText(event.target.value)} placeholder={'dev-server.js\n--host\n127.0.0.1\n--port\n{port}'} /></label>

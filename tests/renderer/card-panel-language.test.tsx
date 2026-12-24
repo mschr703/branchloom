@@ -39,9 +39,10 @@ it.each([
   expect(editor.querySelector('label')?.textContent).toBe(title);
   expect(editor.querySelector('input')?.value).toBe(card.title);
   expect(editor.querySelector('textarea')?.value).toBe(card.description);
-  expect(editor.querySelector('option[value="urgent"]')?.textContent).toBe(urgent);
-  expect(editor.querySelector('option[value="todo"]')?.textContent).toBe('Angepasst');
-  expect(editor.querySelector('.card-label-editor-chip button')?.getAttribute('aria-label')).toContain('Start $&');
+  const choices = host.querySelector('.card-metadata-group')!;
+  expect(choices.querySelector('option[value="urgent"]')?.textContent).toBe(urgent);
+  expect(choices.querySelector('option[value="todo"]')?.textContent).toBe('Angepasst');
+  expect(choices.querySelector('.card-label-editor-chip button')?.getAttribute('aria-label')).toContain('Start $&');
   const option = host.querySelector('option[value="worker"]')!;
   expect(option.textContent).toContain('Titel');
   expect(option.closest('label')?.textContent).toContain(choose);

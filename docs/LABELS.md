@@ -4,7 +4,7 @@ Jedes Projekt hat eine eigene Liste von Labels. Ein Label hat einen Namen, eine 
 
 ## An der Karte
 
-Unter **Priorität, Labels und Spalte** und im Formular **Neue Karte** sucht das Feld **Labels** beim Tippen in der Liste des Projekts. Mehrere Labels lassen sich nacheinander wählen und wieder entfernen, auch nur mit der Tastatur. Gibt es den Namen noch nicht, bietet das Feld an, ihn mit einer Farbe anzulegen. Eine Karte trägt höchstens 12 Labels, ein Name hat höchstens 32 Zeichen und kein Komma. Ein Projekt hat höchstens 200 Labels.
+Im Reiter **Details** einer Karte und im Formular **Neue Karte** sucht das Feld **Labels** beim Tippen in der Liste des Projekts. Mehrere Labels lassen sich nacheinander wählen und wieder entfernen, auch nur mit der Tastatur. Gibt es den Namen noch nicht, bietet das Feld an, ihn mit einer Farbe anzulegen. Eine Karte trägt höchstens 12 Labels, ein Name hat höchstens 32 Zeichen und kein Komma. Ein Projekt hat höchstens 200 Labels.
 
 ## Alle Labels
 

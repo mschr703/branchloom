@@ -126,7 +126,7 @@ export function CardQaPanel({ card, focusReport, onOpenDesignOverview, onCheckDe
   const savedReports = batchResult?.reports ?? (showLatest ? reports.slice(0, 1) : []);
   return <section className="card-qa" aria-label={t('Lokale Browser-QA')}>
     <div className="section-heading"><FlaskConical size={19} aria-hidden="true" /><h3>{t('Lokale Browser-QA')}</h3></div>
-    <p className="section-copy">{t('Prüft nach deinem Klick eine bis fünf lokale Dev-Server-Routen nacheinander, jede in einem frischen, isolierten Browser. Fremde Anfragen, Pop-ups und Berechtigungen werden blockiert. Es startet kein Agent.')}</p>
+    <p className="section-copy">{t('Öffnet deine lokale Seite in einem frischen Browser, macht ein Bild und meldet Fehler.')}</p>
     <form className="card-qa-form" onSubmit={(event) => void run(event)}>
       <label>{t('Vorschau-URL')}<input type="url" value={url} required maxLength={2048} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setUrl(event.target.value)} placeholder="http://127.0.0.1:5173/" /></label>
       <label>{t('Weitere Routen, optional')}<textarea rows={3} value={extraRoutes} maxLength={8195} disabled={busy || Boolean(card.archivedAt)} onChange={(event) => setExtraRoutes(event.target.value)} placeholder={'http://127.0.0.1:5173/settings\nhttp://127.0.0.1:5173/profile'} /><small>{t('Eine vollständige lokale URL pro Zeile, höchstens vier. Die Prüfung läuft in dieser Reihenfolge.')}</small></label>
@@ -144,8 +144,8 @@ export function CardQaPanel({ card, focusReport, onOpenDesignOverview, onCheckDe
     {loading ? <p className="section-copy" role="status">{t('Gespeicherte Prüfungen werden geladen…')}</p> : reports.length === 0 ? <p className="section-copy">{t('Für diese Karte liegt noch kein Browser-QA-Bericht vor.')}</p> : <div className="card-qa-reports">
       {reports.map((report) => <CardQaReportItem key={report.id} card={card} report={report} onCheckDesign={onCheckDesign} initiallyOpen={report.id === (showLatest ? reports[0]?.id : focusReport?.id ?? reports[0]?.id)} />)}
     </div>}
-    {!loading ? <CardQaComparison cardId={card.id} reports={reports} /> : null}
-    {!loading ? <CardQaViewportMatrix cardId={card.id} reports={reports} /> : null}
-    <p className="card-qa-limit">{t('Der Bericht belegt diesen Seitenaufruf, Lade-/Konsolenfehler und bis zu drei einfache DOM-Beobachtungen bei der gewählten Größe. Interaktionen, vollständiges Layout und Barrierefreiheit bleiben separat zu prüfen.')}</p>
+    {!loading && reports.length > 0 ? <CardQaComparison cardId={card.id} reports={reports} /> : null}
+    {!loading && reports.length > 0 ? <CardQaViewportMatrix cardId={card.id} reports={reports} /> : null}
+    {reports.length > 0 && <p className="card-qa-limit">{t('Der Bericht belegt diesen Seitenaufruf, Lade-/Konsolenfehler und bis zu drei einfache DOM-Beobachtungen bei der gewählten Größe. Interaktionen, vollständiges Layout und Barrierefreiheit bleiben separat zu prüfen.')}</p>}
   </section>;
 }

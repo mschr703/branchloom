@@ -581,8 +581,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       'human assignee on the shared card');
     await wait(() => teamCard()?.querySelector('.team-card-assignee-monogram')?.getAttribute('data-color') === ${JSON.stringify(guestColor)},
       'project color on the assigned card');
-    const form = document.querySelector('.card-drawer .card-content-editor');
-    form.querySelector('.card-metadata-group > summary').click();
+    const form = document.querySelector('.card-drawer .card-metadata-group');
     const priority = form.querySelector('select[aria-label="Teamkarten-Priorität"]');
     const column = form.querySelector('select[aria-label="Teamkarten-Spalte"]');
     if (!priority?.checkVisibility() || !column?.checkVisibility()) throw new Error('Priority or column editor is hidden.');
@@ -591,7 +590,7 @@ export async function runTeamWorkspaceVisibleSmoke(window: BrowserWindow, store:
       projectId: ${JSON.stringify(project.id)}, focusCardId: ${JSON.stringify(card.id)} })).cards
       .find((item) => item.id === ${JSON.stringify(card.id)});
     const previous = await currentRevision();
-    const checkRevision = (revision) => form.querySelector('.card-metadata-group')?.dataset.teamRevision === String(revision);
+    const checkRevision = (revision) => form.dataset.teamRevision === String(revision);
     await wait(() => checkRevision(previous.revision), 'current assignment revision before priority change');
     assigneeSetter.call(priority, nextPriority); priority.dispatchEvent(new Event('change', { bubbles: true }));
     const applyPriority = await wait(() => priority.closest('.team-card-priority').querySelector('.secondary-button:enabled'), 'priority action');

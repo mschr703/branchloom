@@ -37,13 +37,11 @@ export async function runCardLifecycleVisibleSmoke(window: BrowserWindow, store:
     const overview = drawer.querySelector('[aria-label="Kartenüberblick"]');
     if (!overview || !overview.textContent?.includes('Check the card overview before deleting this disposable task.')
       || !overview.textContent?.includes('Stand') || !overview.textContent?.includes('Zuständigkeit')
-      || !overview.textContent?.includes('Nächster Hinweis')
-      || !(overview.compareDocumentPosition(drawer.querySelector('details.card-metadata-group')) & Node.DOCUMENT_POSITION_FOLLOWING))
+      || !(overview.compareDocumentPosition(drawer.querySelector('.card-metadata-group')) & Node.DOCUMENT_POSITION_FOLLOWING))
       throw new Error('The card overview does not precede advanced details.');
-    const metadata = drawer.querySelector('details.card-metadata-group');
     const planning = [...drawer.querySelectorAll('details.card-detail-group')]
-      .find((item) => item.querySelector('summary')?.textContent?.includes('Planung, Kontext und Nachweise'));
-    if (!drawer.querySelector('button.card-delete-action') || !metadata || !planning || metadata.open || planning.open)
+      .find((item) => item.querySelector('summary')?.textContent?.includes('Anhänge und Kontext'));
+    if (!drawer.querySelector('button.card-delete-action') || !drawer.querySelector('.card-metadata-group select') || !planning || planning.open)
       throw new Error('Delete action or compact card details are missing.');
     // Archiving still asks with the native confirmation. The trash has its own dialog.
     window.confirm = () => true;

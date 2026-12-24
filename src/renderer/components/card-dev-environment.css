@@ -3,6 +3,8 @@
 .card-dev-env-heading h3 { margin: 0 0 4px; font-size: 15px; }
 .card-dev-env-heading p, .card-dev-env-form p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .card-dev-env-form { display: grid; gap: 11px; }
+.card-dev-env-form[hidden] { display: none; }
+.card-dev-env-manual { justify-self: start; }
 .card-dev-env-form label { display: grid; gap: 5px; min-width: 0; font-size: 12px; font-weight: 600; }
 .card-dev-env-form input, .card-dev-env-form textarea { width: 100%; min-width: 0; resize: vertical; }
 .card-dev-env-fields { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(160px, 2fr); gap: 10px; }
