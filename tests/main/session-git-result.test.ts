@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SessionRunner } from '../../src/main/cli';
-import { recordSessionGitResult, recordSessionLaunch, sessionRunEvidence } from '../../src/main/session-evidence';
+import { captureRunGit, recordSessionGitResult, recordSessionLaunch, sessionRunEvidence } from '../../src/main/session-evidence';
 import { StudioStore } from '../../src/main/store';
 import type { SessionEvent } from '../../src/shared/types';
 
@@ -190,6 +190,37 @@ it('bounds all Git result commands by one deadline without blocking the event lo
     expect(ticked).toBe(true);
     expect(await pending).toBe(false);
     expect(sessionRunEvidence(store, { projectId: project.id, sessionId: session.id }).gitResult).toBeNull();
+  } finally { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
+});
+
+it('records the finished work when Git answers slowly on a busy computer', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-run-git-busy-'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  try {
+    git('init', '-q');
+    writeFileSync(join(root, '.gitignore'), 'studio.sqlite*\n');
+    git('add', '.gitignore');
+    git('-c', 'user.name=Example', '-c', 'user.email=qa@example.invalid', 'commit', '-qm', 'Baseline');
+    const project = store.createProject({ name: 'Synthetic', path: root });
+    const card = store.createCard({ projectId: project.id, columnId: store.snapshot(project.id).columns[0]!.id, title: 'Four agents at once' });
+    const agent = store.agents()[0]!;
+    const session = store.createSession({ cardId: card.id, agentId: agent.id });
+    recordSessionLaunch(store, { sessionId: session.id, agentName: agent.name, agentKind: agent.kind,
+      mode: 'one-shot', configuredModel: null, configuredEffort: null, profileArgumentCount: 0,
+      sources: ['card-text'], promptDelivery: 'argv', git: captureRunGit(root, 'project') });
+    writeFileSync(join(root, 'offen.mjs'), 'one\ntwo\n');
+    git('add', 'offen.mjs');
+    git('-c', 'user.name=Example', '-c', 'user.email=qa@example.invalid', 'commit', '-qm', 'Finished work');
+    store.finishSession(session.id, 'exited', 0);
+    const captured = await recordSessionGitResult(store, session.id, root, { command: async (_cwd, args) => {
+      await new Promise(done => setTimeout(done, 900));
+      try { return git(...args); } catch { return null; }
+    } });
+    expect(captured).toBe(true);
+    expect(sessionRunEvidence(store, { projectId: project.id, sessionId: session.id }).gitResult)
+      .toMatchObject({ fileCount: 1, files: ['offen.mjs'], git: { head: git('rev-parse', 'HEAD').trim(), dirty: false } });
+    expect(store.usageSessions({ projectId: project.id, since: new Date(Date.now() - 3_600_000).toISOString() }).sessions.find(run => run.id === session.id)?.changes).toMatchObject({ files: 1, added: 2, removed: 0 });
   } finally { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); }
 });
 

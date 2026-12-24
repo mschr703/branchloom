@@ -86,6 +86,10 @@ export function captureRunGit(cwd: string, scope: RunGitPoint['scope']): RunGitP
 const execFileAsync = promisify(execFile);
 export type GitResultCommand = (cwd: string, args: string[], signal: AbortSignal) => Promise<string | null>;
 
+/** A run without this receipt offers nothing to adopt, and Git is not asked a second time. With several agents and a
+    virus scanner each call can take a second, so only a Git that hangs should reach this limit. */
+const GIT_RESULT_DEADLINE_MS = 30_000;
+
 /** Async Git calls share one deadline, including checks before path collection. */
 async function gitResultCommand(cwd: string, args: string[], signal: AbortSignal): Promise<string | null> {
   try {
@@ -107,7 +111,7 @@ export async function recordSessionGitResult(store: StudioStore, sessionId: stri
   const expected = session.worktreePath ?? store.project(session.projectId).path;
   const samePath = process.platform === 'win32' ? resolve(cwd).toLowerCase() === resolve(expected).toLowerCase() : resolve(cwd) === resolve(expected);
   if (!samePath || launch.git_scope !== (session.worktreePath ? 'card-worktree' : 'project')) return false;
-  const signal = AbortSignal.timeout(Math.max(1, Math.min(3000, options.deadlineMs ?? 3000)));
+  const signal = AbortSignal.timeout(options.deadlineMs ?? GIT_RESULT_DEADLINE_MS);
   const command = options.command ?? gitResultCommand;
   const run = async (args: string[]): Promise<string | null> => {
     if (signal.aborted) return null;
