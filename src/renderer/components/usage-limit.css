@@ -8,8 +8,8 @@
 .setting-group > :is(.limit-continue-settings, .limit-continue-settings + .setting-row) { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .limit-continue-settings [role=alert] { margin: 0 0 8px; color: var(--danger); font-size: 13px; }
 
-.limit-continue-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 9px 28px; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13px; line-height: 1.45; }
-.limit-continue-notice p { flex: 1 1 380px; max-width: 92ch; margin: 0; }
+.limit-continue-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; padding: 5px 28px; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13px; line-height: 1.45; }
+.limit-continue-notice p { flex: 1 1 380px; margin: 0; }
 .limit-continue-notice > div { display: flex; align-items: center; gap: 12px; }
 .limit-continue-notice [role=alert] { flex-basis: 100%; color: var(--danger); }
 @media (max-width: 640px) { .limit-continue-notice { padding-inline: 12px; } .limit-continue-notice p { flex-basis: 100%; } }

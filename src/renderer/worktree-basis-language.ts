@@ -1,7 +1,7 @@
 import type { LanguagePreference } from './language';
 
 const de = {
-  heading: 'Neuer Projektstand', check: 'Arbeitsgrundlage prüfen', checking: 'Prüfung läuft…', refresh: 'Erneut prüfen',
+  check: 'Arbeitsgrundlage prüfen', checking: 'Prüfung läuft…',
   picker: "Nach einem Basiswechsel kannst du ein neues, verknüpftes Codex-Gespräch direkt fortsetzen oder einen neuen Lauf starten. Die freie Gesprächsauswahl ist für diesen Worktree gesperrt.",
   noTree: 'Diese Karte hat noch keinen eigenen Worktree.', launch: 'Laufstart', missing: 'nicht belegt', source: 'Karte', project: 'Projekt',
   common: 'Gemeinsamer Stand', since: 'Änderungen seit', relevant: 'mit Bezug zur Karte', paths: 'geänderte Pfade', edit: 'Auch in der Karte geändert',
@@ -22,7 +22,7 @@ type Copy = Record<keyof typeof de, string>;
 export const basisCopy: Record<LanguagePreference, Copy> = {
   de,
   en: {
-    heading: 'New project revision', check: 'Check worktree base', checking: 'Checking…', refresh: 'Check again',
+    check: 'Check worktree base', checking: 'Checking…',
     picker: "After a base change, resume a new linked Codex conversation directly or start a new run. The unrestricted picker is unavailable in this worktree.",
     noTree: 'This card has no worktree yet.', launch: 'Run start', missing: 'unknown', source: 'Card', project: 'Project',
     common: 'Common ancestor', since: 'Changes since', relevant: 'related to the card', paths: 'changed paths', edit: 'Also changed on the card',
@@ -39,7 +39,7 @@ export const basisCopy: Record<LanguagePreference, Copy> = {
     inspect: 'Result uncertain. Inspect both worktrees and their commits, then start a new run.',
   },
   fr: {
-    heading: 'Nouvelle version du projet', check: 'Vérifier la base de travail', checking: 'Vérification…', refresh: 'Vérifier à nouveau',
+    check: 'Vérifier la base de travail', checking: 'Vérification…',
     picker: "Après un changement de base, reprenez directement une nouvelle conversation Codex liée ou lancez une nouvelle session. Le sélecteur est désactivé pour ce worktree.",
     noTree: 'Cette carte n’a pas encore de worktree.', launch: 'Début de session', missing: 'inconnu', source: 'Carte', project: 'Projet',
     common: 'Ancêtre commun', since: 'Modifications depuis', relevant: 'liés à la carte', paths: 'chemins modifiés', edit: 'Modifié aussi sur la carte',
@@ -56,7 +56,7 @@ export const basisCopy: Record<LanguagePreference, Copy> = {
     inspect: 'Résultat incertain. Vérifiez les deux dossiers et leurs commits, puis démarrez une nouvelle session.',
   },
   'zh-CN': {
-    heading: '项目有新版本', check: '检查工作基准', checking: '正在检查…', refresh: '重新检查',
+    check: '检查工作基准', checking: '正在检查…',
     picker: "基线更改后，请直接继续新的已关联 Codex 对话，或开始新任务。此工作树已禁用自由选择对话。",
     noTree: '此卡片尚无独立工作树。', launch: '运行起点', missing: '未记录', source: '卡片', project: '项目',
     common: '共同祖先', since: '更改起点', relevant: '与卡片相关', paths: '已更改的路径', edit: '卡片中也有更改',
@@ -73,7 +73,7 @@ export const basisCopy: Record<LanguagePreference, Copy> = {
     inspect: '结果不确定。请检查两个工作目录及其提交，然后启动新运行。',
   },
   ru: {
-    heading: 'Новая версия проекта', check: 'Проверить основу работы', checking: 'Проверка…', refresh: 'Проверить снова',
+    check: 'Проверить основу работы', checking: 'Проверка…',
     picker: "После смены базы продолжите новый привязанный диалог Codex или начните новый запуск. В этом рабочем дереве свободный выбор диалога недоступен.",
     noTree: 'У карточки ещё нет отдельного рабочего дерева.', launch: 'Начало запуска', missing: 'нет данных', source: 'Карточка', project: 'Проект',
     common: 'Общий предок', since: 'Изменения с', relevant: 'связано с карточкой', paths: 'изменённых путей', edit: 'Изменено и в карточке',

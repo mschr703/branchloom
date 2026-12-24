@@ -61,11 +61,11 @@ it('opens the single running card from a neutral notice without implying a confl
       state: 'idle', projectId: 'p', checkedAt: '2026-01-01', issues: [], pairs: [], pairCount: 0,
       runningCount: 1, reason: null, basisChanges: [preview],
     }} onOpenCard={open} onRefresh={vi.fn()} busy={false} />));
-    expect(el.textContent).toContain('Neuer Projektstand');
+    expect(el.textContent).toContain('„Active card“ arbeitet mit einem älteren Stand des Projekts.');
     expect(el.textContent).toContain('src/part.ts');
     expect(el.textContent).not.toContain('Konflikt');
     expect(el.textContent).not.toContain(basisCopy.de.advance);
-    el.querySelector<HTMLButtonElement>('.project-conflict-pair button')!.click();
+    el.querySelector<HTMLButtonElement>('.conflict-line-details li button')!.click();
     expect(open).toHaveBeenCalledWith('c');
   } finally { await act(async () => root.unmount()); }
 });

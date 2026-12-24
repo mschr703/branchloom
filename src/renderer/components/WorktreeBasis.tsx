@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { GitBranch, RefreshCw } from 'lucide-react';
 import type { BasisOutcome, CardBasis, CardBasisPreview, CardBasisTarget } from '../../shared/worktree-basis';
 import { useUiLanguage } from '../ui-language';
 import { basisCopy } from '../worktree-basis-language';
@@ -11,32 +10,6 @@ function Commit({ value }: { value: string }) {
 function Counts({ basis }: { basis: CardBasis }) {
   const t = basisCopy[useUiLanguage()];
   return <span>{t.paths} {basis.changedCount} · {t.relevant} {basis.relevantCount}</span>;
-}
-
-export function BasisNotice({ changes, onOpenCard, busy, onRefresh }: {
-  changes: CardBasis[]; onOpenCard(id: string): void; busy: boolean; onRefresh(): void;
-}) {
-  const t = basisCopy[useUiLanguage()];
-  if (!changes.length) return null;
-  const rows = [...changes].sort((a, b) => b.relevantCount - a.relevantCount).map(basis => (
-    <div key={basis.cardId} className="project-conflict-pair">
-      <button type="button" onClick={() => onOpenCard(basis.cardId)}>{basis.cardTitle}</button>
-      <span>{t.since} <Commit value={basis.comparedFrom} /> → <Commit value={basis.projectHead} /></span>
-      <Counts basis={basis} />
-      {basis.relevantCount > 0 && <code title={basis.changes[0]?.path}>{basis.changes[0]?.path}</code>}
-    </div>
-  ));
-  return <section className="project-conflict-banner basis-notice" aria-label={t.heading} role="status">
-    <div className="project-conflict-heading">
-      <GitBranch size={16} aria-hidden="true" />
-      <div><strong>{t.heading}</strong></div>
-      <button type="button" className="secondary-button" disabled={busy} onClick={onRefresh}>
-        <RefreshCw size={14} aria-hidden="true" /> {busy ? t.checking : t.refresh}
-      </button>
-    </div>
-    {rows.slice(0, 3)}
-    {rows.length > 3 && <details><summary>+{rows.length - 3}</summary>{rows.slice(3)}</details>}
-  </section>;
 }
 
 export function BasisDetails({ preview, busy, onConfirm }: {
