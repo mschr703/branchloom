@@ -549,6 +549,23 @@ it('holds automatic steps on changed column settings or grants and checks again 
   expect(start).not.toHaveBeenCalled();
 });
 
+it('holds a step of Claude Code when the project lets it run commands since it was planned', async () => {
+  const { confirmWorkflowPlanProfile } = await import('../../src/main/workflow-plan');
+  const { setClaudeCommands } = await import('../../src/main/claude-commands');
+  const f = setup(), { projectId, store } = f;
+  store.saveAgent({ ...f.agent, kind: 'claude', args: [] });
+  setClaudeCommands(store.db, { projectId, shared: false, allowed: false });
+  const saved = saveWorkflowPlan(store, { previous: null, projectId, plan: { name: 'Claude', tasks: [f.plan.tasks[0]!] } });
+  applyWorkflowPlan(store, { ...saved, requestId: 'claude', bindings: [{ taskId: 'setup', card: null }] });
+  expect(workflowPlans(store, projectId)[0]?.profileReviewRequired).toBeUndefined();
+  setClaudeCommands(store.db, { projectId, shared: false, allowed: true });
+  expect(workflowPlans(store, projectId)[0]?.profileReviewRequired).toBe(true);
+  const flow = f.flow('setup'), request = { projectId, workflowId: flow.id, stepIndex: 0, updatedAt: flow.updatedAt };
+  expect(confirmWorkflowPlanProfile(store, { action: 'preview', ...request })).toMatchObject({ kind: 'claude', access: 'commands' });
+  setClaudeCommands(store.db, { projectId, shared: false, allowed: false });
+  expect(confirmWorkflowPlanProfile(store, { action: 'preview', ...request })).toBeNull();
+});
+
 it('never silently adopts missing historical bindings and preserves independent routes', async () => {
   const { confirmWorkflowPlanProfile } = await import('../../src/main/workflow-plan');
   const f = setup();

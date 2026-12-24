@@ -1033,6 +1033,48 @@ it('adds the limited request channel only to the explicitly selected manual run 
   } finally { await view.cleanup(); }
 });
 
+it('lets Claude Code run commands only after a choice on this computer, and shows the task it then gets', async () => {
+  const view = setup(false, true, false, 'developer');
+  const profile = { id: uuid('000000000098'), name: 'Own profile', command: 'claude', args: [] as string[], model: null, enabled: true };
+  const claudeCommands = vi.fn(async (project: string) => ({ projectId: project, shared: true, allowed: false }));
+  const setClaudeCommands = vi.fn(async (input: object) => input);
+  const previewTeamMemberStart = vi.fn(async (_input: object) => ({ text: 'Task', characters: 4, surplus: 0, attachments: 0, left: [], missingCode: [], parts: [{ id: 'title', characters: 4 }] }));
+  Object.assign(window.studio, { claudeCommands, setClaudeCommands, previewTeamMemberStart, agents: vi.fn(async () => [{ ...profile, kind: 'claude' }]) });
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 450)); });
+  const option = () => view.host.querySelector<HTMLInputElement>('.claude-command-choice input');
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
+    await selectLocalProfile(view.host);
+    await settle();
+    expect(claudeCommands).toHaveBeenCalledWith(projectId);
+    expect(option()!.checked).toBe(false);
+    const asked = previewTeamMemberStart.mock.calls.length;
+    await act(async () => option()!.click());
+    await settle();
+    expect(setClaudeCommands).toHaveBeenCalledExactlyOnceWith({ projectId, shared: true, allowed: true });
+    expect(option()!.checked).toBe(true);
+    expect(previewTeamMemberStart.mock.calls.length).toBeGreaterThan(asked);
+    // The choice belongs to this computer, so the start does not carry it to the team server.
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.remote-member-worker-actions .primary-button')!.click());
+    expect(view.startTeamMemberAgent.mock.calls[0]![0]).not.toHaveProperty('commands');
+  } finally { await view.cleanup(); }
+});
+
+it.each([['codex', []], ['claude', ['--permission-mode', 'plan']]] as const)('offers no such choice for %s with %j', async (kind, args) => {
+  const view = setup(false, true, false, 'developer');
+  const claudeCommands = vi.fn(async (project: string) => ({ projectId: project, shared: true, allowed: false }));
+  Object.assign(window.studio, { claudeCommands, agents: vi.fn(async () => [{ id: uuid('000000000098'), name: 'Own profile', command: kind, args: [...args], model: null, enabled: true, kind }]) });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
+    await selectLocalProfile(view.host);
+    expect(view.host.querySelector('.remote-member-worker-agent')).not.toBeNull();
+    expect(view.host.querySelector('.claude-command-choice')).toBeNull();
+    expect(claudeCommands).not.toHaveBeenCalled();
+  } finally { await view.cleanup(); }
+});
+
 it('shows what the agent gets before the start and starts with exactly that choice', async () => {
   const view = setup(false, true, false, 'developer');
   const preview = { text: 'Task: Preis anzeigen', characters: 420, surplus: 0, attachments: 0, left: [], missingCode: [],

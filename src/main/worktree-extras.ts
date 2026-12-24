@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants, copyFileSync, lstatSync, mkdirSync, opendirSync, readFileSync, readlinkSync, symlinkSync, unlinkSync, type Stats } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { constants, copyFileSync, lstatSync, mkdirSync, opendirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, unlinkSync, type Stats } from 'node:fs';
+import { dirname, join, posix, relative, resolve } from 'node:path';
 import { MAX_COPY_BYTES, MAX_COPY_FILES, mayHoldSecrets, type ChosenExtra, type ExtraCandidate, type ExtraPreview, type ExtraProblem, type FolderExtras, type FolderExtrasView, type SaveFolderExtras } from '../shared/worktree-extras';
 import { git, readSetting, repositoryOf, writeSetting } from './git-defaults';
 import type { StudioStore } from './store';
@@ -227,6 +227,20 @@ export function standingExtras(store: StudioStore, cardId: string, path: string)
     }).map(item => item.path)),
     links: links.filter(item => stands(path, item)).map(item => item.path),
   };
+}
+/** The folders of the project that a card shares through a link, as its agent sees them from the folder it works in. Before the card has a folder, the ones it will get. */
+export function sharedFolders(store: StudioStore, cardId: string, projectPath: string): string[] {
+  const tree = store.cardWorktree(cardId), own = tree && info(tree.path) ? tree : null;
+  let root: string, links: string[];
+  if (own) [root, links] = [own.sourceRoot, standingExtras(store, cardId, own.path).links];
+  else {
+    let repository: ReturnType<typeof repositoryOf>;
+    // Without a repository there is no card folder either. The start says so itself.
+    try { repository = repositoryOf(projectPath); } catch { return []; }
+    [root, links] = [repository.root, savedExtras(store, repository.id).links.filter(path => info(join(repository.root, path))?.isDirectory())];
+  }
+  const inside = links.length ? relative(realpathSync.native(root), realpathSync.native(projectPath)).replaceAll('\\', '/') : '';
+  return links.map(path => posix.relative(inside, path));
 }
 /** Keeps Git from walking through a link into the folder everybody shares. */
 export const withoutLinks = (links: string[]) => links.length ? ['--', '.', ...links.map(path => `:(top,exclude,literal)${path}`)] : [];

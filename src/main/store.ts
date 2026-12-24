@@ -81,6 +81,7 @@ import { installAgentBrowserPolicy } from './agent-browser-policy';
 import { installAgentBrowserSteps } from './agent-browser-steps';
 import { installCardPages } from './card-page';
 import { installProjectAgentRights } from './project-agent-rights';
+import { installClaudeCommands } from './claude-commands';
 import { devEnvironmentProfile, installDevEnvironments } from './dev-environment';
 import { installDevAccounts } from './dev-account';
 import { attachmentAvailable, canOpenAttachment, checkedAttachmentPath, MAX_CARD_ATTACHMENTS } from './card-attachments';
@@ -424,6 +425,7 @@ export class StudioStore {
     installAgentBrowserSteps(this.db);
     installCardPages(this.db);
     installProjectAgentRights(this.db);
+    installClaudeCommands(this.db);
     installDevEnvironments(this);
     installDevAccounts(this.db);
     installParallelRuns(this.db);

@@ -4,7 +4,8 @@ import { dirname, isAbsolute, relative } from 'node:path';
 import { memberWorktreeDestination } from './team-member-device';
 import { endRun, markRun } from './git-bash-processes';
 import { StringDecoder } from 'node:string_decoder';
-import { claudeRunArgs } from '../shared/agent-run-rights';
+import { claudeRunArgs, runRights } from '../shared/agent-run-rights';
+import { commandAgent, withoutPush } from './claude-commands';
 import type { CodexTokenUsage, LocalRunLaunch, RunContextCounts, RunReceipt } from '../shared/usage';
 import type { ReferenceChoice } from '../shared/card-reference';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
@@ -123,6 +124,8 @@ export interface TeamMemberWorkerInput {
   effort?: ColumnEffort | null;
   /** The column of the card only allows reading. The coordinator refuses a run that does not say so. */
   readOnly?: true;
+  /** The person at this computer lets Claude Code run commands in this project. */
+  commands?: boolean;
   onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string; actorId: string; runId: string }) => void;
   signal?: AbortSignal;
 }
@@ -259,6 +262,8 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   designProofPath?: string;
   teamEnvironment?: typeof NO_TEAM_AGENT_ACCESS;
   protectSupplement?: boolean;
+  /** The agent runs commands of its own, so Git keeps it from pushing. */
+  commands?: boolean;
   onIncompleteFileChange?: () => void;
   onUsage?: (usage: CodexTokenUsage | null, receipt?: RunReceipt) => void;
   /** The last words of the agent: from its event stream, otherwise what a one-shot program printed. */
@@ -271,13 +276,13 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
       BRANCHLOOM_DESIGN_SCREENSHOT: input.designProofPath ?? '',
       BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '',
       BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '',
-      BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '' };
+      BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...(input.commands && withoutPush(process.env, input.cwd)) };
     const marked = markRun(env, input.cwd);
     let child: ReturnType<typeof spawn>;
     try { child = spawn(input.executable, input.args, { cwd: input.cwd, env: marked.env, shell: false,
       detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
     catch (error) { reject(error); return; }
-    const claude = input.claudeJson ? new ClaudeJsonlOutput() : null;
+    const claude = input.claudeJson ? new ClaudeJsonlOutput(false, input.commands) : null;
     const decoder = input.codexJson ? new CodexJsonlOutput(false, input.protectSupplement ? supplementDisplay : undefined) : claude;
     const stdoutUtf8 = new StringDecoder('utf8');
     const stderrUtf8 = new StringDecoder('utf8');
@@ -384,7 +389,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   if (step && automatic) throw Error(STEP_CHANGED);
   if (step) assertSafeModelContext([{ field: 'Workflow step', text: step.instruction }]);
   const stepDigest = step && workflowStepDigest(step);
-  const agent = input.agent;
+  const commands = input.commands === true && !input.readOnly && input.agent !== null && runRights(input.agent, true).type === 'commands';
+  const agent = commands ? commandAgent(input.agent!, { allowed: true, shared: true }, input.worktreeBase) : input.agent;
   const receive = input.allowSupplements === true;
   if (receive && (input.correction || input.follow || !input.checkoutSession || !input.supplements ||
     !input.remote.teamRunSupplementWorker || !agent || !isVisualReviewer(agent)))
@@ -455,7 +461,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     if (input.correction && (!binding || check?.recordsCardId !== run.cardId))
       throw new Error('Die Absprache für diese Korrektur hat sich geändert.');
     const partsOf = (from: TeamMemberRun) => memberStartParts({ title: run.cardTitle, ...memberCardText(from), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext,
-      ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly,
+      ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly, commands,
       ...(agent && { agentKind: agent.kind }), ...(!repo && { folder: { path: root, at: earlier?.head ?? run.baseCommit } }), ...(rework && { rework }) });
     let parts = partsOf(run), start = composeStart(parts, input.leaveOut);
     if (start.surplus) throw new Error('Member task prompt is too long.');
@@ -641,7 +647,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
           } catch { emit('state', 'Lokale Screenshot-Ablage nicht verfügbar.'); }
         }
         processResult = !args || !launcher || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
-          designProofPath, protectSupplement: receive, onIncompleteFileChange: () => { patchIncomplete = true; },
+          designProofPath, protectSupplement: receive, commands, onIncompleteFileChange: () => { patchIncomplete = true; },
           codexJson: agent?.kind === 'codex', claudeJson: agent?.kind === 'claude' && streamsClaude(args), onEvent: (event) => emit(event.type, event.data), signal: localSignal,
           ...(start.parts.some(({ id }) => id === 'report') && { onFinalMessage: (text: string) => { left = requestedHandoff(text); } }),
           onUsage: (usage, receipt) => input.onUsage?.(run, usage, context, launched && { ...launched, ...receipt, model: receipt?.model ?? launched.model }), onSpawn: () => {

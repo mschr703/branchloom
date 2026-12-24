@@ -6,6 +6,8 @@ import type { AgentPreset, Column, Workflow, WorkflowStep } from '../shared/type
 import { resolveAgentLauncher } from './agent-launcher';
 import { agentBrowserPolicy } from './agent-browser-policy';
 import { agentCardMetadataEnabled } from './agent-card-metadata';
+import { runRights } from '../shared/agent-run-rights';
+import { claudeCommands } from './claude-commands';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
 import { busyCards } from './team-coordination';
 import { validateCardRunDependencyAddition } from './parallel-runs';
@@ -102,7 +104,7 @@ function agentDigest(agent: AgentPreset) {
 /** Reuse lookups only within one read or transaction. Neither the arguments nor paths enter a receipt. */
 export function profileReader(store: StudioStore, projectId: string) {
   const project = store.project(projectId);
-  const mode = projectCodexWorkflowAccess(store, projectId).mode;
+  const mode = projectCodexWorkflowAccess(store, projectId).mode, commands = claudeCommands(store.db, projectId).allowed;
   const browser = agentBrowserPolicy(store, projectId);
   const browserOrigin = browser.enabled ? browser.origin : null;
   const editMetadata = agentCardMetadataEnabled(store, projectId);
@@ -127,7 +129,7 @@ export function profileReader(store: StudioStore, projectId: string) {
     const inherits = column.agentId === agent.id;
     const model = ('model' in step ? step.model : null) ?? (inherits ? column.model : null) ?? agent.model;
     const effort = ('effort' in step ? step.effort : null) ?? (inherits ? column.effort : null);
-    const access = agent.kind === 'codex' ? mode : null;
+    const access = agent.kind === 'codex' ? mode : runRights(agent, commands).type === 'commands' ? 'commands' : null;
     const digest = hash(['plan-step-v1', projectId, project.path, column.id, base, model, effort, access, browserOrigin, editMetadata,
       step.requireApproval, !!step.useWorktree, 'qualityReview' in step && !!step.qualityReview]);
     return { digest, name: agent.name, kind: agent.kind, role: agent.role ?? null, model, effort, access,

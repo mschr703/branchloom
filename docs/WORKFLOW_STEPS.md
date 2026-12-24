@@ -22,16 +22,32 @@ Unter **Einstellungen → Rechte → Codex in Workflows** kann der Nutzer pro Pr
 
 ### Rechte von Claude Code
 
-In einem automatischen Lauf fragt Claude Code niemanden. Ohne eigene Angabe lehnt es dort jede Änderung ab und endet trotzdem ohne Fehler. Workflow-Schritte, die Queue und Läufe für Teamkarten starten Claude Code deshalb mit `--permission-mode acceptEdits`:
+In einem automatischen Lauf fragt Claude Code niemanden. Deshalb legt Branchloom vor dem Start fest, was es darf. Das gilt für Workflow-Schritte, die Queue, einzelne automatische Läufe auf Karten und Läufe für Teamkarten. Du stellst es unter **Einstellungen → Rechte → Claude Code in automatischen Läufen** je Projekt ein. Die Wahl liegt nur auf diesem Computer und gilt ab dem nächsten Start.
 
-- Es ändert Dateien im Arbeitsordner der Karte. Dateien außerhalb, `.git`, `.claude` und andere geschützte Dateien bleiben zu.
-- Es führt lesende Befehle wie `git status` aus und legt Dateien im Ordner an, verschiebt oder löscht sie dort.
-- Andere Befehle lehnt es ab, zum Beispiel `npm test`, `git commit` oder Netzwerkzugriffe. Willst du einzelne Befehle erlauben, trage sie in Claude Code unter `/permissions` ein, zum Beispiel `Bash(npm test)`. Rückfragen, Labels, die Übergabe über das lokale Werkzeug und die geprüfte Vorschau brauchen ebenfalls einen solchen Befehl.
-- Einen Commit braucht es am Ende eines Laufs nicht. Der Startauftrag bittet auch nicht darum, denn Claude Code könnte es dort nicht. Branchloom [sichert die Arbeit selbst](INTEGRATION_QUEUE.md#arbeit-ohne-commit), sobald sie geprüft oder übernommen wird.
+| Einstellung | Was Claude Code darf | Vorgabe |
+| --- | --- | --- |
+| **Dateien und Befehle** | Dateien im Arbeitsordner ändern und Befehle ausführen, zum Beispiel Abhängigkeiten installieren, Tests, Build und `git commit` | in eigenen Projekten |
+| **Nur Dateien** | Dateien im Arbeitsordner ändern und lesende Befehle wie `git status` | in Teamprojekten |
 
-Das ist weniger, als Codex im Projektmodus darf. Der volle CLI-Zugriff des Projekts gilt nur für Codex. Steht `--permission-mode` schon in den Argumenten des Profils, gilt dieser Modus. Ein Profil mit `--dangerously-skip-permissions`, `--permission-mode bypassPermissions` oder einem weiteren Ordner über `--add-dir` startet nicht automatisch, die Meldung nennt das Argument. Spalten, die nur Lesen erlauben, behalten ihre engeren Rechte. Gespräche im Terminal, die du selbst führst, ändern sich nicht.
+Im Team schreiben auch andere die Aufträge. Deshalb schaltet jedes Mitglied Befehle selbst ein, für sein Gerät und dieses Projekt: in den Einstellungen oder direkt an der Teamkarte, wenn ein Claude-Profil gewählt ist. Wird ein eigenes Projekt später geteilt, zählt die frühere Wahl nicht mehr.
 
-Was ein Profil darf, steht unter **Agenten** bei jedem Profil, ausführlich beim Bearbeiten, und in der Vorschau **Projektlauf prüfen**. Geprüft am 24.12.2026 mit Claude Code 2.1.357 unter Linux gegen einen künstlichen Server auf demselben Gerät, ohne Konto und ohne Modell.
+**Dateien und Befehle** startet Claude Code mit `--permission-mode auto` und einer Einstellungsdatei neben den Arbeitsordnern (`agent-settings`). In diesem Modus prüft [Claude Code selbst](https://code.claude.com/docs/en/permission-modes) jede Aktion, die mehr als Lesen oder Bearbeiten im Ordner ist. Diese Prüfung ist ein Modell und keine Sandbox. Dazu kommen feste Grenzen:
+
+- **Push und Veröffentlichen** sind gesperrt, ebenso Pull Requests und Releases. Zusätzlich verweigert Git in diesem Lauf den Push zu allen Remotes des Projekts und zu den üblichen Serveradressen, egal wie der Befehl geschrieben ist. Repositories in einem Ordner auf demselben Gerät gehen weiter, manche Tests brauchen sie.
+- **Außerhalb des Arbeitsordners** ändert oder löscht Claude Code nichts. Ausgenommen sind temporäre Ordner und die Zwischenspeicher von Paketmanagern. `.git` und `.claude` im Ordner bleiben zu.
+- **Verknüpfte Ordner** des Projekts wie `node_modules` ([Git-Vorgaben](GIT_DEFAULTS.md)) liest Claude Code nur. Der Startauftrag nennt sie, und Befehle wie `npm ci` sind dann gesperrt, weil sie den Ordner im Projekt leeren würden.
+- **Verbundene Dienste** (MCP-Server aus deiner eigenen Claude-Konfiguration) nutzt es nicht.
+- **Auf Teamkarten** liest es außerdem keine Dateien außerhalb des Arbeitsordners. Befehle mit eingebettetem Code wie `node -e` lehnt es dort ab, weil sich deren Zugriffe nicht vorher prüfen lassen. Der Startauftrag nennt den Umweg über eine Datei. Übliche Befehle wie `npm test` laufen.
+
+Der Startauftrag bittet dann darum, die Arbeit selbst zu testen und das Ergebnis zu nennen. Einen Commit braucht es am Ende nicht, Branchloom [sichert die Arbeit selbst](INTEGRATION_QUEUE.md#arbeit-ohne-commit). Nur beim Lauf eines Mitglieds bittet der Auftrag um einen Commit, weil sich ein Ergebnis nur so [an das Team weitergeben](TEAM_MEMBER_HANDOFF.md) lässt. Lehnt Claude Code einen Befehl ab, steht im Verlauf **Befehl abgelehnt** und der Lauf geht weiter. Bietet Claude Code die Prüfung mit dem gewählten Modell oder Konto nicht an, sagt der Verlauf das am Anfang, und der Lauf ändert nur Dateien.
+
+**Nur Dateien** startet mit `--permission-mode acceptEdits`. Andere Befehle lehnt Claude Code dann ab, zum Beispiel `npm test`, `git commit` oder Netzwerkzugriffe. Einzelne Befehle kannst du in Claude Code unter `/permissions` freigeben, zum Beispiel `Bash(npm test)`.
+
+Steht `--permission-mode` oder `--settings` schon in den Argumenten des Profils, entscheidet das Profil. Ein Profil mit `--dangerously-skip-permissions`, `--permission-mode bypassPermissions` oder einem weiteren Ordner über `--add-dir` startet nicht automatisch, die Meldung nennt das Argument. Spalten, die nur Lesen erlauben, behalten ihre engeren Rechte. Gespräche im Terminal, die du selbst führst, ändern sich nicht. Der volle CLI-Zugriff des Projekts gilt nur für Codex.
+
+Die Vorschau **Projektlauf prüfen** nennt die Rechte jedes Profils. Ändern sie sich danach, fragt die Queue noch einmal. Übernommene Abläufe mit Claude-Schritten verlangen nach einer Änderung einmal **Profil für diesen Schritt bestätigen**, gespeicherte Vorlagen einmal neues Speichern.
+
+Geprüft am 24.12.2026 mit Claude Code 2.1.358 unter Linux gegen einen künstlichen Server auf demselben Gerät, ohne Konto und ohne Modell. Die Entscheidungen der Prüfung waren dabei vorgegeben.
 
 Ältere Workflow-Daten ohne diese Felder werden beim Lesen als leere Schrittwerte behandelt. Es gibt keine Umbenennung der SQLite-Datenbank und keine automatische Neu-Ausführung unterbrochener Schritte. Ein synthetischer lokaler PTY-Test prüft, dass explizite Werte als echte Startargumente ankommen und ein abgeschlossener Schritt durch den Abschlussmarker weiterläuft. Ein weiterer lokaler Zwei-Schritt-PTY-Test prüft unterschiedliche Modelle und Effort-Werte, einen fehlenden Abschlussmarker im zweiten Schritt, den pausierten Zustand nach SQLite-Neustart und die nur ausdrücklich gestartete Wiederholung dieses Schritts. In der Workflow-Ansicht ist der pausierte Schritt mit Namen und „Hier pausiert“ markiert.
 

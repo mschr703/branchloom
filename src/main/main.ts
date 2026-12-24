@@ -267,6 +267,7 @@ import { agentBrowserPolicy, setAgentBrowserPolicy } from './agent-browser-polic
 import { AgentBrowserLive } from './agent-browser-live';
 import { agentBrowserSteps } from './agent-browser-steps';
 import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from './project-agent-rights';
+import { claudeCommands, setClaudeCommands } from './claude-commands';
 import { queueOutlook } from './queue-outlook';
 import { queueStartPreview, startReviewedProjectQueue } from './queue-start-review';
 import { AgentBrowserBridge } from './agent-browser-bridge';
@@ -1079,7 +1080,7 @@ function installIpc(): void {
         onStartPackage: (run, receipt) => recordLocalTeamStart(db, run, receipt),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
-        ...(input.readOnly === true && { readOnly: true as const }),
+        ...(input.readOnly === true && { readOnly: true as const }), commands: claudeCommands(db.db, input.projectId).allowed,
         workflowStep: input.workflowStep,
         designProofCollector: selected ? undefined : designProofCollector,
         checkoutSession: { memberId: actor.memberId, assertCurrent },
@@ -1605,6 +1606,8 @@ function installIpc(): void {
   bind('agentBrowserSteps', (cardId: string) => agentBrowserSteps(db, cardId));
   bind('projectCodexWorkflowAccess', (projectId: string) => projectCodexWorkflowAccess(db, projectId));
   bind('setProjectCodexWorkflowAccess', (input: Parameters<StudioAPI['setProjectCodexWorkflowAccess']>[0]) => setProjectCodexWorkflowAccess(db, input));
+  bind('claudeCommands', (projectId: string) => claudeCommands(db.db, projectId));
+  bind('setClaudeCommands', (input: Parameters<StudioAPI['setClaudeCommands']>[0]) => setClaudeCommands(db.db, input));
   bind('agentBrowserAvailable', () => agentBrowserBridge?.available === true);
   bind('agentPreviewLaunch', ({ cardId, agentId }: Parameters<StudioAPI['agentPreviewLaunch']>[0]) =>
     agentBrowserBridge?.reviewPreview(cardId, agentId) ?? null);

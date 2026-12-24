@@ -40,8 +40,9 @@ export interface QueueStartReview extends QueueStartPlan {
   token: string;
 }
 
+/** `commands`: whether Claude Code may run commands in this project. */
 export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, candidates: Card[],
-  codex: ProjectCodexWorkflowAccess, integration: IntegrationPolicy, durationHours: 0 | 1 | 4 | 8, token = '', endAt: string | null = null, plan = ONE_CARD): QueueStartReview {
+  codex: ProjectCodexWorkflowAccess, integration: IntegrationPolicy, durationHours: 0 | 1 | 4 | 8, token = '', endAt: string | null = null, plan = ONE_CARD, commands = false): QueueStartReview {
   const route = snapshot.workflows.find((item) => item.id === templateId);
   if (!route) throw new Error('Die gewählte Route existiert nicht mehr. Wähle eine aktuelle Vorlage.');
   const follows = route.steps.some(step => stepFollowsColumn(step, snapshot.columns.find(item => item.id === step.columnId)));
@@ -55,7 +56,7 @@ export function queueStartReview(snapshot: ProjectSnapshot, templateId: string, 
   return {
     project: { id: snapshot.project.id, name: snapshot.project.name, path: snapshot.project.path },
     route: { id: route.id, name: route.name, usesCodex: used.some(({ kind }) => kind === 'codex'),
-      otherRights: used.filter(({ kind }) => kind !== 'codex').map(agent => ({ name: agent.name, rights: runRights(agent) })),
+      otherRights: used.filter(({ kind }) => kind !== 'codex').map(agent => ({ name: agent.name, rights: runRights(agent, commands) })),
       agentStepsWithoutApproval: route.steps.filter((step, index) => step.agentId && !approved[index]).length,
       agentStepsWithApproval: route.steps.filter((step, index) => step.agentId && approved[index]).length,
       steps: route.steps.map((step, index) => {

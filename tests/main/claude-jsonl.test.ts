@@ -51,6 +51,25 @@ describe('the event stream of Claude Code', () => {
       'The beds know their day.', 'Claude Code ist fertig.']);
   });
 
+  it('says when Claude Code refused a command, which is no failure of the command', () => {
+    const refused = (id: string, name: string) => ({ type: 'system', subtype: 'permission_denied', tool_name: name, tool_use_id: id, message: 'Reason: Branchloom Push' });
+    const { shown } = run(start, says([tool('1', 'Bash', { command: 'git push' })]), refused('1', 'Bash'), gives('1', 'Permission denied. Reason: Branchloom Push', true),
+      says([tool('2', 'Write', { file_path: '/other/plan.md' })]), refused('2', 'Write'), gives('2', 'Permission denied.', true), says([tool('3', 'Bash', { command: 'npm test' })]), gives('3', '1 failed', true), done());
+    expect(shown.slice(1, -2)).toEqual(['> git push', 'Permission denied. Reason: Branchloom Push', 'Befehl abgelehnt.',
+      'Dateiänderung: /other/plan.md', 'Permission denied.', 'Write abgelehnt.', '> npm test', '1 failed', 'Befehl fehlgeschlagen.']);
+  });
+
+  it('says once when a run that may run commands has no safety check for them', () => {
+    const only = 'Claude Code prüft Befehle mit diesem Modell oder Konto nicht selbst. Dieser Lauf ändert deshalb nur Dateien.';
+    const status = (permissionMode: string) => ({ type: 'system', subtype: 'status', status: null, permissionMode });
+    const shown = (commands: boolean, ...events: object[]) => new ClaudeJsonlOutput(false, commands).feed(stream(...events)).display.split('\r\n').filter(line => line === only).length;
+    // Found out before the start of the conversation or only with the first request.
+    expect(shown(true, status('default'), { ...start, permissionMode: 'default' })).toBe(1);
+    expect(shown(true, { ...start, permissionMode: 'auto' }, status('default'), status('default'))).toBe(1);
+    expect(shown(true, { ...start, permissionMode: 'auto' }, { type: 'system', subtype: 'status', status: 'compacting' }, status('auto'))).toBe(0);
+    expect(shown(false, { ...start, permissionMode: 'acceptEdits' }, status('default'))).toBe(0);
+  });
+
   it('counts the work of the agent and its helpers once', () => {
     const twice = says([tool('1', 'Bash', { command: 'npm test' })]);
     const { output } = run(start, twice, twice, says([tool('2', 'Write'), tool('3', 'NotebookEdit'), tool('4', 'Grep'), tool('5', 'Agent')]), says([tool('6', 'Bash')], '5'), done());

@@ -2,6 +2,7 @@ import { ArrowRight } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import type { SharedProjectTarget } from '../use-team-projects';
 import { useTeamProjectRead, type TeamProjectAccess, type TeamReadScope } from './useTeamProjectRead';
+import { ClaudeCommandSettings } from './ClaudeCommands';
 import { settingsCopy } from './settings-language';
 import { SettingsScope } from './SettingsSearch';
 import { namedProjectOwner, TeamProjectProfile } from './TeamProjectProfile';
@@ -94,6 +95,7 @@ export function SharedProjectSettings({ project, section, language, onOpen }: {
                 ? t.planningPermission : t.no}</dd>
           </div>
         </dl>
+        <ClaudeCommandSettings projectId={project.projectId} language={language} />
       </> : <>
         <p>{t.workflowHint}</p>
         <dl>

@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { COMMANDS_NOTE, MEMBER_COMMANDS_NOTE } from '../../src/main/claude-commands';
 import { localMemberWorktreePath } from '../../src/main/team-member-device';
 import { prepareEmptyTeamCheckout } from '../../src/main/team-agent-checkout';
 import { emptyTeamCommit } from '../../src/main/team-agent-seed';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { TeamMemberRun } from '../../src/main/team-workspace';
 import type { TeamCardTask } from '../../src/shared/team-card-task';
@@ -128,6 +129,31 @@ it('starts with the chosen model and level and tells the team only the program, 
   const own = fixture(), reserve = vi.spyOn(own.remote, 'reserveMemberRun');
   await runTeamMemberWorker({ ...own.input, remote: own.remote });
   expect(reserve).toHaveBeenCalledWith(expect.objectContaining({ agent: { kind: 'custom', model: null, effort: null } }));
+}, 30_000);
+
+it('lets Claude Code run commands only after the person at this computer allowed it, and never push', async () => {
+  const start = async (more: { commands?: boolean; readOnly?: true }, own: string[] = []) => {
+    const f = fixture(), received = join(f.root, 'received.json'), script = join(f.root, 'synthetic-agent.cjs');
+    writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(received)}, JSON.stringify({ args: process.argv.slice(2), env: Object.values(process.env) }));`);
+    if (more.readOnly) f.run.readOnly = true;
+    expect((await runTeamMemberWorker({ ...f.input, agent: { ...f.input.agent, kind: 'claude', args: [script, ...own] }, remote: f.remote, ...more })).state).toBe('succeeded');
+    const { args, env } = JSON.parse(readFileSync(received, 'utf8')) as { args: string[]; env: string[] };
+    return { args, prompt: args.at(-1)!, pushes: !env.includes('url.branchloom-push-disabled://.pushInsteadOf'), base: f.input.worktreeBase };
+  };
+  const allowed = await start({ commands: true });
+  // The stricter rules, because other people wrote the card.
+  expect(allowed.args.slice(0, 4)).toEqual(['--permission-mode', 'auto', '--settings', join(dirname(allowed.base), 'agent-settings', 'claude-commands-team.json')]);
+  expect(allowed.prompt).toContain(MEMBER_COMMANDS_NOTE);
+  // Only commits can be handed to the team. On own cards Branchloom saves the work itself.
+  expect(allowed.prompt).toContain('Commit your finished work');
+  expect(allowed.prompt).toContain('Write such code into a file in this folder and run that file');
+  expect(COMMANDS_NOTE).toContain('Leave your changes uncommitted');
+  expect(allowed.pushes).toBe(false);
+  for (const other of [await start({}), await start({ commands: false }), await start({ commands: true, readOnly: true }), await start({ commands: true }, ['--permission-mode', 'plan'])]) {
+    expect(other.args).not.toContain('auto');
+    expect(other.prompt).not.toContain(MEMBER_COMMANDS_NOTE);
+    expect(other.pushes).toBe(true);
+  }
 }, 30_000);
 
 it('keeps a run to reading where the column only allows that, and does not believe a changed file', async () => {

@@ -47,31 +47,31 @@ const profileLabels = {
   de: {
     template: 'Prüfe die Profilzuordnung und speichere die Vorlage erneut.',
     check: 'Die Profilzuordnung fehlt oder hat sich geändert. Prüfe Pfad und Argumente unter „Agenten“. Die Bestätigung startet keinen Lauf.',
-    confirm: 'Profil für diesen Schritt bestätigen', full: 'Vollzugriff', workspace: 'Arbeitsbereich', args: 'Argumente',
+    confirm: 'Profil für diesen Schritt bestätigen', full: 'Vollzugriff', workspace: 'Arbeitsbereich', commands: 'Dateien und Befehle', args: 'Argumente',
     metadata: 'Priorität und Labels bearbeiten', browser: 'Lokale Vorschau lesen',
   },
   en: {
     template: 'Review the assigned profiles and save the template again.',
     check: 'The profile binding is missing or has changed. Check the path and arguments in Agents. Confirming does not start a run.',
-    confirm: 'Confirm profile for this step', full: 'Full access', workspace: 'Workspace', args: 'Arguments',
+    confirm: 'Confirm profile for this step', full: 'Full access', workspace: 'Workspace', commands: 'Files and commands', args: 'Arguments',
     metadata: 'Edit priority and labels', browser: 'Read local preview',
   },
   fr: {
     template: 'Vérifiez les profils attribués et enregistrez à nouveau le modèle.',
     check: 'Le profil attribué a changé ou manque. Vérifiez le chemin et les arguments dans Agents. La confirmation ne lance rien.',
-    confirm: 'Confirmer le profil pour cette étape', full: 'Accès complet', workspace: 'Espace de travail', args: 'Arguments',
+    confirm: 'Confirmer le profil pour cette étape', full: 'Accès complet', workspace: 'Espace de travail', commands: 'Fichiers et commandes', args: 'Arguments',
     metadata: 'Modifier la priorité et les étiquettes', browser: 'Lire l’aperçu local',
   },
   'zh-CN': {
     template: '请检查分配的配置并重新保存模板。',
     check: '配置绑定缺失或已更改。请在“智能体”中检查路径和参数。确认操作不会启动运行。',
-    confirm: '确认此步骤使用的配置', full: '完全访问', workspace: '工作区', args: '参数',
+    confirm: '确认此步骤使用的配置', full: '完全访问', workspace: '工作区', commands: '文件和命令', args: '参数',
     metadata: '编辑优先级和标签', browser: '读取本地预览',
   },
   ru: {
     template: 'Проверьте назначенные профили и сохраните шаблон заново.',
     check: 'Профиль изменился или не был закреплён. Проверьте путь и аргументы в разделе «Агенты». Подтверждение не запускает процесс.',
-    confirm: 'Подтвердить профиль для этого шага', full: 'Полный доступ', workspace: 'Рабочая область', args: 'Аргументы',
+    confirm: 'Подтвердить профиль для этого шага', full: 'Полный доступ', workspace: 'Рабочая область', commands: 'Файлы и команды', args: 'Аргументы',
     metadata: 'Изменять приоритет и метки', browser: 'Читать локальный предпросмотр',
   },
 };

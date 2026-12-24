@@ -18,13 +18,15 @@ import { assertMemoryCheckout, type MemoryGitInspection } from './card-memory-gi
 import { checkAgentLevel, columnSettings } from '../shared/column-settings';
 import { StudioStore } from './store';
 import { ensureCardWorktree } from './git-worktree';
+import { sharedFolders } from './worktree-extras';
 import { assertBasisResume } from './worktree-basis-receipts';
 import { assertNoWorkflowRound } from './workflow-round-ledger';
 import { cardRunGate, reserveCardSession } from './parallel-runs';
 import { buildAntigravityArgs } from './antigravity';
 import { codexWorkflowProfileArgs, projectCodexWorkflowAccess } from './project-agent-rights';
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
-import { claudeRunArgs } from '../shared/agent-run-rights';
+import { claudeRunArgs, runRights } from '../shared/agent-run-rights';
+import { claudeCommands, commandAgent, COMMANDS_NOTE, SHARED_COMMANDS_NOTE, sharedFoldersNote, withoutPush } from './claude-commands';
 import type { CodexUsageLimit } from './codex-usage-limit';
 import { ClaudeJsonlOutput, claudeStreamArgs, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
@@ -325,6 +327,8 @@ export class SessionRunner {
     const ownTask = input.prompt?.trim() ?? '';
     const hasText = input.prompt === undefined || Boolean(ownTask);
     const withoutHelpers = input.readOnly || onlyReads;
+    const rights = claudeCommands(this.store.db, card.projectId);
+    const commands = input.mode === 'one-shot' && !withoutHelpers && runRights(agent, rights.allowed).type === 'commands' ? rights : null;
     const passesText = agent.kind !== 'custom' || (input.mode === 'one-shot' && agent.args.some((arg) => arg.includes('{prompt}')));
     if (input.memory !== undefined && (!hasText || input.readOnly || input.directCardStart !== true || !passesText))
       throw new Error('Memory braucht einen direkten Kartenstart mit unterstützter Auftragsübergabe.');
@@ -347,7 +351,7 @@ export class SessionRunner {
     const browserInstructions = input.previewApproval !== undefined
       ? this.browserBridge!.requirePreview(card.id, agent.id, input.previewApproval)
       : withoutHelpers ? '' : this.browserBridge?.instructions(card.projectId) ?? '';
-    const context = { memory, shared, sharedLaunch, directTask, designContext, componentContext };
+    const context = { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands };
     if (!hasText) {
       // An empty task opens the program without a word. Its card still must not name credentials.
       assertSafeModelContext([{ field: 'Kartentitel', text: card.title }, { field: 'Kartenbeschreibung', text: card.description }]);
@@ -375,7 +379,7 @@ export class SessionRunner {
     // Cards of a team agreement already pass their notes on through it.
     const request = shared || input.readOnly ? '' : leavesFinalMessage(agent.kind, input.mode) ? handoffRequests.message
       : metadataInstructions ? handoffRequests.tool : '';
-    const tools: StartPart = { id: 'tools', text: (metadataInstructions + browserInstructions + proofInstructions + (onlyReads ? `\n\n${readOnlyNote}` : '')
+    const tools: StartPart = { id: 'tools', text: (metadataInstructions + browserInstructions + proofInstructions + (onlyReads ? `\n\n${readOnlyNote}` : commands ? `\n\n${commands.shared ? SHARED_COMMANDS_NOTE : COMMANDS_NOTE}${sharedFoldersNote(input.useWorktree === true ? sharedFolders(this.store, card.id, project.path) : [])}` : '')
       + (request && `\n\n${request}`)).trim() };
     // A hint for new 3D files is worth less than anything else in the text.
     const hint = input.readOnly || input.previewApproval ? '' : resultModelHint([card.title, card.description, ownTask, input.stage?.instruction].join('\n'));
@@ -414,7 +418,7 @@ export class SessionRunner {
     if (!launcher) throw new Error(`Agent executable or supported Node shim not found: ${agent.command}`);
     if (input.conversation && (!['codex', 'claude'].includes(agent.kind) || input.mode !== 'one-shot' || input.readOnly)) throw new Error('Only a one-shot run of Codex or Claude Code keeps its conversation.');
     const start = this.compose(input, card, agent, onlyReads);
-    const { memory, shared, sharedLaunch, directTask, designContext, componentContext } = start;
+    const { memory, shared, sharedLaunch, directTask, designContext, componentContext, commands } = start;
     const goesOn = Boolean(input.conversation?.id) && !input.conversation!.changed;
     const { characters, parts, left, surplus } = goesOn ? { characters: 0, parts: [], left: [], surplus: 0 } : start;
     refuseSurplus(surplus);
@@ -474,7 +478,7 @@ export class SessionRunner {
         ...(teamEnv.BRANCHLOOM_TEAM_URL && agent.kind === 'codex' ? teamCodexArgs(teamEnv) : []),
         ...(onlyReads && !finalFile
           ? buildAgentArgs(readOnlyAgent(agent), prompt, input.mode ?? 'interactive', undefined, launchOverrides, undefined, false, input.conversation)
-          : buildAgentArgs(agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, input.conversation))];
+          : buildAgentArgs(commands ? commandAgent(agent, commands, this.store.worktreeBase, { links: worktree ? sharedFolders(this.store, card.id, project.path) : [] }) : agent, prompt, input.mode ?? 'interactive', finalFile?.path, launchOverrides, codexAccess, withoutHelpers, input.conversation))];
       // A terminal on Windows would only end with the number 206.
       refuseSurplus(commandLineSurplus(launcher.executable, args));
     } catch (error) {
@@ -495,7 +499,7 @@ export class SessionRunner {
     try {
       const options = {
         cwd: worktree?.cwd ?? project.path,
-        env: { ...process.env, BRANCHLOOM_DESIGN_SCREENSHOT: proofPath, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...teamEnv, TERM: 'xterm-256color' } as Record<string, string>,
+        env: { ...process.env, BRANCHLOOM_DESIGN_SCREENSHOT: proofPath, BRANCHLOOM_CARD_METADATA_URL: '', BRANCHLOOM_CARD_METADATA_TOKEN: '', BRANCHLOOM_AGENT_QUESTION_URL: '', BRANCHLOOM_AGENT_QUESTION_TOKEN: '', BRANCHLOOM_AGENT_BROWSER_URL: '', BRANCHLOOM_AGENT_BROWSER_TOKEN: '', ...metadataEnv, ...browserEnv, ...teamEnv, ...(commands && withoutPush(process.env, worktree?.cwd ?? project.path)), TERM: 'xterm-256color' } as Record<string, string>,
         cols: 100, rows: 30,
         name: 'xterm-256color',
       };
@@ -519,7 +523,7 @@ export class SessionRunner {
       // Missing CLIs, nonzero exits and uncertain outcomes never enter retry.
       throw new AgentSpawnError(error instanceof Error ? error.message : String(error));
     }
-    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, leavesFinalMessage(agent.kind, input.mode) ? agent.kind === 'codex' ? 'codex-json' : streamsClaude(args) ? 'claude-json' : 'answer' : 'terminal', Boolean(input.conversation));
+    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, leavesFinalMessage(agent.kind, input.mode) ? agent.kind === 'codex' ? 'codex-json' : streamsClaude(args) ? 'claude-json' : 'answer' : 'terminal', Boolean(input.conversation), Boolean(commands));
     this.sessionCheckoutKeys.set(row.id, checkoutKey);
     const mode = input.mode ?? 'interactive';
     const savedOnly = input.prompt === undefined && !input.stage && !input.earlier && !input.handoff && !input.review;
@@ -663,8 +667,8 @@ export class SessionRunner {
     try { this.store.recordAgentCapability(sessionId, capability); } catch { /* The operation remains visible in the session. */ }
   }
 
-  private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, writes: 'terminal' | 'codex-json' | 'claude-json' | 'answer' = 'terminal', kept = false): void {
-    const claude = writes === 'claude-json' ? new ClaudeJsonlOutput(kept) : null;
+  private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, writes: 'terminal' | 'codex-json' | 'claude-json' | 'answer' = 'terminal', kept = false, commands = false): void {
+    const claude = writes === 'claude-json' ? new ClaudeJsonlOutput(kept, commands) : null;
     const decoder = writes === 'codex-json' ? new CodexJsonlOutput(row.codexEphemeral === true && !kept) : claude;
     let canPersistObservedEvents = true;
     const persistObservedEvents = () => {

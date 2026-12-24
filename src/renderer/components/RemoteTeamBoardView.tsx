@@ -31,6 +31,8 @@ import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { TeamAgentSetupPanel } from './TeamAgentSetupPanel';
 import { LocalTeamUsage } from './LocalTeamUsage';
 import { TeamCardStart } from './TeamCardStart';
+import { ClaudeCommandChoice } from './ClaudeCommands';
+import { runRights } from '../../shared/agent-run-rights';
 import { TeamRunHandoff } from './TeamRunHandoff';
 import { MemberAgentProfile } from './MemberAgentProfile';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -725,6 +727,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   const reads = Boolean(board && selected && readsOnly(board.columns, selected.columnId));
   const cannotRead = reads && Boolean(profile && !canOnlyRead(profile.kind));
   const programBlocked = lookup.blocked(profile) || cannotRead;
+  // The task names what Claude Code may do, so its preview follows the choice.
+  const [claudeRuns, setClaudeRuns] = useState(false);
   const supplementKey = JSON.stringify([ownMemberId, selected?.id, selected?.revision, profile?.id, runModel, runEffort]);
   const openRequests = pendingPlanning.filter(item => item.cardId === selectedId).length;
   const create = useRef<TeamCardCreateHandle>(null);
@@ -1189,6 +1193,8 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               {profile && profile.kind !== 'custom' && <MemberRunModel key={selected.id + profile.id} language={language} profile={profile} model={runModel} effort={runEffort}
                 disabled={workerBusy || offline} onModel={model => setRunSetup(current => ({ ...current, model }))}
                 onEffort={effort => setRunSetup(current => ({ ...current, effort }))} />}
+              {profile?.kind === 'claude' && !reads && runRights({ kind: 'claude', args: profile.args ?? [] }, true).type === 'commands' &&
+                <ClaudeCommandChoice projectId={projectId} language={language} disabled={workerBusy} onChange={setClaudeRuns} />}
               {ownMemberId && profile?.kind === 'codex' && profile.enabled && board.supportsRunSupplements && !offline &&
                 !workerBusy && !selected.memberRun && !selected.runningSince && !selected.completedAt &&
                 (!selected.assigneeMemberId || selected.assigneeMemberId === ownMemberId) &&
@@ -1206,7 +1212,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
               <TeamStepStart workspaceId={workspaceId} projectId={projectId} memberId={ownMemberId} cardId={selected.id}
                 revision={selected.revision} language={language} step={selected.workflowStep} profileId={selectedAgentId ?? ''}
                 model={runModel + runEffort} disabled={offline || workerBusy || board.projectPauseState !== 'active'}>
-              {workflowStep => <TeamCardStart language={language} disabled={workerBusy} revision={visibleMemberRun?.id ?? ''} agreement={Boolean(selected.coordination)}
+              {workflowStep => <TeamCardStart language={language} disabled={workerBusy} revision={(visibleMemberRun?.id ?? '') + claudeRuns} agreement={Boolean(selected.coordination)}
                 fallback={detailText('receives')} note={draftPending ? detailText('notDraft') : ''}
                 request={workflowStep === null || offline || !ownMemberId || !profile || programBlocked || references.ids.has(selected.id) || workerBusy || isActive(visibleMemberRun) ? null
                   : { workspaceId, projectId, cardId: selected.id, expectedRevision: selected.revision, expectedMemberId: ownMemberId, agentId: profile.id,

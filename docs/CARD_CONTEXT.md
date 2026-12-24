@@ -18,7 +18,7 @@ Jeder neue Kartenstart gibt denselben Startauftrag mit, egal ob er aus dem Karte
 
 - Immer ganz dabei: Titel, Beschreibung, dein eigener Text für diesen Start, alle [Abnahmekriterien](CARD_ACCEPTANCE.md), der geplante nächste Schritt und bei einem [Workflow](WORKFLOW_STEPS.md) der aktuelle Schritt.
 - Wenn vorhanden: Bereich und Labels, die größere Karte, zu der diese gehört, die [Ergebnisse der Vorgängerkarten](RUN_HANDOFF.md#wenn-eine-andere-karte-darauf-aufbaut), die [Übergabe](RUN_HANDOFF.md) des letzten Laufs dieser Karte, der Grund einer [Auftragsänderung](TASK_REVISIONS.md) seit dem letzten Lauf, offene Diff-Kommentare und fehlgeschlagene Browser-Prüfungen zum aktuellen Stand, bis zu fünf deiner Antworten auf Fragen von Agenten, bis zu 20 Kontextbezüge, bis zu zehn [Projektregeln](REVIEW_RULES.md) und Notizen vom [Whiteboard](WHITEBOARD.md), die mehr sagen als die Karte.
-- Dazu wie bisher Rolle, Designregeln, freigegebener Entwurf, API-Vertrag, Komponenten, ausgewähltes Projektwissen und Hinweise zu Werkzeugen.
+- Dazu wie bisher Rolle, Designregeln, freigegebener Entwurf, API-Vertrag, Komponenten, ausgewähltes Projektwissen und Hinweise zu Werkzeugen. Darf Claude Code [Befehle ausführen](WORKFLOW_STEPS.md#rechte-von-claude-code), steht dort auch die Bitte, die Arbeit selbst zu testen und zu sagen, was dabei herauskam.
 
 Von einem Kontextbezug geht nur der Pfad oder die Adresse mit, ohne Suchparameter und Fragment. Den Inhalt liest der Agent bei Bedarf selbst. Nicht verfügbare Bezüge und Anhänge gehen nicht mit. Chats, Terminaltexte, andere Karten ohne feste Reihenfolge, Namen von Personen und private Fragen gehören ebenfalls nicht dazu.
 
