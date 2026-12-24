@@ -2537,6 +2537,43 @@ it('drops the open question about a move once the card arrived in its column', a
   } finally { await view.cleanup(); }
 });
 
+it.each(['drag', 'dialog'] as const)('moves a card again by %s after an older team state put it into another column under the same revision', async (way) => {
+  const view = setup(true);
+  const start = board.columns[0]!.id, target = { id: uuid('000000000313'), name: 'Review', startsAgent: false };
+  const at = (columnId: string) => ({ ...sharedLanes, columns: [...sharedLanes.columns, target], cards: [{ ...board.cards[0]!, columnId, revision: 2 }] });
+  view.teamBoard.mockResolvedValue(at(secondLane.id));
+  const move = vi.fn().mockImplementationOnce(async () => {
+    // The first answer after the restore refuses the move and brings the older board.
+    view.teamBoard.mockResolvedValue(at(start));
+    throw new Error("Error invoking remote method 'studio:moveTeamCard': Error: Team data changed. Reload before retrying.");
+  }).mockResolvedValue({ cardId, columnId: target.id, revision: 3 });
+  window.studio.moveTeamCard = move;
+  const stale = () => view.host.textContent!.includes('Die Karte hat sich geändert.');
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    const { button, lane, drag } = cardGesture(view);
+    await drag(button(), 'dragstart');
+    await drag(lane(target.id), 'drop');
+    expect(stale()).toBe(true);
+    expect(lane(start).querySelector('.task-card')).not.toBeNull();
+    if (way === 'drag') {
+      await drag(button(), 'dragstart');
+      await drag(lane(target.id), 'drop');
+    } else {
+      await act(async () => button().dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true })));
+      const select = view.host.querySelector<HTMLSelectElement>('.team-move-choice select')!;
+      await act(async () => { select.value = target.id; select.dispatchEvent(new Event('change', { bubbles: true })); });
+      await act(async () => view.host.querySelector<HTMLButtonElement>('.team-move-choice button[type=submit]')!.click());
+    }
+    expect(move).toHaveBeenCalledTimes(2);
+    const [first, second] = move.mock.calls.map(([input]) => input);
+    expect(second).toEqual({ ...first, mutationId: expect.any(String) });
+    expect(second.mutationId).not.toBe(first.mutationId);
+    expect(stale()).toBe(false);
+  } finally { await view.cleanup(); }
+});
+
 it('explicitly confirms an agent start on drop and keeps the same id when its reply is lost', async () => {
   const view = setup(true, true);
   view.teamBoard.mockResolvedValue({ ...sharedLanes, columns: [...board.columns, { ...secondLane, startsAgent: true }] });

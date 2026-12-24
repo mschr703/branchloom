@@ -146,9 +146,11 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ope
   }
 
   function begin(card: Item, to: string): Move {
-    // Use the original key on a transport retry. A newer revision is a different action.
+    // Use the original key on a transport retry. A newer revision is a different action, and so is another place:
+    // restoring older team data can bring the same revision back in another column.
     const old = pending.current;
-    if (old && old.memberId === memberId && old.to === to && old.card.id === card.id && old.card.revision === card.revision) return old;
+    if (old && old.memberId === memberId && old.to === to && old.card.id === card.id && old.card.revision === card.revision &&
+      old.card.columnId === card.columnId) return old;
     return { card, to, memberId: memberId!, mutationId: crypto.randomUUID() };
   }
   async function move(card: Item, to: string): Promise<boolean> {
