@@ -225,7 +225,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const [incoming, setIncoming] = useState<{ cardId: string | null; text: string }>();
   const [direct, setDirect] = useState<{ cardId: string; runId: string; revision: number; token: number; text: string }>();
   const [supplementEditing, setSupplementEditing] = useState(false);
-  const polling = useRef(false);
+  const polling = useRef<number | null>(null);
   // Keep the scoped editor mounted across a settings outage. It hides the draft and
   // checks the exact source again before unlocking, even after an uncertain POST.
   const managerRole = Boolean(canAskManager || (deviceDeputy?.active && deviceDeputyRevision &&
@@ -555,10 +555,12 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const refreshMs = showActivity?.activity.people.length || showActivity?.activity.manager ? 2_000 : 4_000;
   useEffect(() => {
     if (!active) return;
+    // A slow poll in a previous conversation must neither block nor release this one.
+    const scope = generation.current;
     const timer = setInterval(() => {
-      if (document.hidden || polling.current) return;
-      polling.current = true;
-      void load().finally(() => { polling.current = false; });
+      if (document.hidden || scope !== generation.current || polling.current === scope) return;
+      polling.current = scope;
+      void load().finally(() => { if (polling.current === scope) polling.current = null; });
     }, refreshMs);
     return () => clearInterval(timer);
   }, [active, load, refreshMs]);

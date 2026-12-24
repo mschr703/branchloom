@@ -324,6 +324,49 @@ describe('useTypingSignals in team discussion', () => {
     expect(status()?.textContent).toBe('Lina schreibt …');
   });
 
+  async function openCardDuringGeneralPoll() {
+    const { page, empty, render } = discussion();
+    const general = deferred<TeamDiscussionPage>();
+    await render();
+    page.mockReturnValueOnce(general.promise)
+      .mockResolvedValueOnce({ ...empty, activity: { lifetimeMs: 5_000, people: [lina], manager: false } });
+    await tick(4_000);
+    expect(page).toHaveBeenNthCalledWith(2, expect.objectContaining({ topicCardId: null }));
+    await render({ cardId: card.id, token: 1 });
+    expect(status()?.textContent).toBe('Lina schreibt …');
+    return { page, empty, general };
+  }
+
+  it('refreshes card activity after two seconds while the general chat poll is still pending', async () => {
+    const { page, empty, general } = await openCardDuringGeneralPoll();
+    await tick(1_999);
+    expect(page).toHaveBeenCalledTimes(3);
+    expect(status()?.textContent).toBe('Lina schreibt …');
+    await tick(1);
+    expect(page).toHaveBeenNthCalledWith(4, expect.objectContaining({ topicCardId: card.id }));
+    expect(status()).toBeNull();
+    await act(async () => general.resolve({ ...empty, activity: { lifetimeMs: 5_000, people: [lina], manager: true } }));
+    expect(status()).toBeNull();
+  });
+
+  it('ignores a late general chat poll without allowing overlapping card polls', async () => {
+    const { page, empty, general } = await openCardDuringGeneralPoll();
+    const cardPoll = deferred<TeamDiscussionPage>();
+    page.mockReturnValueOnce(cardPoll.promise);
+    await tick(2_000);
+    expect(page).toHaveBeenNthCalledWith(4, expect.objectContaining({ topicCardId: card.id }));
+    await act(async () => general.resolve({ ...empty, messages: [{
+      id: 'old', mutationId: 'old', projectId, topicCardId: null, authorId: kim.id, authorName: kim.name,
+      body: 'General chat only', createdAt: new Date().toISOString(),
+    }] }));
+    expect(host.textContent).not.toContain('General chat only');
+    expect(status()?.textContent).toBe('Lina schreibt …');
+    await tick(2_000);
+    expect(page).toHaveBeenCalledTimes(4);
+    await act(async () => cardPoll.resolve(empty));
+    expect(status()).toBeNull();
+  });
+
   it('subtracts the full request delay and ignores a late refresh from the previous topic', async () => {
     const { page, empty, render } = discussion();
     const initial = deferred<TeamDiscussionPage>();
