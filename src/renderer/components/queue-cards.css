@@ -16,3 +16,6 @@
 .queue-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .queue-card-actions a { color: var(--accent); }
 .queue-cards-more { margin-top: 10px; }
+/* These need no reason, only the place where they wait. */
+.queue-cards[data-queue='finished'] li > div:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.queue-cards[data-queue='finished'] li small { flex: none; }

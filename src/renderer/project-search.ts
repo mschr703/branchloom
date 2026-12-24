@@ -1,3 +1,4 @@
+import { isQueueRoute } from '../shared/queue-route';
 import type { PlanSummary } from '../shared/team-workflow-plan';
 import { languageLocale, type LanguagePreference } from './language';
 import { searchText } from './search-language';
@@ -92,7 +93,7 @@ export function projectSearchIndex(snapshot: ProjectSnapshot, language: Language
       context: `Memory${note.tags.length ? ` · ${note.tags.slice(0, 3).join(', ')}` : ''}`,
       snippet: note.body, searchable: `${note.body} ${note.tags.join(' ')}`, updatedAt: note.updatedAt,
     })),
-    ...snapshot.workflows.map((workflow) => ({
+    ...snapshot.workflows.filter(workflow => !isQueueRoute(workflow)).map((workflow) => ({
       kind: 'workflow' as const, id: workflow.id, title: workflow.name,
       context: `Workflow · ${workflowLabels(language)(workflow.state)}`,
       snippet: `${t('cards')} ${workflow.cardIds.length} · ${t('steps')} ${workflow.steps.length}`,

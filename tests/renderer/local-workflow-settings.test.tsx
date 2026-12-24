@@ -10,7 +10,7 @@ const column = (id: string, name: string, position: number, rule = {}) => ({ id,
   autoStart: false, agentId: null, model: null, effort: null, ...rule });
 const queue = { projectId: 'p', state: 'paused', templateWorkflowId: null, activeWorkflowId: null, pauseReason: null,
   completedCount: 0, updatedAt: null, continueBlocked: true };
-const snapshot = { project, agents: [agent], cards: [], sessions: [], notes: [], workflows: [{ id: 'one' }, { id: 'two' }], queue,
+const snapshot = { project, agents: [agent], cards: [], sessions: [], notes: [], workflows: [{ id: 'one', cardIds: ['c'] }, { id: 'two', cardIds: ['d'] }, { id: 'automatic', cardIds: [] }], queue,
   columns: [column('b', 'Building', 1, { agentId: 'a', autoStart: true, model: 'column-model', effort: 'high' }),
     column('t', 'To Do', 0), column('r', 'Checking', 2, { agentId: 'a' }), column('g', 'Gone', 3, { agentId: 'missing', autoStart: true })] };
 let host: HTMLDivElement;
@@ -38,7 +38,7 @@ afterEach(async () => {
 it('shows the rules the board already uses, in board order and with the origin of the model', async () => {
   await render(); await open();
   expect([...panel().querySelectorAll('dl:last-of-type dt')].map(item => item.textContent)).toEqual(['To Do', 'Building', 'Checking', 'Gone']);
-  expect(row('Automatische Warteschlange')?.textContent).toBe('Pausiert');
+  expect(row('Automatik')?.textContent).toBe('Pausiert');
   expect(row('Gespeicherte Workflows')?.textContent).toBe('2');
   expect(row('To Do')?.textContent).toBe('Noch kein Agent zugewiesen.');
   expect(row('Building')?.textContent).toMatch(/Agent sofort starten.*column-model.*High.*Modell aus der Spalte/);
@@ -62,7 +62,7 @@ it('reads the rules again whenever the section is opened', async () => {
   read.mockResolvedValue({ ...snapshot, queue: { ...queue, state: 'off', continueBlocked: false } });
   await act(async () => host.querySelector<HTMLButtonElement>('#settings-tab-app')!.click());
   await open();
-  expect(row('Automatische Warteschlange')?.textContent).toBe('Aus');
+  expect(row('Automatik')?.textContent).toBe('Aus');
   expect(panel().textContent).not.toContain('Bei blockierten Karten');
 });
 

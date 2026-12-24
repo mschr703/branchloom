@@ -1,0 +1,73 @@
+.queue-switch { display: inline-flex; align-items: center; gap: 7px; flex: none; min-height: 32px; padding: 5px 9px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.queue-switch:hover { border-color: var(--border); background: var(--surface); color: var(--text); }
+.queue-switch[data-state='running'] { border-color: var(--border); background: var(--surface); color: var(--text); }
+.queue-switch b { font-weight: 650; font-variant-numeric: tabular-nums; }
+.queue-switch[data-state='running'] svg { color: var(--success, #2f7d4f); }
+.queue-switch:focus-visible, .queue-switch-dialog :is(button, select):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.queue-switch-dialog { width: min(600px, calc(100vw - 32px)); max-width: none; max-height: min(820px, calc(100dvh - 32px)); margin: auto; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); overflow: auto; overflow-wrap: anywhere; }
+.queue-switch-dialog::backdrop { background: rgb(17 22 18 / 34%); }
+.queue-switch-dialog > form { display: grid; gap: 18px; padding: 18px 24px 0; }
+.queue-switch-dialog > form > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.queue-switch-dialog > form > header h2 { margin: 0; font-size: 18px; font-weight: 650; line-height: 1.3; }
+.queue-switch-dialog > form > header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.queue-switch-dialog form > p { margin: 0; font-size: 13px; line-height: 1.5; }
+
+.queue-switch-count { min-width: 0; margin: 0; padding: 0; border: 0; }
+.queue-switch-count legend { margin-bottom: 8px; padding: 0; color: var(--muted); font-size: 13px; }
+.queue-switch-count > div { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.queue-switch-count label { position: relative; display: block; cursor: pointer; }
+.queue-switch-count label + label { border-left: 1px solid var(--border); }
+.queue-switch-count input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.queue-switch-count span { display: grid; place-items: center; min-height: 48px; color: var(--muted); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; transition: background-color 140ms ease, color 140ms ease; }
+.queue-switch-count label:hover span { background: var(--surface-2); color: var(--text); }
+.queue-switch-count input:checked + span { background: var(--accent); color: var(--surface); }
+.queue-switch-count input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: -4px; }
+.queue-switch-count > p { margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+
+.queue-switch-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+.queue-switch-fields label { display: grid; align-content: start; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; }
+.queue-switch-fields :is(select, input) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 38px; font-size: 14px; }
+.queue-switch-fields > :is(.is-wide, .queue-switch-agent, p) { grid-column: 1 / -1; }
+.queue-switch-agent { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+.queue-switch-agent > :not(label) { grid-column: 1 / -1; }
+.queue-switch-fields p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.queue-switch-route { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); }
+.queue-switch-route strong { color: var(--text); font-weight: 600; }
+.queue-switch-route span { margin-left: auto; font-variant-numeric: tabular-nums; }
+.queue-switch-dialog .queue-cards { margin: 0; }
+
+.queue-switch-next h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.queue-switch-next ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: next; }
+.queue-switch-next li { display: flex; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; line-height: 1.45; counter-increment: next; }
+.queue-switch-next li::before { content: counter(next); color: var(--muted); font-variant-numeric: tabular-nums; }
+.queue-switch-next p { margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+
+.queue-switch-dialog > form > footer { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 -24px; padding: 12px 24px; border-top: 1px solid var(--border); background: var(--surface); }
+.queue-switch-dialog > form > footer > span { flex: 1; }
+.queue-switch-dialog > form > footer button { min-height: 36px; }
+/* The check before the start takes the place of this dialog. */
+.queue-switch-dialog:has(> .modal-backdrop) { border-color: transparent; background: transparent; }
+.queue-switch-dialog:has(> .modal-backdrop) > form { visibility: hidden; }
+.queue-switch-dialog > .modal-backdrop { background: transparent; }
+
+.queue-summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--border); }
+.queue-summary h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.queue-summary p { margin: 3px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.queue-summary[data-state='running'] p { color: var(--text); font-variant-numeric: tabular-nums; }
+.queue-summary button { flex: none; }
+
+@media (max-width: 1180px) { .board-header-tools .queue-switch:not([data-state='running'], [data-state='paused']) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+@media (max-width: 560px) {
+  .queue-switch-dialog > form { padding: 16px 16px 0; }
+  .queue-switch-dialog > form > footer { margin: 0 -16px; padding: 12px 16px; }
+  .queue-switch-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .queue-switch-dialog[open]::backdrop { animation: queue-switch-in 160ms ease; }
+  .queue-switch-next li { animation: queue-switch-in 200ms ease backwards; }
+  .queue-switch-next li:nth-child(2) { animation-delay: 30ms; }
+  .queue-switch-next li:nth-child(3) { animation-delay: 60ms; }
+  .queue-switch-next li:nth-child(4) { animation-delay: 90ms; }
+}
+@keyframes queue-switch-in { from { opacity: 0; } }

@@ -1902,6 +1902,7 @@ function installIpc(): void {
     queueEngine.onBoardChanged(result.projectId);
     return result;
   });
+  bind('saveQueueRoute', (input: Parameters<StudioAPI['saveQueueRoute']>[0]) => db.saveQueueRoute(input));
   bind('deleteDraftWorkflow', (id: string) => {
     const projectId = db.deleteDraftWorkflow(id);
     queueEngine.onBoardChanged(projectId);

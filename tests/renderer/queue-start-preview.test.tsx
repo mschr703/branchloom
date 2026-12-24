@@ -80,7 +80,7 @@ describe('queue start preview', () => {
     await draw(4);
     expect(option().checked).toBe(false);
     await act(async () => option().click());
-    await act(async () => button('Queue starten').click());
+    await act(async () => button('Starten').click());
     expect(setProjectQueue).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', state: 'running',
       templateWorkflowId: 'route', durationHours: 4, endAt: undefined, reviewToken: 'stop', requestStopAtDeadline: true });
   });
@@ -234,7 +234,7 @@ describe('queue start preview', () => {
     expect(host?.textContent).toContain('Integration bleibt manuell');
     expect(host?.textContent).toContain('1 Agentenschritt ohne Einzelklick konfiguriert');
     expect(studio.setProjectQueue).not.toHaveBeenCalled();
-    await act(async () => button('Queue starten').click());
+    await act(async () => button('Starten').click());
     expect(studio.setProjectQueue).toHaveBeenCalledOnce();
     expect(studio.setProjectQueue.mock.calls[0]?.[0]).toMatchObject({ projectId: 'project', state: 'running', templateWorkflowId: 'route' });
   });
@@ -243,11 +243,11 @@ describe('queue start preview', () => {
     let mode: 'workspace' | 'full' = 'workspace';
     const studio = await mount(() => mode);
     mode = 'full';
-    await act(async () => button('Queue starten').click());
+    await act(async () => button('Starten').click());
     expect(studio.setProjectQueue).not.toHaveBeenCalled();
     expect(host?.textContent).toContain('Projekt, Route oder Einstellungen haben sich geändert');
     expect(host?.textContent).toContain('Voller CLI-Zugriff');
-    await act(async () => button('Queue starten').click());
+    await act(async () => button('Starten').click());
     expect(studio.setProjectQueue).toHaveBeenCalledOnce();
   });
 
@@ -257,10 +257,10 @@ describe('queue start preview', () => {
       () => ({ ...snapshot, queue: { ...snapshot.queue, autoTest } }));
     expect(host?.textContent).toContain('Kein automatischer npm-Test');
     autoTest = true;
-    await act(async () => button('Queue starten').click());
+    await act(async () => button('Starten').click());
     expect(studio.setProjectQueue).not.toHaveBeenCalled();
     expect(host?.textContent).toContain('Freigegebenes npm-Skript vor der nächsten Karte');
-    await act(async () => button('Queue starten').click());
+    await act(async () => button('Starten').click());
     expect(studio.setProjectQueue).toHaveBeenCalledOnce();
   });
 
@@ -270,10 +270,10 @@ describe('queue start preview', () => {
       () => ({ ...snapshot, queue: { ...snapshot.queue, autoResumeAfterRestart } }));
     expect(host?.textContent).toContain('Nach App-Neustart bleibt die Queue angehalten');
     autoResumeAfterRestart = true;
-    await act(async () => button('Queue starten').click());
+    await act(async () => button('Starten').click());
     expect(studio.setProjectQueue).not.toHaveBeenCalled();
     expect(host?.textContent).toContain('Eine ruhende Queue darf nach App-Neustart');
-    await act(async () => button('Queue starten').click());
+    await act(async () => button('Starten').click());
     expect(studio.setProjectQueue).toHaveBeenCalledOnce();
   });
 
@@ -285,7 +285,7 @@ describe('queue start preview', () => {
 
   it('keeps the dialog open and reports a rejected start', async () => {
     await mount(() => 'workspace', vi.fn(async () => { throw new Error('Queue is offline'); }));
-    await act(async () => button('Queue starten').click());
+    await act(async () => button('Starten').click());
     expect(host?.getAttribute('role')).toBeNull();
     expect(host?.querySelector('[role="dialog"]')).not.toBeNull();
     expect(host?.querySelector('[role="alert"]')?.textContent).toContain('Queue is offline');
@@ -299,7 +299,7 @@ describe('queue start preview', () => {
       return 'workspace';
     });
     expect(host?.querySelector('[role="alert"]')?.textContent).toContain('Rights unavailable');
-    expect(button('Queue starten').disabled).toBe(true);
+    expect(button('Starten').disabled).toBe(true);
     await act(async () => button('Erneut laden').click());
     expect(host?.textContent).toContain('Codex: Projektmodus');
     expect(studio.setProjectQueue).not.toHaveBeenCalled();
@@ -315,7 +315,7 @@ describe('queue start preview', () => {
 
   it('keeps keyboard focus within the start review', async () => {
     await mount(() => 'workspace');
-    button('Queue starten').focus();
+    button('Starten').focus();
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })));
     expect(document.activeElement).toBe(host?.querySelector('[aria-label="Schließen"]'));
   });
@@ -340,7 +340,7 @@ describe('queue start preview', () => {
     await act(async () => button('Queue aktivieren').click());
     expect(host?.textContent).toContain('Projektlauf prüfen');
     expect(start).not.toHaveBeenCalled();
-    await act(async () => button('Queue starten').click());
+    await act(async () => button('Starten').click());
     expect(start).toHaveBeenCalledOnce();
   });
 
@@ -376,7 +376,7 @@ describe('queue start preview', () => {
     expect(preview).toHaveBeenCalledWith({ projectId: 'project', templateWorkflowId: route.id, durationHours: hours, endAt });
     expect(start).not.toHaveBeenCalled();
     vi.setSystemTime(new Date(2026, 10, 26, 16));
-    await act(async () => button(language === 'de' ? 'Queue starten' : 'Start queue').click());
+    await act(async () => button(language === 'de' ? 'Starten' : 'Start').click());
     expect(start).toHaveBeenCalledWith({ projectId: 'project', state: 'running', templateWorkflowId: route.id,
       durationHours: hours, endAt, reviewToken: 'synthetic-token' });
   });

@@ -94,7 +94,7 @@ export interface CommandTerminal { id: string; projectId: string; shell: Command
 export interface CommandTerminalTarget { cardId: string; cardTitle: string; branch: string; path: string }
 export interface CommandTerminalEvent { terminalId: string; projectId: string; type: 'output' | 'state'; data: string; state?: SessionState }
 export interface SessionSearchHit { sessionId: string; cardId: string; cardTitle: string; agentName: string; startedAt: string; snippet: string }
-export interface WorkflowStep { id: string; columnId: string; agentId: string | null; requireApproval: boolean; model?: string | null; effort?: ColumnEffort | null; useWorktree?: boolean; parallel?: boolean; qualityReview?: boolean }
+export interface WorkflowStep { id: string; columnId: string; agentId: string | null; requireApproval: boolean; model?: string | null; effort?: ColumnEffort | null; useWorktree?: boolean; parallel?: boolean; qualityReview?: boolean; /** An agent chosen for the card comes before the one of this step. */ cardAgentFirst?: boolean }
 export interface WorkflowStepHaltpoint { id: string; afterStepIndex: number; stepId: string; state: 'requested' | 'reached'; requestedAt: string; reachedAt: string | null }
 export interface Workflow { cardReview?: { stamp: string; cardId: string; revision: number; criteria: string[] }; plan?: import('./workflow-plan').WorkflowPlanMember; id: string; projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[]; state: WorkflowState; currentStep: number; haltpoint?: WorkflowStepHaltpoint; slotWait?: import('./device-runs').SlotWaitReason; limitWait?: import('./usage-limit').LimitWait; pauseReason?: 'approval' | 'manual' | 'review' | 'wireframe' | 'haltpoint' | 'user'; startError?: { message: string; at: string }; queueSkip?: { reason: string; at: string }; /** The queue went on without this card. Its route can still be continued. */ queueHold?: { reason: string; at: string }; createdAt: string; updatedAt: string }
 export interface ProjectQueue { projectId: string; state: QueueState; templateWorkflowId: string | null; activeWorkflowId: string | null; /** All routes the queue is working on. `activeWorkflowId` is the first of them. */ activeWorkflowIds?: string[]; pauseReason: string | null; completedCount: number; updatedAt: string | null; continueBlocked?: boolean; autoResumeIdle?: boolean; autoResumeAfterRestart?: boolean; autoTest?: boolean; autoQa?: boolean; autoIntegrateUnreviewed?: boolean; autoApproveRouteSteps?: boolean; runUntil?: string | null; requestStopAtDeadline?: true }
@@ -867,6 +867,8 @@ export interface StudioAPI {
   createWorkflow(input: { projectId: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Promise<Workflow>;
   updateDraftWorkflow(input: { id: string; name: string; cardIds: string[]; steps: WorkflowStep[] }): Promise<Workflow>;
   deleteDraftWorkflow(id: string): Promise<string>;
+  /** Saves the route of the plain queue switch. The queue must be off. Nothing starts. */
+  saveQueueRoute(input: import('./queue-route').QueueRouteInput): Promise<Workflow>;
   setWorkflowState(input: { id: string; state: 'running' | 'paused'; expected?: Pick<Workflow, 'state' | 'currentStep' | 'pauseReason' | 'updatedAt'> & { cardStamp?: string } }): Promise<Workflow>;
   setWorkflowStepHaltpoint(input: { id: string; afterStepIndex: number | null }): Promise<Workflow>;
   workflowRunEvidence(input: { projectId: string; workflowId: string }): Promise<import('./workflow-evidence').WorkflowRunEvidence>;

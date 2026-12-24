@@ -43,7 +43,7 @@ async function board(initial = base, layout: 'kanban' | 'table' = 'kanban', owne
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const shared = vi.fn((input: { workspaceId: string; expectedMemberId: string; request: ReferenceRequest }) => request(input.request));
   const onTeamCardChanged = vi.fn(async () => undefined);
-  vi.stubGlobal('studio', { localCardReferences: request, teamCardReferences: shared,
+  vi.stubGlobal('studio', { queueOutlook: async () => null, localCardReferences: request, teamCardReferences: shared,
     hostedTeamMemberActivity: async () => ownerMemberId ? { ownerMemberId, observedAt: stamp, runs: [] } : null,
     cardRunGate: async (cardId: string) => ({ projectId: 'p', cardId, dependencies: [] }) });
   saveBoardLayout(localStorage, 'p', layout);

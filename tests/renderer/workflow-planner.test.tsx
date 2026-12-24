@@ -25,7 +25,7 @@ describe('workflow planner', () => {
     expect(html).toContain('Spaltenfolge anlegen');
     expect(html).toContain('Neuer Workflow');
     expect(html).toContain('Route mit einem Agenten entwerfen');
-    expect(html).toContain('Automatische Warteschlange');
+    expect(html).toContain('Karten automatisch abarbeiten');
     expect(html).toContain('Branchloom nimmt dann freie To-Do-Karten von selbst auf und hält die eingestellte Zahl am Laufen');
   });
 

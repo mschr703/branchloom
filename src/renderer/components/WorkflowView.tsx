@@ -2,10 +2,12 @@ import { useUiLanguage } from '../ui-language';
 import { deadlineError, workflowLabels } from './workflow-language';
 import { activityText } from './activity-language';
 import { deviceRunCopy } from './device-runs-language';
+import { workflowPauseAction, workflowPauseDescription } from './workflow-pause';
+import { QueueSwitchDialog, runningQueueCards } from './QueueSwitch';
+import { queueSwitchText } from './queue-switch-language';
+import { isQueueRoute } from '../../shared/queue-route';
 import { queueWorkflowIds, type QueueOutlook } from '../../shared/queue-cards';
 import { QUEUE_AT_LIMIT } from '../../shared/usage-limit';
-import { limitDescription } from './UsageLimit';
-import { usageLimitCopy } from './usage-limit-language';
 import { FixedCardAgents } from './CardAgentChoice';
 import { FlowWorkspaces } from './CardWorkspace';
 import { AgentIdentity } from './AgentIdentity';
@@ -28,39 +30,11 @@ import { QueueResultsPanel } from './QueueResultsPanel';
 import { QueueNextCards, QueueTakenCards, QueueWidthField } from './QueueCards';
 import { QueueStartPreview } from './QueueStartPreview';
 import { queueCardsText } from './queue-cards-language';
-import { ProjectViewTabs, type PlanningView } from './ProjectViewTabs';
 import { parseQueueDeadline, queueDurationHours } from '../../shared/queue-deadline';
 import '../queue-preview.css';
 import './workflow-workbench.css';
 
-interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openWorkflow?: { id: string; token: number } | null; openPlan?: { id: string; token: number } | null; queueCommand?: { text: string; token: number } | null; onQueueCommandHandled?: () => void; onOpenCard?: (cardId: string) => void; onOpenSession?: (sessionId: string) => void; onOpenWorktree?: (cardId: string, target: 'basis' | 'integration') => void; onNavigate?: (view: PlanningView) => void; language?: LanguagePreference }
-
-export function workflowPauseCopy(reason: Workflow['pauseReason'], language: LanguagePreference = 'de'): { description: string; action: string } {
-  const t = workflowLabels(language);
-  if (reason === 'haltpoint') return { description: t('haltpoint'), action: t('resumeAfter') };
-  if (reason === 'approval') return { description: t('approvalRequired'), action: t('approve') };
-  if (reason === 'manual') return { description: t('manualPending'), action: t('complete') };
-  if (reason === 'review') return { description: t('reviewPending'), action: t('restart') };
-  if (reason === 'wireframe') return { description: t('wireframe'), action: t('resumeDesign') };
-  return { description: t('pausedHint'), action: t('resume') };
-}
-
-/** What the button of a paused workflow does. */
-export function workflowPauseAction(workflow: Workflow, language: LanguagePreference = 'de'): string {
-  return workflow.limitWait ? usageLimitCopy(language).now : workflowPauseCopy(workflow.pauseReason, language).action;
-}
-
-export function workflowPauseDescription(workflow: Workflow, language: LanguagePreference = 'de'): string {
-  const t = workflowLabels(language);
-  if (workflow.limitWait) return limitDescription(language, workflow.limitWait);
-  if (workflow.startError && /Team-(?:Absprache|Memory)/i.test(workflow.startError.message))
-    return shownFailure(language, workflow.startError.message) + t('checkMemory');
-  if (workflow.startError && (workflow.pauseReason === 'review' || workflow.pauseReason === 'manual'))
-    return shownFailure(language, workflow.startError.message);
-  return workflow.startError
-    ? t('startError', shownFailure(language, workflow.startError.message))
-    : workflowPauseCopy(workflow.pauseReason, language).description;
-}
+interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openWorkflow?: { id: string; token: number } | null; openPlan?: { id: string; token: number } | null; queueCommand?: { text: string; token: number } | null; onQueueCommandHandled?: () => void; onOpenCard?: (cardId: string) => void; onOpenSession?: (sessionId: string) => void; onOpenWorktree?: (cardId: string, target: 'basis' | 'integration') => void; language?: LanguagePreference }
 
 export function orderedStepColumns(columns: Column[], selectedIds: string[], previousSteps: WorkflowStep[] = []): Column[] {
   const previous = new Map(previousSteps.map((step, index) => [step.columnId, index]));
@@ -98,7 +72,7 @@ export function stepsFromForm(
   }));
 }
 
-export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflow, openPlan, queueCommand, onQueueCommandHandled, onOpenCard, onOpenSession, onOpenWorktree, onNavigate, language: preference }: Props) {
+export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflow, openPlan, queueCommand, onQueueCommandHandled, onOpenCard, onOpenSession, onOpenWorktree, language: preference }: Props) {
   const plannerSection = useRef<HTMLDetailsElement>(null);
   const queueSection = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
@@ -245,12 +219,22 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
     if (result) { setSkipWorkflowId(null); setSkipReason(''); }
   }
 
+  function openRules() {
+    const rules = queueSection.current!;
+    rules.open = true;
+    rules.scrollIntoView({ block: 'start' });
+    rules.querySelector('summary')!.focus();
+  }
+
   async function deleteDraftWorkflow() {
     if (!deleteWorkflowId || deleteWorkflow?.state !== 'draft') return;
     const result = await mutate(() => window.studio.deleteDraftWorkflow(deleteWorkflowId));
     if (result) setDeleteWorkflowId(null);
   }
 
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const q = queueSwitchText.speak(language);
+  const listed = snapshot.workflows.filter(item => !isQueueRoute(item));
   const queueWaitsForLimit = snapshot.queue.pauseReason?.startsWith(QUEUE_AT_LIMIT)
     && snapshot.workflows.some(workflow => activeIds.includes(workflow.id) && workflow.limitWait);
   const queueActions = (
@@ -261,8 +245,14 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
   );
 
   return <div className="standard-page workflow-workbench">
-    <ProjectViewTabs active="workflows" onNavigate={(view) => onNavigate?.(view)} disabled={!onNavigate} language={language} />
-    <WorkflowPlanLibrary heading key={snapshot.project.id} snapshot={snapshot} mutate={mutate} language={language}
+    <WorkflowPlanLibrary heading below={<section className="queue-summary" aria-label={q('Karten automatisch abarbeiten')} data-state={snapshot.queue.state}>
+      <div><h3>{q('Karten automatisch abarbeiten')}</h3>
+        <p>{snapshot.queue.state === 'off' ? q('Wird eine Karte fertig, startet die nächste aus To Do.')
+          : snapshot.queue.state === 'paused' ? q('Automatik pausiert')
+            : outlook ? q('{0} von {1} Karten laufen', runningQueueCards(snapshot), outlook.width.cards) : t('active')}</p></div>
+      <button type="button" className="secondary-button" aria-haspopup="dialog" onClick={() => setSwitchOpen(true)}>
+        {snapshot.queue.state === 'off' ? <Play size={15} aria-hidden="true" /> : null}{q(snapshot.queue.state === 'off' ? 'Einschalten' : 'Ansehen')}</button>
+    </section>} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} language={language}
       registerLeaveGuard={registerLeaveGuard} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenWorktree={onOpenWorktree} pauseCopy={flow => ({
         action: workflowPauseAction(flow, language), description: workflowPauseDescription(flow, language),
       })} />
@@ -271,12 +261,14 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       <WorkflowPlanner language={language} snapshot={snapshot} mutate={mutate} openPlan={openPlan} />
     </details>
 
+    {switchOpen ? <QueueSwitchDialog key={'switch-' + snapshot.project.id} snapshot={snapshot} mutate={mutate} language={language} onOpenCard={onOpenCard}
+      onOpenRules={openRules} onClose={() => setSwitchOpen(false)} /> : null}
     {skipWorkflowId ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSkipWorkflowId(null); }}><form className="dialog" onSubmit={(event) => void skipQueuedCard(event)}><div className="dialog-heading"><div><small>{t('queueDecision')}</small><h2>{t('skip')}</h2></div><button className="icon-button" type="button" onClick={() => setSkipWorkflowId(null)} aria-label={t('close')}>×</button></div><p><strong>{skipCardTitle}</strong></p><p>{t('skipInfo')}</p><label>{t('reason')}<textarea autoFocus required minLength={3} maxLength={500} rows={3} value={skipReason} onChange={(event) => setSkipReason(event.target.value)} placeholder={t('reasonHint')} /></label><div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setSkipWorkflowId(null)}>{t('cancel')}</button><button className="primary-button" type="submit" disabled={skipReason.trim().length < 3}>{t('skip')}</button></div></form></div> : null}
     {queueStartRequest?.projectId === snapshot.project.id ? <QueueStartPreview {...queueStartRequest} language={language} mutate={mutate} onClose={closeQueueStart} /> : null}
     {deleteWorkflow ? <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDeleteWorkflowId(null); }}><div className="dialog" role="dialog" aria-modal="true" aria-label={t('deleteTitle')}><div className="dialog-heading"><div><small>{t('deleteHeading')}</small><h2>{t('deleteQuestion')}</h2></div><button className="icon-button" type="button" onClick={() => setDeleteWorkflowId(null)} aria-label={t('close')}>×</button></div><p><strong>{deleteWorkflow.name}</strong></p><p>{t('deleteHint')}</p><div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setDeleteWorkflowId(null)}>{t('cancel')}</button><button className="danger-button" type="button" onClick={() => void deleteDraftWorkflow()}>{t('deleteForever')}</button></div></div></div> : null}
 
     <details ref={queueSection} id="workflow-queue" key={'queue-' + snapshot.project.id} className="wf-queue-disclosure" aria-label={t('queue')}>
-      <summary>{t('queue')} <span className={`state-badge ${snapshot.queue.state === 'off' ? 'draft' : snapshot.queue.state}`}>{snapshot.queue.state === 'running' ? t('active') : snapshot.queue.state === 'paused' ? t('paused') : t('off')}</span></summary>
+      <summary>{q('Tests und weitere Regeln')}</summary>
       <section className="workflow-card">
         <p>{t('queueHint')}</p>
         {snapshot.queue.state === 'running' && queueActions}
@@ -306,11 +298,11 @@ export function WorkflowView({ snapshot, mutate, registerLeaveGuard, openWorkflo
       </section>
     </details>
 
-    <div className="workflow-list-heading"><h3>{t('saved')}</h3><span>{snapshot.workflows.length}</span>
+    <div className="workflow-list-heading"><h3>{t('saved')}</h3><span>{listed.length}</span>
       <button className="secondary-button" type="button" onClick={newDraft}>
         <Plus size={16} />{t('manual')}</button>
     </div>
-    {snapshot.workflows.length > 0 && <div className="workflow-list">{[...snapshot.workflows].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((workflow) => <article className={openWorkflow?.id === workflow.id ? 'workflow-card search-target' : 'workflow-card'} id={`workflow-${workflow.id}`} tabIndex={-1} key={workflow.id}><div className="workflow-card-top"><div><span className="workflow-kicker"><GitBranch size={14} /> {t('workflow')}</span><h3>{workflow.name}</h3><p>{t('counts', workflow.cardIds.length, workflow.steps.length)}</p></div><span className={`state-badge ${workflow.slotWait ? 'draft' : workflow.state}`}>{workflow.slotWait ? activityText[language].slotWait : workflow.state === 'running' ? t('running') : workflow.queueSkip ? t('skipped') : workflow.queueHold ? queueCardsText.text(language, 'Zur Seite gelegt') : workflow.state === 'paused' ? t('paused') : workflow.state === 'done' ? t('done') : workflow.state === 'cancelled' ? t('cancelled') : t('draft')}</span></div><div className="workflow-route">{workflow.steps.map((step, index) => {
+    {listed.length > 0 && <div className="workflow-list">{[...listed].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((workflow) => <article className={openWorkflow?.id === workflow.id ? 'workflow-card search-target' : 'workflow-card'} id={`workflow-${workflow.id}`} tabIndex={-1} key={workflow.id}><div className="workflow-card-top"><div><span className="workflow-kicker"><GitBranch size={14} /> {t('workflow')}</span><h3>{workflow.name}</h3><p>{t('counts', workflow.cardIds.length, workflow.steps.length)}</p></div><span className={`state-badge ${workflow.slotWait ? 'draft' : workflow.state}`}>{workflow.slotWait ? activityText[language].slotWait : workflow.state === 'running' ? t('running') : workflow.queueSkip ? t('skipped') : workflow.queueHold ? queueCardsText.text(language, 'Zur Seite gelegt') : workflow.state === 'paused' ? t('paused') : workflow.state === 'done' ? t('done') : workflow.state === 'cancelled' ? t('cancelled') : t('draft')}</span></div><div className="workflow-route">{workflow.steps.map((step, index) => {
       const agent = snapshot.agents.find((item) => item.id === step.agentId);
       return <div className={index === workflow.currentStep && workflow.state === 'paused' ? 'route-step paused' : index === workflow.currentStep && workflow.state === 'running' ? 'route-step current' : 'route-step'} aria-current={index === workflow.currentStep && (workflow.state === 'paused' || workflow.state === 'running') ? 'step' : undefined} key={step.id}><span className="route-number">{index + 1}</span><span><strong>{columns.find((column) => column.id === step.columnId)?.name ?? t('removedColumn')}</strong><small>{agent ? <AgentIdentity agent={agent} /> : t('noAgent')}{step.model ? ` · ${step.model}` : ''}{step.effort ? ` · ${levelName(step.effort, language)}` : ''}{step.useWorktree ? t('treeMark') : ''}{step.parallel ? t('parallelMark') : ''}{step.qualityReview ? t('reviewMark') : ''}{step.requireApproval ? t('approveMark') : ''}{workflow.plan?.instructions[index] && <span className="wf-plan-instruction">{workflow.plan.instructions[index]}</span>}{index === workflow.currentStep && workflow.state === 'paused' ? t('pausedMark') : ''}</small></span>{index < workflow.steps.length - 1 ? <ArrowRight size={16} /> : null}</div>;
     })}</div>

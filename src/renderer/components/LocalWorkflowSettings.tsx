@@ -1,3 +1,4 @@
+import { isQueueRoute } from '../../shared/queue-route';
 import { useEffect, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { columnRules } from '../../shared/phase-rules';
@@ -62,7 +63,7 @@ export function LocalWorkflowSettings({ projectId, path, language, onOpenWorkflo
     </div> : !snapshot ? <p role="status">{t.workflowRulesLoading}</p> : <>
       <p>{t.workflowRulesHint}</p>
       <dl>
-        <div><dt>{flow('saved')}</dt><dd>{snapshot.workflows.length}</dd></div>
+        <div><dt>{flow('saved')}</dt><dd>{snapshot.workflows.filter(item => !isQueueRoute(item)).length}</dd></div>
         <div><dt>{flow('queue')}</dt>
           <dd>{flow(!queue || queue.state === 'off' ? 'off' : queue.state === 'running' ? 'active' : 'paused')}</dd></div>
       </dl>

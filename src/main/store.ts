@@ -1,3 +1,4 @@
+import { isTodoColumn, type QueueRouteInput } from '../shared/queue-route';
 import { cardSessionOccupied, occupiedSessions, pendingExits } from './local-session-occupancy';
 import Database from 'better-sqlite3';
 import { isMainThread } from 'node:worker_threads';
@@ -42,6 +43,7 @@ import { cardWorkspaces, installCardWorkspaces } from './card-workspace';
 import { installPhaseRules, phaseRuns, phaseWaits, projectPhaseRules, requirePhaseApproval, stepNeedsApproval } from './phase-rules';
 import { queueMissingCode, queueMissingCodeText, type QueueMissingCode } from './queue-git-dependencies';
 import { openQueueHolds } from './queue-holds';
+import { hasCommit } from './queue-width';
 import { installApiContracts } from './api-contract';
 import { installRequirementConflicts } from './requirement-conflicts';
 import { installTaskRevisions } from './task-revisions';
@@ -1047,6 +1049,9 @@ export class StudioStore {
       if (columns.length <= 1) throw new Error('Die letzte Board-Spalte kann nicht gelöscht werden.');
       if (trashSummary(this.db, target.projectId)?.columnIds.includes(id)) throw new Error('Stelle zuerst die Karten dieser Spalte im Papierkorb wieder her.');
       if (this.db.prepare('SELECT 1 FROM cards WHERE column_id = ? LIMIT 1').get(id)) throw new Error('Spalte enthält noch aktive oder archivierte Karten.');
+      // Without its column the plain switch of the queue is simply not set up any more.
+      if (this.projectQueue(target.projectId).state === 'off') for (const { id: route } of this.db.prepare(`SELECT id FROM workflows w WHERE project_id = ? AND card_ids_json = '[]' AND state = 'draft'
+        AND EXISTS (SELECT 1 FROM json_each(w.steps_json) step WHERE json_extract(step.value, '$.columnId') = ?)`).all(target.projectId, id) as Array<{ id: string }>) this.deleteDraftWorkflow(route);
       const workflows = this.db.prepare('SELECT steps_json FROM workflows WHERE project_id = ?').all(target.projectId) as Array<{ steps_json: string }>;
       if (workflows.some((row) => parseArray<WorkflowStep>(row.steps_json).some((step) => step.columnId === id))) throw new Error('Spalte wird noch von einem Workflow verwendet.');
       if (target.name.trim().toLocaleLowerCase('de-DE') === 'to do' && this.projectQueue(target.projectId).state !== 'off') throw new Error('To-Do-Spalte erst nach Ausschalten der Warteschlange löschen.');
@@ -1665,6 +1670,28 @@ export class StudioStore {
       this.db.prepare("UPDATE workflow_step_haltpoints SET state = 'cancelled', closed_at = ? WHERE workflow_id = ? AND state = 'requested'").run(now(), old.id);
       this.db.prepare('UPDATE workflows SET name = ?, card_ids_json = ?, steps_json = ?, updated_at = ? WHERE id = ?').run(trimmed(input.name, 'Workflow name'), json(input.cardIds), json(steps), now(), old.id);
       return this.workflow(old.id);
+    }).immediate();
+  }
+  saveQueueRoute(input: QueueRouteInput): Workflow {
+    return this.db.transaction(() => {
+      this.project(input.projectId);
+      if (this.projectQueue(input.projectId).state !== 'off') throw new Error('Schalte die Warteschlange zuerst aus.');
+      if (!input.agentId) throw new Error('Wähle einen Agenten für die Warteschlange.');
+      if (input.workColumnId === input.doneColumnId || [input.workColumnId, input.doneColumnId].some(id => isTodoColumn(this.column(id))))
+        throw new Error('Wähle zwei verschiedene Spalten hinter To Do.');
+      const steps = this.validatedWorkflowSteps(input.projectId, [
+        { id: randomUUID(), columnId: input.workColumnId, agentId: input.agentId, model: input.model, effort: input.effort, requireApproval: false, cardAgentFirst: true },
+        { id: randomUUID(), columnId: input.doneColumnId, agentId: null, requireApproval: false },
+      ]);
+      const name = trimmed(input.name, 'Workflow name'), stamp = now();
+      const old = this.db.prepare("SELECT id FROM workflows WHERE project_id = ? AND card_ids_json = '[]' AND state = 'draft' ORDER BY rowid LIMIT 1")
+        .pluck().get(input.projectId) as string | undefined;
+      const id = old ?? randomUUID();
+      if (old) this.db.prepare('UPDATE workflows SET name = ?, steps_json = ?, updated_at = ? WHERE id = ?').run(name, json(steps), stamp, id);
+      else this.db.prepare('INSERT INTO workflows VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, input.projectId, name, '[]', json(steps), 'draft', 0, stamp, stamp);
+      // Every finished card waits for a person in this route. With folders of their own the others need not wait for that.
+      if (hasCommit(this.project(input.projectId).path)) this.setQueueContinueBlocked({ projectId: input.projectId, enabled: true });
+      return this.workflow(id);
     }).immediate();
   }
   deleteDraftWorkflow(id: string): string {

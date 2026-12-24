@@ -56,7 +56,9 @@ export function replacedAgent(board: Board, card: { id: string; columnId: string
 /**
  * A step that only repeats its column leaves the card's choice in force.
  * An agent, model or effort of its own, an independent review and a confirmed plan come first.
+ * The plain switch of the queue only names the agent for cards without a choice of their own.
  */
 export function stepFollowsColumn(step: WorkflowStep, column: Column | undefined, planned = false): boolean {
-  return !planned && !step.qualityReview && step.agentId !== null && step.agentId === column?.agentId && !step.model && !step.effort;
+  return !planned && !step.qualityReview && step.agentId !== null &&
+    (step.cardAgentFirst === true || step.agentId === column?.agentId && !step.model && !step.effort);
 }

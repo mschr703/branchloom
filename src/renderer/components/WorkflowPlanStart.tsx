@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { workflowLabels } from './workflow-language';
 import { linkLabels } from './workflow-link-language';
 import { ArrowRight, Bug, Check, Code, Coins, ListChecks, Monitor, PenTool, Plus, Users } from 'lucide-react';
@@ -13,6 +13,7 @@ type Props = {
   language: LanguagePreference; columns: Column[]; agents?: AgentPreset[]; disabled: boolean;
   onLink?: () => void;
   heading?: boolean;
+  below?: ReactNode;
   illustrate?: boolean;
   onCreate: (example?: WorkflowPlan) => void;
 };
@@ -125,7 +126,7 @@ function Example({ language, columns, agents, onCreate, disabled, kind }: Props 
   </section>;
 }
 
-export function WorkflowPlanStart({ language, columns, agents, disabled, onCreate, onLink, heading, illustrate }: Props) {
+export function WorkflowPlanStart({ language, columns, agents, disabled, onCreate, onLink, heading, below, illustrate }: Props) {
   const t = workflowPlanLabels(language);
   const [starter, choose] = useState<Starter>('empty');
   const w = workflowLabels(language);
@@ -145,6 +146,7 @@ export function WorkflowPlanStart({ language, columns, agents, disabled, onCreat
         <Plus size={16} />{heading ? w('create') : t('newPlan')}</button>
     </div>
   </div>
+  {below}
   {illustrate && columns.length > 0 && <Example kind={starter === 'empty' ? 'game' : starter}
     language={language} columns={columns} agents={agents} disabled={disabled} onCreate={onCreate} />}
   </>;

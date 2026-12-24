@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { WorkflowStepHaltpointControl } from '../../src/renderer/components/WorkflowStepHaltpointControl';
-import { workflowPauseCopy } from '../../src/renderer/components/WorkflowView';
+import { workflowPauseCopy } from '../../src/renderer/components/workflow-pause';
 import type { Column, Workflow } from '../../src/shared/types';
 
 const columns = [{ id: 'build', name: 'Build' }, { id: 'review', name: 'Review' }] as Column[];

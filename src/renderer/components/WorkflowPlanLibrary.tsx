@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Pencil, Trash2 } from 'lucide-react';
 import type { ProjectSnapshot, Workflow } from '../../shared/types';
 import type { ApplyWorkflowPlan, SavedWorkflowPlan, WorkflowPlanTask, WorkflowPlan, WorkflowProfileReview } from '../../shared/workflow-plan';
@@ -25,11 +25,14 @@ import { WorkflowPlanGraph } from './WorkflowPlanGraph';
 import { WorkflowRound } from './WorkflowRound';
 import { WorkflowRoundResults } from './WorkflowRoundResults';
 import { WorkflowPlanEnd } from './WorkflowPlanEnd';
+import { isQueueRoute } from '../../shared/queue-route';
 import { workflowPlanLabels } from './workflow-plan-language';
 import { workflowLabels } from './workflow-language';
 
 interface Props {
   heading?: boolean;
+  /** Stands right below the heading while nothing is being edited. */
+  below?: ReactNode;
   language: LanguagePreference;
   snapshot: ProjectSnapshot;
   mutate: Mutate;
@@ -413,8 +416,8 @@ export function WorkflowPlanLibrary(props: Props) {
         : review ? <Review {...props} plan={review} linked={linked} suggestions={suggestions} onCancel={() => { setSuggestions(undefined); setLinked(undefined); setReview(undefined); setRefresh(value => value + 1); }}
           onApplied={id => { setSuggestions(undefined); setLinked(undefined); setPreferred(id); setReview(undefined); }} />
         : <>
-          <WorkflowPlanStart heading={props.heading} language={language} columns={snapshot.columns} agents={snapshot.agents} disabled={loading || unlinking}
-            illustrate={!items.length && !links.length && !snapshot.workflows.length && !loading && !failed && !locked}
+          <WorkflowPlanStart heading={props.heading} below={props.below} language={language} columns={snapshot.columns} agents={snapshot.agents} disabled={loading || unlinking}
+            illustrate={!items.length && !links.length && !snapshot.workflows.some(item => !isQueueRoute(item)) && !loading && !failed && !locked}
             onLink={() => setPairing(true)}
             onCreate={plan => { setExample(plan); setEdit('new'); }} />
           <WorkflowOrder language={language} rows={links} locked={locked} onEditing={setUnlinking}

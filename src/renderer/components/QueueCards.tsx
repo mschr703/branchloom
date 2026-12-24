@@ -88,14 +88,19 @@ export function QueueNextCards({ outlook, error, language }: { outlook: QueueOut
 /** The cards the queue has taken: those in work and those it went on without. */
 export function QueueTakenCards({ snapshot, language, pauseDescription, onOpenCard, onSkip }: {
   snapshot: ProjectSnapshot; language: LanguagePreference; pauseDescription: (workflow: Workflow) => string;
-  onOpenCard?: (cardId: string) => void; onSkip: (workflowId: string) => void;
+  onOpenCard?: (cardId: string) => void;
+  /** Without it the list only shows where the cards are. */
+  onSkip?: (workflowId: string) => void;
 }) {
   const t = queueCardsText.speak(language), w = workflowLabels(language);
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(false), [allFinished, setAllFinished] = useState(false);
   const active = queueWorkflowIds(snapshot.queue).flatMap(id => snapshot.workflows.find(workflow => workflow.id === id) ?? []);
-  const held = snapshot.workflows.filter(workflow => workflow.queueHold && !workflow.queueSkip)
+  const left = snapshot.workflows.filter(workflow => workflow.queueHold && !workflow.queueSkip)
     .sort((a, b) => b.queueHold!.at.localeCompare(a.queueHold!.at));
-  const skippable = snapshot.queue.state !== 'running' && active.some(workflow => workflow.state === 'paused');
+  // The agent did its part and nothing went wrong. Only a look is missing.
+  const finished = left.filter(workflow => workflow.state === 'paused' && workflow.pauseReason === 'manual' && !workflow.startError && workflow.currentStep === workflow.steps.length - 1);
+  const held = left.filter(workflow => !finished.includes(workflow));
+  const skippable = Boolean(onSkip) && snapshot.queue.state !== 'running' && active.some(workflow => workflow.state === 'paused');
 
   const state = (workflow: Workflow): string => {
     if (workflow.state === 'done') return t(snapshot.sessions.some(session => session.state === 'running' && workflow.cardIds.includes(session.cardId))
@@ -111,8 +116,8 @@ export function QueueTakenCards({ snapshot, language, pauseDescription, onOpenCa
     const title = card?.title ?? workflow.name;
     return <li key={workflow.id}>
       <div>{card && onOpenCard ? <button type="button" className="queue-card-link" onClick={() => onOpenCard(card.id)}>{title}</button> : <span>{title}</span>}<small>{text}</small></div>
-      <div className="queue-card-actions"><a href={`#workflow-${workflow.id}`} aria-label={`${t('Ablauf ansehen')}: ${title}`}>{t('Ablauf ansehen')}</a>
-        {skip ? <button type="button" className="secondary-button small" aria-label={`${t('Endgültig überspringen')}: ${title}`} onClick={() => onSkip(workflow.id)}>{t('Endgültig überspringen')}</button> : null}</div>
+      {onSkip ? <div className="queue-card-actions"><a href={`#workflow-${workflow.id}`} aria-label={`${t('Ablauf ansehen')}: ${title}`}>{t('Ablauf ansehen')}</a>
+        {skip ? <button type="button" className="secondary-button small" aria-label={`${t('Endgültig überspringen')}: ${title}`} onClick={() => onSkip(workflow.id)}>{t('Endgültig überspringen')}</button> : null}</div> : null}
     </li>;
   };
   return <>
@@ -120,6 +125,15 @@ export function QueueTakenCards({ snapshot, language, pauseDescription, onOpenCa
       <strong>{t('In Arbeit')}</strong>
       <ul>{active.map(workflow => row(workflow, state(workflow), skippable && workflow.state === 'paused'))}</ul>
       {skippable ? <p className="section-copy">{w('skipBlocked')}</p> : null}
+    </div> : null}
+    {finished.length ? <div className="queue-cards" data-queue="finished">
+      <strong>{t('Fertig, wartet auf dich')}</strong>
+      <p className="section-copy">{t('Passt das Ergebnis, zieh die Karte in die nächste Spalte.')}</p>
+      <ul>{finished.slice(0, allFinished ? undefined : SHOWN).map(workflow => {
+        const card = snapshot.cards.find(item => item.id === workflow.cardIds[0]);
+        return row(workflow, snapshot.columns.find(column => column.id === card?.columnId)?.name ?? '', false);
+      })}</ul>
+      {finished.length > SHOWN && !allFinished ? <button type="button" className="secondary-button small queue-cards-more" onClick={() => setAllFinished(true)}>{t('Alle {0} zeigen', finished.length)}</button> : null}
     </div> : null}
     {held.length ? <div className="queue-cards" data-queue="held">
       <strong>{t('Zur Seite gelegt')}</strong>

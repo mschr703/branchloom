@@ -30,11 +30,11 @@ describe('planning view navigation', () => {
     expect(english).toContain('>Ideas</button>');
   });
 
-  it('keeps the project switcher visible above the workflow controls', () => {
-    const html = renderToStaticMarkup(<WorkflowView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} onNavigate={() => undefined} />);
-    expect(html).toContain('<span class="is-active" aria-current="page">Workflows</span>');
-    expect(html.indexOf('aria-label="Projektansichten"')).toBeLessThan(html.indexOf('Neuer Workflow'));
-    expect(html).toContain('>Board</button>');
+  it('names the workflow page and leaves switching views to the sidebar', () => {
+    const html = renderToStaticMarkup(<WorkflowView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()} />);
+    expect(html).toContain('<h2>Workflows</h2>');
+    expect(html).not.toContain('aria-label="Projektansichten"');
+    expect(html.indexOf('<h2>Workflows</h2>')).toBeLessThan(html.indexOf('Neuer Workflow'));
   });
 
   it('names the ideas page and leaves switching views to the sidebar', async () => {

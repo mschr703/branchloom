@@ -1,3 +1,4 @@
+import { isQueueRoute } from '../shared/queue-route';
 import { agentCaption, type AgentCaption } from './agent-caption';
 import type { AgentPreset, Card, ProjectSnapshot, Session, Workflow } from '../shared/types';
 
@@ -89,7 +90,7 @@ export function activityItems(snapshot: ProjectSnapshot, now: number, kind: Acti
     if (!previous || session.startedAt > previous.startedAt) latestByCard.set(session.cardId, session);
   }
   const sessions = snapshot.sessions.map((session) => sessionItem(session, cardById, agentById, now, 'session', interrupted.has(session.id)));
-  const workflows = snapshot.workflows.map((workflow): ActivityItem => {
+  const workflows = snapshot.workflows.filter(workflow => !isQueueRoute(workflow)).map((workflow): ActivityItem => {
     const state = workflowStatus(workflow);
     const count = workflow.cardIds.length;
     return { kind: 'workflow', id: workflow.id, targetId: workflow.id, title: workflow.name,

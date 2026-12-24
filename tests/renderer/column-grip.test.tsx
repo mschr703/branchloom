@@ -20,7 +20,7 @@ async function setup() {
   const root = createRoot(host);
   const move = vi.fn(async () => ({ ...columns[0], position: 2 }));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('studio', { reorderColumn: move, hostedTeamMemberActivity: async () => null });
+  vi.stubGlobal('studio', { reorderColumn: move, hostedTeamMemberActivity: async () => null, queueOutlook: async () => null });
   const render = (snapshot: ProjectSnapshot) => act(async () => {
     root.render(<BoardView snapshot={snapshot} mutate={async action => action()} />);
   });

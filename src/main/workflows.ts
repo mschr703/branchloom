@@ -1,3 +1,4 @@
+import { isQueueRoute } from '../shared/queue-route';
 import { basisSessionBlocker, basisWorkflowBlocker } from './worktree-basis-receipts';
 import { stepNeedsApproval } from './phase-rules';
 import { queueWorkflowIds } from '../shared/queue-cards';
@@ -79,6 +80,20 @@ export class WorkflowEngine {
 
   /** IPC plan starts always require the actual displayed card. Queue claims
    * and round starts have their own checked entry points. Stopping stays unconditional. */
+  /** A person moved the card past a last step that has no agent. That is the confirmation this route was waiting for. */
+  finishMovedOn(projectId: string): void {
+    const waiting = this.store.db.prepare(`SELECT DISTINCT w.id FROM workflows w JOIN workflow_progress p ON p.workflow_id = w.id AND p.step_index = w.current_step
+      WHERE w.project_id = ? AND w.state = 'paused' AND p.state = 'manual_wait'`).pluck().all(projectId) as string[];
+    for (const id of waiting) {
+      const flow = this.store.workflow(id), step = flow.steps[flow.currentStep];
+      if (flow.plan || flow.pauseReason !== 'manual' || flow.cardIds.length !== 1 || !step || step.agentId || flow.currentStep !== flow.steps.length - 1) continue;
+      const card = this.store.card(flow.cardIds[0]!);
+      if (card.archivedAt || this.store.column(card.columnId).position <= this.store.column(step.columnId).position) continue;
+      // Another round may hold the project right now. The next change of the board looks again.
+      try { this.setState({ id, state: 'running' }); } catch { /* The route still says that it waits. */ }
+    }
+  }
+
   setStateFromView(input: WorkflowCommand): Workflow {
     if (input.state === 'running' && this.store.workflow(input.id).plan && typeof input.expected?.cardStamp !== 'string')
       throw Error(staleCardReview);
@@ -164,6 +179,7 @@ export class WorkflowEngine {
       if (old.state === 'paused' && this.store.workflowProgress(old.id, old.currentStep).some((row) => row.state === 'running' && row.sessionId && this.store.session(row.sessionId).state === 'running')) {
         throw new Error('Der bisherige Agentenprozess läuft noch. Warte auf sein Ende oder stoppe ihn bewusst, bevor du den Workflow fortsetzt.');
       }
+      if (isQueueRoute(old)) throw new Error('Dieser Ablauf gehört zur Warteschlange. Schalte sie am Board ein.');
       if (old.cardIds.some((cardId) => this.store.card(cardId).archivedAt)) throw new Error('Archivierte Workflow-Karte zuerst wiederherstellen.');
       const overlapping = this.store.snapshot(old.projectId).workflows.find((other) =>
         other.id !== old.id && other.state === 'running' && other.cardIds.some((cardId) => old.cardIds.includes(cardId)));

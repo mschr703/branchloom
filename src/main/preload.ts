@@ -673,6 +673,7 @@ const studio: StudioAPI = {
   createWorkflow: (input) => invoke('createWorkflow', input),
   updateDraftWorkflow: (input) => invoke('updateDraftWorkflow', input),
   deleteDraftWorkflow: (id) => invoke('deleteDraftWorkflow', id),
+  saveQueueRoute: (input) => invoke('saveQueueRoute', input),
   setWorkflowState: (input) => invoke('setWorkflowState', input),
   setWorkflowStepHaltpoint: (input) => invoke('setWorkflowStepHaltpoint', input),
   workflowRunEvidence: (input) => invoke('workflowRunEvidence', input),

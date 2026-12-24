@@ -14,6 +14,8 @@ export const queueCardsText = phraseBook({
   'Schritt {0} von {1} · {2}': ['Step {0} of {1} · {2}', 'Étape {0} sur {1} · {2}', '第 {0} 步，共 {1} 步 · {2}', 'Шаг {0} из {1} · {2}'],
   'Das Ergebnis wird geprüft.': ['The result is being checked.', 'Le résultat est en cours de vérification.', '正在检查结果。', 'Результат проверяется.'],
   'Nach der Prüfung wird nachgebessert.': ['Corrections after the review are in progress.', 'Corrections en cours après la vérification.', '检查后正在修改。', 'Идёт доработка после проверки.'],
+  'Fertig, wartet auf dich': ['Finished, waiting for you', 'Terminées, elles vous attendent', '已完成，等待你查看', 'Готовы, ждут вас'],
+  'Passt das Ergebnis, zieh die Karte in die nächste Spalte.': ['If the result is right, drag the card to the next column.', 'Si le résultat convient, faites glisser la carte dans la colonne suivante.', '如果结果符合要求，请把卡片拖到下一列。', 'Если результат подходит, перетащите карточку в следующую колонку.'],
   'Zur Seite gelegt': ['Set aside', 'Mises de côté', '已搁置', 'Отложено'],
   'Die Warteschlange macht ohne diese Karten weiter.': ['The queue goes on without these cards.', 'La file continue sans ces cartes.', '队列会跳过这些卡片继续运行。', 'Очередь работает дальше без этих карточек.'],
   'Erledigt, sobald du die Karte verschiebst, archivierst oder ihr Ergebnis übernimmst.': ['Settled once you move or archive the card or take over its result.', 'Réglé dès que vous déplacez ou archivez la carte, ou intégrez son résultat.', '当你移动或归档该卡片，或采用其结果后，即视为已处理。', 'Вопрос решён, когда вы переместите карточку, отправите её в архив или примете результат.'],

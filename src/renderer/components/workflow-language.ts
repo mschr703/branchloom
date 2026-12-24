@@ -160,7 +160,7 @@ const labels = {
     'zh-CN': '永久删除草稿',
     ru: 'Удалить черновик навсегда',
   },
-  queue: { de: 'Automatische Warteschlange', en: 'Automatic queue', fr: 'File automatique', 'zh-CN': '自动队列', ru: 'Автоматическая очередь' },
+  queue: { de: 'Automatik', en: 'Autopilot', fr: 'Automatique', 'zh-CN': '自动处理', ru: 'Автоматика' },
   queueHint: {
     de: 'Wähle eine gespeicherte Route. Branchloom nimmt dann freie To-Do-Karten von selbst auf und hält die eingestellte Zahl am Laufen. Fertige Karten bleiben in der letzten Spalte der Route, zum Beispiel in Review. Du kannst jederzeit pausieren.',
     en: 'Choose a saved route. Branchloom then picks up available To Do cards by itself and keeps the number you set running. Finished cards stay in the last column of the route, for example Review. You can pause at any time.',

@@ -1,3 +1,5 @@
+import { isQueueRoute } from '../../shared/queue-route';
+import { QueueSwitchButton } from './QueueSwitch';
 import { ProjectPlanningButton } from './ProjectPlanning';
 import { canChangeReferences, CardReferenceDialog, ReferenceMark, type ReferenceAction } from './CardReference';
 import { KnowledgeDialog, knowledgeSource } from './CardKnowledge';
@@ -98,7 +100,7 @@ interface Props {
   onOpenHistory?: (cardId: string) => void;
   teamReviewFocus?: TeamReviewFocus | null;
   onTeamCardChanged?: () => Promise<void>;
-  snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean; worktree?: 'basis' | 'integration' } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesignOverview?: () => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenWorkChat?: (cardId: string) => void; onOpenPrivateChat?: (cardId: string) => void; onOpenTeamCard?: (cardId: string) => void; resumeTaskDraft?: TaskDraftState | null; onResumeTaskDraftConsumed?: () => void; onTaskDraftOpenAgents?: (draft: TaskDraftState) => void
+  snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean; worktree?: 'basis' | 'integration' } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenQueue?: () => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesignOverview?: () => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenWorkChat?: (cardId: string) => void; onOpenPrivateChat?: (cardId: string) => void; onOpenTeamCard?: (cardId: string) => void; resumeTaskDraft?: TaskDraftState | null; onResumeTaskDraftConsumed?: () => void; onTaskDraftOpenAgents?: (draft: TaskDraftState) => void
 }
 
 export function isMoveShortcut(event: Pick<React.KeyboardEvent, 'key' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>): boolean {
@@ -118,7 +120,7 @@ export function boardEmptyMessage(index: number, hasActiveCards: boolean, filter
 
 const NO_LABELS: readonly ProjectLabel[] = [];
 
-export function BoardView({ snapshot, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
+export function BoardView({ snapshot, mutate, language = 'de', openCard, teamReviewFocus, onTeamCardChanged, decisionCount, decisionHasMore, onNavigate, onOpenQueue, onOpenIdea, onOpenWhiteboard, onOpenDesign, onOpenDesignOverview, onOpenBrowser, onOpenQaReport, teamPresence, onOpenWorkChat, onOpenPrivateChat, onOpenTeamCard, onOpenHistory, resumeTaskDraft, onResumeTaskDraftConsumed, onTaskDraftOpenAgents }: Props) {
   const t = boardLabels(language);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reviewTarget, setReviewTarget] = useState<TeamReviewFocus | null>(null);
@@ -420,7 +422,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
     const column = columns.find((item) => item.id === columnId)!;
     const deleteReason = columns.length <= 1 ? t('lastColumn') : snapshot.cards.some((item) => item.columnId === columnId) ? t('hasCards') :
       snapshot.trash?.columnIds.includes(columnId) ? cardTrashText[language].column :
-      snapshot.workflows.some((item) => item.steps.some((step) => step.columnId === columnId)) ? t('inWorkflow') :
+      snapshot.workflows.some((item) => !(isQueueRoute(item) && (snapshot.queue?.state ?? 'off') === 'off') && item.steps.some((step) => step.columnId === columnId)) ? t('inWorkflow') :
       columnNameKey(column.name) === 'to do' && (snapshot.queue?.state ?? 'off') !== 'off' ? t('queueLock') : '';
     return <ColumnFlowSettings key={columnId} language={language} column={column} snapshot={snapshot} mutate={mutate} onSelectCard={onSelectCard} deleteReason={deleteReason}>
       <ColumnAgentSettings language={language} column={column} agents={snapshot.agents} mutate={mutate} />
@@ -537,6 +539,7 @@ export function BoardView({ snapshot, mutate, language = 'de', openCard, teamRev
           flushSync(() => setRunsShown(true));
           document.querySelector<HTMLElement>('.board-session-toggle')?.focus();
         }} />
+      <QueueSwitchButton snapshot={snapshot} mutate={mutate} language={language} onOpenCard={openBoardCard} onOpenRules={onOpenQueue} />
       <button className="project-pause-button" type="button" aria-label={runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')} title={runPauseState === 'paused' ? t('resume') : t('pauseHint')} disabled={runPauseState === 'requested'} onClick={() => void mutate(() => window.studio.setProjectRunPause({ projectId: snapshot.project.id, paused: runPauseState === 'active' }))}>{runPauseState === 'paused' ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}<span>{runPauseState === 'paused' ? t('resume') : runPauseState === 'requested' ? t('pauseRequested') : t('pause')}</span></button>
         <BoardTools language={language} pendingArchive={!!hostedScope && memberActivity?.pendingArchiveRequests}
           pendingTrash={!!hostedScope && memberActivity?.pendingTrashRequests}>
@@ -760,7 +763,7 @@ function BoardColumn({ keepOpen, show, reportedRuns, coordinationByCard, languag
     <div className="column-body">
       <ColumnCards cards={cards} show={show} language={language}>{card => {
         const index = activeOrder.findIndex((item) => item.id === card.id);
-        return <BoardCard key={card.id} reportedRun={reportedRuns.get(card.id)} language={language} coordination={coordinationByCard?.[card.id]} card={card} column={column} columns={columns} snapshot={snapshot} projectMembers={projectMembers} workflowSignal={cardWorkflowSignal(card.id, snapshot.workflows, workflowEvidence, language)} onSelect={onSelect} commands={commands} onMove={onMove} onReorder={onReorder} onCardDragStart={onCardDragStart} onCardDragEnd={onCardDragEnd} onCardPointerDown={onCardPointerDown} onCardPointerMove={onCardPointerMove} onCardPointerUp={onCardPointerUp} onCardPointerCancel={onCardPointerCancel} cardClickAllowed={cardClickAllowed} isDragOrigin={draggingCardId === card.id} bulkMode={bulkMode} bulkSelected={bulkIds.has(card.id)} onToggleBulk={onToggleBulk} previousTitle={index > 0 ? activeOrder[index - 1]?.title : undefined} nextTitle={index >= 0 ? activeOrder[index + 1]?.title : undefined} />;
+        return <BoardCard key={card.id} reportedRun={reportedRuns.get(card.id)} language={language} coordination={coordinationByCard?.[card.id]} card={card} column={column} columns={columns} snapshot={snapshot} projectMembers={projectMembers} workflowSignal={cardWorkflowSignal(card.id, snapshot.workflows, workflowEvidence, language, card.title)} onSelect={onSelect} commands={commands} onMove={onMove} onReorder={onReorder} onCardDragStart={onCardDragStart} onCardDragEnd={onCardDragEnd} onCardPointerDown={onCardPointerDown} onCardPointerMove={onCardPointerMove} onCardPointerUp={onCardPointerUp} onCardPointerCancel={onCardPointerCancel} cardClickAllowed={cardClickAllowed} isDragOrigin={draggingCardId === card.id} bulkMode={bulkMode} bulkSelected={bulkIds.has(card.id)} onToggleBulk={onToggleBulk} previousTitle={index > 0 ? activeOrder[index - 1]?.title : undefined} nextTitle={index >= 0 ? activeOrder[index + 1]?.title : undefined} />;
       }}</ColumnCards>
       {children}
       {cards.length === 0 && !children && (emptyMessage || column.purpose) ? <p className="empty-column">{emptyMessage ?? column.purpose}</p> : null}

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ProjectSnapshot } from '../../src/shared/types';
 import { SearchPalette } from '../../src/renderer/components/SearchPalette';
 import { projectSearchResults, sessionSearchResult, viewForSearchKind } from '../../src/renderer/project-search';
-import { workflowPauseCopy } from '../../src/renderer/components/WorkflowView';
+import { workflowPauseCopy } from '../../src/renderer/components/workflow-pause';
 
 const date = '2026-01-01T00:00:00Z';
 const snapshot: ProjectSnapshot = {

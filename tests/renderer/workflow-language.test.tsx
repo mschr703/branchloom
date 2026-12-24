@@ -2,7 +2,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
-import { WorkflowView, workflowPauseCopy } from '../../src/renderer/components/WorkflowView';
+import { WorkflowView } from '../../src/renderer/components/WorkflowView';
+import { workflowPauseCopy } from '../../src/renderer/components/workflow-pause';
 import { TeamWorkflowView } from '../../src/renderer/components/TeamWorkflowView';
 import { WorkflowStepRows } from '../../src/renderer/components/WorkflowStepRows';
 import { ProposalPreview } from '../../src/renderer/components/WorkflowPlanner';
@@ -16,11 +17,11 @@ const snapshot: ProjectSnapshot = {
 };
 
 it.each([
-  ['de', 'Automatische Warteschlange', 'Neuer Workflow', 'Ablauf vorschlagen', 'Schritt freigeben', 'Entscheidungen', 'Freigabe vor Start'],
-  ['en', 'Automatic queue', 'New workflow', 'Propose workflow', 'Approve step', 'Decisions', 'Approval before start'],
-  ['fr', 'File automatique', 'Nouveau flux', 'Proposer un flux', 'Approuver l’étape', 'Décisions', 'Approbation avant démarrage'],
-  ['zh-CN', '自动队列', '新建工作流', '提出工作流建议', '批准步骤', '决策', '启动前审批'],
-  ['ru', 'Автоматическая очередь', 'Новый процесс', 'Предложить процесс', 'Одобрить шаг', 'Решения', 'Одобрение до запуска'],
+  ['de', 'Automatik', 'Neuer Workflow', 'Ablauf vorschlagen', 'Schritt freigeben', 'Entscheidungen', 'Freigabe vor Start'],
+  ['en', 'Autopilot', 'New workflow', 'Propose workflow', 'Approve step', 'Decisions', 'Approval before start'],
+  ['fr', 'Automatique', 'Nouveau flux', 'Proposer un flux', 'Approuver l’étape', 'Décisions', 'Approbation avant démarrage'],
+  ['zh-CN', '自动处理', '新建工作流', '提出工作流建议', '批准步骤', '决策', '启动前审批'],
+  ['ru', 'Автоматика', 'Новый процесс', 'Предложить процесс', 'Одобрить шаг', 'Решения', 'Одобрение до запуска'],
 ] as const)('uses %s across the workflow surfaces and keeps the queue target and proposal content stable',
   (language, queue, create, propose, approve, decisions, approval) => {
     const host = document.createElement('main');

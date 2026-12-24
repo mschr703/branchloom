@@ -24,7 +24,7 @@ import { branchHeads, queueCanWaitForAutomaticIntegration, WAITING_GIT_INTEGRATI
 import { agentForStep } from './card-agent-choice';
 import { goesOnWithQueue, keepsQueuePlace, needsPerson, queueTakesSeveral } from './queue-outlook';
 import { PROJECT_FOLDER_BUSY, PROJECT_FOLDER_NEXT, queueWorkflowIds, WAITING_FOR_APPROVAL, WAITING_FOR_CARDS, WAITING_FOR_LIMIT } from '../shared/queue-cards';
-import { queueWidth, usesProjectFolder, wantsProjectFolder } from './queue-width';
+import { queueGivesOwnFolder, queueWidth, usesProjectFolder, wantsProjectFolder } from './queue-width';
 
 const RETRY_DELAYS_MS = [5_000, 20_000] as const;
 /** So many cards in a row point to a common cause. */
@@ -294,7 +294,10 @@ export class ProjectQueueEngine {
     }
   }
 
-  onBoardChanged(projectId: string): void { this.pump(projectId); }
+  onBoardChanged(projectId: string): void {
+    if (!this.disposed) this.workflows.finishMovedOn(projectId);
+    this.pump(projectId);
+  }
 
   /** Call when a slot became free or a limit changed. Work goes on in the order in which it began to wait. */
   resumeWaiting(): void {
@@ -749,7 +752,7 @@ export class ProjectQueueEngine {
     if (width > 1 && inProject && (open.length || sessions.length)) return { waitsFor: PROJECT_FOLDER_NEXT };
     const slot = template.steps[0]?.agentId ? waitForSlot(db, { projectId }, cardRunGate(this.store, next.id)) : null;
     if (slot) return { waitsFor: SLOT_WAIT_TEXT[slot] };
-    const flow = this.store.claimQueueCard(projectId, next.id, template.id, { together: width > 1, ownFolder: width > 1 && !inProject });
+    const flow = this.store.claimQueueCard(projectId, next.id, template.id, { together: width > 1, ownFolder: !inProject && queueGivesOwnFolder(this.store, projectId, template.id, width) });
     passSlotTurn(db, projectId, flow.id);
     const grant = currentDeadlineStop(this.store, projectId);
     if (grant) claimedForDeadlineStop(grant, flow);

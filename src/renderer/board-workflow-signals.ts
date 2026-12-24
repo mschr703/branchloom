@@ -15,7 +15,7 @@ export interface BoardWorkflowSignal {
 }
 
 /** Show only persisted progress rows for a card; never derive completion from the route index. */
-export function cardWorkflowSignal(cardId: string, workflows: Workflow[], evidence: Record<string, WorkflowRunEvidence>, language: LanguagePreference = 'de'): BoardWorkflowSignal | null {
+export function cardWorkflowSignal(cardId: string, workflows: Workflow[], evidence: Record<string, WorkflowRunEvidence>, language: LanguagePreference = 'de', cardTitle = ''): BoardWorkflowSignal | null {
   const workflow = workflows
     .filter((item) => (item.state === 'running' || item.state === 'paused') && item.cardIds.includes(cardId)
       && evidence[item.id] && !evidence[item.id]!.moreAvailable && evidence[item.id]!.rows.some((row) => row.cardId === cardId))
@@ -36,5 +36,7 @@ export function cardWorkflowSignal(cardId: string, workflows: Workflow[], eviden
   };
   const summary = t('progress', workflow.name, complete, states.length,
     states.map((state, index) => t('workflowStep', index + 1, stateText[state])).join(language === 'de' ? '; ' : ' · '));
-  return { workflowId: workflow.id, workflowName: workflow.name, states, summary };
+  // The queue names each run after its card. On the card itself only the route is news.
+  const workflowName = workflow.cardIds.length === 1 && cardTitle && workflow.name.endsWith(`: ${cardTitle}`) ? workflow.name.slice(0, -cardTitle.length - 2) : workflow.name;
+  return { workflowId: workflow.id, workflowName, states, summary };
 }

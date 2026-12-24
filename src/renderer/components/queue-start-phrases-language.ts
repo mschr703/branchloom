@@ -2,13 +2,14 @@ import { phraseBook } from '../phrase-book';
 
 export const queueStartText = phraseBook({
   'Projektlauf prüfen': ['Check the project run', 'Vérifier l’exécution du projet', '检查项目运行', 'Проверка запуска проекта'],
-  'Erst mit „Queue starten“ wird eine neue Karte beansprucht.': ['A new card is claimed only when you start.', 'Une nouvelle carte n’est prise qu’au démarrage.', '只有启动后才会占用新卡片。', 'Новая карточка берётся только после запуска.'],
+  'Erst mit „Starten“ beginnt ein Agent.': ['No agent begins before you press “Start”.', 'Aucun agent ne commence avant « Démarrer ».', '点击“启动”后智能体才会开始。', 'Агент начнёт работу только после «Запустить».'],
   Schließen: ['Close', 'Fermer', '关闭', 'Закрыть'],
   'Aktuellen Projektstand laden …': ['Loading the current state of the project…', 'Chargement de l’état actuel du projet…', '正在加载项目的当前状态……', 'Загружается текущее состояние проекта…'],
   'Erneut laden': ['Reload', 'Recharger', '重新加载', 'Загрузить снова'],
   Zurück: ['Back', 'Retour', '返回', 'Назад'],
   'Prüfe…': ['Checking…', 'Vérification…', '正在检查……', 'Проверка…'],
-  'Queue starten': ['Start queue', 'Démarrer la file', '启动队列', 'Запустить очередь'],
+  Starten: ['Start', 'Démarrer', '启动', 'Запустить'],
+  'Alle Regeln': ['All rules', 'Toutes les règles', '全部规则', 'Все правила'],
   Projekt: ['Project', 'Projet', '项目', 'Проект'],
   Route: ['Route', 'Parcours', '路线', 'Маршрут'],
   'Keine Schritte konfiguriert': ['No steps set up', 'Aucune étape configurée', '未设置步骤', 'Шаги не настроены'],

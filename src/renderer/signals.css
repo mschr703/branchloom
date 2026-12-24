@@ -387,8 +387,7 @@
 :root[data-theme] .board-view-tabs > .is-active::after { position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; background: var(--accent); content: ''; }
 :root[data-theme] .board-view-tabs[data-planning-view] > .is-active::after { height: 3px; border-radius: 2px 2px 0 0; }
 /* Planning views share the board's compact top rhythm without hiding their context. */
-:root[data-theme] .ideas-page > .planning-view-tabs-row,
-:root[data-theme] .workflow-workbench > .planning-view-tabs-row { margin-bottom: 12px; }
+:root[data-theme] .ideas-page > .planning-view-tabs-row { margin-bottom: 12px; }
 :root[data-theme] .ideas-page > .ideas-heading { padding-bottom: 10px; }
 :root[data-theme] .ideas-page > .ideas-heading p { font-size: 12px; line-height: 1.45; }
 :root[data-theme] .workflow-workbench > .view-header { margin-bottom: 16px; padding-bottom: 12px; }

@@ -27,3 +27,8 @@
 .queue-deadline-stop input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .queue-deadline-stop:hover { text-decoration: underline; text-underline-offset: 3px; }
 @media(max-width:560px){.queue-start-facts>div{grid-template-columns:1fr;gap:3px}.queue-start-review{max-height:calc(100vh - 20px)}}
+.queue-start-more { border-top: 1px solid var(--border); font-size: 13px; }
+.queue-start-more > summary { padding: 11px 0; font-weight: 600; cursor: pointer; }
+.queue-start-more > .queue-start-facts { margin: 0; }
+.queue-start-more > .queue-start-policy { margin: 4px 0 0; }
+.queue-start-review > .queue-start-scope:first-of-type { border-top: 0; padding-top: 0; }

@@ -45,6 +45,7 @@ async function localMenu(layout: 'kanban' | 'table', initial = base, owner = fal
     revision: 2, archiveStamp: 'b'.repeat(32), archived: false, deletedAt: stamp, plannedDueDate: null, completedAt: null }] }));
   const changed = vi.fn();
   vi.stubGlobal('studio', {
+    queueOutlook: async () => null,
     teamCardTrash: teamTrash, teamCardTrashEffects: teamEffects, changeTeamCardTrash: teamChange,
     setCardArchived: archive,
     localCardTrash: trash,
