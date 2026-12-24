@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { MemoryNote, ProjectSnapshot } from '../../src/shared/types';
 import { backlinks, DEFAULT_GRAPH_VIEWPORT, graphScope, layoutFocusedNotes, layoutNetworkNotes, layoutNotes, linkedIdsForBody, noteEdges, panGraphViewport, zoomGraphViewport } from '../../src/renderer/memory-graph';
 import { BoardView } from '../../src/renderer/components/BoardView';
-import { MemoryView } from '../../src/renderer/components/MemoryView';
 
 function note(id: string, title: string, body = '', links: string[] = []): MemoryNote {
   return { id, projectId: 'p', title, body, links, tags: [], createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' };
@@ -62,51 +61,6 @@ describe('memory graph', () => {
     expect(zoomGraphViewport(zoomed, .01).width).toBe(160);
     expect(zoomGraphViewport(zoomed, 100).width).toBe(960);
     expect(DEFAULT_GRAPH_VIEWPORT).toEqual({ x: 0, y: 0, width: 640, height: 400 });
-  });
-});
-
-describe('memory workspace', () => {
-  it('places the graph beside the note list and exposes keyboard-reachable graph nodes', () => {
-    const snapshot: ProjectSnapshot = {
-      project: { id: 'p', name: 'Test', path: 'C:\\test', createdAt: '2026-01-01T00:00:00Z' },
-      columns: [], cards: [], agents: [], sessions: [], workflows: [],
-      notes: [note('a', 'Alpha', '[[Beta]]'), note('b', 'Beta')],
-    };
-    const html = renderToStaticMarkup(createElement(MemoryView, { snapshot, mutate: async <T,>(action: () => Promise<T>) => action() }));
-    expect(html).toContain('data-area="graph" aria-current="page"');
-    expect(html).toContain('Projektquellen');
-    expect(html).toContain('Notizen');
-    expect(html).not.toContain('aria-label="Automatischer Projektindex"');
-    expect(html.indexOf('class="memory-list"')).toBeLessThan(html.indexOf('class="graph-panel"'));
-    expect(html.indexOf('class="graph-panel"')).toBeLessThan(html.indexOf('class="memory-main"'));
-    expect(html).toContain('aria-label="Graphansicht"');
-    expect(html).toContain('aria-label="Notiz Alpha öffnen"');
-    expect(html).toContain('aria-label="Notizgraph vergrößern"');
-    expect(html).toContain('aria-label="Notizgraph verkleinern"');
-    expect(html).toContain('aria-label="Notizgraph einpassen"');
-    expect(html).toContain('tabindex="0"');
-    expect(html).toContain('1 Verweis');
-    expect(html).toContain('<details class="memory-transfer"><summary>Import &amp; Export</summary>');
-  });
-
-  it('shows the automatic relationship map for saved agent work without an empty manual-note circle', () => {
-    const snapshot: ProjectSnapshot = {
-      project: { id: 'p', name: 'Test', path: 'synthetic', createdAt: '2026-01-01T00:00:00Z' },
-      columns: [],
-      cards: [{ id: 'card', projectId: 'p', columnId: 'todo', title: 'Review relay', description: 'Check the bridge', priority: 'none', labels: [], wireframeRequired: false, position: 0, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', archivedAt: null }],
-      agents: [{ id: 'agent', name: 'Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true }],
-      sessions: [{ id: 'run', projectId: 'p', cardId: 'card', agentId: 'agent', state: 'exited', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T01:00:00Z', exitCode: 0, output: 'Saved result' }],
-      workflows: [], notes: [],
-    };
-    const html = renderToStaticMarkup(createElement(MemoryView, { snapshot, mutate: async <T,>(action: () => Promise<T>) => action() }));
-    expect(html).toContain('Beziehungskarte aus Aufgaben, Agentenläufen, Memory-Notizen und Git-Quellen');
-    expect(html).toContain('1 Aufgabe · 1 Lauf');
-    expect(html).toContain('Quellen als Liste');
-    expect(html).toContain('data-area="sources" aria-current="page"');
-    expect(html).toContain('Quellen durchsuchen');
-    expect(html).toContain('Git-Quellen');
-    expect(html).toContain('Index aktualisieren');
-    expect(html).not.toContain('aria-label="Manuelle Notizverknüpfungen"');
   });
 });
 

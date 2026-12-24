@@ -18,23 +18,28 @@ import { MemoryGitSourcePanel } from './MemoryGitSourcePanel';
 import { useMemoryText } from './memory-phrases-language';
 import { ProjectKnowledgeIndex } from './ProjectKnowledgeIndex';
 import { TeamMemoryView } from './TeamMemoryView';
-import { UsersRound } from 'lucide-react';
+import { UsersRound, Waypoints } from 'lucide-react';
+import { projectAtlas } from '../knowledge-atlas';
+import { KnowledgeAtlas, type AtlasSession } from './KnowledgeAtlas';
+import { atlasText } from './knowledge-atlas-language';
 import '../memory.css';
 import '../memory-workspace.css';
 
-interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openNote?: { id: string; token: number } | null; onOpenSession?: (id: string) => void; onOpenCard?: (id: string) => void }
+interface Props { registerLeaveGuard?: (guard: () => boolean) => () => void; snapshot: ProjectSnapshot; mutate: Mutate; openNote?: { id: string; token: number } | null; onOpenSession?: (id: string) => void; onOpenCard?: (id: string) => void;
+  /** Puts a question into the private chat with the manager. */
+  onAsk?: (question: string) => void }
 
-type MemoryArea = 'notes' | 'graph' | 'sources' | 'team';
+type MemoryArea = 'map' | 'notes' | 'graph' | 'sources' | 'team';
 const areas = [['notes', 'Notizen', BookOpen], ['graph', 'Notizgraph', Network], ['sources', 'Projektquellen', Files]] as const;
 const blankDraft = { title: '', body: '', tags: '' };
 const draftFor = (note: MemoryNote | null) => note ? { title: note.title, body: note.body, tags: note.tags.join(', ') } : blankDraft;
 
-export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSession, onOpenCard, registerLeaveGuard }: Props & { workspaceId?: string }) {
+export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSession, onOpenCard, onAsk, registerLeaveGuard }: Props & { workspaceId?: string }) {
   const tx = useWorkspaceText();
   const t = useMemoryText();
   const language = useUiLanguage();
   const locale = languageLocale(language);
-  const [area, setArea] = useState<MemoryArea>(() => openNote ? 'notes' : snapshot.notes.length ? 'graph' : 'sources');
+  const [area, setArea] = useState<MemoryArea>(() => openNote ? 'notes' : 'map');
   const [teamEditing, setTeamEditing] = useState(false);
   const [query, setQuery] = useState('');
   const [navigation, setNavigation] = useState(() => ({ ...emptyNoteNavigation(),
@@ -50,6 +55,8 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const previousProject = useRef(snapshot.project.id);
+  const atlas = useRef<AtlasSession | null>(null);
+  const projectMap = useMemo(() => area === 'map' ? projectAtlas(snapshot) : null, [area, snapshot]);
   const beforeNew = useRef<{ navigation: typeof navigation; area: MemoryArea } | null>(null);
   const [importError, setImportError] = useState('');
   const [exportMessage, setExportMessage] = useState('');
@@ -98,7 +105,7 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
   useLayoutEffect(() => {
     if (previousProject.current === snapshot.project.id) return;
     previousProject.current = snapshot.project.id;
-    setArea(snapshot.notes.length ? 'graph' : 'sources');
+    setArea('map'); atlas.current = null;
     setNavigation(emptyNoteNavigation()); setNewNote(false); setDraft(blankDraft); setMode('preview');
     setLinkAt(null); beforeNew.current = null;
     setActiveTag('');
@@ -279,6 +286,8 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
       </div>}
     </div>
     <nav className="memory-areas" aria-label={t('Memory')}>
+      <button type="button" data-area="map" aria-current={area === 'map' ? 'page' : undefined}
+        onClick={() => { if (mayLeaveTeam()) setArea('map'); }}><Waypoints size={16} aria-hidden="true" />{atlasText(language, 'map')}</button>
       {areas.map(([id, name, Icon]) => <button key={id} type="button" data-area={id}
         aria-current={area === id ? 'page' : undefined} onClick={() => { if (mayLeaveTeam()) setArea(id); }}>
         <Icon size={16} aria-hidden="true" />{tx(name)}{id === 'notes' && dirty && <small>{tx('Ungespeichert')}</small>}
@@ -293,6 +302,8 @@ export function MemoryView({ snapshot, workspaceId, mutate, openNote, onOpenSess
     {vaultPreview ? <MemoryVaultImportDialog preview={vaultPreview} selected={vaultSelection} busy={vaultPending} onToggle={(key) => setVaultSelection((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; })} onAll={(all) => setVaultSelection(new Set(all ? vaultPreview.files.filter((file) => file.eligible).map((file) => file.key) : []))} onClose={() => setVaultPreview(null)} onImport={() => void acceptVaultImport()} /> : null}
     {area === 'team' ? (workspaceId ? <TeamMemoryView workspaceId={workspaceId} projectId={snapshot.project.id} onOpenCard={onOpenCard} onEditing={setTeamEditing} />
       : <p role="status">{tx('Das Teamprojekt ist nicht verfügbar.')}</p>)
+      : projectMap ? <KnowledgeAtlas key={snapshot.project.id} projectId={snapshot.project.id} data={projectMap} session={atlas} onAsk={onAsk}
+        onOpenTask={onOpenCard} onOpenRun={onOpenSession} onOpenNote={openNoteFromMap} />
       : area === 'sources' ? <ProjectKnowledgeIndex snapshot={snapshot} onOpenCard={onOpenCard} onOpenSession={onOpenSession} onOpenNote={openNoteFromMap} /> : <>
     {tags.length ? <div className="memory-tag-filter" aria-label={tx('Notizen nach Tag filtern')}><button className={activeTag ? '' : 'active'} type="button" aria-pressed={!activeTag} onClick={() => setActiveTag('')}>{tx('Alle')}</button>{tags.map((tag) => <button className={activeTag === tag ? 'active' : ''} key={tag} type="button" aria-pressed={activeTag === tag} onClick={() => setActiveTag(tag)}>#{tag}</button>)}</div> : null}
     <div className={showNoteGraph ? 'memory-layout' : 'memory-layout without-note-graph'}>

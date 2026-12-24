@@ -6375,8 +6375,12 @@ function createWindow(): void {
               setter.call(select, ${JSON.stringify(milestoneProjectId)}); select.dispatchEvent(new Event('change', { bubbles: true }));
               for (let attempt = 0; attempt < 100 && !document.querySelector('#project-select option:checked')?.textContent?.includes('Meilenstein-Vorschau'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((button) => button.textContent?.trim() === 'Memory')?.click();
+              const mapped = () => [...document.querySelectorAll('.knowledge-atlas [role="option"][data-kind="note"]')].some((point) => point.getAttribute('aria-label')?.includes('Commit-Beleg Smoke'));
+              for (let attempt = 0; attempt < 100 && !mapped(); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              if (!mapped()) throw new Error('Memory öffnet nicht mit der Karte des Projekts, oder die gespeicherte Notiz fehlt darauf.');
+              document.querySelector('.memory-areas [data-area="graph"]')?.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.memory-graph'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              if (!document.querySelector('.memory-graph .graph-node') || !document.querySelector('.memory-list')) throw new Error('Memory öffnet die gespeicherten Notizen nicht im Graphen.');
+              if (!document.querySelector('.memory-graph .graph-node') || !document.querySelector('.memory-list')) throw new Error('Der Notizgraph zeigt die gespeicherten Notizen nicht.');
               document.querySelector('.memory-areas [data-area="sources"]')?.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.knowledge-index-sources')?.textContent?.includes('Commits'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               const index = document.querySelector('.project-knowledge-index');
@@ -6456,6 +6460,8 @@ function createWindow(): void {
               setter.call(select, ${JSON.stringify(milestoneProjectId)}); select.dispatchEvent(new Event('change', { bubbles: true }));
               for (let attempt = 0; attempt < 100 && !document.querySelector('#project-select option:checked')?.textContent?.includes('Meilenstein-Vorschau'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
               [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((button) => button.textContent?.trim() === 'Memory')?.click();
+              for (let attempt = 0; attempt < 100 && !document.querySelector('.memory-areas [data-area="notes"]'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+              document.querySelector('.memory-areas [data-area="notes"]')?.click();
               let note;
               for (let attempt = 0; attempt < 100; attempt++) {
                 note = [...document.querySelectorAll('.memory-item')].find((item) => item.textContent?.includes('Commit-Beleg Smoke'));

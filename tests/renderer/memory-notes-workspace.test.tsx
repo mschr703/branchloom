@@ -65,6 +65,7 @@ async function workspace(notes: MemoryNote[], pendingDelete?: Promise<void>) {
     expect(button!.disabled, selector).toBe(false);
     await act(async () => { button!.click(); });
   };
+  await click('[data-area="graph"]');
   return { host, click, saveNote, deleteNote, refresh, canLeave: () => canLeave(),
     editor: () => host.querySelector<HTMLTextAreaElement>('.memory-body')! };
 }

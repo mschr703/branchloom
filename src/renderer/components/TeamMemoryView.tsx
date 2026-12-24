@@ -1,6 +1,6 @@
 import { requireProjectMember } from '../project-member';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, RefreshCw, Search } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUpRight, Handshake, RefreshCw, Search, Waypoints } from 'lucide-react';
 import type { CollaborativeTeamBoard } from '../../main/team-remote-client';
 import type { TeamCoordinationGroup } from '../../shared/team-coordination';
 import type { TeamManagerCoordinationOverview } from '../../shared/team-manager-coordination';
@@ -11,11 +11,17 @@ import { TeamRunSupplement } from './TeamRunSupplement';
 import { supplementLabels } from './team-run-supplement-language';
 import { useUiLanguage } from '../ui-language';
 import { TeamManagerCoordination } from './TeamManagerCoordination';
+import { teamAtlas } from '../knowledge-atlas';
+import { KnowledgeAtlas, type AtlasSession } from './KnowledgeAtlas';
+import { atlasText } from './knowledge-atlas-language';
+import '../memory-workspace.css';
 import './team-memory.css';
 
 type Props = {
   workspaceId: string; projectId: string; expectedMemberId?: string; onOpenCard?: (id: string) => void;
   onEditing?: (editing: boolean) => void;
+  /** Starts with the map of what the team shares. A project on this device already has its own map. */
+  withMap?: boolean; onAsk?: (question: string) => void;
   registerLeaveGuard?: (guard: () => boolean) => () => void;
 };
 type Item = CollaborativeTeamBoard['cards'][number];
@@ -34,7 +40,7 @@ export function TeamMemoryView(props: Props) {
 }
 
 /** Fetch one bounded, authenticated board index, then only the selected agreement. */
-function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCard, onEditing, registerLeaveGuard, restart }: Props & { restart: () => void }) {
+function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCard, onEditing, withMap = false, onAsk, registerLeaveGuard, restart }: Props & { restart: () => void }) {
   const viewer = useRef<string | null>(null);
   const [reader, setReader] = useState<{ memberId: string; canManage: boolean; readsCode: boolean } | null>(null);
   const [board, setBoard] = useState<CollaborativeTeamBoard | null>(null);
@@ -54,6 +60,9 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
   const supplement = supplementLabels(language);
   const t = teamKnowledgeText(language);
   const [failed, setFailed] = useState(false);
+  const [area, setArea] = useState<'map' | 'agreements'>(withMap ? 'map' : 'agreements');
+  const atlas = useRef<AtlasSession | null>(null);
+  const map = useMemo(() => area === 'map' && board ? teamAtlas(board) : null, [area, board]);
   // Only reconcile detail updates received while this particular index request was in flight.
   const pendingIndex = useRef<Map<string, number> | null>(null);
   const reload = () => { pendingIndex.current = null; setRefresh((value) => value + 1); };
@@ -63,7 +72,7 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
   }, []);
   const clearDenied = useCallback(() => {
     pendingIndex.current = null;
-    pinned.current = undefined;
+    pinned.current = undefined; atlas.current = null;
     setQuery(''); setChosen(''); setGroup(null); setOverview(null); setFilter('all');
     setReader(null); setBoard(null); setOffline(false); setFailed(true);
   }, []);
@@ -153,7 +162,18 @@ function TeamMemoryProject({ workspaceId, projectId, expectedMemberId, onOpenCar
       })}
     </section>;
   }
+  const areas = withMap && <nav className="memory-areas" aria-label={t('memory')}>
+    {([['map', Waypoints], ['agreements', Handshake]] as const).map(([id, Icon]) => <button key={id} type="button" data-area={id} aria-current={area === id ? 'page' : undefined}
+      onClick={() => { if (id !== area && (!editing || window.confirm(t('leave')))) setArea(id); }}><Icon size={16} aria-hidden="true" />{atlasText(language, id)}</button>)}
+  </nav>;
+  if (area === 'map') return <section className="team-memory" aria-label={t('memory')}>
+    {areas}
+    {offline && <p role="status">{t('offline')}</p>}
+    {failed ? <p role="alert">{t('denied')}</p> : map && reader ? <KnowledgeAtlas projectId={`${workspaceId}:${projectId}`} team data={map} session={atlas} onOpenTask={onOpenCard} onAsk={onAsk} />
+      : !offline && <p role="status">{t('loading')}</p>}
+  </section>;
   return <section className="team-memory" aria-label={t('memory')}>
+    {areas}
     <div className="team-memory-intro">
       <p>{cards.length === 1 && !board?.truncated && !active?.coordination
         ? t('another') : t('intro')} {t('private')}</p>

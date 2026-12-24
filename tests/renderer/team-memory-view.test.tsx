@@ -365,8 +365,13 @@ it('opens shared Memory from a member-only sidebar and routes the selected card 
   });
   await render(<App />);
   await click(host.querySelector('nav[aria-label="Gemeinsames Projekt"] button[aria-label="Memory"]')!);
+  // It starts with the map of what the team shares and offers nothing of the private notes.
+  expect([...host.querySelectorAll('.memory-areas button')].map(item => item.getAttribute('data-area'))).toEqual(['map', 'agreements']);
+  expect(host.querySelector('.memory-transfer')).toBeNull();
+  expect([...host.querySelectorAll('.knowledge-atlas [role="option"]')].some(item => item.getAttribute('aria-label')?.includes(api.title))).toBe(true);
+  expect(teamCoordination).not.toHaveBeenCalled();
+  await click(host.querySelector('[data-area="agreements"]')!);
   expect(host.textContent).toContain(agreement);
-  expect(host.querySelector('.memory-areas, .memory-transfer')).toBeNull();
   expect(teamCoordination).toHaveBeenCalledWith({ ...scope, expectedMemberId: 'guest', cardId: api.id });
   await click(button('Zur Karte'));
   expect(host.querySelector<HTMLElement>('[data-testid="member-board"]')?.dataset)

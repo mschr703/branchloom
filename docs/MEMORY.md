@@ -1,8 +1,24 @@
 # Projektwissen und Memory-Notizen
 
+## Karte des Projekts
+
+**Memory** beginnt mit einer Karte aller Aufgaben, Agentenläufe und Notizen. Läufe liegen um ihre Aufgabe herum, Notizen aus einem Lauf bei diesem Lauf. Große Punkte sind Aufgaben, kleine sind Läufe, Quadrate sind Notizen. Ein hohler Punkt ist ein fehlgeschlagener oder gestoppter Lauf.
+
+- **Suchen oder fragen** hebt passende Punkte hervor. Bei einer ganzen Frage zählen die Wörter, die etwas über das Thema sagen. **Manager fragen** legt die Frage als Entwurf in den Chat mit dem Projektmanager. Du schickst sie selbst ab.
+- **Themen** gruppiert nach Bereich und Label, nach gemeinsamen Wörtern oder nach Spalte. Hat das Projekt genug Bereiche und Labels, beginnt die Karte damit. Bei gemeinsamen Wörtern legt **Unterteilung** fest, wie fein die Gruppen sind. Ein Klick auf ein Thema holt es heran, ein zweiter zeigt wieder alles.
+- **Anzeigen** filtert nach Art, Zeitraum und Ergebnis der Läufe. Eine Aufgabe bleibt sichtbar, solange einer ihrer Läufe passt. Archivierte Karten sind anfangs ausgeblendet.
+- **Darstellung** färbt nach Gruppe, Art, Agent oder Ergebnis und schaltet Beschriftungen und Verbindungen. Die Farbe eines Themas bleibt gleich, wenn du filterst. Diese Wahl gilt für das Projekt auf diesem Gerät.
+- Ein Klick auf einen Punkt zeigt rechts, was dazu gespeichert ist, und seine Verbindungen. Von dort öffnest du die Aufgabe, den Lauf oder die Notiz. **Von hier erkunden** beschränkt die Karte auf die Umgebung des Punkts.
+
+Mausrad und Plus oder Minus zoomen, Ziehen verschiebt. Mit der Tastatur wechseln die Pfeiltasten den Punkt, Eingabe öffnet ihn, Escape schließt die Details und 0 zeigt wieder alles.
+
+Durchgezogene Linien sind gespeicherte Bezüge: Lauf und Aufgabe, Notiz und Lauf, Verweise zwischen Notizen und Abhängigkeiten zwischen Karten. Gestrichelte Linien bedeuten nur, dass zwei Texte ungewöhnliche Wörter teilen. Die Details nennen diese Wörter. Branchloom berechnet das auf dem Gerät und fragt dafür kein Modell. Der Platz auf der Karte sagt nichts über die Bedeutung aus.
+
+Im Teamprojekt zeigt die Karte das geladene Teamboard, die gemeldeten Läufe aller Mitglieder und welche Karten eine Absprache teilen. Private Notizen, Beschreibungen und der Text von Läufen fehlen dort, denn sie bleiben auf ihren Geräten. Die Absprachen selbst stehen daneben unter **Absprachen**.
+
 ## Team-Memory für zusammengehörige Karten
 
-Öffne im Teamprojekt **Memory → Team-Memory** oder direkt den Abschnitt **Team-Memory** in einer Karte. Auf einem beigetretenen Gerät zeigt **Memory** direkt die Teamkarten. Die Suche findet Titel und Kartenkennungen im geladenen Board. Karten mit offenen Fragen stehen zuerst.
+Öffne im Teamprojekt **Memory → Team-Memory** oder direkt den Abschnitt **Team-Memory** in einer Karte. Auf einem beigetretenen Gerät stehen sie unter **Memory → Absprachen**. Die Suche findet Titel und Kartenkennungen im geladenen Board. Karten mit offenen Fragen stehen zuerst.
 
 1. Wähle als Projekt-Admin oder Eigentümer mit Planfreigabe **Karten verbinden**. Wähle zwei bis acht Karten aus demselben Projekt. Vorschläge orientieren sich am Planungsbereich und an gemeinsamen Begriffen im Titel.
 2. Halte die Zuständigkeiten und das gemeinsame Datenformat fest. Zum Beispiel übernimmt das Inventar alle Änderungen am Bestand. Der Shop fragt die Menge über `itemId` ab. Bestätige die Absprache. Eine Karte gehört gleichzeitig zu höchstens einer Gruppe.

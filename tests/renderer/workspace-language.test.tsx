@@ -1,5 +1,7 @@
-import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectSnapshot } from '../../src/shared/types';
 import { noteCounts } from '../../src/renderer/workspace-language';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
@@ -16,6 +18,8 @@ const snapshot: ProjectSnapshot = {
   })),
 };
 
+afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
+
 describe('workspace language', () => {
   it('uses the correct forms for counts', () => {
     expect(noteCounts('ru', 21, 12)).toBe('21 заметка · 12 ссылок');
@@ -30,14 +34,20 @@ describe('workspace language', () => {
     ['fr', 'Graphe des notes', 'Ouvrir la note Notiz $&amp;', 'Ajouter une note', 'Relier', 'Glissez vers un autre bloc ou cliquez sur deux blocs.'],
     ['zh-CN', '笔记图谱', '打开笔记 Notiz $&amp;', '添加笔记', '连接', '拖到另一个内容框，或依次单击两个内容框。'],
     ['ru', 'Граф заметок', 'Открыть заметку Notiz $&amp;', 'Добавить заметку', 'Связать', 'Перетащите на другой блок или нажмите на два блока.'],
-  ] as const)('uses %s for the controls while preserving authored content', (language, graph, open, note, connect, hint) => {
-    const html = renderToStaticMarkup(<UiLanguageContext.Provider value={language}>
+  ] as const)('uses %s for the controls while preserving authored content', async (language, graph, open, note, connect, hint) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('studio', { memoryGitSource: async () => null });
+    const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
+    await act(async () => root.render(<UiLanguageContext.Provider value={language}>
       <MemoryView snapshot={snapshot} mutate={async action => action()} />
       <WhiteboardTools team dragType="text/plain" disabled={false} open={false}
         onOpenChange={() => {}} onShape={() => {}} connecting={false} connectDisabled={false} onConnect={() => {}}>
         <span />
       </WhiteboardTools>
-    </UiLanguageContext.Provider>);
+    </UiLanguageContext.Provider>));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-area="graph"]')!.click());
+    const html = host.innerHTML;
+    await act(async () => root.unmount());
     expect(html).toContain(graph);
     expect(html).toContain(`aria-label="${open}"`);
     expect(html).toContain(`aria-label="${note}"`);
