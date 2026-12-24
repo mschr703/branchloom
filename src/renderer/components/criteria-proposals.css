@@ -1,0 +1,29 @@
+.criteria-proposals { display: grid; gap: 10px; min-width: 0; font-size: 13px; line-height: 1.5; }
+.criteria-proposals p { margin: 0; color: var(--muted); }
+.criteria-proposals p[role='alert'] { color: var(--danger); }
+.criteria-proposals h3 { margin: 0; font-size: 13px; font-weight: 600; }
+/* Asking again comes after what is already there. */
+.criteria-proposals[data-proposed='true'] > .criteria-proposals-start { order: 1; padding-top: 8px; border-top: 1px solid var(--border); }
+.criteria-proposals-start { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.criteria-proposals-start > p { flex: 1 1 220px; }
+:root[data-theme] .criteria-proposals-ask { min-height: 36px; border-color: var(--border); }
+.criteria-proposals-cards { display: grid; gap: 6px; max-height: 340px; margin: 0; padding: 0; list-style: none; overflow: auto; }
+.criteria-proposals-cards > li { min-width: 0; border: 1px solid var(--border); border-radius: 6px; }
+.criteria-proposals-cards > li > div, .criteria-proposals-cards details > div { display: grid; gap: 6px; padding: 10px; }
+.criteria-proposals-cards summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 10px; cursor: pointer; overflow-wrap: anywhere; }
+.criteria-proposals-cards summary strong { font-weight: 600; }
+.criteria-proposals-cards summary span { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.criteria-proposals-cards details[open] > summary { border-bottom: 1px solid var(--border); }
+.criteria-proposals-point { display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 6px; }
+.criteria-proposals-point input[type='checkbox'] { width: 16px; height: 16px; min-height: 0; margin: 0 4px; padding: 0; accent-color: var(--accent); }
+.criteria-proposals-point textarea { box-sizing: border-box; width: 100%; min-width: 0; min-height: 36px; padding: 7px 9px; field-sizing: content; resize: none; font: inherit; }
+.criteria-proposals-point textarea:disabled { color: var(--muted); text-decoration: line-through; }
+.criteria-proposals-cards :is(summary, input, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.criteria-proposals-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.criteria-proposals-actions button { min-height: 36px; }
+@media (prefers-reduced-motion: no-preference) {
+  .criteria-proposals-cards > li { animation: criteria-proposals-in 200ms ease backwards; }
+  .criteria-proposals-cards > li:nth-child(2) { animation-delay: 30ms; }
+  .criteria-proposals-cards > li:nth-child(n + 3) { animation-delay: 60ms; }
+}
+@keyframes criteria-proposals-in { from { opacity: 0; transform: translateY(4px); } }

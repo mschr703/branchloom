@@ -723,7 +723,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         <CardComponentChoicePanel key={`components-${card.id}`} cardId={card.id} projectId={card.projectId} archived={Boolean(card.archivedAt)} onChanged={contextChanged} />
         </div></details>
         <details className="card-detail-group"><summary>{s('acceptance')}</summary><div className="card-detail-group-content">
-        <CardAcceptancePanel key={`acceptance-${card.id}`} card={card} onOpenEvidence={openAcceptanceEvidence} onChanged={contextChanged} />
+        <CardAcceptancePanel key={`acceptance-${card.id}`} card={card} agents={snapshot.agents} onOpenEvidence={openAcceptanceEvidence} onChanged={contextChanged} />
         <CardRequirementStatus projectId={card.projectId} cardId={card.id} onOpenCard={onOpenCard} />
         <label className="field-label"><span style={{ display: 'flex', alignItems: 'center', gap: 8 }}><input type="checkbox" style={{ width: 'auto' }} checked={card.wireframeRequired} disabled={Boolean(card.archivedAt) || session?.state === 'running'} onChange={(event) => void mutate(() => window.studio.updateCard({ id: card.id, wireframeRequired: event.target.checked }))} /> {t.wireframe}</span></label>
         <p className="field-help">{t.wireframeHint}</p>

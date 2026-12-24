@@ -116,6 +116,7 @@ import { activeTailnetIPv4, probeTeamTailnet, testTailnetListener } from './team
 import { bugScenarios, bugScenarioRuns, runBugScenario, saveBugScenario } from './bug-replay';
 import { qaCoverageRoutes, saveQaCoverageRoute, removeQaCoverageRoute, runQaCoverageCell } from './qa-coverage';
 import { cardCriteria, createCardCriterion, updateCardCriterion, deleteCardCriterion, linkCardCriterionEvidence, unlinkCardCriterionEvidence } from './card-acceptance';
+import { acceptCriteria, criteriaOverview, dismissCriteria, proposeCriteria } from './criteria-proposals';
 import { cardSplitLinks, createCardSplit, previewCardSplit } from './card-split';
 import { createQaFixCard, previewQaFixCard } from './qa-fix-card';
 import { DesignInspector, designSelections, saveDesignSelection } from './design-inspection';
@@ -266,6 +267,7 @@ import { agentBrowserPolicy, setAgentBrowserPolicy } from './agent-browser-polic
 import { AgentBrowserLive } from './agent-browser-live';
 import { agentBrowserSteps } from './agent-browser-steps';
 import { projectCodexWorkflowAccess, setProjectCodexWorkflowAccess } from './project-agent-rights';
+import { claudeCommands, setClaudeCommands } from './claude-commands';
 import { queueOutlook } from './queue-outlook';
 import { queueStartPreview, startReviewedProjectQueue } from './queue-start-review';
 import { AgentBrowserBridge } from './agent-browser-bridge';
@@ -1078,7 +1080,7 @@ function installIpc(): void {
         onStartPackage: (run, receipt) => recordLocalTeamStart(db, run, receipt),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
-        ...(input.readOnly === true && { readOnly: true as const }),
+        ...(input.readOnly === true && { readOnly: true as const }), commands: claudeCommands(db.db, input.projectId).allowed,
         workflowStep: input.workflowStep,
         designProofCollector: selected ? undefined : designProofCollector,
         checkoutSession: { memberId: actor.memberId, assertCurrent },
@@ -1604,6 +1606,8 @@ function installIpc(): void {
   bind('agentBrowserSteps', (cardId: string) => agentBrowserSteps(db, cardId));
   bind('projectCodexWorkflowAccess', (projectId: string) => projectCodexWorkflowAccess(db, projectId));
   bind('setProjectCodexWorkflowAccess', (input: Parameters<StudioAPI['setProjectCodexWorkflowAccess']>[0]) => setProjectCodexWorkflowAccess(db, input));
+  bind('claudeCommands', (projectId: string) => claudeCommands(db.db, projectId));
+  bind('setClaudeCommands', (input: Parameters<StudioAPI['setClaudeCommands']>[0]) => setClaudeCommands(db.db, input));
   bind('agentBrowserAvailable', () => agentBrowserBridge?.available === true);
   bind('agentPreviewLaunch', ({ cardId, agentId }: Parameters<StudioAPI['agentPreviewLaunch']>[0]) =>
     agentBrowserBridge?.reviewPreview(cardId, agentId) ?? null);
@@ -1672,6 +1676,13 @@ function installIpc(): void {
   bind('previewCardSplit', (input: Parameters<StudioAPI['previewCardSplit']>[0]) => previewCardSplit(db, input));
   bind('createCardSplit', (input: Parameters<StudioAPI['createCardSplit']>[0]) => createCardSplit(db, input));
   bind('cardCriteria', (cardId: string) => cardCriteria(db, cardId));
+  bind('criteriaOverview', (input: Parameters<StudioAPI['criteriaOverview']>[0]) => criteriaOverview(db, input));
+  bind('proposeCriteria', (input: Parameters<StudioAPI['proposeCriteria']>[0]) => {
+    requireProjectRecipient(db, input.recipientKey);
+    return proposeCriteria(db, input);
+  });
+  bind('acceptCriteria', (input: Parameters<StudioAPI['acceptCriteria']>[0]) => acceptCriteria(db, input));
+  bind('dismissCriteria', (input: Parameters<StudioAPI['dismissCriteria']>[0]) => dismissCriteria(db, input));
   bind('createCardCriterion', (input: Parameters<StudioAPI['createCardCriterion']>[0]) => createCardCriterion(db, input));
   bind('updateCardCriterion', (input: Parameters<StudioAPI['updateCardCriterion']>[0]) => updateCardCriterion(db, input));
   bind('deleteCardCriterion', (input: Parameters<StudioAPI['deleteCardCriterion']>[0]) => deleteCardCriterion(db, input));

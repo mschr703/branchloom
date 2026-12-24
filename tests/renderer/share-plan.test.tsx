@@ -401,6 +401,31 @@ it.each([
   expect(api.confirmTeamTransfer).not.toHaveBeenCalled();
 });
 
+it.each(LANGUAGE_OPTIONS)('says in $value that the cloud did not answer before anything was sent', async ({ value }) => {
+  const { api, render, alert } = setup();
+  api.previewTeamTransfer.mockRejectedValueOnce(new Error('CLOUD_UNAVAILABLE'));
+  await render(source, value);
+  expect(alert()).toBe(accountText(value)('transferOffline'));
+  expect(alert()).not.toBe(accountText(value)('retry'));
+});
+
+it.each(['confirm', 'cancel'] as const)('does not guess whether the team received the request when the cloud is gone (%s)', async step => {
+  const { api, host, render, alert, click, button, onOpen, onStopped } = setup(step === 'cancel' ? { canCancel: true } : {});
+  api.confirmTeamTransfer.mockRejectedValue(new Error('CLOUD_UNAVAILABLE'));
+  api.cancelTeamTransfer.mockRejectedValue(new Error('CLOUD_UNAVAILABLE'));
+  await render();
+  await click(step === 'cancel' ? host.querySelector<HTMLButtonElement>('.secondary-button')! : button());
+  expect(alert()).toContain('Die Cloud ist gerade nicht erreichbar. Ob die Anfrage noch angekommen ist, siehst du mit „Erneut prüfen“');
+  expect(alert()).toContain('Das lokale Projekt bleibt erhalten.');
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(onStopped).not.toHaveBeenCalled();
+  // Checking again only reads. It never sends the plan a second time.
+  await click(host.querySelector('button')!);
+  expect(api.previewTeamTransfer).toHaveBeenCalledTimes(2);
+  expect(api.confirmTeamTransfer).toHaveBeenCalledTimes(step === 'confirm' ? 1 : 0);
+  expect(api.cancelTeamTransfer).toHaveBeenCalledTimes(step === 'cancel' ? 1 : 0);
+});
+
 it('names reference cards as the reason and where to find them', async () => {
   const { api, render, alert, button } = setup();
   api.previewTeamTransfer.mockRejectedValueOnce(new Error('PLAN_REFERENCES'));

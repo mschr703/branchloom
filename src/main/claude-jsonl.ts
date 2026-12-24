@@ -56,10 +56,12 @@ export class ClaudeJsonlOutput {
   private conversation: string | null = null;
   private limit: CodexUsageLimit | null = null;
   private readonly calls = new Map<string, string>();
+  private readonly refused = new Set<string>();
+  private unchecked = false;
   private readonly work = { commands: 0, fileChanges: 0, tools: 0, subagents: 0 };
 
-  /** `keeps`: the conversation of this run may be continued later, so its ID is reported. */
-  constructor(private readonly keeps = false) {}
+  /** `keeps`: the conversation of this run may be continued later, so its ID is reported. `commands`: the run was started to run commands too. */
+  constructor(private readonly keeps = false, private readonly commands = false) {}
 
   /** The usage limit that ended the run. Null while it works and after any other end. */
   usageLimit(): CodexUsageLimit | null { return this.answer === null ? this.limit : null; }
@@ -141,10 +143,19 @@ export class ClaudeJsonlOutput {
   }
 
   private start(event: Fields): string {
-    if (event.subtype !== 'init') return '';
+    if (event.subtype === 'permission_denied' && typeof event.tool_use_id === 'string' && this.refused.size < MAX_CALLS) this.refused.add(event.tool_use_id);
+    const unchecked = this.withoutCheck(event);
+    if (event.subtype !== 'init') return unchecked;
     this.sawModel(event.model);
     if (this.keeps && typeof event.session_id === 'string') this.conversation = event.session_id;
-    return 'Claude Code bearbeitet den Auftrag.\r\n';
+    return `Claude Code bearbeitet den Auftrag.\r\n${unchecked}`;
+  }
+
+  /** Without its safety check Claude Code leaves the mode it was started in, and only says so in passing. */
+  private withoutCheck(event: Fields): string {
+    if (!this.commands || this.unchecked || typeof event.permissionMode !== 'string' || event.permissionMode === 'auto') return '';
+    this.unchecked = true;
+    return 'Claude Code prüft Befehle mit diesem Modell oder Konto nicht selbst. Dieser Lauf ändert deshalb nur Dateien.\r\n';
   }
 
   /** The chosen name can be an alias. The program says which model it stands for. */
@@ -210,8 +221,9 @@ export class ClaudeJsonlOutput {
       const command = name !== undefined && COMMANDS.has(name);
       const text = command || part.is_error === true ? resultText(part.content).slice(0, MAX_COMMAND_OUTPUT).trimEnd() : '';
       if (text) display += lines(text) + '\r\n';
-      if (command) display += part.is_error === true ? 'Befehl fehlgeschlagen.\r\n' : 'Befehl beendet.\r\n';
-      else if (part.is_error === true) display += `${name ?? 'Werkzeug'} fehlgeschlagen.\r\n`;
+      const failed = this.refused.has(String(part.tool_use_id)) ? 'abgelehnt' : 'fehlgeschlagen';
+      if (command) display += part.is_error === true ? `Befehl ${failed}.\r\n` : 'Befehl beendet.\r\n';
+      else if (part.is_error === true) display += `${name ?? 'Werkzeug'} ${failed}.\r\n`;
     }
     return display;
   }

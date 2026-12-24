@@ -19,6 +19,7 @@ import { InvitationCodeField, InvitationSummary, CheckInvitationButton, useCodeV
 import { CopyInvite, InvitationCapacity, InviteGithub, InviteRoleHint, useInvitationCapacity } from './TeamInvitation';
 import { TeamAccountButton } from './TeamAccountDialog';
 import { useRepositoryAccess } from './RepositoryAccess';
+import { TeamWithoutAccess, roleAccess, useWaitingMembers, type WaitingMember } from './TeamWithoutAccess';
 import { TeamProjectRights, type GrantReview, type ProjectGrant } from './TeamProjectRights';
 import { useTrashShareIssue } from './useTrashShareIssue';
 import { teamOffers } from '../team-offers';
@@ -158,6 +159,12 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
   const git = useRepositoryAccess(!start && projectId && workspaceId && invitationOwner
     ? { workspaceId, projectId, expectedMemberId: invitationOwner } : undefined, teamBusy);
   const busy = teamBusy || git.busy;
+  const waiting = useWaitingMembers(remoteMemberId && !start && !deviceOnly && workspaceId && projectId
+    ? { workspaceId, projectId, expectedMemberId: remoteMemberId } : undefined);
+  // A team on this device knows its members already.
+  const waitingHere = hosted && !deviceOnly ? hosted.members.flatMap(({ id, displayName, role, planningOnly, projectAccess, revokedAt }) =>
+    role === 'owner' || revokedAt || (projectAccess ?? hosted.defaultMemberAccess) !== 'none' ? []
+      : [{ memberId: id, displayName, role, planningOnly }]) : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -442,6 +449,19 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
       setRevokeCandidate(null);
     } catch (reason) { setError(messageOf(reason)); }
     finally { setBusy(false); }
+  }
+
+  async function giveAccess(member: WaitingMember) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      if (hosted) {
+        setHosted(await window.studio.setTeamProjectAccess({ projectId: hosted.projectId, memberId: member.memberId, access: roleAccess(member) }));
+        return;
+      }
+      await waiting.give(member);
+      if (mode === 'rights') await window.studio.teamProjectMembers({ workspaceId: workspaceId!, projectId: projectId!, expectedMemberId: remoteMemberId! })
+        .then(setRemoteMembers, reason => setError(messageOf(reason)));
+    } finally { setBusy(false); }
   }
 
   async function setProjectAccess(memberId: string, access: 'none' | 'read' | 'edit' | null) {
@@ -788,7 +808,11 @@ function WorkspaceSettings({ projectId, projectName, workspaceId, expectedMember
               : git.editor({ ...member, needsGithub: offers.github }))}
           </li>)}</ul></> : null}
     </section> : null}
+    {mode === 'rights' && remote && <TeamWithoutAccess heading={t.withoutAccess} members={waiting.members} failed={waiting.failed}
+      busy={busy} onRetry={waiting.reload} onGive={giveAccess} />}
     {mode === 'invite' && workspaceId && ((remote && !deviceOnly) || (hosted?.workspaceId === workspaceId && hosted.projectId === projectId)) ? <div className="team-workspace-hosted">
+      <TeamWithoutAccess heading={t.alreadyInTeam} next={t.inviteNew} members={waitingHere ?? waiting.members} failed={waiting.failed}
+        busy={busy} onRetry={waiting.reload} onGive={giveAccess} />
       <p className="team-workspace-muted">{t.scopeHint} {projectName ? t.quoted.replace('{0}', () => projectName) : t.scopeProject}.</p>
       {deviceOnly && tailnetControls}
       <InvitationCapacity state={seats} />

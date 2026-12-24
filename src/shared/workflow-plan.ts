@@ -82,7 +82,8 @@ export interface WorkflowProfileReview {
   role: AgentRole | null;
   model: string | null;
   effort: ColumnEffort | null;
-  access: import('./project-agent-rights').CodexWorkflowAccessMode | null;
+  /** `commands`: Claude Code may also run commands in this project. */
+  access: import('./project-agent-rights').CodexWorkflowAccessMode | 'commands' | null;
   browserOrigin: string | null;
   editMetadata: boolean;
   argumentCount: number;

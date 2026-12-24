@@ -3,6 +3,7 @@ import { ArrowRight } from 'lucide-react';
 import type { CodexWorkflowAccessMode } from '../../shared/project-agent-rights';
 import type { LanguagePreference } from '../language';
 import { shownFailure } from '../phrase-book';
+import { ClaudeCommandSettings } from './ClaudeCommands';
 import { projectSettingsCopy } from './project-settings-language';
 import { SettingChoice, SettingGroup, SettingSaved } from './SettingRows';
 import { settingsCopy } from './settings-language';
@@ -58,6 +59,7 @@ export function ProjectAgentRights({ projectId, language = 'de', onOpenAgents }:
       </form>}
       {error && <p role="alert">{shownFailure(language, error)}</p>}
     </SettingGroup>
+    <ClaudeCommandSettings projectId={projectId} language={language} />
     <SettingGroup title={t.otherAgents} hint={t.otherAgentsHint} action={<button type="button" className="secondary-button" onClick={onOpenAgents} disabled={!onOpenAgents}>
       {settingsCopy[language].openAgents} <ArrowRight size={15} aria-hidden="true" /></button>} />
   </>;

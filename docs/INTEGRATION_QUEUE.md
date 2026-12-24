@@ -26,7 +26,7 @@ Jede Karte geht für sich. Eine, die nicht weiterkommt, hält die anderen nicht 
 
 ## Arbeit ohne Commit
 
-Claude Code darf in einem automatischen Lauf Dateien ändern, aber [nicht committen](WORKFLOW_STEPS.md). Die Arbeit liegt danach offen im Ordner der Karte. **Übernehmen**, **Diese Karte vormerken**, der automatische Test nach einem Lauf, die Prüfung durch einen Agenten und die gemeinsame Vorschau mehrerer Karten sichern sie deshalb zuerst selbst als Commit.
+Claude Code committet in einem automatischen Lauf meist nicht: Mit [Nur Dateien](WORKFLOW_STEPS.md#rechte-von-claude-code) darf es das nicht, sonst bittet der Startauftrag nicht darum. Die Arbeit liegt danach offen im Ordner der Karte. **Übernehmen**, **Diese Karte vormerken**, der automatische Test nach einem Lauf, die Prüfung durch einen Agenten und die gemeinsame Vorschau mehrerer Karten sichern sie deshalb zuerst selbst als Commit.
 
 - Der Commit liegt nur auf dem Branch der Karte. Er heißt wie die Karte und trägt deinen Namen aus Git. Ist dort keiner eingerichtet, steht Branchloom darin. Git-Hooks des Projekts laufen dabei nicht. Der Agent bekommt keine zusätzlichen Rechte.
 - **Übernehmen** sichert genau das, was der Vergleich zeigt. Hat sich im Ordner etwas geändert, zeigt Branchloom erst den neuen Vergleich.

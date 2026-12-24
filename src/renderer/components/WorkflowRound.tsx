@@ -15,7 +15,7 @@ type Props = {
   snapshot: ProjectSnapshot;
   flows: Workflow[];
   language: LanguagePreference;
-  profileLabels: Record<'workspace' | 'full' | 'metadata' | 'browser' | 'args', string>;
+  profileLabels: Record<'workspace' | 'full' | 'commands' | 'metadata' | 'browser' | 'args', string>;
   mutate: Mutate;
   onSelect: (id: string) => void;
 };

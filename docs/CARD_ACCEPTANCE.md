@@ -4,6 +4,16 @@
 
 Ein Kriterium zeigt **Prüfverweis fehlt**, bis du eine gespeicherte Quelle derselben Karte zuordnest. Erstelle dazu bei Bedarf unter **Testen → Seite prüfen** einen Bericht oder unter **Diff und Kommentare** einen Review-Kommentar. Klicke danach bei den Kriterien **Quellen aktualisieren**, öffne **Kriterium und Verweise bearbeiten**, wähle die Quelle und beschreibe, welcher Teil des Ergebnisses dort geprüft oder besprochen wurde. Ein Kriterium kann bis zu zehn Verweise haben. Die Übersicht zählt Kriterien ohne noch verfügbare Prüfquelle.
 
+## Kriterien vorschlagen lassen
+
+Hat eine Karte noch keine Kriterien, bietet Branchloom **Kriterien vorschlagen lassen** an, auf der Karte und gesammelt für die nächsten zehn freien Karten aus To Do im Fenster **Automatik**. Der Agent, der auch im privaten Projektchat antwortet, liest dafür Titel und Beschreibung dieser Karten, sonst nichts aus dem Projekt. Sein Name steht neben dem Knopf. Eine Frage nimmt höchstens 20 Karten mit und zählt im Verbrauch unter Planung.
+
+Der Vorschlag ist ein Entwurf. Er liegt neben der Karte, bleibt nach einem Neustart erhalten und geht an keinen Agenten. Erst **Kriterien übernehmen** schreibt die angehakten Punkte auf die Karten, alle zusammen oder keinen. Den Wortlaut kannst du vorher ändern. Sagt eine Karte nicht, was herauskommen soll, steht dort statt erfundener Punkte eine offene Frage. Änderst du Titel oder Beschreibung danach, steht das am Vorschlag.
+
+Eine Karte, deren Text nach Zugangsdaten aussieht, bekommt der Agent nicht, und das Fenster nennt sie. Infokarten, archivierte Karten und Karten mit Kriterien bleiben außen vor. Eine unbrauchbare Antwort darf der Agent einmal verbessern, danach zeigt Branchloom einen Fehler und speichert nichts. Schließt du die App während der Frage, geht nur diese Frage verloren.
+
+## Belege
+
 Die Zuordnung ist bewusst manuell. Ein QA-Bericht mit dem Status „ohne erfasste Fehler“ prüft nur seinen Seitenaufruf und die begrenzten DOM-Hinweise; er bestätigt keine beliebige Interaktion. Ein Diff-Kommentar ist eine Review-Notiz, keine Testbestätigung. Branchloom markiert deshalb **kein** Kriterium allein wegen eines Verweises als erfüllt und gibt keinen Agentenlauf oder Merge frei. Fehlgeschlagene QA-Berichte bleiben als solche sichtbar. Wird ein älterer Bericht durch die begrenzte Berichtshistorie entfernt, zeigt die Karte den Verweis als fehlende Quelle und zählt das Kriterium wieder als Lücke.
 
 Änderst du die Formulierung eines Kriteriums, bleiben frühere Verweise lesbar, zählen aber nicht mehr für die aktuelle Formulierung. Du kannst sie lösen und eine Quelle bewusst erneut zuordnen.

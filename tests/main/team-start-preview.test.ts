@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { createCardCriterion } from '../../src/main/card-acceptance';
+import { MEMBER_COMMANDS_NOTE, setClaudeCommands } from '../../src/main/claude-commands';
 import { decideDesignGuide } from '../../src/main/design-guide';
 import { StudioStore } from '../../src/main/store';
 import { previewMemberStart } from '../../src/main/team-start-preview';
@@ -86,4 +87,16 @@ it('stays away when the team server does not know the task yet', async () => {
   const old = { cardBrief: async () => ({ workspaceId: '', projectId: '', memberId: '', cardId: '', revision: 0, description: 'x' }) };
   expect(await f.preview({}, old as never)).toBeNull();
   expect(await f.preview({}, { cardBrief: async () => null } as never)).toBeNull();
+});
+
+it('shows the words about commands only when this computer allows them for the project', async () => {
+  const f = await fixture();
+  const claude = f.device.saveAgent({ name: 'Simulated Claude', kind: 'claude', command: 'claude', args: [], model: null, enabled: true });
+  const text = async (more: Partial<MemberStartRequest> = {}) => (await f.preview({ agentId: claude.id, ...more }))!.text;
+  expect(await text()).not.toContain(MEMBER_COMMANDS_NOTE);
+  setClaudeCommands(f.device.db, { projectId: f.projectId, shared: true, allowed: true });
+  expect(await text()).toContain(MEMBER_COMMANDS_NOTE);
+  expect(await text({ readOnly: true })).not.toContain(MEMBER_COMMANDS_NOTE);
+  // It is only about Claude Code.
+  expect((await f.preview())!.text).not.toContain(MEMBER_COMMANDS_NOTE);
 });

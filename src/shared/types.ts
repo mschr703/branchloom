@@ -556,6 +556,8 @@ export interface StudioAPI {
   agentBrowserSteps(cardId: string): Promise<import('./agent-browser').AgentBrowserStepRecord[]>;
   projectCodexWorkflowAccess(projectId: string): Promise<import('./project-agent-rights').ProjectCodexWorkflowAccess>;
   setProjectCodexWorkflowAccess(input: import('./project-agent-rights').SetProjectCodexWorkflowAccessInput): Promise<import('./project-agent-rights').ProjectCodexWorkflowAccess>;
+  claudeCommands(projectId: string): Promise<import('./project-agent-rights').ClaudeCommands>;
+  setClaudeCommands(input: import('./project-agent-rights').SetClaudeCommandsInput): Promise<import('./project-agent-rights').ClaudeCommands>;
   agentBrowserAvailable(): Promise<boolean>;
   agentPreviewLaunch(input: { cardId: string; agentId: string }): Promise<import('./agent-preview').PreviewLaunch | null>;
   agentPreviewCommand(input: import('./agent-preview').PreviewCommand): Promise<import('./agent-preview').PreviewStatus>;
@@ -741,6 +743,10 @@ export interface StudioAPI {
   previewCardSplit(input: import('./card-split').CardSplitInput): Promise<import('./card-split').CardSplitPreview>;
   createCardSplit(input: import('./card-split').CardSplitInput & { token: string; confirm: boolean }): Promise<import('./card-split').CardSplitResult>;
   cardCriteria(cardId: string): Promise<CardCriterion[]>;
+  criteriaOverview(input: import('./criteria-proposals').CriteriaRequest): Promise<import('./criteria-proposals').CriteriaOverview>;
+  proposeCriteria(input: import('./criteria-proposals').CriteriaQuestion): Promise<import('./criteria-proposals').CriteriaAnswer>;
+  acceptCriteria(input: import('./criteria-proposals').CriteriaAcceptance): Promise<void>;
+  dismissCriteria(input: { projectId: string; cardIds: string[] }): Promise<void>;
   createCardCriterion(input: { cardId: string; text: string }): Promise<CardCriterion[]>;
   updateCardCriterion(input: { cardId: string; criterionId: string; text: string }): Promise<CardCriterion[]>;
   deleteCardCriterion(input: { cardId: string; criterionId: string }): Promise<CardCriterion[]>;

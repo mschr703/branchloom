@@ -63,7 +63,7 @@ import { BoardDependencyTrace } from './BoardDependencyTrace';
 import { HostedAgentExchange } from './BoardAgentExchange';
 import { BoardSessionDock } from './BoardSessionDock';
 import { BoardSizeButton } from './BoardSizeSettings';
-import { BoardStatusMenu } from './BoardStatusMenu';
+import { BoardStatusLine, BoardStatusMenu } from './BoardStatusMenu';
 import { ColumnFrame } from './ColumnFrame';
 import { useBoardSize } from '../board-size';
 import { shownWaitStage } from '../card-waits';
@@ -535,7 +535,18 @@ export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard
     preferenceId={snapshot.project.id} blocked={bulkMode || bulkBusy}>
     <div className="board-page">
     <div className="board-project-masthead">
-      <div className="board-project-identity"><h2>{snapshot.project.name}</h2><span>{boardCount(language, 'cards', activeCardCount)} · {boardCount(language, 'columns', columns.length)}</span></div>
+      <div className="board-project-identity"><h2>{snapshot.project.name}</h2><span>{boardCount(language, 'cards', activeCardCount)} · {boardCount(language, 'columns', columns.length)}</span>
+        {boardSize.statusBar && runningSessions.length > 0 ? <BoardStatusLine words={boardCount(language, 'agents', runningSessions.length)} count={runningSessions.length}>
+          <span className="board-live-divider" aria-hidden="true" />
+          {runningSessions.slice(0, 2).map((session, at) => {
+            const card = snapshot.cards.find((item) => item.id === session.cardId);
+            const agent = snapshot.agents.find((item) => item.id === session.agentId);
+            return <button key={session.id} type="button" className={at ? 'board-live-run board-live-second' : 'board-live-run'} onClick={() => openBoardCard(session.cardId, true, session.id)}
+              title={t('openAgent', agent?.name ?? t('agent'), card?.title ?? t('task'))}>{agent ? <AgentIdentity agent={agent} /> : t('agent')} <span aria-hidden="true">→</span> <span className="board-live-title">{card?.title ?? t('task')}</span></button>;
+          })}
+          {runningSessions.length > 2 ? <span className="board-live-second">+{runningSessions.length - 2} {t('more')}</span> : null}
+          {decisionCount ? <button className="board-decision-link" type="button" aria-label={openDecisionLabel} onClick={() => onNavigate?.('decisions')}><span className="board-decision-full">{openDecisionLabel}</span><span className="board-decision-short" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''} {t('open')}</span><ArrowRight size={13} aria-hidden="true" /></button> : null}
+        </BoardStatusLine> : null}</div>
       {memberActivity && snapshot.team && <HostedAgentExchange language={language} snapshot={snapshot}
         activity={memberActivity} animate={boardLayout === 'kanban' && !selected && !draggingCardId}
         onOpenCard={openBoardCard} />}
@@ -585,7 +596,6 @@ export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard
     </div>
     {movedCardId && <FixedAgentMoved language={language} snapshot={snapshot} cardId={movedCardId} mutate={mutate} onClose={() => setMovedCardId(null)} />}
     <CardReleaseStrip key={'waits-' + snapshot.project.id} language={language} snapshot={snapshot} mutate={mutate} onOpenCard={openBoardCard} />
-    {boardSize.statusBar && runningSessions.length > 0 ? <div className="board-live-strip" role="status"><span className="board-live-summary"><i aria-hidden="true" />{boardCount(language, 'agents', runningSessions.length)}</span><span className="board-live-divider" aria-hidden="true" />{runningSessions.slice(0, 2).map((session) => { const card = snapshot.cards.find((item) => item.id === session.cardId); const agent = snapshot.agents.find((item) => item.id === session.agentId); return <button key={session.id} type="button" onClick={() => openBoardCard(session.cardId, true, session.id)} title={t('openAgent', agent?.name ?? t('agent'), card?.title ?? t('task'))}>{agent ? <AgentIdentity agent={agent} /> : t('agent')} <span aria-hidden="true">→</span> {card?.title ?? t('task')}</button>; })}{runningSessions.length > 2 ? <span>+{runningSessions.length - 2} {t('more')}</span> : null}{decisionCount ? <button className="board-decision-link" type="button" aria-label={openDecisionLabel} onClick={() => onNavigate?.('decisions')}><span className="board-decision-full">{openDecisionLabel}</span><span className="board-decision-short" aria-hidden="true">{decisionCount}{decisionHasMore ? '+' : ''} {t('open')}</span><ArrowRight size={13} aria-hidden="true" /></button> : null}</div> : null}
     <div className={`board-filters${boardLayout === 'table' ? ' is-table' : ''}`} role="search" aria-label={t('filters')}>
       <BoardLayoutSwitch value={boardLayout} onChange={chooseBoardLayout} language={language} />
       <label className="board-search"><Search size={16} aria-hidden="true" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('searchHint')} aria-label={t('search')} aria-describedby="board-filter-help" /></label>

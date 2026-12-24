@@ -17,7 +17,7 @@ Der Commit trägt deine Git-Identität. Ist keine eingerichtet, steht dort Branc
 
 Ändern Karte und Projekt dieselben Stellen, nennt die Leiste die Dateien.
 
-- **Vom Agenten lösen lassen** nimmt die Karte aus der Reihe und legt einen Auftrag als Entwurf ins Feld der Karte. Du schickst ihn selbst ab. Der Agent holt darin den Projektstand in den Kartenbranch. Dafür braucht er `git merge` und `git commit`. Claude Code darf das in einem automatischen Lauf nur, wenn du es dort [erlaubt hast](WORKFLOW_STEPS.md).
+- **Vom Agenten lösen lassen** nimmt die Karte aus der Reihe und legt einen Auftrag als Entwurf ins Feld der Karte. Du schickst ihn selbst ab. Der Agent holt darin den Projektstand in den Kartenbranch. Dafür braucht er `git merge` und `git commit`. Claude Code darf das in einem automatischen Lauf nur, wenn das Projekt ihm [Befehle erlaubt](WORKFLOW_STEPS.md#rechte-von-claude-code).
 - Wer selbst löst, nimmt **Ordner öffnen**, behebt die Konflikte dort, stagt die Dateien und klickt **Gelöst, weiter**. Committen kannst du selbst, sonst macht es Branchloom. Stehen noch Konfliktmarken in einer Datei oder ist etwas nicht gestagt, geht es nicht weiter.
 
 Kein Agent startet von selbst, und Branchloom wählt nie eine der beiden Seiten aus.

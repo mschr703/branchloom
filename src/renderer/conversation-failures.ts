@@ -16,6 +16,11 @@ export const conversationFailure = {
   'The last project turn must be from the user': ['Schreib erst eine Nachricht.', 'Écrivez d’abord un message.', '请先输入一条消息。', 'Сначала напишите сообщение.'],
   'Choose a workflow agent in Settings before starting a project conversation.': ['Wähle erst einen Agenten für deine Gespräche.', 'Choisissez d’abord un agent pour vos conversations.', '请先为你的对话选择智能体。', 'Сначала выберите агента для своих чатов.'],
   'Project conversation requires an enabled Codex CLI or Claude Code agent.': ['Private Gespräche brauchen einen eingeschalteten Agenten mit Codex CLI oder Claude Code.', 'Les conversations privées demandent un agent Codex CLI ou Claude Code activé.', '私人对话需要一个已启用的 Codex CLI 或 Claude Code 智能体。', 'Для личных чатов нужен включённый агент с Codex CLI или Claude Code.'],
+  // Proposed criteria
+  'The agent is already reading these cards.': ['Der Agent liest die Karten schon.', 'L’agent lit déjà ces cartes.', '智能体已在阅读这些卡片。', 'Агент уже читает эти карточки.'],
+  'Choose at least one criterion.': ['Wähle mindestens ein Kriterium.', 'Choisissez au moins un critère.', '请至少选择一项标准。', 'Выберите хотя бы один критерий.'],
+  'This proposal is no longer open.': ['Dieser Vorschlag ist nicht mehr offen. Lade ihn neu.', 'Cette proposition n’est plus ouverte. Rechargez-la.', '此建议已不再有效。请重新加载。', 'Это предложение уже закрыто. Загрузите его заново.'],
+  'Choose fewer cards.': ['Wähle weniger Karten.', 'Choisissez moins de cartes.', '请选择更少的卡片。', 'Выберите меньше карточек.'],
   // Claude Code said itself what keeps it from answering
   'Claude Code was not found on this device.': ['Branchloom findet Claude Code auf diesem Gerät nicht. Unter „Agenten“ kannst du es einrichten.', 'Branchloom ne trouve pas Claude Code sur cet appareil. Ouvrez Agents pour le configurer.', 'Branchloom 在此设备上找不到 Claude Code。请打开“智能体”进行设置。', 'Branchloom не находит Claude Code на этом устройстве. Для настройки откройте «Агенты».'],
   'This version of Claude Code is too old for advice.': ['Claude Code ist auf diesem Gerät zu alt dafür. Aktualisiere es und versuch es noch einmal.', 'La version de Claude Code sur cet appareil est trop ancienne. Mettez-la à jour et réessayez.', '此设备上的 Claude Code 版本过旧。请更新后重试。', 'Версия Claude Code на этом устройстве слишком старая. Обновите её и повторите попытку.'],

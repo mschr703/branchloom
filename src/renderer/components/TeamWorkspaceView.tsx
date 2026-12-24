@@ -843,7 +843,7 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       {access && access !== 'start' && owner && selectedProject && !archived ? <TeamAccessDialog key={access} mode={access} teamName={teamName}
         expectedMemberId={localOwner ? undefined : memberId}
         workspaceId={workspaceId} projectId={selectedProject.id} projectName={selectedProject.name}
-        onDismiss={() => { if (access === 'rights') refreshMembers(); setAccess(null); }} /> : null}
+        onDismiss={() => { refreshMembers(); setAccess(null); }} /> : null}
     </div>
     {/* A denied poll clears the member view but must not interrupt a new sign-in. */}
     {access === 'start' && <TeamAccessDialog mode="start" teamName={teamName} onSignedOut={onSignedOut}

@@ -1,5 +1,5 @@
 import { Bot } from 'lucide-react';
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { boardCount } from '../board-language';
 import { boardSizeText } from '../board-size-language';
 import type { LanguagePreference } from '../language';
@@ -32,4 +32,12 @@ export function BoardStatusMenu({ language, runs, decisions, showRuns, unit = 'a
       {showRuns && entry('runs', t('showRuns'), showRuns)}
     </div>
   </BoardTools>;
+}
+
+/** Names the running agents beside the card count. A row of its own would push the board down with every run. */
+export function BoardStatusLine({ words, count, children }: { words: string; count: number; children: ReactNode }) {
+  return <div className="board-live-strip" role="status">
+    <span className="board-live-summary" title={words} data-count={count} data-long={words.length > 14 || undefined}><i aria-hidden="true" /><span className="board-live-words">{words}</span></span>
+    {children}
+  </div>;
 }

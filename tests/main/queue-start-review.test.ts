@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setClaudeCommands } from '../../src/main/claude-commands';
 import { queueStartPreview, startReviewedProjectQueue } from '../../src/main/queue-start-review';
 import { saveDevEnvironmentProfile } from '../../src/main/dev-environment';
 import { setIntegrationTestScript } from '../../src/main/integration-evidence';
@@ -35,6 +36,24 @@ function fixture() {
 }
 
 describe('reviewed project queue start', () => {
+  it('names what Claude Code may do and asks again when that changes before the start', () => {
+    const { store, project, templateCard, engine, setState } = fixture();
+    const claude = store.saveAgent({ name: 'Simulated Claude', kind: 'claude', command: 'claude', args: [], model: null, enabled: true });
+    const route = store.createWorkflow({ projectId: project.id, name: 'Claude', cardIds: [templateCard.id],
+      steps: [{ id: 'build', columnId: store.snapshot(project.id).columns[2]!.id, agentId: claude.id, requireApproval: false }] });
+    const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: route.id, durationHours: 1 as const };
+    const files = (allowed: boolean) => { setClaudeCommands(store.db, { projectId: project.id, shared: false, allowed }); return queueStartPreview(store, input); };
+    const only = files(false);
+    expect(only.route.otherRights).toEqual([{ name: 'Simulated Claude', rights: { type: 'files' } }]);
+    const more = files(true);
+    expect(more.route.otherRights).toEqual([{ name: 'Simulated Claude', rights: { type: 'commands' } }]);
+    expect(() => startReviewedProjectQueue(store, engine, { ...input, reviewToken: only.token })).toThrow('changed');
+    expect(setState).not.toHaveBeenCalled();
+    startReviewedProjectQueue(store, engine, { ...input, reviewToken: more.token });
+    expect(setState).toHaveBeenCalledOnce();
+    store.close();
+  });
+
   it('binds an optional stop request to the exact time-limited review and rejects changing it after preview', () => {
     const { store, project, template, engine, setState } = fixture();
     const input = { projectId: project.id, state: 'running' as const, templateWorkflowId: template.id, durationHours: 4 as const };

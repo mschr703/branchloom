@@ -80,6 +80,14 @@ it('rechecks the selected project and member in the direct team invitation dialo
   expect(host.querySelector('dialog [role=alert]')).not.toBeNull();
 });
 
+it('reads the members again after the invitation window closes, since people can get access there', async () => {
+  const { click, api } = await setup();
+  await click('.team-workspace-header-actions .primary-button');
+  const reads = api.teamProjectMembers.mock.calls.length;
+  await click('dialog [aria-label="Schließen"]');
+  expect(api.teamProjectMembers.mock.calls.length).toBe(reads + 1);
+});
+
 it('keeps only the independent join form through repeated denied reads and clears it on a membership switch', async () => {
   const { host, api, click } = await setup();
   await click('.team-add-access');

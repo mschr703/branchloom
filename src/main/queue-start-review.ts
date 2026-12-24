@@ -7,6 +7,7 @@ import { deviceRunLimit } from './device-runs';
 import { begunQueueCards, queueOrder } from './queue-outlook';
 import { queueWidth } from './queue-width';
 import { validateQueueDeadline } from '../shared/queue-deadline';
+import { claudeCommands } from './claude-commands';
 import { projectCodexWorkflowAccess } from './project-agent-rights';
 import type { ProjectQueueEngine } from './queue';
 import type { StudioStore } from './store';
@@ -48,7 +49,7 @@ export function queueStartPreview(store: StudioStore, input: { projectId: string
   const codex = projectCodexWorkflowAccess(store, input.projectId);
   const integration = integrationPolicy(store, input.projectId);
   const review = queueStartReview(snapshot, input.templateWorkflowId, candidates, codex, integration, input.durationHours, '', input.endAt ?? null, {
-    width: queueWidth(store, input.projectId), deviceLimit: deviceRunLimit(store.db), waiting, begun: begunQueueCards(store, input.projectId) });
+    width: queueWidth(store, input.projectId), deviceLimit: deviceRunLimit(store.db), waiting, begun: begunQueueCards(store, input.projectId) }, claudeCommands(store.db, input.projectId).allowed);
   if (input.requestStopAtDeadline !== undefined) {
     if (input.requestStopAtDeadline !== true || !review.canRequestStopAtDeadline)
       throw new Error('A stop request requires a new time-limited local queue activation.');

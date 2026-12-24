@@ -40,6 +40,7 @@ afterEach(async () => { await clearShown(); HTMLDialogElement.prototype.showModa
 async function board(value: ProjectSnapshot, answer = outlook(), language: LanguagePreference = 'de', more: object = {}) {
   const api = {
     queueOutlook: vi.fn(async () => answer), codexModels: vi.fn(async () => []),
+    criteriaOverview: vi.fn(async () => ({ open: [], proposals: [], asking: false })),
     saveQueueRoute: vi.fn(async () => route), retryQueueCard: vi.fn(async () => route), setProjectRunCapacity: vi.fn(async () => undefined), setProjectQueue: vi.fn(async () => value.queue),
     queueStartPreview: vi.fn(async (input: { templateWorkflowId: string; durationHours: 0 | 1 | 4 | 8; endAt?: string }) => ({
       ...queueStartReview({ ...value, workflows: [route] }, 'route', [card('d', 'Bohnen')], { projectId: 'project', mode: 'workspace' }, { projectId: 'project', mode: 'manual', updatedAt: null }, input.durationHours, 'token') })),

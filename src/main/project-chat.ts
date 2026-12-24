@@ -1,19 +1,13 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { localRunEvidence } from './local-session-report';
-import { requireProjectRecipient } from './project-chat-recipient';
 import { localProject } from './worktree-basis';
 import { MAX_CHAT_SOURCES, projectChatBases } from '../shared/project-chat';
 import type { ChatOverview, ChatSource, ProjectChatBasis, ProjectChatRun, ProjectChatInput, ProjectChatReply, ProjectChatSuggestion } from '../shared/project-chat';
 import type { ProjectMemoryHit, ProjectMemoryIndexStatus } from '../shared/project-memory-index';
 import type { Card, Column } from '../shared/types';
 import { describeSketch, openSketch, readSketch } from '../shared/chat-sketch';
-import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
 import { projectMemoryIndexStatus, refreshProjectMemoryIndex, searchProjectMemoryIndex, taskSearchBody, visibleText } from './project-memory-index';
 import { columnArrivals } from './card-state-source';
 import { localCardStates, pausedPrompt } from './local-card-states';
-import { removeFolder } from './remove-folder';
 import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { validateDraftTurns } from './task-draft';
@@ -25,6 +19,7 @@ import { IDEAS_SOURCE, ideaContext, ideasPrompt, mentionsIdeas, NO_IDEAS, ordere
 import { listIdeas } from './ideas';
 import { AGENTS_SOURCE, agentContext, agentsPrompt, mentionsAgents, type AgentContext } from './project-agent-context';
 import { HISTORY_SOURCE, mentionsHistory, recentContext, recentPrompt, type RecentContext } from './project-recent-context';
+import { askManager } from './manager-call';
 import { boardPrompt, correctionFor, GENERAL_KNOWLEDGE, HOW_TO_TALK, INFO_OR_TASK, languageReminder, NO_ACTION, organizeGoal, organizeRule, replyLanguage, sourceKey, today, withTitles } from './manager-prompt';
 import { changeFields, changeFrom, changeRule, NO_CHANGE, openChange, openChangeRule, readCardChange } from './chat-card-change';
 import { HOW_TO_DRAW, sketchFields } from './chat-sketch';
@@ -263,7 +258,7 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   const answered = async (prompt: string, evidence: Evidence) => {
     for (let attempt = 0, correction = ''; ; attempt++) {
       // Reading and answering can yield while another view changes the workflow profile.
-      const raw = await askAgent(store, input.recipientKey, prompt + correction, execute);
+      const raw = await askManager(store, input.recipientKey, schema, prompt + correction, execute);
       if (store.project(input.projectId).path !== project.path) throw Error('Project changed while the agent was answering.');
       let problem: string;
       try {
@@ -364,24 +359,4 @@ export async function discussProject(store: StudioStore, input: ProjectChatInput
   return { ...reply, index, supplied: { messages: turns.length, ...(totalCards !== undefined && { totalCards }),
     items: [...detailed.map((hit, i) => ({ ...hit, column: context[i]!.boardColumn })), ...listed.map(hit => ({ ...hit, column: columns.get(hit.sourceId) ?? null })),
       ...[...ideas?.hits ?? []].map(([id, hit]) => ({ ...hit, column: ideas!.rows.find(row => row.id === id)?.list ?? null }))] } };
-}
-
-/** One read-only call with the profile that the person sees right now. */
-async function askAgent(store: StudioStore, recipientKey: string | undefined, prompt: string, execute: PlannerExecutor): Promise<string> {
-  const verified = recipientKey === undefined ? null : requireProjectRecipient(store, recipientKey);
-  const settings = verified?.settings ?? store.workflowAgentSettings();
-  if (!settings.agentId) throw new Error('Choose a workflow agent in Settings before starting a project conversation.');
-  const agent = verified?.agent ?? store.agent(settings.agentId);
-  if (!canAdvise(agent)) throw new Error('Project conversation requires an enabled Codex CLI or Claude Code agent.');
-  const launcher = adviceLauncher(agent, 'The selected Codex CLI is unavailable.');
-  const directory = mkdtempSync(join(tmpdir(), 'branchloom-project-chat-'));
-  try {
-    const call = adviceCall(agent, launcher, directory, schema, settings);
-    await execute({ ...call, stdin: prompt });
-    const raw = readFileSync(call.outputPath, 'utf8');
-    if (!raw || raw.length > 24_000) throw new Error('The project agent returned no bounded answer');
-    return raw;
-  } finally {
-    removeFolder(directory);
-  }
 }
