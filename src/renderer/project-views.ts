@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
 import type { TeamPresenceView } from '../shared/team-presence';
 import type { LanguagePreference } from './language';
-import { Activity, Bot, BrainCircuit, CalendarDays, Columns3, GitBranch, Globe2, History, Inbox, Lightbulb, MessageCircle, MousePointer2, Network, Settings2, TerminalSquare, UsersRound } from 'lucide-react';
+import { Activity, Bot, ChartColumn, BrainCircuit, CalendarDays, Columns3, GitBranch, Globe2, History, Inbox, Lightbulb, MessageCircle, MousePointer2, Network, Settings2, TerminalSquare, UsersRound } from 'lucide-react';
 
-export type View = TeamPresenceView;
+/** Usage is part of the history. The team service knows it as activity, see `reportedView`. */
+export type View = TeamPresenceView | 'usage';
 
 const groups = {
   planning: { de: 'Planung', en: 'Planning', fr: 'Planification', 'zh-CN': '规划', ru: 'Планирование' },
@@ -29,6 +30,7 @@ const modules = {
   design: { group: 'resources', de: 'Design', en: 'Design', fr: 'Conception', 'zh-CN': '设计', ru: 'Дизайн', icon: MousePointer2 },
   milestones: { group: null, de: 'Meilensteine', en: 'Milestones', fr: 'Jalons', 'zh-CN': '里程碑', ru: 'Вехи', icon: History },
   activity: { group: null, de: 'Aktivität', en: 'Activity', fr: 'Activité', 'zh-CN': '活动', ru: 'Активность', icon: Activity },
+  usage: { group: null, de: 'Nutzung', en: 'Usage', fr: 'Utilisation', 'zh-CN': '用量', ru: 'Использование', icon: ChartColumn },
   agents: { group: null, de: 'Agenten', en: 'Agents', fr: 'Agents', 'zh-CN': '智能体', ru: 'Агенты', icon: Bot },
   terminal: { group: null, de: 'Projekt-Terminal', en: 'Project terminal', fr: 'Terminal du projet', 'zh-CN': '项目终端', ru: 'Терминал проекта', icon: TerminalSquare },
   browser: { group: null, de: 'Webvorschau', en: 'Web preview', fr: 'Aperçu web', 'zh-CN': '网页预览', ru: 'Просмотр сайта', icon: Globe2 },
@@ -36,12 +38,14 @@ const modules = {
 } satisfies Record<View, Entry>;
 
 // Retain individual routes for links to a session, presence and navigation guards.
-export const historyViews = ['changelog', 'activity', 'milestones'] as const;
-export function navigationDestination(view: View): View {
-  return view === 'activity' || view === 'milestones' ? 'changelog' : view;
+export const historyViews = ['changelog', 'activity', 'usage', 'milestones'] as const;
+export function navigationDestination(view: View): TeamPresenceView {
+  return view === 'activity' || view === 'usage' || view === 'milestones' ? 'changelog' : view;
 }
+/** Where the others see this person. */
+export const reportedView = (view: View): TeamPresenceView => view === 'usage' ? 'activity' : view;
 
-export const views = (Object.keys(modules) as View[]).filter(id => modules[id].group !== null).map(id => ({
+export const views = (Object.keys(modules) as View[]).filter((id): id is TeamPresenceView => modules[id].group !== null).map(id => ({
   id, name: modules[id].de, icon: modules[id].icon, group: modules[id].group,
 }));
 export const navigationGroups = (Object.keys(groups) as Group[]).map(id => ({

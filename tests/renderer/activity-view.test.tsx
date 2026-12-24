@@ -186,13 +186,12 @@ describe('activity data', () => {
     }
   });
 
-  it('renders real states and links to a separate usage view without repeated unknown metrics', () => {
+  it('renders real states without repeated unknown metrics', () => {
     const html = renderToStaticMarkup(createElement(ActivityView, { snapshot, onOpenCard: () => undefined, onOpenWorkflow: () => undefined }));
     expect(html).toContain('Fehlgeschlagen');
     expect(html).toContain('Zum Workflow');
     expect(html).toContain('Zur Karte');
     expect(html).toContain('Verlauf ansehen');
-    expect(html).toContain('Nutzung');
     expect(html).not.toContain('Token: nicht erfasst');
     expect(html).not.toContain('Kosten: nicht erfasst');
     expect(html).not.toContain('private output');
@@ -269,20 +268,25 @@ describe('activity data', () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.parse(t1));
     try {
-      await act(async () => root.render(<ActivityView snapshot={source} onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} />));
-      await click('.activity-section-switch button:last-child');
+      const show = (section: 'activity' | 'usage') => act(async () => root.render(<ActivityView section={section} onSection={next => void show(next)}
+        snapshot={source} onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} />));
+      const openAgent = async () => {
+        await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.usage-tabs button')].find(button => button.textContent === 'Agent')!.click());
+        await click('.usage-group-open');
+      };
+      await show('usage');
       expect(host.querySelectorAll('.usage-day')).toHaveLength(7);
-      await click('.usage-agent');
+      await openAgent();
       const filter = host.querySelector('.activity-agent-filter')!;
       expect(document.activeElement).toBe(filter);
       expect(filter.textContent).toContain('7 Tage');
       expect(filter.querySelector('[data-kind="codex"][data-role="testing"]')).not.toBeNull();
       expect(host.querySelectorAll('.activity-item')).toHaveLength(1);
       expect(host.querySelector('.activity-task h3')?.textContent).toBe('Fehler prüfen');
-      await click('.activity-section-switch button:last-child');
-      await click('.usage-period button:last-child');
+      await show('usage');
+      await click('.is-period button:nth-child(3)');
       expect(host.querySelectorAll('.usage-day')).toHaveLength(30);
-      await click('.usage-agent');
+      await openAgent();
       expect(host.querySelectorAll('.activity-item')).toHaveLength(2);
       await click('.activity-agent-filter');
       expect(host.querySelectorAll('.activity-item')).toHaveLength(3);

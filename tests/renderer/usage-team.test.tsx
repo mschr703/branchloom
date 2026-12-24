@@ -26,7 +26,9 @@ const member = (id: string) => ({ id, displayName: names[id]!, role: 'developer'
 const find = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector);
 const all = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
 const text = () => document.body.textContent ?? '';
-const runner = () => find<HTMLSelectElement>('.usage-filters select[aria-label="Ausgeführt von"]');
+const runner = () => find<HTMLSelectElement>('.usage-runner');
+const openFilters = () => act(async () => find('.usage-filter-toggle')!.click());
+const figure = (measure: string) => find(`[data-measure="${measure}"] strong`)?.textContent;
 const choose = (select: HTMLSelectElement | null, start: string) => act(async () => {
   select!.value = [...select!.options].find(option => option.textContent!.startsWith(start))!.value;
   select!.dispatchEvent(new Event('change', { bubbles: true }));
@@ -72,8 +74,9 @@ it('starts with the runs of this device and reads no team report until someone a
   await mount();
   expect([...runner()!.options].map(option => option.textContent)).toEqual(['Nur dieses Gerät', 'Alle im Team', 'Ada (du)', 'Bo', 'Cem']);
   expect(runner()!.value).toBe('');
+  expect(runner()!.getAttribute('aria-label')).toBe('Ausgeführt von');
   expect(rows()).toEqual(['Beds']);
-  expect(find('.usage-consumption')).toBeTruthy();
+  expect(figure('tokens')).toBe('1.000');
   expect(coverage()).toBeUndefined();
   expect(studio.teamMemberRunEvents).not.toHaveBeenCalled();
 });
@@ -108,12 +111,11 @@ it('shows whose runs a team figure holds, and no figure that only one device kno
   await choose(runner(), 'Alle im Team');
   expect(rows()).toEqual(['Beds Ada', 'Paths Bo', 'Beds Bo']);
   expect(coverage()).toBe('Läufe von 2 von 3 Mitgliedern · Ohne gemeldeten Lauf: Cem');
-  expect(find('.usage-primary strong')!.textContent).toBe('3');
-  expect(find('.usage-numbers')!.textContent).toContain('2Personen mit Läufen');
-  expect(find('.usage-numbers')!.textContent).toContain('45 min');
+  expect(all('.usage-tile').map(tile => tile.dataset.measure)).toEqual(['runs', 'duration']);
+  expect([figure('runs'), figure('duration')]).toEqual(['3', '45 min']);
   expect(all('.usage-runs th').map(cell => cell.textContent)).toEqual(['Start', 'Aufgabe', 'Ausgeführt von', 'Ergebnis', 'Laufzeit']);
-  expect(all('.usage-measure button')).toHaveLength(0);
-  for (const local of ['consumption', 'work', 'changes', 'time', 'sources', 'calls']) expect(find(`.usage-${local}`), local).toBeNull();
+  expect(all('.usage-breakdown th[scope=col]').map(cell => cell.textContent)).toEqual(['Ausgeführt von', 'Läufe', 'Laufzeit', 'Anteil']);
+  for (const local of ['work', 'calls']) expect(find(`.usage-${local}`), local).toBeNull();
   expect(text()).toContain('Token, Schritte und Zeilen anderer bleiben auf ihren Geräten.');
   expect(text()).toContain('Deine Läufe auf diesem Gerät zählen mit');
   expect(text()).not.toMatch(/1\.000|gpt-large/);
@@ -124,22 +126,22 @@ it('filters by one person together with card, result and day', async () => {
   await choose(runner(), 'Bo');
   expect(rows()).toEqual(['Paths', 'Beds']);
   expect(coverage()).toBe('Läufe von 1 von 3 Mitgliedern');
-  expect(find('.usage-numbers')!.textContent).not.toContain('Personen');
+  expect(all('.usage-tabs button').map(button => button.textContent)).toEqual(['Karte']);
   expect(text()).not.toContain('Deine Läufe auf diesem Gerät zählen mit');
   expect(runner()!.selectedOptions[0]!.textContent).toBe('Ausgeführt von: Bo (2)');
+  await openFilters();
   await choose(find('.usage-filters select[aria-label="Ergebnis"]'), 'Fehlgeschlagen');
   expect(rows()).toEqual(['Paths']);
   await choose(find('.usage-filters select[aria-label="Ergebnis"]'), 'Ergebnis: alle');
   await choose(find('.usage-filters select[aria-label="Karte"]'), 'Beds');
   expect(rows()).toEqual(['Beds']);
-  expect(runner()!.selectedOptions[0]!.textContent).toBe('Ausgeführt von: Bo (1)');
   await act(async () => find('.usage-day:not(:disabled)')!.click());
   expect(find('.usage-readout')!.textContent).toMatch(/^Ausgewählt: 24\..* 1 Lauf$/);
-  // Taking all filters back leads to the default, the own device.
+  // Taking the filters back does not change whose runs are shown.
   await act(async () => find('.usage-filters button')!.click());
-  expect(runner()!.value).toBe('');
-  expect(document.activeElement).toBe(runner());
-  expect(rows()).toEqual(['Beds']);
+  expect(runner()!.value).toBe('bo');
+  expect(document.activeElement).toBe(find('.usage-filters select'));
+  expect(rows()).toEqual(['Paths', 'Beds']);
 });
 
 it('says so when a member has no reported run', async () => {
@@ -147,19 +149,18 @@ it('says so when a member has no reported run', async () => {
   await choose(runner(), 'Cem');
   expect(rows()).toEqual([]);
   expect(coverage()).toBe('Läufe von 0 von 3 Mitgliedern');
-  expect(find('.usage-primary strong')!.textContent).toBe('0');
+  expect(find('.usage-empty')!.textContent).toBe('In diesem Zeitraum lief kein Agent.');
 });
 
 it('compares the people and narrows the view to one of them', async () => {
   await mount();
   await choose(runner(), 'Alle im Team');
-  const people = all('.usage-people .usage-agent');
-  expect(people.map(row => row.querySelector('.usage-agent-name')!.textContent)).toEqual(['Bo', 'Ada']);
-  expect(people[0]!.textContent).toContain('1 erfolgreich · 1 fehlgeschlagen · 0 ungeklärt · 0 aktiv');
-  expect(people[0]!.textContent).toContain('40 min');
-  await act(async () => people[0]!.click());
+  const people = all('.usage-breakdown tbody tr');
+  expect(people.map(row => [row.querySelector('.usage-group')!, ...row.querySelectorAll('td')].map(cell => cell.textContent!.replace(/\s/g, ' ')))).toEqual([
+    ['Bo', '21 fehlgeschlagen', '40 min', '67 %'], ['Ada', '1', '5 min', '33 %']]);
+  expect(all('.usage-legend li:not(.is-note)').map(item => item.textContent)).toEqual(['Bo2', 'Ada1']);
+  await act(async () => people[0]!.querySelector<HTMLElement>('.usage-group')!.click());
   expect(runner()!.value).toBe('bo');
-  expect(find('.usage-people')).toBeNull();
   expect(rows()).toEqual(['Paths', 'Beds']);
 });
 
@@ -171,7 +172,7 @@ it('reads for the signed-in member only, and further back for a longer period', 
   await choose(runner(), 'Bo');
   expect(studio.teamMemberRunEvents.mock.calls.map(([input]) => [input.expectedMemberId, input.beforeSequence])).toEqual([['ada', undefined], ['ada', 11]]);
   expect(rows()).toHaveLength(2);
-  await act(async () => all('.usage-period button')[1]!.click());
+  await act(async () => all('.is-period button')[2]!.click());
   expect(rows()).toEqual(['Paths', 'Beds', 'Beds']);
   expect(find('.usage-limit')).toBeNull();
 });
@@ -233,7 +234,7 @@ it('falls back to this device with a short note when the team cannot be read', a
   await choose(runner(), 'Bo');
   expect(find('.usage-team-missing')!.textContent).toContain('Die Läufe des Teams sind gerade nicht abrufbar.');
   expect(rows()).toEqual(['Beds']);
-  expect(find('.usage-consumption')).toBeTruthy();
+  expect(figure('tokens')).toBe('1.000');
   await act(async () => find('.usage-team-missing button')!.click());
   expect(rows()).toEqual(['Paths', 'Beds']);
   expect(find('.usage-team-missing')).toBeNull();
@@ -264,7 +265,7 @@ it('never carries runs from one team into another', async () => {
 it.each([['en', 'Runs by 2 of 3 members'], ['fr', 'Exécutions de 2 sur 3 membres'], ['zh-CN', '3 名成员中 2 名的运行'], ['ru', 'Запуски 2 из 3 участников']] as const)(
   'shows the coverage in %s', async (language, expected) => {
     await mount('team', language);
-    await choose(find('.usage-filters select'), { en: 'Everyone in the team', fr: 'Toute l’équipe', 'zh-CN': '团队所有成员', ru: 'Вся команда' }[language]);
+    await choose(runner(), { en: 'Everyone in the team', fr: 'Toute l’équipe', 'zh-CN': '团队所有成员', ru: 'Вся команда' }[language]);
     expect(coverage()).toContain(expected);
     expect(text()).not.toMatch(/Läufe|Mitglied|Gerät/);
   });

@@ -49,7 +49,7 @@ function TeamUsageRows({ page, cardTitles, cardId, runId }: Props & { page: Loca
   return <>
     {page.truncated && <span role="status">{t('Die Auswertung umfasst die neuesten 10.000 lokalen Läufe.')}</span>}
     <span>{displayTokens(total, page.runs.length, t.language)}</span>
-    {!runId && <small>{t('{0} von {1} mit Codex-Verbrauchsdaten. Cache ist Teil der Eingabe.', total?.measuredRuns ?? 0, page.runs.length)}</small>}
+    {!runId && <small>{t('{0} von {1} mit Verbrauchsdaten. Cache ist Teil der Eingabe.', total?.measuredRuns ?? 0, page.runs.length)}</small>}
     {given && <small>{startPreviewText.given(t.language)}: {startPreviewText.receipt(t.language, given)}</small>}
     {counts && <small>{contextDetails(t, counts)}</small>}
     {!cardId && <details>
@@ -71,9 +71,10 @@ function LocalTeamUsageQuery(props: Props) {
   const [page, setPage] = useState<LocalTeamUsagePage | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  // Only the Codex decoder records tokens. A local start or a prompt length alone proves no provider.
+  // A record without a program is older. Only Codex left tokens then. A local start or a prompt length alone proves no provider.
   useLayoutEffect(() => {
     const tokens = page?.runs[0]?.tokens;
+    if ((page?.runs[0]?.launch?.provider ?? 'codex') !== 'codex') return;
     if (!onCodexReceipt || !cardId || !runId || !tokens ||
       !codexTokenUsage(tokens.inputTokens, tokens.cachedInputTokens, tokens.outputTokens)) return;
     onCodexReceipt(runId);

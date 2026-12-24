@@ -14,7 +14,10 @@ import { UsagePanel, type OpenTeamRun } from './UsagePanel';
 import { SessionTerminal } from './LazySessionTerminal';
 import '../activity.css';
 
-interface Props { snapshot: ProjectSnapshot; openSession?: { id: string; token: number } | null; onSessionClosed?: () => void; onOpenCard: (id: string) => void; onOpenWorkflow: (id: string) => void; onSaveSessionAsNote?: (session: Session) => Promise<void>;
+interface Props { snapshot: ProjectSnapshot;
+  /** Both sections belong to one view, so an open run and its filters survive the change. */
+  section?: 'activity' | 'usage'; onSection?: (section: 'activity' | 'usage') => void;
+  openSession?: { id: string; token: number } | null; onSessionClosed?: () => void; onOpenCard: (id: string) => void; onOpenWorkflow: (id: string) => void; onSaveSessionAsNote?: (session: Session) => Promise<void>;
   /** The team this project is shared with. */
   workspaceId?: string; onOpenTeamRun?: OpenTeamRun }
 
@@ -133,14 +136,13 @@ function ActivityRow({ item, axis, now, openTranscript, onOpenCard, onOpenWorkfl
   </article>;
 }
 
-export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCard, onOpenWorkflow, onSaveSessionAsNote, workspaceId, onOpenTeamRun }: Props) {
+export function ActivityView({ snapshot, section = 'activity', onSection, openSession, onSessionClosed, onOpenCard, onOpenWorkflow, onSaveSessionAsNote, workspaceId, onOpenTeamRun }: Props) {
   const language = useUiLanguage();
   const t = activityText[language];
   const statusNames: Record<ActivityStatusFilter, string> = {
     all: t.all, running: t.running, attention: t.attention, finished: t.finished,
     stopped: t.stopped, paused: t.paused, idle: t.idle,
   };
-  const [section, setSection] = useState<'activity' | 'usage'>('activity');
   const [kind, setKind] = useState<ActivityKindFilter>('all');
   const [status, setStatus] = useState<ActivityStatusFilter>('all');
   const [agentFilter, setAgentFilter] = useState<{ id: string; period: UsagePeriod } | null>(null);
@@ -171,7 +173,6 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
       // Deep links can arrive after their original view has unmounted. Return
       // to the activity search rather than focusing the document body.
       transcriptOpener.current = null;
-      setSection('activity');
       setTerminalSnapshot(null);
       setSelectedSessionId(openSession.id);
     }
@@ -312,12 +313,8 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
 
   return <div className="standard-page activity-page">
     <h2 className="sr-only">{section === 'activity' ? t.projectActivity : t.projectUsage}</h2>
-    <div className="activity-toolbar">
-      <div className="activity-section-switch" role="group" aria-label={t.area}>
-        <button type="button" aria-pressed={section === 'activity'} onClick={() => setSection('activity')}>{t.activity}</button>
-        <button type="button" aria-pressed={section === 'usage'} onClick={() => setSection('usage')}>{t.usage}</button>
-      </div>
-      {section === 'activity' ? <div className="activity-tools">
+    {section === 'activity' && <div className="activity-toolbar">
+      <div className="activity-tools">
         <label className="activity-query"><Search size={16} aria-hidden="true" />
           <input type="search" ref={activitySearch} value={query} onChange={(event) => setQuery(event.target.value)}
             placeholder={t.placeholder} aria-label={t.search} />
@@ -326,12 +323,12 @@ export function ActivityView({ snapshot, openSession, onSessionClosed, onOpenCar
           <option value="all">{t.allKinds}</option><option value="session">{t.agentRuns}</option>
           <option value="workflow">{t.workflows}</option><option value="card">{t.latestByCard}</option>
         </select>
-      </div> : null}
-    </div>
+      </div>
+    </div>}
     {section === 'usage' ? <UsagePanel snapshot={snapshot} now={now}
       initialPeriod={agentFilter?.period}
       onShowAgent={(id, period) => {
-        setKind('session'); setStatus('all'); setQuery(''); setAgentFilter({ id, period }); setSection('activity');
+        setKind('session'); setStatus('all'); setQuery(''); setAgentFilter({ id, period }); onSection?.('activity');
       }}
       onOpenWorkflow={onOpenWorkflow} onOpenCard={onOpenCard} onOpenSession={openTranscript}
       workspaceId={workspaceId} onOpenTeamRun={onOpenTeamRun} key={snapshot.project.id} /> : <div className="activity-browser">

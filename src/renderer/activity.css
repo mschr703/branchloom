@@ -1,7 +1,7 @@
 .activity-page {
   font-variant-numeric: tabular-nums;
 }
-.activity-toolbar, .activity-tools, .activity-section-switch, .activity-status-filters, .activity-row-actions {
+.activity-toolbar, .activity-tools, .activity-status-filters, .activity-row-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -35,20 +35,6 @@
 .activity-page :is(.activity-toolbar, .activity-browser) button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-}
-.activity-page .activity-section-switch { gap: 18px; }
-.activity-page .activity-section-switch button {
-  padding: 5px 0;
-  border-radius: 0;
-  font-size: 20px;
-  font-weight: 520;
-  letter-spacing: -.025em;
-}
-.activity-page .activity-section-switch button:hover { background: transparent; }
-.activity-page .activity-section-switch button[aria-pressed='true'] {
-  color: var(--text);
-  font-weight: 670;
-  background: var(--tab-line);
 }
 .activity-tools { flex: 1 1 395px; max-width: 550px; min-width: 0; }
 .activity-tools .activity-query {

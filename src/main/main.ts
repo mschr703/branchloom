@@ -1071,7 +1071,7 @@ function installIpc(): void {
         workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId, expectedRevision: input.expectedRevision,
         deviceId: teamMemberDevice.deviceId(), mutationId: randomUUID(), checkoutPath,
         worktreeBase: db.worktreeBase, agent, effort, signal: controller.signal, reportOutbox: memberReportOutbox,
-        onUsage: (run, usage, context) => recordLocalTeamUsage(db, run, usage, context),
+        onUsage: (run, usage, context, launch) => recordLocalTeamUsage(db, run, usage, context, launch),
         onCoordinatedResult: (run, group, paths) => jointResults.record(run, group, paths),
         onEvent: (event) => {
           memberActivity.append({ workspaceId: input.workspaceId, projectId: input.projectId,

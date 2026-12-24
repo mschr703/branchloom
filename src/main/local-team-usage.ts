@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { codexTokenUsage, USAGE_PAGE_LIMIT, type CodexTokenUsage, type LocalTeamUsagePage,
-  type LocalTeamUsageRequest, type RunContextCounts } from '../shared/usage';
+  type LocalRunLaunch, type LocalTeamUsageRequest, type RunContextCounts } from '../shared/usage';
 import type { StartPackageReceipt } from '../shared/start-package';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
@@ -27,7 +27,8 @@ export function installLocalTeamUsage(db: Database.Database): void {
   const columns = db.pragma('table_info(local_team_usage)') as { name: string }[];
   if (!columns.some(column => column.name === 'prompt_characters'))
     db.exec('ALTER TABLE local_team_usage ADD COLUMN prompt_characters INTEGER');
-  if (!columns.some(column => column.name === 'start_json')) db.exec('ALTER TABLE local_team_usage ADD COLUMN start_json TEXT');
+  for (const [name, type] of [['start_json', 'TEXT'], ['launch_json', 'TEXT']])
+    if (!columns.some(column => column.name === name)) db.exec(`ALTER TABLE local_team_usage ADD COLUMN ${name} ${type}`);
 }
 
 function contextCounts(context: RunContextCounts | undefined): RunContextCounts | null {
@@ -39,7 +40,8 @@ function contextCounts(context: RunContextCounts | undefined): RunContextCounts 
 }
 
 /** Called on process spawn and close. A retry or late spawn callback cannot count a run twice or erase evidence. */
-export function recordLocalTeamUsage({ db }: Store, run: Run, usage: CodexTokenUsage | null, context?: RunContextCounts): void {
+export function recordLocalTeamUsage({ db }: Store, run: Run, usage: CodexTokenUsage | null, context?: RunContextCounts,
+  launch?: LocalRunLaunch): void {
   const key = [run.workspaceId, run.projectId, run.actorId, run.deviceId, run.id, run.cardId];
   if (!key.every(uuid)) throw new Error('Ungültiger lokaler Teamlauf.');
   const counts = contextCounts(context);
@@ -51,6 +53,9 @@ export function recordLocalTeamUsage({ db }: Store, run: Run, usage: CodexTokenU
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`)
       .run(...key, new Date().toISOString(), counts?.addedCharacters ?? null, counts?.sourceCount ?? null,
         counts?.omittedCharacters ?? null, counts?.omittedSources ?? null, counts?.promptCharacters ?? null);
+    // The close knows more than the start: the full model name and what the program reported.
+    if (launch) db.prepare(`UPDATE local_team_usage SET launch_json = ? WHERE workspace_id = ? AND project_id = ? AND actor_id = ?
+      AND device_id = ? AND run_id = ? AND card_id = ?`).run(JSON.stringify(launch), ...key);
     if (!tokens) return;
     db.prepare(`UPDATE local_team_usage SET
       conflicted = input_tokens IS NOT NULL AND
@@ -74,6 +79,7 @@ type UsageRow = {
   card_id: string; run_id: string; input_tokens: number | null; cached_input_tokens: number | null;
   output_tokens: number | null; conflicted: number; added_characters: number | null;
   source_count: number | null; omitted_characters: number | null; omitted_sources: number | null; prompt_characters: number | null; start_json: string | null;
+  launch_json: string | null;
 };
 
 /** Only revalidate access remotely. No local counters, identifiers of runs or context are sent. */
@@ -92,7 +98,7 @@ export async function readLocalTeamUsage({ db }: Store, remote: Access, deviceId
     throw new Error('Zugriff auf lokale Teamläufe nicht bestätigt.');
   await remote.checkoutSession(workspaceId, actor);
   const rows = db.prepare(`SELECT card_id, run_id, input_tokens, cached_input_tokens, output_tokens, conflicted,
-      added_characters, source_count, omitted_characters, omitted_sources, prompt_characters, start_json
+      added_characters, source_count, omitted_characters, omitted_sources, prompt_characters, start_json, launch_json
     FROM local_team_usage WHERE workspace_id = ? AND project_id = ? AND actor_id = ? AND device_id = ?
       ${cardId ? 'AND card_id = ?' : ''} ${runId ? 'AND run_id = ?' : ''}
       ${visibleRuns ? 'AND run_id IN (' + visibleRuns.map(() => '?').join(',') + ')' : ''}
@@ -103,6 +109,7 @@ export async function readLocalTeamUsage({ db }: Store, remote: Access, deviceId
     truncated: rows.length > USAGE_PAGE_LIMIT,
     runs: rows.slice(0, USAGE_PAGE_LIMIT).map(row => ({
       cardId: row.card_id, runId: row.run_id,
+      ...(row.launch_json && { launch: JSON.parse(row.launch_json) as LocalRunLaunch }),
       tokens: row.conflicted ? null : codexTokenUsage(row.input_tokens, row.cached_input_tokens, row.output_tokens),
       context: visibleRuns || row.added_characters === null ? null : contextCounts({
         addedCharacters: row.added_characters,

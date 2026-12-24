@@ -1,8 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type Database from 'better-sqlite3';
-import { codexTokenUsage, type CodexTokenUsage, type ModelCall, type ModelCallPurpose } from '../shared/usage';
+import { codexTokenUsage, USAGE_DAYS, type CodexTokenUsage, type ModelCall, type ModelCallPurpose } from '../shared/usage';
 
-const KEEP_DAYS = 35;
 const MAX_CALLS = 5_000;
 
 /** What a person asked for, named by the request that leads to the call. Anything new stays visible as "other". */
@@ -46,7 +45,7 @@ export function beginModelCall(): { end: (completed: boolean, tokens: CodexToken
     open = false;
     try {
       const { db, projectId, purpose } = owner;
-      db.prepare('DELETE FROM model_calls WHERE started_at < ?').run(new Date(Date.now() - KEEP_DAYS * 86_400_000).toISOString());
+      db.prepare('DELETE FROM model_calls WHERE started_at < ?').run(new Date(Date.now() - USAGE_DAYS * 86_400_000).toISOString());
       db.prepare(`INSERT INTO model_calls (project_id, purpose, started_at, duration_ms, completed, input_tokens, cached_input_tokens, output_tokens)
         SELECT id, ?, ?, ?, ?, ?, ?, ? FROM projects WHERE id = ?`).run(purpose, startedAt, Math.round(performance.now() - start), Number(completed),
         tokens?.inputTokens ?? null, tokens?.cachedInputTokens ?? null, tokens?.outputTokens ?? null, projectId);

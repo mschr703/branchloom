@@ -1,15 +1,16 @@
-import type { UsageSession, UsageSessionPage } from '../shared/usage';
-import { usageOutcome, usageRunDurationMs, type UsagePage, type UsageRun } from './usage-data';
+import type { UsageSession } from '../shared/usage';
+import { runCost, usageOutcome, usageRunDurationMs, type UsagePage, type UsageRun } from './usage-data';
 
-export const usageFilterKeys = ['provider', 'agent', 'model', 'effort', 'card', 'workflow', 'outcome'] as const;
+export const usageFilterKeys = ['provider', 'agent', 'model', 'effort', 'card', 'workflow', 'project', 'outcome'] as const;
 export type UsageFilterKey = typeof usageFilterKeys[number];
 /** An empty text asks for runs without a recorded value. A missing key does not filter. */
 export type UsageFilters = Partial<Record<UsageFilterKey, string>>;
 
-function filterValue(session: UsageSession, key: UsageFilterKey): string {
+export function filterValue(session: UsageRun, key: UsageFilterKey): string {
   if (key === 'agent') return session.agentId;
   if (key === 'card') return session.cardId;
   if (key === 'workflow') return session.workflowId ?? '';
+  if (key === 'project') return session.projectId ?? '';
   if (key === 'outcome') return usageOutcome(session);
   return session.launch?.[key] ?? '';
 }
@@ -20,7 +21,7 @@ export function filterUsagePage(page: UsagePage, filters: UsageFilters): UsagePa
 }
 
 /** Values that still occur with all other filters, most frequent first. The chosen value stays, even with no run left. */
-export function usageFilterOptions(page: UsageSessionPage, filters: UsageFilters, key: UsageFilterKey): { value: string; runs: number }[] {
+export function usageFilterOptions(page: UsagePage, filters: UsageFilters, key: UsageFilterKey): { value: string; runs: number }[] {
   const { [key]: chosen, ...others } = filters;
   const runs = new Map<string, number>();
   for (const session of filterUsagePage(page, others).sessions) {
@@ -32,7 +33,7 @@ export function usageFilterOptions(page: UsageSessionPage, filters: UsageFilters
     .sort((a, b) => b.runs - a.runs || Number(!a.value) - Number(!b.value) || a.value.localeCompare(b.value));
 }
 
-export type UsageSortKey = 'start' | 'task' | 'person' | 'outcome' | 'duration' | 'tokens' | 'steps' | 'lines';
+export type UsageSortKey = 'start' | 'task' | 'person' | 'outcome' | 'duration' | 'tokens' | 'cost' | 'steps' | 'lines';
 export interface UsageSort { key: UsageSortKey; down: boolean }
 
 /** Commands, file changes and tool calls together. Null when the run was not counted. */
@@ -54,6 +55,7 @@ export function sortUsageRuns(sessions: readonly UsageRun[], sort: UsageSort, no
     if (sort.key === 'outcome') return usageOutcome(session);
     if (sort.key === 'duration') return usageRunDurationMs(session, now);
     if (sort.key === 'tokens') return session.tokens ? session.tokens.inputTokens + session.tokens.outputTokens : null;
+    if (sort.key === 'cost') return runCost(session)?.usd ?? null;
     if (sort.key === 'steps') return usageSteps(session);
     if (sort.key === 'lines') return usageLines(session);
     return session.startMissing ? null : Date.parse(session.startedAt);

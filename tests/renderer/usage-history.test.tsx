@@ -36,7 +36,7 @@ const delivered: UsageSessionPage = { ...page, sessions: [full, ...page.sessions
 
 describe('usage over time', () => {
   it('counts tokens per day once, and keeps a measured zero apart from a missing reading', () => {
-    const days = new Map(projectUsage(delivered, [], now, 7).days.map(day => [day.key, day]));
+    const days = new Map(projectUsage(delivered, now, 7).days.map(day => [day.key, day]));
     expect(days.get('2026-11-24')).toMatchObject({ runs: 3, tokens: { measuredRuns: 2, inputTokens: 1500, outputTokens: 300,
       cachedInputTokens: 600, uncachedInputTokens: 400 } });
     expect(days.get('2026-11-23')).toMatchObject({ runs: 1 });
@@ -46,7 +46,7 @@ describe('usage over time', () => {
   });
 
   it('divides tokens only by the known running time of the same runs', () => {
-    const usage = projectUsage(delivered, [], now, 7);
+    const usage = projectUsage(delivered, now, 7);
     const day = (key: string) => usage.days.find(item => item.key === key)!;
     expect(day('2026-11-24').rate).toEqual({ runs: 2, tokens: 1800, durationMs: 60 * 60_000 });
     expect(tokensPerHour(day('2026-11-24').rate)).toBe(1800);
@@ -60,17 +60,17 @@ describe('usage over time', () => {
   });
 
   it('marks days it could not load instead of showing them as empty', () => {
-    const cut = projectUsage({ truncated: true, sessions: page.sessions.slice(0, 4) }, [], now, 7).days;
+    const cut = projectUsage({ truncated: true, sessions: page.sessions.slice(0, 4) }, now, 7).days;
     expect(cut.map(day => day.loaded)).toEqual(['none', 'none', 'none', 'none', 'none', 'part', 'all']);
-    expect(projectUsage(page, [], now, 7).days.every(day => day.loaded === 'all')).toBe(true);
+    expect(projectUsage(page, now, 7).days.every(day => day.loaded === 'all')).toBe(true);
   });
 
   it('narrows the page to one local day', () => {
-    expect(usagePageOnDay(page, '2026-11-24').sessions.map(item => item.id)).toEqual(['full', 'split', 'silent']);
-    expect(usagePageOnDay(page, '2026-11-20').sessions).toEqual([]);
+    expect(usagePageOnDay(page, '2026-11-24', now).sessions.map(item => item.id)).toEqual(['full', 'split', 'silent']);
+    expect(usagePageOnDay(page, '2026-11-20', now).sessions).toEqual([]);
     const cut = { ...page, truncated: true };
-    expect(usagePageOnDay(cut, '2026-11-24').truncated).toBe(false);
-    expect(usagePageOnDay(cut, '2026-11-21').truncated).toBe(true);
+    expect(usagePageOnDay(cut, '2026-11-24', now).truncated).toBe(false);
+    expect(usagePageOnDay(cut, '2026-11-21', now).truncated).toBe(true);
   });
 
   it('ends the axis on a round number that is never below the highest day', () => {
@@ -85,10 +85,10 @@ describe('work per run', () => {
   it('adds up counted work, keeps a counted zero and says how many runs were counted', () => {
     const sessions = [{ ...full, work: work(12, 3, 4, 1, 30) }, { ...page.sessions[1]!, work: work(0, 0, 0, 0, 0) },
       { ...page.sessions[3]!, work: work(5, 1, 0, 2, null, true) }, page.sessions[2]!];
-    const usage = projectUsage({ truncated: false, sessions: [sessions[0]!, ...sessions] }, [], now, 7);
+    const usage = projectUsage({ truncated: false, sessions: [sessions[0]!, ...sessions] }, now, 7);
     expect(usage.work).toEqual({ countedRuns: 3, partialRuns: 1, commands: 17, fileChanges: 4, tools: 4, subagents: 3,
       cacheWriteRuns: 2, cacheWriteTokens: 30 });
-    expect(projectUsage(page, [], now, 7).work).toBeUndefined();
+    expect(projectUsage(page, now, 7).work).toBeUndefined();
   });
 });
 
@@ -105,7 +105,9 @@ describe('usage history in the panel', () => {
     </UiLanguageContext.Provider>));
   };
   const text = (selector: string) => host.querySelector(selector)?.textContent ?? '';
-  const measure = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.usage-measure button')].find(item => item.textContent === name)!;
+  const measure = (key: string) => host.querySelector<HTMLButtonElement>(`.usage-tile[data-measure="${key}"]`)!;
+  const figures = () => Object.fromEntries([...host.querySelectorAll('.usage-work dl > div')]
+    .map(item => [item.querySelector('dt')!.textContent, item.querySelector('dd')!.textContent]));
   const day = (key: string) => host.querySelector<HTMLButtonElement>(`.usage-day[data-day="${key}"]`)!;
   const click = (element: HTMLElement) => act(async () => element.click());
   beforeEach(() => {
@@ -116,43 +118,49 @@ describe('usage history in the panel', () => {
   });
   afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
-  it('switches between runs, tokens and tokens per hour, naming the coverage each time', async () => {
+  it('starts with tokens and switches the chart with a tile, naming the coverage each time', async () => {
     await render();
-    expect(measure('Läufe').getAttribute('aria-pressed')).toBe('true');
-    expect(day('2026-11-24').getAttribute('aria-label')).toContain('3 Läufe');
-    await click(measure('Token'));
+    expect(measure('tokens').getAttribute('aria-pressed')).toBe('true');
+    expect(measure('tokens').textContent).toMatch(/^Token2\.100.*Aus 4 von 6 Läufen$/);
     expect(day('2026-11-24').getAttribute('aria-label')).toMatch(/1\.800 Token.*2 von 3/);
     expect(day('2026-11-23').getAttribute('aria-label')).toContain('Nicht erfasst');
     expect(day('2026-11-23').querySelector('.is-missing')).not.toBeNull();
     expect(day('2026-11-22').getAttribute('aria-label')).toContain('0 Token');
     expect(day('2026-11-22').querySelector('.is-missing')).toBeNull();
-    await click(measure('Token pro Stunde'));
+    await click(measure('runs'));
+    expect(day('2026-11-24').getAttribute('aria-label')).toContain('3 Läufe');
+    await click(measure('rate'));
     expect(day('2026-11-24').getAttribute('aria-label')).toMatch(/1\.800 Token pro Stunde.*1 h/);
     expect(day('2026-11-21').getAttribute('aria-label')).toContain('Nicht erfasst');
-    expect(text('.usage-chart-note')).toContain('Laufzeit');
+    await click(measure('duration'));
+    // 30 + 30 + 60 minutes
+    expect(day('2026-11-24').getAttribute('aria-label')).toContain('Laufzeit 2 h');
+    expect(day('2026-11-21').getAttribute('aria-label')).toContain('Nicht erfasst');
   });
 
-  it('shows each kind of token on its own, adding up to the total, and never a price', async () => {
+  it('shows each kind of token on its own, adding up to the total', async () => {
     await render();
-    const figures = Object.fromEntries([...host.querySelectorAll('.usage-consumption dl > div')]
-      .map(item => [item.querySelector('dt')!.textContent, item.querySelector('dd')!.textContent]));
     // 600 cached + 600 new + 500 without a cache reading + 350 output = 2,100
-    expect(figures).toMatchObject({ 'Token gesamt': '2.100', 'Neue Eingabe': '600', 'Aus Cache gelesen': '650',
-      'Eingabe ohne Cache-Angabe': '500', Ausgabe: '350', 'In Cache geschrieben': 'Nicht erfasst', Kosten: 'Nicht erfasst' });
-    expect(text('.usage-consumption')).toContain('4 von 6');
-    expect(text('.usage-consumption')).not.toMatch(/€|\$|USD|EUR/);
+    expect(figures()).toMatchObject({ 'Neue Eingabe': '600', 'Aus Cache gelesen': '650', 'Eingabe ohne Cache-Angabe': '500', Ausgabe: '350',
+      'In Cache geschrieben': 'Nicht erfasst' });
+    expect(text('.usage-method')).toContain('Läufe mit Messwert: 4 von 6.');
+  });
+
+  it('never shows a price without a known model', async () => {
+    await render();
+    expect(measure('cost').textContent).toContain('Nicht erfasst');
+    expect(host.querySelector('.usage-panel')!.textContent).not.toMatch(/[\d.,]+ [€$]/);
+    expect(text('.usage-method')).toContain('Ohne Listenpreis: 6.');
   });
 
   it('shows counted work with its coverage, a lower bound where events were lost, and never guesses compactions', async () => {
     const sessions = page.sessions.map(item => item.id === 'full' ? { ...item, work: work(12, 3, 4, 1, 30) }
       : item.id === 'missing' ? { ...item, work: work(5, 0, 0, 0, null, true) } : item);
     await render('de', snapshot, async () => ({ ...page, sessions }));
-    const figures = () => Object.fromEntries([...host.querySelectorAll('.usage-work dl > div')]
-      .map(item => [item.querySelector('dt')!.textContent, item.querySelector('dd')!.textContent]));
-    expect(figures()).toEqual({ Befehle: 'mindestens 17', Dateiänderungen: 'mindestens 3', Werkzeugaufrufe: 'mindestens 4',
-      Unteragenten: 'mindestens 1', Kontextverdichtungen: 'Nicht erfasst' });
-    expect(text('.usage-work')).toContain('Gezählte Läufe: 2 von 6');
-    expect(text('.usage-consumption')).toContain('In Cache geschrieben30');
+    expect(figures()).toMatchObject({ Befehle: 'mindestens 17', Dateiänderungen: 'mindestens 3', Werkzeugaufrufe: 'mindestens 4',
+      Unteragenten: 'mindestens 1', 'In Cache geschrieben': '30' });
+    expect(text('.usage-method')).toContain('Gezählte Läufe: 2 von 6.');
+    expect(text('.usage-method')).toContain('Zusammenfassungen des Gesprächs meldet kein Agentenprogramm');
     await click(day('2026-11-24'));
     expect(figures()).toMatchObject({ Befehle: '12', Unteragenten: '1' });
     expect(text('.usage-recent')).toContain('Befehle: 12 · Dateiänderungen: 3 · Werkzeugaufrufe: 4 · Unteragenten: 1');
@@ -160,19 +168,21 @@ describe('usage history in the panel', () => {
     expect(figures()).toMatchObject({ Befehle: 'Nicht erfasst', Werkzeugaufrufe: 'Nicht erfasst' });
   });
 
-  it('filters agents, cards and runs by the chosen day and returns to the whole period', async () => {
+  it('filters figures, breakdown and runs by the chosen day and returns to the whole period', async () => {
     await render();
+    const groups = () => [...host.querySelectorAll('.usage-breakdown tbody tr')];
+    await click([...host.querySelectorAll<HTMLButtonElement>('.usage-tabs button')].find(item => item.textContent === 'Karte')!);
+    expect(groups()).toHaveLength(6);
     await click(day('2026-11-23'));
     expect(day('2026-11-23').getAttribute('aria-pressed')).toBe('true');
-    expect(text('.usage-primary')).toContain('1');
+    expect(measure('runs').querySelector('strong')!.textContent).toBe('1');
+    expect(measure('tokens').querySelector('strong')!.textContent).toBe('Nicht erfasst');
     expect([...host.querySelectorAll('.usage-recent-row')]).toHaveLength(1);
     expect(text('.usage-recent')).toContain('Aufgabe missing');
-    expect([...host.querySelectorAll('.usage-card-row')]).toHaveLength(1);
-    expect([...host.querySelectorAll('.usage-agent')]).toHaveLength(1);
-    expect([...host.querySelectorAll('.usage-consumption[aria-label="Verbrauch"] dd')].map(item => item.textContent)).toEqual(['Nicht erfasst', 'Nicht erfasst']);
+    expect(groups()).toHaveLength(1);
     await click(host.querySelector<HTMLButtonElement>('.usage-selection button')!);
     expect(host.querySelector('.usage-selection button')).toBeNull();
-    expect([...host.querySelectorAll('.usage-card-row')]).toHaveLength(6);
+    expect(groups()).toHaveLength(6);
     expect(document.activeElement).toBe(day('2026-11-23'));
   });
 
@@ -197,7 +207,7 @@ describe('usage history in the panel', () => {
   it('drops the chosen day when the period changes', async () => {
     await render();
     await click(day('2026-11-23'));
-    await click([...host.querySelectorAll<HTMLButtonElement>('.usage-period button')][1]!);
+    await click([...host.querySelectorAll<HTMLButtonElement>('.is-period button')].find(item => item.textContent === '30 Tage')!);
     expect(host.querySelector('.usage-selection button')).toBeNull();
     expect(host.querySelectorAll('.usage-day')).toHaveLength(30);
   });
@@ -216,8 +226,8 @@ describe('usage history in the panel', () => {
 
   it('reads the same figures in English', async () => {
     await render('en');
-    await click(measure('Tokens per hour'));
+    await click(measure('rate'));
     expect(day('2026-11-24').getAttribute('aria-label')).toContain('1,800 tokens per hour');
-    expect(text('.usage-consumption')).toContain('Not recorded');
+    expect(figures()).toMatchObject({ 'Written to cache': 'Not recorded' });
   });
 });

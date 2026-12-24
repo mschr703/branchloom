@@ -88,7 +88,7 @@ import { noTeamNews, TeamNewsContext } from './team-news';
 import { managerEntry, type ManagerNavigate } from './components/ManagerNavigation';
 import { questionLabel } from './components/manager-question-language';
 import { SharedProjectNavigation, projectNavigationStatus, WorkspaceNavigation } from './components/WorkspaceNavigation';
-import { sharedViewName, viewName, type View, type ProjectViews } from './project-views';
+import { reportedView, sharedViewName, viewName, type View, type ProjectViews } from './project-views';
 import { useTeamProjects, type SharedProjectTarget } from './use-team-projects';
 import { projectProfileUpdates } from './project-profile-events';
 import './project-collaboration.css';
@@ -899,7 +899,7 @@ export function App() {
     setChatScope('team');
     setChatDockOpen(true);
   }
-  const collaboration = (area: 'team' | 'calendar' | 'whiteboard' | 'reviews' | 'activity') =>
+  const collaboration = (area: 'team' | 'calendar' | 'whiteboard' | 'reviews' | 'activity' | 'usage') =>
     <Suspense fallback={<div className="content-message" role="status">{text.loadingProject}</div>}>
       <TeamWorkspaceView key={`${selectedWorkspace}/${selectedProject}/${area}`} area={area}
         workspaceId={selectedWorkspace} projectId={selectedProject} projectName={placeName ?? undefined}
@@ -918,7 +918,7 @@ export function App() {
         onOpenCalendar={showCalendar} focusPlanRequest={teamFocusRequest} focusDiscussion={teamFocusDiscussion}
         focusCalendar={teamCalendarFocus} focusWhiteboard={teamWhiteboardFocus}
         onManagerNavigate={remoteBoard && !accessLost ? managerNavigate : undefined} onAskManager={cloudChat ? askManager : undefined}
-        onOpenDiscussion={area === 'team' && selectedProject && selectedWorkspace && !accessLost ? openTeamDiscussion : undefined}
+        onOpenDiscussion={(area === 'team' || area === 'usage') && selectedProject && selectedWorkspace && !accessLost ? openTeamDiscussion : undefined}
         handoffFocus={handoffFocus} focusManager={managerFocus} chatOverlayProjectId={chatDockOpen && chatScope === 'team' ? selectedProject : null} />
     </Suspense>;
   useEffect(() => {
@@ -1210,6 +1210,7 @@ export function App() {
       design: () => <SharedDesignView {...scope} initialProofCardId={proofCardId} onOpenCard={openProjectCard} onOpenAgents={openAgents} registerLeaveGuard={register.design} />,
       milestones: () => <TeamMilestonesView {...scope} onOpenCard={openProjectCard} />,
       activity: () => collaboration('activity'),
+      usage: () => collaboration('usage'),
       changelog: () => <TeamChangelogView {...scope} cardId={historyCardId} onOpenCard={openProjectCard} />,
       agents: () => <SharedAgentView {...scope} libraryTarget={libraryTarget} onOpenConversation={setView} onNavigate={setView} onOpenManager={openTeamManager} />,
       terminal: () => <TeamTerminalView {...scope} onOpenTeam={() => setView('team')} onOpenAgents={openAgents}
@@ -1220,6 +1221,10 @@ export function App() {
   }
 
   function localViews(snapshot: ProjectSnapshot): ProjectViews {
+    // One view with two sections, so a run that is open stays open and a chosen agent stays chosen.
+    const history = (section: 'activity' | 'usage') => <ActivityView section={section} onSection={setView} snapshot={snapshot} openSession={navigationTarget?.kind === 'session' ? navigationTarget : null} onSessionClosed={() => setNavigationTarget((old) => old?.kind === 'session' ? null : old)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onSaveSessionAsNote={saveSessionAsNote}
+      workspaceId={localLink?.workspaceId} onOpenTeamRun={({ cardId, runId, memberId }) => selectedWorkspace &&
+        openTeamDiscussion({ workspaceId: selectedWorkspace, projectId: snapshot.project.id, memberId, topicCardId: cardId, runId })} />;
     return {
       ...common,
       board: () => <BoardView prompts={quickPrompts(true)} onTeamCardChanged={refresh} teamReviewFocus={teamReviewFocus} key={snapshot.project.id} snapshot={snapshot} mutate={mutate} openCard={navigationTarget?.kind === 'card' ? navigationTarget : null} decisionCount={decisionStatus?.count ?? null} decisionHasMore={decisionStatus?.hasMore} onNavigate={setView} onOpenQueue={navigateToQueue} onOpenIdea={(id) => { setIdeaOpenId(id); setView('ideas'); }} onOpenWhiteboard={(nodeId) => { setWhiteboardOpenNodeId(nodeId); setView('whiteboard'); }} onOpenDesignOverview={() => { setDesignCardId(null); setView('design'); }} onOpenDesign={(cardId) => { setDesignCardId(cardId); setView('design'); }} onOpenBrowser={() => setView('browser')} onOpenQaReport={navigateToQaReport} language={language} resumeTaskDraft={taskDraftReturn?.projectId === snapshot.project.id ? taskDraftReturn.draft : null} onResumeTaskDraftConsumed={() => setTaskDraftReturn(null)} onTaskDraftOpenAgents={(draft) => { setTaskDraftReturn({ projectId: snapshot.project.id, draft }); setView('agents'); }}
@@ -1234,9 +1239,8 @@ export function App() {
         // IdeasView already checks unsaved text before this explicit action. Placement finishes while its save is still busy.
         setWhiteboardOpenNodeId(nodeId); currentView.current = 'whiteboard'; setCurrentView('whiteboard');
           }} openIdeaId={ideaOpenId} openPlacement={ideaPlacementDraft?.projectId === snapshot.project.id && ideaPlacementDraft.ideaId === ideaOpenId ? ideaPlacementDraft.placement : null} onIdeaOpened={() => { setIdeaOpenId(null); setIdeaPlacementDraft(null); }} onNavigate={setView} registerLeaveGuard={register.ideas} language={language} />,
-      activity: () => <ActivityView snapshot={snapshot} openSession={navigationTarget?.kind === 'session' ? navigationTarget : null} onSessionClosed={() => setNavigationTarget((old) => old?.kind === 'session' ? null : old)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenWorkflow={(id) => navigateToEntity('workflow', id)} onSaveSessionAsNote={saveSessionAsNote}
-        workspaceId={localLink?.workspaceId} onOpenTeamRun={({ cardId, runId, memberId }) => selectedWorkspace &&
-          openTeamDiscussion({ workspaceId: selectedWorkspace, projectId: snapshot.project.id, memberId, topicCardId: cardId, runId })} />,
+      activity: () => history('activity'),
+      usage: () => history('usage'),
       changelog: () => <ChangelogView key={snapshot.project.id} projectId={snapshot.project.id} cardTitles={snapshot.cards} cardId={historyCardId}
         onOpenCard={(id) => navigateToEntity('card', id)} onOpenQaReport={navigateToQaReport} onOpenSession={(id) => void openSessionFromMemory(id)} />,
       workflows: () => <WorkflowView snapshot={snapshot} mutate={mutate} onOpenWorktree={navigateToWorktree} registerLeaveGuard={register.workflows} openWorkflow={navigationTarget?.kind === 'workflow' ? navigationTarget : null} openPlan={openPlan} queueCommand={queueCommand?.projectId === snapshot.project.id ? queueCommand : null} onQueueCommandHandled={() => setQueueCommand(null)} onOpenCard={(id) => navigateToEntity('card', id)} onOpenSession={(id) => void openSessionFromMemory(id)} language={language} />,
@@ -1294,7 +1298,7 @@ export function App() {
   <LanguageSuggestion language={language} onChange={setLanguage} />
   <div className={'app-shell' + (welcoming ? ' is-welcome' : '')}>
     <TeamPresenceReporter projectId={selectedWorkspace ? selectedProject ?? null : null}
-      workspaceId={selectedWorkspace ?? null} view={view} />
+      workspaceId={selectedWorkspace ?? null} view={reportedView(view)} />
     <aside className="sidebar">
       <div className="brand">
         <span className="brand-mark"><BranchloomMark /></span>

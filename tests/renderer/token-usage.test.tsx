@@ -5,9 +5,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LocalTeamUsagePage, UsageSession } from '../../src/shared/usage';
 import type { ProjectSnapshot } from '../../src/shared/types';
-import { projectUsage } from '../../src/renderer/usage-data';
+import { projectUsage, usageGroups } from '../../src/renderer/usage-data';
 import { LocalTeamUsage } from '../../src/renderer/components/LocalTeamUsage';
-import { UsageConsumption, UsagePanel } from '../../src/renderer/components/UsagePanel';
+import { UsageWork } from '../../src/renderer/components/UsageDetails';
+import { UsagePanel } from '../../src/renderer/components/UsagePanel';
 
 const now = Date.parse('2026-01-15T12:00:00Z');
 const tokens = { inputTokens: 1400, cachedInputTokens: 1250, outputTokens: 18 };
@@ -39,26 +40,23 @@ describe('reported tokens in Activity and team views', () => {
     const partial = { ...session, id: 'three', tokens: { inputTokens: 60, cachedInputTokens: null, outputTokens: 2 } };
     const page = { sessions: [session, session, other, partial, { ...session, id: 'old', startedAt: '2025-12-01T10:00:00Z' }],
       truncated: false };
-    const usage = projectUsage(page, [], now, 7);
+    const usage = projectUsage(page, now, 7);
     expect(usage.runs).toBe(3);
     expect(usage.tokens).toEqual({ measuredRuns: 2, inputTokens: 1460, outputTokens: 20,
       cacheReportedRuns: 1, cachedInputTokens: 1250, uncachedInputTokens: 150 });
-    expect(usage.cards.find(item => item.id === 'card')?.tokens).toEqual(usage.tokens);
-    expect(usage.cards.find(item => item.id === 'other')?.tokens).toBeUndefined();
+    const cards = new Map(usageGroups(page, run => run.cardId, now, 7, 'tokens').map(group => [group.value, group.tokens]));
+    expect(cards.get('card')).toEqual(usage.tokens);
+    expect([cards.has('other'), cards.get('other')]).toEqual([true, undefined]);
     const figures = (value: typeof usage) => {
       const box = document.createElement('div');
-      box.innerHTML = renderToStaticMarkup(<UsageConsumption usage={value} />);
-      return { text: box.textContent!, values: [...box.querySelectorAll('dl > div')].map(item =>
-        [item.querySelector('dt')!.textContent, item.querySelector('dd')!.textContent]) };
+      box.innerHTML = renderToStaticMarkup(<UsageWork usage={value} />);
+      return [...box.querySelectorAll('dl > div')].slice(0, 5).map(item => [item.querySelector('dt')!.textContent, item.querySelector('dd')!.textContent]);
     };
     // 150 + 1,250 + 60 + 20 = 1,480
-    expect(figures(usage).values).toEqual([['Token gesamt', '1.480'], ['Neue Eingabe', '150'], ['Aus Cache gelesen', '1.250'],
-      ['In Cache geschrieben', 'Nicht erfasst'], ['Eingabe ohne Cache-Angabe', '60'], ['Ausgabe', '20'],
-      ['Token pro Stunde', 'Nicht erfasst'], ['Kosten', 'Nicht erfasst']]);
-    expect(figures(usage).text).toContain('Läufe mit Messwert: 2 von 3');
-    const unknown = figures(projectUsage({ ...page, sessions: [other] }, [], now, 7));
-    expect(unknown.text).toContain('Kein verifizierter Wert');
-    expect(unknown.values).toEqual([['Token gesamt', 'Nicht erfasst'], ['Kosten', 'Nicht erfasst']]);
+    expect(figures(usage)).toEqual([['Neue Eingabe', '150'], ['Aus Cache gelesen', '1.250'], ['In Cache geschrieben', 'Nicht erfasst'],
+      ['Eingabe ohne Cache-Angabe', '60'], ['Ausgabe', '20']]);
+    expect(figures(projectUsage({ ...page, sessions: [other] }, now, 7)).slice(0, 4)).toEqual([['Neue Eingabe', 'Nicht erfasst'], ['Aus Cache gelesen', 'Nicht erfasst'],
+      ['In Cache geschrieben', 'Nicht erfasst'], ['Ausgabe', 'Nicht erfasst']]);
   });
 
   it('links local token measurements and separate memory excerpt lengths to their own card only', async () => {
@@ -71,13 +69,14 @@ describe('reported tokens in Activity and team views', () => {
     try {
       await act(async () => root.render(<UsagePanel snapshot={snapshot} now={now} onOpenCard={onOpenCard}
         onOpenWorkflow={vi.fn()} onShowAgent={vi.fn()} onOpenSession={vi.fn()} />));
-      expect(host.querySelector('.usage-consumption dd')?.textContent).toBe('1.418');
-      const rows = [...host.querySelectorAll<HTMLButtonElement>('.usage-card-row')];
+      expect(host.querySelector('[data-measure="tokens"] strong')?.textContent).toBe('1.418');
+      await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.usage-tabs button')].find(button => button.textContent === 'Karte')!.click());
+      const rows = [...host.querySelectorAll<HTMLElement>('.usage-breakdown tbody tr')];
       const measured = rows.find(row => row.textContent?.includes('Synthetic'))!;
-      expect(measured.textContent).toContain('1.250 aus Cache');
-      expect(rows.find(row => row.textContent?.includes('Another'))?.textContent).toContain('Tokenverbrauch unbekannt');
+      expect(measured.querySelector('[data-label="Token"]')!.textContent).toBe('1.418');
+      expect(rows.find(row => row.textContent?.includes('Another'))?.querySelector('[data-label="Token"]')!.textContent).toContain('Nicht erfasst');
       expect(host.querySelector('.usage-runs')?.textContent).toContain('232 Zeichen');
-      measured.click();
+      measured.querySelector<HTMLButtonElement>('.usage-group-open')!.click();
       expect(onOpenCard).toHaveBeenCalledWith('card');
     } finally { await act(async () => root.unmount()); }
   });
@@ -88,15 +87,13 @@ describe('reported tokens in Activity and team views', () => {
       .mockResolvedValueOnce({ sessions: [{ ...session, endedAt: session.startedAt }], truncated: false });
     const { host, root } = mount({ usageSessions });
     const snapshot = { project: { id: 'project' }, sessions: [], agents: [], workflows: [], cards: [] } as unknown as ProjectSnapshot;
-    const total = () => host.querySelector('.usage-numbers > div:last-child')?.textContent;
+    const total = () => host.querySelector('[data-measure="duration"] strong')?.textContent;
     try {
       await act(async () => root.render(<UsagePanel snapshot={snapshot} now={now}
         onOpenCard={vi.fn()} onOpenWorkflow={vi.fn()} onShowAgent={vi.fn()} onOpenSession={vi.fn()} />));
-      expect(total()).toContain('1 ohne Zeitbeleg');
-      expect(total()).not.toContain('0 s');
-      await act(async () => host.querySelector<HTMLButtonElement>('.usage-period button:last-child')!.click());
-      expect(total()).toContain('0 s');
-      expect(total()).not.toContain('ohne Zeitbeleg');
+      expect(total()).toBe('Nicht erfasst');
+      await act(async () => host.querySelector<HTMLButtonElement>('.is-period button:last-child')!.click());
+      expect(total()).toBe('0 s');
     } finally { await act(async () => root.unmount()); }
   });
 

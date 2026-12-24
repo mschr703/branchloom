@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { beginModelCall, readModelCalls, withModelCalls } from '../../src/main/model-calls';
 import { StudioStore } from '../../src/main/store';
+import { USAGE_DAYS } from '../../src/shared/usage';
 import { executePlanner } from '../../src/main/workflow-planner';
 
 const since = () => new Date(Date.now() - 86_400_000).toISOString();
@@ -66,7 +67,7 @@ describe('model calls outside of agent runs', () => {
 
   it('drops entries that no view can show any more', async () => {
     store.db.prepare(`INSERT INTO model_calls (project_id, purpose, started_at, duration_ms, completed) VALUES (?, 'manager', ?, 5, 1)`)
-      .run(projectId, new Date(Date.now() - 40 * 86_400_000).toISOString());
+      .run(projectId, new Date(Date.now() - (USAGE_DAYS + 1) * 86_400_000).toISOString());
     await withModelCalls(store.db, 'discussProject', { projectId }, async () => beginModelCall().end(true, null));
     expect(store.db.prepare('SELECT COUNT(*) AS count FROM model_calls').get()).toEqual({ count: 1 });
   });

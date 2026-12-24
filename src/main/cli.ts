@@ -25,10 +25,11 @@ import { buildAntigravityArgs } from './antigravity';
 import { codexWorkflowProfileArgs, projectCodexWorkflowAccess } from './project-agent-rights';
 import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { claudeRunArgs } from '../shared/agent-run-rights';
+import { ClaudeJsonlOutput, claudeStreamArgs, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import { recordFinalReport } from './local-session-report';
 import { FINAL_ANSWER, handoffRequests, leavesFinalMessage, readHandoff, recordFinalHandoff } from './run-handoff';
-import { recordCodexObservedEvents } from './codex-observed-events';
+import { batchIsEmpty, recordCodexObservedEvents } from './codex-observed-events';
 import { recordGitCaptureSettled, recordProcessExited, recordStopRequested, sessionFinalization } from './session-finalization';
 import { reserveDirectAutoReview, settleDirectAutoReview } from './direct-auto-review';
 import { recordSessionProcess } from './session-processes';
@@ -145,7 +146,7 @@ export function buildAgentArgs(agent: AgentPreset, prompt: string, mode: 'intera
       : [codexAccess === 'full' ? '--dangerously-bypass-approvals-and-sandbox' : '--approve-for-me']),
       ...(finalMessagePath ? ['--output-last-message', finalMessagePath] : []),
       ...profileArgs.filter((arg) => !readOnly || arg !== '--ignore-user-config')]
-    : mode === 'one-shot' && agent.kind === 'claude' ? claudeRunArgs(agent.args) : [...agent.args];
+    : mode === 'one-shot' && agent.kind === 'claude' ? claudeStreamArgs(claudeRunArgs(agent.args)) : [...agent.args];
   const model = column?.model ?? agent.model;
   if (model) {
     if (agent.kind === 'codex' || agent.kind === 'gemini') args.push('-m', model);
@@ -507,7 +508,7 @@ export class SessionRunner {
       // Missing CLIs, nonzero exits and uncertain outcomes never enter retry.
       throw new AgentSpawnError(error instanceof Error ? error.message : String(error));
     }
-    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, leavesFinalMessage(agent.kind, input.mode) ? agent.kind === 'codex' ? 'codex-json' : 'answer' : 'terminal', Boolean(input.conversation));
+    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, leavesFinalMessage(agent.kind, input.mode) ? agent.kind === 'codex' ? 'codex-json' : streamsClaude(args) ? 'claude-json' : 'answer' : 'terminal', Boolean(input.conversation));
     this.sessionCheckoutKeys.set(row.id, checkoutKey);
     const mode = input.mode ?? 'interactive';
     const savedOnly = input.prompt === undefined && !input.stage && !input.earlier && !input.handoff && !input.review;
@@ -651,17 +652,18 @@ export class SessionRunner {
     try { this.store.recordAgentCapability(sessionId, capability); } catch { /* The operation remains visible in the session. */ }
   }
 
-  private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, writes: 'terminal' | 'codex-json' | 'answer' = 'terminal', kept = false): void {
-    const decoder = writes === 'codex-json' ? new CodexJsonlOutput(row.codexEphemeral === true && !kept) : null;
+  private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, writes: 'terminal' | 'codex-json' | 'claude-json' | 'answer' = 'terminal', kept = false): void {
+    const claude = writes === 'claude-json' ? new ClaudeJsonlOutput() : null;
+    const decoder = writes === 'codex-json' ? new CodexJsonlOutput(row.codexEphemeral === true && !kept) : claude;
     let canPersistObservedEvents = true;
     const persistObservedEvents = () => {
       const events = decoder?.drainEvents() ?? [];
-      if (!events.length && !events.counts || !canPersistObservedEvents) return;
+      if (batchIsEmpty(events) || !canPersistObservedEvents) return;
       try { recordCodexObservedEvents(this.store, row.id, events); }
       catch {
         canPersistObservedEvents = false;
         // Telemetry failure must not stop the actual CLI process.
-        const notice = '[Strukturierte Codex-Ereignisse konnten nicht gespeichert werden.]\r\n';
+        const notice = `[${claude ? 'Der Verbrauch dieses Laufs konnte' : 'Strukturierte Codex-Ereignisse konnten'} nicht gespeichert werden.]\r\n`;
         try {
           this.store.appendOutput(row.id, notice);
           this.emit({ sessionId: row.id, cardId: row.cardId, type: 'output', data: notice });
@@ -675,7 +677,7 @@ export class SessionRunner {
     // A pipe ends its lines without the return to the beginning that a terminal needs.
     const terminalLines = (text: string) => text.replace(/\r?\n/g, '\r\n');
     let answer = '';
-    if (decoder) this.store.startCodexRawLog(row.id);
+    if (decoder && !claude) this.store.startCodexRawLog(row.id);
     this.processes.set(row.id, child);
     // ConPTY can report the process ID only after the first output.
     const spawnedAt = new Date().toISOString();
@@ -693,13 +695,13 @@ export class SessionRunner {
     // CLI internals or potentially sensitive tool details as agent progress.
     child.onDiagnostic?.((data) => {
       if (this.disposed || this.store.session(row.id).state !== 'running') return;
-      if (writes === 'answer') show(terminalLines(data));
+      if (writes === 'answer' || claude) show(terminalLines(data));
       else this.store.appendCodexRawLog(row.id, data);
     });
     child.onData((data) => {
       if (this.disposed || this.store.session(row.id).state !== 'running') return;
       identify();
-      if (decoder) this.store.appendCodexRawLog(row.id, data);
+      if (decoder && !claude) this.store.appendCodexRawLog(row.id, data);
       const parsed = decoder?.feed(data);
       persistObservedEvents();
       if (parsed?.threadId) {
@@ -731,7 +733,7 @@ export class SessionRunner {
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);
       // Claude Code prints the reason of a failure in the same place as its answer.
-      const finalMessage = this.readAndClearFinalMessage(row.id) ?? (exitCode === 0 && answer.trim() ? answer : null);
+      const finalMessage = this.readAndClearFinalMessage(row.id) ?? (exitCode !== 0 ? null : claude ? claude.finalMessage()?.slice(-FINAL_ANSWER) : answer.trim() ? answer : null) ?? null;
       this.teamBridge?.revoke(row.id);
       if (this.disposed) return;
       const current = this.store.session(row.id);

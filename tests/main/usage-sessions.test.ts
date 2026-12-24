@@ -40,7 +40,7 @@ describe('usage session read', () => {
       expect(page.sessions.every((run) => !('output' in run))).toBe(true);
       expect(store.usageSessions({ projectId: other.id, since: new Date(Date.now() - 86_400_000).toISOString() }).sessions).toHaveLength(1);
       expect(() => store.usageSessions({ projectId: project.id, since: 'not-a-date' })).toThrow();
-      expect(() => store.usageSessions({ projectId: project.id, since: new Date(Date.now() - 36 * 86_400_000).toISOString() })).toThrow();
+      expect(() => store.usageSessions({ projectId: project.id, since: new Date(Date.now() - 171 * 86_400_000).toISOString() })).toThrow();
       expect(() => store.usageSessions({ projectId: 'missing', since: new Date(Date.now() - 86_400_000).toISOString() })).toThrow();
     } finally { store.close(); }
   });

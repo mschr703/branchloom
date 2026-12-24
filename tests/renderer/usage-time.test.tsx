@@ -27,7 +27,8 @@ describe('average working and waiting time', () => {
     return act(async () => root.render(<UiLanguageContext.Provider value={language}><UsagePanel snapshot={snapshot} now={now}
       onOpenCard={vi.fn()} onOpenSession={vi.fn()} onOpenWorkflow={vi.fn()} onShowAgent={vi.fn()} /></UiLanguageContext.Provider>));
   };
-  const figures = () => [...host.querySelectorAll('.usage-time dl > div')].map(item => [...item.children].map(part => part.textContent));
+  const figures = () => ['averageActive', 'averageWaiting'].map(key => [...host.querySelector(`.usage-work [data-figure="${key}"]`)!.children].map(part => part.textContent));
+  const method = () => host.querySelector('.usage-method')!.textContent;
   const duration = (title: string) => [...host.querySelectorAll('.usage-recent-row')]
     .find(row => row.querySelector('.usage-run-open')!.firstChild!.textContent === title)!.querySelector('td.is-duration')!;
   beforeEach(() => {
@@ -38,7 +39,7 @@ describe('average working and waiting time', () => {
   afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
   it('adds up only runs whose working or waiting time is proven', () => {
-    const sum = (...sessions: UsageSession[]) => projectUsage({ truncated: false, sessions }, [], now, 7);
+    const sum = (...sessions: UsageSession[]) => projectUsage({ truncated: false, sessions }, now, 7);
     const usage = sum(single, single, asked, terminal, run('older', 90), run('open', null));
     expect(usage.time).toEqual({ measuredRuns: 3, activeRuns: 2, activeMs: minutes(55), waitingRuns: 2, waitingMs: minutes(30) });
     // The total running time stays a figure of its own: 20 + 60 + 120 + 90 minutes and 4 hours still open.
@@ -49,8 +50,8 @@ describe('average working and waiting time', () => {
   it('shows both averages with the runs behind them', async () => {
     await render([single, asked, terminal, run('older', 90)]);
     // (20 + 35) / 2 and (25 + 5) / 2 minutes
-    expect(figures()).toEqual([['Durchschnittlich aktiv', '27 min', 'Einzelläufe: 2'], ['Durchschnittlich auf Antwort gewartet', '15 min', 'Läufe mit Fragen: 2']]);
-    expect(host.querySelector('.usage-time')!.textContent).toContain('Messbare Läufe: 3 von 4');
+    expect(figures()).toEqual([['Durchschnittlich aktiv', '27 min'], ['Durchschnittlich auf Antwort gewartet', '15 min', 'Läufe mit Fragen: 2']]);
+    expect(method()).toContain('Messbare Läufe: 3 von 4');
     expect(duration('asked').querySelector('small')!.textContent).toBe('davon 25 min gewartet');
     expect(duration('single').querySelector('small')).toBeNull();
     expect(duration('older').textContent).toBe('1 h 30 min');
@@ -58,12 +59,12 @@ describe('average working and waiting time', () => {
 
   it('keeps no question apart from no measurement', async () => {
     await render([single]);
-    expect(figures()).toEqual([['Durchschnittlich aktiv', '20 min', 'Einzelläufe: 1'], ['Durchschnittlich auf Antwort gewartet', 'Keine Frage erfasst']]);
+    expect(figures()).toEqual([['Durchschnittlich aktiv', '20 min'], ['Durchschnittlich auf Antwort gewartet', 'Keine Frage erfasst']]);
   });
 
   it('says what is missing when no run can be measured', async () => {
     await render([run('older', 90)], 'en');
-    expect(figures()).toEqual([['Active on average', 'Not recorded'], ['Average wait for an answer', 'No question recorded']]);
-    expect(host.querySelector('.usage-time')!.textContent).toContain('Measurable runs: 0 of 1');
+    expect(figures()).toEqual([['Active on average', 'Not recorded'], ['Average wait for an answer', 'Not recorded']]);
+    expect(method()).toContain('Measurable runs: 0 of 1');
   });
 });

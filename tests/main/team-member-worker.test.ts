@@ -121,7 +121,7 @@ it('starts with the chosen model and level and tells the team only the program, 
   const agent = { ...f.input.agent, name: 'Privates Konto', kind: 'claude' as const, args: [join(f.root, 'synthetic-agent.cjs'), '--geheim'], model: 'opus' };
   const spies = (['reserveMemberRun', 'claimMemberRun', 'reportMemberRun'] as const).map(name => vi.spyOn(f.remote, name));
   expect((await runTeamMemberWorker({ ...f.input, agent, effort: 'high', remote: f.remote })).state).toBe('succeeded');
-  expect(JSON.parse(readFileSync(received, 'utf8')).slice(0, 7)).toEqual(['--geheim', '--permission-mode', 'acceptEdits', '--model', 'opus', '--effort', 'high']);
+  expect(JSON.parse(readFileSync(received, 'utf8')).slice(0, 10)).toEqual(['--geheim', '--permission-mode', 'acceptEdits', '--output-format', 'stream-json', '--verbose', '--model', 'opus', '--effort', 'high']);
   expect(spies[0]).toHaveBeenCalledWith(expect.objectContaining({ agent: { kind: 'claude', model: 'opus', effort: 'high' } }));
   expect(JSON.stringify(spies.map(spy => spy.mock.calls))).not.toMatch(/Privates Konto|geheim/);
   // An own program is named as such. Its command says nothing to the team.
@@ -439,7 +439,7 @@ it('keeps private request receipts and tool diagnostics out of both local logs w
   expect(JSON.stringify(events)).not.toContain(receipt);
   expect(JSON.stringify(events)).not.toMatch(/127\.0\.0\.1|https?:|mcp|tool_call|branchloom_team|team_change|diagnostics|plaintext/i);
   expect(JSON.stringify(events)).toContain('Validated required fields.');
-  expect(usage).toHaveBeenCalledWith(expect.objectContaining({ inputTokens: 100, cachedInputTokens: 25, outputTokens: 4 }));
+  expect(usage).toHaveBeenCalledWith(expect.objectContaining({ inputTokens: 100, cachedInputTokens: 25, outputTokens: 4 }), { model: null, reportedCost: null, cacheWriteTokens: null });
 });
 
 it('runs a local CLI in its own verified worktree and sends only bounded relative paths to the host', async () => {

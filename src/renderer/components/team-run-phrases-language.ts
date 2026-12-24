@@ -139,7 +139,7 @@ export const teamRunText = phraseBook({
   'Kein lokaler Beleg für diesen Lauf.': ['No local record for this run.', 'Aucun relevé local pour cette exécution.', '此运行没有本地记录。', 'Для этого запуска нет локальной записи.'],
   'Noch keine lokalen Laufbelege.': ['No local run records yet.', 'Aucun relevé d’exécution local pour l’instant.', '尚无本地运行记录。', 'Локальных записей о запусках пока нет.'],
   'Die Auswertung umfasst die neuesten 10.000 lokalen Läufe.': ['The evaluation covers the latest 10,000 local runs.', 'L’analyse porte sur les 10 000 dernières exécutions locales.', '统计涵盖最近 10,000 次本地运行。', 'Учтены последние 10 000 локальных запусков.'],
-  '{0} von {1} mit Codex-Verbrauchsdaten. Cache ist Teil der Eingabe.': ['{0} of {1} with Codex usage data. The cache is part of the input.', '{0} sur {1} avec des données de consommation Codex. Le cache fait partie de l’entrée.', '{1} 次中有 {0} 次带有 Codex 用量数据。缓存包含在输入中。', '{0} из {1} с данными о расходе Codex. Кеш входит во входные токены.'],
+  '{0} von {1} mit Verbrauchsdaten. Cache ist Teil der Eingabe.': ['{0} of {1} with usage data. The cache is part of the input.', '{0} sur {1} avec des données de consommation. Le cache fait partie de l’entrée.', '{1} 次中有 {0} 次带有用量数据。缓存包含在输入中。', '{0} из {1} с данными о расходе. Кеш входит во входные токены.'],
   'Nach Karte aufschlüsseln ({0})': ['Break down by card ({0})', 'Détailler par carte ({0})', '按卡片细分（{0}）', 'По карточкам ({0})'],
   'Karte #{0}': ['Card #{0}', 'Carte #{0}', '卡片 #{0}', 'Карточка #{0}'],
   'Weitere Karten anzeigen': ['Show more cards', 'Afficher plus de cartes', '显示更多卡片', 'Показать другие карточки'],

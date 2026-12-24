@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { codexTokenUsage, type CodexTokenUsage, type RunWorkCounts } from '../shared/usage';
+import { codexTokenUsage, type CodexTokenUsage, type RunReceipt, type RunWorkCounts } from '../shared/usage';
 import { installLocalTeamUsage } from './local-team-usage';
 import type { StudioStore } from './store';
 
@@ -22,7 +22,12 @@ export interface CodexEventBatch extends Array<CodexMachineEvent> {
   usageAfterTrim?: CodexTokenUsage | null;
   /** Totals of the whole process, not of this batch. Absent when nothing changed. */
   counts?: RunWorkCounts;
+  /** The model and the cost that the program named itself. Absent when nothing changed. */
+  receipt?: RunReceipt;
 }
+
+export const batchIsEmpty = (events: CodexEventBatch) =>
+  !events.length && !events.counts && !events.receipt && events.usageAfterTrim === undefined;
 
 const MAX_SAVED_PER_SESSION = 200;
 const allowedKinds = new Set<CodexObservedKind>(['turn-started', 'turn-completed', 'command-started', 'command-finished', 'file-change', 'error']);
@@ -51,12 +56,16 @@ export function installCodexObservedEvents(db: Database.Database): void {
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     commands INTEGER NOT NULL, file_changes INTEGER NOT NULL, tools INTEGER NOT NULL, subagents INTEGER NOT NULL,
     cache_write_tokens INTEGER, partial INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS session_run_receipt (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    model TEXT, cost_usd REAL
   );`);
 }
 
 /** Keep the latest observed events for this exact stored session; never persist raw JSONL fields. */
 export function recordCodexObservedEvents(store: StudioStore, sessionId: string, events: CodexEventBatch): number {
-  if (!events.length && !events.counts) return 0;
+  if (batchIsEmpty(events)) return 0;
   if (!store.db.prepare('SELECT 1 FROM sessions WHERE id = ?').get(sessionId)) throw new Error('Session not found');
   if (events.length > 100) throw new Error('Zu viele Codex-Ereignisse in einem Paket.');
   const insert = store.db.prepare(`INSERT INTO codex_observed_events
@@ -84,6 +93,8 @@ export function recordCodexObservedEvents(store: StudioStore, sessionId: string,
         (session_id, commands, file_changes, tools, subagents, cache_write_tokens, partial) VALUES (?, ?, ?, ?, ?, ?, ?)`)
         .run(sessionId, commands, fileChanges, tools, subagents, cacheWriteTokens, Number(partial));
     }
+    if (events.receipt) store.db.prepare('INSERT OR REPLACE INTO session_run_receipt (session_id, model, cost_usd) VALUES (?, ?, ?)')
+      .run(sessionId, events.receipt.model, events.receipt.reportedCost);
     if (events.usageAfterTrim !== undefined) saveReceipt(events.usageAfterTrim);
     for (const event of events) {
       if (!allowedKinds.has(event.kind) || event.result !== undefined && !allowedResults.has(event.result))

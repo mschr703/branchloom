@@ -263,13 +263,13 @@ export const activityStatuses = ['all', 'open', 'success', 'failed', 'attention'
 export type ActivityStatus = typeof activityStatuses[number];
 
 export function codexReceipts(page: LocalTeamUsagePage, entries: ProjectEvent[]) {
-  // A local receipt is the only provider evidence available. Never infer one from a profile or card assignment.
+  // A local receipt is the only provider evidence available. One without a program is older and comes from Codex. Never infer one from a profile or card assignment.
   const cards = new Map(entries.filter(item => item.ownRun && item.ownRun === item.runId && item.cardIds.length === 1)
     .map(item => [item.ownRun!, item.cardIds[0]]));
   const result = new Map<string, string>();
   if (page.truncated || new Set(page.runs.map(run => run.runId)).size !== page.runs.length) return result;
-  for (const { runId, cardId, tokens } of page.runs) {
-    if (cards.get(runId) === cardId && tokens && codexTokenUsage(tokens.inputTokens, tokens.cachedInputTokens, tokens.outputTokens))
+  for (const { runId, cardId, tokens, launch } of page.runs) {
+    if ((launch?.provider ?? 'codex') === 'codex' && cards.get(runId) === cardId && tokens && codexTokenUsage(tokens.inputTokens, tokens.cachedInputTokens, tokens.outputTokens))
       result.set(runId, cardId);
   }
   return result;

@@ -51,6 +51,7 @@ import { TeamManagerSettingsPanel } from './TeamManagerSettingsPanel';
 import { TeamManagerActivity } from './TeamManagerActivity';
 import { TeamJointResults, TeamShareSwitch } from './TeamJointResults';
 import { LocalTeamUsage } from './LocalTeamUsage';
+import { SharedUsagePanel } from './SharedUsagePanel';
 import { ManagerRunOrder } from './TeamRunDependencies';
 import { TeamMemberReviewRoutePanel } from './TeamMemberReviewRoutePanel';
 import { decisionCopy } from './decision-language';
@@ -403,7 +404,7 @@ export function TeamMemberOverview({ hosted, projectMembers, rosterError, curren
   </section>;
 }
 
-type ProjectArea = 'team' | 'calendar' | 'whiteboard' | 'reviews' | 'activity';
+type ProjectArea = 'team' | 'calendar' | 'whiteboard' | 'reviews' | 'activity' | 'usage';
 interface Props {
   projectId?: string;
   projectName?: string;
@@ -670,6 +671,13 @@ function ProjectCollaboration({ workspaceId, projectId, expectedMemberId, localO
       attention={overview => <TeamManagerAttention {...scoped} memberId={memberId} members={members} board={board}
         roleRevision={members?.find(member => member.id === memberId)?.roleRevision} canManage={!!admin && selectedProject.canAcceptPlan}
         offline={Boolean(error)} overview={overview} onOpenCard={openCard} />} />}
+    {!status && !board && <p className="team-workspace-muted" role="status">{t.loadingHistory}</p>}
+  </>;
+  if (area === 'usage') return <>
+    {status}
+    {selectedProject && memberId && board && <SharedUsagePanel key={memberId} {...scoped} memberId={memberId} cards={board.cards}
+      canStartAgent={selectedProject.canStartAgent === true} onOpenCard={openCard}
+      onOpenTeamRun={onOpenDiscussion && (run => onOpenDiscussion({ ...scoped, memberId: run.memberId, topicCardId: run.cardId, runId: run.runId }))} />}
     {!status && !board && <p className="team-workspace-muted" role="status">{t.loadingHistory}</p>}
   </>;
   if (area === 'whiteboard') return <>

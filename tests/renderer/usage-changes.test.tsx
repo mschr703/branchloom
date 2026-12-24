@@ -15,7 +15,7 @@ const changes = (added: number | null, removed: number | null, keys: string[], m
 const run = (id: string, hour: number, own?: RunGitChanges): UsageSession => ({ id, cardId: `card-${id}`, cardTitle: id, agentId: 'codex', state: 'exited',
   startedAt: `2026-11-24T${String(hour).padStart(2, '0')}:00:00.000Z`, endedAt: `2026-11-24T${String(hour).padStart(2, '0')}:10:00.000Z`,
   exitCode: 0, origin: 'direct', workflowId: null, workflowName: null, ...(own ? { changes: own } : {}) });
-const sum = (...sessions: UsageSession[]) => projectUsage({ truncated: false, sessions }, [], now, 7).changes;
+const sum = (...sessions: UsageSession[]) => projectUsage({ truncated: false, sessions }, now, 7).changes;
 
 describe('files and lines of several runs', () => {
   it('counts a file once, keeps lines per comparison and leaves out a comparison with other work', () => {
@@ -23,7 +23,7 @@ describe('files and lines of several runs', () => {
     // The second run edits two of the same files again: 3 + 3 files, but only 4 different ones.
     const second = run('second', 9, changes(10, 5, ['login', 'style', 'docs']));
     expect(sum(first, first, second, run('neighbour', 10, changes(900, 900, ['login', 'other'], { mixed: true })), run('older', 10)))
-      .toEqual({ comparedRuns: 2, mixedRuns: 1, files: 4, sharedFiles: 2, added: 130, removed: 35, uncounted: 0, partial: false });
+      .toEqual({ comparedRuns: 2, mixedRuns: 1, files: 4, added: 130, removed: 35, uncounted: 0, partial: false });
   });
 
   it('keeps a measured zero apart from runs without a comparison', () => {
@@ -47,9 +47,8 @@ describe('files and lines in the usage view', () => {
     return act(async () => root.render(<UiLanguageContext.Provider value={language}><UsagePanel snapshot={snapshot} now={now}
       onOpenCard={vi.fn()} onOpenSession={vi.fn()} onOpenWorkflow={vi.fn()} onShowAgent={vi.fn()} /></UiLanguageContext.Provider>));
   };
-  const figures = () => Object.fromEntries([...host.querySelectorAll('.usage-changes dl > div')]
-    .map(item => [item.querySelector('dt')!.textContent, item.querySelector('dd')!.textContent]));
-  const section = () => host.querySelector('.usage-changes')!.textContent!;
+  const figures = () => ['changedFiles', 'changedLines'].map(key => host.querySelector(`.usage-work [data-figure="${key}"]`)!.textContent);
+  const section = () => host.querySelector('.usage-method')!.textContent!;
   const rows = () => [...host.querySelectorAll<HTMLElement>('.usage-recent-row')];
   const titles = () => rows().map(row => row.querySelector('.usage-run-open')!.firstChild!.textContent);
   const lines = (title: string) => rows()[titles().indexOf(title)]!.querySelector<HTMLElement>('td.is-lines')!;
@@ -63,9 +62,8 @@ describe('files and lines in the usage view', () => {
   it('names what was compared, how many runs it covers and what is left out', async () => {
     await render([run('first', 8, changes(1200, 30, ['login', 'style'])), run('second', 9, changes(10, 5, ['login'], { uncounted: 1 })),
       run('neighbour', 10, changes(900, 900, ['login'], { mixed: true })), run('older', 11)]);
-    expect(figures()).toEqual({ 'Geänderte Dateien': '2', 'Hinzugefügte Zeilen': '1.210', 'Entfernte Zeilen': '35' });
+    expect(figures()).toEqual(['Geänderte Dateien2', 'Geänderte Zeilen+1.210 −35']);
     expect(section()).toContain('Verglichene Läufe: 2 von 4');
-    expect(section()).toContain('Davon in mehreren Läufen: 1');
     expect(section()).toContain('nicht mitgezählt: 1');
     expect(section()).toContain('Bilder und sehr große Dateien');
     expect(section()).toContain('überschneiden');
@@ -73,14 +71,14 @@ describe('files and lines in the usage view', () => {
 
   it('shows missing comparisons as not recorded', async () => {
     await render([run('older', 8)]);
-    expect(figures()).toEqual({ 'Geänderte Dateien': 'Nicht erfasst', 'Hinzugefügte Zeilen': 'Nicht erfasst', 'Entfernte Zeilen': 'Nicht erfasst' });
+    expect(figures()).toEqual(['Geänderte DateienNicht erfasst', 'Geänderte ZeilenNicht erfasst']);
     expect(section()).toContain('Verglichene Läufe: 0 von 1');
     expect(section()).not.toContain('nicht mitgezählt');
   });
 
   it('shows a run without changes as zero', async () => {
     await render([run('idle', 8, changes(0, 0, []))]);
-    expect(figures()).toEqual({ 'Geänderte Dateien': '0', 'Hinzugefügte Zeilen': '0', 'Entfernte Zeilen': '0' });
+    expect(figures()).toEqual(['Geänderte Dateien0', 'Geänderte Zeilen+0 −0']);
     expect(lines('idle').textContent).toContain('+0 −0');
   });
 
@@ -106,7 +104,7 @@ describe('files and lines in the usage view', () => {
 
   it('reads the same figures in English', async () => {
     await render([run('first', 8, changes(1200, 30, ['login']))], 'en');
-    expect(figures()).toEqual({ 'Changed files': '1', 'Added lines': '1,200', 'Removed lines': '30' });
+    expect(figures()).toEqual(['Changed files1', 'Changed lines+1,200 −30']);
     expect(lines('first').title).toBe('Changed files: 1 · Compared: aaaaaaa to bbbbbbb');
   });
 });

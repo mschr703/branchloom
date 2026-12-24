@@ -47,15 +47,14 @@ async function open(link: { workspaceId: string } | null) {
   await act(async () => root.render(<App />));
   await one('[data-testid=board]');
   await act(async () => (await one('.sidebar-sessions-link')).click());
-  const usage = await settle(() => [...host.querySelectorAll<HTMLButtonElement>('.activity-section-switch button')].find(button => button.textContent === 'Nutzung'));
-  await act(async () => usage.click());
-  await one('.usage-numbers');
+  await act(async () => (await one('[data-history-view="usage"]')).click());
+  await one('.usage-toolbar');
   return { host, one, teamWorkspace };
 }
 
 it('opens the reports of a member’s run in the team chat of the same project', async () => {
   const { host, one } = await open({ workspaceId: 'team' });
-  const runner = await one<HTMLSelectElement>('.usage-filters select[aria-label="Ausgeführt von"]');
+  const runner = await one<HTMLSelectElement>('.usage-runner');
   await act(async () => { runner.value = 'bo'; runner.dispatchEvent(new Event('change', { bubbles: true })); });
   await act(async () => (await one('.usage-run-open')).click());
   expect((await one('[data-testid=team-chat]')).textContent).toBe('team ada beds run-of-bo');
@@ -64,6 +63,6 @@ it('opens the reports of a member’s run in the team chat of the same project',
 
 it('keeps a project without a team to itself', async () => {
   const { host, teamWorkspace } = await open(null);
-  expect(host.querySelector('.usage-filters select[aria-label="Ausgeführt von"]')).toBeNull();
+  expect(host.querySelector('.usage-runner')).toBeNull();
   expect(teamWorkspace).not.toHaveBeenCalled();
 });

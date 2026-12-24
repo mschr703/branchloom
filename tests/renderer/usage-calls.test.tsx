@@ -28,7 +28,6 @@ describe('model calls beside the runs', () => {
       onOpenCard={vi.fn()} onOpenSession={vi.fn()} onOpenWorkflow={vi.fn()} onShowAgent={vi.fn()} /></UiLanguageContext.Provider>));
   };
   const figures = () => [...host.querySelectorAll('.usage-calls dl > div')].map(item => [...item.children].map(part => part.textContent));
-  const section = () => host.querySelector('.usage-calls')!.textContent!;
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     host = document.body.appendChild(document.createElement('div'));
@@ -47,29 +46,25 @@ describe('model calls beside the runs', () => {
 
   it('shows them on their own and never inside the figures of the runs', async () => {
     await render(calls);
-    expect(figures()).toEqual([['Alle Aufrufe', '4', '1.650 Token'], ['Manager', '3', '1.650 Token'], ['Ideenraum', '1', 'Token nicht erfasst']]);
-    expect(section()).toContain('Aufrufe mit Messwert: 2 von 4');
-    expect(section()).toContain('Ohne Antwort beendet: 1.');
-    expect(host.querySelector('.usage-consumption dd')!.textContent).toBe('30');
-    expect(host.querySelector('.usage-primary')!.textContent).toContain('2');
+    expect(figures()).toEqual([['Manager', '3', '1.650 Token'], ['Ideenraum', '1', 'Token nicht erfasst · 1 fehlgeschlagen']]);
+    expect(host.querySelector('[data-measure="tokens"] strong')!.textContent).toBe('30');
+    expect(host.querySelector('[data-measure="runs"] strong')!.textContent).toBe('2');
+    expect(host.querySelector('.usage-method')!.textContent).toContain('Sie gehören zu keinem Lauf und fehlen deshalb in allen Zahlen darüber.');
   });
 
-  it('follows the chosen day, but says that filters for runs do not apply', async () => {
+  it('follows the chosen day and steps back while a filter narrows the runs', async () => {
     await render(calls);
-    expect(section()).not.toContain('Filter');
     await act(async () => host.querySelector<HTMLButtonElement>('.usage-day[data-day="2026-11-24"]')!.click());
-    expect(figures()[0]).toEqual(['Alle Aufrufe', '2', '1.100 Token']);
-    await act(async () => {
-      const select = host.querySelector<HTMLSelectElement>('.usage-filters select')!;
-      select.value = select.options[1]!.value;
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    expect(section()).toContain('Die gewählten Filter gelten nur für Läufe.');
+    expect(figures()).toEqual([['Manager', '2', '1.100 Token']]);
+    // A call has no card, agent or model of a run. Next to filtered figures it would look like part of them.
+    await act(async () => host.querySelector<HTMLButtonElement>('.usage-breakdown .usage-group')!.click());
+    expect(figures()).toEqual([]);
+    expect(host.querySelector('.usage-method')!.textContent).not.toContain('Manager');
   });
 
-  it('says so when nothing was recorded', async () => {
+  it('takes no room when nothing was recorded', async () => {
     await render([], 'en');
-    expect(figures()).toEqual([]);
-    expect(section()).toContain('No calls recorded');
+    expect(host.querySelector('.usage-calls')).toBeNull();
+    expect(host.querySelector('.usage-method')!.textContent).not.toContain('Manager');
   });
 });

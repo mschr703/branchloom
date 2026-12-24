@@ -40,6 +40,7 @@ describe('runs behind the usage figures', () => {
   const cell = (title: string, name: string) => rows()[titles().indexOf(title)]!.querySelector(`.is-${name}`)!.textContent;
   const head = (name: string) => host.querySelector<HTMLElement>(`.usage-runs th.is-${name}`)!;
   const sortBy = (name: string) => act(async () => head(name).querySelector('button')!.click());
+  const openFilters = () => act(async () => host.querySelector<HTMLButtonElement>('.usage-filter-toggle')!.click());
   const filter = (label: string) => host.querySelector<HTMLSelectElement>(`.usage-filters select[aria-label="${label}"]`);
   const choices = (label: string) => [...filter(label)!.options].map(option => option.textContent);
   const choose = (label: string, text: string) => act(async () => {
@@ -96,14 +97,16 @@ describe('runs behind the usage figures', () => {
 
   it('narrows every figure with a filter and offers only values that still occur', async () => {
     await render();
+    expect(host.querySelector('.usage-filters')).toBeNull();
+    await openFilters();
     expect(choices('Anbieter')).toEqual(['Anbieter: alle', 'Codex (2)', 'Claude Code (1)', 'Nicht erfasst (1)']);
     expect(choices('Workflow')).toEqual(['Workflow: alle', 'Ohne Workflow (3)', 'Prüfrunde (1)']);
     await choose('Anbieter', 'Codex');
     expect(titles()).toEqual(['Review login', 'Small fix']);
     // A closed list still says what it filters.
     expect(filter('Anbieter')!.selectedOptions[0]!.textContent).toBe('Anbieter: Codex (2)');
-    expect(host.querySelector('.usage-primary strong')!.textContent).toBe('2');
-    expect(host.querySelector('.usage-consumption dd')!.textContent).toBe('6.000');
+    expect(host.querySelector('[data-measure="runs"] strong')!.textContent).toBe('2');
+    expect(host.querySelector('[data-measure="tokens"] strong')!.textContent).toBe('6.000');
     expect(choices('Modell')).toEqual(['Modell: alle', 'gpt-large (1)', 'gpt-small (1)']);
     await choose('Denkstufe', 'low');
     expect(titles()).toEqual(['Small fix']);
@@ -116,7 +119,9 @@ describe('runs behind the usage figures', () => {
 
   it('hides filters that offer no choice', async () => {
     await render([sessions[0]!]);
+    await openFilters();
     expect(host.querySelector('.usage-filters')).toBeNull();
+    expect(host.querySelector('.usage-panel')!.textContent).toContain('In diesem Zeitraum gibt es nichts zu unterscheiden.');
   });
 
   it('shows more runs on request, starting with the first ones of the chosen order', async () => {
@@ -137,9 +142,8 @@ describe('runs behind the usage figures', () => {
     try {
       const snapshot = { project: { id: 'project' }, sessions: [], workflows: [], cards: [], agents: [], columns: [], notes: [] } as unknown as ProjectSnapshot;
       await act(async () => root.render(<UiLanguageContext.Provider value="de">
-        <ActivityView snapshot={snapshot} onOpenCard={openCard} onOpenWorkflow={vi.fn()} /></UiLanguageContext.Provider>));
-      await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.activity-section-switch button')]
-        .find(button => button.textContent!.trim() === 'Nutzung')!.click());
+        <ActivityView section="usage" snapshot={snapshot} onOpenCard={openCard} onOpenWorkflow={vi.fn()} /></UiLanguageContext.Provider>));
+      await openFilters();
       await choose('Denkstufe', 'low');
       const opener = rows()[0]!.querySelector<HTMLButtonElement>('.usage-run-open')!;
       await act(async () => opener.click());

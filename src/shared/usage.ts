@@ -3,6 +3,8 @@ import type { SessionState } from './types';
 export type UsageOrigin = 'direct' | 'workflow' | 'queue' | 'unknown';
 
 export const USAGE_PAGE_LIMIT = 10_000;
+/** How far back one request reaches: twelve weeks and the twelve before them, to compare. */
+export const USAGE_DAYS = 170;
 
 /** Codex reports cached input as a subset of input, never a third billable total. */
 export interface CodexTokenUsage {
@@ -51,12 +53,14 @@ export interface LocalTeamUsageRequest {
 
 export interface LocalTeamUsagePage {
   runs: { cardId: string; runId: string; tokens: CodexTokenUsage | null; context: RunContextCounts | null;
+    /** Missing in records from before Claude Code was measured. Their tokens come from Codex. */
+    launch?: LocalRunLaunch;
     /** What went along with the start. Only for a question about one run. */
     startPackage?: import('./start-package').StartPackageReceipt }[];
   truncated: boolean;
 }
 
-/** Counted from the structured events of one run. Parts that Codex does not report stay null. */
+/** Counted from the structured events of one run. Parts that the program does not report stay null. */
 export interface RunWorkCounts {
   commands: number;
   fileChanges: number;
@@ -67,6 +71,18 @@ export interface RunWorkCounts {
   /** Events were lost, so the real numbers can be higher. */
   partial: boolean;
 }
+
+/** What a program said about its own run besides tokens and steps. The cost is its estimate from list prices, not a bill. */
+export interface RunReceipt {
+  /** The full name of the model, also where the profile only chose an alias. */
+  model: string | null;
+  /** US dollars. */
+  reportedCost: number | null;
+  cacheWriteTokens: number | null;
+}
+
+/** Which program ran on this device, and what it said about itself. */
+export type LocalRunLaunch = { provider: import('./types').AgentPreset['kind']; model: string | null; effort: string | null } & Partial<Omit<RunReceipt, 'model'>>;
 
 /** The checkout at the end of a run compared with the commit at its start. It does not say who wrote a line. */
 export interface RunGitChanges {
@@ -114,7 +130,9 @@ export interface UsageSession {
   changes?: RunGitChanges;
   time?: RunTime;
   /** Recorded at the start. Runs from older versions have none. Null means that the profile left the choice to the CLI. */
-  launch?: { provider: string; model: string | null; effort: string | null };
+  launch?: { provider: string; model: string | null; effort: string | null; cacheWriteTokens?: number | null };
+  /** US dollars at the list price, as the CLI itself reported them at the end. Never a bill. */
+  reportedCost?: number;
 }
 
 export const modelCallPurposes = ['manager', 'planning', 'ideas', 'whiteboard', 'design', 'review', 'other'] as const;

@@ -5,20 +5,22 @@ import { memberLaunchArgs } from '../../src/main/team-member-agent';
 import type { AgentPreset } from '../../src/shared/types';
 
 const claude = (...args: string[]): AgentPreset => ({ id: 'claude', name: 'Claude Code', kind: 'claude', command: 'claude', args, model: null, enabled: true });
+/** Tokens, tools and cost come only with the event stream. */
+const stream = ['--output-format', 'stream-json', '--verbose'];
 const launch = (agent: AgentPreset) => buildAgentArgs(agent, 'Synthetic task', 'one-shot');
 
 describe('the rights of Claude Code in a run nobody watches', () => {
   it('may change files in the project folder, because nobody is there to allow it', () => {
-    expect(launch(claude())).toEqual(['--permission-mode', 'acceptEdits', '-p', 'Synthetic task']);
-    expect(launch(claude('--verbose'))).toEqual(['--verbose', '--permission-mode', 'acceptEdits', '-p', 'Synthetic task']);
+    expect(launch(claude())).toEqual(['--permission-mode', 'acceptEdits', ...stream, '-p', 'Synthetic task']);
+    expect(launch(claude('--verbose'))).toEqual(['--verbose', '--permission-mode', 'acceptEdits', '--output-format', 'stream-json', '-p', 'Synthetic task']);
   });
 
   it('gets the same rights for a team card and none in a column that only allows reading', () => {
     const launcher = { executable: '/bin/claude', prefixArgs: [] };
-    expect(memberLaunchArgs(claude(), launcher, 'Synthetic task', null, false, '/tmp')).toEqual(['--permission-mode', 'acceptEdits', '-p', 'Synthetic task']);
+    expect(memberLaunchArgs(claude(), launcher, 'Synthetic task', null, false, '/tmp')).toEqual(['--permission-mode', 'acceptEdits', ...stream, '-p', 'Synthetic task']);
     const reading = memberLaunchArgs(claude('--add-dir', '/data'), launcher, 'Synthetic task', null, true, '/tmp');
     expect(reading).not.toContain('acceptEdits');
-    expect(reading.slice(-4)).toEqual(['--permission-mode', 'default', '-p', 'Synthetic task']);
+    expect(reading.slice(-7)).toEqual(['--permission-mode', 'default', ...stream, '-p', 'Synthetic task']);
     expect(launch(readOnlyAgent(claude('--dangerously-skip-permissions')))).not.toContain('acceptEdits');
   });
 
@@ -28,7 +30,7 @@ describe('the rights of Claude Code in a run nobody watches', () => {
 
   it('keeps the mode that stands in the profile', () => {
     for (const own of [['--permission-mode', 'plan'], ['--permission-mode=auto'], ['--permission-mode', 'acceptEdits']])
-      expect(launch(claude(...own))).toEqual([...own, '-p', 'Synthetic task']);
+      expect(launch(claude(...own))).toEqual([...own, ...stream, '-p', 'Synthetic task']);
   });
 
   it.each([
@@ -39,6 +41,11 @@ describe('the rights of Claude Code in a run nobody watches', () => {
   });
 
   it('allows another folder where the profile changes nothing', () => {
-    expect(launch(claude('--add-dir', '/data', '--permission-mode', 'plan'))).toEqual(['--add-dir', '/data', '--permission-mode', 'plan', '-p', 'Synthetic task']);
+    expect(launch(claude('--add-dir', '/data', '--permission-mode', 'plan'))).toEqual(['--add-dir', '/data', '--permission-mode', 'plan', ...stream, '-p', 'Synthetic task']);
+  });
+
+  it('keeps an output form that stands in the profile', () => {
+    for (const own of [['--output-format', 'text'], ['--output-format=json']])
+      expect(launch(claude(...own))).toEqual([...own, '--permission-mode', 'acceptEdits', '-p', 'Synthetic task']);
   });
 });

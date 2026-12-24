@@ -3,6 +3,7 @@ import type { StudioStore } from './store';
 import { CodexJsonlOutput } from './codex-jsonl';
 import { beginModelCall, withModelCalls } from './model-calls';
 import { recordCodexObservedEvents } from './codex-observed-events';
+import { ClaudeJsonlOutput } from './claude-jsonl';
 
 /** Visible Usage acceptance with synthetic SQLite data and no provider call. */
 export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, root: string): Promise<void> {
@@ -25,6 +26,11 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
   store.ensureWorkflowProgress(flow.id, 0, [flowCard.id]);
   const linked = store.createSession({ cardId: flowCard.id, agentId });
   store.beginWorkflowCard(flow.id, 0, flowCard.id, linked.id);
+  const claude = new ClaudeJsonlOutput();
+  claude.feed(JSON.stringify({ type: 'result', subtype: 'success', result: 'Synthetic', total_cost_usd: 1.25,
+    modelUsage: { 'claude-opus-5-6': { inputTokens: 100, cacheCreationInputTokens: 0, cacheReadInputTokens: 0, outputTokens: 10 } } }));
+  claude.flush();
+  recordCodexObservedEvents(store, linked.id, claude.drainEvents());
   store.finishSession(linked.id, 'exited', 0);
   const queueCard = card('Queue run');
   const queue = store.createWorkflow({ projectId: project.id, name: 'Usage queue', cardIds: [queueCard.id], steps: [
@@ -45,6 +51,8 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
   const recordedAt = new Date().toISOString();
   launch.run(direct.id, 'synthetic-large', 'high', recordedAt, recordedAt);
   launch.run(queued.id, 'synthetic-small', 'low', recordedAt, recordedAt);
+  launch.run(linked.id, null, null, recordedAt, recordedAt);
+  store.db.prepare("UPDATE session_run_evidence SET agent_kind = 'claude' WHERE session_id = ?").run(linked.id);
   store.db.prepare('UPDATE session_run_evidence SET git_head = ? WHERE session_id IN (?, ?)').run('a'.repeat(40), direct.id, queued.id);
   const gitResult = store.db.prepare(`INSERT INTO session_run_git_result (session_id, git_scope, git_head, git_dirty, git_checked_at, files_json, file_count, truncated, preexisting_changes)
     VALUES (?, 'project', ?, 0, ?, '[]', ?, 0, 0)`);
@@ -82,64 +90,54 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
     choice.click();
     // The project picker takes the focus back in the next frame. A window nobody sees may draw that frame a second later.
     await new Promise((resolve) => requestAnimationFrame(() => resolve()));
-    const openActivity = async () => {
+    const openUsage = async () => {
       const history = await wait(() => [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')]
         .find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Verlauf'), 'history navigation');
       history.click();
-      const activity = await wait(() => document.querySelector('.project-history-nav [data-history-view="activity"]'), 'activity navigation');
-      activity.click();
+      const usage = await wait(() => document.querySelector('.project-history-nav [data-history-view="usage"]'), 'usage navigation');
+      usage.click();
+      await wait(() => document.querySelector('.usage-panel .usage-tiles'), 'usage figures');
     };
-    await openActivity();
-    const usageTab = await wait(() => [...document.querySelectorAll('.activity-section-switch button')]
-      .find((item) => item.textContent?.trim() === 'Nutzung'), 'usage tab');
-    usageTab.click();
-    const panel = await wait(() => document.querySelector('.usage-panel .usage-origin'), 'usage origins');
-    const rows = [...panel.querySelectorAll('dl > div')].map((row) => row.textContent?.trim());
-    if (!rows.includes('Projektwarteschlange1') || !rows.includes('Workflow1')
-      || !rows.includes('Ohne Workflow1') || !rows.includes('Historisch ungeklärt1'))
-      throw new Error('Usage source counts differ from stored run origins: ' + JSON.stringify(rows));
-    const consumption = document.querySelector('.usage-consumption');
-    const figure = (name) => [...(consumption?.querySelectorAll('dl > div') ?? [])]
-      .find((item) => item.querySelector('dt')?.textContent === name)?.querySelector('dd')?.textContent;
-    if (figure('Token gesamt') !== '1.235' || figure('Aus Cache gelesen') !== '960' || figure('Neue Eingabe') !== '240'
-      || figure('Ausgabe') !== '35' || figure('Kosten') !== 'Nicht erfasst' || !consumption.textContent.includes('1 von 4'))
-      throw new Error('Missing provider usage, coverage or cache details.');
-    const steps = document.querySelector('.usage-work')?.textContent ?? '';
-    if (!steps.includes('Befehle1') || !steps.includes('Werkzeugaufrufe1') || !steps.includes('Gezählte Läufe: 1 von 4')
-      || !steps.includes('KontextverdichtungenNicht erfasst')) throw new Error('Counted work or its coverage is wrong: ' + steps);
-    const time = document.querySelector('.usage-time')?.textContent ?? '';
-    // One run was active for 15 of its 20 minutes, the other single run ended at once.
-    if (!time.includes('Durchschnittlich aktiv7 minEinzelläufe: 2') || !time.includes('gewartet5 minLäufe mit Fragen: 1') || !time.includes('Messbare Läufe: 2 von 4')
-      || !document.querySelector('.usage-runs').textContent.includes('davon 5 min gewartet')) throw new Error('Working or waiting time is wrong: ' + time);
-    const calls = document.querySelector('.usage-calls')?.textContent ?? '';
-    if (!calls.includes('Alle Aufrufe2777 Token') || !calls.includes('Manager1777 Token') || !calls.includes('Ideenraum1Token nicht erfasst')
-      || !calls.includes('Aufrufe mit Messwert: 1 von 2')) throw new Error('Calls outside of runs are wrong: ' + calls);
-    const changed = document.querySelector('.usage-changes')?.textContent ?? '';
-    if (!changed.includes('Geänderte Dateien2') || !changed.includes('Davon in mehreren Läufen: 1') || !changed.includes('Hinzugefügte Zeilen1.210')
-      || !changed.includes('Entfernte Zeilen35') || !changed.includes('Verglichene Läufe: 2 von 4')) throw new Error('Git comparison or its coverage is wrong: ' + changed);
-    const measure = [...document.querySelectorAll('.usage-measure button')].find((item) => item.textContent === 'Token');
-    measure.click();
+    const plain = (element) => (element?.textContent ?? '').replace(/\\s/g, ' ');
+    const tile = (name) => plain(document.querySelector('.usage-tile[data-measure="' + name + '"]'));
+    const tab = (name) => [...document.querySelectorAll('.usage-tabs button')].find((item) => item.textContent === name);
+    const groups = () => [...document.querySelectorAll('.usage-breakdown tbody tr')];
+    const group = (name) => groups().find((row) => row.querySelector('.usage-group').textContent === name);
+    await openUsage();
+    // 1,235 tokens of Codex and 110 of Claude Code, which also names its cost.
+    if (!tile('tokens').startsWith('Token1.345') || !tile('tokens').includes('Aus 2 von 4 Läufen') || !tile('cost').startsWith('Listenpreis1,25 $')
+      || !tile('cost').includes('Aus 1 von 4 Läufen') || !tile('runs').startsWith('Läufe4') || !tile('runs').includes('1 fehlgeschlagen'))
+      throw new Error('Figures or their coverage are wrong: ' + ['tokens', 'cost', 'runs'].map(tile).join(' | '));
+    const figure = (name) => plain(document.querySelector('.usage-work [data-figure="' + name + '"] dd'));
+    // One run was active for 15 of its 20 minutes, the two other single runs ended at once.
+    const expected = { freshInput: '340', cacheRead: '960', output: '45', commands: '1', tools: '1', changedFiles: '2', changedLines: '+1.210 −35', averageActive: '5 min', averageWaiting: '5 min' };
+    for (const [name, value] of Object.entries(expected))
+      if (figure(name) !== value) throw new Error('Wrong figure ' + name + ': ' + figure(name));
+    const method = plain(document.querySelector('.usage-method'));
+    for (const part of ['Läufe mit Messwert: 2 von 4', 'Ohne Listenpreis: 3', 'Bei 1 davon stammt der Betrag von Claude Code selbst', 'Verglichene Läufe: 2 von 4', 'Messbare Läufe: 3 von 4'])
+      if (!method.includes(part)) throw new Error('The basis of the figures is not named: ' + part);
+    const calls = plain(document.querySelector('.usage-calls'));
+    if (!calls.includes('Manager1777 Token') || !calls.includes('Ideenraum1Token nicht erfasst · 1 fehlgeschlagen')) throw new Error('Calls outside of runs are wrong: ' + calls);
     const today = await wait(() => [...document.querySelectorAll('.usage-day')]
-      .find((item) => item.getAttribute('aria-label')?.includes('1.235 Token') && item.getAttribute('aria-label').includes('1 von 4')), 'token history');
+      .find((item) => item.getAttribute('aria-label')?.includes('1.345 Token') && item.getAttribute('aria-label').includes('2 von 4')), 'token history');
     if (!today.querySelector('.is-missing')) throw new Error('Runs without a reading are not marked in the token history.');
     today.click();
     await wait(() => today.getAttribute('aria-pressed') === 'true', 'day selection');
     document.querySelector('.usage-selection button').click();
     await wait(() => today.getAttribute('aria-pressed') === 'false', 'whole period');
-    const outcomes = document.querySelector('.usage-outcomes')?.textContent ?? '';
-    if (!outcomes.includes('2 erfolgreich beendet') || !outcomes.includes('1 gestoppt') || !outcomes.includes('0 ungeklärt'))
-      throw new Error('Stored run outcomes are not shown accurately.');
+    if (!group('claude-opus-5-6') || !group('synthetic-large') || !group('Nicht angegeben')) throw new Error('Recorded models are not told apart: ' + groups().map(plain).join(' | '));
+    if (!plain(group('synthetic-large')).includes('Nicht erfasst')) throw new Error('A model without a known price must not show one.');
     const recent = [...document.querySelectorAll('.usage-recent-row')];
-    if (recent.length !== 4 || !recent.some((row) => row.textContent?.includes('Queue run') && row.textContent?.includes('Fehlgeschlagen'))
-      || !recent.some((row) => row.textContent?.includes('Historical run') && row.textContent?.includes('Zeit unbekannt')))
-      throw new Error('Recent source-backed runs are missing or misclassified.');
+    if (recent.length !== 4 || !recent.some((row) => row.textContent?.includes('Queue run') && row.textContent?.includes('Fehlgeschlagen') && row.textContent?.includes('Warteschlange'))
+      || !recent.some((row) => row.textContent?.includes('Historical run') && row.textContent?.includes('Zeit unbekannt') && row.textContent?.includes('Startweg ungeklärt'))
+      || !document.querySelector('.usage-runs').textContent.includes('davon 5 min gewartet'))
+      throw new Error('Source-backed runs are missing or misclassified.');
     const titles = () => [...document.querySelectorAll('.usage-run-open')].map((item) => item.firstChild.textContent);
-    const model = document.querySelector('.usage-filters select[aria-label="Modell"]');
-    if (!model || [...model.options].map((item) => item.textContent).sort().join() !== 'Modell: alle,Nicht angegeben (2),synthetic-large (1),synthetic-small (1)')
-      throw new Error('Recorded models are not offered as a filter: ' + model?.textContent);
+    document.querySelector('.usage-filter-toggle').click();
+    const model = await wait(() => document.querySelector('.usage-filters select[aria-label="Modell"]'), 'filters');
     model.value = '=synthetic-large';
     model.dispatchEvent(new Event('change', { bubbles: true }));
-    await wait(() => titles().join() === 'Direct run' && document.querySelector('.usage-primary strong').textContent === '1', 'model filter');
+    await wait(() => titles().join() === 'Direct run' && tile('runs').startsWith('Läufe1'), 'model filter');
     document.querySelector('.usage-filters button').click();
     await wait(() => titles().length === 4 && document.activeElement?.closest('.usage-filters'), 'cleared filter');
     document.querySelector('.usage-runs th.is-tokens button').click();
@@ -153,32 +151,24 @@ export async function runUsageSmoke(window: BrowserWindow, store: StudioStore, r
     await wait(() => document.querySelector('.activity-transcript-dialog')?.textContent.includes('Queue run'), 'stored run behind a row');
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await wait(() => !document.querySelector('.activity-transcript-dialog') && document.activeElement === opener, 'focus back on the row');
-    const taskLinks = [...document.querySelectorAll('.usage-card-list button')];
-    if (taskLinks.length !== 4 || !taskLinks.some((item) => item.textContent?.includes('Workflow run')))
-      throw new Error('Stored task run breakdown is not visible.');
-    if (!taskLinks.some(item => item.textContent.includes('Direct run') && item.textContent.includes('1.235 Token'))
-      || !taskLinks.some(item => item.textContent.includes('Workflow run') && item.textContent.includes('Tokenverbrauch unbekannt')))
-      throw new Error('Per-card token coverage does not match the stored receipts.');
-    if (!taskLinks.some((item) => item.textContent?.includes('Historical run') && item.textContent?.includes('Laufzeit nicht belegt')))
-      throw new Error('Unknown task duration must not be displayed as zero.');
-    taskLinks[0].focus();
-    if (document.activeElement !== taskLinks[0]) throw new Error('Task source is not keyboard focusable.');
-    const links = [...document.querySelectorAll('.usage-workflow-list button')];
-    if (links.length !== 2 || !links.some((item) => item.textContent?.includes('Usage route'))
-      || !links.some((item) => item.textContent?.includes('Usage queue')))
-      throw new Error('Stored workflow and queue runs are not visible.');
-    links[0].focus();
-    if (document.activeElement !== links[0]) throw new Error('Workflow source is not keyboard focusable.');
-    const queueLink = links.find((item) => item.textContent?.includes('Usage queue'));
+    [...document.querySelectorAll('.is-period button')].find((item) => item.textContent === '12 Wochen').click();
+    await wait(() => document.querySelectorAll('.usage-day').length === 12 && tile('runs').startsWith('Läufe4'), 'twelve weeks');
+    [...document.querySelectorAll('.usage-switch button')].find((item) => item.textContent === 'Alle Projekte').click();
+    await wait(() => group('Usage Smoke'), 'all projects');
+    [...document.querySelectorAll('.usage-switch button')].find((item) => item.textContent === 'Dieses Projekt').click();
+    await wait(() => tab('Workflow') && !group('Usage Smoke'), 'this project');
+    tab('Workflow').click();
+    const queueLink = await wait(() => group('Usage queue')?.querySelector('.usage-group-open'), 'workflow groups');
+    if (!group('Usage route')) throw new Error('Stored workflow runs are not visible.');
+    queueLink.focus();
+    if (document.activeElement !== queueLink) throw new Error('Workflow source is not keyboard focusable.');
     queueLink.click();
     await wait(() => document.getElementById('workflow-' + ${JSON.stringify(queue.id)})?.textContent?.includes('Usage queue'), 'workflow source navigation');
-    await openActivity();
-    const usageAgain = await wait(() => [...document.querySelectorAll('.activity-section-switch button')]
-      .find((item) => item.textContent?.trim() === 'Nutzung'), 'usage tab after workflow');
-    usageAgain.click();
-    const taskLink = await wait(() => [...document.querySelectorAll('.usage-card-list button')]
-      .find((item) => item.textContent?.includes('Workflow run')), 'task source link');
-    taskLink.click();
+    await openUsage();
+    tab('Karte').click();
+    const missing = await wait(() => group('Historical run'), 'card groups');
+    if (!plain(missing.querySelector('[data-label="Laufzeit"]')).includes('Nicht erfasst')) throw new Error('Unknown task duration must not be displayed as zero.');
+    group('Workflow run').querySelector('.usage-group-open').click();
     await wait(() => document.querySelector('.card-drawer')?.textContent?.includes('Workflow run'), 'task source navigation');
     return true;
   })()`);

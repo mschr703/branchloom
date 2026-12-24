@@ -86,10 +86,10 @@ it.each(['changelog', 'activity', 'milestones'] as const)('keeps the %s deep lin
     </>));
     expect(host.querySelector('.side-nav [aria-current]')?.getAttribute('aria-label')).toBe('Verlauf · Aktuell hier: Ada Tor');
     const controls = [...host.querySelectorAll<HTMLButtonElement>('[data-history-view]')];
-    expect(controls.map(item => item.textContent)).toEqual(['Übersicht', 'Aktivität', 'Meilensteine']);
+    expect(controls.map(item => item.textContent)).toEqual(['Übersicht', 'Aktivität', 'Nutzung', 'Meilensteine']);
     expect(controls.filter(item => item.hasAttribute('aria-current')).map(item => item.dataset.historyView)).toEqual([activeView]);
     controls.forEach(button => button.click());
-    expect(onView.mock.calls.flat()).toEqual(['changelog', 'activity', 'milestones'].filter(id => id !== activeView));
+    expect(onView.mock.calls.flat()).toEqual(['changelog', 'activity', 'usage', 'milestones'].filter(id => id !== activeView));
   } finally { await act(async () => root.unmount()); }
 });
 

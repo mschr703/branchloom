@@ -5,7 +5,7 @@ import { memberWorktreeDestination } from './team-member-device';
 import { endRun, markRun } from './git-bash-processes';
 import { StringDecoder } from 'node:string_decoder';
 import { claudeRunArgs } from '../shared/agent-run-rights';
-import type { CodexTokenUsage, RunContextCounts } from '../shared/usage';
+import type { CodexTokenUsage, LocalRunLaunch, RunContextCounts, RunReceipt } from '../shared/usage';
 import type { ReferenceChoice } from '../shared/card-reference';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
 import type { TeamAgentSetting } from '../shared/team-card-agent';
@@ -16,6 +16,7 @@ import { NO_TEAM_AGENT_ACCESS, TeamAgentBridge, requireCurrentGroup, teamAgentLa
 import { newSupplementProof, supplementDisplay, type RunSupplementChannels } from './team-run-supplement-channel';
 import { isVisualReviewer } from './visual-review-cli';
 import { resolveAgentLauncher } from './cli';
+import { ClaudeJsonlOutput, streamsClaude } from './claude-jsonl';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import { checkedWorkerStep, STEP_CHANGED, type WorkerStep } from '../shared/team-worker-step';
 import { workflowStepDigest } from './workflow-step-digest';
@@ -100,7 +101,7 @@ export interface TeamMemberWorkerInput {
   /** Points of a review. The run begins with what the earlier one left. */
   rework?: MemberRework;
   remote: TeamMemberRunRemote;
-  onUsage?: (run: TeamMemberRun, usage: CodexTokenUsage | null, context?: RunContextCounts) => void;
+  onUsage?: (run: TeamMemberRun, usage: CodexTokenUsage | null, context?: RunContextCounts, launch?: LocalRunLaunch) => void;
   /** Optional parts of the task the person took out for this start. */
   leaveOut?: StartPartChoice[];
   /** What went along, by name and size and only on this device. */
@@ -259,10 +260,10 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
   teamEnvironment?: typeof NO_TEAM_AGENT_ACCESS;
   protectSupplement?: boolean;
   onIncompleteFileChange?: () => void;
-  onUsage?: (usage: CodexTokenUsage | null) => void;
-  /** The last words of the agent: from the event stream of Codex, otherwise what a one-shot program printed. */
+  onUsage?: (usage: CodexTokenUsage | null, receipt?: RunReceipt) => void;
+  /** The last words of the agent: from its event stream, otherwise what a one-shot program printed. */
   onFinalMessage?: (text: string) => void;
-  codexJson?: boolean; onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string }) => void; onSpawn?: () => void;
+  codexJson?: boolean; claudeJson?: boolean; onEvent?: (event: { type: 'state' | 'output' | 'raw'; data: string }) => void; onSpawn?: () => void;
   signal?: AbortSignal }): Promise<number | null> {
   return new Promise((resolveResult, reject) => {
     if (input.signal?.aborted) { reject(new Error('Member run was stopped before launch.')); return; }
@@ -276,7 +277,8 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
     try { child = spawn(input.executable, input.args, { cwd: input.cwd, env: marked.env, shell: false,
       detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
     catch (error) { reject(error); return; }
-    const decoder = input.codexJson ? new CodexJsonlOutput(false, input.protectSupplement ? supplementDisplay : undefined) : null;
+    const claude = input.claudeJson ? new ClaudeJsonlOutput() : null;
+    const decoder = input.codexJson ? new CodexJsonlOutput(false, input.protectSupplement ? supplementDisplay : undefined) : claude;
     const stdoutUtf8 = new StringDecoder('utf8');
     const stderrUtf8 = new StringDecoder('utf8');
     let emitted = 0;
@@ -293,8 +295,9 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
         offset += data.length;
         const display = decoder && source === 'stdout' ? decoder.feed(data).display : data;
         if (!room) continue;
-        emitted += data.length;
-        if (decoder && !input.protectSupplement) {
+        // A line of Claude Code can carry whole files that nobody sees here.
+        emitted += claude ? display.length : data.length;
+        if (decoder && !claude && !input.protectSupplement) {
           try { input.onEvent?.({ type: 'raw', data }); }
           catch { /* A local view cannot change the process outcome. */ }
         }
@@ -348,7 +351,8 @@ export function runLocalMemberProcess(input: { executable: string; args: string[
       output(stderrUtf8.end(), 'stderr');
       const tail = decoder?.flush().display;
       if (spawned && decoder?.incompleteFileChange()) input.onIncompleteFileChange?.();
-      try { if (spawned) input.onUsage?.(decoder?.tokenUsage() ?? null); }
+      try { if (spawned) input.onUsage?.(decoder?.tokenUsage() ?? null,
+        decoder ? { model: null, reportedCost: null, ...claude?.receipt(), cacheWriteTokens: decoder.workCounts()?.cacheWriteTokens ?? null } : undefined); }
       catch { /* Missing usage can never change a run outcome. */ }
       const said = decoder ? decoder.finalMessage() : answer;
       if (said) input.onFinalMessage?.(said);
@@ -560,6 +564,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         args = launchArgs(start.text);
       }
       let context: RunContextCounts = { addedCharacters: 0 };
+      const launched: LocalRunLaunch | undefined = agent ? { provider: agent.kind, model: agent.model, effort: input.effort ?? null } : undefined;
       const supplement = channel && !localSignal.aborted && !response.run.stopRequestedAt
         ? await input.supplements!.register({ workspaceId: run.workspaceId, expectedMemberId: run.actorId,
           projectId: run.projectId, cardId: run.cardId, runId: run.id }, run.deviceId, channel.proof,
@@ -637,11 +642,11 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
         }
         processResult = !args || !launcher || startError ? null : await runLocalMemberProcess({ executable: launcher.executable, args, cwd: path, teamEnvironment,
           designProofPath, protectSupplement: receive, onIncompleteFileChange: () => { patchIncomplete = true; },
-          codexJson: agent?.kind === 'codex', onEvent: (event) => emit(event.type, event.data), signal: localSignal,
+          codexJson: agent?.kind === 'codex', claudeJson: agent?.kind === 'claude' && streamsClaude(args), onEvent: (event) => emit(event.type, event.data), signal: localSignal,
           ...(start.parts.some(({ id }) => id === 'report') && { onFinalMessage: (text: string) => { left = requestedHandoff(text); } }),
-          onUsage: usage => input.onUsage?.(run, usage, context), onSpawn: () => {
+          onUsage: (usage, receipt) => input.onUsage?.(run, usage, context, launched && { ...launched, ...receipt, model: receipt?.model ?? launched.model }), onSpawn: () => {
             left = null;
-            try { input.onUsage?.(run, null, context); } catch { /* Telemetry is optional. */ }
+            try { input.onUsage?.(run, null, context, launched); } catch { /* Telemetry is optional. */ }
             try { input.onStartPackage?.(run, { characters: start.characters, parts: start.parts, left: start.left }); }
             catch { /* The list of parts is only for looking it up. */ }
             childAlive = true;
