@@ -15,6 +15,8 @@ const words = {
   clear: line('Suche leeren', 'Clear search', 'Effacer la recherche', '清空搜索', 'Очистить поиск'),
   noMatches: line('Kein passender Prompt.', 'No matching prompts.', 'Aucun prompt correspondant.', '没有匹配的提问。', 'Подходящих промптов нет.'),
   target: line('An', 'To', 'À', '发送给', 'Кому'),
+  chooseAgain: line('Empfänger neu wählen', 'Choose a recipient again', 'Choisissez à nouveau un destinataire',
+    '请重新选择接收方', 'Выберите получателя заново'),
   manager: line('Manager, nur für dich', 'Manager, only for you', 'Manager, pour vous seul', '经理（仅自己可见）', 'Менеджер, только для вас'),
   teamChat: line('Teamchat, für alle sichtbar', 'Team chat, visible to everyone', 'Chat d’équipe, visible par tous', '团队聊天（所有人可见）', 'Чат команды, видят все'),
   running: line('Laufende Agenten', 'Running agents', 'Agents en cours', '运行中的智能体', 'Работающие агенты'),
