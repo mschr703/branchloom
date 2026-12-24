@@ -22,6 +22,7 @@ import { isManagerQuestion, markedForOwner, type TeamDiscussionCatalog, type Tea
 import { ManagerQuestions, type QuestionFocus } from './ManagerQuestions';
 import { managerDescriptionsText } from './manager-descriptions-language';
 import { MessageText, ProtectedReply } from './ProtectedReply';
+import { useTeamChatDrafts } from '../team-chat-drafts';
 import { useTeamNews } from '../team-news';
 import { MentionList, useMentionList, useTeamPeople } from './TeamMentions';
 import { TeamManagerAnswer, type PreparedAnswers } from './TeamManagerAnswer';
@@ -87,8 +88,6 @@ function initials(name: string): string {
 
 export type ManagerDraft = { source: TeamProjectMessage; memberId: string; workspaceId: string; answer: string;
   sender: import('./DeviceTeamManager').ReplySource };
-/** Started messages in cards, until the app closes. */
-const cardDrafts = new Map<string, string>();
 type PendingSend = { mutationId: string; body: string; topicCardId: string | null };
 export type TeamTopicFocus = {
   cardId: string | null; token: number; runId?: string | null; intent?: 'revise' | 'why'; draft?: string;
@@ -178,14 +177,17 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const news = useTeamNews();
   const bodyId = onlyCard ? 'team-card-discussion-body' : 'team-discussion-body';
   const messageId = (id: string) => (onlyCard ? 'team-card-message-' : 'team-message-') + id;
-  const unsent = JSON.stringify([workspaceId, projectId, memberId, onlyCard]);
-  const [body, setBody] = useState(onlyCard ? cardDrafts.get(unsent) ?? '' : '');
-  // Closing the card must not cost a started message.
-  useEffect(() => { if (onlyCard) { if (body) cardDrafts.set(unsent, body); else cardDrafts.delete(unsent); } }, [onlyCard, unsent, body]);
   const [topicCardId, setTopicCardId] = useState<string | null>(onlyCard ?? focusTopic?.cardId ?? null);
+  // Closing the card or the app must not cost a started message.
+  const [drafts, draftsReady] = useTeamChatDrafts({ workspaceId, projectId, expectedMemberId: memberId }, !!onlyCard, active && canPost);
+  const [body, setBody] = useState('');
+  const [restored, setRestored] = useState(draftsReady);
+  if (draftsReady && !restored) { setRestored(true); if (!body) setBody(drafts.get(topicCardId)); }
+  useEffect(() => { if (draftsReady) drafts.set(topicCardId, body); }, [drafts, draftsReady, topicCardId, body]);
   const [pending, setPending] = useState<PendingSend | null>(null);
   const [discardConfirm, setDiscardConfirm] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [pageLoading, setLoading] = useState(true);
+  const loading = pageLoading || (canPost && !draftsReady);
   const [busy, setBusy] = useState(false);
   const [muteBusy, setMuteBusy] = useState(false);
   const [error, setError] = useState('');
@@ -213,7 +215,6 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const managerAttempt = useRef<{ sourceMessageId: string; topicCardId: string | null;
     question: string; mutationId: string; expectedManagerId: string; expectedManagerRevision: number;
     describes: boolean } | null>(null);
-  const drafts = useRef(new Map<string, string>());
   const bodyRef = useRef(body);
   bodyRef.current = body;
   const listRef = useRef<HTMLOListElement>(null);
@@ -252,8 +253,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     appliedFocus.current = focusTopic;
     if (focusTopic.cardId === topicCardId) return;
     setNotice(''); setError(''); nearBottom.current = true;
-    drafts.current.set(topicCardId ?? '', body);
-    setBody(drafts.current.get(focusTopic.cardId ?? '') ?? '');
+    setBody(drafts.get(focusTopic.cardId));
     setManagerSelected(null);
     setPlanningSource(null);
     setTopicCardId(focusTopic.cardId);
@@ -417,14 +417,16 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     if (pendingRef.current && pendingRef.current.mutationId !== attempt.mutationId) return;
     if (submittedDraft.current === attempt.mutationId) {
       submittedDraft.current = null;
-      drafts.current.delete(attempt.topicCardId ?? '');
-      if (attempt.topicCardId === topicCardId) setBody('');
-    }
+      drafts.set(attempt.topicCardId, '');
+    } else drafts.settled(attempt.topicCardId, attempt.body);
+    if (attempt.topicCardId === topicCardId) setBody(drafts.get(topicCardId));
     pendingRef.current = null; setPending(null); setDiscardConfirm(false); setError('');
     setNotice(notice);
-  }, [topicCardId]);
+  }, [topicCardId, drafts]);
 
   const load = useCallback(async () => {
+    // A confirmed message must find its saved text, so that comes first.
+    if (canPost && !draftsReady) return;
     const scope = generation.current;
     const sequence = ++fetchSequence.current;
     try {
@@ -454,9 +456,8 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       const queued = saved[0] ? { ...saved[0], topicCardId: saved[0].topicCardId ?? null } : null;
       if (canPost && !onlyCard && queued && queued.topicCardId !== topicCardId) {
         appliedFocus.current = null;
-        drafts.current.set(topicCardId ?? '', bodyRef.current);
         // The outbox may clear before the next read. Switch the draft with the topic now.
-        setBody(drafts.current.get(queued.topicCardId ?? '') ?? '');
+        setBody(drafts.get(queued.topicCardId));
         setMessages([]); setLoading(true); setTopicCardId(queued.topicCardId ?? null);
         return;
       }
@@ -525,7 +526,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
       if (unanswered(reason)) interrupt(reason);
       else hideConversation(errorText(reason));
     }
-  }, [workspaceId, projectId, memberId, topicCardId, canPost, onlyCard, hideConversation, interrupt, finishSend]);
+  }, [workspaceId, projectId, memberId, topicCardId, canPost, onlyCard, drafts, draftsReady, hideConversation, interrupt, finishSend]);
 
   useLayoutEffect(() => {
     generation.current += 1;
@@ -796,7 +797,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const cardsById = new Map(topicCards.map(card => [card.id, card]));
   const conversations = new Set(topicIds);
   const onlyDrafts = canPost && !readError && !loading ? topicCards.filter(card => !conversations.has(card.id) &&
-    (card.id === topicCardId ? (!pending && body.trim()) : drafts.current.get(card.id)?.trim())) : [];
+    (card.id === topicCardId ? (!pending && body.trim()) : drafts.get(card.id).trim())) : [];
   const topicOptions = [...topicIds.flatMap(id => cardsById.get(id) ?? []), ...onlyDrafts];
   /** The open conversation counts as read. */
   const newMessages = (id: string | null) => id === topicCardId ? 0 : news[id ?? ''] ?? 0;
@@ -840,10 +841,9 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
     if (next === topicCardId || topicBlocked) return;
     if (draftWork && !window.confirm(q('leaveChat'))) return;
     if (next) onBoardDiscussion?.();
-    drafts.current.set(topicCardId ?? '', body);
     setManagerSelected(null); setPlanningSource(null); setDiscardConfirm(false);
     setDirect(undefined);
-    setTopicCardId(next); setBody(drafts.current.get(next ?? '') ?? '');
+    setTopicCardId(next); setBody(drafts.get(next));
     setNotice(''); setError(''); nearBottom.current = true;
   };
   if (!active || managerDraft) return null;

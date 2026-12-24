@@ -64,7 +64,7 @@ Use **Check receipt** if the connection drops during confirmation. This only loo
 
 ## Talking about a card inside the card
 
-The **Gespräch** tab of a shared card shows the messages about this card and a field to answer them, with the same mentions and the same manager question as the chat. It is the same conversation: what was read or sent in one place is read or sent in the other. **Im Chat öffnen** leads to the whole team chat with this card selected and takes started text along. The proposals and the older questions to the manager stay in the chat. A started message survives closing the card, but not closing Branchloom.
+The **Gespräch** tab of a shared card shows the messages about this card and a field to answer them, with the same mentions and the same manager question as the chat. It is the same conversation: what was read or sent in one place is read or sent in the other. **Im Chat öffnen** leads to the whole team chat with this card selected and takes started text along. The proposals and the older questions to the manager stay in the chat. A started message survives closing the card and closing Branchloom. The card and the chat keep their own text.
 
 New messages of other members appear as a red number on the card in the board and in the table, at the tab and next to the conversation in the channel list. The number goes away as soon as the messages were shown. A muted conversation counts nothing. The card of a project that is hosted on this device keeps the button **Im Team besprechen**.
 
@@ -78,7 +78,9 @@ In a hosted team, a message with **@Manager** becomes a question to the team man
 
 **Team → Manager & Agenten** names the agent and model of the manager and the device it runs on. Other members see the agent of the last answer that was sent, with its time, because the team server does not hand out the current choice.
 
-A lost connection holds back only the sending. A started message stays in the field and can be continued. It is gone after closing Branchloom.
+A lost connection holds back only the sending. A started message stays in the field and can be continued.
+
+Started messages also survive closing Branchloom. They are stored only on this device, in protected storage like the outbox, separately for each team, project, member and conversation. Nothing is sent from there. A text disappears when it is sent or emptied, and all texts of a team disappear when its sign-in is removed from the device. At most 100 are kept, the oldest go first. A text that had already been sent before Branchloom closed is not offered again. The private conversation with the manager and answers from protected descriptions are not stored.
 
 ## Current Team conversation and Manager context
 

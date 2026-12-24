@@ -23,6 +23,10 @@ export interface TeamProjectMessageResult {
   repeated: boolean;
 }
 
+export interface TeamChatDraftScope { workspaceId: string; projectId: string; expectedMemberId: string }
+/** A started message. The chat and the card keep their own text about the same card. */
+export interface TeamChatDraft { topicCardId: string | null; inCard: boolean; body: string }
+
 export const MAX_DISCUSSION_CARDS = 5_000;
 export const MAX_DISCUSSION_CATALOG_BYTES = 512 * 1024;
 export const discussionCatalogVersion = /^[a-f0-9]{64}$/;

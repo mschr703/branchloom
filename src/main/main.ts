@@ -65,6 +65,7 @@ import { TeamJoinAttemptStore } from './team-join-attempt';
 import { TeamDraftOutboxStore } from './team-draft-outbox';
 import { TeamWhiteboardOutboxStore } from './team-whiteboard-outbox';
 import { TeamProjectMessageOutboxStore } from './team-project-message-outbox';
+import { TeamChatDrafts } from './team-chat-drafts';
 import { TeamCardCreateOutboxStore } from './team-card-create-outbox';
 import { TeamMemberReportOutboxStore } from './team-member-report-outbox';
 import { TeamMemberBundleOutboxStore } from './team-member-bundle-outbox';
@@ -507,6 +508,8 @@ function installIpc(): void {
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-project-message-outbox')),
     new TeamCardCreateOutboxStore(userDataDirectory,
       new TeamSecretStorage(userDataDirectory, safeStorage, 'team-card-create-outbox')));
+  const teamChatDrafts = new TeamChatDrafts(userDataDirectory,
+    new TeamSecretStorage(userDataDirectory, safeStorage, 'team-chat-drafts'), teamConnections);
   const googleCalendar = desktopCalendar(app, userDataDirectory, safeStorage, teamConnections, teamRemoteClient,
     url => shell.openExternal(url));
   const reminders = reminderDesktop = createReminderDesktop(teamConnections, teamRemoteClient, db.db, sharedProfileInstance && !distributionOrigin && !testProfile, (target) => {
@@ -1185,6 +1188,8 @@ function installIpc(): void {
     teamRemoteClient.pendingProjectMessages(input));
   bind('discardTeamProjectMessage', (input: Parameters<StudioAPI['discardTeamProjectMessage']>[0]) =>
     teamRemoteClient.discardProjectMessage(input));
+  bind('teamChatDrafts', (input: Parameters<StudioAPI['teamChatDrafts']>[0]) => teamChatDrafts.read(input));
+  bind('saveTeamChatDraft', (input: Parameters<StudioAPI['saveTeamChatDraft']>[0]) => teamChatDrafts.save(input));
   bind('previewTeamPlanRequest', (input: Parameters<StudioAPI['previewTeamPlanRequest']>[0]) => teamRemoteClient.previewPlanRequest(input));
   bind('submitTeamPlanRequest', (input: Parameters<StudioAPI['submitTeamPlanRequest']>[0]) => teamRemoteClient.submitPlanRequest(input));
   bind('decideTeamPlanRequest', (input: Parameters<StudioAPI['decideTeamPlanRequest']>[0]) => teamRemoteClient.decidePlanRequest(input));

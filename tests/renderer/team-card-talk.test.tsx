@@ -15,8 +15,14 @@ afterEach(async () => { await close?.(); close = undefined; Object.definePropert
 const message = (id: string, body: string, topicCardId: string | null = cardId, authorId = 'mara') => ({ id, projectId, mutationId: 'mutation-' + id, authorId,
   authorName: authorId === 'mara' ? 'Mara Lindner' : 'Jonas Weber', body, topicCardId, createdAt: '2026-12-24T08:00:00.000Z' });
 
+let drafts: Array<{ topicCardId: string | null; inCard: boolean; body: string }>;
 async function show(messages: Array<ReturnType<typeof message>>, api: Record<string, unknown> = {}, rights: object = {}) {
+  drafts = [];
   const service = {
+    teamChatDrafts: vi.fn(async () => drafts),
+    saveTeamChatDraft: vi.fn(async ({ topicCardId, inCard, body }: (typeof drafts)[number]) => {
+      drafts = [...drafts.filter(item => item.topicCardId !== topicCardId || item.inCard !== inCard), ...body ? [{ topicCardId, inCard, body }] : []];
+    }),
     teamProjectLink: vi.fn(), teamBoard: vi.fn(),
     teamWorkspace: vi.fn().mockResolvedValue({ member: { id: memberId, role: 'developer', workspaceId }, projects: [{ id: projectId, canEditDraft: true, canProposePlan: true, ...rights }] }),
     pendingTeamProjectMessages: vi.fn().mockResolvedValue([]), listTeamTopicMutes: vi.fn().mockResolvedValue([]), listTeamManagerReplies: vi.fn().mockResolvedValue([]),

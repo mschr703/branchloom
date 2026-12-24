@@ -494,6 +494,9 @@ export interface StudioAPI {
   pendingTeamProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string }):
     Promise<import('../main/team-project-message-outbox').PendingTeamProjectMessage[]>;
   discardTeamProjectMessage(input: { workspaceId: string; projectId: string; expectedMemberId: string; mutationId: string }): Promise<void>;
+  /** Only on this device. Nothing here reaches the team. */
+  teamChatDrafts(input: import('./team-project-discussion').TeamChatDraftScope): Promise<import('./team-project-discussion').TeamChatDraft[]>;
+  saveTeamChatDraft(input: import('./team-project-discussion').TeamChatDraftScope & import('./team-project-discussion').TeamChatDraft): Promise<void>;
   previewTeamPlanRequest(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;
     targetColumnId: string; existingCardId?: string | null }): Promise<import('./team-whiteboard').TeamWhiteboardPromotionPreview>;
   submitTeamPlanRequest(input: { workspaceId: string; projectId: string; expectedMemberId?: string; nodeId: string;

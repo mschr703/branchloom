@@ -12,7 +12,7 @@ interface LegacyEncryptor {
 const KEY_MARK = Buffer.from('BLTEAMKEY1\0');
 const DATA_MARK = Buffer.from('BLTEAMDATA1\0');
 export type TeamSecretPurpose = 'google-calendar' | 'personal-prompts' | 'personal-account' | 'team-connections' | 'team-join-attempt' | 'team-draft-outbox' |
-  'team-whiteboard-outbox' | 'team-project-message-outbox' |
+  'team-whiteboard-outbox' | 'team-project-message-outbox' | 'team-chat-drafts' |
   'team-member-report-outbox' | 'team-member-bundle-outbox' | 'team-card-create-outbox';
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
