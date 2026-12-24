@@ -722,7 +722,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
   useAreaExpiry(visibleAreas || undefined);
   const reviews = useBoardReviewData(editable && ownMemberId ?
     { projectId, team: { workspaceId, expectedMemberId: ownMemberId } } : null, board?.cards ?? [], language,
-    board?.projectPauseState !== 'active', canApplyPlanning && !!rights?.canManageTask);
+    board?.projectPauseState !== 'active', canApplyPlanning && !!rights?.canManageTask, !!rights?.canStartAgent);
   const references = useTeamCardReferences({ workspaceId, projectId, memberId: ownMemberId, language, queueRunning: board?.queueState === 'running',
     canDecide: editable && !offline && canApplyPlanning && !!rights?.canManageTask && rights.canAcceptPlan, onSaved: setFocusNotice });
   const decidesOrder = canApplyPlanning && !!rights?.canAcceptPlan && !rights.archived;

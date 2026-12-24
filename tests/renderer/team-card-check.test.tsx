@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { designReviewMessages, designReviewText } from '../../src/renderer/components/design-review-language';
 import { DesignReviewResult } from '../../src/renderer/components/DesignReviewResult';
 import { TeamCardCheck } from '../../src/renderer/components/TeamCardCheck';
-import { MISSING_TEAM_WORK, type TeamCardCheck as Check, type TeamCheckRequest, type TeamShownReview } from '../../src/shared/team-card-check';
+import { TeamReviewSettings } from '../../src/renderer/components/TeamReviewSettings';
+import { MISSING_TEAM_WORK, TEAM_REWORK_MESSAGES, type TeamCardCheck as Check, type TeamCheckRequest, type TeamReviewSettingsView, type TeamSettingsRequest, type TeamShownReview } from '../../src/shared/team-card-check';
 import { TEAM_REVIEW_MESSAGES } from '../../src/shared/team-card-review';
 
 const scope = { projectId: 'project', team: { workspaceId: 'workspace', expectedMemberId: 'member' } }, cardId = 'card';
@@ -16,8 +17,9 @@ const own = (change: Partial<TeamShownReview> = {}): TeamShownReview => ({ kind:
 /** As the team server tells it to somebody else. */
 const theirs = (change: Partial<TeamShownReview> = {}) => own({ memberName: 'Alex', reviewer: { id: '', name: '', kind: 'codex', model: 'gpt-test', effort: null }, files: [], seen: { files: 3, images: 1 }, ...change });
 const check = (change: Partial<Check> = {}): Check => ({ projectId: 'project', cardId, missing: null, mixed: false, reviews: [], reviewer: { ...codex, effort: null }, testReviewer: { ...codex, effort: null }, reviewers: [codex, claude],
-  surface: { size: 'larger', files: 4, lines: 300, models: 0, paths: ['page.css'] }, code: { files: 6, untested: 180 }, ...change });
-let stamp = 0, root: Root, api: ReturnType<typeof vi.fn>, answer: Check, changed: ReturnType<typeof vi.fn<() => void>>;
+  surface: { size: 'larger', files: 4, lines: 300, models: 0, paths: ['page.css'] }, code: { files: 6, untested: 180 }, next: null, correctable: [], ...change });
+const settings = (change: Partial<TeamReviewSettingsView> = {}): TeamReviewSettingsView => ({ settings: { mode: null, testReview: 'any', rework: 'once', perDay: 10 }, mode: 'larger', reviewer: { ...codex, effort: null }, testReviewer: { ...codex, effort: null }, ...change });
+let stamp = 0, root: Root, api: ReturnType<typeof vi.fn>, answer: Check, view: TeamReviewSettingsView, changed: ReturnType<typeof vi.fn<() => void>>, stopAgent: ReturnType<typeof vi.fn>;
 const text = () => document.body.textContent!.replace(/\u00a0/g, ' ');
 const part = (name: string) => document.querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
 const button = (name: string, within: ParentNode = document) => [...within.querySelectorAll('button')].find(item => item.textContent === name);
@@ -32,15 +34,16 @@ const show = async (next: Check, props: { writable?: boolean; assigned?: boolean
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   changed = vi.fn<() => void>();
-  api = vi.fn(async (_input: TeamCheckRequest) => answer);
-  Object.defineProperty(window, 'studio', { configurable: true, value: { teamCardCheck: api } });
+  view = settings();
+  api = vi.fn(async (input: TeamCheckRequest | TeamSettingsRequest) => input.action === 'settings' || input.action === 'save' ? view : answer);
+  Object.defineProperty(window, 'studio', { configurable: true, value: { teamCardCheck: api, stopTeamMemberAgent: stopAgent = vi.fn(async () => true) } });
   document.body.innerHTML = '<div id="root"></div>';
   root = createRoot(document.getElementById('root')!);
 });
 afterEach(async () => { await act(async () => root.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 it('says every refusal in the language of the app', () => {
-  for (const refusal of [...Object.keys(designReviewMessages), ...Object.values(MISSING_TEAM_WORK), ...Object.values(TEAM_REVIEW_MESSAGES), 'Die Beschreibung dieser Karte ist geschützt. Ohne sie lässt sich die Arbeit nicht prüfen.'])
+  for (const refusal of [...Object.keys(designReviewMessages), ...Object.values(MISSING_TEAM_WORK), ...Object.values(TEAM_REVIEW_MESSAGES), ...Object.values(TEAM_REWORK_MESSAGES), 'Die Beschreibung dieser Karte ist geschützt. Ohne sie lässt sich die Arbeit nicht prüfen.'])
     for (const language of ['en', 'fr', 'zh-CN', 'ru'] as const) expect(designReviewText.message(language, new Error(refusal)), refusal).not.toMatch(/Karte|Prüf|prüf|Gerät|Teamserver|Agent[ .]hat/);
 });
 
@@ -150,6 +153,120 @@ describe('a review of work on a team card', () => {
     expect(text()).not.toContain('Designdateien geändert');
     await act(async () => late(check({ cardId: 'card' })));
     expect(text()).not.toContain('Designdateien geändert');
+  });
+});
+
+describe('what follows on a team card by itself', () => {
+  const startsItself = 'Die Prüfung startet von selbst, sobald ein Platz frei ist.', corrects = 'Das Nachbessern startet von selbst, sobald ein Platz frei ist.';
+  const tests = (change: Partial<TeamShownReview> = {}) => own({ id: 't', kind: 'test', test: { cause: 'missing', script: null, state: null, lines: 180, output: null }, ...change });
+
+  it('says what waits, without a second way to start it, and looks again until it begins', async () => {
+    vi.useFakeTimers();
+    await show(check({ next: 'review' }));
+    expect(part('Änderung am Design').textContent).toContain(startsItself);
+    expect(part('Testprüfung').textContent).not.toContain(startsItself);
+    expect(button('Jetzt prüfen')).toBeUndefined();
+    answer = check({ reviews: [own({ origin: 'auto' })], next: 'rework' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(part('Änderung am Design').textContent).toContain(corrects);
+    expect(button('Nachbessern lassen')).toBeUndefined();
+    expect(button('Erneut prüfen')).toBeUndefined();
+    await show(check({ next: 'test-review' }));
+    expect(part('Testprüfung').textContent).toContain(startsItself);
+    expect(part('Änderung am Design').textContent).not.toContain(startsItself);
+    // Without any code in the change there is no part about the tests.
+    await show(check({ next: 'test-review', code: { files: 0, untested: null } }));
+    expect(part('Änderung am Design').textContent).toContain(startsItself);
+  });
+
+  it('says when the number for today is used up, and a click still works', async () => {
+    await show(check({ next: 'limit' }));
+    expect(text()).toContain('Für heute ist die Zahl der Prüfungen erreicht, die von selbst starten.');
+    expect(button('Jetzt prüfen')).toBeDefined();
+  });
+
+  it('hands the points over with one click and follows the agent', async () => {
+    vi.useFakeTimers();
+    await show(check({ reviews: [own()], correctable: ['design'] }));
+    answer = check({ missing: 'running', surface: null, code: null, reviews: [own({ rework: 'running' })] });
+    await press('Nachbessern lassen', part('Änderung am Design'));
+    expect(sent()).toEqual([{ action: 'rework', ...scope, cardId }]);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(text()).toContain('Der Agent arbeitet gerade an diesen Punkten.');
+    expect(button('Nachbessern lassen')).toBeUndefined();
+    // Nobody started this agent on the card, so it can be stopped here.
+    await press('Agent stoppen');
+    expect(stopAgent).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', projectId: 'project', cardId });
+    expect(button('Wird gestoppt …')!.disabled).toBe(true);
+    answer = check({ reviews: [own({ id: 'second', origin: 'auto', follows: true, answer: { verdict: 'fits', reason: 'Jetzt klar.', points: [] }, verdict: 'fits', points: 0 })] });
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    expect(text()).toContain('Jetzt klar.');
+  });
+
+  it('offers one button for the points of both reviews, at the design', async () => {
+    await show(check({ reviews: [own(), tests()], correctable: ['test', 'design'] }));
+    expect(button('Alle Punkte nachbessern lassen', part('Änderung am Design'))).toBeDefined();
+    expect(button('Nachbessern lassen')).toBeUndefined();
+    await show(check({ reviews: [tests()], correctable: ['test'] }));
+    expect(button('Nachbessern lassen', part('Testprüfung'))).toBeDefined();
+    expect(button('Nachbessern lassen', part('Änderung am Design'))).toBeUndefined();
+    await show(check({ reviews: [tests()], next: 'rework' }));
+    expect(part('Testprüfung').textContent).toContain(corrects);
+    expect(part('Änderung am Design').textContent).not.toContain(corrects);
+    await show(check({ reviews: [own()], correctable: ['design'] }), { writable: false });
+    expect(button('Nachbessern lassen')).toBeUndefined();
+  });
+});
+
+describe('what starts by itself in a team project', () => {
+  const open = async (next: TeamReviewSettingsView) => { view = next; await act(async () => root.render(<TeamReviewSettings scope={scope} stamp={String(++stamp)} onChange={changed} />)); };
+  const field = (name: string) => document.querySelector<HTMLSelectElement | HTMLInputElement>(`[name="${name}"]`)!;
+  const choose = (name: string, value: string) => act(async () => { const item = field(name); item.value = value; item.dispatchEvent(new Event('change', { bubbles: true })); });
+  const type = (value: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field('perDay'), value); field('perDay').dispatchEvent(new Event('input', { bubbles: true })); });
+
+  it('shows what applies and saves every choice alone', async () => {
+    await open(settings());
+    expect(field('mode').value).toBe('larger');
+    expect(text()).toContain('Gilt nur für deine Agenten in diesem Teamprojekt auf diesem Gerät.');
+    expect(text()).toContain('Karten mit dem Prüfer oder Label „Design“ werden immer geprüft.');
+    view = settings({ mode: 'any' });
+    await choose('mode', 'any');
+    await choose('testReview', 'off');
+    await choose('rework', 'ask');
+    expect(sent().filter(request => (request.action as string) === 'save')).toEqual([{ mode: 'any' }, { testReview: 'off' }, { rework: 'ask' }].map(change => ({ action: 'save', ...scope, settings: change })));
+    expect(document.querySelector('[role=status]')!.textContent).toBe('Gespeichert');
+    expect(changed).toHaveBeenCalledTimes(3);
+    await type('3');
+    await press('Speichern');
+    expect(sent().at(-1)).toEqual({ action: 'save', ...scope, settings: { perDay: 3 } });
+  });
+
+  it('says that nothing starts without a reviewer', async () => {
+    await open(settings({ mode: 'suggest', reviewer: null, testReviewer: null }));
+    expect([...field('mode').querySelectorAll('option')].filter(option => option.disabled).map(option => option.value)).toEqual(['larger', 'any']);
+    expect(text()).toContain('Von selbst startet erst etwas, wenn du gewählt hast, wer prüft.');
+  });
+
+  it('keeps what was typed when saving fails', async () => {
+    await open(settings());
+    await type('99');
+    api.mockRejectedValueOnce(new Error('Designprüfung: Zwischen 1 und 50 Prüfungen am Tag angeben.'));
+    await act(async () => { document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(document.querySelector('[role=alert]')!.textContent).toContain('Zwischen 1 und 50');
+    expect(field('perDay').value).toBe('99');
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('is only read once somebody opens it on the card', async () => {
+    await show(check());
+    expect(api).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'settings' }));
+    await act(async () => { const details = document.querySelector<HTMLDetailsElement>('.team-review-settings')!; details.open = true; details.dispatchEvent(new Event('toggle')); });
+    expect(api).toHaveBeenCalledWith({ action: 'settings', ...scope });
+    // The line that opens it already is the heading.
+    expect(document.querySelector('.team-review-settings h3')).toBeNull();
+    expect(document.querySelector('.team-review-settings section')!.getAttribute('aria-label')).toBe('Was von selbst startet');
+    await show(check({ missing: 'elsewhere', surface: null, code: null }));
+    expect(document.querySelector('.team-review-settings')).toBeNull();
   });
 });
 

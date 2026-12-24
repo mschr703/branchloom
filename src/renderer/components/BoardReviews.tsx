@@ -228,7 +228,7 @@ export function BoardReviews({ model, cards, visible, columns, preferenceId, blo
           title={t('ideas')} onClick={() => show('ideas')}>
           <Lightbulb size={17} aria-hidden /><span>{t('ideas')}</span> <b>{ideas.length}</b>
         </button>
-        {data.canEdit && <button type="button" className="icon-button" aria-haspopup="dialog"
+        {(data.canEdit || model.ownWork) && <button type="button" className="icon-button" aria-haspopup="dialog"
           title={t('profiles')} aria-label={t('profiles')} onClick={() => show('profiles')}><Settings2 size={16} aria-hidden /></button>}
       </div>
     </div>}

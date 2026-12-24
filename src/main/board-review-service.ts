@@ -169,9 +169,10 @@ export class BoardReviewService {
       } finally { clearTimeout(deadline); if (monitor) clearInterval(monitor); this.active=undefined; }
     }
     if (request.action === 'profile') {
-      const data = await this.snapshot(scope,{action:'list'});
-      if (!data.canEdit || !boardRoles.some(k=>k===request.role) ||
-        request.agentId !== null && !data.agents.some(a=>a.id===request.agentId && (a.kind === 'codex' || request.role === 'design' || request.role === 'qa'))) throw Error(changed);
+      const data = await this.snapshot(scope,{action:'list'}), looksAtWork = request.role === 'design' || request.role === 'qa';
+      // Every member decides who looks at the work of the own agents. All of that stays on this device.
+      if (!(data.canEdit || scope.team && looksAtWork) || !boardRoles.some(k=>k===request.role) ||
+        request.agentId !== null && !data.agents.some(a=>a.id===request.agentId && (a.kind === 'codex' || looksAtWork))) throw Error(changed);
       this.cancelProject(projectId);
       chooseBoardReviewer(this.store,scope,request.role,request.agentId);
       return this.snapshot(scope,{action:'list'});

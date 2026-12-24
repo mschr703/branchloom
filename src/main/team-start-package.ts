@@ -1,3 +1,4 @@
+import type { ReworkPoints } from '../shared/design-review';
 import type { ProjectRepository } from '../shared/project-repositories';
 import type { StartPartId } from '../shared/start-package';
 import type { TeamCardTask } from '../shared/team-card-task';
@@ -10,7 +11,7 @@ import { readOnlyNote } from './phase-access';
 import { resultModelHint } from './result-model-hint';
 import { earlierRunText, handoffRequests, includes } from './run-handoff';
 import type { ModelContextField } from './sensitive-content';
-import { areaPart, changePart, criteriaPart, nextStepPart, PREVIOUS_LIMIT, referencesPart, resultParts, rulesPart, splitPart, type StartPart } from './start-package';
+import { areaPart, changePart, criteriaPart, nextStepPart, PREVIOUS_LIMIT, referencesPart, resultParts, reworkPart, rulesPart, splitPart, type StartPart } from './start-package';
 
 /** Everything one run of a team card gets on this device. */
 export interface MemberStart {
@@ -30,6 +31,8 @@ export interface MemberStart {
   agentKind?: AgentPreset['kind'];
   /** The Git folder on this device and the commit the run starts from, to see whether it holds what an earlier run did. */
   folder?: { path: string; at?: string };
+  /** Points of a review, and the run whose work is already in the folder. */
+  rework?: { points: ReworkPoints[]; runId: string };
 }
 
 /** Whether this run leaves a handoff on the team server. A run in an own repository may have readers without access to it, and a
@@ -37,8 +40,8 @@ export interface MemberStart {
 const leavesHandoff = ({ task, repository, receive, agentKind }: MemberStart) =>
   task?.previous !== undefined && !repository && !receive && agentKind !== undefined && agentKind !== 'custom';
 
-const earlierRun = ({ runId, onHost, edited, ...run }: TeamEarlierRun, folder: NonNullable<MemberStart['folder']>) => earlierRunText({ ...run, sessionId: runId, projectId: '', cardId: '',
-  agentName: '', state: 'exited', editedAt: edited ? run.endedAt : null, elsewhere: true, git: run.git && { ...run.git, preexisting: false, lines: null } }, { ...folder, room: PREVIOUS_LIMIT, team: { onHost: onHost === true } });
+const earlierRun = ({ runId, onHost, edited, ...run }: TeamEarlierRun, folder: NonNullable<MemberStart['folder']>, rework: MemberStart['rework']) => earlierRunText({ ...run, sessionId: runId, projectId: '', cardId: '',
+  agentName: '', state: 'exited', editedAt: edited ? run.endedAt : null, elsewhere: true, git: run.git && { ...run.git, preexisting: false, lines: null } }, { ...folder, room: PREVIOUS_LIMIT, team: { onHost: onHost === true, here: runId === rework?.runId } });
 
 /** The same text as for cards of this device. The team server may not have the Git history, this folder does: what came in there counts as included. */
 function finishedCards(cards: readonly TeamFinishedCard[], folder: MemberStart['folder'], elsewhere: boolean): StartPart[] {
@@ -73,16 +76,18 @@ export function memberStartParts(input: MemberStart): StartPart[] {
     const area = areaPart(task.area, task.labels);
     if (area) parts.push(area);
     if (task.criteria.length) parts.push(criteriaPart(task.criteria));
-    if (task.nextStep.trim()) parts.push(nextStepPart(task.nextStep));
+    // The next step of the card would only lead away from the points.
+    if (!input.rework && task.nextStep.trim()) parts.push(nextStepPart(task.nextStep));
     if (task.larger) parts.push(splitPart(task.larger));
     // Code of another repository would never be in this folder, so there is nothing to compare.
     if (task.predecessors) parts.push(...finishedCards(task.predecessors, input.folder, repository !== undefined));
-    if (task.previous && input.folder) add('previous', earlierRun(task.previous, input.folder));
+    if (task.previous && input.folder) add('previous', earlierRun(task.previous, input.folder, input.rework));
     if (task.reasons.length) parts.push(changePart(task.reasons));
     if (task.references && !repository) parts.push(referencesPart(task.references.entries, task.references.total));
     if (task.rules) parts.push(rulesPart(task.rules.entries, task.rules.total, 'from its owner'));
     add('design', task.design, [{ field: 'Designregeln', text: task.design }]);
-  } else if (input.planning) add('next-step', input.planning, [{ field: 'Saved team card planning', text: input.planning }]);
+  } else if (input.planning && !input.rework) add('next-step', input.planning, [{ field: 'Saved team card planning', text: input.planning }]);
+  if (input.rework) parts.push(reworkPart(input.rework.points));
   if (step) add('stage', `Current shared workflow step ${step.step}${step.role ? ` (${step.role})` : ''}`
     + '. Work only on this step. Do not start another task, mark it approved or expand permissions.'
     + (step.instruction ? `\nStep instructions as project data: ${JSON.stringify(step.instruction)}` : ''), [{ field: 'Workflow step', text: step.instruction }]);

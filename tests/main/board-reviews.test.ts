@@ -149,6 +149,20 @@ it('offers Claude Code only for looking at finished work, on local cards and on 
   service.dispose();
 });
 
+it('lets a member without edit rights choose who looks at the own finished work, and nobody else',async()=>{
+  const {store,projectId}=fixture();
+  const claude=store.saveAgent({name:'Claude review',kind:'claude',command:'claude',args:[],model:null,enabled:true}).id;
+  const codex=store.saveAgent({name:'Codex review',kind:'codex',command:'codex',args:[],model:null,enabled:true}).id;
+  const team={workspaceId:randomUUID(),expectedMemberId:randomUUID()};
+  const service=new BoardReviewService(store,{boardReviews:async()=>({projectId,revision:0,canEdit:false,reviews:[],suggestions:[]})} as never);
+  for (const [role,agentId] of [['design',claude],['qa',codex]] as const) {
+    const chosen=await service.handle({projectId,team,action:'profile',role,agentId});
+    expect(chosen.reviewers.find(entry=>entry.id===role)!.agentId).toBe(agentId);
+  }
+  await expect(service.handle({projectId,team,action:'profile',role:'ux',agentId:codex})).rejects.toThrow();
+  service.dispose();
+});
+
 it('rejects private fields and malformed review payloads before looking up a team connection',async()=>{
   const {store,projectId,a}=fixture();
   const team={workspaceId:randomUUID(),expectedMemberId:randomUUID()};

@@ -61,11 +61,11 @@ const select = (selector: string, value: string) => act(async () => {
   field.value = value;
   field.dispatchEvent(new Event('change', { bubbles: true }));
 });
-const mount = async (team = false, admin = true, pause = 'active') => {
+const mount = async (team = false, admin = true, pause = 'active', canStartAgent = false) => {
   const teamWorkspace = vi.fn().mockResolvedValue({
     member: { id: memberId, displayName: 'Alex', role: admin ? 'owner' : 'viewer' },
     projects: [{ id: projectId, name: 'Example', canEditDraft: false, canManageTask: admin,
-      canStartAgent: false, canShareResult: false, canProposePlan: false, canAcceptPlan: false }],
+      canStartAgent, canShareResult: false, canProposePlan: false, canAcceptPlan: false }],
   });
   const teamBoard = vi.fn().mockResolvedValue({ projectName: 'Example', observedAt: stamp, projectPauseState: pause,
     queueState: 'off', recentMemberRuns: [], truncated: false, columns, cards });
@@ -73,7 +73,8 @@ const mount = async (team = false, admin = true, pause = 'active') => {
     boardReviews: api, teamWorkspace, teamBoard, teamMemberCheckout: vi.fn().mockResolvedValue(null),
     teamProjectMembers: vi.fn().mockResolvedValue([]), teamMemberRunEvents: vi.fn().mockResolvedValue({ events: [], hasMore: false }),
     teamConnections: vi.fn().mockResolvedValue([]), localTeamMemberActivity: vi.fn().mockResolvedValue({}),
-    onTeamMemberWorkerEvent: vi.fn().mockReturnValue(() => undefined),
+    onTeamMemberWorkerEvent: vi.fn().mockReturnValue(() => undefined), agents: vi.fn().mockResolvedValue([]),
+    teamCardCheck: vi.fn().mockResolvedValue({ settings: { mode: null, testReview: 'any', rework: 'once', perDay: 10 }, mode: 'suggest', reviewer: null, testReviewer: null }),
   } });
   await act(async () => root.render(team ? <RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId}
     projectName="Example" onTeam={vi.fn()} /> : <BoardView snapshot={snapshot} mutate={vi.fn()} />));
@@ -298,6 +299,29 @@ it('limits profile changes to the device and binds assignments to the returned s
   expect(element('.review-record').textContent).not.toContain('Prüfer fragen');
 });
 
+it.each([
+  { who: 'a member with own agents', canStartAgent: true, marks: [] },
+  { who: 'a member who starts no agents', canStartAgent: false, marks: [] },
+  { who: 'a member of an older team server', canStartAgent: true, marks: undefined },
+])('lets $who choose only who looks at the own finished work', async ({ canStartAgent, marks }) => {
+  state = { ...state, canEdit: false, marks, reviewers: [...state.reviewers, { ...state.reviewers[0]!, id: 'security', kind: 'security', agentId: undefined }] };
+  await mount(true, false, 'active', canStartAgent);
+  if (!canStartAgent || !marks) { expect(document.querySelector('.review-tools .icon-button')).toBeNull(); return; }
+  await click('.review-tools .icon-button');
+  expect([...document.querySelectorAll('.review-profile')].map(row => row.querySelector('select')?.getAttribute('aria-label'))).toEqual(['Funktion · Profile auf diesem Gerät', 'Design · Profile auf diesem Gerät']);
+  expect(element('.review-drawer .design-check-settings h3').textContent).toBe('Was von selbst startet');
+  await select('.review-profile[data-review-kind=design] select', state.agents[0]!.id);
+  expect(api).toHaveBeenLastCalledWith({ projectId, team: { workspaceId, expectedMemberId: memberId }, action: 'profile', role: 'design', agentId: state.agents[0]!.id });
+});
+
+it('shows the settings for own agents only to somebody who may start them', async () => {
+  state = { ...state, marks: [] };
+  await mount(true);
+  await click('.review-tools .icon-button');
+  expect(document.querySelectorAll('.review-profile')).toHaveLength(state.reviewers.length);
+  expect(document.querySelector('.review-drawer .design-check-settings')).toBeNull();
+});
+
 it('keeps markers visible to team viewers but disables edits even if a previous response allowed them', async () => {
   await mount(true, false);
   expect(element('.review-pick')).toHaveProperty('disabled', true);
@@ -455,7 +479,7 @@ it('does not read local work for a card of a team, and asks an older team server
 });
 
 const teamCheck = (change: Partial<TeamCardCheck> = {}): TeamCardCheck => ({ projectId, cardId: 'card-0', missing: null, mixed: false, surface: { size: 'small', files: 1, lines: 4, models: 0, paths: ['page.css'] }, code: { files: 1, untested: null },
-  reviews: [], reviewer: null, testReviewer: null, reviewers: [{ id: 'profile', name: 'Ada', kind: 'codex', model: null }], ...change });
+  reviews: [], correctable: [], next: null, reviewer: null, testReviewer: null, reviewers: [{ id: 'profile', name: 'Ada', kind: 'codex', model: null }], ...change });
 
 it('shows every member what the reviewer of a member said, also when nobody planned a review', async () => {
   state.marks = [{ cardId: 'card-0', kind: 'design', state: 'done', verdict: 'improve', points: 2, member: true }, { cardId: 'card-1', kind: 'test', state: 'running', verdict: null, points: 0, member: true },

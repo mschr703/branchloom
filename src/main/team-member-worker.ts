@@ -25,6 +25,7 @@ import { assertSafeModelContext } from './sensitive-content';
 import { composeStart } from './start-package';
 import { memberCardText, memberStartParts } from './team-start-package';
 import { requestedHandoff } from './run-handoff';
+import { packEarlierWork, REWORK_BASE_MOVED, unpackEarlierWork, type MemberRework } from './team-rework';
 import type { TeamRunNotes } from '../shared/team-earlier-run';
 import { fixedTask } from '../shared/team-card-task';
 import { collectTeamMemberChangedPaths } from './team-member-changes';
@@ -95,6 +96,8 @@ export interface TeamMemberWorkerInput {
   designProofCollector?: DesignProofCollector;
   follow?: MemberFollow;
   correction?: MemberCorrection;
+  /** Points of a review. The run begins with what the earlier one left. */
+  rework?: MemberRework;
   remote: TeamMemberRunRemote;
   onUsage?: (run: TeamMemberRun, usage: CodexTokenUsage | null, context?: RunContextCounts) => void;
   /** Optional parts of the task the person took out for this start. */
@@ -347,7 +350,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     !(input.correction?.localOnly || input.agent?.enabled)) throw new Error('Invalid member worker request.');
   if (input.signal?.aborted) throw new Error('Member run was stopped before reservation.');
   if (input.correction && input.follow) throw new Error('Invalid member worker request.');
-  const automatic = input.correction ?? input.follow;
+  const automatic = input.correction ?? input.follow, { rework } = input;
+  if (rework && (automatic || input.workflowStep || input.allowSupplements || input.readOnly)) throw new Error('Invalid member worker request.');
   const repo = input.repository && checkedPolicy(input.repository);
   if (repo && (automatic || input.workflowStep || input.allowSupplements)) throw Error('This run requires its original team base.');
   const repository = repo ? { id:repo.id, revision:repo.revision, commit:repo.commit! } : undefined;
@@ -371,6 +375,8 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
   composeStart([], input.leaveOut);
   await input.checkoutSession?.assertCurrent();
   const root = checkoutRoot(input.checkoutPath);
+  if (rework && (repository?.commit ?? rework.now ?? rework.from.base) !== rework.from.base) throw new Error(REWORK_BASE_MOVED);
+  const earlier = rework && await packEarlierWork(root, rework.from);
   const canCoordinate = input.remote.teamCoordination && input.remote.readTeamRunCoordination && input.remote.postTeamCoordination;
   const reserve = automatic ? await automatic.reserve(input.mutationId) :
     await input.remote.reserveMemberRun({ workspaceId: input.workspaceId, projectId: input.projectId,
@@ -398,6 +404,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     // With an own base the card needs its commit, not the branch that is checked out. The checkout itself is never switched.
     if (run.baseBranch) requireBase(root, run.baseCommit);
     else if (head !== run.baseCommit) throw new Error('Local checkout has a different Git HEAD from the host. Fetch and select the matching commit first.');
+    if (rework && run.baseCommit !== rework.from.base) throw new Error(REWORK_BASE_MOVED);
     const planningContext = run.cardPlanningContext ?? '';
     const binding = reserve.coordination;
     if (repository && (binding || run.baseCommit !== repository.commit)) throw Error('The confirmed repository base changed.');
@@ -424,7 +431,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       throw new Error('Die Absprache für diese Korrektur hat sich geändert.');
     const partsOf = (from: TeamMemberRun) => memberStartParts({ title: run.cardTitle, ...memberCardText(from), planning: planningContext, ...(repo && { repository: repo }), roleContext: input.roleContext,
       ...(input.knowledge && { knowledge: { text: input.knowledge, count: input.knowledgeSources?.length ?? 0 } }), ...(step && { step }), receive, readOnly: input.readOnly,
-      ...(agent && { agentKind: agent.kind }), ...(!repo && { folder: { path: root, at: run.baseCommit } }) });
+      ...(agent && { agentKind: agent.kind }), ...(!repo && { folder: { path: root, at: earlier?.head ?? run.baseCommit } }), ...(rework && { rework }) });
     let parts = partsOf(run), start = composeStart(parts, input.leaveOut);
     if (start.surplus) throw new Error('Member task prompt is too long.');
     if (!isAbsolute(input.worktreeBase)) throw new Error('Member worktree directory must be absolute.');
@@ -440,6 +447,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
     const branch = `branchloom/member-${run.id}`;
     git(root, ['worktree', 'add', '-b', branch, path, run.baseCommit]);
     if (git(path, ['rev-parse', '--verify', 'HEAD']) !== run.baseCommit) throw new Error('Member worktree was created at an unexpected Git base.');
+    if (earlier) await unpackEarlierWork(path, earlier);
     if (input.signal?.aborted) throw new Error('Member run was stopped before claim.');
     const launchArgs = (prompt: string) => {
       if (!agent || !launcher) throw new Error('Missing local CLI.');
@@ -466,6 +474,7 @@ export async function runTeamMemberWorker(input: TeamMemberWorkerInput): Promise
       throw new Error('Member run changed between reservation and claim. Inspect it before starting another process.');
     }
     claimed = true;
+    rework?.claimed?.(run.id);
     let startError: string | undefined;
     let processResult: number | null = null;
     let patchIncomplete = false;

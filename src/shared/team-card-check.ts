@@ -1,7 +1,7 @@
 import type { AnswerLanguage } from './answer-language';
 import type { ReviewerChoice } from './design-check';
 import type { DesignReview, DesignReviewer, ReviewKind, ReviewVerdict } from './design-review';
-import type { SurfaceSize } from './design-surface';
+import type { DesignMode, SurfaceSize } from './design-surface';
 import type { TeamCardReview } from './team-card-review';
 
 export interface TeamCheckScope { projectId: string; team: { workspaceId: string; expectedMemberId: string }; cardId: string }
@@ -9,7 +9,30 @@ export type TeamCheckRequest = TeamCheckScope & (
   | { action: 'card' }
   /** `revision` is the one of the card that was shown. An agent named here also becomes the reviewer of this project on this device. */
   | { action: 'review'; kind: ReviewKind; revision: number; language: AnswerLanguage; agentId?: string }
-  | { action: 'stop' });
+  | { action: 'stop' }
+  /** Hands the open points of the latest reviews to the agent that did the work. */
+  | { action: 'rework' });
+
+/** What follows finished work without a click. Every member decides that for the own agents, on each device and for each team project. */
+export interface TeamReviewSettings {
+  /** Null follows the reviewer: larger work once one is chosen on this device, before that nothing. */
+  mode: DesignMode | null;
+  /** Whether somebody also looks when much new code came without any test. */
+  testReview: 'any' | 'off';
+  /** What follows by itself when such a review finds something. Never more than one round. */
+  rework: 'once' | 'ask';
+  /** So many reviews a day start by themselves. A click always works. */
+  perDay: number;
+}
+export type TeamSettingsRequest = Omit<TeamCheckScope, 'cardId'> & ({ action: 'settings' } | { action: 'save'; settings: Partial<TeamReviewSettings> });
+export interface TeamReviewSettingsView {
+  settings: TeamReviewSettings;
+  /** What applies right now. */
+  mode: DesignMode;
+  reviewer: DesignReviewer | null;
+  testReviewer: DesignReviewer | null;
+}
+export type TeamCheckAnswer<T extends TeamCheckRequest | TeamSettingsRequest> = T extends { action: 'settings' | 'save' } ? TeamReviewSettingsView : TeamCardCheck;
 
 /** Why this device cannot look at the last work on a card: no agent of a member has worked, one still does, the last start was called off,
  * the work was done on another device, or its folder is gone or cannot be read. */
@@ -22,6 +45,13 @@ export const MISSING_TEAM_WORK = {
   gone: 'Der Arbeitsordner dieses Laufs ist nicht mehr auf diesem Gerät.',
   unreadable: 'Die Änderung dieser Karte lässt sich nicht aus Git lesen.',
 } as const satisfies Record<MissingTeamWork, string>;
+
+/** Why corrections cannot go on with the earlier work. The points stay on the card. */
+export const TEAM_REWORK_MESSAGES = {
+  moved: 'Das Projekt ist seit diesem Lauf weiter, oder seine Arbeit ist nicht mehr da. Starte den Agenten direkt auf der Karte.',
+  elsewhere: 'Die Karte ist abgeschlossen, jemand anderem zugeteilt oder Teil einer Absprache oder eines Ablaufs. Starte den Agenten direkt auf der Karte.',
+  gone: 'Die Karte ist nicht mehr auf dem Board.',
+} as const;
 
 /** The last review of one kind, with what only the device knows that made it. */
 export interface TeamShownReview extends DesignReview {
@@ -50,6 +80,10 @@ export interface TeamCardCheck {
   code: { files: number; untested: number | null } | null;
   mixed: boolean;
   reviews: TeamShownReview[];
+  /** A review or its corrections follow by themselves. 'limit': a review would, but the number for today is used up. */
+  next: 'test-review' | 'review' | 'rework' | 'limit' | null;
+  /** The latest reviews of this device whose points can go to the agent that did the work. */
+  correctable: ReviewKind[];
   reviewer: DesignReviewer | null;
   testReviewer: DesignReviewer | null;
   reviewers: ReviewerChoice[];

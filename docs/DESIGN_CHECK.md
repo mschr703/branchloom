@@ -132,8 +132,26 @@ Es zählt immer nur der letzte Lauf der Karte. Startet jemand einen neuen, wird 
 
 Der Teamserver muss Prüfungen auf Teamkarten kennen. Bei einem älteren sieht das Fenster aus wie bisher.
 
+### Was von selbst startet
+
+Ist ein Lauf fertig und sein Bericht beim Team angekommen, folgt auf demselben Gerät dasselbe wie bei einer eigenen Karte: Fehlen Tests, schaut der Prüfer zuerst darauf, dann auf das Design. Danach bekommt der Agent, der die Arbeit gemacht hat, die Punkte einmal zurück, und nach einer Änderung am Design folgt ein zweiter Blick. Mehr als eine Runde gibt es nicht von selbst. Läuft auf dem Gerät schon die eingestellte Zahl von Agenten, wartet der nächste Schritt auf einen freien Platz, und das steht an der Karte.
+
+Jedes Mitglied, das Agenten starten darf, stellt das für sich und dieses Gerät ein, je Projekt: im Teamboard unter **Prüfer** und dort über das Zeichen für **Profile auf diesem Gerät**, oder an der Karte unter **Was von selbst startet**. Ohne gewählten Prüfer startet nichts von selbst. Mit einem Prüfer gilt am Anfang „größere Designarbeit“ und „einmal nachbessern“, höchstens zehn Prüfungen am Tag.
+
+Von Hand geht beides weiterhin. **Alle Punkte nachbessern lassen** gibt die offenen Punkte an den Agenten zurück, und **Agent stoppen** beendet diesen Lauf.
+
+In diesen Fällen startet nichts von selbst:
+
+- Branchloom wurde seit dem Lauf neu gestartet, oder das Projekt ist angehalten.
+- Der Lauf war ein Schritt eines Ablaufs.
+- Inzwischen hat jemand an der Karte weitergearbeitet.
+
+Geprüft, aber nicht nachgebessert wird, wenn auf dem Hauptzweig neue Arbeit dazukam. Ein Lauf im Team beginnt immer auf dem gemeinsamen Stand, und die bisherige Arbeit passt dann nicht mehr sicher darauf. Wer auf **Alle Punkte nachbessern lassen** klickt, liest dort, dass der Agent an der Karte neu gestartet werden muss.
+
+Ein Nachbesserungslauf ist ein gewöhnlicher Lauf der Karte mit denselben Rechten und Prüfungen des Teamservers. Er beginnt in einem neuen Arbeitsordner, in dem die bisherige Arbeit schon liegt. Schlägt er fehl, nachdem er etwas am Design geändert hat, gelten die alten Punkte nicht mehr, und die Karte braucht eine neue Prüfung.
+
 ## Im Code
 
-`src/shared/design-surface.ts` enthält die Regeln, `src/main/finished-work.ts` liest Git, und `src/main/design-check.ts` führt beides zusammen. `src/main/design-review-material.ts` und `src/main/test-review-material.ts` stellen die Unterlagen zusammen, `src/main/design-review-cli.ts` ruft das Programm auf und prüft die Antwort, `src/main/design-reviews.ts` hält Platz, Stopp und Ergebnis. `src/main/page-pictures.ts` startet die Vorschau und nimmt die Bilder mit der Browserprüfung aus `src/main/card-qa.ts` auf. `src/main/design-automation.ts` entscheidet, was von selbst folgt. `src/main/pending-reviews.ts` sagt anderen Karten, dass sie noch warten. `src/main/team-run-reviews.ts` prüft Teamkarten auf dem Gerät des Mitglieds, `src/main/team-card-reviews.ts` nimmt das Ergebnis auf dem Teamserver an und zeigt jedem nur, was er lesen darf. `src/main/card-tests.ts` führt den Test aus, `src/main/card-test-copy.ts` legt die Kopie dafür an und räumt sie weg.
+`src/shared/design-surface.ts` enthält die Regeln, `src/main/finished-work.ts` liest Git, und `src/main/design-check.ts` führt beides zusammen. `src/main/design-review-material.ts` und `src/main/test-review-material.ts` stellen die Unterlagen zusammen, `src/main/design-review-cli.ts` ruft das Programm auf und prüft die Antwort, `src/main/design-reviews.ts` hält Platz, Stopp und Ergebnis. `src/main/page-pictures.ts` startet die Vorschau und nimmt die Bilder mit der Browserprüfung aus `src/main/card-qa.ts` auf. `src/main/design-automation.ts` entscheidet, was von selbst folgt. `src/main/pending-reviews.ts` sagt anderen Karten, dass sie noch warten. `src/main/team-run-reviews.ts` prüft Teamkarten auf dem Gerät des Mitglieds, `src/main/team-review-automation.ts` entscheidet dort, was von selbst folgt, `src/main/team-rework.ts` legt die bisherige Arbeit in den neuen Ordner, und `src/main/team-card-reviews.ts` nimmt das Ergebnis auf dem Teamserver an und zeigt jedem nur, was er lesen darf. `src/main/card-tests.ts` führt den Test aus, `src/main/card-test-copy.ts` legt die Kopie dafür an und räumt sie weg.
 
 Die Tests arbeiten mit nachgebauten Programmen. Claude Code braucht eine Version mit `--safe-mode`, ältere enden mit „Der Prüfer hat nicht geantwortet“.

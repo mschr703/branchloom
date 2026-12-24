@@ -86,6 +86,8 @@ import { CardTests } from './card-tests';
 import { DesignAutomation } from './design-automation';
 import { DesignChecks } from './design-check';
 import { DesignReviews } from './design-reviews';
+import { TeamReviewAutomation } from './team-review-automation';
+import type { MemberRework } from './team-rework';
 import { TeamRunReviews } from './team-run-reviews';
 import type { DesignCheckRequest } from '../shared/design-check';
 import { CustomRoles, cardRoleContext } from './custom-roles';
@@ -99,7 +101,7 @@ import { RunSupplementChannels } from './team-run-supplement-channel';
 import { checkSupplementAction, supplementDenied } from '../shared/team-run-supplement';
 import { TeamJointService } from './team-joint-service';
 import { previewConnectedTeamResult } from './team-member-result-preview';
-import { runTeamMemberWorker, type MemberCorrection, type MemberFollow } from './team-member-worker';
+import { runTeamMemberWorker, type MemberCorrection, type MemberFollow, type TeamMemberWorkerResult } from './team-member-worker';
 import { memberRunAgent } from './team-member-agent';
 import { chosenRunKnowledge } from './team-run-knowledge';
 import { TeamFollowPilot } from './team-follow-pilot';
@@ -565,10 +567,11 @@ function installIpc(): void {
     designAutomation.ending(session);
     workflowEngine.onSessionFinished(session, finalMessage);
     designAutomation.ended(session);
+    teamReviewAutomation.advance();
     queueEngine.onSessionFinished(session);
     if (waits) showLimitChange(session);
     else if (session.state === 'failed') eventNotices.changed();
-  }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector, () => queueEngine.resumeWaiting());
+  }, agentCardMetadataBridge, agentBrowserBridge, undefined, teamAgentBridge, designProofCollector, () => placeFree());
   teamLocalService.setAgentStarter((cardId, agentId) => runner!.start({ cardId, agentId, useWorktree: true }));
   workflowEngine = new WorkflowEngine(db, runner, () => net.isOnline());
   app.prependOnceListener('before-quit', () => workflowEngine.rounds.dispose());
@@ -580,11 +583,14 @@ function installIpc(): void {
   const pages = cardPages = joinCardPages(new CardPages(db, devRunner, previewPorts, () => browser), teamPages);
   teamConnections.watch(workspaceId => { void teamPages.connectionChanged(workspaceId); });
   const previewControls = installPreviewControls(db, agentBrowserBridge, devRunner, id => runner?.hasLiveProcess(id) === true);
-  const designReviews = new DesignReviews(db, { pages: new PagePictures(db, devRunner), onFree: projectId => { queueEngine.resumeWaiting(); queueEngine.onBoardChanged(projectId); } });
+  // Reviews of team cards come before new cards, like those of the own ones.
+  const placeFree = () => { teamReviewAutomation.advance(); queueEngine.resumeWaiting(); };
+  const designReviews = new DesignReviews(db, { pages: new PagePictures(db, devRunner), onFree: projectId => { placeFree(); queueEngine.onBoardChanged(projectId); } });
   app.once('before-quit', () => designReviews.dispose());
-  const teamRunReviews = new TeamRunReviews(db, { remote: teamRemoteClient, device: teamMemberDevice, onFree: () => queueEngine.resumeWaiting() });
-  app.once('before-quit', () => teamRunReviews.dispose());
-  const cardTests = new CardTests(db, { onFree: projectId => { queueEngine.resumeWaiting(); queueEngine.onBoardChanged(projectId); } });
+  const teamRunReviews = new TeamRunReviews(db, { remote: teamRemoteClient, device: teamMemberDevice, onFree: placeFree });
+  const teamReviewAutomation = new TeamReviewAutomation(db, teamRunReviews, (start, rework) => startMemberWorker(start, undefined, undefined, undefined, rework));
+  app.once('before-quit', () => { teamReviewAutomation.dispose(); teamRunReviews.dispose(); });
+  const cardTests = new CardTests(db, { onFree: projectId => { placeFree(); queueEngine.onBoardChanged(projectId); } });
   app.once('before-quit', () => cardTests.dispose());
   const designAutomation = new DesignAutomation(db, designReviews, cardTests, input => runner!.start(input));
   queueEngine = new ProjectQueueEngine(db, workflowEngine, () => net.isOnline(), undefined,
@@ -1012,13 +1018,15 @@ function installIpc(): void {
     return memberActivity.forMember({ ...input, actorId: connection.memberId });
   });
   async function startMemberWorker(input: Parameters<StudioAPI['startTeamMemberAgent']>[0],
-    correction?: MemberCorrection, controller = new AbortController(), follow?: MemberFollow) {
+    correction?: MemberCorrection, controller = new AbortController(), follow?: MemberFollow, rework?: MemberRework) {
     const key = `${input.workspaceId}:${input.projectId}:${input.cardId}`;
     if (memberWorkerControllers.has(key)) throw new Error('A local team worker is already running on this card.');
     const { agent, effort } = memberRunAgent(correction?.localOnly ? null : db.agent(input.agentId), input);
     if (cloudAccounts.changingSession) throw new Error('Das Konto wird gerade aktualisiert. Bitte versuche es erneut.');
     const release = holdMemberRun(db.db, { workspaceId: input.workspaceId, projectId: input.projectId, cardId: input.cardId }, agent !== null);
     memberWorkerControllers.set(key, controller);
+    if (!rework) teamReviewAutomation.begins(input.cardId);
+    let ended: TeamMemberWorkerResult | null = null;
     try {
       const { checkoutPath: legacyPath, actor } = await agentSetup.localCheckout(input);
       if (actor.memberId !== input.expectedMemberId) throw new Error('Das Teamkonto hat sich geändert. Bitte neu laden.');
@@ -1033,7 +1041,7 @@ function installIpc(): void {
         !input.workflowStep) : '';
       const knowledge = input.knowledge && !correction && !follow
         ? await chosenRunKnowledge(teamRemoteClient, selectionScope, input.cardId, input.knowledge) : '';
-      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, roleContext, knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
+      const result = await runTeamMemberWorker({ remote: teamRemoteClient, correction, follow, rework, roleContext, knowledge, knowledgeSources: input.knowledge, leaveOut: input.leaveOut,
         onStartPackage: (run, receipt) => recordLocalTeamStart(db, run, receipt),
         ...(selected && { repository:selected.repo }),
         ...(!selected && input.allowSupplements === true && { allowSupplements: true, supplements }),
@@ -1054,8 +1062,13 @@ function installIpc(): void {
         },
       });
       await assertCurrent();
+      if (!correction && !follow && !rework && !input.readOnly) ended = result;
       return result;
-    } finally { memberWorkerControllers.delete(key); release(); queueEngine.resumeWaiting(); }
+    } finally {
+      memberWorkerControllers.delete(key); release();
+      if (ended) teamReviewAutomation.finished(input, ended);
+      placeFree();
+    }
   }
   bind('previewTeamMemberStart', (input: Parameters<StudioAPI['previewTeamMemberStart']>[0]) => previewMemberStart(db, teamRemoteClient, input,
     async (scope) => (await (await repositories(scope)).selected(scope, false))?.repo, async (scope) => (await agentSetup.localCheckout(scope)).checkoutPath));
@@ -2056,7 +2069,7 @@ function installIpc(): void {
   const roles = new CustomRoles(db, teamRemoteClient);
   const designChecks = new DesignChecks(db, designReviews, designAutomation, cardTests);
   bind('designCheck', (input: DesignCheckRequest) => designChecks.handle(input));
-  bind('teamCardCheck', (input: Parameters<StudioAPI['teamCardCheck']>[0]) => teamRunReviews.handle(input));
+  bind('teamCardCheck', (input: Parameters<StudioAPI['teamCardCheck']>[0]) => teamReviewAutomation.handle(input));
   bind('boardReviews', (input: Parameters<StudioAPI['boardReviews']>[0]) => boardReviewService.handle(input));
   bind('customRoles', (request: Parameters<StudioAPI['customRoles']>[0]) => roles.handle(request));
   const extensions = new DeviceExtensions(db);

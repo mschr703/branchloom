@@ -3,9 +3,10 @@ import type { AnswerLanguage } from '../shared/answer-language';
 import { changesCode } from '../shared/card-test';
 import type { DesignReview, DesignReviewer, ReviewAnswer, ReviewedFile, ReviewedTest, ReviewKind, ReviewProblem } from '../shared/design-review';
 import { DEFAULT_SURFACE, DEFAULT_SURFACE_LIMITS, surfaceSize } from '../shared/design-surface';
-import { MISSING_TEAM_WORK, shownReview, type MissingTeamWork, type TeamCardCheck, type TeamCheckRequest, type TeamCheckScope, type TeamShownReview } from '../shared/team-card-check';
+import { MISSING_TEAM_WORK, shownReview, TEAM_REWORK_MESSAGES, type MissingTeamWork, type TeamCardCheck, type TeamCheckRequest, type TeamCheckScope, type TeamShownReview } from '../shared/team-card-check';
 import { TEAM_REVIEW_MESSAGES, type TeamReviewReport } from '../shared/team-card-review';
 import { boardReviewProfiles, chooseBoardReviewer } from './board-review-service';
+import { POINTS_GONE } from './design-automation';
 import { canReviewDesign, runDesignReview } from './design-review-cli';
 import { aboutTask, designReviewPrompt, picture, plainImages, surfaceMaterial, type ReviewImage } from './design-review-material';
 import { nobodyReviews, reviewRoles } from './design-reviews';
@@ -18,6 +19,7 @@ import { surfaceState } from './surface-state';
 import { shareableTeamMemberPath } from './team-member-changes';
 import { localMemberWorktreePath, type TeamMemberDevice } from './team-member-device';
 import { TeamRemoteAccessDeniedError, type TeamRemoteClient } from './team-remote-client';
+import type { EarlierWork } from './team-rework';
 import { codeWithoutTest, testMaterial, testReviewPrompt } from './test-review-material';
 
 const KEPT = 10;
@@ -32,16 +34,17 @@ const table = `CREATE TABLE IF NOT EXISTS team_run_reviews (
     reviewer_json TEXT NOT NULL, surface TEXT, files_json TEXT NOT NULL, images_json TEXT NOT NULL, test_json TEXT, answer_json TEXT, sent INTEGER NOT NULL DEFAULT 0, rework TEXT, rework_run TEXT);
   CREATE INDEX IF NOT EXISTS team_run_reviews_card ON team_run_reviews(card_id, kind, started_at);`;
 
-type Row = { id: string; workspaceId: string; memberId: string; projectId: string; cardId: string; runId: string; kind: ReviewKind; origin: DesignReview['origin']; follows: string | null;
-  state: DesignReview['state']; problem: ReviewProblem | null; startedAt: string; finishedAt: string | null; reviewer: string; surface: string | null; files: string; images: string; test: string | null; answer: string | null; sent: number };
+export type TeamRunReviewRow = { id: string; workspaceId: string; memberId: string; projectId: string; cardId: string; runId: string; kind: ReviewKind; origin: DesignReview['origin']; follows: string | null;
+  state: DesignReview['state']; problem: ReviewProblem | null; startedAt: string; finishedAt: string | null; reviewer: string; surface: string | null; files: string; images: string; test: string | null; answer: string | null; sent: number; rework: DesignReview['rework']; reworkRun: string | null };
+type Row = TeamRunReviewRow;
 const rows = `SELECT id, workspace_id workspaceId, member_id memberId, project_id projectId, card_id cardId, run_id runId, kind, origin, follows, state, problem, started_at startedAt,
-  finished_at finishedAt, reviewer_json reviewer, surface, files_json files, images_json images, test_json test, answer_json answer, sent FROM team_run_reviews`;
+  finished_at finishedAt, reviewer_json reviewer, surface, files_json files, images_json images, test_json test, answer_json answer, sent, rework, rework_run reworkRun FROM team_run_reviews`;
 const parsed = <T>(json: string | null): T | null => json && JSON.parse(json);
 
 function ownReview(row: Row, runId: string | null, now: string | null): TeamShownReview {
   const answer = parsed<ReviewAnswer>(row.answer), files = JSON.parse(row.files) as ReviewedFile[], images = JSON.parse(row.images) as DesignReview['images'];
-  return { id: row.id, kind: row.kind, origin: row.origin, follows: row.follows !== null, state: row.state, problem: row.problem, startedAt: row.startedAt, finishedAt: row.finishedAt, rework: null, page: null,
-    reviewer: JSON.parse(row.reviewer), test: parsed<ReviewedTest>(row.test), files, images, answer, current: row.runId !== runId ? false : row.surface && now ? row.surface === now : null,
+  return { id: row.id, kind: row.kind, origin: row.origin, follows: row.follows !== null, state: row.state, problem: row.problem, startedAt: row.startedAt, finishedAt: row.finishedAt, rework: row.rework, page: null,
+    reviewer: JSON.parse(row.reviewer), test: parsed<ReviewedTest>(row.test), files, images, answer, current: row.runId !== runId && row.reworkRun !== runId ? false : row.surface && now ? row.surface === now : null,
     memberName: null, verdict: answer?.verdict ?? null, points: answer?.points.length ?? 0, seen: { files: files.length, images: images.length }, unsent: row.state !== 'running' && !row.sent };
 }
 
@@ -54,7 +57,7 @@ function reportOf(row: Row): TeamReviewReport {
 }
 
 /** Null while the team server only cannot be reached. */
-function endsReview(error: unknown): 'stopped' | 'changed' | null {
+export function endsReview(error: unknown): 'stopped' | 'changed' | null {
   const said = error instanceof Error ? error.message : '';
   if (said === TEAM_REVIEW_MESSAGES.outdated) return 'changed';
   return error instanceof TeamRemoteAccessDeniedError || !/is unavailable\.$|HTTP (?:429|5\d\d)/.test(said) ? 'stopped' : null;
@@ -62,7 +65,7 @@ function endsReview(error: unknown): 'stopped' | 'changed' | null {
 
 interface Active extends TeamCheckScope { agentId: string; controller: AbortController; problem?: ReviewProblem }
 interface Services {
-  remote: Pick<TeamRemoteClient, 'checkoutSession' | 'memberRunForCard' | 'boardReviews' | 'cardBrief' | 'cardReviews' | 'reportCardReview'>;
+  remote: Pick<TeamRemoteClient, 'checkoutSession' | 'memberRunForCard' | 'board' | 'boardReviews' | 'cardBrief' | 'cardReviews' | 'reportCardReview'>;
   device: Pick<TeamMemberDevice, 'deviceId'>;
   run?: typeof runDesignReview;
   /** How often this device looks whether the review still makes sense, and how often it tells the team that it still runs. */
@@ -71,7 +74,17 @@ interface Services {
   again?: readonly number[];
   onFree?: () => void;
 }
-export interface TeamReviewStart extends TeamCheckScope { kind: ReviewKind; reviewer: DesignReviewer; language?: AnswerLanguage; /** Of the card, as it was shown. */ revision: number }
+export interface TeamReviewStart extends TeamCheckScope { kind: ReviewKind; reviewer: DesignReviewer; language?: AnswerLanguage; /** Of the card, as it was shown. Null takes the card as it is now. */ revision: number | null; auto?: AutomaticReview }
+/** Follows finished work without a click. */
+export interface AutomaticReview {
+  runId: string;
+  /** The points of an earlier review, when this one only looks whether they are settled. */
+  follows?: TeamRunReviewRow;
+  wanted: (facts: { work: FinishedWork; surface: string | null; lines: number | null; assigned: boolean; labels: string[] }) => boolean;
+  /** Null when nobody had to look, 'stopped' when somebody ended it before the reviewer began. */
+  ended: (id: string | 'stopped' | null) => void;
+}
+export type ReadTeamCard = Omit<TeamCardCheck, 'next' | 'correctable'>;
 
 /**
  * A team card is reviewed where its agent worked, because only that device has the folder. The reviewer reads and nothing else,
@@ -83,13 +96,14 @@ export class TeamRunReviews {
 
   constructor(private readonly store: StudioStore, private readonly services: Services) {
     store.db.exec(table);
-    // A review lives in this process only. Whatever is still marked as running ended with it.
+    // A review lives in this process only, and so do its corrections. Whatever is still marked as running ended with it.
     const now = Date.now();
     store.db.prepare("UPDATE team_run_reviews SET state = 'failed', problem = 'interrupted', finished_at = ? WHERE state = 'running'").run(new Date(now).toISOString());
+    store.db.prepare("UPDATE team_run_reviews SET rework = 'failed' WHERE rework = 'running'").run();
     store.db.prepare('DELETE FROM team_run_reviews WHERE started_at < ?').run(new Date(now - KEPT_DAYS * 86_400_000).toISOString());
   }
 
-  async handle(request: TeamCheckRequest): Promise<TeamCardCheck> {
+  async handle(request: TeamCheckRequest): Promise<ReadTeamCard> {
     const { projectId, team, cardId } = request, scope = { projectId, team: { workspaceId: team.workspaceId, expectedMemberId: team.expectedMemberId }, cardId };
     if (request.action === 'review') {
       const { kind, revision, language, agentId } = request;
@@ -107,7 +121,7 @@ export class TeamRunReviews {
   }
 
   /** The choice belongs to this device. Whoever looks at the design also looks at the tests as long as nobody else is chosen for them. */
-  private reviewers({ projectId, team }: TeamCheckScope): Record<ReviewKind, DesignReviewer | null> {
+  reviewers({ projectId, team }: Omit<TeamCheckScope, 'cardId'>): Record<ReviewKind, DesignReviewer | null> {
     const chosen = boardReviewProfiles(this.store, { projectId, team }), able = this.store.agents().filter(canReviewDesign);
     const by = (kind: ReviewKind): DesignReviewer | null => {
       const agent = able.find(item => item.id === chosen.find(profile => profile.role === reviewRoles[kind])?.agent_id);
@@ -118,7 +132,7 @@ export class TeamRunReviews {
   }
 
   /** The last work on the card, as long as an agent of this member did it on this device. */
-  private async work({ projectId, team: { workspaceId, expectedMemberId }, cardId }: TeamCheckScope): Promise<{ runId: string; work: FinishedWork } | { runId: string | null; missing: MissingTeamWork }> {
+  private async work({ projectId, team: { workspaceId, expectedMemberId }, cardId }: TeamCheckScope): Promise<{ runId: string; work: FinishedWork; from: EarlierWork } | { runId: string | null; missing: MissingTeamWork }> {
     const { remote, device } = this.services, actor = await remote.checkoutSession(workspaceId);
     if (actor.memberId !== expectedMemberId) throw new TeamRemoteAccessDeniedError(403);
     const run = await remote.memberRunForCard({ workspaceId, projectId, cardId }, actor);
@@ -129,11 +143,36 @@ export class TeamRunReviews {
     const folder = localMemberWorktreePath(this.store.worktreeBase, projectId, run.id);
     if (!folder) return { runId: run.id, missing: 'gone' };
     const work = await folderWork(cardId, folder, run.baseCommit);
-    return 'missing' in work ? { runId: run.id, missing: 'unreadable' } : { runId: run.id, work };
+    return 'missing' in work ? { runId: run.id, missing: 'unreadable' } : { runId: run.id, work, from: { folder, base: run.baseCommit, ownBase: run.baseBranch !== undefined } };
+  }
+
+  /** The card as the team sees it now. */
+  private async shown({ projectId, team, cardId }: TeamCheckScope) {
+    const board = await this.services.remote.board({ workspaceId: team.workspaceId, expectedMemberId: team.expectedMemberId, projectId, focusCardId: cardId });
+    const card = board.cards.find(item => item.id === cardId);
+    if (!card) throw new Error(TEAM_REWORK_MESSAGES.gone);
+    return card;
+  }
+
+  /** What the agent that did this work needs to go on with it. Refuses before anything is reserved. */
+  async handover(scope: TeamCheckScope, runId: string): Promise<{ revision: number; from: EarlierWork; now: string | undefined }> {
+    const [found, card] = await Promise.all([this.work(scope), this.shown(scope)]);
+    if ('missing' in found) throw new Error(MISSING_TEAM_WORK[found.missing]);
+    if (found.runId !== runId) throw new Error(POINTS_GONE);
+    const { expectedMemberId, workspaceId } = scope.team;
+    if (card.completedAt || card.workflowBound || card.workflowStep || card.coordination || (card.assigneeMemberId && card.assigneeMemberId !== expectedMemberId)) throw new Error(TEAM_REWORK_MESSAGES.elsewhere);
+    const brief = await this.services.remote.cardBrief({ workspaceId, expectedMemberId, projectId: scope.projectId, cardId: scope.cardId, expectedRevision: card.revision, withTask: true });
+    return { revision: card.revision, from: found.from, now: brief?.base };
+  }
+
+  /** The last own review of one kind on this card. */
+  latest({ projectId, team, cardId }: TeamCheckScope, kind: ReviewKind): TeamRunReviewRow | undefined {
+    return this.store.db.prepare(`${rows} WHERE card_id = ? AND project_id = ? AND workspace_id = ? AND member_id = ? AND kind = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`)
+      .get(cardId, projectId, team.workspaceId, team.expectedMemberId, kind) as TeamRunReviewRow | undefined;
   }
 
   /** Returns once the review runs and the team knows of it. False when one is already there, so a second click changes nothing. */
-  async start({ kind, reviewer, language, revision, ...scope }: TeamReviewStart): Promise<boolean> {
+  async start({ kind, reviewer, language, revision, auto, ...scope }: TeamReviewStart): Promise<boolean> {
     const { projectId, team, cardId } = scope, { remote } = this.services;
     if (this.closed) throw new Error('Branchloom wird gerade beendet.');
     if (this.active.has(cardId)) return false;
@@ -143,18 +182,22 @@ export class TeamRunReviews {
     const active: Active = { ...scope, agentId: agent.id, controller };
     const release = holdReview(this.store.db, { id, projectId, cardId, agentName: agent.name, startedAt, look: kind, stopping: () => controller.signal.aborted });
     this.active.set(cardId, active);
-    const end = () => {
+    const end = (ended?: string | null) => {
       this.active.delete(cardId); release();
+      if (!this.closed && ended !== undefined) auto?.ended(ended);
       if (!this.closed) this.services.onFree?.();
     };
     try {
       const found = await this.work(scope);
       if ('missing' in found) throw new Error(MISSING_TEAM_WORK[found.missing]);
+      if (auto && auto.runId !== found.runId) throw new Error(TEAM_REVIEW_MESSAGES.outdated);
       const { runId, work } = found, target = { workspaceId: team.workspaceId, projectId, expectedMemberId: team.expectedMemberId };
-      const [brief, board] = await Promise.all([remote.cardBrief({ ...target, cardId, expectedRevision: revision, withTask: true }), remote.boardReviews(target, { action: 'list' })]);
+      const [brief, board] = await Promise.all([remote.cardBrief({ ...target, cardId, expectedRevision: revision ?? (await this.shown(scope)).revision, withTask: true }), remote.boardReviews(target, { action: 'list' })]);
       if (!brief || brief.task === undefined) throw new Error(TEAM_REVIEW_MESSAGES.unsupported);
       if (brief.description === null || !brief.task) throw new Error('Die Beschreibung dieser Karte ist geschützt. Ohne sie lässt sich die Arbeit nicht prüfen.');
-      const { title, criteria, design, previous } = brief.task, instruction = board.reviews.find(item => item.cardId === cardId && item.role === reviewRoles[kind])?.instruction ?? '';
+      const { title, criteria, design, previous, labels } = brief.task, planned = board.reviews.find(item => item.cardId === cardId && item.role === reviewRoles[kind]), instruction = planned?.instruction ?? '';
+      const surface = kind === 'design' ? await surfaceState(work, DEFAULT_SURFACE) : work.fingerprint, lines = kind === 'test' ? await codeWithoutTest(work) : null;
+      if (auto && !auto.wanted({ work, surface, lines, assigned: planned !== undefined, labels })) { end(null); return true; }
       assertSafeModelContext([{ field: 'Prüfauftrag', text: instruction }, { field: 'Gestaltungsregeln', text: design }]);
       const about = aboutTask({ title, description: brief.description, criteria }, previous?.runId === runId ? previous.notes : null);
       const asked = { language, instruction };
@@ -163,25 +206,24 @@ export class TeamRunReviews {
         const material = await surfaceMaterial(work, DEFAULT_SURFACE, about, { images: this.pictures(runId, cardId), rules: design });
         ({ files, images } = material);
         if (!files.length && !images.length) throw new Error('Für eine Designprüfung fehlt etwas Sichtbares: keine Designdatei geändert, kein Bild vorhanden.');
-        prompt = designReviewPrompt(material, asked);
+        prompt = designReviewPrompt(material, { ...asked, earlier: parsed<ReviewAnswer>(auto?.follows?.answer ?? null)?.points });
       } else {
-        const lines = await codeWithoutTest(work), material = await testMaterial(work, null, about);
+        const material = await testMaterial(work, null, about);
         ({ files } = material);
         if (!files.length) throw new Error('Für eine Testprüfung fehlt etwas: kein geänderter Code und kein fehlgeschlagener Test.');
         test = { cause: lines ? 'missing' : 'asked', script: null, state: null, lines, output: null };
         prompt = testReviewPrompt(material, { ...asked, cause: test.cause, test: null, lines });
       }
-      const surface = kind === 'design' ? await surfaceState(work, DEFAULT_SURFACE) : work.fingerprint;
-      if (controller.signal.aborted) { end(); return true; }
-      const row: Row = { id, ...target, memberId: team.expectedMemberId, cardId, runId, kind, origin: 'person', follows: null, state: 'running', problem: null, startedAt, finishedAt: null,
-        reviewer: JSON.stringify({ ...reviewer, model }), surface, files: JSON.stringify(files), images: JSON.stringify(plainImages(images)), test: test && JSON.stringify(test), answer: null, sent: 0 };
+      if (controller.signal.aborted) { end('stopped'); return true; }
+      const row: Row = { id, ...target, memberId: team.expectedMemberId, cardId, runId, kind, origin: auto ? 'auto' : 'person', follows: auto?.follows?.id ?? null, state: 'running', problem: null, startedAt, finishedAt: null,
+        reviewer: JSON.stringify({ ...reviewer, model }), surface, files: JSON.stringify(files), images: JSON.stringify(plainImages(images)), test: test && JSON.stringify(test), answer: null, sent: 0, rework: null, reworkRun: null };
       // The team server has the last word: the work may be outdated, or the project paused.
       await this.report(row);
       if (this.closed || !this.store.db.open) { end(); return true; }
       this.keep(row);
       const places = [...files.map(file => file.path), ...images.map(image => image.name)];
       void this.look(row, active, () => (this.services.run ?? runDesignReview)({ agent: { ...agent, model }, effort: reviewer.effort, prompt, images, places, signal: controller.signal }))
-        .finally(end).then(() => this.send(id));
+        .finally(() => { void this.send(id); end(id); });
       return true;
     } catch (error) { end(); throw error; }
   }
@@ -239,7 +281,7 @@ export class TeamRunReviews {
     else if (again.length) setTimeout(() => void this.send(id, again.slice(1)), again[0]).unref();
   }
 
-  private async card(scope: TeamCheckScope): Promise<TeamCardCheck> {
+  private async card(scope: TeamCheckScope): Promise<ReadTeamCard> {
     const { projectId, team, cardId } = scope;
     const [said, found] = await Promise.all([this.services.remote.cardReviews({ workspaceId: team.workspaceId, projectId, expectedMemberId: team.expectedMemberId, cardId }), this.work(scope)]);
     const work = 'work' in found ? found.work : null, now = { design: work && await surfaceState(work, DEFAULT_SURFACE), test: work?.fingerprint ?? null };

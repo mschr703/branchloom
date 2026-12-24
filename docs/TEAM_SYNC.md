@@ -138,7 +138,7 @@ A hosted server that keeps the reference marker of cards declares `referenceImpo
 
 ### Reviewers on shared cards
 
-`POST /v1/projects/:id/card-reviews` carries what a reviewer on the device of a member said about the work of its own agent. `report` belongs to one member run and its device, is only taken for the last run of the card, and is repeated while the review runs, so a pause or a lost right ends it. `read` returns the last review of each kind. Members without `start_agent` and `read_code` get the verdict and the number of points, not the words. `GET /board-reviews` adds a mark for every card nobody has worked on since. Files, pictures and test output never leave the device. The rules for people are in [DESIGN_CHECK.md](DESIGN_CHECK.md).
+`POST /v1/projects/:id/card-reviews` carries what a reviewer on the device of a member said about the work of its own agent. `report` belongs to one member run and its device, is only taken for the last run of the card, and is repeated while the review runs, so a pause or a lost right ends it. `read` returns the last review of each kind. Members without `start_agent` and `read_code` get the verdict and the number of points, not the words. `GET /board-reviews` adds a mark for every card nobody has worked on since. Files, pictures and test output never leave the device. A correction is an ordinary member run: the device packs the earlier work, reserves a new run with the current card revision and starts only if the base commit is still the same, so the server needs nothing else for it. What starts by itself is decided on the device and stored there. The rules for people are in [DESIGN_CHECK.md](DESIGN_CHECK.md).
 
 ### S03h one-box plan request in v0.1.8
 

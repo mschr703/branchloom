@@ -4,6 +4,7 @@
 .design-check-settings > header > span { color: var(--muted); font-size: 12px; }
 .design-check-settings p { margin: 0; max-width: 68ch; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .design-check-settings .inline-error { color: var(--danger); }
+.review-body .design-check-settings :is(h3, p) { margin: 0; }
 .design-check-settings form { display: grid; gap: 14px; }
 .design-check-settings label { display: grid; gap: 5px; color: var(--text); font-size: 13px; font-weight: 600; }
 .design-check-mode, .design-check-reviewer > label, .design-check-settings details > label { max-width: 440px; }
@@ -57,7 +58,10 @@
 .review-body .card-design-check .design-review-running { display: flex; align-items: center; gap: 8px; }
 .design-review-running svg, .review-mark svg.lucide-loader-circle { flex: none; animation: spin 1.1s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .design-review-running svg, .review-mark svg.lucide-loader-circle { animation: none; } }
-:is(.design-check-settings, .review-body .card-design-check) summary { list-style: none; }
-:is(.design-check-settings, .review-body .card-design-check) summary::-webkit-details-marker { display: none; }
-:is(.design-check-settings, .review-body .card-design-check) summary::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 8px; transform: translateY(-2px) rotate(45deg); border: solid currentColor; border-width: 0 1px 1px 0; }
-:is(.design-check-settings, .review-body .card-design-check) details[open] > summary::after { transform: translateY(1px) rotate(225deg); }
+.team-review-settings > summary { width: fit-content; padding: 4px 0; font-weight: 500; cursor: pointer; }
+.team-review-settings > .design-check-settings { margin-top: 6px; padding-top: 0; border-top: 0; }
+.team-review-settings > .design-check-settings > header:has(> :empty:only-child) { display: none; }
+:is(.design-check-settings, .team-review-settings, .review-body .card-design-check) summary { list-style: none; }
+:is(.design-check-settings, .team-review-settings, .review-body .card-design-check) summary::-webkit-details-marker { display: none; }
+:is(.design-check-settings, .team-review-settings, .review-body .card-design-check) summary::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 8px; transform: translateY(-2px) rotate(45deg); border: solid currentColor; border-width: 0 1px 1px 0; }
+:is(.team-review-settings[open], .design-check-settings details[open], .review-body .card-design-check details[open]) > summary::after { transform: translateY(1px) rotate(225deg); }

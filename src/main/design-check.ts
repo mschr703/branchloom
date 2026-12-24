@@ -21,6 +21,8 @@ const MAX_NAMED_FILES = 8;
 const modes: readonly DesignMode[] = ['off', 'suggest', 'larger', 'any'];
 const testReviews: readonly DesignCheckSettings['testReview'][] = ['any', 'failed', 'off'];
 const designLabel = /^(?:design|gestaltung|oberfläche|ui|ux|ui\/ux|interface|дизайн|设计|界面)$/iu;
+/** Labels that say the same as a planned design reviewer. */
+export const saysDesign = (labels: readonly string[]) => labels.some(label => designLabel.test(label.normalize('NFKC').trim()));
 
 const PREVIEW_CHANGED = 'Die Vorschau wurde inzwischen geändert. Sieh sie dir noch einmal an.';
 function checkedSettings(value: DesignCheckSettings): DesignCheckSettings {
@@ -73,7 +75,7 @@ function saveTestReviewer(store: StudioStore, projectId: string, agentId: string
 export function cardDesignCase(store: StudioStore, card: Card): { declined: boolean; assigned: boolean; labelled: boolean } {
   return { declined: Boolean(store.db.prepare('SELECT 1 FROM card_design_choices WHERE card_id = ?').get(card.id)),
     assigned: Boolean(store.db.prepare("SELECT 1 FROM board_reviews WHERE card_id = ? AND role = 'design'").get(card.id)),
-    labelled: card.labels.some(label => designLabel.test(label.normalize('NFKC').trim())) };
+    labelled: saysDesign(card.labels) };
 }
 
 export function designDecisionFor(store: StudioStore, card: Card, work: FinishedWork | null) {

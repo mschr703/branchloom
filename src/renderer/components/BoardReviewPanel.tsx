@@ -7,6 +7,7 @@ import type { CardDesignCheck as DesignCheck } from '../../shared/design-check';
 import { CardDesignCheck } from './CardDesignCheck';
 import { roleCopy } from './role-copy';
 import { TeamCardCheck } from './TeamCardCheck';
+import { TeamReviewSettings } from './TeamReviewSettings';
 import { reviewProfile, type ReviewCard, type ReviewData } from './useBoardReviewData';
 
 export function ReviewIcon({ kind, size = 18 }: { kind: ReviewDiscipline; size?: number }) {
@@ -20,7 +21,7 @@ export function ProfileSelect({ role, model }: { role: BoardReviewer; model: Rev
   const unassigned = boardLabels(language)('unassigned');
   // Claude Code reviews finished work. The short text opinions stay with Codex.
   const choices = data?.agents.filter(item => role.kind === 'design' || role.kind === 'qa' || item.kind !== 'claude') ?? [];
-  if (role.kind === 'custom' || !data?.canEdit || !choices.length) {
+  if (role.kind === 'custom' || !model.chooses(role) || !choices.length) {
     return <span>{agent ? reviewProfile(agent, language) : unassigned}</span>;
   }
   return <select disabled={!!pending} aria-label={names.get(role.id) + ' · ' + t('profiles')} value={agent?.id ?? ''}
@@ -187,7 +188,7 @@ export function BoardReviewPanel({ model, panel, show, cards, columns, suggestio
         </details>}
       </>}
       {panel === 'profiles' && !data?.agents.length && <p>{t('noProfile')}</p>}
-      {panel === 'profiles' ? data?.reviewers.map(role => <label key={role.id} className="review-profile" data-review-kind={role.kind}>
+      {panel === 'profiles' ? data?.reviewers.filter(role => data.canEdit || model.chooses(role)).map(role => <label key={role.id} className="review-profile" data-review-kind={role.kind}>
         <span className="review-icon"><ReviewIcon kind={role.kind} /></span>
         <b>{names.get(role.id)}</b><ProfileSelect role={role} model={model} />
       </label>) : <>
@@ -206,6 +207,7 @@ export function BoardReviewPanel({ model, panel, show, cards, columns, suggestio
           </section>;
         })}
       </>}
+      {panel === 'profiles' && model.ownWork && <TeamReviewSettings scope={model.ownWork} stamp={[roles.get('design')?.agentId, roles.get('qa')?.agentId].join()} />}
     </div>
     {pending?.action === 'consult' && !(writable && checks.some(r => r.id === pending.id)) &&
       <button type="button" className="secondary-button small" onClick={() => void model.request({ action: 'stop', id: pending.id })}>{t('stop')}</button>}

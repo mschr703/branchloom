@@ -967,7 +967,7 @@ export interface StudioAPI {
   projectPlanning(input: import('./project-planning').ProjectPlanningRequest): Promise<import('./project-planning').ProjectPlanningState>;
   boardReviews(input: import('./board-reviews').BoardReviewRequest): Promise<import('./board-reviews').BoardReviewState>;
   designCheck<T extends import('./design-check').DesignCheckRequest>(input: T): Promise<import('./design-check').DesignCheckAnswer<T>>;
-  teamCardCheck(input: import('./team-card-check').TeamCheckRequest): Promise<import('./team-card-check').TeamCardCheck>;
+  teamCardCheck<T extends import('./team-card-check').TeamCheckRequest | import('./team-card-check').TeamSettingsRequest>(input: T): Promise<import('./team-card-check').TeamCheckAnswer<T>>;
   customRoles(input: import('./custom-roles').RoleRequest): Promise<import('./custom-roles').RoleLibrary>;
   extensionCatalog(): Promise<import('./extensions').ExtensionState[]>;
   changeExtension(input: import('./extensions').ExtensionChange): Promise<import('./extensions').ExtensionState[]>;

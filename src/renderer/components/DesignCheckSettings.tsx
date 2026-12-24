@@ -12,7 +12,7 @@ import './design-check.css';
 
 type Draft = { also: string; except: string; files: string; lines: string };
 const draftOf = ({ rules, limits }: Settings): Draft => ({ also: rules.also.join('\n'), except: rules.except.join('\n'), files: String(limits.files), lines: String(limits.lines) });
-const modes = { larger: 'Von selbst nach größerer Designarbeit', any: 'Von selbst nach jeder Änderung am Design', suggest: 'Nur vorschlagen', off: 'Aus' } as const satisfies Record<DesignMode, string>;
+export const designModes = { larger: 'Von selbst nach größerer Designarbeit', any: 'Von selbst nach jeder Änderung am Design', suggest: 'Nur vorschlagen', off: 'Aus' } as const satisfies Record<DesignMode, string>;
 const list = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean);
 type Part = 'test' | 'design' | 'both';
 type Save = Extract<DesignCheckRequest, { action: 'save' }>;
@@ -149,7 +149,7 @@ export function DesignCheckSettings({ projectId }: { projectId: string }) {
       <ReviewerForm view={view} busy={busy} onEdit={() => setSaved(null)} save={(reviewer, done) => save('design', {}, done, { reviewer })} />
       <label className="design-check-mode">{t('Wann geprüft wird')}
         <select value={view.mode} disabled={busy} onChange={event => save('design', { mode: event.currentTarget.value as DesignMode })}>
-          {(Object.keys(modes) as DesignMode[]).map(mode => <option key={mode} value={mode} disabled={!view.reviewer && (mode === 'larger' || mode === 'any')}>{t(modes[mode])}</option>)}
+          {(Object.keys(designModes) as DesignMode[]).map(mode => <option key={mode} value={mode} disabled={!view.reviewer && (mode === 'larger' || mode === 'any')}>{t(designModes[mode])}</option>)}
         </select></label>
       {view.mode !== 'off' && <p>{t(view.reviewer ? 'Karten mit dem Prüfer oder Label „Design“ werden immer geprüft. Jede Prüfung zählt als laufender Agent.' : 'Von selbst startet erst etwas, wenn du gewählt hast, wer prüft.')}</p>}
       {view.reviewer && <PageCall pages={view.pages} busy={busy} save={pages => save('design', { pages })} />}

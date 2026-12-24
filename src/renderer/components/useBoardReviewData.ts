@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { BoardReview, BoardReviewRequest, BoardReviewState, ReviewDiscipline } from '../../shared/board-reviews';
+import type { BoardReview, BoardReviewer, BoardReviewRequest, BoardReviewState, ReviewDiscipline } from '../../shared/board-reviews';
 import type { RoleScope } from '../../shared/custom-roles';
 import type { DesignReviewMark, ReviewKind } from '../../shared/design-review';
 import type { LanguagePreference } from '../language';
@@ -43,7 +43,7 @@ function useDesignMarks(projectId: string | null, stamp: string) {
 
 export type ReviewData = ReturnType<typeof useBoardReviewData>;
 
-export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[], language: LanguagePreference, paused: boolean, editable = true) {
+export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[], language: LanguagePreference, paused: boolean, editable = true, startsAgents = false) {
   const [snapshot, setSnapshot] = useState<{ scope: RoleScope; state: BoardReviewState }>();
   const [error, setError] = useState(false);
   const [pending, setPending] = useState<Action>();
@@ -116,6 +116,9 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
   const { marks, reloadMarks } = useDesignMarks(localProjectId, marker + (data?.revision ?? ''));
   // An older team server knows no marks, and then nothing about reviewers of members either.
   const teamScope = identity?.team && data?.marks ? { projectId: identity.projectId, team: identity.team } : null;
+  /** Whoever starts agents in a team decides on this device who looks at their work. Plans stay with the admins. */
+  const ownWork = startsAgents ? teamScope : null;
+  const chooses = (role: BoardReviewer) => Boolean(data?.canEdit) || (ownWork !== null && (role.kind === 'design' || role.kind === 'qa'));
   const byKey = new Map((localProjectId ? marks : data?.marks)?.map(mark => [markKey(mark.cardId, mark.kind), mark]));
   /** The design stands at the reviewer for the design, the tests at the one for the function. */
   const markOf = (cardId: string, role: ReviewDiscipline | undefined) => role === 'design' ? byKey.get(markKey(cardId, 'design')) : role === 'qa' ? byKey.get(markKey(cardId, 'test')) : undefined;
@@ -138,6 +141,6 @@ export function useBoardReviewData(scope: RoleScope | null, cards: ReviewCard[],
     return [names.get(check.role), agent && reviewProfile(agent, language)].filter(Boolean).join(' ')
       .toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
   });
-  return { data, paused, error, localProjectId, teamScope, markOf, reloadMarks, pending, request, refresh, ready: Boolean(identity), language, t, byCard, roles, agents, names,
+  return { data, paused, error, localProjectId, teamScope, ownWork, chooses, markOf, reloadMarks, pending, request, refresh, ready: Boolean(identity), language, t, byCard, roles, agents, names,
     filter: data ? filter : '', setFilter, matches, matchesQuery };
 }
