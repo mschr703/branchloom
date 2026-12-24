@@ -30,7 +30,7 @@ function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPr
   const plan = planningText(language);
   const [device, setDevice] = useState<{ name?: string; settings: DeviceManagerSettings }>();
   const [checking, setChecking] = useState(false);
-  const [question, setQuestion] = useState<{ source?: TeamProjectMessage; topicCardId?: string;
+  const [question, setQuestion] = useState<{ source?: TeamProjectMessage; mayProtect?: boolean; topicCardId?: string;
     agent?: import('../../shared/manager-agent-question').AgentQuestionSelection }>();
   const [dismissed, setDismissed] = useState<number>();
   // Keep the private question out of the team composer even during errors and account rechecks.
@@ -123,7 +123,7 @@ function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPr
       topicCardId={run?.cardId ?? source?.topicCardId ?? question?.topicCardId}
       initialRunId={run?.runId ?? undefined}
       initialQuestion={run ? run.draft?.trim() || plan('whyRun') : source?.body.replace(/\s+/gu, ' ').trim()}
-      transferring={!!transfer}
+      transferring={!!transfer} mayProtect={question?.mayProtect}
       onPrepareReply={source && canPost ? (answer, sender) => {
         setRetry(false);
         setTransfer({ draft: { source, memberId, workspaceId, answer, sender }, verified: false });
@@ -136,7 +136,7 @@ function MemberChannel({ deviceMode, deviceDeputyRevision, onPrivateChange, onPr
       onDiscussCard={available && device && deviceMode === 'inline' ? topicCardId => setQuestion({ topicCardId }) : undefined}
       onClarify={available && device && deviceMode === 'inline'
         ? agent => setQuestion({ agent, topicCardId: agent.ref.cardId }) : undefined}
-      onDiscussMessage={available && device?.name && deviceMode === 'inline' ? message => setQuestion({ source: message }) : undefined}
+      onDiscussMessage={available && device?.name && deviceMode === 'inline' ? (message, mayProtect) => setQuestion({ source: message, mayProtect }) : undefined}
       deviceManagerName={device?.name} managerDraft={draft}
       onDraftHandled={result => {
         setTransfer(undefined);

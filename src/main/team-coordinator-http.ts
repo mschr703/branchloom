@@ -949,7 +949,7 @@ export class TeamCoordinatorHttp {
         const topicCardId = topic === null ? undefined : topic === 'general' ? null : topic.startsWith('card:') ? topic.slice(5) : topic;
         const scope = { credential: actorCredential, projectId: projectMessages[1]!, topicCardId };
         const catalog = requestUrl.searchParams.get('topics');
-        return reply(response, 200, { supportsManagerQuestions: true, messages: listTeamProjectMessages(this.store, scope),
+        return reply(response, 200, { supportsManagerQuestions: true, supportsProtectedMessages: true, messages: listTeamProjectMessages(this.store, scope),
           ...(topicCardId !== undefined && catalog && {
             activity: visibleActivity(this.liveState.typing.read(this.store, actorCredential, scope.projectId, topicCardId, this.now())),
           }),
@@ -959,7 +959,7 @@ export class TeamCoordinatorHttp {
         const value = await body(request, 16 * 1024);
         return reply(response, 200, postTeamProjectMessage(this.store, {
           credential: actorCredential, projectId: projectMessages[1]!,
-          mutationId: value.mutationId as string, body: value.body,
+          mutationId: value.mutationId as string, body: value.body, protectedBody: value.protectedBody,
           topicCardId: value.topicCardId as string | null | undefined }));
       }
       if (managerReplies && request.method === 'GET') {

@@ -21,6 +21,7 @@ type Props = {
   deputy?: import('../../shared/team-manager-deputy').DeputyAssignment;
   deputyRevision?: number;
   onPrepareReply?: (answer: string, sender: ReplySource) => void;
+  mayProtect?: boolean;
   transferring?: boolean;
   onOpenCard?: (id: string) => void;
   onPrivateWork?: (held: boolean) => void;
@@ -30,7 +31,7 @@ type Props = {
 
 /** A private question is never submitted through the team composer or copied from its draft. */
 export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, onManage, onOpenCard, initialQuestion, initialRunId, topicCardId,
-  onPrepareReply, deputy, deputyRevision, onPrivateWork, onBoardDiscussion, onManagerNavigate, agentQuestion, transferring }: Props) {
+  onPrepareReply, mayProtect, deputy, deputyRevision, onPrivateWork, onBoardDiscussion, onManagerNavigate, agentQuestion, transferring }: Props) {
   const language = useUiLanguage();
   const t = teamManagerText[language];
   const label = agentQuestionLabel(language);
@@ -117,7 +118,7 @@ export function PrivateManagerChat({ workspaceId, projectId, memberId, onBack, o
     {board ? (!agentQuestion || evidence?.status === 'open') && <DeviceTeamManager initialQuestion={initialQuestion}
       topicCardId={topicCardId} runId={initialRunId} agentQuestion={agentQuestion}
       onPlanApplied={() => refreshPlan(revision => revision + 1)}
-      onPrepareReply={agentQuestion || initialRunId ? undefined : onPrepareReply}
+      onPrepareReply={agentQuestion || initialRunId ? undefined : onPrepareReply} mayProtect={mayProtect}
       board={board} workspaceId={workspaceId} projectId={projectId}
       profileAssignment={deputy && deputyRevision ? { id: deputy.id, revision: deputyRevision } : undefined}
       memberId={memberId} onOpenCard={onOpenCard} onPrivateWork={setHeld} onBoardDiscussion={onBoardDiscussion} onManagerNavigate={onManagerNavigate} />

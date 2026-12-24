@@ -6,11 +6,13 @@ const states = {
   complete: 'Ganzer Text', excerpt: 'Ausschnitte zur Frage', empty: 'Ohne Beschreibung', withheld: 'Zurückgehalten, enthält vermutlich Zugangsdaten',
 } as const satisfies Record<DeviceManagerDescription['state'], keyof typeof managerDescriptionsText.book>;
 
-export function DescriptionChoice({ checked, disabled, onChange }: { checked: boolean; disabled: boolean; onChange: (checked: boolean) => void }) {
+export function DescriptionChoice({ checked, disabled, shareable, onChange }: { checked: boolean; disabled: boolean;
+  /** The answer can go to the team, readable only for those who may open descriptions. */ shareable: boolean; onChange: (checked: boolean) => void }) {
   const t = managerDescriptionsText.useText();
   return <div className="manager-description-choice">
     <label><input type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.currentTarget.checked)} />{t('Kartenbeschreibungen mitgeben')}</label>
-    <p>{t('Du siehst jeden Text vor dem Senden. Geht einer mit, bleibt die Antwort bei dir.')}</p>
+    <p>{t(shareable ? 'Du siehst jeden Text vor dem Senden. Geht einer mit, können die Antwort im Team nur Mitglieder lesen, die Agenten starten dürfen.'
+      : 'Du siehst jeden Text vor dem Senden. Geht einer mit, bleibt die Antwort bei dir.')}</p>
   </div>;
 }
 

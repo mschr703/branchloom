@@ -2,12 +2,15 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useUiLanguage } from '../ui-language';
 import { languageLocale } from '../language';
-import { markedForOwner, questionsUnsupported, type ManagerQuestion, type ManagerQuestionPage,
+import { markedForOwner, questionsUnsupported, sameMessageText, type ManagerQuestion, type ManagerQuestionPage,
   type ManagerQuestionPost, type ManagerQuestionScope, type TeamProjectMessage } from '../../shared/team-project-discussion';
+import { managerDescriptionsText } from './manager-descriptions-language';
 import { questionLabel } from './manager-question-language';
+import { MessageText } from './ProtectedReply';
 import './manager-questions.css';
 
-export type QuestionFocus = { source: TeamProjectMessage; prepared?: string; digest?: string };
+export type QuestionFocus = { source: TeamProjectMessage; prepared?: string; digest?: string;
+  /** The prepared answer used card descriptions. It can only be sent protected. */ usesDescriptions?: true };
 type Props = {
   scope: ManagerQuestionScope;
   topic: string | null;
@@ -102,6 +105,8 @@ function QuestionList({ scope, messages, muted, ready, blocked, select }: Props)
 function Answer({ scope, focus, ready, muted, topic, blocked, select, onWork, onError, onAnswer, messages }: Props & { focus: QuestionFocus }) {
   const language = useUiLanguage();
   const t = questionLabel(language);
+  const describe = managerDescriptionsText.useText();
+  const hidden = focus.usesDescriptions === true;
   const [body, setBody] = useState(focus.prepared ?? '');
   const [current, setCurrent] = useState<ManagerQuestion>();
   const [full, setFull] = useState(false);
@@ -114,7 +119,7 @@ function Answer({ scope, focus, ready, muted, topic, blocked, select, onWork, on
   const source = focus.source;
   const allowed = ready && topic === source.topicCardId && !muted.includes(topic);
   const own = !!current?.answer && current.answer.mutationId === attempt.current?.mutationId &&
-    current.answer.authorId === scope.expectedMemberId && current.answer.body === attempt.current?.body;
+    current.answer.authorId === scope.expectedMemberId && !!attempt.current && sameMessageText(current.answer, attempt.current);
   const held = !!body.trim() && !own;
   useLayoutEffect(() => {
     if (own) setBody('');
@@ -171,8 +176,8 @@ function Answer({ scope, focus, ready, muted, topic, blocked, select, onWork, on
       !body.trim() || body.length > 2000 || markedForOwner(body.trim())) return;
     const token = ++request.current;
     const command: ManagerQuestionPost = { ...scope, sourceMessageId: source.id, topicCardId: topic,
-      mutationId: attempt.current?.body === body.trim() ? attempt.current.mutationId : crypto.randomUUID(),
-      sourceDigest: current.sourceDigest, body: body.trim() };
+      mutationId: attempt.current && (attempt.current.protectedBody ?? attempt.current.body) === body.trim() ? attempt.current.mutationId : crypto.randomUUID(),
+      sourceDigest: current.sourceDigest, ...(hidden ? { protectedBody: body.trim() } : { body: body.trim() }) };
     attempt.current = command;
     setMode('sending');
     try {
@@ -180,7 +185,7 @@ function Answer({ scope, focus, ready, muted, topic, blocked, select, onWork, on
       const { message } = await posting.current;
       if (token !== request.current) return;
       if (message.managerQuestionId !== source.id || message.authorId !== scope.expectedMemberId ||
-        message.projectId !== scope.projectId || message.topicCardId !== topic || message.body !== command.body ||
+        message.projectId !== scope.projectId || message.topicCardId !== topic || !sameMessageText(message, command) ||
         message.mutationId !== command.mutationId) throw Error();
       setCurrent({ ...current, answer: message }); setMode('ready');
       onAnswer();
@@ -204,17 +209,19 @@ function Answer({ scope, focus, ready, muted, topic, blocked, select, onWork, on
           <strong role="status">{own ? t('sent') : held ? t('other') : t('answered')}</strong>
           <p><bdi>{current.answer.authorName}</bdi> · <time dateTime={current.answer.createdAt}>
             {new Date(current.answer.createdAt).toLocaleString(languageLocale(language))}</time></p>
-          <p><bdi>{current.answer.body}</bdi></p>
+          <MessageText message={current.answer} />
           {held && <label>{t('draft')}<textarea value={body} readOnly rows={2} /></label>}
         </> : full ? <p role="status">{t('full')}</p> : <>
-          <label>{t('answer')}<textarea ref={input} value={body} rows={2} maxLength={2000}
+          <label>{hidden ? describe('Geschützt antworten') : t('answer')}<textarea ref={input} value={body} rows={2} maxLength={2000}
             disabled={blocked || mode === 'sending'} onChange={event => setBody(event.currentTarget.value)} /></label>
-          <small>{t(markedForOwner(body.trim()) ? 'nested' : 'public')}</small>
+          <small>{markedForOwner(body.trim()) ? t('nested') : hidden
+            ? describe('Den Text sehen im Team nur Mitglieder, die Agenten starten dürfen. Alle anderen sehen nur, dass es eine Antwort gibt.') : t('public')}</small>
+          {hidden && current.authorMayRead === false && <p role="status">{describe('{0} darf in diesem Projekt keine Agenten starten und kann den Text nicht lesen. Ohne Kartenbeschreibungen kann der Manager für alle antworten.', source.authorName)}</p>}
           <button type="button" className="secondary-button small" disabled={mode !== 'ready' || blocked || !body.trim() ||
-            markedForOwner(body.trim())} onClick={() => void send()}>{t(mode === 'sending' ? 'sending' : 'send')}</button>
+            markedForOwner(body.trim())} onClick={() => void send()}>{mode !== 'sending' && hidden ? describe('Geschützt senden') : t(mode === 'sending' ? 'sending' : 'send')}</button>
         </>}
       </>}
     <button type="button" className="text-button" disabled={mode === 'sending'}
-      onClick={() => { if (!held || window.confirm(t('leave'))) select(); }}>{t('close')}</button>
+      onClick={() => { if (!held || window.confirm(hidden ? describe('Der geschützte Entwurf geht verloren. Trotzdem verlassen?') : t('leave'))) select(); }}>{t('close')}</button>
   </section>;
 }

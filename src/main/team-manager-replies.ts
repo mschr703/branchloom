@@ -40,7 +40,7 @@ const MAX_ANSWER = 2_000;
 const MAX_CITED_CARDS = 8;
 
 type HumanRow = { id: string; workspace_id: string; project_id: string; topic_card_id: string | null;
-  author_name: string; body: string; created_at: string; sequence: number };
+  author_name: string; body: string; protected_body: string | null; created_at: string; sequence: number };
 type ReplyRow = { id: string; workspace_id: string; project_id: string; mutation_id: string;
   requested_by: string; source_message_id: string; source_created_at: string;
   topic_card_id: string | null; question: string; body: string; cited_message_ids: string;
@@ -524,7 +524,7 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
   const source = humanSource(store.db, input.projectId, input.sourceMessageId);
   if (!source || source.workspace_id !== actor.workspaceId)
     throw new Error('The selected team message is unavailable.');
-  if (source.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX))
+  if (source.protected_body !== null || source.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX))
     throw new Error('Choose a human team message for the manager.');
   const previous = oldReply(store, actor.workspaceId, input.mutationId);
   if (previous) {
@@ -552,7 +552,7 @@ async function generateReply(store: StudioStore, input: ReplyRequest, execute: P
   // Scope context to the selected human message and a few older messages in the same topic.
   // Private Project Chat, CLI output, and messages written after the selection are never sent.
   const context = (store.db.prepare(`SELECT rowid AS sequence, * FROM team_project_messages WHERE project_id = ?
-    AND topic_card_id IS ? AND rowid <= ?
+    AND topic_card_id IS ? AND rowid <= ? AND protected_body IS NULL
     ORDER BY rowid DESC LIMIT ?`).all(input.projectId, source.topic_card_id,
       source.sequence, MAX_CONTEXT * 4) as HumanRow[]).reverse()
     .filter((message) => !message.body.startsWith(TEAM_WHITEBOARD_AI_MESSAGE_PREFIX))

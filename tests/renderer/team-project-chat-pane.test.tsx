@@ -244,30 +244,37 @@ it('opens an empty board in a private manager pane and keeps the channel draft u
 });
 
 it.each(['same', 'removed', 'switched', 'linked', 'service changed', 'older', 'changed older', 'read outage',
-  'profile outage', 'settings outage', 'replaced', 'denied'])('prepares an owner reply only after revalidating its source (%s)', async mode => {
+  'profile outage', 'settings outage', 'replaced', 'denied', 'protected', 'protected linked'])('prepares an owner reply only after revalidating its source (%s)', async mode => {
   const postTeamProjectMessage = vi.fn();
   const scope = { workspaceId: 'team', projectId: 'remote', memberId: 'owner' };
-  const linked = ['linked', 'service changed', 'older', 'changed older'].includes(mode);
+  const linked = ['linked', 'service changed', 'older', 'changed older', 'protected linked'].includes(mode);
+  const hidden = mode.startsWith('protected');
   const question = (linked ? '@Manager ' : '') + 'Wie planen wir den Hafen?';
   const original = { id: 'm', projectId: 'remote', topicCardId: null, authorId: 'member', authorName: 'Jo',
     mutationId: 'input', createdAt: '2026-01-03T08:30:00Z', body: question, ...(linked ? { managerAnswerId: null } : {}) };
   const profile = { ...scope, agentId: 'local', profiles: [{ id: 'local', name: 'Lou' }], attempts: 0, limit: 5, revision: 1 };
-  const previewDeviceManager = vi.fn(async () => ({ ...profile, question, cards: [], approval: 'example' }));
+  const cards = hidden ? [{ id: 'harbour', title: 'Hafen', columnId: 'todo', priority: 'none', planningArea: null, nextStep: null, runningSince: null,
+    revision: 1, assigneeMemberId: null, plannedDueDate: null, completedAt: null, memberRun: null }] : [];
+  const previewDeviceManager = vi.fn(async () => ({ ...profile, question, approval: 'example',
+    cards: cards.map(({ title }) => ({ number: 1, title, column: 'Offen', activity: 'Kein aktiver Lauf gemeldet', linked: false })),
+    ...(hidden && { descriptions: [{ number: 1, state: 'complete', text: 'Der Hafen liegt am Fluss.' }] }) }));
   const answer = 'Der Hafen braucht einen geeigneten Standort.';
-  const startDeviceManager = vi.fn(async () => ({ ...scope, attempts: 1, limit: 5, answer, proposals: [], references: [] }));
+  const startDeviceManager = vi.fn(async () => ({ ...scope, attempts: 1, limit: 5, answer, proposals: [], references: [],
+    ...(hidden && { usesDescriptions: true }) }));
   const member = { id: 'owner', role: 'owner', revokedAt: null, workspaceId: 'team' };
   const listTeamProjectMessages = vi.fn().mockResolvedValue([original]);
-  const teamDiscussionPage = vi.fn().mockResolvedValue({ messages: [original], supportsManagerQuestions: true });
+  const teamDiscussionPage = vi.fn().mockResolvedValue({ messages: [original], supportsManagerQuestions: true,
+    ...(hidden && { supportsProtectedMessages: true }) });
   const listTeamManagerQuestions = vi.fn().mockResolvedValue({ items: [{ source: original, sourceDigest: 'proof', topicTitle: null, answer: null }],
     full: false, hasMore: false });
   const answerTeamManagerQuestion = vi.fn();
   const teamManagerSettings = vi.fn().mockResolvedValue({ workspaceId: 'team', repliesSupported: false });
   const deviceManagerSettings = vi.fn().mockResolvedValue(profile);
   const view = await mount({ teamProjectLink: vi.fn().mockResolvedValue(null),
-    ...(linked ? { teamDiscussionPage, listTeamManagerQuestions, answerTeamManagerQuestion } : {}),
+    ...(linked || hidden ? { teamDiscussionPage, listTeamManagerQuestions, answerTeamManagerQuestion } : {}),
     teamWorkspace: vi.fn(async () => ({ member: { ...member },
       projects: [{ id: 'remote', canEditDraft: true, canStartAgent: true, canManageTask: true, canAcceptPlan: true }] })),
-    teamBoard: vi.fn().mockResolvedValue({ cards: [], columns: [], projectPauseState: 'active' }),
+    teamBoard: vi.fn().mockResolvedValue({ cards, columns: [{ id: 'todo', name: 'Offen', startsAgent: false }], projectPauseState: 'active' }),
     listTeamProjectMessages, postTeamProjectMessage, previewDeviceManager, startDeviceManager,
     teamManagerSettings, supportsDeviceManager: () => true, deviceManagerSettings });
   const click = (text: string) => act(async () => {
@@ -281,10 +288,16 @@ it.each(['same', 'removed', 'switched', 'linked', 'service changed', 'older', 'c
     await click('Privat mit Manager besprechen');
     expect(view.host.querySelector<HTMLTextAreaElement>('.manager-in-chat textarea')?.value).toBe(question);
     expect(previewDeviceManager).not.toHaveBeenCalled();
+    if (hidden) {
+      const choice = [...view.host.querySelectorAll('label')].find(item => item.textContent?.includes('Kartenbeschreibungen mitgeben'))!.querySelector('input')!;
+      expect(choice.checked).toBe(false);
+      await act(async () => choice.click());
+    }
     await click('Vorschau ansehen');
     expect(startDeviceManager).not.toHaveBeenCalled();
     await click('An Codex senden');
-    expect(startDeviceManager).toHaveBeenCalledExactlyOnceWith({ ...scope, question, approval: 'example', confirmed: true });
+    expect(startDeviceManager).toHaveBeenCalledExactlyOnceWith({ ...scope, question, approval: 'example', confirmed: true,
+      ...(hidden && { descriptions: true }) });
     if (mode === 'removed') listTeamProjectMessages.mockResolvedValue([]);
     if (mode === 'switched') member.id = 'other';
     if (mode === 'service changed') teamDiscussionPage.mockResolvedValue({ messages: [original], supportsManagerQuestions: false });
@@ -305,13 +318,17 @@ it.each(['same', 'removed', 'switched', 'linked', 'service changed', 'older', 'c
       expect(view.host.querySelector('#team-discussion-body')).toBeNull();
       await click('Antwort im Teamchat vorbereiten');
     }
+    if (hidden) {
+      expect(view.host.querySelector('#team-discussion-body')).toBeNull();
+      expect(view.host.querySelector('.manager-question-answer')?.textContent).toContain('Geschützt senden');
+    }
     if (mode === 'linked' || mode === 'older' || mode === 'changed older') {
       expect(view.host.querySelector('#team-discussion-body')).toBeNull();
       expect(listTeamManagerQuestions).toHaveBeenLastCalledWith({
         workspaceId: 'team', projectId: 'remote', expectedMemberId: 'owner', source: original.id });
     }
     const text = view.host.querySelector<HTMLTextAreaElement>('#team-discussion-body, .manager-question-answer textarea')?.value;
-    if (mode === 'same' || mode === 'linked' || mode === 'older' || retry) expect(text).toContain(answer);
+    if (mode === 'same' || mode === 'linked' || mode === 'older' || hidden || retry) expect(text).toContain(answer);
     else {
       expect(text ?? '').toBe('');
       expect(view.host.textContent).not.toContain(answer);

@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { StudioStore } from './store';
 import { readTeamDeputy } from './team-manager-deputy';
+import { mayOpenDescriptions } from './team-manager-descriptions';
 import { requireTeamProjectCapability, teamMemberHasProjectCapability } from './team-workspace';
-import { MAX_MESSAGES_PER_PROJECT, projectMessage, validBody, type MessageRow } from './team-project-discussion';
+import { MAX_MESSAGES_PER_PROJECT, messageText, projectMessage, validBody, type MessageRow } from './team-project-discussion';
 import { isManagerQuestion, managerQuestionPageSize, markedForOwner, questionChanged, questionDenied,
   type ManagerQuestion, type ManagerQuestionPage, type ManagerQuestionPost, type ManagerQuestionScope,
   type TeamProjectMessage, type TeamProjectMessageResult } from '../shared/team-project-discussion';
@@ -29,7 +30,8 @@ export function checkQuestionPost(value: unknown): asserts value is Answer {
   checkQuestionGrant(post);
   if (!uuid(post.sourceMessageId) || !uuid(post.mutationId) || (post.topicCardId !== null && !uuid(post.topicCardId)) ||
     typeof post.sourceDigest !== 'string' || !/^[0-9a-f]{64}$/.test(post.sourceDigest) ||
-    Object.keys(post).length !== (post.assignmentId ? 7 : 5) || markedForOwner(validBody(post.body))) invalid();
+    Object.keys(post).length !== (post.assignmentId ? 7 : 5) ||
+    markedForOwner(validBody('protectedBody' in post ? post.protectedBody : post.body))) invalid();
 }
 
 export function managerSourceDigest(workspaceId: string, message: TeamProjectMessage, title: string | null) {
@@ -62,6 +64,7 @@ function readQuestions(store: StudioStore, scope: ManagerQuestionScope, query: S
   const limit = managerQuestionPageSize;
   const items: ManagerQuestion[] = [];
   const authorized = new Map<string, boolean>();
+  const allowed = mayOpenDescriptions(store.db, expectedMemberId, projectId);
   const sql = `SELECT m.*, c.title AS topic_title, a.id AS manager_answer_id
     FROM team_project_messages m
     LEFT JOIN cards c ON c.id=m.topic_card_id AND c.project_id=m.project_id AND c.archived_at IS NULL
@@ -83,10 +86,10 @@ function readQuestions(store: StudioStore, scope: ManagerQuestionScope, query: S
     if (!authorized.has(row.author_id))
       authorized.set(row.author_id, teamMemberHasProjectCapability(store.db, row.author_id, projectId, 'read'));
     if (!authorized.get(row.author_id)) continue;
-    const source = projectMessage(row);
+    const source = projectMessage(row, allowed);
     const answer = row.manager_answer_id ?
-      projectMessage(store.db.prepare('SELECT * FROM team_project_messages WHERE id=?').get(row.manager_answer_id) as MessageRow) : null;
-    items.push({ source, topicTitle: row.topic_title, answer,
+      projectMessage(store.db.prepare('SELECT * FROM team_project_messages WHERE id=?').get(row.manager_answer_id) as MessageRow, allowed) : null;
+    items.push({ source, topicTitle: row.topic_title, answer, authorMayRead: mayOpenDescriptions(store.db, row.author_id, projectId),
       sourceDigest: managerSourceDigest(workspaceId, source, row.topic_title) });
     if (items.length > limit) break;
   }
@@ -108,11 +111,12 @@ export function answerManagerQuestion(store: StudioStore, input: Reader, value: 
     const item = page.items[0];
     if (!item || item.sourceDigest !== value.sourceDigest || item.source.topicCardId !== value.topicCardId)
       throw Error(questionChanged);
-    const body = validBody(value.body);
+    const { body, protectedBody } = messageText(store, { ...input, body: value.body, protectedBody: value.protectedBody });
     const previous = store.db.prepare('SELECT * FROM team_project_messages WHERE workspace_id=? AND mutation_id=?')
       .get(scope.workspaceId, value.mutationId) as MessageRow | undefined;
     if (previous) {
-      if (!item.answer || previous.id !== item.answer.id || previous.author_id !== actor.id || previous.body !== body)
+      if (!item.answer || previous.id !== item.answer.id || previous.author_id !== actor.id || previous.body !== body ||
+        previous.protected_body !== protectedBody)
         throw Error(questionChanged);
       return { message: item.answer, repeated: true };
     }
@@ -121,11 +125,12 @@ export function answerManagerQuestion(store: StudioStore, input: Reader, value: 
     const id = randomUUID();
     const createdAt = new Date().toISOString();
     store.db.prepare(`INSERT INTO team_project_messages
-      (id,workspace_id,project_id,mutation_id,author_id,author_name,body,topic_card_id,created_at,manager_question_id)
-      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, scope.workspaceId, scope.projectId, value.mutationId, actor.id,
-      actor.displayName, body, value.topicCardId, createdAt, item.source.id);
+      (id,workspace_id,project_id,mutation_id,author_id,author_name,body,protected_body,topic_card_id,created_at,manager_question_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(id, scope.workspaceId, scope.projectId, value.mutationId, actor.id,
+      actor.displayName, body, protectedBody, value.topicCardId, createdAt, item.source.id);
     return { message: { id, projectId: scope.projectId, mutationId: value.mutationId, authorId: actor.id,
-      authorName: actor.displayName, createdAt, body, topicCardId: value.topicCardId, managerQuestionId: item.source.id },
+      authorName: actor.displayName, createdAt, body, topicCardId: value.topicCardId, managerQuestionId: item.source.id,
+      ...(protectedBody !== null && { usesDescriptions: true as const, protectedBody }) },
       repeated: false };
   }).immediate();
 }

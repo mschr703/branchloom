@@ -47,6 +47,9 @@
 .manager-question-answer textarea {
   width: 100%;
   min-height: 65px;
+  /* A prepared answer has to be readable as a whole before it is sent. */
+  field-sizing: content;
+  max-height: 40dvh;
   padding: 8px;
   border-radius: 6px;
   background: var(--surface);
@@ -65,6 +68,7 @@
   overflow-wrap: anywhere;
 }
 .manager-question-answer small { margin-bottom: 8px; }
+small.protected-message-audience { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
 @media (pointer: coarse) {
   .manager-questions .text-button { min-height: 44px; }
 }

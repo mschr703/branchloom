@@ -23,7 +23,7 @@ const own = new Set(['card_design_choices', 'design_reviews', 'team_card_reviews
 const nested = new Set(['team_card_draft_mutations', 'team_member_run_events', 'team_member_run_checkpoints', 'team_run_system_messages']);
 /** Card IDs inside JSON or text, outside every foreign key. */
 export const embeddedCards = [['workflows', 'card_ids_json'], ['notes', 'links_json'], ['project_chat_threads', 'turns_json'],
-  ['team_manager_replies', 'cited_cards_json'], ['team_project_messages', 'body'], ['team_workflow_plans', 'cards_json'],
+  ['team_manager_replies', 'cited_cards_json'], ['team_project_messages', 'body'], ['team_project_messages', 'protected_body'], ['team_workflow_plans', 'cards_json'],
   ['integration_batches', 'cards']] as const;
 
 const quoted = (name: string) => '"' + name.replaceAll('"', '""') + '"';

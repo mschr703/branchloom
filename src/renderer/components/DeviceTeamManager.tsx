@@ -43,7 +43,8 @@ import type { ManagerFocus } from '../../shared/device-manager';
 import type { TeamManagerCoordinationOverview } from '../../shared/team-manager-coordination';
 import './device-team-manager.css';
 
-export type ReplySource = { agentId: string; revision: number; current: () => boolean };
+export type ReplySource = { agentId: string; revision: number; current: () => boolean;
+  /** Made from card descriptions. The team may only get it as a protected message. */ usesDescriptions?: true };
 
 interface Props extends DeviceManagerScope {
   onBoardDiscussion?: () => void;
@@ -61,6 +62,8 @@ interface Props extends DeviceManagerScope {
   agentQuestion?: AgentQuestionSelection;
   topicCardId?: string | null;
   onPrepareReply?: (answer: string, sender: ReplySource) => void;
+  /** The team server shows such an answer only to members who may open descriptions. */
+  mayProtect?: boolean;
   offline?: boolean;
   onEditing?: (editing: boolean) => void;
   onOpenCard?: (id: string) => void;
@@ -167,7 +170,7 @@ export function DeviceTeamManager(props: Props) {
 }
 
 function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAnswers, profileOnly, profileAssignment, initialQuestion, topicCardId, agentQuestion, runId,
-  onPrepareReply, onOpenCard, onOpenRun, onEditing, onPrivateWork, onFocusHandoffs, onManagerNavigate, onBoardDiscussion, onPlanApplied, offline = false }: Props) {
+  onPrepareReply, mayProtect = false, onOpenCard, onOpenRun, onEditing, onPrivateWork, onFocusHandoffs, onManagerNavigate, onBoardDiscussion, onPlanApplied, offline = false }: Props) {
   const language = useUiLanguage();
   const entry = managerEntry[language];
   const plan = managerPlanLabels(language);
@@ -446,10 +449,10 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
 
   const inFlight = busy === 'run' || busy === 'stop';
   const previous = history.filter(entry => entry.result !== answer);
-  const stageReply = onPrepareReply && settings && answer ? (text: string) => {
+  const stageReply = onPrepareReply && settings && answer ? (text: string, usesDescriptions?: true) => {
     const request = generation.current;
     const epoch = sourceEpoch.current;
-    onPrepareReply(text, { agentId, revision: settings.revision,
+    onPrepareReply(text, { agentId, revision: settings.revision, ...(usesDescriptions && { usesDescriptions }),
       current: () => request === generation.current && epoch === sourceEpoch.current });
   } : undefined;
   const answers = answer?.references.filter(id => !answer.specialists?.some(reply => reply.cardId === id))
@@ -580,7 +583,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
               placeholder={board.cards.length ? t.cardQuestion : t.help}
               value={question} onChange={event => { clear(); setQuestionEdited(true); setQuestion(event.currentTarget.value); }} />
           </label>}
-          {canDescribe && !projection && <DescriptionChoice checked={withDescriptions} disabled={blocked}
+          {canDescribe && !projection && <DescriptionChoice checked={withDescriptions} disabled={blocked} shareable={mayProtect && !!onPrepareReply}
             onChange={checked => { clear(); setWithDescriptions(checked); }} />}
           {!agentQuestion && !runId && !offline && (!projection || answer) &&
             <ManagerMeeting scope={scope} question={question} cardId={selectedTopic} disabled={blocked}
@@ -656,10 +659,11 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
               disabled={Boolean(busy || editing || offline)} onOpenCard={onOpenCard} onEditing={setPlanning} />}
             {!!answer.specialists?.length && <TeamSpecialistResults replies={answer.specialists} disabled={blocked}
               onOpenCard={onOpenCard} topicCardId={topicCardId} onPrepareReply={stageReply} />}
-            {answer.usesDescriptions ? <p>{describe('Die Antwort nutzt Kartenbeschreibungen. Nicht alle im Team dürfen sie lesen, deshalb bleibt sie bei dir.')}</p> : stageReply && <div>
+            {answer.usesDescriptions && !(mayProtect && stageReply) ? <p>{describe('Die Antwort nutzt Kartenbeschreibungen. Nicht alle im Team dürfen sie lesen, deshalb bleibt sie bei dir.')}</p> : stageReply && <div>
               <button type="button" className="secondary-button small" disabled={blocked}
-                onClick={() => stageReply(answer.answer)}>{t.draftReply}</button>
-              <p>{t.draftHint}</p>
+                onClick={() => stageReply(answer.answer, answer.usesDescriptions)}>{t.draftReply}</button>
+              <p>{answer.usesDescriptions ? describe('Den Text sehen im Team nur Mitglieder, die Agenten starten dürfen. Alle anderen sehen nur, dass es eine Antwort gibt.')
+                : t.draftHint}</p>
             </div>}
             {answers.length > 0 && <div className="device-manager-sources">
               {answers.map(card => onOpenCard ? <button key={card.id} type="button" className="text-button"

@@ -86,6 +86,33 @@ describe('card descriptions for the manager on this device', () => {
     expect(f.host.textContent).not.toContain('kostet eine Dose 2 Euro');
   });
 
+  it('hands an answer from descriptions over as a protected one where the team server keeps it protected', async () => {
+    const f = await open(described, { ...answer, usesDescriptions: true }, { mayProtect: true });
+    expect(f.host.textContent).toContain('Du siehst jeden Text vor dem Senden. Geht einer mit, können die Antwort im Team nur Mitglieder lesen, die Agenten starten dürfen.');
+    expect(f.host.textContent).not.toContain('bleibt die Antwort bei dir');
+    await f.ask();
+    await f.click('An Codex senden');
+    expect(f.host.textContent).toContain('Den Text sehen im Team nur Mitglieder, die Agenten starten dürfen. Alle anderen sehen nur, dass es eine Antwort gibt.');
+    expect(f.host.textContent).not.toContain('deshalb bleibt sie bei dir');
+    expect(f.prepare).not.toHaveBeenCalled();
+    await f.click('Antwort im Teamchat vorbereiten');
+    expect(f.prepare).toHaveBeenCalledExactlyOnceWith(answer.answer, expect.objectContaining({ usesDescriptions: true }));
+  });
+
+  it('marks nothing as protected that was answered without descriptions, and offers no way without a message to answer', async () => {
+    const f = await open(projection, answer, { mayProtect: true });
+    await f.ask();
+    await f.click('An Codex senden');
+    await f.click('Antwort im Teamchat vorbereiten');
+    expect(f.prepare.mock.calls[0]![1]).not.toHaveProperty('usesDescriptions');
+    const g = await open(described, { ...answer, usesDescriptions: true }, { mayProtect: true, onPrepareReply: undefined });
+    expect(g.host.textContent).toContain('Geht einer mit, bleibt die Antwort bei dir.');
+    await g.ask();
+    await g.click('An Codex senden');
+    expect(g.find('Antwort im Teamchat vorbereiten')).toBeUndefined();
+    expect(g.host.textContent).toContain('deshalb bleibt sie bei dir');
+  });
+
   it('asks without them when the person says so, and the answer can go to the team', async () => {
     const f = await open(projection);
     await act(async () => f.choice()!.click());

@@ -477,7 +477,8 @@ export interface StudioAPI {
   listTeamTopicMutes(input: { workspaceId: string; projectId: string; expectedMemberId: string }): Promise<Array<string | null>>;
   setTeamTopicMute(input: { workspaceId: string; projectId: string; expectedMemberId: string; topicCardId: string | null;
     muted: boolean }): Promise<{ topicCardId: string | null; muted: boolean }>;
-  postTeamProjectMessage(input: { workspaceId: string; projectId: string; expectedMemberId: string; mutationId: string; body: string; topicCardId?: string | null }):
+  postTeamProjectMessage(input: { workspaceId: string; projectId: string; expectedMemberId: string; mutationId: string; topicCardId?: string | null } &
+    import('./team-project-discussion').MessageText):
     Promise<import('./team-project-discussion').TeamProjectMessageResult>;
   pendingTeamProjectMessages(input: { workspaceId: string; projectId: string; expectedMemberId: string }):
     Promise<import('../main/team-project-message-outbox').PendingTeamProjectMessage[]>;

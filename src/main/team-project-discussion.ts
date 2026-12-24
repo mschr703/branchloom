@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { StudioStore } from './store';
+import { mayOpenDescriptions } from './team-manager-descriptions';
+import { READ_DESCRIPTION } from './team-card-brief';
 import { requireTeamProjectCapability } from './team-workspace';
 import { sharedTeamTitle } from './sensitive-content';
 import type { TeamProjectMessage, TeamProjectMessageResult } from '../shared/team-project-discussion';
-import { isManagerQuestion, MAX_DISCUSSION_CARDS, MAX_DISCUSSION_CATALOG_BYTES } from '../shared/team-project-discussion';
+import { isManagerQuestion, markedForOwner, MAX_DISCUSSION_CARDS, MAX_DISCUSSION_CATALOG_BYTES } from '../shared/team-project-discussion';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const MAX_MESSAGES_PER_PROJECT = 5_000;
@@ -12,7 +14,11 @@ const MAX_VISIBLE_MESSAGES = 100;
 
 export type MessageRow = { id: string; project_id: string; mutation_id: string; author_id: string;
   manager_question_id: string | null; manager_answer_id?: string | null;
-  author_name: string; body: string; topic_card_id: string | null; created_at: string; workspace_id: string };
+  author_name: string; body: string; protected_body: string | null; topic_card_id: string | null; created_at: string; workspace_id: string };
+
+/** Stands in the public column of a protected message. An older version and a reader without the right find nothing else. */
+export const PROTECTED_MESSAGE_NOTICE = 'Diese Nachricht wurde mit Kartenbeschreibungen erstellt. ' +
+  'Den Text zeigt eine aktuelle Version von Branchloom nur Mitgliedern, die Agenten starten dürfen.';
 
 export function installTeamProjectDiscussion(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS team_project_messages (
@@ -33,16 +39,20 @@ export function installTeamProjectDiscussion(db: Database.Database): void {
     db.exec('ALTER TABLE team_project_messages ADD COLUMN topic_card_id TEXT');
   if (!columns.some(column => column.name === 'manager_question_id'))
     db.exec('ALTER TABLE team_project_messages ADD COLUMN manager_question_id TEXT REFERENCES team_project_messages(id) ON DELETE SET NULL');
+  if (!columns.some(column => column.name === 'protected_body'))
+    db.exec('ALTER TABLE team_project_messages ADD COLUMN protected_body TEXT');
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS team_project_messages_one_answer
     ON team_project_messages(manager_question_id) WHERE manager_question_id IS NOT NULL;`);
   db.exec(`CREATE INDEX IF NOT EXISTS team_project_messages_by_topic
     ON team_project_messages(project_id, topic_card_id, created_at, id);`);
 }
 
-export function projectMessage(row: MessageRow): TeamProjectMessage {
+/** `allowed` is the current right of this reader, decided anew at every read. */
+export function projectMessage(row: MessageRow, allowed: boolean): TeamProjectMessage {
   return { id: row.id, projectId: row.project_id, mutationId: row.mutation_id,
     authorId: row.author_id, authorName: row.author_name, body: row.body,
     topicCardId: row.topic_card_id, createdAt: row.created_at,
+    ...(row.protected_body !== null && { usesDescriptions: true as const, ...(allowed && { protectedBody: row.protected_body }) }),
     ...(row.manager_question_id ? { managerQuestionId: row.manager_question_id }
       : isManagerQuestion(row.body) ? { managerAnswerId: row.manager_answer_id ?? null } : {}) };
 }
@@ -53,19 +63,31 @@ export function validBody(value: unknown): string {
   return value.trim();
 }
 
+/** The two columns of a new message. A protected text needs the right to open descriptions, also for its author. */
+export function messageText(store: StudioStore, input: { credential: string; projectId: string; body?: unknown; protectedBody?: unknown }):
+  { body: string; protectedBody: string | null } {
+  if (input.protectedBody === undefined) return { body: validBody(input.body), protectedBody: null };
+  const protectedBody = validBody(input.protectedBody);
+  // A question to the manager is always public. Hidden behind the notice nobody would find it.
+  if (input.body !== undefined || markedForOwner(protectedBody)) throw new Error('Invalid team project message.');
+  requireTeamProjectCapability(store.db, input.credential, input.projectId, READ_DESCRIPTION);
+  return { body: PROTECTED_MESSAGE_NOTICE, protectedBody };
+}
+
 /** Current project access is checked on each read, including after revocation. */
 export function listTeamProjectMessages(store: StudioStore, input: { credential: string; projectId: string;
   topicCardId?: string | null }): TeamProjectMessage[] {
   if (!UUID.test(input.projectId) || (input.topicCardId != null && !UUID.test(input.topicCardId)))
     throw new Error('Invalid team project message.');
-  requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
+  const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'read');
+  const allowed = mayOpenDescriptions(store.db, actor.id, input.projectId);
   const topicFilter = input.topicCardId === undefined ? '' : ' AND topic_card_id IS ?';
   const rows = store.db.prepare(`SELECT m.*, (SELECT a.id FROM team_project_messages a WHERE a.manager_question_id = m.id
       AND a.project_id=m.project_id AND a.workspace_id=m.workspace_id AND a.topic_card_id IS m.topic_card_id) AS manager_answer_id
     FROM team_project_messages m WHERE project_id = ?${topicFilter}
     ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(input.projectId,
       ...(input.topicCardId === undefined ? [] : [input.topicCardId]), MAX_VISIBLE_MESSAGES) as MessageRow[];
-  return rows.reverse().map(projectMessage);
+  return rows.reverse().map(row => projectMessage(row, allowed));
 }
 
 /** Only shared conversations on visible cards. The separate picker needs titles, never message or task bodies. */
@@ -99,12 +121,12 @@ export function listTeamDiscussionTopics(store: StudioStore, input: { credential
 
 /** A retry can return its original receipt, but cannot change the actor, project or text. */
 export function postTeamProjectMessage(store: StudioStore, input: { credential: string; projectId: string;
-  mutationId: string; body: unknown; topicCardId?: string | null }): TeamProjectMessageResult {
+  mutationId: string; body?: unknown; protectedBody?: unknown; topicCardId?: string | null }): TeamProjectMessageResult {
   if (!UUID.test(input.projectId) || !UUID.test(input.mutationId) ||
     (input.topicCardId != null && !UUID.test(input.topicCardId)))
     throw new Error('Invalid team project message.');
   const topicCardId = input.topicCardId ?? null;
-  const body = validBody(input.body);
+  const { body, protectedBody } = messageText(store, input);
   const actor = requireTeamProjectCapability(store.db, input.credential, input.projectId, 'edit_draft');
   return store.db.transaction(() => {
     const old = store.db.prepare(`SELECT m.*, (SELECT a.id FROM team_project_messages a WHERE a.manager_question_id=m.id
@@ -113,9 +135,9 @@ export function postTeamProjectMessage(store: StudioStore, input: { credential: 
       .get(actor.workspaceId, input.mutationId) as MessageRow | undefined;
     if (old) {
       if (old.manager_question_id || old.project_id !== input.projectId || old.author_id !== actor.id || old.body !== body ||
-        old.topic_card_id !== topicCardId)
+        old.protected_body !== protectedBody || old.topic_card_id !== topicCardId)
         throw new Error('Team project message mutation already used for another command.');
-      return { message: projectMessage(old), repeated: true };
+      return { message: projectMessage(old, true), repeated: true };
     }
     if (topicCardId && !store.db.prepare('SELECT 1 FROM cards WHERE id = ? AND project_id = ?')
       .get(topicCardId, input.projectId)) throw new Error('Invalid team project message topic.');
@@ -125,10 +147,11 @@ export function postTeamProjectMessage(store: StudioStore, input: { credential: 
     const id = randomUUID();
     const createdAt = new Date().toISOString();
     store.db.prepare(`INSERT INTO team_project_messages (id, workspace_id, project_id, mutation_id, author_id,
-      author_name, body, topic_card_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      id, actor.workspaceId, input.projectId, input.mutationId, actor.id, actor.displayName, body, topicCardId, createdAt);
+      author_name, body, protected_body, topic_card_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      id, actor.workspaceId, input.projectId, input.mutationId, actor.id, actor.displayName, body, protectedBody, topicCardId, createdAt);
     return { message: { id, projectId: input.projectId, mutationId: input.mutationId,
       authorId: actor.id, authorName: actor.displayName, body, topicCardId, createdAt,
+      ...(protectedBody !== null && { usesDescriptions: true as const, protectedBody }),
       ...(isManagerQuestion(body) ? { managerAnswerId: null } : {}) }, repeated: false };
   })();
 }

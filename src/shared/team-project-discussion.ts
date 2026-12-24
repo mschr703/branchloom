@@ -9,6 +9,10 @@ export interface TeamProjectMessage {
   /** Null is the project-wide conversation; otherwise the saved Board card owns this thread. */
   topicCardId: string | null;
   createdAt: string;
+  /** Made from approved card descriptions. `body` is then only a notice, for older versions and everyone without the right. */
+  usesDescriptions?: true;
+  /** The text itself. The server adds it only for a reader who may open descriptions right now. */
+  protectedBody?: string;
   /** Public human answers only. A null answer means no explicit link has been saved. */
   managerQuestionId?: string;
   managerAnswerId?: string | null;
@@ -32,6 +36,8 @@ export interface TeamDiscussionPage {
   activity?: import('./team-typing').DiscussionActivity;
   messages: TeamProjectMessage[];
   supportsManagerQuestions: boolean;
+  /** Missing on a server that would not protect the text. */
+  supportsProtectedMessages?: true;
   topicCardIds?: string[];
   topicCatalog?: TeamDiscussionCatalog;
 }
@@ -48,14 +54,22 @@ export interface ManagerQuestionScope {
 }
 
 export type ManagerQuestionQuery = ManagerQuestionScope & { before?: string; source?: string };
-export type ManagerQuestionPost = ManagerQuestionScope & {
-  sourceMessageId: string; sourceDigest: string; topicCardId: string | null; mutationId: string; body: string;
+/** A public text or a protected one, never both. A server that does not know the second field refuses the message. */
+export type MessageText = { body: string; protectedBody?: undefined } | { protectedBody: string; body?: undefined };
+/** A receipt has to name exactly the text that was sent, and a protected one as protected. */
+export const sameMessageText = (message: TeamProjectMessage, text: MessageText) => text.protectedBody === undefined
+  ? !message.usesDescriptions && message.body === text.body.trim()
+  : message.usesDescriptions === true && message.protectedBody === text.protectedBody.trim();
+export type ManagerQuestionPost = ManagerQuestionScope & MessageText & {
+  sourceMessageId: string; sourceDigest: string; topicCardId: string | null; mutationId: string;
 };
 export interface ManagerQuestion {
   source: TeamProjectMessage;
   sourceDigest: string;
   topicTitle: string | null;
   answer: TeamProjectMessage | null;
+  /** Whether the person who asked may open descriptions. Missing on an older server. */
+  authorMayRead?: boolean;
 }
 export interface ManagerQuestionPage extends ManagerQuestionScope {
   items: ManagerQuestion[];
