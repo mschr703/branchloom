@@ -5,7 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensureCardWorktree, mergeCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
-import { approveIntegration, enqueueIntegration, installIntegrationQueue, integrationQueue, prepareIntegration } from '../../src/main/integration-queue';
+import { approveIntegration, enqueueIntegration, installIntegrationQueue, integrationQueue, prepareIntegration, releaseIntegration } from '../../src/main/integration-queue';
+import { startDivergentIntegration } from '../../src/main/divergent-integration';
 import { attestIntegrationReview, integrationEvidence } from '../../src/main/integration-evidence';
 import { StudioStore } from '../../src/main/store';
 import { createCardCriterion } from '../../src/main/card-acceptance';
@@ -92,6 +93,49 @@ describe('persistent integration queue', () => {
       expect(columns.some((column) => column.name === 'source_kind')).toBe(true);
       expect(columns.some((column) => column.name === 'transfer_id')).toBe(true);
       expect(columns.some((column) => column.name === 'manifest_sha256')).toBe(true);
+    } finally { store.close(); }
+  });
+
+  it('lets a card that was only looked at leave the queue, so the next one is free', () => {
+    const { store, project, card, finish, repo } = fixture();
+    try {
+      const first = card('Only looked at'), second = card('Adopted');
+      finish(first.id, 'first.txt');
+      const adopted = finish(second.id, 'second.txt');
+      for (const { id } of [first, second]) { enqueueIntegration(store, id); prepareIntegration(store, id); }
+      attestIntegrationReview(store, { cardId: second.id, confirm: true });
+      expect(() => approveIntegration(store, { cardId: second.id, confirm: true })).toThrow('earlier card');
+
+      expect(releaseIntegration(store, first.id)).toBe(true);
+      expect(approveIntegration(store, { cardId: second.id, confirm: true })).toMatchObject({ state: 'integrated', integratedHead: adopted.head });
+      expect(git(repo, ['rev-parse', 'HEAD'])).toBe(adopted.head);
+
+      // Neither an adopted card nor one without a place loses anything, and a released card may come back.
+      expect([second, first].map(({ id }) => releaseIntegration(store, id))).toEqual([false, false]);
+      expect(integrationQueue(store, project.id).map(({ cardId, state }) => [cardId, state])).toEqual([[second.id, 'integrated']]);
+      expect(enqueueIntegration(store, first.id).state).toBe('queued');
+    } finally { store.close(); }
+  });
+
+  it('keeps the place of a card with a running test or a merge of its own', () => {
+    const { store, card, finish } = fixture();
+    try {
+      const first = card('Adopted'), second = card('Merged separately');
+      finish(first.id, 'first.txt'); finish(second.id, 'second.txt');
+      enqueueIntegration(store, first.id); prepareIntegration(store, first.id);
+      attestIntegrationReview(store, { cardId: first.id, confirm: true });
+      approveIntegration(store, { cardId: first.id, confirm: true });
+      const place = enqueueIntegration(store, second.id);
+      expect(prepareIntegration(store, second.id).state).toBe('blocked');
+      const test = store.db.prepare(`INSERT INTO integration_test_runs (item_id, card_id, source_head, target_head, card_fingerprint, script_name, script_hash,
+        state, output_tail, started_at, owner_pid) VALUES (?, ?, ?, ?, ?, 'test', 'hash', 'running', '', ?, ?)`)
+        .run(place.id, second.id, place.sourceHead, place.targetHead, place.cardFingerprint, new Date().toISOString(), process.pid);
+      expect(releaseIntegration(store, second.id)).toBe(false);
+      store.db.prepare('DELETE FROM integration_test_runs WHERE id = ?').run(test.lastInsertRowid);
+
+      expect(startDivergentIntegration(store, second.id).state).toBe('merging');
+      expect(releaseIntegration(store, second.id)).toBe(false);
+      expect(store.db.prepare('SELECT id FROM integration_items WHERE card_id = ?').get(second.id)).toEqual({ id: place.id });
     } finally { store.close(); }
   });
 

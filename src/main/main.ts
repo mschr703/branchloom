@@ -153,7 +153,7 @@ import { prepareCardFolder } from './card-folder-preparation';
 import { assertPredecessorCode } from './predecessor-code';
 import { approveCardScript, cardScripts, endCardScript, endCardScripts, removeCardScript, reviewCardScript, runningCardScript } from './card-scripts';
 import { fetchRemote, GitFetchSchedule } from './git-fetch';
-import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, setIntegrationPolicy } from './integration-queue';
+import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, releaseIntegration, setIntegrationPolicy } from './integration-queue';
 import { commitConflictFreeMerge, divergentIntegration, divergentIntegrationDiff, previewConflictFreeMerge, retryMissingDivergentIntegration, startDivergentIntegration } from './divergent-integration';
 import { integrationResultFolder } from './integration-results';
 import { LivePresentation } from './live-presentation';
@@ -2256,6 +2256,7 @@ function installIpc(): void {
     }
   };
   bind('enqueueIntegration', (cardId: string) => enqueueIntegration(db, cardId));
+  bind('releaseIntegration', (cardId: string) => releaseIntegration(db, cardId));
   bind('enqueueHostedTeamMemberIntegration', async (input: Parameters<StudioAPI['enqueueHostedTeamMemberIntegration']>[0]) => {
     await hostedMemberReceiptForReview(input,
       (id) => teamLocalService!.hostedProjectOwner(id), memberTransferStore);

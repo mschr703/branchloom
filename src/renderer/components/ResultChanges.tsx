@@ -43,9 +43,16 @@ export function ResultAdoption({ projectId, cardId, language, onAdopted, onCance
   const [step, setStep] = useState<Step>({ kind: 'look' });
   const [round, setRound] = useState(0);
   const alive = useRef(true);
+  // Taken by this view alone. A card that was only looked at must not hold up the next one.
+  const place = useRef(false), working = useRef(false);
+  const release = () => {
+    if (!place.current || alive.current || working.current) return;
+    place.current = false;
+    void window.studio.releaseIntegration(cardId).catch(() => undefined);
+  };
   const bar = useRef<HTMLDivElement>(null);
   const done = useRef<HTMLParagraphElement>(null);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; release(); }; }, []);
   // The decision follows the last answer, so the keyboard stays at it.
   useEffect(() => {
     if (step.kind === 'confirm' || step.kind === 'test') bar.current?.querySelector('button')?.focus({ preventScroll: true });
@@ -63,7 +70,8 @@ export function ResultAdoption({ projectId, cardId, language, onAdopted, onCance
   async function run(kind: 'checking' | 'testing' | 'adopting', work: () => Promise<void>) {
     if (busy) return;
     go({ kind });
-    try { await work(); } catch (reason) { go({ kind: 'stuck', reason }); }
+    working.current = true;
+    try { await work(); } catch (reason) { go({ kind: 'stuck', reason }); } finally { working.current = false; release(); }
   }
   const check = () => run('checking', async () => {
     const seen = shown!;
@@ -71,7 +79,10 @@ export function ResultAdoption({ projectId, cardId, language, onAdopted, onCance
     const listed = queue.find(item => item.cardId === cardId);
     // A result of another member and a prepared merge have their own review on the card.
     if (listed?.sourceKind === 'member-transfer') return go({ kind: 'stuck', reason: null });
-    if (!listed || listed.state === 'integrated') await window.studio.enqueueIntegration(cardId);
+    if (!listed || listed.state === 'integrated') {
+      await window.studio.enqueueIntegration(cardId);
+      place.current = true;
+    }
     const item = await window.studio.prepareIntegration(cardId);
     if (item.state !== 'ready') return go({ kind: 'stuck', reason: item.reason });
     const merge = await window.studio.divergentIntegration(cardId);
@@ -92,6 +103,7 @@ export function ResultAdoption({ projectId, cardId, language, onAdopted, onCance
     await window.studio.attestIntegrationReview({ cardId, confirm: true });
     const item = await window.studio.approveIntegration({ cardId, confirm: true });
     if (item.state !== 'integrated') return go({ kind: 'stuck', reason: item.reason });
+    place.current = false;
     go({ kind: 'done', branch });
     if (alive.current) onAdopted();
   });
@@ -116,7 +128,7 @@ export function ResultAdoption({ projectId, cardId, language, onAdopted, onCance
         {step.kind === 'confirm' ? <button type="button" className="primary-button" onClick={() => void adopt(step.branch)}>
           <GitMerge size={16} aria-hidden />{t('now')}</button>
           : step.kind === 'test' ? <button type="button" className="primary-button" onClick={() => void test()}>{t('test')}</button>
-            : step.kind === 'stuck' && onCard ? <button type="button" className="primary-button" onClick={onCard}>{t('onCard')}</button>
+            : step.kind === 'stuck' && onCard ? <button type="button" className="primary-button" onClick={() => { place.current = false; onCard(); }}>{t('onCard')}</button>
               : <button type="button" className="primary-button" disabled={busy || !complete} onClick={() => void check()}>{t('prepare')}</button>}
         <button type="button" className="text-button" disabled={step.kind === 'adopting'} onClick={onCancel}>{t('cancel')}</button>
       </span>

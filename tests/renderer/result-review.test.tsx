@@ -91,7 +91,7 @@ async function mount(api: Partial<StudioApi> = {}, options: Partial<Props> = {})
     runResults: vi.fn(async () => results), previewCardDiff: vi.fn(async () => diff()), listReviewComments: vi.fn(async () => []),
     integrationQueue: vi.fn(async () => [] as IntegrationItem[]), enqueueIntegration: log('enqueue', item({ state: 'queued' })), prepareIntegration: log('prepare', item()),
     divergentIntegration: vi.fn(async () => null), integrationEvidence: vi.fn(async () => ({ configuredScript: null, test: null, review: null })),
-    attestIntegrationReview: log('review', {}), approveIntegration: log('adopt', item({ state: 'integrated' })), runIntegrationTest: log('test', { state: 'passed' }), ...api,
+    attestIntegrationReview: log('review', {}), approveIntegration: log('adopt', item({ state: 'integrated' })), runIntegrationTest: log('test', { state: 'passed' }), releaseIntegration: log('release', true), ...api,
   };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', studio);
@@ -106,7 +106,7 @@ async function mount(api: Partial<StudioApi> = {}, options: Partial<Props> = {})
     if (!button) throw Error('No button ' + label);
     button.click();
   });
-  return { host, studio, calls, click, results, ...handlers };
+  return { host, root, studio, calls, click, results, ...handlers };
 }
 const bar = (host: HTMLElement) => host.querySelector('.result-adoption-bar')!;
 
@@ -158,7 +158,47 @@ it('asks to look again when the work moved, and changes nothing after a cancel',
   expect(bar(host).textContent).toContain('Something was added');
   await click('Cancel');
   expect(host.querySelector('.result-adoption-bar')).toBeNull();
-  expect(calls).toEqual(['enqueue']);
+  expect(calls).toEqual(['enqueue', 'release']);
+});
+
+it('gives the place in the queue back when the card is not adopted, so the next card is free', async () => {
+  const left = await mount();
+  await left.click('Adopt');
+  await left.click('Reviewed, continue');
+  act(() => left.root.unmount());
+  expect(left.calls).toEqual(['enqueue', 'prepare', 'release']);
+
+  // Cancelled while Git still answers: the place is given back after the last step.
+  let answer!: (value: IntegrationItem) => void;
+  const slow = await mount({ prepareIntegration: vi.fn(() => new Promise<IntegrationItem>(resolve => { answer = resolve; })) });
+  await slow.click('Adopt');
+  await slow.click('Reviewed, continue');
+  await slow.click('Cancel');
+  expect(slow.calls).toEqual(['enqueue']);
+  await act(async () => answer(item()));
+  expect(slow.calls).toEqual(['enqueue', 'release']);
+});
+
+it('leaves a place in the queue alone that was taken on the card, that is still needed there or that led to the adoption', async () => {
+  const listed = await mount({ integrationQueue: vi.fn(async () => [item()]) });
+  await listed.click('Adopt');
+  await listed.click('Reviewed, continue');
+  await listed.click('Cancel');
+  expect(listed.calls).toEqual(['prepare']);
+
+  const blocked = await mount({ prepareIntegration: vi.fn(async () => item({ state: 'blocked', reason: 'Checkout is dirty.' })) });
+  await blocked.click('Adopt');
+  await blocked.click('Reviewed, continue');
+  await blocked.click('Continue on the card');
+  act(() => blocked.root.unmount());
+  expect(blocked.calls).toEqual(['enqueue']);
+
+  const adopted = await mount();
+  await adopted.click('Adopt');
+  await adopted.click('Reviewed, continue');
+  await adopted.click('Adopt now');
+  act(() => adopted.root.unmount());
+  expect(adopted.calls).toEqual(['enqueue', 'prepare', 'review', 'adopt']);
 });
 
 it('leads to the card when Git blocks the adoption', async () => {

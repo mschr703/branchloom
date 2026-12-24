@@ -1019,6 +1019,8 @@ export interface StudioAPI {
     choice: 'manual' | 'agent' | 'custom' | null; customText?: string }): Promise<import('./manual-revision').ManualMergePreview>;
   applyManualRevision(input: { revisionId: string; previewToken: string; resolutionToken?: string; confirm: boolean }): Promise<import('./manual-revision').ManualRevision>;
   enqueueIntegration(cardId: string): Promise<IntegrationItem>;
+  /** Takes a card that was not adopted out of the queue again. Answers whether it had a place to give up. */
+  releaseIntegration(cardId: string): Promise<boolean>;
   enqueueHostedTeamMemberIntegration(input: { projectId: string; transferId: string }): Promise<IntegrationItem>;
   prepareIntegration(cardId: string): Promise<IntegrationItem>;
   divergentIntegration(cardId: string): Promise<import('./divergent-integration').DivergentIntegration | null>;

@@ -283,6 +283,14 @@ export function insertLocalIntegration(store: StudioStore, cardId: string, key: 
   return item(rowForCard(store, cardId)!);
 }
 
+/** Gives up the place of a card that was not adopted, so that it does not hold up the next one.
+ * A running step, a merge of its own and a result of another member keep their place. */
+export function releaseIntegration(store: StudioStore, cardId: string): boolean {
+  return store.db.prepare(`DELETE FROM integration_items WHERE card_id = ? AND source_kind = 'local-run' AND state IN ('queued','ready','blocked')
+    AND NOT EXISTS (SELECT 1 FROM divergent_integration_attempts a WHERE a.item_id = integration_items.id)
+    AND NOT EXISTS (SELECT 1 FROM integration_test_runs t WHERE t.item_id = integration_items.id AND t.state = 'running')`).run(cardId).changes > 0;
+}
+
 /** The owner deliberately queues one exact, already imported member result. */
 export function enqueueMemberIntegration(store: StudioStore, input: { projectId: string; transferId: string }): IntegrationItem {
   if (!input || typeof input.projectId !== 'string' || typeof input.transferId !== 'string') {
