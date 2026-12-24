@@ -28,10 +28,17 @@ function samePrompt(source:PersonalPrompt | undefined, current:PersonalPrompt | 
     source.message===current.message && source.icon===current.icon && source.favorite===current.favorite;
 }
 
+function copyName(name:string) {
+  const suffix = ' (2)';
+  const limit = promptNameLimit-suffix.length;
+  if (name.length<=limit) return name+suffix;
+  const parts = new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(name);
+  return name.slice(0,parts.containing(limit)!.index)+suffix;
+}
+
 export function PersonalPrompts(props:Props) {
-  const {scope, project, insert} = props;
-  // A rename updates the management preview in place. Chat insertions still need a fresh confirmation.
-  const key = JSON.stringify([scope.projectId,scope.team?.workspaceId,scope.team?.expectedMemberId,insert ? project : null]);
+  const {scope, insert} = props;
+  const key = JSON.stringify([scope.projectId,scope.team?.workspaceId,scope.team?.expectedMemberId,!!insert]);
   return <PromptDialog key={key} {...props} />;
 }
 
@@ -49,6 +56,7 @@ function PromptDialog(props:Props) {
   const missing = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const firstField = useRef<HTMLInputElement>(null);
+  const listButton = useRef<HTMLButtonElement>(null);
   const generation = useRef(0);
   const current = useRef(props);
   current.current = props;
@@ -70,7 +78,7 @@ function PromptDialog(props:Props) {
   const preview = active && promptPreview(active.message,project,values);
   const fields = (['card','selection'] as const).filter(key=>active?.message.includes('{'+key+'}'));
   const stale = problem==='changed' || problem==='unavailable';
-  const locked = useRef(false);
+  const locked = useRef<PersonalPromptRequest['action']|'team'|null>(null);
   function leave() {
     if (!locked.current && (!editor || window.confirm(t('discard')))) close();
   }
@@ -102,7 +110,7 @@ function PromptDialog(props:Props) {
 
   async function run(request:PersonalPromptRequest, copy?:Draft) {
     if (locked.current || (request.action==='prepare' && (!insert || blocked))) return;
-    locked.current = true;
+    locked.current = request.action;
     const token = ++generation.current;
     setBusy(true);
     if (!stale) setProblem(undefined);
@@ -128,14 +136,22 @@ function PromptDialog(props:Props) {
         show(request.action==='save' ? request.prompt.id ?? fresh.prompts.at(-1)?.id : undefined);
       }
     } catch { if (token===generation.current) fail('unavailable'); }
-    finally { if (token===generation.current) { locked.current=false; setBusy(false); } }
+    finally { if (token===generation.current) { locked.current=null; setBusy(false); } }
   }
+  // A rename keeps local edits, but invalidates any insertion confirmed for the previous name.
+  useLayoutEffect(() => {
+    if (locked.current!=='prepare') return;
+    ++generation.current;
+    locked.current=null;
+    setBusy(false);
+    show();
+  }, [project]);
   useLayoutEffect(() => {
     const node = dialog.current!;
     if (node.showModal) node.showModal();
     else { node.open=true; node.querySelector('button')?.focus(); }
     void run({...scope,action:'read'});
-    return () => { ++generation.current; locked.current=false; if (node.open) node.close?.(); };
+    return () => { ++generation.current; locked.current=null; if (node.open) node.close?.(); };
   }, []);
   return createPortal(<dialog ref={dialog} className="personal-prompts" aria-labelledby={title}
     onCancel={event=>{event.preventDefault();event.stopPropagation();leave();}} onKeyDown={event=>event.stopPropagation()}>
@@ -148,7 +164,7 @@ function PromptDialog(props:Props) {
       expectedMemberId:scope.team.expectedMemberId}} icons={icons} full={full}
       proposal={active && library?.revision ? {id:active.id,revision:library.revision,
         prompt:{name:active.name,icon:active.icon,message:active.message}} : undefined}
-      writing={value=>{locked.current=value;setBusy(value);}}
+      writing={value=>{locked.current=value ? 'team' : null;setBusy(value);}}
       back={destination=>{
         setTeamOpen(false);
         if (destination!=='cancel') show();
@@ -196,12 +212,12 @@ function PromptDialog(props:Props) {
             onClick={()=>void run({...scope,action:'save',revision:library.revision,prompt:editor})}>{t('save')}</button>
         </div>
       </> : active && preview && library.revision ? <>
-        <button type="button" className="text-button" autoFocus={!fields.length} onClick={()=>show()}><ArrowLeft size={14} aria-hidden />{t('list')}</button>
+        <button ref={listButton} type="button" className="text-button" autoFocus={!fields.length} onClick={()=>show()}><ArrowLeft size={14} aria-hidden />{t('list')}</button>
         <h3><bdi>{active.name}</bdi></h3>
         {deleting ? <>
           <p role="alert">{t('sure')}</p>
           <div className="personal-prompt-actions">
-            <button type="button" className="secondary-button" autoFocus onClick={()=>setDeleting(false)}>{t('cancel')}</button>
+            <button type="button" className="secondary-button" autoFocus onClick={()=>{setDeleting(false);listButton.current?.focus();}}>{t('cancel')}</button>
             <button type="button" className="text-button personal-prompt-delete" onClick={()=>void run({...scope,
               action:'delete',revision:library.revision!,id:active.id,confirmed:true})}>{t('delete')}</button>
           </div>
@@ -230,7 +246,7 @@ function PromptDialog(props:Props) {
           <div className="personal-prompt-actions">
             <button type="button" className="text-button" onClick={()=>edit(active)}>{t('edit')}</button>
             <button type="button" className="text-button" disabled={full}
-              onClick={()=>edit({...active,id:undefined,favorite:false,name:active.name.slice(0,promptNameLimit-4)+' (2)'})}>{t('copy')}</button>
+              onClick={()=>edit({...active,id:undefined,favorite:false,name:copyName(active.name)})}>{t('copy')}</button>
             <button type="button" className="text-button personal-prompt-delete" onClick={()=>setDeleting(true)}>{t('delete')}</button>
           </div>
           {team && <button type="button" className="text-button team-prompt-open" onClick={()=>setTeamOpen(true)}>

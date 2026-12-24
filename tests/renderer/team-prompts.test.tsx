@@ -281,6 +281,40 @@ it.each([
   else expect(find(entry.prompt.name)).toBeUndefined();
 });
 
+it.each([
+  {change:'published',focus:'confirmation'},
+  {change:'withdrawn',focus:'confirmation'},
+  {change:'last withdrawn',focus:'confirmation'},
+  {change:'published',focus:'input[type=search]'},
+  {change:'withdrawn',focus:'select'},
+])('keeps focus in the dialog when a suggestion is $change elsewhere (focus on $focus)',async({change,focus})=>{
+  const admin=change!=='published';
+  const entry=admin ? pending : mine;
+  const action=admin ? 'Publish' : 'Withdraw';
+  const others=change==='last withdrawn' ? [] : [published];
+  const {teamPrompts}=await setup({entries:[entry,...others],admin});
+  await click('Team templates');
+  await click(entry.prompt.name);
+  await click(action);
+  expect(document.activeElement).toBe(button('Cancel'));
+
+  const refresh=Promise.withResolvers<TeamPromptResult>();
+  teamPrompts.mockReturnValueOnce(refresh.promise);
+  await act(async()=>{window.dispatchEvent(new Event('focus'));});
+  if (focus!=='confirmation') document.querySelector<HTMLElement>('dialog '+focus)!.focus();
+  const chosen=document.activeElement;
+  const updated:TeamPromptEntry={...entry,state:'published',revision:entry.revision+1};
+  await act(async()=>refresh.resolve({library:library(admin ? others : [updated,published],admin)}));
+
+  expect(find('Cancel')).toBeUndefined();
+  expect(find(action)).toBeUndefined();
+  if (admin) expect(find(entry.prompt.name)).toBeUndefined();
+  else expect(button(entry.prompt.name).textContent).toContain('Published');
+  expect(document.querySelector('dialog')!.contains(document.activeElement)).toBe(true);
+  if (focus!=='confirmation') expect(document.activeElement).toBe(chosen);
+  expect(teamPrompts.mock.calls.map(([request])=>request.operation.action)).toEqual(['read','read']);
+});
+
 it('drops review data and decisions on lost access, then reloads with the current permissions',async()=>{
   const {teamPrompts}=await setup({admin:true,entries:[pending,published]});
   await click('Team templates');
