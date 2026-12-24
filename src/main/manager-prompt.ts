@@ -15,7 +15,13 @@ export const DAYS = 'A card is overdue when its planned day has passed and it is
 
 /** One word such as “hey” belongs to many languages. */
 export const replyLanguage = (message: string, app?: unknown) =>
-  `Answer in the language of ${message}. If it does not show one, such as “hey” or “ok”, use the language of the conversation before it${app ? `, otherwise ${answerLanguageName(app)}` : ''}.`;
+  `Answer in the language of ${message}. If it does not show one, such as “hey” or “ok”, use the language of the conversation before it${app ? `, otherwise ${answerLanguageName(app)}` : ''}. In German, say “du” or “ihr”, never “Sie”.`;
+
+/** Stands behind all the cards. A long board in one language otherwise decides the language of the answer. */
+export const languageReminder = (message: string) =>
+  `The answer follows the language of ${message}, not that of the material above. Do not add a translation.`;
+
+export const GENERAL_KNOWLEDGE = 'The app marks an answer with basis general as general knowledge, so begin with the answer itself and not with such a notice. When you add it to project facts, say in passing which part that is.';
 
 /** The wish is an instruction for a proposal. Nothing changes before a person approves it. */
 export const organizeRule = (next: string) => `You cannot change cards. When the person asks you to sort, order, group, prioritise or tidy up existing cards, or to separate information from tasks, take it as a work order. Put their wishes in one or two sentences into organizeGoal, in their language and as an instruction for the proposal. In the answer, name two or three things you noticed on the board and say ${next} and that nothing changes before they approve it. Never say that you have sorted or changed anything. Otherwise leave organizeGoal empty.`;

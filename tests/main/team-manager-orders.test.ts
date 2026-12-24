@@ -265,3 +265,16 @@ it('knows the language of the app for a team message that does not show one', as
   expect((await f.ask('hey', [{}], { language: 'fr' })).prompts[0]).toContain('use the language of the conversation before it, otherwise French.');
   expect((await f.ask('hey', [{}])).prompts[0]).toContain('use the language of the conversation before it.');
 });
+
+it('repeats the language and the question after all the cards, so that a German board does not decide it', async () => {
+  const f = fixture();
+  const last = (await f.ask('How big is the storage?', [{}])).prompts[0]!.split('\n\n').slice(-2);
+  expect(last).toEqual(['The answer follows the language of the team question, not that of the material above. Do not add a translation.',
+    'Team question again: "How big is the storage?"']);
+});
+
+it('lets a general answer begin with the answer and leaves the note about its origin to the app', async () => {
+  const f = fixture(), prompt = (await f.ask('Wie testet man eine App am besten?', [{ basis: 'general' }])).prompts[0]!;
+  expect(prompt).toContain('The app marks an answer with basis general as general knowledge, so begin with the answer itself');
+  expect(prompt).not.toContain('and not a statement about this project');
+});

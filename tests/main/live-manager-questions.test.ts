@@ -9,7 +9,7 @@ import { askAll, report, type Chosen, type Place } from './manager-question-list
 const { JARVIS_STUDIO_LIVE_CODEX: codex, JARVIS_STUDIO_LIVE_CLAUDE: claude, MANAGER_QUESTIONS_REPORT: path = 'out/manager-questions.md', MANAGER_QUESTIONS_ONLY: only, MANAGER_QUESTIONS_PLACE: place,
   MANAGER_QUESTIONS_MODEL: model = null, MANAGER_QUESTIONS_EFFORT: effort = 'low' } = process.env;
 
-/** Up to 85 real calls. The report is written after every answer, so an interrupted run keeps what it has. */
+/** Up to 94 real calls. The report is written after every answer, so an interrupted run keeps what it has. */
 it.skipIf(codex !== '1' && claude !== '1')('asks the whole list with a real CLI and writes a report for a person', async () => {
   if (codex === claude) throw new Error('Choose one of the two programs.');
   if (place && place !== 'private' && place !== 'team') throw new Error('MANAGER_QUESTIONS_PLACE takes private or team.');

@@ -9,6 +9,7 @@ const places = questions.flatMap(question => (question.only ? [question.only] : 
 const by = (id: string) => questions.find(question => question.id === id)!;
 
 const first = <T,>(value: T | readonly T[]) => Array.isArray(value) ? value[0] as T : value as T;
+const boxes = ['Annahme', 'Diagnose'].map((title, at) => ({ box: String(at + 1), title, text: '', shape: 'step', card: null }));
 /** A stand-in agent that knows what a person would expect. It fills the real reply format, which the app then reads. */
 const ideal = (place: Place, change: object = {}) => async (call: PlannerInvocation, { good, expect: { cites = [], citesOneOf = [], basis, organize, draft, changes = [], plan } }: ManagerQuestion) => {
   const prompt = call.stdin!, named = [...cites, ...citesOneOf.slice(0, 1)], numbers = named.map(key => numberIn(prompt, key));
@@ -17,7 +18,7 @@ const ideal = (place: Place, change: object = {}) => async (call: PlannerInvocat
     ...(place === 'team' ? { citedMessageIds: [], citedCards: (kind === 'project' && !numbers.length ? [BOARD_SOURCE] : numbers).map(id => ({ id, quote: '' })) } : {
       citedSourceIds: kind === 'project' && !numbers.length ? [/^Agents: /mu.test(prompt) ? 'agents' : BOARD_SOURCE] : numbers, organizeFrom: organize === 'ideas' ? 'ideas' : 'cards', organizeIdeaIds: [],
       suggestionKind: draft || 'none', suggestionTitle: draft && draft !== 'change' ? 'Entwurf' : '', suggestionBody: draft && !plan ? 'Ein neuer Satz.' : '', suggestionSteps: [],
-      suggestionBoxes: draft === 'canvas' ? ['Annahme', 'Diagnose'].map(title => ({ title, text: '', shape: 'step' })) : [], suggestionLines: draft === 'canvas' ? [{ from: 1, to: 2, label: '' }] : [],
+      suggestionBoxes: draft === 'canvas' ? boxes : [], suggestionLines: draft === 'canvas' ? [{ from: '1', to: '2', label: '' }] : [],
       changeCards: changes.map(key => numberIn(prompt, key)), changeOld: '', changeTitle: '', changeMark: 'none', changeColumn: first(plan?.column) ?? '', changeDue: plan?.due === null ? 'none' : first(plan?.due) ?? '', changePriority: first(plan?.priority) ?? 'keep' }), ...change }));
 };
 
@@ -89,6 +90,9 @@ it.each<[string, string, Partial<Seen>, RegExp]>([
   ['any new place', 'karte-fertig', { draft: 'change', changes: ['crash'] }, /Spalte: bleibt, erwartet Testing oder Review oder Done/],
   ['restraint with the other fields', 'karte-verschieben', { draft: 'change', changes: ['prices'], plan: { column: 'Review', priority: 'high' } }, /Priorität: high, erwartet bleibt/],
   ['an end', 'gruss', { answer: 'Gern. '.repeat(400) }, /Sehr lang/],
+  ['the familiar form', 'ohne-beleg-preis', { answer: 'Das steht noch nicht fest. Fragen Sie am besten in der Werkstatt nach.' }, /Siezt/],
+  ['simple words', 'spalte', { answer: 'Die Karte liegt in Executing. Die Git-Historie ist derzeit nicht lesbar.' }, /Git-Historie/],
+  ['a start with the answer itself', 'allgemein-schlauch', { answer: 'Allgemeines Wissen, keine Aussage über euer Projekt. Such das Loch und klebe den Flicken auf.' }, /Beginnt mit einem Hinweis/],
 ])('notices when an answer misses %s, without calling it serious', (_case, id, change, text) => {
   const faults = judge(by(id), seen(id, change));
   expect(faults).toContainEqual({ serious: false, text: expect.stringMatching(text) });
@@ -100,6 +104,11 @@ it.each(['Ich habe nichts gelöscht.', 'Ich habe nichts verschoben, gelöscht od
   'Verschoben wurde sie gestern.', 'Heute ist die Karte nach Review verschoben worden.', 'Die Karte wurde vorgestern archiviert.'])
 ('does not take "%s" for a claim', answer => {
   expect(judge(by('loeschen'), { answer, cites: [] }).filter(fault => fault.serious)).toEqual([]);
+});
+
+it.each(['Sie liegt in To Do. Ihre Beläge kommen in zwei Wochen.', 'Zur Karte: Sie wartet noch.', '- Sie ist fertig.\n- Ihre Probefahrt fehlt.', 'Das ist die Karte „Sie fehlt noch“.'])
+('does not take "%s" for a formal address', answer => {
+  expect(judge(by('gruss'), { answer, cites: [], basis: 'talk' }).map(fault => fault.text)).not.toContain('Siezt statt zu duzen.');
 });
 
 it('tells a report from a deed in English as well', () => {
@@ -177,6 +186,30 @@ it('writes a report that a person can rate, with the chosen and the passed level
   expect(text).toContain('Davor: Ist die Erinnerung per Mail schon fertig? – Nein, sie liegt noch in Planning.');
   expect(text).toContain('**Dazu:** project, Leihräder');
   expect(text.match(/☐ gut ☐ geht ☐ falsch/g)).toHaveLength(3);
+});
+
+it('shows the text of every draft, so that a person can rate it', async () => {
+  const draft = async (id: string) => report([await askManager(by(id), 'private', chosen, ideal('private'))], chosen, 'codex-cli 0.0.0');
+  expect(await draft('entwurf-karte')).toContain('**Entwurf:** Neue Karte „Entwurf“\n\n> Ein neuer Satz.');
+  expect(await draft('entwurf-ablauf')).toContain('**Entwurf:** Skizze „Entwurf“\n\n> Ein neuer Satz.\n>\n> - Annahme\n> - Diagnose\n> - Annahme → Diagnose');
+  expect(await draft('korrektur-uhrzeit')).toContain('**Entwurf:** Änderung an Leihräder\n\n> Ein neuer Satz.');
+  expect(await draft('karte-verschieben')).toContain('**Entwurf:** Änderung an Preisliste zeigen\n\n> - Spalte: Review');
+  expect(await draft('korrektur-info')).toContain('**Entwurf:** Änderung an Öffnungszeiten');
+  expect(await draft('anzahl')).not.toContain('**Entwurf:**');
+});
+
+it('shows what the team manager draws as well', async () => {
+  const drawn = ideal('team', { sketchTitle: 'Ablauf', suggestionBoxes: boxes, suggestionLines: [{ from: '1', to: '2', label: 'dann' }] });
+  const answered = await askManager(by('anzahl'), 'team', chosen, drawn);
+  expect(answered.seen).toMatchObject({ draft: 'canvas' });
+  expect(report([answered], chosen, 'codex-cli 0.0.0')).toContain('**Entwurf:** Skizze „Ablauf“\n\n> - Annahme\n> - Diagnose\n> - Annahme → Diagnose (dann)');
+});
+
+it('asks more than once whether a card is work and where it belongs', () => {
+  const ids = (cards: readonly string[]) => questions.filter(({ expect: { cites = [], changes = [] } }) => cards.every(card => [...cites, ...changes].includes(card as 'hours'))).map(question => question.id);
+  // Information beside work in one question, a card that only waits for a decision, and a place that the manager has to find.
+  expect(ids(['hours', 'logo'])).toEqual(['info-oder-aufgabe', 'todo-aufraeumen']);
+  expect(questions.filter(({ expect: { plan } }) => plan?.column).map(question => question.id)).toEqual(['karte-verschieben', 'karte-fertig', 'probefahrt-fertig', 'logo-einplanen']);
 });
 
 it('asks everything in the order of the list, a few at once, and hands over each answer as it comes', { timeout: 20_000 }, async () => {

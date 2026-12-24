@@ -26,6 +26,11 @@ export type ChatScope = 'project' | 'general' | 'open';
 
 const words = (...patterns: string[]) => new RegExp(`(?<!\\p{L})(?:${patterns.join('|')})(?!\\p{L})`, 'u');
 
+const codeWords = words('(?:quell|programm|source)?codes?', 'quelltext\\p{L}*', 'git(?:hub|lab)?', 'commits?', 'branch(?:es)?', 'merge[dns]?', 'pull ?requests?', 'repos?', 'repositor\\p{L}*', 'dateien', 'datei',
+  'änderung\\p{L}*', 'geändert', 'programmiert', 'implementiert', 'files?', 'chang(?:es?|ed)', 'implemented', 'fichiers?', 'dépôt', 'modifi\\p{L}*',
+  'код\\p{L}{0,2}', 'файл\\p{L}*', 'коммит\\p{L}*', 'репозитори\\p{L}*', 'измени\\p{L}*');
+export const mentionsCode = (texts: readonly string[]) => texts.some(text => codeWords.test(text.toLowerCase()) || /代码|文件|提交|仓库|更改|改动/u.test(text));
+
 const projectWords = words('unser\\p{L}*', 'projekt\\p{L}*', 'karten?', 'aufgaben?', 'board', 'status', 'stand', 'fertig', 'geplant', 'umgesetzt', 'offen', 'bereits', 'wurden?',
   'our', 'project', 'cards?', 'tasks?', 'finished', 'done', 'planned', 'implemented', 'notre', 'nos', 'projet', 'cartes?', 'наш\\p{L}*', 'проект\\p{L}*', 'карточк\\p{L}*');
 /** Wishes and requests for ideas can be discussed even if they mention the own project. */

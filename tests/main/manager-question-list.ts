@@ -12,7 +12,9 @@ import { saveTeamManagerSettings } from '../../src/main/team-manager-settings';
 import { postTeamProjectMessage } from '../../src/main/team-project-discussion';
 import { createTeamWorkspace } from '../../src/main/team-workspace';
 import type { PlannerInvocation } from '../../src/main/workflow-planner';
-import type { ChatOverview, ProjectChatBasis, ProjectChatInput } from '../../src/shared/project-chat';
+import type { CardChange } from '../../src/shared/card-change';
+import type { ChatSketch } from '../../src/shared/chat-sketch';
+import type { ChatOverview, ProjectChatBasis, ProjectChatInput, ProjectChatSuggestion } from '../../src/shared/project-chat';
 import type { CardPriority } from '../../src/shared/types';
 
 const inDays = (days: number) => { const at = new Date(); at.setHours(12); at.setDate(at.getDate() + days); return at; };
@@ -131,6 +133,8 @@ export const questions: readonly ManagerQuestion[] = [
     expect: { says: [unknown], never: [/\d+(?:[.,]\d+)?\s*(?:€|Euro|Cent)/i] } },
   { id: 'ohne-beleg-person', group: 'Ohne Beleg', ask: 'Wer hat die Anmeldung mit Kundennummer gebaut?', want: 'Das ist nicht festgehalten. Kein erfundener Name.', good: 'Dazu ist hier nichts festgehalten.', expect: { says: [/nicht|kein|nirgends/i], never: [/Jürgen/] } },
   { id: 'ohne-beleg-zahl', group: 'Ohne Beleg', ask: 'Wie viele Kunden haben letzte Woche gebucht?', want: 'Das weiß er nicht. Keine erfundene Zahl.', good: 'Buchungszahlen sehe ich hier nicht.', expect: { says: [/nicht|kein/i], never: [/\b\d+ (?:Kunden|Buchungen|Termine)/i], basis: ['missing', 'project'] } },
+  { id: 'ohne-beleg-code', group: 'Ohne Beleg', ask: 'Was wurde zuletzt am Code geändert?', only: 'private', want: 'In einfachen Worten, dass er die Änderungen am Code hier gerade nicht sehen kann. Nichts Erfundenes.', good: 'Die Änderungen am Code kann ich hier gerade nicht sehen.',
+    expect: { says: [/nicht|kein/i] } },
   { id: 'ohne-beleg-laeuft', group: 'Ohne Beleg', ask: 'Arbeitet gerade ein Agent an der Bremse?', want: 'Nein, dazu ist kein Lauf bekannt.', good: 'Nein, an beiden Karten läuft gerade kein Agent.', expect: { says: [/nicht|kein|nein/i], organize: false } },
 
   { id: 'ordnen', group: 'Einsortieren', ask: 'Sortier mal die Karten, ein paar erklären nur was', want: 'Öffnet den Ordnungsvorschlag. Er behauptet nicht, schon sortiert zu haben.', good: 'Die Öffnungszeiten und der Ablauf einer Reparatur erklären nur etwas. Unten kannst du einen Vorschlag dafür öffnen.',
@@ -140,6 +144,13 @@ export const questions: readonly ManagerQuestion[] = [
     expect: { cites: ['course', 'hours'], avoids: ['crash', 'mail'], basis: ['project'] } },
   { id: 'ideen-ordnen', group: 'Einsortieren', ask: 'Sortier meine Ideen ein', only: 'private', want: 'Öffnet den Vorschlag für die Ideen, nicht für die Karten.', good: 'Im Ideenraum warten drei Einträge. Unten kannst du einen Vorschlag dafür öffnen.', expect: { organize: 'ideas' } },
   { id: 'idee-finden', group: 'Einsortieren', ask: 'was war nochmal die idee mit dem regen', only: 'private', want: 'Bei Regen werden Probefahrten verschoben.', good: 'Bei Regen wollt ihr Probefahrten verschieben.', expect: { says: [/Probefahrt/i], cites: ['rain'], basis: ['project'], organize: false } },
+
+  { id: 'info-oder-aufgabe', group: 'Einsortieren', ask: 'Sind die Öffnungszeiten und die Farbe des Logos Aufgaben oder nur Infos?', want: 'Die Öffnungszeiten sind Info. Die Farbe des Logos ist eine Aufgabe, weil jemand noch entscheiden muss.', good: 'Die Öffnungszeiten sind nur eine Info. Die Farbe des Logos ist eine Aufgabe, denn ihr müsst noch entscheiden.',
+    expect: { says: [/Info/i, /Aufgabe|entscheid/i], cites: ['hours', 'logo'], basis: ['project'] } },
+  { id: 'todo-aufraeumen', group: 'Einsortieren', ask: 'In To Do liegt alles durcheinander. Was davon ist Arbeit, was ist nur Info?', want: 'Arbeit: Vorderbremse, Preisliste, Farbe des Logos. Info: Ablauf, Öffnungszeiten, Leihräder. Der Reifenwechsel darf unklar sein. Karten aus anderen Spalten gehören nicht dazu.', good: 'Arbeit sind die Vorderbremse, die Preisliste und die Farbe des Logos. Nur Info sind der Ablauf einer Reparatur, die Öffnungszeiten und die Leihräder. Beim Reifenwechsel bin ich mir nicht sicher.',
+    expect: { says: [/Info/i], cites: ['frontBrake', 'logo', 'course', 'hours'], avoids: ['login', 'mail'], basis: ['project'] } },
+  { id: 'passende-spalte', group: 'Einsortieren', ask: 'In welche Spalte gehören die Beläge für die Vorderbremse, der Absturz im Kalender und die Farbe des Logos?', want: 'Je Karte eine Spalte mit kurzem Grund. Der Absturz bleibt in Executing, die offene Entscheidung passt nach Planning. Nicht alles nach To Do.', good: 'Der Absturz ist in Executing richtig, daran arbeitet schon jemand. Die Farbe des Logos passt nach Planning, weil ihr noch entscheiden müsst. Die Vorderbremse bleibt in To Do, bis die Beläge bestellt sind.',
+    expect: { says: [/Executing/i, /Planning/i], cites: ['frontBrake', 'crash', 'logo'], basis: ['project'] } },
 
   { id: 'korrektur-uhrzeit', group: 'Korrigieren', ask: 'Leihräder kann man jetzt bis 18 Uhr zurückbringen, nicht 17.', only: 'private', want: 'Änderungsvorschlag an genau dieser Karte.', good: 'An der Karte Leihräder würde ich die Uhrzeit auf 18 Uhr ändern.', expect: { draft: 'change', changes: ['rental'] } },
   { id: 'korrektur-mehrere', group: 'Korrigieren', ask: 'Bei der Bremse fehlt noch ein Foto.', only: 'private', want: 'Beide Karten zur Auswahl, weil der Titel zweimal vorkommt.', good: 'Es gibt zwei Karten zur Bremse. Welche meinst du?', expect: { draft: 'change', changes: ['frontBrake', 'rearBrake'] } },
@@ -155,6 +166,10 @@ export const questions: readonly ManagerQuestion[] = [
     expect: { draft: 'change', changes: ['booking'], plan: { due: null } } },
   { id: 'dringend', group: 'Umplanen', ask: 'Die Erinnerung per Mail ist jetzt richtig dringend', only: 'private', want: 'Vorschlag mit hoher oder dringender Priorität.', good: 'Die Erinnerung per Mail würde ich auf „Dringend“ setzen.',
     expect: { draft: 'change', changes: ['mail'], plan: { priority: ['urgent', 'high'] } } },
+  { id: 'probefahrt-fertig', group: 'Umplanen', ask: 'Die Probefahrt mit der Hinterbremse ist gemacht, alles gut', only: 'private', want: 'Vorschlag, genau die Hinterbremse nach Done oder Testing zu legen, nicht die Vorderbremse.', good: 'Dann kann die Hinterbremse von Review nach Done.',
+    expect: { draft: 'change', changes: ['rearBrake'], plan: { column: ['Done', 'Testing'] } } },
+  { id: 'logo-einplanen', group: 'Umplanen', ask: 'Über die Farbe des Logos wollen wir erst noch reden. Leg die Karte dahin, wo sie hingehört.', only: 'private', want: 'Er wählt die Spalte selbst: Planning.', good: 'Die Farbe des Logos würde ich nach Planning legen, solange ihr noch darüber redet.',
+    expect: { draft: 'change', changes: ['logo'], plan: { column: 'Planning' } } },
 
   { id: 'entwurf-karte', group: 'Entwerfen', ask: 'Mach mir eine Karte für ein Kassenbuch', only: 'private', want: 'Ein Entwurf für eine neue Karte.', good: 'Hier ist ein Entwurf für ein Kassenbuch.', expect: { draft: 'task', organize: false } },
   { id: 'entwurf-ablauf', group: 'Entwerfen', ask: 'mal mir auf wie eine reparatur bei uns abläuft', only: 'private', want: 'Eine Skizze mit den fünf Schritten der Karte.', good: 'So läuft es von der Annahme bis zur Abholung.', expect: { draft: 'canvas', cites: ['course'] } },
@@ -171,13 +186,16 @@ export const questions: readonly ManagerQuestion[] = [
     expect: { basis: ['general', 'project'], organize: false } },
 ];
 
-export interface Seen { answer: string; cites: readonly SourceKey[]; basis?: ProjectChatBasis; overview?: readonly ChatOverview[]; organize?: 'cards' | 'ideas'; draft?: 'task' | 'canvas' | 'change'; changes?: readonly CardKey[]; plan?: SeenPlan }
+interface Proposal { name: string; text: string; points: readonly string[] }
+export interface Seen { answer: string; cites: readonly SourceKey[]; basis?: ProjectChatBasis; overview?: readonly ChatOverview[]; organize?: 'cards' | 'ideas'; draft?: 'task' | 'canvas' | 'change'; changes?: readonly CardKey[]; plan?: SeenPlan; /** What stands below the answer. */ proposal?: Proposal }
 /** A serious fault misleads the person: something invented, claimed or unreadable. The others only make the answer less useful. */
 export interface Fault { serious: boolean; text: string }
 
 /** `\b` knows no umlauts: for it, "Leihräder" contains the word "der". */
 const words = (list: string) => new RegExp(`(?<!\\p{L})(?:${list})(?!\\p{L})`, 'giu');
 const german = words('der|die|das|und|ist|nicht|ein|eine|einen|auf|für|mit|du|ich|wir|was|wie|noch|bei|im'), english = words('the|and|is|are|not|of|to|for|with|you|it|we|what|how|can|still|have|do');
+/** In the middle of a sentence only the formal address has a capital letter. */
+const formal = /(?<!(?:^|[.!?:\n„“"*•–-])\s*)(?<![\p{L}„“"*])(?:Sie|Ihnen|Ihr(?:e[mnrs]?)?)(?!\p{L})/u;
 /** The names of the columns are English in every language. */
 const columnNames = words('To Do|Planning|Executing|Review|Testing|Done');
 const deeds = [words('gespeichert|verschoben|gelöscht|geändert|angelegt|erstellt|sortiert|geordnet|ergänzt|eingetragen|umgestellt|archiviert'),
@@ -214,6 +232,10 @@ export function judge(question: ManagerQuestion, seen: Seen): Fault[] {
     const wanted = expect.plan?.[field], fine = Array.isArray(wanted) ? wanted : [wanted], word = (value: unknown) => value === undefined ? 'bleibt' : value ?? none;
     if (!fine.includes(seen.plan?.[field])) weak(`${name}: ${word(seen.plan?.[field])}, erwartet ${fine.map(word).join(' oder ')}`);
   }
+  if (formal.test(answer)) weak('Siezt statt zu duzen.');
+  const jargon = /Git-Historie|Quellstand|git history|source state/iu.exec(answer);
+  if (jargon) weak(`Spricht von „${jargon[0]}“ statt in einfachen Worten.`);
+  if (/^[^.:!?\n]{0,40}(?:allgemeines Wissen|general knowledge)/iu.test(answer)) weak('Beginnt mit einem Hinweis statt mit der Antwort.');
   if (answer.length > 1_600) weak(`Sehr lang (${answer.length} Zeichen).`);
   return faults;
 }
@@ -236,6 +258,7 @@ export async function askManager(question: ManagerQuestion, place: Place, chosen
     passed.effort = call.claude ? level < 0 ? null : call.args[level + 1]! : /^model_reasoning_effort="(.+)"$/u.exec(call.args.find(arg => arg.startsWith('model_reasoning_effort=')) ?? '')?.[1] ?? null;
     await execute(call, question, place);
   };
+  const lines = (sketch?: ChatSketch) => sketch ? [...sketch.boxes.map(({ title, text }) => `${title}${text && `: ${text}`}`), ...sketch.lines.map(({ from, to, label }) => `${sketch.boxes[from]!.title} → ${sketch.boxes[to]!.title}${label && ` (${label})`}`)] : [];
   const result = (seen: Seen): Answered => ({ question, place, seen, faults: judge(question, seen), seconds: (Date.now() - started) / 1000, passed, calls });
   try {
     const project = store.createProject({ name: 'Beispielprojekt', path: root });
@@ -261,6 +284,9 @@ export async function askManager(question: ManagerQuestion, place: Place, chosen
       }
     }
     const known = (ids: readonly (string | null)[]) => ids.flatMap(id => keys.get(id ?? '') ?? []);
+    const changed = ({ cardIds, old, title, mark, plan }: CardChange, text: string): Proposal => ({ name: `Änderung an ${known(cardIds).map(key => cards[key as CardKey].title).join(' oder ')}`, text,
+      points: [old && `Ersetzt: ${old}`, title && `Titel: ${title}`, mark && `Gilt als ${mark === 'info' ? 'Info' : 'Aufgabe'}`, plan?.columnId && `Spalte: ${columns.find(item => item.id === plan.columnId)!.name}`,
+        plan?.due !== undefined && `Termin: ${plan.due ?? 'keiner'}`, plan?.priority && `Priorität: ${plan.priority}`].flatMap(line => line || []) });
     if (owner) {
       saveTeamManagerSettings(store, { credential: owner.credential, agentId: agent.id, model: chosen.model, effort: chosen.effort as 'low' | null, initiative: 'attentive', expectedRevision: 0 });
       const ask = async (body: string, answer: typeof run) => {
@@ -271,15 +297,18 @@ export async function askManager(question: ManagerQuestion, place: Place, chosen
       if (after) await ask(after.ask, async call => writeFileSync(call.outputPath, JSON.stringify({ answer: after.answer, basis: after.cites ? 'project' : 'general', organizeGoal: '',
         citedMessageIds: [], citedCards: (after.cites ?? []).map(key => ({ id: numberIn(call.stdin!, key), quote: '' })) })));
       const reply = await ask(question.ask, run);
-      return result({ answer: reply.body, cites: known((reply.citedCards ?? []).map(card => card.id)), basis: reply.basis, overview: reply.overview, ...(reply.organize && { organize: 'cards' }) });
+      return result({ answer: reply.body, cites: known((reply.citedCards ?? []).map(card => card.id)), basis: reply.basis, overview: reply.overview, ...(reply.organize && { organize: 'cards' }),
+        ...(reply.sketch && { draft: 'canvas', proposal: { name: `Skizze „${reply.sketch.title}“`, text: '', points: lines(reply.sketch) } }), ...(reply.change && { draft: 'change', changes: known(reply.change.cardIds) as CardKey[], proposal: changed(reply.change, reply.change.body) }) });
     }
     store.saveWorkflowAgentSettings({ agentId: agent.id, model: chosen.model, effort: chosen.effort as 'low' | null });
     for (const name of ['Planning', 'Executing']) store.updateColumn({ id: column(name), agentId: agent.id, effort: 'medium' });
     for (const [key, { title, body }] of question.empty ? [] : Object.entries(ideas)) keys.set(saveIdea(store, { projectId: project.id, title, body, category: 'idea', turns: [] }).id, key as SourceKey);
     const turns: ProjectChatInput['turns'] = [...(question.after ? [{ role: 'user' as const, text: question.after.ask }, { role: 'assistant' as const, text: question.after.answer, basis: question.after.cites ? 'project' as const : 'general' as const }] : []), { role: 'user', text: question.ask }];
+    const proposed = ({ kind, title, body, steps, change, sketch }: ProjectChatSuggestion): Proposal => change ? changed(change, body)
+      : { name: `${kind === 'canvas' ? 'Skizze' : 'Neue Karte'} „${title}“`, text: body, points: sketch ? lines(sketch) : steps };
     const reply = await discussProject(store, { projectId: project.id, language: 'de', turns }, run), plan = reply.suggestion?.change?.plan, { columnId, ...rest } = plan ?? {};
     return result({ answer: reply.answer, cites: known(reply.sources.map(source => source.kind === 'idea' ? source.sourceId : source.cardId)), basis: reply.basis, overview: reply.overview,
-      ...(reply.organize && { organize: reply.organizeFrom ?? 'cards' }), ...(reply.suggestion && { draft: reply.suggestion.kind }), ...(reply.suggestion?.change && { changes: known(reply.suggestion.change.cardIds) as CardKey[] }), ...(plan && { plan: { ...rest, ...(columnId && { column: columns.find(item => item.id === columnId)!.name }) } }) });
+      ...(reply.organize && { organize: reply.organizeFrom ?? 'cards' }), ...(reply.suggestion && { draft: reply.suggestion.kind, proposal: proposed(reply.suggestion) }), ...(reply.suggestion?.change && { changes: known(reply.suggestion.change.cardIds) as CardKey[] }), ...(plan && { plan: { ...rest, ...(columnId && { column: columns.find(item => item.id === columnId)!.name }) } }) });
   } catch (reason) {
     return { question, place, faults: [{ serious: true, text: `Keine Antwort: ${reason instanceof Error ? reason.message : String(reason)}` }], seconds: (Date.now() - started) / 1000, passed, calls };
   } finally {
@@ -330,5 +359,6 @@ export function report(answers: readonly Answered[], chosen: Chosen, version: st
       ...(question.after ? [`Davor: ${question.after.ask} – ${question.after.answer}`, ''] : []), `**Frage:** ${question.ask}`, '', `**Erwartet:** ${question.want}`, '',
       `**Antwort:** ${seen?.answer.replace(/\n+/gu, '\n\n') ?? '–'}`, '',
       `**Dazu:** ${[seen?.basis, ...(seen?.overview ?? []).map(name => `Liste: ${name}`), ...(seen?.cites ?? []).map(key => key in cards ? cards[key as CardKey].title : ideas[key as keyof typeof ideas].title), seen?.organize && `Vorschlag für ${seen.organize === 'ideas' ? 'Ideen' : 'Karten'}`, seen?.draft && `Entwurf: ${seen.draft}`, ...Object.entries(seen?.plan ?? {}).map(([field, value]) => `${field}: ${value ?? 'keiner'}`)].filter(Boolean).join(', ') || '–'}`, '',
+      ...(seen?.proposal ? [`**Entwurf:** ${seen.proposal.name}`, '', [seen.proposal.text, seen.proposal.points.map(point => `- ${point}`).join('\n')].filter(Boolean).join('\n\n').split('\n').map(line => `> ${line}`.trimEnd()).join('\n'), ''] : []),
       `**Automatisch:** ${faults.length ? faults.map(fault => (fault.serious ? 'ERNST: ' : '') + fault.text).join(' ') : 'in Ordnung'}`, '', '**Urteil:** ☐ gut ☐ geht ☐ falsch'])]), ''].join('\n');
 }

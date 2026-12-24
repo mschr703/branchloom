@@ -66,6 +66,35 @@ it('tells the agent the language of the app for a message that does not show one
   for (const message of ['hey', 'Was fällt dir auf?']) expect((await ask(message, {})).prompts[0]).toMatch(/such as “hey” or “ok”, use the language of the conversation before it, otherwise German\./);
 });
 
+it('repeats the language right before the conversation, after all the cards, and keeps to “du” in German', async () => {
+  const { ask } = fixture(shop);
+  for (const message of ['Where is the storage?', 'hey']) {
+    const before = (await ask(message, {})).prompts[0]!.split('\n\nConversation: ')[0]!.split('\n\n');
+    expect(before.at(-1)).toBe('The answer follows the language of the last user message, not that of the material above. Do not add a translation.');
+    expect(before[1]).toMatch(/^Answer in the language of the last user message\..*In German, say “du”.*never “Sie”\.$/u);
+  }
+});
+
+it.each(['Wo liegt die Karte mit dem Lager?', 'Wer hat das Lager gebaut?', 'was ist gestern so passiert', 'How does our storage work?', 'In welcher Branche spielt das?', 'Wo steht der Report zum Gitter?'])
+('does not bother the manager with the state of the code for "%s"', async message => {
+  const { ask } = fixture(shop);
+  expect((await ask(message, {})).prompts[0]).not.toMatch(/index state|cannot be read|Git-Historie|git-unavailable/i);
+});
+
+it.each(['Was wurde im Code geändert?', 'Welche Dateien gehören zum Lager?', 'Which commits belong to the storage?', 'Quels fichiers ont été modifiés ?', 'Что изменилось в коде?', '代码改了什么？'])
+('says in plain words that the code cannot be read when "%s" asks for it', async message => {
+  const { ask } = fixture(shop);
+  const prompt = (await ask(message, {})).prompts[0]!;
+  expect(prompt).toContain('The code and its changes cannot be read on this device right now.');
+  expect(prompt).not.toMatch(/Git-Historie|git-unavailable/);
+});
+
+it.each(['Wie macht man eigentlich ein Tutorial für unser Spiel?', 'Wie flickt man einen Schlauch?'])
+('lets the answer to "%s" begin with the answer and leaves the note about its origin to the app', async message => {
+  const { ask } = fixture(shop);
+  expect((await ask(message, { basis: 'general' })).prompts[0]).toContain('The app marks an answer with basis general as general knowledge, so begin with the answer itself');
+});
+
 it.each(['Sortier mal bitte die Karten', 'Wie funktioniert unser Inventar?', 'Was ist fertig?'])
 ('asks the manager about "%s" in an empty project and says that the board is empty', async message => {
   const { ask } = fixture();

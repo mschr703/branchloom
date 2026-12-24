@@ -16,7 +16,7 @@ import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import { asksForProjectPlan, MAX_DETAILED_PLANNING_CARDS, planningCardCatalog } from './project-card-context';
 import { redactSensitiveText, sharedTeamTitle } from './sensitive-content';
 import { BOARD_SOURCE, boardContext, localDay, modelText, type BoardContext } from './project-board-context';
-import { boardPrompt, correctionFor, DAYS, HOW_TO_TALK, INFO_OR_TASK, NO_ACTION, organizeGoal, organizeRule, replyLanguage, today, withTitles } from './manager-prompt';
+import { boardPrompt, correctionFor, DAYS, GENERAL_KNOWLEDGE, HOW_TO_TALK, INFO_OR_TASK, languageReminder, NO_ACTION, organizeGoal, organizeRule, replyLanguage, today, withTitles } from './manager-prompt';
 import { projectChatBases, type ProjectChatBasis } from '../shared/project-chat';
 import { describeSketch, openSketch, readSketch, type TitledSketch } from '../shared/chat-sketch';
 import { checkedManagerChange, TEAM_CHANGE_TEXT, type ManagerCardChange } from '../shared/team-card-change';
@@ -264,7 +264,7 @@ function managerPrompt(question: string, { source, messages, replies }: HumanCon
     `Every statement about this project needs basis project and its evidence: ${describes ? 'cards in citedCards' : 'card IDs in citedCardIds'}, or the IDs of supplied messages in citedMessageIds. Cite "${BOARD_SOURCE}" like a card for a statement about the whole board such as a count. The app shows the links separately, so never write IDs in the answer. Name cards by title. Decide which cards are relevant and cite at most ${MAX_CITED_CARDS}.`,
     'When one card answers the question, answer from it and do not ask which card was meant. Only when the supplied text cannot decide between several cards, name them and ask which one.',
     'If the project does not contain what was asked, use basis missing. Say in your own words what you found, what is missing and what would help.',
-    'A general question needs no project evidence. Answer it from general knowledge with basis general, even when no card is supplied. Say in the answer which part is general knowledge and not a statement about this project, and cite no card for it. Use basis talk for greetings, thanks and ordinary conversation.',
+    'A general question needs no project evidence. Answer it from general knowledge with basis general, even when no card is supplied. Cite no card for it. Use basis talk for greetings, thanks and ordinary conversation. ' + GENERAL_KNOWLEDGE,
     organizeRule('that whoever may plan this project can start a proposal below'),
     INFO_OR_TASK,
     teamChangeRule(describes),
@@ -300,6 +300,7 @@ function managerPrompt(question: string, { source, messages, replies }: HumanCon
       agreements: agreements.map(group => ({ ...group, cards: group.cards.map(reference) })) })}`,
     `Project cards (${cards.length}, ${catalog.partial ? 'partial inventory' : board ? 'selected matches' : 'complete compact inventory'}): ${JSON.stringify(cards.map(card => ({ ...card,
       ...(numbers.has(card.id) && { boardId: numbers.get(card.id) }) })))}`,
+    languageReminder('the team question'), `Team question again: ${JSON.stringify(question)}`,
   ].join('\n\n');
 }
 

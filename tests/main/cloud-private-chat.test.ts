@@ -254,6 +254,10 @@ it('knows the day in both kinds of question and which card a person marked as fi
   await f.ask(first.ticket, 'Welche Karten im Projekt sind überfällig?');
   const [hello, late] = f.run.mock.calls.map(call => call[2]);
   for (const prompt of [hello, late]) expect(prompt).toContain('Today is Wednesday, 2026-12-23.');
+  for (const prompt of [hello, late]) {
+    expect(prompt).toContain('The app marks an answer with basis general as general knowledge, so begin with the answer itself');
+    expect(prompt!.split('\n\n').at(-2)).toMatch(/^The answer follows the language of the last user message,/);
+  }
   expect(hello).not.toContain('Waterwheel');
   const { cards } = JSON.parse(/^Board: (.*)$/mu.exec(late!)![1]!) as { cards: object[] };
   expect(cards).toEqual([expect.objectContaining({ title: 'Waterwheel', due: '2026-12-21' }), expect.objectContaining({ title: 'Unrelated card', done: '2026-12-22' })]);

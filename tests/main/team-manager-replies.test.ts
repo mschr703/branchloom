@@ -172,7 +172,7 @@ it.each([
       expect(call.stdin).toContain(cards[0]!.id);
       expect(call.stdin).toContain(cards.at(-1)!.id);
       expect(call.stdin).not.toContain('Host-only detail');
-      const catalog = JSON.parse(call.stdin!.split('Project cards (30, complete compact inventory): ')[1]!) as
+      const catalog = JSON.parse(call.stdin!.split('Project cards (30, complete compact inventory): ')[1]!.split('\n\n')[0]!) as
         Array<{ id: string; detailsIncluded: boolean }>;
       expect(catalog.map((card) => card.id)).toEqual(cards.map((card) => card.id));
       expect(catalog.filter((card) => card.detailsIncluded)).toHaveLength(20);
