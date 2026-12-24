@@ -33,8 +33,10 @@ export interface ResultDetailActions {
 }
 
 /** One run in full: its own report, its recorded numbers, and only the steps that are possible now. */
-export function ResultDetail({ facts, stage, projectId, language, actions, children, headingRef }: {
+export function ResultDetail({ facts, stage, projectId, language, actions, teamReport, children, headingRef }: {
   facts: ResultFacts; stage: ResultStage; projectId: string; language: LanguagePreference; actions: ResultDetailActions;
+  /** Reads what a run of a member left on the team server. */
+  teamReport?: ReactNode;
   /** Records that need the whole history, such as the check and an earlier run. */
   children: ReactNode; headingRef?: Ref<HTMLHeadingElement>;
 }) {
@@ -82,8 +84,8 @@ export function ResultDetail({ facts, stage, projectId, language, actions, child
       : <RunChanges projectId={projectId} sessionId={item.sessionId!} language={language} />}</div>}
     <section>
       <h4>{t('report')}</h4>
-      {report ? <ResultReport key={item.id} text={report} language={language} />
-        : <p className="result-quiet">{item.source === 'team' && item.detail ? <bdi>{item.detail}</bdi> : t('noReport')}</p>}
+      {teamReport ?? (report ? <ResultReport key={item.id} text={report} language={language} />
+        : <p className="result-quiet">{item.source === 'team' && item.detail ? <bdi>{item.detail}</bdi> : t('noReport')}</p>)}
     </section>
     {!!result?.commits?.length && <section>
       <h4>{t('commits')}<span>{result.commitCount}</span></h4>

@@ -12,6 +12,7 @@ import { projectResultCopy } from './project-result-copy';
 import { feedCopy, reportTeaser } from './agent-feed-copy';
 import { LineCounts, ResultDetail } from './ResultDetail';
 import { groupText, resultReviewText, stageText } from './result-review-language';
+import { TeamRunReport } from './TeamRunReport';
 import { ResultStageIcon } from './ResultStageIcon';
 import './result-overview.css';
 
@@ -144,6 +145,7 @@ export function ResultOverview(props: Props) {
   const { row, facts, stage } = current;
   const { item } = row;
   const local = item.source === 'local';
+  const teamCard = teamHistory?.resultCards.find(card => card.id === item.cardId);
   const ask = onWork && canReact(item, !snapshot?.team, !!props.feed?.unavailable);
   const earlier = item.state !== 'update' && history.find(({ item: prior }) =>
     prior.superseded && prior.canOpenCard !== false && prior.source === item.source && prior.cardId === item.cardId &&
@@ -179,7 +181,9 @@ export function ResultOverview(props: Props) {
         props.feed?.loadMore?.();
       }}>{copy.more}</button>}
     </div>
-    <ResultDetail key={[item.cardId, item.sessionId, item.runId].join()} facts={facts} stage={stage} projectId={projectId} language={language} headingRef={heading} actions={{
+    <ResultDetail key={[item.cardId, item.sessionId, item.runId].join()} facts={facts} stage={stage} projectId={projectId} language={language} headingRef={heading}
+      teamReport={remote && item.source === 'team' && item.runId && teamCard ? <TeamRunReport scope={teamHistory!.scope} cardId={item.cardId} cardRevision={teamCard.revision}
+        runId={item.runId} language={language} /> : undefined} actions={{
       onBack: () => { move.current = 'list'; setPicked(item.cardId); setOpened(false); },
       onOpenCard: () => onOpenCard(item.cardId),
       onCheck: local && item.qaReportId && onCheck ? () => onCheck(item.cardId, item.qaReportId!) : undefined,

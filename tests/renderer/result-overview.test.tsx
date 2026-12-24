@@ -124,3 +124,50 @@ it('separates sources, filters hidden runs and uses only checks shared for each 
   render({ ...options, remote: { ...remote, expectedMemberId: 'other' } });
   expect(host.textContent).toBe('');
 });
+
+/** A finished run of a member as the results page of a shared project shows it. */
+function shared(answer: () => Promise<unknown>) {
+  const { render, host } = setup();
+  const teamRunHandoff = vi.fn(answer);
+  vi.stubGlobal('studio', { teamRunHandoff });
+  const remote = { workspaceId: 'space', projectId, expectedMemberId: 'member' };
+  const items = [{ id: 'team:run', source: 'team' as const, runId: 'run', projectId, cardId, agentName: 'Nino', cardTitle: 'Map', at: at(1), state: 'finished' as const, label: 'Done' }];
+  const show = async (revision = 4) => { render({ remote, items, language: 'de', feed: { evidence: [], pulse: { team: remote } } as unknown as Props['feed'],
+    teamHistory: { scope: remote, resultCards: [{ id: cardId, title: 'Map', revision }], entries: [] as unknown[] } as Props['teamHistory'] }); await act(async () => undefined); };
+  return { host, show, teamRunHandoff };
+}
+const handoff = { runId: 'run', startedAt: at(0), endedAt: at(1), finished: true, edited: false,
+  notes: { new: 'Die Karte hat jetzt Farben.', use: 'Farben stehen in colors.ts.', checked: 'Alle Tests laufen.', open: 'Nichts.' },
+  git: { head: 'a'.repeat(40), committed: true, dirty: false, files: ['colors.ts'], fileCount: 1 } };
+
+it('shows the report of a team run with its four texts, the same that the card shows', async () => {
+  const { host, show, teamRunHandoff } = shared(async () => handoff);
+  await show();
+  expect(teamRunHandoff).toHaveBeenCalledWith({ workspaceId: 'space', projectId, expectedMemberId: 'member', cardId, expectedRevision: 4 });
+  for (const text of Object.values(handoff.notes)) expect(host.textContent).toContain(text);
+  expect(host.textContent).toContain('colors.ts');
+  expect(host.textContent).not.toContain('kein Bericht');
+});
+
+it('never shows the report of another run and does not claim that none was saved', async () => {
+  const { host, show } = shared(async () => ({ ...handoff, runId: 'other' }));
+  await show();
+  expect(host.textContent).toContain('Zu diesem Lauf ist hier kein Bericht zu sehen.');
+  expect(host.textContent).not.toMatch(/Farben|gespeichert/);
+});
+
+it('says who may read reports instead of calling them missing', async () => {
+  const { host, show } = shared(async () => { throw Error('Team action is not permitted.'); });
+  await show();
+  expect(host.textContent).toContain('Berichte lesen nur Mitglieder, die in diesem Projekt Agenten starten dürfen.');
+});
+
+it('reads the report again after the card has changed', async () => {
+  let known = 5;
+  const { host, show } = shared(async () => { if (known !== 4) throw Error('Card changed. Reload before applying this team action.'); return handoff; });
+  await show(3);
+  expect(host.textContent).toContain('kein Bericht zu sehen');
+  known = 4;
+  await show(4);
+  expect(host.textContent).toContain('Die Karte hat jetzt Farben.');
+});
