@@ -757,7 +757,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
     enabled: canArrange, busy: moving || positions.busy, onMove: positions.move,
   });
   const { drag, movable, allowed, control, feedback: moveFeedback, onKeyDown, openMove, moveNow, movedId } = useTeamBoardMoves({
-    workspaceId, projectId, memberId: ownMemberId, board, language, reload,
+    workspaceId, projectId, memberId: ownMemberId, board, language, reload, openCardId: selectedId,
     enabled: canManage && !selection.selecting && !positions.busy && !tableSaving,
     canStart: !!rights?.canStartAgent, busyCardIds: busyWorkerCards, onSending: setMoving,
   });

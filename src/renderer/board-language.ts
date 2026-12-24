@@ -379,6 +379,7 @@ const labels = {
     ru: 'Количество изменений — {0}. Агенты не запустятся.',
   },
   setPriority: { de: 'Priorität setzen', en: 'Set priority', fr: 'Définir la priorité', 'zh-CN': '设置优先级', ru: 'Установить приоритет' },
+  closeNotice: { de: 'Meldung schließen', en: 'Close message', fr: 'Fermer le message', 'zh-CN': '关闭消息', ru: 'Закрыть сообщение' },
   cannotMove: {
     de: '„{0}“ konnte nicht verschoben werden.',
     en: 'Could not move “{0}”.',

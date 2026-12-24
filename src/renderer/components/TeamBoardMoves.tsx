@@ -20,6 +20,8 @@ type Lane = CollaborativeTeamBoard['columns'][number];
 type Move = { card: Item; to: string; memberId: string; mutationId: string };
 type Options = {
   board: CollaborativeTeamBoard | null; workspaceId: string; projectId: string; memberId: string | null;
+  /** The open card. A notice is only about one card and does not follow the person to the next one. */
+  openCardId: string | null;
   enabled: boolean; canStart: boolean; onSending: (value: boolean) => void; busyCardIds: string[]; language: LanguagePreference; reload: () => Promise<void>;
 };
 
@@ -56,10 +58,10 @@ function MoveChoice({ card, target, columns, all, cancel, confirm, language }: {
   </dialog>;
 }
 
-export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, enabled, canStart, language, reload, onSending, busyCardIds }: Options) {
+export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, openCardId, enabled, canStart, language, reload, onSending, busyCardIds }: Options) {
   const t = boardLabels(language);
   const [choice, setChoice] = useState<Move | null>(null);
-  const [feedback, setFeedback] = useState<{ text: string; failed: boolean; quiet?: boolean } | null>(null);
+  const [feedback, setFeedback] = useState<{ text: string; cardId: string; failed: boolean; quiet?: boolean; wanted?: string } | null>(null);
   const pending = useRef<Move | null>(null);
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -79,6 +81,11 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
     if (!active || (choice && !available(choice))) setChoice(null);
   }, [active, board, memberId, choice, canStart]);
   useEffect(() => { pending.current = null; setFeedback(null); }, [memberId]);
+  useEffect(() => { setFeedback(current => current?.cardId === openCardId ? current : null); }, [openCardId]);
+  // The card reached its column after all, so nothing is left to check.
+  useEffect(() => {
+    if (feedback?.wanted && board?.cards.find(card => card.id === feedback.cardId)?.columnId === feedback.wanted) setFeedback(null);
+  }, [board, feedback]);
   // The card leaves its old column together with the focus. Go on at its new place, but never interrupt anything else.
   useEffect(() => {
     const target = follow.current;
@@ -117,7 +124,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
       const view = teamAgentOf({ columns }, card, to);
       const kept = view?.replaces ? ' ' + cardAgentCopy(language)('moved', { card: card.title, agent: teamAgentName(language, view.setting),
         other: teamAgentName(language, view.replaces), column: target.name }) : '';
-      setFeedback({ text: t('moved', card.title, target.name, suffix) + kept, failed: state === 'failed', quiet: !state && !kept });
+      setFeedback({ cardId: card.id, text: t('moved', card.title, target.name, suffix) + kept, failed: state === 'failed', quiet: !state && !kept });
       return true;
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason);
@@ -128,7 +135,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
         : message.includes(TEAM_AGENT_UNRELEASED) ? cardAgentCopy(language)('hostBlocks', { agent: card.agent ? teamAgentName(language, card.agent) : '' })
         : message.includes(TEAM_PHASE_APPROVAL) ? teamFailure(reason, language)
         : t('cannotMove', card.title);
-      setFeedback({ text, failed: true });
+      setFeedback({ cardId: card.id, text, failed: true, wanted: to });
       return false;
     } finally {
       // Read the authoritative position on success, on conflicts and when the reply was lost.
@@ -146,7 +153,7 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
   }
   async function move(card: Item, to: string): Promise<boolean> {
     const intent = begin(card, to);
-    if (!available(intent)) { setFeedback({ text: t('teamMoveStale'), failed: true }); return false; }
+    if (!available(intent)) { setFeedback({ cardId: card.id, text: t('teamMoveStale'), failed: true }); return false; }
     if (columns.find(c => c.id === to)?.startsAgent || teamApproval(board!.columns, card, to)) {
       setChoice(intent);
       return false;
@@ -156,7 +163,8 @@ export function useTeamBoardMoves({ board, workspaceId, projectId, memberId, ena
   const drag = useBoardCardDrag(board?.cards ?? [], move, { enabled: active && !busy && !choice,
     canLift: movable, canDrop: allowed });
   const result = feedback && <p className={feedback.failed ? 'inline-error' : feedback.quiet ? 'sr-only' : 'inline-note'}
-    role={feedback.failed ? 'alert' : 'status'}>{feedback.text}</p>;
+    role={feedback.failed ? 'alert' : 'status'}>{feedback.text}{feedback.failed && <>{' '}
+    <button type="button" className="text-button" onClick={() => setFeedback(null)}>{t('closeNotice')}</button></>}</p>;
   const control = <>
     {choice && available(choice) && <MoveChoice language={language} card={choice.card} target={choice.to} all={board!.columns}
       columns={columns.filter(c => c.id !== choice.card.columnId)} cancel={() => setChoice(null)}

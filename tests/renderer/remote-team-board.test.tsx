@@ -2458,6 +2458,59 @@ it('does not use a newer revision when a shared update arrives during a drag', a
   } finally { await view.cleanup(); }
 });
 
+it('shows a failed move with its own card only and lets the person close it', async () => {
+  const view = setup(true);
+  const other = { ...board.cards[0]!, id: uuid('000000000323'), title: 'Review drafts' };
+  view.teamBoard.mockResolvedValue({ ...sharedLanes, cards: [board.cards[0], other] });
+  const move = vi.fn().mockRejectedValue(new Error('Card changed. Reload before applying this team action.'));
+  window.studio.moveTeamCard = move;
+  const notice = () => [...view.host.querySelectorAll('[role=alert]')].find(item => item.textContent!.includes('Die Karte hat sich geändert.'));
+  const press = (button?: HTMLButtonElement | null) => act(async () => button!.click());
+  const open = (title: string) => press([...view.host.querySelectorAll<HTMLButtonElement>('.task-card')].find(item => item.textContent!.includes(title)));
+  const close = () => press(view.host.querySelector<HTMLButtonElement>('.remote-card-head-actions > .icon-button'));
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    const { button, lane, drag } = cardGesture(view);
+    const fail = async () => { await drag(button(), 'dragstart'); await drag(lane(secondLane.id), 'drop'); expect(notice()).toBeDefined(); };
+    await fail();
+    await open('Build sign-in');
+    expect(view.host.querySelector('.remote-card-notice')?.contains(notice()!)).toBe(true);
+    await close();
+    expect(notice()).toBeUndefined();
+
+    await fail();
+    await open('Review drafts');
+    expect(notice()).toBeUndefined();
+    await close();
+    expect(notice()).toBeUndefined();
+
+    await fail();
+    await press(notice()!.querySelector('button'));
+    expect(notice()).toBeUndefined();
+  } finally { await view.cleanup(); }
+});
+
+it('drops the open question about a move once the card arrived in its column', async () => {
+  const view = setup(true);
+  view.teamBoard.mockResolvedValue(sharedLanes);
+  window.studio.moveTeamCard = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'studio:moveTeamCard': Error: Coordinator is unavailable."));
+  const refresh = () => act(async () => view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click());
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    const { button, lane, drag } = cardGesture(view);
+    await drag(button(), 'dragstart');
+    await drag(lane(secondLane.id), 'drop');
+    expect(view.host.textContent).toContain('Der Spaltenwechsel ist noch unbestätigt.');
+    await refresh();
+    expect(view.host.textContent).toContain('Der Spaltenwechsel ist noch unbestätigt.');
+    view.teamBoard.mockResolvedValue({ ...sharedLanes, cards: [{ ...board.cards[0], columnId: secondLane.id, revision: 1 }] });
+    await refresh();
+    expect(view.host.textContent).not.toContain('unbestätigt');
+  } finally { await view.cleanup(); }
+});
+
 it('explicitly confirms an agent start on drop and keeps the same id when its reply is lost', async () => {
   const view = setup(true, true);
   view.teamBoard.mockResolvedValue({ ...sharedLanes, columns: [...board.columns, { ...secondLane, startsAgent: true }] });
