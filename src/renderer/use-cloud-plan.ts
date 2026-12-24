@@ -16,10 +16,14 @@ export function confirmedCloudPlan(personal: PersonalAccount | null, checked: Te
   const plans: CloudPlan[] = [];
   for (const { workspaceId, memberId, role, access } of personal?.teams ?? []) {
     const current = checked.get(workspaceId);
-    if (role !== 'owner' || access?.status !== 'active' || (current !== undefined && current?.memberId !== memberId)) continue;
+    if (role !== 'owner' || access?.status !== 'active') continue;
+    if (current !== undefined && (current?.memberId !== memberId || current.role !== 'owner')) continue;
     plans.push({ kind: access.kind ?? 'cloud', endsAt: access.endsAt });
   }
-  for (const [workspaceId, endsAt] of older) if (checked.get(workspaceId) !== null) plans.push({ kind: 'cloud', endsAt });
+  for (const [workspaceId, endsAt] of older) {
+    const current = checked.get(workspaceId);
+    if (current === undefined || current?.role === 'owner') plans.push({ kind: 'cloud', endsAt });
+  }
   return plans.filter(plan => Date.parse(plan.endsAt) > now)
     .sort((a, b) => Number(a.kind === 'beta') - Number(b.kind === 'beta') || Date.parse(b.endsAt) - Date.parse(a.endsAt))[0] ?? null;
 }

@@ -248,7 +248,7 @@ export function App() {
   }, [projectId, taskDraftReturn, view]);
   const [teamEpoch, setTeamEpoch] = useState(0);
   const teamProjects = useTeamProjects(teamEpoch);
-  const cloudPlan = useCloudPlan(identity.personal, teamProjects);
+  const cloudPlan = useCloudPlan(identity.confirmedPersonal, teamProjects);
   const activeTeamProject = remoteBoard && teamProjects.projects.find(item => item.workspaceId === remoteBoard.workspaceId &&
     item.projectId === remoteBoard.projectId && (!remoteBoard.expectedMemberId || item.expectedMemberId === remoteBoard.expectedMemberId));
   const remoteMemberId = remoteBoard?.expectedMemberId ?? activeTeamProject?.expectedMemberId;

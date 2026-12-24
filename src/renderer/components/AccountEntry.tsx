@@ -24,17 +24,24 @@ export function useAccountEntry() {
   const [target, setTarget] = useState<AccountTarget | null>(null);
   const [personal, setPersonal] = useState<PersonalAccount | null>(null);
   const [ended, setEnded] = useState<EndedAccount | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const generation = useRef(0);
   const replace = useCallback((account: PersonalAccount | null) => {
     generation.current++;
-    setPersonal(account); setEnded(null);
+    setPersonal(account); setEnded(null); setRefreshFailed(false);
   }, []);
   const reload = useCallback(async () => {
     const key = ++generation.current;
-    const value = await window.studio.personalAccount?.({ action: 'current' }) ?? null;
-    const gone = value ? null : await window.studio.endedPersonalAccount?.().catch(() => null) ?? null;
-    if (key === generation.current) { setPersonal(value); setEnded(gone); }
-    return value;
+    try {
+      const value = await window.studio.personalAccount?.({ action: 'current' }) ?? null;
+      const gone = value ? null : await window.studio.endedPersonalAccount?.().catch(() => null) ?? null;
+      if (key === generation.current) { setPersonal(value); setEnded(gone); setRefreshFailed(false); }
+      return value;
+    } catch (reason) {
+      // Keep the profile during an outage without advertising its last known plan.
+      if (key === generation.current) setRefreshFailed(true);
+      throw reason;
+    }
   }, []);
   const hideEnded = useCallback(() => {
     setEnded(null);
@@ -44,7 +51,7 @@ export function useAccountEntry() {
     void reload().catch(() => undefined);
     return () => { generation.current++; };
   }, [reload]);
-  return { target, open: setTarget, personal, ended, hideEnded, replace, reload };
+  return { target, open: setTarget, personal, confirmedPersonal: refreshFailed ? null : personal, ended, hideEnded, replace, reload };
 }
 
 export function ProfileTrigger({ disabled, fallback }: { disabled: boolean;
