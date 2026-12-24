@@ -15,6 +15,9 @@
 .adoption-bar[data-step] > p[data-wrong] { color: var(--danger); }
 .project-result-content .adoption-bar[data-step] > p[role='alert']:not([data-wrong]) { color: var(--text); }
 .adoption-bar > p > small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+.adoption-bar > p > small[data-warning] { color: var(--warning); }
+/* With more to say the text gets a line of its own before it turns into a narrow column next to the buttons. */
+.adoption-bar[data-step] > p:has(> small) { flex-basis: 260px; }
 .adoption-bar strong { font-weight: 600; }
 .adoption-done { display: inline-flex; align-items: center; gap: 7px; color: var(--positive); font-weight: 550; }
 .adoption-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-inline-start: auto; }

@@ -5,6 +5,11 @@
 .agent-context > details > summary { width: fit-content; cursor: pointer; font-size: 13px; font-weight: 510; }
 .agent-context > small, .agent-context .transfer-text small { font-size: 12.5px; line-height: 1.5; color: var(--muted); }
 .agent-context > small { display: block; max-width: 68ch; margin-block: 6px; }
+.agent-context-kept { margin-block: 10px; font-size: 13px; line-height: 1.5; }
+.agent-context-kept > p { max-width: 68ch; margin: 0; color: var(--muted); }
+.agent-context-kept ul { margin: 2px 0 0; padding-inline-start: 18px; }
+.agent-context-kept code { font-size: 12.5px; }
+.agent-context-kept summary { width: fit-content; margin-top: 2px; cursor: pointer; font-weight: 510; }
 .agent-context > p { max-width: 68ch; margin-block: 6px; font-size: 13px; line-height: 1.5; }
 .agent-context .transfer-text > p { margin-block: 10px; white-space: pre-wrap; }
 .agent-context .transfer-text small { display: inline; }

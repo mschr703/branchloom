@@ -57,10 +57,13 @@ const schema = {
   },
 };
 
+/** A talk that is kept with its note. The agent only reads the latest part of it. */
+const MAX_KEPT_TURNS = 200;
 const categoryValues: IdeaCategory[] = ['idea', 'backlog', 'roadmap'];
 const stamp = (): string => new Date().toISOString();
 
 function checkedText(value: unknown, name: string, max: number, required: boolean): string {
+  if (value === undefined || value === null) throw new Error(`${name} is required`);
   if (typeof value !== 'string' || value.length > max || /\0/.test(value)) throw new Error(`${name} must be text up to ${max} characters`);
   const result = value.trim();
   if (required && !result) throw new Error(`${name} is required`);
@@ -73,7 +76,8 @@ function checkedCategory(value: unknown): IdeaCategory {
 }
 
 function checkedTurns(value: unknown): DraftTurn[] {
-  return Array.isArray(value) && value.length === 0 ? [] : validateDraftTurns(value);
+  if (!Array.isArray(value) || value.length > MAX_KEPT_TURNS) throw new Error('Task conversation is too long');
+  return value.flatMap((turn) => validateDraftTurns([turn]));
 }
 
 function checkedPlacementDraft(value: unknown): IdeaPlacementDraft | null {
@@ -240,7 +244,7 @@ export async function discussIdeaSelection(
   const preview = previewIdeaSelection(store, input);
   if (preview.previewToken !== input.previewToken)
     throw new Error('Eine ausgewählte Idee hat sich seit der Vorschau geändert. Bitte erneut prüfen.');
-  return discussIdea(store, {
+  return askAboutIdeas(store, {
     projectId: input.projectId,
     title: 'Gemeinsam ausgewählte Ideen',
     body: JSON.stringify(preview.ideas),
@@ -306,6 +310,29 @@ export function saveIdeaSynthesis(store: StudioStore, input: SynthesisInput & { 
   }).immediate();
 }
 
+/** A note that became a card, a plan or part of another idea stays as it was. */
+function isUsed(store: StudioStore, row: IdeaRow): boolean {
+  return Boolean(row.card_id || store.db.prepare(`SELECT 1 FROM whiteboard_nodes
+    WHERE project_id = ? AND idea_id = ? AND reference_kind = 'idea' AND plan_state = 'accepted'`).get(row.project_id, row.id)
+    || store.db.prepare("SELECT 1 FROM idea_match_links WHERE project_id = ? AND source_kind = 'idea' AND source_id = ?")
+      .get(row.project_id, row.id));
+}
+
+const ideaRow = (store: StudioStore, projectId: string, id: string): IdeaRow | undefined =>
+  store.db.prepare('SELECT * FROM ideas WHERE id = ? AND project_id = ?').get(id, projectId) as IdeaRow | undefined;
+
+/** A talk belongs to its note at once, like in every chat. Text, category and revision of the note stay, so nothing goes stale
+ * that was reviewed against it. Nothing is returned if the note could not take the talk. */
+function keepTalk(store: StudioStore, projectId: string, ideaId: string, question: DraftTurn, reply: string): DraftTurn[] | undefined {
+  return store.db.transaction(() => {
+    const row = ideaRow(store, projectId, ideaId);
+    if (!row || isUsed(store, row)) return undefined;
+    const turns = [...JSON.parse(row.turns_json) as DraftTurn[], question, { role: 'assistant' as const, text: reply }].slice(-MAX_KEPT_TURNS);
+    store.db.prepare('UPDATE ideas SET turns_json = ? WHERE id = ?').run(JSON.stringify(turns), row.id);
+    return turns;
+  }).immediate();
+}
+
 export function saveIdea(store: StudioStore, input: {
   projectId: string; id?: string; createToken?: string; title: string; body: string;
   category: IdeaCategory; turns: DraftTurn[]; placementDraft?: IdeaPlacementDraft | null;
@@ -320,14 +347,11 @@ export function saveIdea(store: StudioStore, input: {
   if (input.createToken !== undefined && (!UUID.test(input.createToken) || input.id !== undefined))
     throw new Error('Invalid idea create token');
   if (input.id !== undefined) {
-    const existing = store.db.prepare('SELECT * FROM ideas WHERE id = ? AND project_id = ?').get(input.id, input.projectId) as IdeaRow | undefined;
+    const existing = ideaRow(store, input.projectId, input.id);
     if (!existing) throw new Error('Idea not found in this project');
     if (existing.title === title && existing.body === body && existing.category === category
       && existing.turns_json === JSON.stringify(turns)) return idea(existing);
-    if (existing.card_id || store.db.prepare(`SELECT 1 FROM whiteboard_nodes
-      WHERE project_id = ? AND idea_id = ? AND reference_kind = 'idea' AND plan_state = 'accepted'`).get(input.projectId, existing.id)
-      || store.db.prepare("SELECT 1 FROM idea_match_links WHERE project_id = ? AND source_kind = 'idea' AND source_id = ?")
-        .get(input.projectId, existing.id))
+    if (isUsed(store, existing))
       throw new Error('Diese übernommene Notiz bleibt als ursprüngliche Quelle unverändert. Lege für weitere Gedanken eine neue Notiz an.');
     const updated = new Date(Math.max(Date.now(), Date.parse(existing.updated_at) + 1)).toISOString();
     store.db.prepare('UPDATE ideas SET title = ?, body = ?, category = ?, turns_json = ?, placement_draft_json = NULL, updated_at = ? WHERE id = ?')
@@ -508,9 +532,10 @@ export function validateIdeaReply(value: unknown): IdeaReply {
   if (!value || typeof value !== 'object') throw new Error('The idea agent returned invalid JSON');
   const item = value as Record<string, unknown>;
   const reply = checkedText(item.reply, 'Agent reply', 3_000, true);
-  const suggestedTitle = checkedText(item.suggestedTitle, 'Suggested title', 160, false);
-  const suggestedBody = checkedText(item.suggestedBody, 'Suggested notes', 8_000, false);
-  const suggestedCategory = item.suggestedCategory === null ? null : checkedCategory(item.suggestedCategory);
+  // An answer stands on its own. A proposal is only an extra.
+  const suggestedTitle = checkedText(item.suggestedTitle ?? '', 'Suggested title', 160, false);
+  const suggestedBody = checkedText(item.suggestedBody ?? '', 'Suggested notes', 8_000, false);
+  const suggestedCategory = item.suggestedCategory === undefined || item.suggestedCategory === null ? null : checkedCategory(item.suggestedCategory);
   const rawPlacement = item.suggestedPlacement;
   const suggestedPlacement = rawPlacement && typeof rawPlacement === 'object'
     && typeof (rawPlacement as Record<string, unknown>).columnId === 'string'
@@ -520,13 +545,21 @@ export function validateIdeaReply(value: unknown): IdeaReply {
   return { reply, suggestedTitle, suggestedBody, suggestedCategory, suggestedPlacement };
 }
 
-/** Explicit, read-only conversation. Sends only the disclosed fields, never an entire repository. */
+type Discussion = { projectId: string; turns: DraftTurn[]; title: string; body: string; category: IdeaCategory; recipientKey?: string };
+
+/** Explicit conversation. Sends only the disclosed fields, never an entire repository. With a saved note, question and answer are kept there. */
 export async function discussIdea(
   store: StudioStore,
-  input: { projectId: string; turns: DraftTurn[]; title: string; body: string; category: IdeaCategory; recipientKey?: string },
+  { ideaId, ...input }: Discussion & { ideaId?: string },
   execute: PlannerExecutor = executePlanner,
-  selectionMode = false,
 ): Promise<IdeaReply> {
+  if (ideaId !== undefined && !ideaRow(store, input.projectId, ideaId)) throw new Error('Idea not found in this project');
+  const answer = await askAboutIdeas(store, input, execute);
+  const turns = ideaId && keepTalk(store, input.projectId, ideaId, validateDraftTurns(input.turns).at(-1)!, answer.reply);
+  return turns ? { ...answer, turns } : answer;
+}
+
+async function askAboutIdeas(store: StudioStore, input: Discussion, execute: PlannerExecutor, selectionMode = false): Promise<IdeaReply> {
   const project = store.project(input.projectId);
   const turns = validateDraftTurns(input.turns);
   if (turns.at(-1)?.role !== 'user') throw new Error('The last idea turn must be from the user');

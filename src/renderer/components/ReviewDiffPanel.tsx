@@ -21,15 +21,15 @@ const errorText = (reason: unknown) => (reason instanceof Error ? reason.message
   .replace(/^Error invoking remote method '[\w:-]+':\s*/, '').replace(/^Error:\s*/, '');
 const isStale = (reason: unknown) => errorText(reason).includes('seit der Vorschau geändert');
 const readable = (reason: unknown, t: ReviewDiffCopy) => isStale(reason) ? t('stale')
-  : /zu groß|enthält mehr als/.test(errorText(reason)) ? t('tooBig') : null;
+  : /zu groß|mehr als (?:60|1\.200) /.test(errorText(reason)) ? t('tooBig') : null;
 
-export function ReviewCommentHistory({ comments, focusCommentId, previewAvailable, onPromote }: {
-  comments: ReviewComment[]; focusCommentId?: string; previewAvailable: boolean; onPromote?: (comment: ReviewComment) => void;
+export function ReviewCommentHistory({ comments, rules, focusCommentId, previewAvailable, onPromote }: {
+  comments: ReviewComment[]; rules?: ReadonlySet<string>; focusCommentId?: string; previewAvailable: boolean; onPromote?: (comment: ReviewComment) => void;
 }) {
   const language = useUiLanguage(), t = reviewDiffText(language);
   return comments.length ? <details className="review-diff-history" open={Boolean(focusCommentId && comments.some(item => item.id === focusCommentId))}>
     <summary>{t(previewAvailable ? 'outside' : 'history', comments.length)}</summary>
-    <ReviewComments comments={comments} locale={languageLocale(language)} t={t} place onPromote={onPromote} />
+    <ReviewComments comments={comments} rules={rules} locale={languageLocale(language)} t={t} place onPromote={onPromote} />
   </details> : null;
 }
 
@@ -57,7 +57,8 @@ interface Comparison<P extends DiffPreview> {
   /** The comparison on screen, or `null` once it can no longer be read. */
   onShown?: (preview: P | null) => void;
   comments?: { list: () => Promise<ReviewComment[]>; create: (input: Omit<CreateReviewComment, 'cardId'>) => Promise<unknown>;
-    promote?: (comment: ReviewComment) => Promise<unknown>; focus?: { id: string; token: number } | null };
+    promote?: (comment: ReviewComment) => Promise<unknown>; /** Comments that are rules of the project already. */ rules?: () => Promise<string[]>;
+    focus?: { id: string; token: number } | null };
   ref?: Ref<{ showAll: () => void }>;
 }
 
@@ -78,7 +79,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [rules, setRules] = useState<ReadonlySet<string>>(nothing);
   const [changed, setChanged] = useState(false);
   const request = useRef(0);
   const draft = useRef('');
@@ -109,7 +110,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   async function load() {
     const id = ++request.current;
     setBusy(true); setError('');
-    const [diff, saved] = await Promise.allSettled([source.read({ scope, ignoreWhitespace }), notes?.list() ?? []]);
+    const [diff, saved, known] = await Promise.allSettled([source.read({ scope, ignoreWhitespace }), notes?.list() ?? [], notes?.rules?.() ?? []]);
     if (id !== request.current) return;
     if (diff.status === 'fulfilled') {
       const next = diff.value, before = seen.current.get(scope);
@@ -123,6 +124,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
     } else { setPreview(null); onShown?.(null); setError(readable(diff.reason, t) ?? explain?.(diff.reason) ?? t('failed', shownFailure(language, diff.reason))); }
     if (saved.status === 'fulfilled') setComments(saved.value);
     else setError(t('commentsFailed', shownFailure(language, saved.reason)));
+    if (known.status === 'fulfilled') setRules(new Set(known.value));
     setBusy(false);
   }
 
@@ -171,10 +173,12 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   }
 
   async function promote(comment: ReviewComment) {
-    setError(''); setNotice('');
+    setError('');
     try {
       await notes!.promote!(comment);
-      setNotice(t('promoted'));
+      setRules(old => new Set(old).add(comment.id));
+      // The button is gone, so the keyboard goes on at its comment.
+      document.getElementById(`review-comment-${comment.id}`)?.focus({ preventScroll: true });
     } catch (reason) { setError(shownFailure(language, reason)); }
   }
 
@@ -190,6 +194,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
       setUnfolded(old => new Map(old).set(path, new Set([...old.get(path) ?? [], id])));
       if (incomplete(path)) void expand([path]);
     },
+    show: (path: string) => void expand([path]),
     select: (anchor: DiffAnchor | null) => { if (!anchor) draft.current = ''; setSelected(anchor); },
     save: (text: string) => void save(text),
     promote: notes?.promote ? (comment: ReviewComment) => void promote(comment) : undefined,
@@ -199,6 +204,7 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
   const canComment = Boolean(notes), canPromote = Boolean(notes?.promote);
   const stable = useMemo(() => ({
     toggle: (path: string, open: boolean) => latest.current.toggle(path, open), unfold: (path: string, id: string) => latest.current.unfold(path, id),
+    show: (path: string) => latest.current.show(path),
     select: canComment ? (anchor: DiffAnchor | null) => latest.current.select(anchor) : undefined, save: (text: string) => latest.current.save(text),
     promote: canPromote ? (comment: ReviewComment) => latest.current.promote?.(comment) : undefined,
   }), [canComment, canPromote]);
@@ -267,7 +273,6 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
     </div>}
     {busy ? <p className="review-diff-meta" role="status">{t('loading')}</p> : null}
     {error ? <p className="inline-error" role="alert">{error}</p> : null}
-    {notice ? <p className="inline-note" role="status">{notice}</p> : null}
     {changed && preview && notes ? <p className="review-diff-warning" role="status">{t('changed')}</p> : null}
     {preview === null && !busy && notes ? <p className="review-diff-meta">{t('none')}</p> : null}
     {preview && words ? <>
@@ -282,12 +287,12 @@ export function DiffComparison<P extends DiffPreview>({ title, hint, source, sco
       <div className="review-diff-files-body" data-wrap={wrap || undefined}>{files.map(file => {
         const context = contexts.get(file.path);
         return <ReviewDiffFile key={file.path} file={file} rows={rows.get(file.path)!} split={split} wrap={wrap} closed={closed.has(file.path)}
-          context={Array.isArray(context) ? 'ready' : context ?? null} comments={attached.get(file.path)} selected={selected?.filePath === file.path ? selected : null}
+          context={Array.isArray(context) ? 'ready' : context ?? null} comments={attached.get(file.path)} rules={rules} selected={selected?.filePath === file.path ? selected : null}
           draft={draft} busy={saving} locale={locale} t={t} actions={stable} />;
       })}</div>
       {selected && !selectedVisible ? <ReviewCommentForm anchor={selected} draft={draft} busy={saving} t={t} onSave={stable.save} onCancel={() => actions.select(null)} /> : null}
     </> : null}
-    <ReviewCommentHistory comments={others} focusCommentId={focusComment?.id} previewAvailable={Boolean(preview)} onPromote={stable.promote} />
+    <ReviewCommentHistory comments={others} rules={rules} focusCommentId={focusComment?.id} previewAvailable={Boolean(preview)} onPromote={stable.promote} />
   </div>;
 
   return <section className="review-diff" aria-label={title}>
@@ -318,5 +323,6 @@ export function ReviewDiffPanel({ cardId, projectId, focusComment, ref, onShown 
   return <DiffComparison ref={ref} title={t('title')} hint={t('hint')} source={source} describe={describe} onShown={onShown}
     scopes={(['base', 'working', 'commit'] as const).map(item => [item, t(item)] as const)}
     comments={{ list: () => window.studio.listReviewComments(cardId), create: input => window.studio.createReviewComment({ cardId, ...input }), focus: focusComment,
-      promote: projectId ? comment => window.studio.createReviewRuleFromComment({ projectId, sourceKind: 'diff', sourceId: comment.id }) : undefined }} />;
+      promote: projectId ? comment => window.studio.createReviewRuleFromComment({ projectId, sourceKind: 'diff', sourceId: comment.id }) : undefined,
+      rules: projectId ? async () => (await window.studio.reviewRules(projectId)).flatMap(rule => rule.sourceKind === 'diff' ? [rule.sourceId] : []) : undefined }} />;
 }

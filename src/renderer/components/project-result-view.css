@@ -26,7 +26,7 @@ dialog.project-result-view {
 .project-result-view > header h2 span { color: var(--muted); font-weight: 400; }
 .project-result-view h2 bdi { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .project-result-view .icon-button { flex: 0 0 36px; width: 36px; height: 36px; }
-.project-result-content { overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 20px var(--result-gutter); }
+.project-result-content { overflow: auto; overscroll-behavior: contain; min-height: 0; --diff-bottom: 20px; padding: 20px var(--result-gutter) var(--diff-bottom); }
 .project-result-content > * + * { margin-top: 20px; }
 .project-result-content :is(.result-checks,.result-website) section + section { padding-top: 16px; border-top: 1px solid var(--border); }
 .project-result-content h3 { font-size: 16px; font-weight: 580; letter-spacing: -.01em; line-height: 1.36; }

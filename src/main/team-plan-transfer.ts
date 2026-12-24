@@ -127,7 +127,7 @@ export class TeamPlanTransfer {
   private async context(projectId: string, scope: { workspaceId: string; expectedMemberId: string }): Promise<TransferContext | undefined> {
     if (!this.remote) return undefined;
     const { context, held, cut } = localAgentContext(this.store, projectId);
-    if (!context.rules.length && !context.paths.length && !context.runs.length && !held) return undefined;
+    if (!context.rules.length && !context.paths.length && !context.runs.length && !held.length) return undefined;
     const supported = await this.remote.takesAgentContext(scope).catch(() => false);
     const ids = new Set([...context.paths, ...context.runs].map(({ cardId }) => cardId));
     return { supported, context, held, cut, digest: fingerprint(context), titles: Object.fromEntries([...ids].map(id => [id, this.store.card(id).title])) };

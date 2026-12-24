@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import type { TransferContext, TransferPreview, TransferredProject } from '../../src/shared/team-plan-transfer';
+import type { HeldContext, TransferContext, TransferPreview, TransferredProject } from '../../src/shared/team-plan-transfer';
 import { agentContextPhrases } from '../../src/renderer/components/agent-context-language';
 import { LocalPlanBackups } from '../../src/renderer/components/LocalPlanBackups';
 import { SharePlan } from '../../src/renderer/components/SharePlan';
@@ -11,7 +11,10 @@ import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 const git = { head: 'b'.repeat(40), committed: true, dirty: false, files: ['src/stops.ts'], fileCount: 1 };
 const run = { cardId: 'a', runId: 'run-a', startedAt: '2026-12-01T10:00:00.000Z', endedAt: '2026-12-01T10:20:00.000Z', finished: true, stopped: false, changed: false, edited: false, git };
-const context: TransferContext = { supported: true, held: 0, cut: 0, digest: 'd1', titles: { a: 'Route', b: 'Tarife' },
+const file = (number: number): HeldContext => ({ kind: 'path', name: `docs/${number}.md`, reason: 'uncommitted' });
+const rule: HeldContext = { kind: 'rule', name: 'Anmelden mit …', reason: 'private' };
+const kept = (part: Element) => [...part.querySelectorAll('.agent-context-kept')].map(box => [...box.querySelectorAll('p, li')].map(item => item.textContent));
+const context: TransferContext = { supported: true, held: [], cut: 0, digest: 'd1', titles: { a: 'Route', b: 'Tarife' },
   context: { rules: ['Preise immer in Cent.'], paths: [{ cardId: 'a', entries: ['docs/karte.md', 'src/'] }],
     runs: [{ ...run, notes: { new: 'Haltestellen stehen auf der Route.', use: '', checked: '', open: 'Umlaute fehlen.' } }, { ...run, cardId: 'b', runId: 'run-b', notes: null }] } };
 const scope = { projectId: 'plan', workspaceId: 'studio', expectedMemberId: 'owner' };
@@ -81,14 +84,30 @@ it('stays and says so when the project moved but the rest did not arrive', async
 });
 
 it('offers nothing an older team server cannot take, and says what stays here', async () => {
-  const f = setup('share', { shown: { context: { ...context, supported: false, held: 2, cut: 3 } } });
+  const f = setup('share', { shown: { context: { ...context, supported: false, held: [rule, file(1)], cut: 3 } } });
   await f.render();
   expect(f.part()!.querySelector('input')).toBeNull();
   expect(f.part()!.textContent).toContain('Dieser Team-Server nimmt das noch nicht auf. Es bleibt auf diesem Gerät, du kannst es später unter „Lokale Sicherungen“ nachreichen.');
-  expect(f.part()!.textContent).toContain('2 Regeln oder Pfade bleiben hier. Möglicher Grund: vertrauliche Angaben, oder der Pfad fehlt im letzten Commit.');
+  expect(kept(f.part()!)).toEqual([['Bleibt hier, weil es im letzten Commit fehlt:', 'docs/1.md'],
+    ['Bleibt hier, weil es nach Zugangsdaten oder einem privaten Pfad aussieht:', 'Regel „Anmelden mit …“']]);
   expect(f.part()!.textContent).toContain('3 ältere Einträge bleiben hier, weil sie nicht mehr in die Übertragung passen.');
   await f.click(f.host.querySelector('.primary-button'));
   expect(f.api.confirmTeamTransfer).toHaveBeenCalledExactlyOnceWith(expect.not.objectContaining({ shareContext: expect.anything() }));
+});
+
+it('shows the first five paths that stay here and the others on request', async () => {
+  const f = setup('share', { shown: { context: { ...context, held: Array.from({ length: 7 }, (_, index) => file(index + 1)) } } });
+  await f.render();
+  const box = f.part()!.querySelector('.agent-context-kept')!;
+  expect([...box.children].map(item => item.tagName)).toEqual(['P', 'UL', 'DETAILS']);
+  expect(box.querySelectorAll(':scope > ul > li')).toHaveLength(5);
+  expect(box.querySelector('details')!.open).toBe(false);
+  expect(box.querySelector('summary')!.textContent).toBe('2 weitere');
+  expect([...box.querySelectorAll('details li')].map(item => item.textContent)).toEqual(['docs/6.md', 'docs/7.md']);
+  const six = setup('share', { shown: { context: { ...context, held: Array.from({ length: 6 }, (_, index) => file(index + 1)) } } });
+  await six.render();
+  expect(six.part()!.querySelectorAll('.agent-context-kept > ul > li')).toHaveLength(6);
+  expect(six.part()!.querySelector('.agent-context-kept details')).toBeNull();
 });
 
 it('says nothing about it for a project that has none of it', async () => {
@@ -134,12 +153,13 @@ it('says what the team got, also when the backup has nothing left to give', asyn
   expect(f.api.transferContext).not.toHaveBeenCalled();
   expect(f.part()!.textContent).toContain('2 Einträge hat der Team-Server nicht übernommen');
   // Only what must not leave the device is left.
-  const kept = setup('backups');
-  kept.api.transferContext.mockResolvedValue({ ...context, held: 2, titles: {}, context: { rules: [], paths: [], runs: [] } });
-  await kept.render();
-  await kept.click(kept.button('Für Agenten des Teams'));
-  expect(kept.part()!.textContent).toContain('2 Regeln oder Pfade bleiben hier.');
-  expect(kept.button('Ans Team geben')).toBeUndefined();
+  const left = setup('backups');
+  left.api.transferContext.mockResolvedValue({ ...context, held: [file(1), file(2)], titles: {}, context: { rules: [], paths: [], runs: [] } });
+  await left.render();
+  await left.click(left.button('Für Agenten des Teams'));
+  expect(kept(left.part()!)).toEqual([['Bleibt hier, weil es im letzten Commit fehlt:', 'docs/1.md', 'docs/2.md']]);
+  expect(left.part()!.textContent).not.toContain('Lesen können das nur');
+  expect(left.button('Ans Team geben')).toBeUndefined();
   const empty = setup('backups');
   empty.api.transferContext.mockResolvedValue(undefined);
   await empty.render();

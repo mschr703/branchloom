@@ -246,6 +246,77 @@ describe('two people at the same shared whiteboard', () => {
     expect(find('.team-wb-outbox, .team-wb-error, [role=alert]')).toBeNull();
   });
 
+  const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  it('keeps the canvas still for a change that is only just on its way, and lists it once it has waited a few seconds', async () => {
+    const box = add('Versand');
+    waiting = [{ mutationId: 'sent-before', operation: { kind: 'update-node', id: box.id, expectedRevision: 1, x: 5 }, state: 'pending' }];
+    vi.useFakeTimers();
+    await open();
+    expect(find('.team-wb-outbox')).toBeNull();
+    expect(find('.team-wb-connection')!.textContent).toBe('Live verbunden');
+    await later(5_100);
+    expect(find('.team-wb-outbox strong')!.textContent).toBe('Box verschieben: Versand');
+    expect(find('.team-wb-connection')!.textContent).toContain('Ausstehend: 1');
+    waiting = [];
+    await later(5_000);
+    expect(find('.team-wb-outbox')).toBeNull();
+  });
+
+  it('says that it looks for own changes without moving the canvas while the whiteboard opens', async () => {
+    vi.stubGlobal('studio', { ...window.studio, pendingTeamWhiteboardMutations: () => new Promise(() => undefined) });
+    await open();
+    const looking = [...host.querySelectorAll('[role=status]')].find(item => item.textContent === 'Lokale Änderungen werden geprüft…');
+    expect(looking!.className).toBe('sr-only');
+  });
+
+  it.each(['uncertain', 'conflict'])('lists a change at once when it needs a decision (%s)', async state => {
+    const box = add('Versand');
+    waiting = [{ mutationId: 'sent-before', operation: { kind: 'update-node', id: box.id, expectedRevision: 1, x: 5 }, state }];
+    await open();
+    expect(find('.team-wb-outbox strong')!.textContent).toBe('Box verschieben: Versand');
+  });
+
+  /** From now on every look at the list waits until the test lets the oldest one through. */
+  function slowList() {
+    const looks: Array<() => void> = [];
+    vi.stubGlobal('studio', { ...window.studio, pendingTeamWhiteboardMutations: () => new Promise(resolve => { looks.push(() => resolve([...waiting])); }) });
+    return () => act(async () => { looks.shift()!(); });
+  }
+
+  it('does not let the regular look at the list get ahead of a request that just failed', async () => {
+    const box = add('Versand');
+    vi.useFakeTimers();
+    await open();
+    const answer = slowList();
+    lost = true;
+    await drag(box.id, 300, 200);
+    await later(1_000);
+    expect(sent).toHaveLength(1);
+    // Reading the list takes longer than the time to the next regular look.
+    await later(6_000);
+    await answer();
+    expect(find('.team-wb-error')?.textContent ?? '').not.toContain('Dein Entwurf bleibt hier');
+    expect(find('.team-wb-outbox strong')!.textContent).toBe('Box verschieben: Versand');
+  });
+
+  it('does not let the regular look get ahead of a move that is sent again either', async () => {
+    const box = add('Versand');
+    waiting = [{ mutationId: randomUUID(), operation: { kind: 'update-node', id: box.id, expectedRevision: saved(box.id).revision, x: 300, y: 200, base: { x: 0, y: 0 } }, state: 'uncertain' }];
+    push(box.id, 40, 500);
+    vi.useFakeTimers();
+    await open();
+    const answer = slowList();
+    await click(button('Erneut senden', '.team-wb-outbox'));
+    expect(sent).toHaveLength(1);
+    await later(6_000);
+    await answer();
+    expect(waiting).toEqual([]);
+    await answer();
+    expect(notice()).toBe('Die Box wurde gerade verschoben.');
+    expect(find('.team-wb-error')).toBeNull();
+  });
+
   it('gives way too when a move is sent again after the connection was gone', async () => {
     const box = add('Versand');
     await open();

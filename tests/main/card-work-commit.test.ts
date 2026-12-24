@@ -1,0 +1,206 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { saveCardWork } from '../../src/main/card-work-commit';
+import { previewCardDiff } from '../../src/main/diff-review';
+import { finishedWork } from '../../src/main/finished-work';
+import { writeSetting } from '../../src/main/git-defaults';
+import { ensureCardWorktree } from '../../src/main/git-worktree';
+import { attestIntegrationReview } from '../../src/main/integration-evidence';
+import { approveIntegration, enqueueIntegration, prepareIntegration } from '../../src/main/integration-queue';
+import { reserveCardSession } from '../../src/main/parallel-runs';
+import { setProjectRunPause } from '../../src/main/project-pause';
+import { removeFolder } from '../../src/main/remove-folder';
+import { previewResultBatch, resultBatchCandidates } from '../../src/main/result-batch';
+import { previewRunDiff } from '../../src/main/run-results';
+import { captureRunGit, recordSessionGitResult, recordSessionLaunch } from '../../src/main/session-evidence';
+import { StudioStore } from '../../src/main/store';
+import { readUsageSessions } from '../../src/main/usage-sessions';
+import { cardFolders, removeCardFolder } from '../../src/main/worktree-removal';
+
+describe('saving the open work of a card', () => {
+  let root: string, repo: string, store: StudioStore, projectId: string, cardId: string;
+  const saved = { ...process.env };
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
+  const put = (cwd: string, name: string, text: string) => { mkdirSync(dirname(join(cwd, name)), { recursive: true }); writeFileSync(join(cwd, name), text); };
+  const newCard = (title: string) => store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title }).id;
+  /** One run of a simulated agent that changes files and stops there, as Claude Code does without the right to commit. */
+  const run = async (card: string, files: Record<string, string>) => {
+    const { path } = ensureCardWorktree(store, card);
+    const session = reserveCardSession(store, { cardId: card, agentId: store.agents()[0]!.id, worktreePath: path });
+    recordSessionLaunch(store, { sessionId: session.id, agentName: 'Synthetic', agentKind: 'claude', mode: 'one-shot', configuredModel: null,
+      configuredEffort: null, profileArgumentCount: 0, sources: ['card-text'], promptDelivery: 'argv', git: captureRunGit(path, 'card-worktree') });
+    for (const [name, text] of Object.entries(files)) put(path, name, text);
+    store.finishSession(session.id, 'exited', 0);
+    await recordSessionGitResult(store, session.id, path);
+    const at = new Date().toISOString();
+    store.db.prepare(`INSERT OR REPLACE INTO session_finalizations(session_id, process_exited_at, process_exit_code, git_capture_state, git_capture_finished_at)
+      VALUES (?, ?, 0, 'captured', ?)`).run(session.id, at, at);
+    return { path, session: session.id };
+  };
+  const seen = (card = cardId) => previewCardDiff(store, card)!.fingerprint;
+  const changesOf = (session: string) => readUsageSessions(store, { projectId, since: new Date(Date.now() - 86_400_000).toISOString() })
+    .sessions.find(row => row.id === session)!.changes;
+  const work = async () => {
+    const found = await finishedWork(store, cardId);
+    if ('missing' in found) throw new Error(found.missing);
+    return found;
+  };
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'branchloom-card-work-'));
+    repo = join(root, 'repo');
+    mkdirSync(repo); mkdirSync(join(root, 'data'));
+    git(repo, 'init', '-q', '-b', 'main');
+    for (const [name, value] of [['core.autocrlf', 'false'], ['user.name', 'Synthetic Person'], ['user.email', 'person@example.invalid']]) git(repo, 'config', name!, value!);
+    put(repo, 'page.css', 'one\ntwo\n'); put(repo, '.gitignore', 'node_modules/\n'); put(repo, 'package.json', JSON.stringify({ scripts: { test: 'node -v' } }));
+    git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'base');
+    store = new StudioStore(join(root, 'data', 'studio.sqlite'));
+    projectId = store.createProject({ name: 'Synthetic', path: repo }).id;
+    cardId = newCard('Shop\u0007 page\nwith prices');
+  });
+  afterEach(() => {
+    for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
+    Object.assign(process.env, saved);
+    store.close(); removeFolder(root);
+  });
+
+  it('makes a commit of its own out of it, so that the card can go into the project', async () => {
+    for (const hook of ['pre-commit', 'commit-msg', 'post-commit']) writeFileSync(join(repo, '.git', 'hooks', hook), '#!/bin/sh\nprintf hook > hook-called\nexit 1\n', { mode: 0o755 });
+    const base = git(repo, 'rev-parse', 'HEAD');
+    const { path } = await run(cardId, { 'page.css': 'one\nthree\n', 'src/price list.ts': 'export {};\n', 'node_modules/a.js': 'ignored' });
+    expect(() => enqueueIntegration(store, cardId)).toThrow('new commits');
+
+    const result = saveCardWork(store, { cardId, fingerprint: seen() });
+    expect(result).toEqual({ saved: true, same: true, head: git(path, 'rev-parse', 'HEAD') });
+    expect(git(path, 'log', '-1', '--format=%P|%s|%an|%ce|%b')).toBe(`${base}|Shop page with prices|Synthetic Person|person@example.invalid|`);
+    expect(git(path, 'show', '--name-status', '--format=', 'HEAD').split('\n')).toEqual(['M\tpage.css', 'A\tsrc/price list.ts']);
+    expect(git(path, 'status', '--porcelain')).toBe('');
+    expect(existsSync(join(path, 'hook-called'))).toBe(false);
+    expect([git(repo, 'rev-parse', 'HEAD'), git(repo, 'status', '--porcelain')]).toEqual([base, '']);
+
+    // A second look changes nothing, and the way into the project is the usual one.
+    expect(saveCardWork(store, { cardId, fingerprint: seen() })).toEqual({ saved: false, same: true, head: result.head });
+    enqueueIntegration(store, cardId);
+    expect(prepareIntegration(store, cardId)).toMatchObject({ state: 'ready', sourceHead: result.head });
+    attestIntegrationReview(store, { cardId, confirm: true });
+    expect(approveIntegration(store, { cardId, confirm: true })).toMatchObject({ state: 'integrated', integratedHead: result.head });
+    expect(git(repo, 'show', 'HEAD:src/price list.ts')).toBe('export {};');
+  });
+
+  it('saves nothing else than what somebody looked at', async () => {
+    const { path } = await run(cardId, { 'page.css': 'one\nthree\n' });
+    const before = seen(), head = git(path, 'rev-parse', 'HEAD');
+    put(path, 'later.ts', 'export {};\n');
+    expect(saveCardWork(store, { cardId, fingerprint: before })).toEqual({ saved: false, same: false, head });
+    expect([git(path, 'rev-parse', 'HEAD'), git(path, 'status', '--porcelain', '-uall').split('\n').length]).toEqual([head, 2]);
+    expect(saveCardWork(store, { cardId, fingerprint: seen() })).toMatchObject({ saved: true, same: true });
+  });
+
+  it('leaves files alone that hardly belong into the project', async () => {
+    const { path } = await run(cardId, { 'page.css': 'one\nthree\n', '.env': 'SYNTHETIC=1\n' });
+    const head = git(path, 'rev-parse', 'HEAD'), status = git(path, 'status', '--porcelain', '-uall');
+    const untouched = () => expect([git(path, 'rev-parse', 'HEAD'), git(path, 'status', '--porcelain', '-uall')]).toEqual([head, status]);
+    // Nobody looked at it yet.
+    expect(() => saveCardWork(store, { cardId })).toThrow('„.env“ kann Zugangsdaten enthalten');
+    untouched();
+    // Branchloom put it there for this device alone, and the card took it out of .gitignore.
+    writeSetting(store, `card_extras:${cardId}`, { copies: [{ path: '.env', hash: 'x' }], links: [] });
+    expect(() => saveCardWork(store, { cardId, fingerprint: seen() })).toThrow('„.env“ gehört nur auf dieses Gerät');
+    untouched();
+    writeSetting(store, `card_extras:${cardId}`, { copies: [], links: [] });
+    // Somebody saw the file in the comparison and wants it.
+    expect(saveCardWork(store, { cardId, fingerprint: seen() })).toMatchObject({ saved: true, same: true });
+  });
+
+  it('names a repository inside the folder and a forgotten entry in .gitignore', async () => {
+    const { path } = await run(cardId, { 'page.css': 'one\nthree\n' });
+    mkdirSync(join(path, 'inner')); git(join(path, 'inner'), 'init', '-q'); put(path, 'inner/a.txt', 'a');
+    expect(() => saveCardWork(store, { cardId, fingerprint: seen() })).toThrow('„inner/“ lässt sich nicht mit übernehmen');
+    removeFolder(join(path, 'inner'));
+    for (let index = 0; index < 501; index++) put(path, `vendor/${index}.js`, 'x');
+    expect(() => saveCardWork(store, { cardId, fingerprint: seen() })).toThrow('501 neue Dateien. Meist fehlt dann ein Ordner wie node_modules in .gitignore');
+    expect(git(path, 'diff', '--cached', '--name-only')).toBe('');
+  });
+
+  it('waits for the agent, for Git and for the pause of the project', async () => {
+    const { path } = await run(cardId, { 'page.css': 'one\nthree\n' });
+    const head = git(path, 'rev-parse', 'HEAD');
+    setProjectRunPause(store, { projectId, paused: true });
+    expect(() => saveCardWork(store, { cardId })).toThrow();
+    setProjectRunPause(store, { projectId, paused: false });
+    writeFileSync(join(git(path, 'rev-parse', '--path-format=absolute', '--git-dir'), 'MERGE_HEAD'), `${head}\n`);
+    expect(() => saveCardWork(store, { cardId })).toThrow('Git-Vorgang');
+    execFileSync('git', ['merge', '--quit'], { cwd: path });
+    const session = reserveCardSession(store, { cardId, agentId: store.agents()[0]!.id, worktreePath: path });
+    expect(() => saveCardWork(store, { cardId })).toThrow('läuft noch ein Agent');
+    store.finishSession(session.id, 'failed', 1);
+    expect(() => saveCardWork(store, { cardId })).toThrow('must finish successfully');
+    expect(git(path, 'rev-parse', 'HEAD')).toBe(head);
+  });
+
+  it('works for a person without a name in Git', async () => {
+    const { path } = await run(cardId, { 'page.css': 'one\nthree\n' });
+    const empty = join(root, 'empty-gitconfig'); writeFileSync(empty, '');
+    Object.assign(process.env, { GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1' });
+    for (const name of ['GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'EMAIL']) delete process.env[name];
+    git(repo, 'config', '--remove-section', 'user'); git(repo, 'config', 'user.useConfigOnly', 'true');
+    expect(saveCardWork(store, { cardId }).saved).toBe(true);
+    expect(git(path, 'log', '-1', '--format=%an <%ae>')).toBe('Branchloom <integration@branchloom.invalid>');
+  });
+
+  // Git for Windows suggests `true`. An agent writes plain line ends all the same, and Git changes them when it writes the files again.
+  it.each(['false', 'true'])('keeps the result and every check of the run valid, because the files stay the same (autocrlf %s)', async autocrlf => {
+    git(repo, 'config', 'core.autocrlf', autocrlf);
+    const { path, session } = await run(cardId, { 'page.css': 'one\nthree\n', 'new.ts': 'export {};\n' });
+    const before = await work(), base = git(repo, 'rev-parse', 'HEAD');
+    expect(before.open).toBe(true);
+    expect(changesOf(session)).toMatchObject({ base, head: base, open: true, files: 2 });
+    expect(previewRunDiff(store, { projectId, sessionId: session, ignoreWhitespace: false })).toBeNull();
+
+    const { head } = saveCardWork(store, { cardId });
+    expect(await work()).toMatchObject({ open: false, head, fingerprint: before.fingerprint });
+    expect(changesOf(session)).toMatchObject({ base, head, open: false, files: 2 });
+    expect(previewRunDiff(store, { projectId, sessionId: session, ignoreWhitespace: false })!.files.map(file => file.path)).toEqual(['new.ts', 'page.css']);
+    // The receipt of the run itself is not rewritten.
+    expect(store.db.prepare('SELECT git_head, git_dirty FROM session_run_git_result WHERE session_id = ?').get(session)).toEqual({ git_head: base, git_dirty: 1 });
+
+    // Other content is other work, also when it is saved in turn.
+    put(path, 'new.ts', 'export const more = 1;\n');
+    const changed = await work();
+    expect(changed.fingerprint).not.toBe(before.fingerprint);
+    saveCardWork(store, { cardId });
+    expect((await work()).fingerprint).toBe(changed.fingerprint);
+    put(path, 'new.ts', 'export {};\n');
+    expect((await work()).fingerprint).toBe(before.fingerprint);
+    git(path, 'checkout', '--', '.');
+    expect((await work()).fingerprint).toBe(changed.fingerprint);
+
+    git(repo, 'merge', '-q', '--ff-only', git(path, 'rev-parse', 'HEAD'));
+    const { token } = (await cardFolders(store, projectId)).folders.find(entry => entry.cardId === cardId)!;
+    expect(await removeCardFolder(store, { projectId, cardId, token: token!, confirmed: true })).toBe('removed');
+    expect(existsSync(path)).toBe(false);
+    expect((await work()).fingerprint).toBe(changed.fingerprint);
+  });
+
+  it('does not count a commit to a run when somebody committed in between', async () => {
+    const { path, session } = await run(cardId, { 'page.css': 'one\nthree\n' });
+    git(path, 'commit', '-qam', 'by hand'); put(path, 'more.ts', 'export {};\n');
+    expect(saveCardWork(store, { cardId }).saved).toBe(true);
+    expect(changesOf(session)).toMatchObject({ open: true });
+  });
+
+  it('lets several finished cards be looked at together', async () => {
+    const other = newCard('Second card');
+    await run(cardId, { 'a.txt': 'a\n' }); await run(other, { 'b.txt': 'b\n' });
+    const heads = resultBatchCandidates(store, projectId);
+    expect(heads.map(row => row.cardId).sort()).toEqual([cardId, other].sort());
+    const preview = previewResultBatch(store, { projectId, cardIds: [cardId, other] });
+    expect(preview.diff).toContain('+a'); expect(preview.diff).toContain('+b');
+    expect(preview.cards.map(row => row.sourceHead)).toEqual([cardId, other].map(id => git(store.cardWorktree(id)!.path, 'rev-parse', 'HEAD')));
+    expect(resultBatchCandidates(store, projectId).map(row => row.sourceHead).sort()).toEqual(preview.cards.map(row => row.sourceHead).sort());
+    expect(git(repo, 'log', '--format=%s')).toBe('base');
+  });
+});

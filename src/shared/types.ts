@@ -644,7 +644,7 @@ export interface StudioAPI {
   orderIdea(input: import('./ideas').IdeaOrderInput): Promise<void>;
   ideaTransfer(input: import('./idea-transfer').IdeaTransferRequest): Promise<import('./idea-transfer').IdeaTransfer | null>;
   saveIdea(input: { projectId: string; id?: string; createToken?: string; title: string; body: string; category: import('./ideas').IdeaCategory; turns: DraftTurn[]; placementDraft?: import('./ideas').IdeaPlacementDraft | null }): Promise<import('./ideas').Idea>;
-  discussIdea(input: { projectId: string; turns: DraftTurn[]; title: string; body: string; category: import('./ideas').IdeaCategory; recipientKey?: string }): Promise<import('./ideas').IdeaReply>;
+  discussIdea(input: { projectId: string; ideaId?: string; turns: DraftTurn[]; title: string; body: string; category: import('./ideas').IdeaCategory; recipientKey?: string }): Promise<import('./ideas').IdeaReply>;
   previewIdeaSelection(input: { projectId: string; ideaIds: string[] }): Promise<import('./ideas').IdeaSelectionPreview>;
   discussIdeaSelection(input: { projectId: string; ideaIds: string[]; previewToken: string; turns: DraftTurn[] }): Promise<import('./ideas').IdeaReply>;
   previewIdeaSynthesis(input: { projectId: string; ideaIds: string[]; selectionPreviewToken: string; title: string; body: string; category: import('./ideas').IdeaCategory }): Promise<import('./ideas').IdeaSynthesisPreview>;
@@ -1022,6 +1022,8 @@ export interface StudioAPI {
     choice: 'manual' | 'agent' | 'custom' | null; customText?: string }): Promise<import('./manual-revision').ManualMergePreview>;
   applyManualRevision(input: { revisionId: string; previewToken: string; resolutionToken?: string; confirm: boolean }): Promise<import('./manual-revision').ManualRevision>;
   enqueueIntegration(cardId: string): Promise<IntegrationItem>;
+  /** Commits the open work of a card on its own branch, so that it can be adopted. */
+  saveCardWork(input: import('./integration-queue').SaveCardWork): Promise<import('./integration-queue').SavedCardWork>;
   /** Takes a card out of the line that is not adopted yet. Nothing in Git changes. */
   withdrawIntegration(cardId: string): Promise<void>;
   /** Gives a place back that was only taken to look at the card. Answers whether there was one. */

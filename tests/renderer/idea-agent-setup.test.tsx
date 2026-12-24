@@ -368,8 +368,12 @@ it('keeps an unsent question when another agent is chosen for a saved note and s
   try {
     await act(async () => { root.render(<IdeasView snapshot={snapshot} mutate={async <T,>(action: () => Promise<T>) => action()}
       onOpenCard={() => undefined} />); });
-    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.ideas-note-foot button')]
-      .find((button) => button.textContent?.includes('Weiterdenken'))!.click(); });
+    await act(async () => {
+      [...host.querySelectorAll<HTMLButtonElement>('.ideas-note-foot button')]
+        .find((button) => button.textContent?.includes('Weiterdenken'))!.click();
+      // The question field takes the focus in the next frame. Any later it would close the choice of the agent again.
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    });
     const message = host.querySelector<HTMLTextAreaElement>('.ideas-ask textarea')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(message, 'How should this work?');

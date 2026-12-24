@@ -51,9 +51,9 @@ export function resultStage(facts: ResultFacts): ResultStage {
   return session?.worktreePath ? 'review' : 'local';
 }
 
-/** Adoption needs a finished run with own commits in the folder of its card. Every check follows in the main process. */
+/** Adoption needs a finished run with changes in the folder of its card, committed or not. Every check follows in the main process. */
 export function canAdopt({ row, session, card, result }: ResultFacts, stage: ResultStage): boolean {
   return row.item.source === 'local' && ['review', 'queued', 'ready', 'blocked'].includes(stage) && !!session?.worktreePath
     && session.state === 'exited' && session.exitCode === 0 && !!card && !card.archivedAt
-    && !!result?.run.changes && result.run.changes.base !== result.run.changes.head;
+    && !!result?.run.changes && (result.run.changes.open || result.run.changes.base !== result.run.changes.head);
 }

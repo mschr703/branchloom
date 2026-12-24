@@ -161,7 +161,11 @@ const operations: TeamWhiteboardOperation[] = [
 
 it.each(languages)('lists every change that still waits for the host in %s', async language => {
   const waiting = operations.flatMap((operation, index) => (['pending', 'uncertain', 'conflict'] as const).map(state => ({ workspaceId, projectId, mutationId: `${index}-${state}`, operation, state })));
+  // Only the regular look at the list is played, the window opens in real time.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
   const host = await open(language, { pendingTeamWhiteboardMutations: async () => waiting, discardTeamWhiteboardMutation: refuse('Whiteboard change is still being sent.') });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  await openAll(host);
   expect(host.querySelectorAll('.team-wb-outbox li')).toHaveLength(waiting.length);
   expect(rest(host, language)).toEqual([]);
   await pressText(host, say(language, 'Verwerfen…'));

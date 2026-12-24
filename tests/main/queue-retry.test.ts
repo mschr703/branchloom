@@ -55,6 +55,8 @@ describe('a card whose agent did not get through', () => {
     switchOn(f);
     f.pause();
     expect(f.running()).toEqual([]);
+    // What to look at stands on the cards.
+    expect(f.now().pauseReason).toBe('Vom Nutzer pausiert.');
     retry(f, 'Karte 2');
     expect(f.running()).toEqual(['Karte 2']);
     expect(f.now().state).toBe('paused');
@@ -147,6 +149,18 @@ describe('a card whose agent did not get through', () => {
     expect(() => retry(f, 'Karte 4')).toThrow();
     expect(() => f.queue.retryCard({ projectId: 'another', workflowId: shown.id, expected: shown })).toThrow();
     expect(f.starts).toHaveLength(5);
+  }, TIME);
+});
+
+describe('a queue that a person paused in an earlier version', () => {
+  it('no longer asks to check a workflow after the next start of the app', () => {
+    const f = board({ cards: 2, capacity: 2 });
+    switchOn(f);
+    f.pause();
+    const queue = f.now();
+    f.store.saveProjectQueue({ ...queue, pauseReason: 'Vom Nutzer pausiert; aktiven Workflow vor Fortsetzung prüfen.' });
+    f.reopen();
+    expect(f.now()).toMatchObject({ state: 'paused', pauseReason: 'Vom Nutzer pausiert.' });
   }, TIME);
 });
 

@@ -46,7 +46,7 @@ function latestIntegrationRun(store: StudioStore, cardId: string) {
     .get(cardId) as { id: string; state: string; exit_code: number | null; worktree_path: string | null } | undefined;
 }
 
-function latestSuccessfulRun(store: StudioStore, cardId: string, worktreePath: string): boolean {
+export function latestSuccessfulRun(store: StudioStore, cardId: string, worktreePath: string): boolean {
   const last = latestIntegrationRun(store, cardId);
   return Boolean(last?.state === 'exited' && last.exit_code === 0 && last.worktree_path === worktreePath
     && !basisSessionBlocker(store, last.id));

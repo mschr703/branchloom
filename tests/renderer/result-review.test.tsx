@@ -205,16 +205,6 @@ it('leaves a place in the queue alone that was taken on the card, that is still 
   expect(adopted.calls).toEqual(['enqueue', 'prepare', 'review', 'adopt']);
 });
 
-it('leads to the card when only the card can go on', async () => {
-  const { host, click, onWorktree, calls } = await mount({ prepareIntegration: vi.fn(async () => item({ state: 'blocked', reason: 'Worktree hat nicht committete Änderungen.' })) });
-  await click('Adopt');
-  expect(bar(host).querySelector('[role=alert]')!.textContent).toContain('without a commit');
-  // The agent is only on the card. Its text waits there in the prompt.
-  await click('Let the agent commit');
-  expect(onWorktree).toHaveBeenCalledWith('Beds', 'Commit the open changes in this folder. Change nothing else.');
-  expect(calls).not.toContain('adopt');
-});
-
 it('leads to the card without a text when a new run has to be prepared there', async () => {
   const { host, click, onWorktree } = await mount({ prepareIntegration: vi.fn(async () => item({ state: 'blocked', reason: 'The latest card run is no longer a successful worktree run.' })) });
   await click('Adopt');
@@ -290,13 +280,29 @@ it('compares adopted work from the history of Git and says when it is gone', asy
   expect(host.textContent).toContain('Git no longer finds the commits of this run.');
 });
 
-it('never offers adoption for work without a commit', async () => {
+it('adopts work without a commit with the same two clicks', async () => {
   const { results } = garden();
   results[0]!.run.changes = changes({ head: base, open: true });
-  const open = await mount({ runResults: vi.fn(async () => results) });
-  expect(open.host.querySelector('.result-detail')!.textContent).toContain('Not committed yet');
-  expect([...open.host.querySelectorAll('button')].map(entry => entry.textContent)).toContain('View changes');
-  expect([...open.host.querySelectorAll('button')].map(entry => entry.textContent)).not.toContain('Adopt');
+  const calls: string[] = [];
+  const saveCardWork = vi.fn(async () => { calls.push('save'); return { saved: true, same: true, head }; });
+  const view = await mount({ runResults: vi.fn(async () => results), previewCardDiff: vi.fn(async () => diff({ sourceHead: target, open: true })), saveCardWork,
+    enqueueIntegration: vi.fn(async () => { calls.push('enqueue'); return item({ state: 'queued' }); }) });
+  const detail = () => view.host.querySelector('.result-detail')!.textContent;
+  expect(detail()).not.toContain('Not committed yet');
+  await view.click('Adopt');
+  expect(saveCardWork).toHaveBeenCalledExactlyOnceWith({ cardId: 'Beds', fingerprint: 'f1' });
+  expect(calls).toEqual(['save', 'enqueue']);
+  await view.answer('Reviewed, adopt now');
+  expect(view.calls).toEqual(['prepare', 'review', 'adopt']);
+});
+
+it('says that work has no commit yet where it cannot be adopted', async () => {
+  const { results } = garden();
+  results[1]!.run.changes = changes({ head: base, open: true });
+  const { host, click } = await mount({ runResults: vi.fn(async () => results) });
+  await click(/^Pump/);
+  expect(host.querySelector('.result-detail')!.textContent).toContain('Not committed yet');
+  expect([...host.querySelectorAll('button')].map(entry => entry.textContent)).not.toContain('Adopt');
 });
 
 it('moves between results with the arrow keys and says when there are none', async () => {

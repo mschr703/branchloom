@@ -131,6 +131,8 @@ function outboxSummary(t: TeamWhiteboardPhrases, operation: TeamWhiteboardOperat
 }
 
 const SAVED = 'Host hat die Änderung bestätigt.' satisfies TeamWhiteboardPhrase;
+/** A change that was only just sent usually settles by itself. */
+const PENDING_SHOWN_MS = 4_000;
 const UNCONFIRMED = 'Deine Änderung ist noch nicht gespeichert. Unten kannst du sie noch einmal senden oder verwerfen.' satisfies TeamWhiteboardPhrase;
 
 function ConfirmRemoval({ label, short, about, disabled, onRemove }: { label: string; short?: string; about?: string; disabled: boolean; onRemove: () => void }) {
@@ -334,11 +336,16 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   const outboxPoll = useRef(false);
   const outboxRequest = useRef(0);
   const [busy, setBusy] = useState(false);
-  /** What does not reach the host by itself. A request on its way only joins the list once it is over,
+  /** What does not reach the host by itself. A request on its way only joins the list once it is over or takes long,
    * otherwise the list would push the canvas down for a moment. */
   const outboxBefore = useRef(outbox);
   if (!busy) outboxBefore.current = outbox;
-  const unsettled = busy ? outbox.filter(item => outboxBefore.current.some(({ mutationId }) => mutationId === item.mutationId)) : outbox;
+  const waitingSince = useRef(new Map<string, number>());
+  const unsettled = outbox.filter(({ mutationId, state }) => (!busy || outboxBefore.current.some(item => item.mutationId === mutationId))
+    && (state !== 'pending' || Date.now() - (waitingSince.current.get(mutationId) ?? 0) >= PENDING_SHOWN_MS));
+  /** A request reads the list itself when it is over. A regular look in between would throw that answer away. */
+  const sending = useRef(false);
+  sending.current = busy || !!outboxBusyId;
   const [stale, setStale] = useState(false);
   const [error, setError] = useState<Trouble>('');
   const [notice, setNotice] = useState<string | RequestNotice>('');
@@ -523,6 +530,8 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     try {
       const items = await window.studio.pendingTeamWhiteboardMutations({ workspaceId, projectId });
       if (currentGeneration !== generation.current || request !== outboxRequest.current) return null;
+      const known = waitingSince.current;
+      waitingSince.current = new Map(items.map(({ mutationId }) => [mutationId, known.get(mutationId) ?? Date.now()]));
       setOutbox(items); setOutboxError(''); setOutboxLoading(false);
       return items;
     } catch (reason) {
@@ -587,7 +596,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
   useEffect(() => {
     setOutbox([]); setOutboxLoading(true); setOutboxError(''); setOutboxBusyId(''); setDiscardConfirmId('');
     outboxPoll.current = true; void refreshOutbox().finally(() => { outboxPoll.current = false; });
-    const timer = setInterval(() => { if (!document.hidden && !outboxPoll.current) {
+    const timer = setInterval(() => { if (!document.hidden && !outboxPoll.current && !sending.current) {
       outboxPoll.current = true; void refreshOutbox().finally(() => { outboxPoll.current = false; });
     } }, 5_000);
     return () => { clearInterval(timer); outboxRequest.current++; };
@@ -1797,7 +1806,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
     {leaveNotice}
     <p className="sr-only" aria-live="polite">{boardId ? levelText.opened(levels.path.at(-1)!.title) : ''}</p>
     {feedback && <RequestFeedback request={feedback} onOpenCard={onOpenCard} />}
-    {outboxLoading ? <p className="team-wb-outbox-loading" role="status">{t('Lokale Änderungen werden geprüft…')}</p> : unsettled.length ?
+    {outboxLoading ? <p className="sr-only" role="status">{t('Lokale Änderungen werden geprüft…')}</p> : unsettled.length ?
       <section className="team-wb-outbox" aria-label={t('Nicht gespeicherte Änderungen')}><header><h4>{t('Nicht gespeicherte Änderungen')}</h4><p>{t('Sie liegen nur auf diesem Gerät. Dein Team sieht sie noch nicht.')}</p></header>
         <ul>{unsettled.map((item) => <li key={item.mutationId}><div><strong>{outboxSummary(t, item.operation, outboxName)}</strong>
           <span className={`team-wb-outbox-state state-${item.state}`}>{item.state === 'conflict' ? t('Inzwischen anders geändert') : item.state === 'uncertain' ? t('Antwort unklar') : t('Noch nicht bestätigt')}</span>

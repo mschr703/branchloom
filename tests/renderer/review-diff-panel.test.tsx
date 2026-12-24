@@ -22,11 +22,11 @@ const gone = file('README.md', [hunk('@@ -1 +0,0 @@'), removed(1, 'Old')], { sta
 
 function preview(view: CardDiffView = { scope: 'base', ignoreWhitespace: false }, change: Partial<CardDiffPreview> = {}): CardDiffPreview {
   return { ...view, cardId: 'card', sourceHead: head, targetHead: base, targetBranch: 'main', baseHead: base, from: view.scope === 'working' ? head : base,
-    head: { commit: head, subject: 'Lower the price', at: '2026-12-22T10:00:00.000Z' }, fingerprint: view.scope.padEnd(64, '0'),
+    head: { commit: head, subject: 'Lower the price', at: '2026-12-22T10:00:00.000Z' }, fingerprint: view.scope.padEnd(64, '0'), open: false,
     files: view.scope === 'base' ? [gone, long, created] : [long], untracked: { count: 0, paths: [] }, ...change };
 }
 
-const read = vi.fn(), expand = vi.fn(), comments = vi.fn(), create = vi.fn();
+const read = vi.fn(), expand = vi.fn(), comments = vi.fn(), create = vi.fn(), rules = vi.fn(), promote = vi.fn();
 let host: HTMLDivElement, root: ReturnType<typeof createRoot>, width = 518;
 const outerKey = vi.fn();
 const render = (language: LanguagePreference = 'de') => act(async () => root.render(
@@ -48,7 +48,8 @@ beforeEach(() => {
   read.mockReset().mockImplementation(async (_card: string, view: CardDiffView) => preview(view));
   expand.mockReset().mockImplementation(async ({ paths }) => ({ files: paths.map((path: string) => ({ path, lines: whole })), tooLarge: [] }));
   comments.mockReset().mockResolvedValue([]); create.mockReset().mockResolvedValue(undefined);
-  Object.assign(window, { studio: { previewCardDiff: read, expandCardDiff: expand, listReviewComments: comments, createReviewComment: create } });
+  rules.mockReset().mockResolvedValue([]); promote.mockReset().mockResolvedValue(undefined);
+  Object.assign(window, { studio: { previewCardDiff: read, expandCardDiff: expand, listReviewComments: comments, createReviewComment: create, reviewRules: rules, createReviewRuleFromComment: promote } });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width }) as DOMRect);
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -118,12 +119,60 @@ describe('chosen comparison', () => {
     expect(text()).toContain('Git-Stand hat sich geändert');
   });
 
-  it('lists new files Git does not know yet', async () => {
+  it('lists new files that cannot be compared', async () => {
     read.mockResolvedValue(preview(undefined, { untracked: { count: 60, paths: ['notes/plan.md'] } }));
     await render();
     expect(text()).toContain('60 neue Dateien');
     expect(text()).toContain('notes/plan.md');
     expect(text()).toContain('59 weitere');
+  });
+});
+
+describe('a change that is too long to show at once', () => {
+  const big = file('src/data.ts', [], { added: 2_400, removed: 100, left: true });
+  beforeEach(() => read.mockImplementation(async (_card: string, view: CardDiffView) => preview(view, { files: [big, long] })));
+
+  it('shows the others at once and this one on request', async () => {
+    await render();
+    expect(sections()).toEqual(['src/app/shop.ts', 'src/data.ts']);
+    expect(text()).toContain('const price = 1;');
+    expect(expand).not.toHaveBeenCalled();
+    await click(button('2.500 Zeilen zeigen'));
+    expect(expand).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cardId: 'card', paths: ['src/data.ts'] }));
+    expect(button('Zeilen zeigen')).toBeUndefined();
+    expect(page().querySelector('[data-path="src/data.ts"] .review-diff-line.added code')!.textContent).toBe('const price = 1;');
+  });
+
+  it('says so when it is too long for that as well', async () => {
+    expand.mockResolvedValue({ files: [], tooLarge: ['src/data.ts'] });
+    await render(); await click(button('2.500 Zeilen zeigen'));
+    expect(page().querySelector('[data-path="src/data.ts"] .review-diff-empty')!.textContent).toBe('Zu lang für die Ansicht. Öffne die Datei im Ordner der Karte.');
+  });
+});
+
+describe('a comment as a rule of the project', () => {
+  const note = (id: string, line: number): ReviewComment => ({ id, cardId: 'card', fingerprint: 'base'.padEnd(64, '0'), filePath: 'src/new.css', side: 'new', line, body: `Note ${id}`, createdAt: '2026-12-22T10:00:00.000Z' });
+  const place = (id: string) => document.getElementById(`review-comment-${id}`)!;
+
+  it('says at the comment that it is one now, and still knows it later', async () => {
+    comments.mockResolvedValue([note('one', 1), note('two', 2)]);
+    rules.mockResolvedValue([{ sourceKind: 'diff', sourceId: 'two' }, { sourceKind: 'plan', sourceId: 'one' }]);
+    await render();
+    expect(place('two').querySelector('button')).toBeNull();
+    expect(place('two').textContent).toContain('Projektregel, änderbar unter „Workflows“');
+    await click(place('one').querySelector('button')!);
+    expect(promote).toHaveBeenCalledExactlyOnceWith({ projectId: 'project', sourceKind: 'diff', sourceId: 'one' });
+    expect(place('one').querySelector('button')).toBeNull();
+    expect(place('one').textContent).toContain('Projektregel');
+    expect(document.activeElement).toBe(place('one'));
+  });
+
+  it('keeps the button when that did not work', async () => {
+    comments.mockResolvedValue([note('one', 1)]); rules.mockRejectedValue(new Error('no rules'));
+    promote.mockRejectedValue(new Error('Maximal 30 Projektregeln. Alte Regeln zuerst entfernen.'));
+    await render(); await click(place('one').querySelector('button')!);
+    expect(page().querySelector('[role=alert]')!.textContent).toContain('Maximal 30 Projektregeln');
+    expect(place('one').querySelector('button')!.textContent).toBe('Als Projektregel übernehmen');
   });
 });
 
@@ -303,7 +352,7 @@ describe('comments', () => {
 });
 
 it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('is complete in %s', async language => {
-  read.mockImplementation(async (_card, view) => preview(view, { untracked: { count: 2, paths: ['x'] }, files: [file('indent.ts', [], { hidden: 2, added: 1, removed: 1 }), long] }));
+  read.mockImplementation(async (_card, view) => preview(view, { untracked: { count: 2, paths: ['x'] }, files: [file('indent.ts', [], { hidden: 2, added: 1, removed: 1 }), file('data.ts', [], { added: 2_000, left: true }), long] }));
   localStorage.setItem('branchloom:diff-view:v1', JSON.stringify({ ignoreWhitespace: true }));
   await render(language);
   await choose(scope(), 'commit');

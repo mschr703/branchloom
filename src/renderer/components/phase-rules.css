@@ -3,6 +3,7 @@
 .phase-rules-agent { display: grid; gap: 14px; }
 .phase-rules-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .phase-rules .field-label { margin: 0; }
+:root[data-theme] .phase-rules .field-label select { font-size: 13px; font-weight: 400; }
 .phase-rules .phase-rules-steps { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 20px; margin: 0; font-size: 14px; line-height: 1.5; }
 .phase-rules .phase-rules-steps dd { display: block; margin: 0; overflow-wrap: anywhere; }
 .phase-rules-steps dt, .phase-rules-steps small { color: var(--muted); }

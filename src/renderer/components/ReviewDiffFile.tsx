@@ -1,5 +1,5 @@
 import { memo, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import { MessageSquarePlus } from 'lucide-react';
+import { Check, MessageSquarePlus } from 'lucide-react';
 import type { CardDiffFile, DiffLine, DiffSide, ReviewComment } from '../../shared/diff-review';
 import { splitRows, textColumns, type DiffFoldRow, type DiffLineRow, type DiffRow } from '../diff-view-model';
 import type { ReviewDiffCopy } from './review-diff-language';
@@ -15,13 +15,16 @@ export const anchorKey = ({ filePath, side, line }: DiffAnchor) => `${filePath}\
 
 const signs: Partial<Record<DiffLine['kind'], string>> = { added: '+', removed: '−' };
 
-export function ReviewComments({ comments, locale, t, place, onPromote }: {
+export function ReviewComments({ comments, rules, locale, t, place, onPromote }: {
   comments: ReviewComment[]; locale: string; t: ReviewDiffCopy; place?: boolean; onPromote?: (comment: ReviewComment) => void;
+  /** Comments that are rules of the project already. */
+  rules?: ReadonlySet<string>;
 }) {
   return comments.map(item => <div className="review-diff-comment" id={`review-comment-${item.id}`} tabIndex={-1} key={item.id}>
     <span>{place ? `${item.filePath} · ${t(item.side === 'new' ? 'newLine' : 'oldLine', String(item.line))} · ` : ''}{new Date(item.createdAt).toLocaleString(locale)}</span>
     <p>{item.body}</p>
-    {onPromote ? <button type="button" className="secondary-button" onClick={() => onPromote(item)}>{t('promote')}</button> : null}
+    {rules?.has(item.id) ? <span className="review-diff-rule"><Check size={13} aria-hidden="true" />{t('isRule')}</span>
+      : onPromote ? <button type="button" className="secondary-button" onClick={() => onPromote(item)}>{t('promote')}</button> : null}
   </div>);
 }
 
@@ -56,6 +59,7 @@ interface Props {
   closed: boolean;
   context: 'loading' | 'tooLarge' | 'ready' | null;
   comments: ReviewComment[] | undefined;
+  rules: ReadonlySet<string>;
   selected: DiffAnchor | null;
   draft: RefObject<string>;
   busy: boolean;
@@ -64,6 +68,8 @@ interface Props {
   actions: {
     toggle: (path: string, open: boolean) => void;
     unfold: (path: string, id: string) => void;
+    /** Reads a file that was left out because of its length. */
+    show: (path: string) => void;
     /** Missing where nobody can comment. */
     select?: (anchor: DiffAnchor | null) => void;
     save: (body: string) => void;
@@ -71,7 +77,7 @@ interface Props {
   };
 }
 
-export const ReviewDiffFile = memo(function ReviewDiffFile({ file, rows, split, wrap, closed, context, comments = [], selected, draft, busy, locale, t, actions }: Props) {
+export const ReviewDiffFile = memo(function ReviewDiffFile({ file, rows, split, wrap, closed, context, comments = [], rules, selected, draft, busy, locale, t, actions }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const columns = useMemo(() => rows.reduce((most, row) => row.kind === 'line' ? Math.max(most, textColumns(row.line.text)) : most, 0), [rows]);
   const pairs = useMemo(() => split ? splitRows(rows) : null, [rows, split]);
@@ -100,7 +106,7 @@ export const ReviewDiffFile = memo(function ReviewDiffFile({ file, rows, split, 
   function below(...lines: (DiffLineRow | null)[]) {
     const keys = new Set(lines.flatMap(row => { const anchor = row && anchorOf(file.path, row.line); return anchor ? [anchorKey(anchor)] : []; }));
     const attached = comments.filter(item => keys.has(anchorKey(item)));
-    return <>{attached.length ? <ReviewComments comments={attached} locale={locale} t={t} onPromote={actions.promote} /> : null}
+    return <>{attached.length ? <ReviewComments comments={attached} rules={rules} locale={locale} t={t} onPromote={actions.promote} /> : null}
       {selected && keys.has(anchorKey(selected)) ? <ReviewCommentForm anchor={selected} draft={draft} busy={busy} t={t} onSave={actions.save} onCancel={() => actions.select?.(null)} /> : null}</>;
   }
 
@@ -111,10 +117,12 @@ export const ReviewDiffFile = memo(function ReviewDiffFile({ file, rows, split, 
       : <button type="button" className="review-diff-fold" key={`fold:${row.id}`} disabled={context === 'loading'} onClick={() => actions.unfold(file.path, row.id)}>{label}</button>;
   }
 
-  const empty = rows.length ? null : t(file.binary ? 'binary' : file.status === 'mode' ? 'modeOnly' : file.status === 'conflict' ? 'conflictHint' : file.hidden ? 'onlyWhitespace' : 'blank');
+  const unread = file.left && !rows.length && context !== 'tooLarge';
+  const empty = rows.length ? null : t(file.left ? 'tooLongToShow' : file.binary ? 'binary' : file.status === 'mode' ? 'modeOnly' : file.status === 'conflict' ? 'conflictHint' : file.hidden ? 'onlyWhitespace' : 'blank');
   return <details className="review-diff-file" data-path={file.path} open={!closed} onToggle={event => actions.toggle(file.path, event.currentTarget.open)}>
     <summary><bdi>{file.path}</bdi><FileFacts file={file} t={t} /></summary>
-    {closed ? null : empty ? <p className="review-diff-empty">{empty}</p> : <div className="review-diff-lines" style={{ '--columns': columns } as CSSProperties} data-split={split || undefined}
+    {closed ? null : unread ? <button type="button" className="review-diff-fold" disabled={context === 'loading'} onClick={() => actions.show(file.path)}>{t('showLeft', file.added + file.removed)}</button>
+      : empty ? <p className="review-diff-empty">{empty}</p> : <div className="review-diff-lines" style={{ '--columns': columns } as CSSProperties} data-split={split || undefined}
       onWheel={event => { if (scroller.current && Math.abs(event.deltaX) > Math.abs(event.deltaY)) scroller.current.scrollLeft += event.deltaX; }}>
       {file.status === 'conflict' ? <p className="review-diff-empty">{t('conflictHint')}</p> : null}
       {pairs ? pairs.map((pair, index) => 'kind' in pair ? fold(pair) : <div key={index}>

@@ -5,11 +5,13 @@ import { lstatSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ResultBatchApproval, ResultBatchCard, ResultBatchPreview, ResultBatchReceipt, ResultBatchSelection } from '../shared/result-batch';
+import { saveCardWork } from './card-work-commit';
 import { reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
 import { integrationScriptDefinition, npmScriptApprovalHash, runNpm } from './integration-evidence';
 import { cardFingerprint, insertLocalIntegration, reconcileIntegration, recoveryGitEnvironment, settleBatchReservation } from './integration-queue';
 import { assertProjectCanStart, projectRunPause } from './project-pause';
 import { removeFolder } from './remove-folder';
+import { RUN_SAVE } from './run-saves';
 import { basisSessionBlocker } from './worktree-basis-receipts';
 import { openRoundQuestion } from './workflow-plan-inputs';
 import type { StudioStore } from './store';
@@ -36,11 +38,11 @@ function sourceRun(store: StudioStore, projectId: string, cardId: string) {
   const card = store.card(cardId);
   if (card.projectId !== projectId || card.archivedAt) throw Error('Wähle aktive Karten aus demselben lokalen Projekt.');
   store.assertLocalWorkflowCards([cardId]);
-  const run = store.db.prepare(`SELECT s.id, s.ended_at, s.worktree_path, g.git_head FROM sessions s
+  const run = store.db.prepare(`SELECT s.id, s.ended_at, s.worktree_path, COALESCE(${RUN_SAVE}, g.git_head) AS git_head,
+      g.git_dirty AND ${RUN_SAVE} IS NULL AS open FROM sessions s
     JOIN cards c ON c.id=s.card_id
     JOIN session_card_revisions r ON r.session_id=s.id AND r.card_id=c.id AND r.content_revision=c.content_revision
-    JOIN session_run_git_result g ON g.session_id=s.id AND g.git_scope='card-worktree'
-      AND g.git_dirty=0 AND g.preexisting_changes=0
+    JOIN session_run_git_result g ON g.session_id=s.id AND g.git_scope='card-worktree' AND g.preexisting_changes=0
     WHERE s.id=(SELECT id FROM sessions WHERE card_id=? ORDER BY started_at DESC, rowid DESC LIMIT 1)
       AND s.state='exited' AND s.exit_code=0 AND s.ended_at IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM workflow_progress p JOIN workflows w ON w.id=p.workflow_id
@@ -48,7 +50,7 @@ function sourceRun(store: StudioStore, projectId: string, cardId: string) {
       AND NOT EXISTS (SELECT 1 FROM manual_file_revisions WHERE card_id=c.id AND applied_at IS NULL)
       AND NOT EXISTS (SELECT 1 FROM team_member_runs WHERE card_id=c.id AND state IN ('reserved','dispatching','running'))
       AND coalesce((SELECT status FROM card_qa_reports WHERE card_id=c.id ORDER BY rowid DESC LIMIT 1),'passed')='passed'`)
-    .get(cardId) as { id: string; ended_at: string; worktree_path: string; git_head: string } | undefined;
+    .get(cardId) as { id: string; ended_at: string; worktree_path: string; git_head: string; open: number } | undefined;
   if (!run || basisSessionBlocker(store, run.id) || openRoundQuestion(store, run.id))
     throw Error('Für „' + card.title + '“ fehlt ein aktuelles, erfolgreiches Ergebnis ohne offene Fragen.');
   return { card, run };
@@ -57,7 +59,7 @@ function sourceRun(store: StudioStore, projectId: string, cardId: string) {
 function source(store: StudioStore, projectId: string, cardId: string) {
   const { card, run } = sourceRun(store, projectId, cardId);
   const review = reviewCardWorktree(store, cardId);
-  if (!review || !review.targetBranch || review.ahead < 1 || review.sourceHead !== run.git_head ||
+  if (run.open || !review || !review.targetBranch || review.ahead < 1 || review.sourceHead !== run.git_head ||
     review.path !== run.worktree_path || !oid.test(review.sourceHead) || !oid.test(review.targetHead)) throw Error(changed);
   const blocker = review.blockers.find(reason => !reason.startsWith('Branches sind auseinander'));
   if (blocker) throw Error(blocker);
@@ -84,20 +86,25 @@ export function resultBatchCandidates(store: StudioStore, projectId: string): Re
         AND (source_kind='member-transfer' OR state='integrating')`).get(cardId)) return [];
       const { card, run } = sourceRun(store, projectId, cardId);
       if (path !== run.worktree_path || !oid.test(run.git_head) || lstatSync(path).isSymbolicLink() ||
-        !git(repo, ['rev-list', '--max-count=1', run.git_head, '^' + target]).trim()) return [];
+        !run.open && !git(repo, ['rev-list', '--max-count=1', run.git_head, '^' + target]).trim()) return [];
       const status = git(path, ['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--untracked-files=all']);
-      if (status.trimEnd() !== '# branch.oid ' + run.git_head + '\n# branch.head ' + branch) return [];
+      const clean = '# branch.oid ' + run.git_head + '\n# branch.head ' + branch;
+      if (run.open ? !status.startsWith(clean + '\n') || status.trimEnd() === clean : status.trimEnd() !== clean) return [];
       return [{ cardId, title: card.title, sourceHead: run.git_head }];
     } catch { return []; }
   });
 }
 
-function selection(store: StudioStore, input: ResultBatchSelection) {
+function checkSelection(store: StudioStore, input: ResultBatchSelection): void {
   if (!input || typeof input.projectId !== 'string' || !Array.isArray(input.cardIds) || input.cardIds.length < 2 ||
     input.cardIds.length > 20 || new Set(input.cardIds).size !== input.cardIds.length ||
     !Array.from(input.cardIds).every(id => typeof id === 'string' && id.length > 0 && id.length <= 64))
     throw Error('Wähle zwei bis zwanzig unterschiedliche Karten.');
   checkProject(store, input.projectId);
+}
+
+function selection(store: StudioStore, input: ResultBatchSelection) {
+  checkSelection(store, input);
   const sources = input.cardIds.map(id => source(store, input.projectId, id));
   const { targetBranch, targetHead, targetPath } = sources[0]!;
   if (sources.some(s => s.targetHead !== targetHead || s.targetBranch !== targetBranch || s.targetPath !== targetPath))
@@ -213,6 +220,10 @@ function prepare(store: StudioStore, input: ResultBatchSelection, path: string) 
 }
 
 export function previewResultBatch(store: StudioStore, input: ResultBatchSelection): ResultBatchPreview {
+  checkSelection(store, input);
+  // A preview names commits. Work that is still open becomes one on the branch of its card first, the project stays as it is.
+  const open = input.cardIds.filter(cardId => sourceRun(store, input.projectId, cardId).run.open);
+  for (const cardId of open) saveCardWork(store, { cardId });
   const temp = scratch();
   try { return prepare(store, input, temp.path).preview; }
   finally { temp.remove(); }

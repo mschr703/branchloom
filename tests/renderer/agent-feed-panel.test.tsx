@@ -228,3 +228,17 @@ it('attributes a concise report to the named agent once in the default overview'
   ui.click('New report');
   expect(ui.entries()).toContain('Saved menu.txt with apple juice.');
 });
+
+it('says when a run at its usage limit goes on, without asking for a change to work that is not done', () => {
+  const ui = panel();
+  const held: AgentFeedItem = { ...local, state: 'stopped', label: 'Usage limit reached', limit: 'Continues at 14:22', detail: 'Exit code 1' };
+  ui.render([held], { fresh: new Set([held.id]) });
+  expect(ui.entries()).toContain('Usage limit reached');
+  expect(ui.entries().split('Continues at 14:22')).toHaveLength(2);
+  expect(ui.button('Request a change')).toBeUndefined();
+  expect(ui.button('Why?')).toBeUndefined();
+  ui.click('What did I miss?');
+  expect(ui.entries().split('Continues at 14:22')).toHaveLength(2);
+  ui.click('CSV import');
+  expect(ui.onCard).toHaveBeenCalledWith('card-import');
+});

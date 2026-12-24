@@ -199,13 +199,17 @@ it('counts waiting and conflicting changes in the status, also without a connect
   view.listOutbox.mockResolvedValue((['conflict', 'pending', 'uncertain'] as const).map((state, index) =>
     ({ mutationId: 'm' + index, state, operation: { kind: 'delete-node', id: 'draft', expectedRevision: 1 } })));
   try {
+    vi.useFakeTimers();
     await view.render();
     await act(async () => view.emit({ type: 'connected' }));
+    // The one that is only just on its way joins in once it has waited a few seconds.
+    expect(status().textContent).toBe('Konflikte: 1 · Ausstehend: 1');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(status().textContent).toBe('Konflikte: 1 · Ausstehend: 2');
     expect(status().querySelector('.is-conflict')).not.toBeNull();
     await act(async () => view.emit({ type: 'error', message: 'Verbindung weg' }));
     expect(status().textContent).toBe('Verbindung unterbrochen · Konflikte: 1 · Ausstehend: 2');
-  } finally { await view.cleanup(); }
+  } finally { vi.useRealTimers(); await view.cleanup(); }
 });
 
 it('shows shared drafts and accepted objects separately, and blocks edits to accepted objects', async () => {

@@ -820,6 +820,7 @@ const studio: StudioAPI = {
   setManualRevisionConflictChoice: (input) => invoke('setManualRevisionConflictChoice', input),
   applyManualRevision: (input) => invoke('applyManualRevision', input),
   enqueueIntegration: (cardId) => invoke('enqueueIntegration', cardId),
+  saveCardWork: (input) => invoke('saveCardWork', input),
   withdrawIntegration: (cardId) => invoke('withdrawIntegration', cardId),
   releaseIntegration: (cardId) => invoke('releaseIntegration', cardId),
   enqueueHostedTeamMemberIntegration: (input) => invoke('enqueueHostedTeamMemberIntegration', input),

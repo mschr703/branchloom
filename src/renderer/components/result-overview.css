@@ -87,7 +87,7 @@
   .result-preview-bar + .project-result-content:has(> [data-panes]:not([hidden]) > section) { display: flex; overflow: hidden; padding-block: 0; }
   .result-panel[data-panes]:not([hidden]):has(> section) { flex: 1; display: flex; min-width: 0; min-height: 0; }
   .result-overview:not(p) { flex: 1; min-height: 0; grid-template: minmax(0, 1fr) / 372px minmax(0, 1fr); }
-  .result-list, .result-detail { overflow: auto; overscroll-behavior: contain; padding-block: 16px 32px; }
+  .result-list, .result-detail { overflow: auto; overscroll-behavior: contain; --diff-bottom: 32px; padding-block: 16px var(--diff-bottom); }
   .result-list { padding-inline-end: 16px; border-inline-end: 1px solid var(--border); }
   .result-detail { padding-inline: 32px 4px; }
   .result-item[aria-current=true] { background: var(--surface); border-color: var(--border); }

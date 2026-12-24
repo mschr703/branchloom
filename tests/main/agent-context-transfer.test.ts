@@ -60,7 +60,7 @@ it('collects the rules that are switched on, committed paths and the reports the
   const built = await d.run(card, { makes: 'src/stops.ts' });
   await d.run(card, { says: { ...notes, new: 'Dazwischen.' } });
   const last = await d.run(card, { says: { ...notes, new: 'Nur nachgesehen.' }, state: 'stopped', exit: 1 });
-  expect(d.known()).toEqual({ held: 0, cut: 0, context: { rules: ['Preise immer in Cent.', 'Tests zuerst.'], paths: [{ cardId: card, entries: ['docs/karte.md', 'src/'] }],
+  expect(d.known()).toEqual({ held: [], cut: 0, context: { rules: ['Preise immer in Cent.', 'Tests zuerst.'], paths: [{ cardId: card, entries: ['docs/karte.md', 'src/'] }],
     runs: [{ cardId: card, runId: last.id, startedAt: '2026-12-04T10:00:00.000Z', endedAt: expect.any(String), finished: false, stopped: true, changed: false, edited: false, notes: { ...notes, new: 'Nur nachgesehen.' }, git: expect.objectContaining({ committed: false }) },
       { cardId: card, runId: built.id, startedAt: '2026-12-02T10:00:00.000Z', endedAt: expect.any(String), finished: true, stopped: false, changed: false, edited: false, notes, git: { head: built.head, committed: true, dirty: false, files: ['src/stops.ts'], fileCount: 1 } }] } });
   expect(checkedAgentContext(d.known().context)).toEqual(d.known().context);
@@ -73,8 +73,19 @@ it('keeps on the device what may name credentials, what was never committed and 
   d.file('Notizen.txt'); d.refer(card, 'file', 'Notizen.txt');
   d.commit('.env.test'); d.refer(card, 'file', '.env.test'); d.commit(`docs/${token}.md`); d.refer(card, 'file', `docs/${token}.md`); d.refer(card, 'file', 'docs/karte.md');
   const { held, context } = d.known();
-  expect(held).toBe(4);
+  expect(held).toEqual([{ kind: 'rule', name: 'Anmelden mit …', reason: 'private' }, { kind: 'path', name: 'Notizen.txt', reason: 'uncommitted' },
+    { kind: 'path', name: '.env.test', reason: 'private' }, { kind: 'path', name: 'docs/…', reason: 'private' }]);
   expect(context).toMatchObject({ rules: ['Tests zuerst.'], paths: [{ cardId: card, entries: ['docs/karte.md'] }], runs: [{ notes: null, git: { files: ['src/stops.ts'] } }] });
+});
+
+it('names each rule and path that stays once, and never the part that looks private', () => {
+  const d = device(), card = d.create('Route'), other = d.create('Tarife');
+  d.rule('Passwort: geheim123 für den Probezugang nehmen.'); d.rule(`Lies\n  erst ${['', 'home', 'max', 'notizen.md'].join('/')}${' und mehr'.repeat(30)}`); d.rule(`${'Lange Regel '.repeat(20)}token: abc`); d.rule('ghp_' + 'a1B2'.repeat(9));
+  d.file('neu.md'); d.refer(card, 'file', 'neu.md'); d.refer(other, 'file', 'neu.md'); d.refer(card, 'folder', '.');
+  const { held, context } = d.known();
+  expect(held.map(({ name }) => name)).toEqual(['Passwort: …', 'Lies erst …', `${'Lange Regel '.repeat(6)}Lange …`, '…', 'neu.md']);
+  expect(JSON.stringify(held)).not.toMatch(/geheim|max|abc|ghp_/);
+  expect(context).toEqual({ rules: [], paths: [], runs: [] });
 });
 
 it('says which reports the person corrected and which task is a different one by now', async () => {
@@ -89,7 +100,7 @@ it('hands on what it can without a Git repository', async () => {
   const d = device(), card = d.create('Route');
   d.rule('Tests zuerst.'); d.refer(card, 'file', 'docs/karte.md');
   rmSync(join(d.path, '.git'), { recursive: true, force: true });
-  expect(d.known()).toMatchObject({ held: 1, context: { rules: ['Tests zuerst.'], paths: [] } });
+  expect(d.known()).toMatchObject({ held: [{ kind: 'path', name: 'docs/karte.md', reason: 'uncommitted' }], context: { rules: ['Tests zuerst.'], paths: [] } });
 });
 
 it('leaves out the oldest reports when all of them are more than one request takes', async () => {
@@ -139,7 +150,7 @@ async function move() {
 it('shows what agents of the team would get and hands it over with the move', async () => {
   const f = await move();
   const shown = await f.transfer.preview(f.scope);
-  expect(shown.context).toMatchObject({ supported: true, held: 0, cut: 0, titles: { [f.card]: 'Karte' }, context: { rules: ['Tests zuerst.'], paths: [{ entries: ['docs/karte.md'] }], runs: [{ notes }] } });
+  expect(shown.context).toMatchObject({ supported: true, held: [], cut: 0, titles: { [f.card]: 'Karte' }, context: { rules: ['Tests zuerst.'], paths: [{ entries: ['docs/karte.md'] }], runs: [{ notes }] } });
   // The path is no longer among what stays here.
   expect(shown.excluded.references).toBe(0);
   expect(f.context.giveAgentContext).not.toHaveBeenCalled();
@@ -205,7 +216,7 @@ it('shows no word of it while the plan itself must not leave the device', async 
 it('mentions nothing in a project that has nothing of it, and only knows projects that moved', async () => {
   const d = device();
   d.create('Leer');
-  expect(d.known()).toEqual({ held: 0, cut: 0, context: { rules: [], paths: [], runs: [] } satisfies AgentContext });
+  expect(d.known()).toEqual({ held: [], cut: 0, context: { rules: [], paths: [], runs: [] } satisfies AgentContext });
   const f = await move();
   await expect(f.transfer.previewContext(f.d.projectId)).rejects.toThrow('PLAN_INVALID');
   f.d.store.db.prepare('DELETE FROM review_rules').run(); f.d.store.db.prepare('DELETE FROM card_context_refs').run(); f.d.store.db.prepare('DELETE FROM sessions').run();

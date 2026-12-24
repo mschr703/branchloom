@@ -221,7 +221,7 @@ describe('plans and rules', () => {
   const proposal = { title: 'Jörg', explanation: 'Jörg\nBeete zählen', cards: [{ title: 'Jörg', description: 'Beete zählen\n\nJörg' }, { title: 'Beete zählen', description: 'Jörg' }], columnIds: ['plan', 'build'] };
   const plan: ReviewedPlan = { id: 'plan', projectId, request: 'Jörg', proposal, fingerprint: 'print', state: 'open', workflowId: null, createdAt: stamp };
   const comment: PlanComment = { id: 'comment', planId: 'plan', fingerprint: 'print', line: 5, text: 'Karte 1: Jörg', body: 'Beete zählen', createdAt: stamp };
-  const studio = { planComments: async () => [comment], createReviewRuleFromComment: async () => ({}) };
+  const studio = { planComments: async () => [comment], reviewRules: async () => [], createReviewRuleFromComment: async () => ({}) };
   const lines = (host: HTMLElement) => [...host.querySelectorAll('.plan-review-line span:nth-child(2)')].map(line => line.textContent!.replace(/^\u00a0$/, ''));
 
   it('numbers the same lines as the saved plan', async () => {
@@ -244,11 +244,12 @@ describe('plans and rules', () => {
     await pressText(host, say(language, 'Feedback kopieren'));
     expect(alert(host)).toBe(heard(language, 'Kopieren fehlgeschlagen: denied'));
     await pressText(host, say(language, 'Als Projektregel übernehmen'));
-    expect(status(host)).toBe(say(language, 'Kommentar als Projektregel übernommen. Die Regel ist bei der nächsten Workflow-Planung aktiv.'));
+    expect(host.querySelector('.plan-review-rule')!.textContent).toBe(say(language, 'Ist eine Projektregel'));
+    expect(host.textContent).not.toContain(say(language, 'Als Projektregel übernehmen'));
     expect(rest(host, language)).toEqual([]);
     await clearShown();
     for (const state of ['accepted', 'superseded'] as const) {
-      const closed = await show(language, { planComments: refuse('Planentwurf nicht gefunden.') }, <PlanReviewPanel plan={{ ...plan, state }} />);
+      const closed = await show(language, { planComments: refuse('Planentwurf nicht gefunden.'), reviewRules: async () => [] }, <PlanReviewPanel plan={{ ...plan, state }} />);
       expect(alert(closed)).toBe(heard(language, 'Planentwurf nicht gefunden.'));
       expect(rest(closed, language)).toEqual([]);
       await clearShown();

@@ -2,14 +2,13 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, copyFileSync, lstatSync, mkdirSync, opendirSync, readFileSync, readlinkSync, symlinkSync, unlinkSync, type Stats } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { MAX_COPY_BYTES, MAX_COPY_FILES, type ChosenExtra, type ExtraCandidate, type ExtraPreview, type ExtraProblem, type FolderExtras, type FolderExtrasView, type SaveFolderExtras } from '../shared/worktree-extras';
+import { MAX_COPY_BYTES, MAX_COPY_FILES, mayHoldSecrets, type ChosenExtra, type ExtraCandidate, type ExtraPreview, type ExtraProblem, type FolderExtras, type FolderExtrasView, type SaveFolderExtras } from '../shared/worktree-extras';
 import { git, readSetting, repositoryOf, writeSetting } from './git-defaults';
 import type { StudioStore } from './store';
 import { gitEnvironment, gitOptions } from './worktree-inspection';
 
 const MAX_CANDIDATES = 300, MAX_CHOICES = 40;
 const none: FolderExtras = { copies: [], links: [] };
-const sensitiveName = /(?:^|\/)(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|\.ssh|\.aws|id_(?:rsa|ed25519|ecdsa)|[^/]*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|secret)|credentials?(?:\.[^/]*)?|secrets?(?:\.[^/]*)?)(?:\/|$)/i;
 const problems: Record<ExtraProblem, string> = {
   missing: 'gibt es im Projektordner zurzeit nicht.',
   path: 'liegt nicht in diesem Ordner des Repositories.',
@@ -91,7 +90,7 @@ function preview(root: string, path: string, rule: string | undefined): ExtraPre
   const blocked: ExtraProblem | null = found.problem === 'missing' || (found.problem === 'symlink' && !folder) ? found.problem : rule === undefined ? 'not-ignored' : null;
   // Git for Windows treats a junction like a folder. Elsewhere a link counts as a file.
   const folderRule = process.platform !== 'win32' && Boolean(rule?.endsWith('/'));
-  return { path, folder, files, fileCount: files.length, bytes, more, sensitive: files.filter(file => sensitiveName.test(folder ? `${path}/${file}` : file)),
+  return { path, folder, files, fileCount: files.length, bytes, more, sensitive: files.filter(file => mayHoldSecrets(folder ? `${path}/${file}` : file)),
     copyProblem: blocked ?? found.problem, linkProblem: blocked ?? (!folder ? 'file' : folderRule ? 'folder-rule' : null) };
 }
 
@@ -114,7 +113,7 @@ export function folderExtras(store: StudioStore, projectId: string): FolderExtra
   const { id, root } = repositoryOf(store.project(projectId).path);
   // Git names a completely ignored folder once instead of every file in it.
   const ignored = git(root, 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z').split('\0').filter(Boolean);
-  const listed = ignored.map((entry): ExtraCandidate => ({ path: entry.replace(/\/$/, ''), folder: entry.endsWith('/'), sensitive: sensitiveName.test(entry) }))
+  const listed = ignored.map((entry): ExtraCandidate => ({ path: entry.replace(/\/$/, ''), folder: entry.endsWith('/'), sensitive: mayHoldSecrets(entry) }))
     .filter(entry => isPath(entry.path) && !info(join(root, entry.path))?.isSymbolicLink()).sort((left, right) => left.path < right.path ? -1 : 1);
   // A folder with nothing but ignored content is listed as well, although no rule names it.
   const rules = ignoredBy(root, listed.map(entry => entry.path)), candidates = listed.filter(entry => rules.has(entry.path));

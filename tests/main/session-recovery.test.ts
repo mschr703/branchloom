@@ -306,7 +306,7 @@ describe('session recovery after a device network signal changes', () => {
     f.setOnline(false); f.monitor.poll();
     f.queue.setState({ projectId: f.project.id, state: 'paused' });
     f.setOnline(true); f.monitor.poll();
-    expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'paused', pauseReason: 'Vom Nutzer pausiert; aktiven Workflow vor Fortsetzung prüfen.' });
+    expect(f.store.projectQueue(f.project.id)).toMatchObject({ state: 'paused', pauseReason: 'Vom Nutzer pausiert.' });
     expect(f.launches).toHaveLength(0);
     f.monitor.dispose(); f.queue.dispose(); f.store.close();
   });

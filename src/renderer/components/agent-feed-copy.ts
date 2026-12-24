@@ -12,6 +12,7 @@ const labels = {
   brief: line('Projektüberblick', 'Project brief', 'Point sur le projet', '项目概览', 'Обзор проекта'),
   missed: line('Was habe ich verpasst?', 'What did I miss?', 'Qu’ai-je manqué ?', '我错过了什么？', 'Что я пропустил?'),
   revise: line('Änderung wünschen', 'Request a change', 'Demander une modification', '请求修改', 'Запросить изменение'),
+  openCard: line('Karte öffnen', 'Open card', 'Ouvrir la carte', '打开卡片', 'Открыть карточку'),
   why: line('Warum?', 'Why?', 'Pourquoi ?', '为什么？', 'Почему?'),
   hasReport: line('hat einen Bericht abgegeben.', 'submitted a report.', 'a remis un rapport.', '已提交报告。', 'предоставил отчёт.'),
   says: line('schreibt „{excerpt}“', 'wrote “{excerpt}”', 'écrit « {excerpt} »', '报告“{excerpt}”', 'сообщает «{excerpt}»'),

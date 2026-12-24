@@ -33,6 +33,8 @@ export interface CardDiffFile extends DiffFile {
   binary: boolean;
   /** Changed lines this view does not show because only white space differs. */
   hidden: number;
+  /** The whole comparison would be too long, so the lines of this file come on request. The counts are complete. */
+  left?: true;
 }
 
 /** What a comparison needs to be shown, whether it belongs to a card or to a result from the team. */
@@ -52,7 +54,9 @@ export interface CardDiffPreview extends DiffPreview {
   targetBranch: string | null;
   /** Common ancestor of card and base branch. Equal to `sourceHead` without a commit of its own. */
   baseHead: string;
-  /** New files unknown to Git. They are never part of the comparison. */
+  /** The folder holds work that nobody has committed yet. */
+  open: boolean;
+  /** New files that cannot be compared, such as a repository of its own or far too many. The others are part of `files`. */
   untracked: { count: number; paths: string[] };
 }
 

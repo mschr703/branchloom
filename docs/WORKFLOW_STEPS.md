@@ -27,6 +27,7 @@ In einem automatischen Lauf fragt Claude Code niemanden. Ohne eigene Angabe lehn
 - Es ändert Dateien im Arbeitsordner der Karte. Dateien außerhalb, `.git`, `.claude` und andere geschützte Dateien bleiben zu.
 - Es führt lesende Befehle wie `git status` aus und legt Dateien im Ordner an, verschiebt oder löscht sie dort.
 - Andere Befehle lehnt es ab, zum Beispiel `npm test`, `git commit` oder Netzwerkzugriffe. Willst du einzelne Befehle erlauben, trage sie in Claude Code unter `/permissions` ein, zum Beispiel `Bash(npm test)`. Rückfragen, Labels, die Übergabe über das lokale Werkzeug und die geprüfte Vorschau brauchen ebenfalls einen solchen Befehl.
+- Einen Commit braucht es am Ende eines Laufs nicht. Der Startauftrag bittet auch nicht darum, denn Claude Code könnte es dort nicht. Branchloom [sichert die Arbeit selbst](INTEGRATION_QUEUE.md#arbeit-ohne-commit), sobald sie geprüft oder übernommen wird.
 
 Das ist weniger, als Codex im Projektmodus darf. Der volle CLI-Zugriff des Projekts gilt nur für Codex. Steht `--permission-mode` schon in den Argumenten des Profils, gilt dieser Modus. Ein Profil mit `--dangerously-skip-permissions`, `--permission-mode bypassPermissions` oder einem weiteren Ordner über `--add-dir` startet nicht automatisch, die Meldung nennt das Argument. Spalten, die nur Lesen erlauben, behalten ihre engeren Rechte. Gespräche im Terminal, die du selbst führst, ändern sich nicht.
 

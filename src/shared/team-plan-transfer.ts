@@ -115,6 +115,9 @@ export interface TransferPreview extends TransferSource {
   /** Omitted if the project has none of it. */
   context?: TransferContext;
 }
+/** A rule or path that stays on this device. `private`: it may name credentials or a private place, and the name ends before that part.
+ * `uncommitted`: the last commit does not hold the path. */
+export interface HeldContext { kind: 'rule' | 'path'; name: string; reason: 'private' | 'uncommitted' }
 /** What the agents of this device already get for the project, shown before the team server takes it for the agents of the members. */
 export interface TransferContext {
   /** An older team server cannot take it. */
@@ -122,8 +125,8 @@ export interface TransferContext {
   context: AgentContext;
   /** The names of the cards, for the reader only. */
   titles: Record<string, string>;
-  /** Rules and paths that stay here in any case. */
-  held: number;
+  /** Rules and paths that stay here in any case, for the reader only. */
+  held: HeldContext[];
   /** Reports and paths beyond the size of one request. */
   cut: number;
   digest: string;

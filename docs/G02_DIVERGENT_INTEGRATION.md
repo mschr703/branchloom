@@ -9,7 +9,7 @@ Arbeiten mehrere Agenten zugleich, starten ihre Karten vom selben Projektstand. 
 3. Der eingestellte npm-Test läuft auf genau diesem Ergebnis. **Abbrechen** stoppt ihn. Ist noch kein Skript eingestellt, fragt die Leiste einmal danach. Für zusammengeführte Ergebnisse ist der Test Pflicht.
 4. **Geprüft, jetzt übernehmen** bestätigt Vergleich und Test in einem Klick und schreibt per `git merge --ff-only` ins Projekt.
 
-Jede Karte geht für sich. Eine Karte mit Konflikt, fehlendem Commit oder rotem Test hält keine andere auf. Nur während Git gerade schreibt, wartet die nächste kurz.
+Jede Karte geht für sich. Eine Karte mit Konflikt oder rotem Test hält keine andere auf. Nur während Git gerade schreibt, wartet die nächste kurz.
 
 Der Commit trägt deine Git-Identität. Ist keine eingerichtet, steht dort Branchloom.
 
@@ -17,7 +17,7 @@ Der Commit trägt deine Git-Identität. Ist keine eingerichtet, steht dort Branc
 
 Ändern Karte und Projekt dieselben Stellen, nennt die Leiste die Dateien.
 
-- **Vom Agenten lösen lassen** nimmt die Karte aus der Reihe und legt einen Auftrag als Entwurf ins Feld der Karte. Du schickst ihn selbst ab. Der Agent holt darin den Projektstand in den Kartenbranch.
+- **Vom Agenten lösen lassen** nimmt die Karte aus der Reihe und legt einen Auftrag als Entwurf ins Feld der Karte. Du schickst ihn selbst ab. Der Agent holt darin den Projektstand in den Kartenbranch. Dafür braucht er `git merge` und `git commit`. Claude Code darf das in einem automatischen Lauf nur, wenn du es dort [erlaubt hast](WORKFLOW_STEPS.md).
 - Wer selbst löst, nimmt **Ordner öffnen**, behebt die Konflikte dort, stagt die Dateien und klickt **Gelöst, weiter**. Committen kannst du selbst, sonst macht es Branchloom. Stehen noch Konfliktmarken in einer Datei oder ist etwas nicht gestagt, geht es nicht weiter.
 
 Kein Agent startet von selbst, und Branchloom wählt nie eine der beiden Seiten aus.

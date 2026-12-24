@@ -1840,6 +1840,35 @@ it('shows the saved human assignee on a collapsed card separately from the repor
   } finally { await view.cleanup(); }
 });
 
+it('keeps the names during an outage and removes them once access is refused', async () => {
+  const view = setup(true);
+  const board1 = { ...board, cards: [{ ...board.cards[0], assigneeMemberId: uuid('000000000097') }] };
+  view.teamBoard.mockResolvedValue(board1);
+  const outage = new Error("Error invoking remote method 'studio:teamProjectMembers': Error: Coordinator is unavailable.");
+  const again = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  try {
+    await act(async () => { view.root.render(<RemoteTeamBoardView workspaceId={workspaceId} projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />); });
+    await act(async () => { view.host.querySelector<HTMLButtonElement>('.task-card')!.click(); });
+    const shown = () => view.host.querySelector('.task-card .team-card-assignee-identity')!.textContent!;
+    const name = shown();
+    expect(name).not.toMatch(/auflösbar|verfügbar/);
+    // The member list can notice the outage before the board does.
+    view.teamProjectMembers.mockRejectedValue(outage);
+    await again();
+    expect(shown()).toBe(name);
+    expect(view.host.textContent).not.toContain('Mitgliederliste nicht verfügbar');
+    view.teamBoard.mockRejectedValue(outage);
+    await again();
+    expect(shown()).toBe(name);
+    expect(view.host.textContent).not.toContain('nicht auflösbar');
+    expect(view.host.querySelector('select[aria-label="Zuständige Person"]')).toBeNull();
+    view.teamBoard.mockResolvedValue(board1);
+    view.teamProjectMembers.mockRejectedValue(new Error('Team action is not permitted.'));
+    await again();
+    expect(shown()).toContain('Zuständigkeit derzeit nicht auflösbar');
+  } finally { await view.cleanup(); }
+});
+
 it('keeps a collapsed assignment honest when the member list fails or access is removed', async () => {
   const view = setup(false);
   view.teamBoard.mockResolvedValue({ ...board, cards: [{ ...board.cards[0], assigneeMemberId: uuid('000000000097') }] });

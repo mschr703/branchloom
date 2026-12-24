@@ -149,3 +149,11 @@ it('shows an honest empty state and translates the view switch', () => {
   expect(ui.el.textContent).toContain('Team activity is currently unavailable.');
   expect(ui.el.textContent).not.toContain('No agent runs yet');
 });
+
+it('says beside a run at its usage limit when it goes on', () => {
+  const ui = mount();
+  ui.render({ items: [{ ...items.find(item => item.sessionId === 'export')!, state: 'stopped', report: undefined,
+    label: 'Usage limit reached', limit: 'Continues at 14:22' }] });
+  ui.click('Completed');
+  expect(ui.el.textContent).toContain('Usage limit reached · Continues at 14:22');
+});

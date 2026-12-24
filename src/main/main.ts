@@ -238,6 +238,7 @@ import { deviceRunOverview, markWaitingWorkflows } from './device-run-overview';
 import { linkInterruptedConversations } from './interrupted-conversations';
 import { LeftoverMonitor } from './leftover-processes';
 import { agentForEntry } from './card-agent-choice';
+import { saveCardWork } from './card-work-commit';
 import { cardWorkspaceView } from './card-workspace-view';
 import { setPhaseRules } from './phase-rules';
 import { phasePreview } from './phase-preview';
@@ -2264,6 +2265,7 @@ function installIpc(): void {
     }
   };
   bind('enqueueIntegration', (cardId: string) => enqueueIntegration(db, cardId));
+  bind('saveCardWork', (input: Parameters<StudioAPI['saveCardWork']>[0]) => saveCardWork(db, input));
   bind('withdrawIntegration', (cardId: string) => { withdrawIntegration(db, cardId); void sweepAttempts(db).catch(() => undefined); });
   bind('releaseIntegration', (cardId: string) => releaseIntegration(db, cardId));
   bind('enqueueHostedTeamMemberIntegration', async (input: Parameters<StudioAPI['enqueueHostedTeamMemberIntegration']>[0]) => {

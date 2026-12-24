@@ -95,7 +95,7 @@ export function ResultDetail({ facts, stage, projectId, language, actions, child
         {changes?.added != null && changes.removed != null && <LineCounts added={changes.added} removed={changes.removed} language={language} />}</h4>
       {names.length > 0 && <ul className="result-file-names">{names.map(file => <li key={file}><code><bdi>{file}</bdi></code></li>)}
         {(fileCount ?? files!.length) > names.length && <li>+{(fileCount ?? files!.length) - names.length}</li>}</ul>}
-      {changes?.open && <p className="result-quiet">{t('uncommitted')}</p>}
+      {changes?.open && !adoptable && !adopted && <p className="result-quiet">{t('uncommitted')}</p>}
       {changes?.mixed && <p className="result-quiet">{t('mixed')}</p>}
     </section>}
     {work && work.commands + work.fileChanges > 0 && <p className="result-quiet result-work">

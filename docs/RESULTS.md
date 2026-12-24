@@ -30,7 +30,7 @@ Solange die Karte ihren eigenen Ordner hat und noch nicht übernommen ist, zeigt
 
 ## Übernehmen
 
-**Übernehmen** erscheint bei einer Karte mit eigenem Ordner auf diesem Gerät, deren Änderung noch nicht im Projekt ist. Das gilt auch im selbst gehosteten Teamprojekt.
+**Übernehmen** erscheint bei einer Karte mit eigenem Ordner auf diesem Gerät, deren Änderung noch nicht im Projekt ist. Das gilt auch im selbst gehosteten Teamprojekt. Ein Commit ist dafür nicht nötig: Hat der Agent keinen gemacht, [macht ihn Branchloom](INTEGRATION_QUEUE.md#arbeit-ohne-commit) auf dem Branch der Karte.
 
 1. Die ganze Änderung wird gezeigt, und Git prüft den Stand sofort. Ausgeblendete Dateien müssen vorher geladen sein.
 2. Kam im Projekt seitdem Neues dazu, führt Branchloom beide Stände [in einem eigenen Ordner](G02_DIVERGENT_INTEGRATION.md) zusammen und zeigt das gemeinsame Ergebnis.

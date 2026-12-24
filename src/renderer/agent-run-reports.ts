@@ -2,7 +2,7 @@ import type { AgentQuestion } from '../shared/agent-questions';
 import type { RunLinkedQa, SessionRunEvidence } from '../shared/session-evidence';
 import type { ProjectSnapshot, Session } from '../shared/types';
 import type { AgentFeedItem } from './agent-feed-types';
-import { limitSummary } from './components/UsageLimit';
+import { limitNext } from './components/UsageLimit';
 import { usageLimitCopy } from './components/usage-limit-language';
 import type { LanguagePreference } from './language';
 
@@ -146,7 +146,6 @@ export function agentRunReports(snapshot: ProjectSnapshot, language: LanguagePre
       ? finalReport(receipt?.finalMessage, t) : undefined;
     const notes = git?.notes ?? [];
     if (!running && exitCode !== null) notes.unshift(t.code + ' ' + exitCode);
-    if (session.limitWait) notes.unshift(limitSummary(language, session.limitWait));
     items.push({
       id: 'local:' + id, sessionId: id, projectId, source: 'local', cardId, cardTitle: card.title, canOpenCard: !card.archivedAt,
       agentId, agentName: launch?.agentName || agents.get(agentId) || t.agent,
@@ -156,6 +155,7 @@ export function agentRunReports(snapshot: ProjectSnapshot, language: LanguagePre
       ...(superseded && !running && { superseded: true }),
       ...(!superseded && !card.completedAt && !card.archivedAt && card.nextStep?.trim() && { nextStep: visibleText(card.nextStep).slice(0, 180) }),
       ...(question ? { questionId: question.id, detail: visibleText(question.question) } : notes.length ? { detail: notes.join(' · ') } : {}),
+      ...(session.limitWait && { limit: limitNext(language, session.limitWait) }),
       ...(report && { report }), ...(git && { commit: git.commit }),
       ...linkedChecks(receipt?.linkedQa ?? [], startedAt, t),
     });

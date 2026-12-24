@@ -2,8 +2,8 @@ import { fold, isCommonWord, splitWords, type AtlasNode } from './knowledge-atla
 
 /** Words of a question that never say what it is about. Written without accents, like everything the search compares. */
 const filler = new Set((`das ihn ihm bis mal gar nun seit ich ihr wir sie mir mich dir dich uns euch ist bin bist war wer wen wem warum wieso weshalb wann wohin woher welche welcher welches welchen eigentlich gerade
-funktioniert funktionieren lauft laufen passiert heisst bedeutet macht gemacht findet finde zeig zeige gibt
-who why whom which does did has had was were work works working happen happens mean means show find
+funktioniert funktionieren lauft laufen passiert heisst bedeutet macht gemacht findet finde zeig zeige gibt bekomme bekommt bekommen kriegt
+who why whom which does did has had was were work works working happen happens mean means show find get gets
 qui que quoi quand pourquoi comment quel quelle quels quelles est sont marche fonctionne montre trouve
 кто где куда зачем почему какои какая какие какое работает покажи наиди`).split(/\s+/));
 
@@ -57,6 +57,7 @@ const families = [
   'steuerung|<steuer[nt]|joystick|gamepad|<control|<tastatur|<keyboard|<clavier|управлен|клавиатур|控制|操作|键盘',
   '<animation|<animier|ubergang|<animat|<transition|анимац|动画',
   '<spieler|<player|<joueur|<игрок|玩家',
+  '<vogel|<mowen?(?!\\p{L})|<enten?(?!\\p{L})|<birds?(?!\\p{L})|<seagull|<ducks?(?!\\p{L})|<oiseau|<mouette|<птиц|<чаик|鸟|海鸥',
   'dunkel|<nacht|<dark|<night|<sombre|<темн|深色|夜间',
   '<ki(?!\\p{L})|<ai(?!\\p{L})|<llm|<sprachmodell|kunstliche intelligenz|artificial intelligence|<ia(?!\\p{L})|<ии(?!\\p{L})|人工智能',
 ].map(family => new RegExp(family.replaceAll('<', '(?<!\\p{L})'), 'u'));
@@ -98,9 +99,11 @@ export function searchAtlas(nodes: readonly AtlasNode[], query: string): AtlasNo
   const exact = entries.flatMap(({ node, title, all }) => typed.every(word => all.includes(word)) ? [{ node, score: typed.filter(word => title.includes(word)).length }] : []).sort(newest);
 
   const terms = termsOf(query).map(({ stem: part, family }) => {
-    const rare = (used: number) => Math.log(1 + entries.length / Math.max(1, used));
+    const rare = (used: number) => Math.log(1 + entries.length / Math.max(1, used)) ** 2;
     const related = family ? entries.map(({ all }) => family.test(all)) : [];
-    return { part, family, related, own: rare(entries.filter(({ all }) => all.includes(part)).length), kin: rare(related.filter(Boolean).length) / 2 };
+    const used = entries.filter(({ all }) => all.includes(part)).length;
+    // If nobody wrote the word itself, a related one stands for it.
+    return { part, family, related, own: rare(used), kin: rare(related.filter(Boolean).length) * (used ? 0.5 : 0.9) };
   });
   const loose = entries.map(({ node, title, all }, index) => {
     let score = 0, found = 0;
