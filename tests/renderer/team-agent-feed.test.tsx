@@ -202,6 +202,9 @@ it('keeps stable heartbeat IDs and distinguishes requested stops, stale runs and
   expect(read([start, stop, event(3, 'owner_resolved', admin)])[0]).toMatchObject({ state: 'update', agentName: 'Ada' });
   expect(read([start, event(2, 'failed')])[0]?.state).toBe('attention');
   expect(read([start, event(2, 'succeeded')])[0]?.state).toBe('finished');
+  // Whoever asked for the stop needs no warning about it, and the worker keeps the name.
+  expect(read([start, stop, event(3, 'failed')])[0]).toMatchObject({ state: 'stopped', label: 'Stopped on request', agentName: 'Ada' });
+  expect(read([start, stop, event(3, 'succeeded')])[0]?.state).toBe('finished');
   expect(read([])[0]?.canOpenCard).toBe(false);
   expect(() => read([start], [{ ...running, cardId: 'other' }])).toThrow();
   expect(() => read([start], [{ ...running, actorId: 'other' }])).toThrow();

@@ -99,6 +99,7 @@ const labels = {
   succeeded: ['Erfolg gemeldet', 'Success reported', 'Réussite signalée', '已报告成功', 'Сообщено об успехе'],
   error: ['Fehler gemeldet', 'Failure reported', 'Échec signalé', '已报告失败', 'Сообщено об ошибке'],
   cancelled: ['Vor dem Start abgebrochen', 'Cancelled before start', 'Annulation avant démarrage', '启动前已取消', 'Отменено до запуска'],
+  stopped: ['Auf Wunsch gestoppt', 'Stopped on request', 'Arrêt sur demande', '已按要求停止', 'Остановлено по запросу'],
   expired: ['Reservierung abgelaufen', 'Reservation expired', 'Réservation expirée', '预留已过期', 'Резервирование истекло'],
   resolved: ['Ungewissen Lauf als Owner geklärt', 'Owner resolved an uncertain run', 'Exécution incertaine clarifiée par le propriétaire', '所有者已处理状态不明的运行', 'Владелец уточнил статус запуска'],
   pending: ['Stopp angefordert · Bestätigung offen', 'Stop requested · Awaiting confirmation', 'Arrêt demandé · Confirmation en attente', '已请求停止 · 等待确认', 'Запрошена остановка · Ожидается подтверждение'],

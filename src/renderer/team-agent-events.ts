@@ -74,7 +74,8 @@ export function teamAgentEvents(scope: Required<TeamReadScope>, events: TeamMemb
     const ended = event && closed.has(event.kind);
     const stop = run?.stopRequestedAt ?? stops.get(runId);
     let at = event?.occurredAt ?? run!.updatedAt;
-    let [state, label] = transitions[event?.kind ?? run!.state];
+    // A failure after a request to stop is what was asked for.
+    let [state, label]: Status = event?.kind === 'failed' && stop ? ['stopped', 'stopped'] : transitions[event?.kind ?? run!.state];
     if (!ended && stop) {
       if (!valid(stop)) throw Error();
       state = 'attention'; label = 'pending'; at = stop;

@@ -102,7 +102,7 @@ export function projectHistory(history: ProjectHistory, board: Board, memberId: 
     if (terminal.has(kind)) ended.add(runId);
     const at = Date.parse(event.occurredAt);
     if (!validTime(at, observed)) continue;
-    const [tone, title] = labels[kind];
+    const [tone, title] = kind === 'failed' && stops.has(runId) ? ['attention', 'stopped'] as const : labels[kind];
     const record: ProjectEvent = {
       id: 'event-' + sequence, at, tone, title: t[title], source: t.coordinator + ' #' + sequence, cardIds: [cardId], runId,
       actor: { id: actorId, name: actorName }, ownRun: workerReport(kind) && memberId === actorId ? runId : undefined,
