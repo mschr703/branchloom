@@ -94,6 +94,11 @@ function eventUrl(calendarId: string, id: string, method: 'GET' | 'POST' | 'PATC
   return path + '?' + query;
 }
 
+// A rejected write leaves the previous receipt valid. An unexpected success body may describe a new copy.
+export class GoogleCalendarWriteConflict extends GoogleCalendarError {
+  constructor() { super('conflict'); }
+}
+
 export class GoogleCalendarApi {
   constructor(private readonly accessToken: string, private readonly request: typeof fetch = fetch,
     private readonly signal?: AbortSignal) {}
@@ -106,7 +111,10 @@ export class GoogleCalendarApi {
     const { status } = result;
     if (status === 401) throw new GoogleCalendarError('expired');
     if (status === 403) throw new GoogleCalendarError('denied');
-    if (status === 409 || status === 412) throw new GoogleCalendarError('conflict');
+    if (status === 409 || status === 412) {
+      if (method !== 'GET') throw new GoogleCalendarWriteConflict();
+      throw new GoogleCalendarError('conflict');
+    }
     if (status === 404 || status === 410) {
       if (method === 'GET') return result;
       throw new GoogleCalendarError(method === 'POST' ? 'missing' : 'conflict');

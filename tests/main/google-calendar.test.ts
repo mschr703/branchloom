@@ -145,6 +145,32 @@ it.each(['remove', 'forget'] as const)('rejects a replayed %s after republishing
   expect([...f.disk]).toEqual(replacement);
 });
 
+it.each([
+  ['publish', false], ['remove', false], ['forget', false],
+  ['publish', true], ['remove', true], ['forget', true],
+] as const)('rejects %s from a team snapshot older than the linked revision (pending %s)', async (action, pending) => {
+  const f = fixture();
+  await f.connect(); await f.send();
+  const earlier = structuredClone(f.event);
+  const original = f.copy();
+  f.event.revision++; f.event.title = 'Updated review';
+  if (pending) {
+    f.lose('PATCH');
+    expect(await f.send()).toEqual({ ok: false, issue: 'offline' });
+    // The update might have reached Google but is not yet visible to a reader.
+    f.copies.set(String(original.id), original);
+  } else expect(await f.send()).toMatchObject({ connection: { links: [{ revision: 2, pending: false }] } });
+
+  f.page.events = [earlier];
+  const receipt = structuredClone([...f.disk]);
+  const copies = structuredClone([...f.copies]);
+  const count = f.requests.length;
+  expect(await f.send(action, earlier)).toEqual({ ok: false, issue: 'stale' });
+  expect(f.requests.slice(count).every(r => r.method === 'GET')).toBe(true);
+  expect([...f.disk]).toEqual(receipt);
+  expect([...f.copies]).toEqual(copies);
+});
+
 it.each(['POST', 'PATCH'] as const)('recovers a lost %s reply after restart without another write', async method => {
   const f = fixture();
   await f.connect();
@@ -210,6 +236,27 @@ it('retains the original lost POST receipt when Google denies a retry with new c
   expect(f.requests.slice(4).map(r => r.method)).toEqual(['GET', 'PATCH']);
   expect(f.requests.at(-1)?.match).toBe(original.etag);
   expect(f.copy().summary).toBe(f.event.title);
+});
+
+it('recovers the original lost POST after a transient 404 and a duplicate insert conflict', async () => {
+  const f = fixture();
+  await f.connect(); f.lose('POST');
+  expect(await f.send()).toEqual({ ok: false, issue: 'offline' });
+  const receipt = structuredClone([...f.disk]);
+  const original = f.copy();
+  f.event.title = 'Rescheduled review'; f.event.revision++;
+  f.provider.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  expect(await f.send()).toEqual({ ok: false, issue: 'conflict' });
+  expect(f.provider.mock.calls.slice(2).map(([, init]) => init?.method)).toEqual(['GET', 'POST']);
+  expect(f.requests.at(-1)?.body).toMatchObject({ id: original.id, summary: f.event.title });
+  expect([...f.disk]).toEqual(receipt);
+
+  f.restart(); await f.connect();
+  const count = f.requests.length;
+  expect(await f.send()).toMatchObject({ connection: { links: [{ revision: 2, pending: false }] } });
+  expect(f.requests.slice(count).map(r => r.method)).toEqual(['GET', 'PATCH']);
+  expect(f.requests.at(-1)?.match).toBe(original.etag);
+  expect(f.copy()).toMatchObject({ id: original.id, summary: f.event.title });
 });
 
 it('keeps the original target when the insert never arrived and sends only the latest confirmed version', async () => {
@@ -466,6 +513,24 @@ it.each([false, true])('leaves no uncertain receipt after a blocked write (exist
   expect(await f.send()).toEqual({ ok: false, issue: 'stale' });
   expect(f.requests.slice(2).map(item => item.method)).toEqual(existing ? ['GET'] : []);
   expect([...f.disk]).toEqual(original);
+});
+
+it('keeps an interrupted DELETE pending when a second removal fails its final team check', async () => {
+  const f = fixture();
+  await f.connect(); await f.send();
+  const original = f.copy();
+  f.lose('DELETE');
+  expect(await f.send('remove')).toEqual({ ok: false, issue: 'offline' });
+  f.copies.set(String(original.id), original);
+  f.team.calendarEvents.mockResolvedValueOnce(structuredClone(f.page))
+    .mockResolvedValueOnce({ ...f.page, events: [{ ...f.event, revision: 2 }] });
+  expect(await f.send('remove')).toEqual({ ok: false, issue: 'stale' });
+  expect(await f.status()).toMatchObject({ connection: { links: [{ pending: true }] } });
+  expect(f.requests.slice(2).map(r => r.method)).toEqual(['GET', 'DELETE', 'GET']);
+
+  expect(await f.send()).toMatchObject({ connection: { links: [{ pending: false }] } });
+  expect(f.requests.slice(-2).map(r => r.method)).toEqual(['GET', 'PATCH']);
+  expect(f.requests.at(-1)?.match).toBe(original.etag);
 });
 
 it('resolves an interrupted removal when recovering the subsequent conditional update', async () => {

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { TeamCalendarEvent, TeamCalendarScope, TeamCalendarSnapshot } from '../shared/team-calendar';
 import type { GoogleCalendarRequest, GoogleCalendarResult, GoogleCalendarState } from '../shared/google-calendar';
-import { GoogleCalendarApi, type GoogleChange, type GoogleCopy } from './google-calendar-api';
+import { GoogleCalendarApi, GoogleCalendarWriteConflict, type GoogleChange, type GoogleCopy } from './google-calendar-api';
 import { type GoogleCalendarAuth, type GoogleSession, isGoogleClientId } from './google-calendar-auth';
 import { GoogleCalendarError } from './google-calendar-http';
 import { calendarUuid, type CalendarIndex, type CalendarLink, type GoogleCalendarStore } from './google-calendar-store';
@@ -245,6 +245,9 @@ export class GoogleCalendar {
     let link = index.links.find(item => item.scope === scope && item.eventId === input.eventId);
     if (input.action !== 'publish' && (!link || input.expectedLink !== version(active, link)))
       throw new GoogleCalendarError('stale');
+    // Even a confirmed team snapshot may lag behind a copy or an unresolved write.
+    if (link && Math.max(link.saved?.revision ?? 0, link.pending?.revision ?? 0) > event.revision)
+      throw new GoogleCalendarError('stale');
     const forget = async () => {
       index.links = index.links.filter(item => item !== link);
       await this.store.save(index);
@@ -284,6 +287,7 @@ export class GoogleCalendar {
       if (typeof current !== 'string') reconcile(link, current);
       if (input.action === 'remove') {
         if (!link.saved || current === 'missing') throw new GoogleCalendarError('missing');
+        const wasRemoving = link.removing;
         link.removing = true;
         await this.store.save(index);
         let sent = false;
@@ -293,7 +297,7 @@ export class GoogleCalendar {
           await api.remove(calendarId, link.copyId, link.saved.etag);
         } catch (error) {
           if (!sent || (error instanceof GoogleCalendarError && ['conflict', 'denied', 'expired'].includes(error.code))) {
-            link.removing = false;
+            link.removing = wasRemoving;
             await this.store.save(index);
           }
           throw error;
@@ -301,7 +305,6 @@ export class GoogleCalendar {
         return forget();
       }
       // A conditional PATCH also resolves a pending DELETE. Only one can consume the original ETag.
-      if (link.saved && link.saved.revision > event.revision) throw new GoogleCalendarError('stale');
       if (link.saved?.digest === digest(change) && !link.pending && !link.removing) {
         link.saved.revision = event.revision;
         await this.store.save(index);
@@ -328,7 +331,8 @@ export class GoogleCalendar {
         await api.insert(calendarId, link.copyId, data);
     } catch (error) {
       // An explicit rejection leaves no new receipt. An older unresolved attempt still matters.
-      if (!sent || (error instanceof GoogleCalendarError && ['denied', 'expired', 'missing'].includes(error.code))) {
+      if (!sent || error instanceof GoogleCalendarWriteConflict ||
+          (error instanceof GoogleCalendarError && ['denied', 'expired', 'missing'].includes(error.code))) {
         link.pending = previous;
         if (!link.saved && !previous) await forget();
         else await this.store.save(index);

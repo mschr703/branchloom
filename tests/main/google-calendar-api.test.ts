@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { GoogleCalendarApi, isGoogleCalendarId } from '../../src/main/google-calendar-api';
+import { GoogleCalendarApi, GoogleCalendarWriteConflict, isGoogleCalendarId } from '../../src/main/google-calendar-api';
 
 const calendarId = 'c_' + '1'.repeat(64) + '@group.calendar.google.com';
 const id = 'a'.repeat(32);
@@ -93,6 +93,19 @@ it.each(['POST', 'PATCH'])('sends only the selected fields by %s with no invitat
   expect(result.headers.get('Content-Type')).toBe('application/json');
   expect(result.data).toEqual(insert ? { ...payload, id } : payload);
 });
+
+it.each([['POST', 409, 201], ['PATCH', 412, 200]] as const)(
+  'distinguishes a rejected %s (HTTP %i) from a mismatched success response (HTTP %i)', async (method, rejection, success) => {
+    const write = (api: GoogleCalendarApi) => method === 'POST'
+      ? api.insert(calendarId, id, change) : api.update(calendarId, id, '"previous"', change);
+    const rejected = write(fixture(null, rejection).api);
+    await expect(rejected).rejects.toMatchObject({ code: 'conflict' });
+    await expect(rejected).rejects.toBeInstanceOf(GoogleCalendarWriteConflict);
+
+    const mismatched = write(fixture({ ...event, summary: 'Another meeting' }, success).api);
+    await expect(mismatched).rejects.toMatchObject({ code: 'conflict' });
+    await expect(mismatched).rejects.not.toBeInstanceOf(GoogleCalendarWriteConflict);
+  });
 
 it('deletes only the selected version of one event', async () => {
   const { api, call } = fixture(null, 204);
