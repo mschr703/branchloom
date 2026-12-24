@@ -1015,6 +1015,19 @@ it('connects the new team without guessing when the invited project is not clear
   expect(host.textContent).toContain(a.joined);
 });
 
+it('waits for a choice when two projects match the invitation name and opens the selected ID', async () => {
+  const { api, actions, render, host, click } = accepted([{ id: 'first', name: invite.projectName }, { id: 'second', name: invite.projectName }]);
+  await render();
+  await click(t('join'));
+  expect(api.openMembership).toHaveBeenCalledExactlyOnceWith({ accountId: 'alex-id', workspaceId: 'ws-new', expectedMemberId: 'viewer-new' });
+  expect(actions.onOpen).not.toHaveBeenCalled();
+  const team = [...host.querySelectorAll('.account-team')].find(row => row.textContent?.includes(invite.workspaceName))!;
+  const choices = team.querySelectorAll<HTMLButtonElement>('.account-project');
+  expect([...choices].map(button => button.textContent)).toEqual([invite.projectName + ' · #first', invite.projectName + ' · #second']);
+  await click(choices[1]!);
+  expect(actions.onOpen).toHaveBeenCalledExactlyOnceWith({ ...joinedTarget, projectId: 'second' }, false, false);
+});
+
 it.each(['CLOUD_UNAVAILABLE', "Error invoking remote method 'studio:teamWorkspace': Error: Coordinator is unavailable."])(
   'keeps the joined team and says so when its project cannot be opened yet: %s', async message => {
   const { api, actions, render, host, click } = accepted();
