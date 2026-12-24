@@ -41,7 +41,10 @@ const lowerHalf = ({ currentTarget, clientY }: React.DragEvent): boolean => {
   const { top, height } = currentTarget.getBoundingClientRect();
   return clientY >= top + height / 2;
 };
+/** Proposals nobody has taken yet, by note. They stay drafts of this window: closing the note keeps them and saves nothing. */
+const proposals = new Map<string, IdeaReply>();
 type IdeaStage = 'open' | 'processed' | 'merged' | 'all';
+const proposalFor = (item?: Idea): IdeaReply | null => item && stageOf(item) === 'open' ? proposals.get(item.id) ?? null : null;
 const stageOf = (item: Idea): Exclude<IdeaStage, 'all'> => item.cardId ? 'processed' : item.mergedIntoIdeaId ? 'merged' : item.acceptedPlanNodeId ? 'processed' : 'open';
 
 function synthesisSourceOutcome(source: NonNullable<IdeaCardConversionPreview['synthesisSources']>[number], t: typeof ideasCopy.de): string {
@@ -256,7 +259,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       return;
     }
     const next = { id: item.id, title: item.title, body: item.body, category: item.category, turns: item.turns, cardId: item.cardId };
-    setDraft(next); setBaseline(signature(next)); setSuggestion(null); setMessage(''); setConversionPreview(null);
+    setDraft(next); setBaseline(signature(next)); setSuggestion(proposalFor(item)); setMessage(''); setConversionPreview(null);
     const suggestedColumn = openPlacement && snapshot.columns.find((column) => column.id === openPlacement.columnId && !column.autoStart);
     const suggestedCard = openPlacement && snapshot.cards.find((card) => card.id === openPlacement.afterCardId
       && card.columnId === openPlacement.columnId && !card.archivedAt);
@@ -313,7 +316,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
     const next = item ? { id: item.id, title: item.title, body: item.body, category: item.category, turns: item.turns, cardId: item.cardId } : emptyDraft();
     setDraft(next);
     setBaseline(signature(next));
-    setSuggestion(null);
+    setSuggestion(proposalFor(item));
     setMessage('');
     clearReports();
     setConversionPreview(null);
@@ -411,13 +414,20 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       if (await brainstorm.ask(message)) setMessage('');
       return;
     }
-    const next: DraftTurn[] = [...draft.turns.slice(-10), { role: 'user', text: message.trim() }];
+    const question: DraftTurn = { role: 'user', text: message.trim() };
+    const next = [...draft.turns.slice(-10), question];
     while (next.length > 1 && next.reduce((size, turn) => size + turn.text.length, 0) > 16_000) next.shift();
     setBusy(true); clearReports();
     try {
-      const answer = await window.studio.discussIdea({ projectId, turns: next, title: draft.title, body: draft.body, category: draft.category });
-      setDraft((old) => ({ ...old, turns: [...next, { role: 'assistant', text: answer.reply }] }));
-      setSuggestion(answer);
+      const answer = await window.studio.discussIdea({ projectId, ideaId: draft.id, turns: next, title: draft.title, body: draft.body, category: draft.category });
+      const kept = answer.turns, turns = kept ?? [...draft.turns, question, { role: 'assistant' as const, text: answer.reply }];
+      setDraft((old) => ({ ...old, turns }));
+      // The talk is stored with the note already. Only text that was changed beside it is still unsaved.
+      if (kept) {
+        setBaseline((saved) => signature({ ...JSON.parse(saved) as Draft, turns: kept }));
+        setIdeas((items) => items.map((item) => item.id === draft.id ? { ...item, turns: kept } : item));
+      }
+      proposals.set(draft.id, answer); setSuggestion(answer);
       setMessage('');
     } catch (reason) { setError(failureText(reason)); }
     finally { setBusy(false); }
@@ -549,9 +559,9 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
       <label className="ideas-note-field"><span className="sr-only">{t.note}</span><textarea ref={noteField} rows={3} maxLength={IDEA_NOTES_LIMIT - (origin ? origin.length + 2 : 0)} value={text} disabled={busy || selectedLocked}
         onChange={(event) => setDraft((old) => ({ ...old, body: [event.target.value, origin].filter(Boolean).join('\n\n') }))} placeholder={t.placeholder} /></label>
       <div className="ideas-editor-foot">{origin && selectedIdea ? <span className="ideas-open-origin">{['Trello', selectedIdea.trelloList, selectedIdea.labels].filter(Boolean).join(' · ')}</span> : null}
-        <span className="ideas-dirty" role="status">{selectedLocked ? t.locked : dirty ? t.unsaved : savedNotice ? t.saved : ''}</span>
+        <span className={dirty && !selectedLocked ? 'sr-only' : 'ideas-dirty'} role="status">{selectedLocked ? t.locked : dirty ? t.unsaved : savedNotice ? t.saved : ''}</span>
         {dirty && !selectedLocked ? <button className="primary-button" type="submit" disabled={busy || !draft.title.trim() && !draft.body.trim()}>{t.save}</button> : null}</div>
-      {suggestion && (suggestion.suggestedTitle || suggestion.suggestedBody) ? <div className="ideas-suggestion"><strong>{t.suggestion}</strong>{suggestion.suggestedTitle ? <p>{suggestion.suggestedTitle}</p> : null}{suggestion.suggestedBody ? <small>{suggestion.suggestedBody}</small> : null}<button className="secondary-button" type="button" disabled={busy} onClick={() => { setDraft((old) => ({ ...old, title: suggestion.suggestedTitle || old.title, body: suggestion.suggestedBody || old.body, category: suggestion.suggestedCategory ?? old.category })); setSuggestion(null); }}>{t.apply}</button></div> : null}
+      {suggestion && (suggestion.suggestedTitle || suggestion.suggestedBody) ? <div className="ideas-suggestion"><strong>{t.suggestion}</strong>{suggestion.suggestedTitle ? <p>{suggestion.suggestedTitle}</p> : null}{suggestion.suggestedBody ? <small>{suggestion.suggestedBody}</small> : null}<button className="secondary-button" type="button" disabled={busy} onClick={() => { setDraft((old) => ({ ...old, title: suggestion.suggestedTitle || old.title, body: suggestion.suggestedBody || old.body, category: suggestion.suggestedCategory ?? old.category })); proposals.delete(draft.id); setSuggestion(null); }}>{t.apply}</button></div> : null}
     </form>
     {error ? <p ref={report} role="alert" className="ideas-feedback error">{told(error)}</p> : null}
     {noteChat ? <section className="ideas-conversation" aria-label={t.discussion}>

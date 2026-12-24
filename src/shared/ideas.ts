@@ -95,6 +95,8 @@ export function ideaTextParts({ body, trelloList }: Pick<Idea, 'body' | 'trelloL
 
 export interface IdeaReply {
   reply: string;
+  /** The whole talk about the note, once it is stored with it. */
+  turns?: DraftTurn[];
   suggestedTitle: string;
   suggestedBody: string;
   suggestedCategory: IdeaCategory | null;

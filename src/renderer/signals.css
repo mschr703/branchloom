@@ -327,6 +327,7 @@
 :root[data-theme] .board-scroll::-webkit-scrollbar { width: 7px; height: 7px; }
 :root[data-theme] .board-scroll::-webkit-scrollbar-thumb { border-radius: 8px; background: color-mix(in srgb, var(--muted) 48%, transparent); }
 :root[data-theme] .board-scroll::-webkit-scrollbar-track { background: transparent; }
+:root[data-theme] .board-scroll::-webkit-scrollbar-corner { background: transparent; }
 :root[data-theme] .board-column .column-body::-webkit-scrollbar { width: 6px; }
 :root[data-theme] .board-column .column-body::-webkit-scrollbar-thumb { border-radius: 8px; background: color-mix(in srgb, var(--muted) 45%, transparent); }
 :root[data-theme] .board-column .column-body::-webkit-scrollbar-track { background: transparent; }

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeAll, expect, it } from 'vitest';
 
-const parts = /review-marks|task-card|team-wb-notice|team-agent-start/;
+const parts = /review-marks|task-card|team-wb-notice|team-agent-start|ideas-open/;
 function sheets(folder: string): string[] {
   return readdirSync(folder).flatMap(name => {
     const path = join(folder, name);
@@ -76,4 +76,21 @@ it('leaves the bar of a window to the one rule that spares its round corners', (
     element.className = name;
     return own.filter(selector => element.matches(selector));
   })).toEqual([]);
+});
+
+it('leaves no white square where the two bars of the board meet', () => {
+  const rules = readFileSync('src/renderer/signals.css', 'utf8');
+  expect(rules).toMatch(/\.board-scroll::-webkit-scrollbar-corner \{ background: transparent; \}/);
+});
+
+it('writes the choices of a column as plainly as every other field, only their names are strong', () => {
+  document.body.innerHTML = '<section class="phase-rules"><label class="field-label"></label></section>';
+  expect(look('label').fontWeight).toBe('600');
+  const rules = readFileSync('src/renderer/components/phase-rules.css', 'utf8');
+  expect(rules).toContain(':root[data-theme] .phase-rules .field-label select { font-size: 13px; font-weight: 400; }');
+});
+
+it('keeps the button of an open note at the end of its row, and a row that is too narrow breaks', () => {
+  document.body.innerHTML = '<section class="ideas-open"><div class="ideas-editor-foot"><button></button></div></section>';
+  expect([look('.ideas-editor-foot').flexWrap, look('button').marginLeft]).toEqual(['wrap', 'auto']);
 });

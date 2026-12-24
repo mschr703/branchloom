@@ -113,10 +113,10 @@
 :root[data-theme] .ideas-open :is(.ideas-open-title, .ideas-note-field textarea):enabled:hover { border-color: var(--border); }
 :root[data-theme] .ideas-open :is(.ideas-open-title, .ideas-note-field textarea):focus { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); outline: 0; }
 .ideas-open-origin { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.ideas-open .ideas-editor-foot { align-items: center; padding-top: 4px; }
+.ideas-open .ideas-editor-foot { flex-wrap: wrap; align-items: center; padding-top: 4px; }
 .ideas-open > .ideas-conversation { padding: 14px 0; }
 .ideas-open .ideas-dirty { padding: 0; }
-.ideas-open .ideas-editor-foot button { min-height: 36px; }
+.ideas-open .ideas-editor-foot button { min-height: 36px; margin-left: auto; }
 .ideas-open .ideas-convert { display: grid; gap: 10px; margin: 0; padding: 14px 0; }
 .ideas-open :is(.ideas-convert, .idea-split) h3 { margin: 0; font-size: 14px; }
 .ideas-open .ideas-convert-controls { display: grid; grid-template-columns: 1fr 1fr; }
