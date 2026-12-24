@@ -2418,6 +2418,28 @@ it.each(['viewer','archived','running','active-card','offline'] as const)('rejec
   } finally { await view.cleanup(); }
 });
 
+it('keeps the chosen column of an open card when somebody else changes its title', async () => {
+  const view = setup(true);
+  view.teamBoard.mockResolvedValue(sharedLanes);
+  const move = vi.fn().mockResolvedValue({ cardId, columnId: secondLane.id, revision: 4, agentLaunch: null });
+  window.studio.moveTeamCard = move;
+  try {
+    await act(async () => view.root.render(<RemoteTeamBoardView workspaceId={workspaceId}
+      projectId={projectId} projectName="Synthetic app" onTeam={() => undefined} />));
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.task-card')!.click());
+    const select = () => view.host.querySelector<HTMLSelectElement>('select[aria-label="Teamkarten-Spalte"]')!;
+    const chosen = select();
+    await act(async () => { chosen.value = secondLane.id; chosen.dispatchEvent(new Event('change', { bubbles: true })); });
+    view.teamBoard.mockResolvedValue({ ...sharedLanes, cards: [{ ...board.cards[0], title: 'Build sign-in again', revision: 3 }] });
+    await act(async () => view.host.querySelector<HTMLButtonElement>('.board-filters .text-button')!.click());
+    expect(view.host.querySelector('.remote-team-card-detail')?.textContent).toContain('Build sign-in again');
+    expect(select()).toBe(chosen);
+    expect(select().value).toBe(secondLane.id);
+    await act(async () => [...select().closest('.team-card-priority')!.querySelectorAll('button')].find(button => button.textContent === 'Verschieben')!.click());
+    expect(move).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ columnId: secondLane.id, expectedRevision: 3 }));
+  } finally { await view.cleanup(); }
+});
+
 it('does not use a newer revision when a shared update arrives during a drag', async () => {
   const view = setup(true);
   view.teamBoard.mockResolvedValue(sharedLanes);

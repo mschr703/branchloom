@@ -114,7 +114,7 @@ it.each(['revoked', 'auto-start enabled', 'disabled', 'removed', 'new revision']
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('studio', { moveTeamCard: move });
     const render = (updated: boolean) => {
-      const target = { id: 'target', name: 'Target', startsAgent: change === 'revoked' || (updated && change === 'auto-start enabled') };
+      const target = { id: 'target', name: 'Target', startsAgent: ['revoked', 'new revision'].includes(change) || (updated && change === 'auto-start enabled') };
       act(() => root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project"
         card={{ id: 'card', columnId: 'todo', revision: updated && change === 'new revision' ? 5 : 4 }}
         columns={[{ id: 'todo', name: 'To do' }, { id: 'manual', name: 'Review' },
@@ -137,6 +137,7 @@ it.each(['revoked', 'auto-start enabled', 'disabled', 'removed', 'new revision']
       expect(select.value).toBe('todo');
       expect(host.querySelector('.team-card-start-warning')).toBeNull();
       expect(button.disabled).toBe(true);
+      expect(host.querySelector('[role=status]')?.textContent.includes('Wähle die Spalte noch einmal.') ?? false).toBe(change !== 'disabled');
       if (change === 'revoked') expect(host.querySelector('option[value=target]')).toBeNull();
       act(() => button.click());
       render(false);
@@ -146,6 +147,7 @@ it.each(['revoked', 'auto-start enabled', 'disabled', 'removed', 'new revision']
       if (change === 'disabled') return;
       const auto = change === 'auto-start enabled';
       choose(auto ? 'target' : 'manual');
+      expect(host.textContent).not.toContain('noch einmal');
       expect(Boolean(host.querySelector('.team-card-start-warning'))).toBe(auto);
       await act(async () => { button.click(); button.click(); });
       expect(move).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -156,3 +158,70 @@ it.each(['revoked', 'auto-start enabled', 'disabled', 'removed', 'new revision']
       vi.unstubAllGlobals();
     }
   });
+
+type Shown = { revision: number; columnId?: string };
+function mountControl(move: ReturnType<typeof vi.fn>, onReload = async () => undefined) {
+  const host = document.createElement('div'), root = createRoot(host);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('studio', { moveTeamCard: move });
+  const render = ({ revision, columnId = 'todo' }: Shown) => act(async () => root.render(<TeamCardColumnControl workspaceId="workspace" projectId="project"
+    canStartAgent card={{ id: 'card', columnId, revision }} columns={[{ id: 'todo', name: 'To do' }, { id: 'review', name: 'Review' }, { id: 'done', name: 'Done' }]}
+    onReload={onReload} />));
+  return { host, render, select: () => host.querySelector('select')!, button: () => host.querySelector<HTMLButtonElement>('.secondary-button')!,
+    choose: (id: string) => act(async () => { const select = host.querySelector('select')!; select.value = id; select.dispatchEvent(new Event('change', { bubbles: true })); }),
+    end: () => { act(() => root.unmount()); vi.unstubAllGlobals(); } };
+}
+
+it('keeps a chosen column when somebody else changes the title, and moves the card as it is now', async () => {
+  const move = vi.fn().mockResolvedValue({ agentLaunch: null });
+  const view = mountControl(move);
+  try {
+    await view.render({ revision: 4 });
+    await view.choose('review');
+    await view.render({ revision: 5 });
+    expect(view.select().value).toBe('review');
+    expect(view.host.querySelector('[role]')).toBeNull();
+    await act(async () => view.button().click());
+    expect(move).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', projectId: 'project', cardId: 'card', columnId: 'review',
+      expectedAutoStart: false, expectedRevision: 5, mutationId: expect.any(String) });
+  } finally { view.end(); }
+});
+
+it.each(['before', 'after'])('says that a move lost against another change when the new card arrives %s the refusal', async order => {
+  let refuse!: (reason: Error) => void;
+  const move = vi.fn().mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; })).mockResolvedValue({ agentLaunch: null });
+  const view = mountControl(move);
+  const answer = () => act(async () => refuse(new Error('Card changed. Reload before applying this team action.')));
+  try {
+    await view.render({ revision: 4 });
+    await view.choose('review');
+    await act(async () => view.button().click());
+    if (order === 'before') { await view.render({ revision: 5 }); await answer(); } else { await answer(); await view.render({ revision: 5 }); }
+    expect(view.select().value).toBe('review');
+    expect(view.host.querySelector('[role=alert]')).toBeNull();
+    expect(view.host.querySelector('[role=status]')?.textContent).toContain('Noch nicht verschoben.');
+    await act(async () => view.button().click());
+    expect(move.mock.calls.map(([sent]) => sent.expectedRevision)).toEqual([4, 5]);
+    expect(move.mock.calls[1]![0].mutationId).not.toBe(move.mock.calls[0]![0].mutationId);
+    expect(view.host.querySelector('[role]')).toBeNull();
+  } finally { view.end(); }
+});
+
+it('asks again when somebody else moved the card, and stays silent when the own move arrived', async () => {
+  const move = vi.fn().mockRejectedValueOnce(new Error('Coordinator is unavailable.'));
+  const view = mountControl(move);
+  try {
+    await view.render({ revision: 4 });
+    await view.choose('review');
+    await view.render({ revision: 5, columnId: 'done' });
+    expect(view.select().value).toBe('done');
+    expect(view.host.querySelector('[role=status]')?.textContent).toContain('Wähle die Spalte noch einmal.');
+
+    await view.choose('review');
+    await act(async () => view.button().click());
+    expect(view.host.querySelector('[role=alert]')?.textContent).toContain('Die Karte kann bereits verschoben sein.');
+    await view.render({ revision: 6, columnId: 'review' });
+    expect(view.select().value).toBe('review');
+    expect(view.host.querySelector('[role]')).toBeNull();
+  } finally { view.end(); }
+});

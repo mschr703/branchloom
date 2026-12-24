@@ -21,9 +21,11 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
 }) {
   const language = useUiLanguage();
   const t = cardFieldLabels(language);
-  const [choice, setChoice] = useState<{ columnId: string; expectedAutoStart: boolean; mutationId: string } | null>(null);
+  /** What was chosen, and the card it was chosen for. */
+  const [choice, setChoice] = useState<{ columnId: string; expectedAutoStart: boolean; mutationId: string; revision: number; from: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [note, setNote] = useState<'moveAgain' | 'moveKept' | null>(null);
   const sending = useRef(false);
   const reference = useTeamReferences()?.ids.has(card.id);
   const options = columns.filter(column => column.id === card.columnId || !column.startsAgent || canStartAgent === true);
@@ -32,22 +34,29 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
   const approval = target ? teamApproval(columns, card, target.id) : undefined;
   const locked = busy || disabled || !options.some(column => column.id !== card.columnId);
 
-  // A polling update must never turn a previous manual choice into a request to start an agent.
+  useLayoutEffect(() => { if (!choice) setError(''); }, [card.revision, card.columnId]);
   useLayoutEffect(() => {
-    setChoice(null);
-    setError('');
-  }, [workspaceId, projectId, card.id, card.revision, card.columnId]);
-  useLayoutEffect(() => {
-    if (choice && !target) { setChoice(null); setError(''); }
-  }, [choice, target]);
+    // A move on its way says itself how it ended.
+    if (!choice || busy) return;
+    const drop = (reason: typeof note) => { setChoice(null); setError(''); setNote(reason); };
+    if (choice.columnId === card.columnId) return drop(null);
+    if (!target) return drop(disabled ? null : 'moveAgain');
+    if (choice.revision === card.revision) return;
+    // An update must never turn an earlier choice into a request to start an agent or into an approval.
+    if (target.startsAgent || approval || choice.from !== card.columnId) return drop('moveAgain');
+    // A plain move still means the same. For the changed card it is a new request.
+    setChoice({ ...choice, revision: card.revision, mutationId: crypto.randomUUID() });
+    if (error) { setError(''); setNote('moveKept'); }
+  }, [choice, target, busy, disabled, card.revision, card.columnId]);
 
   const apply = async () => {
     if (locked || sending.current || !choice || !target) return;
     sending.current = true;
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setNote(null);
     try {
+      const { columnId, expectedAutoStart, mutationId } = choice;
       const moved = await window.studio.moveTeamCard({ workspaceId, projectId, cardId: card.id,
-        ...choice, expectedRevision: card.revision, ...(approval && { approval }) });
+        columnId, expectedAutoStart, mutationId, expectedRevision: card.revision, ...(approval && { approval }) });
       setChoice(null);
       onSaved?.(moved.agentLaunch?.state ?? null);
       try { await onReload(); }
@@ -64,8 +73,9 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
       onChange={(event) => {
         if (locked) return;
         const next = options.find(column => column.id === event.currentTarget.value && column.id !== card.columnId);
-        setChoice(next ? { columnId: next.id, expectedAutoStart: next.startsAgent === true, mutationId: crypto.randomUUID() } : null);
-        setError('');
+        setChoice(next ? { columnId: next.id, expectedAutoStart: next.startsAgent === true, mutationId: crypto.randomUUID(),
+          revision: card.revision, from: card.columnId } : null);
+        setError(''); setNote(null);
       }}>
       {options.map((column) => <option key={column.id} value={column.id}>{column.name}</option>)}
     </select></label>
@@ -75,6 +85,7 @@ export function TeamCardColumnControl({ workspaceId, projectId, card, columns, c
       <p className="team-card-start-warning" role="status">{t('startsAgent')}</p> : null}
     <button type="button" className="secondary-button" disabled={locked || !target || hostBlocksMove(card, target, reference)}
       onClick={() => void apply()}>{approval ? phaseRulesCopy(language, true)('approveMove') : t('move')}</button>
+    {note ? <p className="inline-note" role="status">{t(note)}</p> : null}
     {error ? <p className="inline-error" role="alert">{shownFailure(language, error)} <button type="button" className="text-button"
       onClick={() => void onReload().catch(() => setError(t('reloadFailed')))}>{t('reload')}</button></p> : null}
   </div>;
