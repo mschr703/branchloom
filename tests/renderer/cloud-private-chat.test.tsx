@@ -428,6 +428,141 @@ it('sends a question that was already sent elsewhere exactly once, with its card
   expect(asks(f)).toHaveLength(1);
 });
 
+it('sends an untouched question submitted elsewhere exactly once after the first agent is chosen', async () => {
+  const handoff = { text: 'Which change is next?', cardId: 'card', send: true };
+  const f = await fixture(handoff);
+  expect(asks(f)).toHaveLength(0);
+  await f.type('agent', f.host.querySelector('select')!);
+  expect(asks(f)).toEqual([{ ...f.scope, action: 'ask', ticket: 'selected', agentId: 'agent',
+    question: handoff.text, cardId: handoff.cardId, confirmed: true, language: 'de' }]);
+  await f.show();
+  await f.poll();
+  expect(asks(f)).toHaveLength(1);
+});
+
+it('waits for a new submission after editing and restoring the question before choosing an agent', async () => {
+  const handoff = { text: 'What is missing?', cardId: 'card', send: true };
+  const f = await fixture(handoff);
+  await f.type('What is missing from the review?');
+  await f.type(handoff.text);
+  await f.type('agent', f.host.querySelector('select')!);
+  expect(asks(f)).toHaveLength(0);
+  expect(f.field().value).toBe(handoff.text);
+  await f.enter();
+  expect(asks(f)).toEqual([expect.objectContaining({ question: handoff.text, cardId: handoff.cardId, ticket: 'selected' })]);
+});
+
+it('keeps a submitted project question as a draft when a card is chosen before the agent', async () => {
+  const handoff = { text: 'What is ready for review?', cardId: null, send: true };
+  const f = await fixture(handoff);
+  await f.type('card', f.host.querySelectorAll('select')[1]!);
+  await f.type('agent', f.host.querySelector('select')!);
+  expect(asks(f)).toHaveLength(0);
+  expect(f.field().value).toBe(handoff.text);
+  await f.enter();
+  expect(asks(f)).toEqual([expect.objectContaining({ question: handoff.text, cardId: 'card', ticket: 'selected' })]);
+});
+
+it.each(['new', 'open'])('never turns a submitted question about a removed card into a project question (%s chat)', async state => {
+  const handoff = { text: 'Why is this card blocked?', cardId: 'removed', send: true };
+  const f = await fixture(state === 'new' ? handoff : '', true);
+  if (state === 'open') await f.show(undefined, handoff);
+  expect(asks(f)).toHaveLength(0);
+  expect(f.field().value).toBe(handoff.text);
+  expect(sendButton(f.field())!.button.disabled).toBe(true);
+  await f.enter();
+  expect(asks(f)).toHaveLength(0);
+  await f.type('card', f.host.querySelectorAll('select')[1]!);
+  expect(asks(f)).toHaveLength(0);
+  await f.enter();
+  expect(asks(f)).toEqual([expect.objectContaining({ question: handoff.text, cardId: 'card' })]);
+});
+
+it('sends an explicit project question without inheriting the last card in the conversation', async () => {
+  const f = await fixture('Why is this card blocked?', true);
+  await f.type('card', f.host.querySelectorAll('select')[1]!);
+  await f.enter();
+  expect(asks(f)[0]).toMatchObject({ cardId: 'card' });
+  const question = 'Which work is next?';
+  await f.show(undefined, { text: question, cardId: null, send: true });
+  expect(asks(f)).toHaveLength(2);
+  expect(asks(f)[1]).toMatchObject({ question });
+  expect(asks(f)[1]).not.toHaveProperty('cardId');
+  expect(f.host.querySelectorAll('select')[1]!.value).toBe('');
+});
+
+it('keeps the existing draft and its card when a submitted project question is added', async () => {
+  const f = await fixture('Review the card.', true);
+  await f.type('card', f.host.querySelectorAll('select')[1]!);
+  await f.show(undefined, { text: 'Which work is next?', cardId: null, send: true });
+  expect(asks(f)).toHaveLength(0);
+  expect(f.field().value).toBe('Review the card.\n\nWhich work is next?');
+  expect(f.host.querySelectorAll('select')[1]!.value).toBe('card');
+});
+
+it('keeps an unsubmitted draft when a pending handoff is withdrawn before agent selection', async () => {
+  const handoff = { text: 'What is missing?', cardId: 'card', send: true };
+  const f = await fixture(handoff);
+  await f.show(undefined, '', false);
+  await f.show(undefined, '');
+  await f.type('agent', f.host.querySelector('select')!);
+  expect(asks(f)).toHaveLength(0);
+  expect(f.field().value).toBe(handoff.text);
+  expect(f.host.querySelectorAll('select')[1]!.value).toBe('card');
+});
+
+it.each(['typed', 'example'])('keeps a second question intact as a draft while the %s question is being answered', async source => {
+  const f = await fixture('', true);
+  const waiting = Promise.withResolvers<PrivateChatView>();
+  f.api.mockReturnValueOnce(waiting.promise);
+  if (source === 'typed') {
+    await f.type('Which work is next?');
+    await f.enter();
+  } else {
+    await act(async () => f.host.querySelector<HTMLButtonElement>('.cloud-private-empty button')!.click());
+  }
+  const followUp = asks(f)[0]!.question + ' Give details about this card.';
+  await f.show(undefined, { text: followUp, cardId: 'card', send: true });
+  await act(async () => { waiting.resolve({ ...f.profile, ticket: 'answered', answer: 'First answer' }); });
+  expect(asks(f)).toHaveLength(1);
+  expect(f.field().value).toBe(followUp);
+  expect(f.host.querySelectorAll('select')[1]!.value).toBe('card');
+  await f.enter();
+  expect(asks(f)[1]).toMatchObject({ question: followUp, cardId: 'card', ticket: 'answered' });
+});
+
+it('retains the follow-up card when an example fails without a draft to restore', async () => {
+  const f = await fixture('', true);
+  const waiting = Promise.withResolvers<PrivateChatView>();
+  f.api.mockReturnValueOnce(waiting.promise);
+  await act(async () => f.host.querySelector<HTMLButtonElement>('.cloud-private-empty button')!.click());
+  const text = 'Review the card.';
+  await f.show(undefined, { text, cardId: 'card', send: true });
+  await act(async () => { waiting.reject(Error(codes.timeout)); });
+  expect(asks(f)).toHaveLength(1);
+  expect(f.field().value).toBe(text);
+  expect(f.host.querySelectorAll('select')[1]!.value).toBe('card');
+  await f.enter();
+  expect(asks(f)[1]).toMatchObject({ question: text, cardId: 'card' });
+});
+
+it('retains the original draft and its card when a question fails after a second one arrives', async () => {
+  const f = await fixture('Review the card.', true);
+  await f.type('card', f.host.querySelectorAll('select')[1]!);
+  const waiting = Promise.withResolvers<PrivateChatView>();
+  f.api.mockReturnValueOnce(waiting.promise);
+  await f.enter();
+  await f.show(undefined, { text: 'Which work is next?', cardId: null, send: true });
+  await act(async () => { waiting.reject(Error(codes.timeout)); });
+  expect(asks(f)).toHaveLength(1);
+  expect(f.field().value).toBe('Review the card.\n\nWhich work is next?');
+  expect(f.host.querySelectorAll('select')[1]!.value).toBe('card');
+  await f.type('Retry the card question.');
+  await f.enter();
+  expect(asks(f)[1]).toMatchObject({ question: 'Retry the card question.', cardId: 'card' });
+  expect(f.host.querySelectorAll('select')[1]!.value).toBe('card');
+});
+
 it('leaves a handed over question to the person when no agent is chosen or another text is already there', async () => {
   const f = await fixture({ text: 'Was fehlt noch?', send: true });
   // Without an agent the question stays in the field. The choice sends it, because the person has already asked.

@@ -69,6 +69,44 @@ it('omits remote and unverified models and refuses a changed digest, a remote al
   expect(transport.mock.calls.some(([url]) => String(url).endsWith('/chat'))).toBe(false);
 });
 
+it('offers no answer model when the only tag is embedding-only, remote or unverified', async () => {
+  const { service, transport } = fixture();
+  for (const info of [{ ...local, capabilities: ['embedding'] }, { ...local, remote_model: 'remote' },
+    { ...local, modelfile: 'FROM remote' }, { ...local, digest: 'c'.repeat(64) }]) {
+    transport.mockClear().mockResolvedValueOnce(Response.json({ models: [installed] }))
+      .mockResolvedValueOnce(Response.json(info));
+    expect(await service.models()).toEqual([]);
+    expect(transport.mock.calls.map(([url, init]) => [url, init?.method, init?.body && JSON.parse(String(init.body))])).toEqual([
+      ['http://127.0.0.1:11434/api/tags', 'GET', undefined],
+      ['http://127.0.0.1:11434/api/show', 'POST', { model: model.name, verbose: false }],
+    ]);
+  }
+});
+
+it('reports unavailable instead of an empty answer model list when every metadata request fails', async () => {
+  const { service, transport } = fixture();
+  const other = { ...installed, name: 'synthetic:2', digest: 'c'.repeat(64) };
+  transport.mockResolvedValueOnce(Response.json({ models: [installed, other] }))
+    .mockRejectedValue(new TypeError('fetch failed'));
+  await expect(service.models()).rejects.toThrow('KNOWLEDGE_UNAVAILABLE');
+  expect(transport.mock.calls.map(([url]) => String(url))).toEqual([
+    'http://127.0.0.1:11434/api/tags', 'http://127.0.0.1:11434/api/show', 'http://127.0.0.1:11434/api/show',
+  ]);
+});
+
+it('discards partial model choices and stops inspecting tags when the caller cancels', async () => {
+  const { service, transport } = fixture();
+  const controller = new AbortController();
+  const models = Array.from({ length: 10 }, (_, i) => ({ ...installed, name: 'synthetic:' + i }));
+  transport.mockResolvedValueOnce(Response.json({ models })).mockImplementation(async () => {
+    if (transport.mock.calls.length === 6) controller.abort();
+    return Response.json(local);
+  });
+  await expect(service.models(controller.signal)).rejects.toThrow('KNOWLEDGE_UNAVAILABLE');
+  expect(transport).toHaveBeenCalledTimes(6);
+  expect(transport.mock.calls[5]![1]?.signal?.aborted).toBe(true);
+});
+
 it('tells an Ollama that does not run from one that gives no usable answer', async () => {
   const { service, input, transport } = fixture();
   const refused = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(Error('connect ECONNREFUSED 127.0.0.1:11434'), { code: 'ECONNREFUSED' }) });

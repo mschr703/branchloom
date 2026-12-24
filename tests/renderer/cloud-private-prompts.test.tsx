@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { CloudPrivateChat } from '../../src/renderer/components/CloudPrivateChat';
+import { CloudPrivateChat, type QuestionForManager } from '../../src/renderer/components/CloudPrivateChat';
 import { managerPromptText } from '../../src/renderer/components/manager-prompt-language';
 import type { PrivateChatRequest, PrivateChatView } from '../../src/shared/cloud-private-chat';
 import { deviceManagerErrors as codes } from '../../src/shared/device-manager';
@@ -41,9 +41,12 @@ function fixture({ selected = true, mayOrder }: { selected?: boolean; mayOrder?:
   });
   const handed = new Map<string, { text: string }>();
   const handOver = (text: string) => handed.get(text) ?? handed.set(text, { text }).get(text)!;
-  const show = ({ active = true, memberId = scope.memberId, projectName = 'Waterwheel', initialQuestion = '' } = {}) =>
+  const show = ({ active = true, memberId = scope.memberId, projectName = 'Waterwheel', initialQuestion }: {
+    active?: boolean; memberId?: string; projectName?: string; initialQuestion?: string | QuestionForManager;
+  } = {}) =>
     act(async () => root.render(<CloudPrivateChat {...scope} memberId={memberId} projectName={projectName}
-      active={active} initialQuestion={initialQuestion ? handOver(initialQuestion) : undefined} onPrivateWork={onPrivateWork} />));
+      active={active} initialQuestion={typeof initialQuestion === 'string' ? handOver(initialQuestion) : initialQuestion}
+      onPrivateWork={onPrivateWork} />));
   const field = () => host.querySelector<HTMLTextAreaElement>('#cloud-private-message')!;
   const click = (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
   const select = (index: number, value: string) => act(async () => {
@@ -141,6 +144,26 @@ it('keeps an existing draft when choosing either kind of prompt', async () => {
   await f.click(apply);
   expect(f.personalPrompts).toHaveBeenCalledExactlyOnceWith({ ...target, action: 'read' });
   expect(f.field().value).toBe('My draft');
+});
+
+it.each(['personal', 'manager'])('keeps a %s prompt as a draft when its text matches a discarded send request', async kind => {
+  const f = fixture();
+  const text = kind === 'personal' ? question : managerPromptText('de')('boardQuestion');
+  await f.show({ initialQuestion: 'My draft' });
+  await f.show({ initialQuestion: { text, cardId: null, send: true } });
+  expect(f.field().value).toBe('My draft\n\n' + text);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(f.field(), '');
+    f.field().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(f.field().value).toBe('');
+  await f.click(toggle);
+  if (kind === 'personal') {
+    await f.preview();
+    await f.click(apply);
+  } else await f.click('[data-question=board]');
+  expect(f.cloudPrivateChat.mock.calls.map(([command]) => command.action)).not.toContain('ask');
+  expect(f.field().value).toBe(text);
 });
 
 it('hides prompts without a member, in the background, during the access check and offline', async () => {

@@ -54,14 +54,14 @@ async function fixture(panel = false) {
     });
     await click(button('Ähnliche Karten'));
   } else await refresh();
-  for (const [label, value] of [['Suchmodell wählen', model.name], ['Gerät', 'cpu']] as const) {
-    await act(async () => {
-      select(label).value = value;
-      select(label).dispatchEvent(new Event('change', { bubbles: true }));
-    });
-  }
+  const choose = (label: string, value: string) => act(async () => {
+    select(label).value = value;
+    select(label).dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await choose('Suchmodell wählen', model.name);
+  await choose('Gerät', 'cpu');
   await click(button('Alle auswählen'));
-  return { api, host, read, refresh, results, revoked, comparison, select, boxes, button, open, reveal };
+  return { api, host, read, refresh, results, revoked, comparison, select, choose, boxes, button, open, reveal };
 }
 
 it.each(['focus', 'Enter'])('rechecks the preview on %s and preserves choices across reordering', async trigger => {
@@ -79,6 +79,36 @@ it.each(['focus', 'Enter'])('rechecks the preview on %s and preserves choices ac
   expect(select('Gerät').value).toBe('cpu');
   expect(api.localKnowledgeSearchModels).toHaveBeenCalledTimes(1);
   expect(api.searchLocalKnowledge).not.toHaveBeenCalled();
+});
+
+it.each(['changed', 'unchanged'])('rechecks the model when cards return after an empty preview (%s digest)', async version => {
+  const { api, read, refresh, boxes, select, choose, button, comparison } = await fixture();
+  read.mockResolvedValueOnce(page([]));
+  await refresh();
+  expect(boxes()).toHaveLength(0);
+  expect(api.localKnowledgeSearchModels).toHaveBeenCalledTimes(1);
+
+  const digest = version === 'changed' ? 'd'.repeat(64) : model.digest;
+  api.localKnowledgeSearchModels.mockResolvedValue([{ ...model, digest }]);
+  await refresh();
+  expect(api.localKnowledgeSearchModels).toHaveBeenCalledTimes(2);
+  expect(select('Gerät').value).toBe('cpu');
+  expect(select('Suchmodell wählen').value).toBe(version === 'changed' ? '' : model.name);
+  expect(boxes().map(box => box.checked)).toEqual([false, false]);
+  await click(button('Alle auswählen'));
+  expect(boxes().map(box => box.checked)).toEqual([true, true]);
+  if (version === 'changed') {
+    expect(button('Mit Ollama vergleichen').disabled).toBe(true);
+    await click(button('Mit Ollama vergleichen'));
+    expect(api.searchLocalKnowledge).not.toHaveBeenCalled();
+    await choose('Suchmodell wählen', model.name);
+  }
+  expect(button('Mit Ollama vergleichen').disabled).toBe(false);
+  await click(button('Mit Ollama vergleichen'));
+  expect(api.searchLocalKnowledge).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    model: { name: model.name, digest }, device: 'cpu',
+  }));
+  await comparison.finish({ ids: [first.sourceId] });
 });
 
 it('keeps focus in the search while hiding old excerpts and restores the same checkbox after reordering', async () => {

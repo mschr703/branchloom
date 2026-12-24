@@ -123,6 +123,59 @@ it('requires explicit model and evidence choices and opens the cited run from th
   expect(button('An Ollama senden').disabled).toBe(true);
 });
 
+it.each(['unchanged', 'replaced'])('keeps the draft and checks the chosen model on reopening (digest %s)', async state => {
+  const { host, api, button, search } = await fixture();
+  const picker = () => host.querySelector<HTMLSelectElement>('[aria-label="Lokales Modell wählen"]')!;
+  const source = () => host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[1]!;
+  await setValue(search, 'Marker');
+  await click(button('Lokal fragen'));
+  await setValue(picker(), model.name);
+  await setValue(host.querySelector('textarea')!, 'What marker?');
+  await click(source());
+  expect(button('An Ollama senden').disabled).toBe(false);
+  await click(button('Lokal fragen'));
+
+  const current = { ...model, digest: state === 'replaced' ? 'd'.repeat(64) : model.digest };
+  api.localKnowledgeModels.mockResolvedValue([current]);
+  await click(button('Lokal fragen'));
+  expect(host.querySelector('textarea')!.value).toBe('What marker?');
+  expect(picker().value).toBe(state === 'replaced' ? '' : model.name);
+  expect(source().checked).toBe(false);
+  await click(source());
+  if (state === 'replaced') {
+    expect(button('An Ollama senden').disabled).toBe(true);
+    await click(button('An Ollama senden'));
+    expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+    await setValue(picker(), current.name);
+  }
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+  expect(button('An Ollama senden').disabled).toBe(false);
+  await click(button('An Ollama senden'));
+  expect(api.askLocalKnowledge).toHaveBeenCalledExactlyOnceWith({ projectId: 'p', requestId: expect.any(String),
+    question: 'What marker?', query: 'Marker', sources: [run], model: current, confirmed: true });
+});
+
+it('does not restore an old model choice after a missing model or a late list', async () => {
+  const { host, api, button } = await fixture();
+  const picker = () => host.querySelector<HTMLSelectElement>('[aria-label="Lokales Modell wählen"]');
+  const toggle = () => click(button('Lokal fragen'));
+  await toggle();
+  await setValue(picker()!, model.name);
+  await toggle();
+  const late = Promise.withResolvers<(typeof model)[]>();
+  api.localKnowledgeModels.mockReturnValueOnce(late.promise).mockResolvedValueOnce([]);
+  await toggle();
+  expect(picker()).toBeNull();
+  await toggle();
+  await toggle();
+  await click(button('Erneut prüfen'));
+  expect(picker()!.value).toBe('');
+  await setValue(picker()!, model.name);
+  await act(async () => { late.resolve([{ ...model, digest: 'e'.repeat(64) }]); });
+  expect(picker()!.value).toBe(model.name);
+  expect(api.askLocalKnowledge).not.toHaveBeenCalled();
+});
+
 it('clears an invalid model instead of silently retrying the question', async () => {
   const { host, api, button, prepare } = await fixture();
   api.askLocalKnowledge.mockRejectedValueOnce(Error('KNOWLEDGE_MODEL'));

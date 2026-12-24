@@ -42,8 +42,8 @@ export function LocalSemanticSearch({ projectId, query, short, refreshToken = 0,
   const checking = snapshot?.projectId !== projectId || snapshot.token !== refreshToken;
   const cards = Array.isArray(preview) ? preview : [];
   const [checked, setChecked] = useState<string[]>([]);
-  const { models, loading: loadingModels, problem, check, lose } = useOllamaModels(cards.length > 0, (): Promise<SearchModel[]> => window.studio.localKnowledgeSearchModels());
-  const [modelName, setModelName] = useState('');
+  const { models, model, chooseModel, loading: loadingModels, problem, check, lose } =
+    useOllamaModels(cards.length > 0, (): Promise<SearchModel[]> => window.studio.localKnowledgeSearchModels());
   const [device, setDevice] = useState<SemanticSearchRequest['device']>('auto');
   const [issue, setIssue] = useState('');
   const [running, setRunning] = useState(false);
@@ -51,7 +51,6 @@ export function LocalSemanticSearch({ projectId, query, short, refreshToken = 0,
   const request = useRef<KnowledgeTarget | null>(null);
   const panel = useRef<HTMLElement>(null);
   const focusedCard = useRef<string | null>(null);
-  const model = models.find(item => item.name === modelName);
   const selectable = cards.filter(card => !card.comparisonBlocked);
   const selected = selectable.filter(card => checked.includes(card.sourceId));
   const allSelected = selectable.length > 0 && selected.length === selectable.length;
@@ -155,7 +154,7 @@ export function LocalSemanticSearch({ projectId, query, short, refreshToken = 0,
     } else {
       const code = response.error;
       if (/KNOWLEDGE_(MODEL|UNAVAILABLE|OFFLINE)/.test(code)) {
-        setModelName(''); lose(code);
+        lose(code);
       } else if (code.includes('KNOWLEDGE_STALE')) {
         setSnapshot({ projectId, token: refreshToken, value: 'stale' }); setChecked([]);
       } else {
@@ -168,9 +167,9 @@ export function LocalSemanticSearch({ projectId, query, short, refreshToken = 0,
     {!!cards.length && loadingModels && <p role="status">{t('loading')}</p>}
     {!!cards.length && !loadingModels && problem && <OllamaHint problem={problem} search onCheck={() => void check()} />}
     {!!cards.length && !!models.length && <div>
-      <select aria-label={s('model')} value={modelName} disabled={running}
+      <select aria-label={s('model')} value={model?.name ?? ''} disabled={running}
         title={model && modelLabel(model, languageLocale(language))}
-        onChange={event => { setModelName(event.target.value); setIssue(''); }}>
+        onChange={event => { chooseModel(event.target.value); setIssue(''); }}>
         <option value="">{s('model')}</option>
         {models.map(item => <option key={item.name} value={item.name}>{modelLabel(item, languageLocale(language))}</option>)}
       </select>

@@ -70,8 +70,8 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
   const [ranked, setRanked] = useState<Source[]>([]);
   const previous = useRef({ revision, mayCompare });
   const [checked, setChecked] = useState<string[]>([]);
-  const { models, loading: loadingModels, problem, check, lose } = useOllamaModels(asking, (): Promise<KnowledgeModel[]> => window.studio.localKnowledgeModels());
-  const [modelName, setModelName] = useState('');
+  const { models, model, chooseModel, loading: loadingModels, problem, check, lose } =
+    useOllamaModels(asking, (): Promise<KnowledgeModel[]> => window.studio.localKnowledgeModels());
   const [question, setQuestion] = useState('');
   const [running, setRunning] = useState(false);
   const [issue, setIssue] = useState('');
@@ -82,7 +82,6 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
   const words = result?.hits ?? [];
   const hits = [...ranked, ...words.filter(hit => !ranked.some(card => hit.kind === 'task' && hit.sourceId === card.sourceId))];
   const selected = hits.filter(hit => checked.includes(hit.kind + ':' + hit.sourceId));
-  const model = models.find(entry => entry.name === modelName);
   const canSend = !!model && !!question.trim() && !!selected.length && !running && !loadingModels && !checking;
 
   function clearReply() { setIssue(''); setReply(undefined); }
@@ -222,7 +221,7 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
         discardHits(); setChanged(true);
         return;
       }
-      if (/KNOWLEDGE_(MODEL|UNAVAILABLE|OFFLINE)/.test(code)) { setModelName(''); lose(code); return; }
+      if (/KNOWLEDGE_(MODEL|UNAVAILABLE|OFFLINE)/.test(code)) { lose(code); return; }
       setIssue(t(code.includes('KNOWLEDGE_BLOCKED') ? 'blocked' :
         code.includes('KNOWLEDGE_BUSY') ? 'busy' : code.includes('KNOWLEDGE_ANSWER') ? 'invalid' : 'unavailable'));
     } finally {
@@ -296,8 +295,8 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
         {loadingModels && <p role="status">{t('loading')}</p>}
         {!loadingModels && problem && <OllamaHint problem={problem} onCheck={() => void check()} />}
         {!!models.length && <>
-          <div><select aria-label={t('model')} disabled={running} value={modelName}
-            onChange={event => { setModelName(event.target.value); clearReply(); }}>
+          <div><select aria-label={t('model')} disabled={running} value={model?.name ?? ''}
+            onChange={event => { chooseModel(event.target.value); clearReply(); }}>
             <option value="">{t('model')}</option>{models.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
           </select></div>
           <label>{t('question')}<textarea value={question} maxLength={MAX_KNOWLEDGE_QUESTION} rows={2} disabled={running}
@@ -308,7 +307,7 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
             <button type="button" className="primary-button small" disabled={!canSend} onClick={() => void send()}>{t('send')}</button>}
         </>}
         {issue && <p role="status">{issue}</p>}
-        {!checking && !running && reply && <section aria-label={t('answer')}><strong>{t('answer')} · {modelName}</strong>
+        {!checking && !running && reply && <section aria-label={t('answer')}><strong>{t('answer')} · {model?.name}</strong>
           <p role="status">{reply.answer}</p>
           <span>{t('references')}</span>
           {reply.citations.map(n => {

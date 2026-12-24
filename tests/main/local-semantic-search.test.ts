@@ -98,6 +98,29 @@ it('lists only verified local embedding models and exposes bounded metadata', as
   }
 });
 
+it('lists local models by capability without inference even when one model cannot be inspected', async () => {
+  const { service, tags, show, transport } = fixture();
+  const both = { name: 'synthetic-mixed:1', digest: 'd'.repeat(64) };
+  const broken = { name: 'synthetic-broken:1', digest: 'e'.repeat(64) };
+  tags.mockImplementation(() => Response.json({ models: [
+    { ...installed, ...writer }, { ...installed, ...broken }, installed, { ...installed, ...both },
+  ] }));
+  show.mockImplementation(name => {
+    if (name === broken.name) return new Response(null, { status: 500 });
+    if (name === writer.name) return Response.json({ ...local, capabilities: ['completion'] });
+    if (name === both.name) return Response.json({ ...local, capabilities: ['completion', 'embedding'] });
+    return Response.json(local);
+  });
+
+  expect(await service.models()).toStrictEqual([writer, both]);
+  expect(await service.searchModels()).toStrictEqual([
+    { ...model, size: installed.size, license: 'MIT' },
+    { ...both, size: installed.size, license: 'MIT' },
+  ]);
+  expect(show).toHaveBeenCalledWith(broken.name);
+  for (const [url] of transport.mock.calls) expect([endpoint + 'tags', endpoint + 'show']).toContain(url);
+});
+
 function modelfileFixture(modelfile: string) {
   const state = fixture();
   state.tags.mockImplementation(() => Response.json({ models: [installed] }));

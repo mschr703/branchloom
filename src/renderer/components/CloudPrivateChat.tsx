@@ -75,7 +75,7 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
   const scope = useMemo(() => ({ workspaceId, projectId, memberId }), [workspaceId, projectId, memberId]);
   const [view, setView] = useState<PrivateChatView>();
   const [question, setQuestion] = useState(initialQuestion?.text ?? '');
-  const [cardId, setCardId] = useState('');
+  const [cardId, setCardId] = useState(initialQuestion?.cardId ?? '');
   const [history, setHistory] = useState<Pair[]>([]);
   const [busy, setBusy] = useState<'open' | 'select' | 'ask' | 'stop'>();
   const [error, setError] = useState('');
@@ -90,7 +90,9 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
   /** Opening got no answer at all, so the next check tries again. */
   const unreached = useRef(false);
   const offered = useRef(initialQuestion);
-  const handover = useRef(initialQuestion);
+  // Editing or replacing a draft cancels the original submission, even if the same text returns.
+  const pendingSend = useRef(initialQuestion?.send ? initialQuestion : undefined);
+  const followUpCard = useRef<string | undefined>(undefined);
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const agent = view?.profiles.find(p => p.id === view.agentId);
@@ -117,8 +119,9 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
     request.current++;
     void close();
     ticket.current = undefined;
-    setView(undefined); setHistory([]); setCardId(''); setBusy(undefined); setPaused(undefined);
-    if (failed(reason, codes.denied)) setQuestion('');
+    pendingSend.current = undefined;
+    setView(undefined); setHistory([]); setBusy(undefined); setPaused(undefined);
+    if (failed(reason, codes.denied)) { setQuestion(''); setCardId(''); }
     unreached.current = failed(reason, codes.unavailable);
     setError(explain(reason, unavailable));
   }
@@ -161,18 +164,17 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
       if (verify) void check();
       if (command.action !== 'ask') {
         setHistory([]);
-        if (command.action !== 'open') return;
-        setCardId(next.cards.find(item => item.id === handover.current?.cardId)?.id ?? '');
-        if (!handover.current?.send) handover.current = undefined;
         return;
       }
       const answer = next.answer;
       if (!answer || !agent) throw Error(codes.changed);
       if (stopping.current) { setError(t.cancelled); return; }
       setHistory(previous => [...previous, { question: command.question, answer, agent: agent.name, card: card?.title, finding: next.finding }]);
-      // A question from the feed may have been added below the one just answered.
+      // An example was sent directly, so none of the draft belongs to that answer.
+      if (!question.trim()) return;
       setQuestion(current => current.trimStart().startsWith(command.question)
         ? current.trimStart().slice(command.question.length).trimStart() : current);
+      if (followUpCard.current !== undefined) setCardId(followUpCard.current);
     } catch (reason) {
       if (request.current !== version) return;
       if (!ticket.current || failed(reason, codes.denied, codes.stop, codes.cleanup)) { end(reason); return; }
@@ -210,26 +212,39 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
   }, [scope, active]);
   useLayoutEffect(() => { if (active && agent && !busy) input.current?.focus(); }, [active, agent, busy]);
   useLayoutEffect(() => {
-    if (initialQuestion && initialQuestion !== offered.current) {
-      handover.current = initialQuestion;
-      const { text, cardId: subject } = initialQuestion;
-      if (text) setQuestion(own => own.trim() ? own.trimEnd() + '\n\n' + text : text);
-      if (view && subject !== undefined && !history.length) setCardId(view.cards.find(item => item.id === subject)?.id ?? '');
-    }
+    if (initialQuestion === offered.current) return;
     offered.current = initialQuestion;
+    pendingSend.current = undefined;
+    if (!initialQuestion) return;
+    const { text, cardId: subject } = initialQuestion;
+    if (text) setQuestion(own => own.trim() ? own.trimEnd() + '\n\n' + text : text);
+    const target = subject === undefined && !initialQuestion.send ? cardId : subject ?? '';
+    const answering = busy === 'ask' || busy === 'stop';
+    if (question.trim()) {
+      // Only a successful answer removes the first question and leaves this draft on its own.
+      if (answering && text) followUpCard.current ??= target;
+      return;
+    }
+    // Keep an unavailable card selected so its question cannot silently become a project question.
+    setCardId(target);
+    if (initialQuestion.send && !answering) pendingSend.current = initialQuestion;
   }, [initialQuestion]);
+  function editQuestion(text: string) {
+    pendingSend.current = undefined;
+    setQuestion(text);
+  }
   function ask(text = question.trim()) {
     if (!mayAsk || !text || text.length > maxQuestion || !view || !agent) return;
+    pendingSend.current = undefined;
+    followUpCard.current = undefined;
     void send({ ...scope, action: 'ask', ticket: view.ticket, agentId: agent.id, question: text,
       ...(card && { cardId: card.id }), confirmed: true, language });
   }
   // The question was already sent elsewhere. It only waited for the access check, and it goes out once.
   useEffect(() => {
-    const waiting = handover.current;
-    if (!waiting?.send || !mayAsk || question.trim() !== waiting.text.trim()) return;
-    handover.current = undefined;
-    ask();
-  }, [mayAsk, question]);
+    const waiting = pendingSend.current;
+    if (waiting && mayAsk && question.trim() === waiting.text.trim() && cardId === (waiting.cardId ?? '')) ask();
+  }, [mayAsk, question, cardId]);
   function evidence({ basis, unproven, cards, evaluated, opened, organize }: PrivateChatFinding, newest: boolean) {
     const [counted, partly] = coverage[language];
     return <>
@@ -260,7 +275,7 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
       </select>}
       <small><LockKeyhole size={13} aria-hidden />{privateLabel}</small>
       {!!history.length && !paused && <button type="button" className="text-button" disabled={!!busy}
-        onClick={() => void open()}>{chat.newChat}</button>}</header>
+        onClick={() => { setCardId(''); void open(); }}>{chat.newChat}</button>}</header>
     <div className="cloud-private-log" role="log" ref={log}>
       {view && !paused && !started && <div className="cloud-private-empty">
         <h3>{phrase('Frag deinen Manager')}</h3>
@@ -285,7 +300,7 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
       {!paused && <ManagerGap agentId={agent?.id ?? view.missingAgentId} usable={view.profiles.map(profile => profile.id)}
         disabled={!!busy} onChanged={() => void open()} />}
       <textarea id="cloud-private-message" ref={input} rows={3} value={question} maxLength={maxQuestion}
-        disabled={!!busy} aria-label={privateLabel} placeholder={placeholder} onChange={event => setQuestion(event.currentTarget.value)}
+        disabled={!!busy} aria-label={privateLabel} placeholder={placeholder} onChange={event => editQuestion(event.currentTarget.value)}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
           event.preventDefault(); event.stopPropagation();
@@ -293,7 +308,7 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
         }} />
       <div>
         {!paused && (!!view.cards.length || !!cardId) && <select aria-label={teamPeopleText[language].card} value={cardId} disabled={!!busy}
-          onChange={event => setCardId(event.currentTarget.value)}>
+          onChange={event => { pendingSend.current = undefined; setCardId(event.currentTarget.value); }}>
           <option value="">{none}</option>
           {cardId && !card && <option value={cardId} disabled>{managerPromptText(language)('missingCard')}</option>}
           {view.cards.map(entry => <option key={entry.id} value={entry.id}>{entry.title} · {entry.column} · #{entry.id.slice(0, 6)}</option>)}
@@ -308,7 +323,7 @@ function Conversation({ workspaceId, projectId, memberId, projectName, initialQu
           scope={{ projectId, team: { workspaceId, expectedMemberId: memberId } }} project={projectName}
           choice={promptChoice} hasCards={view.cards.length > 0} partial={view.truncated} mayPlanIdeas={view.mayOrder === true}
           disabled={!!busy || limit || (!!cardId && !card)} text={question} onPlanApplied={onPlanApplied}
-          onDraft={draft => { setQuestion(draft); input.current?.focus(); }} />}
+          onDraft={draft => { editQuestion(draft); input.current?.focus(); }} />}
         <details className="cloud-private-sent"><summary>{phrase('Was wird mitgeschickt?')}</summary>
           <small>{[context, phrase(descriptionNote[view.descriptions]), t.warning, privacy].join(language === 'zh-CN' ? '' : ' ')}</small></details>
         <small>{question.length > maxQuestion ? `${question.length} / ${maxQuestion}` : limit ? t.limit : `${view.attempts} / ${view.limit} ${attempts}`}</small>
