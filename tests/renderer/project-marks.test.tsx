@@ -102,3 +102,60 @@ it('notices a new picture of the open project within a minute', async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
   expect(trigger().querySelector('canvas')).not.toBeNull();
 });
+
+it.each(['revision 1', 'a network error'])('keeps the confirmed picture and color when an earlier read returns %s', async outcome => {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); });
+  const pending = Promise.withResolvers<number>();
+  const teamProjectProfile = vi.fn(async ({ projectId }: ProjectProfileInput) => ({
+    projectId, name: projectId, picture: null, revision: await pending.promise, details: { ...empty, color: 'blue' },
+  }));
+  vi.stubGlobal('studio', { teamProjectProfile });
+  const a = shared('a', 'Atlas'), b = shared('b', 'Birch');
+  await render({ sharedProjects: [a, b], activeShared: a, activeProfile: scope('a') });
+  await toggle();
+  expect(teamProjectProfile.mock.calls).toEqual([[scope('a')], [scope('b')]]);
+  await act(async () => {
+    rememberProjectMark(scope('a'), { projectId: 'a', name: 'Atlas', revision: 2, picture });
+    rememberProjectMark(scope('b'), { projectId: 'b', name: 'Birch', revision: 2, picture: null, details: { ...empty, color: 'plum' } });
+  });
+  await act(async () => {
+    if (outcome === 'revision 1') pending.resolve(1);
+    else pending.reject(Error('Coordinator is unavailable.'));
+  });
+  expect(trigger().querySelector('canvas')).not.toBeNull();
+  expect(marks()[0]!.querySelector('canvas')).not.toBeNull();
+  expect(marks()[1]!.dataset.color).toBe('plum');
+
+  teamProjectProfile.mockResolvedValueOnce({ projectId: 'a', name: 'Atlas', revision: 3, picture: null, details: { ...empty, color: 'teal' } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+  expect(trigger().querySelector('canvas')).toBeNull();
+  expect(marks()[0]!.dataset.color).toBe('teal');
+});
+
+it('falls back to the project initial when a pending read reports revoked access after a picture update', async () => {
+  const pending = Promise.withResolvers<never>();
+  vi.stubGlobal('studio', { teamProjectProfile: () => pending.promise });
+  const a = shared('a', 'Atlas');
+  await render({ sharedProjects: [a], activeShared: a, activeProfile: scope('a') });
+  await act(async () => rememberProjectMark(scope('a'), { projectId: 'a', name: 'Atlas', revision: 2, picture }));
+  expect(trigger().querySelector('canvas')).not.toBeNull();
+  await act(async () => { pending.reject(Error('HTTP 403')); });
+  expect(trigger().querySelector('canvas')).toBeNull();
+  expect(trigger().querySelector('.project-monogram')?.textContent).toBe('A');
+});
+
+it('keeps revisions separate for two memberships in the same project', async () => {
+  const a = shared('a', 'Atlas');
+  const other = { ...a, expectedMemberId: me() + '-other' };
+  const teamProjectProfile = vi.fn(async ({ projectId }: ProjectProfileInput) => ({
+    projectId, name: 'Atlas', revision: 1, picture: null, details: { ...empty, color: 'blue' },
+  }));
+  vi.stubGlobal('studio', { teamProjectProfile });
+  rememberProjectMark(scope('a'), { projectId: 'a', name: 'Atlas', revision: 2, picture });
+  await render({ sharedProjects: [other], activeShared: other, activeProfile: { ...scope('a'), expectedMemberId: other.expectedMemberId } });
+  expect(trigger().querySelector<HTMLElement>('.project-monogram')?.dataset.color).toBe('blue');
+  await render({ sharedProjects: [a], activeShared: a, activeProfile: scope('a') });
+  expect(trigger().querySelector('canvas')).not.toBeNull();
+  expect(teamProjectProfile).toHaveBeenCalledExactlyOnceWith({ ...scope('a'), expectedMemberId: other.expectedMemberId });
+});
