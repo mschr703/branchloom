@@ -41,8 +41,13 @@ function fixture(role:'owner'|'viewer'='owner') {
     new PersonalPrompts(store,remote,protection).handle(input);
   const restart = () => { store.close(); store = new StudioStore(file); };
   const saved = () => store.db.prepare("SELECT value_json FROM settings WHERE key LIKE 'personal-prompts/%'").pluck().all();
+  const linkTeam = () => {
+    store.db.prepare("INSERT INTO team_workspaces (id,name,created_at) VALUES (?,'Test','now')").run(team.workspaceId);
+    return store.db.prepare("INSERT INTO team_projects (project_id,workspace_id,added_at) VALUES (?,?,'now')")
+      .run(projectId,team.workspaceId).changes===1;
+  };
   const save = {projectId,action:'save',revision:null,prompt:draft} as const;
-  return {projectId,team,session,member,project,remote,handle,save,restart,saved,protection,vault};
+  return {projectId,team,session,member,project,remote,handle,save,restart,saved,protection,vault,linkTeam};
 }
 
 it('persists protected definitions only and expands explicit literal values only for a checked draft',async () => {
@@ -89,6 +94,38 @@ it('prevents stale overwrite and requires a distinct confirmation for deletion',
   expect(await f.handle({...remove,confirmed:false as never})).toEqual({error:'invalid'});
   expect(library(await f.handle(remove)).prompts).toEqual(copy.prompts.slice(1));
   expect(await f.handle(remove)).toEqual({error:'changed'});
+});
+
+it.each(['read','prepare','save','delete'] as const)('rejects a local %s if the project joins a team during the operation',async action => {
+  const f = fixture();
+  const saved = library(await f.handle(f.save));
+  const prompt = saved.prompts[0]!;
+  const before = f.saved();
+  let linked = false;
+  if (action==='save' || action==='delete') {
+    const encrypt = f.protection.encryptStringAsync.getMockImplementation()!;
+    f.protection.encryptStringAsync.mockImplementationOnce(async value => {
+      const sealed = await encrypt(value);
+      linked = f.linkTeam();
+      return sealed;
+    });
+  } else {
+    const decrypt = f.protection.decryptStringAsync.getMockImplementation()!;
+    f.protection.decryptStringAsync.mockImplementationOnce(async value => {
+      const opened = await decrypt(value);
+      linked = f.linkTeam();
+      return opened;
+    });
+  }
+  const request:PersonalPromptRequest = action==='read' ? {projectId:f.projectId,action}
+    : action==='prepare' ? {projectId:f.projectId,action,id:prompt.id,revision:saved.revision!,values:{card:'Kasse',selection:'Fahrrad 2'}}
+    : action==='delete' ? {projectId:f.projectId,action,id:prompt.id,revision:saved.revision!,confirmed:true}
+    : {...f.save,revision:saved.revision,prompt:{...prompt,favorite:false}};
+  expect(await f.handle(request)).toEqual({error:'unavailable'});
+  expect(linked).toBe(true);
+  expect(f.saved()).toEqual(before);
+  expect(f.remote.checkoutSession).not.toHaveBeenCalled();
+  expect(f.remote.workspace).not.toHaveBeenCalled();
 });
 
 it('lets viewers manage encrypted private templates without preparing or transmitting them',async () => {
