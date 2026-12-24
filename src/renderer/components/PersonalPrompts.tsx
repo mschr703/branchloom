@@ -74,9 +74,9 @@ function PromptDialog(props:Props) {
   function leave() {
     if (!locked.current && (!editor || window.confirm(t('discard')))) close();
   }
-  function show(id?:string) {
+  function show(id?:string, previewValues:PromptValues={}) {
     select(id); edit(undefined); setTeamCopy(false); setRecovery(undefined);
-    setValues({}); setDeleting(false); setProblem(undefined);
+    setValues(previewValues); setDeleting(false); setProblem(undefined);
   }
   function fail(reason:Problem) {
     if (reason==='unavailable') {
@@ -87,6 +87,8 @@ function PromptDialog(props:Props) {
   }
 
   function resumeDraft(fresh:PersonalPromptLibrary, draft:Draft) {
+    // A copy has no draft ID. Its preview values still belong to the selected original.
+    if (!samePrompt(active,fresh.prompts.find(item=>item.id===selected))) setValues({});
     // Reuse an ID only if the stored original has not changed under an unsaved edit.
     const original = library?.prompts.find(item=>item.id===draft.id);
     const latest = fresh.prompts.find(item=>item.id===draft.id);
@@ -189,7 +191,7 @@ function PromptDialog(props:Props) {
         {editor.message.trim() && !validPromptText(editor.message) && <small role="alert">{t('invalid')}</small>}
         <small>{t('privacy')}</small>
         <div className="personal-prompt-actions">
-          <button type="button" className="secondary-button" onClick={()=>show(selected)}>{t('cancel')}</button>
+          <button type="button" className="secondary-button" onClick={()=>show(selected,values)}>{t('cancel')}</button>
           <button type="button" className="primary-button" disabled={(full && !editor.id) || !editor.name.trim() || !validPromptText(editor.message)}
             onClick={()=>void run({...scope,action:'save',revision:library.revision,prompt:editor})}>{t('save')}</button>
         </div>
