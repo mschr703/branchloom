@@ -6,6 +6,12 @@ import { ensureCardWorktree } from './git-worktree';
 import { manualRevisions, previewManualRevision } from './manual-revision';
 import type { StudioStore } from './store';
 
+/** The panel comes with the tab of the changes, which a person opens first. Runs inside the page. */
+const revisionPanel = `const revisionPanel = () => {
+      [...document.querySelectorAll('.card-drawer .card-tabs-bar [role="tab"][aria-selected="false"]')].find((tab) => tab.textContent?.includes('Änderungen'))?.click();
+      return document.querySelector('.manual-revision');
+    };`;
+
 export async function runF03Acceptance(smokeWindow: BrowserWindow, smokeStore: StudioStore, dataDirectory: string): Promise<void> {
   const f03Root = join(dataDirectory, 'f03-manual-project');
   mkdirSync(f03Root);
@@ -30,6 +36,7 @@ export async function runF03Acceptance(smokeWindow: BrowserWindow, smokeStore: S
   writeFileSync(f03File, f03Base.replace('title=Old', 'title=Manual').replace('spacing=8', 'spacing=12'));
   await new Promise<void>((resolve) => { smokeWindow.webContents.once('did-finish-load', () => resolve()); smokeWindow.webContents.reload(); });
   await smokeWindow.webContents.executeJavaScript(`(async () => {
+    ${revisionPanel}
     const wait = async (get, label) => {
       for (let attempt = 0; attempt < 600; attempt++) {
         const found = await get();
@@ -46,7 +53,7 @@ export async function runF03Acceptance(smokeWindow: BrowserWindow, smokeStore: S
     [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Board')?.click();
     await wait(() => document.querySelector('#board-card-${f03Simple.id}'), 'first card');
     document.querySelector('#board-card-${f03Simple.id}').click();
-    const panel = await wait(() => document.querySelector('.manual-revision'), 'manual revision panel');
+    const panel = await wait(revisionPanel, 'manual revision panel');
     panel.querySelector('button[aria-expanded="false"]')?.click();
     await wait(() => panel.querySelector('select option[value="form.txt"]'), 'tracked target file');
     const captureButton = await wait(() => [...panel.querySelectorAll('button')].find((item) => item.textContent?.includes('Änderung festhalten') && !item.disabled), 'enabled capture button');
@@ -61,7 +68,7 @@ export async function runF03Acceptance(smokeWindow: BrowserWindow, smokeStore: S
     document.querySelector('button[aria-label="Karte schließen"]')?.click();
     await wait(() => !document.querySelector('.manual-revision'), 'first card close');
     document.querySelector('#board-card-${f03Conflict.id}')?.click();
-    const conflictPanel = await wait(() => document.querySelector('.manual-revision'), 'conflicting card panel');
+    const conflictPanel = await wait(revisionPanel, 'conflicting card panel');
     conflictPanel.querySelector('button[aria-expanded="false"]')?.click();
     await wait(() => conflictPanel.querySelector('select option[value="form.txt"]'), 'conflicting target file');
     const conflictCapture = await wait(() => [...conflictPanel.querySelectorAll('button')].find((item) => item.textContent?.includes('Änderung festhalten') && !item.disabled), 'enabled conflict capture');
@@ -76,6 +83,7 @@ export async function runF03Acceptance(smokeWindow: BrowserWindow, smokeStore: S
   if (readFileSync(f03File, 'utf8') !== f03ExpectedFirst) throw new Error('F03 non-overlapping UI apply did not retain both sides.');
   await new Promise<void>((resolve) => { smokeWindow.webContents.once('did-finish-load', () => resolve()); smokeWindow.webContents.reload(); });
   await smokeWindow.webContents.executeJavaScript(`(async () => {
+    ${revisionPanel}
     const wait = async (get, label) => { for (let attempt = 0; attempt < 600; attempt++) { const found = await get(); if (found) return found; await new Promise((resolve) => setTimeout(resolve, 50)); } throw new Error('F03 missing ' + label + ': ' + document.querySelector('.manual-revision')?.textContent?.slice(-600)); };
     const projectSelect = await wait(() => document.querySelector('#project-select'), 'project selector after reload');
     const setSelect = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
@@ -84,7 +92,7 @@ export async function runF03Acceptance(smokeWindow: BrowserWindow, smokeStore: S
     [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Board')?.click();
     await wait(() => document.querySelector('#board-card-${f03Conflict.id}'), 'conflicting card after reload');
     document.querySelector('#board-card-${f03Conflict.id}').click();
-    const panel = await wait(() => document.querySelector('.manual-revision'), 'manual panel after reload');
+    const panel = await wait(revisionPanel, 'manual panel after reload');
     panel.querySelector('button[aria-expanded="false"]')?.click();
     await wait(() => panel.querySelectorAll('.manual-revision-row select').length > 1, 'saved revision after reload');
     const compareButton = await wait(() => [...panel.querySelectorAll('button')].find((item) => item.textContent?.includes('Dreifachvergleich öffnen') && !item.disabled), 'enabled comparison button');
@@ -119,6 +127,7 @@ export async function runF03Acceptance(smokeWindow: BrowserWindow, smokeStore: S
     throw new Error('F03 custom conflict text was not stored after the visible edit.');
   await new Promise<void>((resolve) => { smokeWindow.webContents.once('did-finish-load', () => resolve()); smokeWindow.webContents.reload(); });
   await smokeWindow.webContents.executeJavaScript(`(async () => {
+    ${revisionPanel}
     const wait = async (get, label) => { for (let attempt = 0; attempt < 600; attempt++) { const found = await get(); if (found) return found; await new Promise((resolve) => setTimeout(resolve, 50)); } throw new Error('F03 missing ' + label); };
     const select = await wait(() => document.querySelector('#project-select'), 'project after custom edit reload');
     const setSelect = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
@@ -127,7 +136,7 @@ export async function runF03Acceptance(smokeWindow: BrowserWindow, smokeStore: S
     [...document.querySelectorAll('nav[aria-label="Hauptnavigation"] button')].find((item) => item.querySelector('.nav-label')?.textContent?.trim() === 'Board')?.click();
     await wait(() => document.querySelector('#board-card-${f03Conflict.id}'), 'custom conflict card after reload');
     document.querySelector('#board-card-${f03Conflict.id}').click();
-    const panel = await wait(() => document.querySelector('.manual-revision'), 'custom conflict panel after reload');
+    const panel = await wait(revisionPanel, 'custom conflict panel after reload');
     panel.querySelector('button[aria-expanded="false"]')?.click();
     const compare = await wait(() => [...panel.querySelectorAll('button')].find((item) => item.textContent?.includes('Dreifachvergleich öffnen') && !item.disabled), 'custom conflict compare button');
     compare.click();

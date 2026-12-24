@@ -6,7 +6,7 @@ import { CardChecks } from '../../src/renderer/components/CardChecks';
 import { CardDevEnvironmentPanel } from '../../src/renderer/components/CardDevEnvironmentPanel';
 import { CardQaPanel } from '../../src/renderer/components/CardQaPanel';
 import { DevAccountPanel } from '../../src/renderer/components/DevAccountPanel';
-import { IntegrationQueuePanel } from '../../src/renderer/components/IntegrationQueuePanel';
+import { CardChanges } from '../../src/renderer/components/CardChanges';
 import { ManualRevisionPanel } from '../../src/renderer/components/ManualRevisionPanel';
 import { QaCoveragePanel } from '../../src/renderer/components/QaCoveragePanel';
 import { SessionEvidencePanel } from '../../src/renderer/components/SessionEvidencePanel';
@@ -62,6 +62,7 @@ const folder = { projectId: 'project', omittedCount: 2, omittedHistoryCount: 3, 
 
 const studio = {
   integrationResultFolder: async () => folder,
+  previewCardDiff: async () => null, listReviewComments: async () => [],
   teamReviewRooms: async () => [{ id: 'room-one', scenario: own.title, createdAt: at, closedAt: null, imageWidth: 390, imageHeight: 844, routeUrl: 'http://127.0.0.1:5173/one', viewportWidth: 390, viewportHeight: 844, qaReportId: 'report-one' }],
   teamReviewRevision: async () => ({ status: 'different-head', capturedHead: hash('a'), currentHead: null }),
   teamReviewInvites: async () => [null, at].map((revokedAt, index) => ({ id: String(index), displayName: 'Anna', createdAt: at, revokedAt, transport: 'local' })),
@@ -119,8 +120,9 @@ const parts: Record<string, { content: ReactNode; steps: string[]; german: strin
   replay: { content: <CardBugReplayPanel cardId={card.id} archived={false} />, steps: [],
     german: ['2 Schritte', 'Erwartung: ID „filter“ verborgen.', '1 Fehlerhinweis während der Aufnahme: TypeError (Zeile 7).', 'Schritt 2: Ein anderes Element verdeckt den Klickpunkt.'] },
   revision: { content: <ManualRevisionPanel cardId={card.id} />, steps: ['button', '.manual-revision-row .text-button'], german: ['Manuelle Zwischenänderungen', 'Diese manuelle Revision wurde schon übernommen.'] },
-  integration: { content: <IntegrationQueuePanel card={card} cards={[card]} queueState="paused" onIntegrated={nothing} onOpenDiff={nothing} />, steps: [],
-    german: ['Branches sind auseinander', 'Test: Unterbrochen · veraltet', 'Diff-Prüfung: aktuell', 'Ergebnismappe · 1 übernommen, 2 offen', '2 gespeicherte Testläufe', 'Löse die genannten Konflikte. Danach in diesem Integrations-Worktree stagen und committen.'] },
+  integration: { content: <CardChanges card={card} running={false} round={0} areaRef={null} loading="" snapshot={{ cards: [card], queue: { state: 'paused' } } as unknown as ProjectSnapshot}
+    onAdopted={nothing} onOpenCard={nothing} onDraft={nothing} onOpenPart={nothing}>{null}</CardChanges>, steps: [],
+    german: ['Diese Karte und main ändern dieselben Stellen.', 'Vom Agenten lösen lassen', 'Reihenfolge und Regeln · 2 vorgemerkt', 'Branches sind auseinander', 'Ergebnismappe · 1 übernommen, 2 offen', '2 gespeicherte Testläufe'] },
   record: { content: <SessionEvidencePanel sessions={[session]} archived={false} onOpenQa={nothing} />, steps: [],
     german: ['sauber', 'Tokenverbrauch unbekannt', '1 zugeordnete Browser-QA', '2 Auszüge aus dem Projektwissen', 'Weitere CLI-Dateizugriffe wurden nicht erfasst.'] },
   coverage: { content: <QaCoveragePanel snapshot={{ project: { id: 'project' }, cards: [card], columns: [], sessions: [] } as unknown as ProjectSnapshot} onOpenQaReport={nothing} />, steps: [],

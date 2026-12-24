@@ -76,7 +76,7 @@ export function IntegrationResultFolder({ projectId, queueRevision, onOpenCard }
         <h5>{t('Offen')}</h5>
         {pending.length ? <ol>{pending.map((entry) => <li key={entry.cardId}>
           <strong>{entry.title}</strong>{onOpenCard ? <button type="button" className="changelog-event-source" onClick={() => onOpenCard(entry.cardId)}>{t('Karte öffnen')}</button> : null}<span>{t(stateNames[entry.state])} · {entry.targetBranch} · <code title={entry.sourceHead}>{entry.sourceHead.slice(0, 12)}</code></span>
-          <small>{entry.reason ? t.message(entry.reason) : t('Wartet auf den nächsten Prüfschritt.')}</small>
+          <small>{entry.reason ? t.message(entry.reason) : t('Weiter geht es an der Karte unter „Änderungen“ mit „Übernehmen“.')}</small>
           {qaLine(t, entry.qa)}
         </li>)}</ol> : <p className="inline-note">{t('Keine offenen Integrationen.')}</p>}
         <details className="integration-results-history">

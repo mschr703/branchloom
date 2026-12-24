@@ -104,7 +104,7 @@ interface Props {
   onTeamCardChanged?: () => Promise<void>;
   /** The prompt list belongs to the app, its button to the board's own actions. */
   prompts?: ReactNode;
-  snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean; worktree?: 'basis' | 'integration' } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenQueue?: () => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesignOverview?: () => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenWorkChat?: (cardId: string) => void; onOpenPrivateChat?: (cardId: string) => void; onOpenTeamCard?: (cardId: string) => void; resumeTaskDraft?: TaskDraftState | null; onResumeTaskDraftConsumed?: () => void; onTaskDraftOpenAgents?: (draft: TaskDraftState) => void
+  snapshot: ProjectSnapshot; mutate: Mutate; language?: LanguagePreference; openCard?: { id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean; worktree?: 'basis' | 'integration' | 'adopt'; draft?: string } | null; decisionCount?: number | null; decisionHasMore?: boolean; onNavigate?: (view: 'ideas' | 'workflows' | 'decisions') => void; onOpenQueue?: () => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesignOverview?: () => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; onOpenQaReport?: (cardId: string, reportId: string) => void; teamPresence?: TeamPresenceMember[]; onOpenWorkChat?: (cardId: string) => void; onOpenPrivateChat?: (cardId: string) => void; onOpenTeamCard?: (cardId: string) => void; resumeTaskDraft?: TaskDraftState | null; onResumeTaskDraftConsumed?: () => void; onTaskDraftOpenAgents?: (draft: TaskDraftState) => void
 }
 
 export function isMoveShortcut(event: Pick<React.KeyboardEvent, 'key' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>): boolean {
@@ -130,7 +130,7 @@ export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard
   const [reviewTarget, setReviewTarget] = useState<TeamReviewFocus | null>(null);
   const [checkTarget, setCheckTarget] = useState<
     { kind: 'design' | 'disclosure'; cardId: string; id: string; token: number }
-    | { kind: 'worktree'; cardId: string; target: 'basis' | 'integration'; token: number }
+    | { kind: 'worktree'; cardId: string; target: 'basis' | 'integration' | 'adopt'; token: number; draft?: string }
     | null>(null);
   const [boardLayout, setBoardLayout] = useState<BoardLayout>(() => readBoardLayout(boardPreferenceStorage(), snapshot.project.id));
   const [groupBy, setGroupBy] = useState<'area' | 'stage'>(() => readBoardGrouping(boardPreferenceStorage(), snapshot.project.id));
@@ -340,7 +340,7 @@ export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard
     if (openCard.designReviewId) setCheckTarget({ kind: 'design', cardId: openCard.id, id: openCard.designReviewId, token: openCard.token });
     else if (openCard.disclosureReviewId) setCheckTarget({ kind: 'disclosure', cardId: openCard.id, id: openCard.disclosureReviewId, token: openCard.token });
     else if (openCard.worktree && !snapshot.team)
-      setCheckTarget({ kind: 'worktree', cardId: openCard.id, target: openCard.worktree, token: openCard.token });
+      setCheckTarget({ kind: 'worktree', cardId: openCard.id, target: openCard.worktree, token: openCard.token, draft: openCard.draft });
   }, [openCard?.id, openCard?.token, snapshot.project.id, requestedCardAvailable]);
   useEffect(() => {
     if (!teamReviewFocus || !requestedTeamCardAvailable) return;

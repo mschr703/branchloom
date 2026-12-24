@@ -1,23 +1,44 @@
-# Divergierte Karten sicher integrieren
+# Mehrere Karten gleichzeitig übernehmen
 
-Wenn zwei Karten vom gleichen Zielcommit gestartet wurden, kann nur die zuerst übernommene Karte direkt vorgespult werden. Die zweite zeigt nach **Git-Stand neu prüfen** einen Blocker. **Integrations-Worktree anlegen** erstellt nach ausdrücklicher Bestätigung einen neuen, der Karte zugewiesenen Checkout vom aktuellen Zielcommit und startet darin `git merge --no-commit --no-ff` mit dem unveränderten Kartencommit. Der ursprüngliche Karten-Worktree und der Ziel-Checkout werden dabei nicht verändert. Frühere noch offene Karten desselben Repository-Zielbranches behalten Vorrang. Die Zuordnung zu Karten-ID, ursprünglichem Quellcommit, Zielcommit und Branch liegt dauerhaft in der lokalen SQLite-Datei; nach einem Neustart entsteht kein zweiter Versuch für dieselbe Karte.
+Arbeiten mehrere Agenten zugleich, starten ihre Karten vom selben Projektstand. Die erste lässt sich direkt übernehmen. Bei jeder weiteren ist das Projekt inzwischen weiter als die Karte. Branchloom führt dann beide Stände selbst zusammen, in einem eigenen Ordner und nie im Projekt.
 
-Branchloom zeigt den Pfad und gegebenenfalls die unaufgelösten Dateinamen im Kartendrawer. **Ordner öffnen** zeigt den zugewiesenen Checkout. Löse Konflikte dort mit Git und deinem Editor, stage die Dateien und committe den Merge im zugewiesenen Branch. Bei einem Merge **ohne** Dateikonflikte kannst du stattdessen **Gestagten Merge prüfen** wählen. Branchloom zeigt den exakten Staging-Diff bis 100 KiB, beide Git-Eltern und den Git-Baum. Erst **Diesen Merge als Ergebnis committen** erstellt nach erneuter Prüfung einen Commit im zugewiesenen Integrations-Worktree mit deiner konfigurierten Git-Identität. Veränderte Karte, Quelle, Ziel, Index, ungestagte oder unversionierte Dateien, fehlende Identität und ein zu großer Diff sperren diesen Weg. Für Konflikte oder größere Diffs bleibt der manuelle Git-Commit im geöffneten Ordner möglich. Ein bereits aus genau dieser Vorschau erstellter Ergebniscommit wird bei derselben Anfrage wiedererkannt, nicht nochmals erzeugt. Der Zielbranch wird dabei nicht verändert; Diff-Freigabe, Integrationstest und spätere Übernahme sind weiterhin gesondert nötig. Für die vorbereitende `--no-commit`-Operation setzt Branchloom nur vorübergehend eine neutrale Git-Identität im Befehl; der spätere Ergebniscommit braucht deine eigene Identität. Wenn ein Versuch beim Anlegen vor dem Checkout abbrach, kann **Fehlenden Checkout erneut versuchen** denselben zugewiesenen Pfad verwenden, aber nur wenn weder der Pfad noch der Branch existieren und der ursprüngliche Stand unverändert ist. Ein ersetzter oder veralteter Versuch bleibt gesperrt; Branchloom setzt ihn nicht zurück.
+## Ablauf
 
-Beispiel im Terminal **des angezeigten Integrations-Worktrees** (nur die tatsächlich geprüften Dateien stagen):
+1. **Übernehmen** an der Karte oder unter [Ergebnisse](RESULTS.md). Braucht es eine Zusammenführung, legt Branchloom dafür einen Ordner mit eigenem Branch am aktuellen Projektstand an, holt die Karte dazu und speichert das Ergebnis dort als Commit.
+2. Die Leiste sagt, dass seitdem Neues dazukam. Darunter steht, was zusammen herauskommt: der Vergleich des Ergebnisses mit dem aktuellen Projektstand.
+3. Der eingestellte npm-Test läuft auf genau diesem Ergebnis. **Abbrechen** stoppt ihn. Ist noch kein Skript eingestellt, fragt die Leiste einmal danach. Für zusammengeführte Ergebnisse ist der Test Pflicht.
+4. **Geprüft, jetzt übernehmen** bestätigt Vergleich und Test in einem Klick und schreibt per `git merge --ff-only` ins Projekt.
 
-```powershell
-git status
-git add -- <geprüfte-datei>
-git -c user.name="Dein Name" -c user.email="deine-adresse@example.com" commit -m "Merge reviewed card changes"
-```
+Jede Karte geht für sich. Eine Karte mit Konflikt, fehlendem Commit oder rotem Test hält keine andere auf. Nur während Git gerade schreibt, wartet die nächste kurz.
 
-Wenn Git schon alle Dateien konfliktfrei gestagt hat, genügt der Commit-Schritt. In der App kann danach **Git-Stand neu prüfen** verwendet werden. Ein manuelles `rebase` des ursprünglichen Kartenbranches ist für diesen Weg nicht nötig.
+Der Commit trägt deine Git-Identität. Ist keine eingerichtet, steht dort Branchloom.
 
-Klicke danach **Git-Stand neu prüfen**. Branchloom akzeptiert den Ergebniscommit nur, wenn der Integrations-Worktree sauber ist, der Commit sowohl den ursprünglichen Quell- als auch den Zielcommit enthält, die originale Karte und der Zielbranch unverändert sind und keine neu hinzugefügte Datei einen lokalen ignorierten Zielpfad überdecken würde. **Integrations-Diff öffnen** zeigt die Änderung des Ergebnisses gegen den gespeicherten Zielcommit. Die ausdrückliche Diff-Bestätigung bindet sich an den Ergebniscommit, Zielcommit und Kartenstand. Für divergierte Ergebnisse ist ein konfigurierter und bestandener npm-Integrationstest Pflicht; er läuft nach Bestätigung im separaten temporären Checkout genau dieses Ergebniscommits. Erst **Geprüft übernehmen** oder eine zuvor ausdrücklich eingeschaltete projektweite Automatik darf den geprüften Ergebniscommit per `git merge --ff-only` in den Zielcheckout übernehmen. Unmittelbar vor diesem Git-Schritt werden die gespeicherten Belege, die Queue-Reihenfolge, Kartenrevision, Quell- und Zielstand und Arbeitsbaumsauberkeit erneut geprüft. Ein zwischenzeitlicher Git- oder Kartenwechsel verlangt neue Vorbereitung und Belege.
+## Konflikt
 
-Die Integration behält den ursprünglichen Kartenbranch und den zugewiesenen Integrationsbranch. Es gibt noch keinen automatischen Agenten zum Konfliktlösen, keinen erneuten Integrationsversuch nach geänderter Basis und keine PR-Erstellung. Der Nutzer muss einen veralteten Versuch bewusst außerhalb dieses Ablaufs bearbeiten. Die Ergebnismappe zeigt weiterhin den tatsächlich in den Zielbranch übernommenen Ergebniscommit und die zugehörigen Review-/Testbelege.
+Ändern Karte und Projekt dieselben Stellen, nennt die Leiste die Dateien.
 
-Bei der erneuten Windows-Prüfung gleicht Branchloom den Git-Checkout über die Verzeichnisidentität ab, damit unterschiedliche Schreibweisen desselben Pfads keinen vorhandenen Integrations-Worktree als fehlend markieren. Ein tatsächlicher Wechsel von Repository, Branch oder Ablageort bleibt gesperrt und wird mit dem betreffenden Grund angezeigt.
+- **Vom Agenten lösen lassen** nimmt die Karte aus der Reihe und legt einen Auftrag als Entwurf ins Feld der Karte. Du schickst ihn selbst ab. Der Agent holt darin den Projektstand in den Kartenbranch.
+- Wer selbst löst, nimmt **Ordner öffnen**, behebt die Konflikte dort, stagt die Dateien und klickt **Gelöst, weiter**. Committen kannst du selbst, sonst macht es Branchloom. Stehen noch Konfliktmarken in einer Datei oder ist etwas nicht gestagt, geht es nicht weiter.
 
-Der fokussierte sichtbare Test `npm run smoke:g02-staged` erstellt zwei synthetische Karten-Commits, bereitet einen konfliktfreien divergierten Integrations-Worktree vor und klickt Staging-Vorschau und Ergebniscommit in Electron. Danach vergleicht er den Commit mit beiden Eltern und dem zuvor geprüften Git-Baum und bestätigt, dass Zielbranch, ursprünglicher Karten-Worktree und Queue-Freigabe unverändert blieben. Der bestehende G02-Smoke prüft die separaten Diff-, Test- und Fast-Forward-Schritte.
+Kein Agent startet von selbst, und Branchloom wählt nie eine der beiden Seiten aus.
+
+## Abbruch, Neustart und neue Stände
+
+- Bis zur Bestätigung bleibt das Projekt unverändert, bei jedem Abbruch und auch nach einem Absturz.
+- **Abbrechen** entfernt den Ordner samt Branch, wenn darin nur steht, was Git selbst aus beiden Commits macht. Hat dort jemand etwas geändert, bleibt beides liegen.
+- Der Versuch steht in der lokalen SQLite-Datei. Nach einem Neustart macht derselbe Klick dort weiter, wo es stehen blieb. Ein zweiter Ordner für dieselbe Karte entsteht nicht.
+- Kommt vor der Bestätigung im Projekt oder an der Karte ein Commit dazu, gelten Bestätigung und Test nicht mehr. Der nächste Klick auf **Übernehmen** nimmt den neuen Stand dazu und behält, was du schon gelöst hast.
+- Passt ein Ordner nicht mehr, etwa weil ein Commit aus der Karte oder dem Projekt verschwunden ist, bietet die Leiste **Neu zusammenführen** an.
+- Nach der Übernahme verschwinden Ordner und Branch, sofern nichts anderes darin liegt. Was unter Windows gerade noch offen ist, räumt der nächste Start weg. Der Branch der Karte bleibt.
+
+## Was vor dem Schreiben geprüft wird
+
+Die Bestätigung gilt für Ergebniscommit, Zielcommit und Kartenstand. Der Ergebniscommit muss beide Stände enthalten, sein Ordner sauber sein, und keine neue Datei darf eine ignorierte Datei im Projekt überdecken. Unmittelbar vor `git merge --ff-only` prüft der Hauptprozess Belege, Karte, beide Commits, Zielbranch und Arbeitsbaum erneut. Git-Hooks des Projekts laufen bei diesen Schritten nicht.
+
+Sehr große Änderungen zeigt der Vergleich nur teilweise. Welche Dateien fehlen, steht mit Namen darüber, und **Ordner öffnen** führt zu ihnen.
+
+Die [projektweite Automatik](INTEGRATION_QUEUE.md) führt selbst keine Stände zusammen. Eine so zusammengeführte Karte übernimmt sie erst, wenn ein Mensch den Vergleich bestätigt hat.
+
+## Klickpfad prüfen
+
+`npm run smoke:g02` übernimmt zwei synthetische Karten vom selben Ausgangsstand nacheinander, bricht die zweite einmal ab und prüft, dass davon nichts übrig bleibt. `npm run smoke:g02-staged` stellt nach, dass die App mitten im Zusammenführen geschlossen wurde, und geht mit einem Klick weiter. Beide benutzen erfundene Git-Projekte.

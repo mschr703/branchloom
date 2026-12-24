@@ -33,7 +33,7 @@ it.each([
   const mutate = vi.fn();
   const host = document.createElement('div');
   host.innerHTML = renderToStaticMarkup(<UiLanguageContext.Provider value={language}>
-    <CardPanel card={card} snapshot={snapshot} mutate={mutate} onClose={vi.fn()} onOpenCard={vi.fn()} />
+    <CardPanel card={card} snapshot={snapshot} mutate={mutate} onClose={vi.fn()} onOpenCard={vi.fn()} focusWorktree={{ target: 'basis', token: 1 }} />
   </UiLanguageContext.Provider>);
   const editor = host.querySelector('.card-content-editor')!;
   expect(editor.querySelector('label')?.textContent).toBe(title);

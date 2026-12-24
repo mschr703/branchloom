@@ -343,8 +343,25 @@ function cleanTemporaryRoot(root: string): void {
   removeFolder(target);
 }
 
+/** Tests that run right now, by card. */
+const running = new Map<string, { stopper: AbortController; result: Promise<IntegrationTestEvidence> }>();
+export function stopIntegrationTest(cardId: string): void { running.get(cardId)?.stopper.abort(); }
+
 /** Run a selected npm script in a detached checkout of the prepared source commit. */
-export async function runIntegrationTest(store: StudioStore, cardId: string, timeoutMs = TEST_TIMEOUT_MS,
+export function runIntegrationTest(store: StudioStore, cardId: string, timeoutMs = TEST_TIMEOUT_MS,
+  expectedScriptHash?: string, queueActivationId?: string,
+  expectedMember?: ExpectedMemberIntegration): Promise<IntegrationTestEvidence> {
+  const active = running.get(cardId);
+  // Whoever leaves the card and comes back meets the same test again instead of starting a second one.
+  if (active && !queueActivationId && !expectedMember) return active.result;
+  const stopper = new AbortController();
+  const result = testPrepared(store, cardId, timeoutMs, stopper.signal, expectedScriptHash, queueActivationId, expectedMember)
+    .finally(() => { if (running.get(cardId)?.stopper === stopper) running.delete(cardId); });
+  running.set(cardId, { stopper, result });
+  return result;
+}
+
+async function testPrepared(store: StudioStore, cardId: string, timeoutMs: number, signal: AbortSignal,
   expectedScriptHash?: string, queueActivationId?: string,
   expectedMember?: ExpectedMemberIntegration): Promise<IntegrationTestEvidence> {
   const prepared = currentPreparedIntegration(store, cardId);
@@ -400,9 +417,9 @@ export async function runIntegrationTest(store: StudioStore, cardId: string, tim
         scriptHash, prepared.item.transferId, prepared.item.manifestSha256, now(), process.pid, queueActivationId ?? null);
     }).immediate();
     testId = Number(inserted.lastInsertRowid);
-    const result = await runNpm(checkout, scriptName, Math.max(50, Math.min(TEST_TIMEOUT_MS, timeoutMs)));
-    let state: IntegrationTestState = result.exitCode === 0 && !result.timedOut ? 'passed' : 'failed';
-    let output = result.output;
+    const result = await runNpm(checkout, scriptName, Math.max(50, Math.min(TEST_TIMEOUT_MS, timeoutMs)), signal);
+    let state: IntegrationTestState = result.exitCode === 0 && !result.timedOut && !signal.aborted ? 'passed' : 'failed';
+    let output = signal.aborted ? (result.output + '\n[Test stopped.]').slice(-MAX_OUTPUT) : result.output;
     try {
       if (existsSync(dependencyLink) && lstatSync(dependencyLink).isSymbolicLink()) unlinkSync(dependencyLink);
       if (git(checkout, ['rev-parse', 'HEAD'], emptyHooks) !== prepared.item.sourceHead || git(checkout, ['status', '--porcelain', '--untracked-files=normal'], emptyHooks)) {

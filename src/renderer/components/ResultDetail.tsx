@@ -1,4 +1,5 @@
-import { useId, useState, type ReactNode, type Ref } from 'react';
+import { useId, useRef, useState, type ReactNode, type Ref } from 'react';
+import { flushSync } from 'react-dom';
 import { ArrowLeft, ArrowUpRight, FileText, GitCompare, GitMerge, MessageCircle, PanelsTopLeft } from 'lucide-react';
 import type { LanguagePreference } from '../language';
 import { canAdopt, changedFiles, type ResultFacts, type ResultStage } from '../result-review';
@@ -25,8 +26,8 @@ export interface ResultDetailActions {
   onCheck?: () => void;
   onRevise?: () => void;
   onPreview?: () => void;
-  /** Adoption can also continue on the card, where conflicts are solved. */
-  onWorktree?: () => void;
+  /** Adoption can also go on at the card, where the agent is. A draft waits there in the prompt. */
+  onWorktree?: (draft?: string) => void;
   onAdopted: () => void;
   canAdopt: boolean;
 }
@@ -39,7 +40,7 @@ export function ResultDetail({ facts, stage, projectId, language, actions, child
 }) {
   const [open, setOpen] = useState<'changes' | 'adopt' | null>(null);
   const [adopted, setAdopted] = useState(false);
-  const title = useId();
+  const title = useId(), adoptButton = useRef<HTMLButtonElement>(null);
   const t = resultReviewText(language), f = feedCopy(language);
   const { row: { item, provider, report, files, fileCount }, result, session } = facts;
   const run = result?.run, changes = run?.changes, work = run?.work;
@@ -65,8 +66,7 @@ export function ResultDetail({ facts, stage, projectId, language, actions, child
       </p>
     </header>
     <div className="result-overview-actions">
-      {adoptable && <button type="button" className="primary-button" aria-expanded={open === 'adopt'}
-        onClick={() => setOpen(open === 'adopt' ? null : 'adopt')}><GitMerge size={16} aria-hidden />{t('adopt')}</button>}
+      {adoptable && open !== 'adopt' && <button type="button" className="primary-button" ref={adoptButton} onClick={() => setOpen('adopt')}><GitMerge size={16} aria-hidden />{t('adopt')}</button>}
       {comparable && (open !== 'adopt' || adopted) && <button type="button" className="secondary-button" aria-expanded={open === 'changes'}
         onClick={() => setOpen(open === 'changes' ? null : 'changes')}><GitCompare size={16} aria-hidden />{t('view')}</button>}
       {actions.onPreview && <button type="button" className="secondary-button" onClick={actions.onPreview}>
@@ -76,8 +76,8 @@ export function ResultDetail({ facts, stage, projectId, language, actions, child
       {actions.onRevise && <button type="button" className="text-button result-revise" aria-description={item.cardTitle} onClick={actions.onRevise}>
         <MessageCircle size={16} aria-hidden />{f('revise')}</button>}
     </div>
-    {open === 'adopt' && <ResultAdoption projectId={projectId} cardId={item.cardId} language={language} onCard={actions.onWorktree}
-      onCancel={() => setOpen(null)} onAdopted={() => { setAdopted(true); actions.onAdopted(); }} />}
+    {open === 'adopt' && <ResultAdoption projectId={projectId} cardId={item.cardId} language={language} onCard={actions.onWorktree && (() => actions.onWorktree!())} onDraft={actions.onWorktree}
+      onCancel={() => { flushSync(() => setOpen(null)); adoptButton.current?.focus(); }} onAdopted={() => { setAdopted(true); actions.onAdopted(); }} />}
     {open === 'changes' && comparable && <div className="result-changes">{inFolder ? <ReviewDiffPanel cardId={item.cardId} projectId={projectId} />
       : <RunChanges projectId={projectId} sessionId={item.sessionId!} language={language} />}</div>}
     <section>

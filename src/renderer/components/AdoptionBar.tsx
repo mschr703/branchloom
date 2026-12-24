@@ -1,0 +1,184 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Check, GitMerge } from 'lucide-react';
+import type { LanguagePreference } from '../language';
+import { adoptionBusy, reasonText, type AdoptionStep, type useAdoption } from '../use-adoption';
+import type { JoinedChange } from '../../shared/divergent-integration';
+import { adoptionText } from './adoption-language';
+import { useCheckText } from './check-phrases-language';
+import './adoption-bar.css';
+
+type Adoption = ReturnType<typeof useAdoption>;
+interface Props {
+  adoption: Adoption; language: LanguagePreference;
+  /** Branch of the comparison on screen, as long as the card is not in line yet. */
+  branch: string | null;
+  running?: boolean;
+  onShowAll: () => void;
+  /** Puts a text into the prompt of the card. Nothing is sent. */
+  onDraft?: (text: string) => void;
+  onOpenPart?: (part: 'agent' | 'test') => void;
+  /** Where the page itself has no agent and no check, the card has both. */
+  onCard?: () => void;
+  onCancel?: () => void;
+}
+
+/** A click right after the one before must not answer a question nobody could read yet. */
+const READING_TIME = 400;
+const asks = (step: AdoptionStep) => ['testFailed', 'confirm', 'merge'].includes(step.kind);
+
+/** Says where the work of a card stands on its way into the project, and offers the one step that comes next. */
+export function AdoptionBar({ adoption, language, branch, running, onShowAll, onDraft, onOpenPart, onCard, onCancel }: Props) {
+  const { step, item, inLine, complete } = adoption;
+  const t = adoptionText(language), checks = useCheckText();
+  const bar = useRef<HTMLDivElement>(null);
+  const [answerable, setAnswerable] = useState(false);
+  // Where stepping back leads out again, a click opened it.
+  const clicked = useRef(!!onCancel);
+  const target = item?.targetBranch ?? branch;
+  const busy = adoptionBusy(step);
+  useEffect(() => {
+    setAnswerable(false);
+    if (!asks(step)) return;
+    const timer = window.setTimeout(() => setAnswerable(true), READING_TIME);
+    return () => window.clearTimeout(timer);
+  }, [step]);
+  // The next answer is where the last one was, so the keyboard stays at it.
+  useEffect(() => {
+    if (busy || !clicked.current || (asks(step) && !answerable)) return;
+    clicked.current = false;
+    // Someone may have gone on somewhere else while Git was at work.
+    const active = document.activeElement;
+    if (active && active !== document.body && !bar.current?.contains(active)) return;
+    // Someone about to stop the test must not hit the confirmation instead.
+    if (active?.matches('button:enabled')) return;
+    (bar.current?.querySelector<HTMLElement>('button:not(:disabled)') ?? bar.current)?.focus({ preventScroll: true });
+  }, [step, busy, answerable]);
+
+  const main = (label: string, onClick: () => void, icon?: ReactNode) => <button type="button" className="primary-button"
+    disabled={busy || (asks(step) && !answerable)} onClick={() => { clicked.current = true; onClick(); }}>{icon}{label}</button>;
+  const other = (label: string, onClick: () => void) => <button type="button" className="text-button" disabled={busy}
+    onClick={() => { clicked.current = true; onClick(); }}>{label}</button>;
+  const again = () => void adoption.check();
+
+  let text: ReactNode, note: ReactNode, buttons: ReactNode, more: ReactNode, alert = false, wrong = false;
+  switch (step.kind) {
+    case 'loading': case 'checking': case 'merging': case 'adopting':
+      text = step.kind === 'loading' ? null : t(step.kind);
+      buttons = main(t(step.kind === 'adopting' ? 'now' : 'adopt'), () => undefined);
+      break;
+    case 'testing':
+      text = t('testing', step.script); note = t('testHint');
+      buttons = main(t('now'), () => undefined, <GitMerge size={16} aria-hidden />);
+      break;
+    case 'open':
+      if (running) { text = t('running'); break; }
+      if (!complete) { text = t('partial'); buttons = main(t('showAll'), onShowAll); break; }
+      text = target ? t('open', target) : t('openProject');
+      buttons = main(t('adopt'), again, <GitMerge size={16} aria-hidden />);
+      break;
+    case 'moved':
+      text = t('moved'); alert = true;
+      buttons = complete ? main(t('look'), again) : main(t('showAll'), onShowAll);
+      break;
+    case 'testFailed':
+      text = t('testFailed'); alert = wrong = true;
+      buttons = onDraft ? <>{main(t('fix'), () => onDraft(`${t('fixDraft', step.script)}\n\n${step.output.trim().slice(-2_000)}`))}{other(t('testAgain'), () => void adoption.test())}</>
+        : main(t('testAgain'), () => void adoption.test());
+      if (step.output) more = <details className="adoption-more" open><summary>{t('output')}</summary><pre>{step.output}</pre></details>;
+      break;
+    case 'script':
+      text = t('script'); more = <ScriptForm language={language} onSave={name => { clicked.current = true; void adoption.saveScript(name); }} />;
+      break;
+    case 'confirm':
+      text = <strong>{t('confirm', step.branch)}</strong>;
+      note = [adoption.mergeDiff && t('joined', step.branch), step.script && t('passed', step.script)].filter(Boolean).join(' ');
+      buttons = main(t('now'), () => void adoption.adopt(step.branch), <GitMerge size={16} aria-hidden />);
+      break;
+    case 'released':
+      text = t('released'); if (step.reason) note = checks.message(step.reason);
+      break;
+    case 'integrating': text = t('integrating'); break;
+    case 'done': text = <span className="adoption-done"><Check size={16} aria-hidden />{t('adopted', step.branch)}</span>; break;
+    case 'member':
+      text = <>{checks('Diese Karte hat ein Ergebnis von einem Mitglied.')} {checks.rich('Prüfung, Test und bewusste Übernahme laufen über {0}.', <strong>{checks('Team → Eingegangene Ergebnisse')}</strong>)}</>;
+      if (step.item.reason) note = checks.message(step.item.reason);
+      break;
+    case 'merge': {
+      const { attempt, problem } = step;
+      const folder = attempt.state === 'missing' ? null : other(t('folder'), () => void window.studio.openDivergentIntegration(attempt.cardId).catch(adoption.fail));
+      alert = true;
+      if (attempt.conflicts.length && !problem) {
+        text = t('conflicts', target ?? '');
+        // The agent works in the folder of the card and joins both states there, so the prepared folder is given up.
+        const byAgent = onDraft && inLine && (() => void adoption.cancel().then(free => { if (free) onDraft(t('conflictDraft', target ?? '', attempt.conflicts.join(', '))); }));
+        if (byAgent) { note = t('solveHint'); buttons = main(t('solve'), byAgent); }
+        more = <div className="adoption-more"><ul>{attempt.conflicts.map(path => <li key={path}><code>{path}</code></li>)}</ul>
+          <p>{t('solveAlone')} {folder}{other(t('solved'), again)}</p></div>;
+      } else {
+        // Someone still works in the folder, or it does not fit any more. A new one never costs the work in the old one.
+        const unfinished = !!problem || attempt.state === 'merging' || /in the integration worktree before review/.test(attempt.reason ?? '');
+        text = checks.message(problem ?? attempt.reason); wrong = !unfinished; note = t('mergeAgainHint');
+        const over = () => void adoption.startOver();
+        buttons = <>{unfinished ? main(t('solved'), again) : main(t('mergeAgain'), over)}{folder}{unfinished && other(t('mergeAgain'), over)}</>;
+      }
+      break;
+    }
+    case 'stuck': {
+      const { obstacle, reason, files } = step;
+      if (files?.length) more = <div className="adoption-more"><ul>{files.slice(0, 8).map(file => <li key={file}><code>{file}</code></li>)}{files.length > 8 && <li>+{files.length - 8}</li>}</ul></div>;
+      alert = true; wrong = ['other', 'qa', 'rerun'].includes(obstacle);
+      text = obstacle === 'order' ? t('order', target ?? '') : obstacle === 'agent' ? t('running') : obstacle === 'commit' ? t('uncommitted')
+        : obstacle === 'target' ? t('openProjectFiles') : reasonText(reason) ? checks.message(reason) : t('stopped');
+      const solve = obstacle === 'target' && item ? main(t('projectFolder'), () => void window.studio.openResultDirectory(item.projectId).catch(adoption.fail))
+        : obstacle === 'commit' && onDraft ? main(t('commit'), () => onDraft(t('commitDraft')))
+          : obstacle === 'rerun' && onOpenPart ? main(t('rerun'), () => onOpenPart('agent'))
+            : obstacle === 'qa' && onOpenPart ? main(t('checks'), () => onOpenPart('test'))
+              : ['commit', 'rerun', 'qa'].includes(obstacle) && onCard ? main(t('onCard'), () => { adoption.keep(); onCard(); }) : null;
+      buttons = solve ? <>{solve}{other(t('again'), again)}</> : main(t('again'), again);
+    }
+  }
+  const leave = inLine || onCancel ? <button type="button" className="text-button" disabled={busy && !['loading', 'testing'].includes(step.kind)} onClick={() => {
+    clicked.current = true;
+    if (inLine) void adoption.cancel().then(free => { if (free) onCancel?.(); }); else onCancel?.();
+  }}>{t(step.kind === 'open' && !onCancel ? 'release' : 'cancel')}</button> : null;
+  return <>
+    <div className="adoption-bar" ref={bar} role="group" aria-label={t('area')} tabIndex={-1} data-step={step.kind}
+      onKeyDown={event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); }}>
+      <p role={alert ? 'alert' : 'status'} data-wrong={wrong || undefined}>{text}{note && <small>{note}</small>}</p>
+      {(buttons || leave) && <span className="adoption-buttons">{buttons}{step.kind !== 'done' && leave}</span>}
+    </div>
+    {more}
+    {adoption.mergeDiff && <MergeDiff change={adoption.mergeDiff} title={t('mergeDiff', target ?? '')} empty={t('noDifference')} large={t('tooLarge')} />}
+  </>;
+}
+
+function ScriptForm({ language, onSave }: { language: LanguagePreference; onSave: (name: string) => void }) {
+  const [name, setName] = useState('');
+  const t = adoptionText(language);
+  return <form className="adoption-more adoption-script" onSubmit={event => { event.preventDefault(); if (name.trim()) onSave(name.trim()); }}>
+    <label><code>npm run</code><input value={name} maxLength={64} placeholder="test" aria-label={t('script')} onChange={event => setName(event.target.value)} /></label>
+    <button type="submit" className="primary-button" disabled={!name.trim()}>{t('saveAndTest')}</button>
+  </form>;
+}
+
+/** The lines of a plain Git comparison. A file starts with its name, everything else before its first change is only for Git. */
+export function mergeLines(diff: string): { text: string; kind?: 'file' | 'hunk' | 'added' | 'removed' }[] {
+  let head = false;
+  return diff.replace(/\n$/, '').split('\n').flatMap(text => {
+    const file = /^diff --git .* "?b\/(.*?)"?$/.exec(text);
+    if (file) { head = true; return [{ text: file[1]!, kind: 'file' as const }]; }
+    if (text.startsWith('@@')) { head = false; return [{ text, kind: 'hunk' as const }]; }
+    if (head) return text.startsWith('Binary files') ? [{ text }] : [];
+    return [{ text, kind: text.startsWith('+') ? 'added' as const : text.startsWith('-') ? 'removed' as const : undefined }];
+  });
+}
+
+/** What both states bring into the project together. The comparison of the card alone does not show that. */
+function MergeDiff({ change: { diff, files, hidden }, title, empty, large }: { change: JoinedChange; title: string; empty: string; large: string }) {
+  const lines = useMemo(() => mergeLines(diff), [diff]);
+  return <section className="adoption-more adoption-merge"><h4>{title}</h4>
+    {diff && <pre tabIndex={0} aria-label={title}>{lines.map(({ text, kind }, index) => <span key={index} data-kind={kind}>{text || ' '}</span>)}</pre>}
+    {!files && <p>{empty}</p>}
+    {hidden.length > 0 && <><p>{large}</p><ul>{hidden.map(path => <li key={path}><code>{path}</code></li>)}</ul></>}
+  </section>;
+}

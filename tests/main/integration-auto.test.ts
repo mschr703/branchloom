@@ -225,7 +225,7 @@ describe('opt-in automatic integration', () => {
     } finally { f.store.close(); }
   }, 120_000);
 
-  it('respects project pause and does not skip an earlier card with a stale base', async () => {
+  it('respects project pause and adopts nothing with a stale base', async () => {
     const f = fixture();
     try {
       const first = f.completedCard('Login', 'login.txt');

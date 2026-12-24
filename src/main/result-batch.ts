@@ -113,7 +113,7 @@ function selection(store: StudioStore, input: ResultBatchSelection) {
 type Scope = ReturnType<typeof selection>;
 
 /** Only unpublished, untouched queue entries or a prior stopped batch can join a new approval.
- * An older unrelated item, including one in a different project, keeps priority. */
+ * Another card counts only while it is moving the same branch, also one from a different project. */
 function queuePositions(store: StudioStore, scope: Scope) {
   const entries = store.db.prepare(`SELECT i.id, i.card_id, i.project_id, i.repository_key, i.source_kind, i.state, i.updated_at, i.preview_token,
       i.target_branch, i.target_head, i.source_head, i.card_fingerprint, b.cards,
@@ -121,7 +121,7 @@ function queuePositions(store: StudioStore, scope: Scope) {
       EXISTS (SELECT 1 FROM integration_test_runs WHERE item_id=i.id) AS tested,
       EXISTS (SELECT 1 FROM divergent_integration_attempts WHERE item_id=i.id) AS divergent
     FROM integration_items i LEFT JOIN integration_batches b ON i.preview_token=b.id
-    WHERE i.state<>'integrated' AND ((i.repository_key=? AND i.target_branch=?) OR
+    WHERE i.state<>'integrated' AND ((i.repository_key=? AND i.target_branch=? AND i.state='integrating') OR
       i.card_id IN (SELECT value FROM json_each(?))) ORDER BY i.id`)
     .all(scope.repository, scope.targetBranch, JSON.stringify(scope.sources.map(s => s.card.cardId))) as Array<{
       id: number; card_id: string; repository_key: string; source_kind: string; state: string; target_branch: string;

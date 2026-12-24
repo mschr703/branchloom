@@ -131,7 +131,7 @@ const SharedIdeasView = lazy(() => import('./components/SharedIdeasView').then(m
 const SharedDesignView = lazy(() => import('./components/SharedDesignView').then(module => ({ default: module.SharedDesignView })));
 const DesignInspectionView = lazy(() => import('./components/DesignInspectionView').then((module) => ({ default: module.DesignInspectionView })));
 
-type NavigationTarget = { kind: SearchKind; id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean; worktree?: 'basis' | 'integration' };
+type NavigationTarget = { kind: SearchKind; id: string; token: number; reviewCommentId?: string; qaReportId?: string; designReviewId?: string; disclosureReviewId?: string; qaSetup?: boolean; worktree?: 'basis' | 'integration' | 'adopt'; draft?: string };
 
 export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -704,11 +704,11 @@ export function App() {
         : intent === 'disclosure' ? { disclosureReviewId: reportId } : { qaReportId: reportId }) }));
   }
 
-  function navigateToWorktree(cardId: string, worktree: 'basis' | 'integration') {
+  function navigateToWorktree(cardId: string, worktree: 'basis' | 'integration' | 'adopt', draft?: string) {
     if (!snapshot || snapshot.team || activeProjectId.current !== snapshot.project.id ||
       !snapshot.cards.some(card => card.id === cardId && !card.archivedAt) || !setView('board')) return;
     setTeamReviewFocus(null);
-    setNavigationTarget(old => ({ kind: 'card', id: cardId, token: (old?.token ?? 0) + 1, worktree }));
+    setNavigationTarget(old => ({ kind: 'card', id: cardId, token: (old?.token ?? 0) + 1, worktree, draft }));
   }
 
   function navigateToQaSetup(cardId: string) {
@@ -1458,7 +1458,7 @@ export function App() {
       onBrowser={() => goFromResults(() => setView('browser'))}
       onChanges={() => goFromResults(() => setView('changelog'))}
       onDesign={() => goFromResults(() => setView('design'))}
-      onWorktree={localSnapshot && !localSnapshot.team ? id => goFromResults(() => { navigateToWorktree(id, 'integration'); return true; }) : undefined} /></Suspense></ViewBoundary>}
+      onWorktree={localSnapshot && !localSnapshot.team ? (id, draft) => goFromResults(() => { navigateToWorktree(id, 'adopt', draft); return true; }) : undefined} /></Suspense></ViewBoundary>}
       {selectedProject && (remoteBoard || localSnapshot) ? <ProjectChatHost key={'chat:' + pageKey}
         page={view === 'chat' && !resultPage} open={chatVisible} onClose={closeChat}
         side={chatWindow.side || besideResults} onSideChange={besideResults ? undefined : chatWindow.onSideChange}

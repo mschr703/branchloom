@@ -155,8 +155,8 @@ import { prepareCardFolder } from './card-folder-preparation';
 import { assertPredecessorCode } from './predecessor-code';
 import { approveCardScript, cardScripts, endCardScript, endCardScripts, removeCardScript, reviewCardScript, runningCardScript } from './card-scripts';
 import { fetchRemote, GitFetchSchedule } from './git-fetch';
-import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, releaseIntegration, setIntegrationPolicy } from './integration-queue';
-import { commitConflictFreeMerge, divergentIntegration, divergentIntegrationDiff, previewConflictFreeMerge, retryMissingDivergentIntegration, startDivergentIntegration } from './divergent-integration';
+import { advanceAutomaticIntegrations, approveIntegration, enqueueIntegration, enqueueMemberIntegration, integrationPolicy, integrationQueue, memberIntegrationProject, prepareIntegration, releaseIntegration, setIntegrationPolicy, withdrawIntegration } from './integration-queue';
+import { divergentIntegration, divergentIntegrationDiff, finishAttempts, joinDivergentIntegration, sweepAttempts } from './divergent-integration';
 import { integrationResultFolder } from './integration-results';
 import { LivePresentation } from './live-presentation';
 import { resultBatchHistory } from './result-batch';
@@ -179,7 +179,7 @@ import { runCardLifecycleVisibleSmoke } from './smoke-card-lifecycle';
 import { runTeamWorkspaceVisibleSmoke } from './smoke-team-workspace';
 import { applyManualRevision, captureManualRevision, manualRevisionFiles, manualRevisions, previewManualRevision, setManualRevisionConflictChoice } from './manual-revision';
 import { runF03Acceptance } from './f03-acceptance-smoke';
-import { attestIntegrationReview, integrationEvidence, previewIntegrationTestScript, runIntegrationTest, setIntegrationTestScript } from './integration-evidence';
+import { attestIntegrationReview, integrationEvidence, previewIntegrationTestScript, runIntegrationTest, setIntegrationTestScript, stopIntegrationTest } from './integration-evidence';
 import { previewPrDraft } from './pr-draft';
 import { scanProjectComponents } from './component-catalog';
 import { componentRecommendations } from './component-recommendations';
@@ -2262,6 +2262,7 @@ function installIpc(): void {
     }
   };
   bind('enqueueIntegration', (cardId: string) => enqueueIntegration(db, cardId));
+  bind('withdrawIntegration', (cardId: string) => { withdrawIntegration(db, cardId); void sweepAttempts(db).catch(() => undefined); });
   bind('releaseIntegration', (cardId: string) => releaseIntegration(db, cardId));
   bind('enqueueHostedTeamMemberIntegration', async (input: Parameters<StudioAPI['enqueueHostedTeamMemberIntegration']>[0]) => {
     await hostedMemberReceiptForReview(input,
@@ -2273,11 +2274,8 @@ function installIpc(): void {
     return prepareIntegration(db, cardId);
   });
   bind('divergentIntegration', (cardId: string) => divergentIntegration(db, cardId));
-  bind('startDivergentIntegration', (cardId: string) => startDivergentIntegration(db, cardId));
-  bind('retryMissingDivergentIntegration', (cardId: string) => retryMissingDivergentIntegration(db, cardId));
+  bind('joinDivergentIntegration', (cardId: string) => joinDivergentIntegration(db, cardId));
   bind('divergentIntegrationDiff', (cardId: string) => divergentIntegrationDiff(db, cardId));
-  bind('previewConflictFreeMerge', (cardId: string) => previewConflictFreeMerge(db, cardId));
-  bind('commitConflictFreeMerge', (input: { cardId: string; previewToken: string; confirm: boolean }) => commitConflictFreeMerge(db, input));
   bind('openDivergentIntegration', async (cardId: string) => {
     const attempt = divergentIntegration(db, cardId);
     if (!attempt || attempt.state === 'missing') throw new Error('The assigned integration worktree is unavailable.');
@@ -2288,6 +2286,7 @@ function installIpc(): void {
     await requireMemberIntegrationOwner(input.cardId);
     const result = approveIntegration(db, input);
     queueEngine.onBoardChanged(result.projectId);
+    if (result.state === 'integrated') void finishAttempts(db, [result.cardId]).catch(() => undefined);
     return result;
   });
   bind('integrationEvidence', (cardId: string) => integrationEvidence(db, cardId));
@@ -2300,6 +2299,7 @@ function installIpc(): void {
     await requireMemberIntegrationOwner(cardId);
     return previewIntegrationTestScript(db, cardId);
   });
+  bind('stopIntegrationTest', (cardId: string) => stopIntegrationTest(cardId));
   bind('runIntegrationTest', async (cardId: string, expectedScriptHash?: string,
     expectedMember?: import('../shared/integration-queue').ExpectedMemberIntegration) => {
     await requireMemberIntegrationOwner(cardId);
@@ -6578,7 +6578,14 @@ function createWindow(): void {
               if (!(card instanceof HTMLElement)) throw new Error('Worktree-Karte fehlt im Board.');
               card.click();
               for (let attempt = 0; attempt < 100 && !document.querySelector('.card-drawer'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
-              const review = [...document.querySelectorAll('.card-drawer button')].find((button) => button.textContent?.includes('Git-Stand prüfen'));
+              // The tools for Git come with the tab of the changes, which a person opens first.
+              [...document.querySelectorAll('.card-drawer .card-tabs-bar [role="tab"]')].find((tab) => tab.textContent?.includes('Änderungen'))?.click();
+              let review;
+              for (let attempt = 0; attempt < 100; attempt++) {
+                review = [...document.querySelectorAll('.card-drawer button')].find((button) => button.textContent?.includes('Git-Stand prüfen'));
+                if (review) break;
+                await new Promise((resolve) => setTimeout(resolve, 50));
+              }
               if (!(review instanceof HTMLButtonElement)) throw new Error('Git-Stand-Knopf fehlt.');
               review.click();
               let cleanup;
@@ -7280,10 +7287,13 @@ else if (ownsSharedProfile) app.whenReady().then(async () => {
     console.error('[Branchloom] saved local team coordinator could not restart', error));
   createWindow();
   queueEngine.resumeIdleAfterRestart();
+  // Folders of earlier adoptions, for example after the app was closed in between.
+  setTimeout(() => { if (store) void finishAttempts(store).catch(() => undefined); }, 30_000).unref();
   integrationAutoTimer = setInterval(() => {
     if (!store) return;
     try {
-      advanceAutomaticIntegrations(store);
+      const adopted = advanceAutomaticIntegrations(store);
+      if (adopted.length) void finishAttempts(store, adopted.map(item => item.cardId)).catch(() => undefined);
       queueEngine.checkWaiting();
     }
     catch (error) { console.error('[Branchloom] automatic integration scan failed', error); }

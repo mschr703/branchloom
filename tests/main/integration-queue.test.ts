@@ -5,8 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensureCardWorktree, mergeCardWorktree, reviewCardWorktree } from '../../src/main/git-worktree';
-import { approveIntegration, enqueueIntegration, installIntegrationQueue, integrationQueue, prepareIntegration, releaseIntegration } from '../../src/main/integration-queue';
-import { startDivergentIntegration } from '../../src/main/divergent-integration';
+import { approveIntegration, enqueueIntegration, installIntegrationQueue, integrationQueue, prepareIntegration, releaseIntegration, withdrawIntegration } from '../../src/main/integration-queue';
+import { joinDivergentIntegration } from '../../src/main/divergent-integration';
 import { attestIntegrationReview, integrationEvidence } from '../../src/main/integration-evidence';
 import { StudioStore } from '../../src/main/store';
 import { createCardCriterion } from '../../src/main/card-acceptance';
@@ -96,7 +96,7 @@ describe('persistent integration queue', () => {
     } finally { store.close(); }
   });
 
-  it('lets a card that was only looked at leave the queue, so the next one is free', () => {
+  it('lets a card that was only looked at leave the queue', () => {
     const { store, project, card, finish, repo } = fixture();
     try {
       const first = card('Only looked at'), second = card('Adopted');
@@ -104,8 +104,8 @@ describe('persistent integration queue', () => {
       const adopted = finish(second.id, 'second.txt');
       for (const { id } of [first, second]) { enqueueIntegration(store, id); prepareIntegration(store, id); }
       attestIntegrationReview(store, { cardId: second.id, confirm: true });
-      expect(() => approveIntegration(store, { cardId: second.id, confirm: true })).toThrow('earlier card');
-
+      // An answer was given for this one, so it is not only looked at.
+      expect(releaseIntegration(store, second.id)).toBe(false);
       expect(releaseIntegration(store, first.id)).toBe(true);
       expect(approveIntegration(store, { cardId: second.id, confirm: true })).toMatchObject({ state: 'integrated', integratedHead: adopted.head });
       expect(git(repo, ['rev-parse', 'HEAD'])).toBe(adopted.head);
@@ -117,7 +117,7 @@ describe('persistent integration queue', () => {
     } finally { store.close(); }
   });
 
-  it('keeps the place of a card with a running test or a merge of its own', () => {
+  it('keeps the place of a card with a test or a merge of its own', () => {
     const { store, card, finish } = fixture();
     try {
       const first = card('Adopted'), second = card('Merged separately');
@@ -133,7 +133,7 @@ describe('persistent integration queue', () => {
       expect(releaseIntegration(store, second.id)).toBe(false);
       store.db.prepare('DELETE FROM integration_test_runs WHERE id = ?').run(test.lastInsertRowid);
 
-      expect(startDivergentIntegration(store, second.id).state).toBe('merging');
+      expect(joinDivergentIntegration(store, second.id)?.state).toBe('ready');
       expect(releaseIntegration(store, second.id)).toBe(false);
       expect(store.db.prepare('SELECT id FROM integration_items WHERE card_id = ?').get(second.id)).toEqual({ id: place.id });
     } finally { store.close(); }
@@ -151,7 +151,6 @@ describe('persistent integration queue', () => {
       expect(enqueueIntegration(store, second.id).state).toBe('queued');
       expect(integrationQueue(store, project.id).map((item) => item.cardId)).toEqual([first.id, second.id]);
       expect(prepareIntegration(store, second.id).state).toBe('ready');
-      expect(() => approveIntegration(store, { cardId: second.id, confirm: true })).toThrow('earlier card');
       expect(prepareIntegration(store, first.id).state).toBe('ready');
       expect(() => approveIntegration(store, { cardId: first.id, confirm: false })).toThrow('approval');
       expect(() => approveIntegration(store, { cardId: first.id, confirm: true })).toThrow('Review');
@@ -171,6 +170,49 @@ describe('persistent integration queue', () => {
       expect(readFileSync(join(repo, 'login.txt'), 'utf8')).toBe('login.txt');
       expect(readFileSync(join(repo, 'navigation.txt'), 'utf8')).toBe('navigation.txt');
       store.finishSession(running.id, 'stopped', null);
+    } finally { store.close(); }
+  });
+
+  it('takes a card out of the line, and leaves Git and what was adopted alone', () => {
+    const { store, project, card, finish, repo } = fixture();
+    try {
+      const first = card('First'); const second = card('Second');
+      const a = finish(first.id, 'first.txt'); const b = finish(second.id, 'second.txt');
+      const before = git(repo, ['rev-parse', 'HEAD']);
+      withdrawIntegration(store, first.id);
+      enqueueIntegration(store, first.id); enqueueIntegration(store, second.id);
+      prepareIntegration(store, first.id); prepareIntegration(store, second.id);
+      attestIntegrationReview(store, { cardId: first.id, confirm: true });
+      attestIntegrationReview(store, { cardId: second.id, confirm: true });
+      withdrawIntegration(store, first.id);
+      expect(integrationQueue(store, project.id).map((item) => item.cardId)).toEqual([second.id]);
+      expect(git(repo, ['rev-parse', 'HEAD'])).toBe(before);
+      expect(git(a.worktree.path, ['rev-parse', 'HEAD'])).toBe(a.head);
+      expect(() => approveIntegration(store, { cardId: first.id, confirm: true })).toThrow();
+      expect(approveIntegration(store, { cardId: second.id, confirm: true })).toMatchObject({ state: 'integrated', integratedHead: b.head });
+      withdrawIntegration(store, second.id);
+      expect(integrationQueue(store, project.id)).toMatchObject([{ cardId: second.id, state: 'integrated' }]);
+      // An earlier review does not count for a card that comes back.
+      enqueueIntegration(store, first.id);
+      expect(integrationEvidence(store, first.id).review).toBeNull();
+    } finally { store.close(); }
+  });
+
+  it('keeps a card in line while something still decides about it', () => {
+    const { store, project, card, finish } = fixture();
+    try {
+      const task = card('Task'); finish(task.id, 'task.txt');
+      const { id } = enqueueIntegration(store, task.id);
+      const row = (change: string) => store.db.prepare(`UPDATE integration_items SET ${change} WHERE id = ?`).run(id);
+      const refused = (reason: string) => {
+        expect(() => withdrawIntegration(store, task.id)).toThrow(reason);
+        expect(store.db.prepare('SELECT count(*) AS n FROM integration_items').get()).toEqual({ n: 1 });
+      };
+      row("state = 'integrating'"); refused('being reconciled'); row("state = 'queued'");
+      row("source_kind = 'member-transfer'"); refused('team review'); row("source_kind = 'local-run'");
+      expect(() => withdrawIntegration(store, 'missing')).toThrow();
+      withdrawIntegration(store, task.id);
+      expect(integrationQueue(store, project.id)).toEqual([]);
     } finally { store.close(); }
   });
 
@@ -249,7 +291,7 @@ describe('persistent integration queue', () => {
     const other = new StudioStore(dbPath);
     try {
       expect(integrationQueue(other, other.card(first.id).projectId)[0]!.state).toBe('integrating');
-      expect(() => approveIntegration(other, { cardId: secondCard.id, confirm: true })).toThrow('earlier card');
+      expect(() => approveIntegration(other, { cardId: secondCard.id, confirm: true })).toThrow('Another card is going into this target branch right now.');
       expect(other.db.prepare('SELECT owner_pid FROM integration_items WHERE card_id = ?').get(first.id))
         .toMatchObject({ owner_pid: process.pid });
     } finally { other.close(); store.close(); }

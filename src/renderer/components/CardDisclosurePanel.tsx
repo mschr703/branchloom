@@ -10,7 +10,7 @@ const summary = {
   incomplete: 'Nicht vollständig geprüft',
 } as const satisfies Record<string, TeamWorkPhrase>;
 const reasons = {
-  unavailable: 'Hier fehlt ein aktueller, vorbereiteter Git-Stand. Merke die Karte für die Integration vor und wähle „Git-Stand neu prüfen“.',
+  unavailable: 'Hier fehlt ein aktueller, geprüfter Git-Stand. Klicke an der Karte unter „Änderungen“ auf „Übernehmen“.',
   stale: 'Karte oder Git-Stand haben sich geändert. Bereite die Integration erneut vor.',
   cancelled: 'Prüfung abgebrochen. Es liegt kein Ergebnis vor.',
   busy: 'Eine andere Prüfung läuft bereits. Warte kurz und versuche es erneut.',

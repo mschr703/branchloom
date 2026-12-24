@@ -18,7 +18,7 @@ import { CardReferenceNotice } from './CardReference';
 import { CardStateSource } from './CardStateSource';
 import { cardTrashText } from './card-trash-language';
 import { SessionTerminal } from './LazySessionTerminal';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useChatBesideCard } from './useChatPlacement';
 import { useKeptFocus } from '../use-kept-focus';
@@ -62,7 +62,7 @@ import { WorktreeBasis } from './WorktreeBasis';
 import { BASIS_PICKER_UNAVAILABLE, BASIS_RESUME_STALE, BASIS_RESUME_UNCERTAIN } from '../../shared/worktree-basis';
 import { START_TEXT_LIMIT } from '../../shared/start-package';
 import { basisCopy } from '../worktree-basis-language';
-import { IntegrationQueuePanel } from './IntegrationQueuePanel';
+import { CardChanges } from './CardChanges';
 import { CardDevEnvironmentPanel } from './CardDevEnvironmentPanel';
 import { useCardPreview } from './CardPreviewPane';
 import { pageMarkCopy } from './page-mark-language';
@@ -93,8 +93,6 @@ import { cardDetailLabels } from './card-detail-language';
 import { CardWidthHandle } from './PanelSizeHandle';
 import './card-panel.css';
 
-const ReviewDiffPanel = lazy(() => import('./ReviewDiffPanel').then((module) => ({ default: module.ReviewDiffPanel })));
-
 interface Props {
   focusDisclosureReview?: { id: string; token: number } | null;
   onOpenWorkChat?: (cardId: string) => void;
@@ -106,7 +104,7 @@ interface Props {
   onTeamCardChanged?: () => Promise<void>;
   /** Set where this device hosts the team of the project and holds its owner access. */
   ownerMemberId?: string;
-  card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; /** Opens a card where its folder is merged into the project. */ onOpenWorktree?: (cardId: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; focusWorktree?: { target: 'basis' | 'integration'; token: number }; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null; focusDesignReview?: { id: string; token: number } | null
+  card: Card; snapshot: ProjectSnapshot; mutate: Mutate; onClose: () => void; onOpenCard: (id: string) => void; /** Opens a card where its folder is merged into the project. */ onOpenWorktree?: (cardId: string) => void; onOpenIdea?: (id: string) => void; onOpenWhiteboard?: (nodeId: string) => void; onOpenDesign?: (cardId: string) => void; onOpenBrowser?: () => void; focusSession?: boolean; focusSessionId?: string | null; focusReviewComment?: { id: string; token: number } | null; focusQaSetup?: number; focusWorktree?: { target: 'basis' | 'integration' | 'adopt'; token: number; /** Waits in the prompt for the agent. */ draft?: string }; onOpenDesignOverview?: () => void; focusQaReport?: { id: string; token: number } | null; focusDesignReview?: { id: string; token: number } | null
 }
 
 type CardPart = 'details' | 'agent' | 'test' | 'changes';
@@ -152,14 +150,14 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     running: session?.state === 'running' && sessionInputMode === 'interactive' ? { name: sessionAgent?.name ?? t.unknownAgent,
       send: async (text) => await mutate(() => window.studio.sendSession({ sessionId: session.id, text })) !== null } : null,
     next: chosenAgent?.name ?? null,
-    draft: (text) => { setPrompt((old) => [old.trim(), text].filter(Boolean).join('\n\n')); jumpTo('prompt'); } }) });
+    draft: draftPrompt }) });
   const besideChat = useChatBesideCard(true) || preview.open;
   const board = boardLabels(language);
   const locale = languageLocale(language);
   const diagnostic = (message: string) => cardDiagnostic(language, message);
   const [title, setTitle] = useState(card.title);
   // A linked place opens the part it is in. Without one a card shows its running agent, otherwise its details.
-  const linkedPart: CardPart | null = focusWorktree || focusReviewComment ? 'changes' : focusQaSetup !== undefined || focusQaReport ? 'test'
+  const linkedPart: CardPart | null = focusWorktree?.draft ? 'agent' : focusWorktree || focusReviewComment ? 'changes' : focusQaSetup !== undefined || focusQaReport ? 'test'
     : focusSession ? 'agent' : focusDesignReview || focusDisclosureReview || teamReviewFocus?.cardId === card.id ? 'details' : null;
   const link = JSON.stringify([card.id, linkedPart, focusSession, focusSessionId, focusQaSetup, focusWorktree?.token, focusReviewComment?.token,
     focusQaReport?.token, focusDesignReview?.token, focusDisclosureReview?.token, teamReviewFocus?.token]);
@@ -210,6 +208,10 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
     setNextRunOpen(true);
     setCheckFocus({ cardId: card.id, field });
   }
+  function draftPrompt(text: string) {
+    setPrompt((old) => [old.trim(), text].filter(Boolean).join('\n\n'));
+    jumpTo('prompt');
+  }
   const [editing, setEditing] = useState(false);
   const [nextRunOpen, setNextRunOpen] = useState(false);
   const [optionsChoice, setOptionsChoice] = useState<boolean | null>(null);
@@ -220,6 +222,18 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   const [codexStartMode, setCodexStartMode] = useState<'one-shot' | 'interactive'>('one-shot');
   const workspace = useCardWorkspace(card, JSON.stringify([snapshot.cardWorkspaces?.[card.id], ...snapshot.sessions.flatMap(item => item.cardId === card.id ? [item.id] : [])]));
   const useWorktree = workspace.own;
+  /** Work that is not in the project yet lies in the folder of the card. A run that has to change it must not start anywhere else. */
+  const [staysInFolder, setStaysInFolder] = useState<string | null>(null);
+  const stayInFolder = () => setStaysInFolder(card.id);
+  /** Somebody began to adopt the result elsewhere, so the card says at once what is still in the way. */
+  const [adopting, setAdopting] = useState(false);
+  useEffect(() => {
+    if (staysInFolder !== card.id || !workspace.view || workspace.saving) return;
+    setStaysInFolder(null);
+    if (!workspace.view.existing || workspace.own) return;
+    const choice = { ...workspace.view.choice, folder: 'own' as const };
+    void workspace.save(choice, () => mutate(() => window.studio.setCardWorkspace({ projectId: card.projectId, cardId: card.id, choice })));
+  }, [staysInFolder, card.id, workspace.view, workspace.saving]);
   const [runGate, setRunGate] = useState<CardRunGate | null>(null);
   const [message, setMessage] = useState('');
   const [sessionChoice, setSessionChoice] = useState<string | null>(focusSessionId ?? null);
@@ -236,7 +250,6 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   // The comparison is read when its part opens. From then on it stays, with any comment that is still being written.
   const [diffCard, setDiffCard] = useState<string | null>(null);
   const [diffRound, setDiffRound] = useState(0);
-  const diffRef = useRef<{ showAll: () => void }>(null);
   if (shownPart === 'changes' && diffCard !== card.id) setDiffCard(card.id);
   const [directDesign, setDirectDesign] = useState<{ id: string; cardId: string; token: number } | null>(null);
   useEffect(() => { setDirectDesign(null); }, [card.id, focusDesignReview?.token, focusDisclosureReview?.token]);
@@ -287,7 +300,9 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
   }, [checkFocus, card.id]);
   useEffect(() => { setSessionChoice(focusSessionId ?? null); }, [card.id, focusSessionId]);
   useEffect(() => {
-    if (focusWorktree) {
+    if (focusWorktree?.draft) { draftPrompt(focusWorktree.draft); stayInFolder(); }
+    else if (focusWorktree) {
+      setAdopting(focusWorktree.target === 'adopt');
       showGitArea(focusWorktree.target === 'basis' ? basisRef.current : integrationRef.current);
     } else if (focusQaSetup !== undefined) {
       const field = drawerRef.current?.querySelector<HTMLInputElement>('.card-qa input[type="url"]');
@@ -750,14 +765,10 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
         </div>
           </div> },
           { id: 'changes', label: s('changes'), icon: GitBranch, content: <div className="card-part">
-        {conflictRadar?.state === 'overlap' ? <ConflictRadarNotice result={conflictRadar} /> : null}
-        {diffCard === card.id ? <Suspense fallback={<p role="status">{t.loadingDiff}</p>}><ReviewDiffPanel ref={diffRef} key={`diff-${card.id}-${diffRound}`} cardId={card.id} projectId={card.projectId} focusComment={criterionReviewFocus ?? focusReviewComment} /></Suspense> : null}
-        <div className="drawer-divider" />
-        <div tabIndex={-1} ref={integrationRef}>
-        <IntegrationQueuePanel card={card} cards={snapshot.cards} queueState={snapshot.queue.state} onIntegrated={() => { setDiffRound((round) => round + 1); void reviewWorktree(); }}
-          onOpenDiff={() => { setDiffCard(card.id); diffRef.current?.showAll(); }} />
-        </div>
-        <div className="card-detail-groups">
+        {diffCard === card.id ? <CardChanges key={card.id} card={card} snapshot={snapshot} round={diffRound} running={hasRunningSession} areaRef={integrationRef} goOn={adopting} onGoingOn={() => setAdopting(false)}
+          focusComment={criterionReviewFocus ?? focusReviewComment} onAdopted={() => void reviewWorktree()} onOpenCard={onOpenWorktree}
+          loading={t.loadingDiff} onOpenPart={(id) => { openPart(id); if (id === 'agent') stayInFolder(); }} onDraft={(text) => { draftPrompt(text); stayInFolder(); }}
+          notice={conflictRadar?.state === 'overlap' ? <ConflictRadarNotice result={conflictRadar} /> : null}>
         <PrDraftPanel key={`pr-${card.id}`} cardId={card.id} />
         <details className="card-detail-group"><summary>{t.gitTools}</summary><div className="card-detail-group-content">
           <p className="section-copy">{t.reviewHint}</p>
@@ -798,7 +809,7 @@ export function CardPanel({ onOpenWorkChat, onOpenPrivateChat, onOpenTeamChat, o
             {cleanupPreview.blockers.length ? <p className="inline-note">{t.blockers}: {cleanupPreview.blockers.map(diagnostic).join(' ')}</p> : <p className="inline-note">{t.clear}</p>}
           </section> : null}
         </div></details>
-        </div>
+        </CardChanges> : null}
           </div> },
         ]} />
       </div>

@@ -57,7 +57,7 @@ describe('conflict radar notice', () => {
     };
     const render = (state: 'running' | 'exited') => renderToStaticMarkup(createElement(CardPanel, { card, snapshot: {
       ...snapshot, sessions: snapshot.sessions.map((item) => ({ ...item, state })),
-    }, mutate: async () => null, onClose: () => undefined }));
+    }, mutate: async () => null, onClose: () => undefined, onOpenCard: () => undefined, focusWorktree: { target: 'integration', token: 1 } }));
     expect(render('running')).toContain('alle 30 Sekunden automatisch aktualisiert');
     expect(render('running')).toContain('Karten-Worktrees vergleichen');
     expect(render('exited')).not.toContain('alle 30 Sekunden automatisch aktualisiert');

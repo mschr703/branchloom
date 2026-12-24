@@ -59,27 +59,6 @@ const labels = {
     'No results yet. Once an agent has worked on a card, it appears here.', 'Aucun résultat pour l’instant. Le travail d’un agent sur une carte apparaîtra ici.',
     '还没有结果。智能体处理卡片后，会显示在这里。', 'Результатов пока нет. Здесь появится работа агента над карточкой.'),
   // Adoption
-  adoptHint: line('Sieh dir die Änderung an. Danach prüft Branchloom Git und fragt noch einmal.',
-    'Look through the changes. Branchloom then checks Git and asks once more.', 'Parcourez les modifications. Branchloom vérifie ensuite Git et demande confirmation.',
-    '请先查看更改。随后 Branchloom 会检查 Git 并再次确认。', 'Просмотрите изменения. Затем Branchloom проверит Git и спросит ещё раз.'),
-  prepare: line('Angesehen, weiter', 'Reviewed, continue', 'Vérifié, continuer', '已查看，继续', 'Просмотрено, дальше'),
-  checking: line('Git wird geprüft …', 'Checking Git…', 'Vérification de Git…', '正在检查 Git…', 'Проверка Git…'),
-  confirm: line('Diese Änderung jetzt in {0} übernehmen?', 'Adopt these changes into {0} now?', 'Intégrer ces modifications dans {0} maintenant ?', '现在将这些更改集成到 {0}？', 'Перенести эти изменения в {0}?'),
-  now: line('Jetzt übernehmen', 'Adopt now', 'Intégrer maintenant', '立即集成', 'Перенести'),
-  cancel: line('Abbrechen', 'Cancel', 'Annuler', '取消', 'Отмена'),
-  adopting: line('Wird übernommen …', 'Adopting…', 'Intégration…', '正在集成…', 'Перенос…'),
-  adopted: line('In {0} übernommen', 'Adopted into {0}', 'Intégré dans {0}', '已集成到 {0}', 'Перенесено в {0}'),
-  needsTest: line('Dieses Projekt verlangt vorher den Test „npm run {0}“.', 'This project requires the test “npm run {0}” first.', 'Ce projet exige d’abord le test « npm run {0} ».',
-    '此项目要求先通过测试“npm run {0}”。', 'В этом проекте сначала нужен тест «npm run {0}».'),
-  moved: line('Seit du die Änderung geöffnet hast, kam etwas dazu. Sieh sie dir noch einmal an.', 'Something was added since you opened the changes. Look through them again.',
-    'Des modifications se sont ajoutées depuis l’ouverture. Parcourez-les à nouveau.', '打开后又有新的更改。请重新查看。', 'После открытия появились новые изменения. Просмотрите их ещё раз.'),
-  test: line('Test starten', 'Run the test', 'Lancer le test', '运行测试', 'Запустить тест'),
-  testing: line('Test läuft …', 'Test running…', 'Test en cours…', '正在测试…', 'Тест выполняется…'),
-  testFailed: line('Der Test ist nicht bestanden. Übernommen wurde nichts.', 'The test did not pass. Nothing was adopted.', 'Le test a échoué. Rien n’a été intégré.', '测试未通过。没有集成任何内容。',
-    'Тест не пройден. Ничего не перенесено.'),
-  ownReview: line('Dieses Ergebnis hat eine eigene Prüfung auf der Karte.', 'This result has its own review on the card.', 'Ce résultat a sa propre vérification sur la carte.', '此结果在卡片上有单独的检查。',
-    'У этого результата отдельная проверка в карточке.'),
-  onCard: line('Auf der Karte weitermachen', 'Continue on the card', 'Continuer sur la carte', '在卡片上继续', 'Продолжить в карточке'),
 } satisfies Record<string, ReturnType<typeof line>>;
 
 export type ResultTextKey = keyof typeof labels;

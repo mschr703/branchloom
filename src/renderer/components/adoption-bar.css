@@ -1,0 +1,50 @@
+/* In a card the bar follows the row of tabs, which sticks as well. */
+.card-changes { --adoption-top: calc(39px - var(--card-edge, 0px)); --diff-top: 100px; }
+.card-changes:focus { outline: none; }
+.card-changes { margin-top: -10px; }
+.card-changes > * + * { margin-top: 14px; }
+.card-changes > .card-detail-groups { margin-top: 20px; }
+:is(.card-changes, .result-adoption) > .adoption-more + * { margin-top: 26px; }
+/* The next step stays in sight while the comparison below it scrolls. */
+.adoption-bar {
+  position: sticky; top: var(--adoption-top, 0px); z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  box-sizing: border-box; min-height: 53px; margin: 0; padding: 8px 0; background: var(--adoption-surface, var(--surface)); border-bottom: 1px solid var(--border);
+}
+.adoption-bar:focus { outline: none; }
+.adoption-bar[data-step] > p { flex: 1 1 170px; min-width: 0; max-width: 68ch; margin: 0; font-size: 13px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.adoption-bar[data-step] > p[data-wrong] { color: var(--danger); }
+.project-result-content .adoption-bar[data-step] > p[role='alert']:not([data-wrong]) { color: var(--text); }
+.adoption-bar > p > small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+.adoption-bar strong { font-weight: 600; }
+.adoption-done { display: inline-flex; align-items: center; gap: 7px; color: var(--positive); font-weight: 550; }
+.adoption-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-inline-start: auto; }
+.adoption-buttons button { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; margin: 0; font-size: 13px; }
+.adoption-more { margin: 12px 0 0; font-size: 13px; }
+.adoption-more > summary { width: fit-content; cursor: pointer; }
+.adoption-more pre {
+  max-height: 340px; margin: 8px 0 0; padding: 8px 0; overflow: auto; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px;
+  font: 12px/1.55 ui-monospace, 'Cascadia Code', Consolas, monospace; white-space: pre;
+}
+details.adoption-more pre { padding-inline: 10px; }
+.adoption-merge pre { max-height: 60vh; }
+.adoption-merge pre > span { display: block; width: max-content; min-width: 100%; box-sizing: border-box; padding-inline: 10px; }
+.adoption-merge span[data-kind=added] { background: var(--positive-bg); }
+.adoption-merge span[data-kind=removed] { background: var(--danger-bg); }
+.adoption-merge span[data-kind=hunk] { color: var(--muted); }
+.adoption-merge span[data-kind=file] { font-weight: 600; }
+.adoption-merge span[data-kind=file]:not(:first-child) { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.adoption-more ul { margin: 0 0 8px; padding-inline-start: 18px; }
+.adoption-more p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--muted); }
+.adoption-script { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.adoption-script label { display: flex; align-items: center; gap: 8px; }
+.adoption-script input { width: 160px; }
+@media (max-width: 650px) {
+  .card-changes { --adoption-top: calc(45px - var(--card-edge, 0px)); }
+  .adoption-buttons { flex: 1 1 100%; margin: 0; }
+  .adoption-buttons button { min-height: 44px; }
+  .adoption-buttons .primary-button { flex: 1 1 auto; justify-content: center; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduced']) .adoption-more { animation: adoption-in 160ms ease-out; }
+}
+@keyframes adoption-in { from { opacity: 0; transform: translateY(-4px); } }

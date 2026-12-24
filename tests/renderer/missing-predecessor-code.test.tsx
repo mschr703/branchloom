@@ -127,7 +127,7 @@ describe('code of an earlier card that this start would not find', () => {
       onClose={() => undefined} onOpenCard={openCard} focusWorktree={{ target: 'integration', token: 1 }} />));
     await settle();
     expect(host.querySelector('.terminal')).toBeNull();
-    expect(document.activeElement!.textContent).toContain('Ins Projekt übernehmen');
+    expect(document.activeElement!.className).toBe('card-changes');
     const agentTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) => tab.textContent?.includes('Agent'))!;
     await act(async () => { agentTab.focus(); agentTab.click(); });
     await settle();

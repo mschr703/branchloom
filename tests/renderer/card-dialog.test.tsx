@@ -38,9 +38,13 @@ describe('card dialog accessibility', () => {
     expect(html).toContain('<summary>Abnahme und Wireframe</summary>');
     expect(html).toContain('Für diese Spalte ist kein Agent eingestellt');
     expect(html).toContain('aria-label="Gespeicherte Fehlerabläufe" tabindex="-1"');
-    expect(html).toContain('aria-label="Integrationswarteschlange"');
-    expect(html).toContain('Integrationsliste wird geladen');
-    expect(html).not.toContain('Fast-Forward bestätigt übernehmen');
+    // Git is only read for someone who looks at the changes.
+    expect(html).not.toContain('aria-label="Integrationswarteschlange"');
+    const changes = renderToStaticMarkup(createElement(CardPanel, { card, snapshot, mutate: async <T,>(action: () => Promise<T>) => action(), onClose: () => undefined, onOpenCard: () => undefined,
+      focusWorktree: { target: 'integration', token: 1 } }));
+    expect(changes).toContain('aria-label="Integrationswarteschlange"');
+    expect(changes).toContain('Integrationsliste wird geladen');
+    expect(changes).not.toContain('Geprüft, jetzt übernehmen');
   });
 
   it('offers the trash of a shared card only with the confirmed owner and a known revision', () => {

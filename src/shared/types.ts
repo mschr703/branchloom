@@ -1021,16 +1021,16 @@ export interface StudioAPI {
     choice: 'manual' | 'agent' | 'custom' | null; customText?: string }): Promise<import('./manual-revision').ManualMergePreview>;
   applyManualRevision(input: { revisionId: string; previewToken: string; resolutionToken?: string; confirm: boolean }): Promise<import('./manual-revision').ManualRevision>;
   enqueueIntegration(cardId: string): Promise<IntegrationItem>;
-  /** Takes a card that was not adopted out of the queue again. Answers whether it had a place to give up. */
+  /** Takes a card out of the line that is not adopted yet. Nothing in Git changes. */
+  withdrawIntegration(cardId: string): Promise<void>;
+  /** Gives a place back that was only taken to look at the card. Answers whether there was one. */
   releaseIntegration(cardId: string): Promise<boolean>;
   enqueueHostedTeamMemberIntegration(input: { projectId: string; transferId: string }): Promise<IntegrationItem>;
   prepareIntegration(cardId: string): Promise<IntegrationItem>;
   divergentIntegration(cardId: string): Promise<import('./divergent-integration').DivergentIntegration | null>;
-  startDivergentIntegration(cardId: string): Promise<import('./divergent-integration').DivergentIntegration>;
-  retryMissingDivergentIntegration(cardId: string): Promise<import('./divergent-integration').DivergentIntegration>;
-  divergentIntegrationDiff(cardId: string): Promise<string>;
-  previewConflictFreeMerge(cardId: string): Promise<import('./divergent-integration').ConflictFreeMergePreview>;
-  commitConflictFreeMerge(input: { cardId: string; previewToken: string; confirm: boolean }): Promise<import('./divergent-integration').DivergentIntegration>;
+  /** Joins both states in a folder of their own. The project stays as it is. */
+  joinDivergentIntegration(cardId: string): Promise<import('./divergent-integration').DivergentIntegration | null>;
+  divergentIntegrationDiff(cardId: string): Promise<import('./divergent-integration').JoinedChange>;
   openDivergentIntegration(cardId: string): Promise<void>;
   approveIntegration(input: { cardId: string; confirm: boolean;
     expectedMember?: import('./integration-queue').ExpectedMemberIntegration }): Promise<IntegrationItem>;
@@ -1041,6 +1041,8 @@ export interface StudioAPI {
   previewIntegrationTestScript(cardId: string): Promise<{ scriptName: string; scriptBody: string;
     preScript: string | null; postScript: string | null;
     scriptHash: string; sourceHead: string; targetHead: string; transferId: string | null }>;
+  /** Ends a test that `runIntegrationTest` started. That call then answers with a failed test. */
+  stopIntegrationTest(cardId: string): Promise<void>;
   runIntegrationTest(cardId: string, expectedScriptHash?: string,
     expectedMember?: import('./integration-queue').ExpectedMemberIntegration): Promise<import('./integration-evidence').IntegrationTestEvidence>;
   saveNote(input: { projectId: string; id?: string; title: string; body: string; tags: string[]; links: string[] }): Promise<MemoryNote>;

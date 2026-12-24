@@ -10,12 +10,10 @@ export interface DivergentIntegration {
   reason: string | null;
 }
 
-/** A short-lived preview of the exact staged merge tree, never an integration approval. */
-export interface ConflictFreeMergePreview {
-  cardId: string;
-  sourceHead: string;
-  targetHead: string;
-  indexTree: string;
-  previewToken: string;
+/** What a joined result brings into the project. */
+export interface JoinedChange {
+  files: number;
   diff: string;
+  /** Files whose change is too large to show. Nothing in `diff` is cut off. */
+  hidden: string[];
 }

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import type { ExpectedMemberIntegration, IntegrationItem, IntegrationPolicy, IntegrationState } from '../shared/integration-queue';
 import { assertProjectCanStart } from './project-pause';
 import { mergeCardWorktree, reviewCardWorktree, worktreeRepositoryKey } from './git-worktree';
-import { divergentIntegration, divergentPreviewToken, installDivergentIntegration, mergeDivergentIntegration } from './divergent-integration';
+import { assertTargetFree, discardAttempt, divergentIntegration, divergentPreviewToken, installDivergentIntegration, mergeDivergentIntegration } from './divergent-integration';
 import { memberIntegrationSource, mergeMemberIntegrationSource } from './member-integration-source';
 import { archiveIntegrationResult, installIntegrationResultHistory } from './integration-result-history';
 import type { StudioStore } from './store';
@@ -283,12 +283,35 @@ export function insertLocalIntegration(store: StudioStore, cardId: string, key: 
   return item(rowForCard(store, cardId)!);
 }
 
-/** Gives up the place of a card that was not adopted, so that it does not hold up the next one.
- * A running step, a merge of its own and a result of another member keep their place. */
+/** A running queue decides about its own cards from this record. */
+const queueDecides = (store: StudioStore, row: Row) => store.projectQueue(row.project_id).state === 'running'
+  && !!store.db.prepare('SELECT 1 FROM queue_runs WHERE project_id = ? AND card_id = ?').get(row.project_id, row.card_id);
+
+/** Takes a card out of the line again. The card and the project stay as they are, and so does a merge somebody worked on. */
+export function withdrawIntegration(store: StudioStore, cardId: string): void {
+  store.card(cardId);
+  store.db.transaction(() => {
+    const row = rowForCard(store, cardId);
+    if (!row || row.state === 'integrated') return;
+    if (row.source_kind === 'member-transfer') throw new Error('A member result is handled in the team review.');
+    if (row.state === 'integrating') throw new Error('Integration is already completed or being reconciled.');
+    if (store.db.prepare("SELECT 1 FROM integration_test_runs WHERE item_id = ? AND state = 'running'").get(row.id))
+      throw new Error('An integration test is still running for this card.');
+    if (queueDecides(store, row)) throw new Error('Pause the project queue before taking this card out of the line.');
+    discardAttempt(store, cardId);
+    store.db.prepare('DELETE FROM integration_items WHERE id = ?').run(row.id);
+  }).immediate();
+}
+
+/** Gives a place back that was only taken to look at a card. With a test, an answer or a merge of its own the card keeps it. */
 export function releaseIntegration(store: StudioStore, cardId: string): boolean {
-  return store.db.prepare(`DELETE FROM integration_items WHERE card_id = ? AND source_kind = 'local-run' AND state IN ('queued','ready','blocked')
-    AND NOT EXISTS (SELECT 1 FROM divergent_integration_attempts a WHERE a.item_id = integration_items.id)
-    AND NOT EXISTS (SELECT 1 FROM integration_test_runs t WHERE t.item_id = integration_items.id AND t.state = 'running')`).run(cardId).changes > 0;
+  return store.db.transaction(() => {
+    const row = rowForCard(store, cardId);
+    if (!row || row.source_kind === 'member-transfer' || !['queued', 'ready', 'blocked'].includes(row.state) || queueDecides(store, row)) return false;
+    return store.db.prepare(`DELETE FROM integration_items WHERE id = ? AND NOT EXISTS (SELECT 1 FROM divergent_integration_attempts WHERE item_id = integration_items.id)
+      AND NOT EXISTS (SELECT 1 FROM integration_test_runs WHERE item_id = integration_items.id) AND NOT EXISTS (SELECT 1 FROM integration_reviews WHERE item_id = integration_items.id)`)
+      .run(row.id).changes > 0;
+  }).immediate();
 }
 
 /** The owner deliberately queues one exact, already imported member result. */
@@ -357,9 +380,11 @@ export function prepareIntegration(store: StudioStore, cardId: string): Integrat
     return update(store, row.id, 'blocked', 'The target repository or branch changed. The queued target must be reviewed.');
   const card = store.card(cardId);
   const attempt = divergentIntegration(store, cardId);
+  // A started merge must not hide what a person has to solve first, such as open files in the project.
+  const first = review.blockers.filter(blocker => !blocker.startsWith('Branches sind auseinander')).join(' ');
   const reason = card.archivedAt ? 'The card is archived.'
     : !latestSuccessfulRun(store, cardId, review.path) ? 'The latest card run is no longer a successful worktree run.'
-      : qaFailure(store, cardId) ?? (attempt ? attempt.reason : review.blockers.join(' '));
+      : qaFailure(store, cardId) ?? (attempt ? first || attempt.reason : review.blockers.join(' '));
   const ready = attempt ? attempt.state === 'ready' && !reason : review.canFastForward && !reason;
   const sourceHead = attempt?.state === 'ready' && attempt.resultHead ? attempt.resultHead : review.sourceHead;
   const previewToken = ready && review.targetBranch ? (attempt
@@ -496,10 +521,7 @@ function integratePreparedMember(store: StudioStore, row: Row): IntegrationItem 
     AND target_branch = ? AND state = 'integrating' AND id != ?`).all(row.repository_key, row.target_branch, row.id) as
       Array<{ card_id: string }>;
   for (const entry of pending) reconcileIntegration(store, entry.card_id);
-  const preceding = store.db.prepare(`SELECT id FROM integration_items WHERE repository_key = ? AND target_branch = ?
-    AND id < ? AND state IN ('queued','ready','blocked','integrating') ORDER BY id LIMIT 1`)
-    .get(row.repository_key, row.target_branch, row.id);
-  if (preceding) throw new Error('An earlier card is waiting for this target branch.');
+  assertTargetFree(store, row);
   requireBoundEvidence(store, row);
   store.db.transaction(() => {
     assertProjectCanStart(store, row.project_id);
@@ -588,12 +610,10 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
   }
   if (input.mode === 'automatic') requireAutomaticEvidence(store, row);
   const previewToken = row.preview_token;
-  const precedingPending = store.db.prepare(`SELECT card_id FROM integration_items WHERE repository_key = ? AND target_branch = ?
-    AND id < ? AND state = 'integrating'`).all(row.repository_key, row.target_branch, row.id) as Array<{ card_id: string }>;
-  for (const pending of precedingPending) reconcileIntegration(store, pending.card_id);
-  const preceding = store.db.prepare(`SELECT id FROM integration_items WHERE repository_key = ? AND target_branch = ?
-    AND id < ? AND state IN ('queued','ready','blocked','integrating') ORDER BY id LIMIT 1`).get(row.repository_key, row.target_branch, row.id);
-  if (preceding) throw new Error('An earlier card is waiting for this target branch.');
+  const running = store.db.prepare(`SELECT card_id FROM integration_items WHERE repository_key = ? AND target_branch = ?
+    AND id <> ? AND state = 'integrating'`).all(row.repository_key, row.target_branch, row.id) as Array<{ card_id: string }>;
+  for (const pending of running) reconcileIntegration(store, pending.card_id);
+  assertTargetFree(store, row);
   if (cardFingerprint(store, input.cardId) !== row.card_fingerprint) throw new Error('Card changed since preparation. Prepare again.');
   const review = reviewCardWorktree(store, input.cardId);
   const prepared = currentPreparedIntegration(store, input.cardId);
@@ -607,10 +627,7 @@ function integratePrepared(store: StudioStore, input: { cardId: string; mode: 'm
     assertProjectCanStart(store, row.project_id);
     const current = rowForCard(store, input.cardId);
     if (!current || current.state !== 'ready') throw new Error('Integration state changed.');
-    const earlier = store.db.prepare(`SELECT id FROM integration_items WHERE repository_key = ? AND target_branch = ?
-      AND id < ? AND state IN ('queued','ready','blocked','integrating') ORDER BY id LIMIT 1`)
-      .get(row.repository_key, row.target_branch, row.id);
-    if (earlier) throw new Error('An earlier card is waiting for this target branch.');
+    assertTargetFree(store, row);
     if (cardFingerprint(store, input.cardId) !== row.card_fingerprint) throw new Error('Card changed since preparation. Prepare again.');
     if (!latestSuccessfulRun(store, input.cardId, review.path) || qaFailure(store, input.cardId))
       throw new Error('Card run or browser QA changed since preparation. Prepare again.');
@@ -656,23 +673,23 @@ export function approveIntegration(store: StudioStore, input: { cardId: string; 
   return integratePrepared(store, { cardId: input.cardId, mode: 'manual', expectedMember: input.expectedMember });
 }
 
-/** Consider only the oldest unfinished card per repository and target branch. Never prepare, run tests, or resolve conflicts here. */
+/** The oldest released card of every target branch goes first. One that cannot go on holds up nobody. Never prepare, run tests, or resolve conflicts here. */
 export function advanceAutomaticIntegrations(store: StudioStore): IntegrationItem[] {
-  const pending = store.db.prepare(`SELECT card_id, repository_key, target_branch FROM integration_items
-    WHERE state IN ('queued','ready','blocked','integrating') ORDER BY repository_key, target_branch, id`).all() as
-    Array<{ card_id: string; repository_key: string; target_branch: string }>;
-  const seen = new Set<string>();
+  const pending = store.db.prepare(`SELECT card_id, repository_key, target_branch, state FROM integration_items
+    WHERE state IN ('ready','integrating') ORDER BY repository_key, target_branch, id`).all() as
+    Array<{ card_id: string; repository_key: string; target_branch: string; state: IntegrationState }>;
+  const key = (entry: { repository_key: string; target_branch: string }) => `${entry.repository_key}\0${entry.target_branch}`;
+  // Every adoption moves the branch, so the next card needs a new look first.
+  const moving = new Set(pending.filter(entry => entry.state === 'integrating').map(key));
   const completed: IntegrationItem[] = [];
   for (const entry of pending) {
-    const key = `${entry.repository_key}\0${entry.target_branch}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (moving.has(key(entry))) continue;
     const row = rowForCard(store, entry.card_id);
     if (row?.source_kind === 'member-transfer') continue;
     // The points of the review may still change this work.
     if (pendingReview(store.db, entry.card_id)) continue;
     if (!row || row.state !== 'ready' || integrationPolicy(store, row.project_id).mode !== 'automatic') continue;
-    try { completed.push(integratePrepared(store, { cardId: row.card_id, mode: 'automatic' })); }
+    try { completed.push(integratePrepared(store, { cardId: row.card_id, mode: 'automatic' })); moving.add(key(entry)); }
     catch (error) {
       // Leave the prepared snapshot intact; surface why the optional worker is waiting.
       const latest = rowForCard(store, row.card_id);

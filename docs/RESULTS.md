@@ -30,14 +30,14 @@ Solange die Karte ihren eigenen Ordner hat und noch nicht übernommen ist, zeigt
 
 ## Übernehmen
 
-**Übernehmen** erscheint in einem lokalen Projekt bei einer Karte mit eigenem Ordner, deren Änderung noch nicht im Projekt ist.
+**Übernehmen** erscheint bei einer Karte mit eigenem Ordner auf diesem Gerät, deren Änderung noch nicht im Projekt ist. Das gilt auch im selbst gehosteten Teamprojekt.
 
-1. Die ganze Änderung wird gezeigt. Ausgeblendete Dateien müssen vorher geladen sein.
-2. **Angesehen, weiter** merkt die Karte vor und lässt Git den Stand prüfen. Hat sich seit dem Ansehen etwas geändert, wird der neue Vergleich gezeigt.
-3. Verlangt das Projekt einen Test, startet er erst mit **Test starten**. Ohne bestandenen Test geht es nicht weiter.
-4. **Jetzt übernehmen** nennt den Zielbranch und führt die Übernahme aus.
+1. Die ganze Änderung wird gezeigt, und Git prüft den Stand sofort. Ausgeblendete Dateien müssen vorher geladen sein.
+2. Kam im Projekt seitdem Neues dazu, führt Branchloom beide Stände [in einem eigenen Ordner](G02_DIVERGENT_INTEGRATION.md) zusammen und zeigt das gemeinsame Ergebnis.
+3. Verlangt das Projekt einen Test, läuft er jetzt. Ohne bestandenen Test geht es nicht weiter.
+4. **Geprüft, jetzt übernehmen** nennt den Zielbranch und führt die Übernahme aus.
 
-Es gelten dieselben Regeln wie an der Karte: Der Hauptprozess prüft Karte, Ordner, beide Commits und Belege direkt vor der Übernahme noch einmal. Bei einem Konflikt, bei auseinandergelaufenen Ständen und beim Ergebnis eines Mitglieds bricht die Seite ab, nennt den Grund und führt mit **Auf der Karte weitermachen** dorthin. Im Teamprojekt wird weiter an der Karte übernommen.
+Es ist dieselbe Leiste mit denselben Regeln wie [an der Karte](INTEGRATION_QUEUE.md). Bei einem Konflikt legt **Vom Agenten lösen lassen** den Auftrag als Entwurf auf die Karte und öffnet sie. **Abbrechen** nimmt die Karte wieder aus der Reihe. Mehrere fertige Karten kannst du nacheinander übernehmen, ohne auf eine hängende zu warten.
 
 **Änderung wünschen** öffnet den Chat des Laufs neben der Seite. Von selbst öffnet sich der Chat nicht.
 

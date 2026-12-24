@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
-import { divergentIntegration, startDivergentIntegration } from './divergent-integration';
+import { divergentIntegration, joinDivergentIntegration } from './divergent-integration';
 import { ensureCardWorktree } from './git-worktree';
 import { enqueueIntegration, integrationQueue, prepareIntegration } from './integration-queue';
 import type { StudioStore } from './store';
@@ -19,7 +19,7 @@ function commit(cwd: string, file: string, content: string): string {
   return git(cwd, ['rev-parse', 'HEAD']);
 }
 
-/** Visible acceptance of the explicit commit only; the older G02 smoke covers later review, test and fast-forward. */
+/** The app was closed while both states were joined. One click goes on from there and stops at the test this project still needs. */
 export async function runG02StagedSmoke(window: BrowserWindow, store: StudioStore, root: string): Promise<void> {
   window.webContents.on('console-message', (details) => {
     if (details.message.startsWith('G02_STAGED_STAGE ')) process.stdout.write(`${details.message}\n`);
@@ -47,9 +47,12 @@ export async function runG02StagedSmoke(window: BrowserWindow, store: StudioStor
   enqueueIntegration(store, second.id);
   if (prepareIntegration(store, second.id).state !== 'blocked')
     throw new Error('Synthetic second branch did not diverge.');
-  const pending = startDivergentIntegration(store, second.id);
-  if (pending.state !== 'merging' || pending.conflicts.length)
-    throw new Error('Synthetic staged merge did not start without conflicts.');
+  const pending = joinDivergentIntegration(store, second.id);
+  if (!pending) throw new Error('Synthetic branches were not joined.');
+  // As if the app had been closed right before the commit.
+  git(pending.path, ['reset', '-q', '--hard', firstHead]);
+  git(pending.path, ['merge', '-q', '--no-commit', '--no-ff', secondHead]);
+  if (divergentIntegration(store, second.id)?.state !== 'merging') throw new Error('Synthetic staged merge did not start without conflicts.');
   const reviewedTree = git(pending.path, ['write-tree']);
   process.stdout.write('G02_STAGED_STAGE synthetic merge prepared\n');
 
@@ -77,13 +80,16 @@ export async function runG02StagedSmoke(window: BrowserWindow, store: StudioStor
     const card = await wait(() => [...document.querySelectorAll('.task-card')]
       .find((item) => item.textContent?.includes('Synthetic staged branch')), 'second card');
     card.click();
+    const tab = await wait(() => [...document.querySelectorAll('.card-drawer .card-tabs-bar [role="tab"]')].find((item) => item.textContent?.includes('Änderungen')), 'changes tab');
+    tab.click();
     const panel = () => document.querySelector('.card-drawer [aria-label="Integrationswarteschlange"]');
     await wait(() => {
       const node = document.querySelector('.card-drawer [aria-label="Integrationswarteschlange"]');
       return node && !node.textContent?.includes('Integrationsliste wird geladen') ? node : null;
     }, 'integration panel');
     console.log('G02_STAGED_STAGE panel ready');
-    const button = (label) => [...(panel()?.querySelectorAll('button') ?? [])].find((item) => item.textContent?.includes(label));
+    const bar = () => document.querySelector('.card-drawer .adoption-bar');
+    const button = (label) => [...(bar()?.querySelectorAll('button') ?? [])].find((item) => item.textContent === label);
     const click = async (label) => {
       const target = await wait(() => {
         const candidate = button(label);
@@ -91,27 +97,23 @@ export async function runG02StagedSmoke(window: BrowserWindow, store: StudioStor
       }, 'enabled ' + label);
       target.click();
     };
-    if (button('Geprüft übernehmen')) throw new Error('G02 offered target integration before the result commit.');
-    await click('Gestagten Merge prüfen');
-    const preview = await wait(() => panel()?.querySelector('[aria-label="Gestagten Merge prüfen"]'), 'staging preview');
-    console.log('G02_STAGED_STAGE preview visible');
-    if (!preview.textContent?.includes('second.txt') || !preview.textContent.includes(${JSON.stringify(firstHead.slice(0, 12))})
-      || !preview.textContent.includes(${JSON.stringify(secondHead.slice(0, 12))})
-      || !preview.textContent.includes(${JSON.stringify(reviewedTree.slice(0, 12))}))
-      throw new Error('G02 UI did not display the exact staged diff, parents and Git tree.');
-    await click('Diesen Merge als Ergebnis committen');
-    const outcome = await wait(() => panel()?.querySelector('[aria-label="Integrations-Worktree"]')?.textContent?.includes('Ergebnis-Commit bereit')
-      ? 'ready' : panel()?.querySelector('[role="alert"]')?.textContent || null, 'isolated result commit');
-    if (outcome !== 'ready') throw new Error('G02 explicit result commit was rejected: ' + outcome);
+    await wait(() => bar()?.dataset.step === 'open', 'card without an open question');
+    if ((await window.studio.divergentIntegration(${JSON.stringify(second.id)}))?.state !== 'merging') throw new Error('G02 went on without a click.');
+    await click('Übernehmen');
+    // Merged states always need a test, and this project has none yet.
+    const outcome = await wait(() => bar()?.dataset.step === 'script' ? 'ready' : bar()?.querySelector('[role="alert"]')?.textContent || null, 'isolated result commit');
+    if (outcome !== 'ready') throw new Error('G02 did not go on with the staged merge: ' + outcome);
     console.log('G02_STAGED_STAGE result committed');
-    if (button('Diesen Merge als Ergebnis committen') || button('Geprüft übernehmen'))
-      throw new Error('G02 result commit exposed a second commit or target integration without fresh review.');
+    const preview = document.querySelector('.card-drawer .adoption-merge');
+    if (!preview?.textContent?.includes('second.txt') || !preview.textContent.includes('second synthetic branch') || preview.textContent.includes('first.txt'))
+      throw new Error('G02 UI did not display exactly what the card adds to the project.');
+    if (button('Geprüft, jetzt übernehmen')) throw new Error('G02 offered the target integration without a test.');
     return true;
   })()`);
 
   const result = divergentIntegration(store, second.id);
   const item = integrationQueue(store, project.id).find((row) => row.cardId === second.id);
-  if (result?.state !== 'ready' || !result.resultHead || item?.state !== 'blocked'
+  if (result?.state !== 'ready' || !result.resultHead || item?.state !== 'ready' || item.sourceHead !== result.resultHead
     || git(repo, ['rev-parse', 'HEAD']) !== firstHead
     || git(secondTree.path, ['rev-parse', 'HEAD']) !== secondHead
     || git(result.path, ['rev-parse', 'HEAD']) !== result.resultHead

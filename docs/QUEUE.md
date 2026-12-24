@@ -91,7 +91,7 @@ Hast du die Karte im Kartenfenster schon einmal mit **Trotzdem starten** begonne
 
 ### Grenzen
 
-- Übernommen wird nur per Fast-Forward. Ist das Ergebnis einer Karte im Projekt, liegen die gleichzeitig entstandenen Ergebnisse dahinter und sind auseinandergelaufen. Dafür gibt es den [Integrations-Worktree](INTEGRATION_QUEUE.md). Mit dem automatischen npm-Test wird eine solche Karte mit genau diesem Grund zur Seite gelegt.
+- Übernommen wird nur per Fast-Forward. Ist das Ergebnis einer Karte im Projekt, liegen die gleichzeitig entstandenen Ergebnisse dahinter. **Übernehmen** führt sie dann [in einem eigenen Ordner zusammen](G02_DIVERGENT_INTEGRATION.md). Mit dem automatischen npm-Test wird eine solche Karte mit genau diesem Grund zur Seite gelegt.
 - Verwirfst du Änderungen im Projektordner, ohne dass sich ein Branch bewegt, bemerkt die Warteschlange das erst bei der nächsten Änderung am Board oder am nächsten Laufende.
 - Die Warteschlange erkennt nicht, ob zwei Karten dieselben Dateien ändern. Lege dafür unter **Wartet auf** eine Reihenfolge fest.
 - Der automatische Neuversuch nach einem Startfehler der CLI gilt je Projekt für eine Karte zur selben Zeit. Bis dahin beginnt keine neue Karte.

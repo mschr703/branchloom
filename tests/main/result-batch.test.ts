@@ -164,11 +164,15 @@ describe('joint local results', () => {
     expect(resultBatchHistory(f.store, f.projectId)).toEqual([]);
   });
 
-  it('respects older queue items, revised card content and work added after the Git result receipt', async () => {
+  it('waits only for a card that is going in right now, and respects revised card content and work added after the Git result receipt', async () => {
     const f = await fixture();
     const other = await f.finish('Earlier', 'c.txt', 'third\n');
     enqueueIntegration(f.store, other.card.id);
+    expect(f.preview).not.toThrow();
+    const set = f.store.db.prepare('UPDATE integration_items SET state = ?, owner_pid = ? WHERE card_id = ?');
+    set.run('integrating', process.pid, other.card.id);
     expect(f.preview).toThrow('Integrationswarteschlange');
+    set.run('queued', null, other.card.id);
     f.store.db.prepare('UPDATE cards SET content_revision=content_revision+1 WHERE id=?').run(f.a.card.id);
     commit(f.b.path, 'later.txt', 'unrelated\n');
     expect(resultBatchCandidates(f.store, f.projectId).map(c => c.cardId)).toEqual([other.card.id]);

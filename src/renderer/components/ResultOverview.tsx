@@ -22,7 +22,7 @@ export interface ResultReviewProps {
   /** Cards with a running local preview. */
   previews?: ReadonlySet<string>;
   onPreview?: (cardId: string) => void;
-  onWorktree?: (cardId: string) => void;
+  onWorktree?: (cardId: string, draft?: string) => void;
   onAdopted?: () => void;
 }
 type Props = React.ComponentProps<typeof ResultActivity> & ResultReviewProps & { teamHistory?: TeamHistory };
@@ -185,9 +185,9 @@ export function ResultOverview(props: Props) {
       onCheck: local && item.qaReportId && onCheck ? () => onCheck(item.cardId, item.qaReportId!) : undefined,
       onRevise: ask ? () => onWork(item, 'revise') : undefined,
       onPreview: props.onPreview && previews?.has(item.cardId) ? () => props.onPreview!(item.cardId) : undefined,
-      onWorktree: props.onWorktree ? () => props.onWorktree!(item.cardId) : undefined,
+      onWorktree: props.onWorktree ? draft => props.onWorktree!(item.cardId, draft) : undefined,
       onAdopted: () => { setPicked(item.cardId); setAdoptions(value => value + 1); props.onAdopted?.(); },
-      canAdopt: local && !remote && !snapshot?.team && typeof window.studio.approveIntegration === 'function',
+      canAdopt: local && !remote && typeof window.studio.approveIntegration === 'function',
     }}>
       <section>
         <h4>{t('checks')}</h4>

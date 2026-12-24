@@ -109,8 +109,8 @@ child.on('close', (code) => {
     console.log(f01 ? `${packaged ? 'Paket' : 'Quellbuild'}: F01 saved project profile, two visible card previews with distinct live worktree versions, browser tabs, logs, independent stop and reload passed.`
       : f03 ? `${packaged ? 'Paket' : 'Quellbuild'}: F03-Kartenansicht, bewusst gespeicherte Revision, Dreifachvergleich, Konfliktwahl, Wiederöffnen und veraltete Zieldatei erfolgreich.`
       : f06 ? `${packaged ? 'Paket' : 'Quellbuild'}: F06 board revision, live CLI delivery, source cleanup evidence, reload and stopped-session guard passed.`
-      : g02 ? `${packaged ? 'Package' : 'Source build'}: two finished cards queued in order; first reviewed/tested fast-forward, then a separate staged merge, review, test and explicit second integration with a restart receipt passed.`
-      : g02Staged ? `${packaged ? 'Package' : 'Source build'}: G02 staged diff, explicit result commit, exact merge parents/tree and untouched target/original card passed.`
+      : g02 ? `${packaged ? 'Package' : 'Source build'}: two finished cards queued in order; first reviewed/tested fast-forward, then both states joined in a folder of their own, a clean step back, test, review and explicit second integration with a restart receipt passed.`
+      : g02Staged ? `${packaged ? 'Package' : 'Source build'}: G02 merge interrupted before its commit, one click to go on, exact merge parents/tree and untouched target/original card passed.`
       : g02Auto ? `${packaged ? 'Paket' : 'Quellbuild'}: G02 automatic policy, current review/test evidence, project pause, background fast-forward and restart receipt passed.`
       : queueAutoQa ? `${packaged ? 'Package' : 'Source build'}: approved queue npm test, managed local preview, real Electron browser QA and screenshot, saved receipt, stopped server, and reviewed automatic fast-forward passed.`
       : usage ? `${packaged ? 'Paket' : 'Quellbuild'}: Usage origin, workflow links, unknown tokens and visible navigation passed.`

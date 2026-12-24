@@ -56,7 +56,7 @@ it('has every text in five languages and counts in each of them', () => {
   for (const language of ['de', 'en', 'fr', 'zh-CN', 'ru'] as const) {
     expect(stageText('review', language)).not.toBe('');
     expect(groupText('trouble', language)).not.toBe('');
-    expect(resultReviewText(language)('confirm', 'main')).toContain('main');
+    expect(resultReviewText(language)('view')).not.toBe('');
   }
   expect([1, 2].map(n => countText('files', n, 'de'))).toEqual(['1\u00a0Datei', '2\u00a0Dateien']);
   expect([1, 3, 5, 21].map(n => countText('commits', n, 'ru'))).toEqual(['1\u00a0коммит', '3\u00a0коммита', '5\u00a0коммитов', '21\u00a0коммит']);
@@ -90,8 +90,9 @@ async function mount(api: Partial<StudioApi> = {}, options: Partial<Props> = {})
   const studio = {
     runResults: vi.fn(async () => results), previewCardDiff: vi.fn(async () => diff()), listReviewComments: vi.fn(async () => []),
     integrationQueue: vi.fn(async () => [] as IntegrationItem[]), enqueueIntegration: log('enqueue', item({ state: 'queued' })), prepareIntegration: log('prepare', item()),
-    divergentIntegration: vi.fn(async () => null), integrationEvidence: vi.fn(async () => ({ configuredScript: null, test: null, review: null })),
-    attestIntegrationReview: log('review', {}), approveIntegration: log('adopt', item({ state: 'integrated' })), runIntegrationTest: log('test', { state: 'passed' }), releaseIntegration: log('release', true), ...api,
+    divergentIntegration: vi.fn(async () => null), withdrawIntegration: log('withdraw', undefined), releaseIntegration: log('release', true),
+    integrationPolicy: vi.fn(async () => ({ projectId, mode: 'manual' as const, updatedAt: null })), integrationEvidence: vi.fn(async () => ({ configuredScript: null, test: null, review: null })),
+    attestIntegrationReview: log('review', {}), approveIntegration: log('adopt', item({ state: 'integrated' })), runIntegrationTest: log('test', { state: 'passed' }), ...api,
   };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('studio', studio);
@@ -106,9 +107,14 @@ async function mount(api: Partial<StudioApi> = {}, options: Partial<Props> = {})
     if (!button) throw Error('No button ' + label);
     button.click();
   });
-  return { host, root, studio, calls, click, results, ...handlers };
+  /** A question can be answered once there was time to read it. */
+  const answer = async (label: string) => {
+    await vi.waitFor(async () => { await act(async () => undefined); expect([...host.querySelectorAll('button')].find(entry => entry.textContent === label)?.disabled).toBe(false); });
+    await click(label);
+  };
+  return { host, root, studio, calls, click, answer, results, ...handlers };
 }
-const bar = (host: HTMLElement) => host.querySelector('.result-adoption-bar')!;
+const bar = (host: HTMLElement) => host.querySelector<HTMLElement>('.adoption-bar')!;
 
 it('sorts cards by what is left to do and shows the recorded numbers of the picked one', async () => {
   const { host, click } = await mount();
@@ -128,52 +134,52 @@ it('sorts cards by what is left to do and shows the recorded numbers of the pick
   expect([...host.querySelectorAll('button')].some(entry => entry.textContent === 'Adopt')).toBe(false);
 });
 
-it('adopts only after the whole comparison was shown and a second answer', async () => {
-  const { host, calls, click, onAdopted, studio } = await mount();
-  await click('Adopt');
+it('checks at once, shows the whole comparison and adopts only after a second answer', async () => {
+  const { host, calls, click, answer, onAdopted, studio } = await mount();
   expect(calls).toEqual([]);
-  expect(host.querySelector('.review-diff-file')).toBeTruthy();
-  await click('Reviewed, continue');
+  await click('Adopt');
   expect(calls).toEqual(['enqueue', 'prepare']);
-  expect(bar(host).textContent).toContain('Adopt these changes into main now?');
-  expect(document.activeElement?.textContent).toBe('Adopt now');
-  await click('Adopt now');
+  expect(host.querySelector('.review-diff-file')).toBeTruthy();
+  expect(bar(host).textContent).toContain('It then goes into main now.');
+  await answer('Reviewed, adopt now');
   expect(calls).toEqual(['enqueue', 'prepare', 'review', 'adopt']);
   expect(studio.approveIntegration).toHaveBeenCalledExactlyOnceWith({ cardId: 'Beds', confirm: true });
-  expect(host.querySelector('.result-adopted')!.textContent).toBe('Adopted into main');
+  expect(bar(host).textContent).toBe('Adopted into main');
   expect(onAdopted).toHaveBeenCalledOnce();
 });
 
 it.each([['part of the work', { scope: 'commit' as const }], ['hidden white space', { ignoreWhitespace: true, files: [{ ...diff().files[0]!, hidden: 2 }] }]])(
   'does not continue from %s', async (_, part) => {
-    const { host, click } = await mount({ previewCardDiff: vi.fn(async () => diff(part)) });
+    const { host, click, calls } = await mount({ previewCardDiff: vi.fn(async () => diff(part)) });
     await click('Adopt');
-    expect(bar(host).querySelector<HTMLButtonElement>('.primary-button')!.disabled).toBe(true);
+    expect(calls).toEqual([]);
+    expect([...bar(host).querySelectorAll('button')].map(entry => entry.textContent)).toEqual(['Show everything', 'Cancel']);
   });
 
-it('asks to look again when the work moved, and changes nothing after a cancel', async () => {
+it('asks to look again when the work moved, and leaves no card in line after a cancel', async () => {
   const { host, calls, click } = await mount({ prepareIntegration: vi.fn(async () => item({ sourceHead: 'd'.repeat(40) })) });
   await click('Adopt');
-  await click('Reviewed, continue');
   expect(bar(host).textContent).toContain('Something was added');
+  // One main button at a time, and the keyboard stays with it.
+  expect([...host.querySelectorAll('.primary-button')].map(entry => entry.textContent)).toEqual(['Reviewed, continue']);
+  expect(bar(host).contains(document.activeElement)).toBe(true);
   await click('Cancel');
-  expect(host.querySelector('.result-adoption-bar')).toBeNull();
-  expect(calls).toEqual(['enqueue', 'release']);
+  expect(document.activeElement?.textContent).toBe('Adopt');
+  expect(bar(host)).toBeNull();
+  expect(calls).toEqual(['enqueue', 'withdraw']);
 });
 
-it('gives the place in the queue back when the card is not adopted, so the next card is free', async () => {
+it('gives the place in the queue back when the page is left without an answer', async () => {
   const left = await mount();
   await left.click('Adopt');
-  await left.click('Reviewed, continue');
   act(() => left.root.unmount());
   expect(left.calls).toEqual(['enqueue', 'prepare', 'release']);
 
-  // Cancelled while Git still answers: the place is given back after the last step.
+  // Left while Git still answers: the place is given back after the last step.
   let answer!: (value: IntegrationItem) => void;
   const slow = await mount({ prepareIntegration: vi.fn(() => new Promise<IntegrationItem>(resolve => { answer = resolve; })) });
   await slow.click('Adopt');
-  await slow.click('Reviewed, continue');
-  await slow.click('Cancel');
+  act(() => slow.root.unmount());
   expect(slow.calls).toEqual(['enqueue']);
   await act(async () => answer(item()));
   expect(slow.calls).toEqual(['enqueue', 'release']);
@@ -182,52 +188,93 @@ it('gives the place in the queue back when the card is not adopted, so the next 
 it('leaves a place in the queue alone that was taken on the card, that is still needed there or that led to the adoption', async () => {
   const listed = await mount({ integrationQueue: vi.fn(async () => [item()]) });
   await listed.click('Adopt');
-  await listed.click('Reviewed, continue');
-  await listed.click('Cancel');
+  act(() => listed.root.unmount());
   expect(listed.calls).toEqual(['prepare']);
 
-  const blocked = await mount({ prepareIntegration: vi.fn(async () => item({ state: 'blocked', reason: 'Checkout is dirty.' })) });
+  const blocked = await mount({ prepareIntegration: vi.fn(async () => item({ state: 'blocked', reason: 'The latest saved browser QA report failed.' })) });
   await blocked.click('Adopt');
-  await blocked.click('Reviewed, continue');
   await blocked.click('Continue on the card');
+  expect(blocked.onWorktree).toHaveBeenCalled();
   act(() => blocked.root.unmount());
   expect(blocked.calls).toEqual(['enqueue']);
 
   const adopted = await mount();
   await adopted.click('Adopt');
-  await adopted.click('Reviewed, continue');
-  await adopted.click('Adopt now');
+  await adopted.answer('Reviewed, adopt now');
   act(() => adopted.root.unmount());
   expect(adopted.calls).toEqual(['enqueue', 'prepare', 'review', 'adopt']);
 });
 
-it('leads to the card when Git blocks the adoption', async () => {
-  const { host, click, onWorktree, calls } = await mount({ prepareIntegration: vi.fn(async () => item({ state: 'blocked', reason: 'Checkout is dirty.' })) });
+it('leads to the card when only the card can go on', async () => {
+  const { host, click, onWorktree, calls } = await mount({ prepareIntegration: vi.fn(async () => item({ state: 'blocked', reason: 'Worktree hat nicht committete Änderungen.' })) });
   await click('Adopt');
-  await click('Reviewed, continue');
-  expect(bar(host).querySelector('[role=alert]')!.textContent).not.toBe('');
-  await click('Continue on the card');
-  expect(onWorktree).toHaveBeenCalledWith('Beds');
+  expect(bar(host).querySelector('[role=alert]')!.textContent).toContain('without a commit');
+  // The agent is only on the card. Its text waits there in the prompt.
+  await click('Let the agent commit');
+  expect(onWorktree).toHaveBeenCalledWith('Beds', 'Commit the open changes in this folder. Change nothing else.');
   expect(calls).not.toContain('adopt');
 });
 
-it('runs the required test only on request and stops at a failed one', async () => {
-  let state: 'failed' | 'passed' = 'failed', ran = false;
-  const { host, click, calls } = await mount({
-    integrationQueue: vi.fn(async () => [item()]),
-    integrationEvidence: vi.fn(async () => ({ configuredScript: 'check', review: null, test: ran ? { state, current: true } : null })) as never,
-    runIntegrationTest: vi.fn(async () => { ran = true; return { state }; }) as never,
+it('leads to the card without a text when a new run has to be prepared there', async () => {
+  const { host, click, onWorktree } = await mount({ prepareIntegration: vi.fn(async () => item({ state: 'blocked', reason: 'The latest card run is no longer a successful worktree run.' })) });
+  await click('Adopt');
+  expect(bar(host).querySelector('[role=alert]')).toBeTruthy();
+  await click('Continue on the card');
+  expect(onWorktree).toHaveBeenCalledWith('Beds', undefined);
+});
+
+const diverged = 'Branches sind auseinander gelaufen; nur Fast-Forward ist erlaubt.';
+const joined = { cardId: 'Beds', path: '/synthetic/integration-1', branch: 'integration-1', originalSourceHead: 'a'.repeat(40), targetHead: 'b'.repeat(40), resultHead: 'c'.repeat(40), conflicts: [], state: 'ready' as const, reason: null };
+
+it('joins a card that ran beside others, tests the result and asks once', async () => {
+  let attempt: typeof joined | null = null, passed = false;
+  const { host, click, answer, calls, onAdopted } = await mount({
+    integrationQueue: vi.fn(async () => calls.includes('enqueue') ? [item()] : []),
+    divergentIntegration: vi.fn(async () => attempt), joinDivergentIntegration: vi.fn(async () => attempt = joined),
+    divergentIntegrationDiff: vi.fn(async () => ({ files: 1, hidden: [], diff: 'diff --git a/src/Beds.ts b/src/Beds.ts\n@@ -1 +1 @@\n+both together\n' })),
+    prepareIntegration: vi.fn(async () => item(attempt ? { sourceHead: attempt.resultHead } : { state: 'blocked', reason: diverged })),
+    integrationEvidence: vi.fn(async () => ({ configuredScript: 'check', review: null, test: passed ? { state: 'passed', current: true } : null })) as never,
+    runIntegrationTest: vi.fn(async () => { passed = true; return { state: 'passed', current: true }; }) as never,
   });
   await click('Adopt');
-  await click('Reviewed, continue');
-  expect(bar(host).textContent).toContain('npm run check');
-  expect(ran).toBe(false);
-  await click('Run the test');
+  expect(host.querySelector('.adoption-merge')!.textContent).toContain('+both together');
+  // One comparison, and it is the one the answer is about.
+  expect(host.querySelector('.review-diff')).toBeNull();
+  await answer('Reviewed, adopt now');
+  expect(onAdopted).toHaveBeenCalledOnce();
+  expect(calls).toEqual(['enqueue', 'review', 'adopt']);
+});
+
+it('names a conflict and leads to the card with a draft for its agent', async () => {
+  const conflict = { ...joined, resultHead: null, state: 'merging' as const, conflicts: ['src/Beds.ts'], reason: 'Resolve the listed conflicts, then stage and commit in this integration worktree.' };
+  let attempt: typeof conflict | null = null;
+  const { host, click, answer, calls, onWorktree } = await mount({
+    integrationQueue: vi.fn(async () => calls.includes('enqueue') ? [item({ state: 'blocked' })] : []),
+    divergentIntegration: vi.fn(async () => attempt), joinDivergentIntegration: vi.fn(async () => attempt = conflict),
+    prepareIntegration: vi.fn(async () => item({ state: 'blocked', reason: attempt?.reason ?? diverged })),
+  });
+  await click('Adopt');
+  expect(bar(host).textContent).toContain('This card and main change the same places.');
+  expect(host.querySelector('.adoption-more')!.textContent).toContain('src/Beds.ts');
+  expect(onWorktree).not.toHaveBeenCalled();
+  await answer('Let the agent resolve it');
+  expect(calls).toEqual(['enqueue', 'withdraw']);
+  expect(onWorktree).toHaveBeenCalledExactlyOnceWith('Beds', expect.stringContaining('git merge main'));
+});
+
+it('runs the required test by itself and stops at a failed one', async () => {
+  let state: 'failed' | 'passed' = 'failed', ran = false;
+  const { host, click, answer, calls } = await mount({
+    integrationQueue: vi.fn(async () => ran ? [item()] : []),
+    integrationEvidence: vi.fn(async () => ({ configuredScript: 'check', review: null, test: ran ? { state, current: true } : null })) as never,
+    runIntegrationTest: vi.fn(async () => { ran = true; return { state, current: true, outputTail: 'line of output' }; }) as never,
+  });
+  await click('Adopt');
   expect(bar(host).textContent).toContain('The test did not pass');
   state = 'passed';
-  await click('Run the test');
-  expect(bar(host).textContent).toContain('into main now?');
-  expect(calls).toEqual(['prepare']);
+  await answer('Run the test again');
+  expect(bar(host).dataset.step).toBe('confirm');
+  expect(calls).toEqual(['enqueue', 'prepare']);
 });
 
 it('compares adopted work from the history of Git and says when it is gone', async () => {
@@ -243,7 +290,7 @@ it('compares adopted work from the history of Git and says when it is gone', asy
   expect(host.textContent).toContain('Git no longer finds the commits of this run.');
 });
 
-it('never offers adoption in a team project or for work without a commit', async () => {
+it('never offers adoption for work without a commit', async () => {
   const { results } = garden();
   results[0]!.run.changes = changes({ head: base, open: true });
   const open = await mount({ runResults: vi.fn(async () => results) });

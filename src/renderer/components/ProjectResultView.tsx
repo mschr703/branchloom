@@ -44,7 +44,7 @@ interface Props {
   onChanges?: () => void;
   onFeed: () => void;
   onDesign?: () => void;
-  onWorktree?: (cardId: string) => void;
+  onWorktree?: (cardId: string, draft?: string) => void;
 }
 
 type Copy = ReturnType<typeof projectResultCopy>;
