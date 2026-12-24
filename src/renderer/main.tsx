@@ -4,6 +4,7 @@ import { App } from './App';
 import { BoardDesignPreview } from './BoardDesignPreview';
 import { PageWindow } from './PageWindow';
 import { installQuestions } from './questions';
+import { ViewBoundary } from './components/ViewBoundary';
 import '@fontsource-variable/ibm-plex-sans/wght.css';
 import './styles.css';
 import './dialog-scroll.css';
@@ -16,6 +17,8 @@ installQuestions();
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {boardDesignPreview ? <BoardDesignPreview /> : window.pageWindow ? <PageWindow api={window.pageWindow} /> : <App />}
+    <ViewBoundary place="app">
+      {boardDesignPreview ? <BoardDesignPreview /> : window.pageWindow ? <PageWindow api={window.pageWindow} /> : <App />}
+    </ViewBoundary>
   </React.StrictMode>,
 );

@@ -119,8 +119,7 @@ const labels = {
     'zh-CN': '选择本地 Git 项目副本。',
     ru: 'Выберите локальную копию проекта Git.',
   },
-  host: { de: 'Host', en: 'Host', fr: 'Hôte', 'zh-CN': '主机', ru: 'Хост' },
-  commit: { de: 'Commit', en: 'Commit', fr: 'Commit', 'zh-CN': '提交', ru: 'Коммит' },
+  version: { de: 'Stand', en: 'Version', fr: 'Version', 'zh-CN': '版本', ru: 'Версия' },
   ready: {
     de: 'Arbeitskopie auf diesem Gerät bereit',
     en: 'Working copy ready on this device',

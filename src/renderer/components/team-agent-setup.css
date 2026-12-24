@@ -102,3 +102,4 @@
   .team-agent-start, .team-agent-options button { min-height: 44px; }
   .team-agent-commit button { width: 44px; height: 44px; }
 }
+.team-agent-version { display: block; margin-top: 2px; color: var(--muted); }

@@ -31,7 +31,7 @@ type Result = { state: 'loading' | 'old' | 'unavailable' | 'hidden' | 'denied' }
  * Reads the approved text for exactly this member, card and revision. The team server decides who may see it.
  * A changed right to start agents asks again, because the answer depends on it.
  */
-/** Without a connection (`paused`) the text read last stays. Nothing is asked for and nothing new is promised. */
+/** Without a connection (`paused`) the last answer stays, also a refusal, so nothing above the text field moves. Nothing is asked for. */
 export function useCardBrief(scope: Scope | null, mayStart: boolean, paused = false): [Result | null, () => void] {
   const { workspaceId, projectId, expectedMemberId, cardId, expectedRevision } = scope ?? {};
   // An answer for another account or card is never painted. A new revision of the same card replaces its text once it has arrived.
@@ -59,7 +59,7 @@ export function useCardBrief(scope: Scope | null, mayStart: boolean, paused = fa
     return () => { live = false; };
   }, [card, expectedRevision, mayStart, attempt, paused]);
   if (!card) return [null, () => undefined];
-  if (paused) return [result.card === card && result.value.state === 'ready' ? result.value : null, () => undefined];
+  if (paused) return [result.card === card && !['loading', 'unavailable'].includes(result.value.state) ? result.value : null, () => undefined];
   return [result.card === card ? result.value : { state: 'loading' }, () => setAttempt(value => value + 1)];
 }
 

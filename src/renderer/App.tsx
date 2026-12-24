@@ -104,6 +104,7 @@ import './first-run.css';
 import { comboLabel } from './shortcut-language';
 import { appShortcut, useShortcuts } from './shortcuts';
 import { ShortcutKeys } from './components/ShortcutKeys';
+import { ViewBoundary } from './components/ViewBoundary';
 import { Dictation } from './components/Dictation';
 import './signals.css';
 
@@ -1275,9 +1276,11 @@ export function App() {
       return <div className="view-area" ref={viewAreaRef} key={pageKey}>
         <ProjectHistoryNavigation view={view} language={language} onView={setView}
           cardId={historyCardId} onClearCard={() => setHistoryTarget(undefined)} />
-        <Suspense fallback={<div className="content-message" role="status">{text.loadingView(title)}</div>}>
-          {render()}
-        </Suspense>
+        <ViewBoundary about={view} place={{ view: title }}>
+          <Suspense fallback={<div className="content-message" role="status">{text.loadingView(title)}</div>}>
+            {render()}
+          </Suspense>
+        </ViewBoundary>
       </div>;
     }
     if (projectId) return <div className="content-message">{ui('loadingWorkspace')}</div>;
@@ -1445,7 +1448,7 @@ export function App() {
         return true;
       }}>
       <CardChatLayout.Provider value={chatWindow.cardLayout}>{projectPage()}</CardChatLayout.Provider>
-    {resultPage && selectedProject && <Suspense fallback={null}><ProjectResultView key={pageKey} inline
+    {resultPage && selectedProject && <ViewBoundary place={{ view: resultPreviewCopy(language)('title') }}><Suspense fallback={null}><ProjectResultView key={pageKey} inline
       projectId={selectedProject} projectName={placeName ?? ''}
       snapshot={localSnapshot} remote={shared || undefined} items={feed.items} language={language}
       feed={feed} onQuestion={openFeedQuestion} onWork={showWorkItem}
@@ -1454,7 +1457,7 @@ export function App() {
       onBrowser={() => goFromResults(() => setView('browser'))}
       onChanges={() => goFromResults(() => setView('changelog'))}
       onDesign={() => goFromResults(() => setView('design'))}
-      onWorktree={localSnapshot && !localSnapshot.team ? id => goFromResults(() => { navigateToWorktree(id, 'integration'); return true; }) : undefined} /></Suspense>}
+      onWorktree={localSnapshot && !localSnapshot.team ? id => goFromResults(() => { navigateToWorktree(id, 'integration'); return true; }) : undefined} /></Suspense></ViewBoundary>}
       {selectedProject && (remoteBoard || localSnapshot) ? <ProjectChatHost key={'chat:' + pageKey}
         page={view === 'chat' && !resultPage} open={chatVisible} onClose={closeChat}
         side={chatWindow.side || besideResults} onSideChange={besideResults ? undefined : chatWindow.onSideChange}
@@ -1466,6 +1469,7 @@ export function App() {
         privateManager={selectionChat.active || Boolean(remoteBoard && privateManager)} onScope={remoteBoard && (privateManager || (!cloudChat && (chatScope !== 'private' || selectionChat.active))) ? undefined : scope => {
           if (scope !== chatScope && (!guards.current.chat || guards.current.chat())) setChatScope(scope);
         }}>
+        <ViewBoundary place="chat" about={chatScope}>
         <div ref={selectionChat.setSlot} hidden={!selectionChat.active} />
         {localSnapshot && snapshot && <div hidden={selectionChat.active || chatScope !== 'private'}><Suspense fallback={<div className="content-message" role="status">{text.loadingChat}</div>}><ProjectChat key={snapshot.project.id} onPlanApplied={refresh} followUp={followUp} followRun={followRun} onFollowUpUsed={() => { setFollowUp(undefined); setFollowRun(undefined); }} onBoardDiscussion={chatWindow.onBoardDiscussion} workspaceId={localLink?.workspaceId} onSharedDraft={nodeId => {
           if (showWhiteboard(nodeId)) setChatDockOpen(false);
@@ -1553,6 +1557,7 @@ export function App() {
             onRun={async id => { if (await openSessionFromMemory(id)) setChatDockOpen(false); }} />}
           </WorkHub>
         </Suspense></div>}
+        </ViewBoundary>
       </ProjectChatHost> : null}
       </ConversationPlanProvider></SketchHandoff.Provider></TeamNewsContext.Provider>
       </div>

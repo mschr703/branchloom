@@ -93,6 +93,22 @@ it('keeps the text read last without a connection and asks again afterwards', as
   expect(host.textContent).toContain('A newer line');
 });
 
+it('keeps the note about the missing right without a connection, so the text field stays in place', async () => {
+  brief.mockRejectedValue(new Error('This action is not permitted for the member.'));
+  await render({ mayStart: false });
+  await render({ mayStart: false, offline: true });
+  expect(host.textContent).toContain('sehen nur Mitglieder, die Agenten starten dürfen');
+  expect(brief).toHaveBeenCalledOnce();
+});
+
+it('does not repeat a failed read as a fact without a connection', async () => {
+  brief.mockRejectedValue(new Error('Coordinator is unavailable.'));
+  await render();
+  expect(host.querySelector('.brief-state')).not.toBeNull();
+  await render({ offline: true });
+  expect(host.querySelector('.brief-state')).toBeNull();
+});
+
 it('says who can read the draft before it copies the approved text there', async () => {
   await render(); await draft('');
   expect(host.textContent).not.toContain('auch ohne das Recht');

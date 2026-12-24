@@ -46,7 +46,8 @@ import type { TeamMemberCollisionAssessment } from '../../main/team-member-colli
 import type { TeamCardPlanningDecision } from '../../main/team-card-planning-requests';
 import type { AgentPreset } from '../../shared/types';
 import type { TeamPresenceMember } from '../../shared/team-presence';
-import { BoardPresenceJump, boardCardPresence, CardPresenceLines, CardRunReport, OpenCardActivity, reportedCardState } from './RemoteTeamCardActivity';
+import { ViewBoundary } from './ViewBoundary';
+import { BoardPresenceJump, boardCardPresence, CardPresenceLines, CardRunReport, OpenCardActivity, OpenCardPeople, reportedCardState } from './RemoteTeamCardActivity';
 import { readMemberAgentPreference, saveMemberAgentPreference } from '../member-agent-preference';
 import { publishBoardCardLocation } from '../team-presence-location';
 import { effectiveTeamBoardAssigneeFilter, readTeamBoardAssigneeFilter, saveTeamBoardAssigneeFilter,
@@ -1079,15 +1080,17 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
       {preview.pane}
       <aside className="remote-team-card-detail">
       <header><div><small>{t('sharedId')}{teamCardNumbers(board.cards).get(selected.id)?.slice(1)}{!matching.includes(selected) && t('outside')} · {board.columns.find(column => column.id === selected.columnId)?.name}
-        {selected.assigneeMemberId && memberNames[selected.assigneeMemberId] && <> · <bdi>{memberNames[selected.assigneeMemberId]}</bdi></>}</small><h3 ref={detailTitle} tabIndex={-1}>{shownText(language, selected.title)}</h3>{preview.tools}
+        {selected.assigneeMemberId && memberNames[selected.assigneeMemberId] && <> · <bdi>{memberNames[selected.assigneeMemberId]}</bdi></>}</small><h3 ref={detailTitle} tabIndex={-1}>{shownText(language, selected.title)}</h3>
+        <div className="remote-card-headline">{preview.tools}
+          <OpenCardPeople language={language} people={presence.get(selected.id)} members={members} /></div>
       </div><span className="remote-card-head-actions">
         {!moving && !positions.busy && !selection.selecting && <TeamCardActions key={'actions:' + selected.id} card={selected} language={language}
           move={movable(selected) ? () => openMove(selected) : undefined} {...cardChanges(selected)} />}
         <button className="icon-button" type="button" onClick={closeDetails} aria-label={t('closeCard')}><X size={18} aria-hidden /></button></span></header>
       <TeamReferenceNotice cardId={selected.id} revision={selected.revision} />
       {!offline && <OpenCardActivity language={language} key={`activity:${selected.id}`} card={selected} observedAt={board.observedAt}
-        people={presence.get(selected.id)} members={members} onOpenRun={showExecution} />}
-      <CardTabs key={selected.id} label={detailText('tabs')} more={detailText('more')} selected={part} onSelect={choosePart} tabs={[
+        members={members} onOpenRun={showExecution} />}
+      <ViewBoundary place="card" about={selected.id}><CardTabs key={selected.id} label={detailText('tabs')} more={detailText('more')} selected={part} onSelect={choosePart} tabs={[
         { id: 'details', label: detailText('details'), icon: AlignLeft, content: <>
           {!selected.completedAt && <TeamPhaseNotice key={'phase:' + selected.id} language={language} columns={board.columns} card={selected} reference={references.ids.has(selected.id)}
             approve={movable(selected) ? to => moveNow(selected, to) : undefined} reachable={allowed}
@@ -1315,7 +1318,7 @@ function MemberBoard({ language = 'de', workspaceId, projectId, expectedMemberId
           {onOpenHistory && !offline && <button className="text-button remote-card-part-action" type="button" onClick={() => onOpenHistory(selected.id)}>
             <History size={15} aria-hidden="true" /> {detailText('results')}</button>}
         </> },
-      ]} />
+      ]} /></ViewBoundary>
       {(offline || notice || moveFeedback) && <div className="remote-card-notice">{moveFeedback}
         {offline && <p className="inline-note" role="status">{t('draftsOffline')}</p>}
         {notice && !offline && <p className="inline-note" role="status">{notice}</p>}</div>}

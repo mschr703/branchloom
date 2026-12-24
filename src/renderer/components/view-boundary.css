@@ -1,0 +1,9 @@
+.view-failure { max-width: 520px; padding: 40px; }
+.view-failure h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.view-failure p { margin: 0 0 18px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.view-failure > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.view-failure[data-place='app'] { margin: 18vh auto 0; }
+.view-failure:is([data-place='card'], [data-place='chat']) { padding: 24px 0; }
+.view-failure[data-place='chat'] { padding-inline: 20px; }
+.view-failure-card { padding: 20px 24px; }
+.view-failure-card > .icon-button { float: right; }

@@ -144,6 +144,7 @@ import { CommandTerminalRunner } from './command-terminal';
 import { TeamTerminalService } from './team-terminal';
 import { GraphicsAcceleration } from './graphics-acceleration';
 import { WindowPlace } from './window-place';
+import { recoverWindow } from './window-recovery';
 import { createEventNotices } from './event-notice-app';
 import { ensureCardWorktree, previewCardWorktreeCleanup, reviewCardWorktree, verifiedCardWorktreePath } from './git-worktree';
 import { gitDefaults, saveGitDefaults, startsInOwnFolder } from './git-defaults';
@@ -3333,13 +3334,16 @@ function createWindow(): void {
   // The page sets its own title. The window of a test profile must stay recognizable beside the usual one.
   if (testProfile) window.on('page-title-updated', event => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // A smoke run has to fail when its window does.
+  if (!smoke) recoverWindow(window.webContents);
   window.webContents.on('did-finish-load', () => {
     reminderDesktop?.windowReady();
     if (!pendingJoinLink || !window || window.isDestroyed()) return;
     pendingJoinLink = false;
     window.webContents.send('studio:open-team-invitation');
   });
-  window.webContents.on('will-navigate', (event) => event.preventDefault());
+  // Only the app itself may load again, for example after a failure on screen.
+  window.webContents.on('will-navigate', event => { if (event.url !== window?.webContents.getURL()) event.preventDefault(); });
   window.webContents.on('did-start-navigation', () => stopAllTeamDraftWatches());
   browser = new StudioBrowser(window, (state) => {
     if (window && !window.isDestroyed()) window.webContents.send('studio:browser-state', state);

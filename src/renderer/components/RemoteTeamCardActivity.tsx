@@ -147,27 +147,25 @@ export function CardRunReport({ card, observedAt, offline, members, language = '
   </>;
 }
 
-/** Others on this card in one line each for editing and viewing, followed by a reported run. */
-export function OpenCardActivity({ card, observedAt, members, people = [], onOpenRun, language = 'de' }: {
+/** Others on this card. They share the row of the preview button, so the card does not move when somebody comes or goes. */
+export function OpenCardPeople({ people = [], members, language }: { people?: TeamPresenceMember[]; members: Roster; language: LanguagePreference }) {
+  if (!people.length) return null;
+  return <span className="remote-card-visitors">
+    <PeopleLine people={people.filter(person => person.editing === true)} members={members} language={language} />
+    <PeopleLine people={people.filter(person => !person.editing)} members={members} language={language} />
+  </span>;
+}
+
+/** A run that a device reports for the open card. */
+export function OpenCardActivity({ card, observedAt, members, onOpenRun, language = 'de' }: {
   language?: LanguagePreference;
-  card: Card; observedAt: string; members: Roster; people?: TeamPresenceMember[]; onOpenRun?: () => void;
+  card: Card; observedAt: string; members: Roster; onOpenRun?: () => void;
 }) {
-  if (!card.memberRun && !card.runningSince && !people.length) return null;
-  const t = boardLabels(language);
-  const row = (group: TeamPresenceMember[]) => group.length > 0 && <div className="remote-card-people" data-editing={group[0]!.editing === true}>
-    <PeerNames people={group.slice(0, 3)} members={members} language={language} />
-    {group.length > 3 && <details>
-      <summary>{boardCount(language, 'morePeople', group.length - 3)}</summary>
-      <PeerNames people={group.slice(3)} members={members} language={language} />
-    </details>}
-  </div>;
-  return <div className="remote-open-card-activity" role="group" aria-label={t('activity')}>
-    {row(people.filter(person => person.editing))}
-    {row(people.filter(person => !person.editing))}
-    {(card.memberRun || card.runningSince) && <div className="remote-open-card-run"
-      data-report={reportedCardState(card, observedAt, false)}>
+  if (!card.memberRun && !card.runningSince) return null;
+  return <div className="remote-open-card-activity" role="group" aria-label={boardLabels(language)('activity')}>
+    <div className="remote-open-card-run" data-report={reportedCardState(card, observedAt, false)}>
       <CardRunReport language={language} card={card} observedAt={observedAt} offline={false} members={members} />
       {onOpenRun && <button type="button" className="text-button" onClick={onOpenRun}>{cardDetailLabels(language)('toExecution')}</button>}
-    </div>}
+    </div>
   </div>;
 }

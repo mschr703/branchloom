@@ -268,9 +268,10 @@ it('names others once in one line and leads to a reported run', async () => {
     cards: [{ ...board.cards[0], memberRun: { runId: run, actorId: mia, actorName: 'Mia', state: 'running', updatedAt: observedAt, stopRequestedAt: null } }, ...board.cards.slice(1)] });
   await f.openCard(price);
   const activity = f.sheet().querySelector('.remote-open-card-activity')!;
-  expect(activity.textContent).toContain('Mia bearbeitet den Entwurf');
-  expect(activity.textContent).toContain('Ben hat die Karte offen');
-  expect(activity.textContent).not.toContain('Sam');
+  const visitors = f.sheet().querySelector('header .remote-card-visitors')!;
+  expect(visitors.textContent).toContain('Mia bearbeitet den Entwurf');
+  expect(visitors.textContent).toContain('Ben hat die Karte offen');
+  expect(visitors.textContent).not.toContain('Sam');
   await f.click(f.tabs()[2]);
   await f.click(f.find('Zur Ausführung', activity));
   expect(f.active()).toBe('Details');

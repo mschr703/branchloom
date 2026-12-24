@@ -62,16 +62,17 @@ function checkoutStatus(setup: Checkout, manage: boolean, step: Step, compact: b
     : t.askOwner;
   if (setup.kind === 'legacy') return setup.checkoutPath ? <>{t.localFolder} {folderName(setup.checkoutPath)}</>
     : t.chooseCopy;
-  const prefix = compact && <>{setup.repositoryName ? <strong>{setup.repositoryName}</strong> : setup.kind === 'host' ? t.host : t.commit}{' '}
-    <code title={setup.commit ?? undefined}>{setup.commit?.slice(0, 10)}</code> · </>;
+  // First what to do, then the version it is about.
+  const version = compact && setup.commit && <small className="team-agent-version">{setup.repositoryName || t.version}{' '}
+    <code title={setup.commit}>{setup.commit.slice(0, 10)}</code></small>;
   if (setup.ready && setup.checkoutPath) {
     if (setup.kind === 'empty') return <span title={setup.checkoutPath}>{t.ready}</span>;
-    return <>{prefix}{t.readyIn} {folderName(setup.checkoutPath)}</>;
+    return <>{t.readyIn} {folderName(setup.checkoutPath)}{version}</>;
   }
   if (setup.kind === 'empty') return t.needCopy;
   if (setup.kind === 'commit' && setup.checkoutPath && setup.localCommit && setup.localCommit !== setup.commit)
-    return <>{prefix}{t.pending}</>;
-  return <>{prefix}{setup.checkoutPath ? t.wrongFolder : t.chooseRoot}</>;
+    return <>{t.pending}{version}</>;
+  return <>{setup.checkoutPath ? t.wrongFolder : t.chooseRoot}{version}</>;
 }
 
 export function TeamAgentSetupPanel(props: Props) {

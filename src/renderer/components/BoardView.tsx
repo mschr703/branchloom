@@ -72,6 +72,7 @@ import { flushSync } from 'react-dom';
 import { PlannerTableView } from './PlannerTableView';
 import { BoardWorkflowMarkers } from './BoardWorkflowMarkers';
 import { TeamCardAssigneeIdentity } from './TeamCardAssigneeIdentity';
+import { ViewBoundary } from './ViewBoundary';
 import { cardWorkflowSignal, type BoardWorkflowSignal } from '../board-workflow-signals';
 import { filterBoardCards, type BoardVisibility } from '../board-filters';
 import { cardPlanningArea } from '../planner-table-model';
@@ -689,7 +690,7 @@ export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard
       onOpenSession={(cardId, sessionId) => openBoardCard(cardId, true, sessionId)}
       onOpenMemberCard={(cardId) => openBoardCard(cardId)} onShowCard={showBoardCard} onOpenTeamCard={onOpenTeamCard}
       onOpenQaReport={onOpenQaReport} />}
-    {selected ? <CardPanel onOpenWorkChat={onOpenWorkChat} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamCard} coordinationByCard={memberActivity?.coordinationByCard} card={selected} snapshot={snapshot} mutate={mutate}
+    {selected ? <ViewBoundary about={selected.id} place="card" onCloseCard={closeBoardCard}><CardPanel onOpenWorkChat={onOpenWorkChat} onOpenPrivateChat={onOpenPrivateChat} onOpenTeamChat={onOpenTeamCard} coordinationByCard={memberActivity?.coordinationByCard} card={selected} snapshot={snapshot} mutate={mutate}
       onOpenHistory={onOpenHistory}
       focusDesignReview={checkTarget?.cardId === selected.id && checkTarget.kind === 'design' ? checkTarget : null}
       focusDisclosureReview={checkTarget?.cardId === selected.id && checkTarget.kind === 'disclosure' ? checkTarget : null}
@@ -698,7 +699,7 @@ export function BoardView({ snapshot, prompts, mutate, language = 'de', openCard
       onClose={closeBoardCard} onOpenCard={openBoardCard} onOpenWorktree={openCardWorktree} onOpenIdea={onOpenIdea} onOpenWhiteboard={onOpenWhiteboard} onOpenDesign={onOpenDesign} onOpenDesignOverview={onOpenDesignOverview} onOpenBrowser={onOpenBrowser} focusSession={focusSession} focusSessionId={focusSessionId} focusReviewComment={openCard?.id === selected.id && openCard.reviewCommentId ? { id: openCard.reviewCommentId, token: openCard.token } : null}
       focusWorktree={checkTarget?.cardId === selected.id && checkTarget.kind === 'worktree' && !snapshot.team && !selected.archivedAt
         ? checkTarget : undefined}
-      focusQaSetup={openCard?.id === selected.id && openCard.qaSetup ? openCard.token : undefined} focusQaReport={openCard?.id === selected.id && openCard.qaReportId ? { id: openCard.qaReportId, token: openCard.token } : null} /> : null}
+      focusQaSetup={openCard?.id === selected.id && openCard.qaSetup ? openCard.token : undefined} focusQaReport={openCard?.id === selected.id && openCard.qaReportId ? { id: openCard.qaReportId, token: openCard.token } : null} /></ViewBoundary> : null}
     {managedColumn !== undefined && columns.length > 0 && snapshot.columnOrderRevision ? <ColumnManager key={'columns-' + snapshot.project.id} language={language} source={snapshot.project.name} team={Boolean(snapshot.team)}
       queue={snapshot.queue?.state ?? 'off'} revision={snapshot.columnOrderRevision} focusId={managedColumn ?? undefined}
       columns={columns.map((column) => ({ ...column, startsAgent: column.autoStart && Boolean(column.agentId),
