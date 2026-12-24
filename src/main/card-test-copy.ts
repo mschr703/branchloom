@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
 import { lstat, readdir, rm, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,7 +47,8 @@ async function remove({ home, copy, links, root }: { home: string; copy: string;
  */
 export async function withWorkCopy<T>(store: StudioStore, work: FinishedWork, job: (folder: string) => Promise<T>): Promise<T> {
   const project = store.project(store.card(work.cardId).projectId).path;
-  const home = mkdtempSync(join(tmpdir(), `${PREFIX}${process.pid}-`)), hooks = join(home, 'hooks'), copy = join(home, 'copy'), links: string[] = [];
+  // Windows may hand out a shortened name for the temporary folder. Git only finds a copy that is already gone by its full name.
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), `${PREFIX}${process.pid}-`))), hooks = join(home, 'hooks'), copy = join(home, 'copy'), links: string[] = [];
   mkdirSync(hooks);
   try {
     await git(work.root, ['-c', `core.hooksPath=${hooks}`, 'worktree', 'add', '--detach', '--', copy, work.head]);
