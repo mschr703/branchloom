@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { removeFolder } from '../../src/main/remove-folder';
 import { StudioStore } from '../../src/main/store';
-import { TeamCoordinatorHttp } from '../../src/main/team-coordinator-http';
+import { TeamCoordinatorHttp, TeamCoordinatorLiveState } from '../../src/main/team-coordinator-http';
 import { TeamRemoteClient } from '../../src/main/team-remote-client';
+import { DiscussionActivityStore } from '../../src/main/team-typing';
 import { readActivity, TYPING_LIFETIME_MS, visibleActivity } from '../../src/shared/team-typing';
 import { TeamProjectMessageOutboxStore } from '../../src/main/team-project-message-outbox';
 import { installTeamProjectDiscussion, listTeamDiscussionTopics, listTeamProjectMessages, postTeamProjectMessage } from '../../src/main/team-project-discussion';
@@ -114,6 +115,11 @@ it('shortens legacy typing leases exactly once and rejects inconsistent server d
   expect(readActivity({ ...current, lifetimeMs: 6_000 })).toBeUndefined();
 });
 
+function timedCoordinator(store: StudioStore, elapsed: () => number, wall = elapsed) {
+  return new TeamCoordinatorHttp(store, undefined, wall,
+    new TeamCoordinatorLiveState(new DiscussionActivityStore(elapsed)));
+}
+
 it('shows only authenticated typing in the exact discussion and drops expired or revoked clients', async () => {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-discussion-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));
@@ -126,8 +132,9 @@ it('shows only authenticated typing in the exact discussion and drops expired or
     createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'editor').secret, 'Editor');
   const viewer = acceptTeamMemberInvite(store.db,
     createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'viewer').secret, 'Viewer');
-  let clock = Date.now();
-  const host = new TeamCoordinatorHttp(store, undefined, () => clock);
+  let wall = Date.now();
+  let clock = 0;
+  const host = timedCoordinator(store, () => clock, () => wall);
   let base = '';
   const client = (credential: string, memberId: string) => {
     const path = join(root, memberId); mkdirSync(path);
@@ -160,9 +167,12 @@ it('shows only authenticated typing in the exact discussion and drops expired or
     expect((await read(card.id))?.people).toHaveLength(1);
     await author.setDiscussionTyping({ ...pulse, typing: false, clientId: randomUUID() });
     expect((await read(card.id))?.people).toHaveLength(1);
-    clock += 4_999;
+    clock += 4_999; wall += 4_999;
     expect((await read(card.id))?.people).toEqual([{ id: editor.member.id, name: 'Editor', visibleForMs: 1 }]);
-    clock += 1;
+    clock += 1; wall += 1;
+    expect((await read(card.id))?.people).toEqual([]);
+    // The writer vanished without a stop. A wall clock correction must not revive the expired signal.
+    wall -= 1_000;
     expect((await read(card.id))?.people).toEqual([]);
     await author.setDiscussionTyping(pulse);
     await author.setDiscussionTyping({ ...pulse, typing: false });
@@ -180,7 +190,8 @@ it('ignores reordered starts and renewals for one typing lifetime after a phase 
   const root = mkdtempSync(join(tmpdir(), 'branchloom-discussion-phases-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));
   let clock = Date.now();
-  const host = new TeamCoordinatorHttp(store, undefined, () => clock);
+  let correction = 0;
+  const host = timedCoordinator(store, () => clock, () => clock + correction);
   try {
     const project = store.createProject({ name: 'Synthetic project', path: root });
     const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id, ownerName: 'Owner' });
@@ -221,6 +232,7 @@ it('ignores reordered starts and renewals for one typing lifetime after a phase 
     expect(await typingIds()).toEqual([editor.member.id]);
     await pulse(legacy, false);
 
+    correction = 60_000; // A forward clock correction must not release a stopped burst.
     clock = expiresAt - 1;
     await pulse(a, true);
     expect(await typingIds()).toEqual([]);
@@ -236,7 +248,7 @@ it('clears typing only for the demoted editor even if the role is restored befor
   const root = mkdtempSync(join(tmpdir(), 'branchloom-discussion-role-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));
   const clock = Date.now();
-  const host = new TeamCoordinatorHttp(store, undefined, () => clock);
+  const host = timedCoordinator(store, () => clock);
   try {
     const project = store.createProject({ name: 'Synthetic project', path: root });
     const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id, ownerName: 'Owner' });
@@ -278,7 +290,7 @@ it('ignores late renewals of an active typing phase for one lifetime after demot
   const root = mkdtempSync(join(tmpdir(), 'branchloom-discussion-demotion-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));
   let clock = Date.now();
-  const host = new TeamCoordinatorHttp(store, undefined, () => clock);
+  const host = timedCoordinator(store, () => clock);
   try {
     const project = store.createProject({ name: 'Synthetic project', path: root });
     const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId: project.id, ownerName: 'Owner' });

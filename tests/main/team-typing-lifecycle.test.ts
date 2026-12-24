@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { DiscussionActivityStore, whileReplying } from '../../src/main/team-typing';
-import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace } from '../../src/main/team-workspace';
-import { TYPING_LIFETIME_MS } from '../../src/shared/team-typing';
+import { acceptTeamMemberInvite, createTeamMemberInvite, createTeamWorkspace, setTeamCapabilityGrant } from '../../src/main/team-workspace';
+import { newTypingBurstId, TYPING_LIFETIME_MS } from '../../src/shared/team-typing';
 
-function fixture() {
+function fixture(activity = new DiscussionActivityStore()) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-team-typing-'));
   const store = new StudioStore(join(root, 'studio.sqlite'));
   onTestFinished(() => {
@@ -22,13 +22,12 @@ function fixture() {
   const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', projectId, ownerName: 'Owner' });
   const viewer = acceptTeamMemberInvite(store.db,
     createTeamMemberInvite(store.db, owner.credential, owner.workspaceId, 'viewer').secret, 'Viewer');
-  const activity = new DiscussionActivityStore();
   const pulse = { clientId: randomUUID(), topicCardId: topic, typing: true };
   const publish = (listener: string, now: number) =>
     activity.publish(store, owner.credential, projectId, listener, pulse, now);
   const read = (now: number, scope: string | null = topic) =>
     activity.read(store, viewer.credential, projectId, scope, now);
-  return { store, projectId, topic, otherTopic, owner, activity, publish, read };
+  return { store, projectId, topic, otherTopic, owner, viewer, activity, publish, read };
 }
 
 it('shows one person with the longest remaining time across connected windows', () => {
@@ -56,6 +55,32 @@ it('expires typing at the exact lifetime boundary', () => {
   publish('window', 0);
   expect(read(TYPING_LIFETIME_MS - 1).people).toEqual([{ id: owner.owner.id, name: 'Owner', visibleForMs: 1 }]);
   expect(read(TYPING_LIFETIME_MS).people).toEqual([]);
+});
+
+it('uses the activity clock to reject late renewals after draft access is restored', () => {
+  // Revocation through the local service must use the same timeline as the HTTP listeners.
+  let clock = 0;
+  const { store, projectId, topic, owner, viewer, activity } = fixture(new DiscussionActivityStore(() => clock));
+  const grant = (allowed: boolean) => {
+    setTeamCapabilityGrant(store.db, owner.credential, projectId, viewer.member.id, 'edit_draft', allowed);
+    activity.recheckMember(store, viewer.member.id, projectId);
+  };
+  const publish = (listener: string, clientId: string) => activity.publish(store, viewer.credential, projectId,
+    listener, { clientId, topicCardId: topic, typing: true }, clock);
+  const people = () => activity.read(store, owner.credential, projectId, topic, clock).people.map(person => person.id);
+  const first = newTypingBurstId();
+  grant(true);
+  publish('window-a', first);
+  expect(people()).toEqual([viewer.member.id]);
+  clock += 1_000;
+  grant(false);
+  grant(true);
+  expect(people()).toEqual([]);
+  clock += TYPING_LIFETIME_MS - 1;
+  publish('window-a', first);
+  expect(people()).toEqual([]);
+  publish('window-b', newTypingBurstId());
+  expect(people()).toEqual([viewer.member.id]);
 });
 
 it.each(['finishes', 'fails'])('keeps the manager visible when an older reply %s', async (outcome) => {

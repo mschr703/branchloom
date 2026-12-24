@@ -15,6 +15,8 @@ export async function whileReplying<T>(store: StudioStore, projectId: string, to
 
 type Pulse = { projectId: string; memberId: string; topic: string | null; listener: string; burst: boolean; until: number };
 export class DiscussionActivityStore {
+  // A wall clock correction must neither revive an expired signal nor lift a stop early.
+  constructor(private readonly clock: () => number = () => Math.floor(performance.now())) {}
   private readonly pulses = new Map<string, Pulse>();
   // Stops can overtake a start or renewal. Keep them separate from the 100 active slots.
   private readonly stopped = new Map<string, { listener: string; until: number }>();
@@ -25,7 +27,7 @@ export class DiscussionActivityStore {
   }
 
   // A grant can be restored before anybody polls. Discard old signals at the point of revocation.
-  recheckMember(store: StudioStore, memberId: string, projectId?: string, now = Date.now()) {
+  recheckMember(store: StudioStore, memberId: string, projectId?: string, now = this.clock()) {
     this.expire(now);
     const allowed = new Map<string, boolean>();
     for (const [key, pulse] of this.pulses) {
@@ -51,7 +53,7 @@ export class DiscussionActivityStore {
         if (until <= now || until - now > TYPING_LIFETIME_MS) entries.delete(key);
   }
 
-  publish(store: StudioStore, credential: string, projectId: string, listener: string, value: TypingPulse, now: number) {
+  publish(store: StudioStore, credential: string, projectId: string, listener: string, value: TypingPulse, now = this.clock()) {
     const actor = requireTeamProjectCapability(store.db, credential, projectId, 'edit_draft');
     const key = JSON.stringify([listener, projectId, actor.id, value.clientId]);
     this.expire(now);
@@ -65,7 +67,7 @@ export class DiscussionActivityStore {
     });
   }
 
-  read(store: StudioStore, credential: string, projectId: string, topic: string | null, now: number): DiscussionActivity {
+  read(store: StudioStore, credential: string, projectId: string, topic: string | null, now = this.clock()): DiscussionActivity {
     const actor = requireTeamProjectCapability(store.db, credential, projectId, 'read');
     this.expire(now);
     const latest = new Map<string, number>();

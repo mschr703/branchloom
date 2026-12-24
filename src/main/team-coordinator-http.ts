@@ -180,11 +180,11 @@ function streamsFull(open: Set<{ memberId: string }>, memberId: string): boolean
 
 /** In-memory state shared by the listeners of one local host, never persisted or exported. */
 export class TeamCoordinatorLiveState {
+  constructor(readonly typing = new DiscussionActivityStore()) {}
   readonly previews = new TeamLivePreviews();
   readonly boards = new TeamBoardSignals();
   readonly subscribers = new Set<DraftSubscriber>();
   readonly presence = new Map<string, PresenceRecord>();
-  readonly typing = new DiscussionActivityStore();
   readonly whiteboardSubscribers = new Set<WhiteboardSubscriber>();
   readonly whiteboardSelections = new Map<string, WhiteboardSelectionRecord>();
   readonly whiteboardLastRevision = new Map<string, number>();
@@ -767,7 +767,7 @@ export class TeamCoordinatorHttp {
           credential: actorCredential, memberId: memberRole[1]!, role: value.role as AssignableTeamRole,
           expectedRevision: value.expectedRevision as number, mutationId: value.mutationId as string,
         });
-        if (!changed.repeated) this.liveState.typing.recheckMember(this.store, changed.memberId, undefined, this.now());
+        if (!changed.repeated) this.liveState.typing.recheckMember(this.store, changed.memberId);
         reply(response, 200, changed);
         if (!changed.repeated) this.refreshPresence();
         return;
@@ -969,7 +969,7 @@ export class TeamCoordinatorHttp {
         const value = await body(request, 512);
         if (!validPulse(value) || request.url !== path || request.headers['content-encoding'])
           return reply(response, 400, { error: 'Invalid discussion activity' });
-        this.liveState.typing.publish(this.store, actorCredential, typing[1]!, this.instance, value, this.now());
+        this.liveState.typing.publish(this.store, actorCredential, typing[1]!, this.instance, value);
         return reply(response, 200, { ok: true });
       }
       if (projectMessages && request.method === 'GET') {
@@ -979,7 +979,7 @@ export class TeamCoordinatorHttp {
         const catalog = requestUrl.searchParams.get('topics');
         return reply(response, 200, { supportsManagerQuestions: true, supportsProtectedMessages: true, messages: listTeamProjectMessages(this.store, scope),
           ...(topicCardId !== undefined && catalog && {
-            activity: visibleActivity(this.liveState.typing.read(this.store, actorCredential, scope.projectId, topicCardId, this.now())),
+            activity: visibleActivity(this.liveState.typing.read(this.store, actorCredential, scope.projectId, topicCardId)),
           }),
           ...(topicCardId !== undefined && catalog && listTeamDiscussionTopics(this.store, scope, catalog)) });
       }
