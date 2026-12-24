@@ -86,7 +86,7 @@ const everything = <>
   <CardPlanningEditor card={card} mutate={mutate} />
   <CardAttachments card={card} onPrepareContext={() => undefined} />
   <CardContextPanel card={card} />
-  <CardAcceptancePanel card={card} onOpenEvidence={() => undefined} />
+  <CardAcceptancePanel card={card} agents={[]} onOpenEvidence={() => undefined} />
   <CardSplitPanel card={card} columns={[column]} mutate={mutate} onOpenCard={() => undefined} />
   <ParallelRunPanel card={card} mutate={mutate} onGate={() => undefined} />
   <CardComponentChoicePanel cardId="card" projectId="project" archived={false} />

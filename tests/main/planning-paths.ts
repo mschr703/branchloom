@@ -59,7 +59,8 @@ const shared = (ask: (f: Fixture & { scope: { credential: string; projectId: str
 const turns = [{ role: 'user' as const, text: 'Was fehlt noch?' }];
 /** Everything that asks a model for advice through the read-only command line, by the file that starts it. */
 export const planningPaths: Record<string, (f: Fixture, execute: PlannerExecutor) => Promise<unknown>> = {
-  'project-chat.ts': local(({ store, projectId }, execute) => discussProject(store, { projectId, turns }, execute)),
+  // Also asks for proposed criteria and for the regular look of the manager.
+  'manager-call.ts': local(({ store, projectId }, execute) => discussProject(store, { projectId, turns }, execute)),
   'ideas.ts': local(({ store, projectId }, execute) => discussIdea(store, { projectId, title: '', body: '', category: 'idea', turns }, execute)),
   'ideas.ts, several at once': local(({ store, projectId }, execute) => {
     const selection = { projectId, ideaIds: ['Menü', 'Karte'].map(title => saveIdea(store, { projectId, title, body: '', category: 'idea', turns: [] }).id) };

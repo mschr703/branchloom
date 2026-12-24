@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { ClipboardCheck } from 'lucide-react';
-import type { Card, CardQaReport } from '../../shared/types';
+import type { AgentPreset, Card, CardQaReport } from '../../shared/types';
 import type { ReviewComment } from '../../shared/diff-review';
 import type { CardCriterion, CardCriterionEvidenceKind } from '../../shared/card-acceptance';
+import { CriteriaProposals } from './CriteriaProposals';
 import { useCardText } from './card-phrases-language';
 import './card-acceptance.css';
 
-export function CardAcceptancePanel({ card, onOpenEvidence, onChanged }: { card: Card; onOpenEvidence: (kind: CardCriterionEvidenceKind, sourceId: string) => void; onChanged?: () => void }) {
+export function CardAcceptancePanel({ card, agents, onOpenAgents, onOpenEvidence, onChanged }: { card: Card; agents: AgentPreset[]; onOpenAgents?: () => void; onOpenEvidence: (kind: CardCriterionEvidenceKind, sourceId: string) => void; onChanged?: () => void }) {
   const t = useCardText();
   const [criteria, setCriteria] = useState<CardCriterion[]>([]);
   const [reports, setReports] = useState<CardQaReport[]>([]);
@@ -68,7 +69,8 @@ export function CardAcceptancePanel({ card, onOpenEvidence, onChanged }: { card:
     <p className="section-copy">{t('Beschreibe überprüfbare Ergebnisse. Ordne gespeicherte Browser-QA-Berichte oder Diff-Kommentare bewusst zu; ein Verweis bestätigt die Erfüllung nicht automatisch.')}</p>
     {loading ? <p className="section-copy" role="status">{t('Kriterien werden geladen…')}</p> : <>
       <div className="card-acceptance-status" role="status"><span>{t('{0} {0|Kriterium|Kriterien}', criteria.length)}</span><strong>{gaps ? t('{0} ohne gültigen Prüfverweis', gaps) : criteria.length ? t('Alle mit Prüfverweis') : t('Noch keine Kriterien')}</strong><button type="button" className="text-button" disabled={busy} onClick={() => void reload()}>{t('Quellen aktualisieren')}</button></div>
-      {criteria.length ? <ol className="card-acceptance-list">{criteria.map((criterion) => <CriterionRow key={criterion.id} criterion={criterion} reports={reports} comments={comments} disabled={disabled} archived={Boolean(card.archivedAt)} onApply={apply} onOpenEvidence={onOpenEvidence} />)}</ol> : null}
+      {criteria.length ? <ol className="card-acceptance-list">{criteria.map((criterion) => <CriterionRow key={criterion.id} criterion={criterion} reports={reports} comments={comments} disabled={disabled} archived={Boolean(card.archivedAt)} onApply={apply} onOpenEvidence={onOpenEvidence} />)}</ol>
+        : card.archivedAt ? null : <CriteriaProposals projectId={card.projectId} agents={agents} cardIds={[card.id]} onOpenAgents={onOpenAgents} onTaken={() => void reload()} />}
       {card.archivedAt ? <p className="inline-note">{t('Archivierte Karten bleiben lesbar; stelle die Karte zum Bearbeiten wieder her.')}</p> : <form className="card-acceptance-create" onSubmit={(event) => { event.preventDefault(); if (!draft.trim()) return; void apply(async () => { const saved = await window.studio.createCardCriterion({ cardId: card.id, text: draft }); setDraft(''); return saved; }); }}>
         <label>{t('Neues Kriterium')}<input value={draft} maxLength={500} disabled={busy} onChange={(event) => setDraft(event.target.value)} placeholder={t('Was muss nachweisbar funktionieren?')} /></label>
         <button type="submit" className="secondary-button" disabled={busy || !draft.trim()}>{t('Kriterium hinzufügen')}</button>

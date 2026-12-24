@@ -116,6 +116,7 @@ import { activeTailnetIPv4, probeTeamTailnet, testTailnetListener } from './team
 import { bugScenarios, bugScenarioRuns, runBugScenario, saveBugScenario } from './bug-replay';
 import { qaCoverageRoutes, saveQaCoverageRoute, removeQaCoverageRoute, runQaCoverageCell } from './qa-coverage';
 import { cardCriteria, createCardCriterion, updateCardCriterion, deleteCardCriterion, linkCardCriterionEvidence, unlinkCardCriterionEvidence } from './card-acceptance';
+import { acceptCriteria, criteriaOverview, dismissCriteria, proposeCriteria } from './criteria-proposals';
 import { cardSplitLinks, createCardSplit, previewCardSplit } from './card-split';
 import { createQaFixCard, previewQaFixCard } from './qa-fix-card';
 import { DesignInspector, designSelections, saveDesignSelection } from './design-inspection';
@@ -1672,6 +1673,13 @@ function installIpc(): void {
   bind('previewCardSplit', (input: Parameters<StudioAPI['previewCardSplit']>[0]) => previewCardSplit(db, input));
   bind('createCardSplit', (input: Parameters<StudioAPI['createCardSplit']>[0]) => createCardSplit(db, input));
   bind('cardCriteria', (cardId: string) => cardCriteria(db, cardId));
+  bind('criteriaOverview', (input: Parameters<StudioAPI['criteriaOverview']>[0]) => criteriaOverview(db, input));
+  bind('proposeCriteria', (input: Parameters<StudioAPI['proposeCriteria']>[0]) => {
+    requireProjectRecipient(db, input.recipientKey);
+    return proposeCriteria(db, input);
+  });
+  bind('acceptCriteria', (input: Parameters<StudioAPI['acceptCriteria']>[0]) => acceptCriteria(db, input));
+  bind('dismissCriteria', (input: Parameters<StudioAPI['dismissCriteria']>[0]) => dismissCriteria(db, input));
   bind('createCardCriterion', (input: Parameters<StudioAPI['createCardCriterion']>[0]) => createCardCriterion(db, input));
   bind('updateCardCriterion', (input: Parameters<StudioAPI['updateCardCriterion']>[0]) => updateCardCriterion(db, input));
   bind('deleteCardCriterion', (input: Parameters<StudioAPI['deleteCardCriterion']>[0]) => deleteCardCriterion(db, input));

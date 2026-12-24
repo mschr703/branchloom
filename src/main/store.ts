@@ -107,6 +107,7 @@ import { installWhiteboardFreeLines } from './whiteboard-lines';
 import { installHiddenWhiteboardCards } from './whiteboard-hidden-cards';
 import { installReviewComments } from './diff-review';
 import { installCardAcceptance } from './card-acceptance';
+import { installCriteriaProposals } from './criteria-proposals';
 import { installCardSplits } from './card-split';
 import { installIdeas } from './ideas';
 import { installIdeaMatches } from './idea-matches';
@@ -387,6 +388,7 @@ export class StudioStore {
     installBugReplay(this.db);
     installQaCoverage(this.db);
     installCardAcceptance(this.db);
+    installCriteriaProposals(this.db);
     installBoardReviews(this.db);
     installDesignChecks(this.db);
     installTeamCardReviews(this.db);

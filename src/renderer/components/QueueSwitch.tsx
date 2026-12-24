@@ -10,6 +10,7 @@ import { useModalDialog } from '../use-modal-dialog';
 import { AgentAvailability, useAgentAvailability } from './AgentAvailability';
 import { agentOptionLabel } from './AgentIdentity';
 import { AgentModelFields, useCodexModels } from './AgentSetup';
+import { CriteriaProposals } from './CriteriaProposals';
 import { leftOutText, QueueTakenCards, QueueWidthNote } from './QueueCards';
 import { QueueStartPreview } from './QueueStartPreview';
 import { queueCardsText } from './queue-cards-language';
@@ -193,6 +194,7 @@ export function QueueSwitchDialog({ snapshot, mutate, language, onOpenCard, onOp
       <QueueTakenCards snapshot={snapshot} language={language} mutate={mutate} beforeRetry={off && !routeId ? async () => !complete || Boolean(await saveRoute()) : undefined}
         onOpenCard={onOpenCard && (id => { onClose(); onOpenCard(id); })} />
       {next}
+      <CriteriaProposals projectId={project.id} agents={snapshot.agents} onOpenCard={onOpenCard && (id => { onClose(); onOpenCard(id); })} />
       <footer>
         {onOpenRules ? <button type="button" className="text-button" onClick={() => { onClose(); onOpenRules(); }}>{t('Tests und weitere Regeln')}</button> : null}
         <span />
