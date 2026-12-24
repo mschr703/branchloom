@@ -18,6 +18,7 @@ const filters: Array<ProjectMemorySourceKind | 'all'> = ['all', 'task', 'convers
 
 interface Props {
   snapshot: ProjectSnapshot;
+  questionDraft?: React.RefObject<string | null>;
   onOpenCard?: (cardId: string) => void;
   onOpenSession?: (sessionId: string) => void;
   onOpenNote?: (noteId: string) => void;
@@ -27,7 +28,8 @@ export function ProjectKnowledgeIndex(props: Props) {
   return <ProjectIndex key={JSON.stringify([props.snapshot.project.id, props.snapshot.team?.workspaceId])} {...props} />;
 }
 
-function ProjectIndex({ snapshot, onOpenCard, onOpenSession, onOpenNote }: Props) {
+function ProjectIndex({ snapshot, questionDraft, onOpenCard, onOpenSession, onOpenNote }: Props) {
+  const localDraft = useRef<string>(null);
   const t = useMemoryText();
   const projectId = snapshot.project.id;
   const [query, setQuery] = useState('');
@@ -160,6 +162,7 @@ function ProjectIndex({ snapshot, onOpenCard, onOpenSession, onOpenNote }: Props
     {status?.state === 'partial' ? <p className="knowledge-index-limit">{t('{0} von {1} geeigneten Codedateien erfasst. Nicht erfasste Inhalte liefern keine Treffer.', status.codeFilesIndexed, status.codeFilesSeen)}</p> : null}
     {error ? <p className="knowledge-index-warning error" role="alert">{t.message(error)}</p> : null}
     {view === 'map' && <LocalKnowledgeSearch projectId={projectId} revision={JSON.stringify([revision, status?.indexedAt])}
+        questionDraft={questionDraft ?? localDraft}
         localTaskComparison={!refreshing && status?.projectId === projectId && status.localTaskComparison === true}
         onComparisonRevoked={revokeComparison}
         onOpenCard={onOpenCard} onOpenSession={onOpenSession} onReveal={revealSource} />}

@@ -19,6 +19,7 @@ type Filter = 'all' | Source['kind'];
 interface Props {
   projectId: string;
   revision: string;
+  questionDraft?: React.RefObject<string | null>;
   localTaskComparison?: boolean;
   onComparisonRevoked?: () => void;
   onOpenCard?: (id: string) => void;
@@ -47,7 +48,7 @@ export function LocalKnowledgeSearch(props: Props) {
   return <SearchPanel key={props.projectId} {...props} />;
 }
 
-function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRevoked,
+function SearchPanel({ projectId, revision, questionDraft, localTaskComparison, onComparisonRevoked,
   onOpenCard, onOpenSession, onReveal }: Props) {
   const language = useUiLanguage();
   const t = knowledgeText(language);
@@ -72,7 +73,8 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
   const [checked, setChecked] = useState<string[]>([]);
   const { models, model, chooseModel, loading: loadingModels, problem, check, lose } =
     useOllamaModels(asking, (): Promise<KnowledgeModel[]> => window.studio.localKnowledgeModels());
-  const [question, setQuestion] = useState('');
+  // Only unsent text follows the user between views. Sources and models need a fresh choice.
+  const [question, setQuestion] = useState(() => questionDraft?.current ?? '');
   const [running, setRunning] = useState(false);
   const [issue, setIssue] = useState('');
   const [reply, setReply] = useState<KnowledgeAnswer & { sources: Source[] }>();
@@ -212,6 +214,7 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
         if (!await load({}) || request.current !== pending) return;
       } while (pending.recheck);
       pending.target = { projectId, requestId: crypto.randomUUID() };
+      if (questionDraft) questionDraft.current = null;
       const answer = await window.studio.askLocalKnowledge({ ...pending.target, confirmed: true, model, query,
         question: question.trim(), sources: selected.map(({ kind, sourceId, title, snippet, updatedAt, archived, semantic }) =>
           ({ kind, sourceId, title, snippet, updatedAt, archived, ...(semantic && { semantic }) })) });
@@ -309,7 +312,10 @@ function SearchPanel({ projectId, revision, localTaskComparison, onComparisonRev
             <option value="">{t('model')}</option>{models.map(item => <option key={item.name} value={item.name}>{item.name}</option>)}
           </select></div>
           <label>{t('question')}<textarea value={question} maxLength={MAX_KNOWLEDGE_QUESTION} rows={2} disabled={running}
-            onChange={event => { setQuestion(event.target.value); clearReply(); }} /></label>
+            onChange={event => {
+              if (questionDraft) questionDraft.current = event.target.value;
+              setQuestion(event.target.value); clearReply();
+            }} /></label>
           <p>{t('consent')}</p>
           {running ? <div>{!checking && <span role="status">{t('running')}</span>}
             <button className="secondary-button small" type="button" autoFocus onClick={cancel}>{t('stop')}</button></div> :

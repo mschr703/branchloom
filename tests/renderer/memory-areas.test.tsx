@@ -11,16 +11,21 @@ let dispose: (() => Promise<void>) | undefined;
 afterEach(async () => { await dispose?.(); dispose = undefined; vi.unstubAllGlobals(); });
 
 /** The page after its start, or after a click on one of its areas. */
-async function page(snapshot: ProjectSnapshot, area?: string) {
+async function page(snapshot: ProjectSnapshot, area?: string, workspaceId?: string) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const askLocalKnowledge = vi.fn();
   vi.stubGlobal('studio', { memoryGitSource: async () => null, refreshProjectMemoryIndex: () => new Promise(() => undefined),
+    askLocalKnowledge, localKnowledgeModels: async () => [{ name: 'synthetic', digest: 'c'.repeat(64) }],
     searchProjectMemoryIndex: () => new Promise(() => undefined), projectMemoryMapSources: () => new Promise(() => undefined) });
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
   dispose = async () => { await act(async () => root.unmount()); host.remove(); };
-  await act(async () => root.render(<MemoryView snapshot={snapshot} mutate={async action => action()} />));
-  if (area) await act(async () => host.querySelector<HTMLButtonElement>(`[data-area="${area}"]`)!.click());
-  return { host, html: host.innerHTML };
+  const render = (next: ProjectSnapshot, workspace?: string) => act(async () => root.render(
+    <MemoryView snapshot={next} workspaceId={workspace} mutate={async action => action()} />));
+  const open = (id: string) => act(async () => host.querySelector<HTMLButtonElement>(`[data-area="${id}"]`)!.click());
+  await render(snapshot, workspaceId);
+  if (area) await open(area);
+  return { host, html: host.innerHTML, render, open, askLocalKnowledge };
 }
 
 it('places the graph beside the note list and exposes keyboard-reachable graph nodes', async () => {
@@ -65,6 +70,34 @@ it('shows the automatic relationship map for saved agent work without an empty m
   expect(html).toContain('Index aktualisieren');
   expect(html).not.toContain('aria-label="Manuelle Notizverknüpfungen"');
 });
+
+it.each(['same project', 'different project', 'different workspace'])(
+  'restores an unsent local question after visiting the map only in its original scope (%s)', async scope => {
+    const snapshot: ProjectSnapshot = {
+      project: { id: 'p', name: 'Test', path: 'synthetic', createdAt: '2026-01-01T00:00:00Z' },
+      columns: [], cards: [], agents: [], sessions: [], workflows: [], notes: [],
+    };
+    const workspace = scope === 'different workspace' ? 'w1' : undefined;
+    const { host, render, open, askLocalKnowledge } = await page(snapshot, 'sources', workspace);
+    const ask = () => act(async () => [...host.querySelectorAll<HTMLButtonElement>('.local-knowledge button')]
+      .find(button => button.textContent === 'Lokal fragen')!.click());
+    const field = () => host.querySelector<HTMLTextAreaElement>('.local-knowledge-question textarea')!;
+    const draft = 'Which tasks need review?';
+    await ask();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), draft);
+      field().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(field().value).toBe(draft);
+    await open('map');
+    expect(host.querySelector('[data-area="map"]')?.getAttribute('aria-current')).toBe('page');
+    if (scope === 'different project') await render({ ...snapshot, project: { ...snapshot.project, id: 'q' } });
+    if (scope === 'different workspace') await render(snapshot, 'w2');
+    await open('sources');
+    await ask();
+    expect(field().value).toBe(scope === 'same project' ? draft : '');
+    expect(askLocalKnowledge).not.toHaveBeenCalled();
+  });
 
 it('starts with the map of the project and opens a note from it', async () => {
   const { host } = await page({ project: { id: 'p', name: 'Test', path: 'synthetic', createdAt: '2026-01-01T00:00:00Z' },
