@@ -56,6 +56,7 @@ import { changeSharedProof, listSharedProofs, pruneDesignProofs, readSharedProof
 import { PROOF_BODY_LIMIT, PROOF_UNAVAILABLE, type ProofCommand } from '../shared/team-design-proofs';
 import { LIVE_CHANGED, LIVE_DENIED, LIVE_LIMIT } from '../shared/team-live-preview';
 import { LIVE_BODY_LIMIT } from './team-live-pixels';
+import { teamDataState } from './team-data-state';
 import { TeamLivePreviews } from './team-live-preview';
 import { postTeamCoordination, projectCoordinationLinks, readTeamRunCoordination, saveTeamCoordination, teamCoordination } from './team-coordination';
 import { handleRunSupplement } from './team-run-supplement';
@@ -261,6 +262,8 @@ function memberManifestHeader(request: IncomingMessage): MemberTransferManifest 
 }
 
 class ProjectWriteDenied extends Error {}
+/** The change was made for numbers this team data does not continue, because the team was restored since. */
+class TeamDataReplaced extends Error {}
 
 /** Older apps check every word of `runGate`. What they do not know travels in a field of its own. */
 function sentGate(gate: TeamRunGate | undefined) {
@@ -273,6 +276,7 @@ function sentGate(gate: TeamRunGate | undefined) {
 export class TeamCoordinatorHttp {
   static readonly supportsProjectWriteGuard = true;
   private server: Server | null = null;
+  private dataState = '';
   private readonly subscribers = new Set<DraftSubscriber>();
   private readonly whiteboardSubscribers = new Set<WhiteboardSubscriber>();
   private heartbeat: NodeJS.Timeout | null = null;
@@ -326,6 +330,7 @@ export class TeamCoordinatorHttp {
     if (!Number.isInteger(preferredPort) || preferredPort < 0 || preferredPort > 65535) throw new Error('Invalid coordinator port.');
     if (host !== LOOPBACK && !isTailnetIPv4(host)) checkedTeamCoordinatorBindHost(host, null);
     else checkedTeamCoordinatorBindHost(host, host === LOOPBACK ? null : await activeTailnetIPv4());
+    this.dataState = teamDataState(this.store.db);
     const server = createServer((request, response) => { void this.handle(request, response); });
     try {
       await new Promise<void>((resolve, reject) => {
@@ -417,8 +422,9 @@ export class TeamCoordinatorHttp {
         throw new ProjectWriteDenied();
       };
       const body = async (incoming: IncomingMessage, limit?: number) => {
-        const value = await readJsonBody(incoming, limit);
+        const { dataState, ...value } = await readJsonBody(incoming, limit);
         assertWritable();
+        if (dataState !== undefined && dataState !== this.dataState) throw new TeamDataReplaced();
         return value;
       };
       const projectRevision = assertWritable();
@@ -1259,7 +1265,7 @@ export class TeamCoordinatorHttp {
               actorId: string; actorName: string; state: 'succeeded' | 'failed';
               updatedAt: string; exitCode: number | null }> : [];
           const reviewSources = reviewTaskSources(this.store.db, board[1]!, visibleCardIds);
-          return { ...snapshot, totalCards, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
+          return { ...snapshot, totalCards, dataState: this.dataState, ...(this.hostedAccountsRequired && !this.managerExecutor && { supportsReviewTasks: true }),
             supportsColumnSettings: true, supportsColumnPlan: true, supportsCardDetails: true, supportsCardAgents: true, supportsCardBases: true, supportsPhaseRules: true, supportsCardReleases: true,
             ...(this.hostedAccountsRequired && { teamColumnAgents: true, supportsAgentContext: true }),
             ...(repositoryRequired(this.store.db, board[1]!) && { repositoryBases: true }),
@@ -1772,6 +1778,8 @@ export class TeamCoordinatorHttp {
       const message = sharedPhaseRefusal(error) ?? (error instanceof Error ? error.message : '');
       if (error instanceof ProjectWriteDenied) {
         reply(response, 403, { error: 'Project write is not permitted.' });
+      } else if (error instanceof TeamDataReplaced) {
+        reply(response, 409, { error: 'Team data changed. Reload before retrying.', dataState: this.dataState });
       } else if (message === LIVE_LIMIT || message === LIVE_DENIED || message === LIVE_CHANGED) {
         reply(response, message === LIVE_LIMIT ? 429 : message === LIVE_DENIED ? 403 : 409, { error: message });
       } else if (message === teamPromptFull) {

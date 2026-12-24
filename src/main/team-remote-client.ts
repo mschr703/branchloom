@@ -1237,6 +1237,8 @@ export class TeamRemoteClient {
   private readonly whiteboardDiscarding = new Set<string>();
   private readonly messageSending = new Set<string>();
   private readonly messageDiscarding = new Set<string>();
+  /** Which team data each saved team last answered from. */
+  private readonly dataStates = new Map<string, string>();
   constructor(private readonly connections: TeamConnectionStore,
     private readonly attempts: TeamJoinAttemptStore, private readonly request: typeof fetch = fetch,
     private readonly outbox?: TeamDraftOutboxStore,
@@ -3838,7 +3840,7 @@ export class TeamRemoteClient {
           ...(body && connection.coordinatorUrl.endsWith('/cloud') && /^\/v1\/projects\/[a-f0-9-]{36}\/invitations$/i.test(path)
             ? { 'X-Branchloom-Invite': 'compact-v1' } : {}),
           ...(body ? { 'Content-Type': 'application/json' } : {}) },
-        body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+        body: body ? this.namedState(workspaceId, body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       }, expectedSession && path.endsWith('/prompt-templates') ? async () => {
         await this.checkoutSession(workspaceId, expectedSession);
         if (current && !current()) throw new TeamRemoteAccessDeniedError(403);
@@ -3847,6 +3849,7 @@ export class TeamRemoteClient {
       if (error instanceof TeamRemoteAccessDeniedError) throw error;
       throw new Error('Coordinator is unavailable.');
     }
+    if (response.status === 409) this.learnState(workspaceId, await limitedJson(response.clone(), 2_048).catch(() => null));
     // A hosting service can ask for a confirmed GitHub account before someone gets more rights for code.
     if (response.status === 409 && /\/(?:role|agent-start|result-sharing|repositories)$/.test(path)) {
       const reason = memberGithubReason(record(await limitedJson(response.clone(), 2_048).catch(() => null))?.githubIssue);
@@ -4070,6 +4073,19 @@ export class TeamRemoteClient {
     if (response.status === 400 && path.endsWith('/manager/brief'))
       throw new Error('Choose an enabled Codex CLI agent for the team manager.');
     if (!response.ok) throw new Error(`Coordinator request failed (HTTP ${response.status}).`);
-    return limitedJson(response, maxResponse);
+    const value = await limitedJson(response, maxResponse);
+    if (/\/board(?:\?|$)/.test(path)) this.learnState(workspaceId, value);
+    return value;
+  }
+
+  /** Numbers of cards and settings start over after a restore. Whoever names one also says which team data it came from. */
+  private namedState(workspaceId: string, body: Record<string, unknown>): string {
+    const text = JSON.stringify(body), dataState = this.dataStates.get(workspaceId);
+    return dataState && /"(?:expected|base)\w*Revision":/.test(text) ? JSON.stringify({ ...body, dataState }) : text;
+  }
+
+  private learnState(workspaceId: string, answer: unknown): void {
+    const state = record(answer)?.dataState;
+    if (typeof state === 'string' && UUID.test(state)) this.dataStates.set(workspaceId, state);
   }
 }

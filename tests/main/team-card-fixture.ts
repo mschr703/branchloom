@@ -14,7 +14,7 @@ import type { TeamArchiveChange, TeamArchiveReview } from '../../src/shared/team
 /** One shared card with an owner, an admin, a normal member and a reader on a real local coordinator. */
 export async function teamCardFixture(startAgent?: (cardId: string, agentId: string) => { id: string }) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-card-archive-'));
-  const file = join(root, 'team.sqlite');
+  let file = join(root, 'team.sqlite');
   let store = new StudioStore(file);
   let service = new TeamCoordinatorHttp(store, startAgent);
   onTestFinished(async () => {
@@ -48,11 +48,12 @@ export async function teamCardFixture(startAgent?: (cardId: string, agentId: str
   const decide = (requestId: string, action: 'accept' | 'reject' = 'accept'): TeamArchiveReview => ({
     ...scope, action, requestId, cardId: card.id, expectedArchiveStamp, expectedRevision: 0, mutationId: randomUUID(), confirmed: true,
   });
-  return { get store() { return store; }, projectId, create, card, change, scope, client, raw, address: () => coordinatorUrl, owner, admin, editor, viewer, proposal, decide,
-    async restart() {
+  return { root, get store() { return store; }, projectId, create, card, change, scope, client, raw, address: () => coordinatorUrl, owner, admin, editor, viewer, proposal, decide,
+    /** `next` starts the coordinator with another database, as after a restore. */
+    async restart(next = file) {
       await service.close();
       store.close();
-      store = new StudioStore(file);
+      store = new StudioStore(file = next);
       service = new TeamCoordinatorHttp(store, startAgent);
       coordinatorUrl = await service.start();
     } };
