@@ -37,7 +37,9 @@ const spelled = (folder: string) => {
 /** Paths start at the project, as in the list of files. The folder of this device and of its user say nothing about the mistake. */
 export function cleanTestOutput(output: string, temporary = tmpdir(), home = homedir()): string {
   const address = '(?:file:///?)?(?:/private)?';
-  const copy = new RegExp(`${address}(?:${spelled(temporary)}|[^\\s"'\`()<>]*?)[/\\\\]+branchloom-(?:card|integration)-test-[^/\\\\\\s]+[/\\\\]+(?:copy|checkout)[/\\\\]*`, 'gi');
+  // Windows may name the temporary folder in short, a name like MAXM~1. Programs then still write the long name, and that one can hold a space.
+  const inHome = `(?:${spelled(home)})(?:(?!${spelled(home)})[^\\r\\n"'\`()<>])*?`;
+  const copy = new RegExp(`${address}(?:${spelled(temporary)}|${inHome}|[^\\s"'\`()<>]*?)[/\\\\]+branchloom-(?:card|integration)-test-[^/\\\\\\s]+[/\\\\]+(?:copy|checkout)[/\\\\]*`, 'gi');
   const own = new RegExp(`${address}(?:${spelled(home)})(?=[/\\\\]|["'\`):,\\s]|$)`, 'gi');
   return redactSensitiveText(withoutCodes(output).replace(copy, '').replace(own, '~')).text;
 }

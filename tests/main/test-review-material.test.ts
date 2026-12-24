@@ -93,6 +93,15 @@ describe('what a test wrote', () => {
     expect(cleanTestOutput(`at ${temporary}\\branchloom-integration-test-aB12\\checkout\\src\\price.ts:3`, temporary, home)).toBe('at src\\price.ts:3');
     expect(cleanTestOutput(`at file:///${encodeURI(temporary.replaceAll('\\', '/'))}/branchloom-card-test-1-a/copy/src/price.ts:3`, temporary, home)).toBe('at src/price.ts:3');
   });
+  it('loses the folder of the copy when Windows shortens the name of the temporary folder', () => {
+    const home = ['C:', 'Users', 'Max M'].join('\\'), short = ['C:', 'Users', 'MAXM~1', 'AppData', 'Local', 'Temp'].join('\\');
+    const copy = `${home}\\AppData\\Local\\Temp\\branchloom-card-test-1-a\\copy`;
+    expect(cleanTestOutput(`at ${copy}\\src\\price.ts:3`, short, home)).toBe('at src\\price.ts:3');
+    expect(cleanTestOutput(`at file:///${encodeURI(copy.replaceAll('\\', '/'))}/src/price.ts:3`, short, home)).toBe('at src/price.ts:3');
+    expect(cleanTestOutput(`at ${short}\\branchloom-card-test-1-a\\copy\\src\\price.ts:3`, short, home)).toBe('at src\\price.ts:3');
+    // Another path of the same person in front of it stays its own.
+    expect(cleanTestOutput(`cp ${home}\\a.ts ${copy}\\b.ts`, short, home)).toBe('cp ~\\a.ts b.ts');
+  });
   it('names no home folder', () => {
     expect(cleanTestOutput(`cache ${join(homedir(), 'project', 'x')} and ${['', 'home', 'somebody', 'else', 'y'].join('/')}`).replaceAll('\\', '/')).toBe('cache ~/project/x and [ausgeblendet: privater Benutzerpfad]else/y');
   });
