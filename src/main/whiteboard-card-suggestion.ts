@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MAX_PLACE_WISH, MAX_SUGGESTED_AREAS, MAX_SUGGESTED_CARDS, type CardPlace, type CardPlaceGroup, type CardPlacesInput, type CardPlacesReply } from '../shared/whiteboard-card-places';
@@ -6,7 +6,7 @@ import { MAX_WHITEBOARD_NODES } from '../shared/whiteboard-board-map';
 import { whiteboardInbox } from '../shared/whiteboard-inbox';
 import { whiteboardLevel } from '../shared/whiteboard-levels';
 import type { WhiteboardSnapshot } from '../shared/types';
-import { codexPackagedArgs, resolveAgentLauncher } from './cli';
+import { adviceCall, adviceLauncher } from './advice-call';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { removeFolder } from './remove-folder';
 import { assertSafeModelContext, scanModelContext } from './sensitive-content';
@@ -139,19 +139,12 @@ export async function suggestCardPlaces(store: StudioStore, input: CardPlacesInp
   const open = new Map(waitingCards(store, projectId, board).map(card => [card.id, card]));
   const reply = await askForPlaces({ waiting: [...new Set(cardIds)].flatMap(id => open.get(id) ?? []), board, wish, projectName: store.project(projectId).name,
     titles: new Map(store.snapshot(projectId).cards.map(card => [card.id, card.title])) }, async prompt => {
-    const launcher = resolveAgentLauncher(agent.command);
-    if (!launcher) throw new Error('Die gewählte Codex CLI ist nicht verfügbar.');
+    const launcher = adviceLauncher(agent, 'Die gewählte Codex CLI ist nicht verfügbar.');
     const directory = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-places-'));
     try {
-      const schemaPath = join(directory, 'schema.json'), outputPath = join(directory, 'reply.json');
-      writeFileSync(schemaPath, JSON.stringify(placesSchema));
-      const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
-        '--output-schema', schemaPath, '--output-last-message', outputPath];
-      const model = settings.model ?? agent.model;
-      if (model) args.push('--model', model);
-      if (settings.effort) args.push('--config', `model_reasoning_effort="${settings.effort}"`);
-      await execute({ executable: launcher.executable, args: [...args, '-'], cwd: directory, outputPath, stdin: prompt });
-      const raw = readFileSync(outputPath, 'utf8');
+      const call = adviceCall(agent, launcher, directory, placesSchema, settings);
+      await execute({ ...call, stdin: prompt });
+      const raw = readFileSync(call.outputPath, 'utf8');
       try { return raw.length > MAX_ANSWER ? null : JSON.parse(raw) as unknown; } catch { return null; }
     } finally {
       removeFolder(directory);

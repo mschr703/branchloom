@@ -2,14 +2,22 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import type { PlannerInvocation } from '../../src/main/workflow-planner';
+import { executePlanner, type PlannerExecutor, type PlannerInvocation } from '../../src/main/workflow-planner';
+import { claudeFailures } from '../../src/shared/claude-failures';
+import { claudeStandIn } from './claude-stand-in';
 import { planningPaths, planningProject, type Profile } from './planning-paths';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
+/** What lay in the folder of a call when it started. The folder is gone afterwards. */
+const files = new Map<string, string[]>();
 async function started(name: string, profile: Profile): Promise<PlannerInvocation> {
   let call: PlannerInvocation | undefined;
-  await expect(planningPaths[name]!(planningProject(profile), async invocation => { call ??= invocation; throw Error('Synthetic stop'); })).rejects.toThrow();
+  await expect(planningPaths[name]!(planningProject(profile), async invocation => {
+    call ??= invocation;
+    files.set(invocation.cwd, readdirSync(invocation.cwd));
+    throw Error('Synthetic stop');
+  })).rejects.toThrow();
   if (!call) throw Error('Nothing was started.');
   return call;
 }
@@ -55,5 +63,36 @@ describe.each(Object.keys(planningPaths))('%s', name => {
     expect(executable).toBe(command);
     expect(args[0]).toBe('--no-daemon');
     expect(args.indexOf('exec')).toBeGreaterThan(0);
+  });
+
+  it('asks Claude Code without tools and leaves nothing in its folder', async () => {
+    const { args, claude, cwd } = await started(name, { kind: 'claude', own: 'model-of-the-profile', model: 'chosen-model', effort: 'xhigh' });
+    expect([given(args, '--model'), given(args, '--effort')]).toEqual([['chosen-model'], ['xhigh']]);
+    expect([given(args, '--tools'), given(args, '--setting-sources'), given(args, '--permission-mode')]).toEqual([[''], [''], ['dontAsk']]);
+    expect(args).toEqual(expect.arrayContaining(['-p', '--safe-mode', '--strict-mcp-config', '--no-session-persistence']));
+    expect(args).not.toContain('exec');
+    expect(claude).toEqual({ patient: true });
+    expect(files.get(cwd)).toEqual([]);
+  });
+
+  it('takes the model of a Claude Code profile and says nothing about a level nobody chose', async () => {
+    const { args } = await started(name, { kind: 'claude', own: 'model-of-the-profile', model: null, effort: null });
+    expect([given(args, '--model'), given(args, '--effort')]).toEqual([['model-of-the-profile'], []]);
+  });
+
+  it('says what keeps Claude Code from answering', async () => {
+    const { command, starts } = claudeStandIn('signed out');
+    await expect(planningPaths[name]!(planningProject({ kind: 'claude', command, model: null, effort: null }), executePlanner)).rejects.toThrow(claudeFailures.login);
+    expect(starts()).toHaveLength(1);
+  });
+
+  it('starts no program whose limits nobody has checked', async () => {
+    const execute = vi.fn<PlannerExecutor>();
+    await expect((async () => planningPaths[name]!(planningProject({ kind: 'gemini', model: null, effort: null }), execute))()).rejects.toThrow();
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('says when Claude Code is not on this device', async () => {
+    await expect(planningPaths[name]!(planningProject({ kind: 'claude', command: 'synthetic-claude-that-is-not-there', model: null, effort: null }), executePlanner)).rejects.toThrow(claudeFailures.missing);
   });
 });

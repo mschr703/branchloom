@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { isAdviceProgram } from '../../shared/advice';
 import type { AgentDetection, AgentPreset, ColumnEffort } from '../../shared/types';
 import { languageLocale, type LanguagePreference } from '../language';
 import { managerGap } from '../manager-gap';
 import { useUiLanguage } from '../ui-language';
 import { agentKindName } from './AgentIdentity';
 import { levelName } from './AgentSetup';
-import { agentLabels } from './agent-language';
+import { agentLabels, installHint } from './agent-language';
 import { managerGapText } from './manager-gap-language';
 import './manager-gap.css';
 
@@ -99,23 +100,23 @@ export function ManagerGap({ agentId, usable, level, agents: given, checked = fa
   const gap = managerGap(agentId, agents, usable, level);
   const absent = !gap && Boolean(agentId) && missing === agentId;
   const others = usable.filter(id => id !== agentId);
-  const programs = [...new Set(agents.filter(agent => agent.enabled && agent.kind !== 'codex').map(agent => agentKindName(agent.kind, language)))];
+  const programs = [...new Set(agents.filter(agent => agent.enabled && !isAdviceProgram(agent.kind)).map(agent => agentKindName(agent.kind, language)))];
   const chosenOff = gap?.cause === 'off' ? [gap.agent] : [];
   const off = usable.length ? chosenOff
-    : [...chosenOff, ...agents.filter(agent => !agent.enabled && agent.kind === 'codex' && agent.id !== agentId)].slice(0, 3);
+    : [...chosenOff, ...agents.filter(agent => !agent.enabled && isAdviceProgram(agent.kind) && agent.id !== agentId)].slice(0, 3);
 
   function sentence() {
     if (!gap) return null;
     if (gap.cause === 'removed') return t('Der gewählte Agent ist auf diesem Gerät nicht mehr eingerichtet.');
     const { name, kind } = gap.agent;
     if (gap.cause === 'off') return t('{0} ist unter „Agenten“ ausgeschaltet.', name);
-    if (gap.cause === 'setup') return t('{0} hat eigene Startoptionen oder ein eigenes Programm. Hier geht nur ein Codex-Standardprofil.', name);
+    if (gap.cause === 'setup') return t('{0} hat eigene Startoptionen oder ein eigenes Programm. Hier geht nur ein Standardprofil mit Codex oder Claude Code.', name);
     if (gap.cause === 'level') return t('{0} ist auf die Denkstufe {1} eingestellt. Die steht hier nicht zur Wahl.', name, levelName(level!, language));
-    return t('{0} kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI.', programLabel(name, kind, language));
+    return t('{0} kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI und Claude Code.', programLabel(name, kind, language));
   }
   const lines = [
     sentence(),
-    absent && label('installCodex'),
+    absent && label(installHint(agents.filter(agent => agent.id === agentId).map(agent => agent.kind))),
     gap && others.length > 0 && !replaced && t(gap.cause === 'off' ? 'Schalte ihn ein oder wähle einen anderen. Von selbst springt keiner ein.'
       : 'Wähle einen anderen Agenten. Von selbst springt keiner ein.'),
     !usable.length && gap?.cause !== 'program' && programs.length > 0 &&

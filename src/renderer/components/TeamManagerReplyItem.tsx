@@ -8,10 +8,11 @@ import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { TeamManagerReply } from '../../main/team-manager-replies';
+import type { TeamManagerSettings } from '../../main/team-manager-settings';
 import type { TeamManagerReplySource } from '../../main/team-manager-replies';
 
 /** A cited model suggestion remains visually distinct from human conversation. */
-export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, onLoadSource, onPropose, onOpenCard, organize, change, sketch }: {
+export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, onLoadSource, onPropose, onOpenCard, organize, change, sketch, manager }: {
   reply: TeamManagerReply;
   visibleMessageIds: ReadonlySet<string>;
   onOpenSource: (messageId: string) => void;
@@ -24,6 +25,8 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
   change?: ReactNode;
   /** The drawing with its way to the whiteboard. */
   sketch?: ReactNode;
+  /** Today's manager. The team does not record which program wrote an answer. */
+  manager?: Pick<TeamManagerSettings, 'agentId' | 'agentKind'> | null;
 }) {
   const language = useUiLanguage();
   const t = managerReplyLabel(language);
@@ -51,7 +54,8 @@ export function TeamManagerReplyItem({ reply, visibleMessageIds, onOpenSource, o
   return <li className="team-manager-reply" data-manager-reply-id={reply.id}>
     <span className="team-discussion-avatar" aria-hidden="true"><BranchloomMark /></span>
     <div className="team-discussion-entry">
-      <div className="team-discussion-meta"><strong>{t('manager')} · <AgentIdentity name={reply.agentName} kind="codex" role="management" /></strong>
+      <div className="team-discussion-meta"><strong>{t('manager')} · <AgentIdentity name={reply.agentName} agentId={reply.agentId}
+        kind={manager && manager.agentId === reply.agentId ? manager.agentKind : undefined} role="management" /></strong>
         <time dateTime={reply.createdAt} title={new Date(reply.createdAt).toLocaleString(locale)}>
           {new Date(reply.createdAt).toLocaleTimeString(locale, { timeStyle: 'short' })}</time></div>
       <p className="team-manager-reply-question">{t('asked')} {reply.question}</p>

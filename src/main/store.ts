@@ -1714,8 +1714,9 @@ export class StudioStore {
   saveWorkflowAgentSettings(input: WorkflowAgentSettings): WorkflowAgentSettings {
     if (input.agentId !== null && (typeof input.agentId !== 'string' || !this.agent(input.agentId).enabled)) throw new Error('Choose an enabled workflow agent');
     if (input.model !== null && (typeof input.model !== 'string' || !input.model.trim() || input.model.length > 200 || /[\r\n\0]/.test(input.model))) throw new Error('Invalid workflow model');
-    // Extra High belongs to a named model. The isolated launcher refuses it without one.
-    if (input.effort !== null && (!deviceManagerEfforts.includes(input.effort) || (input.effort === 'xhigh' && !(input.model ?? (input.agentId && this.agent(input.agentId).model)))))
+    // With Codex, Extra High belongs to a named model. The isolated launcher refuses it without one.
+    const agent = input.agentId ? this.agent(input.agentId) : null;
+    if (input.effort !== null && (!deviceManagerEfforts.includes(input.effort) || (input.effort === 'xhigh' && agent?.kind !== 'claude' && !(input.model ?? agent?.model))))
       throw new Error('Invalid workflow effort');
     const value: WorkflowAgentSettings = { agentId: input.agentId, model: input.model?.trim() ?? null, effort: input.effort };
     this.db.prepare("INSERT INTO settings VALUES ('workflow_agent', ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json").run(json(value));

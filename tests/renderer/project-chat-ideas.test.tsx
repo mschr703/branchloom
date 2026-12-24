@@ -104,7 +104,7 @@ it('keeps the way to the ideas after a restart, but not once the project is shar
 
 const waiting = ['Bremse quietscht', 'Musik?', 'Weichen umstellen'].map((title, index) => ({ id: 'i' + (index + 1), title, column: 'Ideen', columnId: 'ideas', priority: 'none' as const, after: [] }));
 const collection: ProjectPlanningState = { status: 'idle', digest: 'first', cards: waiting, completed: 0, covered: 0, batches: 1, total: 2, excluded: { archived: 0, completed: 0, locked: 0 },
-  canApply: true, canPlan: true, agents: [{ id: 'codex', name: 'Codex', model: null }], preferredAgentId: 'codex', suggestions: [], unclassified: [], ideaColumns: [{ id: 'todo', name: 'To Do' }] };
+  canApply: true, canPlan: true, agents: [{ id: 'codex', name: 'Codex', kind: 'codex', model: null }], preferredAgentId: 'codex', suggestions: [], unclassified: [], ideaColumns: [{ id: 'todo', name: 'To Do' }] };
 
 it.each([
   ['every waiting idea', undefined, ['Bremse quietscht', 'Musik?', 'Weichen umstellen']],

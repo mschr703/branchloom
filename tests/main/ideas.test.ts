@@ -695,9 +695,9 @@ describe('ideas room', () => {
     expect(() => validateIdeaReply({ reply: 'Hi', suggestedTitle: '', suggestedBody: '', suggestedCategory: 'urgent' })).toThrow('category');
     await expect(discussIdea(store, { projectId: project.id, title: '', body: '', category: 'idea', turns: [{ role: 'assistant', text: 'Hi' }] }, async () => undefined)).rejects.toThrow('last idea turn');
     await expect(discussIdea(store, { projectId: project.id, title: '', body: '', category: 'idea', turns: Array.from({ length: 13 }, () => ({ role: 'user', text: 'x' })) }, async () => undefined)).rejects.toThrow('1-12 turns');
-    const otherAgent = store.saveAgent({ name: 'Other', kind: 'claude', command: process.execPath, args: [], model: null, enabled: true });
+    const otherAgent = store.saveAgent({ name: 'Other', kind: 'gemini', command: process.execPath, args: [], model: null, enabled: true });
     store.saveWorkflowAgentSettings({ agentId: otherAgent.id, model: null, effort: null });
-    await expect(discussIdea(store, { projectId: project.id, title: '', body: '', category: 'idea', turns: [{ role: 'user', text: 'Hi' }] }, async () => undefined)).rejects.toThrow('nur Codex CLI');
+    await expect(discussIdea(store, { projectId: project.id, title: '', body: '', category: 'idea', turns: [{ role: 'user', text: 'Hi' }] }, async () => undefined)).rejects.toThrow('nur Codex CLI und Claude Code');
     store.close();
   });
 });

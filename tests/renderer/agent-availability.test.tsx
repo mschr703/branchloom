@@ -139,14 +139,14 @@ it('requires a separate decision for an incompatible inherited design profile an
   const profile = { ...agent, kind: 'codex' as const, command: 'codex' };
   const old = { ...profile, id: 'old', args: ['--extra'] };
   const settings = { workflowId: old.id, overrideId: null, settings: { agentId: old.id }, codexStatus: 'found',
-    designSkill: { launcher: true, eligible: [profile.id], inherited: null } };
+    designSkill: { missing: [], eligible: [profile.id], inherited: null } };
   const api = { conversationAgent: vi.fn().mockResolvedValue(settings), onReady: vi.fn(), saveWorkflowAgentSettings: vi.fn(),
     saveConversationAgent: vi.fn().mockResolvedValue({ ...settings, settings: { agentId: profile.id }, overrideId: profile.id }) };
   const f = setup(api);
   await f.render(<ConversationAgentSetup agents={[old, profile]} onReadyChange={api.onReady}
     scope={{ role: 'design', projectId: 'p' }} disabled={false} />);
   expect(api.onReady).toHaveBeenLastCalledWith(false);
-  expect(f.host.textContent).toContain('Codex-Standardprofil');
+  expect(f.host.textContent).toContain('Standardprofil mit Codex oder Claude Code');
   expect(f.host.querySelector<HTMLOptionElement>('option[value=old]')?.disabled).toBe(true);
   expect(f.host.querySelector<HTMLOptionElement>('option[value=""]')?.disabled).toBe(true);
   expect(api.saveConversationAgent).not.toHaveBeenCalled();
@@ -155,4 +155,25 @@ it('requires a separate decision for an incompatible inherited design profile an
   expect(api.saveConversationAgent).toHaveBeenCalledExactlyOnceWith({ scope: { role: 'design', projectId: 'p' }, agentId: 'a' });
   expect(api.onReady).toHaveBeenLastCalledWith(true);
   expect(api.saveWorkflowAgentSettings).not.toHaveBeenCalled();
+});
+
+it('keeps a chosen Claude Code for the design skill, although only the standard command codex is missing', async () => {
+  const codex = { ...agent, id: 'codex', name: 'Second', kind: 'codex' as const, command: 'codex' };
+  const settings = { workflowId: null, overrideId: agent.id, settings: { agentId: agent.id }, codexStatus: 'missing', claudeStatus: 'found',
+    designSkill: { missing: ['codex'], eligible: [agent.id, codex.id], inherited: null } };
+  const api = { conversationAgent: vi.fn().mockResolvedValue(settings), onReady: vi.fn() };
+  const f = setup(api);
+  const render = () => f.render(<ConversationAgentSetup agents={[agent, codex]} onReadyChange={api.onReady}
+    scope={{ role: 'design', projectId: 'p' }} disabled={false} />);
+  await render();
+  expect(api.onReady).toHaveBeenLastCalledWith(true);
+  expect(f.host.querySelector('summary')?.textContent).toContain('Claude Code');
+  expect(f.host.querySelector<HTMLOptionElement>('option[value=a]')?.disabled).toBe(false);
+  const other = f.host.querySelector<HTMLOptionElement>('option[value=codex]')!;
+  expect(other.disabled).toBe(true);
+  expect(other.textContent).toContain('„codex“');
+  api.conversationAgent.mockResolvedValue({ ...settings, claudeStatus: 'missing', designSkill: { ...settings.designSkill, missing: ['claude'] } });
+  await f.click('.ideas-agent-controls .text-button:last-child');
+  expect(api.onReady).toHaveBeenLastCalledWith(false);
+  expect(f.host.querySelector('[role=status]')?.textContent).toContain('„claude“');
 });

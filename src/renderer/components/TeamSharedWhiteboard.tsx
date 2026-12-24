@@ -1751,7 +1751,7 @@ function WhiteboardSession({ workspaceId, projectId, memberId, board, canEdit, c
       </WhiteboardTools>
       {hasTray && !sketching && <WhiteboardInbox team inbox={tray} blocked={trayBlocked} busy={trayBusy || !writable} placed={placedCard} onOpenCard={onOpenCard}
         onPlace={cardId => void placeCard(cardId)} onHide={(cardIds, hidden) => void hideCards(cardIds, hidden)}>
-        {found => <>{whole.columnSetsEnabled && <WhiteboardPlaces team places={placesHere} cards={found} blocked={placesBlocked}><TeamPlacesRecipient places={places} /></WhiteboardPlaces>}{boardMap}</>}</WhiteboardInbox>}
+        {found => <>{whole.columnSetsEnabled && <WhiteboardPlaces team provider={places.provider} places={placesHere} cards={found} blocked={placesBlocked}><TeamPlacesRecipient places={places} /></WhiteboardPlaces>}{boardMap}</>}</WhiteboardInbox>}
       <div className="team-wb-canvas" tabIndex={0} ref={canvasRef} {...connector.canvasProps} aria-label={t('Whiteboard-Zeichenfläche')}
         onKeyDownCapture={event => {
           if (!(event.target instanceof HTMLElement) || !event.target.matches('.react-flow__node') || event.nativeEvent.isComposing) return;

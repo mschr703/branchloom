@@ -72,9 +72,9 @@ describe('read-only wireframe proposal', () => {
     const other = store.createProject({ name: 'Other', path: otherPath });
     let calls = 0;
     await expect(proposeCardWireframe(store, { projectId: other.id, cardId: key.cardId }, async () => { calls++; })).rejects.toThrow('gehört nicht');
-    const claude = store.saveAgent({ name: 'Claude', kind: 'claude', command: process.execPath, args: [], model: null, enabled: true });
-    store.saveWorkflowAgentSettings({ agentId: claude.id, model: null, effort: null });
-    await expect(proposeCardWireframe(store, key, async () => { calls++; })).rejects.toThrow('nur Codex CLI');
+    const gemini = store.saveAgent({ name: 'Gemini', kind: 'gemini', command: process.execPath, args: [], model: null, enabled: true });
+    store.saveWorkflowAgentSettings({ agentId: gemini.id, model: null, effort: null });
+    await expect(proposeCardWireframe(store, key, async () => { calls++; })).rejects.toThrow('nur Codex CLI und Claude Code');
     expect(calls).toBe(0);
     store.close();
   });

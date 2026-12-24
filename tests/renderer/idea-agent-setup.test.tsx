@@ -181,7 +181,7 @@ it('allows retry and profile setup without treating a missing profile as ready o
   await ui.open();
   expect(ui.panel().querySelector('[role=alert]')?.textContent).toContain('nicht geladen');
   await act(async () => ui.panel().querySelector<HTMLButtonElement>('button.text-button')!.click());
-  expect(ui.panel().textContent).toContain('aktives Codex-CLI-Profil');
+  expect(ui.panel().textContent).toContain('aktives Profil mit Codex CLI oder Claude Code');
   expect(ui.select()).toBeNull();
   const setup = ui.panel().querySelector<HTMLButtonElement>('.project-agent-open-agents')!;
   expect(document.activeElement).toBe(setup);
@@ -335,7 +335,7 @@ it('points a first user without an enabled Codex profile to agent setup without 
   const root = createRoot(host);
   try {
     await act(async () => { root.render(<IdeaAgentSetup agents={[]} onReadyChange={onReadyChange} onOpenAgents={onOpenAgents} />); });
-    expect(host.textContent).toContain('Lege unter „Agenten“ ein aktives Codex-CLI-Profil an');
+    expect(host.textContent).toContain('Lege unter „Agenten“ ein aktives Profil mit Codex CLI oder Claude Code an');
     expect(onReadyChange).toHaveBeenCalledWith(false);
     await act(async () => { host.querySelector<HTMLButtonElement>('button')!.click(); });
     expect(onOpenAgents).toHaveBeenCalledOnce();
@@ -366,7 +366,7 @@ it('keeps an unsent question and blocks model work until a Codex profile is expl
       onOpenCard={() => undefined} />); });
     await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('.ideas-note-foot button')]
       .find((button) => button.textContent?.includes('Weiterdenken'))!.click(); });
-    expect(host.querySelector('.ideas-agent-setup')?.textContent).toContain('fehlt ein aktiver Codex-Workflow-Agent');
+    expect(host.querySelector('.ideas-agent-setup')?.textContent).toContain('fehlt ein aktiver Workflow-Agent mit Codex oder Claude Code');
     const message = host.querySelector<HTMLTextAreaElement>('.ideas-ask textarea')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(message, 'How should this work?');
@@ -492,9 +492,9 @@ it('says that the chosen agent is off and answers with it again only after it wa
 it('offers a switched off Codex profile where no agent can answer, and names what the others can do', async () => {
   const saveAgent = vi.fn(async (input: object) => input);
   const { host, render } = await notes(saveAgent);
-  await render([{ ...snapshot.agents[0]!, name: 'Nora', enabled: false }, { ...other, id: 'kim', name: 'Kim', kind: 'claude', command: 'claude' }]);
-  expect(host.textContent).toContain('Claude Code kann Karten bearbeiten, das hier aber noch nicht übernehmen.');
-  expect(host.textContent).not.toContain('Lege unter „Agenten“ ein aktives Codex-CLI-Profil an');
+  await render([{ ...snapshot.agents[0]!, name: 'Nora', enabled: false }, { ...other, id: 'kim', name: 'Kim', kind: 'gemini', command: 'gemini' }]);
+  expect(host.textContent).toContain('Gemini CLI kann Karten bearbeiten, das hier aber noch nicht übernehmen.');
+  expect(host.textContent).not.toContain('Lege unter „Agenten“ ein aktives Profil mit Codex CLI oder Claude Code an');
   expect([...host.querySelectorAll('.manager-gap button')].map(button => button.textContent)).toEqual(['Nora einschalten']);
   await act(async () => host.querySelector<HTMLButtonElement>('.manager-gap button')!.click());
   expect(host.querySelector('.manager-gap')).toBeNull();
@@ -524,3 +524,60 @@ async function notes(saveAgent: unknown) {
   });
   return { host, render };
 }
+
+const claude = { ...snapshot.agents[0]!, id: 'claude-one', name: 'Claude Code', kind: 'claude' as const, command: 'claude' };
+
+it('lets Claude Code answer in the project chat with a level of its own and names the program', async () => {
+  const ui = projectSetup();
+  ui.workflowAgentSettings.mockResolvedValue({ ...current, codexStatus: 'found', claudeStatus: 'found' } as WorkflowAgentSettings);
+  await ui.render([claude, ...snapshot.agents]);
+  // The choice from before stays, although Claude Code comes first in the list.
+  expect(ui.trigger().title).toContain('Local Codex über Codex');
+  await ui.open();
+  expect(ui.select().value).toBe('codex-one');
+  await ui.choose(claude.id);
+  const level = ui.panel().querySelector<HTMLSelectElement>('.agent-setup-level select')!;
+  expect([...level.options].map(option => option.value)).toEqual(['', 'low', 'medium', 'high', 'xhigh']);
+  await act(async () => { level.value = 'xhigh'; level.dispatchEvent(new Event('change', { bubbles: true })); });
+  await ui.save();
+  expect(ui.saveWorkflowAgentSettings).toHaveBeenCalledExactlyOnceWith({ agentId: claude.id, model: null, effort: 'xhigh' });
+  expect(ui.trigger().title).toContain('Claude Code über Claude Code');
+  expect(ui.ready).toHaveBeenLastCalledWith(true);
+});
+
+it('names a missing program in the project chat before anything is sent and keeps the other one usable', async () => {
+  const ui = projectSetup();
+  ui.workflowAgentSettings.mockResolvedValue({ ...empty, agentId: claude.id, codexStatus: 'found', claudeStatus: 'missing' } as WorkflowAgentSettings);
+  await ui.render([claude, ...snapshot.agents]);
+  expect(ui.ready).toHaveBeenLastCalledWith(false);
+  await ui.open();
+  expect(ui.panel().textContent).toContain('findet Claude Code auf diesem Gerät nicht');
+  expect(ui.select().querySelector<HTMLOptionElement>('option[value=claude-one]')!.disabled).toBe(true);
+  await ui.choose('codex-one');
+  await ui.save();
+  expect(ui.ready).toHaveBeenLastCalledWith(true);
+  expect(ui.saveWorkflowAgentSettings).toHaveBeenCalledExactlyOnceWith({ ...empty, agentId: 'codex-one' });
+});
+
+it.each([
+  ['Codex where both are there', 'found', 'found', 'codex-one', null],
+  ['Claude Code where only that is there', 'missing', 'found', 'claude-one', null],
+  ['Codex where only that is there', 'found', 'missing', 'codex-one', null],
+  ['nothing without a program', 'missing', 'missing', undefined, 'findet weder die Codex CLI noch Claude Code'],
+] as const)('suggests %s to somebody who has not chosen yet', async (_, codexStatus, claudeStatus, suggested, hint) => {
+  const saveWorkflowAgentSettings = vi.fn();
+  vi.stubGlobal('studio', { workflowAgentSettings: vi.fn().mockResolvedValue({ ...empty, codexStatus, claudeStatus }), saveWorkflowAgentSettings });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  for (const context of ['ideas', 'task'] as const) {
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<IdeaAgentSetup context={context} agents={[claude, ...snapshot.agents]} onReadyChange={vi.fn()} />));
+      expect(host.querySelector('select')?.value).toBe(suggested);
+      if (hint) expect(host.textContent).toContain(hint);
+      else expect(host.textContent).not.toContain('findet');
+      expect(window.studio.workflowAgentSettings).toHaveBeenLastCalledWith('codex');
+    } finally { await act(async () => root.unmount()); }
+  }
+  expect(saveWorkflowAgentSettings).not.toHaveBeenCalled();
+});

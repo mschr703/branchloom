@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { canAdvise } from '../../shared/advice';
 import type { AgentDetection, AgentPreset } from '../../shared/types';
 import { useUiLanguage } from '../ui-language';
 import { agentLabels } from './agent-language';
@@ -19,7 +20,7 @@ export function ConversationPrograms({ agents, checks, onChecked, disabled }: Pr
   const t = agentLabels(useUiLanguage());
   const [detecting, setDetecting] = useState(false);
   const [failure, setFailure] = useState(false);
-  const enabled = agents.filter(agent => agent.enabled && agent.kind === 'codex');
+  const enabled = agents.filter(canAdvise);
   const programs = [...new Map(enabled.map(agent => [agent.command, agent])).values()];
 
   async function check(version = false) {
@@ -44,7 +45,7 @@ export function ConversationPrograms({ agents, checks, onChecked, disabled }: Pr
     {programs.map(agent => {
       const match = checks.find(item => item.profileId === agent.id && item.kind === agent.kind && item.command === agent.command);
       return <div key={JSON.stringify([agent.id, agent.command])} className="conversation-program">
-        <strong>{agent.command === 'codex' ? 'Codex CLI' : agent.name}</strong>
+        <strong>{agent.command !== agent.kind ? agent.name : agent.kind === 'codex' ? 'Codex CLI' : 'Claude Code'}</strong>
         {match ? <AgentProgramHelp item={match} detecting={disabled || detecting} onRecheck={check} /> : <small>{t('unchecked')}</small>}
       </div>;
     })}

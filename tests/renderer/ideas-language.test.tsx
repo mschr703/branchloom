@@ -29,5 +29,5 @@ it.each([
   </UiLanguageContext.Provider>);
   expect(shared).not.toContain('README');
   expect(shared).toContain('300');
-  expect(shared).not.toContain('Welche Daten gehen an Codex?');
+  expect(shared).not.toContain('Welche Daten gehen an den Agenten?');
 });

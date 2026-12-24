@@ -25,9 +25,9 @@ import { discussWhiteboardSelection } from '../../src/main/whiteboard-discussion
 import { proposeCardWireframe } from '../../src/main/wireframe-proposal';
 import { proposeWorkflow, type PlannerExecutor } from '../../src/main/workflow-planner';
 
-export type Profile = { command?: string; own?: string; model: string | null; effort: 'low' | 'medium' | 'high' | 'xhigh' | null };
+export type Profile = { kind?: 'codex' | 'claude' | 'gemini'; command?: string; own?: string; model: string | null; effort: 'low' | 'medium' | 'high' | 'xhigh' | null };
 
-export function planningProject({ command = process.execPath, own, model, effort }: Profile) {
+export function planningProject({ kind = 'codex', command = process.execPath, own, model, effort }: Profile) {
   const root = mkdtempSync(join(tmpdir(), 'branchloom-planning-profile-')), path = join(root, 'project');
   mkdirSync(path);
   writeFileSync(join(path, 'package.json'), JSON.stringify({ name: 'synthetic', scripts: { dev: 'vite' } }));
@@ -37,7 +37,7 @@ export function planningProject({ command = process.execPath, own, model, effort
   onTestFinished(() => { store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 3 }); });
   const projectId = store.createProject({ name: 'Synthetic', path }).id;
   const [cardId] = ['Menü bauen', 'Menü prüfen'].map(title => store.createCard({ projectId, columnId: store.snapshot(projectId).columns[0]!.id, title }).id);
-  const agentId = store.saveAgent({ name: 'Synthetic Codex', kind: 'codex', command, args: [], model: own ?? null, enabled: true }).id;
+  const agentId = store.saveAgent({ name: 'Synthetic planner', kind, command, args: [], model: own ?? null, enabled: true }).id;
   return { store, projectId, cardId: cardId!, agentId, model, effort };
 }
 type Fixture = ReturnType<typeof planningProject>;

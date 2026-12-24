@@ -4071,7 +4071,7 @@ export class TeamRemoteClient {
     if (response.status === 502 && path.endsWith('/manager/brief'))
       throw new Error('Team manager returned an invalid answer. Try again.');
     if (response.status === 400 && path.endsWith('/manager/brief'))
-      throw new Error('Choose an enabled Codex CLI agent for the team manager.');
+      throw new Error('Choose an enabled Codex CLI or Claude Code agent for the team manager.');
     if (!response.ok) throw new Error(`Coordinator request failed (HTTP ${response.status}).`);
     const value = await limitedJson(response, maxResponse);
     if (/\/board(?:\?|$)/.test(path)) this.learnState(workspaceId, value);

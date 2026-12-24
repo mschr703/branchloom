@@ -1,10 +1,12 @@
 import type { TeamProjectMessageResult } from './team-project-discussion';
+import type { AdviceProgram } from './advice';
 import type { DeviceManagerEffort } from './device-manager';
 import type { WhiteboardChange } from './whiteboard-changes';
 
 /** Display information and a local freshness check. Never a remote profile identifier. */
 export interface TeamWhiteboardManager {
   name: string;
+  kind: AdviceProgram;
   model: string | null;
   effort: DeviceManagerEffort | null;
   key: string;

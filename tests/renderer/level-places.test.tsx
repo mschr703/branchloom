@@ -37,8 +37,17 @@ it('keeps every level of a card run selectable unless the model is known to lack
   expect(at('antigravity', null, null)).toEqual({ levels: upToMax, problem: null });
   expect(at('gemini', 'flash', null)).toEqual({ levels: [], problem: 'provider' });
   expect(at('custom', null, null)).toEqual({ levels: [], problem: 'provider' });
-  // Elsewhere only Codex can answer, and only with a proven level.
-  expect(levelChoices({ kind: 'claude', model: 'opus', effort: null, models })).toEqual({ levels: [], problem: 'provider' });
+});
+
+it('offers a manager the levels of both programs that can answer', () => {
+  const at = (kind: AgentPreset['kind'], model: string | null, effort: ColumnEffort | null) => levelChoices({ kind, model, effort, models });
+  // Codex needs a proven level.
+  expect(at('codex', 'model-a', 'high')).toEqual({ levels: ['low', 'high', 'xhigh'], problem: null });
+  expect(at('codex', null, null)).toEqual({ levels: [], problem: 'model' });
+  // Claude Code takes its own levels with any model.
+  expect(at('claude', null, 'max')).toMatchObject({ levels: upToMax, problem: 'unreported' });
+  expect(at('claude', 'opus', null)).toEqual({ levels: upToMax, problem: null });
+  expect(at('gemini', 'flash', null)).toEqual({ levels: [], problem: 'provider' });
 });
 
 it('offers a review the levels that both reading reviewers can start', () => {

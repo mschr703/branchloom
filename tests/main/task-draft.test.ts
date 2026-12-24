@@ -87,9 +87,9 @@ describe('task discussion', () => {
     expect(() => validateTaskDraftReply({ reply: 'x', ready: true, specTitle: 'x', specDescription: '' })).toThrow();
     const { store, project } = fixture();
     await expect(discussTaskDraft(store, { projectId: project.id, turns: [{ role: 'assistant', text: 'hello' }] }, async () => undefined)).rejects.toThrow('last task turn');
-    const claude = store.saveAgent({ name: 'Claude', kind: 'claude', command: process.execPath, args: [], model: null, enabled: true });
-    store.saveWorkflowAgentSettings({ agentId: claude.id, model: null, effort: null });
-    await expect(discussTaskDraft(store, { projectId: project.id, turns: [{ role: 'user', text: 'hello' }] }, async () => undefined)).rejects.toThrow('nur Codex CLI');
+    const gemini = store.saveAgent({ name: 'Gemini', kind: 'gemini', command: process.execPath, args: [], model: null, enabled: true });
+    store.saveWorkflowAgentSettings({ agentId: gemini.id, model: null, effort: null });
+    await expect(discussTaskDraft(store, { projectId: project.id, turns: [{ role: 'user', text: 'hello' }] }, async () => undefined)).rejects.toThrow('nur Codex CLI und Claude Code');
     store.close();
   });
 });

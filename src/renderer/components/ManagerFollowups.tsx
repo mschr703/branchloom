@@ -6,6 +6,7 @@ import { automaticDailyLimit, followupMinutes, type FollowupAction, type Followu
   type FollowupSource, type FollowupView } from '../../shared/manager-followup';
 import { languageLocale } from '../language';
 import { includeTokens } from '../token-usage';
+import { withProgram } from './AgentIdentity';
 import { useUiLanguage } from '../ui-language';
 import { displayTokens } from './activity-language';
 import { followupLabels } from './manager-followup-language';
@@ -197,7 +198,7 @@ export function ManagerFollowups({ settings, board, members = [], onOpenRun, onO
         {!view.profiles.length ? <p>{t('configure')}</p> : <>
           {!suspended && <>
             {view.profiles.map(profile => <div key={profile.role}>
-              <strong>{t(profile.role)} · <bdi>{profile.name}</bdi> · Codex{profile.model && ' · ' + profile.model}</strong>
+              <strong>{t(profile.role)} · <bdi>{withProgram(profile.name, profile.kind, language)}</bdi>{profile.model && ' · ' + profile.model}</strong>
               {profile.criteria.map(line => <small key={line} dir="auto">{line}</small>)}
               {profile.guidance && <small dir="auto">{profile.guidance}</small>}
             </div>)}

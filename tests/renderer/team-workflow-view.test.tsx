@@ -255,7 +255,7 @@ it.each([false, true])('transfers a manager goal with an optional private answer
   const f = templates('owner');
   const managerScope = { workspaceId: scope.workspaceId, projectId: scope.projectId, memberId: scope.expectedMemberId };
   const profile = { ...managerScope, revision: 1, agentId: 'local', attempts: 0, limit: 5,
-    profiles: [{ id: 'local', name: 'Lou', model: null }] };
+    profiles: [{ id: 'local', name: 'Lou', kind: 'codex', model: null }] };
   const question = 'Eine neue Seite entwickeln';
   const answer = 'Die Abnahme gehört zum letzten Schritt.';
   f.api.teamManagerCoordination.mockResolvedValue({ ...scope, groups: [], proposals: [], canManage: true, canAnalyze: false });
@@ -274,7 +274,7 @@ it.each([false, true])('transfers a manager goal with an optional private answer
   await act(async () => f.root.render(<Manager />));
   if (answered) {
     await f.click('Vorschau ansehen');
-    await f.click('An Codex senden');
+    await f.click('An den Agenten senden');
   }
   await f.click('Gespräch als Plan entwerfen');
   const request = answered ? question + '\n\n' + answer : question;

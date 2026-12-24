@@ -12,7 +12,8 @@ import { usesDescriptions } from '../../shared/device-manager-cli';
 import { managerFactLines } from '../../shared/manager-memory';
 import { includeTokens, type TokenTotals } from '../token-usage';
 import { activityFormats, activityText, displayTokens } from './activity-language';
-import { agentRoleName } from './AgentIdentity';
+import { agentRoleName, withProgram } from './AgentIdentity';
+import { claudeReason } from '../claude-reason';
 import { AgentSetupLine, levelName } from './AgentSetup';
 import { ModelAnswerText } from './ModelAnswerText';
 import { DescriptionChoice, SuppliedDescriptions } from './ManagerDescriptions';
@@ -125,7 +126,7 @@ function Projection({ preview }: { preview: DeviceManagerPreview }) {
       </li>)}
     </ol>}
     <SuppliedDescriptions preview={preview} />
-    <p>{usesDescriptions(preview.descriptions) ? describe('Codex erhält diese Frage, die Kartenübersicht und die Beschreibungen.')
+    <p>{usesDescriptions(preview.descriptions) ? describe('Der Agent erhält diese Frage, die Kartenübersicht und die Beschreibungen.')
       : preview.cards.length ? t.payload : t.payloadQuestion} {t.warning}</p>
   </div>;
 }
@@ -322,7 +323,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
         setAgentId(created.id); setEffort(undefined);
       }
     }).catch(reason => {
-      if (key === generation.current) { setSettings(null); setNotice(messages[safeCode(reason)]); }
+      if (key === generation.current) { setSettings(null); setNotice(claudeReason(language, reason) ?? messages[safeCode(reason)]); }
     }).finally(() => { if (key === generation.current) setBusy(null); });
     return () => { generation.current++; };
   }, [scope, retry, acceptSettings]);
@@ -408,7 +409,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
       const code = safeCode(reason);
       if (code === codes.denied) { denied(); return; }
       if ([codes.changed, codes.profile, codes.unavailable].some(item => item === code)) setHistory([]);
-      setNotice(messages[code]);
+      setNotice(claudeReason(language, reason) ?? messages[code]);
       if (action === 'run' || [codes.profile, codes.limit, codes.changed].some(c => c === code)) setRetry(r => r + 1);
     } finally {
       if (key === generation.current) {
@@ -474,7 +475,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
       {settings ? <>
         {(settings.profiles.length > 0 || settings.agentId) && <div className="device-manager-profile">
           {available ? <>
-            <AgentSetupLine name={selected.name} kind="codex" role="management" model={selected.model}
+            <AgentSetupLine name={selected.name} kind={selected.kind} role="management" model={selected.model}
               modelFrom={selected.model ? 'profile' : undefined} effort={effort ?? null} />
             {selected.role && selected.role !== 'management' && <span>{agentRoleName(selected.role, language)}</span>}
             {!projection && <button type="button" className="text-button" disabled={blocked}
@@ -490,7 +491,7 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
             }}>
               <option value="">{t.noAgent}</option>
               {agentId && !selected && <option value={agentId} disabled>{t.missingProfile}</option>}
-              {settings.profiles.map(p => <option key={p.id} value={p.id}>{p.name}{/\bcodex\b/i.test(p.name) ? '' : ' · Codex'}{p.role && <> · {agentRoleName(p.role, language)}</>}{p.model ? ' · ' + p.model : ''}</option>)}
+              {settings.profiles.map(p => <option key={p.id} value={p.id}>{withProgram(p.name, p.kind, language)}{p.role && <> · {agentRoleName(p.role, language)}</>}{p.model ? ' · ' + p.model : ''}</option>)}
             </select>
           </label>
           {selected && <label className="device-manager-effort">{t.managerEffort}
@@ -519,8 +520,8 @@ function Manager({ workspaceId, projectId, memberId, board, members, onPrivateAn
           <p role="status">{busy === 'load' ? t.checking
             : t.needProfile}</p>
           {!offline && typeof window.studio.saveAgent === 'function' && <MemberAgentProfile forManager disabled={blocked}
-            onSaved={({ id, name, model }) => {
-              pendingProfile.current = { id, name, model, revision: settings.revision,
+            onSaved={({ id, name, kind, model }) => {
+              pendingProfile.current = { id, name, kind, model, revision: settings.revision,
                 assignmentId: settings.deputy?.id, assignmentRevision: settings.assignmentRevision };
               clear(); setRetry(value => value + 1);
             }} />}

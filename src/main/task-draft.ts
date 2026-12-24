@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
+import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
 import { executePlanner, type PlannerExecutor } from './workflow-planner';
 import { readProjectReadmeContext } from './project-context';
 import { removeFolder } from './remove-folder';
@@ -62,14 +62,10 @@ export async function discussTaskDraft(
   if (!settings.agentId) throw new Error('Bitte unter Workflows zuerst einen Workflow-Agenten wählen.');
   const agent = store.agent(settings.agentId);
   if (!agent.enabled) throw new Error('Der gewählte Workflow-Agent ist deaktiviert.');
-  if (agent.kind !== 'codex') throw new Error('Die lesende Aufgabenklärung unterstützt derzeit nur Codex CLI.');
-  const launcher = resolveAgentLauncher(agent.command);
-  if (!launcher) throw new Error('Die gewählte Codex CLI ist nicht verfügbar.');
+  if (!canAdvise(agent)) throw new Error('Die lesende Aufgabenklärung unterstützt derzeit nur Codex CLI und Claude Code.');
+  const launcher = adviceLauncher(agent, 'Die gewählte Codex CLI ist nicht verfügbar.');
   const directory = mkdtempSync(join(tmpdir(), 'branchloom-task-draft-'));
-  const schemaPath = join(directory, 'schema.json');
-  const outputPath = join(directory, 'reply.json');
   try {
-    writeFileSync(schemaPath, JSON.stringify(schema));
     const columns = snapshot.columns.map(({ name }) => name).slice(0, 20);
     const cards = snapshot.cards.filter((card) => !card.archivedAt).slice(0, 30).map(({ title }) => title);
     const readme = taskDraftProjectContext(snapshot.project.path);
@@ -94,17 +90,12 @@ export async function discussTaskDraft(
       `Project README context: ${JSON.stringify(readme)}`,
       `Conversation: ${JSON.stringify(turns)}`,
     ].join('\n\n');
-    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
-      '--output-schema', schemaPath, '--output-last-message', outputPath];
-    const model = settings.model ?? agent.model;
-    if (model) args.push('--model', model);
-    if (settings.effort) args.push('--config', `model_reasoning_effort="${settings.effort}"`);
-    args.push('-');
+    const call = adviceCall(agent, launcher, directory, schema, settings);
     // The agent runs outside the project directory. Only the bounded context
     // above is explicitly shared; a permissive CLI sandbox must not turn this
     // discussion into ambient access to the rest of the repository.
-    await execute({ executable: launcher.executable, args, cwd: directory, outputPath, stdin: prompt });
-    const raw = readFileSync(outputPath, 'utf8');
+    await execute({ ...call, stdin: prompt });
+    const raw = readFileSync(call.outputPath, 'utf8');
     if (!raw || raw.length > 20_000) throw new Error('The task agent returned no valid draft');
     let parsed: unknown;
     try { parsed = JSON.parse(raw); } catch { throw new Error('The task agent returned invalid JSON'); }

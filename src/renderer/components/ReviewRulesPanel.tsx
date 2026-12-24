@@ -45,7 +45,7 @@ export function ReviewRulesPanel({ projectId, refreshKey = 0, team = false }: { 
   }
 
   return <section className="review-rules" aria-label={t('Projektregeln aus Reviews')}>
-    <div className="review-rules-head"><div><h4>{t('Projektregeln aus Reviews')}</h4><p>{t('Nur ausdrücklich übernommene Kommentare. Aktivierte Regeln gehen als Projektkontext an die Workflow-Planung mit Codex und an jeden neuen Kartenstart, jeweils höchstens 10. Sie geben keine zusätzlichen Dateirechte.')}</p>
+    <div className="review-rules-head"><div><h4>{t('Projektregeln aus Reviews')}</h4><p>{t('Nur ausdrücklich übernommene Kommentare. Aktivierte Regeln gehen als Projektkontext an die Workflow-Planung und an jeden neuen Kartenstart, jeweils höchstens 10. Sie geben keine zusätzlichen Dateirechte.')}</p>
       {team && <p>{t('Mitglieder, die im Projekt Agenten starten dürfen, können aktivierte Regeln lesen, und ihre Agenten bekommen sie. Eine Regel mit erkannten Zugangsdaten oder privaten Pfaden bleibt auf diesem Gerät.')}</p>}</div><span>{rules.length} / 30</span></div>
     {error ? <p className="inline-error" role="alert">{t.message(error)}</p> : null}
     {rules.length === 0 ? <p className="inline-note">{t('Noch keine Review-Regel übernommen. Bei einem Plan- oder Diff-Kommentar kannst du eine Regel anlegen.')}</p> : <ul className="review-rules-list">{rules.map((rule) => <li key={rule.id}>

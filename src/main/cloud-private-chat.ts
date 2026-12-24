@@ -13,7 +13,7 @@ import { projectPauseRequested } from './project-pause';
 import { scanModelContext, sharedTeamTitle } from './sensitive-content';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
-import { isVisualReviewer } from './visual-review-cli';
+import { isTextAdvisor } from './text-advisor';
 
 /** These failures say nothing about access, identity or the chosen profile. The conversation can go on. */
 const resumable: readonly string[] = [errors.unavailable, errors.timeout, errors.cancelled, errors.input, errors.busy,
@@ -168,11 +168,11 @@ export class CloudPrivateChat {
     const key = hash(['private-chat', this.origin, workspaceId, memberId, projectId]);
     const selected = this.store.db.prepare('SELECT agent_id FROM device_manager_profiles WHERE scope = ?')
       .pluck().get(key) as string | null | undefined;
-    const agents = this.store.agents().filter(isVisualReviewer);
+    const agents = this.store.agents().filter(isTextAdvisor);
     const agent = agents.find(item => item.id === selected);
     const columns = new Map(board.columns.map(c => [c.id, sharedTeamTitle(c.name)]));
     const view: PrivateChatView = { ...scope, ticket: randomUUID(), agentId: agent?.id ?? null, ...(selected && !agent && { missingAgentId: selected }),
-      profiles: agents.map(({ id, name, model }) => ({ id, name, model })),
+      profiles: agents.map(({ id, name, kind, model }) => ({ id, name, kind, model })),
       cards: board.cards.map(card => ({ id: card.id, title: sharedTeamTitle(card.title), column: columns.get(card.columnId) ?? '' })),
       descriptions: mayRead ? 'included' : 'right', truncated: board.truncated, mayOrder, ...this.device.budget(scope) };
     const session: Session = { view, proof, profile: hash(agent ?? null), history: [],

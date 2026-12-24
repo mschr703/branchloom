@@ -149,7 +149,7 @@ export const boardMessages = {
   'Auf dieser Karte läuft noch ein Agent.': ['An agent is still running on this card.', 'Un agent est encore en cours sur cette carte.', '此卡片上仍有智能体在运行。', 'На этой карточке ещё работает агент.'],
   'Terminal läuft nicht.': ['The terminal is not running.', 'Le terminal n’est pas en cours.', '终端未在运行。', 'Терминал не запущен.'],
   'Agentenlauf ist nicht verfügbar.': ['This agent run is not available.', 'Cette exécution d’agent n’est pas disponible.', '此智能体运行不可用。', 'Этот запуск агента недоступен.'],
-  'Wähle ein aktives Codex-CLI-Profil.': ['Choose an active Codex CLI profile.', 'Choisissez un profil Codex CLI actif.', '请选择已启用的 Codex CLI 配置。', 'Выберите включённый профиль Codex CLI.'],
+  'Wähle ein aktives Profil mit Codex oder Claude Code.': ['Choose an active Codex or Claude Code profile.', 'Choisissez un profil Codex ou Claude Code actif.', '请选择已启用的 Codex 或 Claude Code 配置。', 'Выберите включённый профиль Codex или Claude Code.'],
   'Die Obergrenze für dieses Gerät muss zwischen 1 und {0} liegen.': ['The limit for this device must be between 1 and {0}.', 'La limite de cet appareil doit être comprise entre 1 et {0}.', '此设备的上限必须在 1 到 {0} 之间。', 'Предел для этого устройства должен быть от 1 до {0}.'],
   // Review after a run
   'Lauf gehört nicht zu dieser Karte.': ['The run does not belong to this card.', 'L’exécution n’appartient pas à cette carte.', '该运行不属于此卡片。', 'Запуск не относится к этой карточке.'],

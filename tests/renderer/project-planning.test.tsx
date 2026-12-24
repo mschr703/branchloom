@@ -21,8 +21,8 @@ const make = (n: number): PlanningSuggestion => ({
 });
 const initial: ProjectPlanningState = {
   status: 'idle', digest: 'first', cards, completed: 0, covered: 0, batches: 2, total: 4, excluded: { archived: 3, completed: 2, locked: 1 },
-  canApply: true, canPlan: true, agents: [{ id: 'A', name: 'Planner', model: 'example-model' },
-    { id: 'B', name: 'Second', model: null }], preferredAgentId: 'A', suggestions: [], unclassified: [],
+  canApply: true, canPlan: true, agents: [{ id: 'A', name: 'Planner', kind: 'codex', model: 'example-model' },
+    { id: 'B', name: 'Second', kind: 'claude', model: null }], preferredAgentId: 'A', suggestions: [], unclassified: [],
 };
 const ideaColumns = [{ id: 'todo', name: 'To do' }, { id: 'triage', name: 'Triage' }];
 const ideaScope = { ...local, source: 'ideas' } as const;
@@ -96,7 +96,7 @@ it('creates a local Codex profile without closing the plan, assigning a manager 
   }
   try {
     state = { ...initial, agents: [], preferredAgentId: undefined };
-    const saveAgent = vi.fn(async (profile: { name: string; model: string | null }) => {
+    const saveAgent = vi.fn(async (profile: { name: string; kind: 'codex' | 'claude'; model: string | null }) => {
       const saved = { ...profile, id: 'new' };
       state = { ...state, agents: [saved] };
       return saved;
@@ -143,12 +143,12 @@ it('names the missing manager, where it was chosen and what applies instead', as
 
 it('does not ask for a choice while a remembered one applies, and speaks the language of the dialog', async () => {
   Object.assign(window.studio, { agents: vi.fn(async () => [
-    { id: 'gone', name: 'Kim', kind: 'claude', command: 'claude', args: [], model: null, enabled: true }]) });
+    { id: 'gone', name: 'Kim', kind: 'gemini', command: 'gemini', args: [], model: null, enabled: true }]) });
   state = { ...initial, profileUnavailable: true, profileGap: { origin: 'workflow', agentId: 'gone' },
     profile: { origin: 'saved', agentId: 'A', model: null, effort: 'low', key: 'key' } };
   await open(local, 'fr');
   const text = get('.pp-inspector .manager-gap').textContent;
-  expect(text).toBe('Kim (Claude Code) ne peut pas encore s’en charger ici. Pour l’instant, seul Codex CLI convient.');
+  expect(text).toBe('Kim (Gemini CLI) ne peut pas encore s’en charger ici. Pour l’instant, seuls Codex CLI et Claude Code conviennent.');
   expect(get('.pp-inspector').textContent).toContain('Planner');
 });
 
@@ -1448,4 +1448,20 @@ it('opens the plan with the notes that are ticked in the collection', async () =
   await click('.ideas-note-select input');
   await click('.ideas-import-actions .pp-open');
   expect(document.querySelectorAll('.pp-select input:checked')).toHaveLength(1);
+});
+
+it('names the program that plans and why Claude Code gave no plan', async () => {
+  state = { ...initial, status: 'failed', error: 'agent', cause: 'limit', jobId: 'job', jobAgentId: 'B', jobGoal: 'Release' };
+  await open(team);
+  expect(get('.pp-dialog').textContent).toMatch(/Claude Code.*Nutzungslimit|Nutzungslimit.*Claude Code/);
+  expect(get('.pp-dialog').textContent).not.toContain('Der Agent konnte keinen vollständigen Plan erstellen.');
+});
+
+it('offers profiles of both programs for planning', async () => {
+  state = { ...initial, preferredAgentId: undefined };
+  await open(team);
+  expect([...get<HTMLSelectElement>('.pp-field select').options].slice(1).map(option => option.textContent))
+    .toEqual(['Planner · Codex', 'Second · Claude Code']);
+  await act(async () => { const field = get<HTMLSelectElement>('.pp-field select'); field.value = 'B'; field.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(get('.pp-field').textContent).toContain('Claude Code · CLI-Standard');
 });

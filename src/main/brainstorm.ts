@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BRAINSTORM_HISTORY, BRAINSTORM_LIMIT, BRAINSTORM_QUESTION, FEATURE_BODY, FEATURE_TITLE,
   type BrainstormInput, type BrainstormReply, type BrainstormTeam, type FeatureRequest, type ShareFeature } from '../shared/brainstorm';
-import { codexPackagedArgs, resolveAgentLauncher } from './cli';
+import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
 import { conversationProfile } from './conversation-agent';
 import { listIdeas } from './ideas';
 import { assertProjectCanStart } from './project-pause';
@@ -120,9 +120,8 @@ export async function brainstormIdeas(store: StudioStore, input: BrainstormInput
   if (team && remote && access) await remote.checkoutSession(team.workspaceId, access.session);
   const { settings } = conversationProfile(store, { role: 'ideas', projectId, team });
   const agent = settings.agentId && store.agent(settings.agentId);
-  if (!agent || !agent.enabled || agent.kind !== 'codex') throw new Error('Wähle ein aktives Codex-Profil für das freie Ideengespräch.');
-  const launcher = resolveAgentLauncher(agent.command);
-  if (!launcher) throw new Error('Codex CLI ist nicht verfügbar.');
+  if (!agent || !canAdvise(agent)) throw new Error('Wähle ein aktives Profil mit Codex oder Claude Code für das freie Ideengespräch.');
+  const launcher = adviceLauncher(agent, 'Codex CLI ist nicht verfügbar.');
   const prompt = [
     'Du bist ein Gesprächspartner für Produktideen. Antworte in der Sprache der Frage. Entwickle auch ohne Notiz neue Ansätze.',
     'Bei einer offenen Suche schlage zwei bis drei unterschiedliche nützliche Funktionen mit konkretem Nutzen vor. Erkläre kurz, worin sie sich unterscheiden.',
@@ -136,15 +135,8 @@ export async function brainstormIdeas(store: StudioStore, input: BrainstormInput
   const cwd = mkdtempSync(join(tmpdir(), 'branchloom-brainstorm-'));
   active.add(scope);
   try {
-    const schemaPath = join(cwd, 'schema.json'), outputPath = join(cwd, 'reply.json');
-    writeFileSync(schemaPath, JSON.stringify(schema));
-    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral',
-      '--sandbox', 'read-only', '--skip-git-repo-check', '--output-schema', schemaPath, '--output-last-message', outputPath];
-    const model = settings.model ?? agent.model;
-    if (model) args.push('--model', model);
-    if (settings.effort) args.push('--config', `model_reasoning_effort="${settings.effort}"`);
-    args.push('-');
-    await execute({ executable: launcher.executable, args, cwd, outputPath, stdin: prompt });
+    const call = adviceCall(agent, launcher, cwd, schema, settings);
+    await execute({ ...call, stdin: prompt });
     if (team && remote && access) {
       await remote.checkoutSession(team.workspaceId, access.session);
       await brainstormAccess(remote, projectId, team);
@@ -152,7 +144,7 @@ export async function brainstormIdeas(store: StudioStore, input: BrainstormInput
     noteContext(store, input);
     let response: BrainstormReply;
     try {
-      const raw = readFileSync(outputPath, 'utf8');
+      const raw = readFileSync(call.outputPath, 'utf8');
       if (raw.length > 18_000) throw new Error();
       response = JSON.parse(raw);
     } catch { throw new Error(invalid); }

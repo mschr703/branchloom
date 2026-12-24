@@ -5,7 +5,7 @@ import type { AgentPreset } from '../shared/types';
 import type { CollaborativeTeamBoard, TeamProjectMember } from './team-remote-client';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { mentionsDuplicatePayment, specialistSignals } from '../shared/specialist-signals';
-import { isVisualReviewer } from './visual-review-cli';
+import { isTextAdvisor } from './text-advisor';
 
 type Card = CollaborativeTeamBoard['cards'][number];
 type Profile = { agent: AgentPreset; plan: TeamSpecialistPlan };
@@ -55,7 +55,7 @@ export function planTeamSpecialists(board: CollaborativeTeamBoard, overview: Tea
   roster: TeamProjectMember[], cards: DeviceManagerCard[], question: string, manager: AgentPreset,
   agents: AgentPreset[], truncated: boolean, topicId?: string, preferences: import('../shared/review-skills').ReviewerPreference = {},
   selectedTopic?: 'coordination' | TeamSpecialistRole): Profile[] {
-  const available = agents.filter(isVisualReviewer);
+  const available = agents.filter(isTextAdvisor);
   const groups = new Map(overview.groups.flatMap(group => group.cardIds.map(id => [id, group] as const)));
   const normalized = normalize(question);
   const subject = specialistSignals(normalized);

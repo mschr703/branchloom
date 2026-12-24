@@ -2,11 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
-import { resolveExecutable } from '../../src/main/cli';
 import type { PlannerRunner } from '../../src/main/project-planning-model';
 import { ProjectPlanningService } from '../../src/main/project-planning-service';
 import { StudioStore } from '../../src/main/store';
 import type { PlanningKind } from '../../src/shared/project-planning';
+import { live, liveCommand } from './live-program';
 import { gameCards, statedCards, type GameCard } from './synthetic-game-board';
 
 const goal = 'Sortier mal die Karten. Einige erklären nur das Spiel und sind keine Aufgaben. Fehler zuerst, dann eine erste spielbare Fassung.';
@@ -26,9 +26,8 @@ async function propose<T extends { title: string; description: string; column: n
   const service = new ProjectPlanningService(store, {} as never, undefined, run);
   onTestFinished(() => { service.dispose(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
   const projectId = store.createProject({ name: 'Synthetic harbour', path: root }).id;
-  const executable = run ? 'codex' : resolveExecutable('codex');
-  if (!executable) throw new Error('Codex CLI unavailable');
-  const agentId = store.saveAgent({ name: 'Codex', kind: 'codex', command: executable, args: [], model: null, enabled: true }).id;
+  const command = run ? 'codex' : liveCommand();
+  const agentId = store.saveAgent({ name: 'Planner', kind: command, command, args: [], model: null, enabled: true }).id;
   for (const { name, purpose = '' } of topics) store.db.prepare('UPDATE columns SET purpose=? WHERE id=?').run(purpose, store.createColumn({ projectId, name }).id);
   const columns = store.snapshot(projectId).columns, columnName = new Map(columns.map(column => [column.id, column.name]));
   const source = new Map(cards.map(card => [store.createCard({ projectId, title: card.title, description: card.description, columnId: columns[card.column]!.id }).id, card]));
@@ -41,7 +40,7 @@ async function propose<T extends { title: string; description: string; column: n
   }
   const seconds = Math.round((Date.now() - began) / 1000);
   const rows = state.suggestions.map(suggestion => ({ ...suggestion, card: source.get(suggestion.id)!, target: columnName.get(suggestion.columnId ?? '') }));
-  expect(state.status).toBe('ready');
+  expect(state.cause ?? state.status).toBe('ready');
   // A proposal alone changes nothing.
   expect((await service.handle({ projectId, action: 'read' })).digest).toBe(before.digest);
   return { state, rows, seconds };
@@ -110,7 +109,7 @@ it('covers 275 cards with long descriptions in one proposal with a simulated age
   expect(Math.max(...sizes)).toBeLessThan(150_000);
 });
 
-it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1').each([25, 275])('orders %i cards of an invented game with a real agent', async count => {
+it.runIf(!!live).each([25, 275])('orders %i cards of an invented game with a real agent', async count => {
   const { share, state, rows, areas } = await order(count);
   // Worst first: work that disappears behind an information card is never done.
   expect(share(['task', 'bug'], row => isInfo(row.kind))).toBeLessThanOrEqual(0.05);
@@ -130,7 +129,7 @@ it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1').each([25, 275])('orders %
   expect(rows.filter(row => row.target === rules && row.card.kind !== 'info').length).toBeLessThanOrEqual(count * 0.04);
 }, 1_800_000);
 
-it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')('finds columns with neutral names by their purpose with a real agent', async () => {
+it.runIf(!!live)('finds columns with neutral names by their purpose with a real agent', async () => {
   const { share, rows } = await order(60, described), [bugs, rules] = described.map(({ name }) => name);
   expect(share(['info'], row => row.target === rules)).toBeGreaterThanOrEqual(0.7);
   expect(rows.some(row => row.target === bugs)).toBe(true);
@@ -154,7 +153,7 @@ it('takes a state only from the text of a card on a normal board with a simulate
   expect(rows.filter(row => row.target).every(row => row.card.description.includes(row.passage!))).toBe(true);
 });
 
-it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')('finds the stated progress of cards on a normal board with a real agent', async () => {
+it.runIf(!!live)('finds the stated progress of cards on a normal board with a real agent', async () => {
   const { rows, seconds } = await propose(stated, []);
   const wrong = rows.filter(row => row.target && !row.card.state.includes(row.target)), known = rows.filter(row => row.card.state.length);
   const found = known.filter(row => row.target && row.card.state.includes(row.target));

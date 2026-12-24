@@ -10,7 +10,7 @@ import { UiLanguageContext } from '../../src/renderer/ui-language';
 
 const scope = { projectId: 'game', workspaceId: 'team', memberId: 'owner' };
 const settings: DeviceManagerSettings = { ...scope, revision: 1, agentId: 'fixed', attempts: 0, limit: 5,
-  profiles: [{ id: 'fixed', name: 'Lou', model: null }, { id: 'other', name: 'Kai', model: 'model' }] };
+  profiles: [{ id: 'fixed', name: 'Lou', kind: 'codex', model: null }, { id: 'other', name: 'Kai', kind: 'codex', model: 'model' }] };
 const board: CollaborativeTeamBoard = {
   projectName: 'Spiel', observedAt: '2026-03-01T10:00:00Z', columns: [{ id: 'todo', name: 'Offen' }],
   queueState: 'off', projectPauseState: 'active', recentMemberRuns: [], truncated: false,
@@ -123,7 +123,7 @@ it('opens a scoped preview from an observed failure, rechecks muted topics, and 
   expect(api.previewDeviceManager).toHaveBeenCalledWith({ ...scope, focus: { cardId: 'Shop', revision: 2 }, question: text, descriptions: true });
   expect(api.startDeviceManager).not.toHaveBeenCalled();
   expect(host.querySelector('.device-manager-question')?.textContent).toBe(text);
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   expect(api.startDeviceManager).toHaveBeenCalledWith(expect.objectContaining({ focus: { cardId: 'Shop', revision: 2 }, question: text }));
 });
 
@@ -212,7 +212,7 @@ it('identifies active skill questions before selection without implicitly consen
   expect(host.querySelector('.manager-skill-criteria')?.textContent).toContain(criteria[0]);
   expect(host.textContent).toContain('Nur die ausgewählten Fachprofile');
   expect(host.querySelectorAll('.manager-review-choices input:checked')).toHaveLength(0);
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   expect(api.startDeviceManager.mock.calls[0]![0]).not.toHaveProperty('specialistApprovals');
   expect(api.startDeviceManager.mock.calls[0]![0]).not.toHaveProperty('specialistDecision');
 });
@@ -224,7 +224,7 @@ it('shows a private editable manager draft and submits only the reviewed new tas
   Object.assign(api, { teamBoard: vi.fn(async () => board), insertTeamCardBefore: insert, acknowledgeTeamCardCreate: acknowledge });
   api.startDeviceManager.mockResolvedValueOnce({ ...answer, draft: { kind: 'before', cardId: 'Shop', revision: 2, text: 'Preise abgleichen' } });
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   const title = host.querySelector<HTMLInputElement>('.manager-plan-action input')!;
   expect(title.value).toBe('Preise abgleichen');
   await act(async () => {
@@ -258,7 +258,7 @@ it.each(['first', 'after', 'unconfirmed', 'account changed'] as const)(
     api.startDeviceManager.mockResolvedValueOnce({ ...answer,
       draft: { kind: 'before', cardId: 'Shop', revision: 2, text: 'Neue Aufgabe' } });
     await click('Vorschau ansehen');
-    await click('An Codex senden');
+    await click('An den Agenten senden');
     await click('Änderung prüfen');
     await click('Aufgabe anlegen und verknüpfen');
     if (mode === 'after') await act(async () => { finish(); });
@@ -289,11 +289,11 @@ it.each(['first', 'after', 'unconfirmed', 'account changed'] as const)(
   });
 
 it.each([
-  ['de', 'Vorschau ansehen', 'An Codex senden', 'Das Ziel ist nicht eindeutig', 'Änderung prüfen', 'Aufgabe anlegen und verknüpfen'],
-  ['en', 'View preview', 'Send to Codex', 'The target is unclear', 'Review change', 'Create and link task'],
-  ['fr', 'Afficher l’aperçu', 'Envoyer à Codex', 'La cible est ambiguë', 'Vérifier la modification', 'Créer et lier la tâche'],
-  ['zh-CN', '查看预览', '发送给 Codex', '目标不明确', '检查更改', '创建并关联任务'],
-  ['ru', 'Открыть предпросмотр', 'Отправить в Codex', 'Цель не определена', 'Проверить изменение', 'Создать и связать задачу'],
+  ['de', 'Vorschau ansehen', 'An den Agenten senden', 'Das Ziel ist nicht eindeutig', 'Änderung prüfen', 'Aufgabe anlegen und verknüpfen'],
+  ['en', 'View preview', 'Send to the agent', 'The target is unclear', 'Review change', 'Create and link task'],
+  ['fr', 'Afficher l’aperçu', 'Envoyer à l’agent', 'La cible est ambiguë', 'Vérifier la modification', 'Créer et lier la tâche'],
+  ['zh-CN', '查看预览', '发送给智能体', '目标不明确', '检查更改', '创建并关联任务'],
+  ['ru', 'Открыть предпросмотр', 'Отправить агенту', 'Цель не определена', 'Проверить изменение', 'Создать и связать задачу'],
 ] as const)('requires an explicit card in %s, preserving the draft and submitting only the selected version',
   async (language, preview, send, clarification, review, confirm) => {
     const { api, click, host, render, button } = await setup(false, settings, language);
@@ -344,7 +344,7 @@ it('does not silently select the sole remaining target when another revision is 
     targetChoices: [{ cardId: 'Shop', revision: 1 }, { cardId: 'Inventar', revision: 2 }],
     draft: { kind: 'supplement', text: 'Gamepad beachten' } });
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   const field = host.querySelector<HTMLSelectElement>('.manager-plan-action select')!;
   expect([...field.options].map(item => item.value)).toEqual(['', 'Inventar']);
   expect(field.value).toBe('');
@@ -390,7 +390,7 @@ it.each(['confirmed', 'new run', 'changed member'])('only offers the specialist 
   api.startDeviceManager.mockResolvedValueOnce({ ...answer, specialists: [{ ...reply,
     sourceRunId: mode === 'new run' ? 'older-run' : run.runId, cardRevision: 2 }] });
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   const follow = host.querySelector<HTMLButtonElement>('.manager-follow-question');
   if (mode === 'new run') {
     expect(follow).toBeNull();
@@ -429,7 +429,7 @@ it.each(['confirmed', 'changed', 'stopped'])('previews exactly the single-run re
   api.startDeviceManager.mockResolvedValueOnce({ ...answer,
     draft: { kind: 'supplement', cardId: 'Shop', revision: 2, text } });
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   const toggle = host.querySelector<HTMLInputElement>('.run-supplement-choice input')!;
   expect(toggle.checked).toBe(false);
   await act(async () => toggle.click());
@@ -460,7 +460,7 @@ it('preserves the next step when preparing an addition, never publishing the pri
   Object.assign(api, { teamBoard: vi.fn(async () => snapshot), proposeTeamCardPlanning: submit });
   api.startDeviceManager.mockResolvedValueOnce({ ...answer, draft: { kind: 'supplement', cardId: 'Shop', revision: 2, text: 'Tastatur beachten' } });
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   await click('Änderung prüfen');
   expect(host.textContent).toContain('Ansicht prüfen · Tastatur beachten');
   expect(submit).not.toHaveBeenCalled();
@@ -479,7 +479,7 @@ it('cancels the confirmed insertion when the target changed during the private d
     insertTeamCardBefore: insert });
   api.startDeviceManager.mockResolvedValueOnce({ ...answer, draft: { kind: 'before', cardId: 'Shop', revision: 2, text: 'Preis' } });
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   await click('Änderung prüfen');
   await click('Aufgabe anlegen und verknüpfen');
   expect(insert).not.toHaveBeenCalled();
@@ -496,7 +496,7 @@ it('does not apply a private plan after accepting the same appointment on this d
   api.startDeviceManager.mockResolvedValueOnce({ ...answer,
     draft: { kind: 'before', cardId: 'Shop', revision: 2, text: 'Preis' } });
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   await click('Änderung prüfen');
   api.deviceManagerSettings.mockResolvedValueOnce({ ...settings, deputy, assignmentRevision: 4 });
   await click('Aufgabe anlegen und verknüpfen');
@@ -516,7 +516,7 @@ it('opens the current joint review only for a referenced group and refreshes the
   Object.assign(api, { teamJointOverview: vi.fn() });
   await render(snapshot);
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   expect(host.querySelector('.manager-plan-action')?.textContent).not.toContain('Inventar');
   api.teamManagerCoordination.mockClear();
   await click('Gemeinsame Ergebnisse prüfen · Shop');
@@ -543,7 +543,7 @@ it('shows per-call input, output and cached subsets, with a consultation total s
     await act(async () => input.click());
   }
   expect(host.querySelector('.manager-usage')).toBeNull();
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   const usage = host.querySelector<HTMLDetailsElement>('.device-manager-answer .manager-usage')!;
   expect(usage.open).toBe(false);
   expect(usage.querySelector('summary')?.textContent).toBe('Gemeldeter Tokenverbrauch · 1.382 Token');
@@ -579,7 +579,7 @@ it('never fills in missing counts and qualifies the subtotal and its cache cover
   for (const input of host.querySelectorAll<HTMLInputElement>('.manager-review-choices input')) {
     await act(async () => input.click());
   }
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   const usage = host.querySelector('.manager-usage')!;
   expect(usage.querySelector('summary')?.textContent).toBe('Gemeldeter Tokenverbrauch · 2 von 3 Messungen');
   expect(usage.textContent).toContain('Tokenverbrauch unbekannt');
@@ -589,7 +589,7 @@ it('never fills in missing counts and qualifies the subtotal and its cache cover
   expect(usage.textContent).toContain('Cache für 1 von 2 Messungen bekannt · 51 aus Cache · 72 ohne Cache');
   expect(usage.textContent).not.toMatch(/Gesamte Beratung|\b0 (?:aus Cache|ohne Cache|Token)/);
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   expect(host.querySelector('.manager-usage summary')?.textContent).toBe('Tokenverbrauch unbekannt');
   expect(host.querySelector('.manager-usage')?.textContent).not.toMatch(/\d/);
 });
@@ -610,7 +610,7 @@ it('shows who owns the card and the next step, opts in to one role only and prep
   expect(choices[1]!.disabled).toBe(true);
   expect(host.textContent).toContain('2 Anfragen inkl. Manager');
   expect(api.startDeviceManager).not.toHaveBeenCalled();
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   expect(api.startDeviceManager).toHaveBeenCalledExactlyOnceWith({ ...scope, question, approval: projection.approval,
     confirmed: true, specialistApprovals: ['design-grant'] });
   const result = host.querySelector('.manager-review-results');
@@ -643,7 +643,7 @@ it('shows the automatic decision and cost ceiling, keeping the whole sequence st
   expect(controls.map(c => c.checked)).toEqual([true, true, false]);
   expect(controls[2]!.disabled).toBe(true);
   expect(api.startDeviceManager).not.toHaveBeenCalled();
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   expect(api.startDeviceManager).toHaveBeenCalledExactlyOnceWith({ ...scope, question, approval: projection.approval,
     confirmed: true, specialistDecision: 'once' });
   expect(host.textContent).toContain('Fachfragen und Managerantwort angefordert');
@@ -667,7 +667,7 @@ it('forgets specialist grants on edit and avoids offering the question in an unr
   expect(choose().checked).toBe(false);
   await act(async () => choose().click());
   api.startDeviceManager.mockResolvedValueOnce({ ...answer, specialists: [reply] });
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   expect(host.textContent).toContain(reply.question);
   expect(host.textContent).not.toContain('Rückfrage im Chat vorbereiten');
   expect(api.onPrepareReply).not.toHaveBeenCalled();
@@ -685,7 +685,7 @@ it('keeps earlier advice local to the same view and board, with no replay or dra
   await click('Vorschau ansehen');
   expect(api.previewDeviceManager).toHaveBeenCalledWith({ ...scope, focus, question, descriptions: true });
   await act(async () => host.querySelector<HTMLInputElement>('.manager-review-choices input')!.click());
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   expect(api.startDeviceManager).toHaveBeenCalledWith({ ...scope, focus, question, approval: 'proof', confirmed: true,
     specialistApprovals: ['one'] });
   expect(host.textContent).toContain('Profilrolle Design');
@@ -711,7 +711,7 @@ it('keeps earlier advice local to the same view and board, with no replay or dra
 it('rechecks access before exposing earlier advice and forgets it on denial without another model call', async () => {
   const { host, api, click, change } = await setup();
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   await change('textarea', 'Weitere Frage?');
   expect(host.textContent).not.toContain(answer.answer);
   api.deviceManagerSettings.mockRejectedValueOnce(new Error('DEVICE_MANAGER_DENIED private'));
@@ -727,7 +727,7 @@ it('retains the private answer until the user deliberately changes their profile
   const discard = vi.fn(() => false);
   vi.stubGlobal('confirm', discard);
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   await click('Profil ändern');
   expect(discard).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Profilwechsel'));
   expect(host.querySelector('.device-manager-answer')?.textContent).toContain(answer.answer);
@@ -765,12 +765,12 @@ it('previews the precise projection, binds consent to it, and requires explicit 
   expect(host.textContent).not.toContain(projection.approval);
   await render({ ...board, observedAt: '2026-03-01T10:01:00Z' });
   expect(api.startDeviceManager).not.toHaveBeenCalled();
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   expect(api.startDeviceManager).toHaveBeenCalledExactlyOnceWith({ ...scope, question, approval: projection.approval, confirmed: true });
   expect(host.textContent).toContain(answer.answer);
   expect(host.querySelectorAll('.manager-items > li')).toHaveLength(1);
   expect(host.textContent).toContain('Gleiche Daten.');
-  expect(host.textContent).not.toContain('An Codex senden');
+  expect(host.textContent).not.toContain('An den Agenten senden');
   expect(host.textContent).toContain('1 von 5');
   await act(async () => host.querySelector<HTMLButtonElement>('.device-manager-sources button')!.click());
   expect(api.onOpenCard).toHaveBeenCalledExactlyOnceWith('Shop');
@@ -795,7 +795,7 @@ it('invalidates preview on edited question, card revision or project pause, but 
   expect(api.previewDeviceManager).toHaveBeenLastCalledWith({ ...scope, question: 'Was ist offen?', descriptions: true });
   await render({ ...board, cards: board.cards.map(c => ({ ...c, revision: 3 })) });
   expect(host.textContent).toContain('Kartenstand hat sich geändert');
-  expect(host.textContent).not.toContain('An Codex senden');
+  expect(host.textContent).not.toContain('An den Agenten senden');
   expect(host.querySelector('textarea')?.value).toBe('Was ist offen?');
   await render({ ...board, projectPauseState: 'paused' });
   expect(host.textContent).toContain('Projektpause');
@@ -808,7 +808,7 @@ it('cancels on identity change and never displays an old answer under another me
   let resolve!: (answer: DeviceManagerAnswer) => void;
   api.startDeviceManager.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   await render(board, { ...scope, memberId: 'other' });
   expect(api.stopDeviceManager).toHaveBeenCalledExactlyOnceWith(scope);
   await act(async () => resolve(answer));
@@ -822,14 +822,14 @@ it('offers a scoped stop and hides raw transport errors and consumed confirmatio
   let reject!: (e: Error) => void;
   api.startDeviceManager.mockImplementationOnce(() => new Promise((_, no) => { reject = no; }));
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   await click('Anhalten');
   expect(api.stopDeviceManager).toHaveBeenCalledExactlyOnceWith(scope);
   expect(button('Anhalten').disabled).toBe(true);
   await act(async () => reject(new Error('DEVICE_MANAGER_CANCELLED private-trace')));
   expect(host.textContent).toContain('Anfrage abgebrochen');
   expect(host.textContent).not.toContain('private-trace');
-  expect(host.textContent).not.toContain('An Codex senden');
+  expect(host.textContent).not.toContain('An den Agenten senden');
   expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
 });
 
@@ -863,7 +863,7 @@ it('formats the private answer without changing or sharing its raw text', async 
   const result = { ...answer, answer: raw };
   api.startDeviceManager.mockResolvedValueOnce(result);
   await click('Vorschau ansehen');
-  await click('An Codex senden');
+  await click('An den Agenten senden');
   const content = host.querySelector('.device-manager-answer [role="status"]');
   expect(content?.querySelector('strong')?.textContent).toBe('Vorschlag');
   expect(content?.querySelector('code')?.textContent).toBe('Inventar');
@@ -892,7 +892,7 @@ it.each(['unrelated', 'deleted', 'restored', 'dependency', 'peer', 'reassigned',
     await act(async () => host.querySelector<HTMLInputElement>('.manager-review-choices input')!.click());
     let finish!: (value: DeviceManagerAnswer) => void;
     api.startDeviceManager.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    await click('An Codex senden');
+    await click('An den Agenten senden');
     const next = structuredClone(snapshot);
     if (mode === 'deleted' || mode === 'restored') next.cards.shift();
     else if (mode === 'reassigned') next.cards[0]!.assigneeMemberId = 'somebody';
@@ -955,7 +955,7 @@ async function afterHandoff(language: LanguagePreference = 'de') {
   const ui = await setup(false, { ...settings, delegation }, language);
   const row = { cardId: 'Shop', title: 'Shop', revision: 2, runId: 'abcdefgh-1', grouped: false, role: 'design',
     trigger: 'label', sequence: 81, focus: 'keyboard', occurredAt: board.observedAt };
-  const profile = { role: 'design', name: 'Kim', model: 'fixed', criteria: ['Wie bewegt sich der Fokus?'] };
+  const profile = { role: 'design', name: 'Kim', kind: 'codex', model: 'fixed', criteria: ['Wie bewegt sich der Fokus?'] };
   const followup = vi.fn(async (cmd: import('../../src/shared/manager-followup').FollowupRequest) => {
     const data = { ...scope, viewId: cmd.viewId, managerId: 'fixed', managerRevision: 1, limit: 5, attempts: 0,
       automaticAttempts: 0, profiles: [profile], offers: [], opinions: [], delegation };
@@ -1080,3 +1080,19 @@ it.each(['sent', 'changed member', 'access denied', 'expired profile', 'reaccept
     expect(api.startDeviceManager).not.toHaveBeenCalled();
     expect(api.postTeamProjectMessage).not.toHaveBeenCalled();
   });
+
+it('names the program of each profile and shows what Claude Code itself says about a missing answer', async () => {
+  const mixed: DeviceManagerSettings = { ...settings, profiles: [{ id: 'fixed', name: 'Mila', kind: 'claude', model: 'sonnet' },
+    { id: 'other', name: 'Mein Codex', kind: 'codex', model: null }, { id: 'third', name: 'Kai', kind: 'codex', model: null }] };
+  const { api, click, host } = await setup(false, mixed);
+  expect(host.querySelector('.agent-identity')?.getAttribute('title')).toContain('Claude Code');
+  api.previewDeviceManager.mockResolvedValue({ ...projection, profiles: mixed.profiles });
+  api.startDeviceManager.mockRejectedValueOnce(new Error('Error: The usage limit of Claude Code is reached.'));
+  await click('Vorschau ansehen');
+  await click('An den Agenten senden');
+  expect(host.querySelector('[role=alert]')?.textContent).toMatch(/Claude Code.*Nutzungslimit|Nutzungslimit.*Claude Code/);
+  expect(host.querySelector('textarea')?.value).toBeTruthy();
+  await click('Profil ändern');
+  expect([...host.querySelector('select')!.options].filter(option => option.value).map(option => option.textContent))
+    .toEqual(['Mila · Claude Code · sonnet', 'Mein Codex', 'Kai · Codex']);
+});

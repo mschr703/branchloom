@@ -46,6 +46,7 @@ describe('a sketch with several boxes from the private project chat', () => {
         { title: 'Dose ausgeben', text: 'Mit Geräusch.', shape: 'step' }, { title: 'Rest anzeigen', text: '', shape: 'step' }],
       lines: [{ from: 0, to: 1, label: '' }, { from: 1, to: 2, label: 'ja' }, { from: 1, to: 3, label: 'nein' }, { from: 3, to: 0, label: '' }] } });
     expect(prompt).toContain('suggestionBoxes');
+    expect(prompt).toContain('Explain what you assume in the answer and not in a label.');
     expect(whiteboardSnapshot(store, project.id).nodes).toEqual([]);
   });
 

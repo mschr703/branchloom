@@ -2,17 +2,24 @@ import type { ConversationProfile, ConversationScope } from '../shared/conversat
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { resolveAgentLauncher } from './agent-launcher';
+import { canAdvise } from './advice-call';
+import { claudeEnvironment } from './claude-call';
 import { reviewSkills } from './review-skills';
-import { isolatedReviewerLauncher, isVisualReviewer } from './visual-review-cli';
+import { isTextAdvisor } from './text-advisor';
+import { isolatedReviewerLauncher } from './visual-review-cli';
 
 const invalid = 'Dieses Gespräch gehört zu einem anderen Projekt oder Teamkonto.';
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-/** Check only the first-run command. Never spawn a CLI or inspect profile-specific paths here. */
-export function standardCodexStatus(): ConversationProfile['codexStatus'] {
-  try { return resolveAgentLauncher('codex') ? 'found' : 'missing'; }
+function status(lookup: () => unknown): ConversationProfile['codexStatus'] {
+  try { return lookup() ? 'found' : 'missing'; }
   catch { return undefined; }
 }
+const claudeLauncher = () => resolveAgentLauncher('claude', claudeEnvironment());
+
+/** Check only the first-run commands. Never spawn a CLI or inspect profile-specific paths here. */
+export const standardPrograms = (): Pick<ConversationProfile, 'codexStatus' | 'claudeStatus'> =>
+  ({ codexStatus: status(() => resolveAgentLauncher('codex')), claudeStatus: status(claudeLauncher) });
 
 function key(scope: ConversationScope) {
   const { projectId, role, team } = scope;
@@ -54,20 +61,22 @@ export async function conversationAgent(store: StudioStore, remote: TeamRemoteCl
     const agents = store.agents();
     const workflow = store.workflowAgentSettings();
     const fallback = agents.find(agent => agent.id === workflow.agentId);
-    const eligible = agents.filter(isVisualReviewer).map(agent => agent.id);
-    const inherited = fallback && isVisualReviewer({ ...fallback, model: workflow.model ?? fallback.model }) ? fallback.id : null;
-    let launcher = false;
-    try { launcher = Boolean(isolatedReviewerLauncher()); } catch { /* No usable local launcher. */ }
-    designSkill = { eligible, inherited, launcher };
-    if (choice !== undefined && (!launcher || !(choice === null ? inherited : eligible.includes(choice))))
-      throw new Error('Für den Design-Skill ist ein verfügbares Codex-Standardprofil erforderlich.');
+    const eligible = agents.filter(isTextAdvisor).map(agent => agent.id);
+    const inherited = fallback && isTextAdvisor({ ...fallback, model: workflow.model ?? fallback.model }) ? fallback.id : null;
+    const missing = ([['codex', isolatedReviewerLauncher], ['claude', claudeLauncher]] as const)
+      .flatMap(([kind, lookup]) => status(() => lookup()) === 'found' ? [] : [kind]);
+    designSkill = { eligible, inherited, missing };
+    const chosen = choice === null ? inherited : eligible.find(id => id === choice);
+    const kind = agents.find(agent => agent.id === chosen)?.kind;
+    if (choice !== undefined && (!chosen || missing.some(item => item === kind)))
+      throw new Error('Für den Design-Skill ist ein verfügbares Standardprofil mit Codex oder Claude Code erforderlich.');
   }
   if (choice === null) store.db.prepare('DELETE FROM settings WHERE key = ?').run(id);
   else if (choice !== undefined) {
     const agent = typeof choice === 'string' && store.agent(choice);
-    if (!agent || agent.kind !== 'codex' || !agent.enabled) throw new Error('Wähle ein aktives Codex-CLI-Profil.');
+    if (!agent || !canAdvise(agent)) throw new Error('Wähle ein aktives Profil mit Codex oder Claude Code.');
     store.db.prepare('INSERT INTO settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json')
       .run(id, JSON.stringify(agent.id));
   }
-  return { ...conversationProfile(store, scope), codexStatus: standardCodexStatus(), ...(designSkill && { designSkill }) };
+  return { ...conversationProfile(store, scope), ...standardPrograms(), ...(designSkill && { designSkill }) };
 }

@@ -35,6 +35,12 @@ export function agentRoleName(role?: AgentRole | null, language: LanguagePrefere
   return agentLabels(language)(roleKey(role));
 }
 
+/** The program beside a profile name, unless the name already says it. */
+export function withProgram(name: string, kind: AgentKind, language: LanguagePreference): string {
+  const program = agentKindName(kind, language);
+  return name.toLowerCase().includes(program.toLowerCase()) ? name : name + ' · ' + program;
+}
+
 function identityLabel(name: string, kind?: AgentKind | null, role?: AgentRole | null, language: LanguagePreference = 'de') {
   const provider = kind && Object.hasOwn(AGENT_KIND_NAMES, kind) ? agentKindName(kind, language) : agentLabels(language)('unknownProvider');
   return [name, name === provider ? null : provider, agentRoleName(role, language)].filter(Boolean).join(' · ');

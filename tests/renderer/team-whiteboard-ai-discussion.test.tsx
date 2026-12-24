@@ -20,7 +20,7 @@ const reply: TeamWhiteboardAiReply = { workspaceId, projectId, memberId,
   sourceFingerprint: 'a'.repeat(64), sources: [source], connections: [],
   answer: 'Build the page, then review it.', citedNodeIds: [nodeId], model: 'qwen3:4b-instruct' };
 const previousStudio = window.studio;
-const workflowAgent = { key: 'w1', name: 'Planer', model: 'plan-model', effort: 'medium' };
+const workflowAgent = { key: 'w1', name: 'Planer', kind: 'codex', model: 'plan-model', effort: 'medium' };
 const workflowAgentSettings = async () => ({ agentId: 'a', model: null, effort: null, recipient: workflowAgent });
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true); });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -375,7 +375,7 @@ function PrivateHost({ children }: { children: ReactNode }) {
 }
 
 it('opens the current manager in private and detaches the selection without leaking it to a new conversation', async () => {
-  const manager = { name:'Ria', key:'profile1', model:'example-model', effort:'high' };
+  const manager = { name:'Ria', kind:'codex', key:'profile1', model:'example-model', effort:'high' };
   const whiteboardManager = vi.fn().mockResolvedValue({ manager });
   const localOllamaModels = vi.fn();
   const discussTeamWhiteboardSelection = vi.fn().mockResolvedValue({ ...reply, model:'Codex · example-model',
@@ -419,7 +419,7 @@ it('opens the current manager in private and detaches the selection without leak
   } finally { await mounted.unmount(); }
 });
 
-const ria = { name:'Ria', key:'profile1', model:'example-model', effort:'high' };
+const ria = { name:'Ria', kind:'claude', key:'profile1', model:'example-model', effort:'high' };
 const openChat = (host: HTMLElement) => act(async () => host.querySelector<HTMLButtonElement>('aside button')!.click());
 const missingLine = (host: HTMLElement) => host.querySelector('[data-team-wb-ai="missing"]');
 
@@ -463,7 +463,11 @@ it('shows the new manager after a refused question and keeps the text unsent', a
     await act(async () => { mounted.root.render(<PrivateHost>{mounted.view()}</PrivateHost>); });
     await openChat(host);
     await typeInto(host.querySelector('textarea')!, 'Sort the selected notes');
+    expect(host.querySelector('[data-team-wb-ai="recipient"]')?.textContent).toContain('Ria · Claude Code · example-model · High. Claude Code nutzt Anthropic.');
+    expect(button('review')?.textContent).toBe('Anfrage an Claude Code prüfen');
     await click('review');
+    expect(host.querySelector('[role="group"]')?.textContent).toContain('Verbindungen an Anthropic.');
+    expect(button('confirm')?.textContent).toBe('Einmal an Claude Code senden');
     await click('confirm');
     expect(whiteboardManager).toHaveBeenCalledTimes(2);
     expect(host.querySelector('[data-team-wb-ai="recipient"]')?.textContent).toContain('Low');
@@ -516,7 +520,7 @@ it('names the workflow agent before sending and never lets a changed one answer 
     await act(async () => { mounted.root.render(mounted.view()); });
     await choose('codex');
     expect(settings).toHaveBeenLastCalledWith('private');
-    expect(line()).toContain('Noch kein Codex-Agent');
+    expect(line()).toContain('Noch kein Agent für Gespräche gewählt');
     await typeInto(host.querySelector('textarea')!, 'What next?');
     expect(button('review')!.disabled).toBe(true);
     await click('recheck');

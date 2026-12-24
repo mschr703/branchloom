@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { TeamManagerBrief } from '../../main/team-manager-brief';
 import type { TeamMemberRunEvent } from '../../main/team-workspace';
+import { isAdviceProgram } from '../../shared/advice';
 import type { AgentFeedItem } from '../agent-feed-types';
 import type { LanguagePreference } from '../language';
 import { projectActivityText } from '../team-project-language';
@@ -65,7 +66,7 @@ async function inspect(target: TeamReadScope, checkSources: boolean, current: ()
       checkSources ? window.studio.teamMemberRunEvents(scope) : undefined,
     ]);
     if (!current() || manager.workspaceId !== workspaceId || !manager.agentId || !manager.agentName ||
-      manager.agentKind !== 'codex' || manager.agentEnabled !== true || manager.repliesSupported !== true ||
+      !isAdviceProgram(manager.agentKind) || manager.agentEnabled !== true || manager.repliesSupported !== true ||
       !Number.isSafeInteger(manager.revision) || manager.revision < 0 ||
       page?.events.some(event => event.projectId !== projectId)) throw Error();
     const key = JSON.stringify([scope.expectedMemberId, project.id, project.name, project.canEditDraft,

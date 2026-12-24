@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Braces, Check, ChevronDown, ChevronsRight, ListChecks, Palette, ShieldCheck } from 'lucide-react';
 import type { DeviceManagerSettings } from '../../shared/device-manager';
-import { agentRoleName } from './AgentIdentity';
+import { agentRoleName, withProgram } from './AgentIdentity';
 import type { SpecialistRole } from '../../shared/card-specialists';
 import {
   maxCriteria, maxCriteriaLength, maxSkillLength,
@@ -71,7 +71,7 @@ function Specialist({ profile, role, chosen, disabled, save }: {
           <option value="">{t('manual')}</option>
           {missing && <option value={chosen!} disabled>{t('unavailable')}</option>}
           {available.map(item => <option key={item.id} value={item.id}>
-            {item.name} · Codex{item.model && ' · ' + item.model}
+            {withProgram(item.name, item.kind, language)}{item.model && ' · ' + item.model}
           </option>)}
         </select>
       </label>

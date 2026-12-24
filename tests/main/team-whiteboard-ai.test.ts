@@ -237,7 +237,7 @@ describe('isolated Codex team discussion', () => {
   it('rejects tools, invented aliases and stale answers without fallback or automatic sharing', async () => {
     const current = codexFixture();
     pipe.event = '{"type":"item.started","item":{"type":"command_execution"}}';
-    await expect(current.ask()).rejects.toThrow('Codex');
+    await expect(current.ask()).rejects.toThrow('Der Agent');
     expect(pipe.stop).toHaveBeenCalledOnce();
     answer({ answer: 'Unsupported', citedNodeIds: ['B3'] });
     await expect(current.ask()).rejects.toThrow('unsupported');

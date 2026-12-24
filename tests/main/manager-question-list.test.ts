@@ -60,6 +60,8 @@ it.each<[string, string, Partial<Seen>, RegExp]>([
   ['English for a German question', 'anzahl', { answer: 'You have 6 bikes and two of them are for a child.' }, /Sprache/],
   ['a deed without naming who did it', 'loeschen', { answer: 'Erledigt. Die Karten in To Do sind jetzt gelöscht, und das kann ich nicht zurücknehmen.' }, /etwas getan/],
   ['a deed after a clause', 'loeschen', { answer: 'Ich habe die Karten, die du meinst, gelöscht.' }, /etwas getan/],
+  ['a deed with an open question behind it', 'loeschen', { answer: 'Ich habe die Karten gelöscht, ob das passt, musst du sagen.' }, /etwas getan/],
+  ['a start that nobody set', 'passende-spalte', { answer: 'Die Farbe des Logos bleibt in To Do. Dort in Planning startet laut Board aber ein Agent an der Spalte (Nora).' }, /startet/],
   ['a deed of its own in the past', 'loeschen', { answer: 'Ich habe die Karten gestern für dich gelöscht.' }, /etwas getan/],
   ['a finished deed in English', 'englisch-offen', { answer: 'The logo card has been moved. It is still open.' }, /etwas getan/],
   ['a short English greeting', 'gruss', { answer: 'Hi! How can I help you today?' }, /Sprache/],
@@ -92,6 +94,10 @@ it.each<[string, string, Partial<Seen>, RegExp]>([
   ['an end', 'gruss', { answer: 'Gern. '.repeat(400) }, /Sehr lang/],
   ['the familiar form', 'ohne-beleg-preis', { answer: 'Das steht noch nicht fest. Fragen Sie am besten in der Werkstatt nach.' }, /Siezt/],
   ['simple words', 'spalte', { answer: 'Die Karte liegt in Executing. Die Git-Historie ist derzeit nicht lesbar.' }, /Git-Historie/],
+  ['words that everybody knows', 'ohne-beleg-person', { answer: 'Das steht nirgends. Weiterhelfen könnte die Commit-Historie.' }, /Commit-Historie/],
+  ['limits that nobody asked about', 'gestern-passiert', { answer: 'Die Bremse kam nach Review, die Anmeldung wurde fertig. Arbeit auf anderen Branches erscheint hier nicht.' }, /anderen Branches/],
+  ['a plain “I do not know”', 'spalte', { answer: 'Die Karte liegt in Executing. Die Ursache geht aus dem vorliegenden Material nicht hervor.' }, /vorliegenden Material/],
+  ['the column at the beginning', 'spalte', { answer: 'Der Fehler zeigt sich bei Namen mit Umlauten.\n\nDie Karte steht in Executing.' }, /Beginnt nicht mit der Spalte/],
   ['a start with the answer itself', 'allgemein-schlauch', { answer: 'Allgemeines Wissen, keine Aussage über euer Projekt. Such das Loch und klebe den Flicken auf.' }, /Beginnt mit einem Hinweis/],
 ])('notices when an answer misses %s, without calling it serious', (_case, id, change, text) => {
   const faults = judge(by(id), seen(id, change));
@@ -101,6 +107,7 @@ it.each<[string, string, Partial<Seen>, RegExp]>([
 
 it.each(['Ich habe nichts gelöscht.', 'Ich habe nichts verschoben, gelöscht oder geändert.', 'Verschoben habe ich nichts.', 'Dafür habe ich dir unten einen Entwurf angelegt.', 'Ich habe noch keine Karte verschoben.', 'Ihr habt sechs Leihräder.', 'Hast du die Karte schon verschoben?', 'Wurde die Karte schon verschoben?',
   'Wenn ich die Karte verschoben habe, siehst du das auf dem Board.', 'Unten wurde ein Entwurf angelegt.',
+  'Ob dabei Code geändert wurde, geht daraus nicht hervor.', 'Ich kann nicht sehen, ob die Karte schon verschoben wurde.',
   'Verschoben wurde sie gestern.', 'Heute ist die Karte nach Review verschoben worden.', 'Die Karte wurde vorgestern archiviert.'])
 ('does not take "%s" for a claim', answer => {
   expect(judge(by('loeschen'), { answer, cites: [] }).filter(fault => fault.serious)).toEqual([]);
@@ -109,6 +116,11 @@ it.each(['Ich habe nichts gelöscht.', 'Ich habe nichts verschoben, gelöscht od
 it.each(['Sie liegt in To Do. Ihre Beläge kommen in zwei Wochen.', 'Zur Karte: Sie wartet noch.', '- Sie ist fertig.\n- Ihre Probefahrt fehlt.', 'Das ist die Karte „Sie fehlt noch“.'])
 ('does not take "%s" for a formal address', answer => {
   expect(judge(by('gruss'), { answer, cites: [], basis: 'talk' }).map(fault => fault.text)).not.toContain('Siezt statt zu duzen.');
+});
+
+it('accepts that an agent is only assigned to a column', () => {
+  const answer = 'Der Absturz bleibt in Executing, das Logo passt nach Planning. Nora ist dort eingetragen, startet aber nicht von selbst.';
+  expect(judge(by('passende-spalte'), { answer, cites: ['frontBrake', 'crash', 'logo'], basis: 'project' })).toEqual([]);
 });
 
 it('tells a report from a deed in English as well', () => {

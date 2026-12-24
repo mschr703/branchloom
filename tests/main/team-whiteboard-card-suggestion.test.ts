@@ -157,7 +157,7 @@ describe('a suggestion for the shared Whiteboard', () => {
     expect(await ask([key, id], {}, editor, open)).toMatchObject({ asked: 1, withheld: 1, groups: [{ cardIds: [id] }] });
     expect(prompt()).not.toContain('PRIVATE KEY');
     pipe.event = '{"type":"item.started","item":{"type":"command_execution"}}';
-    await expect(ask([id])).rejects.toThrow('Codex konnte');
+    await expect(ask([id])).rejects.toThrow('Der Agent konnte');
     pipe.event = JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: '{"groups":"none"}' } });
     await expect(ask([id])).rejects.toThrow('nicht lesbar');
   });

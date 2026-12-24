@@ -7,7 +7,7 @@ import { managerPromptText } from '../../src/renderer/components/manager-prompt-
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
-const recipient = { key: 'a'.repeat(64), name: 'Local', model: 'model-a', effort: 'low' };
+const recipient = { key: 'a'.repeat(64), name: 'Local', kind: 'codex', model: 'model-a', effort: 'low' };
 const owner = { ownerMemberId: 'owner' };
 const t = managerPromptText('en');
 const toggle = '.manager-prompts-toggle';

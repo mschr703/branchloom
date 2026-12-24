@@ -21,7 +21,7 @@ function setup(role: 'owner' | 'editor' = 'owner', mayPropose = true) {
   const active = (runId: string) => ({ ...card, memberRun: { runId, actorId: 'worker', actorName: 'Ada',
     updatedAt: time, state: 'running', stopRequestedAt: null }, supplement: { runId, state: 'available' } });
   const board = { projectPauseState: 'active', queueState: 'off', cards: [card], columns: [], recentMemberRuns: [], observedAt: time };
-  const profile = { ...scope, agentId: 'local', profiles: [{ id: 'local', name: 'Lou' }], attempts: 0, limit: 5, revision: 1 };
+  const profile = { ...scope, agentId: 'local', profiles: [{ id: 'local', name: 'Lou', kind: 'codex' }], attempts: 0, limit: 5, revision: 1 };
   const event = { projectId: scope.projectId, cardId: card.id, runId: ref.runId, actorName: 'Ada',
     occurredAt: time, kind: 'succeeded', sequence: 10, actorId: 'worker' };
   const history = { events: [event], hasMore: false, observedAt: time };
@@ -130,7 +130,7 @@ it('binds a full 600-character private question to a separate run ID for preview
   await ui.click('Vorschau ansehen');
   expect(ui.api.previewDeviceManager).toHaveBeenCalledExactlyOnceWith(request);
   expect(ui.host.querySelector('.device-manager-preview')?.textContent).toContain('Erfolg gemeldet');
-  await ui.click('An Codex senden');
+  await ui.click('An den Agenten senden');
   expect(ui.api.startDeviceManager).toHaveBeenCalledExactlyOnceWith({ ...request, approval: 'approval', confirmed: true });
   expect(ui.host.querySelector('.device-manager-answer')?.textContent).toContain('Die genaue Ursache ist offen.');
   expect(ui.api.postTeamProjectMessage).not.toHaveBeenCalled();

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { planningProfile, rememberPlanningProfile } from './project-planning-profile';
 import { checkedChoices, finishTransfer, forgetTransfer, heldIdeas, pendingTransfer, rememberTransfer, transferOutcome,
   type PendingTransfer } from './project-planning-held';
+import { claudeCause } from '../shared/claude-failures';
 import { effectiveKind, needsManualReview, transferPriority } from '../shared/planning-triage';
 import { validPlanningArea, validPlanningDivision, type PlanningChange, type PlanningChoice, type PlanningPlace, type PlanningProfile, type PlanningScope } from '../shared/project-planning';
 import type { PlanningEdit, PlanningInventory, PlanningSuggestion, ProjectPlanningRequest, ProjectPlanningState } from '../shared/project-planning';
@@ -14,7 +15,7 @@ import { REFERENCE_LIMIT } from '../shared/card-reference';
 import { boardReviewProfiles } from './board-review-service';
 import { suspiciousTeamPlanText } from './team-plan-snapshot';
 import { projectPlanningData } from './project-planning-store';
-import { isVisualReviewer } from './visual-review-cli';
+import { isTextAdvisor } from './text-advisor';
 import { runIsolatedTextReview } from './device-manager-cli';
 import { projectPauseRequested } from './project-pause';
 import { assertSafeModelContext } from './sensitive-content';
@@ -30,7 +31,7 @@ type Job = {
   controller:AbortController; completed:number; covered:number;
   descriptions?:ProjectPlanningState['descriptions'];
   profile?:PlanningProfile;
-  status: ProjectPlanningState['status']; error?: ProjectPlanningState['error'];
+  status: ProjectPlanningState['status']; error?: ProjectPlanningState['error']; cause?: ProjectPlanningState['cause'];
   suggestions:PlanningSuggestion[]; unclassified:string[];
   /** Only together with `ready`. */
   finished?:Pick<FinishedProposal,'projectName'|'at'>;
@@ -138,7 +139,7 @@ export class ProjectPlanningService {
   }
 
   private state(data:PlanningInventory,job?:Job,preferred?:Pick<ProjectPlanningState,'profile'|'profileUnavailable'|'profileGap'>):ProjectPlanningState {
-    const agents=this.store.agents().filter(isVisualReviewer).map(({id,name,model})=>({id,name,model}));
+    const agents=this.store.agents().filter(isTextAdvisor).map(({id,name,kind,model})=>({id,name,kind,model}));
     const profile=job?.profile ?? preferred?.profile;
     // Keep excerpts in the planning process. Renderer polling returns only the summary counts.
     const cards = data.cards.map(({description,descriptionTruncated,passages,...card})=>card);
@@ -147,7 +148,7 @@ export class ProjectPlanningService {
       preferredAgentId:profile?.agentId ?? job?.agent.id,
       status:job?.status??'idle', jobId:job?.id, jobAgentId:job?.agent.id, jobGoal:job?.goal,
       batches:planningBatches(data.cards.length),completed:job?.completed??0,total:planningCallLimit(data.cards.length),covered:job?.covered??0,
-      suggestions:job?.suggestions??[],unclassified:job?.unclassified??[],error:job?.error};
+      suggestions:job?.suggestions??[],unclassified:job?.unclassified??[],error:job?.error,...(job?.cause && {cause:job.cause})};
   }
 
   private stop(job:Job,reason:'stopped'|'stale') {
@@ -163,7 +164,7 @@ export class ProjectPlanningService {
     if (this.closed || job.controller.signal.aborted || this.job!==job || projectPauseRequested(this.store,projectId))
       throw Error(unavailable);
     const agent=this.store.agents().find(a=>a.id===job.agent.id);
-    if (!agent || !isVisualReviewer(agent) || JSON.stringify(agent)!==JSON.stringify(job.agent)) throw Error(unavailable);
+    if (!agent || !isTextAdvisor(agent) || JSON.stringify(agent)!==JSON.stringify(job.agent)) throw Error(unavailable);
     if (team) await this.remote.checkProjectPlanning({projectId,...team},job.digest,job.scope.source);
     else {
       const current=await this.inventory(job.scope);
@@ -220,7 +221,7 @@ export class ProjectPlanningService {
         const name=job.scope.source ? row.phase : found?.protected ? undefined : topic;
         const area=kept || data.areas && name && !(job.scope.team && suspiciousTeamPlanText(name)) && name;
         return {...rest, ...found, ...(area && {area}), ...(columnId && !found?.protected && {columnId, ...(passage && {passage})}), agentName:matches.length===1 ? matches[0]!.name : undefined,
-          reviewerName:reviewer ? agents.find(a=>a.id===reviewer.agent_id && isVisualReviewer(a))?.name : undefined };
+          reviewerName:reviewer ? agents.find(a=>a.id===reviewer.agent_id && isTextAdvisor(a))?.name : undefined };
       });
       job.unclassified=answer.unclassified;
       job.finished={at:new Date().toISOString(),...(projectName && {projectName})};
@@ -228,7 +229,7 @@ export class ProjectPlanningService {
     } catch (reason) {
       if (!job.controller.signal.aborted) {
         if (reason instanceof Error && reason.message===stale) this.stop(job,'stale');
-        else { job.status='failed'; job.error='agent'; }
+        else { job.status='failed'; job.error='agent'; job.cause=reason instanceof Error ? claudeCause(reason.message) : undefined; }
       }
     } finally {
       clearInterval(watch);
@@ -383,7 +384,7 @@ export class ProjectPlanningService {
         data = {...data,cards};
       } else if (request.ideaIds!==undefined) throw Error(invalid);
       const agent=this.store.agents().find(a=>a.id===request.agentId);
-      if (!agent || !isVisualReviewer(agent)) throw Error(invalid);
+      if (!agent || !isTextAdvisor(agent)) throw Error(invalid);
       const next:Job={ id:randomUUID(), scope, data, digest:data.digest,created:Date.now(),agent,profile,goal:request.goal.trim(),
         status:'running',controller:new AbortController(),completed:0,covered:0,suggestions:[],unclassified:[] };
       if (details) next.descriptions = {

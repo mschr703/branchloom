@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { TeamManagerSettings } from '../../main/team-manager-settings';
+import { canAdvise, isAdviceProgram } from '../../shared/advice';
 import type { AgentPreset } from '../../shared/types';
 import { useUiLanguage } from '../ui-language';
 import { ManagerGap, programLabel, useSwitchedOn } from './ManagerGap';
@@ -9,7 +10,7 @@ import './team-manager-reason.css';
 
 /** What keeps the chosen agent of a team from answering, by what the host reports. */
 export const teamManagerStop = ({ agentId, agentName, agentKind, agentEnabled }: TeamManagerSettings) =>
-  !agentId || !agentName ? 'unset' : agentKind && agentKind !== 'codex' ? 'program' : agentEnabled === false ? 'off' : null;
+  !agentId || !agentName ? 'unset' : agentKind && !isAdviceProgram(agentKind) ? 'program' : agentEnabled === false ? 'off' : null;
 
 /** Says why the team manager does not answer this person and who can change that. It never switches anything on by itself. */
 export function TeamManagerReason({ settings, owner, local, canPropose, disabled }: {
@@ -34,14 +35,14 @@ export function TeamManagerReason({ settings, owner, local, canPropose, disabled
 
   if (stop && settings.agentId && known.length) return <div className="team-manager-reason">
     <ManagerGap agentId={settings.agentId} agents={known} disabled={disabled}
-      usable={known.filter(agent => agent.enabled && agent.kind === 'codex').map(agent => agent.id)}
+      usable={known.filter(canAdvise).map(agent => agent.id)}
       onChanged={agent => {
         switchedOn(agent);
         window.dispatchEvent(new CustomEvent('branchloom:team-manager-settings-changed', { detail: { workspaceId: settings.workspaceId } }));
       }} /></div>;
 
   const lines = stop === 'unset' ? [t('Noch kein Team-Manager gewählt.'), !owner && t('Der Team-Owner legt ihn auf seinem Gerät fest.')]
-    : stop === 'program' ? [gap('{0} kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI.', programLabel(name, settings.agentKind!, language)),
+    : stop === 'program' ? [gap('{0} kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI und Claude Code.', programLabel(name, settings.agentKind!, language)),
       !local && t(owner ? 'Wähle auf dem Gerät mit dem Teamserver einen anderen Agenten.' : 'Der Team-Owner kann einen anderen Agenten wählen.')]
       : stop === 'off' ? [t('Der Team-Manager {0} ist ausgeschaltet.', name),
         !local && t(owner ? 'Schalte ihn auf dem Gerät mit dem Teamserver ein oder wähle dort einen anderen Agenten.'

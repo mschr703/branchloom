@@ -38,7 +38,11 @@ it('keeps a local profile separate per project and role over restart and explici
   try {
     expect((await conversationAgent(store, {} as never, key)).settings).toEqual(fallback);
     await conversationAgent(store, {} as never, key, agent.id);
-    await expect(conversationAgent(store, {} as never, key, invalid.id)).rejects.toThrow('aktives Codex');
+    await expect(conversationAgent(store, {} as never, key, invalid.id)).rejects.toThrow('aktives Profil');
+    const claude = store.agents().find(item => item.kind === 'claude')!, gemini = store.agents().find(item => item.kind === 'gemini')!;
+    expect((await conversationAgent(store, {} as never, { ...key, role: 'ideas' }, claude.id)).settings.agentId).toBe(claude.id);
+    await expect(conversationAgent(store, {} as never, { ...key, role: 'ideas' }, gemini.id)).rejects.toThrow('aktives Profil');
+    await conversationAgent(store, {} as never, { ...key, role: 'ideas' }, null);
     expect((await conversationAgent(store, {} as never, { ...key, role: 'ideas' })).settings).toEqual(fallback);
     expect((await conversationAgent(store, {} as never, { ...key, projectId: other.id })).settings).toEqual(fallback);
     expect(store.project(project.id).path).toBe(root);

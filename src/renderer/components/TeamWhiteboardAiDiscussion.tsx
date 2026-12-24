@@ -3,6 +3,8 @@ import { useChatBesideCard } from './useChatPlacement';
 import { WhiteboardChatPanel, useSelectionChat, useSelectionLabels } from './WhiteboardChat';
 import { WhiteboardProposal, type ProposalReview } from './WhiteboardProposal';
 import { useProposalText } from './whiteboard-proposal-language';
+import { agentPrograms } from '../../shared/agent-program';
+import { agentKindName } from './AgentIdentity';
 import { agentSetup } from './AgentSetup';
 import { agentSetupText } from './agent-setup-language';
 import { chatAgentText } from './chat-agent-language';
@@ -233,29 +235,30 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
       onReveal={chatCovers ? chat.finish : undefined} onApply={proposal.onApply} onShow={proposal.onShow} />
     {applied && !asking && !reply && <p className="team-wb-ai-notice" role="status">{applied}</p>}</>;
   const recipient = provider === 'manager' ? selectedManager : workflow;
+  const program = agentKindName(recipient?.kind ?? 'codex', text.language), company = agentPrograms[recipient?.kind ?? 'codex'].provider;
   const again = <button type="button" data-team-wb-ai="recheck" onClick={checkAgain}>{agentSetupText(text.language)('recheck')}</button>;
   const boxes = nodeIds.length, compact = boxes > 12;
   const sending = proposal
-    ? compact ? t('Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen, Planstatus und Lage von {0} Boxen als kompakte Übersicht und bis zu 24 Verbindungen an OpenAI.', boxes)
-      : t('Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen, Planstatus und Lage von {0} {0|Box|Boxen} und bis zu 24 Verbindungen an OpenAI.', boxes)
-    : compact ? t('Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen und Planstatus von {0} Boxen als kompakte Übersicht und bis zu 24 Verbindungen an OpenAI.', boxes)
-      : t('Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen und Planstatus von {0} {0|Box|Boxen} und bis zu 24 Verbindungen an OpenAI.', boxes);
+    ? compact ? t('Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen, Planstatus und Lage von {0} Boxen als kompakte Übersicht und bis zu 24 Verbindungen an {1}.', boxes, company)
+      : t('Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen, Planstatus und Lage von {0} {0|Box|Boxen} und bis zu 24 Verbindungen an {1}.', boxes, company)
+    : compact ? t('Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen und Planstatus von {0} Boxen als kompakte Übersicht und bis zu 24 Verbindungen an {1}.', boxes, company)
+      : t('Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen und Planstatus von {0} {0|Box|Boxen} und bis zu 24 Verbindungen an {1}.', boxes, company);
   const content = <>
     <label>{labels[3]}<select data-team-wb-ai="provider" value={provider} disabled={checking || asking || sharing}
       onChange={event => chooseProvider(event.currentTarget.value as typeof provider)}>
       <option value="" disabled>{checking ? labels[6] : labels[3]}</option>
       {manager && <option value="manager">{labels[4]} · {manager.name}</option>}
       <option value="ollama">{t('Ollama auf diesem Gerät')}</option>
-      <option value="codex">Codex · {t('Workflow-Agent')}</option>
+      <option value="codex">{t('Workflow-Agent')}</option>
     </select></label>
     {missing && (!provider || provider === 'manager') && <div data-team-wb-ai="missing" className="team-wb-ai-missing" role="status">
       <p>{text.missing(missing)}{!provider && ' ' + text.choose}</p>{again}</div>}
     {codex ? <>
-      {recipient ? <p data-team-wb-ai="recipient">{projectChatText[text.language].recipient} · {agentSetup({ ...recipient, kind: 'codex' }, text.language)}.
-        {' '}{t('Codex nutzt OpenAI. Die Antwort bleibt privat, bis du sie teilst.')}</p>
+      {recipient ? <p data-team-wb-ai="recipient">{projectChatText[text.language].recipient} · {agentSetup(recipient, text.language)}.
+        {' '}{t('{0} nutzt {1}. Die Antwort bleibt privat, bis du sie teilst.', program, company)}</p>
         : <div data-team-wb-ai="recipient" className="team-wb-ai-missing" role="status">
           <p>{workflow === null ? text.workflowMissing : chatAgentText[text.language].checking}</p>{workflow === null && again}</div>}
-      {protectedSource && <p role="alert">{t('Entferne lokale Anhänge aus der Auswahl für Codex.')}</p>}
+      {protectedSource && <p role="alert">{t('Entferne lokale Anhänge aus der Auswahl für den Agenten.')}</p>}
     </> : provider === 'ollama' ? <>
     <p>{compact
       ? t('Ollama auf diesem Gerät erhält den Projektnamen, deine Frage, {0} gespeicherte Boxen als kompakte Übersicht und bis zu 24 Verbindungen. Nur du siehst die Antwort, bis du sie teilst.', boxes)
@@ -301,14 +304,14 @@ export function TeamWhiteboardAiDiscussion({ workspaceId, projectId, memberId, s
     {notice ? <p className="team-wb-ai-notice" role="status">{t.message(notice)}</p> : null}
     <label>{turns.length ? t('Rückfrage an die AI') : t('Frage an die AI')}<textarea data-team-wb-ai="question" value={question} maxLength={2_000} rows={3} disabled={!provider || checking || asking || sharing}
       onChange={(event) => { setQuestion(event.currentTarget.value); setReviewRevision(null); }} placeholder={proposal && codex ? t('Was sollen wir klären oder umstellen?') : t('Was sollten wir an diesem Plan klären?')} /></label>
-    {reviewing ? <div role="group" aria-label={t('Anfrage an Codex prüfen')} className="team-wb-ai-share">
+    {reviewing ? <div role="group" aria-label={t('Anfrage an {0} prüfen', program)} className="team-wb-ai-share">
       <p>{sending}
         {turns.length > 0 ? ' ' + t('Die letzten Fragen und Antworten dieses Gesprächs werden mitgesendet (maximal vier).') : ''}{comparing ? ' ' + t('Der offene Vorschlag wird mitgesendet.') : ''}</p>
-      <button type="button" data-team-wb-ai="confirm" disabled={askDisabled} onClick={() => void ask()}>{t('Einmal an Codex senden')}</button>{' '}
+      <button type="button" data-team-wb-ai="confirm" disabled={askDisabled} onClick={() => void ask()}>{t('Einmal an {0} senden', program)}</button>{' '}
       <button type="button" onClick={() => setReviewRevision(null)}>{t('Abbrechen')}</button>
     </div> : codex ? <button type="button" data-team-wb-ai="review" disabled={askDisabled}
       onClick={() => { setReviewRevision(snapshot.revision); setError(''); }}>
-      {asking ? t('Prüft Quellen…') : t('Anfrage an Codex prüfen')}
+      {asking ? t('Prüft Quellen…') : t('Anfrage an {0} prüfen', program)}
     </button> : <button type="button" disabled={askDisabled} onClick={() => void ask()}>
       {asking ? t('Prüft Quellen…') : turns.length ? t('Rückfrage aus Quellen') : t('Antwort aus Quellen')}
     </button>}

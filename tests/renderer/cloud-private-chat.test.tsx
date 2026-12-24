@@ -13,7 +13,7 @@ async function fixture(initialQuestion = '', selected = false, onOpenCard?: (id:
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const scope = { projectId: 'project', workspaceId: 'workspace', memberId: 'member' };
   const profile: PrivateChatView = { ...scope, ticket: 'ticket', agentId: selected ? 'agent' : null,
-    profiles: [{ id: 'agent', name: 'Lou', model: 'synthetic' }], attempts: 0, limit: 5, truncated: false, descriptions: 'included',
+    profiles: [{ id: 'agent', name: 'Lou', kind: 'codex', model: 'synthetic' }], attempts: 0, limit: 5, truncated: false, descriptions: 'included',
     cards: [{ id: 'card', title: 'Waterwheel', column: 'Review' }] };
   const api = vi.fn(async (command: PrivateChatRequest): Promise<PrivateChatView | null> => {
     if (command.action === 'check' || command.action === 'close' || command.action === 'stop') return null;
@@ -381,4 +381,21 @@ it('says that the chosen agent is off, switches it on only on request and then o
   expect(saveAgent).toHaveBeenCalledExactlyOnceWith({ ...off, enabled: true });
   expect(f.api.mock.calls.filter(([command]) => command.action === 'open')).toHaveLength(opened + 1);
   expect(f.api.mock.calls.some(([command]) => command.action === 'select' || command.action === 'ask')).toBe(false);
+});
+
+it('names the program of each profile and what Claude Code itself says about a missing answer', async () => {
+  const f = await fixture('Was fehlt noch?', true);
+  f.api.mockImplementation(async command => {
+    if (command.action === 'ask') throw new Error("Error invoking remote method 'studio:cloudPrivateChat': Error: Claude Code is not signed in.");
+    return command.action !== 'open' ? null : { ...f.profile, memberId: 'another', agentId: null, profiles: [...f.profile.profiles,
+      { id: 'mila', name: 'Mila', kind: 'claude', model: 'sonnet' }, { id: 'own', name: 'Claude Code', kind: 'claude', model: null }] };
+  });
+  await f.enter();
+  const alert = f.host.querySelector('[role=alert]')!.textContent;
+  expect(alert).toContain('Claude Code');
+  expect(alert).toContain('claude auth login');
+  expect(f.field().value).toBe('Was fehlt noch?');
+  await f.show('another');
+  expect([...f.host.querySelector('select')!.options].slice(1).map(option => option.textContent))
+    .toEqual(['Lou · Codex · synthetic', 'Mila · Claude Code · sonnet', 'Claude Code']);
 });

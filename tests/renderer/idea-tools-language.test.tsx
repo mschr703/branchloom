@@ -179,7 +179,7 @@ async function selectionTour(language: LanguagePreference): Promise<Seen> {
 }
 
 /** Sample data and names that stay the same in every language. */
-const fixed = /^(?:Sample .*|Lane one|Source list|sample json|Red|X|Trello|Codex|JSON|Board|Backlog|Roadmap|Labels Red|Trello → Board|Backlog ID backlog)$/;
+const fixed = /^(?:Agent|Sample .*|Lane one|Source list|sample json|Red|X|Trello|Codex|JSON|Board|Backlog|Roadmap|Labels Red|Trello → Board|Backlog ID backlog)$/;
 
 describe.each([['Trello import', trelloTour, 90], ['similar entries', matchTour, 25], ['joint conversation', selectionTour, 25]] as const)('%s', (_name, tour, least) => {
   it.each(languages)('has no German left in %s', async (language) => {

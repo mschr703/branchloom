@@ -18,6 +18,7 @@ import { areasForMember } from '../team-work-areas';
 import { TeamAreaPanel, useAreaExpiry } from './TeamWorkAreas';
 import { areaText } from './team-work-area-language';
 import { AgentIdentity } from './AgentIdentity';
+import { isAdviceProgram } from '../../shared/advice';
 import { useTeamRunText, type TeamRunPhrase, type TeamRunText } from './team-run-phrases-language';
 import './team-manager-coordination.css';
 
@@ -327,7 +328,7 @@ function ProjectManager({ workspaceId, projectId, memberId, canManage: workspace
       try {
         const profile = await window.studio.teamManagerSettings(workspaceId, memberId);
         if (live && current === generation && profile.workspaceId === workspaceId && profile.agentId
-          && profile.agentEnabled !== false && (!profile.agentKind || profile.agentKind === 'codex'))
+          && profile.agentEnabled !== false && (!profile.agentKind || isAdviceProgram(profile.agentKind)))
           setSettings(profile);
       } catch (reason) {
         if (live && current === generation && managerAccessDenied(reason)) onAccessDenied();

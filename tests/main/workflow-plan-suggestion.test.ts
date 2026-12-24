@@ -45,6 +45,18 @@ function setup() {
   return { store, columns, agent, coder, input, team, remote, session, workspace, board, answer, review, service };
 }
 
+it('asks Claude Code when it is the workflow agent, also at the highest level without a model', async () => {
+  const { store, input, service, review } = setup();
+  const claude = store.saveAgent({ name: 'Second profile', kind: 'claude', command: 'claude', args: [], enabled: true, model: null });
+  store.saveWorkflowAgentSettings({ agentId: claude.id, model: null, effort: 'xhigh' });
+  expect((await service.suggest(input)).status).toBe('ready');
+  const [agent, , , , , , , effort] = review.mock.calls[0]!;
+  expect([agent.id, agent.model, effort]).toEqual([claude.id, null, 'xhigh']);
+  store.saveAgent({ ...claude, args: ['--extra'] });
+  expect((await service.suggest(input)).status).toBe('profile');
+  expect(review).toHaveBeenCalledOnce();
+});
+
 it('plans independent cards, per-card routes, a join and a final manual gate without writing or starting anything', async () => {
   const { store, columns, input, coder, service, review, answer } = setup();
   const usage = { inputTokens: 1270, outputTokens: 40, cachedInputTokens: 1024 };
@@ -63,7 +75,7 @@ it('plans independent cards, per-card routes, a join and a final manual gate wit
   expect(JSON.stringify(schema)).not.toContain('agentId');
   if (result.status !== 'ready') throw Error(result.status);
   const { tasks } = result.plan;
-  expect(result.usage).toEqual({ name: 'Private profile', role: 'planning', tokens: usage });
+  expect(result.usage).toEqual({ name: 'Private profile', kind: 'codex', role: 'planning', tokens: usage });
   expect(result.unassigned?.map(item => [item.role, item.step])).toEqual([['testing', 1], ['testing', 0], ['testing', 0]]);
   expect(JSON.stringify(result.plan)).not.toContain('Private profile');
   expect(tasks.map(task => task.after)).toEqual([[], [], [tasks[0]!.id, tasks[1]!.id], [], [tasks[2]!.id, tasks[3]!.id]]);

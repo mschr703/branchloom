@@ -32,7 +32,7 @@ it('does not present profiles from this computer as manager choices for a remote
 
 it.each([
   [{ agentEnabled: false }, 'Der Team-Manager Nora ist ausgeschaltet.'],
-  [{ agentKind: 'claude' }, 'Nora (Claude Code) kann das hier noch nicht übernehmen.'],
+  [{ agentKind: 'gemini' }, 'Nora (Gemini CLI) kann das hier noch nicht übernehmen.'],
   [{ agentId: null, agentName: null }, 'Noch kein Team-Manager gewählt. Der Team-Owner legt ihn auf seinem Gerät fest.'],
   [{}, 'Mitglieder mit Planungsrecht dürfen den Manager befragen.'],
 ])('does not promise members a manager that cannot answer (%o)', async (state, expected) => {
@@ -50,13 +50,14 @@ it.each([
   } finally { await act(async () => { root.unmount(); }); }
 });
 
-it('marks a saved non-Codex manager as unavailable and only allows an executable replacement', async () => {
-  const saved = { workspaceId: 'workspace', agentId: 'claude', agentName: 'Claude', model: null,
+it.each(['codex', 'claude'])('marks a saved manager with another program as unavailable and allows %s as replacement', async kind => {
+  const saved = { workspaceId: 'workspace', agentId: 'gemini', agentName: 'Gem', model: null,
     effort: null, initiative: 'balanced', revision: 1, updatedAt: null };
-  const saveTeamManagerSettings = vi.fn().mockResolvedValue({ ...saved, agentId: 'codex', agentName: 'Codex' });
+  const saveTeamManagerSettings = vi.fn().mockResolvedValue({ ...saved, agentId: kind, agentName: kind });
   Object.defineProperty(window, 'studio', { configurable: true, value: {
     teamManagerSettings: vi.fn().mockResolvedValue(saved), saveTeamManagerSettings,
     agents: vi.fn().mockResolvedValue([
+      { id: 'gemini', name: 'Gem', kind: 'gemini', command: 'gemini', args: [], model: null, enabled: true },
       { id: 'claude', name: 'Claude', kind: 'claude', command: 'claude', args: [], model: null, enabled: true },
       { id: 'codex', name: 'Codex', kind: 'codex', command: 'codex', args: [], model: null, enabled: true },
     ]),
@@ -68,18 +69,20 @@ it('marks a saved non-Codex manager as unavailable and only allows an executable
     await act(async () => { root.render(<TeamManagerSettingsPanel workspaceId="workspace" isOwner />); });
     const select = host.querySelector<HTMLSelectElement>('.team-manager-fields select')!;
     const button = [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === 'Auswahl speichern')!;
-    expect(select.querySelector<HTMLOptionElement>('option[value="claude"]')?.disabled).toBe(true);
+    expect([...select.options].map(option => [option.value, option.disabled]))
+      .toEqual([['', false], ['gemini', true], ['claude', false], ['codex', false]]);
+    expect(select.options[1]!.textContent).toContain('· geht nur mit Codex oder Claude Code');
     expect(button.disabled).toBe(true);
     expect(host.querySelector('.manager-gap')?.textContent)
-      .toBe('Claude (Claude Code) kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI. Wähle einen anderen Agenten. Von selbst springt keiner ein.');
+      .toBe('Gem (Gemini CLI) kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI und Claude Code. Wähle einen anderen Agenten. Von selbst springt keiner ein.');
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, 'codex');
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, kind);
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
     expect(button.disabled).toBe(false);
     await act(async () => { button.click(); });
     expect(saveTeamManagerSettings).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'workspace',
-      expectedRevision: 1, agentId: 'codex' }));
+      expectedRevision: 1, agentId: kind }));
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
@@ -148,8 +151,8 @@ it('keeps the newly opened team settings after an older team save completes late
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
 });
 
-it('preselects a proposed profile without saving or carrying over team-wide member access', async () => {
-  const agent = { id: 'next', name: 'New profile', kind: 'codex' as const, model: 'new-model', command: 'codex', args: [], enabled: true };
+it.each(['codex', 'claude'] as const)('preselects a proposed %s profile without saving or carrying over team-wide member access', async kind => {
+  const agent = { id: 'next', name: 'New profile', kind, model: 'new-model', command: kind, args: [], enabled: true };
   const saveTeamManagerSettings = vi.fn();
   Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
   Object.defineProperty(window, 'studio', { configurable: true, value: {
@@ -183,6 +186,7 @@ async function levelSetup(saved: Record<string, unknown>, codexModels = vi.fn().
     agents: vi.fn().mockResolvedValue([
       { id: 'nora', name: 'Nora', kind: 'codex', command: 'codex', args: [], model: 'model-a', enabled: true },
       { id: 'ida', name: 'Ida', kind: 'codex', command: 'codex', args: [], model: null, enabled: true },
+      { id: 'mila', name: 'Mila', kind: 'claude', command: 'claude', args: [], model: null, enabled: true },
     ]),
   } });
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -276,4 +280,17 @@ it('names a manager that was switched off and can use it again after switching i
     expect(select.selectedOptions[0]!.disabled).toBe(false);
     expect(saveTeamManagerSettings).not.toHaveBeenCalled();
   } finally { await act(async () => { root.unmount(); }); host.remove(); }
+});
+
+it('offers every level Claude Code has, with or without a model, and saves the choice', async () => {
+  const { host, set, levels, button, codexModels, saveTeamManagerSettings } = await levelSetup({});
+  codexModels.mockClear();
+  await set('Festes Agentenprofil', 'mila');
+  expect(levels()).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max']);
+  await set('Modell', 'sonnet');
+  expect(levels()).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max']);
+  await set('Denkstufe', 'max');
+  expect(host.querySelector('[role=alert]')).toBeNull();
+  await act(async () => button('Auswahl speichern').click());
+  expect(saveTeamManagerSettings).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: 'mila', model: 'sonnet', effort: 'max' }));
 });

@@ -8,6 +8,7 @@ import { deviceManagerEfforts } from '../../shared/device-manager';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, ListTree, LoaderCircle } from 'lucide-react';
 import type { AgentDetection, ProjectSnapshot, WorkflowAgentSettings, WorkflowProposal } from '../../shared/types';
+import { canAdvise, isAdviceProgram } from '../../shared/advice';
 import type { ReviewedPlan } from '../../shared/plan-review';
 import type { Mutate } from './shared';
 import { PlanReviewPanel } from './PlanReviewPanel';
@@ -77,7 +78,7 @@ export function WorkflowPlanner({ language: preference, snapshot, mutate, openPl
     let active = true;
     setLoaded(false);
     Promise.all([window.studio.workflowAgentSettings(), window.studio.locateAgents?.({
-      profileIds: snapshot.agents.filter(agent => agent.enabled && agent.kind === 'codex').map(agent => agent.id),
+      profileIds: snapshot.agents.filter(canAdvise).map(agent => agent.id),
     }).catch(() => []) ?? []])
       .then(([saved, available]) => { if (active) { setSettings(saved); setStored(saved); setDetections(available); setLoaded(true); } })
       .catch((reason: unknown) => { if (active) { setError(errorMessage(reason)); setLoaded(true); } });
@@ -118,7 +119,7 @@ export function WorkflowPlanner({ language: preference, snapshot, mutate, openPl
   const selectedDetection = selected && detections.find((item) => item.kind === selected.kind && item.command === selected.command);
   const missingCli = selected && selectedDetection?.available === false;
   const needsProof = levelNeedsProof(selected, { model: settings.model ?? '', effort: settings.effort ?? '' }, stored, codex.models, deviceManagerEfforts);
-  const unsupportedPlanner = selected && selected.kind !== 'codex';
+  const unsupportedPlanner = selected && !isAdviceProgram(selected.kind);
 
   function changeSettings(next: WorkflowAgentSettings) {
     setSettings(next); setNotice(''); setError('');
@@ -202,7 +203,7 @@ export function WorkflowPlanner({ language: preference, snapshot, mutate, openPl
     </div>
     {snapshot.agents.length === 0 ? <p className="planner-hint">{t('noCLI')}</p> : null}
     {selected && !selected.enabled ? <p className="inline-error" role="alert">{t('disabled')}</p> : null}
-    {unsupportedPlanner ? <p className="inline-error" role="alert">{t('codexOnly')}</p> : null}
+    {unsupportedPlanner ? <p className="inline-error" role="alert">{t('adviceOnly')}</p> : null}
     {missingCli ? <p className="inline-error" role="alert">{t('missingPrefix')}<AgentIdentity agent={selected} role="planning" />{t('missingSuffix')}</p> : null}
     <form className="planner-request" onSubmit={(event) => void plan(event)}><label htmlFor="workflow-request">{t('goal')}</label><textarea id="workflow-request" rows={4} maxLength={8000} value={request} disabled={busy !== null} onChange={(event) => { setRequest(event.target.value); setNotice(''); }} placeholder={t('goalHint')} /><div className="planner-request-actions"><details className="workflow-context-disclosure"><summary>{t('data')}</summary><p>{t('dataHint')}</p></details><button className="primary-button" type="submit" disabled={!loaded || busy !== null || !selected?.enabled || Boolean(unsupportedPlanner) || Boolean(missingCli) || !request.trim()}>{busy === 'plan' ? <LoaderCircle className="spin" size={15} /> : <ListTree size={15} />} {t('propose')}</button></div></form>
     {error ? <p className="inline-error" role="alert">{shownFailure(language, error)}</p> : null}

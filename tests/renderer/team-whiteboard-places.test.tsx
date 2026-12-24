@@ -51,8 +51,8 @@ let suggest: (input: TeamCardPlacesInput) => CardPlacesReply | Promise<CardPlace
 const suggestTeamCardPlaces = vi.fn(async (input: TeamCardPlacesInput) => suggest(input));
 const whiteboardManager = vi.fn<(scope: object) => Promise<WhiteboardManagerState>>();
 const workflowAgentSettings = vi.fn<(use: string) => Promise<object>>();
-const teamManager: WhiteboardManagerState = { manager: { name: 'Projektleitung', model: 'team-model', effort: null, key: 'manager-key' } };
-const planner = { recipient: { key: 'planner-key', name: 'Planer', model: 'plan-model', effort: null } };
+const teamManager: WhiteboardManagerState = { manager: { name: 'Projektleitung', kind: 'codex', model: 'team-model', effort: null, key: 'manager-key' } };
+const planner = { recipient: { key: 'planner-key', name: 'Planer', kind: 'claude', model: 'plan-model', effort: null } };
 
 const board = (): TeamWhiteboardSnapshot => readTeamWhiteboard(store, { projectId, credential: me, levels: true });
 const send = (operation: TeamWhiteboardOperation, credential = other, mutationId: string = randomUUID()) =>
@@ -211,12 +211,12 @@ describe('places an agent suggests for cards beside the shared whiteboard', () =
     whiteboardManager.mockResolvedValue({ manager: null, missing: 'none' });
     workflowAgentSettings.mockResolvedValue({});
     await open(); await form();
-    expect(find('.wb-places')!.textContent).toContain('Noch kein Codex-Agent für Gespräche gewählt.');
+    expect(find('.wb-places')!.textContent).toContain('Noch kein Agent für Gespräche gewählt.');
     expect(button('Vorschlag holen · 1')!.disabled).toBe(true);
     workflowAgentSettings.mockResolvedValue(planner);
     await click(button('Erneut prüfen'));
     expect(workflowAgentSettings).toHaveBeenLastCalledWith('private');
-    expect(find('.wb-places')!.textContent).toMatch(/Empfänger · Planer.*plan-model/);
+    expect(find('.wb-places')!.textContent).toMatch(/Empfänger · Planer · Claude Code.*plan-model/);
     await click(button('Vorschlag holen · 1'));
     const [input] = suggestTeamCardPlaces.mock.lastCall!;
     expect(input).toMatchObject({ recipientKey: 'planner-key' });
@@ -252,7 +252,7 @@ describe('places an agent suggests for cards beside the shared whiteboard', () =
     expect(find('.wb-places')!.textContent).toMatch(/Empfänger · Planer/);
     whiteboardManager.mockResolvedValue({ manager: null, missing: 'none' }); workflowAgentSettings.mockRejectedValueOnce(new Error('closed'));
     await form(); await form();
-    expect(find('.wb-places')!.textContent).toContain('Noch kein Codex-Agent für Gespräche gewählt.');
+    expect(find('.wb-places')!.textContent).toContain('Noch kein Agent für Gespräche gewählt.');
   });
 
   it('drops a question when another account of the device opens the same project', async () => {

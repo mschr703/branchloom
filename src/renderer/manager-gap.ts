@@ -1,3 +1,4 @@
+import { isAdviceProgram } from '../shared/advice';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
 
 export type ManagerGap = { cause: 'removed' }
@@ -10,7 +11,7 @@ export function managerGap(agentId: string | null | undefined, agents: readonly 
   const agent = agents.find(item => item.id === agentId);
   if (!agent) return { cause: 'removed' };
   // Switching on another program would not help, so say that first.
-  if (agent.kind !== 'codex') return { cause: 'program', agent };
+  if (!isAdviceProgram(agent.kind)) return { cause: 'program', agent };
   if (!agent.enabled) return { cause: 'off', agent };
   if (!usable.includes(agentId)) return { cause: 'setup', agent };
   return level ? { cause: 'level', agent } : null;

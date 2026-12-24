@@ -1912,8 +1912,8 @@ export class TeamCoordinatorHttp {
         reply(response, 400, { error: message });
       } else if (claudeCause(message)) {
         reply(response, 503, { error: teamClaudeFailures[claudeCause(message)!] });
-      } else if (message === 'Manager briefs currently require an enabled Codex CLI agent.' ||
-        message === 'Manager analysis requires an enabled Codex CLI agent.' ||
+      } else if (message === 'Manager briefs currently require an enabled Codex CLI or Claude Code agent.' ||
+        message === 'Manager analysis requires an enabled Codex CLI or Claude Code agent.' ||
         message === 'Manager replies require an enabled Codex CLI or Claude Code agent.' ||
         message === 'The selected team manager CLI is unavailable.' ||
         message.startsWith('Workflow agent failed or timed out')) {

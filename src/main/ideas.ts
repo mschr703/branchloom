@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
@@ -7,7 +7,7 @@ import type { Card, IdeaCardConversionPreview } from '../shared/types';
 import type { DraftTurn } from '../shared/task-draft';
 import { IDEA_NOTES_LIMIT, type Idea, type IdeaCategory, type IdeaPlacementBoardRow, type IdeaPlacementDraft, type IdeaReply,
   type IdeaSelectionPreview, type IdeaSynthesisPreview } from '../shared/ideas';
-import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
+import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { installIdeaOrder } from './idea-order';
 import { ideaSplitRoles, installIdeaSplits } from './idea-split';
@@ -538,14 +538,10 @@ export async function discussIdea(
   if (!settings.agentId) throw new Error('Bitte unter Workflows zuerst einen Workflow-Agenten wählen.');
   const agent = verified?.agent ?? store.agent(settings.agentId);
   if (!agent.enabled) throw new Error('Der gewählte Workflow-Agent ist deaktiviert.');
-  if (agent.kind !== 'codex') throw new Error('Der Ideenraum unterstützt derzeit nur Codex CLI.');
-  const launcher = resolveAgentLauncher(agent.command);
-  if (!launcher) throw new Error('Die gewählte Codex CLI ist nicht verfügbar.');
+  if (!canAdvise(agent)) throw new Error('Der Ideenraum unterstützt derzeit nur Codex CLI und Claude Code.');
+  const launcher = adviceLauncher(agent, 'Die gewählte Codex CLI ist nicht verfügbar.');
   const directory = mkdtempSync(join(tmpdir(), 'branchloom-idea-'));
-  const schemaPath = join(directory, 'schema.json');
-  const outputPath = join(directory, 'reply.json');
   try {
-    writeFileSync(schemaPath, JSON.stringify(schema));
     const readme = taskDraftProjectContext(project.path);
     const boardRows = selectionMode ? [] : boardPlacementRows(store, input.projectId);
     const boardTruncated = boardRows.length > 80;
@@ -578,14 +574,9 @@ export async function discussIdea(
       ...(!selectionMode ? [`Current board card overview (ordered, active cards only; ${boardTruncated ? 'first 80 of more than 80, incomplete' : 'complete'}): ${JSON.stringify(modelBoardCards)}`] : []),
       `Conversation: ${JSON.stringify(turns)}`,
     ].join('\n\n');
-    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
-      '--output-schema', schemaPath, '--output-last-message', outputPath];
-    const model = settings.model ?? agent.model;
-    if (model) args.push('--model', model);
-    if (settings.effort) args.push('--config', `model_reasoning_effort="${settings.effort}"`);
-    args.push('-');
-    await execute({ executable: launcher.executable, args, cwd: directory, outputPath, stdin: prompt });
-    const raw = readFileSync(outputPath, 'utf8');
+    const call = adviceCall(agent, launcher, directory, schema, settings);
+    await execute({ ...call, stdin: prompt });
+    const raw = readFileSync(call.outputPath, 'utf8');
     if (!raw || raw.length > 20_000) throw new Error('The idea agent returned no valid reply');
     let parsed: unknown;
     try { parsed = JSON.parse(raw); } catch { throw new Error('The idea agent returned invalid JSON'); }

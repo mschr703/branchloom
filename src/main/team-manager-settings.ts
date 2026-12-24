@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { checkAgentLevel } from '../shared/column-settings';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
 import type { StudioStore } from './store';
 import { authenticateTeamMember } from './team-workspace';
@@ -86,7 +87,9 @@ export function saveTeamManagerSettings(store: StudioStore, input: { credential:
     throw new Error('Invalid team manager settings.');
   const actor = authenticateTeamMember(store.db, input.credential);
   if (actor.role !== 'owner') throw new Error('Only the team owner can configure the manager.');
-  if (input.agentId && !store.agent(input.agentId).enabled) throw new Error('Choose an enabled manager agent.');
+  const agent = input.agentId ? store.agent(input.agentId) : null;
+  if (agent && !agent.enabled) throw new Error('Choose an enabled manager agent.');
+  if (agent?.kind === 'claude') checkAgentLevel(agent.kind, input.effort);
   return store.db.transaction(() => {
     const previous = current(store, actor.workspaceId);
     if (previous.revision !== input.expectedRevision)

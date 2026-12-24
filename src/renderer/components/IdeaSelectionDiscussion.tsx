@@ -6,6 +6,7 @@ import { languageLocale } from '../language';
 import { useUiLanguage } from '../ui-language';
 import { ideaSelectionCount, ideaSelectionText } from './idea-selection-language';
 import { coreMessage, ideaToolProblem } from './idea-tools-problem';
+import { agentLabels } from './agent-language';
 import { ideasCopy } from './ideas-language';
 
 
@@ -105,7 +106,7 @@ export function IdeaSelectionDiscussion({ projectId, ideaIds, dirtySelected, age
       </details></li>)}</ol>
       <p>{t('alsoSent')}</p>
     </section> : null}
-    {turns.length ? <div className="ideas-turns" aria-label={t('conversation')}>{turns.map((turn, index) => <div className={`ideas-turn ${turn.role}`} key={`${index}-${turn.role}`}><strong>{turn.role === 'user' ? common.you : 'Codex'}</strong><p>{turn.text}</p></div>)}</div> : null}
+    {turns.length ? <div className="ideas-turns" aria-label={t('conversation')}>{turns.map((turn, index) => <div className={`ideas-turn ${turn.role}`} key={`${index}-${turn.role}`}><strong>{turn.role === 'user' ? common.you : agentLabels(language)('agent')}</strong><p>{turn.text}</p></div>)}</div> : null}
     {reply && synthesis ? <section className="ideas-selection-suggestion" aria-label={t('suggestion')}><strong>{t('notSaved')}</strong>
       <label>{common.title}<input maxLength={160} value={synthesis.title} disabled={busy} onChange={(event) => { setSynthesis({ ...synthesis, title: event.target.value }); setSynthesisPreview(null); }} /></label>
       <label>{t('notes')}<textarea rows={4} maxLength={8_000} value={synthesis.body} disabled={busy} onChange={(event) => { setSynthesis({ ...synthesis, body: event.target.value }); setSynthesisPreview(null); }} /></label>

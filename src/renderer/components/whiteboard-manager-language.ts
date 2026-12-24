@@ -40,11 +40,11 @@ const copy = {
     'L’agent choisi ou son modèle a changé. La discussion recommence donc à zéro.',
     '所选智能体或其模型已更改，因此对话将重新开始。',
     'Выбранный агент или его модель изменились, поэтому беседа начинается заново.'),
-  workflowMissing: row('Noch kein Codex-Agent für Gespräche gewählt. Das geht im Bereich „Agenten“.',
-    'No Codex agent is chosen for conversations yet. You can do that under “Agents”.',
-    'Aucun agent Codex n’est encore choisi pour les discussions. Tu peux le faire dans « Agents ».',
-    '尚未为对话选择 Codex 智能体。可在“智能体”中选择。',
-    'Агент Codex для бесед ещё не выбран. Это можно сделать в разделе «Агенты».'),
+  workflowMissing: row('Noch kein Agent für Gespräche gewählt. Das geht im Bereich „Agenten“.',
+    'No agent is chosen for conversations yet. You can do that under “Agents”.',
+    'Aucun agent n’est encore choisi pour les discussions. Tu peux le faire dans « Agents ».',
+    '尚未为对话选择智能体。可在“智能体”中选择。',
+    'Агент для бесед ещё не выбран. Это можно сделать в разделе «Агенты».'),
 };
 
 export function useWhiteboardManagerText() {

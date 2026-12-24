@@ -1,24 +1,24 @@
 import { useUiLanguage } from '../ui-language';
 import { chatAgentText } from './chat-agent-language';
-import { agentLabels } from './agent-language';
-import { agentOptionLabel } from './AgentIdentity';
+import { agentLabels, installHint } from './agent-language';
+import { agentKindName, agentOptionLabel } from './AgentIdentity';
 import { AgentModelFields, levelNeedsProof, useCodexModels } from './AgentSetup';
 import { agentSetupText } from './agent-setup-language';
 import { ManagerGap, useSwitchedOn } from './ManagerGap';
-import { choiceProblem, standardCodexChecks } from './ConversationAgentOptions';
+import { choiceProblem, missingPrograms, standardProgramChecks, type StandardPrograms } from './ConversationAgentOptions';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Bot, Settings, X } from 'lucide-react';
+import { canAdvise, isAdviceProgram } from '../../shared/advice';
 import { deviceManagerEfforts } from '../../shared/device-manager';
 import type { ColumnEffort, ProjectSnapshot, WorkflowAgentSettings } from '../../shared/types';
-import type { ConversationProfile } from '../../shared/conversation-agent';
 import type { ProjectChatRecipient } from '../../shared/project-chat';
 import './idea-agent-setup.css';
 
 type Agent = ProjectSnapshot['agents'][number];
 
 export function usableIdeaAgent(agent: Agent | undefined): boolean {
-  return Boolean(agent?.enabled && agent.kind === 'codex');
+  return Boolean(agent && canAdvise(agent));
 }
 
 export function ideaAgentReady(settings: WorkflowAgentSettings | null, agents: Agent[]): boolean {
@@ -101,7 +101,7 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
   const t = chatAgentText[language];
   const label = agentLabels(language);
   const [settings, setSettings] = useState<(WorkflowAgentSettings & { recipient?: ProjectChatRecipient | null }) | null>(null);
-  const [codexStatus, setCodexStatus] = useState<ConversationProfile['codexStatus']>();
+  const [programs, setPrograms] = useState<StandardPrograms>();
   const [retry, setRetry] = useState(0);
   const [choice, setChoice] = useState('');
   const [model, setModel] = useState('');
@@ -118,9 +118,9 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
   const codex = useCodexModels(project && Boolean(anchor));
   const [agents, switchedOn] = useSwitchedOn(read);
   const enabled = agents.filter(usableIdeaAgent);
-  const checks = standardCodexChecks(enabled, codexStatus);
+  const checks = standardProgramChecks(enabled, programs);
   const available = enabled.filter(agent => !choiceProblem(agent, checks));
-  const missing = available.length < enabled.length;
+  const missing = missingPrograms(checks, available.length > 0, settings?.agentId);
   const ready = active && ideaAgentReady(settings, available) && (!project || settings?.recipient !== null);
   const agentKey = JSON.stringify(enabled.map(agent => [agent.id, agent.command, agent.args, agent.model, agent.name]));
 
@@ -151,22 +151,22 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
     setSaving(false);
     if (!active) return;
     let live = true;
-    setLoading(true); setSettings(null); setCodexStatus(undefined); setError(''); onReadyChange(false);
+    setLoading(true); setSettings(null); setPrograms(undefined); setError(''); onReadyChange(false);
     if (typeof window.studio?.workflowAgentSettings !== 'function') {
       setLoading(false); setError(t.loadError);
       return;
     }
     // Saved notes share the workflow agent. Do not load or overwrite the free brainstorming choice.
-    const read = context === 'ideas' ? window.studio.workflowAgentSettings('codex')
-      : project ? window.studio.workflowAgentSettings('private') : window.studio.workflowAgentSettings();
-    void read.then(({ codexStatus, ...saved }) => {
+    void window.studio.workflowAgentSettings(project ? 'private' : 'codex').then(({ codexStatus, claudeStatus, ...saved }) => {
       if (!live) return;
       setSettings(saved);
-      setCodexStatus(codexStatus);
-      const hints = standardCodexChecks(enabled, codexStatus);
+      setPrograms({ codexStatus, claudeStatus });
+      const hints = standardProgramChecks(enabled, { codexStatus, claudeStatus });
       const candidates = enabled.filter(agent => !choiceProblem(agent, hints));
       choose(candidates.find(agent => agent.id === saved.agentId)?.id
-        ?? (project && candidates.length > 1 ? '' : candidates.find(agent => agent.id === choice)?.id ?? candidates[0]?.id ?? ''), saved);
+        ?? (project && candidates.length > 1 ? '' : (candidates.find(agent => agent.id === choice)
+          // Nobody chose yet. Codex keeps its place, although Claude Code comes first in the list.
+          ?? candidates.find(agent => agent.kind === 'codex') ?? candidates[0])?.id ?? ''), saved);
     }).catch(() => { if (live) setError(t.loadError); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; generation.current++; };
@@ -207,8 +207,8 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
   const selection = <>
     <ManagerGap agentId={settings?.agentId} agents={agents} usable={enabled.map(agent => agent.id)} checked
       disabled={disabled || saving} onChanged={switchedOn} />
-    {missing && <p role="status">{label('installCodex')}</p>}
-    {available.length ? <div className="ideas-agent-controls"><label>{t.codexAgent}
+    {missing.length > 0 && <p role="status">{label(installHint(missing))}</p>}
+    {available.length ? <div className="ideas-agent-controls"><label>{label('agent')}
       <select aria-label={project ? t.projectAgent : context === 'task' ? t.taskAgent : t.ideaAgent}
         value={choice} disabled={disabled || saving} onChange={event => {
           choose(event.target.value);
@@ -218,7 +218,7 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
         {enabled.map(agent => {
           const problem = choiceProblem(agent, checks);
           return <option key={agent.id} value={agent.id} disabled={!!problem}>
-            {agentOptionLabel(agent, 'planning', language)}{problem && ' · ' + label(problem)}
+            {agentOptionLabel(agent, 'planning', language)}{problem && ' · ' + label(problem, agent.kind)}
           </option>;
         })}
       </select></label>
@@ -228,12 +228,12 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
       <button className="secondary-button" type="button" disabled={disabled || saving || !choice || needsProof}
         onClick={() => void save()}>{saving ? t.savingSelection : project ? choice && choice === settings?.agentId ? t.saveChoice : t.selectChat : context === 'task' ? t.selectTask : t.selectIdea}</button>
     </div>
-      : !agents.some(agent => agent.kind === 'codex') && <p>{t.createHint}</p>}
+      : !agents.some(agent => isAdviceProgram(agent.kind)) && <p>{t.createHint}</p>}
   </>;
 
   if (project) {
     const agent = ready && available.find(item => item.id === settings?.agentId);
-    const title = agent ? `${t.changeWorkflow} · ${agent.name} ${t.via}` : t.workflow;
+    const title = agent ? `${t.changeWorkflow} · ${agent.name} ${t.via.replace('{0}', agentKindName(agent.kind, language))}` : t.workflow;
     const open = active && !disabled && anchor;
     return <>
       <button type="button" className={`project-agent-trigger ${agent ? 'project-chat-recipient' : 'project-agent-choose'}`}
@@ -249,8 +249,8 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
         {loading ? <p role="status">{t.checking}</p> : <>
           {settings && selection}
           {error && <p className="ideas-feedback error" role="alert">{error}</p>}
-          {(!settings || missing || onOpenAgents) && <div className="ideas-agent-controls">
-            {(!settings || missing) && recheck}
+          {(!settings || missing.length > 0 || onOpenAgents) && <div className="ideas-agent-controls">
+            {(!settings || missing.length > 0) && recheck}
             {onOpenAgents && <button className="text-button project-agent-open-agents" type="button" disabled={saving}
               onClick={() => { dismiss(); onOpenAgents(); }}>{t.openAgents}</button>}
           </div>}
@@ -263,11 +263,11 @@ export function IdeaAgentSetup({ agents: read, onReadyChange, onOpenAgents, onCo
   if (!settings && error) return <div className="ideas-agent-setup" role="alert">{error}{recheck}</div>;
   if (ready) return null;
   return <section className="ideas-agent-setup" aria-label={t.workflow}>
-    <strong>{missing && settings?.agentId ? t.workflow : t[context]}</strong>
+    <strong>{missing.length > 0 && settings?.agentId ? t.workflow : t[context]}</strong>
     {selection}
-    {(missing || !enabled.length) && <div className="ideas-agent-controls">
+    {(missing.length > 0 || !enabled.length) && <div className="ideas-agent-controls">
       {onOpenAgents && <button className="text-button" type="button" disabled={disabled || saving} onClick={onOpenAgents}>{t.openAgents}</button>}
-      {missing && recheck}
+      {missing.length > 0 && recheck}
     </div>}
     <small>{t.notice}</small>
     {error ? <p className="ideas-feedback error" role="alert">{error}</p> : null}

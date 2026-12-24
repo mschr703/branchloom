@@ -1,5 +1,6 @@
 import { shownFailure } from '../phrase-book';
 import { useUiLanguage } from '../ui-language';
+import { agentLabels } from './agent-language';
 import { ideasCopy } from './ideas-language';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ModelAnswerText } from './ModelAnswerText';
@@ -118,7 +119,7 @@ export function BrainstormConversation({ chat, busy, noteTitle, onOpen, canSave 
         <div ref={log} className="brainstorm-log" role="log" tabIndex={0} aria-label={t.private}>
           {chat.rounds.map((round, index) => <article key={index}>
             <strong>{t.you}</strong><p>{round.question}</p>
-            <strong>Codex</strong><p><ModelAnswerText text={round.reply} /></p>
+            <strong>{agentLabels(language)('agent')}</strong><p><ModelAnswerText text={round.reply} /></p>
             {round.features.map((feature, number) => <div key={feature.id} className="brainstorm-feature">
               {editing === feature.id && !feature.savedId ? <>
                 <label>{t.title}<input maxLength={FEATURE_TITLE} value={feature.title} disabled={busy}

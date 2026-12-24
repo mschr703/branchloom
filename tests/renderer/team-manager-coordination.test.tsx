@@ -244,6 +244,18 @@ it('keeps automatic evidence visible while an explicit, profile-bound analysis r
   expect(ui.save).not.toHaveBeenCalled();
 });
 
+it('offers the analysis to a manager with Claude Code, and to no other program', async () => {
+  const ui = await setup({ ...overview, canAnalyze: true });
+  const chosen = await ui.profile();
+  ui.profile.mockResolvedValue({ ...chosen, agentKind: 'claude' });
+  await ui.click(ui.toggle());
+  expect(ui.button('KI-Vorschläge anfordern')).toBeDefined();
+  await ui.click(ui.toggle());
+  ui.profile.mockResolvedValue({ ...chosen, agentKind: 'gemini' });
+  await ui.click(ui.toggle());
+  expect(ui.button('KI-Vorschläge anfordern')).toBeUndefined();
+});
+
 it('shows a host manager direction once alongside the matching local evidence and invalidates withdrawn advice', async () => {
   const ui = await setup({ ...overview, canAnalyze: true });
   ui.analyze.mockResolvedValue([{ ...proposal, source: 'manager', suggestedPredecessorId: stock,
@@ -381,7 +393,7 @@ async function deviceSetup(index: CollaborativeTeamBoard = current, report: Part
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const settings = { ...device, revision: 1, agentId: 'local', attempts: 0, limit: 5,
-    profiles: [{ id: 'local', name: 'Manager', model: null }] };
+    profiles: [{ id: 'local', name: 'Manager', kind: 'codex', model: null }] };
   const answer = { ...device, attempts: 1, limit: 5, answer: 'Zuerst das Inventar prüfen.', references: [stock],
     proposals: [{ ...pair, suggestedPredecessorId: stock, source: 'manager' }] };
   const api = {
@@ -422,7 +434,7 @@ async function deviceSetup(index: CollaborativeTeamBoard = current, report: Part
 it('treats the private manager direction as advice only and sends the unchanged agreement by default', async () => {
   const ui = await deviceSetup();
   await ui.click('Vorschau ansehen');
-  await ui.click('An Codex senden');
+  await ui.click('An den Agenten senden');
   await ui.click('Vorschlag prüfen');
   expect(ui.host.querySelector('.manager-order-preview')?.textContent).toContain('„Inventar“ als Vorgänger');
   expect(ui.choice()?.value).toBe('');

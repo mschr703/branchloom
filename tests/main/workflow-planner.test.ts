@@ -103,9 +103,9 @@ describe('global workflow agent', () => {
     const { store, project } = fixture();
     await expect(proposeWorkflow(store, { projectId: project.id, request: ' '.repeat(10) }, async () => undefined)).rejects.toThrow('request');
     await expect(proposeWorkflow(store, { projectId: project.id, request: 'x'.repeat(8001) }, async () => undefined)).rejects.toThrow('request');
-    const claude = store.saveAgent({ name: 'Claude', kind: 'claude', command: process.execPath, args: [], model: null, enabled: true });
-    store.saveWorkflowAgentSettings({ agentId: claude.id, model: null, effort: 'high' });
-    await expect(proposeWorkflow(store, { projectId: project.id, request: 'Build' }, async () => undefined)).rejects.toThrow('supports Codex CLI');
+    const gemini = store.saveAgent({ name: 'Gemini', kind: 'gemini', command: process.execPath, args: [], model: null, enabled: true });
+    store.saveWorkflowAgentSettings({ agentId: gemini.id, model: null, effort: 'high' });
+    await expect(proposeWorkflow(store, { projectId: project.id, request: 'Build' }, async () => undefined)).rejects.toThrow('supports Codex CLI and Claude Code');
     store.close();
   });
 

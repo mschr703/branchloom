@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { claudeFailures } from '../../src/shared/claude-failures';
 import type { DeviceManagerSettings } from '../../src/shared/device-manager';
 import type { PlanningInventory } from '../../src/shared/project-planning';
 import type { PlannerRunner } from '../../src/main/project-planning-model';
@@ -24,7 +25,7 @@ function fixture() {
     digest: 'first', excluded: { completed: 0, locked: 0, archived: 0 }, canPlan: true, canApply: true };
   const remote = { projectPlanning: vi.fn(async () => inventory), checkProjectPlanning: vi.fn(async () => {}) };
   const config: DeviceManagerSettings = { projectId, workspaceId: scope.team.workspaceId, memberId: scope.team.expectedMemberId,
-    revision: 1, agentId: agent.id, effort: 'high', profiles: [{ id: agent.id, name: agent.name, model: agent.model, efforts: ['high'] }],
+    revision: 1, agentId: agent.id, effort: 'high', profiles: [{ id: agent.id, name: agent.name, kind: 'codex', model: agent.model, efforts: ['high'] }],
     attempts: 0, limit: 3 };
   const manager = { settings: vi.fn(async () => config) };
   const launched = vi.fn();
@@ -108,9 +109,41 @@ it('never inherits a private workflow for team ideas and only remembers explicit
   expect((await planningProfile(store, scope, {}, manager)).profile?.origin).toBe('device');
 });
 
+it('plans with Claude Code when it is the manager, at each level that this program has', async () => {
+  const { store, service, scope, config, manager, projectId } = fixture();
+  const claude = store.saveAgent({ kind: 'claude', name: 'Other', command: 'claude', args: [], enabled: true, model: null });
+  store.saveWorkflowAgentSettings({ agentId: claude.id, model: null, effort: 'xhigh' });
+  const data = await service.handle({ action: 'read', projectId });
+  expect(data.profile).toMatchObject({ origin: 'workflow', agentId: claude.id, model: null, effort: 'xhigh' });
+  expect(data.agents.find(item => item.id === claude.id)?.kind).toBe('claude');
+  config.agentId = claude.id;
+  config.effort = 'xhigh';
+  config.profiles = [{ id: claude.id, name: claude.name, kind: 'claude', model: null, efforts: ['low', 'medium', 'high', 'xhigh'] }];
+  expect((await planningProfile(store, scope, {}, manager)).profile).toMatchObject({ origin: 'device', agentId: claude.id, effort: 'xhigh' });
+});
+
+it('says why Claude Code could not plan and names nothing else', async () => {
+  const { store, service, projectId, launched } = fixture();
+  const claude = store.agents().find(item => item.kind === 'claude')!;
+  const outcome = async (reason: string) => {
+    launched.mockImplementation(() => { throw new Error(reason); });
+    const { digest } = await service.handle({ action: 'read', projectId });
+    const { jobId } = await service.handle({ action: 'start', projectId, digest, goal: '', agentId: claude.id, confirmed: true });
+    const { error, cause } = await vi.waitFor(async () => {
+      const state = await service.handle({ action: 'status', projectId });
+      expect(state.status).toBe('failed');
+      return state;
+    });
+    await service.handle({ action: 'discard', projectId, jobId: jobId! });
+    return { error, cause };
+  };
+  expect(await outcome(claudeFailures.login)).toEqual({ error: 'agent', cause: 'login' });
+  expect(await outcome('Something private')).toEqual({ error: 'agent', cause: undefined });
+});
+
 it('rejects a manager running an unsupported provider, without substituting a lone Codex profile', async () => {
   const { store, service, projectId, launched } = fixture();
-  const other = store.saveAgent({ kind: 'claude', name: 'Other', command: 'claude', args: [], enabled: true, model: null });
+  const other = store.saveAgent({ kind: 'gemini', name: 'Other', command: 'gemini', args: [], enabled: true, model: null });
   store.saveWorkflowAgentSettings({ agentId: other.id, model: null, effort: null });
   const data = await service.handle({ action: 'read', projectId });
   expect(data.profileUnavailable).toBe(true);

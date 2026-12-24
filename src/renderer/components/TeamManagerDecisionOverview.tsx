@@ -238,7 +238,7 @@ export function TeamManagerDecisionOverview({ workspaceId, projectId, memberId, 
             {sourceReview.message.createdAt && <time dateTime={sourceReview.message.createdAt}>{new Date(sourceReview.message.createdAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time>}
             <p>{sourceReview.message.body}</p>
           </>}
-          {sourceReview.managerReply ? <><strong>{t.managerAnswer} · <AgentIdentity name={sourceReview.managerReply.agentName} kind="codex" role="management" /></strong>
+          {sourceReview.managerReply ? <><strong>{t.managerAnswer} · <AgentIdentity name={sourceReview.managerReply.agentName} role="management" /></strong>
             <time dateTime={sourceReview.managerReply.createdAt}>{new Date(sourceReview.managerReply.createdAt).toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}</time>
             <p className="team-decision-question">{sourceReview.managerReply.question}</p><p>{sourceReview.managerReply.restricted ? managerReplyLabel(language)('restricted') : sourceReview.managerReply.body}</p></> : null}</div> : null}
       </li>)}</ol>

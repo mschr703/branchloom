@@ -33,7 +33,7 @@ async function open(language: LanguagePreference = 'de', mode = 'normal') {
     ...scope, viewId: cmd.viewId, managerId: 'Lou', managerRevision: 1, attempts: 5, limit: 5, automaticAttempts: 1, offers: [],
     ...(mode === 'recheck' && { attempts: 1, recheck, approval: 'general',
       delegation: { used: 1, revision: 1, recent: [], policy: { roles: ['design'], actions: ['handoff'], repeats: 1, seconds: 30, calls: 2 } } }),
-    profiles: [{ name: 'Private profile', role: 'design', model: null, criteria: ['Private criterion'] }],
+    profiles: [{ name: 'Private profile', kind: 'codex', role: 'design', model: null, criteria: ['Private criterion'] }],
     opinions: [{ ...source, title: 'Shop', question, observation: 'Private observation', focus: 'keyboard', role: 'design',
       trigger: 'title', finishedAt: source.occurredAt, automatic: true }] });
   const task = vi.fn(async (cmd: ManagerReviewTaskRequest) => {

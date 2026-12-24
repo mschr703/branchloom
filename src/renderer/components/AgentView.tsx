@@ -6,6 +6,7 @@ import { agentLabels } from './agent-language';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Check, FileCode2, Pencil, Plus, Radar, RefreshCw, Settings2, Terminal } from 'lucide-react';
 import type { AgentCapability, AgentCapabilityEvidence, AgentDetection, AgentPreset, ProjectSnapshot } from '../../shared/types';
+import { canAdvise } from '../../shared/advice';
 import type { AgentCardMetadataAudit } from '../../shared/agent-card-metadata';
 import { boardLabels } from '../board-language';
 import { AGENT_KIND_NAMES, agentKindName, AgentIdentity, AgentProviderMark, agentOptionLabel, agentRoleName } from './AgentIdentity';
@@ -82,7 +83,7 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
   const assignments = useMemo(() => projectAgentAssignments(snapshot, language), [snapshot, language]);
   const proof = useRef<HTMLDetailsElement>(null);
   const [managerChoice, setManagerChoice] = useState('');
-  const proposedManager = snapshot.agents.find(item => item.id === managerChoice && item.kind === 'codex' && item.enabled);
+  const proposedManager = snapshot.agents.find(item => item.id === managerChoice && canAdvise(item));
   const [detections, setDetections] = useState<AgentDetection[]>([]);
   const [detecting, setDetecting] = useState(false);
   const [profileRevision, setProfileRevision] = useState(0);
@@ -201,7 +202,7 @@ function LocalAgentView({ libraryTarget, snapshot, mutate, onOpenBrowserSettings
           {agent.enabled && check ? <AgentProgramHelp key={agent.kind + agent.command} item={check} detecting={detecting}
             onRecheck={detect} onPath={path => edit({ ...agent, command: path })} /> : <div />}
           <div className="agent-profile-actions">
-            {snapshot.team && agent.enabled && agent.kind === 'codex' && <button className="text-button" type="button"
+            {snapshot.team && canAdvise(agent) && <button className="text-button" type="button"
               aria-haspopup="dialog" onClick={() => setManagerChoice(agent.id)}>
               <Bot size={15} aria-hidden="true" /> {t('manager')}</button>}
             <button className="text-button" type="button" onClick={() => {

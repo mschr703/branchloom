@@ -5,13 +5,14 @@ import { answerTime } from '../shared/device-manager';
 import type { TeamWhiteboardSnapshot } from '../shared/team-whiteboard';
 import type { WhiteboardChange } from '../shared/whiteboard-changes';
 import { whiteboardLevel } from '../shared/whiteboard-levels';
+import { claudeCause } from '../shared/claude-failures';
 import { selectionContext } from './whiteboard-selection-context';
 import { assertSafeModelContext } from './sensitive-content';
 import { checkedWhiteboardChanges } from './whiteboard-changes';
 import { describeProposal, proposalGuide, proposalSchema, readProposal, whiteboardPlace, type ProposalScope } from './whiteboard-proposal';
 import { localWhiteboardAttachment } from './team-whiteboard-projection';
 import { runIsolatedTextReview } from './device-manager-cli';
-import { isVisualReviewer } from './visual-review-cli';
+import { advisorLabel, isTextAdvisor } from './text-advisor';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { requireWhiteboardManager, type WhiteboardManagerSource } from './team-whiteboard-manager';
 import type { StudioStore } from './store';
@@ -30,24 +31,25 @@ type Remote = Pick<TeamRemoteClient, 'workspace' | 'whiteboard' | 'postProjectMe
 type Dependencies = { fetchImpl?: typeof fetch; store?: StudioStore;
   whiteboardProfiles?: WhiteboardManagerSource };
 
-export function codexProfile(store: Dependencies['store'], recipientKey: unknown) {
+export function workflowProfile(store: Dependencies['store'], recipientKey: unknown) {
   const settings = store?.workflowAgentSettings();
-  if (!store || !settings?.agentId) throw new Error('Wähle in den Einstellungen einen Codex-Workflow-Agenten.');
+  if (!store || !settings?.agentId) throw new Error('Wähle in den Einstellungen einen Workflow-Agenten mit Codex oder Claude Code.');
   const profile = store.agent(settings.agentId);
   const agent = { ...profile, model: settings.model ?? profile.model };
-  if (!isVisualReviewer(agent)) throw new Error('Wähle ein aktives Codex-Standardprofil ohne eigene Startoptionen.');
+  if (!isTextAdvisor(agent)) throw new Error('Wähle ein aktives Standardprofil mit Codex oder Claude Code ohne eigene Startoptionen.');
   requireProjectRecipient(store, recipientKey);
-  return { agent, effort: settings.effort, model: 'Codex · ' + (agent.model ?? 'Standard') };
+  return { agent, effort: settings.effort, model: advisorLabel(agent) };
 }
 
-export async function askCodex(profile: ReturnType<typeof codexProfile> | Awaited<ReturnType<typeof requireWhiteboardManager>>, prompt: string, answerSchema: object) {
+export async function askAgent(profile: ReturnType<typeof workflowProfile> | Awaited<ReturnType<typeof requireWhiteboardManager>>, prompt: string, answerSchema: object) {
   try {
     // The isolated launcher reads stdin in a temporary directory with only the fixed schema.
     // It rejects tool events, extra answers, timeouts and unclean exits.
     return await runIsolatedTextReview(profile.agent, AbortSignal.timeout(answerTime(profile.effort)), answerSchema, prompt,
       value => value, undefined, undefined, profile.effort);
-  } catch {
-    throw new Error('Codex konnte die Auswahl nicht beantworten. Prüfe CLI, Anmeldung und Workflow-Modell.');
+  } catch (error) {
+    if (error instanceof Error && claudeCause(error.message)) throw error;
+    throw new Error('Der Agent konnte die Auswahl nicht beantworten. Prüfe CLI, Anmeldung und Workflow-Modell.');
   }
 }
 
@@ -149,7 +151,7 @@ async function current(remote: Remote, input: { workspaceId: string; projectId: 
       memberId: workspace.member.id }, selection) };
 }
 
-/** Keep Ollama local by default. Only the explicit, revision-bound selection can use Codex. */
+/** Keep Ollama local by default. Only the explicit, revision-bound selection can use the chosen agent. */
 export async function discussTeamWhiteboardSelection(remote: Remote, input: TeamWhiteboardAiInput,
   deps: Dependencies = {}): Promise<TeamWhiteboardAiReply> {
   if (typeof input.question !== 'string' || !input.question.trim() || input.question.length > 2_000 || input.question.includes('\0'))
@@ -158,7 +160,7 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
     if (input.consent?.confirmed !== true || !UUID.test(input.consent.expectedMemberId) ||
       (input.managerKey !== undefined && (typeof input.managerKey !== 'string' || !SHA256.test(input.managerKey))) ||
       !Number.isSafeInteger(input.consent.expectedBoardRevision) || input.model !== undefined || input.thinkingMode !== undefined)
-      throw new Error('Bestätige die aktuelle Auswahl vor jeder Anfrage an Codex.');
+      throw new Error('Bestätige die aktuelle Auswahl vor jeder Anfrage an den Agenten.');
   } else {
     if ((input.provider !== undefined && input.provider !== 'ollama') || input.consent !== undefined || input.managerKey !== undefined || input.recipientKey !== undefined || input.proposal !== undefined)
       throw new Error('Invalid plan provider.');
@@ -171,7 +173,7 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
   if (input.provider === 'codex') {
     if (before.memberId !== input.consent.expectedMemberId || before.boardRevision !== input.consent.expectedBoardRevision ||
       before.archived) throw new Error('Teamkonto oder Whiteboard geändert. Prüfe die Auswahl erneut.');
-    if (before.protectedSource) throw new Error('Entferne lokale Anhänge aus der Auswahl für Codex.');
+    if (before.protectedSource) throw new Error('Entferne lokale Anhänge aus der Auswahl für den Agenten.');
   }
   if (input.provider === 'codex' && !input.managerKey) {
     // Manager resolution performs this check against the exact authenticated session.
@@ -183,7 +185,7 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
   const managerScope = { workspaceId: input.workspaceId, projectId: input.projectId, memberId: before.memberId };
   const codex = input.provider !== 'codex' ? null : input.managerKey
     ? await requireWhiteboardManager(deps.whiteboardProfiles, managerScope, input.managerKey)
-    : codexProfile(deps.store, input.recipientKey);
+    : workflowProfile(deps.store, input.recipientKey);
   const model = codex?.model ?? input.model!;
   if (input.history !== undefined && (!Array.isArray(input.history) || input.history.length > 4))
     throw new Error('Local plan history must contain at most four turns.');
@@ -215,7 +217,7 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
       { field: `Previous local answer ${index + 1}`, text: turn.answer },
     ]),
   ]);
-  // Keep the team's persistent IDs, project name, member data and local profile out of the Codex request.
+  // Keep the team's persistent IDs, project name, member data and local profile out of the request.
   const aliases = new Map(before.selection.sources.map((source, i) => [source.id, 'B' + (i + 1)]));
   const originals = new Map([...aliases].map(([id, alias]) => [alias, id]));
   const links = before.selection.connections.slice(0, 24);
@@ -245,7 +247,7 @@ export async function discussTeamWhiteboardSelection(remote: Remote, input: Team
       `Previous local turns: ${JSON.stringify(history.map(turn => ({ ...turn, citedNodeIds: turn.citedNodeIds.map(alias) })))}`,
       `Question: ${JSON.stringify(input.question.trim())}`,
     ].join('\n\n');
-  const parsed = codex ? await askCodex(codex, prompt, edits ? editSchema : schema) : await askOllama(model, input.thinkingMode, prompt, deps);
+  const parsed = codex ? await askAgent(codex, prompt, edits ? editSchema : schema) : await askOllama(model, input.thinkingMode, prompt, deps);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('The plan agent returned invalid JSON.');
   const reply = parsed as Record<string, unknown>;
   if (codex && Object.keys(reply).some(key => key !== 'answer' && key !== 'citedNodeIds' && !(edits && key === 'changes')))

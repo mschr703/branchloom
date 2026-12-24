@@ -78,7 +78,7 @@ export function recentContext(store: StudioStore, projectId: string, numbers: Re
 export function recentPrompt(recent: RecentContext): string[] {
   return ['Recent is what this device recorded about the cards, newest first and complete from completeFrom on. at is the local time. created, moved, finished, reopened, rescheduled (planned day), reworded (confirmed new text) and archived happened to the named cards, count says how many when not all are named. ' +
     'run is an agent run on a card, with the time when it ended or, while running, when it began. result finished only means that the program ended normally and says nothing about the quality. commit is a commit of the project. ' +
-    `Nobody recorded who moved or changed a card, so name no person. Work outside of Branchloom and other branches do not appear, and with withoutArchived neither does any archived card. Cite the cards an event belongs to, or "${HISTORY_SOURCE}" for several events at once and for a statement that nothing was recorded in a time.`,
+    `Nobody recorded who moved or changed a card, so name no person. Work outside of Branchloom and on other branches does not appear, and with withoutArchived neither does any archived card. Do not add these limits to an answer that is complete without them. Say “commit”, “branch” or “history” only when the person does. Cite the cards an event belongs to, or "${HISTORY_SOURCE}" for several events at once and for a statement that nothing was recorded in a time.`,
   'When the person asks what happened, tell what matters in a few sentences and begin with results, failures and what now waits for them. Do not read out the list, and say which time you looked at.',
   `Recent: ${JSON.stringify(recent)}`];
 }

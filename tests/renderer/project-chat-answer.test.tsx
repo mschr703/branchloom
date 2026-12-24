@@ -10,7 +10,7 @@ import type { ProjectChatInput, ProjectChatTurn, SaveProjectChatThreadInput } fr
 import type { ProjectMemoryHit } from '../../src/shared/project-memory-index';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
-const recipient = { key: 'a'.repeat(64), name: 'Fritz', model: 'model-a', effort: 'low' };
+const recipient = { key: 'a'.repeat(64), name: 'Fritz', kind: 'codex', model: 'model-a', effort: 'low' };
 const goal = 'Sortiere die Karten nach Bereichen und trenne die Erklärungen von den Aufgaben.';
 const card: ProjectMemoryHit = { kind: 'task', sourceId: 'c1', title: 'Räder', snippet: 'Kette ölen',
   updatedAt: '2026-12-22T12:00:00.000Z', gitRef: null, path: null, cardId: 'c1', sessionId: null };
@@ -21,7 +21,7 @@ async function setup(answers: Answer[] = [], saved: Partial<ProjectChatTurn>[] =
   const snapshot = { project: { id: 'local', name: 'Radverleih' }, columns: [], cards: [{ id: 'c1', title: 'Räder', description: 'Zwei Räder.' }, { id: 'c2', title: 'Anhänger' }],
     sessions: [], workflows: [], notes: [], queue: { state: 'off' },
     ...(team !== undefined && { team: { workspaceId: 'w1', revisions: {} } }),
-    agents: [{ id: 'Fritz', name: 'Fritz', model: 'model-a', kind: 'codex', enabled: true, command: 'codex', args: [] }],
+    agents: [{ id: 'Fritz', name: 'Fritz', kind: 'codex', model: 'model-a', kind: 'codex', enabled: true, command: 'codex', args: [] }],
   } as unknown as ProjectSnapshot;
   const api = {
     workflowAgentSettings: vi.fn(async () => ({ agentId: 'Fritz', model: 'model-a', effort: 'low', recipient })),

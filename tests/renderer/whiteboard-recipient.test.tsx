@@ -28,8 +28,8 @@ const node = (id: string, x: number) => ({ id, projectId: 'p', title: id, descri
   shape: 'card', reference: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' }) as WhiteboardNode;
 const agents = [{ id: 'a', name: 'Planer' }, { id: 'b', name: 'Prüferin' }].map(agent =>
   ({ ...agent, kind: 'codex', command: 'codex', args: [], model: 'plan-model', enabled: true })) as unknown as ProjectSnapshot['agents'];
-const planner = { key: 'k1', name: 'Planer', model: 'plan-model', effort: 'medium' };
-const reviewer = { key: 'k2', name: 'Prüferin', model: 'plan-model', effort: null };
+const planner = { key: 'k1', name: 'Planer', kind: 'codex', model: 'plan-model', effort: 'medium' };
+const reviewer = { key: 'k2', name: 'Prüferin', kind: 'claude', model: 'plan-model', effort: null };
 
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -88,7 +88,7 @@ it('offers a deliberate choice when no agent is set and never picks one alone', 
   expect(page.save).not.toHaveBeenCalled();
   await page.click('.project-agent-picker .secondary-button');
   expect(page.save).toHaveBeenCalledExactlyOnceWith({ agentId: 'b', model: null, effort: null });
-  expect(page.line()).toContain('Prüferin');
+  expect(page.line()).toContain('Prüferin · Claude Code');
   expect(page.find<HTMLTextAreaElement>('.wb-discussion textarea')!.value).toBe('Was fehlt noch?');
   await page.click('.wb-chat-submit');
   expect(page.ask).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ recipientKey: 'k2', question: 'Was fehlt noch?' }));
@@ -109,7 +109,7 @@ it('keeps a refused question, shows the new agent and asks before the conversati
   page.ask.mockRejectedValueOnce(new Error(`Error invoking remote method 'studio:discussWhiteboardSelection': Error: ${recipientChanged}`));
   await page.click('.wb-chat-submit');
   expect(page.find('.wb-discussion [role="alert"]')?.textContent).toContain('Es wurde nichts gesendet');
-  expect(page.line()).toContain('Prüferin');
+  expect(page.line()).toContain('Prüferin · Claude Code');
   expect(page.find<HTMLTextAreaElement>('.wb-discussion textarea')!.value).toBe('Und danach?');
   expect(page.send().disabled).toBe(true);
   await page.click('.wb-recipient [role="alert"] button');

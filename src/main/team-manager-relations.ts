@@ -1,11 +1,12 @@
-import { lstatSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { obviousTerminalColumnName } from '../shared/review-destination';
 import { TEAM_CARD_LIMIT } from '../shared/team-coordination';
 import { validManagerId } from '../shared/team-manager-check-validation';
 import type { TeamManagerAnalysis, TeamManagerProposal } from '../shared/team-manager-coordination';
-import { codexPackagedArgs, resolveAgentLauncher } from './agent-launcher';
+import { claudeCause } from '../shared/claude-failures';
+import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
 import { MAX_PLANNING_CONTEXT_CARDS } from './project-card-context';
 import { assertProjectCanStart } from './project-pause';
 import { removeFolder } from './remove-folder';
@@ -169,7 +170,7 @@ function scope(store: StudioStore, input: Request) {
   if (settings.revision !== input.expectedManagerRevision || settings.agentId !== input.expectedManagerId)
     throw new Error('Team manager settings changed. Request a fresh analysis.');
   const agent = store.agent(settings.agentId);
-  if (!agent.enabled || agent.kind !== 'codex') throw new Error('Manager analysis requires an enabled Codex CLI agent.');
+  if (!canAdvise(agent)) throw new Error('Manager analysis requires an enabled Codex CLI or Claude Code agent.');
   return { actorId: actor.id, settings, agent };
 }
 
@@ -217,8 +218,7 @@ export async function suggestManagerRelations(store: StudioStore, input: Request
   const cards = candidates(store, request.projectId);
   if (cards.length < 2) return [];
   if (cards.length > MAX_PLANNING_CONTEXT_CARDS) throw new Error('Too many cards for one team manager analysis.');
-  const launcher = resolveAgentLauncher(agent.command);
-  if (!launcher) throw new Error('The selected team manager CLI is unavailable.');
+  const launcher = adviceLauncher(agent, 'The selected team manager CLI is unavailable.');
   const catalog = cards.map((card) => ({ id: card.id, title: sharedTeamTitle(safeText(card.title)) || '[Sensitive title hidden]',
     planningArea: safeText(card.planningArea).slice(0, 80) || undefined, nextStep: safeText(card.nextStep).slice(0, 160) || undefined,
     contractRevision: card.contract ?? undefined }));
@@ -232,19 +232,15 @@ export async function suggestManagerRelations(store: StudioStore, input: Request
     'Cards: ' + JSON.stringify(catalog),
   ].join('\n');
   const directory = mkdtempSync(join(tmpdir(), 'branchloom-manager-relations-'));
-  const schemaPath = join(directory, 'schema.json'), outputPath = join(directory, 'relations.json');
   try {
-    writeFileSync(schemaPath, JSON.stringify(schema));
-    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), '-a', 'never', 'exec',
-      '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
-      '--output-schema', schemaPath, '--output-last-message', outputPath];
-    const model = settings.model ?? agent.model;
-    if (model) args.push('--model', model);
-    if (settings.effort) args.push('--config', `model_reasoning_effort="${settings.effort}"`);
-    args.push('-');
-    try { await execute({ executable: launcher.executable, args, cwd: directory, outputPath, stdin: prompt }); }
-    catch { throw new Error('Workflow agent failed or timed out. Review the manager CLI and model settings.'); }
-    const proposals = readProposals(outputPath, cards);
+    const call = adviceCall(agent, launcher, directory, schema, settings);
+    if (!call.claude) call.args.splice(call.args.indexOf('exec'), 0, '-a', 'never');
+    try { await execute({ ...call, stdin: prompt }); }
+    catch (error) {
+      if (error instanceof Error && claudeCause(error.message)) throw error;
+      throw new Error('Workflow agent failed or timed out. Review the manager CLI and model settings.');
+    }
+    const proposals = readProposals(call.outputPath, cards);
     if (JSON.stringify(scope(store, request)) !== JSON.stringify(initial))
       throw new Error('Team manager access or settings changed. Request a fresh analysis.');
     if (JSON.stringify(candidates(store, request.projectId)) !== JSON.stringify(cards))

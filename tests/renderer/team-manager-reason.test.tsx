@@ -29,11 +29,11 @@ describe('why the team manager does not answer', () => {
   });
 
   it('says that another program cannot answer yet, also while it is switched off', async () => {
-    const claude = { agentName: 'Kim', agentKind: 'claude' as const };
-    const sentence = 'Kim (Claude Code) kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI.';
-    expect(await text({}, { ...claude, agentEnabled: false })).toBe(sentence + ' Der Team-Owner kann einen anderen Agenten wählen.');
+    const gemini = { agentName: 'Kim', agentKind: 'gemini' as const };
+    const sentence = 'Kim (Gemini CLI) kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI und Claude Code.';
+    expect(await text({}, { ...gemini, agentEnabled: false })).toBe(sentence + ' Der Team-Owner kann einen anderen Agenten wählen.');
     await clearShown();
-    expect(await text({ owner: true }, claude)).toBe(sentence + ' Wähle auf dem Gerät mit dem Teamserver einen anderen Agenten.');
+    expect(await text({ owner: true }, gemini)).toBe(sentence + ' Wähle auf dem Gerät mit dem Teamserver einen anderen Agenten.');
   });
 
   it('does not call an agent switched off when an older host does not report it', async () => {
@@ -47,8 +47,8 @@ describe('why the team manager does not answer', () => {
   it('gives an owner no advice to ask the owner, and no way to another device on the host', async () => {
     expect(await text({ owner: true }, { agentId: null, agentName: null })).toBe('Noch kein Team-Manager gewählt.');
     await clearShown();
-    expect(await text({ owner: true, local: true }, { agentKind: 'claude' })).toBe(
-      'Nora (Claude Code) kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI.');
+    expect(await text({ owner: true, local: true }, { agentKind: 'gemini' })).toBe(
+      'Nora (Gemini CLI) kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI und Claude Code.');
   });
 
   it('says who chooses a manager when there is none', async () => {
@@ -67,6 +67,8 @@ describe('why the team manager does not answer', () => {
 
   it('says nothing while the manager can answer', async () => {
     expect(await text({}, {})).toBe('');
+    await clearShown();
+    expect(await text({}, { agentKind: 'claude' })).toBe('');
     await clearShown();
     expect(await text({ owner: true, canPropose: false }, { memberQuestionsEnabled: false })).toBe('');
   });
@@ -103,8 +105,8 @@ describe('why the team manager does not answer', () => {
   });
 
   it.each(['en', 'fr', 'zh-CN', 'ru'] as const)('leaves no German in %s', async language => {
-    for (const [props, extra] of [[{}, { agentEnabled: false }], [{ owner: true }, { agentEnabled: false }], [{}, { agentKind: 'claude' }],
-      [{ owner: true }, { agentKind: 'claude' }], [{}, { agentId: null }], [{}, { memberQuestionsEnabled: false }], [{ canPropose: false }, {}]] as const) {
+    for (const [props, extra] of [[{}, { agentEnabled: false }], [{ owner: true }, { agentEnabled: false }], [{}, { agentKind: 'gemini' }],
+      [{ owner: true }, { agentKind: 'gemini' }], [{}, { agentId: null }], [{}, { memberQuestionsEnabled: false }], [{ canPropose: false }, {}]] as const) {
       const host = await show(language, {}, <TeamManagerReason {...member} {...props} settings={settings(extra)} />);
       expect(host.textContent).not.toBe('');
       expect(leftInGerman(host, language, teamManagerReasonText, ['Nora'])).toEqual([]);

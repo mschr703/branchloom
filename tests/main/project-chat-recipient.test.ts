@@ -25,7 +25,7 @@ it('checks the displayed profile, model, effort and command before either privat
   const { store, first, settings, input } = fixture();
   const second = store.saveAgent({ ...first, id: undefined, name: 'Second' });
   const execute = vi.fn(async () => { throw Error('unexpected model call'); });
-  expect(projectChatSettings(store).recipient).toEqual({ name: 'First', key: input.recipientKey,
+  expect(projectChatSettings(store).recipient).toEqual({ name: 'First', kind: 'codex', key: input.recipientKey,
     model: 'test-model', modelFrom: 'profile', effort: 'low' });
   expect(() => requireProjectRecipient(store, undefined)).toThrow(recipientChanged);
   for (const change of [{ agentId: second.id }, { effort: 'high' as const }, { model: 'other-model' }, { agentId: null }]) {
@@ -40,6 +40,14 @@ it('checks the displayed profile, model, effort and command before either privat
   store.saveAgent({ ...first, command: 'changed-codex' });
   await expect(discussProject(store, input, execute)).rejects.toThrow(recipientChanged);
   expect(execute).not.toHaveBeenCalled();
+});
+
+it('names the program that answers', () => {
+  const { store, first, settings } = fixture();
+  store.saveAgent({ ...first, kind: 'claude' });
+  expect(projectChatSettings(store).recipient).toMatchObject({ name: 'First', kind: 'claude' });
+  store.saveAgent({ ...first, kind: 'antigravity' });
+  expect(projectChatSettings(store)).toMatchObject({ agentId: settings.agentId, recipient: null });
 });
 
 it('rechecks after asynchronous indexing even if the request was valid on arrival', async () => {

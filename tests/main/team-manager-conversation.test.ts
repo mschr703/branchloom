@@ -93,6 +93,13 @@ it('remembers only the last three answers, oldest first', async () => {
   expect((await f.ask('Und dann?', 'Weiter so.')).earlier.map(({ answer }) => answer)).toEqual(['Antwort zwei.', 'Antwort drei.', 'Antwort vier.']);
 });
 
+it('is told to name the column first when somebody asks where something is, and to admit plainly what it does not know', async () => {
+  const f = fixture(), steg = f.card('Steg');
+  const { prompt } = await f.ask('Wo liegt der Fehler mit dem Steg gerade?', 'In To Do.', { cards: [{ id: steg.id, quote: '' }] });
+  expect(prompt).toContain('begin with the column of its card');
+  expect(prompt).toContain('What you do not know, say in short everyday words');
+});
+
 it('knows the day, so that it can tell what is overdue and what is finished', async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 23, 12) });
   onTestFinished(() => { vi.useRealTimers(); });

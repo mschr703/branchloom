@@ -14,6 +14,8 @@ export interface CodexTokenUsage {
 /** Ephemeral receipt for one local advisory response. Never part of a plan or shared design history. */
 export interface AdvisoryUsage {
   name: string;
+  /** Missing in a receipt from before Claude Code could answer. */
+  kind?: import('./types').AgentPreset['kind'];
   role: 'design' | 'planning';
   tokens?: CodexTokenUsage;
 }

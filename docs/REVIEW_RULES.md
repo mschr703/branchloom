@@ -3,7 +3,7 @@
 1. Einen Planvorschlag oder eine Karte mit Code-Diff öffnen und einen konkreten Kommentar speichern.
 2. Am Kommentar **Als Projektregel übernehmen** klicken. Branchloom übernimmt den gespeicherten Kommentartext mit Planzeile beziehungsweise Dateipfad und Diff-Zeile als Quelle. Der Klick startet keinen Agenten.
 3. Unter **Workflows → Projektregeln aus Reviews** die Regel lesen, bearbeiten, für künftige Planung und Kartenstarts deaktivieren oder nach zweitem Klick entfernen. Die Regeln liegen je Projekt in der lokalen SQLite-Datenbank und bleiben nach einem Neustart erhalten.
-4. Bei einer neuen **Ablauf vorschlagen**-Anfrage erhält der lesende Codex-Planer nur aktivierte Regeln dieses Projekts. Höchstens zehn Regeln und insgesamt 4.000 Zeichen werden in Reihenfolge der letzten Bearbeitung mit Quellen-IDs übergeben. Im Formular wird dieser Datenzugriff angezeigt.
+4. Bei einer neuen **Ablauf vorschlagen**-Anfrage erhält der Planer, der nur lesen darf, nur aktivierte Regeln dieses Projekts. Höchstens zehn Regeln und insgesamt 4.000 Zeichen werden in Reihenfolge der letzten Bearbeitung mit Quellen-IDs übergeben. Im Formular wird dieser Datenzugriff angezeigt.
 
 5. Auch jeder neue [Kartenstart](CARD_CONTEXT.md#was-der-agent-beim-start-bekommt) und der unabhängige Review-Schritt bekommen aktivierte Regeln mit, höchstens zehn und zusammen 2.000 Zeichen, die zuletzt bearbeiteten zuerst. Sind es mehr, nennt der Auftrag die Zahl der fehlenden. Im Kartenfenster lassen sie sich für einen Start abwählen.
 

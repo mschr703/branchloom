@@ -1,3 +1,4 @@
+import type { ClaudeCause } from './claude-failures';
 import type { ReferenceProtection } from './card-reference';
 import type { RoleScope } from './custom-roles';
 import type { DeviceManagerEffort } from './device-manager';
@@ -141,7 +142,7 @@ export type ProjectPlanningState = PlanningInventory & {
   /** Private, device-local suggestions for the unpromoted sources only. */
   held?: HeldIdeas;
   heldUnavailable?: boolean;
-  agents: {id:string; name:string; model:string|null}[];
+  agents: {id:string; name:string; kind:import('./types').AgentPreset['kind']; model:string|null}[];
   preferredAgentId?:string;
   profile?:PlanningProfile;
   profileUnavailable?:boolean;
@@ -161,6 +162,8 @@ export type ProjectPlanningState = PlanningInventory & {
   /** Cards whose placement uses the local fallback because the model returned no classification. */
   unclassified:string[];
   error?:'agent'|'changed'|'unsafe'|'unavailable';
+  /** What Claude Code itself named as the reason. */
+  cause?:ClaudeCause;
   applied?:number;
   /** The answer to the last confirmed transfer was lost. Only a later read of the inventory settles what was saved. */
   interrupted?:'saved'|'unsaved'|'changed'|'unknown';

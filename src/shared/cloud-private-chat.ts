@@ -19,7 +19,7 @@ export type DescriptionAccess = 'included' | 'right' | 'service';
 
 export interface PrivateChatView extends DeviceManagerScope {
   ticket: string;
-  profiles: Array<{ id: string; name: string; model: string | null }>;
+  profiles: Array<{ id: string; name: string; kind: import('./types').AgentPreset['kind']; model: string | null }>;
   agentId: string | null;
   /** The saved choice while it cannot answer. Nothing takes its place by itself. */
   missingAgentId?: string;

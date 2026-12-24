@@ -20,7 +20,7 @@ function fixture({ selected = true, mayOrder }: { selected?: boolean; mayOrder?:
     if (command.action !== 'open' && command.action !== 'select') return null;
     return { ...scope, memberId: command.memberId, ticket: 'ticket', mayOrder,
       agentId: command.action === 'select' ? command.agentId : selected ? 'agent' : null,
-      profiles: [{ id: 'agent', name: 'Lou', model: 'synthetic' }, { id: 'second', name: 'Sam', model: null }],
+      profiles: [{ id: 'agent', name: 'Lou', kind: 'codex', model: 'synthetic' }, { id: 'second', name: 'Sam', kind: 'codex', model: null }],
       attempts: 0, limit: 5, truncated: false,
       descriptions: 'included', cards: [{ id: 'card', title: 'Bridge', column: 'Review' }] };
   });
@@ -203,7 +203,7 @@ it('retries the new ticket even when the previous agent check is still pending',
   await f.show({ active: false });
   await f.show();
   await act(async () => select.resolve({ ...scope, ticket: 'new', agentId: 'second',
-    profiles: [{ id: 'second', name: 'Sam', model: null }], attempts: 0, limit: 5, truncated: false,
+    profiles: [{ id: 'second', name: 'Sam', kind: 'codex', model: null }], attempts: 0, limit: 5, truncated: false,
     descriptions: 'included', cards: [] }));
   const checked = () => f.cloudPrivateChat.mock.calls.flatMap(([command]) => command.action === 'check' ? [command.ticket] : []);
   expect(checked()).toEqual(['ticket', 'new']);

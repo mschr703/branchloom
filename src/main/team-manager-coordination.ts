@@ -1,5 +1,6 @@
 import type { TeamManagerCoordinationOverview, TeamManagerGroupStatus } from '../shared/team-manager-coordination';
 import type { TeamAgentBase } from '../shared/team-agent-setup';
+import { isAdviceProgram } from '../shared/advice';
 import { validManagerJointChecks } from '../shared/team-manager-joint-checks';
 import { jointResultRequest } from './team-joint-results';
 import { readWorkAreas } from './team-work-areas';
@@ -48,7 +49,7 @@ export function teamManagerCoordination(store: StudioStore, credential: string, 
       && teamMemberHasProjectCapability(store.db, actor.id, projectId, 'accept_plan');
     const manager = canManage && actor.role === 'owner' && modelAvailable ? readTeamManagerSettings(store, credential) : null;
     const readsCode = teamMemberHasProjectCapability(store.db, actor.id, projectId, 'read_code');
-    const canAnalyze = manager?.agentKind === 'codex' && manager.agentEnabled === true;
+    const canAnalyze = isAdviceProgram(manager?.agentKind) && manager?.agentEnabled === true;
     const rows = store.db.prepare(`SELECT g.id, MIN(c.id) AS cardId,
       EXISTS (SELECT 1 FROM team_joint_check_status s WHERE s.group_id = g.id AND s.summary_json IS NOT NULL) AS shared
       FROM team_coordination_groups g

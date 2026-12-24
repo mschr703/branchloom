@@ -7,6 +7,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { StudioStore } from '../../src/main/store';
 import { ReviewSkillsService, extractReviewCriteria, fetchSkillSource, reviewSkillContext, reviewSkills } from '../../src/main/review-skills';
 import { builtInReviews, maxSkillLength } from '../../src/shared/review-skills';
+import { discussDesign } from '../../src/main/design-discussion';
+import { claudeStandIn } from './claude-stand-in';
 import type { SkillLanguage } from '../../src/shared/review-skills';
 import { specialistRoles } from '../../src/shared/card-specialists';
 import { teamSpecialistPrompt } from '../../src/main/team-manager-specialist-cli';
@@ -28,6 +30,7 @@ it('matches design choices to the isolated launcher and effective model without 
   const { scope, service, remote } = fixture();
   const design = { ...scope, role: 'design' as const };
   const profile = store.agents().find(item => item.kind === 'codex')!;
+  const claude = store.agents().find(item => item.kind === 'claude')!;
   const other = store.saveAgent({ ...profile, id: undefined, name: 'Different options', args: ['--extra'] });
   const folder = mkdtempSync(join(tmpdir(), 'branchloom-design-cli-'));
   try {
@@ -42,18 +45,37 @@ it('matches design choices to the isolated launcher and effective model without 
       from: { source: 'built-in', language: 'de' } });
     const active = await service.handle({ ...scope, action: 'activate', ticket: draft!.ticket, revision, selected: [0], confirmed: true });
     const current = await conversationAgent(store, access, design);
-    expect(current.designSkill).toEqual({ eligible: [profile.id], launcher: true, inherited: null });
+    expect(current.designSkill).toEqual({ eligible: [claude.id, profile.id], missing: ['claude'], inherited: null });
     expect(current.overrideId).toBe(other.id);
     await expect(conversationAgent(store, access, design, null)).rejects.toThrow('Design-Skill');
     await expect(conversationAgent(store, access, design, other.id)).rejects.toThrow('Design-Skill');
     expect((await conversationAgent(store, access, design, profile.id)).overrideId).toBe(profile.id);
     expect((await conversationAgent(store, access, { ...scope, role: 'ideas' }, other.id)).designSkill).toBeUndefined();
+    await expect(conversationAgent(store, access, design, claude.id)).rejects.toThrow('Design-Skill');
     rmSync(file);
-    expect((await conversationAgent(store, access, design)).designSkill?.launcher).toBe(false);
+    vi.stubEnv('PATH', claudeStandIn().folder);
+    expect((await conversationAgent(store, access, design)).designSkill?.missing).toEqual(['codex']);
+    expect((await conversationAgent(store, access, design, claude.id)).overrideId).toBe(claude.id);
     await expect(conversationAgent(store, access, design, profile.id)).rejects.toThrow('Design-Skill');
     await service.handle({ ...scope, action: 'remove', role: 'design', revision: active.revision });
     expect((await conversationAgent(store, access, design, other.id)).overrideId).toBe(other.id);
   } finally { rmSync(folder, { force: true, recursive: true }); }
+});
+
+it('gives the criteria of an active design skill to Claude Code when it leads the conversation', async () => {
+  const { scope, service } = fixture();
+  const claude = store.agents().find(item => item.kind === 'claude')!, program = claudeStandIn({ answer: { reply: 'Mehr Kontrast.', rules: 'Dunkle Schrift.' } });
+  vi.stubEnv('PATH', program.folder);
+  store.saveWorkflowAgentSettings({ agentId: claude.id, model: null, effort: null });
+  const { draft, revision } = await service.handle({ ...scope, action: 'preview', role: 'design', from: { source: 'built-in', language: 'de' } });
+  await service.handle({ ...scope, action: 'activate', ticket: draft!.ticket, revision, selected: [0], confirmed: true });
+  const ask = (expectedRevision: number) => discussDesign(store, { ...scope, workspaceId: null, expectedRevision, question: 'Welche Farben?', previewChanges: true,
+    draft: { text: 'Klare Umrisse.', requestScreenshot: false } });
+  expect(await ask(0)).toMatchObject({ suggestedText: 'Dunkle Schrift.', history: [{ reply: 'Mehr Kontrast.' }] });
+  expect(program.starts()[0]!.stdin).toContain(reviewSkills(store, scope).active[0]!.criteria[0]);
+  store.saveAgent({ ...claude, args: ['--extra'] });
+  await expect(ask(1)).rejects.toThrow('Design-Skill');
+  expect(program.starts()).toHaveLength(1);
 });
 
 function fixture() {

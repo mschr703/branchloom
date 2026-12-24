@@ -313,7 +313,7 @@ it.each(languages)('names in %s what leaves the device before Codex is asked', a
   await fill(host, question, 'Säen');
   await press(host, '[data-team-wb-ai="review"]');
   expect(host.querySelector('[role="group"]')!.textContent).toContain(say(language,
-    'Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen und Planstatus von {0} {0|Box|Boxen} und bis zu 24 Verbindungen an OpenAI.', 2));
+    'Mit diesem Klick sendest du deine Frage, Titel, Beschreibungen und Planstatus von {0} {0|Box|Boxen} und bis zu 24 Verbindungen an {1}.', 2, 'OpenAI'));
   expect(rest(host, language)).toEqual([]);
   await press(host, '[data-team-wb-ai="confirm"]');
   expect(host.querySelector('.team-wb-ai-error')!.textContent).toBe(told(language, 'Teamkonto oder Whiteboard geändert. Prüfe die Auswahl erneut.'));

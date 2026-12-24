@@ -78,7 +78,7 @@ it('offers a guide instead of an install or login check for Google and keeps err
 });
 
 const profiles: AgentPreset[] = ['one', 'two', 'three', 'other', 'disabled'].map(id => ({
-  id, kind: id === 'other' ? 'claude' : 'codex', command: 'codex', name: id + ' helper', role: 'coding',
+  id, kind: id === 'other' ? 'gemini' : id === 'three' ? 'claude' : 'codex', command: id === 'three' ? 'claude' : 'codex', name: id + ' helper', role: 'coding',
   enabled: id !== 'disabled', args: [], model: null,
 }));
 
@@ -101,6 +101,7 @@ it('keeps named project choices when changing the device default and restores in
   await click('[data-task="design"] .assignment-edit');
   expect(host.querySelector<HTMLOptionElement>('option[value=other]')?.disabled).toBe(true);
   expect(host.querySelector<HTMLOptionElement>('option[value=disabled]')?.disabled).toBe(true);
+  expect(host.querySelector<HTMLOptionElement>('option[value=three]')?.disabled).toBe(false);
   await change('two');
   expect(saveConversationAgent).not.toHaveBeenCalled();
   await click('.assignment-form .secondary-button');

@@ -48,7 +48,16 @@ it('offers only levels that this device has verified for the chosen model', () =
   expect(levelChoices({ ...choice, model: null, effort: 'high' })).toEqual({ levels: [], problem: 'unverified' });
   // Still reading. No claim in either direction.
   expect(levelChoices({ ...choice, effort: 'high', models: undefined })).toEqual({ levels: [], problem: null });
-  expect(levelChoices({ ...choice, kind: 'claude' })).toEqual({ levels: [], problem: 'provider' });
+  expect(levelChoices({ ...choice, kind: 'antigravity' })).toEqual({ levels: [], problem: 'provider' });
+});
+
+it('offers with Claude Code the levels of the place, because it does not say what a model has', () => {
+  const choice = { kind: 'claude' as const, model: null, effort: null, models: [] };
+  expect(levelChoices(choice)).toEqual({ levels: ['low', 'medium', 'high', 'xhigh', 'max'], problem: null });
+  expect(levelChoices({ ...choice, place: ['low', 'high'] })).toEqual({ levels: ['low', 'high'], problem: null });
+  expect(levelChoices({ ...choice, place: ['low', 'high'], effort: 'high' })).toEqual({ levels: ['low', 'high'], problem: 'unreported' });
+  // A level from before can be one that this place never starts.
+  expect(levelChoices({ ...choice, place: ['low', 'high'], effort: 'max' })).toEqual({ levels: ['low', 'high'], problem: 'unverified' });
 });
 
 it('checks the Codex catalog again on request and ignores an older answer that arrives late', async () => {

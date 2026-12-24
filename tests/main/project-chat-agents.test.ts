@@ -59,15 +59,22 @@ describe('agents, models and levels in the private project chat', () => {
     const f = fixture(), off = f.agent('Ole', { enabled: false });
     f.store.updateColumn({ id: f.column('Planning').id, agentId: f.nora.id });
     f.store.updateColumn({ id: f.column('Executing').id, agentId: f.nora.id, model: 'model-small', effort: 'medium' });
-    f.store.updateColumn({ id: f.column('Review').id, agentId: f.tim.id, effort: 'high' });
+    f.store.updateColumn({ id: f.column('Review').id, agentId: f.tim.id, effort: 'high', autoStart: true });
     f.store.updateColumn({ id: f.column('Testing').id, agentId: off.id });
     expect(f.context().columns).toEqual([
-      { column: 'Planning', agent: 'Nora', program: 'codex', model: 'model-large', modelFrom: 'profile' },
-      { column: 'Executing', agent: 'Nora', program: 'codex', model: 'model-small', level: 'medium' },
-      { column: 'Review', agent: 'Tim', program: 'claude', level: 'high' },
+      { column: 'Planning', agent: 'Nora', program: 'codex', model: 'model-large', modelFrom: 'profile', starts: 'only by hand' },
+      { column: 'Executing', agent: 'Nora', program: 'codex', model: 'model-small', level: 'medium', starts: 'only by hand' },
+      { column: 'Review', agent: 'Tim', program: 'claude', level: 'high', starts: 'when a card arrives' },
       { column: 'Testing', agent: 'Ole', program: 'codex', problem: 'disabled' },
     ]);
     expect(f.context().manager).toEqual({ agent: 'Nora', program: 'codex', model: 'model-large', modelFrom: 'profile', level: 'medium' });
+  });
+
+  it('tells the manager that an assigned agent does not start by itself', async () => {
+    const f = fixture();
+    f.store.updateColumn({ id: f.column('Planning').id, agentId: f.nora.id });
+    const [prompt] = (await f.ask('In welche Spalte gehört die Farbe des Logos?', { basis: 'missing' })).prompts;
+    expect(prompt).toContain('An agent that starts only by hand does nothing by itself and is no reason against a column.');
   });
 
   it('counts active cards with an agent of their own beside the column', () => {
@@ -78,7 +85,7 @@ describe('agents, models and levels in the private project chat', () => {
       if (title !== 'Schalter') setCardAgentChoice(f.store, { projectId: f.project.id, cardId: id, choice: { agentId: f.tim.id, model: null, effort: 'max' } });
       if (title === 'Uhr') f.store.setCardArchived({ id, archived: true });
     }
-    expect(f.context().columns).toEqual([{ column: 'Executing', agent: 'Nora', program: 'codex', model: 'model-small', ownCards: 1 }]);
+    expect(f.context().columns).toEqual([{ column: 'Executing', agent: 'Nora', program: 'codex', model: 'model-small', starts: 'only by hand', ownCards: 1 }]);
   });
 
   it('lists the agents and what their programs take, and only models that this device really knows', () => {
@@ -132,7 +139,7 @@ describe('a question about agents and models', () => {
     const f = fixture();
     expect((await f.ask('Was fehlt noch am Bahnhof?', { basis: 'missing' })).prompts[0]).not.toContain('Agents: ');
     f.store.updateColumn({ id: f.column('Review').id, agentId: f.tim.id });
-    expect((await f.ask('Was fehlt noch am Bahnhof?', { basis: 'missing' })).agents).toEqual({ columns: [{ column: 'Review', agent: 'Tim', program: 'claude' }] });
+    expect((await f.ask('Was fehlt noch am Bahnhof?', { basis: 'missing' })).agents).toEqual({ columns: [{ column: 'Review', agent: 'Tim', program: 'claude', starts: 'only by hand' }] });
     // A short follow-up stays with the subject.
     const turns: ProjectChatInput['turns'] = [{ role: 'user', text: question }, { role: 'assistant', text: 'In Review arbeitet Tim.', basis: 'project' }, { role: 'user', text: 'und warum' }];
     expect((await f.ask({ projectId: f.project.id, turns }, { basis: 'missing' })).agents!.available).toHaveLength(2);

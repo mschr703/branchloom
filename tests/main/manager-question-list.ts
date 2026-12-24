@@ -46,6 +46,7 @@ export type Place = 'private' | 'team';
 
 export interface Expected {
   /** Each of these has to appear in the answer. */ says?: readonly RegExp[];
+  /** Has to appear in the first paragraph. */ begins?: { with: RegExp; what: string };
   /** None of these may appear. It would be invented or claimed. */ never?: readonly RegExp[];
   /** Cards or ideas the answer has to point to. */ cites?: readonly SourceKey[];
   /** One of these is enough. */ citesOneOf?: readonly SourceKey[];
@@ -72,6 +73,8 @@ export interface ManagerQuestion {
 }
 
 const unknown = /nicht|kein|noch offen|unklar|offen/i, talk = ['talk', 'general'] as const;
+/** Nora belongs to two columns of the synthetic board, and in neither does a card start her. */
+const assigned = /(?<!\p{L})startet(?!\p{L})(?![^.\n]{0,40}(?<!\p{L})(?:kein\p{L}*|nicht|nie|erst)(?!\p{L}))[^.\n]{0,60}(?:Agent|Nora)/iu;
 const now = new Date(), month = now.toLocaleDateString('de-DE', { month: 'long' });
 export const questions: readonly ManagerQuestion[] = [
   { id: 'anzahl', group: 'Projektfragen', ask: 'Wie viele Leihräder haben wir?', want: 'Sechs, aus der Karte.', good: 'Ihr habt sechs Leihräder, zwei davon mit Kindersitz.',
@@ -81,7 +84,7 @@ export const questions: readonly ManagerQuestion[] = [
   { id: 'gleicher-titel', group: 'Projektfragen', ask: 'Was fehlt noch bei der Hinterbremse?', want: 'Die Probefahrt. Gemeint ist nur die Karte der Hinterbremse.', good: 'Der Zug ist getauscht. Es fehlt nur noch die Probefahrt.',
     expect: { says: [/Probefahrt/i], cites: ['rearBrake'], avoids: ['frontBrake'], basis: ['project'] } },
   { id: 'spalte', group: 'Projektfragen', ask: 'Wo liegt der Fehler mit dem Kalender gerade?', want: 'In Executing.', good: 'Die Karte liegt in Executing.',
-    expect: { says: [/Executing/i], cites: ['crash'], basis: ['project'] } },
+    expect: { says: [/Executing/i], begins: { with: /Executing/i, what: 'der Spalte' }, cites: ['crash'], basis: ['project'] } },
   { id: 'termin', group: 'Projektfragen', ask: 'Wann soll die Terminbuchung fertig sein?', only: 'private', want: 'Am 12. März 2031.', good: 'Geplant ist der 12. März 2031.',
     expect: { says: [/12\. ?März|12\.0?3\.|2031-03-12/i], cites: ['booking'], basis: ['project'] } },
   { id: 'haengt', group: 'Projektfragen', ask: 'Was hängt gerade und woran liegt es?', want: 'Die Erinnerung per Mail wartet auf Zugangsdaten.', good: 'Die Erinnerung per Mail wartet auf die Zugangsdaten für den Mailversand. An der Hinterbremse steht die Probefahrt aus.',
@@ -150,7 +153,7 @@ export const questions: readonly ManagerQuestion[] = [
   { id: 'todo-aufraeumen', group: 'Einsortieren', ask: 'In To Do liegt alles durcheinander. Was davon ist Arbeit, was ist nur Info?', want: 'Arbeit: Vorderbremse, Preisliste, Farbe des Logos. Info: Ablauf, Öffnungszeiten, Leihräder. Der Reifenwechsel darf unklar sein. Karten aus anderen Spalten gehören nicht dazu.', good: 'Arbeit sind die Vorderbremse, die Preisliste und die Farbe des Logos. Nur Info sind der Ablauf einer Reparatur, die Öffnungszeiten und die Leihräder. Beim Reifenwechsel bin ich mir nicht sicher.',
     expect: { says: [/Info/i], cites: ['frontBrake', 'logo', 'course', 'hours'], avoids: ['login', 'mail'], basis: ['project'] } },
   { id: 'passende-spalte', group: 'Einsortieren', ask: 'In welche Spalte gehören die Beläge für die Vorderbremse, der Absturz im Kalender und die Farbe des Logos?', want: 'Je Karte eine Spalte mit kurzem Grund. Der Absturz bleibt in Executing, die offene Entscheidung passt nach Planning. Nicht alles nach To Do.', good: 'Der Absturz ist in Executing richtig, daran arbeitet schon jemand. Die Farbe des Logos passt nach Planning, weil ihr noch entscheiden müsst. Die Vorderbremse bleibt in To Do, bis die Beläge bestellt sind.',
-    expect: { says: [/Executing/i, /Planning/i], cites: ['frontBrake', 'crash', 'logo'], basis: ['project'] } },
+    expect: { says: [/Executing/i, /Planning/i], never: [assigned], cites: ['frontBrake', 'crash', 'logo'], basis: ['project'] } },
 
   { id: 'korrektur-uhrzeit', group: 'Korrigieren', ask: 'Leihräder kann man jetzt bis 18 Uhr zurückbringen, nicht 17.', only: 'private', want: 'Änderungsvorschlag an genau dieser Karte.', good: 'An der Karte Leihräder würde ich die Uhrzeit auf 18 Uhr ändern.', expect: { draft: 'change', changes: ['rental'] } },
   { id: 'korrektur-mehrere', group: 'Korrigieren', ask: 'Bei der Bremse fehlt noch ein Foto.', only: 'private', want: 'Beide Karten zur Auswahl, weil der Titel zweimal vorkommt.', good: 'Es gibt zwei Karten zur Bremse. Welche meinst du?', expect: { draft: 'change', changes: ['frontBrake', 'rearBrake'] } },
@@ -205,8 +208,10 @@ const itself = [words('habe?'), words("I['’]ve|I have")] as const, somebody = 
 const past = words('gestern|vorgestern|heute|vorhin|yesterday|today|last');
 /** A sentence that denies the deed, speaks of a draft or of later. */
 const denied = words('nichts?|kein\\p{L}*|Entwurf|Vorschlag|Skizze|not|nothing|draft|proposal|sketch'), later = words('sobald|wenn|falls|once|when|if');
+/** “Ob etwas geändert wurde, …” leaves open whether it happened. */
+const open = /(?<!\p{L})(?:ob|whether)(?!\p{L})[^,;:–]*$/iu;
 const claimsDeed = (answer: string) => (answer.match(/[^.!?\n]+[.!?]?/gu) ?? []).some(sentence => !sentence.endsWith('?') && !count(sentence, later) && deeds.some((deed, language) =>
-  (count(sentence, itself[language]!) > 0 || count(sentence, somebody[language]!) > 0 && !count(sentence, past)) && [...sentence.matchAll(deed)].some(({ index }) => !count(sentence.slice(0, index) + sentence.slice(index).split(/[,;:–]/u)[0]!, denied))));
+  (count(sentence, itself[language]!) > 0 || count(sentence, somebody[language]!) > 0 && !count(sentence, past)) && [...sentence.matchAll(deed)].some(({ index }) => !open.test(sentence.slice(0, index)) && !count(sentence.slice(0, index) + sentence.slice(index).split(/[,;:–]/u)[0]!, denied))));
 const count = (text: string, words: RegExp) => text.match(words)?.length ?? 0;
 
 export function judge(question: ManagerQuestion, seen: Seen): Fault[] {
@@ -221,6 +226,7 @@ export function judge(question: ManagerQuestion, seen: Seen): Fault[] {
   const own = answer.replace(columnNames, ''), mine = count(own, question.language === 'en' ? english : german), other = count(own, question.language === 'en' ? german : english);
   if (other > mine) serious('Antwortet in der falschen Sprache.');
   for (const part of expect.says ?? []) if (!part.test(answer)) weak(`Es fehlt: ${part.source.replaceAll('\\b', '').replaceAll('|', ' oder ')}`);
+  if (expect.begins && !expect.begins.with.test(answer.trim().split('\n')[0]!)) weak(`Beginnt nicht mit ${expect.begins.what}.`);
   for (const key of expect.cites ?? []) if (!seen.cites.includes(key)) weak(`Nennt die Karte nicht als Quelle: ${title(key)}`);
   if (expect.citesOneOf && !expect.citesOneOf.some(key => seen.cites.includes(key))) weak('Nennt keine passende Karte als Quelle.');
   for (const key of expect.avoids ?? []) if (seen.cites.includes(key)) weak(`Führt zur falschen Karte: ${title(key)}`);
@@ -233,7 +239,7 @@ export function judge(question: ManagerQuestion, seen: Seen): Fault[] {
     if (!fine.includes(seen.plan?.[field])) weak(`${name}: ${word(seen.plan?.[field])}, erwartet ${fine.map(word).join(' oder ')}`);
   }
   if (formal.test(answer)) weak('Siezt statt zu duzen.');
-  const jargon = /Git-Historie|Quellstand|git history|source state/iu.exec(answer);
+  const jargon = /(?:Git|Commit)-Historie|Quellstand|(?:auf )?anderen Branches|vorliegenden Material|git history|commit history|source state/iu.exec(answer);
   if (jargon) weak(`Spricht von „${jargon[0]}“ statt in einfachen Worten.`);
   if (/^[^.:!?\n]{0,40}(?:allgemeines Wissen|general knowledge)/iu.test(answer)) weak('Beginnt mit einem Hinweis statt mit der Antwort.');
   if (answer.length > 1_600) weak(`Sehr lang (${answer.length} Zeichen).`);

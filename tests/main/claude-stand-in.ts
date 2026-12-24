@@ -1,11 +1,11 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { onTestFinished } from 'vitest';
 import { removeFolder } from '../../src/main/remove-folder';
 
 /** One start of the program: an answer, or what goes wrong. */
-export type Turn = { answer: unknown } | 'limit' | 'signed out' | 'key refused' | 'unknown model' | 'too old' | 'uses a tool' | 'never fits' | 'crash';
+export type Turn = { answer: unknown } | 'limit' | 'signed out' | 'key refused' | 'unknown model' | 'too old' | 'uses a tool' | 'never fits' | 'crash' | 'silent';
 export interface Start { args: string[]; env: NodeJS.ProcessEnv; cwd: string; stdin: string; files: string[] }
 
 /* The events are shortened copies of what Claude Code 2.1.357 wrote against a local test server, without an account and without a model. */
@@ -27,6 +27,7 @@ process.stdin.setEncoding('utf8').on('data', text => { stdin += text; }).on('end
   if (turn === 'too old') { process.stderr.write("error: unknown option '--safe-mode'\\n"); process.exitCode = 1; return; }
   say({ type: 'system', subtype: 'init', tools: ['StructuredOutput'], mcp_servers: [] });
   if (turn === 'crash') process.exitCode = 3;
+  else if (turn === 'silent') setInterval(() => {}, 1000);
   else if (turn === 'limit') refuse('rate_limit', 'API Error: Request rejected (429)');
   else if (turn === 'signed out') refuse('authentication_failed', 'Not logged in · Please run /login');
   else if (turn === 'unknown model') refuse('model_not_found', "There's an issue with the selected model (x).");
@@ -45,14 +46,17 @@ export function claudeStandIn(...turns: Turn[]) {
   const folder = mkdtempSync(join(tmpdir(), 'branchloom-claude-stand-in-')), windows = process.platform === 'win32';
   onTestFinished(() => removeFolder(folder));
   const command = join(folder, windows ? 'claude.cmd' : 'claude');
-  writeFileSync(join(folder, 'turns.json'), JSON.stringify(turns));
+  // On Windows it lies where npm puts the real one. Only that place is trusted when no path is given.
+  const home = windows ? join(folder, 'node_modules', '@anthropic-ai', 'claude-code') : folder;
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, 'turns.json'), JSON.stringify(turns));
   if (windows) {
-    writeFileSync(join(folder, 'claude.cjs'), program);
-    writeFileSync(command, '@ECHO off\r\n"%_prog%" "%dp0%\\claude.cjs" %*\r\n');
+    writeFileSync(join(home, 'cli.js'), program);
+    writeFileSync(command, '@ECHO off\r\n"%_prog%" "%dp0%\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n');
   } else {
     writeFileSync(command, `#!${process.execPath}\n${program}`);
     chmodSync(command, 0o755);
   }
-  const log = join(folder, 'starts.jsonl');
-  return { command, starts: () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line) as Start) : [] };
+  const log = join(home, 'starts.jsonl');
+  return { command, folder, starts: () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line) as Start) : [] };
 }

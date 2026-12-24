@@ -177,6 +177,14 @@ describe('the private manager and what happened lately', () => {
     expect(prompts[0]).toMatch(/completeFrom/u);
   });
 
+  it('keeps the limits of the list to itself until they change the answer', async () => {
+    const f = fixture();
+    f.move(f.card('Bremse'), 'Review', at(22, 16));
+    const [prompt] = (await f.ask('was ist denn gestern so passiert')).prompts;
+    expect(prompt).toContain('Do not add these limits to an answer that is complete without them.');
+    expect(prompt).toContain('Say “commit”, “branch” or “history” only when the person does.');
+  });
+
   it('gets a longer list when the person asks for it, also in a short follow-up and in another language', async () => {
     const f = fixture(), id = f.card('Bremse');
     for (let index = 0; index < 40; index++) f.move(id, index % 2 ? 'To Do' : 'Review', at(22, 0, index * 10));

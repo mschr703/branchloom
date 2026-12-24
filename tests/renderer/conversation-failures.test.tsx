@@ -18,7 +18,7 @@ const reply = { answer: 'Drei Karten sind offen.', basis: 'project', sources: []
 
 async function chat(language: LanguagePreference, studio: Record<string, unknown>, props: Partial<ComponentProps<typeof ProjectChat>> = {}) {
   const api: Record<string, unknown> = { listProjectChatThreads: async () => [], saveProjectChatThread: async (input: object) => ({ id: 't1', ...input }),
-    workflowAgentSettings: async () => ({ agentId: 'codex', model: null, effort: null, recipient: { key: 'a'.repeat(64), name: 'Nora', model: null, effort: null } }), discussProject: async () => reply, ...studio };
+    workflowAgentSettings: async () => ({ agentId: 'codex', model: null, effort: null, recipient: { key: 'a'.repeat(64), name: 'Nora', kind: 'codex', model: null, effort: null } }), discussProject: async () => reply, ...studio };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   Object.defineProperty(window, 'studio', { configurable: true, value: api });
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);

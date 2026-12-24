@@ -6,6 +6,7 @@ import type { AgentDetection, AgentPreset } from '../../src/shared/types';
 import { DesignGuidePanel } from '../../src/renderer/components/DesignGuidePanel';
 import { SharedAgentView } from '../../src/renderer/components/SharedAgentView';
 import { ConversationAgentSetup } from '../../src/renderer/components/ConversationAgentSetup';
+import { ConversationAssignments } from '../../src/renderer/components/ConversationAssignments';
 import { choiceProblem } from '../../src/renderer/components/ConversationAgentOptions';
 import { UiLanguageContext } from '../../src/renderer/ui-language';
 
@@ -132,4 +133,32 @@ it('provides interactive setup to a remote owner and does not run CLI probes on 
   expect(studio.detectAgents).toHaveBeenCalledOnce();
   expect(studio.saveConversationAgent).not.toHaveBeenCalled();
   expect(studio.saveWorkflowAgentSettings).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['found', 'found', null, null], ['found', 'missing', null, null], ['missing', 'found', null, null],
+  ['missing', 'missing', null, 'findet weder die Codex CLI noch Claude Code'],
+  ['found', 'missing', 'claude', 'findet Claude Code auf diesem Gerät nicht'],
+  ['missing', 'found', 'planner', 'findet die Codex CLI auf diesem Gerät nicht'],
+] as const)('names a missing program only when it stands in the way (codex %s, claude %s, chosen %s)', async (codexStatus, claudeStatus, chosen, text) => {
+  const claude: AgentPreset = { ...preset, id: 'claude', name: 'Claude Code', kind: 'claude', command: 'claude' };
+  const { root, host } = setup({ conversationAgent: vi.fn().mockResolvedValue({ settings: { agentId: chosen }, overrideId: chosen,
+    workflowId: null, codexStatus, claudeStatus }) });
+  await act(async () => root.render(<ConversationAgentSetup scope={scope} agents={[claude, preset]} disabled={false} onReadyChange={vi.fn()} />));
+  const disabled = (id: string) => host.querySelector<HTMLOptionElement>(`option[value=${id}]`)?.disabled;
+  if (codexStatus === 'found' || claudeStatus === 'found') {
+    expect(disabled('planner')).toBe(codexStatus === 'missing');
+    expect(disabled('claude')).toBe(claudeStatus === 'missing');
+  }
+  if (text) expect(host.textContent).toContain(text);
+  else expect(host.textContent).not.toContain('findet');
+});
+
+it('checks both programs in the team view', async () => {
+  const claude: AgentPreset = { ...preset, id: 'claude', name: 'Claude Code', kind: 'claude', command: 'claude' };
+  const { root, host, studio, button } = setup({ agents: vi.fn().mockResolvedValue([claude, preset, { ...preset, id: 'gem', kind: 'gemini', command: 'gemini' }]) });
+  await act(async () => root.render(<ConversationAssignments projectId="setup" showPrograms team={{ workspaceId: 'w', memberId: 'm', owner: false }} />));
+  expect([...host.querySelectorAll('.conversation-program > strong')].map(item => item.textContent)).toEqual(['Claude Code', 'Codex CLI']);
+  await act(async () => button('.conversation-programs .agent-profiles-head button').click());
+  expect(studio.detectAgents).toHaveBeenCalledExactlyOnceWith({ profileIds: ['claude', 'planner'] });
 });

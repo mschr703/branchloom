@@ -1,8 +1,9 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { claudeFailures } from '../shared/claude-failures';
+import type { ReviewProblem } from '../shared/design-review';
 import { answerTime, deviceManagerErrors as codes } from '../shared/device-manager';
-import { codexManagerEfforts } from './codex-manager-efforts';
 import { managerFactLines } from '../shared/manager-memory';
 import { teamSpecialistAssignments, teamSpecialistSteps, type TeamSpecialistNote } from '../shared/team-manager-specialists';
 import { codexTokenUsage, type CodexTokenUsage } from '../shared/usage';
@@ -13,11 +14,15 @@ import { today } from './manager-prompt';
 import { removeFolder } from './remove-folder';
 import { scanModelContext } from './sensitive-content';
 import { checkedCoordinationText } from './team-coordination';
-import { isVisualReviewer, launchIsolatedCodexReview } from './visual-review-cli';
+import { ADVISER_ROLE } from './claude-call';
+import { ReviewFailure, runIsolatedClaudeReview } from './isolated-claude-review';
+import { advisorLevels, isTextAdvisor } from './text-advisor';
+import { launchIsolatedCodexReview } from './visual-review-cli';
 
 const invalidInput = 'Ungültige oder vertrauliche Angaben für die Projektberatung.';
 const failure = 'DEVICE_MANAGER_FAILED';
 const cancelled = 'DEVICE_MANAGER_CANCELLED';
+const claudeProblems: Partial<Record<ReviewProblem, string>> = { answer: codes.invalidAnswer, timeout: codes.timeout, stopped: cancelled, lingering: codes.stop };
 const relations = ['interface', 'storage', 'presentation', 'tests', 'shared', 'order'] as const;
 /** Room for figures and conditions from the descriptions. */
 const MAX_PRIVATE_ANSWER = 1_800;
@@ -305,8 +310,8 @@ const instructions = (described: boolean) => [
 export async function runDeviceManager({ agent, signal, question, cards, advice, focused, blocker, runOnly, partial, memory, descriptions, effort }: DeviceManagerInput,
   onUsage?: (usage: CodexTokenUsage) => void): Promise<DeviceManagerResult> {
   if (signal.aborted) throw new Error(cancelled);
-  if (!isVisualReviewer(agent)) throw new Error(failure);
-  if (effort !== undefined && (!agent.model || !codexManagerEfforts().get(agent.model)?.includes(effort))) throw Error(codes.changed);
+  if (!isTextAdvisor(agent)) throw new Error(failure);
+  if (effort !== undefined && !advisorLevels()(agent)?.includes(effort)) throw Error(codes.changed);
   if (runOnly && (memory || descriptions)) throw Error(invalidInput);
   const input = context(question, cards, advice, blocker, memory, descriptions);
   const described = usesDescriptions(descriptions);
@@ -338,6 +343,13 @@ export async function runIsolatedTextReview<T>(agent: DeviceManagerInput['agent'
   onStarted?: () => void, effort?: DeviceManagerInput['effort'] | null, limit = answerTime(effort),
   images: { name: string; png: Buffer }[] = []): Promise<T> {
   if (signal.aborted) throw new Error(cancelled);
+  if (agent.kind === 'claude') {
+    try { return await runIsolatedClaudeReview(agent, { role: ADVISER_ROLE, signal, schema, prompt, images, effort: effort ?? null, limit, validate, onUsage, waiting: true }); }
+    catch (error) {
+      const { problem, reported } = error instanceof ReviewFailure ? error : new ReviewFailure('failed');
+      throw new Error(reported && problem !== 'stopped' ? claudeFailures[reported] : claudeProblems[problem] ?? failure);
+    }
+  }
   let cwd: string | undefined;
   let child: CodexPipeProcess;
   try {

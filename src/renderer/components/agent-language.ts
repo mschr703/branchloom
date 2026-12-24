@@ -1,3 +1,4 @@
+import type { AgentPreset } from '../../shared/types';
 import type { LanguagePreference } from '../language';
 
 // Only interface copy is translated. Commands, profile names and recorded output stay intact.
@@ -410,11 +411,11 @@ const labels = {
   retry: { de: 'Erneut prüfen', en: 'Check again', fr: 'Revérifier', 'zh-CN': '重新检查', ru: 'Проверить ещё раз' },
   loadingAgent: { de: 'Lade Agenten …', en: 'Loading agents…', fr: 'Chargement des agents…', 'zh-CN': '正在加载智能体…', ru: 'Загрузка агентов…' },
   chooseActive: {
-    de: 'Wähle einen Codex-Agenten für dieses Gespräch.',
-    en: 'Choose an enabled Codex agent for this conversation.',
-    fr: 'Choisissez un agent Codex actif pour cette discussion.',
-    'zh-CN': '请为此对话选择已启用的 Codex 智能体。',
-    ru: 'Выберите активного агента Codex для этого чата.',
+    de: 'Wähle für dieses Gespräch einen Agenten mit Codex oder Claude Code.',
+    en: 'Choose an enabled agent with Codex or Claude Code for this conversation.',
+    fr: 'Choisissez pour cette discussion un agent actif avec Codex ou Claude Code.',
+    'zh-CN': '请为此对话选择已启用的 Codex 或 Claude Code 智能体。',
+    ru: 'Выберите для этого чата активного агента с Codex или Claude Code.',
   },
   installCodex: {
     de: 'Branchloom findet die Codex CLI auf diesem Gerät nicht. Unter „Agenten“ kannst du sie einrichten.',
@@ -423,6 +424,20 @@ const labels = {
     'zh-CN': 'Branchloom 在此设备上找不到 Codex CLI。请打开「智能体」进行设置。',
     ru: 'Branchloom не находит Codex CLI на этом устройстве. Для настройки откройте «Агенты».',
   },
+  installClaude: {
+    de: 'Branchloom findet Claude Code auf diesem Gerät nicht. Unter „Agenten“ kannst du es einrichten.',
+    en: 'Branchloom cannot find Claude Code on this device. Open Agents to set it up.',
+    fr: 'Branchloom ne trouve pas Claude Code sur cet appareil. Ouvrez Agents pour le configurer.',
+    'zh-CN': 'Branchloom 在此设备上找不到 Claude Code。请打开「智能体」进行设置。',
+    ru: 'Branchloom не находит Claude Code на этом устройстве. Для настройки откройте «Агенты».',
+  },
+  installEither: {
+    de: 'Branchloom findet weder die Codex CLI noch Claude Code auf diesem Gerät. Unter „Agenten“ kannst du eines davon einrichten.',
+    en: 'Branchloom finds neither the Codex CLI nor Claude Code on this device. Open Agents to set up one of them.',
+    fr: 'Branchloom ne trouve ni la CLI Codex ni Claude Code sur cet appareil. Ouvrez Agents pour configurer l’un des deux.',
+    'zh-CN': 'Branchloom 在此设备上既找不到 Codex CLI，也找不到 Claude Code。请打开「智能体」设置其中之一。',
+    ru: 'Branchloom не находит на этом устройстве ни Codex CLI, ни Claude Code. Для настройки одного из них откройте «Агенты».',
+  },
   conversationRole: {
     de: 'Die Profilrolle ist eine Kennzeichnung. Hier legst du fest, wer antwortet.',
     en: 'The profile role is a label. Choose who replies here.',
@@ -430,12 +445,12 @@ const labels = {
     'zh-CN': '配置中的角色仅是标签。请在这里选择回复的智能体。',
     ru: 'Роль в профиле служит меткой. Здесь вы выбираете, кто будет отвечать.',
   },
-  codexOnly: {
-    de: 'Für Gespräche und Workflow-Planung ist derzeit nur Codex verfügbar. Andere Anbieter kannst du für Karten nutzen.',
-    en: 'Only Codex supports these conversations and workflow planning. Other providers can work on cards.',
-    fr: 'Seul Codex prend en charge ces discussions et la planification des flux. Les autres fournisseurs peuvent traiter des cartes.',
-    'zh-CN': '目前只有 Codex 支持这些对话和工作流规划。其他服务商可用于卡片任务。',
-    ru: 'Для этих чатов и планирования процессов доступен только Codex. Другие поставщики могут работать с карточками.',
+  adviceOnly: {
+    de: 'Für Gespräche und Workflow-Planung gehen derzeit nur Codex und Claude Code. Andere Anbieter kannst du für Karten nutzen.',
+    en: 'Only Codex and Claude Code support these conversations and workflow planning. Other providers can work on cards.',
+    fr: 'Seuls Codex et Claude Code prennent en charge ces discussions et la planification des flux. Les autres fournisseurs peuvent traiter des cartes.',
+    'zh-CN': '目前只有 Codex 和 Claude Code 支持这些对话和工作流规划。其他服务商可用于卡片任务。',
+    ru: 'Для этих чатов и планирования процессов подходят только Codex и Claude Code. Другие поставщики могут работать с карточками.',
   },
   projectScope: {
     de: 'Nur für diese Aufgabe in diesem Projekt auf deinem Gerät.',
@@ -466,20 +481,20 @@ const labels = {
     ru: 'Не удалось подтвердить выбор. Проверьте агента и доступ к проекту.',
   },
   selectDesign: { de: 'Für Designgespräche wählen', en: 'Use for design conversations', fr: 'Utiliser pour la conception', 'zh-CN': '用于设计对话', ru: 'Выбрать для обсуждения дизайна' },
-  unsupportedAgent: { de: 'Codex erforderlich', en: 'Requires Codex', fr: 'Codex requis', 'zh-CN': '需要 Codex', ru: 'Нужен Codex' },
+  unsupportedAgent: { de: 'Codex oder Claude Code nötig', en: 'Requires Codex or Claude Code', fr: 'Codex ou Claude Code requis', 'zh-CN': '需要 Codex 或 Claude Code', ru: 'Нужен Codex или Claude Code' },
   designProfile: {
-    de: 'Design-Skill benötigt ein Codex-Standardprofil ohne eigene Startoptionen.',
-    en: 'The design skill needs a standard Codex profile without custom launch options.',
-    fr: 'La compétence de conception nécessite un profil Codex standard sans options de lancement personnalisées.',
-    'zh-CN': '设计技能需要没有自定义启动参数的标准 Codex 配置。',
-    ru: 'Для навыка дизайна нужен стандартный профиль Codex без дополнительных параметров запуска.',
+    de: 'Der Design-Skill braucht ein Standardprofil mit Codex oder Claude Code ohne eigene Startoptionen.',
+    en: 'The design skill needs a standard profile with Codex or Claude Code without custom launch options.',
+    fr: 'La compétence de conception nécessite un profil standard avec Codex ou Claude Code, sans options de lancement personnalisées.',
+    'zh-CN': '设计技能需要没有自定义启动参数的标准 Codex 或 Claude Code 配置。',
+    ru: 'Для навыка дизайна нужен стандартный профиль с Codex или Claude Code без дополнительных параметров запуска.',
   },
   designLauncher: {
-    de: 'Für den Design-Skill muss die Standard-CLI „codex“ auf diesem Gerät verfügbar sein.',
-    en: 'The design skill requires the standard codex command on this device.',
-    fr: 'La compétence de conception nécessite la commande standard codex sur cet appareil.',
-    'zh-CN': '设计技能要求本设备可使用标准 codex 命令。',
-    ru: 'Для навыка дизайна на этом устройстве нужна стандартная команда codex.',
+    de: 'Für den Design-Skill muss die Standard-CLI „{0}“ auf diesem Gerät verfügbar sein.',
+    en: 'The design skill requires the standard {0} command on this device.',
+    fr: 'La compétence de conception nécessite la commande standard {0} sur cet appareil.',
+    'zh-CN': '设计技能要求本设备可使用标准 {0} 命令。',
+    ru: 'Для навыка дизайна на этом устройстве нужна стандартная команда {0}.',
   },
   inactive: { de: 'Inaktiv', en: 'Inactive', fr: 'Inactif', 'zh-CN': '未启用', ru: 'Неактивно' },
   device: { de: 'Gerät', en: 'Device', fr: 'Appareil', 'zh-CN': '设备', ru: 'Устройство' },
@@ -492,3 +507,7 @@ export function agentLabels(language: LanguagePreference) {
     return values.length ? text.replace(/\{(\d+)\}/g, (_, index: string) => String(values[Number(index)] ?? '')) : text;
   };
 }
+
+/** What to say when these programs are missing. */
+export const installHint = (missing: readonly AgentPreset['kind'][]) =>
+  missing.includes('claude') ? missing.includes('codex') ? 'installEither' : 'installClaude' : 'installCodex';

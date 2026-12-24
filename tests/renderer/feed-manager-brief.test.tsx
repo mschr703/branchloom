@@ -113,7 +113,7 @@ it('does not offer a request for private items, foreign projects, non-owners, re
   await f.render();
   for (let n = 0; n < 3; n++) { await f.tick(); expect(f.button()).toBeNull(); }
   expect(f.api.teamManagerSettings).not.toHaveBeenCalled();
-  for (const override of [{ agentId: null }, { agentKind: 'claude' }, { agentEnabled: false },
+  for (const override of [{ agentId: null }, { agentKind: 'gemini' }, { agentEnabled: false },
     { repliesSupported: false }, { repliesSupported: undefined }, { workspaceId: 'other' }]) {
     f.api.teamManagerSettings.mockResolvedValueOnce({ ...settings, ...override });
     await f.tick();
@@ -202,4 +202,12 @@ it('requires exact current citations and clears a published brief on changed fac
   expect(f.mount.textContent).toBe('');
   await f.visible(true);
   expect(f.mount.textContent).not.toContain(report.summary);
+});
+
+it('offers the same request when the team manager runs with Claude Code', async () => {
+  const f = setup();
+  f.api.teamManagerSettings.mockResolvedValue({ ...settings, agentKind: 'claude' });
+  await f.render();
+  await f.click();
+  expect(f.api.teamManagerBrief).toHaveBeenCalledOnce();
 });

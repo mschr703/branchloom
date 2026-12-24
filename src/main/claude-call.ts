@@ -21,6 +21,9 @@ const causes: Record<string, ClaudeCause> = { authentication_failed: 'login', oa
 export const claudeEnvironment = () => reviewerEnvironment(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_OAUTH_TOKEN',
   'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_GIT_BASH_PATH', 'PATHEXT', 'COMSPEC', 'ProgramFiles', 'SystemDrive']);
 
+/** What the program is told to be when somebody asks it about a project. */
+export const ADVISER_ROLE = 'You advise people on their project from the supplied material alone. You have no tools and change nothing.';
+
 /** One answer in the form of the schema: no tools, settings, extensions, questions or saved conversation. */
 export const claudeArguments = (role: string, schema: object, model: string | null, effort: string | null) => ['-p', '--safe-mode', '--tools', '',
   '--strict-mcp-config', '--setting-sources', '', '--disable-slash-commands', '--permission-mode', 'dontAsk', '--no-session-persistence',

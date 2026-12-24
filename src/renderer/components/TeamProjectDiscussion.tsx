@@ -2,6 +2,7 @@ import { useUiLanguage } from '../ui-language';
 import { withShortcut } from '../shortcut-language';
 import { isShortcut } from '../shortcuts';
 import { TeamTyping, useTypingSignals, type TypingSnapshot } from './TeamTyping';
+import { isAdviceProgram } from '../../shared/advice';
 import { visibleActivity } from '../../shared/team-typing';
 import { endedWithoutAnswer } from '../../shared/team-manager-failures';
 import { teamManagerText } from './team-manager-language';
@@ -257,7 +258,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
   const canConfigure = canAskManager && localOwner && !managerHostDisabled;
   const mayOrder = canPlanProject && active && !readError && typeof window.studio?.projectPlanning === 'function';
   const projectPlanning = mayOrder && !topicCardId;
-  const managerDisabled = manager?.agentEnabled === false || (manager?.agentKind && manager.agentKind !== 'codex');
+  const managerDisabled = manager?.agentEnabled === false || (manager?.agentKind && !isAdviceProgram(manager.agentKind));
   const mayAskManager = Boolean(manager?.agentId && manager.agentName && !managerDisabled && !managerHostDisabled &&
     !readError && (canAskManager || (canPropose && manager.memberQuestionsEnabled)));
   const mayDescribe = mayAskManager && canUseDescriptions && manager?.descriptionsSupported === true;
@@ -853,7 +854,7 @@ function MemberDiscussion({ workspaceId, projectId, memberId, canPost, canPropos
         return <Fragment key={`${entry.kind}:${entry.id}`}>
         {newDay ? <li className="team-discussion-day"><span>{day}</span></li> : null}
         {entry.kind === 'manager' ?
-        <TeamManagerReplyItem key={`manager:${entry.id}`} reply={entry.reply} visibleMessageIds={visibleMessageIds}
+        <TeamManagerReplyItem key={`manager:${entry.id}`} reply={entry.reply} manager={manager} visibleMessageIds={visibleMessageIds}
           onOpenSource={(id) => {
             const source = document.getElementById(`team-message-${id}`);
             source?.scrollIntoView?.({ block: 'center' });

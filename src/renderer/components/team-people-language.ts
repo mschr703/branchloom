@@ -395,11 +395,11 @@ const labels = {
     ru: 'Вопрос выбранному менеджеру команды',
   },
   privacy: {
-    de: 'Die ausgewählte und bis zu sieben ältere Nachrichten dieses Themas, bis zu drei Manager-Antworten darauf und bis zu 300 offene gemeinsame Karten mit Titel, Spalte und Planung, aber ohne Beschreibung, gehen an den Modellanbieter der Codex CLI des Hosts. Deine Frage und die AI-Antwort werden für alle Projektmitglieder sichtbar gespeichert.',
-    en: 'The host’s Codex CLI model provider receives the selected message, up to seven earlier messages from this topic, up to three manager replies to them and up to 300 open shared cards with title, column and planning, but without descriptions. Your question and the AI reply are saved and visible to all project members.',
-    fr: 'Le fournisseur du modèle de la CLI Codex de l’hôte reçoit le message choisi, jusqu’à sept messages antérieurs du sujet, jusqu’à trois réponses du gestionnaire à ces messages et jusqu’à 300 cartes partagées ouvertes avec titre, colonne et planification, mais sans description. Votre question et la réponse de l’IA sont enregistrées et visibles par tous les membres du projet.',
-    'zh-CN': '主机的 Codex CLI 模型提供商将收到所选消息、此话题中最多七条早期消息、管理器对这些消息的最多三条回复，以及最多 300 张未归档共享卡片的标题、列和计划信息，不含描述。你的问题和 AI 回复将保存，并对所有项目成员可见。',
-    ru: 'Поставщик модели Codex CLI на хосте получит выбранное сообщение, до семи предыдущих сообщений темы, до трёх ответов менеджера на них и до 300 открытых общих карточек с названием, столбцом и планом, но без описаний. Вопрос и ответ ИИ сохраняются и видны всем участникам проекта.',
+    de: 'Die ausgewählte und bis zu sieben ältere Nachrichten dieses Themas, bis zu drei Manager-Antworten darauf und bis zu 300 offene gemeinsame Karten mit Titel, Spalte und Planung, aber ohne Beschreibung, gehen an den Modellanbieter des Agenten auf dem Host. Deine Frage und die AI-Antwort werden für alle Projektmitglieder sichtbar gespeichert.',
+    en: 'The model provider of the host’s agent receives the selected message, up to seven earlier messages from this topic, up to three manager replies to them and up to 300 open shared cards with title, column and planning, but without descriptions. Your question and the AI reply are saved and visible to all project members.',
+    fr: 'Le fournisseur du modèle de l’agent de l’hôte reçoit le message choisi, jusqu’à sept messages antérieurs du sujet, jusqu’à trois réponses du gestionnaire à ces messages et jusqu’à 300 cartes partagées ouvertes avec titre, colonne et planification, mais sans description. Votre question et la réponse de l’IA sont enregistrées et visibles par tous les membres du projet.',
+    'zh-CN': '主机上智能体的模型提供商将收到所选消息、此话题中最多七条早期消息、管理器对这些消息的最多三条回复，以及最多 300 张未归档共享卡片的标题、列和计划信息，不含描述。你的问题和 AI 回复将保存，并对所有项目成员可见。',
+    ru: 'Поставщик модели агента на хосте получит выбранное сообщение, до семи предыдущих сообщений темы, до трёх ответов менеджера на них и до 300 открытых общих карточек с названием, столбцом и планом, но без описаний. Вопрос и ответ ИИ сохраняются и видны всем участникам проекта.',
   },
   answering: { de: 'Antwort angefordert …', en: 'Reply requested…', fr: 'Réponse demandée…', 'zh-CN': '已请求回复…', ru: 'Ответ запрошен…' },
   managerAttemptStarted: {
@@ -452,11 +452,11 @@ const labels = {
     ru: 'Вопрос менеджеру ограничен 600 символами.',
   },
   shareHint: {
-    de: '„Manager fragen“ teilt Frage und Antwort im Team. Codex erhält den Gesprächskontext und die offenen Karten ohne Beschreibungen.',
-    en: 'Ask manager shares your question and the reply with the team. Codex receives the conversation context and the open cards without descriptions.',
-    fr: 'Interroger le gestionnaire partage votre question et la réponse avec l’équipe. Codex reçoit le contexte de la discussion et les cartes ouvertes sans leur description.',
-    'zh-CN': '询问管理器会与团队分享问题和回复。Codex 将收到对话上下文和未归档卡片，不含描述。',
-    ru: 'Вопрос менеджеру и ответ видны команде. Codex получает контекст беседы и открытые карточки без описаний.',
+    de: '„Manager fragen“ teilt Frage und Antwort im Team. Der Agent erhält den Gesprächskontext und die offenen Karten ohne Beschreibungen.',
+    en: 'Ask manager shares your question and the reply with the team. The agent receives the conversation context and the open cards without descriptions.',
+    fr: 'Interroger le gestionnaire partage votre question et la réponse avec l’équipe. L’agent reçoit le contexte de la discussion et les cartes ouvertes sans leur description.',
+    'zh-CN': '询问管理器会与团队分享问题和回复。智能体将收到对话上下文和未归档卡片，不含描述。',
+    ru: 'Вопрос менеджеру и ответ видны команде. Агент получает контекст беседы и открытые карточки без описаний.',
   },
   needDraft: {
     de: 'Du kannst dieses Gespräch lesen. Zum Schreiben brauchst du Entwurfsrechte im Projekt.',

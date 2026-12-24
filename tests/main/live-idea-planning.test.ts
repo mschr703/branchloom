@@ -2,11 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
-import { resolveExecutable } from '../../src/main/cli';
 import type { PlannerRunner } from '../../src/main/project-planning-model';
 import { ProjectPlanningService } from '../../src/main/project-planning-service';
 import { StudioStore } from '../../src/main/store';
 import { acceptTrelloIdeas, previewTrelloIdeas } from '../../src/main/trello-ideas';
+import { live, liveCommand } from './live-program';
 import { mixedNotes } from './synthetic-game-board';
 
 /** Import invented notes from their lists and ask for a proposal. Nothing is confirmed. */
@@ -15,9 +15,8 @@ async function propose(run?: PlannerRunner) {
   const service = new ProjectPlanningService(store, {} as never, undefined, run);
   onTestFinished(() => { service.dispose(); store.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
   const projectId = store.createProject({ name: 'Synthetic harbour', path: root }).id, lists = [...new Set(mixedNotes.map(note => note.list))];
-  const command = run ? 'codex' : resolveExecutable('codex');
-  if (!command) throw new Error('Codex CLI unavailable');
-  const agentId = store.saveAgent({ name: 'Codex', kind: 'codex', command, args: [], model: null, enabled: true }).id;
+  const command = run ? 'codex' : liveCommand();
+  const agentId = store.saveAgent({ name: 'Planner', kind: command, command, args: [], model: null, enabled: true }).id;
   const id = (letter: string, n: number) => letter + String(n).padStart(23, '0');
   const json = JSON.stringify({ name: 'Synthetic', lists: lists.map((name, i) => ({ id: id('b', i), name })),
     cards: mixedNotes.map((note, i) => ({ id: id('a', i), idList: id('b', lists.indexOf(note.list)), name: note.title, desc: note.description, closed: false })) });
@@ -28,7 +27,7 @@ async function propose(run?: PlannerRunner) {
     await new Promise(resolve => setTimeout(resolve, run ? 20 : 2_000));
     state = await service.handle({ ...scope, action: 'status', jobId: state.jobId! });
   }
-  expect(state.status).toBe('ready');
+  expect(state.cause ?? state.status).toBe('ready');
   const titles = new Map(before.cards.map(card => [card.id, card.title]));
   return { seconds: Math.round((Date.now() - began) / 1000), rows: state.suggestions.map(row => ({ note: mixedNotes.find(note => note.title === titles.get(row.id))!, kind: row.kind,
     title: row.division?.title, task: row.division ? row.passages!.filter((_, index) => row.division!.task.includes(index)) : null })) };
@@ -46,7 +45,7 @@ it('finds the task inside of imported notes with a simulated agent', async () =>
   for (const { note, task } of rows) expect(task, note.title).toEqual(note.task);
 });
 
-it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')('finds the task inside of imported notes with a real agent', async () => {
+it.runIf(!!live)('finds the task inside of imported notes with a real agent', async () => {
   const { rows, seconds } = await propose(), mixed = rows.filter(row => row.note.task);
   const exact = mixed.filter(row => row.task?.join('\n') === row.note.task!.join('\n'));
   console.info([`${rows.length} notes, ${seconds} s, ${exact.length} of ${mixed.length} divisions as expected`,

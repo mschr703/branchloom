@@ -39,9 +39,9 @@ async function load(mode: 'owner' | 'server' | 'restricted' | 'unsupported' | 'd
     teamManagerSettings: vi.fn().mockResolvedValue({...scope,repliesSupported:mode==='server'}),
     deviceManagerSettings: vi.fn().mockResolvedValue({ ...desk, ...(mode === 'deputy'
       ? { deputy: { ...assignment, active: true }, assignmentRevision: 2 } : {}), agentId: 'planner',
-      profiles: [{ id: 'planner', name: 'Lou', role: 'design' }, { id: 'layout', name: 'Layout', role: 'design' },
-        { id: 'layout-b', name: 'Layout B', role: 'design' },
-        { id: 'review', name: 'Review', role: 'review' }] }),
+      profiles: [{ id: 'planner', name: 'Lou', kind: 'codex', role: 'design' }, { id: 'layout', name: 'Layout', kind: 'codex', role: 'design' },
+        { id: 'layout-b', name: 'Layout B', kind: 'codex', role: 'design' },
+        { id: 'review', name: 'Review', kind: 'codex', role: 'review' }] }),
     reviewSkills: vi.fn().mockResolvedValue({ revision: 0, active: [] }),
     teamCoordination: vi.fn().mockResolvedValue({ ...scope, cardId: 'Shop', canManage: true, group: {
       id: 'group', revision: 1, cards: cards.map(c => ({ ...c, active: true })), agreement: 'Private agreement',
@@ -159,7 +159,7 @@ it('opens the exact run from the manager follow-up and discards the question vie
   const read = vi.fn(async () => ({ events: [], hasMore: false }));
   const followup = vi.fn(async (cmd: import('../../src/shared/manager-followup').FollowupRequest) =>
     cmd.action === 'inspect' ? { ...cmd, managerId: 'planner', managerRevision: 1, attempts: 0, limit: 5, automaticAttempts: 0,
-      profiles: [{ role: 'design', name: 'Layout B', criteria: [] }], opinions: [],
+      profiles: [{ role: 'design', name: 'Layout B', kind: 'codex', criteria: [] }], opinions: [],
       offers: [{ role: 'design', cardId: 'Shop', title: 'Shop', revision: 1, sequence: 14, focus: 'legibility',
         trigger: 'label', occurredAt: '2026-03-01T10:00:00Z', runId: 'exact-run', approval: 'one' }] } : null);
   Object.assign(service, { teamMemberRunEvents: read, teamCardRunEvents: read, deviceManagerFollowup: followup });
@@ -257,7 +257,7 @@ it('guards the paid private specialist answer before opening a run or leaving Te
     trigger: 'label', occurredAt: '2026-03-01T10:00:00Z', runId: 'exact-run', approval: 'one' };
   const followup = vi.fn(async (cmd: import('../../src/shared/manager-followup').FollowupRequest) =>
     cmd.action === 'stop' ? null : { ...cmd, managerId: 'planner', managerRevision: 1, attempts: 1, limit: 5, automaticAttempts: 0,
-      profiles: [{ role: 'design', name: 'Layout B', criteria: [] }],
+      profiles: [{ role: 'design', name: 'Layout B', kind: 'codex', criteria: [] }],
       opinions: cmd.action === 'ask' ? [{ ...source, observation: 'Private observation', question: 'Private question', finishedAt: source.occurredAt }] : [],
       offers: cmd.action === 'inspect' ? [source] : [] });
   const read = vi.fn(async () => ({ events: [], hasMore: false }));
@@ -346,7 +346,7 @@ it.each([false, true])('opens handoffs from project chat and respects the projec
   const followup = vi.fn(async (cmd: import('../../src/shared/manager-followup').FollowupRequest) => {
     const data = { ...cmd, managerId: 'planner', managerRevision: 1, limit: 5, attempts: 0, automaticAttempts: 0,
       ...(delegated && { delegation }),
-      profiles: [{ role: 'design', name: 'Louise', criteria: [] }], offers: [], opinions: [] };
+      profiles: [{ role: 'design', name: 'Louise', kind: 'codex', criteria: [] }], offers: [], opinions: [] };
     if (cmd.action === 'inspect') return { ...data, ...(delegated && { approval: 'activation' }) };
     if (cmd.action === 'arm') return { ...data, window: { role: 'design', remaining: 1, permit: 'permit', expiresAt: Date.now() + 900_000 } };
     return null;
@@ -435,7 +435,7 @@ it('guards an in-flight default manager question and requests a stop only on con
   const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('.device-manager button')]
     .find(item => item.textContent?.trim() === text)!;
   await act(async () => button('Vorschau ansehen').click());
-  await act(async () => button('An Codex senden').click());
+  await act(async () => button('An den Agenten senden').click());
   expect(start).toHaveBeenCalledOnce();
   expect(leave()).toBe(false);
   await click('[data-area=members]');
@@ -516,7 +516,7 @@ it('opens the actual asking card from its peer, shows a targeted preview and off
   expect(host.querySelector('.device-manager-preview')?.textContent).toContain('Offene Frage aus dem Lauf');
   expect(host.querySelector('.device-manager-preview')?.textContent).toContain('Kein eindeutiges separates Fachprofil');
   expect(start).not.toHaveBeenCalled();
-  await act(async () => button('An Codex senden').click());
+  await act(async () => button('An den Agenten senden').click());
   expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ confirmed: true, approval: 'verified',
     focus: first.focus, agentQuestion: { ...first.agentQuestion, topic: 'disclosure', includeText: true } }));
   expect(host.querySelector('.device-manager-answer')?.textContent).toContain('Partnerkarte');

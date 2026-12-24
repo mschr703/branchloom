@@ -128,6 +128,16 @@ it('round trips the host overview from unconfirmed proposals to an approved grou
   expect(read().groups[0]).toEqual(expect.objectContaining({ stale: true, state: 'blocked', expectedCards: { [a]: 0 } }));
 });
 
+it.each([['codex', true], ['claude', true], ['antigravity', false]] as const)('offers a check of the relations with a manager on %s: %s', (kind, expected) => {
+  const f = fixture();
+  const agent = f.store.saveAgent({ name: 'Second manager', kind, command: process.execPath, args: [], model: null, enabled: true });
+  f.store.db.prepare('UPDATE team_manager_settings SET agent_id = ?').run(agent.id);
+  const canAnalyze = () => teamManagerCoordination(f.store, f.owner.credential, f.projectId, true).canAnalyze;
+  expect(canAnalyze()).toBe(expected);
+  f.store.saveAgent({ ...agent, enabled: false });
+  expect(canAnalyze()).toBe(false);
+});
+
 it('excludes archived, completed, terminal, foreign and previously linked cards, including after reopening', async () => {
   const f = fixture();
   const create = (title: string) => f.create(title, 'deliveryWindow');

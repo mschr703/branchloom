@@ -5,6 +5,9 @@ import { planningBatches, planningBatchSize, planningCallLimit, type PlanningSco
 import type { LanguagePreference } from '../language';
 import { useRequestedPlanning, useUnclaimedPlanning } from '../requested-planning';
 import { UiLanguageContext, useUiLanguage } from '../ui-language';
+import { claudeFailures } from '../../shared/claude-failures';
+import { shownFailure } from '../phrase-book';
+import { agentKindName, withProgram } from './AgentIdentity';
 import { boardLabels, boardCount } from '../board-language';
 import { reviewCopy } from './board-review-language';
 import { planningText } from './project-planning-language';
@@ -122,7 +125,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
   const manager = teamManagerText[language];
   const effort = profile ? profile.effort : 'low';
   const model = profile ? profile.model : agent?.model;
-  const details = <small>Codex · {model ?? manager.default} · {manager.managerEffort} {effort ? levelName(effort, language) : manager.default}</small>;
+  const details = <small>{agent ? agentKindName(agent.kind, language) + ' · ' : ''}{model ?? manager.default} · {manager.managerEffort} {effort ? levelName(effort, language) : manager.default}</small>;
   const finished = state && !['idle', 'ready', 'running'].includes(state.status);
   const currentScope = useRef(scope);
   const callback = useRef(onApplied);
@@ -252,7 +255,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
     }
   };
   const message = state?.status === 'applied' ? t('applied') : state?.status === 'stopped' ? t('stopped') :
-    state?.status === 'stale' || state?.error === 'changed' ? t('stale') : t(state?.error ?? 'unavailable');
+    state?.status === 'stale' || state?.error === 'changed' ? t('stale') : state?.cause ? shownFailure(language, claudeFailures[state.cause]) : t(state?.error ?? 'unavailable');
 
   const batches = choosing ? planningBatches(sources.size) : state?.batches ?? 0;
   // The maximum includes one repeated call.
@@ -388,7 +391,7 @@ function PlanningDialog({ scope, language, onApplied, onOpenCard, limitation: ac
                   selectAgent(event.target.value); setRemember(false);
                 }}>
                   <option value="">{t('select')}</option>
-                  {state.agents.map(a => <option value={a.id} key={a.id}>{a.name} · Codex</option>)}
+                  {state.agents.map(a => <option value={a.id} key={a.id}>{withProgram(a.name, a.kind, language)}</option>)}
                 </select>
                 {agent && details}
               </label>

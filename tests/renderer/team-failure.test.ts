@@ -35,7 +35,7 @@ it.each([
   ['Too many pending team card changes.', 'Für diese Karte warten schon zu viele Vorschläge.'],
   ['Team card change contains sensitive content.', 'Der Text enthält vermutlich Zugangsdaten.'],
   ['The proposing member no longer has planning rights.', 'Wer das vorgeschlagen hat, hat hier kein Planungsrecht mehr.'],
-  ['Choose an enabled Codex CLI agent for the team manager.', 'Für die Zusammenfassung braucht der Team-Manager einen eingeschalteten Codex-Agenten.'],
+  ['Choose an enabled Codex CLI or Claude Code agent for the team manager.', 'Für die Zusammenfassung braucht der Team-Manager einen eingeschalteten Agenten mit Codex oder Claude Code.'],
 ])('explains "%s"', (message, start) => {
   expect(teamFailure(wrapped(message), 'de')).toMatch(new RegExp('^' + start));
   for (const language of ['en', 'fr', 'zh-CN', 'ru'] as const) {

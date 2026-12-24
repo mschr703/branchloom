@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../ui-language';
 import { feedCopy } from './agent-feed-copy';
+import { agentLabels } from './agent-language';
 import { projectChatText } from './project-chat-language';
 import { languageLocale } from '../language';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -169,7 +170,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
   useLayoutEffect(() => { approveHistory(undefined); }, [projectId, threadId, turns.length, recipient?.key]);
 
   function reportChatError(reason: unknown) {
-    if (!String(reason).includes(recipientChanged)) { setProblem({ reason, agent: recipient?.name ?? 'Codex' }); return; }
+    if (!String(reason).includes(recipientChanged)) { setProblem({ reason, agent: recipient?.name ?? agentLabels(language)('agent') }); return; }
     setProblem({ own: 'changedRecipient' });
     setAgentReady(false); setRecipient(null); reloadRecipient(value => value + 1);
   }
@@ -591,7 +592,7 @@ export function ProjectChat({ snapshot, onPlanApplied, workspaceId, onSharedDraf
             }}>{t.reference} {card.title}</button>}
           {active && (scopedCard || (!runScope && card)) && !snapshot.team && <CardCaptureCompare projectId={projectId} card={scopedCard || card!} language={language} />}
           {recipient && !queueRequest && <div className="project-chat-destination">
-            <small className="project-chat-muted">{t.recipient} · {agentSetup({ ...recipient, kind: 'codex' }, language)}</small>
+            <small className="project-chat-muted">{t.recipient} · {agentSetup(recipient, language)}</small>
             {checkRecipient && <div role="alert">{t.checkRecipient}{' '}
               <button type="button" className="text-button" disabled={busy} onClick={() => {
                 bindDraft(recipient.key); approveHistory(recipient.key); setProblem(undefined); messageField.current?.focus();

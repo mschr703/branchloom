@@ -589,7 +589,7 @@ it('saves one team manager from the empty composer and keeps the unsent human dr
 });
 
 it.each([{ agentEnabled: false }, { repliesSupported: false }, { repliesSupported: undefined },
-  { agentKind: 'claude' }])('keeps human messages available for members when manager calls are unavailable (%o)', async (state) => {
+  { agentKind: 'gemini' }])('keeps human messages available for members when manager calls are unavailable (%o)', async (state) => {
   const view = mount({ teamManagerSettings: vi.fn().mockResolvedValue({ ...fixedManager, memberQuestionsEnabled: true, ...state }),
     listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]) }, true, [], false, true);
   try {
@@ -603,7 +603,7 @@ it.each([{ agentEnabled: false }, { repliesSupported: false }, { repliesSupporte
 
 it.each([
   [{ agentEnabled: false }, {}, 'Der Team-Manager Mira ist ausgeschaltet. Der Team-Owner kann ihn auf seinem Gerät einschalten'],
-  [{ agentKind: 'claude' }, {}, 'Mira (Claude Code) kann das hier noch nicht übernehmen.'],
+  [{ agentKind: 'gemini' }, {}, 'Mira (Gemini CLI) kann das hier noch nicht übernehmen.'],
   [{ agentId: null, agentName: null }, {}, 'Noch kein Team-Manager gewählt.'],
   [{ memberQuestionsEnabled: false }, {}, 'Der Team-Owner hat Fragen von Mitgliedern nicht freigegeben.'],
   [{}, { canPropose: false }, 'Den Team-Manager fragen nur Mitglieder mit Planungsrecht.'],
@@ -614,6 +614,31 @@ it.each([
     await act(async () => { view.root.render(view.view()); });
     expect(view.host.querySelector('.team-discussion-manager .team-manager-reason')?.textContent).toContain(reason);
     expect(view.host.querySelector('.team-discussion-ask-button')).toBeNull();
+  } finally { await view.unmount(); }
+});
+
+it('lets a member ask a team manager that runs with Claude Code', async () => {
+  const view = mount({ teamManagerSettings: vi.fn().mockResolvedValue({ ...fixedManager, agentKind: 'claude', memberQuestionsEnabled: true }),
+    listTeamProjectMessages: vi.fn().mockResolvedValue([sample()]) }, true, [], false, true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(view.host.querySelector('.team-manager-reason')).toBeNull();
+    expect(view.host.querySelector('.team-discussion-ask-button')).not.toBeNull();
+  } finally { await view.unmount(); }
+});
+
+it('marks a reply with the program of today\'s manager only when the same agent wrote it', async () => {
+  const source = sample();
+  const reply = (id: string, agentId: string, agentName: string) => ({ id, projectId, mutationId: id, sourceMessageId: source.id,
+    sourceCreatedAt: source.createdAt, topicCardId: null, question: 'What next?', body: 'Answer', citedMessageIds: [source.id],
+    agentId, agentName, createdAt: '2026-11-29T05:01:00.000Z' });
+  const view = mount({ teamManagerSettings: vi.fn().mockResolvedValue({ ...fixedManager, agentKind: 'claude', memberQuestionsEnabled: true }),
+    listTeamProjectMessages: vi.fn().mockResolvedValue([source]),
+    listTeamManagerReplies: vi.fn().mockResolvedValue([reply('one', 'agent-id', 'Mira'), reply('two', 'earlier', 'Nora')]) }, true, [], false, true);
+  try {
+    await act(async () => { view.root.render(view.view()); });
+    expect(['one', 'two'].map(id => view.host.querySelector(`[data-manager-reply-id="${id}"] .agent-identity`)?.getAttribute('title')))
+      .toEqual(['Mira · Claude Code · Management', 'Nora · Anbieter unbekannt · Management']);
   } finally { await view.unmount(); }
 });
 

@@ -2,7 +2,10 @@ import { useUiLanguage } from '../ui-language';
 import { chatAgentText } from './chat-agent-language';
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Plus } from 'lucide-react';
+import { advicePrograms, type AdviceProgram } from '../../shared/advice';
 import type { AgentPreset } from '../../shared/types';
+import { agentKindName } from './AgentIdentity';
+import { agentLabels } from './agent-language';
 import { AgentProfileFields, agentProfileInput, emptyAgentDraft, memberPrograms, type AgentProfileDraft } from './AgentProfileFields';
 import './member-agent-profile.css';
 
@@ -36,13 +39,14 @@ export function MemberAgentProfile({ disabled, onSaved, forManager = false }: Pr
   return <>
     <button className="text-button member-profile-add" type="button" disabled={disabled}
       aria-haspopup="dialog" onClick={() => setOpen(true)}><Plus size={16} aria-hidden="true" />
-      {forManager ? t.codex : t.agent}</button>
+      {forManager ? t.profile : t.agent}</button>
     {open && <NewProfileDialog disabled={disabled} onSaved={onSaved} forManager={forManager} close={() => setOpen(false)} />}
   </>;
 }
 
 function NewProfileDialog({ disabled, onSaved, close, forManager }: Props & { close: () => void }) {
-  const t = chatAgentText[useUiLanguage()];
+  const language = useUiLanguage();
+  const t = chatAgentText[language];
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState<AgentProfileDraft>({ ...emptyAgentDraft, command: memberPrograms.codex });
@@ -58,9 +62,9 @@ function NewProfileDialog({ disabled, onSaved, close, forManager }: Props & { cl
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending.current || disabled) return;
-    // The device manager only accepts a standard Codex profile, never a custom launcher.
+    // The device manager only accepts a standard profile, never a custom launcher.
     const input = agentProfileInput(forManager ? { ...emptyAgentDraft, name: draft.name, role: 'management',
-      command: memberPrograms.codex, model: draft.model } : draft);
+      kind: draft.kind, command: memberPrograms[draft.kind], model: draft.model } : draft);
     const invalid = problemFor(input, t);
     if (invalid) { setProblem(invalid); return; }
     if (forManager && input.model && !/^[a-z0-9][a-z0-9._-]{0,127}$/i.test(input.model)) {
@@ -87,14 +91,18 @@ function NewProfileDialog({ disabled, onSaved, close, forManager }: Props & { cl
     onCancel={event => { event.preventDefault(); if (!pending.current) close(); }}
     onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation(); }}>
     <form onSubmit={event => void save(event)} autoComplete="off">
-      <header><h2 id={title}>{forManager ? t.createCodex : t.createAgent}</h2>
+      <header><h2 id={title}>{forManager ? t.createProfile : t.createAgent}</h2>
         <p>{t.scope} {forManager
           ? t.setLater : t.teamScope}</p>
       </header>
       <fieldset disabled={disabled || saving}>
         {forManager ? <>
-          <label>{t.name}<input name="name" autoFocus required maxLength={80} value={draft.name} placeholder="Codex"
+          <label>{t.name}<input name="name" autoFocus required maxLength={80} value={draft.name} placeholder={agentKindName(draft.kind, language)}
             onChange={event => { setDraft({ ...draft, name: event.target.value }); setProblem(''); }} /></label>
+          <label>{agentLabels(language)('type')}<select name="kind" value={draft.kind} onChange={event => {
+            const kind = event.target.value as AdviceProgram;
+            setDraft({ ...draft, kind, command: memberPrograms[kind], model: null }); setProblem('');
+          }}>{advicePrograms.map(kind => <option key={kind} value={kind}>{agentKindName(kind, language)}</option>)}</select></label>
           <label>{t.model}<input name="model" maxLength={128} value={draft.model ?? ''} placeholder={t.default}
             onChange={event => { setDraft({ ...draft, model: event.target.value }); setProblem(''); }} /></label>
         </> : <AgentProfileFields draft={draft} member onChange={next => { setDraft(next); setProblem(''); }} />}

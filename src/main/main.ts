@@ -45,7 +45,7 @@ import { smokeDesignGuide } from './smoke-design-guide';
 import { DesignProofCollector, designProofs, removeLocalProof } from './design-proofs';
 import { boundedPng, proofRgb } from './bounded-png';
 import { TeamProofPreview } from './team-proof-preview';
-import { conversationAgent, standardCodexStatus } from './conversation-agent';
+import { conversationAgent, standardPrograms } from './conversation-agent';
 import { codexModels } from './codex-manager-efforts';
 import { CardCheckDeliveryService } from './card-check-delivery';
 import { VisualCheckService } from './visual-check-service';
@@ -1931,8 +1931,8 @@ function installIpc(): void {
   bind('queueOutlook', (projectId: string) => queueOutlook(db, projectId));
   bind('queueResults', (projectId: string) => queueResults(db, projectId));
   bind('skipQueuedCard', (input: Parameters<StudioAPI['skipQueuedCard']>[0]) => db.skipQueuedCard(input));
-  bind('workflowAgentSettings', (check?: 'codex' | 'private') => check === 'private' ? projectChatSettings(db) : check === 'codex'
-    ? { ...db.workflowAgentSettings(), codexStatus: standardCodexStatus() } : db.workflowAgentSettings());
+  bind('workflowAgentSettings', (check?: 'codex' | 'private') =>
+    ({ ...(check === 'private' ? projectChatSettings(db) : db.workflowAgentSettings()), ...(check && standardPrograms()) }));
   const skills = new ReviewSkillsService(db, teamRemoteClient, scope => {
     if (scope.team) deviceManager.cancelProject(scope.projectId);
     else specialists.cancelProject(scope.projectId);

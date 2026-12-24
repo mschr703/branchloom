@@ -880,7 +880,7 @@ export interface StudioAPI {
   queueOutlook(projectId: string): Promise<import('./queue-cards').QueueOutlook>;
   queueResults(projectId: string): Promise<import('./queue-results').QueueResults>;
   skipQueuedCard(input: { projectId: string; workflowId: string; reason: string }): Promise<ProjectQueue>;
-  workflowAgentSettings(check?: 'codex' | 'private'): Promise<WorkflowAgentSettings & Pick<import('./conversation-agent').ConversationProfile, 'codexStatus'> & { recipient?: import('./project-chat').ProjectChatRecipient | null }>;
+  workflowAgentSettings(check?: 'codex' | 'private'): Promise<WorkflowAgentSettings & Pick<import('./conversation-agent').ConversationProfile, 'codexStatus' | 'claudeStatus'> & { recipient?: import('./project-chat').ProjectChatRecipient | null }>;
   reviewSkills(request: import('./review-skills').SkillRequest): Promise<import('./review-skills').SkillResponse>;
   conversationAgent(scope: import('./conversation-agent').ConversationScope): Promise<import('./conversation-agent').ConversationProfile>;
   saveConversationAgent(input: import('./conversation-agent').ConversationChoice): Promise<import('./conversation-agent').ConversationProfile>;

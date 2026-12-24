@@ -142,12 +142,12 @@ const reasons: [RegExp, string[]][] = [
     'The answer of the team manager was not usable. Try again.',
     'La réponse du gestionnaire d’équipe était inutilisable. Réessayez.',
     '团队管理器的回答无法使用。请重试。', 'Ответ менеджера команды оказался непригодным. Повторите попытку.']],
-  [/^Choose an enabled Codex CLI agent for the team manager\.$/, [
-    'Für die Zusammenfassung braucht der Team-Manager einen eingeschalteten Codex-Agenten. Der Team-Owner wählt ihn in den Einstellungen des Team-Managers.',
-    'For the summary, the team manager needs an enabled Codex agent. The team owner chooses it in the team manager settings.',
-    'Pour le résumé, le gestionnaire d’équipe a besoin d’un agent Codex activé. Le propriétaire le choisit dans les réglages du gestionnaire.',
-    '要生成汇总，团队管理器需要一个已启用的 Codex 智能体。团队所有者可在团队管理器设置中选择。',
-    'Для сводки менеджеру команды нужен включённый агент Codex. Владелец выбирает его в настройках менеджера.']],
+  [/^Choose an enabled Codex CLI or Claude Code agent for the team manager\.$/, [
+    'Für die Zusammenfassung braucht der Team-Manager einen eingeschalteten Agenten mit Codex oder Claude Code. Der Team-Owner wählt ihn in den Einstellungen des Team-Managers.',
+    'For the summary, the team manager needs an enabled Codex or Claude Code agent. The team owner chooses it in the team manager settings.',
+    'Pour le résumé, le gestionnaire d’équipe a besoin d’un agent Codex ou Claude Code activé. Le propriétaire le choisit dans les réglages du gestionnaire.',
+    '要生成汇总，团队管理器需要一个已启用的 Codex 或 Claude Code 智能体。团队所有者可在团队管理器设置中选择。',
+    'Для сводки менеджеру команды нужен включённый агент Codex или Claude Code. Владелец выбирает его в настройках менеджера.']],
   [/^Chosen project knowledge changed\./, [
     'Das gewählte Projektwissen hat sich geändert. Es wurde nichts gestartet. Prüfe die Auswahl und starte dann erneut.',
     'The selected project knowledge has changed. Nothing was started. Check the selection, then start again.',

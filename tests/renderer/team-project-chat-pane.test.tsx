@@ -50,7 +50,7 @@ it('opens project planning from a teammate’s general request, keeping the card
     expect(dialog.parentNode).toBe(document.body);
     expect(dialog.querySelector('textarea')?.value).toBe(body);
     expect(dialog.textContent).toContain('keine offenen Karten');
-    expect(dialog.textContent).toContain('Codex-Standardprofil');
+    expect(dialog.textContent).toContain('Standardprofil mit Codex oder Claude Code');
     expect(dialog.querySelector<HTMLButtonElement>('footer .primary-button')?.disabled).toBe(true);
     expect(view.host.querySelector('.team-chat-planning-draft')).toBeNull();
     expect(projectPlanning).toHaveBeenCalledExactlyOnceWith({ action: 'read', projectId: 'remote',
@@ -197,7 +197,7 @@ it('opens an empty board in a private manager pane and keeps the channel draft u
   const onPrivateChange = vi.fn();
   const postTeamProjectMessage = vi.fn();
   const scope = { workspaceId: 'team', projectId: 'remote', memberId: 'owner' };
-  const profile = { ...scope, agentId: 'local', profiles: [{ id: 'local', name: 'Lou' }], attempts: 0, limit: 5, revision: 1 };
+  const profile = { ...scope, agentId: 'local', profiles: [{ id: 'local', name: 'Lou', kind: 'codex' }], attempts: 0, limit: 5, revision: 1 };
   const previewDeviceManager = vi.fn(async () => ({ ...profile, question: 'Erste Schritte?', cards: [], approval: 'example' }));
   const startDeviceManager = vi.fn();
   const view = await mount({ teamProjectLink: vi.fn().mockResolvedValue(null),
@@ -252,7 +252,7 @@ it.each(['same', 'removed', 'switched', 'linked', 'service changed', 'older', 'c
   const question = (linked ? '@Manager ' : '') + 'Wie planen wir den Hafen?';
   const original = { id: 'm', projectId: 'remote', topicCardId: null, authorId: 'member', authorName: 'Jo',
     mutationId: 'input', createdAt: '2026-01-03T08:30:00Z', body: question, ...(linked ? { managerAnswerId: null } : {}) };
-  const profile = { ...scope, agentId: 'local', profiles: [{ id: 'local', name: 'Lou' }], attempts: 0, limit: 5, revision: 1 };
+  const profile = { ...scope, agentId: 'local', profiles: [{ id: 'local', name: 'Lou', kind: 'codex' }], attempts: 0, limit: 5, revision: 1 };
   const cards = hidden ? [{ id: 'harbour', title: 'Hafen', columnId: 'todo', priority: 'none', planningArea: null, nextStep: null, runningSince: null,
     revision: 1, assigneeMemberId: null, plannedDueDate: null, completedAt: null, memberRun: null }] : [];
   const previewDeviceManager = vi.fn(async () => ({ ...profile, question, approval: 'example',
@@ -295,7 +295,7 @@ it.each(['same', 'removed', 'switched', 'linked', 'service changed', 'older', 'c
     }
     await click('Vorschau ansehen');
     expect(startDeviceManager).not.toHaveBeenCalled();
-    await click('An Codex senden');
+    await click('An den Agenten senden');
     expect(startDeviceManager).toHaveBeenCalledExactlyOnceWith({ ...scope, question, approval: 'example', confirmed: true,
       ...(hidden && { descriptions: true }) });
     if (mode === 'removed') listTeamProjectMessages.mockResolvedValue([]);
@@ -350,7 +350,7 @@ it.each(['active', 'reaccepted', 'different team', 'role lost', 'archived', 'pro
     const assignment = { id: 'mandate', deputyId: member.id, deputyName: 'Jo', ownerId: 'owner', ownerName: 'Kim',
       active: true, expiresAt: Date.now() + 60_000 };
     const current = { ...scope, assignment, revision: 3, acceptedHere: true };
-    const profile = { ...scope, agentId: 'local', profiles: [{ id: 'local', name: 'Lou' }], attempts: 0, limit: 5, revision: 1,
+    const profile = { ...scope, agentId: 'local', profiles: [{ id: 'local', name: 'Lou', kind: 'codex' }], attempts: 0, limit: 5, revision: 1,
       deputy: assignment, assignmentRevision: current.revision };
     const question = 'Wie planen wir den Hafen?';
     const original = { id: 'm', projectId: 'remote', topicCardId: null, authorId: 'member', authorName: 'Jo',
@@ -377,7 +377,7 @@ it.each(['active', 'reaccepted', 'different team', 'role lost', 'archived', 'pro
       expect(view.host.querySelector('.manager-deputy-identity')?.textContent).toContain('Jo vertritt Kim');
       await click('Privat mit Manager besprechen');
       await click('Vorschau ansehen');
-      await click('An Codex senden');
+      await click('An den Agenten senden');
       expect(view.host.querySelector('.manager-in-chat')?.textContent).toContain(answer);
       if (mode === 'reaccepted') current.revision++;
       if (mode === 'different team') member.workspaceId = 'other';
@@ -424,7 +424,7 @@ it('keeps the private device manager separate from shared messages for a verifie
     teamManagerSettings: vi.fn().mockResolvedValue({ workspaceId: 'team', repliesSupported: false }),
     supportsDeviceManager: () => true,
     deviceManagerSettings: vi.fn().mockResolvedValue({ workspaceId: 'team', projectId: 'remote', memberId: 'owner',
-      agentId: 'local', profiles: [{ id: 'local', name: 'Reviewer' }] }) });
+      agentId: 'local', profiles: [{ id: 'local', name: 'Reviewer', kind: 'codex' }] }) });
   try {
     await act(async () => view.root.render(<TeamProjectChatPane projectId="remote" remoteWorkspaceId="team"
       onDeviceManager={onDeviceManager} active />));
@@ -471,7 +471,7 @@ it.each(['owner', 'admin', 'editor', 'viewer', 'archived', 'paused', 'unconfigur
       authorId: 'other', authorName: 'Jo', createdAt: '2026-03-01T10:00:00Z' };
     const navigate = vi.fn();
     const settings = vi.fn(async () => ({ ...scope, revision: 1, agentId: mode === 'unconfigured' ? null : 'local',
-      profiles: [{ id: 'local', name: 'Lou' }], attempts: 0, limit: 5 }));
+      profiles: [{ id: 'local', name: 'Lou', kind: 'codex' }], attempts: 0, limit: 5 }));
     const followup = vi.fn();
     const post = vi.fn();
     const view = await mount({ teamProjectLink: async () => null, teamWorkspace: async () => ({ member, projects: [project] }),

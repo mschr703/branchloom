@@ -1,6 +1,7 @@
 import { boardCount, boardLabels } from '../board-language';
 import { knownFilters, matchesKnown, type KnownFilter } from '../idea-filters';
 import { useUiLanguage } from '../ui-language';
+import { agentLabels } from './agent-language';
 import { ideasCopy } from './ideas-language';
 import { ideaPlacement, ideaRoomPhrases } from './idea-room-phrases-language';
 import { failureText } from '../failure-text';
@@ -557,7 +558,7 @@ export function IdeasView({ onPlanApplied, workspaceId, snapshot, mutate, onOpen
             if (message.trim() && !window.confirm(t.discardMessage)) return;
             setDiscussionIdeaId(null); setMessage(''); setSuggestion(null);
           }}>{t.free}</button>
-          <div className="ideas-turns" aria-live="polite">{draft.turns.length ? draft.turns.map((turn, index) => <div className={`ideas-turn ${turn.role}`} key={`${index}-${turn.role}`}><strong>{turn.role === 'user' ? t.you : 'Codex'}</strong><p>{turn.text}</p></div>) : <p className="ideas-muted">{t.refine}</p>}</div>
+          <div className="ideas-turns" aria-live="polite">{draft.turns.length ? draft.turns.map((turn, index) => <div className={`ideas-turn ${turn.role}`} key={`${index}-${turn.role}`}><strong>{turn.role === 'user' ? t.you : agentLabels(language)('agent')}</strong><p>{turn.text}</p></div>) : <p className="ideas-muted">{t.refine}</p>}</div>
         </> : <>
           {contextNote && <button className="text-button" type="button" disabled={busy} onClick={clearIdeaSelection}>{t.clear}</button>}
           {contextDirty && <p className="ideas-muted">{t.saveFirst}</p>}

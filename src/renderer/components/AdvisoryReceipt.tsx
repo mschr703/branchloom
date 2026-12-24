@@ -10,7 +10,7 @@ export function AdvisoryReceipt({ usage }: { usage: AdvisoryUsage }) {
   const { tokens } = usage;
   return <details className="advisory-receipt">
     <summary>
-      <AgentIdentity name={usage.name} kind="codex" role={usage.role} />
+      <AgentIdentity name={usage.name} kind={usage.kind} role={usage.role} />
       {' · '}{tokens ? activityFormats[language].numbers.format(tokens.inputTokens + tokens.outputTokens) + ' ' + t.tokens : t.tokensUnknown}
     </summary>
     {tokens && <p>{displayTokens(includeTokens(undefined, tokens), 1, language)}</p>}

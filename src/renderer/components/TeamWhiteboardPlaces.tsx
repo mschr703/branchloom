@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { agentPrograms } from '../../shared/agent-program';
 import { recipientChanged, type ProjectChatRecipient } from '../../shared/project-chat';
 import { whiteboardManagerChanged } from '../../shared/team-whiteboard-ai';
 import { useUiLanguage } from '../ui-language';
@@ -13,7 +14,7 @@ import { useSuggestedPlaces, type PlacesBoard } from './WhiteboardPlaces';
 import './whiteboard-recipient.css';
 
 /** The manager of the project answers where this device has one, otherwise the agent this member chose for conversations. */
-type Recipient = Pick<ProjectChatRecipient, 'key' | 'name' | 'model' | 'effort'> & { manages: boolean };
+type Recipient = Pick<ProjectChatRecipient, 'key' | 'name' | 'kind' | 'model' | 'effort'> & { manages: boolean };
 
 export function useTeamWhiteboardPlaces({ workspaceId, projectId, memberId, connected, ...board }: PlacesBoard & { workspaceId: string; projectId: string; memberId: string; connected: boolean }) {
   const language = useUiLanguage(), tx = useWorkspaceText();
@@ -38,7 +39,7 @@ export function useTeamWhiteboardPlaces({ workspaceId, projectId, memberId, conn
     look: useCallback(({ title, shape, inColumn }, column) => ({ type: 'sharedBox', data: { label: title, description: '', shape, cardColumn: column },
       className: `team-wb-node shape-${shape} state-draft` + (inColumn ? ' team-wb-column-member has-width has-height' : ' has-width') }), []),
     drawAreas: useCallback((sections, nodes) => sharedGeometry({ sections, nodes }, { label: tx('Spalte'), selectedId: '', locked: new Set(), disabled: true }), [tx]) });
-  return { ...places, recipient, check };
+  return { ...places, recipient, provider: recipient ? agentPrograms[recipient.kind].provider : undefined, check };
 }
 
 /** Shows who answers before anything is sent. It looks again every time the question is opened. */
@@ -46,7 +47,7 @@ export function TeamPlacesRecipient({ places: { recipient, check, busy } }: { pl
   const { language, workflowMissing } = useWhiteboardManagerText();
   useEffect(() => { void check(); }, [check]);
   return <div className="wb-recipient" role="status">
-    <small>{recipient ? projectChatText[language].recipient + ' · ' + agentSetup({ ...recipient, kind: 'codex' }, language)
+    <small>{recipient ? projectChatText[language].recipient + ' · ' + agentSetup(recipient, language)
       : recipient === null ? workflowMissing : chatAgentText[language].checking}</small>
     {recipient === null && <button type="button" className="text-button" disabled={busy} onClick={() => void check()}>{agentSetupText(language)('recheck')}</button>}
   </div>;

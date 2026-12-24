@@ -88,6 +88,21 @@ function fixture(scope = identity(), file = ':memory:') {
   return { scope, connections, connection, workspace, roster, manager, board, overview, remote, run, agent, review, enable, preview, approval };
 }
 type Fixture = ReturnType<typeof fixture>;
+it('lets Claude Code speak for the manager, with each level and without naming a model', async () => {
+  const f = fixture();
+  const claude = store.agents().find(a => a.kind === 'claude')!;
+  const save = { ...f.scope, agentId: claude.id };
+  // Codex ties its levels to a model. This program takes them with the model that it uses by itself.
+  expect(await service.save({ ...save, expectedRevision: 0, effort: 'xhigh' })).toMatchObject({ agentId: claude.id, effort: 'xhigh' });
+  await expect(service.save({ ...save, expectedRevision: 1, effort: 'max' as never })).rejects.toThrow(errors.input);
+  await service.start(await f.approval());
+  expect(f.run.mock.calls[0]![0]).toMatchObject({ agent: { id: claude.id, kind: 'claude', model: null }, effort: 'xhigh' });
+  const { approval } = await f.preview();
+  store.saveAgent({ ...claude, args: ['--dangerously-skip-permissions'] });
+  await expect(service.start({ ...f.scope, question, approval, confirmed: true })).rejects.toThrow(errors.profile);
+  expect(f.run).toHaveBeenCalledOnce();
+});
+
 it('preserves the profile, binds an advertised level to consent and never downgrades it silently', async () => {
   directory = mkdtempSync(join(tmpdir(), 'branchloom-manager-effort-'));
   vi.stubEnv('CODEX_HOME', directory);
@@ -456,7 +471,7 @@ it('uses only the explicitly selected one-card specialists, binds the blocker an
   const { enable, scope, board, agent, run, review, preview } = fixture();
   await enable();
   const design = store.saveAgent({ ...agent, id: undefined, role: 'design', name: 'Design review' });
-  const security = store.saveAgent({ ...agent, id: undefined, role: 'review', name: 'Security review' });
+  const security = store.saveAgent({ ...agent, id: undefined, kind: 'claude', command: 'claude', role: 'review', name: 'Security review' });
   const [a, b] = board.cards;
   a!.title = 'Anmeldung für Alice Example';
   b!.labels = ['Design', 'Private label'];
@@ -673,16 +688,18 @@ it.each(['stop', 'pause', 'change', 'profile', 'unsafe', 'role', 'revoked'] as c
     expect(store.db.prepare('SELECT count(*) FROM device_manager_attempts').pluck().get()).toBe(1);
   });
 
-it('offers only a safe Codex profile on a fresh device without projects and requires an explicit revision-bound selection', async () => {
+it('offers only the safe profiles on a fresh device without projects and requires an explicit revision-bound selection', async () => {
   const { scope, agent, enable, preview, run } = fixture();
   const custom = store.saveAgent({ ...agent, id: undefined, name: 'Extra options', args: ['--extra'] });
+  const loose = store.saveAgent({ ...agent, id: undefined, kind: 'claude', command: 'claude', name: 'Own options', args: ['--extra'] });
   const disabled = store.saveAgent({ ...agent, id: undefined, name: 'Off', enabled: false });
   const initial = store.agents();
   expect(store.db.prepare('SELECT count(*) FROM projects').pluck().get()).toBe(0);
   expect(await service.settings(scope)).toEqual({ ...scope, agentId: null, revision: 0, attempts: 0, limit: 5,
-    profiles: [{ id: agent.id, name: 'Codex CLI', model: null }] });
+    profiles: [{ id: initial.find(a => a.kind === 'claude')!.id, name: 'Claude Code', kind: 'claude', model: null, efforts: ['low', 'medium', 'high', 'xhigh'] },
+      { id: agent.id, name: 'Codex CLI', kind: 'codex', model: null }] });
   await expect(preview()).rejects.toThrow(errors.profile);
-  for (const id of [custom.id, disabled.id, initial.find(a => a.kind !== 'codex')!.id]) {
+  for (const id of [custom.id, loose.id, disabled.id, initial.find(a => a.kind === 'gemini')!.id]) {
     await expect(service.save({ ...scope, agentId: id, expectedRevision: 0 })).rejects.toThrow(errors.profile);
   }
   await expect(enable()).resolves.toMatchObject({ agentId: agent.id, revision: 1 });

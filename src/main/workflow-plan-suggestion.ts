@@ -11,7 +11,7 @@ import { assertSafeModelContext } from './sensitive-content';
 import type { StudioStore } from './store';
 import { containsKnownCredential } from './team-member-content-scan';
 import type { TeamRemoteClient } from './team-remote-client';
-import { isVisualReviewer } from './visual-review-cli';
+import { isTextAdvisor } from './text-advisor';
 
 type Remote = Pick<TeamRemoteClient, 'workspace' | 'checkoutSession' | 'board'>;
 type Session = Awaited<ReturnType<Remote['checkoutSession']>>;
@@ -158,7 +158,7 @@ export class WorkflowPlanSuggestions {
     if (!agentId) throw Error();
     const preset = this.store.agent(agentId);
     const agent = { ...preset, model: model ?? preset.model };
-    if (!isVisualReviewer(agent)) throw Error();
+    if (!isTextAdvisor(agent)) throw Error();
     return { agent, effort };
   }
 
@@ -181,7 +181,7 @@ export class WorkflowPlanSuggestions {
       status = 'failed';
       const unassigned: SuggestedRole[] = [];
       const matches: SuggestedCard[] = [];
-      const usage: import('../shared/usage').AdvisoryUsage = { name: profile.agent.name, role: 'planning' };
+      const usage: import('../shared/usage').AdvisoryUsage = { name: profile.agent.name, kind: profile.agent.kind, role: 'planning' };
       const plan = await this.review(profile.agent, signal, schema(current.columns.length, current.board?.rows.length ?? 0), request,
         raw => proposal(raw, current.columns, unassigned, input.team ? undefined : this.store.agents(), current.board, matches),
         tokens => { usage.tokens = tokens; }, undefined, profile.effort);

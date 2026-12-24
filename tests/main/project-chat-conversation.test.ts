@@ -71,6 +71,13 @@ describe('natural private conversation', () => {
     expect(prompt).not.toMatch(/Synthetic vending game|SENSOR|Limo|Board:|Sources:/);
   });
 
+  it('is told to name the column first when somebody asks where something is, and to admit plainly what it does not know', async () => {
+    const { ask } = fixture({ Limo: 'Der Automat bleibt nach dem dritten Kauf stehen.' });
+    const { prompt } = await ask('Wo liegt der Fehler mit der Limo gerade?', { basis: 'project', cite: 'Limo' });
+    expect(prompt).toContain('begin with the column of its card');
+    expect(prompt).toContain('What you do not know, say in short everyday words');
+  });
+
   it('offers matching cards for an open question and accepts either a general or a proven answer', async () => {
     const { ask, ids } = fixture({ Getränkeautomat: 'Der Preis leuchtet neben dem Münzeinwurf.' });
     const question = 'Welcher Name passt zu einem Getränkeautomat?';

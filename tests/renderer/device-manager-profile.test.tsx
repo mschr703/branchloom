@@ -16,7 +16,7 @@ vi.mock('../../src/main/codex-manager-efforts', () => ({ codexManagerEfforts: ()
 async function setup() {
   const store = new StudioStore(':memory:');
   for (const profile of store.agents()) {
-    if (profile.kind === 'codex') store.saveAgent({ ...profile, enabled: false });
+    if (profile.kind === 'codex' || profile.kind === 'claude') store.saveAgent({ ...profile, enabled: false });
   }
   const scope = { projectId: randomUUID(), workspaceId: randomUUID(), memberId: randomUUID() };
   const { workspaceId, projectId, memberId } = scope;
@@ -92,8 +92,9 @@ async function setup() {
 it('creates only a local standard Codex profile and waits for verified selection before assignment', async () => {
   const { host, click, fill, api, store, service, scope } = await setup();
   expect(host.querySelector('.device-manager select')).toBeNull();
-  await click('Codex-Profil anlegen');
-  expect(host.querySelector('dialog [name=kind], dialog [name=command], dialog [name=arguments]')).toBeNull();
+  await click('Profil anlegen');
+  expect(host.querySelector('dialog [name=command], dialog [name=arguments]')).toBeNull();
+  expect([...host.querySelector<HTMLSelectElement>('dialog [name=kind]')!.options].map(option => option.value)).toEqual(['codex', 'claude']);
   await fill('name', '  Lokaler Manager  ');
   await fill('model', 'test-model');
   await click('Profil speichern');
@@ -116,7 +117,7 @@ it('creates only a local standard Codex profile and waits for verified selection
 it('shows only advertised levels and keeps changes private until the manager selection is saved', async () => {
   const { host, api, click, fill, scope, service } = await setup();
   catalog.set('model-a', ['high', 'xhigh']);
-  await click('Codex-Profil anlegen');
+  await click('Profil anlegen');
   await fill('name', 'Nora');
   await fill('model', 'model-a');
   await click('Profil speichern');
@@ -147,7 +148,7 @@ it('shows only advertised levels and keeps changes private until the manager sel
 
 it('does not offer a reasoning override for the CLI default model', async () => {
   const { host, click, fill } = await setup();
-  await click('Codex-Profil anlegen');
+  await click('Profil anlegen');
   await fill('name', 'Standard');
   await click('Profil speichern');
   const level = host.querySelector<HTMLSelectElement>('.device-manager-effort select')!;
@@ -158,7 +159,7 @@ it('does not offer a reasoning override for the CLI default model', async () => 
 
 it('rejects invalid manager model IDs before saving, and ignores a modified save response', async () => {
   const { host, click, fill, api } = await setup();
-  await click('Codex-Profil anlegen');
+  await click('Profil anlegen');
   await fill('name', 'Profil');
   await fill('model', 'wrong/path');
   await click('Profil speichern');
@@ -176,7 +177,7 @@ it('rejects invalid manager model IDs before saving, and ignores a modified save
 
 it.each(['disabled', 'access'] as const)('checks the saved profile and manager rights again after %s changes', async mode => {
   const { host, click, fill, api, store, project } = await setup();
-  await click('Codex-Profil anlegen');
+  await click('Profil anlegen');
   await fill('name', 'Testprofil');
   api.saveAgent.mockImplementationOnce(async input => {
     const saved = store.saveAgent(input);
@@ -199,7 +200,7 @@ it('drops late profile creation on membership change and does not offer setup of
   await render(scope, false, { ...board, projectPauseState: 'paused' });
   expect(host.querySelector('.member-profile-add')).toBeNull();
   await render();
-  await click('Codex-Profil anlegen');
+  await click('Profil anlegen');
   await fill('name', 'Später');
   let release!: () => void;
   api.saveAgent.mockImplementationOnce(input => new Promise(resolve => {
@@ -243,4 +244,24 @@ it('offers a switched off Codex profile before a second one is created', async (
   expect(host.querySelector('.member-profile-add')).toBeNull();
   expect(host.querySelector<HTMLSelectElement>('.device-manager select')!.value).toBe('');
   expect(api.saveDeviceManager).not.toHaveBeenCalled();
+});
+
+it('creates a standard Claude Code profile on request and can make it the manager', async () => {
+  const { host, click, fill, api, store, service, scope } = await setup();
+  await click('Profil anlegen');
+  await act(async () => {
+    const kind = host.querySelector<HTMLSelectElement>('dialog [name=kind]')!;
+    expect(kind.value).toBe('codex');
+    kind.value = 'claude'; kind.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(host.querySelector('dialog code')?.textContent).toBe('claude');
+  await fill('name', 'Mila');
+  await fill('model', 'sonnet');
+  await click('Profil speichern');
+  expect(api.saveAgent).toHaveBeenCalledExactlyOnceWith({ name: 'Mila', model: 'sonnet', kind: 'claude',
+    role: 'management', command: 'claude', args: [], enabled: true });
+  await click('Als Manager festlegen');
+  const saved = store.agents().find(p => p.name === 'Mila')!;
+  expect(await service.settings(scope)).toMatchObject({ agentId: saved.id, attempts: 0, revision: 1 });
+  expect(host.querySelector('.agent-identity')?.getAttribute('title')).toContain('Claude Code');
 });

@@ -391,7 +391,7 @@ export class ManagerFollowups {
         ...(settings.deputy && { assignmentId: settings.deputy.id, assignmentRevision: settings.assignmentRevision }),
         attempts: settings.attempts, limit: settings.limit, automaticAttempts: current.automaticAttempts,
         profiles: current.profiles.map(({ role, agent, criteria, guidance }) =>
-          ({ role, name: agent.name, model: agent.model, criteria, ...(guidance && { guidance }) })),
+          ({ role, name: agent.name, kind: agent.kind, model: agent.model, criteria, ...(guidance && { guidance }) })),
         offers, opinions: session.opinions.map(entry => entry.opinion), ...(session.approval && { approval: session.approval }),
         ...(session.recheckApproval && snapshot.recheck && { recheck: { ...snapshot.recheck, approval: session.recheckApproval } }),
         ...(session.window && { window: { role: session.window.role, remaining: session.window.remaining,

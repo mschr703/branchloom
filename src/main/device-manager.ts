@@ -1,7 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { answerTime, deviceManagerEfforts, deviceManagerErrors as errors, deviceManagerFailure as safeFailure,
   type DeviceManagerEffort } from '../shared/device-manager';
-import { codexManagerEfforts } from './codex-manager-efforts';
 import { checkedDeputy, validDeputyCommand, type DeputyCommand, type DeviceDeputy,
   type TeamManagerDeputy } from '../shared/team-manager-deputy';
 import type {
@@ -31,7 +30,7 @@ import type { TeamConnectionStore } from './team-connection-store';
 import type { CollaborativeTeamBoard, TeamRemoteClient } from './team-remote-client';
 import type { TeamMemberRunEventKind } from './team-workspace';
 import { managerProposal } from './team-manager-proposal';
-import { isVisualReviewer } from './visual-review-cli';
+import { advisorLevels, isTextAdvisor } from './text-advisor';
 import { planTeamSpecialists, specialistStep } from './team-manager-specialists';
 import { reviewSkills } from './review-skills';
 import { managerRoleContext } from './custom-roles';
@@ -337,11 +336,10 @@ export class DeviceManagerService {
   private local(scope: DeviceManagerScope, deputy?: TeamManagerDeputy): DeviceManagerSettings {
     const selected = this.store.db.prepare('SELECT agent_id agentId, revision, effort FROM device_manager_profiles WHERE scope = ?')
       .get(this.key(scope, deputy)) as Pick<DeviceManagerSettings, 'agentId' | 'revision' | 'effort'> | undefined;
-    const agents = this.store.agents().filter(isVisualReviewer);
-    const catalog = agents.some(a => a.model) ? codexManagerEfforts() : undefined;
-    const profiles = agents.map(({ id, name, model, role }) => {
-      const efforts = model && catalog?.get(model);
-      return { id, name, model, ...(role && { role }), ...(efforts && { efforts }) };
+    const levels = advisorLevels();
+    const profiles = this.store.agents().filter(isTextAdvisor).map(({ id, name, kind, model, role }) => {
+      const efforts = levels({ kind, model });
+      return { id, name, kind, model, ...(role && { role }), ...(efforts && { efforts }) };
     });
     if (deputy && (!selected || !deputy.assignment?.active || deputy.assignment.expiresAt <= Date.now())) fail(errors.denied);
     const delegation = deputy ? undefined : this.permissions.read(scope, selected?.revision ?? 0);
@@ -454,7 +452,7 @@ export class DeviceManagerService {
     const { board, overview, roster, names, membership, connection, deputy, initiative } = await this.authorized(scope);
     if (connection !== before.token || initiative === 'quiet' || projectPauseRequested(this.store, scope.projectId)) fail(errors.denied);
     const settings = this.local(scope, deputy);
-    const agents = this.store.agents().filter(isVisualReviewer);
+    const agents = this.store.agents().filter(isTextAdvisor);
     const manager = agents.find(agent => agent.id === settings.agentId);
     if (!manager) fail(errors.profile);
     const mask = privacyMask(names);
@@ -516,7 +514,7 @@ export class DeviceManagerService {
         const effort = input.effort === undefined && current.agentId === agentId ? current.effort : input.effort;
         if (effort != null) {
           if (!profile || !deviceManagerEfforts.includes(effort)) fail(errors.input);
-          if (!profile.efforts?.includes(effort) || (input.effort && input.effortModel !== profile.model)) fail(errors.changed);
+          if (!profile.efforts?.includes(effort) || (input.effort && (input.effortModel ?? null) !== profile.model)) fail(errors.changed);
         }
         this.store.db.prepare(`INSERT INTO device_manager_profiles(scope,agent_id,revision,effort) VALUES (?, ?, ?, ?)
           ON CONFLICT(scope) DO UPDATE SET agent_id=excluded.agent_id, revision=excluded.revision, effort=excluded.effort`)
@@ -554,7 +552,7 @@ export class DeviceManagerService {
     let board = focus === undefined ? allCards : focusBoard(allCards, overview, focus, runId);
     const settings = this.local(scope, deputy);
     const agents = this.store.agents();
-    const agent = agents.find(a => a.id === settings.agentId && isVisualReviewer(a));
+    const agent = agents.find(a => a.id === settings.agentId && isTextAdvisor(a));
     if (!agent) fail(errors.profile);
     if (settings.effort && !settings.profiles.find(p => p.id === agent.id)?.efforts?.includes(settings.effort)) fail(errors.changed);
     let blocker: DeviceManagerInput['blocker'];

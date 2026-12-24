@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { designProjectPlan, planningCallCount, planningRows, type PlannerRunner } from '../../src/main/project-planning-model';
+import { claudeFailures } from '../../src/shared/claude-failures';
 import { planningCallLimit, type PlanningCard } from '../../src/shared/project-planning';
 
 type Item = { n: number; title: string; topic?: string; after?: number[] };
@@ -66,6 +67,12 @@ it('only names prerequisites that belong to the same portion', async () => {
   const source = cards(100, (card, i) => { if (i === 0) card.after = ['id2', 'id100']; });
   const { prompts } = await plan(source, rows => reply(rows));
   expect(items(prompts[0]!).find(item => item.n === 1)!.after).toEqual([2]);
+});
+
+it('asks no second time when Claude Code itself says why it cannot answer', async () => {
+  const { result, prompts } = await plan(cards(100), () => { throw new Error(claudeFailures.limit); });
+  expect(result).toEqual(new Error(claudeFailures.limit));
+  expect(prompts).toHaveLength(1);
 });
 
 it('repeats one broken call with the reason and stays within the announced maximum', async () => {

@@ -12,11 +12,11 @@ import { UiLanguageContext } from '../../src/renderer/ui-language';
 import { ManagerNavigation } from '../../src/renderer/components/ManagerNavigation';
 
 const choices = [
-  ['de', 'Deine Frage', 'Team-Manager', 'Vorschau ansehen', 'An Codex senden'],
-  ['en', 'Your question', 'Team manager', 'View preview', 'Send to Codex'],
-  ['fr', 'Votre question', 'Gestionnaire d’équipe', 'Afficher l’aperçu', 'Envoyer à Codex'],
-  ['zh-CN', '你的问题', '团队管理器', '查看预览', '发送给 Codex'],
-  ['ru', 'Ваш вопрос', 'Менеджер команды', 'Открыть предпросмотр', 'Отправить в Codex'],
+  ['de', 'Deine Frage', 'Team-Manager', 'Vorschau ansehen', 'An den Agenten senden'],
+  ['en', 'Your question', 'Team manager', 'View preview', 'Send to the agent'],
+  ['fr', 'Votre question', 'Gestionnaire d’équipe', 'Afficher l’aperçu', 'Envoyer à l’agent'],
+  ['zh-CN', '你的问题', '团队管理器', '查看预览', '发送给智能体'],
+  ['ru', 'Ваш вопрос', 'Менеджер команды', 'Открыть предпросмотр', 'Отправить агенту'],
 ] as const;
 
 it.each([
@@ -57,7 +57,7 @@ it.each(choices)('renders %s and keeps the private question unchanged without ap
       queueState: 'off', projectPauseState: 'active', recentMemberRuns: [], truncated: false, cards: [] };
     const initialQuestion = 'Frage senden · Проверка · 草稿 $&';
     const settings = { ...scope, revision: 1, agentId: 'fixed', attempts: 0, limit: 5,
-      profiles: [{ id: 'fixed', name: 'Projekt $&', model: null }] };
+      profiles: [{ id: 'fixed', name: 'Projekt $&', kind: 'codex', model: null }] };
     const api = {
       deviceManagerSettings: vi.fn().mockResolvedValue(settings),
       previewDeviceManager: vi.fn().mockResolvedValue({ ...settings, approval: 'fixture', bytes: 42, truncated: false, question: initialQuestion, cards: [] }),

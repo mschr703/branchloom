@@ -124,7 +124,7 @@ export function TeamChatPlanningDraft({ workspaceId, projectId, expectedMemberId
     <header><div><strong>{t('title')}</strong>{source.messageId === null ?
       <span>{!submitted && t('unsent') + ' · '}{t('run')} <bdi>#{source.runId.slice(0, 8)}</bdi></span>
       : <span>{t(source.managerReplyId ? 'manager' : 'member')} {source.managerReplyId
-        ? <AgentIdentity name={source.author} kind="codex" role="management" /> : <bdi>{source.author}</bdi>}</span>}</div>
+        ? <AgentIdentity name={source.author} role="management" /> : <bdi>{source.author}</bdi>}</span>}</div>
       <button type="button" onClick={onClose} disabled={busy}>{t('close')}</button></header>
     {source.body && <blockquote>{source.body}</blockquote>}
     {submitted ? <p role="status">{t('submitted')} (#{submitted.slice(0, 8)}). {t('pending')}</p>

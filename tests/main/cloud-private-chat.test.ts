@@ -56,6 +56,18 @@ it.runIf(process.env.JARVIS_STUDIO_LIVE_CODEX === '1')('answers privately using 
   expect(f.run).not.toHaveBeenCalled();
 }, 180_000);
 
+it('lets Claude Code answer privately when it was chosen, and never takes it instead of Codex', async () => {
+  const f = fixture(), claude = f.service['store'].agents().find(item => item.kind === 'claude')!;
+  const { agentId, profiles, ticket } = await f.open();
+  expect(agentId).toBeNull();
+  expect(profiles.map(({ id, kind }) => [id, kind])).toEqual([[claude.id, 'claude'], [f.agentId, 'codex']]);
+  const chosen = (await f.service.cloudPrivateChat({ ...f.scope, action: 'select', agentId: claude.id, ticket }))!;
+  await f.service.cloudPrivateChat({ ...f.scope, action: 'ask', ticket: chosen.ticket, agentId: claude.id, question: 'Synthetic question', confirmed: true });
+  expect(f.run.mock.calls.map(([agent]) => agent.kind)).toEqual(['claude']);
+  f.service['store'].saveAgent({ ...claude, args: ['--extra'] });
+  expect(await f.open()).toMatchObject({ agentId: null, missingAgentId: claude.id });
+});
+
 it('allows a viewer to ask their own device privately with no manager rights or shared conversation traffic', async () => {
   const f = fixture();
   expect((await f.open()).agentId).toBeNull();

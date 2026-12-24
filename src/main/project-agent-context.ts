@@ -17,7 +17,7 @@ const MAX_RUN_GROUPS = 15;
 
 /** Without `model` or `level` nothing is set, and only the program knows its own default. */
 interface AgentSetting { agent?: string; program?: AgentPreset['kind']; model?: string; modelFrom?: 'profile'; level?: ColumnEffort }
-interface ColumnAgentRow extends AgentSetting { column: string; problem?: CardAgent['problem'] & string; /** Active cards with an agent of their own. */ ownCards?: number }
+interface ColumnAgentRow extends AgentSetting { column: string; problem?: CardAgent['problem'] & string; starts?: 'only by hand' | 'when a card arrives'; /** Active cards with an agent of their own. */ ownCards?: number }
 interface RunRow extends AgentSetting { finished?: number; failed?: number; stopped?: number; /** Median of the finished runs that worked alone. */ minutes?: number; last: string }
 export interface AgentContext {
   columns: ColumnAgentRow[];
@@ -72,7 +72,7 @@ export function agentContext(store: StudioStore, snapshot: ProjectSnapshot, aske
   for (const card of snapshot.cards) if (!card.archivedAt && agentOfCard(snapshot, card)?.source === 'card') own.set(card.columnId, (own.get(card.columnId) ?? 0) + 1);
   const columns = snapshot.columns.flatMap((column): ColumnAgentRow[] => {
     const current = columnAgent(column, snapshot.agents), ownCards = own.get(column.id);
-    return current || ownCards ? [{ column: modelName(column.name) ?? '', ...(current && { ...described(current, column.model), ...(current.problem && { problem: current.problem }) }), ...(ownCards && { ownCards }) }] : [];
+    return current || ownCards ? [{ column: modelName(column.name) ?? '', ...(current && { ...described(current, column.model), ...(current.problem ? { problem: current.problem } : { starts: column.autoStart ? 'when a card arrives' as const : 'only by hand' as const }) }), ...(ownCards && { ownCards }) }] : [];
   });
   if (!asked) return columns.length ? { columns } : undefined;
   const { agentId, model, effort } = store.workflowAgentSettings();
@@ -86,7 +86,7 @@ export function agentContext(store: StudioStore, snapshot: ProjectSnapshot, aske
 }
 
 export function agentsPrompt(context: AgentContext): string[] {
-  return ['Agents names the agent of each column that has one, with its program, model and level. Without model or level nothing is set, and the program uses its own default, which is not known here. modelFrom profile means that the model comes from the agent profile and not from the column. problem says why an agent cannot start. ownCards counts cards with an agent of their own.' +
+  return ['Agents names the agent of each column that has one, with its program, model and level. Without model or level nothing is set, and the program uses its own default, which is not known here. modelFrom profile means that the model comes from the agent profile and not from the column. problem says why an agent cannot start. starts says whether a card that arrives in the column starts it. An agent that starts only by hand does nothing by itself and is no reason against a column. ownCards counts cards with an agent of their own.' +
       ` A column that is not listed has no agent. Cite "${AGENTS_SOURCE}" for a statement about agents, models, levels or runs.` + (context.available ? ' manager is the agent that answers here. available lists the enabled agents of this device and the levels their program takes. models lists what Codex offers on this device, with the levels of each model. What other programs offer is not known. ' +
         'runs counts ended runs of this project by agent, model and level. finished only means that the program ended normally. It says nothing about the quality of the result. minutes is the median of finished runs that worked alone.' : ''),
     ...(context.available ? ['When the person wants to know which agent, model or level fits, go through the columns that have an agent, one short paragraph each that begins with the name of the column. Say what is set now, whether you would keep or change it, why, and how sure you are. Base the reason on the work in that column, its cards and the runs. A handful of runs proves nothing. When nothing supports a choice, leave it open and say what is missing. ' +

@@ -30,11 +30,11 @@ const strings = {
     ru: "Выбран подходящий профиль. Перед отправкой проверьте вопрос и получателя.",
   },
   need: {
-    de: "Für eine getrennte Einschätzung braucht der Manager ein weiteres Codex-Profil mit dieser Rolle.",
-    en: "For a separate opinion, the manager needs another Codex profile with this role.",
-    fr: "Pour un avis distinct, ajoutez un profil Codex avec ce rôle.",
-    'zh-CN': "要获取独立意见，经理需要具有此角色的另一份 Codex 配置。",
-    ru: "Для отдельного мнения нужен другой профиль Codex с этой ролью.",
+    de: "Für eine getrennte Einschätzung braucht der Manager ein weiteres Profil mit Codex oder Claude Code und dieser Rolle.",
+    en: "For a separate opinion, the manager needs another Codex or Claude Code profile with this role.",
+    fr: "Pour un avis distinct, ajoutez un profil Codex ou Claude Code avec ce rôle.",
+    'zh-CN': "要获取独立意见，经理需要具有此角色的另一份 Codex 或 Claude Code 配置。",
+    ru: "Для отдельного мнения нужен другой профиль Codex или Claude Code с этой ролью.",
   },
   select: {
     de: "Wähle für diese Rolle einen Agenten aus.",
@@ -76,11 +76,11 @@ const strings = {
     ru: "Навыки проверки",
   },
   scope: {
-    de: "Für dieses Projekt auf diesem Gerät. Nur ausgewählte Fragen gehen an Codex. Keine Skripte oder Werkzeuge.",
-    en: "For this project on this device. Only selected questions go to Codex. No scripts or tools.",
-    fr: "Pour ce projet sur cet appareil. Seules les questions choisies vont à Codex. Ni script ni outil.",
-    'zh-CN': "仅在此设备的此项目中使用。只向 Codex 提交选中的问题，不运行脚本或工具。",
-    ru: "Для этого проекта на этом устройстве. Codex получит только выбранные вопросы. Без скриптов и инструментов.",
+    de: "Für dieses Projekt auf diesem Gerät. Nur ausgewählte Fragen gehen an den Agenten. Keine Skripte oder Werkzeuge.",
+    en: "For this project on this device. Only selected questions go to the agent. No scripts or tools.",
+    fr: "Pour ce projet sur cet appareil. Seules les questions choisies vont à l’agent. Ni script ni outil.",
+    'zh-CN': "仅在此设备的此项目中使用。只向智能体提交选中的问题，不运行脚本或工具。",
+    ru: "Для этого проекта на этом устройстве. Агент получит только выбранные вопросы. Без скриптов и инструментов.",
   },
   local: {
     de: "Bei einer Zweitmeinung zur Karte und im Designgespräch",

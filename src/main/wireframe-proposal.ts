@@ -1,11 +1,11 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CardWireframeKey, WireframeProposal } from '../shared/card-wireframe';
 import { WIREFRAME_HEIGHT, WIREFRAME_WIDTH } from '../shared/card-wireframe';
 import { checkedWireframeElements } from './card-wireframe';
 import { approvedDesignContext } from './design-guide';
-import { codexPackagedArgs, resolveAgentLauncher } from './cli';
+import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
 import { readProjectReadmeContext } from './project-context';
 import { removeFolder } from './remove-folder';
 import { assertSafeModelContext } from './sensitive-content';
@@ -42,14 +42,10 @@ export async function proposeCardWireframe(
   if (!settings.agentId) throw new Error('Bitte unter Workflows zuerst einen Workflow-Agenten wählen.');
   const agent = store.agent(settings.agentId);
   if (!agent.enabled) throw new Error('Der gewählte Workflow-Agent ist deaktiviert.');
-  if (agent.kind !== 'codex') throw new Error('Lesende Wireframe-Vorschläge unterstützen derzeit nur Codex CLI.');
-  const launcher = resolveAgentLauncher(agent.command);
-  if (!launcher) throw new Error('Die gewählte Codex CLI ist nicht verfügbar.');
+  if (!canAdvise(agent)) throw new Error('Lesende Wireframe-Vorschläge unterstützen derzeit nur Codex CLI und Claude Code.');
+  const launcher = adviceLauncher(agent, 'Die gewählte Codex CLI ist nicht verfügbar.');
   const directory = mkdtempSync(join(tmpdir(), 'branchloom-wireframe-proposal-'));
-  const schemaPath = join(directory, 'schema.json');
-  const outputPath = join(directory, 'proposal.json');
   try {
-    writeFileSync(schemaPath, JSON.stringify(schema));
     const readme = readProjectReadmeContext(project.path);
     assertSafeModelContext([
       { field: 'Projektname', text: project.name },
@@ -72,17 +68,12 @@ export async function proposeCardWireframe(
       `Card description: ${JSON.stringify(card.description.slice(0, 8_000))}`,
       approvedDesignContext(store, key.projectId),
     ].join('\n\n');
-    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
-      '--output-schema', schemaPath, '--output-last-message', outputPath];
-    const model = settings.model ?? agent.model;
-    if (model) args.push('--model', model);
-    if (settings.effort) args.push('--config', `model_reasoning_effort="${settings.effort}"`);
-    args.push('-');
-    await execute({ executable: launcher.executable, args, cwd: directory, outputPath, stdin: prompt });
+    const call = adviceCall(agent, launcher, directory, schema, settings);
+    await execute({ ...call, stdin: prompt });
     const current = store.card(key.cardId);
     if (current.projectId !== key.projectId || current.updatedAt !== card.updatedAt || current.title !== card.title || current.description !== card.description) throw new Error('Die Karte wurde während des Entwurfs geändert. Bitte erneut vorschlagen lassen.');
     let output: string;
-    try { output = readFileSync(outputPath, 'utf8'); }
+    try { output = readFileSync(call.outputPath, 'utf8'); }
     catch { throw new Error('Der Wireframe-Agent lieferte keinen Entwurf.'); }
     if (!output || output.length > 20_000) throw new Error('Der Wireframe-Agent lieferte keinen gültigen Entwurf.');
     let parsed: unknown;

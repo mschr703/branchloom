@@ -34,7 +34,7 @@ export function WhiteboardRecipient({ state, agents, disabled, onOpenAgents }: {
   const language = useUiLanguage();
   const t = projectChatText[language];
   return <div className="wb-recipient">
-    {state.recipient && <small>{t.recipient} · {agentSetup({ ...state.recipient, kind: 'codex' }, language)}</small>}
+    {state.recipient && <small>{t.recipient} · {agentSetup(state.recipient, language)}</small>}
     <IdeaAgentSetup key={state.epoch} agents={agents} context="project" disabled={disabled}
       onReadyChange={state.setReady} onRecipient={state.show} onOpenAgents={onOpenAgents} />
     {state.unconfirmed && <p role="alert">{t.checkRecipient}{' '}

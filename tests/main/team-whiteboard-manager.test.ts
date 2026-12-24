@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import { claudeFailures } from '../../src/shared/claude-failures';
 import type { DeviceManagerSettings } from '../../src/shared/device-manager';
 import type { TeamWhiteboardAiInput } from '../../src/shared/team-whiteboard-ai';
 import { StudioStore } from '../../src/main/store';
@@ -33,7 +34,7 @@ function fixture(hosted = false) {
   if (host) saveTeamManagerSettings(store,{credential:host.credential,agentId:agent.id,model:'host-model',
     effort:'medium',initiative:'balanced',expectedRevision:0});
   const config: DeviceManagerSettings = { ...scope,agentId:agent.id,effort:'xhigh',revision:1,attempts:0,limit:4,
-    profiles:[agent,other].map(({id,name,model})=>({id,name,model,efforts:['high','xhigh']})) };
+    profiles:[agent,other].map(({id,name,kind,model})=>({id,name,kind,model,efforts:['high','xhigh']})) };
   const manager = { settings:vi.fn(async () => config) };
   const nodeId = randomUUID();
   const project = { id:projectId,name:'Synthetic',canManageTask:true,canStartAgent:true,canAcceptPlan:true,archived:false };
@@ -63,7 +64,7 @@ function fixture(hosted = false) {
 it('resolves only the loopback host profile and uses its explicit model and effort', async () => {
   const f = fixture(true);
   const shown = await f.display();
-  expect(shown).toEqual({name:f.agent.name,model:'host-model',effort:'medium',key:expect.stringMatching(/^[a-f0-9]{64}$/)});
+  expect(shown).toEqual({name:f.agent.name,kind:'codex',model:'host-model',effort:'medium',key:expect.stringMatching(/^[a-f0-9]{64}$/)});
   expect(f.checkoutSession).toHaveBeenCalledWith(f.scope.workspaceId,undefined,true);
   expect(f.manager.settings).not.toHaveBeenCalled();
   const reply = await f.ask(shown!.key);
@@ -71,6 +72,24 @@ it('resolves only the loopback host profile and uses its explicit model and effo
   expect(launch.mock.calls[0]![0]).toMatchObject({id:f.agent.id,model:'host-model'});
   expect(launch.mock.calls[0]![7]).toBe('medium');
   expect(f.workflow).not.toHaveBeenCalled();
+});
+
+it('names the program next to its answer, for the manager and for the workflow agent', async () => {
+  const f = fixture(true);
+  for (const agent of [f.agent,f.other]) f.store.saveAgent({...agent,kind:'claude',command:'claude'});
+  const shown = (await f.display())!;
+  expect(shown.kind).toBe('claude');
+  expect(await f.ask(shown.key)).toMatchObject({model:'Claude Code · host-model'});
+  expect(await f.ask(undefined)).toMatchObject({model:'Claude Code · test-model'});
+  expect(launch.mock.calls.map(([agent]) => [agent.id,agent.kind])).toEqual([[f.agent.id,'claude'],[f.other.id,'claude']]);
+});
+
+it('says why Claude Code has no answer and keeps every other reason to itself', async () => {
+  const f = fixture(true), key = (await f.display())!.key;
+  launch.mockRejectedValueOnce(new Error(claudeFailures.login));
+  await expect(f.ask(key)).rejects.toThrow(new Error(claudeFailures.login));
+  launch.mockRejectedValueOnce(new Error('Something private'));
+  await expect(f.ask(key)).rejects.toThrow('Der Agent konnte die Auswahl nicht beantworten');
 });
 
 it('waits longer for Extra High than for the other levels', async () => {
@@ -87,7 +106,7 @@ it('waits longer for Extra High than for the other levels', async () => {
 it('keeps device selection, follow-up turns and manager keys private even with two agents using the same model', async () => {
   const f = fixture();
   const shown = await f.display();
-  expect(shown).toEqual({name:f.agent.name,model:f.agent.model,effort:'xhigh',key:expect.any(String)});
+  expect(shown).toEqual({name:f.agent.name,kind:'codex',model:f.agent.model,effort:'xhigh',key:expect.any(String)});
   expect(f.manager.settings).toHaveBeenCalledWith(f.scope);
   const reply = await f.ask(shown!.key);
   const history = [{question:'Prior private question',reply}];

@@ -1,3 +1,4 @@
+import type { AdviceProgram } from './advice';
 import type { CardChange } from './card-change';
 import type { ChatSketch } from './chat-sketch';
 import type { DraftTurn } from './task-draft';
@@ -7,7 +8,7 @@ import type { ProjectMemoryHit, ProjectMemoryIndexStatus } from './project-memor
 export type ChatSource = Omit<ProjectMemoryHit, 'kind'> & { kind: ProjectMemoryHit['kind'] | 'idea' };
 export interface ProjectChatRun { cardId: string; sessionId: string }
 export interface ProjectChatRecipient {
-  key: string; name: string; model: string | null; effort: string | null;
+  key: string; name: string; kind: AdviceProgram; model: string | null; effort: string | null;
   /** The agent profile decides because no model was chosen for conversations. */
   modelFrom?: 'profile';
 }

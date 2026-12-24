@@ -3,13 +3,12 @@ import { join } from 'node:path';
 import { claudeFailures } from '../shared/claude-failures';
 import type { AgentPreset, ColumnEffort } from '../shared/types';
 import { codexPackagedArgs, resolveAgentLauncher, type AgentLauncher } from './agent-launcher';
-import { claudeArguments, claudeEnvironment, claudeMessage, receiveClaude, ReviewFailure } from './claude-call';
+import { ADVISER_ROLE, claudeArguments, claudeEnvironment, claudeMessage, receiveClaude, ReviewFailure } from './claude-call';
 import { CodexPipeProcess } from './codex-pipe-process';
 import { beginModelCall } from './model-calls';
 import type { PlannerInvocation } from './workflow-planner';
 
-/** Both programs can be held to the material they are given. The others cannot, so nobody asks them for advice. */
-export const canAdvise = ({ enabled, kind }: Pick<AgentPreset, 'enabled' | 'kind'>) => enabled && (kind === 'codex' || kind === 'claude');
+export { canAdvise } from '../shared/advice';
 
 /** `missing` is what the place says when Codex is not there. */
 export function adviceLauncher({ kind, command }: Pick<AgentPreset, 'kind' | 'command'>, missing: string): AgentLauncher {
@@ -24,7 +23,7 @@ export function adviceCall(agent: Pick<AgentPreset, 'kind' | 'model'>, launcher:
   const { executable, prefixArgs } = launcher, { effort } = settings, model = settings.model ?? agent.model;
   const outputPath = join(cwd, 'reply.json');
   if (agent.kind === 'claude') return { executable, cwd, outputPath, claude: { patient: effort === 'xhigh' || effort === 'max' },
-    args: [...prefixArgs, ...claudeArguments('You advise people on their project from the supplied material alone. You have no tools and change nothing.', schema, model, effort)] };
+    args: [...prefixArgs, ...claudeArguments(ADVISER_ROLE, schema, model, effort)] };
   const schemaPath = join(cwd, 'schema.json');
   writeFileSync(schemaPath, JSON.stringify(schema));
   return { executable, cwd, outputPath, args: [...prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral',

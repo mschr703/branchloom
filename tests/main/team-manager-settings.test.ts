@@ -153,3 +153,16 @@ it('serves the same checked setting to members but only accepts owner updates ov
     expect((await post(owner.credential)).status).toBe(409);
   } finally { await coordinator.close(); store.close(); rmSync(root, { recursive: true, force: true }); }
 });
+
+it('saves no level that the program of the manager does not have', () => {
+  const store = new StudioStore(':memory:');
+  try {
+    const owner = createTeamWorkspace(store.db, { workspaceName: 'Synthetic team', ownerName: 'Owner',
+      projectId: store.createProject({ name: 'Synthetic project', path: tmpdir() }).id });
+    const save = (kind: string, effort: 'max' | 'ultra') => saveTeamManagerSettings(store, { credential: owner.credential, agentId: store.agents().find(item => item.kind === kind)!.id,
+      expectedRevision: readTeamManagerSettings(store, owner.credential).revision, model: null, effort, initiative: 'attentive' });
+    expect(() => save('claude', 'ultra')).toThrow('höchstens');
+    expect(save('claude', 'max').effort).toBe('max');
+    expect(save('codex', 'ultra').effort).toBe('ultra');
+  } finally { store.close(); }
+});

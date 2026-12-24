@@ -211,7 +211,7 @@ export function TeamCardPlanningRequests({ workspaceId, projectId, card, canProp
           <strong>{t('savedMessage')}</strong>
           <small>{sourceReview.message!.authorName} · {at(sourceReview.message!.createdAt)}</small>
           <p>{sourceReview.message!.body}</p>
-          {sourceReview.managerReply ? <><strong>{t('managerReply')} · <AgentIdentity name={sourceReview.managerReply.agentName} kind="codex" role="management" /></strong>
+          {sourceReview.managerReply ? <><strong>{t('managerReply')} · <AgentIdentity name={sourceReview.managerReply.agentName} role="management" /></strong>
             <small>{at(sourceReview.managerReply.createdAt)}</small>
             <p className="team-decision-question">{sourceReview.managerReply.question}</p>
             <p>{sourceReview.managerReply.restricted ? managerReplyLabel(language)('restricted') : sourceReview.managerReply.body}</p></> : null}

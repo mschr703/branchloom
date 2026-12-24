@@ -1,8 +1,9 @@
+import { claudeCause } from './claude-failures';
 import type { DeviceManagerCard, DeviceManagerDescription } from './device-manager-cli';
 import type { DelegationState } from './manager-delegation';
 import type { TeamManagerProposal, TeamManagerScope } from './team-manager-coordination';
 
-/** Subset accepted by the isolated Codex text launcher. A model may advertise fewer levels. */
+/** What both isolated programs accept. A model of Codex may advertise fewer levels. */
 export const deviceManagerEfforts = ['low', 'medium', 'high', 'xhigh'] as const;
 export type DeviceManagerEffort = typeof deviceManagerEfforts[number];
 /** Somebody who chooses Extra High expects a longer wait, not an error after the usual time. */
@@ -21,7 +22,7 @@ export interface DeviceManagerSettings extends DeviceManagerScope {
   /** Acceptance changes when a deputy moves the same assignment between devices. */
   assignmentRevision?: number;
   revision: number;
-  profiles: Array<{ id: string; name: string; model: string | null; efforts?: DeviceManagerEffort[]; role?: import('./types').AgentRole }>;
+  profiles: Array<{ id: string; name: string; kind: import('./types').AgentPreset['kind']; model: string | null; efforts?: DeviceManagerEffort[]; role?: import('./types').AgentRole }>;
   attempts: number;
   limit: number;
 }
@@ -118,6 +119,8 @@ export function deviceManagerFailure(reason: unknown): Error {
   if (reason instanceof Error) {
     const code = Object.values(deviceManagerErrors).find(value => reason.message === value);
     if (code) return new Error(code);
+    // One of a few fixed sentences. Nothing that Claude Code wrote itself.
+    if (claudeCause(reason.message)) return new Error(reason.message);
     if (reason.name === 'TeamRemoteAccessDeniedError' || reason.message === 'Team access was revoked or is unavailable.')
       return new Error(deviceManagerErrors.denied);
   }

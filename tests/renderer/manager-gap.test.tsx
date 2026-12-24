@@ -13,6 +13,7 @@ const agent = (id: string, extra: Partial<AgentPreset> = {}): AgentPreset =>
 const nora = agent('Nora');
 const lou = agent('Lou');
 const claude = agent('Kim', { kind: 'claude', command: 'claude' });
+const gemini = agent('Gem', { kind: 'gemini', command: 'gemini' });
 const found = (profileId: string, status: AgentDetection['status'] = 'found'): AgentDetection =>
   ({ profileId, kind: 'codex', command: 'codex', status, available: status === 'found', version: null });
 
@@ -35,7 +36,9 @@ describe('why a chosen agent cannot answer', () => {
     ['nothing for an agent that may answer', nora, ['Nora'], undefined],
     ['nothing without a choice', null, ['Nora'], undefined],
     ['off', { ...nora, enabled: false }, ['Lou'], 'off'],
-    ['another program, also while it is off', { ...claude, enabled: false }, ['Lou'], 'program'],
+    ['another program, also while it is off', { ...gemini, enabled: false }, ['Lou'], 'program'],
+    ['Claude Code that may answer', claude, ['Kim'], undefined],
+    ['Claude Code that is off', { ...claude, enabled: false }, ['Lou'], 'off'],
     ['own start options', { ...nora, args: ['--profile', 'mine'] }, ['Lou'], 'setup'],
   ] as const)('finds %s', (_, chosen, usable, cause) => {
     const agents = chosen ? [chosen as AgentPreset, lou] : [lou];
@@ -70,24 +73,24 @@ describe('the hint at the choice', () => {
   });
 
   it('says honestly that another program cannot answer yet and offers no switch for it', async () => {
-    const host = await show('de', device([{ ...claude, enabled: false }]), <ManagerGap agentId="Kim" usable={[]} onChanged={vi.fn()} />);
-    expect(host.textContent).toContain('Kim (Claude Code) kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI.');
+    const host = await show('de', device([{ ...gemini, enabled: false }]), <ManagerGap agentId="Gem" usable={[]} onChanged={vi.fn()} />);
+    expect(host.textContent).toContain('Gem (Gemini CLI) kann das hier noch nicht übernehmen. Bisher geht es nur mit Codex CLI und Claude Code.');
     expect(host.textContent).not.toContain('Von selbst springt keiner ein.');
     expect(buttons(host)).toEqual([]);
   });
 
   it('does not repeat the program when the agent is called like it', async () => {
-    const host = await show('de', device([{ ...claude, name: 'Claude Code' }]), <ManagerGap agentId="Kim" usable={[]} onChanged={vi.fn()} />);
-    expect(host.textContent).toContain('Claude Code kann das hier noch nicht übernehmen.');
-    expect(host.textContent).not.toContain('(Claude Code)');
+    const host = await show('de', device([{ ...gemini, name: 'Gemini CLI' }]), <ManagerGap agentId="Gem" usable={[]} onChanged={vi.fn()} />);
+    expect(host.textContent).toContain('Gemini CLI kann das hier noch nicht übernehmen.');
+    expect(host.textContent).not.toContain('(Gemini CLI)');
   });
 
-  it('without a choice only names what is there: agents for cards and a switched off Codex profile', async () => {
-    const studio = device([claude, agent('Gem', { kind: 'gemini' }), agent('Old', { kind: 'antigravity', enabled: false }), { ...nora, enabled: false }]);
+  it('without a choice only names what is there: agents for cards and switched off profiles that can answer', async () => {
+    const studio = device([gemini, agent('Own', { kind: 'custom' }), agent('Old', { kind: 'antigravity', enabled: false }), { ...nora, enabled: false }, { ...claude, enabled: false }]);
     const host = await show('de', studio, <ManagerGap agentId={null} usable={[]} onChanged={vi.fn()} />);
-    expect(host.textContent).toContain('Claude Code und Gemini CLI können Karten bearbeiten, das hier aber noch nicht übernehmen.');
+    expect(host.textContent).toContain('Gemini CLI und Eigener CLI-Agent können Karten bearbeiten, das hier aber noch nicht übernehmen.');
     expect(host.textContent).not.toContain('Antigravity');
-    expect(buttons(host)).toEqual(['Nora einschalten']);
+    expect(buttons(host)).toEqual(['Nora einschalten', 'Kim einschalten']);
   });
 
   it('stays silent when an agent is usable, chosen or not', async () => {
@@ -109,6 +112,13 @@ describe('the hint at the choice', () => {
     await press(host, 'button');
     expect(studio.locateAgents).toHaveBeenLastCalledWith({ profileIds: ['Nora'], refresh: true });
     expect(host.textContent).toBe('');
+  });
+
+  it('names Claude Code when that is the missing program', async () => {
+    const host = await show('de', device([claude], [{ ...found('Kim', 'missing'), kind: 'claude', command: 'claude' }]),
+      <ManagerGap agentId="Kim" usable={['Kim']} onChanged={vi.fn()} />);
+    expect(host.textContent).toContain('findet Claude Code auf diesem Gerät nicht');
+    expect(host.textContent).not.toContain('Codex');
   });
 
   it.each(['timeout', 'error'] as const)('does not call the program missing after a check that ended with %s', async status => {
@@ -140,7 +150,7 @@ describe('the hint at the choice', () => {
     const studio = device([{ ...nora, args: ['--profile', 'mine'], enabled: false }]);
     const host = await show('de', studio, <ManagerGap agentId="Nora" usable={[]} onChanged={vi.fn()} />);
     await press(host, 'button');
-    expect(host.textContent).toBe('Nora hat eigene Startoptionen oder ein eigenes Programm. Hier geht nur ein Codex-Standardprofil.');
+    expect(host.textContent).toBe('Nora hat eigene Startoptionen oder ein eigenes Programm. Hier geht nur ein Standardprofil mit Codex oder Claude Code.');
   });
 
   it('does not undo a change that was made to the profile in the meantime', async () => {
@@ -210,13 +220,14 @@ describe('the hint at the choice', () => {
     const states = [
       [[{ ...nora, enabled: false }, lou], 'Nora', ['Lou'], undefined],
       [[lou], 'gone', ['Lou'], undefined],
-      [[claude], 'Kim', [], undefined],
-      [[{ ...nora, args: ['--x'] }, claude, agent('Gem', { kind: 'gemini' })], 'Nora', [], undefined],
+      [[gemini], 'Gem', [], undefined],
+      [[claude], 'Kim', ['Kim'], undefined],
+      [[{ ...nora, args: ['--x'] }, gemini, agent('Own', { kind: 'custom' })], 'Nora', [], undefined],
       [[nora, lou], 'Nora', ['Nora', 'Lou'], 'ultra'],
       [[nora], 'Nora', ['Nora'], undefined],
     ] as const;
     for (const [agents, chosen, usable, level] of states) {
-      const host = await show(language, device([...agents], [found('Nora', 'missing')]),
+      const host = await show(language, device([...agents], [found('Nora', 'missing'), found('Kim', 'missing')]),
         <ManagerGap agentId={chosen} usable={usable} level={level} onChanged={vi.fn()} />);
       expect(host.textContent!.length).toBeGreaterThan(8);
       expect(leftInGerman(host, language, managerGapText, [])).toEqual([]);

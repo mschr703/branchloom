@@ -6,7 +6,7 @@ import { conversationProfile } from './conversation-agent';
 import type { DeviceManagerService } from './device-manager';
 import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
-import { isVisualReviewer } from './visual-review-cli';
+import { isTextAdvisor } from './text-advisor';
 
 type Preferred = { profile?: PlanningProfile; profileUnavailable?: boolean; profileGap?: PlanningProfileGap };
 type Choice = {
@@ -30,12 +30,12 @@ export async function planningProfile(store: StudioStore, scope: PlanningScope,
   function resolve(origin: PlanningProfile['origin'], choice: Choice, expected?: Pick<AgentPreset, 'name' | 'model'>,
     assignment?: [string, number | undefined]): Preferred {
     const agent = store.agents().find(item => item.id === choice.agentId);
-    if (!agent || !isVisualReviewer(agent)) return choice.agentId ? missing({ origin, agentId: choice.agentId }) : unavailable;
+    if (!agent || !isTextAdvisor(agent)) return choice.agentId ? missing({ origin, agentId: choice.agentId }) : unavailable;
     if (expected && (expected.model !== agent.model || expected.name !== agent.name)) return unavailable;
     const model = choice.model ?? agent.model;
     const effort = choice.effort ?? (origin === 'saved' || origin === 'ideas' ? 'low' : null);
-    if (!isVisualReviewer({ ...agent, model })) return unavailable;
-    if (effort === 'max' || effort === 'ultra' || (effort !== null && !deviceManagerEfforts.includes(effort)) || (effort === 'xhigh' && !model))
+    if (!isTextAdvisor({ ...agent, model })) return unavailable;
+    if (effort === 'max' || effort === 'ultra' || (effort !== null && !deviceManagerEfforts.includes(effort)) || (effort === 'xhigh' && !model && agent.kind === 'codex'))
       return missing({ origin, agentId: agent.id, level: effort });
     const key = createHash('sha256').update(JSON.stringify([identity(scope), origin, agent, model, effort, choice.revision, assignment])).digest('hex');
     return { profile: { origin, agentId: agent.id, model, effort, key } };

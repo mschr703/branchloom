@@ -23,8 +23,8 @@ export function SuppliedDescriptions({ preview: { cards, descriptions, descripti
     <p role="status">{t('Beschreibungen sind nicht dabei. Dieser Teamserver stellt sie dafür noch nicht bereit.')}</p></div> : null;
   return <div className="manager-descriptions">
     {descriptions.length ? <>
-      <strong>{t('Beschreibungen für Codex')} · {descriptions.length}</strong>
-      <ol tabIndex={0} aria-label={t('Beschreibungen für Codex')}>
+      <strong>{t('Beschreibungen für den Agenten')} · {descriptions.length}</strong>
+      <ol tabIndex={0} aria-label={t('Beschreibungen für den Agenten')}>
         {descriptions.map(({ number, state, text }) => <li key={number}>
           <span>#{number}</span><bdi>{cards.find(card => card.number === number)?.title}</bdi>
           <span>{t(states[state])}</span>

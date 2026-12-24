@@ -1,6 +1,7 @@
 import type { AgentPreset, CardPriority } from '../shared/types';
 import type { PlanningCard, PlanningColumn, PlanningDivision, PlanningKind, PlanningReview, PlanningRole, PlanningSuggestion } from '../shared/project-planning';
 import { planningKinds } from '../shared/project-planning';
+import { claudeCause } from '../shared/claude-failures';
 import { findPassage, quotedPassages } from '../shared/card-passage';
 import { finishesWork, reportsState } from '../shared/planning-columns';
 import { titleNeedsReview } from '../shared/planning-triage';
@@ -260,7 +261,8 @@ export async function designProjectPlan(input: {
       signal.throwIfAborted();
       input.progress(covered);
       failure=reason;
-      if (!repeats) return;
+      // Signing in, a limit or a missing program does not change within a second.
+      if (!repeats || reason instanceof Error && claudeCause(reason.message)) return;
       repeats--;
       return ask(data,synthesis,broken);
     }

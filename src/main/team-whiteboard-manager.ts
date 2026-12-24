@@ -7,7 +7,7 @@ import type { StudioStore } from './store';
 import type { TeamRemoteClient } from './team-remote-client';
 import { planningProfile } from './project-planning-profile';
 import { projectPauseRequested } from './project-pause';
-import { isVisualReviewer } from './visual-review-cli';
+import { advisorLabel, isTextAdvisor } from './text-advisor';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type Binding = { agent: AgentPreset; display: TeamWhiteboardManager; missing?: undefined };
@@ -46,12 +46,12 @@ async function resolve(source: WhiteboardManagerSource, input: DeviceManagerScop
     return { missing: board.projectPauseState === 'active' ? 'rights' : 'paused' };
   }
   const agent = { ...store.agent(profile.agentId), model: profile.model };
-  if (!isVisualReviewer(agent)) return { missing: 'unusable' };
+  if (!isTextAdvisor(agent)) return { missing: 'unusable' };
   const current = await remote.checkoutSession(workspaceId, session);
   if (current.memberId !== memberId || current.fingerprint !== session.fingerprint) return { missing: 'unreachable' };
   if (projectPauseRequested(store,projectId)) return { missing: 'paused' };
   const key = createHash('sha256').update(JSON.stringify([session.fingerprint,profile.key])).digest('hex');
-  return { agent, display: { name:agent.name, model:agent.model, effort:profile.effort, key } };
+  return { agent, display: { name:agent.name, kind:agent.kind, model:agent.model, effort:profile.effort, key } };
 }
 
 export async function whiteboardManager(source: WhiteboardManagerSource, input: DeviceManagerScope): Promise<WhiteboardManagerState> {
@@ -67,5 +67,5 @@ export async function requireWhiteboardManager(source: WhiteboardManagerSource |
   input: DeviceManagerScope, key: string) {
   const result = source && await resolve(source, input).catch(() => null);
   if (!result || result.missing || result.display.key !== key) throw new Error(whiteboardManagerChanged);
-  return { agent:result.agent, effort:result.display.effort, model:'Codex · ' + (result.agent.model ?? 'Standard') };
+  return { agent:result.agent, effort:result.display.effort, model:advisorLabel(result.agent) };
 }

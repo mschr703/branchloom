@@ -41,6 +41,16 @@ function fixture(model?:PlannerRunner) {
   return {a,b,c,store,service,projectId,agentId,read,start,wait};
 }
 
+it('names a reviewer on Claude Code as well',async()=>{
+  const f=fixture(fake(()=>answer([1,2,3])));
+  const profiles=new BoardReviewService(f.store,{} as never);
+  const reviewer=f.store.saveAgent({kind:'claude',name:'Mira',role:'testing',enabled:true,command:'claude',args:[],model:null});
+  await profiles.handle({projectId:f.projectId,action:'profile',role:'qa',agentId:reviewer.id});
+  profiles.dispose();
+  const plan=await f.wait(await f.start());
+  expect(plan.suggestions.map(item=>item.reviewerName)).toContain('Mira');
+});
+
 it('keeps advice separate, uses ordinal input, preserves exact duplicate cards and applies only reviewed edits once',async()=>{
   let captured='';
   const f=fixture(fake(prompt=>{

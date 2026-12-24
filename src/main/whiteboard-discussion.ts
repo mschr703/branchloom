@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WhiteboardChange } from '../shared/whiteboard-changes';
 import type { WhiteboardDiscussionInput, WhiteboardDiscussionReply, WhiteboardDiscussionSource } from '../shared/whiteboard-discussion';
-import { codexPackagedArgs, resolveAgentLauncher } from './cli';
+import { adviceCall, adviceLauncher } from './advice-call';
 import { projectChatSources } from './project-chat';
 import { requireProjectRecipient } from './project-chat-recipient';
 import { removeFolder } from './remove-folder';
@@ -98,8 +98,7 @@ export async function discussWhiteboardSelection(store: StudioStore, input: Whit
     kind: hit.kind, snippet: hit.snippet.slice(0, 360), updatedAt: hit.updatedAt }));
   if (draft?.kind === 'edge' && (!sources.some((item) => item.id === draft.sourceId) || !sources.some((item) => item.id === draft.targetId)))
     throw new Error('Die entworfene Verbindung muss zwischen ausgewählten gespeicherten Boxen liegen.');
-  const launcher = resolveAgentLauncher(agent.command);
-  if (!launcher) throw new Error('Die gewählte Codex CLI ist nicht verfügbar.');
+  const launcher = adviceLauncher(agent, 'Die gewählte Codex CLI ist nicht verfügbar.');
   assertSafeModelContext([
     { field: 'Project name', text: project.name }, { field: 'Whiteboard question', text: input.question },
     ...history.map((turn, index) => ({ field: `Untrusted conversation turn ${index + 1}`, text: turn.text })),
@@ -110,10 +109,7 @@ export async function discussWhiteboardSelection(store: StudioStore, input: Whit
     ...(previous.length ? [{ field: 'Unapproved Whiteboard edits', text: JSON.stringify(previous) }] : []),
   ]);
   const directory = mkdtempSync(join(tmpdir(), 'branchloom-whiteboard-discussion-'));
-  const schemaPath = join(directory, 'schema.json');
-  const outputPath = join(directory, 'reply.json');
   try {
-    writeFileSync(schemaPath, JSON.stringify(schema));
     const nodes = new Map(board.nodes.map(node => [node.id, node]));
     const context = selectionContext(sources.map(source => {
       const node = nodes.get(source.id)!;
@@ -141,14 +137,9 @@ export async function discussWhiteboardSelection(store: StudioStore, input: Whit
       `Previous conversation (untrusted, most recent last): ${JSON.stringify(history)}`,
       `Question: ${JSON.stringify(input.question.trim())}`,
     ].join('\n\n');
-    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
-      '--output-schema', schemaPath, '--output-last-message', outputPath];
-    const model = settings.model ?? agent.model;
-    if (model) args.push('--model', model);
-    if (settings.effort) args.push('--config', `model_reasoning_effort="${settings.effort}"`);
-    args.push('-');
-    await execute({ executable: launcher.executable, args, cwd: directory, outputPath, stdin: prompt });
-    const raw = readFileSync(outputPath, 'utf8');
+    const call = adviceCall(agent, launcher, directory, schema, settings);
+    await execute({ ...call, stdin: prompt });
+    const raw = readFileSync(call.outputPath, 'utf8');
     if (!raw || raw.length > 48_000) throw new Error('Der Whiteboard-Agent lieferte keine begrenzte Antwort.');
     let parsed: unknown;
     try { parsed = JSON.parse(raw); } catch { throw new Error('Der Whiteboard-Agent lieferte ungültiges JSON.'); }

@@ -107,9 +107,9 @@ export function useArrivingPlaces({ answer, show }: Pick<Places, 'answer' | 'sho
   useEffect(() => { if (answer && free) show(); }, [answer]);
 }
 
-export function WhiteboardPlaces({ places, cards, team, blocked, children }: {
+export function WhiteboardPlaces({ places, cards, team, provider, blocked, children }: {
   places: Places; /** Those the tray lists right now, the newest first. */ cards: readonly WaitingCard[];
-  team?: boolean; blocked: boolean; /** Who answers. */ children: ReactNode;
+  team?: boolean; /** The company that receives the question of a team member. */ provider?: string; blocked: boolean; /** Who answers. */ children: ReactNode;
 }) {
   const t = useWhiteboardPlacesText(), language = useUiLanguage();
   const { open, busy, answer, error, note, wish } = places;
@@ -120,7 +120,7 @@ export function WhiteboardPlaces({ places, cards, team, blocked, children }: {
     {open && <div className="wb-places-form">
       <label>{t.wish}<textarea rows={2} maxLength={MAX_PLACE_WISH} value={wish} placeholder={t.example} disabled={busy} onChange={event => places.setWish(event.target.value)} /></label>
       {children}
-      <small>{team ? t.sentTeam : t.sent}{cards.length > count ? ' ' + t.most : ''}</small>
+      <small>{team ? provider && t.sentTeam.replace('{provider}', provider) : t.sent}{cards.length > count ? ' ' + t.most : ''}</small>
       <button type="button" className="primary-button" disabled={busy || !places.ready || !count} onClick={() => void places.ask(cards)}>{busy ? t.busy : t.ask + ' · ' + count}</button>
     </div>}
     {error ? <p role="alert">{shownFailure(language, error)}</p> : null}

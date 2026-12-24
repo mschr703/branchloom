@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DESIGN_QUESTION_LIMIT, DESIGN_RULE_LIMIT, type DesignDiscussion, type DesignGuide, type DesignReply } from '../shared/design-guide';
-import { codexPackagedArgs, resolveAgentLauncher } from './cli';
+import { adviceCall, adviceLauncher, canAdvise } from './advice-call';
 import { runIsolatedTextReview } from './device-manager-cli';
+import { isTextAdvisor } from './text-advisor';
 import { isVisualReviewer } from './visual-review-cli';
 import { reviewSkillContext, reviewSkills } from './review-skills';
 import { conversationProfile } from './conversation-agent';
@@ -47,11 +48,10 @@ export async function proposeDesign(store: StudioStore, input: DesignDiscussion,
   if (containsKnownCredential(question)) throw new Error('Zugangsdaten aus der Designfrage entfernen.');
   const draft = checkedRules(input.draft);
   const { settings } = conversationProfile(store, { role: 'design', projectId: project.id, team: project.team });
-  if (!settings.agentId) throw new Error('Wähle ein aktives Codex-Profil für Designgespräche.');
+  if (!settings.agentId) throw new Error('Wähle ein aktives Profil mit Codex oder Claude Code für Designgespräche.');
   const agent = store.agent(settings.agentId);
-  if (!agent.enabled || agent.kind !== 'codex') throw new Error('Wähle ein aktives Codex-Profil für Designgespräche.');
-  const launcher = resolveAgentLauncher(agent.command);
-  if (!launcher) throw new Error('Codex CLI ist nicht verfügbar.');
+  if (!canAdvise(agent)) throw new Error('Wähle ein aktives Profil mit Codex oder Claude Code für Designgespräche.');
+  const launcher = adviceLauncher(agent, 'Codex CLI ist nicht verfügbar.');
   const context = {
     project: project.name, readme: project.readme,
     approved: guide.approved?.text ?? '', draft: draft.text,
@@ -76,12 +76,12 @@ export async function proposeDesign(store: StudioStore, input: DesignDiscussion,
     ...(design ? [reviewSkillContext([design])] : []),
     JSON.stringify(context),
   ].join('\n');
-  const usage: import('../shared/usage').AdvisoryUsage = { name: agent.name, role: 'design' };
+  const usage: import('../shared/usage').AdvisoryUsage = { name: agent.name, kind: agent.kind, role: 'design' };
   if (design || (execute === executePlanner && isVisualReviewer({ ...agent, model: settings.model ?? agent.model }))) {
     // Third-party criteria are only available in the tool-free, fixed-launcher review path.
     const reviewer = { ...agent, model: settings.model ?? agent.model };
-    if (!isVisualReviewer(reviewer))
-      throw new Error('Wähle für den Design-Skill ein Codex-Standardprofil ohne eigene Startoptionen oder deaktiviere den Skill.');
+    if (!isTextAdvisor(reviewer))
+      throw new Error('Wähle für den Design-Skill ein Standardprofil mit Codex oder Claude Code ohne eigene Startoptionen oder deaktiviere den Skill.');
     active.add(project.id);
     try {
       const response = await runIsolatedTextReview(reviewer, new AbortController().signal, schema, prompt, value => {
@@ -102,18 +102,11 @@ export async function proposeDesign(store: StudioStore, input: DesignDiscussion,
   const cwd = mkdtempSync(join(tmpdir(), 'branchloom-design-'));
   active.add(project.id);
   try {
-    const schemaPath = join(cwd, 'schema.json'), outputPath = join(cwd, 'reply.json');
-    writeFileSync(schemaPath, JSON.stringify(schema));
-    const args = [...launcher.prefixArgs, ...codexPackagedArgs(launcher, agent), 'exec', '--ignore-user-config', '--ephemeral',
-      '--sandbox', 'read-only', '--skip-git-repo-check', '--output-schema', schemaPath, '--output-last-message', outputPath];
-    const model = settings.model ?? agent.model;
-    if (model) args.push('--model', model);
-    if (settings.effort) args.push('--config', `model_reasoning_effort="${settings.effort}"`);
-    args.push('-');
-    await execute({ executable: launcher.executable, args, cwd, outputPath, stdin: prompt });
+    const call = adviceCall(agent, launcher, cwd, schema, settings);
+    await execute({ ...call, stdin: prompt });
     let response: { reply: string; rules: string };
     try {
-      const raw = readFileSync(outputPath, 'utf8');
+      const raw = readFileSync(call.outputPath, 'utf8');
       if (raw.length > 16_000) throw new Error();
       response = JSON.parse(raw);
       if (typeof response?.reply !== 'string' || !response.reply.trim() || response.reply.length > 1800

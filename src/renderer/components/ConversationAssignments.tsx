@@ -7,7 +7,7 @@ import { agentLabels } from './agent-language';
 import { chatAgentText } from './chat-agent-language';
 import { AgentIdentity, agentKindName, agentRoleName } from './AgentIdentity';
 import { levelName } from './AgentSetup';
-import { choiceProblem, ConversationAgentOptions, standardCodexChecks } from './ConversationAgentOptions';
+import { choiceProblem, ConversationAgentOptions, standardProgramChecks } from './ConversationAgentOptions';
 import { ConversationPrograms } from './ConversationPrograms';
 
 export type OpenConversation = (view: 'ideas' | 'design' | 'workflows') => void;
@@ -69,8 +69,8 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
 
   if (!results) return null;
   const profiles = agents ?? results.agents;
-  const standard = results.items.find(item => item.profile?.codexStatus)?.profile?.codexStatus;
-  const checks = detections ?? manualChecks ?? standardCodexChecks(profiles, standard);
+  const standard = results.items.find(item => item.profile?.codexStatus ?? item.profile?.claudeStatus)?.profile;
+  const checks = detections ?? manualChecks ?? standardProgramChecks(profiles, standard);
   const saving = status?.state === 'saving';
   async function save(role: Role, choice: string) {
     if (pending.current) return;
@@ -126,7 +126,7 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
                 profile?.settings.effort && levelName(profile.settings.effort, language)].filter(Boolean).join(' · ')}</small>
             </> : !profile || id ? t('unavailable') : t('unassigned')}
           </span>
-          <small>{source}{problem && ' · ' + t(problem)}</small>
+          <small>{source}{problem && ' · ' + t(problem, agent.kind)}</small>
         </button>
         {profile ? <>
           <button type="button" className="assignment-edit text-button" aria-expanded={editing}
@@ -150,7 +150,7 @@ function Assignments({ projectId, agents, team, onOpen, detections, showPrograms
             <button type="button" className="text-button" disabled={saving} onClick={() => {
               setEditor(undefined); setStatus(undefined);
             }}>{t('cancel')}</button>
-            <small>{t(workflow ? 'workflowScope' : team ? 'teamScope' : 'projectScope')} {t('codexOnly')}</small>
+            <small>{t(workflow ? 'workflowScope' : team ? 'teamScope' : 'projectScope')} {t('adviceOnly')}</small>
             {!workflow && profiles.some(agent => agent.role) && <small>{t('conversationRole')}</small>}
             {status?.role === role && status.state === 'error' && <p className="inline-error" role="alert">{t('choiceFailed')}</p>}
           </div>}

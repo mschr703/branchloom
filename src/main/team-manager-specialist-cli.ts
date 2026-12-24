@@ -4,7 +4,7 @@ import type { CodexTokenUsage } from '../shared/usage';
 import { checkedSpecialistOpinion } from './card-specialist-cli';
 import { checkedDeviceManagerField, runIsolatedTextReview } from './device-manager-cli';
 import { reviewSkillContext } from './review-skills';
-import { isVisualReviewer } from './visual-review-cli';
+import { isTextAdvisor } from './text-advisor';
 
 const invalid = 'DEVICE_MANAGER_INVALID_ANSWER';
 
@@ -47,7 +47,7 @@ export function checkedTeamSpecialistReply(value: unknown, task: TeamSpecialistT
 
 export async function runTeamSpecialist(agent: AgentPreset, signal: AbortSignal, task: TeamSpecialistTask,
   onUsage?: (usage: CodexTokenUsage) => void) {
-  if (!isVisualReviewer(agent)) throw new Error('DEVICE_MANAGER_PROFILE');
+  if (!isTextAdvisor(agent)) throw new Error('DEVICE_MANAGER_PROFILE');
   const schema = {
     type: 'object', additionalProperties: false, required: ['role', 'observation', 'question'],
     properties: {

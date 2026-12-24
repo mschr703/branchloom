@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { advicePrograms, isAdviceProgram } from '../../shared/advice';
 import type { ConversationProfile, ConversationScope } from '../../shared/conversation-agent';
 import type { AgentPreset } from '../../shared/types';
 import { AgentIdentity, agentKindName } from './AgentIdentity';
 import { useUiLanguage } from '../ui-language';
-import { agentLabels } from './agent-language';
+import { agentLabels, installHint } from './agent-language';
 import { chatAgentText } from './chat-agent-language';
-import { choiceProblem, ConversationAgentOptions, standardCodexChecks } from './ConversationAgentOptions';
+import { choiceProblem, ConversationAgentOptions, missingPrograms, standardProgramChecks } from './ConversationAgentOptions';
 import { usableIdeaAgent } from './IdeaAgentSetup';
 import './idea-agent-setup.css';
 
@@ -34,11 +35,10 @@ function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents }: Props)
   const [retry, setRetry] = useState(0);
   const enabled = agents.filter(usableIdeaAgent);
   const identity = JSON.stringify(enabled.map(agent => [agent.id, agent.command, agent.args, agent.model]));
-  const checks = standardCodexChecks(enabled, profile?.codexStatus);
+  const checks = standardProgramChecks(enabled, profile);
   const skill = profile?.designSkill;
   const available = enabled.filter(agent => !choiceProblem(agent, checks, skill));
-  const missing = checks.some(item => item.status === 'missing' &&
-    (!available.length || item.profileId === profile?.settings.agentId));
+  const missing = missingPrograms(checks, available.length > 0, profile?.settings.agentId);
   const current = enabled.find(agent => agent.id === profile?.settings.agentId &&
     !choiceProblem(agent, checks, skill, !profile?.overrideId));
   const selected = enabled.find(agent => agent.id === (choice || profile?.workflowId) &&
@@ -57,7 +57,7 @@ function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents }: Props)
     void load.then(value => {
       if (!active) return;
       setProfile(value);
-      const hints = standardCodexChecks(enabled, value.codexStatus);
+      const hints = standardProgramChecks(enabled, value);
       const candidates = enabled.filter(agent => !choiceProblem(agent, hints, value.designSkill));
       const fallback = enabled.some(agent => agent.id === value.workflowId && !choiceProblem(agent, hints, value.designSkill, true));
       setChoice(value.overrideId ?? (fallback ? '' : candidates.length === 1 ? candidates[0]!.id : ''));
@@ -84,6 +84,12 @@ function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents }: Props)
     finally { setSaving(false); }
   }
 
+  function skillHint({ missing: absent }: NonNullable<ConversationProfile['designSkill']>) {
+    const chosen = enabled.find(agent => agent.id === profile?.settings.agentId);
+    return advicePrograms.every(program => absent.includes(program)) ? t(installHint(absent))
+      : absent.some(program => program === chosen?.kind) ? t('designLauncher', chosen!.kind) : t('designProfile');
+  }
+
   if (!profile && !error) return <p className="ideas-agent-setup" role="status">{t('loadingAgent')}</p>;
   const model = profile?.settings.model ?? current?.model;
   const controls = <>
@@ -98,16 +104,16 @@ function Choice({ scope, agents, disabled, onReadyChange, onOpenAgents }: Props)
         onClick={() => { setChoice(profile?.overrideId ?? ''); setError(false); }}>{t('cancel')}</button>}
     </div>}
     {!enabled.length && <p>{chat.createHint}</p>}
-    {(onOpenAgents || missing || skill) && <div className="ideas-agent-controls">
+    {(onOpenAgents || missing.length > 0 || skill) && <div className="ideas-agent-controls">
       {onOpenAgents && <button className="text-button" type="button" disabled={disabled || saving} onClick={onOpenAgents}>{chat.openAgents}</button>}
-      {(missing || skill) && <button type="button" className="text-button" disabled={disabled || saving}
+      {(missing.length > 0 || skill) && <button type="button" className="text-button" disabled={disabled || saving}
         onClick={() => setRetry(value => value + 1)}>{t('retry')}</button>}
     </div>}
-    {available.length > 0 && <small>{t(scope.team ? 'teamScope' : 'projectScope')} {agents.some(agent => agent.kind !== 'codex') && t('codexOnly')}</small>}
+    {available.length > 0 && <small>{t(scope.team ? 'teamScope' : 'projectScope')} {agents.some(agent => !isAdviceProgram(agent.kind)) && t('adviceOnly')}</small>}
   </>;
   return <section className="ideas-agent-setup conversation-agent" aria-label={label}>
-    {profile && (!current ? <>{skill ? <p role="status">{t(skill.launcher ? 'designProfile' : 'designLauncher')}</p>
-      : missing ? <p role="status">{t('installCodex')}</p> : <strong>{t('chooseActive')}</strong>}{controls}</> :
+    {profile && (!current ? <>{skill ? <p role="status">{skillHint(skill)}</p>
+      : missing.length ? <p role="status">{t(installHint(missing))}</p> : <strong>{t('chooseActive')}</strong>}{controls}</> :
       <details ref={disclosure}>
         <summary>
           <AgentIdentity agent={current} role={design ? 'design' : 'planning'} />

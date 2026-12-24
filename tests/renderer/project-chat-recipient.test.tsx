@@ -7,8 +7,8 @@ import { UiLanguageContext } from '../../src/renderer/ui-language';
 import { recipientChanged, type ProjectChatInput, type SaveProjectChatThreadInput } from '../../src/shared/project-chat';
 import type { ProjectSnapshot } from '../../src/shared/types';
 
-const first = { key: 'a'.repeat(64), name: 'Fritz', model: 'model-a', effort: 'low' };
-const second = { key: 'b'.repeat(64), name: 'Elise', model: 'model-b', effort: 'high' };
+const first = { key: 'a'.repeat(64), name: 'Fritz', kind: 'codex', model: 'model-a', effort: 'low' };
+const second = { key: 'b'.repeat(64), name: 'Elise', kind: 'claude', model: 'model-b', effort: 'high' };
 
 type ChatProps = Partial<Parameters<typeof ProjectChat>[0]>;
 type Profile = typeof first;
@@ -71,7 +71,7 @@ it('keeps a private template when the backend refuses a stale profile, then need
   await click('.chat-send');
   expect(api.discussProject).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ recipientKey: first.key }));
   expect(field.value).toBe(text);
-  expect(host.querySelector('.project-chat-destination')?.textContent).toContain('Elise · Codex · model-b · High');
+  expect(host.querySelector('.project-chat-destination')?.textContent).toContain('Elise · Claude Code · model-b · High');
   expect(button('.chat-send').disabled).toBe(true);
   expect(button('.chat-discuss').disabled).toBe(true);
   await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', ctrlKey: true })); });
@@ -178,7 +178,7 @@ it('still asks when the profile changes after an early draft was shown with its 
   await render(true, fromFeed);
   expect(button('.chat-send').disabled).toBe(true);
   await profileLoaded();
-  expect(host.querySelector('.project-chat-destination')?.textContent).toContain('Elise · Codex · model-b · High');
+  expect(host.querySelector('.project-chat-destination')?.textContent).toContain('Elise · Claude Code · model-b · High');
   expect(host.querySelector('.project-chat-destination [role=alert]')).not.toBeNull();
   expect(field.value).toBe(fromFeed.followUp);
   expect(button('.chat-send').disabled).toBe(true);

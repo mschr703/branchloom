@@ -1,6 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { isAdviceProgram } from '../shared/advice';
 import { listIdeas, previewIdeaSelection, previewIdeaSynthesis, saveIdea, saveIdeaSynthesis } from './ideas';
 import { StudioStore } from './store';
 import { whiteboardSnapshot } from './whiteboard';
@@ -22,6 +23,8 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
     window.webContents.once('did-fail-load', (_event, _code, detail) => reject(new Error(detail)));
     window.webContents.reload();
   });
+  const programs = store.snapshot(project.id).agents.filter(row => row.enabled && isAdviceProgram(row.kind))
+    .map(({ id, kind }) => ({ id, kind }));
   await window.webContents.executeJavaScript(`(async () => {
     const wait = async (predicate, label) => {
       for (let attempt = 0; attempt < 120; attempt++) { const item = predicate(); if (item) return item; await new Promise((resolve) => setTimeout(resolve, 50)); }
@@ -45,22 +48,34 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
       !action(setup, 'Agenten öffnen') || setup.querySelector('[role="alert"]') ||
       setup.textContent.includes('Error invoking remote method'))
       throw new Error('Unconfigured discussion has no clear setup path.');
-    // The enabled first-run preset exists even on installer hosts without the CLI.
+    // The enabled first-run presets exist even on installer hosts without the programs.
     // Verify the exact state reported by the passive lookup, never run a program.
-    const verifySetup = (area, savedNote) => {
-      if (savedNote && (!area.textContent.includes('Für das Ideengespräch fehlt ein aktiver Codex-Workflow-Agent') ||
+    const programs = ${JSON.stringify(programs)};
+    const usable = programs.filter(({ kind }) => profile[kind + 'Status'] !== 'missing');
+    const verifySetup = async (area, savedNote) => {
+      if (savedNote && (!area.textContent.includes('Für das Ideengespräch fehlt ein aktiver Workflow-Agent mit Codex oder Claude Code') ||
           !area.textContent.includes('alle lokalen Projekte')))
         throw new Error('Saved-note discussion does not explain the separate workflow choice.');
-      if (profile.codexStatus === 'missing') {
-        if (!area.querySelector('[role="status"]')?.textContent.includes('findet die Codex CLI auf diesem Gerät nicht') ||
+      if (!usable.length) {
+        if (!area.querySelector('[role="status"]')?.textContent.includes('findet weder die Codex CLI noch Claude Code auf diesem Gerät') ||
             !action(area, 'Agenten öffnen') || !action(area, 'Erneut prüfen') || action(area, 'Für Ideengespräche wählen'))
-          throw new Error('Missing Codex CLI has no installation and recheck guidance or is selectable.');
-      } else if ((!savedNote && !area.querySelector('strong')?.textContent.includes('Wähle einen Codex-Agenten')) ||
-        !area.querySelector('select:enabled option:checked:enabled') || !action(area, 'Für Ideengespräche wählen')) {
-        throw new Error('Available Codex profile cannot be assigned explicitly to the discussion.');
+          throw new Error('Missing agent programs have no installation and recheck guidance or are selectable.');
+        return;
       }
+      // One program is enough. The other one stays visible, but cannot be chosen and needs no hint.
+      const picker = area.querySelector('select:enabled');
+      if ((!savedNote && !area.querySelector('strong')?.textContent.includes('Wähle für dieses Gespräch einen Agenten mit Codex oder Claude Code')) ||
+        area.querySelector('[role="status"]') || !(picker instanceof HTMLSelectElement) ||
+        programs.some(({ id }) => [...picker.options].some(option => option.value === id && !option.disabled) !== usable.some(item => item.id === id)))
+        throw new Error('Available agent programs are not the ones offered to the discussion.');
+      if (!savedNote && usable.length > 1) {
+        if (action(area, 'Für Ideengespräche wählen')) throw new Error('Discussion chose between two available agents on its own.');
+        setter.call(picker, usable[0].id);
+        picker.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      await wait(() => usable.some(item => item.id === picker.value) && action(area, 'Für Ideengespräche wählen'), 'explicit agent choice');
     };
-    verifySetup(setup, false);
+    await verifySetup(setup, false);
     const firstNote = [...document.querySelectorAll('.ideas-note')]
       .find((item) => item.textContent?.includes('Review the first screen'));
     const continueButton = [...(firstNote?.querySelectorAll('button') ?? [])]
@@ -71,7 +86,7 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
       'discussion of the first saved note');
     const workflow = await wait(() => conversation.querySelector('section.ideas-agent-setup:not(.conversation-agent)'),
       'saved-note workflow guidance');
-    verifySetup(workflow, true);
+    await verifySetup(workflow, true);
     const question = await wait(() => conversation.querySelector('.ideas-ask textarea:enabled'), 'idea question');
     const questionSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
     if (!(question instanceof HTMLTextAreaElement) || !questionSetter) throw new Error('Question field is unavailable.');
@@ -89,7 +104,7 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
     await wait(() => first.checked, 'first source selected');
     second.click();
     const discussion = await wait(() => document.querySelector('.ideas-selection-discussion'), 'joint discussion');
-    verifySetup(await wait(() => conversation.querySelector('section.ideas-agent-setup:not(.conversation-agent)'),
+    await verifySetup(await wait(() => conversation.querySelector('section.ideas-agent-setup:not(.conversation-agent)'),
       'joint workflow guidance'), true);
     const review = [...discussion.querySelectorAll('button')].find((button) => button.textContent?.includes('Auswahl prüfen'));
     if (!(review instanceof HTMLButtonElement)) throw new Error('Explicit source review is unavailable.');
@@ -311,6 +326,8 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
   const column = store.snapshot(project.id).columns.find((item) => !item.autoStart)!;
   const before = store.createCard({ projectId: project.id, columnId: column.id, title: 'Review setup flow' });
   const after = store.createCard({ projectId: project.id, columnId: column.id, title: 'Document setup flow' });
+  // The project chat below needs an agent whose program exists. The first-run presets do not have one on every host.
+  const agent = store.saveAgent({ name: 'Synthetic idea adviser', kind: 'codex', command: process.execPath, args: [], model: null, enabled: true });
   const reviewedBoard = store.snapshot(project.id).cards.map((card) => ({ id: card.id, title: card.title,
     updatedAt: card.updatedAt, columnId: card.columnId, columnName: column.name, position: card.position }));
   const placementIdea = saveIdea(store, { projectId: project.id, title: 'Add setup checklist',
@@ -438,8 +455,6 @@ export async function runIdeaSelectionVisibleSmoke(window: BrowserWindow, store:
     || listIdeas(store, project.id).find((idea) => idea.id === placementIdea.id)?.cardId !== inserted)
     throw new Error('Card source navigation changed the board, intake source, or agent state.');
   // The idea action appears only after setup. This smoke never submits the form.
-  const agent = store.snapshot(project.id).agents.find(row => row.enabled && row.kind === 'codex');
-  if (!agent) throw new Error('The isolated profile needs a Codex preset.');
   store.saveWorkflowAgentSettings({ agentId: agent.id, model: null, effort: null });
   await window.webContents.executeJavaScript(`(() => {
     const nav = document.querySelector('.project-chat-launcher');
