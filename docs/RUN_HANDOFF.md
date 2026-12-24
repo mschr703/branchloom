@@ -5,8 +5,9 @@ Wenn ein Agent an einer Karte arbeitet, schreibt er am Ende eine kurze Übergabe
 ## Woher der Text kommt
 
 - Ein einmaliger Codex-Lauf hängt die Übergabe an seine letzte Nachricht. Branchloom liest sie aus der Datei, in die Codex diese Nachricht schreibt.
+- Claude Code hängt sie in einem Workflow-Schritt oder aus der Warteschlange ebenfalls an seine letzte Nachricht. Andere Befehle sind dort meist nicht erlaubt. Branchloom liest, was das Programm als Antwort ausgibt, und nur nach einem Ende ohne Fehler, denn eine Fehlermeldung steht an derselben Stelle.
 - Jeder andere Agent bekommt im Auftrag eine Anleitung und schickt die Übergabe über dasselbe lokale Werkzeug wie [Rückfragen](AGENT_QUESTIONS.md). Es gilt nur für die eigene laufende Sitzung.
-- Bei Karten auf diesem Gerät wird Terminaltext nie ausgewertet. Schickt der Agent nichts, steht an der Karte **Kein Bericht vom Agenten**, und es bleiben die Angaben aus Git.
+- Bei Karten auf diesem Gerät wird Terminaltext nie ausgewertet. Hinterlässt der Agent nichts, steht an der Karte **Kein Bericht vom Agenten**, und es bleiben die Angaben aus Git.
 - Bei einer unabhängigen Prüfung und bei Karten mit einer Team-Absprache fragt Branchloom nicht nach einer Übergabe.
 
 Alle vier Texte haben zusammen höchstens 1.600 Zeichen. Über das Werkzeug lehnt Branchloom längere Texte, erkannte Zugangsdaten und private Pfade ab und sagt dem Agenten den Grund, damit er es noch einmal versuchen kann. Eine letzte Nachricht lässt sich nicht wiederholen, dort wird gekürzt und Sensibles ausgeblendet. Pro Lauf gibt es eine Übergabe, eine spätere ersetzt die frühere.

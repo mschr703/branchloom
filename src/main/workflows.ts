@@ -215,10 +215,10 @@ export class WorkflowEngine {
       .some((row) => row.sessionId === session.id && row.state === 'running')) {
       const current = this.store.workflow(linked.id);
       const agent = this.store.agent(session.agentId);
-      // Codex exec writes its actual final message to a separate file. Its PTY
-      // scrollback may echo the prompt and redraw lines, so never treat that as
-      // evidence of completion. Other one-shot CLIs use their final output.
-      const evidence = agent.kind === 'codex' ? finalMessage ?? '' : session.output;
+      // Codex exec writes its actual final message to a separate file, Claude Code
+      // prints only that message. The visible output may echo the prompt or hold
+      // warnings, so it only counts for a CLI that leaves no final message.
+      const evidence = finalMessage ?? (agent.kind === 'codex' ? '' : session.output);
       let completed = session.state === 'exited' && session.exitCode === 0 && hasCompletionMarker(evidence)
         && !wasTaskRevisedDuringSession(this.store, session.id);
       const coordination = completed && (basisSessionBlocker(this.store, session.id)

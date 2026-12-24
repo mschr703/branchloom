@@ -232,8 +232,8 @@ describe('one text for every way to start a card', () => {
 
   it('an agent without a final message is asked to use the local tool, one without the tool is not asked', async () => {
     const f = fixture();
-    const claude = f.store.saveAgent({ name: 'Simulated Claude', kind: 'claude', command: 'claude', args: [], model: null, enabled: true });
-    const input = { cardId: f.card.id, agentId: claude.id, mode: 'one-shot' as const, directCardStart: true };
+    const gemini = f.store.saveAgent({ name: 'Simulated Gemini', kind: 'gemini', command: 'gemini', args: [], model: null, enabled: true });
+    const input = { cardId: f.card.id, agentId: gemini.id, mode: 'one-shot' as const, directCardStart: true };
     expect(f.runner.previewStart(input).text).not.toMatch(/handoff/i);
     const bridge = new AgentCardMetadataBridge(f.store, () => undefined);
     await bridge.start();

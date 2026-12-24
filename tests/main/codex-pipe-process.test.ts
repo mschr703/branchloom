@@ -49,7 +49,7 @@ describe('one-shot Codex pipe transport', () => {
     expect(rendered).toBe(`${message}\r\n`);
     expect(rendered).not.toContain('unlesbares JSONL');
     expect(stdout.join('')).toContain('"type":"item.completed"');
-    expect(() => processHandle.write('late instruction')).toThrow('one-shot Codex run cannot accept terminal input');
+    expect(() => processHandle.write('late instruction')).toThrow('one-shot run cannot accept terminal input');
   });
 
   it('stops its own child process', async () => {

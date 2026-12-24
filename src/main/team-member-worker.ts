@@ -25,7 +25,7 @@ import type { StartPackageReceipt, StartPartChoice } from '../shared/start-packa
 import { assertSafeModelContext } from './sensitive-content';
 import { composeStart } from './start-package';
 import { memberCardText, memberStartParts } from './team-start-package';
-import { requestedHandoff } from './run-handoff';
+import { FINAL_ANSWER, requestedHandoff } from './run-handoff';
 import { packEarlierWork, REWORK_BASE_MOVED, unpackEarlierWork, type MemberRework } from './team-rework';
 import type { TeamRunNotes } from '../shared/team-earlier-run';
 import { fixedTask } from '../shared/team-card-task';
@@ -41,7 +41,6 @@ import { commandLineSurplus } from './windows-command-line';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{40,64}$/i;
 const RUN_HEARTBEAT_MS = 10_000;
-const FINAL_ANSWER = 16_000;
 const AGREEMENT_TOO_LONG = 'Agent nicht gestartet. Auftrag und Team-Absprache sind zusammen zu lang. Kürze die Beschreibung der Karte.';
 
 type WorkerTarget = { workspaceId: string; projectId: string; runId: string; deviceId: string };

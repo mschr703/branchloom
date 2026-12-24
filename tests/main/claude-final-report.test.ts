@@ -1,0 +1,132 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AgentCardMetadataBridge } from '../../src/main/agent-card-metadata-bridge';
+import * as launchers from '../../src/main/agent-launcher';
+import { SessionRunner } from '../../src/main/cli';
+import { runHandoffs } from '../../src/main/run-handoff';
+import { StudioStore } from '../../src/main/store';
+import { earlierTeamRun } from '../../src/main/team-shared-runs';
+import { WorkflowEngine } from '../../src/main/workflows';
+
+const cleanup: Array<() => void | Promise<void>> = [];
+afterEach(async () => { vi.restoreAllMocks(); for (const done of cleanup.splice(0).reverse()) await done(); });
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
+  { cwd, encoding: 'utf8', windowsHide: true }).trim();
+const secret = 'ghp_' + 'a'.repeat(25);
+const long = 'Every bed shows the day of its next harvest and keeps it after a restart. '.repeat(4).trim();
+const report = `Done, the beds know their day.\n\n**Handoff**\n- **New:** ${long}\n- **Use:** harvestDay(bed)\n- **Checked:** npm test, 12 passed\n- **Open:** empty beds\n\n[JARVIS_STEP_DONE]\n`;
+
+/** Plays `claude -p`: its answer on stdout, a note on stderr, an exit code. No real program and no model take part. */
+function fixture(says: { answer?: string; note?: string; code?: number; waits?: boolean } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'branchloom-claude-report-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 }));
+  const repo = join(root, 'garden'), script = join(root, 'claude.cjs');
+  mkdirSync(repo);
+  writeFileSync(join(repo, 'plan.md'), 'Beds\n');
+  git(repo, 'init', '-q'); git(repo, 'add', '.'); git(repo, 'commit', '-qm', 'Baseline');
+  const { answer = report, note = '', code = 0, waits = false } = says;
+  writeFileSync(script, `if (process.argv[2] === '--version') { console.log('2.1.357 (Claude Code)'); process.exit(0); }
+    process.stdout.write(${JSON.stringify(answer)});
+    process.stderr.write(${JSON.stringify(note)});
+    process.exitCode = ${code};
+    ${waits ? 'setInterval(() => undefined, 1_000);' : ''}`);
+  vi.spyOn(launchers, 'resolveAgentLauncher').mockReturnValue({ executable: process.execPath, prefixArgs: [script] });
+  const store = new StudioStore(join(root, 'studio.sqlite'));
+  cleanup.push(() => store.close());
+  const project = store.createProject({ name: 'Garden', path: repo });
+  const claude = store.saveAgent({ name: 'Simulated Claude', kind: 'claude', command: 'claude', args: [], model: null, enabled: true });
+  const columns = store.snapshot(project.id).columns;
+  const card = store.createCard({ projectId: project.id, columnId: columns[0]!.id, title: 'Show harvest day' });
+  let engine: WorkflowEngine | null = null, released = 0;
+  const runner = new SessionRunner(store, () => undefined, (session, message) => engine?.onSessionFinished(session, message), null, null, undefined, null, undefined, () => { released++; });
+  cleanup.push(async () => { runner.dispose(); await new Promise((resolve) => setTimeout(resolve, 200)); });
+  const input = { cardId: card.id, agentId: claude.id, mode: 'one-shot' as const };
+  const settled = (count = 1) => vi.waitFor(() => expect(released).toBeGreaterThanOrEqual(count), { interval: 50 });
+  const run = async () => { const { id } = runner.start(input); await settled(); return store.session(id); };
+  return { store, project, columns, card, claude, runner, input, run, settled,
+    handoffs: () => runHandoffs(store, { projectId: project.id, cardId: card.id }), useEngine: (next: WorkflowEngine) => { engine = next; return next; } };
+}
+
+describe('the report of Claude Code in a run nobody watches', () => {
+  it('reaches the card and the next agent as the four notes, without the wraps of a terminal', async () => {
+    const f = fixture();
+    expect(await f.run()).toMatchObject({ state: 'exited', exitCode: 0 });
+    expect(f.handoffs()).toMatchObject([{ agentName: 'Simulated Claude', finished: true, notes: { new: long, use: 'harvestDay(bed)', checked: 'npm test, 12 passed', open: 'empty beds' } }]);
+    expect(f.handoffs()[0]!.bare).toBeUndefined();
+    const next = f.runner.previewStart(f.input).text;
+    expect(next).toContain('- Use: harvestDay(bed)');
+    expect(next).not.toContain('No report from the agent.');
+    expect(next).not.toContain('Done, the beds know their day.');
+  });
+
+  it('is asked for in the last message, because no other command is allowed there', async () => {
+    const f = fixture();
+    const bridge = new AgentCardMetadataBridge(f.store, () => undefined);
+    await bridge.start();
+    cleanup.push(() => bridge.close());
+    const runner = new SessionRunner(f.store, () => undefined, undefined, bridge);
+    cleanup.push(() => runner.dispose());
+    const asked = runner.previewStart(f.input).text;
+    expect(asked).toContain('end your final message with a short handoff');
+    expect(asked).not.toContain('POST {"handoff":');
+    // Somebody watches here and can allow the command.
+    expect(runner.previewStart({ ...f.input, mode: 'interactive' }).text).toContain('POST {"handoff":');
+  });
+
+  it('stays with the owner when the agent did not mark it for others', async () => {
+    const f = fixture({ answer: 'The beds know their day.\n' });
+    await f.run();
+    expect(f.handoffs()).toMatchObject([{ bare: true, notes: { new: 'The beds know their day.', use: '', checked: '', open: '' } }]);
+    expect(earlierTeamRun(f.store, f.card.id)).toMatchObject({ finished: true, notes: null });
+  });
+
+  it('goes to the team only with the marked lines', async () => {
+    const f = fixture();
+    await f.run();
+    const shared = earlierTeamRun(f.store, f.card.id);
+    expect(shared).toMatchObject({ onHost: true, notes: { use: 'harvestDay(bed)' } });
+    expect(JSON.stringify(shared)).not.toContain('Done, the beds');
+  });
+
+  it('hides credentials and leaves out what the program wrote beside its answer', async () => {
+    const f = fixture({ answer: `Handoff\nNew: Sign-in works.\nUse: Key ${secret}\n`, note: 'Synthetic warning of the program\n' });
+    const { output } = await f.run();
+    const [saved] = f.handoffs();
+    expect(saved!.notes).toMatchObject({ new: 'Sign-in works.', open: '' });
+    expect(JSON.stringify(saved)).not.toMatch(/ghp_|warning/);
+    // The terminal of the card shows both, each line from its beginning.
+    expect(output).toContain('Synthetic warning of the program\r\n');
+    expect(output).toContain('Handoff\r\nNew: Sign-in works.\r\n');
+  });
+
+  it('does not take the words of a failed or stopped run for a report', async () => {
+    const failed = fixture({ answer: 'API Error: Request rejected (429)\n', code: 1 });
+    expect(await failed.run()).toMatchObject({ state: 'failed', output: 'API Error: Request rejected (429)\r\n' });
+    expect(failed.handoffs()).toEqual([]);
+
+    const stopped = fixture({ waits: true });
+    const { id } = stopped.runner.start(stopped.input);
+    await vi.waitFor(() => expect(stopped.store.session(id).output).toContain('[JARVIS_STEP_DONE]'));
+    stopped.runner.stop(id);
+    await stopped.settled();
+    expect(stopped.store.session(id).state).toBe('stopped');
+    expect(stopped.handoffs()).toEqual([]);
+  });
+
+  it('carries a workflow on, also when the program adds a note after its answer', async () => {
+    const f = fixture({ note: 'Synthetic warning of the program\n' });
+    const engine = f.useEngine(new WorkflowEngine(f.store, f.runner));
+    const second = f.store.saveAgent({ name: 'Second Claude', kind: 'claude', command: 'claude', args: [], model: null, enabled: true });
+    const flow = f.store.createWorkflow({ projectId: f.project.id, name: 'Garden route', cardIds: [f.card.id], steps: [
+      { id: 'write', columnId: f.columns[2]!.id, agentId: f.claude.id, requireApproval: false },
+      { id: 'polish', columnId: f.columns[3]!.id, agentId: second.id, requireApproval: false }] });
+    engine.setState({ id: flow.id, state: 'running' });
+    await f.settled(2);
+    await vi.waitFor(() => expect(f.store.workflow(flow.id).state).toBe('done'));
+    expect(f.handoffs().map(({ agentName, notes }) => [agentName, notes?.use])).toEqual([['Second Claude', 'harvestDay(bed)'], ['Simulated Claude', 'harvestDay(bed)']]);
+  });
+});

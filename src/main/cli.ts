@@ -27,7 +27,7 @@ import type { CodexWorkflowAccessMode } from '../shared/project-agent-rights';
 import { claudeRunArgs } from '../shared/agent-run-rights';
 import { CODEX_PATCH_INCOMPLETE, CodexJsonlOutput } from './codex-jsonl';
 import { recordFinalReport } from './local-session-report';
-import { handoffRequests, readHandoff, recordFinalHandoff } from './run-handoff';
+import { FINAL_ANSWER, handoffRequests, leavesFinalMessage, readHandoff, recordFinalHandoff } from './run-handoff';
 import { recordCodexObservedEvents } from './codex-observed-events';
 import { recordGitCaptureSettled, recordProcessExited, recordStopRequested, sessionFinalization } from './session-finalization';
 import { reserveDirectAutoReview, settleDirectAutoReview } from './direct-auto-review';
@@ -362,7 +362,7 @@ export class SessionRunner {
     add('memory', memory?.text, undefined, memory?.receipt.length);
     add('team', sharedLaunch?.text);
     // Cards of a team agreement already pass their notes on through it.
-    const request = shared || input.readOnly ? '' : agent.kind === 'codex' && input.mode === 'one-shot' ? handoffRequests.message
+    const request = shared || input.readOnly ? '' : leavesFinalMessage(agent.kind, input.mode) ? handoffRequests.message
       : metadataInstructions ? handoffRequests.tool : '';
     const tools: StartPart = { id: 'tools', text: (metadataInstructions + browserInstructions + proofInstructions + (onlyReads ? `\n\n${readOnlyNote}` : '')
       + (request && `\n\n${request}`)).trim() };
@@ -491,7 +491,7 @@ export class SessionRunner {
       input.beforeRoundSpawn?.();
       input.beforePlanSpawn?.(row.id);
       attempted = true;
-      child = agent.kind === 'codex' && input.mode === 'one-shot'
+      child = leavesFinalMessage(agent.kind, input.mode)
         ? new CodexPipeProcess(launcher.executable, args, options)
         : spawnPty(launcher.executable, args, options);
     } catch (error) {
@@ -507,7 +507,7 @@ export class SessionRunner {
       // Missing CLIs, nonzero exits and uncertain outcomes never enter retry.
       throw new AgentSpawnError(error instanceof Error ? error.message : String(error));
     }
-    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, agent.kind === 'codex' && input.mode === 'one-shot', Boolean(input.conversation));
+    this.attachProcess(row, child, { executable: launcher.executable, cwd: worktree?.cwd ?? project.path }, leavesFinalMessage(agent.kind, input.mode) ? agent.kind === 'codex' ? 'codex-json' : 'answer' : 'terminal', Boolean(input.conversation));
     this.sessionCheckoutKeys.set(row.id, checkoutKey);
     const mode = input.mode ?? 'interactive';
     const savedOnly = input.prompt === undefined && !input.stage && !input.earlier && !input.handoff && !input.review;
@@ -651,8 +651,8 @@ export class SessionRunner {
     try { this.store.recordAgentCapability(sessionId, capability); } catch { /* The operation remains visible in the session. */ }
   }
 
-  private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, codexJson = false, kept = false): void {
-    const decoder = codexJson ? new CodexJsonlOutput(row.codexEphemeral === true && !kept) : null;
+  private attachProcess(row: Session, child: AgentProcess, spawned: { executable: string; cwd: string }, writes: 'terminal' | 'codex-json' | 'answer' = 'terminal', kept = false): void {
+    const decoder = writes === 'codex-json' ? new CodexJsonlOutput(row.codexEphemeral === true && !kept) : null;
     let canPersistObservedEvents = true;
     const persistObservedEvents = () => {
       const events = decoder?.drainEvents() ?? [];
@@ -668,6 +668,13 @@ export class SessionRunner {
         } catch { /* A closed profile cannot receive the notice. */ }
       }
     };
+    const show = (text: string) => {
+      this.store.appendOutput(row.id, text);
+      this.emit({ sessionId: row.id, cardId: row.cardId, type: 'output', data: text });
+    };
+    // A pipe ends its lines without the return to the beginning that a terminal needs.
+    const terminalLines = (text: string) => text.replace(/\r?\n/g, '\r\n');
+    let answer = '';
     if (decoder) this.store.startCodexRawLog(row.id);
     this.processes.set(row.id, child);
     // ConPTY can report the process ID only after the first output.
@@ -685,7 +692,9 @@ export class SessionRunner {
     // Keep diagnostic stderr in the local raw log without treating telemetry,
     // CLI internals or potentially sensitive tool details as agent progress.
     child.onDiagnostic?.((data) => {
-      if (!this.disposed && this.store.session(row.id).state === 'running') this.store.appendCodexRawLog(row.id, data);
+      if (this.disposed || this.store.session(row.id).state !== 'running') return;
+      if (writes === 'answer') show(terminalLines(data));
+      else this.store.appendCodexRawLog(row.id, data);
     });
     child.onData((data) => {
       if (this.disposed || this.store.session(row.id).state !== 'running') return;
@@ -697,10 +706,9 @@ export class SessionRunner {
         try { this.store.linkCodexThread(row.id, parsed.threadId); }
         catch (reason) { parsed.display += `Codex-Gespräch konnte nicht zugeordnet werden: ${reason instanceof Error ? reason.message : String(reason)}\r\n`; }
       }
-      const display = parsed?.display ?? data;
-      if (!display) return;
-      this.store.appendOutput(row.id, display);
-      this.emit({ sessionId: row.id, cardId: row.cardId, type: 'output', data: display });
+      if (writes === 'answer') answer = (answer + data).slice(-FINAL_ANSWER);
+      const display = parsed?.display ?? (writes === 'answer' ? terminalLines(data) : data);
+      if (display) show(display);
     });
     child.onExit(({ exitCode }) => {
       const tail = decoder?.flush();
@@ -722,7 +730,8 @@ export class SessionRunner {
       this.unsentInput.delete(row.id);
       this.metadataBridge?.revoke(row.id);
       this.browserBridge?.revoke(row.id);
-      const finalMessage = this.readAndClearFinalMessage(row.id);
+      // Claude Code prints the reason of a failure in the same place as its answer.
+      const finalMessage = this.readAndClearFinalMessage(row.id) ?? (exitCode === 0 && answer.trim() ? answer : null);
       this.teamBridge?.revoke(row.id);
       if (this.disposed) return;
       const current = this.store.session(row.id);

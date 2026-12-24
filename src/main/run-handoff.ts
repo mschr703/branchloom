@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import type Database from 'better-sqlite3';
 import { HANDOFF_LIMIT, handoffFields, handoffLength, type EditRunHandoff, type HandoffNotes, type RunHandoff } from '../shared/run-handoff';
-import type { Session } from '../shared/types';
+import type { AgentPreset, Session } from '../shared/types';
 import { safeReportText } from './local-session-report';
 import { clip, compact } from './memory-passage';
 import { DONE_MARKER, REVIEW_PASS_MARKER } from './run-markers';
@@ -29,7 +29,12 @@ function fitted(notes: HandoffNotes, room: number): HandoffNotes {
   return Object.fromEntries(handoffFields.map((field) => [field, most > 0 ? clip(notes[field], most) : ''])) as HandoffNotes;
 }
 
-/** What to ask for at the start. One-shot Codex runs return a final message, every other agent has the local question tool. */
+/** As much of a printed answer as is kept. The handoff stands at its end. */
+export const FINAL_ANSWER = 16_000;
+/** These programs end a run nobody watches with a message of their own, apart from everything else they write. */
+export const leavesFinalMessage = (kind: AgentPreset['kind'], mode: 'interactive' | 'one-shot' | undefined) => mode === 'one-shot' && (kind === 'codex' || kind === 'claude');
+
+/** What to ask for at the start. Whoever leaves no final message has the local question tool. */
 export const handoffRequests = {
   message: `Before you finish, end your final message with a short handoff for whoever continues (above a completion marker, if one is asked for):
 Handoff

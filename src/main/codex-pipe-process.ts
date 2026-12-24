@@ -2,15 +2,16 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import type { IPty } from 'node-pty';
 
-/** The narrow process surface used by a card session. One-shot JSONL has no terminal resize. */
+/** The narrow process surface used by a card session. A one-shot run has no terminal resize. */
 export type AgentProcess = Pick<IPty, 'pid' | 'cols' | 'rows' | 'onData' | 'onExit' | 'write' | 'resize' | 'kill'> & {
   onDiagnostic?: (listener: (text: string) => void) => { dispose(): void };
 };
 
 /**
  * A PTY is suitable for the interactive agent, but Windows ConPTY inserts
- * visual wraps and cursor commands into long JSONL records. A one-shot Codex
- * run therefore uses separate stdout/stderr pipes. No shell is involved.
+ * visual wraps and cursor commands into long JSONL records and answers. A
+ * one-shot run of Codex or Claude Code therefore uses separate stdout/stderr
+ * pipes. No shell is involved.
  */
 export class CodexPipeProcess implements AgentProcess {
   readonly pid: number;
@@ -75,7 +76,7 @@ export class CodexPipeProcess implements AgentProcess {
   };
 
   write(_data: string | Buffer): void {
-    throw new Error('This one-shot Codex run cannot accept terminal input. Start a new session to give another instruction.');
+    throw new Error('This one-shot run cannot accept terminal input. Start a new session to give another instruction.');
   }
 
   resize(): void { /* Pipes carry records independently of the visible terminal size. */ }
